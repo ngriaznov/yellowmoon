@@ -1,13 +1,14 @@
 //! The measures of a picture and its scene, `X.*` of `docs/34` section 4b.4.
 //!
-//! Measured in CIELAB with the D65 white on the picture's sRGB display codes, clamped to 0 to 1. The photo is measured on the 8192
+//! Measured in CIELAB with the D65 white on the picture's Display P3 codes, clamped to 0 to 1 in linear P3 (`docs/34` section 5.9;
+//! the fit judged sRGB pictures before RG-20). The photo is measured on the 8192
 //! sample pixels of section 5.1 rendered with the node at its identity, the reference on every pixel of its analysis picture.
 //! This is the proof of concept's `measure` with the round-15 flags fixed on (the cast off the whites and the skin, Oklab for the
 //! purple band), written again under the house rules: `f64`, a fixed order, no I/O.
 
 use std::collections::BTreeMap;
 
-use crate::consts::{REC709, Vec3, linalg};
+use crate::consts::{DISPLAY_P3, Primaries, REC709, Vec3, linalg};
 use crate::deltae::{d65_white_xyz, xyz_to_lab};
 use crate::encode::srgb_decode;
 
@@ -151,7 +152,8 @@ impl Px {
     }
 }
 
-/// Oklab (a, b) of a linear sRGB colour (Ottosson's matrices).
+/// Oklab (a, b) of a linear Rec.709 colour (Ottosson's matrices); the cube roots are signed, so a colour outside Rec.709 (a
+/// negative channel) keeps a value.
 #[must_use]
 pub fn oklab_ab(c: Vec3) -> [f64; 2] {
     let l = (0.412_221_470_8 * c[0] + 0.536_332_536_3 * c[1] + 0.051_445_992_9 * c[2]).cbrt();
@@ -176,9 +178,17 @@ pub fn wrap_deg(d: f64) -> f64 {
 }
 
 /// The converter from display colour to measured pixels.
+///
+/// [`LabConv::new`] is the converter of the product: **Display P3** (the P3 primaries and the D65 white, the sRGB curve for codes;
+/// `docs/34` section 5.9.1). The colour is clamped to 0 to 1 in linear P3. CIELAB is made from its XYZ. Oklab is made from the
+/// clamped value taken to linear Rec.709 by the exact derived matrices and **not clamped again** (Ottosson's matrices take linear
+/// Rec.709; the signed cube root keeps a colour outside Rec.709 a colour). The clip test reads the P3 codes (0.995).
+/// [`LabConv::rec709`] is the converter the fit used until RG-20; the product does not use it, the tests that compare the two do.
 #[derive(Debug, Clone)]
 pub struct LabConv {
     m: [[f64; 3]; 3],
+    /// Linear display RGB to linear Rec.709, `None` when the display space is Rec.709 itself (no product, so no rounding).
+    to709: Option<[[f64; 3]; 3]>,
     white: Vec3,
     hi: f64,
 }
@@ -190,31 +200,50 @@ impl Default for LabConv {
 }
 
 impl LabConv {
-    /// The Rec.709 primaries and the D65 white.
+    /// The Display P3 primaries and the D65 white (the fit's converter, `docs/34` section 5.9.1).
     #[must_use]
     pub fn new() -> Self {
+        Self::of(&DISPLAY_P3)
+    }
+
+    /// The Rec.709 primaries and the D65 white: the converter the fit used before it judged in Display P3. For tests that compare
+    /// the two spaces; the product does not use it.
+    #[must_use]
+    pub fn rec709() -> Self {
+        Self::of(&REC709)
+    }
+
+    fn of(primaries: &Primaries) -> Self {
+        let m = primaries.rgb_to_xyz();
+        let to709 = if *primaries == REC709 {
+            None
+        } else {
+            Some(linalg::mul(&REC709.xyz_to_rgb(), &m))
+        };
         Self {
-            m: REC709.rgb_to_xyz(),
+            m,
+            to709,
             white: d65_white_xyz(),
             hi: srgb_decode(CLIP_HI_ENCODED),
         }
     }
 
-    /// A pixel of linear sRGB display light (held to 0 to 1 here, as an 8-bit file holds it; a NaN reads as 0).
+    /// A pixel of linear display light (held to 0 to 1 here, as a file holds it; a NaN reads as 0).
     #[must_use]
     pub fn px(&self, lin: Vec3) -> Px {
         let c = lin.map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) });
         let xyz = linalg::mul_vec(&self.m, c);
         let lab = xyz_to_lab(xyz, self.white);
+        let c709 = self.to709.map_or(c, |t| linalg::mul_vec(&t, c));
         Px::new(
             lab,
-            oklab_ab(c),
+            oklab_ab(c709),
             c.iter().any(|&v| v >= self.hi),
             lab[0] < CRUSH_L,
         )
     }
 
-    /// A pixel of sRGB display codes (0 to 1): decoded to linear light, then [`LabConv::px`].
+    /// A pixel of display codes (0 to 1, the sRGB curve): decoded to linear light, then [`LabConv::px`].
     #[must_use]
     pub fn px_of_codes(&self, codes: Vec3) -> Px {
         self.px(codes.map(|c| srgb_decode(if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) })))

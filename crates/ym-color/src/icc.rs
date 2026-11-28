@@ -1,8 +1,8 @@
-//! A minimal reader of ICC matrix/TRC profiles, and the conversion of their code values to linear sRGB (`docs/34-reference-grade.md`
-//! section 6.3, RG-05).
+//! A minimal reader of ICC matrix/TRC profiles, and the conversion of their code values to linear display light, sRGB or Display P3
+//! (`docs/34-reference-grade.md` section 6.3, RG-05; the fit judges in Display P3 since RG-20, section 5.9.2).
 //!
-//! The reference of a Reference Grade node is a picture in some RGB space; the fit measures in linear sRGB (CIELAB D65 on sRGB
-//! display codes, section 5.1). This module reads what is needed to get there and nothing else:
+//! The reference of a Reference Grade node is a picture in some RGB space; the fit measures in linear Display P3 (CIELAB D65 on
+//! Display P3 codes, sections 5.1 and 5.9). This module reads what is needed to get there and nothing else:
 //!
 //! * the header (the `acsp` signature, an `RGB ` data space, an `XYZ ` connection space),
 //! * the colorant tags `rXYZ`, `gXYZ`, `bXYZ` (already in the D50 connection space),
@@ -15,9 +15,9 @@
 //! and v4.3), not a colour-management crate (section 6.3, decision: our own reader).
 //!
 //! The conversion of a colour is: code value, to linear by the curve, to XYZ (D50) by the colorant matrix, to XYZ (D65) by the
-//! Bradford adaptation, to linear sRGB by the Rec.709 matrix. The three steps after the curves are one 3 x 3 matrix
-//! ([`ToLinearSrgb`]), made once. Colours outside the sRGB gamut come out outside 0 to 1; [`ToLinearSrgb::convert`] clamps them,
-//! as the fit's own pictures are clamped (section 5.1).
+//! Bradford adaptation, to linear display RGB by the target's matrix. The three steps after the curves are one 3 x 3 matrix
+//! ([`ToLinearDisplay`]), made once. Colours outside the target's gamut come out outside 0 to 1; [`ToLinearDisplay::convert`]
+//! clamps them, as the fit's own pictures are clamped (section 5.1).
 
 use crate::consts::{D65_XY, Mat3, Primaries, Vec3, linalg, xy_to_xyz};
 use crate::encode::srgb_decode;
@@ -288,13 +288,20 @@ impl RgbProfile {
 
     /// The conversion of this profile's code values to linear sRGB.
     #[must_use]
-    pub fn to_linear_srgb(&self) -> ToLinearSrgb {
+    pub fn to_linear_srgb(&self) -> ToLinearDisplay {
+        self.to_linear_display(DisplayTarget::Srgb)
+    }
+
+    /// The conversion of this profile's code values to linear light of `target`.
+    #[must_use]
+    pub fn to_linear_display(&self, target: DisplayTarget) -> ToLinearDisplay {
         let adapt = bradford(D50_PCS, xy_to_xyz(D65_XY));
         let to_xyz_d65 = linalg::mul(&adapt, &self.to_xyz_d50);
-        let matrix = linalg::mul(&Primaries::REC709.xyz_to_rgb(), &to_xyz_d65);
-        ToLinearSrgb {
+        let matrix = linalg::mul(&target.primaries().xyz_to_rgb(), &to_xyz_d65);
+        ToLinearDisplay {
             curves: self.curves.clone(),
             matrix: Some(matrix),
+            exact_srgb_curve: false,
         }
     }
 }
@@ -352,34 +359,79 @@ fn read_curve(t: &[u8]) -> Result<Curve, IccError> {
     }
 }
 
-/// The conversion of a picture's code values to linear sRGB: three curves and, for a space other than sRGB, a 3 x 3 matrix.
-///
-/// For speed the curves are tabulated once per code value ([`ToLinearSrgb::table`]) and the picture is converted with
-/// [`ToLinearSrgb::convert`]; both are exact functions of the profile and the code, so the picture's bits do not depend on the
-/// machine.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToLinearSrgb {
-    curves: [Curve; 3],
-    /// `None` for sRGB itself: no matrix at all, so an sRGB picture's linear values are exactly the sRGB curve of its codes.
-    matrix: Option<Mat3>,
+/// The display space a reference is converted into (`docs/34` section 5.9.2): the fit's pictures are Display P3; sRGB stays for
+/// the segmenter's picture and for the tests that compare the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayTarget {
+    /// Linear Rec.709 / sRGB (D65).
+    Srgb,
+    /// Linear Display P3 (D65).
+    DisplayP3,
 }
 
-impl ToLinearSrgb {
-    /// An untagged picture, or one that says sRGB (sections 6.3 items 1 and 2): the sRGB curve and no matrix.
+impl DisplayTarget {
+    /// The target's primaries and white.
+    #[must_use]
+    pub fn primaries(self) -> Primaries {
+        match self {
+            DisplayTarget::Srgb => Primaries::REC709,
+            DisplayTarget::DisplayP3 => Primaries::P3_D65,
+        }
+    }
+}
+
+/// The conversion of a picture's code values to linear light of a [`DisplayTarget`]: three curves and, unless the picture is
+/// already in the target, a 3 x 3 matrix.
+///
+/// For speed the curves are tabulated once per code value ([`ToLinearDisplay::table`]) and the picture is converted with
+/// [`ToLinearDisplay::convert`]; both are exact functions of the profile and the code, so the picture's bits do not depend on the
+/// machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToLinearDisplay {
+    curves: [Curve; 3],
+    /// `None` for an sRGB picture into sRGB: no matrix at all, so its linear values are exactly the sRGB curve of its codes.
+    matrix: Option<Mat3>,
+    /// The curves are the sRGB curve and the table calls the crate's own decoder (an untagged picture, or a `cICP` sRGB one).
+    exact_srgb_curve: bool,
+}
+
+impl ToLinearDisplay {
+    /// An untagged picture, or one that says sRGB (sections 6.3 items 1 and 2), taken into linear sRGB: the sRGB curve and no matrix.
     #[must_use]
     pub fn srgb() -> Self {
+        Self::untagged(DisplayTarget::Srgb)
+    }
+
+    /// An untagged picture, or one that says sRGB, taken into linear Display P3: the sRGB curve, then the exact sRGB-to-P3 matrix
+    /// (both D65, so no adaptation; an sRGB colour never leaves P3, so nothing is clamped).
+    #[must_use]
+    pub fn display_p3() -> Self {
+        Self::untagged(DisplayTarget::DisplayP3)
+    }
+
+    /// An sRGB-coded picture taken into linear light of `target`.
+    #[must_use]
+    pub fn untagged(target: DisplayTarget) -> Self {
+        let matrix = match target {
+            DisplayTarget::Srgb => None,
+            DisplayTarget::DisplayP3 => Some(linalg::mul(
+                &Primaries::P3_D65.xyz_to_rgb(),
+                &Primaries::REC709.rgb_to_xyz(),
+            )),
+        };
         Self {
             curves: [Curve::srgb(), Curve::srgb(), Curve::srgb()],
-            matrix: None,
+            matrix,
+            exact_srgb_curve: true,
         }
     }
 
-    /// The conversion for a `cICP` picture of these code points (`[primaries, transfer, matrix, full range]`, ITU-T H.273), or `None`
-    /// when they are not ones this reader handles: primaries 1 (Rec.709 / sRGB), 12 (Display P3) or 9 (Rec.2020), transfer 13 (the
-    /// sRGB curve) or 1 (read as the pure gamma 2.4 that our own exports pair with it, `docs/09`), matrix coefficients 0 (RGB)
-    /// and full range.
+    /// The conversion into `target` for a `cICP` picture of these code points (`[primaries, transfer, matrix, full range]`, ITU-T
+    /// H.273), or `None` when they are not ones this reader handles: primaries 1 (Rec.709 / sRGB), 12 (Display P3) or 9 (Rec.2020),
+    /// transfer 13 (the sRGB curve) or 1 (read as the pure gamma 2.4 that our own exports pair with it, `docs/09`), matrix
+    /// coefficients 0 (RGB) and full range.
     #[must_use]
-    pub fn from_cicp(code_points: [u8; 4]) -> Option<Self> {
+    pub fn from_cicp(code_points: [u8; 4], target: DisplayTarget) -> Option<Self> {
         let [primaries, transfer, matrix, full] = code_points;
         if matrix != 0 || full != 1 {
             return None;
@@ -396,9 +448,9 @@ impl ToLinearSrgb {
             _ => return None,
         };
         if primaries == Primaries::REC709 && transfer == 13 {
-            return Some(Self::srgb());
+            return Some(Self::untagged(target));
         }
-        Some(RgbProfile::from_primaries(&primaries, curve).to_linear_srgb())
+        Some(RgbProfile::from_primaries(&primaries, curve).to_linear_display(target))
     }
 
     /// The linear value of every code of `levels` (256 for 8 bits, 65536 for 16 bits) of channel `channel` (0 to 2), before the
@@ -410,7 +462,7 @@ impl ToLinearSrgb {
             .map(|i| {
                 let x = i as f64 / top;
                 // The sRGB case calls the crate's own decoder so it is the one the rest of the pipeline uses.
-                if self.matrix.is_none() {
+                if self.exact_srgb_curve {
                     srgb_decode(x)
                 } else {
                     self.curves[channel].eval(x)
@@ -419,7 +471,7 @@ impl ToLinearSrgb {
             .collect()
     }
 
-    /// Linear sRGB from the three curves' outputs: the matrix, then the clamp to 0 to 1 of the fit's pictures (section 5.1).
+    /// Linear display light from the three curves' outputs: the matrix, then the clamp to 0 to 1 of the fit's pictures (section 5.1).
     #[must_use]
     pub fn convert(&self, linear: Vec3) -> Vec3 {
         let v = match &self.matrix {
@@ -429,7 +481,7 @@ impl ToLinearSrgb {
         [clamp01(v[0]), clamp01(v[1]), clamp01(v[2])]
     }
 
-    /// The matrix from the curves' outputs to linear sRGB, or `None` for sRGB.
+    /// The matrix from the curves' outputs to linear display light, or `None` for an sRGB picture into sRGB.
     #[must_use]
     pub fn matrix(&self) -> Option<&Mat3> {
         self.matrix.as_ref()
@@ -661,11 +713,11 @@ mod tests {
     #[test]
     fn cicp_code_points() {
         assert_eq!(
-            ToLinearSrgb::from_cicp([1, 13, 0, 1]),
-            Some(ToLinearSrgb::srgb())
+            ToLinearDisplay::from_cicp([1, 13, 0, 1], DisplayTarget::Srgb),
+            Some(ToLinearDisplay::srgb())
         );
-        assert!(ToLinearSrgb::from_cicp([12, 13, 0, 1]).is_some());
-        assert!(ToLinearSrgb::from_cicp([9, 1, 0, 1]).is_some());
+        assert!(ToLinearDisplay::from_cicp([12, 13, 0, 1], DisplayTarget::Srgb).is_some());
+        assert!(ToLinearDisplay::from_cicp([9, 1, 0, 1], DisplayTarget::Srgb).is_some());
         // Not handled: PQ, HLG, another matrix, limited range, unknown primaries.
         for cp in [
             [9, 16, 0, 1],
@@ -674,18 +726,97 @@ mod tests {
             [1, 13, 0, 0],
             [5, 13, 0, 1],
         ] {
-            assert_eq!(ToLinearSrgb::from_cicp(cp), None, "{cp:?}");
+            assert_eq!(
+                ToLinearDisplay::from_cicp(cp, DisplayTarget::Srgb),
+                None,
+                "{cp:?}"
+            );
         }
     }
 
     #[test]
     fn the_srgb_conversion_is_the_crates_own_decoder_and_clamps() {
-        let t = ToLinearSrgb::srgb();
+        let t = ToLinearDisplay::srgb();
         let table = t.table(0, 256);
         assert_eq!(table.len(), 256);
         assert_eq!(table[0], 0.0);
         assert_eq!(table[255], 1.0);
         assert_eq!(table[128], srgb_decode(128.0 / 255.0));
         assert_eq!(t.convert([1.2, -0.1, f64::NAN]), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_srgb_picture_in_p3_measures_the_same_cielab_as_in_srgb() {
+        use crate::refgrade::measure::LabConv;
+        let (to_p3, to_srgb) = (ToLinearDisplay::display_p3(), ToLinearDisplay::srgb());
+        let (p3, rec709) = (LabConv::new(), LabConv::rec709());
+        assert_eq!(to_p3.table(0, 256), to_srgb.table(0, 256), "the same curve");
+        for codes in [
+            [255usize, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [255, 255, 255],
+            [128, 128, 128],
+            [200, 90, 30],
+            [12, 240, 130],
+        ] {
+            let t = to_srgb.table(0, 256);
+            let lin = [t[codes[0]], t[codes[1]], t[codes[2]]];
+            let (a, b) = (to_srgb.convert(lin), to_p3.convert(lin));
+            for c in b {
+                assert!(
+                    (0.0..=1.0).contains(&c),
+                    "an sRGB colour is inside P3: {b:?}"
+                );
+            }
+            let (la, lb) = (rec709.px(a).lab, p3.px(b).lab);
+            for k in 0..3 {
+                assert!((la[k] - lb[k]).abs() < 1e-9, "{codes:?}: {la:?} {lb:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_p3_picture_keeps_its_red_and_a_rec2020_one_is_clamped_to_p3() {
+        // P3 red (1, 0, 0) in a P3 picture: linear P3 is (1, 0, 0), not clamped; into sRGB it is outside and clamped.
+        let p3_in_p3 =
+            ToLinearDisplay::from_cicp([12, 13, 0, 1], DisplayTarget::DisplayP3).expect("cICP");
+        let red = p3_in_p3.convert([1.0, 0.0, 0.0]);
+        for (v, want) in red.iter().zip([1.0, 0.0, 0.0]) {
+            assert!((v - want).abs() < 1e-12, "{red:?}");
+        }
+        let green = p3_in_p3.convert([0.0, 1.0, 0.0]);
+        assert!(
+            green[1] > 1.0 - 1e-12 && green[0].abs() < 1e-12,
+            "{green:?}"
+        );
+        let p3_in_srgb =
+            ToLinearDisplay::from_cicp([12, 13, 0, 1], DisplayTarget::Srgb).expect("cICP");
+        let clamped = p3_in_srgb.convert([0.0, 1.0, 0.0]);
+        assert!(clamped.iter().all(|c| (0.0..=1.0).contains(c)));
+        // Rec.2020 green is outside P3: P3 has it with a negative channel, which the clamp holds at 0.
+        let wide =
+            ToLinearDisplay::from_cicp([9, 13, 0, 1], DisplayTarget::DisplayP3).expect("cICP");
+        let raw = linalg::mul_vec(wide.matrix().expect("matrix"), [0.0, 1.0, 0.0]);
+        assert!(raw.iter().any(|&c| c < -0.01), "outside P3: {raw:?}");
+        let held = wide.convert([0.0, 1.0, 0.0]);
+        for (h, r) in held.iter().zip(raw) {
+            assert_eq!(*h, r.clamp(0.0, 1.0));
+        }
+    }
+
+    #[test]
+    fn an_embedded_profile_goes_to_p3_by_bradford_and_the_p3_matrix() {
+        let t = RgbProfile::from_primaries(&Primaries::P3_D65, Curve::srgb())
+            .to_linear_display(DisplayTarget::DisplayP3);
+        let m = *t.matrix().expect("a matrix");
+        for (r, row) in m.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                assert!(
+                    (v - if r == c { 1.0 } else { 0.0 }).abs() < 1e-12,
+                    "{r}{c}: {v}"
+                );
+            }
+        }
     }
 }

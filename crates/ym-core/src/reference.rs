@@ -10,8 +10,9 @@
 //!    (section 15, decision 18).
 //! 3. **Trim black bars** (`ym_color::letterbox`: a step at the picture's edge, a ringing margin, night frames left alone).
 //! 4. **Refuse a small picture** (its short side under [`MIN_SHORT_SIDE_PX`], section 16.6).
-//! 5. **Convert to linear sRGB** in `f64` (`ym_color::icc`: an embedded matrix/TRC profile, PNG `cICP`, PNG `sRGB`, untagged as
-//!    sRGB; a profile that cannot be read is taken as sRGB and the card says so), clamped to 0 to 1 as the fit's pictures are.
+//! 5. **Convert to linear Display P3** in `f64` (`ym_color::icc`: an embedded matrix/TRC profile, PNG `cICP`, PNG `sRGB`, untagged as
+//!    sRGB; a profile that cannot be read is taken as sRGB and the card says so), clamped to 0 to 1 in P3 as the fit's pictures are
+//!    (`docs/34` section 5.9.2; an sRGB picture never leaves P3, so nothing of it is clamped).
 //! 6. **Reduce** by the deterministic area average in linear light (`ym_color::reduce`) to the **scene picture** (long edge at most
 //!    [`SCENE_LONG_EDGE_PX`], what the segmenter and MediaPipe read) and the **analysis picture** (at most
 //!    [`ANALYSIS_LONG_EDGE_PX`], what the fit measures). Neither is ever enlarged.
@@ -26,8 +27,9 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use ym_color::consts::{Primaries, linalg};
 use ym_color::encode::srgb_encode;
-use ym_color::icc::{RgbProfile, ToLinearSrgb};
+use ym_color::icc::{DisplayTarget, RgbProfile, ToLinearDisplay};
 use ym_color::letterbox::{self, Bars, Letterbox, Sample};
 use ym_color::reduce::{area_average, reduced_size};
 
@@ -128,14 +130,14 @@ impl ReferenceNote {
     }
 }
 
-/// A picture in linear sRGB, `f64`, 0 to 1 (the form the fit measures: CIELAB D65 is made from it).
+/// A picture in linear Display P3, `f64`, 0 to 1 (the form the fit measures: CIELAB D65 is made from it, `docs/34` section 5.9.2).
 #[derive(Clone, PartialEq)]
 pub struct ReducedPicture {
     /// Width in pixels.
     pub width: usize,
     /// Height in pixels.
     pub height: usize,
-    /// `width * height` pixels, rows top to bottom, linear sRGB.
+    /// `width * height` pixels, rows top to bottom, linear Display P3.
     pub linear: Vec<[f64; 3]>,
 }
 
@@ -149,13 +151,20 @@ impl std::fmt::Debug for ReducedPicture {
 }
 
 impl ReducedPicture {
-    /// The picture as sRGB display codes, `[y][x][rgb]`, 8 bits: the sRGB curve of each channel, rounded. The segmenter reads this.
+    /// The picture as sRGB display codes, `[y][x][rgb]`, 8 bits: the linear P3 value taken to linear sRGB by the exact matrix,
+    /// **clamped to 0 to 1 there**, then the sRGB curve of each channel, rounded. The segmenter reads this: it was trained on sRGB
+    /// pictures and has always read the scene clamped to sRGB (`docs/34` section 5.9.2, item 5).
     #[must_use]
     pub fn srgb8(&self) -> Vec<u8> {
+        let to_srgb = linalg::mul(
+            &Primaries::REC709.xyz_to_rgb(),
+            &Primaries::P3_D65.rgb_to_xyz(),
+        );
         let mut out = Vec::with_capacity(self.linear.len() * 3);
         for p in &self.linear {
-            for &c in p {
-                out.push((srgb_encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8);
+            for c in linalg::mul_vec(&to_srgb, *p) {
+                let c = if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) };
+                out.push((srgb_encode(c) * 255.0).round() as u8);
             }
         }
         out
@@ -239,25 +248,27 @@ impl ReferencePicture {
         // The colour first: it only reads the tags.
         let colour = match (&icc, cicp) {
             (Some(Some(profile)), _) => match RgbProfile::parse(profile) {
-                Ok(p) => p.to_linear_srgb(),
+                Ok(p) => p.to_linear_display(DisplayTarget::DisplayP3),
                 Err(e) => {
                     tracing::debug!(error = %e, "a reference's profile was refused; sRGB");
                     notes.push(ReferenceNote::ProfileUnreadable);
-                    ToLinearSrgb::srgb()
+                    ToLinearDisplay::display_p3()
                 }
             },
             // A profile the container held but could not give us.
             (Some(None), _) => {
                 notes.push(ReferenceNote::ProfileUnreadable);
-                ToLinearSrgb::srgb()
+                ToLinearDisplay::display_p3()
             }
             (None, Some(code_points)) => {
-                ToLinearSrgb::from_cicp(code_points).unwrap_or_else(|| {
-                    notes.push(ReferenceNote::ProfileUnreadable);
-                    ToLinearSrgb::srgb()
-                })
+                ToLinearDisplay::from_cicp(code_points, DisplayTarget::DisplayP3).unwrap_or_else(
+                    || {
+                        notes.push(ReferenceNote::ProfileUnreadable);
+                        ToLinearDisplay::display_p3()
+                    },
+                )
             }
-            (None, None) => ToLinearSrgb::srgb(),
+            (None, None) => ToLinearDisplay::display_p3(),
         };
         match samples {
             Samples::U8(data) => finish(
@@ -284,7 +295,7 @@ impl ReferencePicture {
     }
 
     /// A reference made of a photo of the strip (section 6.4): `rgb` is the photo rendered through its own current settings to
-    /// sRGB display codes (`width x height`, 8 bits, rows top to bottom, at most [`SCENE_LONG_EDGE_PX`] on the long edge: the same
+    /// Display P3 display codes (`width x height`, 8 bits, rows top to bottom, at most [`SCENE_LONG_EDGE_PX`] on the long edge: the same
     /// CPU reference path Auto's analysis picture uses, `Renderer::reference_snapshot`). It has no profile, no bars and no size
     /// limit; it is the photo as the person sees it.
     ///
@@ -305,7 +316,8 @@ impl ReferencePicture {
         if width == 0 || height == 0 || rgb.len() != width * height * 3 {
             return Err(ReferenceError::Unreadable);
         }
-        let table = ToLinearSrgb::srgb().table(0, 256);
+        // The snapshot's codes are Display P3 codes (the sRGB curve): linear P3 is the curve alone, with no matrix.
+        let table = ToLinearDisplay::srgb().table(0, 256);
         let pixel = |x: usize, y: usize| {
             let at = (y * width + x) * 3;
             [
@@ -344,7 +356,7 @@ impl ReferencePicture {
         &self.scene
     }
 
-    /// The analysis picture (long edge at most [`ANALYSIS_LONG_EDGE_PX`]): linear sRGB, `f64`, all of its pixels are the
+    /// The analysis picture (long edge at most [`ANALYSIS_LONG_EDGE_PX`]): linear Display P3, `f64`, all of its pixels are the
     /// reference's pixels for the fit (section 5.1). The fit makes CIELAB D65 from it.
     #[must_use]
     pub fn analysis(&self) -> &ReducedPicture {
@@ -757,7 +769,7 @@ fn finish<T: Sample + Into<u32>>(
     height: usize,
     channels: usize,
     orientation: u16,
-    colour: &ToLinearSrgb,
+    colour: &ToLinearDisplay,
     grey: bool,
     mut notes: Vec<ReferenceNote>,
 ) -> Result<ReferencePicture, ReferenceError> {

@@ -360,7 +360,7 @@ fn audit_render(
     let src = PhotoSource::from_session(&core.session, id).map_err(|e| anyhow!("{e}"))?;
     let pic = core
         .renderer
-        .advisor_picture(&src, cancel)
+        .advisor_picture(&src, ym_color::display::OutputTarget::DisplayP3, cancel)
         .map_err(|e| anyhow!("{e}"))?;
     let conv = ym_color::refgrade::measure::LabConv::new();
     let (w, h) = (eval.width, eval.height);
@@ -713,7 +713,7 @@ pub fn default_renders(opts: &RunOpts) -> Result<()> {
                     PhotoSource::from_session(&core.session, id).map_err(|e| anyhow!("{e}"))?;
                 let pic = core
                     .renderer
-                    .advisor_picture(&src, &cancel)
+                    .advisor_picture(&src, ym_color::display::OutputTarget::Srgb, &cancel)
                     .map_err(|e| anyhow!("{e}"))?;
                 let png =
                     ym_core::pipeline::thumbs::encode_png_rgb8(pic.width, pic.height, &pic.rgb)

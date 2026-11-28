@@ -110,15 +110,24 @@ fn a_strip_photo_is_a_snapshot_through_its_own_settings() {
     // It is the picture Auto's analysis takes (the CPU reference path, the photo's own settings, sRGB 8 bits): at a size where
     // neither reduces, the same bytes.
     let advisor = r
-        .advisor_picture(&src, &cancel)
+        .advisor_picture(&src, ym_color::display::OutputTarget::DisplayP3, &cancel)
         .expect("the advisor's picture");
     assert_eq!(
         (advisor.width, advisor.height),
         (snap.scene().width, snap.scene().height)
     );
+    // (Display P3 codes: the sRGB curve of the picture's linear P3, no matrix.)
+    let p3_codes: Vec<u8> = snap
+        .scene()
+        .linear
+        .iter()
+        .flat_map(|p| {
+            p.map(|c| (ym_color::encode::srgb_encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8)
+        })
+        .collect();
     assert!(
-        snap.scene().srgb8() == advisor.rgb,
-        "the snapshot is the advisor's path"
+        p3_codes == advisor.rgb,
+        "the snapshot is the advisor's path, at the Display P3 target"
     );
 
     // The photo's own settings are in it: the same photo at two manual exposures is two pictures, the brighter one brighter.

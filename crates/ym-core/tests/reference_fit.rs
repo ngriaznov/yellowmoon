@@ -155,24 +155,49 @@ impl Rig {
             .clone()
     }
 
-    /// The photo as it is shown (sRGB 8-bit, whole), through its own settings.
+    /// The photo as the fit judges it (Display P3 8-bit, whole), through its own settings.
     fn picture(&self, k: usize) -> ym_core::apple_auto::AdvisorPicture {
         self.core
             .renderer
-            .advisor_picture(&self.source(k), &CancelToken::new())
+            .advisor_picture(
+                &self.source(k),
+                ym_color::display::OutputTarget::DisplayP3,
+                &CancelToken::new(),
+            )
             .expect("a picture")
     }
 
-    /// A file holding a picture, as a reference.
+    /// A file holding a picture, as a reference. The picture is the fit's own (Display P3 codes), so the file says so with a `cICP`
+    /// chunk (primaries 12, the sRGB curve 13, RGB, full range): read back, it is the same colours a photo of the strip gives.
     fn file_of(&self, name: &str, p: &ym_core::apple_auto::AdvisorPicture) -> PathBuf {
         let path = self.folder.path().join(name);
-        std::fs::write(
-            &path,
-            encode_png_rgb8(p.width, p.height, &p.rgb).expect("a png"),
-        )
-        .expect("write");
+        let png = encode_png_rgb8(p.width, p.height, &p.rgb).expect("a png");
+        std::fs::write(&path, with_cicp_p3(&png)).expect("write");
         path
     }
+}
+
+/// `png` with a `cICP` chunk of Display P3 inserted after its `IHDR` (the first chunk, 25 bytes with the signature).
+fn with_cicp_p3(png: &[u8]) -> Vec<u8> {
+    let (kind, data) = (*b"cICP", [12u8, 13, 0, 1]);
+    let mut crc = 0xffff_ffffu32;
+    for &b in kind.iter().chain(&data) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    let mut out = png[..33].to_vec();
+    out.extend(4u32.to_be_bytes());
+    out.extend(kind);
+    out.extend(data);
+    out.extend((!crc).to_be_bytes());
+    out.extend(&png[33..]);
+    out
 }
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -793,7 +818,17 @@ fn pin_on_threads(r: &Rig) -> u64 {
     let mut pins = Vec::new();
     for threads in [1usize, 4] {
         let out = fit_with(r, 0, threads).expect("a fit");
+        // Match brightness 0: no brightness path ran (no bisection, no move), so the fit is the plain Display P3-judged fit.
+        assert_eq!(
+            out.brightness,
+            ym_color::refgrade::brightness::BrightnessMove::none(),
+            "at Match brightness 0 nothing of section 5.8 runs"
+        );
         pins.push(pin_of(&out, &r.node(0)));
+        println!(
+            "OBJECTIVE threads {threads}: total {:.6} identity {:.6}",
+            out.result.total, out.result.identity_total
+        );
         r.core.update_settings(r.ids[0], &out.undo).expect("undo");
         assert_eq!(r.settings(0), before);
     }
@@ -853,18 +888,22 @@ fn four_fixture_fits_give_the_bits_they_gave_before_the_speed_task() {
 // platform against regressions.
 
 /// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`]: recovery, a file, a photo of the strip, own fields.
-/// Linux x86_64: recorded at the base commit 6e8f9d2f, before RG-11, so they prove the speed work changed no bit.
+/// Linux x86_64: recorded at the base commit 6e8f9d2f, before RG-11, so they prove the speed work changed no bit; **retaken once at
+/// RG-20**, because the fit judges in Display P3 and every candidate's picture changed (`docs/34` section 5.9.6; the old pins were
+/// `efe341912c9dd6b7`, `30c76e01a349b55a` twice and `9563285a8f7c360f`, with the objectives in `docs/STATUS.md`). The reference
+/// files of these fixtures are tagged Display P3, so the file and the photo of the strip give one pin again.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PINNED_FITS: [u64; 4] = [
-    0xefe3_4191_2c9d_d6b7,
-    0x30c7_6e01_a349_b55a,
-    0x30c7_6e01_a349_b55a,
-    0x9563_285a_8f7c_360f,
+    0xafdd_4327_224e_fd95,
+    0x0f0f_0279_e83a_5278,
+    0x0f0f_0279_e83a_5278,
+    0xd2d8_e9c6_a099_92bb,
 ];
 
 /// The same pins on macOS aarch64: recorded by CI run 45888389844 at e1ed3a69, after RG-11. They still stand for "before": RG-11
 /// reorders no floating-point operation and moved each value's expression without changing it, so the same functions on the same
-/// platform give the same bits, as the Linux pins show. From now on they guard against regressions.
+/// platform give the same bits, as the Linux pins show. From now on they guard against regressions. **Not yet retaken for RG-20**
+/// (the fit's picture is now Display P3): macOS CI gives the new values, as at RG-13 (`docs/STATUS.md`, "Waiting on the owner").
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PINNED_FITS: [u64; 4] = [
     0xdc0b_9a47_d8f3_f21d,

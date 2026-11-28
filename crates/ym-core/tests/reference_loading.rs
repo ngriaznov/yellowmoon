@@ -7,7 +7,9 @@
 
 use std::io::Cursor;
 
+use ym_color::consts::{Primaries, linalg};
 use ym_color::encode::srgb_decode;
+use ym_color::icc::DisplayTarget;
 use ym_color::icc::RgbProfile;
 use ym_core::reference::{
     ANALYSIS_LONG_EDGE_PX, MIN_SHORT_SIDE_PX, ReferenceError, ReferenceNote, ReferencePicture,
@@ -289,7 +291,8 @@ fn mean_linear(p: &ReferencePicture) -> [f64; 3] {
     m.map(|v| v / a.linear.len() as f64)
 }
 
-/// The mean of the linear sRGB of `rgb`, per channel (the expected mean of an sRGB picture).
+/// The mean of the linear **Display P3** of the sRGB picture `rgb`, per channel (the expected mean of an sRGB picture, which the
+/// loader takes into P3 by the exact sRGB-to-P3 matrix, `docs/34` section 5.9.2): the mean of linear light is the matrix of the mean.
 fn expected_mean(rgb: &[u8]) -> [f64; 3] {
     let mut m = [0.0; 3];
     for px in rgb.chunks_exact(3) {
@@ -297,7 +300,16 @@ fn expected_mean(rgb: &[u8]) -> [f64; 3] {
             m[c] += srgb_decode(f64::from(px[c]) / 255.0);
         }
     }
-    m.map(|v| v / (rgb.len() / 3) as f64)
+    let m = m.map(|v| v / (rgb.len() / 3) as f64);
+    linalg::mul_vec(&srgb_to_p3(), m)
+}
+
+/// Linear sRGB to linear Display P3, from the two primary matrices (both D65).
+fn srgb_to_p3() -> [[f64; 3]; 3] {
+    linalg::mul(
+        &Primaries::P3_D65.xyz_to_rgb(),
+        &Primaries::REC709.rgb_to_xyz(),
+    )
 }
 
 fn assert_close(a: [f64; 3], b: [f64; 3], tol: f64, what: &str) {
@@ -396,7 +408,8 @@ fn grey_pictures_read_and_say_so() {
         assert_eq!(p.notes(), &[ReferenceNote::NoColour], "{name}");
         for px in &p.analysis().linear {
             assert!(
-                px[0] == px[1] && px[1] == px[2],
+                // The sRGB-to-P3 matrix keeps the white and so the greys, to f64 rounding (a few ulps).
+                (px[0] - px[1]).abs() < 1e-14 && (px[1] - px[2]).abs() < 1e-14,
                 "{name}: a grey pixel is neutral"
             );
         }
@@ -575,9 +588,11 @@ fn p3_chart() -> Vec<u8> {
     d
 }
 
-/// What the reader says each 8-bit code of `rgb` is in linear sRGB under `profile`, averaged.
+/// What the reader says each 8-bit code of `rgb` is in linear Display P3 under `profile`, averaged.
 fn expected_under(profile: &[u8], rgb: &[u8]) -> [f64; 3] {
-    let t = RgbProfile::parse(profile).expect("reads").to_linear_srgb();
+    let t = RgbProfile::parse(profile)
+        .expect("reads")
+        .to_linear_display(DisplayTarget::DisplayP3);
     let tables = [t.table(0, 256), t.table(1, 256), t.table(2, 256)];
     let mut m = [0.0; 3];
     for px in rgb.chunks_exact(3) {

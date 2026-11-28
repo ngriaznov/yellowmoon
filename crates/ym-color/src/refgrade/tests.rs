@@ -1720,3 +1720,237 @@ fn the_clip_term_keeps_the_photo_as_its_baseline() {
     let c2 = candidate_measure(&moved, &pr.scene, &own);
     assert_eq!(clip_term(&own, &c2.m), 0.0);
 }
+
+// ---------------------------------------------------------------------------------------------
+// LabConv in Display P3 (docs/34 section 5.9.1, RG-20)
+// ---------------------------------------------------------------------------------------------
+
+/// The closed form, written out here and not read from the crate: the normalised primary matrix of the chromaticities and the white,
+/// by Cramer's rule, then CIELAB with the D65 white and Oklab (a, b) of the unclamped Rec.709 value.
+mod closed_form {
+    type M = [[f64; 3]; 3];
+
+    fn xyz_of(xy: [f64; 2]) -> [f64; 3] {
+        [xy[0] / xy[1], 1.0, (1.0 - xy[0] - xy[1]) / xy[1]]
+    }
+
+    fn det(m: &M) -> f64 {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    }
+
+    fn solve(m: &M, b: [f64; 3]) -> [f64; 3] {
+        let d = det(m);
+        let mut out = [0.0; 3];
+        for (k, o) in out.iter_mut().enumerate() {
+            let mut t = *m;
+            for r in 0..3 {
+                t[r][k] = b[r];
+            }
+            *o = det(&t) / d;
+        }
+        out
+    }
+
+    pub const WHITE: [f64; 2] = [0.3127, 0.3290];
+
+    /// RGB to XYZ for primaries `r`, `g`, `b` (xy) and the D65 white.
+    pub fn matrix(r: [f64; 2], g: [f64; 2], b: [f64; 2]) -> M {
+        let (r, g, b) = (xyz_of(r), xyz_of(g), xyz_of(b));
+        let p = [[r[0], g[0], b[0]], [r[1], g[1], b[1]], [r[2], g[2], b[2]]];
+        let s = solve(&p, xyz_of(WHITE));
+        let mut m = p;
+        for row in &mut m {
+            for (c, v) in row.iter_mut().enumerate() {
+                *v *= s[c];
+            }
+        }
+        m
+    }
+
+    pub fn p3() -> M {
+        matrix([0.680, 0.320], [0.265, 0.690], [0.150, 0.060])
+    }
+
+    pub fn rec709() -> M {
+        matrix([0.64, 0.33], [0.30, 0.60], [0.15, 0.06])
+    }
+
+    pub fn mul(m: &M, v: [f64; 3]) -> [f64; 3] {
+        let mut o = [0.0; 3];
+        for (r, x) in o.iter_mut().enumerate() {
+            *x = m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2];
+        }
+        o
+    }
+
+    pub fn lab(m: &M, rgb: [f64; 3]) -> [f64; 3] {
+        let w = xyz_of(WHITE);
+        let xyz = mul(m, rgb);
+        let f = |t: f64| {
+            if t > 216.0 / 24389.0 {
+                t.cbrt()
+            } else {
+                (24389.0 / 27.0 * t + 16.0) / 116.0
+            }
+        };
+        let (fx, fy, fz) = (f(xyz[0] / w[0]), f(xyz[1] / w[1]), f(xyz[2] / w[2]));
+        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    }
+
+    /// Oklab hue in degrees of a linear P3 colour, by way of its unclamped linear Rec.709 value.
+    pub fn oklab_hue_of_p3(rgb: [f64; 3]) -> f64 {
+        let (to_xyz, from_xyz) = (p3(), rec709());
+        let c = solve(&from_xyz, mul(&to_xyz, rgb));
+        let l = (0.412_221_470_8 * c[0] + 0.536_332_536_3 * c[1] + 0.051_445_992_9 * c[2]).cbrt();
+        let m = (0.211_903_498_2 * c[0] + 0.680_699_545_1 * c[1] + 0.107_396_956_6 * c[2]).cbrt();
+        let s = (0.088_302_461_9 * c[0] + 0.281_718_837_6 * c[1] + 0.629_978_700_5 * c[2]).cbrt();
+        let a = 1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s;
+        let b = 0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s;
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    }
+}
+
+fn near3(a: [f64; 3], b: [f64; 3], tol: f64) -> bool {
+    a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= tol)
+}
+
+#[test]
+fn lab_conv_in_display_p3_gives_the_closed_form_values() {
+    let conv = LabConv::new();
+    let p3 = closed_form::p3();
+    for rgb in [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [0.5, 0.5, 0.5],
+        [0.8, 0.3, 0.1],
+    ] {
+        let got = conv.px(rgb).lab;
+        assert!(
+            near3(got, closed_form::lab(&p3, rgb), 1e-9),
+            "{rgb:?}: {got:?}"
+        );
+    }
+    // The rounded values of the spec, a guard on the closed form itself (checked apart, in a second computation).
+    let near = |got: [f64; 3], want: [f64; 3]| near3(got, want, 0.01);
+    assert!(near(conv.px([1.0, 0.0, 0.0]).lab, [54.97, 94.09, 94.77]));
+    assert!(near(conv.px([0.0, 1.0, 0.0]).lab, [86.59, -115.28, 107.68]));
+    assert!(near(conv.px([1.0, 1.0, 1.0]).lab, [100.0, 0.0, 0.0]));
+    assert!((conv.px([0.5, 0.5, 0.5]).lab[0] - 76.07).abs() < 0.01);
+    let red = conv.px([1.0, 0.0, 0.0]);
+    let (a, b) = (red.lab[1], red.lab[2]);
+    assert!((a.hypot(b) - 133.5).abs() < 0.05);
+    assert!((b.atan2(a).to_degrees() - 45.2).abs() < 0.05);
+    // The Oklab hue is that of the colour (the unclamped Rec.709 value), 28.96 degrees for P3 red, and not the clamped one's.
+    let hue = oklab_hue(red.ok);
+    assert!((hue - 28.96).abs() < 0.005, "{hue}");
+    assert!((hue - closed_form::oklab_hue_of_p3([1.0, 0.0, 0.0])).abs() < 1e-9);
+}
+
+#[test]
+fn the_srgb_primaries_through_the_exact_matrix_measure_as_the_rec709_converter_does() {
+    let p3 = LabConv::new();
+    let rec709 = LabConv::rec709();
+    let to_p3 = linalg_mul(&inverse(&closed_form::p3()), &closed_form::rec709());
+    for rgb in [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0],
+        [0.25, 0.5, 0.75],
+    ] {
+        let a = rec709.px(rgb);
+        let b = p3.px(closed_form::mul(&to_p3, rgb));
+        assert!(
+            near3(a.lab, b.lab, 1e-9),
+            "{rgb:?}: {:?} {:?}",
+            a.lab,
+            b.lab
+        );
+        assert!((a.ok[0] - b.ok[0]).abs() < 1e-9 && (a.ok[1] - b.ok[1]).abs() < 1e-9);
+    }
+    let red = rec709.px([1.0, 0.0, 0.0]).lab;
+    assert!(near3(red, [53.24, 80.09, 67.20], 0.01), "{red:?}");
+}
+
+fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut out = [[0.0; 3]; 3];
+    for k in 0..3 {
+        let mut e = [0.0; 3];
+        e[k] = 1.0;
+        let col = closed_form_solve(m, e);
+        for r in 0..3 {
+            out[r][k] = col[r];
+        }
+    }
+    out
+}
+
+fn closed_form_solve(m: &[[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
+    // Gauss-Jordan with partial pivoting: a second method beside the closed form's Cramer rule.
+    let mut a = [[0.0; 4]; 3];
+    for r in 0..3 {
+        a[r][..3].copy_from_slice(&m[r]);
+        a[r][3] = b[r];
+    }
+    for c in 0..3 {
+        let p = (c..3)
+            .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
+            .expect("rows");
+        a.swap(c, p);
+        let d = a[c][c];
+        for v in &mut a[c] {
+            *v /= d;
+        }
+        for r in 0..3 {
+            if r != c {
+                let f = a[r][c];
+                let row = a[c];
+                for (v, w) in a[r].iter_mut().zip(row) {
+                    *v -= f * w;
+                }
+            }
+        }
+    }
+    [a[0][3], a[1][3], a[2][3]]
+}
+
+fn linalg_mul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut o = [[0.0; 3]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            o[r][c] = (0..3).map(|k| a[r][k] * b[k][c]).sum();
+        }
+    }
+    o
+}
+
+#[test]
+fn the_clamp_acts_at_p3s_limit_and_not_at_rec709s() {
+    let conv = LabConv::new();
+    // A linear P3 value of 1.2 is held at 1.0, and -0.1 at 0, as the converter's own colour.
+    assert_eq!(conv.px([1.2, 0.5, -0.1]).lab, conv.px([1.0, 0.5, 0.0]).lab);
+    assert_eq!(
+        conv.px([f64::NAN, 0.5, 0.2]).lab,
+        conv.px([0.0, 0.5, 0.2]).lab
+    );
+    // P3 red is a colour outside Rec.709 and inside P3: it is not clamped (its chroma is that of P3 red, not sRGB red).
+    let red = conv.px([1.0, 0.0, 0.0]).lab;
+    assert!(red[1].hypot(red[2]) > 130.0);
+    // Oklab is fed the unclamped Rec.709 value: its hue differs from the clamped one's (28.96 degrees, not 29.23).
+    let hue = oklab_hue(conv.px([1.0, 0.0, 0.0]).ok);
+    assert!((hue - 29.234).abs() > 0.2, "{hue}");
+}
+
+#[test]
+fn the_clip_test_reads_the_p3_codes() {
+    let conv = LabConv::new();
+    assert!(conv.px_of_codes([0.996, 0.2, 0.2]).hi);
+    assert!(!conv.px_of_codes([0.994, 0.994, 0.994]).hi);
+    assert!(conv.px_of_codes([0.2, 0.2, 1.0]).hi);
+    // P3 red's codes (1, 0, 0) clip; the same colour is not at the top of the codes in an sRGB reading of it (not tested here: the
+    // converter has one reading).
+    assert!(conv.px_of_codes([1.0, 0.0, 0.0]).hi);
+}

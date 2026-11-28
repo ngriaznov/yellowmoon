@@ -631,7 +631,8 @@ impl Renderer {
 
     /// Apple Auto's picture of a photo (`docs/19` section 3): `src` as it is (its settings, look and
     /// estimates), whole, at [`PICTURE_LONG_EDGE_PX`] on the long edge (a smaller photo is not
-    /// enlarged), from the reduced raw group as a thumbnail is, in sRGB, 8 bits, `width * height * 3`
+    /// enlarged), from the reduced raw group as a thumbnail is, in the codes of `target` (Auto reads sRGB; the Reference Grade fit
+    /// judges, and its audit renders, [`OutputTarget::DisplayP3`], `docs/34` section 5.9), 8 bits, `width * height * 3`
     /// bytes, rows top to bottom. It runs on the calling thread on whatever device this renderer has;
     /// [`AdvisorPictures`] keeps one without a device, so the picture is the CPU reference path's.
     ///
@@ -641,13 +642,14 @@ impl Renderer {
     pub fn advisor_picture(
         &self,
         src: &PhotoSource,
+        target: OutputTarget,
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
-        self.whole_picture(src, PICTURE_LONG_EDGE_PX, cancel)
+        self.whole_picture(src, PICTURE_LONG_EDGE_PX, target, cancel)
     }
 
     /// A photo of the filmstrip as a **reference** (`docs/34` section 6.4, RG-05): `src` rendered through its own current settings,
-    /// look and estimates, whole, to sRGB display codes at [`SCENE_LONG_EDGE_PX`] on the long edge (a smaller photo is not
+    /// look and estimates, whole, to Display P3 display codes (the fit's picture, `docs/34` section 5.9.2) at [`SCENE_LONG_EDGE_PX`] on the long edge (a smaller photo is not
     /// enlarged), on the CPU reference path of a renderer without a device (the path Auto's analysis picture takes), then reduced to
     /// the scene and analysis pictures. The result is a snapshot: later edits to the photo do not change it. Nothing is kept by the
     /// renderer; the photo's caches in the snapshot renderer are dropped.
@@ -668,7 +670,8 @@ impl Renderer {
             return Err(SnapshotError::Reference(ReferenceError::SamePhoto));
         }
         let renderer = self.snapshot_renderer().map_err(SnapshotError::Render)?;
-        let picture = renderer.whole_picture(src, SCENE_LONG_EDGE_PX, cancel);
+        let picture =
+            renderer.whole_picture(src, SCENE_LONG_EDGE_PX, OutputTarget::DisplayP3, cancel);
         renderer.forget(src.id);
         let picture = picture.map_err(SnapshotError::Render)?;
         ReferencePicture::from_snapshot(src.id, graded, picture.width, picture.height, &picture.rgb)
@@ -689,7 +692,12 @@ impl Renderer {
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
         let renderer = self.snapshot_renderer()?;
-        let picture = renderer.whole_picture(src, super::object::OBJECT_PICTURE_PX, cancel);
+        let picture = renderer.whole_picture(
+            src,
+            super::object::OBJECT_PICTURE_PX,
+            OutputTarget::Srgb,
+            cancel,
+        );
         renderer.forget(src.id);
         picture
     }
@@ -709,7 +717,12 @@ impl Renderer {
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
         let reference = self.object_reference()?;
-        let picture = reference.whole_picture(&object_source(src), OBJECT_PICTURE_PX, cancel);
+        let picture = reference.whole_picture(
+            &object_source(src),
+            OBJECT_PICTURE_PX,
+            OutputTarget::Srgb,
+            cancel,
+        );
         reference.forget(src.id);
         picture
     }
@@ -739,12 +752,13 @@ impl Renderer {
         Ok(picture)
     }
 
-    /// `src` as it is, whole, at `long_edge` px on the long edge at most, in sRGB, 8 bits (see
+    /// `src` as it is, whole, at `long_edge` px on the long edge at most, in the codes of `target`, 8 bits (see
     /// [`Renderer::advisor_picture`]).
     fn whole_picture(
         &self,
         src: &PhotoSource,
         long_edge: usize,
+        target: OutputTarget,
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
         let mut job = Job::new(self, src, cancel)?.with_gpu_priority(Priority::Thumbnail);
@@ -760,7 +774,7 @@ impl Renderer {
                 0.0,
             ),
             k: thumbnail_scale(image, long_edge),
-            target: OutputTarget::Srgb,
+            target,
             before: false,
             coarse_only: false,
             cache: false,
@@ -1378,7 +1392,9 @@ impl AdvisorPictures {
             capture_method: super::raw::DEFAULT_CAPTURE_METHOD,
             before_view: false,
         };
-        let picture = self.renderer.advisor_picture(&src, &CancelToken::new());
+        let picture = self
+            .renderer
+            .advisor_picture(&src, OutputTarget::Srgb, &CancelToken::new());
         // One picture per photo: nothing of it is worth keeping.
         self.renderer.forget(input.id);
         picture

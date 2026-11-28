@@ -347,7 +347,7 @@ pub fn stages(opts: &StageOpts) -> Result<()> {
                 .map_err(|e| anyhow!("{e}"))?;
             let real = core
                 .renderer
-                .advisor_picture(&src, &cancel)
+                .advisor_picture(&src, ym_color::display::OutputTarget::DisplayP3, &cancel)
                 .map_err(|e| anyhow!("{e}"))?;
             let mut rm = [0.0f64; 3];
             for c in real.rgb.chunks_exact(3) {

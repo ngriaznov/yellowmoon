@@ -25,7 +25,7 @@
 use moxcms::{ColorProfile, Layout, TransformOptions};
 use ym_color::consts::{Primaries, Vec3};
 use ym_color::encode::srgb_encode;
-use ym_color::icc::{Curve, IccError, RgbProfile, ToLinearSrgb};
+use ym_color::icc::{Curve, DisplayTarget, IccError, RgbProfile, ToLinearDisplay};
 use ym_export::ColorSpace;
 use ym_export::icc::{FixtureCurve, FixtureLayout, colorants_d50, fixture_profile, profile};
 
@@ -345,7 +345,7 @@ fn the_conversion_is_the_same_bits_every_time() {
         let from_profile = RgbProfile::parse(profile(space))
             .expect("reads")
             .to_linear_srgb();
-        let from_cicp = ToLinearSrgb::from_cicp(cicp).expect("handled");
+        let from_cicp = ToLinearDisplay::from_cicp(cicp, DisplayTarget::Srgb).expect("handled");
         let (a, b) = (
             from_profile.matrix().expect("m"),
             from_cicp.matrix().expect("m"),

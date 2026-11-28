@@ -33,6 +33,12 @@ use super::thumbs::{thumbnail_scale, thumbnail_size};
 use crate::reference_fit::apply_numbers;
 use crate::settings::{NodeKind, ReferenceGradeNode};
 
+/// The output target the Reference Grade fit renders and judges in: Display P3, **fixed**, whatever the viewport's display or the
+/// export's space, so that `ym` and the app fit the same numbers and the fit sees the picture the Mac viewport shows (`docs/34`
+/// section 5.9). Every picture of the fit (the photo, the moved photo, every candidate, the coverage counts) is made at it, and
+/// [`LabConv::new`] measures it.
+pub const FIT_TARGET: OutputTarget = OutputTarget::DisplayP3;
+
 /// The soft masks of the seven elements over the analysis picture, for the elements that cover enough of it (`None`: no mask).
 #[derive(Debug, Clone)]
 pub struct FitMasks {
@@ -65,7 +71,7 @@ pub struct FitPhoto {
     pub width: usize,
     /// Its height.
     pub height: usize,
-    /// The chain of the photo's own settings for the sRGB display codes, with the node under fit at a placeholder (every candidate
+    /// The chain of the photo's own settings for the Display P3 display codes ([`FIT_TARGET`]), with the node under fit at a placeholder (every candidate
     /// replaces it).
     pub chain: ColorChain,
     /// The node under fit.
@@ -239,7 +245,7 @@ impl Renderer {
                 0.0,
             ),
             k: thumbnail_scale(image, ANALYSIS_LONG_EDGE_PX),
-            target: OutputTarget::Srgb,
+            target: FIT_TARGET,
             before: false,
             coarse_only: false,
             cache: false,
@@ -248,7 +254,7 @@ impl Renderer {
             dither_origin: (0, 0),
             output: super::frame::FrameOutput::Host,
         };
-        let grade = job.grade(OutputTarget::Srgb, false)?;
+        let grade = job.grade(FIT_TARGET, false)?;
         let view = sample_view_routed(&mut job, &spec)?;
         if cancel.is_cancelled() {
             return Err(RenderError::Cancelled);
