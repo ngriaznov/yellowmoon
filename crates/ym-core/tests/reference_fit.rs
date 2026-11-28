@@ -900,16 +900,16 @@ const PINNED_FITS: [u64; 4] = [
     0xd2d8_e9c6_a099_92bb,
 ];
 
-/// The same pins on macOS aarch64: recorded by CI run 45888389844 at e1ed3a69, after RG-11. They still stand for "before": RG-11
-/// reorders no floating-point operation and moved each value's expression without changing it, so the same functions on the same
-/// platform give the same bits, as the Linux pins show. From now on they guard against regressions. **Not yet retaken for RG-20**
-/// (the fit's picture is now Display P3): macOS CI gives the new values, as at RG-13 (`docs/STATUS.md`, "Waiting on the owner").
+/// The same pins on macOS aarch64: **retaken at RG-20** by CI run 46165437615 at e8bbd6fc, because the fit judges in Display P3 and
+/// every candidate's picture changed. The old values, recorded by CI run 45888389844 at e1ed3a69 after RG-11, were
+/// `dc0b9a47d8f3f21d`, `08d301385763dc11` twice and `2d11551f21a131e9`. The fourth pin (own fields) equals the Linux one: that fit
+/// reaches the same bits on both platforms. The others differ from Linux in the last bits of `ln`, `exp`, `cbrt` and the like.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PINNED_FITS: [u64; 4] = [
-    0xdc0b_9a47_d8f3_f21d,
-    0x08d3_0138_5763_dc11,
-    0x08d3_0138_5763_dc11,
-    0x2d11_551f_21a1_31e9,
+    0xd47d_52ff_4be6_4f87,
+    0x0d42_1f45_d9b4_901e,
+    0x0d42_1f45_d9b4_901e,
+    0xd2d8_e9c6_a099_92bb,
 ];
 
 /// No pins are recorded for other targets; the test is ignored there.
