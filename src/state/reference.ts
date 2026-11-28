@@ -17,6 +17,7 @@ export const REFERENCE_TEXT = {
   alreadyClose: "The photo is already close to the reference. Nothing was changed.",
   edited: "Edited by hand since the fit. Fit again to start over.",
   lookChanged: "The look changed since the fit. Fit again to match it with the new look.",
+  brightnessChanged: "Match brightness changed. Fit again to apply it.",
   valuesKept: "The values are kept. Choose a reference to fit again.",
   // The notes under the status.
   spatialAfter: "Nodes after this one that blur or add film aren't part of the fit.",
@@ -25,6 +26,8 @@ export const REFERENCE_TEXT = {
   profileUnreadable: "The picture's colour profile couldn't be read, so it is taken as sRGB.",
   noColour: "This picture has no colour. The photo will be matched in black and white.",
   noSkin: "No skin was found, so Skin protection did nothing.",
+  brighter: "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops.",
+  darker: "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops.",
   // The errors, shown in the card as a notice with the text and no code.
   unreadable: "This file can't be read. It may be damaged. Choose another picture.",
   unsupported: "Yellowmoon reads JPEG, PNG and TIFF pictures. Save this one as one of those, then choose it again.",
@@ -37,6 +40,7 @@ export const REFERENCE_TEXT = {
   // The card's own lines and controls.
   chooseFirst: "Choose a reference first.",
   strengthLine: "Scales the fitted values. The tabs show them before Strength.",
+  brightnessLine: "Moves the photo's brightness toward the reference's, up to 1.5 stops. Applies at the next fit.",
   skinLine: "Keeps skin tones from drifting. Applies at the next fit.",
   noReferenceName: "No reference",
   chooserHint: "Click a photo in the strip. Esc cancels.",
@@ -50,6 +54,8 @@ const NOTE_ORDER: readonly string[] = [
   REFERENCE_TEXT.profileUnreadable,
   REFERENCE_TEXT.noColour,
   REFERENCE_TEXT.noSkin,
+  REFERENCE_TEXT.brighter,
+  REFERENCE_TEXT.darker,
   REFERENCE_TEXT.spatialAfter,
   REFERENCE_TEXT.sceneMissingNote,
 ];
@@ -64,6 +70,8 @@ export interface FitResult {
   look: string;
   /** The fitted fields as the fit left them ({@link fittedKey}); a different one now is a hand edit. */
   fitted: string;
+  /** The node's Match brightness (percent) when the fit started: it is read by the next fit only, so a different value now makes the fit stale. */
+  brightness: number;
   /** The notes the fit made (the reference's own and "No skin was found…"). */
   notes: string[];
   /** The six elements' shares of the photo (`found`), 0 to 1. */
@@ -113,7 +121,7 @@ export function hasElementGrades(item: ReferenceGradeItem): boolean {
 }
 
 /** Why the fit has gone stale or been left by hand: what the status line says about the card, besides the text. */
-export type ReferenceStatus = "none" | "ready" | "running" | "fitted" | "already_close" | "edited" | "look_changed" | "values_kept";
+export type ReferenceStatus = "none" | "ready" | "running" | "fitted" | "already_close" | "edited" | "look_changed" | "brightness_changed" | "values_kept";
 
 /** The state of a card and its status line, one at a time (`docs/34` §9.3). */
 export function referenceStatus(card: ReferenceCard | undefined, item: ReferenceGradeItem, settings: DevelopSettings): { state: ReferenceStatus; text: string } {
@@ -127,6 +135,8 @@ export function referenceStatus(card: ReferenceCard | undefined, item: Reference
   if (!c.result) return { state: "ready", text: REFERENCE_TEXT.pressFit };
   // A look that is not the one the fit was made under is the stale state and has the accent; a hand edit does not (`docs/34` §2.2, §3.3).
   if (c.result.look !== lookKey(settings)) return { state: "look_changed", text: REFERENCE_TEXT.lookChanged };
+  // Match brightness is an input of the next fit like Skin protection, but it is the one whose value the page keeps: it says when it has moved since the fit.
+  if (c.result.brightness !== item.match_brightness) return { state: "brightness_changed", text: REFERENCE_TEXT.brightnessChanged };
   if (c.result.fitted !== fittedKey(item)) return { state: "edited", text: REFERENCE_TEXT.edited };
   return c.result.status === "already_close"
     ? { state: "already_close", text: REFERENCE_TEXT.alreadyClose }

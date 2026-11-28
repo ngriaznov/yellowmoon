@@ -574,7 +574,7 @@ This is a property of the search, not of any photo. It cost the POC about five t
 - **Progress and Cancel.** The fit reports where it is: the scene (segmenter and skin for the photo and the reference, once each and then kept), then "Fitting… 1 of 3", 2 of 3, 3 of 3 and the stage within it. **The two independent searches run side by side (RG-11), so the line counts the stages of both together**: the n-th stage started (of 18) is stage n mod 6 of the (n div 6 + 1)-th third. It never goes back, ends at "3 of 3", and is told from either search, one call at a time. Cancel is checked between candidates, takes effect within a fraction of a second, and **changes nothing**.
 - **Time: several seconds on a Mac with all cores is accepted** (the owner, 2026-11-25). The POC measured **about 30 s per fit on one Linux thread** for round 15 and about 6 s for the single search of rounds 11 to 14 (§16.7); those are Linux, single-thread figures and not Mac figures. The segmenter's cost is an estimate (§4b.1). RG-11 is the speed task and RG-H3 the owner's timing. The order of remedies, the quality gate re-run after each: evaluate the candidates across all cores (the two independent searches in parallel, and the pixels of a candidate across chunks), cheaper chain steps for the candidate, the scene cached per photo and per reference, and only then fewer evaluations.
 
-### 5.8 Match brightness (RG-15 planned; RG-16 built; RG-17, RG-18 planned)
+### 5.8 Match brightness (RG-15 planned; RG-16 and RG-17 built; RG-18 planned)
 
 **Why.** The fit keeps the photo's own middle brightness (`T.p50` is the photo's median, §4b.5) and moves only its floor, ceiling and contrast toward the reference's; under a key mismatch (§4b.5) it also drops the reference's exposure relationships. That is right when the reference's brightness is its scene (a night still must not darken a beach), and wrong when the person wants the reference's brightness too: a dark overcast photo fitted to a sunny still stays dark, and a bright photo fitted to a dusk still stays bright (the owner, 2026-11-28, on 0.2.5-beta.2). **The owner, 2026-11-28: "Yes, plan the Match brightness slider".** **The plan and its defaults approved, 2026-11-28 (RG-H5): "defaults for brightness are confirmed".**
 
@@ -591,7 +591,7 @@ This is a property of the search, not of any photo. It cost the POC about five t
 
 **What it is not.** Not a second exposure control: the Light tab's Exposure and Main's stay the person's. Not live: the brightness is part of the fit (its walls keep the move from clipping and from turning colours), so a new value needs Fit again, which takes a couple of seconds on a Mac (the owner, 2026-11-28). Not a change of the network file: the move is made outside it, on its inputs, as RG-13 clamps its outputs.
 
-**Notes and `ym`.** After a fit whose gap was held at ±1.5 stops, a note: "The reference is more than 1.5 stops brighter, so the photo was brightened by 1.5 stops." (or "darker … darkened"); §9.3. `ym render --reference … --reference-brightness <0–100>` sets the field; `--json`'s `reference` object gains `brightness: { percent, moved_ev, limited }` (§8).
+**Notes and `ym`.** After a fit whose gap was held at ±1.5 stops, a note: "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops." (or "darker …"); §9.3. `ym render --reference … --reference-brightness <0–100>` sets the field; `--json`'s `reference` object gains `brightness: { percent, moved_ev, limited }` (§8).
 
 **As built (RG-16).** `ym_color::refgrade::brightness` (the pure part: `luminance_of_lstar`, `Gap`, `asked_ev`, `solve_shift`, `BrightnessMove`), `measure::median_lightness`, `Fixed::with_moved_photo` and `objective::clip_shares`, and in `ym-core` `ChainCandidates::render_shifted` and `move_photo` in `reference_fit.rs`; `fit_node` runs it only when `match_brightness` is above 0.
 - **The field.** A number held to 0 to 100 like Strength (not an integer in the file; the panel's slider will step by 1). Clamped and reported by path (`nodes.<n>.match_brightness`), a non-finite value is `NotFinite`; the patch field `match_brightness`, `SettingsField::MatchBrightness` (a field of the Grade stage group, like Skin protection), Reset to 0, Copy and Paste, presets, albums and the schema all carry it; it is **not** in the render key (it changes no pixel).
@@ -712,7 +712,7 @@ One card, **Reference**:
 2. **Choose reference…** (a button that opens a menu): **Image file…** (the system open dialog, JPEG, PNG and TIFF) and **Photo in the strip** (the filmstrip becomes a chooser, like Pick colour: "Click a photo in the strip. Esc cancels."; the photo being graded and the unready ones are disabled, §6.4).
 3. **Fit** (glasscn button; "Fit again" after a fit). Disabled without a reference, with the tooltip "Choose a reference first." While fitting it shows a **progress bar** with the step ("Finding what is in the pictures…", then "Fitting… 1 of 3", 2 of 3, 3 of 3) and a **Cancel** (Esc); a cancel changes nothing.
 4. **Strength** (glasscn slider, 0 to 100 %, a number field, Reset at 100). A line under it: "Scales the fitted values. The tabs show them before Strength."
-5. **Match brightness** (planned, RG-17; glasscn slider, 0 to 100 %, a number field, Reset at 0), between Strength and Skin protection, with the line "Moves the photo's brightness toward the reference's, up to 1.5 stops. Applies at the next fit." (§5.8).
+5. **Match brightness** (built, RG-17; glasscn slider, 0 to 100 %, a number field, Reset at 0), between Strength and Skin protection, with the line "Moves the photo's brightness toward the reference's, up to 1.5 stops. Applies at the next fit." (§5.8).
 6. **Skin protection** (glasscn switch, on) with the line "Keeps skin tones from drifting. Applies at the next fit."
 7. **The status line** (a muted `RowNote` in a `role="status"` group, so a screen reader hears it change), and, below it, the notes (§9.3).
 
@@ -732,12 +732,12 @@ The head's line stays "Reference Grade", "Bypassed", "Not connected". **Reset th
 | nothing to change | "The photo is already close to the reference. Nothing was changed." |
 | edited since the fit | "Edited by hand since the fit. Fit again to start over." |
 | **look changed since the fit** | "The look changed since the fit. Fit again to match it with the new look." |
-| Match brightness changed since the fit (planned, RG-17) | "Match brightness changed. Fit again to apply it." |
+| **Match brightness changed since the fit** (built, RG-17) | "Match brightness changed. Fit again to apply it." |
 | values, no reference (after a restart, a paste or a preset) | "The values are kept. Choose a reference to fit again." |
 | spatial nodes after the node | "Nodes after this one that blur or add film aren't part of the fit." (a note) |
 | element grades, the scene model missing | "The scene model is missing from this install, so element grades aren't applied. Reinstall Yellowmoon." (a note) |
 
-**Notes** (under the status, as `RowNote`s, only when they apply): "Black bars were removed from the reference." · "The picture's colour profile couldn't be read, so it is taken as sRGB." · "This picture has no colour. The photo will be matched in black and white." · "No skin was found, so Skin protection did nothing." · (planned, RG-17) "The reference is more than 1.5 stops brighter, so the photo was brightened by 1.5 stops." and "The reference is more than 1.5 stops darker, so the photo was darkened by 1.5 stops."
+**Notes** (under the status, as `RowNote`s, only when they apply): "Black bars were removed from the reference." · "The picture's colour profile couldn't be read, so it is taken as sRGB." · "This picture has no colour. The photo will be matched in black and white." · "No skin was found, so Skin protection did nothing." · (built, RG-17) "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops." and "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops."
 
 **Errors**, shown in the card as a notice with the text and no code, and the same text after "The reference can't be used:" in `ym`:
 
@@ -753,6 +753,13 @@ The head's line stays "Reference Grade", "Bypassed", "Not connected". **Reset th
 | the scene model is missing (Fit) | "The scene model is missing from this install. Reinstall Yellowmoon." |
 
 Strings are in `src/` with the rest of the copy; no exclamation marks. A test pins each text.
+
+**As built (RG-17).** The slider is `ReferenceTab.tsx`'s second `Slider` (label "Match brightness", 0 to 100 in steps of 1, `formats.percent`, Reset at 0), with its line `REFERENCE_TEXT.brightnessLine`; the strings are `REFERENCE_TEXT.brightnessChanged`, `brighter` and `darker`.
+- **The status.** Skin protection keeps no memory of its value at the fit, so the page had nothing to copy; `FitResult.brightness` is new and holds the node's `match_brightness` as the fit started (the page reads it before it asks the core). `referenceStatus` answers `brightness_changed` when the node's value is not that number: after the look check and before the hand-edit check (it is the sentence that says what Fit will do), with the Fit button as for a hand edit ("Fit again", not prominent, no accent). Put back to the fit's value, the line goes. Skin protection still says nothing.
+- **The notes are the core's.** Fit notes are made in `ym-core` (`notes: Vec<String>`, the reference's own after them), so these two are too: `reference_fit::brightness_note(&BrightnessMove)` answers the brighter sentence when `limited` and `gap_ev > 0`, the darker when `limited` and `gap_ev < 0`, else none, and `Core::reference_fit` puts it between the fit's own notes and the reference's. `FitReport.notes` (app) and `FitOutcome.notes` (`ym`) therefore carry it; the wire and `bindings.ts` did not change. The page sorts the notes it knows (`NOTE_ORDER`: the reference's own, then these, then the graph's and the install's).
+- **Why the wording changed.** The first wording ("…so the photo was brightened by 1.5 stops") named a 1.5-stop move, which only happens at 100 %: `limited` says the gap was held, not how much of it was asked for, and at 10 % the move is a tenth of it. The sentences now say what is true at any slider value: the reference is more than 1.5 stops brighter (or darker), and Match brightness moves the photo by at most 1.5 stops.
+- **The card's label column.** Every slider of the card (`.ym-ref [data-slider]`) has a 118 px label column, as the Face tab's has 132 px, so "Match brightness" sits on one line and Strength's track starts at the same x. The panel is 400 px wide at every window size (`--panel-w`; the window's minimum is 1180 px).
+- **The mock.** `fitReference` reads the node's `match_brightness` as the fit starts; above 0, a reference whose file name has `bright` (or `dark`) in it is held at +1.5 (or -1.5) stops and the fit's notes carry the sentence; at 0, or with any other name, there is none (`src/fixtures/reference.ts`, `brightnessNotes`).
 
 ### 9.4 The Hue tab
 

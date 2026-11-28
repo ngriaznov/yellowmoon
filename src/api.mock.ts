@@ -183,7 +183,7 @@ import {
 } from "./state/settingsGraph";
 import type { BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem, ReferenceGradeItem } from "./state/settingsGraph";
 import { bytesToUrl } from "./state/photo";
-import { fixedFitPatch, MOCK_FIT_STEP_MS, MOCK_REFERENCE_TEXT, MOCK_SHARES, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
+import { brightnessNotes, fixedFitPatch, MOCK_FIT_STEP_MS, MOCK_REFERENCE_TEXT, MOCK_SHARES, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
 
 // ---------------------------------------------------------------------------
 // Fixture constants
@@ -3954,6 +3954,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         if (nodeOf(rec.settings, nodeId)?.kind !== "reference_grade") fail("render", `Node ${nodeId} is not a Reference Grade node.`);
         const key = `${photoId}:${nodeId}`;
         if (!references.has(key)) fail("render", MOCK_REFERENCE_TEXT.noReference);
+        // The slider's value is read as the fit starts (the core's `fit_node`); the note is the fit's, ahead of the reference's own.
+        const held = references.get(key);
+        const item = nodeOf(rec.settings, nodeId);
+        const notes = [...brightnessNotes(held?.label ?? "", item?.kind === "reference_grade" ? item.match_brightness : 0), ...(held?.notes ?? [])];
         return new Promise<FitReport>((resolve) => {
           const progress = (step: "scene" | "search", search: number): void =>
             emit("fit_progress", { photo_id: photoId, node_id: nodeId, step, search, of: 3, fraction: step === "scene" ? 0.05 : search / 3 - 0.1 });
@@ -3973,7 +3977,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
               photo_id: photoId,
               node_id: nodeId,
               status: "fitted",
-              notes: references.get(key)?.notes ?? [],
+              notes,
               skin_found: true,
               shares: MOCK_SHARES.map((e) => ({ ...e })),
               settings: resolveSettings(photoId, rec.settings, estimates()),

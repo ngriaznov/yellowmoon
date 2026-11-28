@@ -19,6 +19,8 @@ export const MOCK_REFERENCE_TEXT = {
   profileUnreadable: "The picture's colour profile couldn't be read, so it is taken as sRGB.",
   noColour: "This picture has no colour. The photo will be matched in black and white.",
   noSkin: "No skin was found, so Skin protection did nothing.",
+  brighter: "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops.",
+  darker: "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops.",
 } as const;
 
 /** What a file name asks of the mock, as the file's content would of the core: an error, or notes. (`~/Pictures/harbour-dusk.jpg` asks for nothing.) */
@@ -34,6 +36,19 @@ export function referenceFileOutcome(path: string): { error: string } | { notes:
   const grey = name.includes("grey") || name.includes("gray");
   if (grey) notes.push(MOCK_REFERENCE_TEXT.noColour);
   return { notes, grey };
+}
+
+/**
+ * What Match brightness does in the mock's fit, as the core's does (`docs/34` §5.8): above 0 percent, a reference whose name says it is `bright` is
+ * more than 1.5 stops brighter than the photo and one that says `dark` is more than 1.5 stops darker, so the gap is held and the fit makes the note;
+ * at 0 percent, or for any other name, there is none.
+ */
+export function brightnessNotes(label: string, percent: number): string[] {
+  if (!(percent > 0)) return [];
+  const name = label.toLowerCase();
+  if (name.includes("bright")) return [MOCK_REFERENCE_TEXT.brighter];
+  if (name.includes("dark")) return [MOCK_REFERENCE_TEXT.darker];
+  return [];
 }
 
 /** The name the card shows under a reference's picture: the file's name. */

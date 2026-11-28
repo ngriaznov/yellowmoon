@@ -100,6 +100,8 @@ describe("the Reference tab with no reference", () => {
     expect(fitButton()).toHaveTextContent("Fit");
     expect(screen.getByRole("textbox", { name: "Strength value" })).toHaveValue("100%");
     expect(within(tools()).getByRole("switch", { name: "Skin protection" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Match brightness value" })).toHaveValue("0%");
+    expect(within(tools()).getByText(REFERENCE_TEXT.brightnessLine)).toBeInTheDocument();
     expect(within(tools()).getByText(REFERENCE_TEXT.strengthLine)).toBeInTheDocument();
     expect(within(tools()).getByText(REFERENCE_TEXT.skinLine)).toBeInTheDocument();
     expect(statusGroup()).toHaveTextContent("Choose a picture to match.");
@@ -335,6 +337,68 @@ describe("Strength and Skin protection", () => {
     expect(node().hue_curves.hue_vs_sat).toEqual([]);
     await h!.user.keyboard("{Meta>}z{/Meta}");
     await waitFor(() => expect(node().strength).toBe(30));
+  });
+});
+
+describe("Match brightness", () => {
+  it("is a slider between Strength and Skin protection, 0 to 100 % by 1, that sends the node's match_brightness and has a Reset above 0", async () => {
+    const spy = await setup();
+    const at = (name: string, role: "slider" | "switch"): HTMLElement => within(tools()).getByRole(role, { name });
+    expect(at("Strength", "slider").compareDocumentPosition(at("Match brightness", "slider")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(at("Match brightness", "slider").compareDocumentPosition(at("Skin protection", "switch")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const slider = within(tools()).getByRole("slider", { name: "Match brightness" });
+    expect([slider.getAttribute("aria-valuemin"), slider.getAttribute("aria-valuemax"), slider.getAttribute("aria-valuenow")]).toEqual(["0", "100", "0"]);
+    expect(within(tools()).queryByRole("button", { name: "Reset Match brightness" })).toBeNull();
+    const box = screen.getByRole("textbox", { name: "Match brightness value" });
+    await h!.user.click(box);
+    await h!.user.clear(box);
+    await h!.user.type(box, "60{Enter}");
+    await waitFor(() => expect(node().match_brightness).toBe(60));
+    expect(patches(spy).at(-1)).toEqual({ nodes: { "2": { match_brightness: 60 } } });
+    await h!.user.click(await within(tools()).findByRole("button", { name: "Reset Match brightness" }));
+    await waitFor(() => expect(node().match_brightness).toBe(0));
+  });
+
+  it("says so in the status line when it moved since the fit, and stops saying so when it is put back", async () => {
+    await setup(WITH_MATCH({ match_brightness: 30 }));
+    await chooseFile("~/Pictures/harbour-dusk.jpg");
+    await waitFor(() => expect(statusGroup()).toHaveTextContent(REFERENCE_TEXT.pressFit));
+    await h!.user.click(fitButton());
+    await waitFor(() => expect(statusGroup()).toHaveTextContent("Fitted to the reference."), { timeout: 10_000 });
+    expect(cardOf()?.result?.brightness).toBe(30);
+    const box = screen.getByRole("textbox", { name: "Match brightness value" });
+    await h!.user.click(box);
+    await h!.user.clear(box);
+    await h!.user.type(box, "70{Enter}");
+    await waitFor(() => expect(statusGroup()).toHaveTextContent("Match brightness changed. Fit again to apply it."));
+    expect(statusGroup()).toHaveAttribute("data-state", "brightness_changed");
+    expect(fitButton()).toHaveTextContent("Fit again");
+    await h!.user.click(box);
+    await h!.user.clear(box);
+    await h!.user.type(box, "30{Enter}");
+    await waitFor(() => expect(statusGroup()).toHaveTextContent("Fitted to the reference."));
+    expect(statusGroup()).not.toHaveTextContent("Match brightness changed");
+  });
+
+  it.each([
+    { file: "sunny-bright.jpg", shown: REFERENCE_TEXT.brighter, other: REFERENCE_TEXT.darker },
+    { file: "dusk-dark.jpg", shown: REFERENCE_TEXT.darker, other: REFERENCE_TEXT.brighter },
+  ])("a fit at 50 % against $file that held the gap shows its note, and only that one", async ({ file, shown, other }) => {
+    await setup(WITH_MATCH({ match_brightness: 50 }));
+    await chooseFile(`~/Pictures/${file}`);
+    await waitFor(() => expect(statusGroup()).toHaveTextContent(REFERENCE_TEXT.pressFit));
+    await h!.user.click(fitButton());
+    await waitFor(() => expect(within(statusGroup()).getByRole("note")).toHaveTextContent(shown), { timeout: 10_000 });
+    expect(statusGroup()).not.toHaveTextContent(other);
+  });
+
+  it("makes no note at 0 %: the same reference, the same fit, no brightness sentence", async () => {
+    await setup();
+    await chooseFile("~/Pictures/sunny-bright.jpg");
+    await waitFor(() => expect(statusGroup()).toHaveTextContent(REFERENCE_TEXT.pressFit));
+    await h!.user.click(fitButton());
+    await waitFor(() => expect(statusGroup()).toHaveTextContent("Fitted to the reference."), { timeout: 10_000 });
+    expect(within(statusGroup()).queryAllByRole("note")).toEqual([]);
   });
 });
 

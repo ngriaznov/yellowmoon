@@ -190,6 +190,20 @@ impl ChainCandidates<'_> {
     }
 }
 
+/// The note a fit makes when Match brightness held the gap at 1.5 stops (`docs/34` section 9.3): the sentence for a reference that is more
+/// than 1.5 stops brighter or darker than the photo, by the sign of the held gap. `None` when the gap was not held.
+#[must_use]
+pub fn brightness_note(brightness: &BrightnessMove) -> Option<&'static str> {
+    if !brightness.limited {
+        return None;
+    }
+    Some(if brightness.gap_ev > 0.0 {
+        "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops."
+    } else {
+        "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops."
+    })
+}
+
 /// Match brightness's moved photo `P'` (`docs/34` section 5.8): the gap between the reference's and the photo's median, the move
 /// `b * g` it asks for, the exposure shift that makes the photo's displayed median luminance move by it (a deterministic bisection
 /// over the sample, [`ym_color::refgrade::brightness::solve_shift`]) and the sample rendered with that shift at the node's identity.
@@ -909,6 +923,7 @@ impl Core {
         let applied = SettingsPatch::between(&now, &patch_settings);
         let undo = SettingsPatch::between(&patch_settings, &now);
         self.update_settings(photo, &applied)?;
+        notes.extend(brightness_note(&brightness).map(str::to_owned));
         notes.extend(info_of(&held).notes);
         let status = if result.identity {
             FitStatus::AlreadyClose

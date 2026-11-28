@@ -120,6 +120,25 @@ describe("the fit", () => {
     expect((await api.getSettings(1)).settings).toEqual(report.settings.settings);
   });
 
+  it("makes the note of Match brightness when it held the gap, by the reference's name and only above 0 %", async () => {
+    const fitOf = async (path: string, percent: number): Promise<string[]> => {
+      await api.updateSettings(1, { nodes: { "2": { match_brightness: percent } } });
+      api.queueChoice("reference", path);
+      await api.referenceChooseFile(1, 2);
+      const running = api.fitReference(1, 2);
+      await vi.advanceTimersByTimeAsync(10_000);
+      return (await running).notes;
+    };
+    const brighter = "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops.";
+    const darker = "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops.";
+    expect(await fitOf("~/Pictures/sunny-bright.jpg", 50)).toEqual([brighter]);
+    expect(await fitOf("~/Pictures/dusk-dark.jpg", 100)).toEqual([darker]);
+    expect(await fitOf("~/Pictures/sunny-bright.jpg", 0)).toEqual([]);
+    expect(await fitOf("~/Pictures/harbour-dusk.jpg", 50)).toEqual([]);
+    // The fit's note comes ahead of the reference's own.
+    expect(await fitOf("~/Pictures/bright-bars.jpg", 50)).toEqual([brighter, "Black bars were removed from the reference."]);
+  });
+
   it("is the same fit every time, whatever the reference", async () => {
     await api.referenceChooseFile(1, 2);
     const first = api.fitReference(1, 2);

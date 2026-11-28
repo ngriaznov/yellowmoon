@@ -1081,6 +1081,28 @@ fn a_photo_a_stop_over_goes_monotonically_down_to_the_reference() {
     check_even_slider(gap, &moves);
 }
 
+const BRIGHTER_NOTE: &str = "The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops.";
+const DARKER_NOTE: &str = "The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops.";
+
+/// The note is made only when the gap was held, and says brighter or darker by the gap's sign; at 0 percent there is none.
+#[test]
+fn the_brightness_note_follows_the_held_gap() {
+    use ym_color::refgrade::brightness::BrightnessMove;
+    use ym_core::reference_fit::brightness_note;
+    let held = |gap_ev: f64, limited: bool| BrightnessMove {
+        percent: 100.0,
+        gap_ev,
+        asked_ev: gap_ev,
+        shift_ev: 0.0,
+        moved_ev: gap_ev,
+        limited,
+    };
+    assert_eq!(brightness_note(&held(1.5, true)), Some(BRIGHTER_NOTE));
+    assert_eq!(brightness_note(&held(-1.5, true)), Some(DARKER_NOTE));
+    assert_eq!(brightness_note(&held(1.2, false)), None);
+    assert_eq!(brightness_note(&BrightnessMove::none()), None);
+}
+
 /// Row (2): the gap is held at 1.5 stops, and the report says so.
 #[test]
 fn a_gap_over_one_and_a_half_stops_is_held_and_reported() {
@@ -1091,11 +1113,24 @@ fn a_gap_over_one_and_a_half_stops_is_held_and_reported() {
     assert!(b.limited, "{b:?}");
     assert!((b.gap_ev - 1.5).abs() < 1e-12 && (b.asked_ev - 1.5).abs() < 1e-12);
     assert!((b.moved_ev - 1.5).abs() < 0.01, "{b:?}");
+    // The note of docs/34 section 9.3, by the sign of the gap.
+    assert!(
+        out.notes.iter().any(|n| n == BRIGHTER_NOTE),
+        "{:?}",
+        out.notes
+    );
+    assert!(!out.notes.iter().any(|n| n == DARKER_NOTE));
     // The other way: a bright photo and a dark reference.
     let (r, _) = dark_photo_rig(-3.5, 0.0);
     let (out, _) = fit_at(&r, 50.0);
     let b = out.brightness;
     assert!(b.limited && (b.gap_ev + 1.5).abs() < 1e-12, "{b:?}");
+    assert!(
+        out.notes.iter().any(|n| n == DARKER_NOTE),
+        "{:?}",
+        out.notes
+    );
+    assert!(!out.notes.iter().any(|n| n == BRIGHTER_NOTE));
     assert!(
         (b.asked_ev + 0.75).abs() < 1e-12 && (b.moved_ev + 0.75).abs() < 0.01,
         "{b:?}"

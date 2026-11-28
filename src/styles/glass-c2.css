@@ -2896,7 +2896,14 @@ html[data-glass="off"] *::after {
   line-height: 1.4;
   color: var(--glass-label-secondary);
 }
+/* One label column for every slider of the card, wide enough for "Match brightness" (about 108 px), so their tracks start at the same x. */
+.ym-ref [data-slider] {
+  grid-template-columns: 118px minmax(0, 1fr) 72px 40px;
+}
 .ym-ref__strength {
+  margin-top: 2px;
+}
+.ym-ref__brightness {
   margin-top: 2px;
 }
 .ym-ref__skin {

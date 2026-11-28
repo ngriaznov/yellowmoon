@@ -36,7 +36,7 @@ const FITTED = { hue_curves: { hue_vs_hue: [{ hue_deg: 120, value: 12 }] }, elem
 
 /** The card of a node that was fitted under `settings`, as the store writes it. */
 function fittedCard(settings: DevelopSettings, status: "fitted" | "already_close" = "fitted", notes: string[] = []): ReferenceCard {
-  return { ...EMPTY_CARD, info: INFO, result: { status, look: lookKey(settings), fitted: fittedKey(matchOf(settings)), notes, shares: [] } };
+  return { ...EMPTY_CARD, info: INFO, result: { status, look: lookKey(settings), fitted: fittedKey(matchOf(settings)), brightness: matchOf(settings).match_brightness, notes, shares: [] } };
 }
 
 describe("the copy of docs/34 §9.3, character for character", () => {
@@ -49,6 +49,7 @@ describe("the copy of docs/34 §9.3, character for character", () => {
     expect(REFERENCE_TEXT.edited).toBe("Edited by hand since the fit. Fit again to start over.");
     expect(REFERENCE_TEXT.lookChanged).toBe("The look changed since the fit. Fit again to match it with the new look.");
     expect(REFERENCE_TEXT.valuesKept).toBe("The values are kept. Choose a reference to fit again.");
+    expect(REFERENCE_TEXT.brightnessChanged).toBe("Match brightness changed. Fit again to apply it.");
   });
 
   it("notes", () => {
@@ -58,6 +59,8 @@ describe("the copy of docs/34 §9.3, character for character", () => {
     expect(REFERENCE_TEXT.profileUnreadable).toBe("The picture's colour profile couldn't be read, so it is taken as sRGB.");
     expect(REFERENCE_TEXT.noColour).toBe("This picture has no colour. The photo will be matched in black and white.");
     expect(REFERENCE_TEXT.noSkin).toBe("No skin was found, so Skin protection did nothing.");
+    expect(REFERENCE_TEXT.brighter).toBe("The reference is more than 1.5 stops brighter. Match brightness moves the photo by at most 1.5 stops.");
+    expect(REFERENCE_TEXT.darker).toBe("The reference is more than 1.5 stops darker. Match brightness moves the photo by at most 1.5 stops.");
   });
 
   it("errors, and the tile tooltip", () => {
@@ -74,6 +77,7 @@ describe("the copy of docs/34 §9.3, character for character", () => {
   it("the card's own lines and tooltips", () => {
     expect(REFERENCE_TEXT.chooseFirst).toBe("Choose a reference first.");
     expect(REFERENCE_TEXT.strengthLine).toBe("Scales the fitted values. The tabs show them before Strength.");
+    expect(REFERENCE_TEXT.brightnessLine).toBe("Moves the photo's brightness toward the reference's, up to 1.5 stops. Applies at the next fit.");
     expect(REFERENCE_TEXT.skinLine).toBe("Keeps skin tones from drifting. Applies at the next fit.");
     expect(REFERENCE_TEXT.chooserHint).toBe("Click a photo in the strip. Esc cancels.");
   });
@@ -111,6 +115,21 @@ describe("the status line, one state at a time", () => {
     const card = fittedCard(s);
     const edited = applyPatch(s, { nodes: { "2": { elements: { vegetation: { hue_deg: 32 } } } } });
     expect(referenceStatus(card, matchOf(edited), edited)).toEqual({ state: "edited", text: "Edited by hand since the fit. Fit again to start over." });
+  });
+
+  it("Match brightness moved since the fit: say so, until it is put back", () => {
+    const s = graph(FITTED);
+    const card = fittedCard(s);
+    const moved = applyPatch(s, { nodes: { "2": { match_brightness: 40 } } });
+    expect(referenceStatus(card, matchOf(moved), moved)).toEqual({ state: "brightness_changed", text: "Match brightness changed. Fit again to apply it." });
+    expect(fitButton("brightness_changed")).toMatchObject({ label: "Fit again", disabled: false });
+    // A fit made at 40 is current at 40, and stale at 0.
+    const at40 = fittedCard(moved);
+    expect(referenceStatus(at40, matchOf(moved), moved).state).toBe("fitted");
+    expect(referenceStatus(at40, matchOf(s), s).state).toBe("brightness_changed");
+    // Put back to the fit's value, the line goes.
+    const back = applyPatch(moved, { nodes: { "2": { match_brightness: 0 } } });
+    expect(referenceStatus(card, matchOf(back), back).state).toBe("fitted");
   });
 
   it("is not edited by Strength, Skin protection, the name or the node's trim: they are not fitted values", () => {
@@ -172,7 +191,7 @@ describe("the notes", () => {
     const card: ReferenceCard = {
       ...EMPTY_CARD,
       info: { ...INFO, notes: [REFERENCE_TEXT.noColour, REFERENCE_TEXT.blackBars] },
-      result: { status: "fitted", look: lookKey(s), fitted: fittedKey(matchOf(s)), notes: [REFERENCE_TEXT.noSkin, REFERENCE_TEXT.blackBars], shares: [] },
+      result: { status: "fitted", look: lookKey(s), fitted: fittedKey(matchOf(s)), brightness: 0, notes: [REFERENCE_TEXT.noSkin, REFERENCE_TEXT.blackBars], shares: [] },
     };
     expect(referenceNotes(card, matchOf(s), s, 2)).toEqual([REFERENCE_TEXT.blackBars, REFERENCE_TEXT.noColour, REFERENCE_TEXT.noSkin]);
     expect(referenceNotes(undefined, matchOf(s), s, 2)).toEqual([]);

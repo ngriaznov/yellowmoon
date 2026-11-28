@@ -20,7 +20,7 @@ export interface ReferenceTabProps {
 /**
  * A Reference Grade node's Reference tab (`docs/34` §9.2, §9.3; `design/reference-grade/`): one card with **no title** (the owner's answer at RG-H2:
  * the tab and the panel's head already say it). From the top: the reference's picture, letterboxed in a 128 px box, with its name under it
- * (session only, `docs/34` §3.7); Choose reference… (a menu: Image file… and Photo in the strip) and Fit; Strength with its line; Skin protection with its
+ * (session only, `docs/34` §3.7); Choose reference… (a menu: Image file… and Photo in the strip) and Fit; Strength with its line; Match brightness with its line; Skin protection with its
  * line; and under a hairline the status group, a `role="status"` region that says one state at a time, then the notes, and the error as a notice.
  * While a fit runs the progress bar and Cancel take the place of Fit, Choose reference… is off, and the step is the status line.
  */
@@ -109,6 +109,20 @@ export function ReferenceTab({ store, rs, node, item }: ReferenceTabProps) {
           onChange={(strength, final) => send({ strength }, final)}
         />
         <RowNote className="ym-ref__line">{REFERENCE_TEXT.strengthLine}</RowNote>
+      </div>
+
+      <div className="ym-ref__brightness">
+        <Slider
+          label="Match brightness"
+          value={item.match_brightness}
+          min={0}
+          max={100}
+          step={1}
+          defaultValue={0}
+          format={formats.percent}
+          onChange={(match_brightness, final) => send({ match_brightness }, final)}
+        />
+        <RowNote className="ym-ref__line">{REFERENCE_TEXT.brightnessLine}</RowNote>
       </div>
 
       <div className="ym-ref__skin">

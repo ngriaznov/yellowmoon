@@ -29,6 +29,8 @@
     {"role":"button","name":"Fit","outline":"solid","ring":"outline"},
     {"role":"slider","name":"Strength","outline":"solid","ring":"outline"},
     {"role":"textbox","name":"Strength value","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Match brightness","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Match brightness value","outline":"solid","ring":"outline"},
     {"role":"switch","name":"Skin protection","outline":"solid","ring":"outline"},
     {"role":"button","name":"Copy settings","outline":"solid","ring":"outline"},
     {"role":"button","name":"Paste","outline":"solid","ring":"outline"}

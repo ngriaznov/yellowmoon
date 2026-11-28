@@ -4297,6 +4297,8 @@ export class AppStore {
       return;
     }
     const startLook = lookKey(started.settings);
+    const startItem = nodeOf(started.settings, node);
+    const startBrightness = startItem?.kind === "reference_grade" ? startItem.match_brightness : 0;
     try {
       const report = await this.api.fitReference(photo, node);
       if (report.status === "cancelled") {
@@ -4322,6 +4324,7 @@ export class AppStore {
           status: report.status === "already_close" ? "already_close" : "fitted",
           look: startLook,
           fitted: item?.kind === "reference_grade" ? fittedKey(item) : "",
+          brightness: startBrightness,
           notes: report.notes,
           shares: report.shares,
         },
