@@ -2,8 +2,8 @@
 //!
 //! The walls of section 5.4 read the mean or the median of a group. This module reads how brightness and colour vary **inside** one
 //! object of the photo's object map (`PixelScene::object`): the object's brightness slope `s`, its colour move `z` (a complex
-//! similarity, regularised toward 1) and the **hue turn `H`** (how the Oklab hue turns inside the object relative to its own mean
-//! turn, weighted by colour strength relative to the object), each from two sets of pairs (the pixels against the object's mean, and
+//! similarity, regularised toward 1) and the **hue turn `H`** (how far the candidate's Oklab
+//! colours lie across the hue direction of the object's own uniform move, a pixel counting by its absolute colour strength), each from two sets of pairs (the pixels against the object's mean, and
 //! the neighbouring pixels of the sample's grid); `s` and `z` are compared with the same numbers over the whole frame. The
 //! unevenness `U` of the first build is still computed and reported, but it is not in the cost (`docs/34` section 5.10.2).
 //!
@@ -110,8 +110,9 @@ pub struct SetNumbers {
     pub z_turn_deg: f64,
     /// The unevenness `U`, in CIELAB units: a diagnostic, not in the cost.
     pub u: f64,
-    /// The hue turn `H`, in degrees: the weighted rms of how the hue turn of the pixels (or of the neighbouring pairs) differs from the
-    /// object's own mean turn. 0 for an object with no colour (`docs/34` section 5.10.2).
+    /// The hue turn `H`, in degrees: the rms of the signed distance of the candidate's pixels (or, for the texture set, of the
+    /// neighbouring pairs) across the hue direction of what the object's own uniform move predicts (`docs/34` section 5.10.2). 0 for an
+    /// object with no colour.
     pub h_deg: f64,
 }
 

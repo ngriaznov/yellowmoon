@@ -1016,18 +1016,17 @@ const PINNED_FITS_WITHOUT_OBJECTS: [u64; 4] = [
     0xd2d8_e9c6_a099_92bb,
 ];
 
-/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`] with the fake object model: **retaken at RG-23, and
-/// once more at its rework** (the structure term and the per-object clipping are in the objective; `docs/STATUS.md` has the old and new
-/// objective of each). Linux x86_64: the rework replaced the unevenness `U` in P6 by the hue turn `H` (`docs/34` section 5.10.2); all
-/// four fits moved (the first build's pins were `d79f8f76bf4a17e1`, `0f0f0279e83a5278` twice and `d2d8e9c6a09992bb`): the known grade
-/// of the first fixture turns hue with the level by construction, which `H` reads and `U` did not, and the patchwork pictures of the other
-/// three have hue turns that `H` sees.
+/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`] with the fake object model: **retaken at RG-23, at its
+/// rework and again at the weighting rework** (the structure term and the per-object clipping are in the objective; `docs/STATUS.md` has
+/// the old and new objective of each). Linux x86_64: the weighting rework redefined the hue turn `H` of P6 (a pixel counts by its
+/// absolute colour strength and `H` is read across the hue direction of the object's own uniform move, `docs/34` section 5.10.2) and
+/// moved the bands; all four fits moved (the previous pins were `2b2b4436fb33df01`, `c651b3e05aa40516` twice and `4e7de561528d461e`).
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PINNED_FITS: [u64; 4] = [
-    0x2b2b_4436_fb33_df01,
-    0xc651_b3e0_5aa4_0516,
-    0xc651_b3e0_5aa4_0516,
-    0x4e7d_e561_528d_461e,
+    0x7199_7618_822d_b997,
+    0xad3d_5f2e_54eb_07c8,
+    0xad3d_5f2e_54eb_07c8,
+    0x52fc_9b4b_72ab_3a3f,
 ];
 
 /// macOS aarch64: **not yet retaken**: these are the RG-20 values, which the fits of RG-23 no longer give, so this test fails there
