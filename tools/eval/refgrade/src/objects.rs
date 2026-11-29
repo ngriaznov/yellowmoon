@@ -15,7 +15,9 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use ym_color::refgrade::measure::{PixelScene, Px};
 use ym_color::refgrade::objective::Terms;
-use ym_color::refgrade::params::{HUE_VS_HUE_START, HUE_VS_SAT_START, Params, SATURATION_INDEX};
+use ym_color::refgrade::params::{
+    HUE_VS_HUE_START, HUE_VS_SAT_START, Params, RGB_START, SATURATION_INDEX,
+};
 use ym_color::refgrade::search::CandidateRenderer;
 use ym_color::refgrade::structure::{STRUCTURE_BANDS, SetNumbers, Structure};
 use ym_color::refgrade::{N_PARAMS, SAMPLE_GRID};
@@ -272,6 +274,24 @@ pub fn harmless_moves() -> Vec<(String, f64, Params)> {
             moves.push((format!("hue_vs_sat[{k}] {:+}", 0.35 * sign), 0.0, x));
         }
     }
+    // White balance and tint (RG-23 rework): the same shift at all three knots of a channel's curve (no split tone), 0.1 and 0.2
+    // stops. The curve's parameter is the shift in stops itself (`RGB_STOPS_RANGE` is 1).
+    for delta in [0.1, 0.2] {
+        for (name, red, green, blue) in [
+            ("warm", 1.0, 0.0, -1.0),
+            ("cool", -1.0, 0.0, 1.0),
+            ("green", 0.0, 1.0, 0.0),
+            ("magenta", 0.0, -1.0, 0.0),
+        ] {
+            let mut x = [0.0; N_PARAMS];
+            for knot in 0..3 {
+                x[RGB_START + knot] = red * delta;
+                x[RGB_START + 3 + knot] = green * delta;
+                x[RGB_START + 6 + knot] = blue * delta;
+            }
+            moves.push((format!("{name} {delta}"), 0.0, x));
+        }
+    }
     moves
 }
 
@@ -395,6 +415,8 @@ pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
     let mut with_objects = 0usize;
     let mut objects = 0usize;
     let mut seen = std::collections::BTreeSet::new();
+    // The same statistics by family of move (the label up to its first space or bracket).
+    let mut families: std::collections::BTreeMap<String, [Vec<f64>; 4]> = Default::default();
     for dir in dirs {
         let mut files: Vec<PathBuf> = fs::read_dir(dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -412,9 +434,16 @@ pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
                 if let Some(id) = r[1].as_u64() {
                     seen.insert((v["photo"].as_str().unwrap_or("").to_owned(), id));
                 }
+                let family = r[0]
+                    .as_str()
+                    .and_then(|l| l.split([' ', '[']).next())
+                    .unwrap_or("")
+                    .to_owned();
+                let fam = families.entry(family).or_default();
                 for k in 0..4 {
                     if let Some(x) = r[3 + k].as_f64() {
                         stats[k].push(x);
+                        fam[k].push(x);
                     }
                 }
             }
@@ -437,6 +466,20 @@ pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
             },
         );
     }
+    let mut by_family = serde_json::Map::new();
+    for (name, mut v) in families {
+        let mut row = serde_json::Map::new();
+        for k in 0..4 {
+            if !v[k].is_empty() {
+                row.insert(
+                    names[k].to_owned(),
+                    json!({ "p98": percentile(&mut v[k], 0.98), "p50": percentile(&mut v[k], 0.5), "max": v[k].last().copied() }),
+                );
+            }
+        }
+        by_family.insert(name, Value::Object(row));
+    }
+    out.insert("families".into(), Value::Object(by_family));
     out.insert("photos".into(), json!(photos));
     out.insert("photos_with_objects".into(), json!(with_objects));
     out.insert("objects".into(), json!(objects));
@@ -668,7 +711,7 @@ mod tests {
         );
         assert_eq!(v["objects"], 1);
         assert_eq!(v["B_s"]["values"], 100);
-        // Thirty harmless moves: 4 exposures, 2 saturations, 12 hue_vs_hue and 12 hue_vs_sat.
-        assert_eq!(harmless_moves().len(), 30);
+        // 38 harmless moves: 4 exposures, 2 saturations, 12 hue_vs_hue, 12 hue_vs_sat and 8 white balance and tint moves.
+        assert_eq!(harmless_moves().len(), 38);
     }
 }

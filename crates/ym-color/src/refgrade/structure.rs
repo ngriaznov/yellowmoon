@@ -10,7 +10,7 @@
 //! Everything the photo fixes is made once ([`Structure::new`]); a candidate costs one pass over the sample's pixels and pairs, in pixel
 //! order, in `f64`, with no sum split across threads (`docs/34` section 5.7).
 
-use super::measure::{PixelScene, Px, wrap_deg};
+use super::measure::{PixelScene, Px};
 
 /// The weight of a pixel in the colour sums: `min(1, C* / 8)` of the photo's own chroma (`docs/34` decision 90). Smooth; no colour
 /// is cut off by it.
@@ -43,14 +43,14 @@ pub struct StructureBands {
     pub h: f64,
 }
 
-/// The bands of the shipped fit: the 98th percentile of each statistic over the 2,106 objects of the 123 dev photos under the 30 harmless
-/// moves (63,180 values each; 0.4669, 0.4315, 5.376 and 8.912 before rounding). `B_U` is a diagnostic. `docs/34` section 5.10.4 has
-/// the table.
+/// The bands of the shipped fit: the 98th percentile of each statistic over the 2,106 objects of the 123 dev photos under the 38 harmless
+/// moves, white balance and tint moves among them (80,028 values each; 0.4024, 0.4086, 4.888 and 4.785 before rounding). `B_U` is a
+/// diagnostic. `docs/34` section 5.10.4 has the table.
 pub const STRUCTURE_BANDS: StructureBands = StructureBands {
-    s: 0.467,
-    z: 0.431,
-    u: 5.38,
-    h: 8.91,
+    s: 0.402,
+    z: 0.409,
+    u: 4.89,
+    h: 4.78,
 };
 /// The weight of the structure term in the objective: the smallest of 1, 2, 4, 8 and 16 that meets the rule of `docs/34` section
 /// 5.10.4, rule 3, **else 16 and the failure reported**: none of 1, 2, 4 and 8 met it (`docs/34` section 5.10.4 has the numbers).
@@ -89,8 +89,10 @@ struct StructSet {
     cw: f64,
     /// `sum w`: the regulariser's `lambda`.
     lambda: f64,
-    /// The hue turn's photo side; none for an object with no colour (and for the frame's sets, which have no hue turn).
-    hue: Option<HueData>,
+    /// The hue turn's photo side of a spread set; none for an object with no colour (and for the frame's sets, which have no hue turn).
+    spread_hue: Option<SpreadHue>,
+    /// The hue turn's pairs of a texture set.
+    pair_hue: Option<PairHue>,
 }
 
 /// What a set says about a candidate.
@@ -141,18 +143,31 @@ struct Raw {
     s: Option<f64>,
     z: [f64; 2],
     u: f64,
-    h: f64,
 }
 
-/// What the photo fixes for the hue turn of a set: each entry's photo hues and its weight (`docs/34` section 5.10.2).
+/// The weight of a pixel in the hue turn: `min(1, |p| / C_FULL)` of the photo's Oklab chroma (`docs/34` section 5.10.2). A soft
+/// weight of the absolute colour strength: a near-grey pixel barely counts, ordinary skin counts fully.
+const HUE_C_FULL: f64 = 0.04;
+/// The hue turn's regulariser per unit of weight, in Oklab (about one CIELAB unit): `lambda = sum(omega) * sigma^2`.
+const HUE_SIGMA: f64 = 0.003;
+/// A prediction shorter than this has no direction: its `t` is 0.
+const HUE_PRED_MIN: f64 = 1e-12;
+
+/// What the photo fixes for the hue turn of an object's spread set: each pixel's Oklab colour `p` and weight `omega`, and their
+/// weighted mean `m`.
 #[derive(Debug, Clone)]
-struct HueData {
-    /// The photo's Oklab hue of the entry's pixel(s), in degrees: `[a, b]` (for a spread entry both are the pixel's).
-    h0: Vec<[f64; 2]>,
-    /// The weight of each entry: `min(1, C / C_median)` of the pixel (spread) or the smaller of the two (texture).
-    w: Vec<f64>,
-    /// `sum w`.
-    wsum: f64,
+struct SpreadHue {
+    p: Vec<[f64; 2]>,
+    omega: Vec<f64>,
+    omega_sum: f64,
+    m: [f64; 2],
+}
+
+/// The texture set's pairs as positions in the object's spread entries (the `t` of a pixel comes from the spread set's fit).
+#[derive(Debug, Clone)]
+struct PairHue {
+    ia: Vec<u32>,
+    ib: Vec<u32>,
 }
 
 impl StructSet {
@@ -172,67 +187,84 @@ impl StructSet {
             sll,
             cw,
             lambda,
-            hue: None,
+            spread_hue: None,
+            pair_hue: None,
         })
     }
 
-    /// The set with the photo's side of its hue turn: each entry's Oklab hues and its weight `min(1, C / c_median)` of the photo's own
-    /// Oklab chroma `C`, `c_median` being the object's median over its sample pixels. An object with no colour (`c_median` 0) has no
-    /// hue turn.
-    fn with_hue(mut self, px: &[Px], c_median: f64) -> Self {
-        if c_median > 0.0 {
-            let weight =
-                |i: u32| (px[i as usize].ok[0].hypot(px[i as usize].ok[1]) / c_median).min(1.0);
-            let h0: Vec<[f64; 2]> = self
-                .entries
-                .iter()
-                .map(|e| [px[e.a as usize].ok_hue_deg, px[e.b as usize].ok_hue_deg])
-                .collect();
-            let w: Vec<f64> = self
-                .entries
-                .iter()
-                .map(|e| weight(e.a).min(weight(e.b)))
-                .collect();
-            let wsum = w.iter().sum();
-            self.hue = Some(HueData { h0, w, wsum });
+    /// The spread set with the photo's side of its hue turn (`docs/34` section 5.10.2): each pixel's Oklab colour and weight. An object
+    /// with no colour (every weight 0) has no hue turn.
+    fn with_spread_hue(mut self, px: &[Px]) -> Self {
+        let p: Vec<[f64; 2]> = self.entries.iter().map(|e| px[e.a as usize].ok).collect();
+        let omega: Vec<f64> = p
+            .iter()
+            .map(|c| (c[0].hypot(c[1]) / HUE_C_FULL).min(1.0))
+            .collect();
+        let omega_sum: f64 = omega.iter().sum();
+        if omega_sum > 0.0 {
+            let m = weighted_mean(&p, &omega, omega_sum);
+            self.spread_hue = Some(SpreadHue {
+                p,
+                omega,
+                omega_sum,
+                m,
+            });
         }
         self
     }
 
-    /// The hue turn `H` of a candidate, in degrees (`docs/34` section 5.10.2): spread, the weighted rms of each pixel's turn about the
-    /// weighted circular mean turn; texture, the rms difference of the turns of the two pixels of a pair over the square root of 2.
-    /// 0 when the set has no hue turn.
-    fn hue_turn(&self, px: &[Px]) -> f64 {
-        let Some(hue) = self.hue.as_ref().filter(|h| h.wsum > 0.0) else {
-            return 0.0;
-        };
-        let turn = |i: u32, h0: f64| wrap_deg(px[i as usize].ok_hue_deg - h0);
-        let mut sum = 0.0;
-        if self.spread {
-            let (mut sin, mut cos) = (0.0, 0.0);
-            for (e, (h0, &w)) in self.entries.iter().zip(hue.h0.iter().zip(&hue.w)) {
-                let (s, c) = turn(e.a, h0[0]).to_radians().sin_cos();
-                sin += w * s;
-                cos += w * c;
-            }
-            let mean = sin.atan2(cos).to_degrees();
-            for (e, (h0, &w)) in self.entries.iter().zip(hue.h0.iter().zip(&hue.w)) {
-                let d = wrap_deg(turn(e.a, h0[0]) - mean);
-                sum += w * d * d;
-            }
-            (sum / hue.wsum).sqrt()
-        } else {
-            for (e, (h0, &w)) in self.entries.iter().zip(hue.h0.iter().zip(&hue.w)) {
-                let d = wrap_deg(turn(e.b, h0[1]) - turn(e.a, h0[0]));
-                sum += w * d * d;
-            }
-            (sum / (2.0 * hue.wsum)).sqrt()
+    /// The texture set with its pairs as positions in the spread entries (`pos[pixel]` is the position of a pixel there).
+    fn with_pair_hue(mut self, pos: &dyn Fn(u32) -> u32) -> Self {
+        self.pair_hue = Some(PairHue {
+            ia: self.entries.iter().map(|e| pos(e.a)).collect(),
+            ib: self.entries.iter().map(|e| pos(e.b)).collect(),
+        });
+        self
+    }
+
+    /// The signed distance `t` (radians; for weak colours the displacement in units of `C_FULL`) of each pixel of a spread set from
+    /// the object's own uniform move, for a candidate (`docs/34` section 5.10.2): the move `z` (a complex similarity about the
+    /// weighted means, regularised toward 1) predicts the candidate's colour from the photo's; `t` is how far the candidate lies
+    /// across the hue direction of its prediction. `None` when the set has no hue turn.
+    fn hue_ts(&self, px: &[Px]) -> Option<Vec<f64>> {
+        let hue = self.spread_hue.as_ref()?;
+        let q: Vec<[f64; 2]> = self.entries.iter().map(|e| px[e.a as usize].ok).collect();
+        let mq = weighted_mean(&q, &hue.omega, hue.omega_sum);
+        let (mut nr, mut ni, mut den) = (0.0, 0.0, 0.0);
+        for ((p, q), &w) in hue.p.iter().zip(&q).zip(&hue.omega) {
+            let d = [p[0] - hue.m[0], p[1] - hue.m[1]];
+            let dq = [q[0] - mq[0], q[1] - mq[1]];
+            nr += w * (d[0] * dq[0] + d[1] * dq[1]);
+            ni += w * (d[0] * dq[1] - d[1] * dq[0]);
+            den += w * (d[0] * d[0] + d[1] * d[1]);
         }
+        let lambda = hue.omega_sum * HUE_SIGMA * HUE_SIGMA;
+        let z = [(nr + lambda) / (den + lambda), ni / (den + lambda)];
+        Some(
+            hue.p
+                .iter()
+                .zip(&q)
+                .map(|(p, q)| {
+                    let d = [p[0] - hue.m[0], p[1] - hue.m[1]];
+                    let dq = [q[0] - mq[0], q[1] - mq[1]];
+                    let zd = [z[0] * d[0] - z[1] * d[1], z[0] * d[1] + z[1] * d[0]];
+                    let pred = [zd[0] + mq[0], zd[1] + mq[1]];
+                    // `q - pred`, taken as `d' - z d` so that the identity gives exactly 0.
+                    let r = [dq[0] - zd[0], dq[1] - zd[1]];
+                    let len = pred[0].hypot(pred[1]);
+                    if len < HUE_PRED_MIN {
+                        0.0
+                    } else {
+                        (pred[0] * r[1] - pred[1] * r[0]) / len / len.max(HUE_C_FULL)
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// The set's numbers for a candidate: one pass for the slope and the colour move, one for the unevenness (when `want_u`: a
     /// diagnostic) and the hue turn (when `want_h`).
-    fn raw(&self, px: &[Px], want_u: bool, want_h: bool) -> Raw {
+    fn raw(&self, px: &[Px], want_u: bool) -> Raw {
         let n = self.entries.len() as f64;
         // The candidate's differences: against its own means (spread), or between the neighbours (texture).
         let (lbar, cbar) = if self.spread {
@@ -289,8 +321,7 @@ impl StructSet {
             }
             u = (sum / self.lambda).sqrt();
         }
-        let h = if want_h { self.hue_turn(px) } else { 0.0 };
-        Raw { s, z, u, h }
+        Raw { s, z, u }
     }
 }
 
@@ -335,18 +366,14 @@ pub struct Structure {
     objects: Vec<ObjectFixed>,
 }
 
-/// The median of the photo's Oklab chroma over `members` (the mean of the two middle values for an even count).
-fn median_oklab_chroma(px: &[Px], members: &[u32]) -> f64 {
-    let mut c: Vec<f64> = members
-        .iter()
-        .map(|&i| px[i as usize].ok[0].hypot(px[i as usize].ok[1]))
-        .collect();
-    c.sort_by(f64::total_cmp);
-    match c.len() {
-        0 => 0.0,
-        n if n % 2 == 1 => c[n / 2],
-        n => 0.5 * (c[n / 2 - 1] + c[n / 2]),
+/// The `omega`-weighted mean of `v` (`omega_sum` is the sum of the weights).
+fn weighted_mean(v: &[[f64; 2]], omega: &[f64], omega_sum: f64) -> [f64; 2] {
+    let (mut a, mut b) = (0.0, 0.0);
+    for (c, &w) in v.iter().zip(omega) {
+        a += w * c[0];
+        b += w * c[1];
     }
+    [a / omega_sum, b / omega_sum]
 }
 
 fn chroma_weight(q: &Px) -> f64 {
@@ -440,14 +467,15 @@ impl Structure {
             }
             let skin = m.iter().filter(|&&i| scene.skin[i as usize]).count();
             let (spread, texture) = if count >= STRUCTURE_MIN_N {
-                let c_median = median_oklab_chroma(px, &m);
                 let spread =
-                    StructSet::new(true, spread_entries(px, &m)).map(|s| s.with_hue(px, c_median));
+                    StructSet::new(true, spread_entries(px, &m)).map(|s| s.with_spread_hue(px));
+                // The position of each member pixel in the spread entries (the members are in pixel order).
+                let pos = |i: u32| m.binary_search(&i).unwrap_or(0) as u32;
                 let texture = (gw > 0)
                     .then(|| texture_entries(px, gw, |i| usize::from(scene.object[i]) == id))
                     .filter(|e| e.len() >= STRUCTURE_MIN_N)
                     .and_then(|e| StructSet::new(false, e))
-                    .map(|s| s.with_hue(px, c_median));
+                    .map(|s| s.with_pair_hue(&pos));
                 (spread, texture)
             } else {
                 (None, None)
@@ -549,30 +577,32 @@ impl Structure {
     }
 
     fn numbers(&self, px: &[Px], bands: &StructureBands, want_u: bool) -> Vec<ObjectStat> {
-        let fs = self.frame_spread.as_ref().map(|s| s.raw(px, false, false));
-        let ft = self.frame_texture.as_ref().map(|s| s.raw(px, false, false));
-        let numbers = |set: &Option<StructSet>, frame: &Option<Raw>| -> Option<SetNumbers> {
-            let set = set.as_ref()?;
-            let raw = set.raw(px, want_u, true);
-            let frame = frame.as_ref();
-            let s_frame = frame.and_then(|f| f.s).map_or(1.0, |s| s.max(RATIO_FLOOR));
-            let s = raw.s.map_or(s_frame, |s| s.max(RATIO_FLOOR));
-            let zf = frame.map_or([1.0, 0.0], |f| f.z);
-            Some(SetNumbers {
-                s,
-                s_frame,
-                z_abs: raw.z[0].hypot(raw.z[1]).max(RATIO_FLOOR),
-                z_frame_abs: zf[0].hypot(zf[1]).max(RATIO_FLOOR),
-                z_turn_deg: raw.z[1].atan2(raw.z[0]).to_degrees(),
-                u: raw.u,
-                h_deg: raw.h,
-            })
-        };
+        let fs = self.frame_spread.as_ref().map(|s| s.raw(px, false));
+        let ft = self.frame_texture.as_ref().map(|s| s.raw(px, false));
+        let numbers =
+            |set: &Option<StructSet>, frame: &Option<Raw>, h_deg: f64| -> Option<SetNumbers> {
+                let set = set.as_ref()?;
+                let raw = set.raw(px, want_u);
+                let frame = frame.as_ref();
+                let s_frame = frame.and_then(|f| f.s).map_or(1.0, |s| s.max(RATIO_FLOOR));
+                let s = raw.s.map_or(s_frame, |s| s.max(RATIO_FLOOR));
+                let zf = frame.map_or([1.0, 0.0], |f| f.z);
+                Some(SetNumbers {
+                    s,
+                    s_frame,
+                    z_abs: raw.z[0].hypot(raw.z[1]).max(RATIO_FLOOR),
+                    z_frame_abs: zf[0].hypot(zf[1]).max(RATIO_FLOOR),
+                    z_turn_deg: raw.z[1].atan2(raw.z[0]).to_degrees(),
+                    u: raw.u,
+                    h_deg,
+                })
+            };
         self.objects
             .iter()
             .map(|o| {
-                let (spread, texture) = if o.spread.is_some() {
-                    (numbers(&o.spread, &fs), numbers(&o.texture, &ft))
+                let (spread, texture) = if let Some(sp) = &o.spread {
+                    let (hs, ht) = hue_turns(sp, o.texture.as_ref(), px);
+                    (numbers(&o.spread, &fs, hs), numbers(&o.texture, &ft, ht))
                 } else {
                     (None, None)
                 };
@@ -601,6 +631,29 @@ impl Structure {
         }
         self.numbers(px, bands, false).iter().map(|s| s.cost).sum()
     }
+}
+
+/// The hue turn `H` of an object's two sets for a candidate, in degrees (`docs/34` section 5.10.2): the spread set's is the rms of the
+/// `t` of its pixels; the texture set's is the rms difference of the `t` of the two pixels of a pair over the square root of 2, with
+/// `t` from the spread set's fit. `(0, 0)` for an object with no colour.
+fn hue_turns(spread: &StructSet, texture: Option<&StructSet>, px: &[Px]) -> (f64, f64) {
+    let Some(t) = spread.hue_ts(px) else {
+        return (0.0, 0.0);
+    };
+    let rms = |sum: f64, n: usize| (sum / n.max(1) as f64).sqrt().to_degrees();
+    let hs = rms(t.iter().map(|x| x * x).sum(), t.len());
+    let ht = texture.and_then(|s| s.pair_hue.as_ref()).map_or(0.0, |p| {
+        let sum: f64 =
+            p.ia.iter()
+                .zip(&p.ib)
+                .map(|(&a, &b)| {
+                    let d = t[b as usize] - t[a as usize];
+                    0.5 * d * d
+                })
+                .sum();
+        rms(sum, p.ia.len())
+    });
+    (hs, ht)
 }
 
 /// The shares of `members` of `px` that are clipped at the top and crushed.
@@ -733,44 +786,42 @@ mod tests {
         assert_eq!(clip_term(&f, &c), 0.0);
     }
 
-    #[test]
-    fn a_hue_turn_that_depends_on_the_level_or_the_place_raises_the_hue_turn_past_its_band() {
+    /// Object 1 turned by `turn(l, x)` degrees (a function of its level and of its place), and what `H` and the term read.
+    fn turn_reads_past_the_band(name: &str, turn: impl Fn([f64; 3], usize) -> f64) {
         let (lab, scene) = photo();
         let px = pixels(&lab);
         let st = Structure::new(&px, &scene);
+        let cand = moved(&lab, &scene, |l, id, x, _| {
+            if id == 1 { rotate(l, turn(l, x)) } else { l }
+        });
+        let stats = st.stats(&cand, &STRUCTURE_BANDS);
+        let h = h_of(&stats, 1);
+        println!(
+            "H of the object under the {name} turn: {h:.2} degrees (band {}); U {:.2}",
+            STRUCTURE_BANDS.h,
+            u_of(&stats, 1)
+        );
+        assert!(
+            h > STRUCTURE_BANDS.h,
+            "{name}: H {h} against {}",
+            STRUCTURE_BANDS.h
+        );
+        assert!(st.term(&cand, &STRUCTURE_BANDS) > 0.0, "{name}");
+        // The other object was not touched.
+        assert!(h_of(&stats, 2) <= 1e-9, "{name}");
+    }
+
+    #[test]
+    fn a_hue_turn_that_depends_on_the_level_raises_the_hue_turn_past_its_band() {
         // 20 degrees per two stops (30 L* here) on the object that spans four stops: the turn grows with the level, from -20 to +20
-        // degrees about the middle. And 40 degrees from the left of the object to its right (plus and minus 20).
-        let by_level = moved(&lab, &scene, |l, id, _, _| {
-            if id == 1 {
-                rotate(l, 20.0 * (l[0] - 50.0) / 30.0)
-            } else {
-                l
-            }
-        });
-        let by_place = moved(&lab, &scene, |l, id, x, _| {
-            if id == 1 {
-                rotate(l, 40.0 * (x as f64 / 63.0 - 0.5))
-            } else {
-                l
-            }
-        });
-        for (name, cand) in [("level", &by_level), ("place", &by_place)] {
-            let stats = st.stats(cand, &STRUCTURE_BANDS);
-            let h = h_of(&stats, 1);
-            println!(
-                "H of the object under the {name} turn: {h:.2} degrees (band {}); U {:.2}",
-                STRUCTURE_BANDS.h,
-                u_of(&stats, 1)
-            );
-            assert!(
-                h > STRUCTURE_BANDS.h,
-                "{name}: H {h} against {}",
-                STRUCTURE_BANDS.h
-            );
-            assert!(st.term(cand, &STRUCTURE_BANDS) > 0.0, "{name}");
-            // The other object was not touched.
-            assert!(h_of(&stats, 2) <= 1e-9, "{name}");
-        }
+        // degrees about the middle.
+        turn_reads_past_the_band("level", |l, _| 20.0 * (l[0] - 50.0) / 30.0);
+    }
+
+    #[test]
+    fn a_hue_turn_that_depends_on_the_place_raises_the_hue_turn_past_its_band() {
+        // 40 degrees from the left of the object to its right (plus and minus 20).
+        turn_reads_past_the_band("place", |_, x| 40.0 * (x as f64 / 63.0 - 0.5));
     }
 
     #[test]
@@ -831,41 +882,55 @@ mod tests {
         }
     }
 
+    /// The photo with object 1's colours scaled to a near-grey wall (median Oklab chroma under 0.01).
+    fn near_grey_photo() -> (Vec<[f64; 3]>, PixelScene) {
+        let (mut lab, scene) = photo();
+        for (i, l) in lab.iter_mut().enumerate() {
+            if scene.object[i] == 1 {
+                *l = [l[0], 0.02 * l[1], 0.02 * l[2]];
+            }
+        }
+        (lab, scene)
+    }
+
     #[test]
-    fn the_hue_turn_weights_colours_by_their_strength_relative_to_the_object_and_has_none_without_colour()
+    fn a_cast_on_a_near_grey_object_and_a_turn_of_a_near_grey_object_cost_little_against_a_strong_one()
      {
-        let (lab, scene) = photo();
+        let (lab, scene) = near_grey_photo();
         let px = pixels(&lab);
-        let st = Structure::new(&px, &scene);
-        // Turning only the object's weakest-coloured pixels (a quarter of the object, the lowest chroma, which the weight lowers) by 60
-        // degrees costs less than turning its strongest quarter by the same.
-        let mut by_chroma: Vec<(f64, usize)> = (0..W * H)
-            .filter(|&i| scene.object[i] == 1)
-            .map(|i| (px[i].ok[0].hypot(px[i].ok[1]), i))
-            .collect();
-        by_chroma.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let quarter = by_chroma.len() / 4;
-        let weak: std::collections::HashSet<usize> =
-            by_chroma[..quarter].iter().map(|&(_, i)| i).collect();
-        let strong: std::collections::HashSet<usize> = by_chroma[by_chroma.len() - quarter..]
-            .iter()
-            .map(|&(_, i)| i)
-            .collect();
-        let turn = |set: &std::collections::HashSet<usize>| {
-            let cand: Vec<Px> = (0..W * H)
-                .map(|i| {
-                    px_lab(if set.contains(&i) {
-                        rotate(lab[i], 60.0)
-                    } else {
-                        lab[i]
-                    })
-                })
+        let med = {
+            let mut c: Vec<f64> = (0..W * H)
+                .filter(|&i| scene.object[i] == 1)
+                .map(|i| px[i].ok[0].hypot(px[i].ok[1]))
                 .collect();
-            h_of(&st.stats(&cand, &STRUCTURE_BANDS), 1)
+            c.sort_by(f64::total_cmp);
+            c[c.len() / 2]
         };
-        let (h_weak, h_strong) = (turn(&weak), turn(&strong));
-        println!("H, weakest quarter turned: {h_weak:.2}; strongest quarter turned: {h_strong:.2}");
-        assert!(h_weak < h_strong, "{h_weak} against {h_strong}");
+        assert!(med < 0.01, "the near-grey object's median chroma {med}");
+        let st = Structure::new(&px, &scene);
+        // A cast (a translation in a* and b*) is a uniform move: the near-grey object reads under half the band.
+        let cast = moved(&lab, &scene, |l, _, _, _| [l[0], l[1] + 3.0, l[2] - 2.0]);
+        let h = h_of(&st.stats(&cast, &STRUCTURE_BANDS), 1);
+        println!("H of a cast on the near-grey object: {h:.3} degrees");
+        assert!(h <= STRUCTURE_BANDS.h / 2.0, "{h}");
+        // The same turn of the hue by 60 degrees on the brighter half of the object (a turn that depends on the level), on the
+        // near-grey object and on the strongly coloured one.
+        let (slab, sscene) = photo();
+        let spx = pixels(&slab);
+        let sst = Structure::new(&spx, &sscene);
+        let turn = |lab: &[[f64; 3]], scene: &PixelScene| {
+            moved(lab, scene, |l, id, _, _| {
+                if id == 1 && l[0] > 50.0 {
+                    rotate(l, 60.0)
+                } else {
+                    l
+                }
+            })
+        };
+        let h_grey = h_of(&st.stats(&turn(&lab, &scene), &STRUCTURE_BANDS), 1);
+        let h_strong = h_of(&sst.stats(&turn(&slab, &sscene), &STRUCTURE_BANDS), 1);
+        println!("H of a 60 degree turn: near-grey {h_grey:.2}; strong {h_strong:.2}");
+        assert!(h_grey < 0.25 * h_strong, "{h_grey} against {h_strong}");
         // An object with no colour at all has no hue turn, whatever the candidate does.
         let mut grey = lab.clone();
         for (i, l) in grey.iter_mut().enumerate() {

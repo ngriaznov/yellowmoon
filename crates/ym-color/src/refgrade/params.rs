@@ -17,6 +17,8 @@ pub const LUMA_STOPS: [f64; 8] = [-6.0, -4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0];
 pub const RGB_STOPS: [f64; 3] = [-3.0, 0.0, 3.0];
 /// The hue curves' knots, in degrees.
 pub const HUE_KNOTS_DEG: [f64; 6] = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0];
+/// The first of the nine per-channel curve parameters (red, green, blue; three knots each, `RGB_STOPS`).
+pub const RGB_START: usize = 8;
 /// The index of the saturation number.
 pub const SATURATION_INDEX: usize = 17;
 /// The first `hue_vs_sat` number.

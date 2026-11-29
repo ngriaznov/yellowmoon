@@ -427,13 +427,41 @@ fn recover(r: &Rig, grade: serde_json::Value) -> (f64, f64, FitOutcome) {
     (identity_distance, fitted_distance, out)
 }
 
-/// The photo's own family of grades, **with an empty object map**: the fit of before the structure term (`docs/34` section 5.10.1, step 9).
-/// The known grade of [`known_grade`] has red and blue channel curves, which turn hue with the level, and that is what P6 charges (the
-/// hue turn `H` reads 20 to 40 degrees on its objects against a band of 8.9): with the objects live the fit leaves that grade alone
-/// (the same test with a fake layout read: mean dE76 12.747 against 13.483, objective 98.992 against 124.352, the structure term 0 at
-/// the fit), and that is by design, so the machinery's own bounds are kept and run where P6 is not.
+/// The photo's own family of grades, **with the objects live** (the fake layout of `ObjectModel::fake_default`: the structure term and the
+/// per-object clipping are in the objective). The known grade has red and blue channel curves, which turn hue with the level. The pass
+/// mark of RG-23: P6 reads that as one move for each object, so it stands aside (`docs/34` section 5.10.2).
 #[test]
 fn a_known_grade_is_recovered_closer_than_the_identity() {
+    let r = rig(2);
+    let (identity_distance, fitted_distance, out) = recover(&r, known_grade());
+    // The bound: the fitted photo is at most 92 % as far from the graded picture as the ungraded one is (measured 88 % on this
+    // scene: the fit copies the look's statistics, never the picture's brightness or its pixels, `docs/34` section 16.8), and the
+    // objective falls to at most a third of the identity's (measured 21 %).
+    assert!(
+        fitted_distance < 0.92 * identity_distance,
+        "fitted {fitted_distance:.3} against the identity's {identity_distance:.3}"
+    );
+    assert!(
+        out.result.total < 0.33 * out.result.identity_total,
+        "{} against {}",
+        out.result.total,
+        out.result.identity_total
+    );
+    assert!(out.result.total <= out.result.neutral_total);
+    // The skin walls had no skin to look at and said so.
+    assert!(
+        out.notes
+            .iter()
+            .any(|n| n == "No skin was found, so Skin protection did nothing."),
+        "{:?}",
+        out.notes
+    );
+}
+
+/// The same grade with **an empty object map** (the fit of before the structure term, `docs/34` section 5.10.1, step 9): the machinery's own
+/// bounds, where P6 is not.
+#[test]
+fn a_known_grade_is_recovered_closer_than_the_identity_with_an_empty_object_map() {
     let r = rig_objects(2, scene_without_skin(), ObjectModel::fake_empty());
     let (identity_distance, fitted_distance, out) = recover(&r, known_grade());
     // The bound: the fitted photo is at most 92 % as far from the graded picture as the ungraded one is (measured 88 % on this
