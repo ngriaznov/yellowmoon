@@ -11,12 +11,14 @@
 //! * [`report`] the records, their summaries and the merge of shards;
 //! * [`compare`] two runs under the three rules;
 //! * [`explain`] why a fit does harm: the fit's numbers, terms, H2 and H4 statistics and counterfactuals, per pair (RG-13);
+//! * [`objects`] what a fit does inside objects (RG-23) and the calibration of the structure term's constants;
 //! * [`diagnose`] the objective of a solution made elsewhere against the fit's own, term by term (`docs/34` section 16.10).
 
 pub mod compare;
 pub mod diagnose;
 pub mod explain;
 pub mod measure;
+pub mod objects;
 pub mod report;
 pub mod run;
 pub mod split;

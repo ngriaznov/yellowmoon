@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use refgrade_eval::compare::compare;
 use refgrade_eval::report::{merge, read_records, write_mask_summary};
-use refgrade_eval::run::{RunOpts, SceneMode, default_renders, run};
+use refgrade_eval::run::{RunOpts, SceneMode, Variant, default_renders, run};
 use refgrade_eval::split::{owner_sample, read_split};
 
 #[derive(Parser)]
@@ -67,6 +67,43 @@ enum Cmd {
         /// With `--scene poc-labels`: the folder of the references' label maps.
         #[arg(long)]
         reference_labels: Option<PathBuf>,
+        /// The weights of the structure term to fit with, separated by commas, in place of the product's own (the calibration of `docs/34`
+        /// section 5.10.4; dev only). Each is fitted for every photo and reference, with every `--skin-protection` setting.
+        #[arg(long, value_delimiter = ',')]
+        structure_weight: Vec<f64>,
+        /// The node's Skin protection: `on` (the default), `off` or `both`.
+        #[arg(long, default_value = "on")]
+        skin_protection: String,
+    },
+    /// Measures the structure term's statistics on the dev photos under the harmless moves of `docs/34` section 5.10.4 (rule 1): one file
+    /// per photo, resumable.
+    Bands {
+        /// The local `split.json`.
+        #[arg(long)]
+        split: PathBuf,
+        /// Where the per-photo files go.
+        #[arg(long)]
+        out: PathBuf,
+        /// This process's share, `i/n`.
+        #[arg(long, default_value = "0/1")]
+        shard: String,
+        /// Threads of this process.
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+        /// Keep only these photos (file stems, separated by commas).
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// The `data/` folder.
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
+    /// The bands from the folders `bands` wrote: the 98th percentile of each statistic.
+    BandsMerge {
+        /// Where `bands.json` goes.
+        #[arg(long)]
+        out: PathBuf,
+        /// The folders.
+        dirs: Vec<PathBuf>,
     },
     /// Joins the shards of a run and writes `metrics.json`, `summary.json`, `summary.md` and the mask summary.
     Merge {
@@ -221,6 +258,30 @@ enum Cmd {
     },
 }
 
+/// The variants of a run: every weight (or the product's own) with every Skin protection setting asked for.
+fn variants_of(weights: &[f64], skin: &str) -> Result<Vec<Variant>> {
+    let skins: &[bool] = match skin {
+        "on" => &[true],
+        "off" => &[false],
+        "both" => &[true, false],
+        other => bail!("--skin-protection is on, off or both, not {other}"),
+    };
+    let weights: Vec<Option<f64>> = if weights.is_empty() {
+        vec![None]
+    } else {
+        weights.iter().map(|&w| Some(w)).collect()
+    };
+    Ok(weights
+        .iter()
+        .flat_map(|&weight| {
+            skins.iter().map(move |&skin_protection| Variant {
+                weight,
+                skin_protection,
+            })
+        })
+        .collect())
+}
+
 fn parse_shard(s: &str) -> Result<(usize, usize)> {
     let (i, n) = s.split_once('/').context("--shard takes i/n")?;
     let (i, n): (usize, usize) = (i.parse()?, n.parse()?);
@@ -247,6 +308,8 @@ fn main() -> Result<()> {
             no_audit,
             scene,
             reference_labels,
+            structure_weight,
+            skin_protection,
         } => run(&RunOpts {
             split,
             set,
@@ -262,7 +325,39 @@ fn main() -> Result<()> {
             audit: !no_audit,
             scene: SceneMode::parse(&scene)?,
             reference_labels,
+            variants: variants_of(&structure_weight, &skin_protection)?,
         }),
+        Cmd::Bands {
+            split,
+            out,
+            shard,
+            threads,
+            only,
+            data,
+        } => refgrade_eval::objects::bands(&refgrade_eval::objects::BandsOpts {
+            run: RunOpts {
+                split,
+                set: "dev".into(),
+                references: PathBuf::new(),
+                out,
+                shard: parse_shard(&shard)?,
+                threads,
+                only,
+                max_photos: None,
+                data,
+                resume: false,
+                mask_check: false,
+                audit: false,
+                scene: SceneMode::Product,
+                reference_labels: None,
+                variants: vec![Variant::PRODUCT],
+            },
+        }),
+        Cmd::BandsMerge { out, dirs } => {
+            let v = refgrade_eval::objects::write_bands(&dirs, &out)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            Ok(())
+        }
         Cmd::Merge { out, name, runs } => {
             let n = merge(&runs, &name, &out)?;
             eprintln!("{n} fits merged into {}", out.display());
@@ -327,6 +422,7 @@ fn main() -> Result<()> {
             audit: false,
             scene: SceneMode::Product,
             reference_labels: None,
+            variants: vec![Variant::PRODUCT],
         }),
         Cmd::Diagnose {
             split,
@@ -352,6 +448,7 @@ fn main() -> Result<()> {
                 audit: false,
                 scene: SceneMode::PocLabels,
                 reference_labels: Some(reference_labels),
+                variants: vec![Variant::PRODUCT],
             },
             solutions,
         }),
@@ -381,6 +478,7 @@ fn main() -> Result<()> {
                 audit: false,
                 scene: SceneMode::PocLabels,
                 reference_labels: Some(reference_labels),
+                variants: vec![Variant::PRODUCT],
             },
             poc_dir,
             pairs: pair,
@@ -414,6 +512,7 @@ fn main() -> Result<()> {
                 audit: false,
                 scene: SceneMode::Product,
                 reference_labels: None,
+                variants: vec![Variant::PRODUCT],
             },
             pairs: match pairs {
                 Some(p) => p,

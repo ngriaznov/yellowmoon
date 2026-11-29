@@ -67,6 +67,37 @@ pub struct RunOpts {
     pub scene: SceneMode,
     /// For [`SceneMode::PocLabels`]: the folder of the references' label maps (`<dir>/labels/<folder of the still>__<stem>.png`).
     pub reference_labels: Option<PathBuf>,
+    /// The variants of the fit a run makes for every photo and reference, in this order: the product's own fit unless the calibration of
+    /// `docs/34` section 5.10.4 asks for others (weights of the structure term, Skin protection on and off; dev only). One photo is opened
+    /// once for all of them, so its scene (and object map) is made once.
+    pub variants: Vec<Variant>,
+}
+
+/// One variant of the fit: the structure term's weight (`None`: the product's own) and the node's Skin protection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Variant {
+    /// Another weight of the structure term than the product's.
+    pub weight: Option<f64>,
+    /// The node's Skin protection.
+    pub skin_protection: bool,
+}
+
+impl Variant {
+    /// The product's own fit.
+    pub const PRODUCT: Variant = Variant {
+        weight: None,
+        skin_protection: true,
+    };
+
+    /// The name in the records and in the resume key.
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!(
+            "w{}-skin{}",
+            self.weight.map_or("product".to_owned(), |w| w.to_string()),
+            if self.skin_protection { "on" } else { "off" }
+        )
+    }
 }
 
 /// Which scene a run's fits see. Only the evaluation can change it (`ym-core`'s `eval-scene` feature, which only this tool turns on).
@@ -427,13 +458,17 @@ pub fn run(opts: &RunOpts) -> Result<()> {
     let records_path = opts.out.join("records.jsonl");
     let failures_path = opts.out.join("failures.jsonl");
     let masks_path = opts.out.join("masks.jsonl");
-    let done: BTreeSet<(String, String)> = if opts.resume && records_path.is_file() {
+    let done: BTreeSet<(String, String, String)> = if opts.resume && records_path.is_file() {
         read_jsonl(&records_path)?
             .iter()
             .map(|r| {
                 (
                     r["photo"].as_str().unwrap_or("").to_string(),
                     r["reference"].as_str().unwrap_or("").to_string(),
+                    r["variant"]
+                        .as_str()
+                        .unwrap_or(&Variant::PRODUCT.label())
+                        .to_string(),
                 )
             })
             .collect()
@@ -486,19 +521,26 @@ pub fn run(opts: &RunOpts) -> Result<()> {
     )?;
     let audit = opts.audit;
     let started = Instant::now();
-    let total_fits = photos.len() * refs.len();
+    let total_fits = photos.len() * refs.len() * opts.variants.len().max(1);
     let mut fits_done = 0usize;
     let cancel = CancelToken::new();
     for (pi, entry) in photos.iter().enumerate() {
         let name = entry.name();
-        let todo: Vec<usize> = (0..refs.len())
-            .filter(|&k| !done.contains(&(name.clone(), ref_names[k].clone())))
+        let todo: Vec<(usize, usize)> = (0..opts.variants.len())
+            .flat_map(|vi| (0..refs.len()).map(move |k| (vi, k)))
+            .filter(|&(vi, k)| {
+                !done.contains(&(
+                    name.clone(),
+                    ref_names[k].clone(),
+                    opts.variants[vi].label(),
+                ))
+            })
             .collect();
         let want_mask = opts.mask_check
             && !masks_done.contains(&name)
             && entry.label_file().is_some_and(|f| f.is_file());
         if todo.is_empty() && !want_mask {
-            fits_done += refs.len();
+            fits_done += refs.len() * opts.variants.len();
             continue;
         }
         eprintln!("== {name} ({}) [{}/{}]", entry.set, pi + 1, photos.len());
@@ -566,9 +608,15 @@ pub fn run(opts: &RunOpts) -> Result<()> {
                         )?,
                     }
                 }
-                for &k in &todo {
+                for (fit_index, &(vi, k)) in todo.iter().enumerate() {
                     let rname = &ref_names[k];
+                    let variant = opts.variants[vi];
                     let one = (|| -> Result<Value> {
+                        core.renderer.set_eval_structure_weight(variant.weight);
+                        let skin: SettingsPatch = serde_json::from_value(json!({
+                            "nodes": { NODE.to_string(): { "skin_protection": variant.skin_protection } }
+                        }))?;
+                        core.update_settings(id, &skin)?;
                         if opts.scene == SceneMode::PocLabels {
                             let dir = opts.reference_labels.as_deref().ok_or_else(|| {
                                 anyhow!("--scene poc-labels needs --reference-labels")
@@ -608,6 +656,11 @@ pub fn run(opts: &RunOpts) -> Result<()> {
                             fit.result.start,
                         );
                         rec["scene_mode"] = json!(opts.scene.name());
+                        rec["variant"] = json!(variant.label());
+                        rec["skin_protection"] = json!(variant.skin_protection);
+                        rec["structure_weight"] = json!(variant.weight);
+                        rec["inside"] =
+                            crate::objects::object_record(&p0, &px, &eval.scene, &fit.result.terms);
                         rec["objective"] = json!(fit.result.total);
                         rec["identity"] = json!(fit.result.identity);
                         rec["evals"] = json!(fit.result.evals);
@@ -615,7 +668,7 @@ pub fn run(opts: &RunOpts) -> Result<()> {
                         rec["prep_seconds"] = json!(prep);
                         // The first fit of each photo is also rendered through the real pipeline, as the person would see it, and
                         // compared with the measured picture: the audit that the numbers describe what the product makes.
-                        if audit && k == todo[0] {
+                        if audit && fit_index == 0 {
                             rec["audit"] = audit_render(&core, id, &px, &eval, &cancel)?;
                         }
                         // Every fit starts from the photo as the person has it: the fit's patch is taken back.
@@ -819,6 +872,7 @@ mod tests {
             audit: false,
             scene: SceneMode::Product,
             reference_labels: None,
+            variants: vec![Variant::PRODUCT],
         };
         let names = |o: &RunOpts| -> Vec<String> {
             selected(o)
