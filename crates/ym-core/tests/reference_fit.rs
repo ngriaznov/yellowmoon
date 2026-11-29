@@ -1029,14 +1029,19 @@ const PINNED_FITS: [u64; 4] = [
     0x52fc_9b4b_72ab_3a3f,
 ];
 
-/// macOS aarch64: **not yet retaken**: these are the RG-20 values, which the fits of RG-23 no longer give, so this test fails there
-/// until the Mac workflow retakes them (`docs/STATUS.md`, "Waiting on the owner").
+/// macOS aarch64: **retaken at RG-23** by Mac GPU run 46287383906 at 3ecb441e (the RG-20 values they replace were `d47d52ff4be64f87`,
+/// `0d421f45d9b4901e` twice and `d2d8e9c6a09992bb`). They differ from the Linux ones in the last bits of `ln`, `exp`, `cbrt` and the
+/// like, as the pins of the oracle do. **Unlike Linux, the file and the photo of the strip (the second and third) differ here**: the
+/// two reference pictures differ in the last bits on every platform (the file is read through the sRGB curve as `(a x + b)^2.4` and a
+/// P3-to-P3 matrix that is the identity to rounding, the strip photo through `srgb_decode` and no matrix), and with the objects live
+/// that leaves the neutral search's objective after its search 4 ulp apart on macOS (Mac GPU run 46291924008); the fitted numbers
+/// and the final objective (0.004084137, identity 7.692304741) are equal. A harmless last-bit difference, not a different fit.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PINNED_FITS: [u64; 4] = [
-    0xd47d_52ff_4be6_4f87,
-    0x0d42_1f45_d9b4_901e,
-    0x0d42_1f45_d9b4_901e,
-    0xd2d8_e9c6_a099_92bb,
+    0xfb62_de56_11d5_5496,
+    0x176a_adfc_344b_b044,
+    0x99ef_c335_c151_f1d4,
+    0x5b88_1b31_615c_24d5,
 ];
 
 /// No pins are recorded for other targets; the test is ignored there.
