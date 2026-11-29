@@ -15,7 +15,7 @@ use common::*;
 use serde_json::json;
 use ym_core::app::{Core, CoreOptions};
 use ym_core::pipeline::thumbs::encode_png_rgb8;
-use ym_core::pipeline::{PhotoSource, SceneModel};
+use ym_core::pipeline::{ObjectModel, PhotoSource, SceneModel};
 use ym_core::reference_fit::{FitEvent, FitFailure, FitOutcome, FitStatus, apply_numbers};
 use ym_core::session::{OpenOptions, PhotoId};
 use ym_core::settings::{DevelopSettings, ReferenceGradeNode, SettingsPatch};
@@ -78,6 +78,13 @@ fn rig(n: usize) -> Rig {
 
 /// [`rig`] with the scene model given.
 fn rig_with(n: usize, model: Arc<SceneModel>) -> Rig {
+    rig_objects(n, model, ObjectModel::fake_default())
+}
+
+/// [`rig_with`] with the object model given: the fake layout of `ObjectModel::fake_default` (the structure term and the per-object
+/// clipping are live), or `ObjectModel::fake_empty` (an empty object map: the fit of before RG-23). A fake, so that a machine with
+/// the SAM 2.1 weights in its data folder makes the same fits as one without.
+fn rig_objects(n: usize, model: Arc<SceneModel>, objects: Arc<ObjectModel>) -> Rig {
     let app = tempfile::tempdir().expect("app root");
     let folder = tempfile::tempdir().expect("photos");
     for k in 0..n {
@@ -94,6 +101,7 @@ fn rig_with(n: usize, model: Arc<SceneModel>) -> Rig {
     }
     let mut options = CoreOptions::new(data_root(), app.path().to_path_buf());
     options.render.scene_model = Some(model);
+    options.render.object_model = Some(objects);
     options.render.data_root = Some(data_root());
     options.decode_threads = 2;
     options.thumbnails = false;
@@ -826,7 +834,7 @@ fn pin_on_threads(r: &Rig) -> u64 {
         );
         pins.push(pin_of(&out, &r.node(0)));
         println!(
-            "OBJECTIVE threads {threads}: total {:.6} identity {:.6}",
+            "OBJECTIVE threads {threads}: total {:.9} identity {:.9}",
             out.result.total, out.result.identity_total
         );
         r.core.update_settings(r.ids[0], &out.undo).expect("undo");
@@ -836,17 +844,9 @@ fn pin_on_threads(r: &Rig) -> u64 {
     pins[0]
 }
 
-/// The fitted settings of four fixture fits, as the fit made them before RG-11 (the speed task): the same bits now, on 1 thread and
-/// on 4. A change to the fit's results changes these, and has to be a decision of its own (`AGENTS.md` rule 8, `docs/34` section 5.7).
-#[test]
-#[cfg_attr(
-    not(any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
-    )),
-    ignore = "the pins are per platform (libm); none recorded for this target"
-)]
-fn four_fixture_fits_give_the_bits_they_gave_before_the_speed_task() {
+/// The four fixture fits' pins on the rig `rig` makes: the known grade recovered, another photo's picture as a file and as a photo of the
+/// strip, and the person's own fields in the chain.
+fn four_fixture_pins(rig: &dyn Fn(usize) -> Rig) -> [u64; 4] {
     // The known grade, recovered.
     let r = rig(2);
     r.add_node(0, json!({}));
@@ -878,22 +878,56 @@ fn four_fixture_fits_give_the_bits_they_gave_before_the_speed_task() {
         .reference_choose_file(r.ids[0], 2, &path, None)
         .unwrap();
     let own_fields = pin_on_threads(&r);
-    let got = [recovery, other_file, other_photo, own_fields];
+    [recovery, other_file, other_photo, own_fields]
+}
+
+/// The fitted settings of four fixture fits **with the fake object model** (`ObjectModel::fake_default`), so the structure term and the
+/// per-object clipping of `docs/34` section 5.10 are live: the same bits on 1 thread and on 4. A change to the fit's results changes
+/// these, and has to be a decision of its own (`AGENTS.md` rule 8, `docs/34` section 5.7). Retaken once at RG-23 (the earlier pins are
+/// [`PINNED_FITS_WITHOUT_OBJECTS`], the oracle of the next test).
+#[test]
+#[cfg_attr(
+    not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
+    ignore = "the pins are per platform (libm); none recorded for this target"
+)]
+fn four_fixture_fits_give_the_bits_they_gave_before_the_speed_task() {
+    let got = four_fixture_pins(&rig);
     println!("PINS {got:016x?}");
     assert_eq!(got, PINNED_FITS, "{got:016x?}");
+}
+
+/// **Without objects nothing changes** (`docs/34` section 5.10.1, step 9): with an object model that finds nothing (an empty map: every
+/// pixel without an object) the four fixture fits are the earlier fits, bit for bit, the pins of RG-20.
+#[test]
+#[cfg_attr(
+    not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
+    ignore = "the pins are per platform (libm); none recorded for this target"
+)]
+fn an_empty_object_map_gives_the_fits_of_before_the_structure_term_bit_for_bit() {
+    let got =
+        four_fixture_pins(&|n| rig_objects(n, scene_without_skin(), ObjectModel::fake_empty()));
+    println!("PINS {got:016x?}");
+    assert_eq!(got, PINNED_FITS_WITHOUT_OBJECTS, "{got:016x?}");
 }
 
 // The pins are per platform: the fit calls `ln`, `exp`, `cbrt`, `atan2`, `hypot` and `powf`, and Apple's libm and glibc can differ
 // in the last bit of each. On one machine the fit is deterministic (`one_thread_and_many_and_two_runs_give_the_same_bits`). The pins of a platform guard that
 // platform against regressions.
 
-/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`]: recovery, a file, a photo of the strip, own fields.
+/// The pins of [`an_empty_object_map_gives_the_fits_of_before_the_structure_term_bit_for_bit`]: the fits as they were before RG-23, with
+/// no object in the picture. Recovery, a file, a photo of the strip, own fields.
 /// Linux x86_64: recorded at the base commit 6e8f9d2f, before RG-11, so they prove the speed work changed no bit; **retaken once at
 /// RG-20**, because the fit judges in Display P3 and every candidate's picture changed (`docs/34` section 5.9.6; the old pins were
 /// `efe341912c9dd6b7`, `30c76e01a349b55a` twice and `9563285a8f7c360f`, with the objectives in `docs/STATUS.md`). The reference
 /// files of these fixtures are tagged Display P3, so the file and the photo of the strip give one pin again.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const PINNED_FITS: [u64; 4] = [
+const PINNED_FITS_WITHOUT_OBJECTS: [u64; 4] = [
     0xafdd_4327_224e_fd95,
     0x0f0f_0279_e83a_5278,
     0x0f0f_0279_e83a_5278,
@@ -904,6 +938,29 @@ const PINNED_FITS: [u64; 4] = [
 /// every candidate's picture changed. The old values, recorded by CI run 45888389844 at e1ed3a69 after RG-11, were
 /// `dc0b9a47d8f3f21d`, `08d301385763dc11` twice and `2d11551f21a131e9`. The fourth pin (own fields) equals the Linux one: that fit
 /// reaches the same bits on both platforms. The others differ from Linux in the last bits of `ln`, `exp`, `cbrt` and the like.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const PINNED_FITS_WITHOUT_OBJECTS: [u64; 4] = [
+    0xd47d_52ff_4be6_4f87,
+    0x0d42_1f45_d9b4_901e,
+    0x0d42_1f45_d9b4_901e,
+    0xd2d8_e9c6_a099_92bb,
+];
+
+/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`] with the fake object model: **retaken once at RG-23**
+/// (the structure term and the per-object clipping are in the objective; `docs/STATUS.md` has the old and new objective of each).
+/// Linux x86_64: retaken at RG-23 on this machine. Only the first changed: the fits of a file, a photo of the strip and the person's own
+/// fields reach the same bits as before (the fake layout's objects see no unevenness in their patchwork pictures), the recovery of the
+/// known grade moves in its last bits (`d79f8f76bf4a17e1`, from `afdd4327224efd95`).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const PINNED_FITS: [u64; 4] = [
+    0xd79f_8f76_bf4a_17e1,
+    0x0f0f_0279_e83a_5278,
+    0x0f0f_0279_e83a_5278,
+    0xd2d8_e9c6_a099_92bb,
+];
+
+/// macOS aarch64: **not yet retaken**: these are the RG-20 values, which the fits of RG-23 no longer give, so this test fails there
+/// until the Mac workflow retakes them (`docs/STATUS.md`, "Waiting on the owner").
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PINNED_FITS: [u64; 4] = [
     0xd47d_52ff_4be6_4f87,
@@ -917,7 +974,142 @@ const PINNED_FITS: [u64; 4] = [
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 )))]
+const PINNED_FITS_WITHOUT_OBJECTS: [u64; 4] = [0; 4];
+
+/// No pins are recorded for other targets; the test is ignored there.
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 const PINNED_FITS: [u64; 4] = [0; 4];
+
+/// The object map is part of the photo's scene (`docs/34` section 5.10.1): made once for the fit's scene, kept (the same `Arc` the second
+/// time), at the analysis picture's size, with objects from the fake layout; the object model that finds nothing gives a map of
+/// zeros; the sample pixels of a fit read their object numbers from it, row by row on the sample's grid.
+#[test]
+fn the_scene_holds_the_object_map_made_once_and_the_fits_sample_reads_it() {
+    let cancel = CancelToken::new();
+    let r = rig(1);
+    r.add_node(0, json!({}));
+    let renderer = &r.core.renderer;
+    let scene = renderer.scene_of(&r.source(0), &cancel).expect("a scene");
+    assert_eq!(scene.objects.width, 512, "the analysis picture's long edge");
+    assert_eq!(
+        scene.objects.ids.len(),
+        scene.objects.width * scene.objects.height
+    );
+    // The fake layout: a small object, a face, a person, a wall and a sky, found by the grid's clicks.
+    assert!(scene.objects.count() >= 4, "{:?}", scene.objects);
+    // Made once: the second ask is the same scene.
+    let again = renderer.scene_of(&r.source(0), &cancel).expect("a scene");
+    assert!(Arc::ptr_eq(&scene, &again));
+    // The fit's sample reads it.
+    let photo = renderer
+        .reference_fit_photo(&r.source(0), 2, &cancel)
+        .expect("a fit photo");
+    assert_eq!(photo.scene.grid_width, 128);
+    assert_eq!(photo.scene.object.len(), photo.sample.len());
+    assert!(photo.scene.object.iter().any(|&o| o != 0));
+    // An object model that finds nothing: a map of zeros, and the sample's objects are all 0.
+    let none = rig_objects(1, scene_without_skin(), ObjectModel::fake_empty());
+    none.add_node(0, json!({}));
+    let empty = none
+        .core
+        .renderer
+        .scene_of(&none.source(0), &cancel)
+        .expect("a scene");
+    assert_eq!(empty.objects.count(), 0);
+    assert!(
+        !empty.objects.is_empty(),
+        "a map of zeros is not a missing one"
+    );
+    let photo = none
+        .core
+        .renderer
+        .reference_fit_photo(&none.source(0), 2, &cancel)
+        .expect("a fit photo");
+    assert!(photo.scene.object.iter().all(|&o| o == 0));
+}
+
+/// **Both new terms are exactly 0 at the identity** (`docs/34` section 5.10, gate (1) of *Inside objects, build*): the objective of the
+/// photo as it is (the candidate of all-zero numbers) is the same bit for bit with the live fake object layout as with an object model
+/// that finds nothing, so neither the structure term nor the per-object clip counts anything there.
+#[test]
+fn at_the_identity_the_structure_term_and_the_object_clip_are_exactly_zero() {
+    let identity_total = |objects: Arc<ObjectModel>| -> u64 {
+        let r = rig_objects(2, scene_without_skin(), objects);
+        r.add_node(0, json!({}));
+        let path = r.file_of("other.png", &r.picture(1));
+        r.core
+            .reference_choose_file(r.ids[0], 2, &path, None)
+            .unwrap();
+        let out = fit_with(&r, 0, 2).expect("a fit");
+        out.result.identity_total.to_bits()
+    };
+    assert_eq!(
+        identity_total(ObjectModel::fake_default()),
+        identity_total(ObjectModel::fake_empty())
+    );
+}
+
+/// **The fit's time per candidate grows by at most 10 %** with the structure term and the per-object clipping live (`docs/34` section 5.10,
+/// RG-23, gate (4) of *Inside objects, build*): the fake object layout against an object model that finds nothing, the second fit of a
+/// photo (the scene and the objects are made), on four threads, nine rounds each, alternating, the median of the rounds. A timing, so it is run by
+/// hand on a quiet machine: `cargo test -p ym-core --test reference_fit time_per_candidate -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing: run by hand on a quiet machine"]
+fn time_per_candidate_grows_by_at_most_ten_percent_with_objects() {
+    let per_candidate = |objects: Arc<ObjectModel>| -> f64 {
+        let r = rig_objects(2, scene_without_skin(), objects);
+        r.add_node(0, json!({}));
+        let path = r.file_of("other.png", &r.picture(1));
+        r.core
+            .reference_choose_file(r.ids[0], 2, &path, None)
+            .unwrap();
+        // The first fit makes the scene and the object map; the second is what is timed.
+        let first = fit_with(&r, 0, 4).expect("a fit");
+        r.core.update_settings(r.ids[0], &first.undo).expect("undo");
+        let t = std::time::Instant::now();
+        let out = fit_with(&r, 0, 4).expect("a fit");
+        let seconds = t.elapsed().as_secs_f64();
+        r.core.update_settings(r.ids[0], &out.undo).expect("undo");
+        seconds / out.result.evals as f64
+    };
+    // Alternating rounds, so that whatever else the machine does lands on both; the median of the rounds is the figure (the least of
+    // them is reported too: it is the noisiest, one lucky round on either side moves it).
+    let (mut without, mut with) = (Vec::new(), Vec::new());
+    for round in 0..9 {
+        let a = per_candidate(ObjectModel::fake_empty());
+        let b = per_candidate(ObjectModel::fake_default());
+        println!(
+            "round {round}: without {:.3} ms, with {:.3} ms per candidate",
+            a * 1e3,
+            b * 1e3
+        );
+        without.push(a);
+        with.push(b);
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let least = |v: &[f64]| v.iter().copied().fold(f64::MAX, f64::min);
+    let (least_without, least_with) = (least(&without), least(&with));
+    let (median_without, median_with) = (median(&mut without), median(&mut with));
+    println!(
+        "TIME PER CANDIDATE: median without {:.3} ms, with {:.3} ms, growth {:+.1} %; least without {:.3} ms, with {:.3} ms, growth {:+.1} %",
+        median_without * 1e3,
+        median_with * 1e3,
+        (median_with / median_without - 1.0) * 100.0,
+        least_without * 1e3,
+        least_with * 1e3,
+        (least_with / least_without - 1.0) * 100.0
+    );
+    assert!(
+        median_with <= 1.10 * median_without,
+        "the growth is over 10 %"
+    );
+}
 
 /// The scenes are made once per photo and once per reference, and kept for the next fit (`docs/34` sections 4b.1 and 5.7, RG-11): a
 /// second fit of the same photo to the same reference asks the segmenter for nothing; a new reference is segmented once, and the

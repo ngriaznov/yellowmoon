@@ -12,6 +12,7 @@ use super::measure::{
     network_inputs, oklab_hue, sector_exclusions, wrap_deg,
 };
 use super::network::{Network, NetworkError, NetworkErrorKind, NetworkValues};
+use super::structure::{STRUCTURE_BANDS, STRUCTURE_WEIGHT, Structure};
 use super::{ELEMENT_NAMES, SECTORS};
 
 /// A candidate the chain refused gets this clip term and is worse than anything.
@@ -420,6 +421,12 @@ pub struct Fixed {
     pg: Vec<Vec<u32>>,
     p_pg_ab: Vec<[f64; 2]>,
     sample_len: usize,
+    /// The photo's objects, their pairs and the frame's: what the structure term and the per-object clipping read (`docs/34`
+    /// section 5.10). Empty when the photo has no object map.
+    pub structure: Structure,
+    /// The structure term's weight: [`STRUCTURE_WEIGHT`], unless the evaluation tool sets another to calibrate it (`docs/34` section
+    /// 5.10.4); the fit never changes it.
+    pub structure_weight: f64,
 }
 
 /// The mean (a\*, b\*) over the pixels in the scope (0, 0 for none).
@@ -491,6 +498,7 @@ impl Fixed {
             coverage,
         )?;
         f.clip_base = clip_shares(p_px);
+        f.structure.rebase_clip(p_px);
         f.anchor_band_lstar = ANCHOR.1 * (1.0 - share.clamp(0.0, 1.0));
         Ok(f)
     }
@@ -709,6 +717,8 @@ impl Fixed {
             pg,
             p_pg_ab,
             sample_len: n,
+            structure: Structure::new(p_px, scene),
+            structure_weight: STRUCTURE_WEIGHT,
         })
     }
 }
@@ -799,6 +809,8 @@ pub struct CandidateMeasure {
     hl4_c: f64,
     hl4_d: f64,
     turn_share: f64,
+    structure: f64,
+    object_clip: Vec<[f64; 2]>,
 }
 
 /// The mean per-pixel C\* over the whites (the pixels at `scope`, in order), and the mean per-pixel distance of their (a\*, b\*) to
@@ -827,6 +839,8 @@ struct Extras {
     hl4_c: f64,
     hl4_d: f64,
     turn_share: f64,
+    structure: f64,
+    object_clip: Vec<[f64; 2]>,
 }
 
 /// [`content_turn_share`] on the photo's fixed pixel lists and allowances (`Fixed::turn_pixels`): the same sum of the same terms in
@@ -846,65 +860,76 @@ fn turn_share_of(px: &[Px], f: &Fixed) -> f64 {
 }
 
 fn extras(px: &[Px], f: &Fixed) -> Extras {
-    let ((sectors, np_share), (pg_ab, (whites, turn_share))) = rayon::join(
-        || {
-            rayon::join(
-                || {
-                    let mut shift = [0.0f64; SECTORS];
-                    let mut cnt = [0usize; SECTORS];
-                    let mut cs: [Vec<f64>; SECTORS] = Default::default();
-                    for &i in &f.sector_pixels {
-                        let i = i as usize;
-                        let q = &px[i];
-                        let s = usize::from(f.sector[i]);
-                        shift[s] += wrap_deg(q.hue_deg - f.p_hue[i]);
-                        cnt[s] += 1;
-                        cs[s].push(q.chroma);
-                    }
-                    let mut sec_shift = [0.0; SECTORS];
-                    let mut sec_dlogc = [0.0; SECTORS];
-                    for j in 0..SECTORS {
-                        if cnt[j] > 0 {
-                            sec_shift[j] = shift[j] / cnt[j] as f64;
-                            let med = median_of(&mut cs[j]);
-                            sec_dlogc[j] = med.max(1.0).ln() - f.p_sec_logc[j];
-                        }
-                    }
-                    (sec_shift, sec_dlogc)
-                },
-                || {
-                    // The share of the sample's non-skin pixels that are newly purple: Oklab hue in the band, C* at least 4, and
-                    // either a grey in the photo (C* under 2) or a hue that turned by at least `T.purple_rot_deg`.
-                    let rot = f.t.purple_rot_deg;
-                    let np = px
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, q)| {
-                            if !f.not_skin[i] || q.chroma < PURPLE_MIN_C {
-                                return false;
-                            }
-                            let h = q.ok_hue_deg;
-                            (PURPLE_BAND.0..=PURPLE_BAND.1).contains(&h)
-                                && (f.p_cstar[i] < PURPLE_FROM_C
-                                    || wrap_deg(h - f.p_okh[i]).abs() >= rot)
-                        })
-                        .count();
-                    np as f64 / px.len() as f64
-                },
-            )
-        },
-        || {
-            rayon::join(
-                || pg_means(px, &f.pg),
-                || {
-                    rayon::join(
-                        || whites_stats(px, &f.hl4_pixels, f.t.white),
-                        || turn_share_of(px, f),
-                    )
-                },
-            )
-        },
-    );
+    let (((sectors, np_share), (pg_ab, (whites, turn_share))), (structure, object_clip)) =
+        rayon::join(
+            || {
+                rayon::join(
+                    || {
+                        rayon::join(
+                            || {
+                                let mut shift = [0.0f64; SECTORS];
+                                let mut cnt = [0usize; SECTORS];
+                                let mut cs: [Vec<f64>; SECTORS] = Default::default();
+                                for &i in &f.sector_pixels {
+                                    let i = i as usize;
+                                    let q = &px[i];
+                                    let s = usize::from(f.sector[i]);
+                                    shift[s] += wrap_deg(q.hue_deg - f.p_hue[i]);
+                                    cnt[s] += 1;
+                                    cs[s].push(q.chroma);
+                                }
+                                let mut sec_shift = [0.0; SECTORS];
+                                let mut sec_dlogc = [0.0; SECTORS];
+                                for j in 0..SECTORS {
+                                    if cnt[j] > 0 {
+                                        sec_shift[j] = shift[j] / cnt[j] as f64;
+                                        let med = median_of(&mut cs[j]);
+                                        sec_dlogc[j] = med.max(1.0).ln() - f.p_sec_logc[j];
+                                    }
+                                }
+                                (sec_shift, sec_dlogc)
+                            },
+                            || {
+                                // The share of the sample's non-skin pixels that are newly purple: Oklab hue in the band, C* at least 4, and
+                                // either a grey in the photo (C* under 2) or a hue that turned by at least `T.purple_rot_deg`.
+                                let rot = f.t.purple_rot_deg;
+                                let np = px
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|&(i, q)| {
+                                        if !f.not_skin[i] || q.chroma < PURPLE_MIN_C {
+                                            return false;
+                                        }
+                                        let h = q.ok_hue_deg;
+                                        (PURPLE_BAND.0..=PURPLE_BAND.1).contains(&h)
+                                            && (f.p_cstar[i] < PURPLE_FROM_C
+                                                || wrap_deg(h - f.p_okh[i]).abs() >= rot)
+                                    })
+                                    .count();
+                                np as f64 / px.len() as f64
+                            },
+                        )
+                    },
+                    || {
+                        rayon::join(
+                            || pg_means(px, &f.pg),
+                            || {
+                                rayon::join(
+                                    || whites_stats(px, &f.hl4_pixels, f.t.white),
+                                    || turn_share_of(px, f),
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+            || {
+                (
+                    f.structure.term(px, &STRUCTURE_BANDS),
+                    f.structure.clip_shares(px),
+                )
+            },
+        );
     Extras {
         sec_shift: sectors.0,
         sec_dlogc: sectors.1,
@@ -913,6 +938,8 @@ fn extras(px: &[Px], f: &Fixed) -> Extras {
         hl4_c: whites.0,
         hl4_d: whites.1,
         turn_share,
+        structure,
+        object_clip,
     }
 }
 
@@ -935,6 +962,8 @@ pub fn candidate_measure(px: &[Px], scene: &PixelScene, f: &Fixed) -> CandidateM
         hl4_c: e.hl4_c,
         hl4_d: e.hl4_d,
         turn_share: e.turn_share,
+        structure: e.structure,
+        object_clip: e.object_clip,
     }
 }
 
@@ -995,8 +1024,12 @@ pub struct Terms {
     pub reg_global: f64,
     /// The local half: the mean of the squares of the 19 local numbers.
     pub reg_local: f64,
-    /// The clip term.
+    /// The clip term, the per-object part of `docs/34` section 5.10.3 included.
     pub clip: f64,
+    /// The structure term P6 of `docs/34` section 5.10.2, with its weight: a wall, always on.
+    pub structure: f64,
+    /// The per-object part of [`Terms::clip`] (a diagnostic: it is **inside** `clip` and not added again).
+    pub clip_objects: f64,
 }
 
 impl Terms {
@@ -1020,6 +1053,7 @@ impl Terms {
             + self.guard_purple_pixels
             + self.guard_skin_chroma
             + self.guard_turn
+            + self.structure
             + self.common()
     }
 
@@ -1048,6 +1082,7 @@ impl Terms {
             &mut t.guard_purple_pixels,
             &mut t.guard_skin_chroma,
             &mut t.guard_turn,
+            &mut t.structure,
         ] {
             *v = 0.0;
         }
@@ -1067,6 +1102,7 @@ impl Terms {
             + self.guard_purple_pixels
             + self.guard_skin_chroma
             + self.guard_turn
+            + self.structure
             + CLIP_WEIGHT * self.clip
     }
 
@@ -1097,19 +1133,35 @@ impl Terms {
             ("guard_purple_pixels", self.guard_purple_pixels),
             ("guard_skin_chroma", self.guard_skin_chroma),
             ("guard_turn", self.guard_turn),
+            ("structure", self.structure),
             ("regulariser_global", REG_WEIGHT * self.reg_global),
             ("regulariser_local", REG_WEIGHT * self.reg_local),
             ("clip", CLIP_WEIGHT * self.clip),
+            // Part of "clip" above, listed for the reports: not to be added again.
+            ("clip_objects", CLIP_WEIGHT * self.clip_objects),
         ]
     }
 }
 
-/// The clip term of a candidate (`docs/34` section 5.4, P5).
+/// The per-object part of the clip term (`docs/34` section 5.10.3): objects of the photo's map, each against `p_g` plus its slack and
+/// the licence P5 gives the frame. 0 when the photo has no object map.
 #[must_use]
-pub fn clip_term(f: &Fixed, m: &Measure) -> f64 {
+pub fn object_clip_term(f: &Fixed, c: &CandidateMeasure) -> f64 {
     let extra = f.t.clip_extra;
-    clip_over(m.hi, clip_allowance(f.clip_base[0], f.r.hi, extra))
-        + clip_over(m.lo25, clip_allowance(f.clip_base[1], f.r.lo25, extra))
+    let allowed = [
+        clip_allowance(f.clip_base[0], f.r.hi, extra),
+        clip_allowance(f.clip_base[1], f.r.lo25, extra),
+    ];
+    f.structure.clip_term(&c.object_clip, f.clip_base, allowed)
+}
+
+/// The clip term of a candidate (`docs/34` section 5.4, P5, and the per-object part of section 5.10.3).
+#[must_use]
+pub fn clip_term(f: &Fixed, c: &CandidateMeasure) -> f64 {
+    let extra = f.t.clip_extra;
+    clip_over(c.m.hi, clip_allowance(f.clip_base[0], f.r.hi, extra))
+        + clip_over(c.m.lo25, clip_allowance(f.clip_base[1], f.r.lo25, extra))
+        + object_clip_term(f, c)
 }
 
 /// The terms of a candidate: the look terms of section 5.3 and the walls of section 5.4. The regulariser and the clip term are set
@@ -1185,6 +1237,8 @@ pub fn terms(c: &CandidateMeasure, f: &Fixed) -> Terms {
         t.subject = SUBJECT.2 * gs * term(m.sep - o.sep, SUBJECT.0, SUBJECT.1);
     }
     walls(&mut t, c, f);
+    t.structure = f.structure_weight * c.structure;
+    t.clip_objects = object_clip_term(f, c);
     // The pixel guard of the purple wall.
     if c.np_share > o.purple_max_share {
         t.guard_purple_pixels =
@@ -1434,6 +1488,8 @@ mod by_old_code {
             hl4_c,
             hl4_d,
             turn_share,
+            structure: 0.0,
+            object_clip: Vec::new(),
         }
     }
 

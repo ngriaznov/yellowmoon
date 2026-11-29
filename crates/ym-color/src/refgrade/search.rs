@@ -316,7 +316,7 @@ impl Evaluator<'_, '_> {
         let mut full = terms(&cm, self.setup.fixed);
         full.reg_global = reg_global;
         full.reg_local = reg_local;
-        full.clip = clip_term(self.setup.fixed, &cm.m);
+        full.clip = clip_term(self.setup.fixed, &cm);
         Ok((full, Some(cm)))
     }
 

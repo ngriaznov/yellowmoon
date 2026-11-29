@@ -112,6 +112,7 @@ impl std::fmt::Debug for PhotoOverride {
 pub struct Slots {
     photo: Option<Arc<PhotoOverride>>,
     reference: Option<Arc<EvalLabels>>,
+    structure_weight: Option<f64>,
 }
 
 /// The scene to use in place of the fit's (`None`: keep it) and the guide of the soft masks.
@@ -132,6 +133,7 @@ fn element_scene(bits: ym_ml::scene::SceneBits, key: u64) -> ElementScene {
         height: bits.height,
         bits: bits.bits,
         classes: bits.classes,
+        objects: Default::default(),
     }
 }
 
@@ -151,6 +153,16 @@ impl Renderer {
     /// EVALUATION ONLY: the label map the next reference scenes are made from (`None`: the product's own segmenter).
     pub fn set_eval_reference_labels(&self, labels: Option<EvalLabels>) {
         lock(self.eval_slots()).reference = labels.map(Arc::new);
+    }
+
+    /// EVALUATION ONLY: the weight of the structure term the next fits use in place of `STRUCTURE_WEIGHT` (`None`: the product's own).
+    /// This is how the calibration of `docs/34` section 5.10.4 tries the weights 1, 2, 4, 8 and 16; the product never sets it.
+    pub fn set_eval_structure_weight(&self, weight: Option<f64>) {
+        lock(self.eval_slots()).structure_weight = weight;
+    }
+
+    pub(crate) fn eval_structure_weight(&self) -> Option<f64> {
+        lock(self.eval_slots()).structure_weight
     }
 
     pub(crate) fn eval_photo(&self) -> Option<Arc<PhotoOverride>> {
@@ -195,6 +207,7 @@ impl PhotoOverride {
                 height: 0,
                 bits: Vec::new(),
                 classes: Vec::new(),
+                objects: Default::default(),
             })),
             PhotoScene::DefaultRender => {
                 if let Some((id, s)) = lock(&self.segmented).as_ref()

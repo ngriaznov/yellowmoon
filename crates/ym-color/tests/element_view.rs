@@ -39,6 +39,7 @@ fn scene() -> Arc<ElementScene> {
         height: 1,
         bits: vec![0],
         classes: Vec::new(),
+        objects: Default::default(),
     })
 }
 

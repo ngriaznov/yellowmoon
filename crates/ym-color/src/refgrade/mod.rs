@@ -18,6 +18,7 @@ pub mod network;
 pub mod objective;
 pub mod params;
 pub mod search;
+pub mod structure;
 
 #[cfg(test)]
 mod tests;

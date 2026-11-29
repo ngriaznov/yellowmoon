@@ -56,6 +56,7 @@ pub mod frame;
 pub mod geometry;
 pub mod graph;
 pub mod object;
+pub mod object_map;
 pub mod raw;
 pub mod resident;
 pub mod scene;

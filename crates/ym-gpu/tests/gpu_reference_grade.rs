@@ -134,6 +134,7 @@ fn dummy_scene() -> Arc<ElementScene> {
         height: 1,
         bits: vec![0],
         classes: Vec::new(),
+        objects: Default::default(),
     })
 }
 
@@ -907,6 +908,7 @@ fn scene_bits(sw: usize, sh: usize) -> Arc<ElementScene> {
         height: sh,
         bits,
         classes: Vec::new(),
+        objects: Default::default(),
     })
 }
 

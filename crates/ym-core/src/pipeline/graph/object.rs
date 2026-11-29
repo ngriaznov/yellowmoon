@@ -370,7 +370,7 @@ impl Renderer {
     ///
     /// [`RenderError::Cancelled`] when `cancel` is cancelled (or a run of this call was stopped because the person left the
     /// photo and the call is a background one), and the errors of the picture and the model.
-    fn ensure_object_features(
+    pub(super) fn ensure_object_features(
         &self,
         graph: &Arc<PhotoGraph>,
         model: &ObjectModel,

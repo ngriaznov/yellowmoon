@@ -69,6 +69,56 @@ pub struct ElementScene {
     /// architecture 5, interior 6, person 7, other thing 8, other stuff 9), which the fit's measures read (`docs/34` section 4b.4).
     /// Empty for a scene made without them (the tests' stand-ins): [`ElementScene::class_at`] then reads them off the bits.
     pub classes: Vec<u8>,
+    /// The photo's object map (`docs/34` section 5.10.1): empty (no pixels) when the scene was made without the object model.
+    pub objects: ObjectMap,
+}
+
+/// The objects of a photo (`docs/34` section 5.10.1): one `u16` for each pixel of the analysis picture, 0 for no object and 1, 2, ... for
+/// the kept masks in prompt order, each pixel taking the smallest mask that contains it. The map is empty (`width * height == 0`)
+/// when the object model is not there.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct ObjectMap {
+    /// Width in pixels (0 for an empty map).
+    pub width: usize,
+    /// Height in pixels (0 for an empty map).
+    pub height: usize,
+    /// `width * height` object numbers, rows top to bottom.
+    pub ids: Vec<u16>,
+}
+
+impl std::fmt::Debug for ObjectMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObjectMap")
+            .field("size", &(self.width, self.height))
+            .field("objects", &self.count())
+            .finish()
+    }
+}
+
+impl ObjectMap {
+    /// Whether the map holds no pixel (no object model, or no object found is *not* empty: it is all zeros).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// The number of objects (the largest number in the map).
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.ids.iter().copied().max().map_or(0, usize::from)
+    }
+
+    /// The object number at the place `pos` (fractions of the photo frame; nearest pixel, as [`ElementScene::bits_at`]); 0 for none and
+    /// for an empty map.
+    #[must_use]
+    pub fn at(&self, pos: [f64; 2]) -> u16 {
+        if self.width == 0 || self.height == 0 || self.ids.len() != self.width * self.height {
+            return 0;
+        }
+        let x = ((pos[0] * self.width as f64).floor().max(0.0) as usize).min(self.width - 1);
+        let y = ((pos[1] * self.height as f64).floor().max(0.0) as usize).min(self.height - 1);
+        self.ids[y * self.width + x]
+    }
 }
 
 impl std::fmt::Debug for ElementScene {
@@ -520,6 +570,7 @@ mod tests {
             height: h,
             bits: (0..w * h).map(|i| f(i % w, i / w)).collect(),
             classes: Vec::new(),
+            objects: ObjectMap::default(),
         }
     }
 

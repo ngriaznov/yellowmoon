@@ -66,6 +66,12 @@ pub struct PixelScene {
     pub skin: Vec<bool>,
     /// Whether each pixel is the subject.
     pub subject: Vec<bool>,
+    /// The object number of each pixel (`docs/34` section 5.10.1; 0 for none), or **empty** when the photo has no object map: the
+    /// structure term and the per-object clipping are then exactly 0.
+    pub object: Vec<u16>,
+    /// The width of the grid the pixels lie on, row by row (`docs/34` section 5.1: the sample's 128 cells), which gives each pixel its
+    /// right and its lower neighbour for the texture pairs of section 5.10.2; 0 when the pixels have no such grid (no texture pairs).
+    pub grid_width: usize,
 }
 
 impl PixelScene {
@@ -76,7 +82,15 @@ impl PixelScene {
             class: vec![class::UNLABELLED; n],
             skin: vec![false; n],
             subject: vec![false; n],
+            object: Vec::new(),
+            grid_width: 0,
         }
+    }
+
+    /// The object number of pixel `i` (0 for none, and for a scene with no object map).
+    #[must_use]
+    pub fn object_of(&self, i: usize) -> u16 {
+        self.object.get(i).copied().unwrap_or(0)
     }
 
     /// The number of pixels.
@@ -112,6 +126,12 @@ impl PixelScene {
             class: indices.iter().map(|&i| self.class[i]).collect(),
             skin: indices.iter().map(|&i| self.skin[i]).collect(),
             subject: indices.iter().map(|&i| self.subject[i]).collect(),
+            object: if self.object.is_empty() {
+                Vec::new()
+            } else {
+                indices.iter().map(|&i| self.object[i]).collect()
+            },
+            grid_width: 0,
         }
     }
 }

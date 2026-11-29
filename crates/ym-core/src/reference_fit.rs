@@ -631,7 +631,8 @@ pub fn fit_node(
     } else {
         (BrightnessMove::none(), None)
     };
-    let fixed = match &moved_px {
+    #[cfg_attr(not(feature = "eval-scene"), allow(unused_mut))]
+    let mut fixed = match &moved_px {
         Some(moved) => Fixed::with_moved_photo(
             net,
             &p_px,
@@ -654,6 +655,11 @@ pub fn fit_node(
         ),
     }
     .map_err(|e| FitFailure::Failed(e.to_string()))?;
+    // EVALUATION ONLY: another weight of the structure term, to calibrate it (`docs/34` section 5.10.4).
+    #[cfg(feature = "eval-scene")]
+    if let Some(w) = renderer.eval_structure_weight() {
+        fixed.structure_weight = w;
+    }
     let setup = FitSetup {
         fixed: &fixed,
         scene: &photo.scene,

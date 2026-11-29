@@ -29,19 +29,24 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ym_color::mask_element::ElementScene;
+use ym_color::mask_element::{ElementScene, ObjectMap};
 use ym_color::plan::Stop as PlanStop;
+use ym_color::refgrade::ANALYSIS_LONG_EDGE_PX;
 use ym_gpu::queue::CancelToken;
+use ym_ml::sam2::Prompt;
 use ym_ml::scene::RULES_VERSION;
 
 use super::object::fnv;
 use super::{Job, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_element_nodes_viewing};
+use crate::pipeline::object::ObjectModel;
+use crate::pipeline::object_map::{Candidate, make_object_map};
 use crate::pipeline::scene::{
     NO_SCENE_MODEL_SENTENCE, NO_SKIN_MODEL_SENTENCE, SCENE_FORMAT_VERSION,
     SCENE_MODEL_MISSING_NOTE, SKIN_MODEL_MISSING_NOTE, SceneModel, ScenePhase,
 };
+use crate::pipeline::thumbs::thumbnail_size;
 use crate::reference::ReferencePicture;
 use crate::session::PhotoId;
 use crate::settings::DevelopSettings;
@@ -64,6 +69,8 @@ pub struct SceneKey {
     pub text: String,
     /// The FNV-1a of the picture's key: the picture the workers share is kept under it.
     picture: u64,
+    /// The picture's own key ([`Renderer::object_key`]): what the Object features of the same picture are kept under.
+    object_key: String,
 }
 
 /// The scene of a reference picture ([`Renderer::reference_scene`]).
@@ -85,6 +92,9 @@ pub(crate) struct SceneEntry {
     pub(crate) skin_available: bool,
     /// Milliseconds the picture and the networks took (for the log and the tests).
     pub(crate) ms: f64,
+    /// The scene with the photo's object map (`docs/34` section 5.10.1), made the first time the fit asks for it and kept here, so it
+    /// is dropped and keyed with the scene. `None` until then.
+    pub(crate) with_objects: Mutex<Option<Arc<ElementScene>>>,
 }
 
 /// One run of the networks.
@@ -287,6 +297,7 @@ impl Renderer {
                 model.weights_id()
             ),
             picture: fnv(&picture_key),
+            object_key: picture_key,
         })
     }
 
@@ -319,8 +330,10 @@ impl Renderer {
                 height: made.height,
                 bits: made.bits,
                 classes: made.classes,
+                objects: Default::default(),
             }),
             ms,
+            with_objects: Mutex::new(None),
         })
     }
 
@@ -539,8 +552,92 @@ impl Renderer {
             .ok_or_else(|| RenderError::Mask(NO_SCENE_MODEL_SENTENCE.to_owned()))?;
         let key = self.scene_key(src)?;
         let graph = self.graph(src.id);
-        self.ensure_scene_entry(&graph, &model, src, &key, false, cancel)
-            .map(|e| Arc::clone(&e.scene))
+        let entry = self.ensure_scene_entry(&graph, &model, src, &key, false, cancel)?;
+        self.scene_with_objects(&graph, &entry, src, &key, cancel)
+    }
+
+    /// The entry's scene with the photo's object map, made when the entry has none (`docs/34` section 5.10.1): the encoder on the
+    /// scene's picture (the Object features of the photo, shared with the Object mask) and 256 decodes on the model's threads. It is
+    /// made once per scene, kept in the entry and dropped with it. A renderer with no object model, or one whose weights cannot be
+    /// read, gives the scene with an empty map: the fit then has no objects and is the fit of before.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Cancelled`] when `cancel` says so.
+    fn scene_with_objects(
+        &self,
+        graph: &Arc<PhotoGraph>,
+        entry: &Arc<SceneEntry>,
+        src: &PhotoSource,
+        key: &SceneKey,
+        cancel: &CancelToken,
+    ) -> Result<Arc<ElementScene>, RenderError> {
+        let Some(model) = self.object_model().filter(|m| m.available()) else {
+            return Ok(Arc::clone(&entry.scene));
+        };
+        let mut slot = lock(&entry.with_objects);
+        if let Some(done) = slot.as_ref() {
+            return Ok(Arc::clone(done));
+        }
+        let started = Instant::now();
+        let made = self.make_object_map(graph, &model, src, key, entry, cancel);
+        let objects = match made {
+            Ok(map) => map,
+            Err(RenderError::Cancelled) => return Err(RenderError::Cancelled),
+            Err(e) => {
+                tracing::warn!(error = %e, "the object map could not be made; the fit has no objects");
+                ObjectMap::default()
+            }
+        };
+        tracing::debug!(
+            ms = started.elapsed().as_secs_f64() * 1000.0,
+            objects = objects.count(),
+            "the object map"
+        );
+        let mut scene = (*entry.scene).clone();
+        scene.objects = objects;
+        let scene = Arc::new(scene);
+        *slot = Some(Arc::clone(&scene));
+        Ok(scene)
+    }
+
+    /// The object map of the scene: the analysis picture's size from the scene's picture, the decoder from the model.
+    fn make_object_map(
+        &self,
+        graph: &Arc<PhotoGraph>,
+        model: &Arc<ObjectModel>,
+        src: &PhotoSource,
+        key: &SceneKey,
+        entry: &SceneEntry,
+        cancel: &CancelToken,
+    ) -> Result<ObjectMap, RenderError> {
+        let size = thumbnail_size(
+            (entry.scene.width.max(1), entry.scene.height.max(1)),
+            ANALYSIS_LONG_EDGE_PX,
+        );
+        let stopped = || cancel.is_cancelled();
+        if let Some(fake) = model.fake_decoder() {
+            return make_object_map(size, &|x, y| Ok(fake(x, y)), &stopped);
+        }
+        let features =
+            self.ensure_object_features(graph, model, src, &key.object_key, false, cancel)?;
+        let sam = model.sam()?;
+        model.run(|| {
+            make_object_map(
+                size,
+                &|x, y| {
+                    let decoded = sam
+                        .decode_candidates(&features.features, &Prompt::click(x, y))
+                        .map_err(|e| RenderError::Mask(e.to_string()))?;
+                    Ok(Some(Candidate {
+                        logits: decoded.low_res_logits().to_vec(),
+                        iou: decoded.chosen_iou(),
+                        object_score: decoded.object_score,
+                    }))
+                },
+                &stopped,
+            )
+        })
     }
 
     /// The renderer that makes a strip photo's snapshot (`docs/34` section 6.4): this renderer's options without the graphics
@@ -605,6 +702,7 @@ impl Renderer {
                 height: made.height,
                 bits: made.bits,
                 classes: made.classes,
+                objects: Default::default(),
             }),
         })
     }

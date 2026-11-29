@@ -19,7 +19,7 @@ use ym_color::mask_raster::Area;
 use ym_color::refgrade::measure::{LabConv, PixelScene};
 use ym_color::refgrade::objective::{Coverage, is_white};
 use ym_color::refgrade::params::to_numbers;
-use ym_color::refgrade::{ANALYSIS_LONG_EDGE_PX, sample_pixels};
+use ym_color::refgrade::{ANALYSIS_LONG_EDGE_PX, SAMPLE_GRID, sample_pixels};
 use ym_gpu::cpu::sampler::GridPositions;
 use ym_gpu::queue::{CancelToken, Priority};
 
@@ -330,11 +330,20 @@ impl Renderer {
         let scene = &scene;
         // The photo's scene at the sample pixels, by the place of each pixel in the photo.
         let mut ps = PixelScene::blank(sample.len());
+        // The sample's grid, row by row: 128 cells wide, or the picture's width when every pixel is the sample.
+        ps.grid_width = if every_pixel { width } else { SAMPLE_GRID.0 };
+        let with_objects = !scene.objects.is_empty();
+        if with_objects {
+            ps.object = vec![0; sample.len()];
+        }
         for (i, spot) in spots.iter().enumerate() {
             let (class, skin, subject) = scene.class_at(spot.pos);
             ps.class[i] = class;
             ps.skin[i] = skin;
             ps.subject[i] = subject;
+            if with_objects {
+                ps.object[i] = scene.objects.at(spot.pos);
+            }
         }
         // The soft masks of the elements that cover enough of the picture: the guided filter on the L*/100 of the Input's picture.
         let covering = scene.covering(FIT_MIN_SHARE);

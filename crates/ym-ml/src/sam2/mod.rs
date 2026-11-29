@@ -649,25 +649,52 @@ pub fn s0_size(photo_width: usize, photo_height: usize) -> (usize, usize) {
     }
 }
 
+/// Per output index of a bilinear enlargement of the 256-cell axis to `n_out` cells (half-pixel centres, edges repeated): the two
+/// source indices and the weight of the second.
+fn resize_axis(n_out: usize) -> Vec<(usize, usize, f32)> {
+    let scale = LOW_RES_PX as f64 / n_out as f64;
+    (0..n_out)
+        .map(|o| {
+            let real = (scale * (o as f64 + 0.5) - 0.5).max(0.0);
+            let i0 = (real.floor() as usize).min(LOW_RES_PX - 1);
+            let i1 = (i0 + 1).min(LOW_RES_PX - 1);
+            (i0, i1, (real - i0 as f64) as f32)
+        })
+        .collect()
+}
+
+/// The 256 x 256 logits resized bilinearly (the resize of [`soft_mask`], half-pixel centres, edges repeated) to `width` x `height`
+/// **as logits** (no sigmoid): the square is stretched over the whole picture. Row-major, `width * height` values. Reading a mask at
+/// logit 0 is `> 0.0` on these.
+///
+/// # Panics
+///
+/// When `logits` is not 256 x 256 values.
+#[must_use]
+pub fn resize_logits(logits: &[f32], width: usize, height: usize) -> Vec<f32> {
+    assert_eq!(logits.len(), LOW_RES_PX * LOW_RES_PX, "256 x 256 logits");
+    let (ax, ay) = (resize_axis(width.max(1)), resize_axis(height.max(1)));
+    let mut data = vec![0.0f32; width * height];
+    for (y, row) in data.chunks_mut(width.max(1)).enumerate() {
+        let (y0, y1, wy) = ay[y];
+        for (x, v) in row.iter_mut().enumerate() {
+            let (x0, x1, wx) = ax[x];
+            let top = logits[y0 * LOW_RES_PX + x0] * (1.0 - wx) + logits[y0 * LOW_RES_PX + x1] * wx;
+            let bottom =
+                logits[y1 * LOW_RES_PX + x0] * (1.0 - wx) + logits[y1 * LOW_RES_PX + x1] * wx;
+            *v = top * (1.0 - wy) + bottom * wy;
+        }
+    }
+    data
+}
+
 /// `sigma(logit)` of 256 x 256 logits upsampled bilinearly (half-pixel centres, edges repeated) to [`s0_size`].
 #[must_use]
 pub fn soft_mask(logits: &[f32], photo_width: usize, photo_height: usize) -> SoftMask {
     assert_eq!(logits.len(), LOW_RES_PX * LOW_RES_PX, "256 x 256 logits");
     let (width, height) = s0_size(photo_width, photo_height);
     let p: Vec<f32> = logits.iter().map(|&v| kernels::sigmoid(v)).collect();
-    // Per output index: the two source indices and the weight of the second.
-    let axis = |n_out: usize| -> Vec<(usize, usize, f32)> {
-        let scale = LOW_RES_PX as f64 / n_out as f64;
-        (0..n_out)
-            .map(|o| {
-                let real = (scale * (o as f64 + 0.5) - 0.5).max(0.0);
-                let i0 = (real.floor() as usize).min(LOW_RES_PX - 1);
-                let i1 = (i0 + 1).min(LOW_RES_PX - 1);
-                (i0, i1, (real - i0 as f64) as f32)
-            })
-            .collect()
-    };
-    let (ax, ay) = (axis(width), axis(height));
+    let (ax, ay) = (resize_axis(width), resize_axis(height));
     let mut data = vec![0.0f32; width * height];
     data.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
         let (y0, y1, wy) = ay[y];
@@ -1035,7 +1062,8 @@ fn argmax(v: &[f32]) -> usize {
 
 /// The stability of a mask (Meta's `_get_stability_scores`): the area at logit > delta over the area at logit > -delta,
 /// 1 for an empty mask.
-fn stability(logits: &[f32]) -> f32 {
+#[must_use]
+pub fn stability(logits: &[f32]) -> f32 {
     let inner = logits.iter().filter(|&&v| v > STABILITY_DELTA).count();
     let outer = logits.iter().filter(|&&v| v > -STABILITY_DELTA).count();
     if outer > 0 {

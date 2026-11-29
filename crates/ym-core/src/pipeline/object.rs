@@ -55,7 +55,16 @@ pub struct ObjectModel {
     dir: Option<PathBuf>,
     slot: ModelSlot<Sam2>,
     pool: OnceLock<Option<rayon::ThreadPool>>,
+    /// Names the weights: their line of `SHA256SUMS`, or the fake's name.
+    weights_id: String,
+    /// A function that stands in for the decoder (tests): the object map's prompts go to it and the encoder does not run.
+    fake: Option<Arc<FakeObjects>>,
 }
+
+/// What a fake object model is given, a prompt's point (fractions of the picture), and answers: the best candidate for a click there
+/// (`None`: no object). The object map ([`crate::pipeline::object_map`]) is made from these without weights.
+pub type FakeObjects =
+    dyn Fn(f32, f32) -> Option<crate::pipeline::object_map::Candidate> + Send + Sync;
 
 impl std::fmt::Debug for ObjectModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -102,12 +111,95 @@ impl ObjectModel {
     fn probe_with(data_root: &Path, slot: ModelSlot<Sam2>) -> Option<Arc<Self>> {
         let dir = data_root.join("models").join("sam2");
         (dir.join(sam2::WEIGHTS_FILE).is_file() && dir.join("SHA256SUMS").is_file()).then(|| {
+            let weights_id = std::fs::read_to_string(dir.join("SHA256SUMS"))
+                .ok()
+                .and_then(|t| {
+                    t.lines()
+                        .filter_map(|l| l.split_once("  "))
+                        .find(|(_, name)| name.trim() == sam2::WEIGHTS_FILE)
+                        .map(|(hash, _)| hash.trim().to_owned())
+                })
+                .unwrap_or_default();
             Arc::new(Self {
                 dir: Some(dir),
                 slot,
                 pool: OnceLock::new(),
+                weights_id,
+                fake: None,
             })
         })
+    }
+
+    /// A model that is a function (tests): `f` answers a prompt's point with the best candidate (`None`: no object there). It has no
+    /// weights, so the object map is made from it without an encoder (and an Object mask made with it finds nothing).
+    #[must_use]
+    pub fn fake(name: &str, f: Arc<FakeObjects>) -> Arc<Self> {
+        Arc::new(Self {
+            dir: None,
+            slot: ModelSlot::lazy(),
+            pool: OnceLock::new(),
+            weights_id: format!("fake:{name}"),
+            fake: Some(f),
+        })
+    }
+
+    /// A fake whose decoder finds nothing: the object map is all zeros (every pixel without an object).
+    #[must_use]
+    pub fn fake_empty() -> Arc<Self> {
+        Self::fake("empty", Arc::new(|_, _| None))
+    }
+
+    /// A fake layout of objects, as `SceneModel::fake_default` has for the scene: a person (a disc in the centre) with a face (a disc
+    /// in its upper half), a wall (the rectangle of the left of the middle third), a patch of sky (the top third) and a small
+    /// object (a disc at the lower right), each found from a click inside it, the smallest first.
+    #[must_use]
+    pub fn fake_default() -> Arc<Self> {
+        use crate::pipeline::object_map::Candidate;
+        type Shape = fn(f32, f32) -> bool;
+        let shapes: [Shape; 5] = [
+            |u, v| (u - 9.5 / 12.0).hypot(v - 10.5 / 12.0) < 0.03,
+            |u, v| (u - 0.5).hypot(v - 0.40) < 0.09,
+            |u, v| (u - 0.5).hypot(v - 0.5) < 0.18,
+            |u, v| u < 0.46 && (0.36..0.64).contains(&v),
+            |_, v| v < 0.30,
+        ];
+        let size = sam2::LOW_RES_PX;
+        let candidates: Vec<Candidate> = shapes
+            .iter()
+            .map(|f| Candidate {
+                logits: (0..size * size)
+                    .map(|p| {
+                        let (u, v) = (
+                            ((p % size) as f32 + 0.5) / size as f32,
+                            ((p / size) as f32 + 0.5) / size as f32,
+                        );
+                        if f(u, v) { 8.0 } else { -8.0 }
+                    })
+                    .collect(),
+                iou: 0.9,
+                object_score: 1.0,
+            })
+            .collect();
+        Self::fake(
+            "default",
+            Arc::new(move |x, y| {
+                shapes
+                    .iter()
+                    .position(|f| f(x, y))
+                    .map(|k| candidates[k].clone())
+            }),
+        )
+    }
+
+    /// Names the weights in the scene's object map: their line of `SHA256SUMS`, or the fake's name.
+    #[must_use]
+    pub fn weights_id(&self) -> &str {
+        &self.weights_id
+    }
+
+    /// The fake decoder, when this model is one.
+    pub(crate) fn fake_decoder(&self) -> Option<&Arc<FakeObjects>> {
+        self.fake.as_ref()
     }
 
     /// A model that is loaded already (tests). It has no folder to read again, so it is never unloaded.
@@ -117,6 +209,8 @@ impl ObjectModel {
             dir: None,
             slot: ModelSlot::pinned(sam),
             pool: OnceLock::new(),
+            weights_id: String::new(),
+            fake: None,
         })
     }
 

@@ -604,6 +604,7 @@ fn pair() -> Pair {
         class: classes.clone(),
         skin,
         subject: vec![false; n],
+        ..PixelScene::default()
     };
     // The reference: the same layout, warmer and darker.
     let r_px: Vec<Px> = p_px
@@ -635,7 +636,7 @@ fn fixed_for(pr: &Pair, skin_protection: bool) -> Fixed {
 }
 
 fn with_regularisers(mut t: Terms, f: &Fixed, c: &super::objective::CandidateMeasure) -> Terms {
-    t.clip = clip_term(f, &c.m);
+    t.clip = clip_term(f, c);
     t
 }
 
@@ -671,7 +672,7 @@ fn the_look_only_total_is_the_full_total_minus_the_walls_and_the_clip_term() {
     for cand in [&pr.r_px, &pushed, &clipped] {
         let c = candidate_measure(cand, &pr.scene, &f);
         let mut t = terms(&c, &f);
-        t.clip = clip_term(&f, &c.m);
+        t.clip = clip_term(&f, &c);
         t.reg_global = 0.1;
         t.reg_local = 0.05;
         let walls = t.walls_and_clip();
@@ -1669,7 +1670,7 @@ fn moving_the_photo_costs_the_walls_nothing_and_a_moved_photo_that_is_the_photo_
         t.guard_white_direction,
     ];
     assert!(walls.iter().all(|&w| w == 0.0), "{:?}", t.named());
-    assert_eq!(clip_term(&f, &c.m), 0.0);
+    assert_eq!(clip_term(&f, &c), 0.0);
     // The same candidate against the fixed part made from P, which would count the move as harm somewhere, is no better: the walls
     // of the moved fixed part are never above them.
     let c0 = candidate_measure(&moved, &pr.scene, &today);
@@ -1704,7 +1705,7 @@ fn the_clip_term_keeps_the_photo_as_its_baseline() {
     .unwrap();
     assert_eq!(f.clip_base, [0.0, 0.0]);
     let c = candidate_measure(&moved, &pr.scene, &f);
-    let counted = clip_term(&f, &c.m);
+    let counted = clip_term(&f, &c);
     assert!(counted > 1.0, "the clip term reads P: {counted}");
     // Were the baseline P''s own (as the walls' are), the same candidate would clip nothing more than it.
     let own = Fixed::with_coverage(
@@ -1718,7 +1719,7 @@ fn the_clip_term_keeps_the_photo_as_its_baseline() {
     )
     .unwrap();
     let c2 = candidate_measure(&moved, &pr.scene, &own);
-    assert_eq!(clip_term(&own, &c2.m), 0.0);
+    assert_eq!(clip_term(&own, &c2), 0.0);
 }
 
 // ---------------------------------------------------------------------------------------------
