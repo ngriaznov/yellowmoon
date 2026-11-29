@@ -1513,3 +1513,89 @@ fn a_fit_with_match_brightness_gives_the_same_bits_on_one_thread_and_many_and_tw
     assert_eq!(pins[0], pins[1], "one thread and four");
     assert_eq!(pins[1], pins[2], "two runs");
 }
+
+#[test]
+fn diag_file_vs_strip_pictures() {
+    use ym_core::reference::ReferencePicture;
+    let r = rig(2);
+    let path = r.file_of("other.png", &r.picture(1));
+    let file = ReferencePicture::from_file(&path).unwrap();
+    let strip = r
+        .core
+        .renderer
+        .reference_snapshot(r.ids[0], &r.source(1), &CancelToken::new())
+        .unwrap();
+    for (name, a, b) in [
+        ("analysis", file.analysis(), strip.analysis()),
+        ("scene", file.scene(), strip.scene()),
+    ] {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        let mut n = 0usize;
+        let mut maxd = 0f64;
+        let mut maxrel = 0f64;
+        for (p, q) in a.linear.iter().zip(&b.linear) {
+            for c in 0..3 {
+                if p[c].to_bits() != q[c].to_bits() {
+                    n += 1;
+                    maxd = maxd.max((p[c] - q[c]).abs());
+                    maxrel = maxrel.max(((p[c] - q[c]) / q[c].abs().max(1e-300)).abs());
+                }
+            }
+        }
+        println!("DIAG {name}: {} values, {n} differ in bits, max abs {maxd:e}, max rel {maxrel:e}", a.linear.len() * 3);
+        println!("DIAG {name}: srgb8 equal = {}", a.srgb8() == b.srgb8());
+    }
+    println!("DIAG digests {:016x} {:016x}", file.digest(), strip.digest());
+}
+
+fn diag_fit_fields(r: &Rig) -> (Vec<String>, FitOutcome) {
+    let before = r.settings(0);
+    let out = fit_with(r, 0, 1).expect("a fit");
+    let f = &out.result;
+    let mut v = Vec::new();
+    v.push(format!("x {:?}", f.x.iter().map(|x| x.to_bits()).collect::<Vec<_>>()));
+    v.push(format!(
+        "totals {:016x} {:016x} {:016x} {:016x}",
+        f.total.to_bits(),
+        f.identity_total.to_bits(),
+        f.neutral_total.to_bits(),
+        f.look_total.to_bits()
+    ));
+    for (i, s) in f.searches.iter().enumerate() {
+        v.push(format!("search{i} x {:?}", s.x.iter().map(|x| x.to_bits()).collect::<Vec<_>>()));
+        v.push(format!("search{i} total {:016x}", s.after.total().to_bits()));
+    }
+    v.push(format!("evals {}", f.evals));
+    v.push(format!("start look {}", f.start == ym_color::refgrade::search::Start::Look));
+    r.core.update_settings(r.ids[0], &out.undo).expect("undo");
+    assert_eq!(r.settings(0), before);
+    (v, out)
+}
+
+#[test]
+fn diag_file_vs_strip_fits() {
+    for (name, objects) in [
+        ("objects", ObjectModel::fake_default()),
+        ("empty", ObjectModel::fake_empty()),
+    ] {
+        let r = rig_objects(2, scene_without_skin(), objects);
+        r.add_node(0, json!({}));
+        let path = r.file_of("other.png", &r.picture(1));
+        r.core.reference_choose_file(r.ids[0], 2, &path, None).unwrap();
+        let (a, _) = diag_fit_fields(&r);
+        r.core
+            .reference_choose_photo(r.ids[0], 2, r.ids[1], "Photo 2 of 2", &CancelToken::new())
+            .unwrap();
+        let (b, _) = diag_fit_fields(&r);
+        let mut same = true;
+        for (x, y) in a.iter().zip(&b) {
+            if x != y {
+                same = false;
+                println!("DIAG2 {name} DIFF\n  file : {x}\n  strip: {y}");
+            }
+        }
+        println!("DIAG2 {name}: all fields equal = {same} ({} fields)", a.len());
+        println!("DIAG2 {name}: file total {}", a[1]);
+        // Fit again from the strip, but with the reference scene taken apart: pictures equal here?
+    }
+}
