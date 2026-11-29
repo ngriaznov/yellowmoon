@@ -384,16 +384,27 @@ fn known_grade() -> serde_json::Value {
     })
 }
 
-#[test]
-fn a_known_grade_is_recovered_closer_than_the_identity() {
-    let r = rig(2);
-    // Photo 0 is the photo; photo 1 is the same scene graded (a second copy of the same raw, with the known grade), and its
-    // picture is the reference.
+/// A known grade without the level-dependent hue turns of [`known_grade`] (no red or blue channel curves): saturation, the luma curve, the
+/// hue-versus-saturation curve and the sky's grade, none of which turns hue with the level.
+fn known_grade_without_hue_turns() -> serde_json::Value {
+    json!({
+        "grade": {
+            "saturation": 30,
+            "curve": { "luma": [[0, 0], [0.2136, 0.1836], [0.2784, 0.2784], [0.4080, 0.4380], [1, 1]] } },
+        "hue_curves": { "hue_vs_sat": [ { "hue_deg": 0, "value": 1.15 }, { "hue_deg": 120, "value": 0.9 }, { "hue_deg": 240, "value": 1.1 } ] },
+        "elements": { "sky": { "exposure_ev": -0.3, "hue_deg": 10, "chroma": 1.2 } }
+    })
+}
+
+/// Fits the photo of `r` to its own picture graded by `grade` (a reference file) and returns the mean dE76 of the ungraded photo and of
+/// the fitted photo to the graded picture, and the fit.
+fn recover(r: &Rig, grade: serde_json::Value) -> (f64, f64, FitOutcome) {
+    // Photo 0 is the photo; the reference is the same photo graded by the known grade.
     r.add_node(0, json!({}));
     let ungraded = r.picture(0);
     // The graded picture of photo 0's own raw: grade the same photo, take its picture, then set the grade back to the identity.
     let identity_body = serde_json::to_value(r.node(0)).unwrap();
-    r.add_node(0, known_grade());
+    r.add_node(0, grade);
     let graded = r.picture(0);
     r.add_node(0, identity_body);
     assert_eq!(
@@ -405,16 +416,26 @@ fn a_known_grade_is_recovered_closer_than_the_identity() {
     r.core
         .reference_choose_file(r.ids[0], 2, &path, None)
         .unwrap();
-
     let identity_distance = mean_delta_e(&ungraded.rgb, &graded.rgb);
-    let out = fit_with(&r, 0, 4).expect("a fit");
+    let out = fit_with(r, 0, 4).expect("a fit");
     assert_eq!(out.status, FitStatus::Fitted, "{:?}", out.result.x);
-    let fitted = r.picture(0);
-    let fitted_distance = mean_delta_e(&fitted.rgb, &graded.rgb);
+    let fitted_distance = mean_delta_e(&r.picture(0).rgb, &graded.rgb);
     println!(
         "recovery: mean dE76 to the graded picture, identity {identity_distance:.3}, fitted {fitted_distance:.3}; objective {:.3} -> {:.3}; start {:?}; {} candidates",
         out.result.identity_total, out.result.total, out.result.start, out.result.evals
     );
+    (identity_distance, fitted_distance, out)
+}
+
+/// The photo's own family of grades, **with an empty object map**: the fit of before the structure term (`docs/34` section 5.10.1, step 9).
+/// The known grade of [`known_grade`] has red and blue channel curves, which turn hue with the level, and that is what P6 charges (the
+/// hue turn `H` reads 20 to 40 degrees on its objects against a band of 8.9): with the objects live the fit leaves that grade alone
+/// (the same test with a fake layout read: mean dE76 12.747 against 13.483, objective 98.992 against 124.352, the structure term 0 at
+/// the fit), and that is by design, so the machinery's own bounds are kept and run where P6 is not.
+#[test]
+fn a_known_grade_is_recovered_closer_than_the_identity() {
+    let r = rig_objects(2, scene_without_skin(), ObjectModel::fake_empty());
+    let (identity_distance, fitted_distance, out) = recover(&r, known_grade());
     // The bound: the fitted photo is at most 92 % as far from the graded picture as the ungraded one is (measured 88 % on this
     // scene: the fit copies the look's statistics, never the picture's brightness or its pixels, `docs/34` section 16.8), and the
     // objective falls to at most a third of the identity's (measured 21 %).
@@ -437,6 +458,27 @@ fn a_known_grade_is_recovered_closer_than_the_identity() {
         "{:?}",
         out.notes
     );
+}
+
+/// With the objects live (the structure term and the per-object clipping in the objective), a known grade that turns no hue with the level
+/// is recovered closer than the identity: P6 does not stand in the way of a grade that is one move for each object.
+#[test]
+fn a_known_grade_without_level_dependent_hue_turns_is_recovered_with_the_objects_live() {
+    let r = rig(2);
+    let (identity_distance, fitted_distance, out) = recover(&r, known_grade_without_hue_turns());
+    // Measured: the fitted photo is 38 % as far from the graded picture as the ungraded one is (mean dE76 2.176 against 5.656) and the
+    // objective falls to 0.3 % of the identity's (0.021 against 6.598); the bounds are 60 % and 5 %.
+    assert!(
+        fitted_distance < 0.6 * identity_distance,
+        "fitted {fitted_distance:.3} against the identity's {identity_distance:.3}"
+    );
+    assert!(
+        out.result.total < 0.05 * out.result.identity_total,
+        "{} against {}",
+        out.result.total,
+        out.result.identity_total
+    );
+    assert!(out.result.total <= out.result.neutral_total);
 }
 
 /// The properties of a fit's result (`docs/34` section 10, "fit: properties"), on the recovery fit.

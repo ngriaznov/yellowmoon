@@ -51,6 +51,9 @@ pub struct Candidate {
     pub object_score: f32,
 }
 
+/// What one prompt gave: its mask, or nothing, or an error.
+type PromptResult = Result<Option<Mask>, RenderError>;
+
 /// A kept mask: a bit for each pixel of the analysis picture, and how many are set.
 struct Mask {
     words: Vec<u64>,
@@ -198,8 +201,7 @@ pub fn make_object_map_timed(
     // 5.10.7 has the numbers).
     let t = Instant::now();
     let total = GRID * GRID;
-    let slots: Vec<Mutex<Option<Result<Option<Mask>, RenderError>>>> =
-        (0..total).map(|_| Mutex::new(None)).collect();
+    let slots: Vec<Mutex<Option<PromptResult>>> = (0..total).map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     let workers = rayon::current_num_threads().clamp(1, total);
     std::thread::scope(|scope| {
@@ -211,7 +213,7 @@ pub fn make_object_map_timed(
                     if k >= total {
                         break;
                     }
-                    let one = || -> Result<Option<Mask>, RenderError> {
+                    let one = || -> PromptResult {
                         if cancel() {
                             return Err(RenderError::Cancelled);
                         }
@@ -233,7 +235,7 @@ pub fn make_object_map_timed(
         }
     });
     let prompts_wall = t.elapsed().as_secs_f64() * 1e3;
-    let masks: Vec<Result<Option<Mask>, RenderError>> = slots
+    let masks: Vec<PromptResult> = slots
         .into_iter()
         .map(|m| {
             m.into_inner()
