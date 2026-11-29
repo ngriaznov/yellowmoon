@@ -14,7 +14,11 @@
 //!
 //! The decoder is a parameter ([`Candidate`] in, a function), so the same steps run on the real model and on the fake of the tests.
 //! Every comparison is on integers or on an `f32` against a constant, and the prompts' results are gathered in prompt order, so the
-//! map is the same on any number of threads.
+//! map is the same on any number of threads. Each decode runs on one thread and the prompts run side by side.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 
 use rayon::prelude::*;
 use ym_color::mask_element::ObjectMap;
@@ -34,8 +38,6 @@ pub const STABILITY_MIN: f32 = 0.95;
 pub const MIN_AREA: f64 = 0.001;
 /// A mask whose IoU with an earlier kept mask is at least this is dropped.
 pub const DUPLICATE_IOU: f64 = 0.7;
-/// The prompts decoded side by side before their masks are folded in (the masks of a chunk are held at once).
-const CHUNK: usize = 32;
 
 /// What the decoder said for one prompt: the best candidate's 256 x 256 logits (clamped to +-32), its predicted IoU and the object
 /// score.
@@ -61,6 +63,10 @@ impl Mask {
     }
 }
 
+fn lock_slot<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The prompt `k` of the grid, in prompt order: `((i + 0.5) / GRID, (j + 0.5) / GRID)` with `i` along the row, `j` down the rows.
 #[must_use]
 pub fn prompt_point(k: usize) -> (f32, f32) {
@@ -71,15 +77,63 @@ pub fn prompt_point(k: usize) -> (f32, f32) {
     )
 }
 
-/// One prompt's mask, or `None` when its candidate fails the keep rule or is too small (steps 2 and 3).
-fn mask_of(candidate: &Candidate, (w, h): (usize, usize)) -> Option<Mask> {
-    if candidate.iou.partial_cmp(&IOU_MIN) == Some(std::cmp::Ordering::Less)
+/// Where the time of a map went, for the evaluation and the timing test (`docs/34` section 5.10.1, step 8). The per-prompt sums are
+/// added over every worker, so they can exceed the wall time of the prompts.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MapTimes {
+    /// The wall time of all prompts (decode, keep tests, resize and binarise), in ms.
+    pub prompts_wall_ms: f64,
+    /// The decoder calls, summed over the prompts, in ms.
+    pub decode_sum_ms: f64,
+    /// The cheap keep tests (IoU, object score, stability), summed, in ms.
+    pub keep_sum_ms: f64,
+    /// The resize to the analysis picture and the binarise of the candidates that passed the keep tests, summed, in ms.
+    pub resize_sum_ms: f64,
+    /// The duplicate rule over the prompts in order, in ms.
+    pub duplicates_ms: f64,
+    /// The smallest-mask-wins assignment of every pixel, in ms.
+    pub assign_ms: f64,
+    /// The prompts whose candidate passed the keep tests.
+    pub passed: usize,
+    /// The masks kept after the duplicate rule.
+    pub kept: usize,
+}
+
+/// Nanoseconds added from several threads.
+#[derive(Default)]
+struct Clock(AtomicU64);
+
+impl Clock {
+    fn add(&self, since: Instant) {
+        let ns = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.0.fetch_add(ns, Ordering::Relaxed);
+    }
+
+    fn ms(&self) -> f64 {
+        self.0.load(Ordering::Relaxed) as f64 / 1e6
+    }
+}
+
+/// One prompt's mask, or `None` when its candidate fails the keep rule or is too small (steps 2 and 3). The cheap tests come first and
+/// the resize only for a candidate that passed them; `keep` and `resize` take the time of each.
+fn mask_of(
+    candidate: &Candidate,
+    (w, h): (usize, usize),
+    keep: &Clock,
+    resize: &Clock,
+    passed: &AtomicU64,
+) -> Option<Mask> {
+    let t = Instant::now();
+    let keeps = !(candidate.iou.partial_cmp(&IOU_MIN) == Some(std::cmp::Ordering::Less)
         || candidate.iou.is_nan()
         || candidate.object_score.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
-        || sam2::stability(&candidate.logits) < STABILITY_MIN
-    {
+        || sam2::stability(&candidate.logits) < STABILITY_MIN);
+    keep.add(t);
+    if !keeps {
         return None;
     }
+    passed.fetch_add(1, Ordering::Relaxed);
+    let t = Instant::now();
     let resized = sam2::resize_logits(&candidate.logits, w, h);
     let mut words = vec![0u64; (w * h).div_ceil(64)];
     let mut area = 0usize;
@@ -89,6 +143,7 @@ fn mask_of(candidate: &Candidate, (w, h): (usize, usize)) -> Option<Mask> {
             area += 1;
         }
     }
+    resize.add(t);
     (area as f64 >= MIN_AREA * (w * h) as f64 && area > 0).then_some(Mask { words, area })
 }
 
@@ -109,43 +164,97 @@ fn iou(a: &Mask, b: &Mask) -> f64 {
 }
 
 /// The object map of a `width x height` analysis picture from the decoder `decode`, which is given a prompt's point and answers its
-/// best candidate (`None`: nothing there, or the decoder failed for that prompt). `cancel` is asked between chunks of prompts.
+/// best candidate (`None`: nothing there, or the decoder failed for that prompt). `cancel` is asked before each prompt.
 ///
 /// # Errors
 ///
 /// [`RenderError::Cancelled`] when `cancel` says so; the first error of `decode`, by prompt order.
 pub fn make_object_map(
-    (width, height): (usize, usize),
+    size: (usize, usize),
     decode: &(dyn Fn(f32, f32) -> Result<Option<Candidate>, RenderError> + Sync),
     cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<ObjectMap, RenderError> {
+    make_object_map_timed(size, decode, cancel).map(|(map, _)| map)
+}
+
+/// [`make_object_map`] with the time of each step ([`MapTimes`]). The map does not depend on the clocks.
+///
+/// # Errors
+///
+/// As [`make_object_map`].
+pub fn make_object_map_timed(
+    (width, height): (usize, usize),
+    decode: &(dyn Fn(f32, f32) -> Result<Option<Candidate>, RenderError> + Sync),
+    cancel: &(dyn Fn() -> bool + Sync),
+) -> Result<(ObjectMap, MapTimes), RenderError> {
     assert!(width > 0 && height > 0, "a picture to map");
     assert_eq!(LOW_RES_PX * LOW_RES_PX, 65_536, "the decoder's logits");
+    let (decode_clock, keep_clock, resize_clock) =
+        (Clock::default(), Clock::default(), Clock::default());
+    let passed = AtomicU64::new(0);
+    // The prompts side by side, a decode on one thread each (a worker of its own with a pool of one, so everything the decoder
+    // parallelises runs in the same order on that thread: the same bits), the results kept by prompt number. A decode on one thread
+    // takes longer than on four, but four decodes at once finish sooner than one after the other on four threads (`docs/34` section
+    // 5.10.7 has the numbers).
+    let t = Instant::now();
+    let total = GRID * GRID;
+    let slots: Vec<Mutex<Option<Result<Option<Mask>, RenderError>>>> =
+        (0..total).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let workers = rayon::current_num_threads().clamp(1, total);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().ok();
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= total {
+                        break;
+                    }
+                    let one = || -> Result<Option<Mask>, RenderError> {
+                        if cancel() {
+                            return Err(RenderError::Cancelled);
+                        }
+                        let (x, y) = prompt_point(k);
+                        let t = Instant::now();
+                        let decoded = decode(x, y)?;
+                        decode_clock.add(t);
+                        Ok(decoded.and_then(|c| {
+                            mask_of(&c, (width, height), &keep_clock, &resize_clock, &passed)
+                        }))
+                    };
+                    let made = match &pool {
+                        Some(pool) => pool.install(one),
+                        None => one(),
+                    };
+                    *lock_slot(&slots[k]) = Some(made);
+                }
+            });
+        }
+    });
+    let prompts_wall = t.elapsed().as_secs_f64() * 1e3;
+    let masks: Vec<Result<Option<Mask>, RenderError>> = slots
+        .into_iter()
+        .map(|m| {
+            m.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or(Err(RenderError::Cancelled))
+        })
+        .collect();
+    // Duplicates, in prompt order: against the masks kept before this one.
+    let t = Instant::now();
     let mut kept: Vec<Mask> = Vec::new();
-    let prompts: Vec<usize> = (0..GRID * GRID).collect();
-    for chunk in prompts.chunks(CHUNK) {
-        if cancel() {
-            return Err(RenderError::Cancelled);
+    for m in masks {
+        let Some(m) = m? else { continue };
+        if kept.iter().any(|k| iou(k, &m) >= DUPLICATE_IOU) {
+            continue;
         }
-        // Decoded side by side, gathered in prompt order.
-        let masks: Vec<Result<Option<Mask>, RenderError>> = chunk
-            .par_iter()
-            .map(|&k| {
-                let (x, y) = prompt_point(k);
-                Ok(decode(x, y)?.and_then(|c| mask_of(&c, (width, height))))
-            })
-            .collect();
-        for m in masks {
-            let Some(m) = m? else { continue };
-            // Duplicates, in prompt order: against the masks kept before this one.
-            if kept.iter().any(|k| iou(k, &m) >= DUPLICATE_IOU) {
-                continue;
-            }
-            kept.push(m);
-        }
+        kept.push(m);
     }
+    let duplicates = t.elapsed().as_secs_f64() * 1e3;
     // Each pixel takes the smallest kept mask that contains it (fewest pixels; the earlier number on a tie). The number is the mask's
     // place in prompt order, from 1.
+    let t = Instant::now();
     let mut order: Vec<usize> = (0..kept.len()).collect();
     order.sort_by_key(|&i| (kept[i].area, i));
     let mut ids = vec![0u16; width * height];
@@ -158,7 +267,17 @@ pub fn make_object_map(
             }
         }
     });
-    Ok(ObjectMap { width, height, ids })
+    let times = MapTimes {
+        prompts_wall_ms: prompts_wall,
+        decode_sum_ms: decode_clock.ms(),
+        keep_sum_ms: keep_clock.ms(),
+        resize_sum_ms: resize_clock.ms(),
+        duplicates_ms: duplicates,
+        assign_ms: t.elapsed().as_secs_f64() * 1e3,
+        passed: passed.load(Ordering::Relaxed) as usize,
+        kept: kept.len(),
+    };
+    Ok((ObjectMap { width, height, ids }, times))
 }
 
 #[cfg(test)]

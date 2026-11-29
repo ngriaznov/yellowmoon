@@ -41,7 +41,7 @@ use super::{Job, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_element_nodes_viewing};
 use crate::pipeline::object::ObjectModel;
-use crate::pipeline::object_map::{Candidate, make_object_map};
+use crate::pipeline::object_map::{Candidate, IOU_MIN, make_object_map};
 use crate::pipeline::scene::{
     NO_SCENE_MODEL_SENTENCE, NO_SKIN_MODEL_SENTENCE, SCENE_FORMAT_VERSION,
     SCENE_MODEL_MISSING_NOTE, SKIN_MODEL_MISSING_NOTE, SceneModel, ScenePhase,
@@ -623,13 +623,19 @@ impl Renderer {
             self.ensure_object_features(graph, model, src, &key.object_key, false, cancel)?;
         let sam = model.sam()?;
         model.run(|| {
+            sam.prepare_decodes(&features.features);
             make_object_map(
                 size,
                 &|x, y| {
+                    // A prompt the keep rule would refuse for its IoU or object score is not upscaled (the same map).
                     let decoded = sam
-                        .decode_candidates(&features.features, &Prompt::click(x, y))
+                        .decode_candidates_unless_refused(
+                            &features.features,
+                            &Prompt::click(x, y),
+                            IOU_MIN,
+                        )
                         .map_err(|e| RenderError::Mask(e.to_string()))?;
-                    Ok(Some(Candidate {
+                    Ok(decoded.map(|decoded| Candidate {
                         logits: decoded.low_res_logits().to_vec(),
                         iou: decoded.chosen_iou(),
                         object_score: decoded.object_score,

@@ -216,10 +216,22 @@ impl Attn {
         v_in: &[f32],
         n_k: usize,
     ) -> Vec<f32> {
+        let (k, v) = (linear(k_in, n_k, &self.k), linear(v_in, n_k, &self.v));
+        self.token_to_image_kv(q_in, n_q, &k, &v, n_k)
+    }
+
+    /// [`Attn::token_to_image`] with the image's keys and values already projected (`k` and `v` as `linear` makes them).
+    fn token_to_image_kv(
+        &self,
+        q_in: &[f32],
+        n_q: usize,
+        k: &[f32],
+        v: &[f32],
+        n_k: usize,
+    ) -> Vec<f32> {
         let d = self.internal();
         let hd = d / self.heads;
         let q = linear(q_in, n_q, &self.q);
-        let (k, v) = (linear(k_in, n_k, &self.k), linear(v_in, n_k, &self.v));
         let per_head: Vec<Vec<f32>> = (0..self.heads)
             .into_par_iter()
             .map(|head| {
@@ -257,9 +269,21 @@ impl Attn {
         v_in: &[f32],
         n_k: usize,
     ) -> Vec<f32> {
+        let q = linear(q_in, n_q, &self.q);
+        self.image_to_token_q(&q, n_q, k_in, v_in, n_k)
+    }
+
+    /// [`Attn::image_to_token`] with the image queries already projected (`q` as `linear` makes it).
+    fn image_to_token_q(
+        &self,
+        q: &[f32],
+        n_q: usize,
+        k_in: &[f32],
+        v_in: &[f32],
+        n_k: usize,
+    ) -> Vec<f32> {
         let d = self.internal();
         let hd = d / self.heads;
-        let q = linear(q_in, n_q, &self.q);
         let (k, v) = (linear(k_in, n_k, &self.k), linear(v_in, n_k, &self.v));
         let kvs: Vec<HeadKv> = (0..self.heads)
             .map(|head| {
@@ -287,9 +311,18 @@ impl Attn {
                     );
                 }
             });
-        drop(q);
         linear(&att, n_q, &self.out)
     }
+}
+
+/// `a` plus the positional encoding `pe` (both `[4096][256]`).
+fn add_pe(a: &[f32], pe: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0f32; a.len()];
+    out.par_chunks_mut(EMBED_PX * EMBED_DIM)
+        .zip(a.par_chunks(EMBED_PX * EMBED_DIM))
+        .zip(pe.par_chunks(EMBED_PX * EMBED_DIM))
+        .for_each(|((o, a), p)| add_into(a, p, o));
+    out
 }
 
 /// `x . w + bias` for `m` rows, over the pool when there are many.
@@ -387,12 +420,54 @@ struct Layer {
 /// The decoder's output before the choice of a mask: the logits of the four mask tokens, their IoU predictions and the
 /// object score.
 pub(crate) struct Raw {
-    /// `[4][256 * 256]`, not clamped.
+    /// `[4][256 * 256]`, not clamped; empty when the run was `rejected`.
     pub logits: Vec<f32>,
     /// The four predicted IoUs (sigmoid).
     pub iou: [f32; MASK_TOKENS],
     /// The object score logit.
     pub object_score: f32,
+    /// The run stopped before the upscaling because the gate said the answer would be refused (see [`Gate`]); `logits` is empty.
+    pub rejected: bool,
+}
+
+/// A rule that refuses a prompt's answer from its predicted IoUs and its object score alone, which the transformer has made before
+/// the upscaling: when it applies, the upscaling (a quarter of a decode) is not run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Gate {
+    /// The answer is refused when the best of the three multimask IoUs is under this.
+    pub iou_min: f32,
+}
+
+/// What a decode needs of the image alone, the same for every prompt of the same features (the image embedding plus the "no mask"
+/// embedding, its positional encoding, and the projections of the first layer's attentions that read only the image): made once per
+/// features and shared by the decodes (`docs/34` section 5.10.1, step 8).
+#[derive(Clone)]
+pub(crate) struct Layer0 {
+    /// The image plus the dense "no mask" embedding, `[4096][256]`.
+    keys: Vec<f32>,
+    /// `keys` plus the positional encoding.
+    k_in: Vec<f32>,
+    /// The first layer's token-to-image keys: `linear(k_in)`.
+    t2i_k: Vec<f32>,
+    /// The first layer's token-to-image values: `linear(keys)`.
+    t2i_v: Vec<f32>,
+    /// The first layer's image-to-token queries: `linear(k_in)`.
+    i2t_q: Vec<f32>,
+}
+
+impl Layer0 {
+    /// The number of `f32` values held.
+    pub(crate) fn values(&self) -> usize {
+        self.keys.len() + self.k_in.len() + self.t2i_k.len() + self.t2i_v.len() + self.i2t_q.len()
+    }
+}
+
+impl std::fmt::Debug for Layer0 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layer0")
+            .field("values", &self.values())
+            .finish()
+    }
 }
 
 /// The two-way transformer, the upscaling and the heads.
@@ -510,15 +585,35 @@ impl MaskDecoder {
         })
     }
 
-    /// Runs the decoder: `sparse` is the prompt encoder's `[n][256]`, `prompt` holds the image embedding, and the two
-    /// high-resolution maps. `dense_pe` is the encoder's positional grid and `no_mask` its dense embedding.
+    /// What the decodes of one image share ([`Layer0`]): the same operations the first layer would run for each prompt, run once.
+    pub(crate) fn layer0(&self, image_embed: &[f32], encoder: &PromptEncoder) -> Layer0 {
+        let n_img = EMBED_PX * EMBED_PX;
+        let mut keys = vec![0.0f32; n_img * EMBED_DIM];
+        keys.par_chunks_mut(EMBED_DIM)
+            .zip(image_embed.par_chunks(EMBED_DIM))
+            .for_each(|(k, i)| add_into(i, &encoder.no_mask, k));
+        let k_in = add_pe(&keys, &encoder.dense_pe);
+        let first = &self.layers[0];
+        Layer0 {
+            t2i_k: linear(&k_in, n_img, &first.token_to_image.k),
+            t2i_v: linear(&keys, n_img, &first.token_to_image.v),
+            i2t_q: linear(&k_in, n_img, &first.image_to_token.q),
+            keys,
+            k_in,
+        }
+    }
+
+    /// Runs the decoder: `sparse` is the prompt encoder's `[n][256]`, `base` what the image fixes, and the two high-resolution maps.
+    /// `encoder` has the positional grid. With a `gate` the run stops before the upscaling when the answer is refused by it (the
+    /// result is `rejected` and has no logits); a value that is not finite is never refused by the gate, so it is found as before.
     pub(crate) fn run(
         &self,
-        image_embed: &[f32],
+        base: &Layer0,
         high_res_0: &[f32],
         high_res_1: &[f32],
         sparse: &[f32],
         encoder: &PromptEncoder,
+        gate: Option<Gate>,
     ) -> Raw {
         let n_sparse = sparse.len() / EMBED_DIM;
         let n = OWN_TOKENS + n_sparse;
@@ -529,20 +624,7 @@ impl MaskDecoder {
         tokens.extend_from_slice(&self.iou_token);
         tokens.extend_from_slice(&self.mask_tokens);
         tokens.extend_from_slice(sparse);
-        // The image plus the dense embedding of "no mask".
-        let mut keys = vec![0.0f32; n_img * EMBED_DIM];
-        keys.par_chunks_mut(EMBED_DIM)
-            .zip(image_embed.par_chunks(EMBED_DIM))
-            .for_each(|(k, i)| add_into(i, &encoder.no_mask, k));
         let pe = &encoder.dense_pe;
-        let add_pe = |a: &[f32]| -> Vec<f32> {
-            let mut out = vec![0.0f32; a.len()];
-            out.par_chunks_mut(EMBED_PX * EMBED_DIM)
-                .zip(a.par_chunks(EMBED_PX * EMBED_DIM))
-                .zip(pe.par_chunks(EMBED_PX * EMBED_DIM))
-                .for_each(|((o, a), p)| add_into(a, p, o));
-            out
-        };
         let sum = |a: &[f32], b: &[f32]| -> Vec<f32> {
             let mut out = vec![0.0f32; a.len()];
             add_into(a, b, &mut out);
@@ -550,6 +632,8 @@ impl MaskDecoder {
         };
 
         let mut queries = tokens.clone();
+        // The image after the layers so far: the first layer reads `base`.
+        let mut keys: Vec<f32> = Vec::new();
         for (li, layer) in self.layers.iter().enumerate() {
             // Self-attention of the tokens: the first layer without the positional step and without the skip.
             if li == 0 {
@@ -562,33 +646,75 @@ impl MaskDecoder {
             queries = layer.norm1.apply(&queries, EPS_TRANSFORMER);
             // Tokens attend to the image.
             let q_in = sum(&queries, &tokens);
-            let k_in = add_pe(&keys);
-            let a = layer
-                .token_to_image
-                .token_to_image(&q_in, n, &k_in, &keys, n_img);
+            let k_in_own;
+            let (cur, k_in): (&[f32], &[f32]) = if li == 0 {
+                (&base.keys, &base.k_in)
+            } else {
+                k_in_own = add_pe(&keys, pe);
+                (&keys, &k_in_own)
+            };
+            let a = if li == 0 {
+                layer
+                    .token_to_image
+                    .token_to_image_kv(&q_in, n, &base.t2i_k, &base.t2i_v, n_img)
+            } else {
+                layer
+                    .token_to_image
+                    .token_to_image(&q_in, n, k_in, cur, n_img)
+            };
             queries = layer.norm2.apply(&sum(&queries, &a), EPS_TRANSFORMER);
             // The MLP of the tokens.
             let m = layer.mlp.forward(&queries, n);
             queries = layer.norm3.apply(&sum(&queries, &m), EPS_TRANSFORMER);
             // The image attends to the tokens.
             let q_in = sum(&queries, &tokens);
-            let a = layer
-                .image_to_token
-                .image_to_token(&k_in, n_img, &q_in, &queries, n);
-            let mut next = vec![0.0f32; keys.len()];
+            let a = if li == 0 {
+                layer
+                    .image_to_token
+                    .image_to_token_q(&base.i2t_q, n_img, &q_in, &queries, n)
+            } else {
+                layer
+                    .image_to_token
+                    .image_to_token(k_in, n_img, &q_in, &queries, n)
+            };
+            let mut next = vec![0.0f32; cur.len()];
             next.par_chunks_mut(EMBED_DIM)
-                .zip(keys.par_chunks(EMBED_DIM))
+                .zip(cur.par_chunks(EMBED_DIM))
                 .zip(a.par_chunks(EMBED_DIM))
                 .for_each(|((o, k), a)| add_into(k, a, o));
             keys = layer.norm4.apply(&next, EPS_TRANSFORMER);
         }
         // The last attention of the tokens to the image.
         let q_in = sum(&queries, &tokens);
-        let k_in = add_pe(&keys);
+        let k_in = add_pe(&keys, pe);
         let a = self
             .final_attn
             .token_to_image(&q_in, n, &k_in, &keys, n_img);
         queries = self.norm_final.apply(&sum(&queries, &a), EPS_TRANSFORMER);
+
+        // The heads read the tokens only, so they are known before the upscaling.
+        let iou_logits = self.iou_head.forward(&queries[EMBED_DIM..2 * EMBED_DIM], 1);
+        let mut iou = [0.0f32; MASK_TOKENS];
+        for (o, &l) in iou.iter_mut().zip(&iou_logits) {
+            *o = sigmoid(l);
+        }
+        let object_score = self.object_head.forward(&queries[..EMBED_DIM], 1)[0];
+        if let Some(gate) = gate {
+            let finite = object_score.is_finite() && iou.iter().all(|v| v.is_finite());
+            // The best multimask IoU: the first of the largest, as the choice of a candidate reads it.
+            let best = iou[1..].iter().copied().fold(f32::MIN, f32::max);
+            if finite
+                && (object_score.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+                    || best < gate.iou_min)
+            {
+                return Raw {
+                    logits: Vec::new(),
+                    iou,
+                    object_score,
+                    rejected: true,
+                };
+            }
+        }
 
         let features = self.upscale(&keys, high_res_0, high_res_1);
         // One hypernetwork per mask token.
@@ -618,16 +744,11 @@ impl MaskDecoder {
                     *v = per_pixel[p * MASK_TOKENS + m];
                 }
             });
-        let iou_logits = self.iou_head.forward(&queries[EMBED_DIM..2 * EMBED_DIM], 1);
-        let mut iou = [0.0f32; MASK_TOKENS];
-        for (o, &l) in iou.iter_mut().zip(&iou_logits) {
-            *o = sigmoid(l);
-        }
-        let object_score = self.object_head.forward(&queries[..EMBED_DIM], 1)[0];
         Raw {
             logits,
             iou,
             object_score,
+            rejected: false,
         }
     }
 

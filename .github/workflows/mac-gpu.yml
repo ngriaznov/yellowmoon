@@ -115,6 +115,12 @@ jobs:
           assert gpu <= limit * budget["metal_factor"] + 1, f"the GPU budget {gpu} is above {budget['metal_factor']} of the limit {limit}"
           print(f"Metal limit {limit} bytes ({limit / 2**30:.2f} GiB), RAM {ram / 2**30:.2f} GiB, GPU budget {gpu / 2**30:.2f} GiB: ok")
           PY
+      # The SAM 2.1 small weights are a release asset, not in git, so a clean checkout has none. A diagnostic dispatch that times the
+      # object map (RG-23: `tests` = `-p ym-core --test object_map`, `filter` = `--ignored`) needs them; the other diagnostics ignore
+      # the file. Fetched and checked against data/models/sam2/SHA256SUMS (tools/fetch/sam2.sh); the full workflow does not need them.
+      - name: SAM 2.1 weights for a diagnostic dispatch (the object map timing)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.filter != '' }}
+        run: tools/fetch/sam2.sh
       # A dispatch with a filter runs only this step (and the log upload): wgpu debug logging and Metal's debug layer on
       # the tests named by the `tests` and `filter` inputs. The inputs go through env, not into the shell line.
       - name: Diagnostic run (dispatch with a filter)

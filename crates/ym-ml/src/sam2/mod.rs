@@ -63,7 +63,7 @@ pub(crate) mod kernels;
 pub(crate) mod preprocess;
 mod trunk;
 
-use decoder::{Kind, MaskDecoder, PromptEncoder, check_finite};
+use decoder::{Gate, Kind, MaskDecoder, PromptEncoder, check_finite};
 use kernels::Packed;
 use trunk::{Neck, Trunk};
 
@@ -388,6 +388,9 @@ pub struct Features {
     image_embed: Vec<f32>,
     high_res_0: Vec<f32>,
     high_res_1: Vec<f32>,
+    /// What every decode of these features shares ([`decoder::Layer0`]), made by the first decode, with the weights' SHA-256 it was
+    /// made with (a decode with other weights makes its own and keeps nothing).
+    shared: std::sync::OnceLock<(String, decoder::Layer0)>,
 }
 
 impl Features {
@@ -434,6 +437,7 @@ impl Features {
                 EMBED_DIM / 4,
                 LOW_RES_PX / 2,
             )?,
+            shared: std::sync::OnceLock::new(),
         })
     }
 
@@ -458,7 +462,10 @@ impl Features {
     /// The memory the maps take, in bytes.
     #[must_use]
     pub fn bytes(&self) -> usize {
-        4 * (self.image_embed.len() + self.high_res_0.len() + self.high_res_1.len())
+        4 * (self.image_embed.len()
+            + self.high_res_0.len()
+            + self.high_res_1.len()
+            + self.shared.get().map_or(0, |(_, s)| s.values()))
     }
 }
 
@@ -908,6 +915,7 @@ impl Sam2 {
                 image_embed: maps.image_embed,
                 high_res_0: maps.high_res_0,
                 high_res_1: maps.high_res_1,
+                shared: std::sync::OnceLock::new(),
             },
             EncodeTimings {
                 preprocess_ms: 0.0,
@@ -915,6 +923,31 @@ impl Sam2 {
                 neck_ms: (t2 - t1).as_secs_f64() * 1e3,
             },
         ))
+    }
+
+    /// Makes what the decodes of these features share (the first layer's work on the image alone) now, so that decodes started side
+    /// by side do not wait for each other for it. A decode makes it when it is not there, so calling this is only a matter of order.
+    pub fn prepare_decodes(&self, features: &Features) {
+        let _ = self.shared_of(features, &mut None);
+    }
+
+    /// What the decodes of `features` share: kept in the features for these weights, made for this call only for any other.
+    fn shared_of<'a>(
+        &self,
+        features: &'a Features,
+        own: &'a mut Option<decoder::Layer0>,
+    ) -> &'a decoder::Layer0 {
+        let made = features.shared.get_or_init(|| {
+            (
+                self.sha256.clone(),
+                self.decoder.layer0(&features.image_embed, &self.prompt),
+            )
+        });
+        if made.0 == self.sha256 {
+            &made.1
+        } else {
+            own.insert(self.decoder.layer0(&features.image_embed, &self.prompt))
+        }
     }
 
     /// Every mask the decoder makes for a prompt, whatever the prompt: the single-mask token first, then the three multimask
@@ -926,7 +959,29 @@ impl Sam2 {
     ///
     /// As [`Sam2::decode_raw`].
     pub fn decode_candidates(&self, features: &Features, prompt: &Prompt) -> Result<Decoded> {
-        let raw = self.run_decoder(features, prompt)?;
+        let raw = self.run_decoder(features, prompt, None)?;
+        Ok(Self::candidates_of(&raw))
+    }
+
+    /// [`Sam2::decode_candidates`] that gives up early: `None` when the object score is not above 0 or the best of the three
+    /// multimask IoUs is under `iou_min`, which it knows before the upscaling and so without running it (a quarter of a decode). What
+    /// it returns otherwise is what [`Sam2::decode_candidates`] returns, bit for bit. A decoder output that is not finite is an error
+    /// as there, except that a refused prompt's masks are not made and so not looked at.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sam2::decode_raw`].
+    pub fn decode_candidates_unless_refused(
+        &self,
+        features: &Features,
+        prompt: &Prompt,
+        iou_min: f32,
+    ) -> Result<Option<Decoded>> {
+        let raw = self.run_decoder(features, prompt, Some(Gate { iou_min }))?;
+        Ok((!raw.rejected).then(|| Self::candidates_of(&raw)))
+    }
+
+    fn candidates_of(raw: &decoder::Raw) -> Decoded {
         let plane = LOW_RES_PX * LOW_RES_PX;
         let best = argmax(&raw.iou[1..]);
         let logits: Vec<f32> = raw
@@ -935,18 +990,23 @@ impl Sam2 {
             .map(|&v| v.clamp(-LOGIT_CLAMP, LOGIT_CLAMP))
             .collect();
         debug_assert_eq!(logits.len(), raw.iou.len() * plane);
-        Ok(Decoded {
+        Decoded {
             iou: raw.iou.to_vec(),
             logits,
             object_score: raw.object_score,
             chosen: 1 + best,
             multimask: true,
             token: 1 + best,
-        })
+        }
     }
 
     /// The prompt encoder and the decoder, before any choice of a mask.
-    fn run_decoder(&self, features: &Features, prompt: &Prompt) -> Result<decoder::Raw> {
+    fn run_decoder(
+        &self,
+        features: &Features,
+        prompt: &Prompt,
+        gate: Option<Gate>,
+    ) -> Result<decoder::Raw> {
         prompt.validate()?;
         // The tokens, in Meta's order: the box corners first, then the points, then the padding token.
         let to_frame = |x: f32| x * IMAGE_PX as f32;
@@ -967,12 +1027,15 @@ impl Sam2 {
         }
         tokens.push(((0.0, 0.0), Kind::Padding));
         let sparse = self.prompt.sparse(&tokens);
+        let mut own = None;
+        let base = self.shared_of(features, &mut own);
         let raw = self.decoder.run(
-            &features.image_embed,
+            base,
             &features.high_res_0,
             &features.high_res_1,
             &sparse,
             &self.prompt,
+            gate,
         );
         check_finite(&raw)?;
         Ok(raw)
@@ -986,7 +1049,7 @@ impl Sam2 {
     /// [`MlError::Input`] for an empty prompt, too many points or a coordinate that is not finite, or when the decoder
     /// produces a value that is not finite.
     pub fn decode_raw(&self, features: &Features, prompt: &Prompt) -> Result<Decoded> {
-        let raw = self.run_decoder(features, prompt)?;
+        let raw = self.run_decoder(features, prompt, None)?;
         let plane = LOW_RES_PX * LOW_RES_PX;
         let mask = |t: usize| &raw.logits[t * plane..(t + 1) * plane];
         let multimask = prompt.multimask();
