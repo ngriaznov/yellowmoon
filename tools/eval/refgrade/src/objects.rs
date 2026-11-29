@@ -41,7 +41,8 @@ fn percentile(v: &mut [f64], q: f64) -> f64 {
     v[lo] + (v[hi] - v[lo]) * (pos - lo as f64)
 }
 
-/// `p90 - p10` of the Oklab hue of the pixels at `idx`, in degrees, around their circular mean.
+/// `p90 - p10` of the Oklab hue of the pixels at `idx`, in degrees, around their circular mean, **unweighted**: the value of RG-23's
+/// first rule, still reported (`docs/34` section 5.10.4, rule 3).
 fn hue_spread(px: &[Px], idx: &[usize]) -> f64 {
     let (mut s, mut c) = (0.0f64, 0.0f64);
     for &i in idx {
@@ -57,6 +58,48 @@ fn hue_spread(px: &[Px], idx: &[usize]) -> f64 {
     percentile(&mut d, 0.9) - percentile(&mut d, 0.1)
 }
 
+/// The weighted quantile `q` (0 to 1) of `d` with weights `w`: the values sorted, the weights summed in that order and divided by their
+/// total, and the value read at `q` of that cumulative share, linearly between the two values around it (the value of the first at or
+/// below the first share and of the last at or above the last).
+fn weighted_percentile(d: &[f64], w: &[f64], q: f64) -> f64 {
+    let mut order: Vec<usize> = (0..d.len()).collect();
+    order.sort_by(|&a, &b| d[a].total_cmp(&d[b]));
+    let total: f64 = w.iter().sum();
+    let mut cum = 0.0;
+    let mut prev: Option<(f64, f64)> = None;
+    for &i in &order {
+        cum += w[i];
+        let share = cum / total;
+        if share >= q {
+            return match prev {
+                Some((ps, pd)) if share > ps => pd + (d[i] - pd) * (q - ps) / (share - ps),
+                _ => d[i],
+            };
+        }
+        prev = Some((share, d[i]));
+    }
+    order.last().map_or(0.0, |&i| d[i])
+}
+
+/// `p90 - p10` of the Oklab hue of the pixels of `px` at `idx`, in degrees, **weighted** by the photo's Oklab chroma `weights[k]` of
+/// `idx[k]` and taken around the weighted circular mean (`docs/34` section 5.10.4, rule 3, as agreed by the owner on 2026-11-29).
+/// The weights are the photo's for the photo's spread and the fit's alike: near-black pixels, whose hue is noise, count by their
+/// colour and not by their number.
+fn hue_spread_weighted(px: &[Px], idx: &[usize], weights: &[f64]) -> f64 {
+    let (mut s, mut c) = (0.0f64, 0.0f64);
+    for (k, &i) in idx.iter().enumerate() {
+        let h = px[i].ok_hue_deg.to_radians();
+        s += weights[k] * h.sin();
+        c += weights[k] * h.cos();
+    }
+    let mean = s.atan2(c).to_degrees();
+    let d: Vec<f64> = idx
+        .iter()
+        .map(|&i| ym_color::refgrade::measure::wrap_deg(px[i].ok_hue_deg - mean))
+        .collect();
+    weighted_percentile(&d, weights, 0.9) - weighted_percentile(&d, weights, 0.1)
+}
+
 /// `p90 - p10` of L\* over the pixels at `idx`.
 fn l_spread(px: &[Px], idx: &[usize]) -> f64 {
     let mut l: Vec<f64> = idx.iter().map(|&i| px[i].lab[0]).collect();
@@ -68,7 +111,7 @@ fn ratio(a: f64, b: f64) -> Value {
 }
 
 fn set_json(n: &SetNumbers) -> Value {
-    json!({ "s": n.s, "s_frame": n.s_frame, "z_abs": n.z_abs, "z_frame_abs": n.z_frame_abs, "z_turn_deg": n.z_turn_deg, "u": n.u })
+    json!({ "s": n.s, "s_frame": n.s_frame, "z_abs": n.z_abs, "z_frame_abs": n.z_frame_abs, "z_turn_deg": n.z_turn_deg, "u": n.u, "h_deg": n.h_deg })
 }
 
 /// What one object does to the pixels: counts and sums over its pixels.
@@ -98,12 +141,23 @@ pub fn object_record(p0: &[Px], fit: &[Px], scene: &PixelScene, terms: &Terms) -
         let skin: Vec<usize> = (0..n).filter(|&i| scene.skin[i]).collect();
         let all: Vec<usize> = (0..n).collect();
         out["skin"] = if skin.len() as f64 / n as f64 >= SKIN_MIN_SHARE {
+            // The photo's Oklab chroma of each skin pixel: the weight of both the photo's and the fit's hue spread.
+            let weights: Vec<f64> = skin
+                .iter()
+                .map(|&i| p0[i].ok[0].hypot(p0[i].ok[1]))
+                .collect();
+            let (wp, wf) = (
+                hue_spread_weighted(p0, &skin, &weights),
+                hue_spread_weighted(fit, &skin, &weights),
+            );
             let frame_l = ratio(l_spread(fit, &all), l_spread(p0, &all));
             let skin_l = ratio(l_spread(fit, &skin), l_spread(p0, &skin));
             json!({
                 "share": skin.len() as f64 / n as f64,
-                "hue_spread_photo_deg": hue_spread(p0, &skin), "hue_spread_fit_deg": hue_spread(fit, &skin),
-                "hue_ratio": ratio(hue_spread(fit, &skin), hue_spread(p0, &skin)),
+                // The rule reads the weighted ratio; the unweighted one is reported.
+                "hue_spread_photo_deg": wp, "hue_spread_fit_deg": wf, "hue_ratio": ratio(wf, wp),
+                "hue_spread_photo_unweighted_deg": hue_spread(p0, &skin), "hue_spread_fit_unweighted_deg": hue_spread(fit, &skin),
+                "hue_ratio_unweighted": ratio(hue_spread(fit, &skin), hue_spread(p0, &skin)),
                 "l_ratio": skin_l, "frame_l_ratio": frame_l,
                 "l_ratio_over_frame": match (skin_l.as_f64(), frame_l.as_f64()) { (Some(a), Some(b)) if b > 1e-9 => json!(a / b), _ => Value::Null },
             })
@@ -188,6 +242,9 @@ pub fn object_record(p0: &[Px], fit: &[Px], scene: &PixelScene, terms: &Terms) -
 pub struct BandsOpts {
     /// The set, shard, threads and data folder (the references are not used).
     pub run: RunOpts,
+    /// A folder to write each photo's full object map to (`<photo>.map`: width and height as `u32`, then the ids as `u16`, little
+    /// endian): for a before and after comparison of the map. The scene is made first and timed on its own.
+    pub dump_maps: Option<PathBuf>,
 }
 
 /// The harmless moves of `docs/34` section 5.10.4, rule 1: (name, exposure shift in stops, the numbers). Each is alone from the identity.
@@ -218,14 +275,19 @@ pub fn harmless_moves() -> Vec<(String, f64, Params)> {
     moves
 }
 
-/// The three statistics of an object under one move: the larger of the two sets' values of each.
-fn dev_of(spread: Option<&SetNumbers>, texture: Option<&SetNumbers>) -> Option<[f64; 3]> {
+/// The four statistics of an object under one move (`s`, `z`, `U`, `H`): the larger of the two sets' values of each.
+fn dev_of(spread: Option<&SetNumbers>, texture: Option<&SetNumbers>) -> Option<[f64; 4]> {
     let sets: Vec<&SetNumbers> = [spread, texture].into_iter().flatten().collect();
     if sets.is_empty() {
         return None;
     }
     let max = |f: &dyn Fn(&SetNumbers) -> f64| sets.iter().map(|s| f(s)).fold(0.0, f64::max);
-    Some([max(&|s| s.s_dev()), max(&|s| s.z_dev()), max(&|s| s.u)])
+    Some([
+        max(&|s| s.s_dev()),
+        max(&|s| s.z_dev()),
+        max(&|s| s.u),
+        max(&|s| s.h_deg),
+    ])
 }
 
 /// Measures every selected photo's statistics under the harmless moves and writes `<out>/<photo>.json` (a photo whose file exists is
@@ -256,6 +318,24 @@ pub fn bands(opts: &BandsOpts) -> Result<()> {
             let now = core.session.view(id)?.settings;
             core.update_settings(id, &add_node_patch(&now)?)?;
             let src = PhotoSource::from_session(&core.session, id).map_err(|e| anyhow!("{e}"))?;
+            let mut scene_of_seconds = None;
+            if let Some(dir) = &opts.dump_maps {
+                fs::create_dir_all(dir)?;
+                let t = std::time::Instant::now();
+                let scene = core
+                    .renderer
+                    .scene_of(&src, &cancel)
+                    .map_err(|e| anyhow!("{e}"))?;
+                scene_of_seconds = Some(t.elapsed().as_secs_f64());
+                let m = &scene.objects;
+                let mut bytes = Vec::with_capacity(8 + 2 * m.ids.len());
+                bytes.extend_from_slice(&(m.width as u32).to_le_bytes());
+                bytes.extend_from_slice(&(m.height as u32).to_le_bytes());
+                for id in &m.ids {
+                    bytes.extend_from_slice(&id.to_le_bytes());
+                }
+                fs::write(dir.join(format!("{name}.map")), bytes)?;
+            }
             let started = std::time::Instant::now();
             let photo = core
                 .renderer
@@ -285,13 +365,13 @@ pub fn bands(opts: &BandsOpts) -> Result<()> {
                     .map_err(|_| anyhow!("a move could not be rendered"))?;
                 for s in st.stats(&px, &STRUCTURE_BANDS) {
                     if let Some(d) = dev_of(s.spread.as_ref(), s.texture.as_ref()) {
-                        rows.push(json!([label, s.id, s.n, d[0], d[1], d[2]]));
+                        rows.push(json!([label, s.id, s.n, d[0], d[1], d[2], d[3]]));
                     }
                 }
             }
             Ok(json!({
                 "photo": name, "grid": SAMPLE_GRID, "objects": objects,
-                "scene_seconds": scene_seconds, "rows": rows,
+                "scene_seconds": scene_seconds, "scene_of_seconds": scene_of_seconds, "rows": rows,
             }))
         })();
         core.remove_photos(&[id]);
@@ -310,7 +390,7 @@ pub fn bands(opts: &BandsOpts) -> Result<()> {
 ///
 /// A folder that cannot be read.
 pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
-    let mut stats: [Vec<f64>; 3] = Default::default();
+    let mut stats: [Vec<f64>; 4] = Default::default();
     let mut photos = 0usize;
     let mut with_objects = 0usize;
     let mut objects = 0usize;
@@ -332,7 +412,7 @@ pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
                 if let Some(id) = r[1].as_u64() {
                     seen.insert((v["photo"].as_str().unwrap_or("").to_owned(), id));
                 }
-                for k in 0..3 {
+                for k in 0..4 {
                     if let Some(x) = r[3 + k].as_f64() {
                         stats[k].push(x);
                     }
@@ -341,9 +421,9 @@ pub fn merge_bands(dirs: &[PathBuf]) -> Result<Value> {
         }
     }
     objects += seen.len();
-    let names = ["B_s", "B_z", "B_U"];
+    let names = ["B_s", "B_z", "B_U", "B_H"];
     let mut out = serde_json::Map::new();
-    for k in 0..3 {
+    for k in 0..4 {
         let mut v = stats[k].clone();
         out.insert(
             names[k].to_owned(),
@@ -499,6 +579,63 @@ mod tests {
     }
 
     #[test]
+    fn the_weighted_percentile_reads_the_cumulative_share_as_numpys_interp_does() {
+        let d = [3.0, 0.0, 2.0, 1.0];
+        let w = [1.0; 4];
+        // Shares 0.25, 0.5, 0.75, 1 at 0, 1, 2, 3: q = 0.1 is under the first share (the first value), q = 0.9 is 0.6 of the way from 2 to 3.
+        assert_eq!(weighted_percentile(&d, &w, 0.1), 0.0);
+        assert!((weighted_percentile(&d, &w, 0.9) - 2.6).abs() < 1e-12);
+        // A heavy value takes the share: 0 with weight 8, 10 with weight 1, 20 with weight 1 -> p90 reads between 10 and 20 only at 0.9..1.
+        let d = [0.0, 10.0, 20.0];
+        let w = [8.0, 1.0, 1.0];
+        assert_eq!(weighted_percentile(&d, &w, 0.5), 0.0);
+        assert!((weighted_percentile(&d, &w, 0.95) - 15.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn near_black_pixels_whose_hue_is_noise_do_not_decide_the_weighted_skin_ratio() {
+        let (p0, scene) = photo();
+        // A skin region with a third near-black pixels: tiny chroma, in the photo at the skin's own hue.
+        let mut dark = 0;
+        let p0: Vec<Px> = p0
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                if scene.skin[i] && i % 3 == 0 {
+                    dark += 1;
+                    let h = 40f64.to_radians();
+                    px([1.0, 0.05 * h.cos(), 0.05 * h.sin()], false)
+                } else {
+                    *q
+                }
+            })
+            .collect();
+        assert!(dark > 100);
+        // The fit gives those pixels any hue (their colour stays as tiny as it was: the hue of a near-black pixel is noise) and leaves
+        // the rest.
+        let fit: Vec<Px> = p0
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                if scene.skin[i] && q.lab[0] < 5.0 {
+                    let h = (i as f64 * 2.399).rem_euclid(std::f64::consts::TAU);
+                    px([q.lab[0], 0.05 * h.cos(), 0.05 * h.sin()], false)
+                } else {
+                    *q
+                }
+            })
+            .collect();
+        let rec = object_record(&p0, &fit, &scene, &Terms::default());
+        let skin = &rec["skin"];
+        let (weighted, unweighted) = (
+            skin["hue_ratio"].as_f64().unwrap(),
+            skin["hue_ratio_unweighted"].as_f64().unwrap(),
+        );
+        assert!(unweighted > 1.6, "unweighted {unweighted}");
+        assert!(weighted < 1.1, "weighted {weighted}");
+    }
+
+    #[test]
     fn the_bands_are_the_98th_percentile_of_the_files_values() {
         let dir = tempfile::tempdir().unwrap();
         // 100 rows: s from 0.01 to 1.00, z and U the same scaled; the 98th percentile of 0.01..1.00 (nearest rank, interpolated) is 0.98.
@@ -510,7 +647,8 @@ mod tests {
                     50,
                     k as f64 / 100.0,
                     2.0 * k as f64 / 100.0,
-                    10.0 * k as f64 / 100.0
+                    10.0 * k as f64 / 100.0,
+                    20.0 * k as f64 / 100.0
                 ])
             })
             .collect();
@@ -522,7 +660,10 @@ mod tests {
         let v = merge_bands(&[dir.path().to_path_buf()]).unwrap();
         let near = |x: &Value, want: f64| (x["p98"].as_f64().unwrap() - want).abs() < 0.02;
         assert!(
-            near(&v["B_s"], 0.98) && near(&v["B_z"], 1.96) && near(&v["B_U"], 9.8),
+            near(&v["B_s"], 0.98)
+                && near(&v["B_z"], 1.96)
+                && near(&v["B_U"], 9.8)
+                && near(&v["B_H"], 19.6),
             "{v}"
         );
         assert_eq!(v["objects"], 1);

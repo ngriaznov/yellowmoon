@@ -96,6 +96,9 @@ enum Cmd {
         /// The `data/` folder.
         #[arg(long)]
         data: Option<PathBuf>,
+        /// A folder for each photo's full object map (a before and after comparison of the map).
+        #[arg(long)]
+        dump_maps: Option<PathBuf>,
     },
     /// The bands from the folders `bands` wrote: the 98th percentile of each statistic.
     BandsMerge {
@@ -334,7 +337,9 @@ fn main() -> Result<()> {
             threads,
             only,
             data,
+            dump_maps,
         } => refgrade_eval::objects::bands(&refgrade_eval::objects::BandsOpts {
+            dump_maps,
             run: RunOpts {
                 split,
                 set: "dev".into(),

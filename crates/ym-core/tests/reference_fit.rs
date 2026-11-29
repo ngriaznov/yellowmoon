@@ -946,17 +946,18 @@ const PINNED_FITS_WITHOUT_OBJECTS: [u64; 4] = [
     0xd2d8_e9c6_a099_92bb,
 ];
 
-/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`] with the fake object model: **retaken once at RG-23**
-/// (the structure term and the per-object clipping are in the objective; `docs/STATUS.md` has the old and new objective of each).
-/// Linux x86_64: retaken at RG-23 on this machine. Only the first changed: the fits of a file, a photo of the strip and the person's own
-/// fields reach the same bits as before (the fake layout's objects see no unevenness in their patchwork pictures), the recovery of the
-/// known grade moves in its last bits (`d79f8f76bf4a17e1`, from `afdd4327224efd95`).
+/// The pins of [`four_fixture_fits_give_the_bits_they_gave_before_the_speed_task`] with the fake object model: **retaken at RG-23, and
+/// once more at its rework** (the structure term and the per-object clipping are in the objective; `docs/STATUS.md` has the old and new
+/// objective of each). Linux x86_64: the rework replaced the unevenness `U` in P6 by the hue turn `H` (`docs/34` section 5.10.2); all
+/// four fits moved (the first build's pins were `d79f8f76bf4a17e1`, `0f0f0279e83a5278` twice and `d2d8e9c6a09992bb`): the known grade
+/// of the first fixture turns hue with the level by construction, which `H` reads and `U` did not, and the patchwork pictures of the other
+/// three have hue turns that `H` sees.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PINNED_FITS: [u64; 4] = [
-    0xd79f_8f76_bf4a_17e1,
-    0x0f0f_0279_e83a_5278,
-    0x0f0f_0279_e83a_5278,
-    0xd2d8_e9c6_a099_92bb,
+    0x2b2b_4436_fb33_df01,
+    0xc651_b3e0_5aa4_0516,
+    0xc651_b3e0_5aa4_0516,
+    0x4e7d_e561_528d_461e,
 ];
 
 /// macOS aarch64: **not yet retaken**: these are the RG-20 values, which the fits of RG-23 no longer give, so this test fails there
