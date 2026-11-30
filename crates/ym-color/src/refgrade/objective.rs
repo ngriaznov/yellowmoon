@@ -230,6 +230,9 @@ pub struct Targets {
     pub sector_gate: [f64; SECTORS],
     /// `G.{e}.matched`.
     pub matched: [f64; 6],
+    /// `G.{e}.chroma`: the gate of the element's chroma term. The matched gate for every element but skin; skin's is open whenever the
+    /// photo holds skin (RG-25), whether or not the reference's skin is matched.
+    pub chroma_gate: [f64; 6],
     /// `G.{e}.hue`.
     pub hue_gate: [f64; 6],
     /// `{e}.e_gate`: the exposure gate of each element (matched, and no key mismatch).
@@ -301,6 +304,7 @@ impl Targets {
             t.el_logc[k] = get(format!("T.{e}.logC"))?;
             t.el_off[k] = get(format!("T.{e}.off"))?;
             t.matched[k] = get(format!("G.{e}.matched"))?;
+            t.chroma_gate[k] = get(format!("G.{e}.chroma"))?;
             t.hue_gate[k] = get(format!("G.{e}.hue"))?;
             t.exposure_gate[k] = get(format!("{e}.e_gate"))?;
         }
@@ -1215,9 +1219,12 @@ pub fn terms(c: &CandidateMeasure, f: &Fixed) -> Terms {
             t.element_hue +=
                 w * gh * term(wrap_deg(em.h - o.el_h[k]), ELEMENT_HUE.0, ELEMENT_HUE.1);
         }
+        if o.chroma_gate[k] > 0.0 {
+            t.element_chroma += w
+                * o.chroma_gate[k]
+                * term(em.logc - o.el_logc[k], ELEMENT_CHROMA.0, ELEMENT_CHROMA.1);
+        }
         if gm > 0.0 {
-            t.element_chroma +=
-                w * gm * term(em.logc - o.el_logc[k], ELEMENT_CHROMA.0, ELEMENT_CHROMA.1);
             t.element_exposure += w
                 * gm
                 * term(

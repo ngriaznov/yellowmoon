@@ -41,7 +41,9 @@ use ym_core::session::PhotoId;
 use ym_core::settings::ReferenceGradeNode;
 use ym_gpu::queue::CancelToken;
 
-use crate::measure::{HARMS, Pic, SceneRef, harms, oklab_hue, sample_ab, transfers, wrap_deg};
+use crate::measure::{
+    HARMS, Pic, SceneRef, harms, oklab_hue, sample_ab_nonskin, transfers, wrap_deg,
+};
 use crate::run::{NODE, RunOpts, add_node_patch, open_core, open_photo, selected};
 use crate::split::{SplitEntry, reference_files};
 
@@ -867,7 +869,7 @@ fn one_pair(
     ecand
         .render(&[0.0; N_PARAMS], &mut p0)
         .map_err(|_| anyhow!("the photo could not be rendered"))?;
-    let p0_sample = sample_ab(&p0);
+    let p0_sample = sample_ab_nonskin(&p0, &eval.scene.skin);
     let skin = eval.scene.skin.clone();
     let whites: Vec<bool> = p0
         .iter()

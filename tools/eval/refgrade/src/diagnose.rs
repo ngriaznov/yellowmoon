@@ -27,7 +27,7 @@ use ym_core::session::PhotoId;
 use ym_core::settings::ReferenceGradeNode;
 use ym_gpu::queue::CancelToken;
 
-use crate::measure::{Pic, SceneRef, sample_ab, transfers};
+use crate::measure::{Pic, SceneRef, sample_ab_nonskin, transfers};
 use crate::run::{NODE, add_node_patch, open_core, open_photo, read_label_png, reference_labels};
 use crate::run::{RunOpts, selected};
 use crate::split::reference_files;
@@ -187,7 +187,7 @@ pub fn diagnose(opts: &DiagOpts) -> Result<()> {
                 };
                 let p0 = render(&mut ecand, &[0.0; N_PARAMS])?;
                 let (px_poc, px_prod) = (render(&mut ecand, &x_poc)?, render(&mut ecand, &x_prod)?);
-                let p0_sample = sample_ab(&p0);
+                let p0_sample = sample_ab_nonskin(&p0, &eval.scene.skin);
                 let sc = SceneRef {
                     class: &eval.scene.class,
                     skin: &eval.scene.skin,

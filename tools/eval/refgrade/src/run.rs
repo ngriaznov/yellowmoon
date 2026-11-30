@@ -29,7 +29,7 @@ use ym_core::session::{OpenOptions, PhotoId, PhotoStatus};
 use ym_core::settings::{DevelopSettings, ReferenceGradeNode, SettingsPatch};
 use ym_gpu::queue::CancelToken;
 
-use crate::measure::{HARMS, Pic, SceneRef, harms, sample_ab, transfers};
+use crate::measure::{HARMS, Pic, SceneRef, harms, sample_ab_nonskin, transfers};
 use crate::report::read_jsonl;
 use crate::split::{SplitEntry, read_split, reference_files};
 
@@ -590,7 +590,7 @@ pub fn run(opts: &RunOpts) -> Result<()> {
                 candidates
                     .render(&[0.0; N_PARAMS], &mut p0)
                     .map_err(|_| anyhow!("the photo could not be rendered"))?;
-                let p0_sample = sample_ab(&p0);
+                let p0_sample = sample_ab_nonskin(&p0, &eval.scene.skin);
                 if want_mask && let Some(file) = entry.label_file() {
                     match read_label_png(&file) {
                         Ok((lw, lh, labels)) => {

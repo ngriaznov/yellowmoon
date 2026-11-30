@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::measure::{HARM_NAMES, HARMS};
 
-/// Whether a record flags harm `h` (`"H1"` to `"H6"`).
+/// Whether a record flags harm `h` (`"H1"` to `"H7"`; a record from before H7 flags none).
 #[must_use]
 pub fn flag(r: &Value, h: &str) -> bool {
     r["harms"][h]["flag"].as_bool().unwrap_or(false)
@@ -23,6 +23,12 @@ pub fn flag(r: &Value, h: &str) -> bool {
 #[must_use]
 pub fn any_flag(r: &Value) -> bool {
     HARMS.iter().any(|h| flag(r, h))
+}
+
+/// Whether a record flags any of the six harms that came before H7 (the share the earlier rounds reported as "any").
+#[must_use]
+pub fn any_flag_h1_h6(r: &Value) -> bool {
+    HARMS[..6].iter().any(|h| flag(r, h))
 }
 
 /// Mean and median of the present values.
@@ -81,6 +87,20 @@ pub fn summarise(recs: &[&Value]) -> Value {
             photos
                 .values()
                 .filter(|v| v.iter().any(|r| any_flag(r)))
+                .count() as f64
+                / np
+        ),
+    );
+    fit_share.insert(
+        "any_h1_h6".into(),
+        json!(recs.iter().filter(|r| any_flag_h1_h6(r)).count() as f64 / n),
+    );
+    photo_share.insert(
+        "any_h1_h6".into(),
+        json!(
+            photos
+                .values()
+                .filter(|v| v.iter().any(|r| any_flag_h1_h6(r)))
                 .count() as f64
                 / np
         ),
@@ -145,6 +165,11 @@ fn set_md(sets: &BTreeMap<String, Value>, per_ref: &Value, name: &str) -> String
             ));
         }
         s.push_str(&format!(
+            "| any of H1 to H6 | {} | {} |\n",
+            pct(&v["fit_flag_share"]["any_h1_h6"]),
+            pct(&v["photo_flag_share"]["any_h1_h6"])
+        ));
+        s.push_str(&format!(
             "| any | {} | {} |\n\n",
             pct(&v["fit_flag_share"]["any"]),
             pct(&v["photo_flag_share"]["any"])
@@ -171,7 +196,7 @@ fn set_md(sets: &BTreeMap<String, Value>, per_ref: &Value, name: &str) -> String
 #[must_use]
 pub fn tag_table(m: Option<&Value>) -> String {
     let mut s = String::from(
-        "| Tag | Photos | Fits | H1 | H2 | H3 | H4 | H5 | H6 | any | T1 | T2 | T3 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+        "| Tag | Photos | Fits | H1 | H2 | H3 | H4 | H5 | H6 | H7 | any | T1 | T2 | T3 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     if let Some(o) = m.and_then(Value::as_object) {
         for (t, v) in o {
@@ -196,7 +221,7 @@ pub fn tag_table(m: Option<&Value>) -> String {
 
 fn ref_table(m: &Value) -> String {
     let mut s = String::from(
-        "| Reference | H1 | H2 | H3 | H4 | H5 | H6 | any | T1 |\n|---|---|---|---|---|---|---|---|---|\n",
+        "| Reference | H1 | H2 | H3 | H4 | H5 | H6 | H7 | any | T1 |\n|---|---|---|---|---|---|---|---|---|---|\n",
     );
     if let Some(o) = m.as_object() {
         for (r, v) in o {

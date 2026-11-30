@@ -403,7 +403,10 @@ fn need_test(ev: &mut Evaluator<'_, '_>, x: &Params) -> Result<Need, FitError> {
         } else {
             0.0
         };
-        let logc_err = if matched {
+        // The chroma gate is the matched gate for every element but skin, whose chroma term is open whenever the photo holds skin (RG-25):
+        // so the skin's own grade is searched for its chroma even when the reference's skin is not matched.
+        let chroma_on = o.chroma_gate[k] > GATE_OPEN;
+        let logc_err = if chroma_on {
             (em.logc - o.el_logc[k]).abs()
         } else {
             0.0
@@ -413,8 +416,8 @@ fn need_test(ev: &mut Evaluator<'_, '_>, x: &Params) -> Result<Need, FitError> {
         } else {
             0.0
         };
-        let want = matched
-            && (hue_err > NEED_HUE_DEG || logc_err > NEED_LOGC || exposure_err > NEED_EXPOSURE_L);
+        let want = (matched && (hue_err > NEED_HUE_DEG || exposure_err > NEED_EXPOSURE_L))
+            || logc_err > NEED_LOGC;
         need.local[k] = want && mask_ok[k];
     }
     let sep_err = if o.subj > GATE_OPEN {

@@ -34,21 +34,21 @@ fn shipped() -> Network {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn the_shipped_file_is_round_15s_and_expands_to_432_neurons() {
+fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons() {
     // The file's hash is pinned: a weight changes only by a spec change with the owner's agreement (docs/34 section 4b.5).
     assert_eq!(
         sha256_hex(NETWORK_TEXT.as_bytes()),
-        "6f52dd30aeafdbf1f9e2fc8e9a84bee5c8afc8c5b2fb10e00cc3f457c0395a5a"
+        "00286060b5b58fec94f1194d209aadd7256117ba936f25a1155927df6bedca19"
     );
     let net = shipped();
-    assert_eq!(net.len(), 432);
+    assert_eq!(net.len(), 439);
     let outputs = net.outputs();
     assert_eq!(outputs.iter().filter(|n| n.starts_with("T.")).count(), 62);
-    assert_eq!(outputs.iter().filter(|n| n.starts_with("G.")).count(), 21);
+    assert_eq!(outputs.iter().filter(|n| n.starts_with("G.")).count(), 27);
     // The expanded text is pinned too: every weight with its number.
     assert_eq!(
         sha256_hex(net.dump().as_bytes()),
-        "faa3da68a20c1d3de8a9fb2df99c1787c94dfe99c8905e3e1959e587bcc7e331",
+        "03da35ed3915f6bc4b4c66003947c15fbf0f51b50d1543e877430a92681966c9",
         "the expanded network changed"
     );
 }
@@ -725,6 +725,159 @@ fn skin_protection_switches_the_two_skin_walls_and_nothing_else() {
     // Every other term is the same.
     let rest = |t: &Terms| t.total() - t.guard_skin_drift - t.guard_skin_chroma;
     assert!((rest(&t_on) - rest(&t_off)).abs() < 1e-12);
+}
+
+// ---------------------------------------------------------------------------------------------
+// RG-25: skin keeps its colour
+// ---------------------------------------------------------------------------------------------
+
+/// The pair's reference with the colour of every pixel scaled by `s` (the frame goes quieter) and, when `skinless`, with no skin and no
+/// person in its scene.
+fn quiet_reference(pr: &Pair, s: f64, skinless: bool) -> (Vec<Px>, PixelScene) {
+    let r_px = pr
+        .r_px
+        .iter()
+        .map(|q| {
+            px_of(
+                [q.lab[0], s * q.lab[1], s * q.lab[2]],
+                [s * q.ok[0], s * q.ok[1]],
+            )
+        })
+        .collect();
+    let mut scene = pr.r_scene.clone();
+    if skinless {
+        scene.skin = vec![false; scene.skin.len()];
+        for c in &mut scene.class {
+            if *c == class::PERSON {
+                *c = class::UNLABELLED;
+            }
+        }
+    }
+    (r_px, scene)
+}
+
+fn fixed_against(pr: &Pair, r_px: &[Px], r_scene: &PixelScene) -> Fixed {
+    Fixed::new(&shipped(), &pr.p_px, &pr.scene, r_px, r_scene, true).expect("the fixed part")
+}
+
+/// The ln-chroma follow of the skin target on the frame's saturation change (the network's constant).
+const SKIN_KAPPA: f64 = 0.25;
+
+#[test]
+fn a_skinless_quiet_reference_leaves_skin_at_the_photos_chroma_plus_kappa_of_the_frames_change() {
+    let pr = pair();
+    let (r_px, r_scene) = quiet_reference(&pr, 0.5, true);
+    let f = fixed_against(&pr, &r_px, &r_scene);
+    // The reference holds no skin: nothing is matched, but the photo holds skin, so the chroma term is open.
+    assert_eq!(f.t.matched[5], 0.0);
+    assert_eq!(f.t.hue_gate[5], 0.0);
+    assert_eq!(f.t.exposure_gate[5], 0.0);
+    assert_eq!(f.t.chroma_gate[5], 1.0);
+    // The frame goes quieter; the skin's target follows by kappa of it, inside the natural range.
+    let dls = f.t.logsat - f.p.logsat;
+    assert!(dls < -0.2, "the frame's saturation target falls: {dls}");
+    let own = f.p.el[5].logc;
+    assert!(
+        (2.4849..=3.6376).contains(&own),
+        "the toy skin is natural: {own}"
+    );
+    assert!(
+        (f.t.el_logc[5] - (own + SKIN_KAPPA * dls)).abs() < 1e-9,
+        "{} against {}",
+        f.t.el_logc[5],
+        own + SKIN_KAPPA * dls
+    );
+    // The term is live: a skin that follows the whole frame is worse than one at the target, and so is the photo's own.
+    let chroma_term = |scale: f64| {
+        let cand = skin_moved(&pr, 0.0, scale);
+        terms(&candidate_measure(&cand, &pr.scene, &f), &f).element_chroma
+    };
+    let at_target = chroma_term((SKIN_KAPPA * dls).exp());
+    assert!(chroma_term(1.0) > at_target);
+    assert!(chroma_term(dls.exp()) > at_target + 1e-6);
+    // The same candidates with the gate shut (the old rule for an unmatched element) have no such term.
+    let mut shut = f.clone();
+    shut.t.chroma_gate[5] = 0.0;
+    let cand = skin_moved(&pr, 0.0, dls.exp());
+    let t_shut = terms(&candidate_measure(&cand, &pr.scene, &shut), &shut).element_chroma;
+    assert!(t_shut < terms(&candidate_measure(&cand, &pr.scene, &f), &f).element_chroma);
+}
+
+#[test]
+fn the_skin_chroma_target_does_not_read_the_references_skin() {
+    let pr = pair();
+    let with_skin = |s: f64| {
+        let mut r_px = pr.r_px.clone();
+        for (i, q) in r_px.iter_mut().enumerate() {
+            if pr.r_scene.skin[i] {
+                *q = px_of(
+                    [q.lab[0], s * q.lab[1], s * q.lab[2]],
+                    [s * q.ok[0], s * q.ok[1]],
+                );
+            }
+        }
+        fixed_against(&pr, &r_px, &pr.r_scene)
+    };
+    let (own, grey) = (with_skin(1.0), with_skin(0.4));
+    // Both references hold matched skin; one of them is much greyer. The targets are the same.
+    assert_eq!((own.t.matched[5], grey.t.matched[5]), (1.0, 1.0));
+    assert!(own.r.el[5].logc > grey.r.el[5].logc + 0.5);
+    assert_eq!(own.t.el_logc[5].to_bits(), grey.t.el_logc[5].to_bits());
+    assert_eq!(own.t.logsat.to_bits(), grey.t.logsat.to_bits());
+}
+
+#[test]
+fn the_skin_chroma_term_follows_the_photos_skin_and_its_range_includes_the_photos_own_value() {
+    // A photo with no skin has no skin chroma term.
+    let mut pr = pair();
+    let (r_px, r_scene) = quiet_reference(&pr, 0.5, true);
+    pr.scene.skin = vec![false; pr.scene.skin.len()];
+    let f = fixed_against(&pr, &r_px, &r_scene);
+    assert_eq!(f.t.chroma_gate[5], 0.0);
+    // The natural range C* 12..38 is widened to the photo's own value: a pale skin (C* about 6) is not pulled up to 12.
+    let mut pale = pair();
+    for (i, q) in pale.p_px.iter_mut().enumerate() {
+        if pale.scene.skin[i] {
+            *q = px_of(
+                [q.lab[0], 0.25 * q.lab[1], 0.25 * q.lab[2]],
+                [0.25 * q.ok[0], 0.25 * q.ok[1]],
+            );
+        }
+    }
+    let (r_px, r_scene) = quiet_reference(&pale, 1.0, true);
+    let f = fixed_against(&pale, &r_px, &r_scene);
+    let own = f.p.el[5].logc;
+    assert!(
+        own < 2.4849,
+        "the photo's skin is paler than the natural range: {own}"
+    );
+    let dls = f.t.logsat - f.p.logsat;
+    let want = (own + SKIN_KAPPA * dls).clamp(own.min(2.4849), own.max(3.6376));
+    assert!(
+        (f.t.el_logc[5] - want).abs() < 1e-9,
+        "{} against {want}",
+        f.t.el_logc[5]
+    );
+    assert!(f.t.el_logc[5] < 2.4849, "{}", f.t.el_logc[5]);
+}
+
+#[test]
+fn the_skins_own_grade_is_searched_for_its_chroma_when_the_reference_holds_no_skin() {
+    let pr = pair();
+    let (r_px, r_scene) = quiet_reference(&pr, 0.5, true);
+    let f = fixed_against(&pr, &r_px, &r_scene);
+    assert_eq!(f.t.matched[5], 0.0);
+    let mut toy = Toy {
+        base: pr.p_px.clone(),
+        calls: 0,
+        refuse_all: false,
+    };
+    let r = run_fit(&mut toy, &f, &pr.scene).expect("a fit");
+    // The toy's global saturation lowers the skin with the frame; the rest of the error is over the need test's line, so the skin's
+    // local grade opens although the reference's skin is not matched. An element with no gate stays shut.
+    let need = &r.searches[0].need.local;
+    assert!(need[5], "{need:?}");
+    assert!(!need[0] || f.t.chroma_gate[0] > 0.0 || f.t.matched[0] > 0.0);
 }
 
 #[test]

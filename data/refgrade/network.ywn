@@ -365,13 +365,6 @@ G.{e}.hue     = relu( -1 + G.{e}.matched + {e}.reliable )
 {e}.hp        = relu( -{M_h} + {w_hue}*{e}.dh_c + {M_h}*G.{e}.hue )
 {e}.hn        = relu( -{M_h} - {w_hue}*{e}.dh_c + {M_h}*G.{e}.hue )
 {e}.move_h    = lin( 0 + {e}.hp - {e}.hn )
-# chroma move (log)
-{e}.k1        = relu( 0.7985 + R.{e}.logC - P.{e}.logC )
-{e}.k2        = relu( -0.4700 + R.{e}.logC - P.{e}.logC )
-{e}.dl_c      = lin( -0.7985 + {e}.k1 - {e}.k2 )
-{e}.sp        = relu( -{M_s} + {w_sat}*{e}.dl_c + {M_s}*G.{e}.matched )
-{e}.sn        = relu( -{M_s} - {w_sat}*{e}.dl_c + {M_s}*G.{e}.matched )
-{e}.T_logC    = lin( 0 + P.{e}.logC + {e}.sp - {e}.sn )
 # exposure move, relative to the frame median
 {e}.e_gate    = relu( 0 + G.{e}.matched - G.key_mismatch )
 {e}.d1        = relu( {cap_exp} + R.{e}.L - R.p50 - P.{e}.L + P.p50 )
@@ -380,6 +373,17 @@ G.{e}.hue     = relu( -1 + G.{e}.matched + {e}.reliable )
 {e}.ep        = relu( -{M_e} + {w_exp}*{e}.dc + {M_e}*{e}.e_gate )
 {e}.en        = relu( -{M_e} - {w_exp}*{e}.dc + {M_e}*{e}.e_gate )
 T.{e}.off     = lin( 0 + P.{e}.L - P.p50 + {e}.ep - {e}.en )
+end
+
+# Chroma move (log) of every element but skin, and the gate of the chroma term.
+template element_chroma(e)
+{e}.k1        = relu( 0.7985 + R.{e}.logC - P.{e}.logC )
+{e}.k2        = relu( -0.4700 + R.{e}.logC - P.{e}.logC )
+{e}.dl_c      = lin( -0.7985 + {e}.k1 - {e}.k2 )
+{e}.sp        = relu( -{M_s} + {w_sat}*{e}.dl_c + {M_s}*G.{e}.matched )
+{e}.sn        = relu( -{M_s} - {w_sat}*{e}.dl_c + {M_s}*G.{e}.matched )
+{e}.T_logC    = lin( 0 + P.{e}.logC + {e}.sp - {e}.sn )
+G.{e}.chroma  = lin( 0 + G.{e}.matched )
 end
 
 # Hue target inside a plausible window [lo, hi], widened to include the
@@ -405,14 +409,32 @@ T.{e}.logC    = lin( 0 + {e}.T_logC )
 end
 
 apply element sky vegetation water ground built skin
+apply element_chroma sky vegetation water ground built
 apply window  sky vegetation water skin
 apply free    ground built
 apply chroma  sky vegetation water ground built
 
-# Skin chroma stays natural: C* 12..38 (ln 2.4849 .. 3.6376).
-skin.q1      = relu( -2.4849 + skin.T_logC )
-skin.q2      = relu( -3.6376 + skin.T_logC )
-T.skin.logC  = lin( 2.4849 + skin.q1 - skin.q2 )
+# RG-25: skin keeps its colour. The skin's chroma target does not read the
+# reference's skin (its mask may take in beard and hair, and a reference may
+# hold no skin at all). The photo's own skin chroma follows the frame's overall
+# saturation change by kappa (0.25 of the log change T.logsat - P.logsat) and
+# no further, so a frame that goes quieter does not take the skin with it. The
+# target stays within the natural range C* 12..38 (ln 2.4849 .. 3.6376), widened
+# to include the photo's own value, so a photo whose skin is paler or stronger
+# than that is not pulled toward it. The chroma term is open whenever the photo
+# holds skin (the photo's skin at 2..3 % of the frame), matched or not; skin's
+# hue and exposure terms keep their own gates (G.skin.hue, G.skin.matched).
+skin.pg1      = relu( -2 + 100*P.skin.share )
+skin.pg2      = relu( -3 + 100*P.skin.share )
+G.skin.chroma = lin( 0 + skin.pg1 - skin.pg2 )
+skin.T_logC   = lin( 0 + P.skin.logC + 0.25*T.logsat - 0.25*P.logsat )
+skin.cl       = relu( 2.4849 - P.skin.logC )
+skin.ch       = relu( -3.6376 + P.skin.logC )
+skin.clo      = lin( 2.4849 - skin.cl )
+skin.chi      = lin( 3.6376 + skin.ch )
+skin.q1       = relu( 0 + skin.T_logC - skin.clo )
+skin.q2       = relu( 0 + skin.T_logC - skin.chi )
+T.skin.logC   = lin( 0 + skin.clo + skin.q1 - skin.q2 )
 
 # Skin hue may drift 6 deg from the photo's own, 10 deg when the reference's
 # skin is matched with a reliable hue.

@@ -28,7 +28,7 @@ use ym_core::reference_fit::apply_numbers;
 use ym_core::settings::ReferenceGradeNode;
 use ym_gpu::queue::CancelToken;
 
-use crate::measure::{Pic, SceneRef, sample_ab, transfers};
+use crate::measure::{Pic, SceneRef, sample_ab_nonskin, transfers};
 use crate::run::{
     NODE, RunOpts, add_node_patch, open_core, open_photo, read_label_png, reference_labels,
 };
@@ -411,7 +411,12 @@ pub fn stages(opts: &StageOpts) -> Result<()> {
                     px: rp,
                     scene: Some(refscene),
                 };
-                json!(transfers(&p0p, &fitp, &refp, &sample_ab(p0)))
+                json!(transfers(
+                    &p0p,
+                    &fitp,
+                    &refp,
+                    &sample_ab_nonskin(p0, sc.skin)
+                ))
             };
             let mut t = serde_json::Map::new();
             if same && ref_same {

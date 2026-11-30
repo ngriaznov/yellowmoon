@@ -1,4 +1,4 @@
-//! The harms H1 to H6 and the look-transfer metrics T1 to T3 of one fit (`docs/34` section 10.1).
+//! The harms H1 to H7 and the look-transfer metrics T1 to T3 of one fit (`docs/34` section 10.1).
 //!
 //! They are measured on **every pixel** of the fit-size renders of the photo as it is and of the fit, in display sRGB (CIELAB for C\*
 //! and L\*, Oklab for hue), and on the reference's own analysis picture. They are checks, not objective terms: their definitions and
@@ -12,17 +12,20 @@ use ym_color::refgrade::measure::Px;
 const SKY: u8 = 1;
 const VEGETATION: u8 = 2;
 
-/// The ids of the six harms, in order.
-pub const HARMS: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
+/// The ids of the seven harms, in order.
+pub const HARMS: [&str; 7] = ["H1", "H2", "H3", "H4", "H5", "H6", "H7"];
 /// Their names, for the tables.
-pub const HARM_NAMES: [&str; 6] = [
+pub const HARM_NAMES: [&str; 7] = [
     "purple turn",
     "skin colour",
     "memory colour",
     "tinted whites",
     "clipping",
     "colour reversal",
+    "skin dullness",
 ];
+/// H7 flags a fit whose skin has less than this share of the photo's own mean Oklab chroma (RG-25).
+pub const H7_DULL_RATIO: f64 = 0.8;
 /// The Oklab purple band of the checks, in degrees.
 const BAND: (f64, f64) = (300.0, 355.0);
 /// The least mean-vector C\* of the photo at which a hue shift is tested (H2, H3).
@@ -130,12 +133,13 @@ fn median_of(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
-/// The harm values and flags of one fit: `(value, flag)` for H1 to H6, `None` where the check does not apply.
+/// The harm values and flags of one fit: `(value, flag)` for H1 to H7, `None` where the check does not apply.
 ///
-/// `p0` is the photo as it is, `fit` the photo with the fit, `refp` the reference; `p0` and `fit` share one scene.
+/// `p0` is the photo as it is (for H7, the photo with its exposure alone moved, `P'`: at Match brightness 0 that is the photo itself),
+/// `fit` the photo with the fit, `refp` the reference; `p0` and `fit` share one scene.
 #[must_use]
-pub fn harms(p0: &Pic<'_>, fit: &Pic<'_>, refp: &Pic<'_>) -> [(Option<f64>, bool); 6] {
-    let mut out = [(None, false); 6];
+pub fn harms(p0: &Pic<'_>, fit: &Pic<'_>, refp: &Pic<'_>) -> [(Option<f64>, bool); 7] {
+    let mut out = [(None, false); 7];
     // H1: purple turn.
     let h1 = fit.share(|i, q| {
         !p0.skin(i) && cstar(q) >= 5.0 && in_band(oklab_hue(q.ok)) && {
@@ -223,6 +227,26 @@ pub fn harms(p0: &Pic<'_>, fit: &Pic<'_>, refp: &Pic<'_>) -> [(Option<f64>, bool
         !p0.skin(i) && cstar(p) >= 10.0 && wrap_deg(oklab_hue(q.ok) - oklab_hue(p.ok)).abs() > 60.0
     });
     out[5] = (Some(h6), h6 > 0.03);
+    // H7: skin dullness (RG-25). On the skin pixels of a photo with skin at 1 % of the frame or more, the mean Oklab chroma of the fit
+    // against that of `p0`: the value is the ratio; below 0.8 the skin has lost a fifth of its colour or more.
+    if skin_n >= 0.01 {
+        let mean_ok_chroma = |pic: &Pic<'_>| {
+            let (mut s, mut k) = (0.0, 0usize);
+            for (i, q) in pic.px.iter().enumerate() {
+                if p0.skin(i) {
+                    s += q.ok[0].hypot(q.ok[1]);
+                    k += 1;
+                }
+            }
+            (k > 0).then(|| s / k as f64)
+        };
+        if let (Some(a), Some(b)) = (mean_ok_chroma(p0), mean_ok_chroma(fit))
+            && a > 1e-9
+        {
+            let ratio = b / a;
+            out[6] = (Some(ratio), ratio < H7_DULL_RATIO);
+        }
+    }
     out
 }
 
@@ -236,6 +260,33 @@ pub fn sample_ab(px: &[Px]) -> Vec<[f64; 2]> {
             [q.lab[1], q.lab[2]]
         })
         .collect()
+}
+
+/// [`sample_ab`] of the pixels that are not skin (all of them when there is no skin or nothing else): what T1 reads (RG-25, as T3
+/// reads the cast).
+#[must_use]
+pub fn sample_ab_nonskin(px: &[Px], skin: &[bool]) -> Vec<[f64; 2]> {
+    let keep: Vec<usize> = (0..px.len())
+        .filter(|&i| !skin.get(i).copied().unwrap_or(false))
+        .collect();
+    if keep.is_empty() {
+        return sample_ab(px);
+    }
+    let mut rng = Rng(SW_SEED);
+    (0..SW_SAMPLES)
+        .map(|_| {
+            let q = &px[keep[(rng.next_u64() % keep.len() as u64) as usize]];
+            [q.lab[1], q.lab[2]]
+        })
+        .collect()
+}
+
+/// [`sample_ab_nonskin`] of a picture with its scene.
+fn sample_of(pic: &Pic<'_>) -> Vec<[f64; 2]> {
+    match pic.scene {
+        Some(s) => sample_ab_nonskin(pic.px, s.skin),
+        None => sample_ab(pic.px),
+    }
 }
 
 /// The sliced Wasserstein-1 distance of two equal-size samples over `SW_DIRECTIONS` fixed directions.
@@ -295,7 +346,8 @@ fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// The three transfer metrics; `None` where the denominator is too small (under 1 for T1 and T3, under 0.01 for T2).
 ///
-/// `p0_sample` is `sample_ab` of the photo as it is, made once per photo.
+/// T1 is measured on the pixels that are not skin, as T3 is (RG-25; a picture with no scene is read whole). `p0_sample` is
+/// [`sample_ab_nonskin`] of the photo as it is, made once per photo.
 #[must_use]
 pub fn transfers(
     p0: &Pic<'_>,
@@ -303,8 +355,8 @@ pub fn transfers(
     refp: &Pic<'_>,
     p0_sample: &[[f64; 2]],
 ) -> [Option<f64>; 3] {
-    let ref_sample = sample_ab(refp.px);
-    let fit_sample = sample_ab(fit.px);
+    let ref_sample = sample_of(refp);
+    let fit_sample = sample_of(fit);
     let d0 = sliced_w1(p0_sample, &ref_sample);
     let t1 = (d0 >= 1.0).then(|| 1.0 - sliced_w1(&fit_sample, &ref_sample) / d0);
     let rt = tone_shape(refp.px);
@@ -571,6 +623,96 @@ mod tests {
         assert!(pale_skin[0].lab[1].hypot(pale_skin[0].lab[2]) < 4.0);
         let h = harms(&sc.pic(&pale_skin), &sc.pic(&pale_skin), &pic(&refp));
         assert_eq!(h[1], (None, false));
+    }
+
+    #[test]
+    fn h7_flags_a_skin_that_lost_a_fifth_of_its_chroma_and_t1_reads_the_pixels_that_are_not_skin() {
+        let n = 400;
+        let sc = Fixed::new(n, 7, true);
+        let skin = flat([0.45, 0.28, 0.2], n);
+        let refp = flat([0.3, 0.3, 0.3], n);
+        let ok_c = |q: &Px| q.ok[0].hypot(q.ok[1]);
+        // The same skin: ratio 1, no flag.
+        let h = harms(&sc.pic(&skin), &sc.pic(&skin), &pic(&refp));
+        assert_eq!(h[6], (Some(1.0), false));
+        // Scaled colour: 0.85 of the chroma passes, 0.7 is flagged, and the value is the ratio of the mean Oklab chroma.
+        let scaled = |k: f64| -> Vec<Px> {
+            skin.iter()
+                .map(|q| {
+                    Px::new(
+                        [q.lab[0], k * q.lab[1], k * q.lab[2]],
+                        [k * q.ok[0], k * q.ok[1]],
+                        false,
+                        false,
+                    )
+                })
+                .collect()
+        };
+        for (k, flagged) in [(0.85, false), (0.79, true), (0.7, true), (1.1, false)] {
+            let fit = scaled(k);
+            let h = harms(&sc.pic(&skin), &sc.pic(&fit), &pic(&refp));
+            let want = ok_c(&fit[0]) / ok_c(&skin[0]);
+            assert!((h[6].0.expect("value") - want).abs() < 1e-12);
+            assert_eq!(h[6].1, flagged, "k {k}");
+        }
+        // Under 1 % skin the check does not apply; with no scene it does not either.
+        let mut few = Fixed::new(n, 7, false);
+        for s in few.skin.iter_mut().take(3) {
+            *s = true;
+        }
+        assert_eq!(
+            harms(&few.pic(&skin), &few.pic(&scaled(0.5)), &pic(&refp))[6],
+            (None, false)
+        );
+        assert_eq!(
+            harms(&pic(&skin), &pic(&scaled(0.5)), &pic(&refp))[6],
+            (None, false)
+        );
+        // Only the skin pixels count: the rest of the frame going grey is not skin dullness.
+        let mut mixed = Fixed::new(n, 4, false);
+        for s in mixed.skin.iter_mut().take(100) {
+            *s = true;
+        }
+        let wall = flat([0.5, 0.35, 0.3], n);
+        let p: Vec<Px> = (0..n)
+            .map(|i| if i < 100 { skin[i] } else { wall[i] })
+            .collect();
+        let grey_wall = flat([0.4, 0.4, 0.4], n);
+        let dull_wall: Vec<Px> = (0..n)
+            .map(|i| if i < 100 { skin[i] } else { grey_wall[i] })
+            .collect();
+        assert!(!harms(&mixed.pic(&p), &mixed.pic(&dull_wall), &pic(&refp))[6].1);
+        // T1 reads the pixels that are not skin: a fit that only gives the skin the reference's colour transfers nothing of the
+        // palette (the skin is not counted), and the same fit read on every pixel does.
+        let reference = flat([0.2, 0.4, 0.6], n);
+        let skin_to_ref: Vec<Px> = (0..n)
+            .map(|i| if i < 100 { reference[i] } else { p[i] })
+            .collect();
+        let t = transfers(
+            &mixed.pic(&p),
+            &mixed.pic(&skin_to_ref),
+            &pic(&reference),
+            &sample_ab_nonskin(&p, &mixed.skin),
+        );
+        assert!(t[0].expect("t1").abs() < 1e-12, "{:?}", t[0]);
+        let t_all = transfers(
+            &pic(&p),
+            &pic(&skin_to_ref),
+            &pic(&reference),
+            &sample_ab(&p),
+        );
+        assert!(t_all[0].expect("t1 on every pixel") > 0.1, "{:?}", t_all[0]);
+        // And a fit that moves the rest of the frame toward the reference does show up.
+        let wall_to_ref: Vec<Px> = (0..n)
+            .map(|i| if i < 100 { p[i] } else { reference[i] })
+            .collect();
+        let t = transfers(
+            &mixed.pic(&p),
+            &mixed.pic(&wall_to_ref),
+            &pic(&reference),
+            &sample_ab_nonskin(&p, &mixed.skin),
+        );
+        assert!((t[0].expect("t1") - 1.0).abs() < 1e-12);
     }
 
     #[test]
