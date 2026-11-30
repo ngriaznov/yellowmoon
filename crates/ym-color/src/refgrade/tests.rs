@@ -38,7 +38,7 @@ fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons
     // The file's hash is pinned: a weight changes only by a spec change with the owner's agreement (docs/34 section 4b.5).
     assert_eq!(
         sha256_hex(NETWORK_TEXT.as_bytes()),
-        "2090bcef3ccaddf966c4bac35a54aac27e0c312d7b89f94f604d3169de37eb0f"
+        "23ca4ae2b62bbddcbd129a9d318982b42d0d4511c3b54d036532b1011688d7dc"
     );
     let net = shipped();
     assert_eq!(net.len(), 439);

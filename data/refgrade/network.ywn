@@ -1,5 +1,16 @@
 # Reference Grade: the hand-written grading network, v14 (2026-11-25)
 #
+# RG-25 (2026-11-30) against v14: skin keeps its colour.
+#   - skin.T_logC / T.skin.logC: the skin's chroma target no longer reads the
+#     reference's skin. It is the photo's own skin chroma plus kappa of the
+#     frame's saturation change; dev chose kappa = 0. The natural range C* 12..38
+#     is widened to include the photo's own value.
+#   - NEW G.skin.chroma: the skin's chroma term is open whenever the photo holds
+#     skin (a ramp on its share, 1..2 %), matched or not. NEW G.{e}.chroma for
+#     the other five elements, equal to G.{e}.matched.
+#   - the element template is split: the chroma move (element_chroma) is applied
+#     to every element but skin. 439 neurons, 62 targets, 27 gates.
+#
 # v14 against v13 (read off a term-by-term diagnosis of dev fits where v13
 # lost the reference's cast; 20-model-v14.md):
 #   - NEW T.turn_full: the cost of a turn grows with how far it goes. A colour
