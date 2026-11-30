@@ -784,6 +784,63 @@ mod tests {
         of(stats, id, |n| n.u)
     }
 
+    /// RG-26 (`docs/34` section 5.10.2, *Skin hold*): with the candidates rendered with the skin hold, a skin object keeps its colour while the
+    /// frame's colours move, which is what the hold is for: its colour move `z` is compared with 1 (the photo as it is) and not with
+    /// the frame's, which the colour operators move. Without the flag the same candidate costs the skin object; with it, nothing, and every
+    /// other object, the brightness slope and the hue turn read as before.
+    #[test]
+    fn a_held_skin_object_is_compared_with_the_photo_and_not_with_the_frame() {
+        let (lab, mut scene) = photo();
+        for i in 0..W * H {
+            scene.skin[i] = scene.object[i] == 2;
+        }
+        let px = pixels(&lab);
+        let free = Structure::new(&px, &scene);
+        let mut held = free.clone();
+        held.set_skin_held(true);
+        let cost = |st: &Structure, cand: &[Px], id: u16| {
+            st.stats(cand, &STRUCTURE_BANDS)
+                .iter()
+                .find(|o| o.id == id)
+                .expect("the object")
+                .cost
+        };
+        // The frame goes quiet and the skin object does not.
+        let quiet = moved(
+            &lab,
+            &scene,
+            |l, o, _, _| {
+                if o == 2 { l } else { [l[0], 0.0, 0.0] }
+            },
+        );
+        assert!(cost(&free, &quiet, 2) > 0.0, "{}", cost(&free, &quiet, 2));
+        assert_eq!(cost(&held, &quiet, 2), 0.0);
+        assert_eq!(cost(&free, &quiet, 1), cost(&held, &quiet, 1));
+        // The skin object's own move as a whole (a scale of 0.8, within the band) is free, and one that is too large is not: the
+        // object is held to the photo, so the element grade's chroma is not tied to the frame's.
+        let own = |k: f64| {
+            moved(&lab, &scene, move |l, o, _, _| {
+                if o == 2 {
+                    [l[0], l[1] * k, l[2] * k]
+                } else {
+                    l
+                }
+            })
+        };
+        assert_eq!(cost(&held, &own(0.8), 2), 0.0);
+        assert!(cost(&held, &own(0.4), 2) > 0.0);
+        // A candidate that is the photo has no cost either way, and a turn that depends on the level still costs the held skin object.
+        assert_eq!(cost(&held, &px, 2), 0.0);
+        let turned = moved(&lab, &scene, |l, o, _, _| {
+            if o == 2 {
+                rotate(l, 2.5 * (l[0] - 50.0))
+            } else {
+                l
+            }
+        });
+        assert!(cost(&held, &turned, 2) > 0.0);
+    }
+
     #[test]
     fn the_structure_term_is_exactly_zero_at_the_identity() {
         let (lab, scene) = photo();
