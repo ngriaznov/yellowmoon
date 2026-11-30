@@ -38,7 +38,7 @@ fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons
     // The file's hash is pinned: a weight changes only by a spec change with the owner's agreement (docs/34 section 4b.5).
     assert_eq!(
         sha256_hex(NETWORK_TEXT.as_bytes()),
-        "ad661366e42af610320cb63542be2de8123944fef3d553c3e2c6eae6bd77a316"
+        "2090bcef3ccaddf966c4bac35a54aac27e0c312d7b89f94f604d3169de37eb0f"
     );
     let net = shipped();
     assert_eq!(net.len(), 439);
@@ -48,7 +48,7 @@ fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons
     // The expanded text is pinned too: every weight with its number.
     assert_eq!(
         sha256_hex(net.dump().as_bytes()),
-        "a9d2480e72e1c351996bbefb154c85101d5ea4d99ae295d2bf0490a38879d1a4",
+        "4158e856aade08bb5df2ce84d26af287a7fcc519177cd26426a61844e22ded7f",
         "the expanded network changed"
     );
 }
@@ -863,6 +863,33 @@ fn the_skin_chroma_term_follows_the_photos_skin_and_its_range_includes_the_photo
         f.t.el_logc[5]
     );
     assert!(f.t.el_logc[5] < 2.4849, "{}", f.t.el_logc[5]);
+}
+
+#[test]
+fn the_skin_chroma_gate_ramps_from_one_to_two_percent_of_the_photos_skin() {
+    // The skin plane of the pair is 10 % of the frame (about 102 of 1024 pixels); keep the first `k` of them.
+    let gate_at = |k: usize| {
+        let mut pr = pair();
+        let mut left = k;
+        for s in &mut pr.scene.skin {
+            if *s {
+                if left == 0 {
+                    *s = false;
+                } else {
+                    left -= 1;
+                }
+            }
+        }
+        let (r_px, r_scene) = quiet_reference(&pr, 0.5, true);
+        fixed_against(&pr, &r_px, &r_scene).t.chroma_gate[5]
+    };
+    // 0.5 % (5 px), 1 % (10), 1.5 % (15), 2 % (20) and 3 % (31) of the frame.
+    assert_eq!(gate_at(5), 0.0);
+    assert!(gate_at(10) < 0.1, "{}", gate_at(10));
+    let half = gate_at(15);
+    assert!((0.3..0.7).contains(&half), "{half}");
+    assert!(gate_at(21) > 0.95);
+    assert_eq!(gate_at(31), 1.0);
 }
 
 #[test]

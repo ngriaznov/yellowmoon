@@ -424,10 +424,11 @@ apply chroma  sky vegetation water ground built
 # within the natural range C* 12..38 (ln 2.4849 .. 3.6376), widened to include
 # the photo's own value, so a photo whose skin is paler or stronger than that
 # is not pulled toward the range. The chroma term is open whenever the photo
-# holds skin (the photo's skin at 2..3 % of the frame), matched or not; skin's
+# holds skin (the photo's skin at 1..2 % of the frame: the share H7 starts
+# from, and no lower, because a mean on a tiny mask is noise), matched or not; skin's
 # hue and exposure terms keep their own gates (G.skin.hue, G.skin.matched).
-skin.pg1      = relu( -2 + 100*P.skin.share )
-skin.pg2      = relu( -3 + 100*P.skin.share )
+skin.pg1      = relu( -1 + 100*P.skin.share )
+skin.pg2      = relu( -2 + 100*P.skin.share )
 G.skin.chroma = lin( 0 + skin.pg1 - skin.pg2 )
 skin.T_logC   = lin( 0 + P.skin.logC + 0*T.logsat - 0*P.logsat )
 skin.cl       = relu( 2.4849 - P.skin.logC )
