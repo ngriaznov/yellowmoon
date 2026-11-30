@@ -416,18 +416,20 @@ apply chroma  sky vegetation water ground built
 
 # RG-25: skin keeps its colour. The skin's chroma target does not read the
 # reference's skin (its mask may take in beard and hair, and a reference may
-# hold no skin at all). The photo's own skin chroma follows the frame's overall
-# saturation change by kappa (0.25 of the log change T.logsat - P.logsat) and
-# no further, so a frame that goes quieter does not take the skin with it. The
-# target stays within the natural range C* 12..38 (ln 2.4849 .. 3.6376), widened
-# to include the photo's own value, so a photo whose skin is paler or stronger
-# than that is not pulled toward it. The chroma term is open whenever the photo
+# hold no skin at all). It is the photo's own skin chroma plus kappa of the
+# frame's saturation change, T.logsat - P.logsat; kappa is 0 (the owner's
+# decision A set it on dev: 0, 0.25 and 0.5 left 0, 2 and 9 of 88 fits with the
+# skin at under 0.8 of its chroma, and 0.5 raised H2 on 3). So the frame may
+# go quieter and the skin keeps its own colour strength. The target stays
+# within the natural range C* 12..38 (ln 2.4849 .. 3.6376), widened to include
+# the photo's own value, so a photo whose skin is paler or stronger than that
+# is not pulled toward the range. The chroma term is open whenever the photo
 # holds skin (the photo's skin at 2..3 % of the frame), matched or not; skin's
 # hue and exposure terms keep their own gates (G.skin.hue, G.skin.matched).
 skin.pg1      = relu( -2 + 100*P.skin.share )
 skin.pg2      = relu( -3 + 100*P.skin.share )
 G.skin.chroma = lin( 0 + skin.pg1 - skin.pg2 )
-skin.T_logC   = lin( 0 + P.skin.logC + 0.25*T.logsat - 0.25*P.logsat )
+skin.T_logC   = lin( 0 + P.skin.logC + 0*T.logsat - 0*P.logsat )
 skin.cl       = relu( 2.4849 - P.skin.logC )
 skin.ch       = relu( -3.6376 + P.skin.logC )
 skin.clo      = lin( 2.4849 - skin.cl )

@@ -38,7 +38,7 @@ fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons
     // The file's hash is pinned: a weight changes only by a spec change with the owner's agreement (docs/34 section 4b.5).
     assert_eq!(
         sha256_hex(NETWORK_TEXT.as_bytes()),
-        "00286060b5b58fec94f1194d209aadd7256117ba936f25a1155927df6bedca19"
+        "ad661366e42af610320cb63542be2de8123944fef3d553c3e2c6eae6bd77a316"
     );
     let net = shipped();
     assert_eq!(net.len(), 439);
@@ -48,7 +48,7 @@ fn the_shipped_file_is_round_15s_with_the_skin_rework_and_expands_to_439_neurons
     // The expanded text is pinned too: every weight with its number.
     assert_eq!(
         sha256_hex(net.dump().as_bytes()),
-        "03da35ed3915f6bc4b4c66003947c15fbf0f51b50d1543e877430a92681966c9",
+        "a9d2480e72e1c351996bbefb154c85101d5ea4d99ae295d2bf0490a38879d1a4",
         "the expanded network changed"
     );
 }
@@ -761,10 +761,11 @@ fn fixed_against(pr: &Pair, r_px: &[Px], r_scene: &PixelScene) -> Fixed {
 }
 
 /// The ln-chroma follow of the skin target on the frame's saturation change (the network's constant).
-const SKIN_KAPPA: f64 = 0.25;
+const SKIN_KAPPA: f64 = 0.0;
 
 #[test]
-fn a_skinless_quiet_reference_leaves_skin_at_the_photos_chroma_plus_kappa_of_the_frames_change() {
+fn a_skinless_quiet_reference_leaves_skin_at_the_photos_chroma_plus_kappa_of_the_frames_change_kappa_0()
+ {
     let pr = pair();
     let (r_px, r_scene) = quiet_reference(&pr, 0.5, true);
     let f = fixed_against(&pr, &r_px, &r_scene);
@@ -787,13 +788,16 @@ fn a_skinless_quiet_reference_leaves_skin_at_the_photos_chroma_plus_kappa_of_the
         f.t.el_logc[5],
         own + SKIN_KAPPA * dls
     );
-    // The term is live: a skin that follows the whole frame is worse than one at the target, and so is the photo's own.
+    // The term is live: a skin that follows the whole frame is worse than one at the target (the photo's own, at kappa 0).
     let chroma_term = |scale: f64| {
         let cand = skin_moved(&pr, 0.0, scale);
         terms(&candidate_measure(&cand, &pr.scene, &f), &f).element_chroma
     };
     let at_target = chroma_term((SKIN_KAPPA * dls).exp());
-    assert!(chroma_term(1.0) > at_target);
+    assert!(
+        (chroma_term(1.0) - at_target).abs() < 1e-12,
+        "at kappa 0 the target is the photo's own skin"
+    );
     assert!(chroma_term(dls.exp()) > at_target + 1e-6);
     // The same candidates with the gate shut (the old rule for an unmatched element) have no such term.
     let mut shut = f.clone();
