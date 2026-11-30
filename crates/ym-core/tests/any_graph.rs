@@ -4265,6 +4265,13 @@ fn generate_reference(seed: u64, index: usize) -> Graph {
         "hue_curves": { "hue_vs_hue": hue_points(&mut rng, 0.0, 15, 1.0),
                         "hue_vs_sat": hue_points(&mut rng, 1.0, 30, 0.01) },
         "elements": elements, "strength": strength });
+    // RG-26: two of the three graphs of a seed hold skin (the fake scene has skin), the second at 0.5, so the tile and thread bits and the
+    // device's parity cover the hold; the first has none, as the graphs of before. No draw of the generator moves.
+    match index {
+        1 => node["skin_hold"] = json!(1.0),
+        2 => node["skin_hold"] = json!(0.5),
+        _ => {}
+    }
     let mut mask_kinds = Vec::new();
     if rng.below(3) == 0 {
         node["masks"] =
