@@ -373,6 +373,7 @@ fn measure_fit(
         "photo": entry.name(), "set": entry.set, "tags": entry.tags, "primary_tag": entry.primary_tag,
         "reference": reference, "fit_seconds": seconds, "harms": harm_json,
         "any_harm": h.iter().any(|x| x.1),
+        "skin_share": p0p.px.iter().enumerate().filter(|&(i, _)| p0p.scene.is_some_and(|s| s.skin[i])).count() as f64 / p0p.px.len().max(1) as f64,
         "T1": t[0], "T2": t[1], "T3": t[2],
         "search_start": match start { Start::Neutral => "neutral", Start::Look => "look" },
     })

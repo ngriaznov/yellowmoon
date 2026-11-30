@@ -384,6 +384,9 @@ fn golden(
     Ok(best.1)
 }
 
+/// The skin element's index.
+const SKIN: usize = 5;
+
 /// The need test (`docs/34` section 5.5, step 2): which elements get a local grade after the global stages.
 fn need_test(ev: &mut Evaluator<'_, '_>, x: &Params) -> Result<Need, FitError> {
     let (_, cm) = ev.terms_of(x)?;
@@ -403,8 +406,6 @@ fn need_test(ev: &mut Evaluator<'_, '_>, x: &Params) -> Result<Need, FitError> {
         } else {
             0.0
         };
-        // The chroma gate is the matched gate for every element but skin, whose chroma term is open whenever the photo holds skin (RG-25):
-        // so the skin's own grade is searched for its chroma even when the reference's skin is not matched.
         let chroma_on = o.chroma_gate[k] > GATE_OPEN;
         let logc_err = if chroma_on {
             (em.logc - o.el_logc[k]).abs()
@@ -416,8 +417,16 @@ fn need_test(ev: &mut Evaluator<'_, '_>, x: &Params) -> Result<Need, FitError> {
         } else {
             0.0
         };
-        let want = (matched && (hue_err > NEED_HUE_DEG || exposure_err > NEED_EXPOSURE_L))
-            || logc_err > NEED_LOGC;
+        let want = if k == SKIN {
+            // RG-25 (the owner, 2026-11-30): the skin's own adjustment is always searched when a person is in the photo (the skin
+            // chroma gate is open and the mask is usable), with no error threshold, matched or not.
+            chroma_on
+        } else {
+            matched
+                && (hue_err > NEED_HUE_DEG
+                    || logc_err > NEED_LOGC
+                    || exposure_err > NEED_EXPOSURE_L)
+        };
         need.local[k] = want && mask_ok[k];
     }
     let sep_err = if o.subj > GATE_OPEN {

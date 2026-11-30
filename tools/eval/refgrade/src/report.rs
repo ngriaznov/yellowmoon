@@ -31,6 +31,37 @@ pub fn any_flag_h1_h6(r: &Value) -> bool {
     HARMS[..6].iter().any(|h| flag(r, h))
 }
 
+/// H7 counted by the photo's skin share (RG-25): fits that H7 tested (skin at 1 % or more) and fits it flagged, in the bands 1 to 2 %,
+/// 2 to 3 % and 3 % or more. The skin chroma gate of the network ramps on 2 to 3 %; this says what the ramp misses.
+#[must_use]
+pub fn h7_by_skin_share(recs: &[&Value]) -> Value {
+    let bands: [(&str, f64, f64); 3] = [
+        ("1-2%", 0.01, 0.02),
+        ("2-3%", 0.02, 0.03),
+        ("3%+", 0.03, 2.0),
+    ];
+    let rows: Vec<Value> = bands
+        .iter()
+        .map(|&(name, lo, hi)| {
+            let in_band: Vec<&&Value> = recs
+                .iter()
+                .filter(|r| {
+                    r["harms"]["H7"]["value"].is_number()
+                        && r["skin_share"].as_f64().is_some_and(|s| s >= lo && s < hi)
+                })
+                .collect();
+            let flagged = in_band.iter().filter(|r| flag(r, "H7")).count();
+            let ratios: Vec<f64> = in_band
+                .iter()
+                .filter_map(|r| r["harms"]["H7"]["value"].as_f64())
+                .collect();
+            json!({ "band": name, "fits": in_band.len(), "flagged": flagged,
+                    "median_ratio": mean_median(&ratios).map(|m| m.1) })
+        })
+        .collect();
+    json!(rows)
+}
+
 /// Mean and median of the present values.
 #[must_use]
 pub fn mean_median(v: &[f64]) -> Option<(f64, f64)> {
@@ -120,7 +151,9 @@ pub fn summarise(recs: &[&Value]) -> Value {
         .iter()
         .filter_map(|r| r["fit_seconds"].as_f64())
         .collect();
+    let h7_bands = h7_by_skin_share(recs);
     json!({
+        "h7_by_skin_share": h7_bands,
         "fits": recs.len(),
         "photos": photos.len(),
         "fit_flag_share": fit_share,
@@ -174,6 +207,21 @@ fn set_md(sets: &BTreeMap<String, Value>, per_ref: &Value, name: &str) -> String
             pct(&v["fit_flag_share"]["any"]),
             pct(&v["photo_flag_share"]["any"])
         ));
+        s.push_str(
+            "| H7 by skin share | Fits tested | Flagged | Median ratio |\n|---|---|---|---|\n",
+        );
+        for b in v["h7_by_skin_share"].as_array().into_iter().flatten() {
+            s.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                b["band"].as_str().unwrap_or(""),
+                b["fits"],
+                b["flagged"],
+                b["median_ratio"]
+                    .as_f64()
+                    .map_or("-".into(), |x| format!("{x:.3}"))
+            ));
+        }
+        s.push('\n');
         s.push_str("| Transfer | mean / median | fits counted |\n|---|---|---|\n");
         for (t, name) in [("T1", "colour"), ("T2", "tone"), ("T3", "cast")] {
             s.push_str(&format!(
@@ -533,6 +581,32 @@ mod tests {
         assert_eq!(mean_median(&[]), None);
         assert_eq!(mean_median(&[3.0, 1.0, 2.0]), Some((2.0, 2.0)));
         assert_eq!(mean_median(&[4.0, 1.0, 2.0, 3.0]), Some((2.5, 2.5)));
+    }
+
+    #[test]
+    fn h7_is_counted_by_the_photos_skin_share() {
+        let rec = |share: f64, ratio: f64| json!({ "skin_share": share, "harms": { "H7": { "value": ratio, "flag": ratio < 0.8 } } });
+        let rs = [
+            rec(0.015, 0.7),
+            rec(0.015, 0.9),
+            rec(0.025, 0.6),
+            rec(0.05, 0.95),
+            json!({ "skin_share": 0.0, "harms": { "H7": { "value": null, "flag": false } } }),
+        ];
+        let refs: Vec<&Value> = rs.iter().collect();
+        let b = h7_by_skin_share(&refs);
+        assert_eq!(
+            (b[0]["fits"].as_u64(), b[0]["flagged"].as_u64()),
+            (Some(2), Some(1))
+        );
+        assert_eq!(
+            (b[1]["fits"].as_u64(), b[1]["flagged"].as_u64()),
+            (Some(1), Some(1))
+        );
+        assert_eq!(
+            (b[2]["fits"].as_u64(), b[2]["flagged"].as_u64()),
+            (Some(1), Some(0))
+        );
     }
 
     #[test]
