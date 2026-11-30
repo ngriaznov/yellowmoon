@@ -120,7 +120,7 @@ use ym_color::grade::{
     BALANCE_CENTER_STOPS, GradeParams, ZONE_CENTER_STOPS, contrast_slope, logc4_at_stops,
     saturation_factor,
 };
-use ym_color::hue::{ELEMENT_STOP_CODE, HUE_TABLE_LEN};
+use ym_color::hue::{ELEMENT_STOP_CODE, HUE_TABLE_LEN, SKIN};
 use ym_color::look::{LookInput, intensity_fraction};
 use ym_color::lut::Lut;
 use ym_color::mask::{MaskOp, OpKind, PhotoFrame};
@@ -301,6 +301,9 @@ pub(crate) const NODE_HUE: u32 = 32768;
 /// The step is a Reference Grade node's with live element grades (`N_ELEM`): the kernel grades each live element through its soft
 /// mask, a plane of the raster planes (`docs/34` section 4a, 7.2).
 pub(crate) const NODE_ELEM: u32 = 65536;
+/// The step is a Reference Grade node's with a skin hold (`N_HOLD`, `docs/34` section 7.1): the kernel reads the skin's soft mask at the
+/// pixel (the plane [`R_HOLD`] names) and holds the node's saturation, red, green and blue curves and hue step back by `1 - hold * a`.
+pub(crate) const NODE_HOLD: u32 = 131072;
 /// The mask row is subtracted (`MF_SUBTRACT`, in `MaskOpU::head.y`).
 pub(crate) const MASK_SUBTRACT: u32 = 1;
 /// The mask row is inverted (`MF_INVERT`).
@@ -311,7 +314,7 @@ pub(crate) const REC_ROWS: u32 = (size_of::<NodeRecU>() / 16) as u32;
 pub(crate) const MASK_ROW_VEC4: u32 = (size_of::<MaskOpU>() / 16) as u32;
 
 /// The row (`vec4`) of each field of a node record: `R_*` in `color.wgsl`, written from [`NodeRecU`].
-pub(crate) fn record_rows() -> [(&'static str, u32); 17] {
+pub(crate) fn record_rows() -> [(&'static str, u32); 18] {
     let row = |bytes: usize| (bytes / 16) as u32;
     [
         ("R_CTL", row(offset_of!(NodeRecU, ctl))),
@@ -331,6 +334,7 @@ pub(crate) fn record_rows() -> [(&'static str, u32); 17] {
         ("R_UNI_K", row(offset_of!(NodeRecU, join)) + J_IN + 1),
         ("R_UNI_R", row(offset_of!(NodeRecU, join)) + J_AL),
         ("R_HUE", row(offset_of!(NodeRecU, join)) + J_IN),
+        ("R_HOLD", row(offset_of!(NodeRecU, join)) + J_IN + 1),
     ]
 }
 
@@ -1208,6 +1212,8 @@ struct ReferenceTables {
 struct ReferenceNode {
     bits: u32,
     row: [u32; 4],
+    /// The `R_HOLD` row of a node that holds skin: x the skin's raster plane, y the hold as `f32` bits.
+    hold: [u32; 4],
 }
 
 /// The hue tables and element blocks of the Reference Grade nodes of `nodes` (plan order), as floats from `base` on in binding 2.
@@ -1255,6 +1261,7 @@ fn reference_tables(
             continue;
         };
         let mut row = [0u32; 4];
+        let mut hold = [0u32; 4];
         let mut bits = 0;
         if let Some(&at) = hue_at.get(&step.node) {
             row[0] = at;
@@ -1267,6 +1274,17 @@ fn reference_tables(
                 row[2] = live as u32;
                 row[3] = (raster_rows + entry.first) as u32;
                 bits |= NODE_ELEM;
+                // The skin hold's plane: the skin's place among the live elements (`ColorChain::element_layout`'s order).
+                if r.holds_skin() && entry.live[SKIN] {
+                    let before = entry.live[..SKIN].iter().filter(|&&l| l).count();
+                    hold = [
+                        (raster_rows + entry.first + before) as u32,
+                        (r.skin_hold.min(1.0) as f32).to_bits(),
+                        0,
+                        0,
+                    ];
+                    bits |= NODE_HOLD;
+                }
                 for (e, g) in r.elements.grades().iter().enumerate() {
                     if !entry.live[e] {
                         continue;
@@ -1282,7 +1300,7 @@ fn reference_tables(
             }
         }
         if bits != 0 {
-            of_node.insert(step.node, ReferenceNode { bits, row });
+            of_node.insert(step.node, ReferenceNode { bits, row, hold });
         }
     }
     ReferenceTables { data, of_node }
@@ -1524,6 +1542,7 @@ impl NodePlan {
                 && bits & NODE_SKIP == 0
             {
                 r.join[J_IN as usize] = rg.row;
+                r.join[J_IN as usize + 1] = rg.hold;
                 bits |= rg.bits;
             }
             // The mask rows (`ym_color::mask`): the same rows, derived once, as the CPU reads. A node blends when

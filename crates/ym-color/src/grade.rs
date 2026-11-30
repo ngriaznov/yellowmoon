@@ -440,6 +440,20 @@ impl Grade {
     /// Applies C9 to LogC4 `v` for a pixel whose luma is `l` (see [`grade_luma`]).
     #[must_use]
     pub fn apply(&self, v: LogC4, l: f64) -> LogC4 {
+        self.apply_held(v, l, 1.0)
+    }
+
+    /// [`Grade::apply`] with the saturation held back by `weight` (`docs/34` section 7.1, *Skin hold*): the factor is
+    /// `1 + weight * (factor - 1)`, which is `saturation_factor(weight * s)` (the factor is linear in the control), so the step is
+    /// the identity at 0, continuous in `weight` and, for a weight of 1 or more, **the same bits as `apply`**. Every other control
+    /// of the grade is the person's and is not held.
+    #[must_use]
+    pub fn apply_held(&self, v: LogC4, l: f64, weight: f64) -> LogC4 {
+        let saturation_factor = if weight < 1.0 {
+            1.0 + weight.max(0.0) * (self.saturation_factor - 1.0)
+        } else {
+            self.saturation_factor
+        };
         let mut out = v.0;
         // 1. Contrast: the tone curve on the luma, as one offset for all three channels, then part of
         //    the colour the same curve on each channel would add.
@@ -468,9 +482,9 @@ impl Grade {
             }
         }
         // 5. Saturation: the chroma scaled about the luminance, in linear AWG4.
-        if self.saturation_factor != 1.0
+        if saturation_factor != 1.0
             && out.iter().all(|&c| c <= SATURATION_CODE_LIMIT)
-            && let Some(rgb) = saturate_rgb(logc4_decode_rgb(out), self.saturation_factor)
+            && let Some(rgb) = saturate_rgb(logc4_decode_rgb(out), saturation_factor)
         {
             out = logc4_encode_rgb(rgb);
         }

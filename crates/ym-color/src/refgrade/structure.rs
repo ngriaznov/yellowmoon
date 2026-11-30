@@ -365,6 +365,9 @@ pub struct Structure {
     frame_spread: Option<StructSet>,
     frame_texture: Option<StructSet>,
     objects: Vec<ObjectFixed>,
+    /// Whether a skin object's colour move is compared with the photo as it is (`|z| = 1`) and not with the frame's (`docs/34` section
+    /// 5.10.2, *Skin hold*): set when the candidates are rendered with the skin hold.
+    skin_held: bool,
 }
 
 /// The `omega`-weighted mean of `v` (`omega_sum` is the sum of the weights).
@@ -519,7 +522,16 @@ impl Structure {
             frame_spread,
             frame_texture,
             objects,
+            skin_held: false,
         }
+    }
+
+    /// Tells the term that the candidates are rendered with the skin hold: the colour operators do not act on skin, so a skin object's colour
+    /// move `z` is compared with 1 (the photo as it is) and not with the frame's `z`, which the operators move (`docs/34` section 5.10.2).
+    /// The brightness slope keeps the frame's: the luma curve is not held. An object counts as skin by the rule of the term's own doubling
+    /// (at least half of its sample pixels are skin).
+    pub fn set_skin_held(&mut self, held: bool) {
+        self.skin_held = held;
     }
 
     /// Whether the photo has no object with a term or a clip share: every number here is 0.
@@ -580,30 +592,41 @@ impl Structure {
     fn numbers(&self, px: &[Px], bands: &StructureBands, want_u: bool) -> Vec<ObjectStat> {
         let fs = self.frame_spread.as_ref().map(|s| s.raw(px, false));
         let ft = self.frame_texture.as_ref().map(|s| s.raw(px, false));
-        let numbers =
-            |set: &Option<StructSet>, frame: &Option<Raw>, h_deg: f64| -> Option<SetNumbers> {
-                let set = set.as_ref()?;
-                let raw = set.raw(px, want_u);
-                let frame = frame.as_ref();
-                let s_frame = frame.and_then(|f| f.s).map_or(1.0, |s| s.max(RATIO_FLOOR));
-                let s = raw.s.map_or(s_frame, |s| s.max(RATIO_FLOOR));
-                let zf = frame.map_or([1.0, 0.0], |f| f.z);
-                Some(SetNumbers {
-                    s,
-                    s_frame,
-                    z_abs: raw.z[0].hypot(raw.z[1]).max(RATIO_FLOOR),
-                    z_frame_abs: zf[0].hypot(zf[1]).max(RATIO_FLOOR),
-                    z_turn_deg: raw.z[1].atan2(raw.z[0]).to_degrees(),
-                    u: raw.u,
-                    h_deg,
-                })
+        let numbers = |set: &Option<StructSet>,
+                       frame: &Option<Raw>,
+                       h_deg: f64,
+                       z_rebased: bool|
+         -> Option<SetNumbers> {
+            let set = set.as_ref()?;
+            let raw = set.raw(px, want_u);
+            let frame = frame.as_ref();
+            let s_frame = frame.and_then(|f| f.s).map_or(1.0, |s| s.max(RATIO_FLOOR));
+            let s = raw.s.map_or(s_frame, |s| s.max(RATIO_FLOOR));
+            let zf = if z_rebased {
+                [1.0, 0.0]
+            } else {
+                frame.map_or([1.0, 0.0], |f| f.z)
             };
+            Some(SetNumbers {
+                s,
+                s_frame,
+                z_abs: raw.z[0].hypot(raw.z[1]).max(RATIO_FLOOR),
+                z_frame_abs: zf[0].hypot(zf[1]).max(RATIO_FLOOR),
+                z_turn_deg: raw.z[1].atan2(raw.z[0]).to_degrees(),
+                u: raw.u,
+                h_deg,
+            })
+        };
         self.objects
             .iter()
             .map(|o| {
                 let (spread, texture) = if let Some(sp) = &o.spread {
                     let (hs, ht) = hue_turns(sp, o.texture.as_ref(), px);
-                    (numbers(&o.spread, &fs, hs), numbers(&o.texture, &ft, ht))
+                    let rebased = self.skin_held && o.skin_share >= 0.5;
+                    (
+                        numbers(&o.spread, &fs, hs, rebased),
+                        numbers(&o.texture, &ft, ht, rebased),
+                    )
                 } else {
                     (None, None)
                 };

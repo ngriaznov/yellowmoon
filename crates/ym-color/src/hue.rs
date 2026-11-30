@@ -24,6 +24,8 @@ pub const MAX_HUE_POINTS: usize = 16;
 pub const ELEMENT_STOP_CODE: f64 = 0.0648;
 /// The number of element grades: sky, vegetation, water, ground, built, skin and the subject.
 pub const ELEMENT_COUNT: usize = 7;
+/// The index of the skin among the elements.
+pub const SKIN: usize = 5;
 /// The index of the subject among the elements.
 pub const SUBJECT: usize = 6;
 
@@ -202,7 +204,19 @@ impl HueStep {
     /// returned as it is.
     #[must_use]
     pub fn apply(&self, v: Vec3) -> Vec3 {
+        self.apply_held(v, 1.0)
+    }
+
+    /// [`HueStep::apply`] with the step held back by `weight` (`docs/34` section 7.1, *Skin hold*): the turn is `weight * delta(h)`
+    /// and the chroma multiplier `1 + weight * (sigma(h) - 1)`, the law Strength uses on the stored values, so the step is
+    /// continuous in `weight`, the identity at 0 and, at 1, **the same bits as `apply`** (a weight of 1 or more takes the plain path).
+    #[must_use]
+    pub fn apply_held(&self, v: Vec3, weight: f64) -> Vec3 {
         if self.is_identity() {
+            return v;
+        }
+        let weight = weight.clamp(0.0, 1.0);
+        if weight == 0.0 {
             return v;
         }
         let p = v[0] * E1[0] + v[1] * E1[1] + v[2] * E1[2];
@@ -213,11 +227,15 @@ impl HueStep {
         }
         let angle = q.atan2(p);
         let hue_deg = angle.to_degrees();
-        let sigma = self.hue_vs_sat.as_ref().map_or(1.0, |t| t.lookup(hue_deg));
-        let delta = self
+        let mut sigma = self.hue_vs_sat.as_ref().map_or(1.0, |t| t.lookup(hue_deg));
+        let mut delta = self
             .hue_vs_hue
             .as_ref()
             .map_or(0.0, |t| t.lookup(hue_deg).to_radians());
+        if weight < 1.0 {
+            sigma = 1.0 + weight * (sigma - 1.0);
+            delta *= weight;
+        }
         let turned = angle + delta;
         let (p2, q2) = (r * sigma * turned.cos(), r * sigma * turned.sin());
         let (dp, dq) = (p2 - p, q2 - q);

@@ -14,7 +14,7 @@ use crate::consts::Vec3;
 use crate::curve::{BakedCurves, CurveSet};
 use crate::gamut::LinearAwg4;
 use crate::grade::{Grade, GradeParams, grade_luma};
-use crate::hue::{ELEMENT_COUNT, ElementStep, HueStep};
+use crate::hue::{ELEMENT_COUNT, ElementStep, HueStep, SKIN};
 use crate::logc::LogC4;
 use crate::mask::{NodeMasks, PixelAt, PreparedMasks};
 use crate::plan::Plan;
@@ -52,13 +52,40 @@ pub struct ReferenceStep {
     pub hue: HueStep,
     /// The element grades (step 7 of the node), each through its soft mask.
     pub elements: ElementStep,
+    /// The skin hold, 0 to 1 (`docs/34` section 7.1, *Skin hold*): at a pixel the node's colour operators (the grade's saturation,
+    /// the red, green and blue curves and the hue curves) act by the weight `1 - skin_hold * a_skin`, with `a_skin` the skin
+    /// element's soft mask. It is 0 when the node has no colour operator that is live, so that a hold with nothing to hold makes no
+    /// plane and costs nothing.
+    pub skin_hold: f64,
 }
 
 impl ReferenceStep {
-    /// Whether both steps do nothing.
+    /// Whether the hue, the element and the hold steps all do nothing.
     #[must_use]
     pub fn is_identity(&self) -> bool {
-        self.hue.is_identity() && self.elements.is_identity()
+        self.hue.is_identity() && self.elements.is_identity() && self.skin_hold <= 0.0
+    }
+
+    /// Whether the node reads the skin plane to hold its colour operators back.
+    #[must_use]
+    pub fn holds_skin(&self) -> bool {
+        self.skin_hold > 0.0
+    }
+
+    /// Whether element `e` needs a soft-mask plane: its own grade is not the identity, or it is the skin and the node holds it.
+    #[must_use]
+    pub fn plane_live(&self, e: usize) -> bool {
+        self.elements.is_live(e) || (e == SKIN && self.holds_skin())
+    }
+
+    /// The weight of the colour operators at a pixel with the element soft masks `masks`: `1 - skin_hold * a_skin`, or 1 with no
+    /// hold (the masks are then not read).
+    #[must_use]
+    pub fn operator_weight(&self, masks: Option<&[f64; ELEMENT_COUNT]>) -> f64 {
+        match (self.holds_skin(), masks) {
+            (true, Some(m)) => 1.0 - self.skin_hold.min(1.0) * m[SKIN].clamp(0.0, 1.0),
+            _ => 1.0,
+        }
     }
 }
 
@@ -227,14 +254,12 @@ impl PreparedNode {
     pub(super) fn has_elements(&self) -> bool {
         self.reference
             .as_ref()
-            .is_some_and(|r| !r.elements.is_identity())
+            .is_some_and(|r| !r.elements.is_identity() || r.holds_skin())
     }
 
     /// Whether element `e` of the node is live (its effective grade is not the identity).
     pub(super) fn element_is_live(&self, e: usize) -> bool {
-        self.reference
-            .as_ref()
-            .is_some_and(|r| r.elements.is_live(e))
+        self.reference.as_ref().is_some_and(|r| r.plane_live(e))
     }
 
     /// The node's prepared mask rows.
@@ -284,6 +309,11 @@ impl PreparedNode {
             v = LogC4(uniform::apply(v.0, Some(target), *amounts));
             linear = None;
         }
+        // The weight of the colour operators here (`docs/34` section 7.1, Skin hold): 1 where the node holds no skin.
+        let weight = self
+            .reference
+            .as_ref()
+            .map_or(1.0, |r| r.operator_weight(elements));
         // 1. The trims, in linear AWG4.
         if let Some(g) = self.gain {
             let lin = linear.unwrap_or_else(|| v.to_linear().0);
@@ -294,7 +324,7 @@ impl PreparedNode {
         // 2. C9, with the luma of the linear values entering it.
         if let Some(grade) = &self.grade {
             let lin = linear.unwrap_or_else(|| v.to_linear().0);
-            v = grade.apply(v, grade_luma(LinearAwg4(lin)));
+            v = grade.apply_held(v, grade_luma(LinearAwg4(lin)), weight);
         }
         let c9 = v;
         // 3. C9b.
@@ -304,7 +334,7 @@ impl PreparedNode {
         let c9b = v;
         // 4. C11.
         if let Some(curves) = &self.curves {
-            v = curves.apply(v);
+            v = curves.apply_held(v, weight);
         }
         if let Some(stages) = main {
             *stages = MainStages { c9, c9b, c11: v };
@@ -312,7 +342,7 @@ impl PreparedNode {
         // 5. A Reference Grade node's hue curves (`docs/34` section 4.2), then its element grades (section 4a.2): the
         // corrector's steps keep their order whole and these two come last.
         if let Some(r) = &self.reference {
-            v = LogC4(r.hue.apply(v.0));
+            v = LogC4(r.hue.apply_held(v.0, weight));
             if let Some(masks) = elements {
                 v = LogC4(r.elements.apply(v.0, masks));
             }
@@ -325,6 +355,7 @@ impl PreparedNode {
 mod reference_tests {
     use super::*;
     use crate::curve::Curve;
+    use crate::grade::Grade;
     use crate::hue::{ElementGrade, SUBJECT};
 
     fn masks() -> NodeMasks {
@@ -360,6 +391,7 @@ mod reference_tests {
         ReferenceStep {
             hue: HueStep::new(&[(20.0, 45.0), (200.0, -30.0)], &[(100.0, 1.6)]),
             elements: ElementStep::new(grades),
+            skin_hold: 0.0,
         }
     }
 
@@ -433,6 +465,7 @@ mod reference_tests {
         let hue_only = ReferenceStep {
             hue: live.hue.clone(),
             elements: ElementStep::default(),
+            skin_hold: 0.0,
         };
         let a = node(Some(&live), false);
         let b = node(Some(&hue_only), false);
@@ -480,5 +513,163 @@ mod reference_tests {
         }
         assert!(worst_hue_first > 1e-3, "{worst_hue_first}");
         assert!(worst_elements_first > 1e-3, "{worst_elements_first}");
+    }
+
+    /// The grade of a fit's colour operators: saturation, red, green and blue curves, hue curves (and the luma curve, which stays).
+    fn colour_nodes(hue: &HueStep, hold: f64) -> (PreparedNode, PreparedNode) {
+        let grade = GradeParams {
+            saturation: 24.0,
+            ..GradeParams::default()
+        };
+        let curves = CurveSet {
+            luma: Curve::new(&[(0.0, 0.0), (0.4, 0.45), (1.0, 1.0)]).unwrap(),
+            r: Curve::new(&[(0.0, 0.0), (0.5, 0.56), (1.0, 1.0)]).unwrap(),
+            g: Curve::new(&[(0.0, 0.0), (0.5, 0.48), (1.0, 1.0)]).unwrap(),
+            b: Curve::new(&[(0.0, 0.0), (0.5, 0.45), (1.0, 1.0)]).unwrap(),
+        };
+        let step = ReferenceStep {
+            hue: hue.clone(),
+            elements: ElementStep::default(),
+            skin_hold: hold,
+        };
+        let make = |g: &GradeParams, c: &CurveSet, r: &ReferenceStep| {
+            PreparedNode::new(
+                false,
+                &Trim::default(),
+                g,
+                &WarpParams::default(),
+                c,
+                None,
+                Some(r),
+                &masks(),
+            )
+        };
+        let full = make(&grade, &curves, &step);
+        // The same node with the colour operators taken out: the luma curve alone.
+        let luma_only = CurveSet {
+            luma: curves.luma.clone(),
+            ..CurveSet::default()
+        };
+        let bare = make(
+            &GradeParams::default(),
+            &luma_only,
+            &ReferenceStep::default(),
+        );
+        (full, bare)
+    }
+
+    fn skin_masks(a: f64) -> [f64; ELEMENT_COUNT] {
+        let mut m = [0.0; ELEMENT_COUNT];
+        m[SKIN] = a;
+        m
+    }
+
+    /// Skin hold (`docs/34` section 7.1): a hold of 0, or a skin mask of 0, leaves the colour operators whole, bit for bit; a
+    /// hold of 1 on a mask of 1 leaves the luma curve and nothing else of the fit's colour; in between the operators act by
+    /// `1 - hold * mask`, continuously.
+    #[test]
+    fn the_skin_hold_keeps_the_colour_operators_off_skin_and_leaves_the_luma_curve() {
+        let hue = HueStep::new(
+            &[(20.0, 25.0), (200.0, -30.0)],
+            &[(60.0, 1.4), (250.0, 0.7)],
+        );
+        let (free, bare) = colour_nodes(&hue, 0.0);
+        let (held, _) = colour_nodes(&hue, 1.0);
+        for v in samples() {
+            let v = LogC4(v);
+            // No hold, or a mask of 0 under a hold: the operators whole, whatever the masks say.
+            let whole = free.apply(v, None, None, None).0;
+            assert_eq!(free.apply(v, None, None, Some(&skin_masks(1.0))).0, whole);
+            assert_eq!(held.apply(v, None, None, Some(&skin_masks(0.0))).0, whole);
+            assert_eq!(held.apply(v, None, None, None).0, whole);
+            // A hold of 1 on full skin: the luma curve alone.
+            let on_skin = held.apply(v, None, None, Some(&skin_masks(1.0))).0;
+            let want = bare.apply(v, None, None, None).0;
+            for k in 0..3 {
+                assert!((on_skin[k] - want[k]).abs() <= 1e-12, "{:?}", v.0);
+            }
+        }
+        // Continuous in the mask: a step of 1/1000 of the mask moves the pixel by a small multiple of it.
+        let mut worst = 0.0f64;
+        for v in samples() {
+            let mut prev = held.apply(LogC4(v), None, None, Some(&skin_masks(0.0))).0;
+            for i in 1..=1000 {
+                let cur = held
+                    .apply(
+                        LogC4(v),
+                        None,
+                        None,
+                        Some(&skin_masks(f64::from(i) / 1000.0)),
+                    )
+                    .0;
+                for k in 0..3 {
+                    worst = worst.max((cur[k] - prev[k]).abs());
+                }
+                prev = cur;
+            }
+        }
+        assert!(worst < 5e-3, "{worst}");
+        // A half hold on a half mask is the same weight, 0.75, as a hold of 0.5 on a mask of 1.
+        let (half, _) = colour_nodes(&hue, 0.5);
+        for v in samples() {
+            let a = half.apply(LogC4(v), None, None, Some(&skin_masks(1.0))).0;
+            let b = {
+                let (h, _) = colour_nodes(&hue, 1.0);
+                h.apply(LogC4(v), None, None, Some(&skin_masks(0.5))).0
+            };
+            for k in 0..3 {
+                assert_eq!(a[k], b[k]);
+            }
+        }
+    }
+
+    /// The weight makes each operator act as at a Strength of `100 * weight` per cent: saturation `w s`, a hue turn `w delta`.
+    #[test]
+    fn the_weight_scales_the_saturation_and_the_hue_turn_as_strength_does() {
+        let hue = HueStep::new(
+            &[(20.0, 25.0), (200.0, -30.0)],
+            &[(60.0, 1.4), (250.0, 0.7)],
+        );
+        let scaled = HueStep::new(
+            &[(20.0, 12.5), (200.0, -15.0)],
+            &[(60.0, 1.2), (250.0, 0.85)],
+        );
+        for v in samples() {
+            let held = hue.apply_held(v, 0.5);
+            let want = scaled.apply(v);
+            for k in 0..3 {
+                assert!((held[k] - want[k]).abs() <= 1e-9, "{v:?}");
+            }
+            assert_eq!(hue.apply_held(v, 1.0), hue.apply(v));
+            assert_eq!(hue.apply_held(v, 0.0), v);
+        }
+        let g = |s: f64| {
+            Grade::new(&GradeParams {
+                saturation: s,
+                ..GradeParams::default()
+            })
+        };
+        for v in samples() {
+            let held = g(30.0).apply_held(LogC4(v), 0.4, 0.5).0;
+            let want = g(15.0).apply(LogC4(v), 0.4).0;
+            for k in 0..3 {
+                assert!((held[k] - want[k]).abs() <= 1e-12, "{v:?}");
+            }
+            let held = g(-30.0).apply_held(LogC4(v), 0.4, 0.25).0;
+            let want = g(-7.5).apply(LogC4(v), 0.4).0;
+            for k in 0..3 {
+                assert!((held[k] - want[k]).abs() <= 1e-12, "{v:?}");
+            }
+        }
+    }
+
+    /// A node that holds skin reads the skin plane even when no element grade is live, and one with nothing to hold does not.
+    #[test]
+    fn a_hold_makes_the_skin_plane_live() {
+        let hue = HueStep::new(&[(20.0, 25.0)], &[]);
+        let (held, _) = colour_nodes(&hue, 1.0);
+        let (free, _) = colour_nodes(&hue, 0.0);
+        assert!(held.has_elements() && held.element_is_live(SKIN) && !held.element_is_live(0));
+        assert!(!free.has_elements() && !free.element_is_live(SKIN));
     }
 }

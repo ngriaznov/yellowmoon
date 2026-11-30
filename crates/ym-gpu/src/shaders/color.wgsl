@@ -322,7 +322,7 @@ fn c9_saturation(v: vec3<f32>, f: f32) -> vec3<f32> {
     return logc4_encode3(vec3<f32>(y) + lambda * (rgb - vec3<f32>(y)));
 }
 
-fn c9_grade(v: vec3<f32>, l: f32, ni: u32) -> vec3<f32> {
+fn c9_grade(v: vec3<f32>, l: f32, ni: u32, wt: f32) -> vec3<f32> {
     var o = v;
     if ((nu(ni, R_CTL).y & 1u) != 0u) {
         // Contrast: one offset for all three channels, the luma's change on the curve, then part of the
@@ -356,7 +356,15 @@ fn c9_grade(v: vec3<f32>, l: f32, ni: u32) -> vec3<f32> {
         o = o + w * (nf(ni, R_BAL1).x * E1 + nf(ni, R_BAL1).y * E2);
     }
     if ((nu(ni, R_CTL).y & 2u) != 0u) {
-        o = c9_saturation(o, nf(ni, R_GRADE0).z);
+        // The saturation factor held back by the skin weight (docs/34 section 7.1): 1 + wt (f - 1), the factor's own law, and at a
+        // weight of 1 the record's f as it is.
+        var f = nf(ni, R_GRADE0).z;
+        if (wt < 1.0) {
+            f = 1.0 + wt * (f - 1.0);
+        }
+        if (f != 1.0) {
+            o = c9_saturation(o, f);
+        }
     }
     return o;
 }
@@ -641,7 +649,7 @@ fn curve_eval(t: u32, x: f32) -> f32 {
 }
 
 // The four curves of the node record `ni`: its tables are `ctl.w` to `ctl.w + 3` (luma, R, G, B).
-fn c11_curves(v: vec3<f32>, ni: u32) -> vec3<f32> {
+fn c11_curves(v: vec3<f32>, ni: u32, wt: f32) -> vec3<f32> {
     var o = v;
     let bits = nu(ni, R_CTL).z;
     let t0 = nu(ni, R_CTL).w;
@@ -650,14 +658,19 @@ fn c11_curves(v: vec3<f32>, ni: u32) -> vec3<f32> {
         let shift = curve_eval(t0, l) - l;
         o = o + vec3<f32>(shift);
     }
+    // The red, green and blue curves are held back by the skin weight (docs/34 section 7.1): x + wt (curve(x) - x); at a weight of 1 the
+    // curve's value as it is.
     if ((bits & 2u) != 0u) {
-        o.x = curve_eval(t0 + 1u, o.x);
+        let e = curve_eval(t0 + 1u, o.x);
+        o.x = select(e, o.x + wt * (e - o.x), wt < 1.0);
     }
     if ((bits & 4u) != 0u) {
-        o.y = curve_eval(t0 + 2u, o.y);
+        let e = curve_eval(t0 + 2u, o.y);
+        o.y = select(e, o.y + wt * (e - o.y), wt < 1.0);
     }
     if ((bits & 8u) != 0u) {
-        o.z = curve_eval(t0 + 3u, o.z);
+        let e = curve_eval(t0 + 3u, o.z);
+        o.z = select(e, o.z + wt * (e - o.z), wt < 1.0);
     }
     return o;
 }
@@ -797,13 +810,13 @@ fn cu_graded_apply(ni: u32, v_in: vec3<f32>, bits: u32) -> vec3<f32> {
     }
     if ((bits & N_GRADE) != 0u) {
         let l = logc4_encode(dot(Y_AWG4, lin));
-        v = c9_grade(v, l, ni);
+        v = c9_grade(v, l, ni, 1.0);
     }
     if ((bits & N_WARP) != 0u) {
         v = c9b_warp(v, ni);
     }
     if ((bits & N_CURVES) != 0u) {
-        v = c11_curves(v, ni);
+        v = c11_curves(v, ni, 1.0);
     }
     return v;
 }
@@ -825,15 +838,23 @@ fn hue_tab(base: u32, t: f32) -> f32 {
     return a + (x - fl) * (b - a);
 }
 
-fn hue_node(ni: u32, v: vec3<f32>) -> vec3<f32> {
+fn hue_node(ni: u32, v: vec3<f32>, wt: f32) -> vec3<f32> {
+    if (wt <= 0.0) {
+        return v;
+    }
     let base = nu(ni, R_HUE).x;
     let p = dot(v, E1);
     let q = dot(v, E2);
     let r = sqrt(p * p + q * q);
     let h = select(0.0, atan2(q, p), r > 0.0);
     let t = h * 0.15915494309189535;
-    let delta = hue_tab(base, t);
-    let sigma = hue_tab(base + 1024u, t);
+    var delta = hue_tab(base, t);
+    var sigma = hue_tab(base + 1024u, t);
+    // Held back by the skin weight (docs/34 section 7.1): the turn wt delta and the chroma multiplier 1 + wt (sigma - 1).
+    if (wt < 1.0) {
+        delta = wt * delta;
+        sigma = 1.0 + wt * (sigma - 1.0);
+    }
     let turned = h + delta;
     let p2 = r * sigma * cos(turned);
     let q2 = r * sigma * sin(turned);
@@ -881,15 +902,28 @@ fn elem_node(ni: u32, v: vec3<f32>, rpix: u32) -> vec3<f32> {
 
 // A Reference Grade node's hue step and then its element step (docs/34 section 7.2, variant H2): the last block of `node_apply`, after the
 // corrector's four steps, which a Reference Grade node runs as any node does. Called only for a node with `N_HUE` or `N_ELEM`.
-fn rg_tail(ni: u32, v_in: vec3<f32>, bits: u32, rpix: u32) -> vec3<f32> {
+fn rg_tail(ni: u32, v_in: vec3<f32>, bits: u32, rpix: u32, wt: f32) -> vec3<f32> {
     var v = v_in;
     if ((bits & N_HUE) != 0u) {
-        v = hue_node(ni, v);
+        v = hue_node(ni, v, wt);
     }
     if ((bits & N_ELEM) != 0u) {
         v = elem_node(ni, v, rpix);
     }
     return v;
+}
+
+// A Reference Grade node's skin weight at a pixel (docs/34 section 7.1, Skin hold): 1 - hold * a, with `a` the skin element's soft mask (its
+// u16 plane at the pixel). The record's R_HOLD row holds, as u32, x: the skin's raster plane, y: the hold as f32 bits. A pixel with a mask of 0
+// (or a plane the render did not make) has the weight 1 exactly, as the CPU's.
+fn skin_weight(ni: u32, rpix: u32) -> f32 {
+    let rec = nu(ni, R_HOLD);
+    var a = 0.0;
+    if (rec.x < CU.rst.w) {
+        let word = rasters[rec.x * CU.rst.x + (rpix >> 1u)];
+        a = f32((word >> ((rpix & 1u) * 16u)) & 0xffffu) / 65535.0;
+    }
+    return 1.0 - bitcast<f32>(rec.y) * a;
 }
 
 // One node on one pixel: its trims, C9, C9b and C11 (docs/23 section 1.3), each left out when its bit in `ctl.x` is clear,
@@ -908,6 +942,10 @@ fn node_apply(ni: u32, v_in: vec3<f32>, c7: vec3<f32>, from_input: bool, stage: 
     }
     var v = v_in;
     var lin = c7;
+    var wt = 1.0;
+    if ((bits & N_HOLD) != 0u) {
+        wt = skin_weight(ni, rpix);
+    }
     // 1. The trims: a gain in linear AWG4.
     if ((bits & N_TRIM) != 0u) {
         if (!from_input) {
@@ -922,7 +960,7 @@ fn node_apply(ni: u32, v_in: vec3<f32>, c7: vec3<f32>, from_input: bool, stage: 
             lin = logc4_decode3(v);
         }
         let l = logc4_encode(dot(Y_AWG4, lin));
-        v = c9_grade(v, l, ni);
+        v = c9_grade(v, l, ni, wt);
     }
     if (stage == 1u) {
         return v;
@@ -936,7 +974,7 @@ fn node_apply(ni: u32, v_in: vec3<f32>, c7: vec3<f32>, from_input: bool, stage: 
     }
     // 4. C11.
     if ((bits & N_CURVES) != 0u) {
-        v = c11_curves(v, ni);
+        v = c11_curves(v, ni, wt);
     }
     // 5. A Colour Uniform node's pull (docs/32 section 3.3), the last step as on the CPU.
     if ((bits & N_UNIFORM) != 0u) {
@@ -944,7 +982,7 @@ fn node_apply(ni: u32, v_in: vec3<f32>, c7: vec3<f32>, from_input: bool, stage: 
     }
     // 6. A Reference Grade node's hue and element steps (docs/34 section 7.2), after the corrector's four.
     if ((bits & (N_HUE | N_ELEM)) != 0u) {
-        v = rg_tail(ni, v, bits, rpix);
+        v = rg_tail(ni, v, bits, rpix, wt);
     }
     return v;
 }

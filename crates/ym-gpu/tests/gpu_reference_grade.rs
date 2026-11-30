@@ -27,7 +27,7 @@ use ym_color::display::{
     ChainParams, ColorChain, MainNode, NodeParams, NodeSet, OutputTarget, ReferenceStep, Trim,
 };
 use ym_color::grade::GradeParams;
-use ym_color::hue::{ELEMENT_COUNT, ElementGrade, ElementStep, HueStep};
+use ym_color::hue::{ELEMENT_COUNT, ElementGrade, ElementStep, HueStep, SKIN};
 use ym_color::mask::{MaskKind, MaskRow, NodeMasks, PhotoFrame, PhotoMap, PhotoSpot};
 use ym_color::mask_element::{ElementJob, ElementPlanes, ElementRow, ElementScene, element_planes};
 use ym_color::mask_raster::Area;
@@ -140,7 +140,11 @@ fn dummy_scene() -> Arc<ElementScene> {
 
 fn reference(hue: HueStep, elements: ElementStep) -> NodeParams {
     NodeParams {
-        reference: Some(ReferenceStep { hue, elements }),
+        reference: Some(ReferenceStep {
+            hue,
+            elements,
+            skin_hold: 0.0,
+        }),
         ..NodeParams::default()
     }
 }
@@ -354,6 +358,7 @@ fn the_hue_step_after_the_correctors_steps_after_a_node_and_with_a_mask_matches_
             &[(100.0, 1.5), (280.0, 0.6)],
         ),
         elements: ElementStep::default(),
+        skin_hold: 0.0,
     };
     let graded = NodeParams {
         trim: Trim {
@@ -781,6 +786,7 @@ fn the_hue_and_element_steps_together_match_the_cpu() {
         reference: Some(ReferenceStep {
             hue: HueStep::new(&[(40.0, 30.0), (220.0, -25.0)], &[(120.0, 1.4)]),
             elements: step,
+            skin_hold: 0.0,
         }),
         ..NodeParams::default()
     };
@@ -1503,4 +1509,155 @@ fn render_over(
             Ok((v, out.stride))
         })
         .expect("GPU element colour")
+}
+
+// ---- the skin hold (RG-26, `docs/34` section 7.1) ------------------------------------------------------------------------------
+
+/// A node with the fit's colour operators (the grade's saturation, the red, green and blue curves, both hue curves) and the luma curve,
+/// holding skin by `hold`, with the element grades `grades`.
+fn held_node(hold: f64, grades: [ElementGrade; ELEMENT_COUNT]) -> NodeParams {
+    NodeParams {
+        grade: GradeParams {
+            saturation: 28.0,
+            ..GradeParams::default()
+        },
+        curves: CurveSet {
+            luma: Curve::new(&[(0.0, 0.0), (0.3, 0.27), (0.7, 0.76), (1.0, 1.0)]).expect("curve"),
+            r: Curve::new(&[(0.0, 0.0), (0.4, 0.45), (1.0, 1.0)]).expect("curve"),
+            g: Curve::new(&[(0.0, 0.0), (0.4, 0.37), (1.0, 1.0)]).expect("curve"),
+            b: Curve::new(&[(0.0, 0.0), (0.4, 0.34), (1.0, 1.0)]).expect("curve"),
+        },
+        reference: Some(ReferenceStep {
+            hue: HueStep::new(
+                &[(30.0, 25.0), (120.0, -15.0), (200.0, 18.0), (300.0, -30.0)],
+                &[(0.0, 1.4), (90.0, 0.6), (180.0, 1.8), (270.0, 0.45)],
+            ),
+            elements: ElementStep::new(grades),
+            skin_hold: hold,
+        }),
+        ..NodeParams::default()
+    }
+}
+
+/// A chain with the held node (id 2) and the codes of its live planes in layout order, and the CPU's planes of the same codes. `skin`
+/// is the code of the skin plane's pixels when it is uniform, else the ramps of `plane_codes`.
+fn held_case(
+    hold: f64,
+    grades: [ElementGrade; ELEMENT_COUNT],
+    w: usize,
+    h: usize,
+    skin: Option<u16>,
+) -> (ColorChain, Vec<Vec<u16>>, ElementPlanes) {
+    let node = held_node(hold, grades);
+    let step = node.reference.clone().expect("step");
+    let live: [bool; ELEMENT_COUNT] = std::array::from_fn(|e| step.plane_live(e));
+    let chain = chain_with(
+        &[node],
+        vec![ElementRow {
+            node: 2,
+            live,
+            scene: dummy_scene(),
+        }],
+        OutputTarget::Srgb,
+    );
+    let plane = |e: usize| match (e, skin) {
+        (SKIN, Some(c)) => vec![c; w * h],
+        _ => plane_codes(w, h, e),
+    };
+    let codes: Vec<Vec<u16>> = (0..ELEMENT_COUNT).filter(|&e| live[e]).map(plane).collect();
+    let mut by_element: [Vec<u16>; ELEMENT_COUNT] = Default::default();
+    for (k, e) in (0..ELEMENT_COUNT).filter(|&e| live[e]).enumerate() {
+        by_element[e] = codes[k].clone();
+    }
+    let planes = ElementPlanes {
+        width: w,
+        height: h,
+        nodes: [(2, by_element)].into(),
+    };
+    (chain, codes, planes)
+}
+
+/// The skin hold on the device against the CPU reference: the colour operators act by `1 - hold * a` at each pixel, with the skin plane
+/// of every kind of code (0, partial, 65535) and with the skin's own grade and other elements live or not. The measured worst error
+/// is printed (the gate is the grade's, 2e-4 in LogC4 and one 10-bit code).
+#[test]
+fn the_skin_hold_matches_the_cpu() {
+    let (w, h) = (97usize, 71usize);
+    let img = chroma_image(w, h, 0xA1F1);
+    let base = hue_chain(&[], OutputTarget::Srgb);
+    let id = ElementGrade::IDENTITY;
+    let skin_only = [id; ELEMENT_COUNT];
+    let mut with_grades = [id; ELEMENT_COUNT];
+    with_grades[0] = grade(-0.4, 20.0, 1.3);
+    with_grades[SKIN] = grade(0.2, -8.0, 0.9);
+    with_grades[6] = grade(0.3, 0.0, 1.0);
+    for dev in gpus() {
+        let mut worst = (0.0f64, 0.0f64);
+        for (what, hold, grades) in [
+            ("hold 1, no element grade", 1.0, skin_only),
+            ("hold 0.6, no element grade", 0.6, skin_only),
+            ("hold 1, sky, skin and subject graded", 1.0, with_grades),
+            ("hold 0.35, sky, skin and subject graded", 0.35, with_grades),
+        ] {
+            let (chain, codes, planes) = held_case(hold, grades, w, h, None);
+            let m = measure(dev, &chain, &base, &img, Some(&planes), Some(&codes));
+            eprintln!(
+                "{:?}: skin hold, {what}: C10 {:.2e} (beyond the range {:.1e}, relative), C13 {:.2e}, {} pixels moved",
+                dev.mode, m.c10, m.beyond_rel, m.c13, m.moved
+            );
+            check(what, &m, 50);
+            worst = (worst.0.max(m.c10), worst.1.max(m.c13));
+        }
+        eprintln!(
+            "{:?}: skin hold, all cases: worst C10 {:.2e} (gate {LOGC4_GATE:.0e}), worst C13 {:.2e} (gate {CODE10:.1e})",
+            dev.mode, worst.0, worst.1
+        );
+    }
+}
+
+/// With a skin plane of 0, or no planes bound, a holding node gives the bits of the same node with no hold; with a plane of 65535 and a
+/// hold of 1 it is the node with the luma curve alone, to the grade's gate.
+#[test]
+fn the_skin_hold_is_exact_where_the_plane_is_zero_and_leaves_the_luma_curve_where_it_is_one() {
+    let (w, h) = (61usize, 47usize);
+    let img = chroma_image(w, h, 0xA1F2);
+    let id = [ElementGrade::IDENTITY; ELEMENT_COUNT];
+    let outs = [ColorOutput::Stage(Stop::C10)];
+    // The same node with no hold: it asks for no plane.
+    let free = chain_with(&[held_node(0.0, id)], Vec::new(), OutputTarget::Srgb);
+    // The luma curve alone.
+    let mut luma = held_node(0.0, id);
+    luma.grade = GradeParams::default();
+    luma.reference = None;
+    luma.curves = CurveSet {
+        luma: luma.curves.luma.clone(),
+        ..CurveSet::default()
+    };
+    let luma_only = chain_with(&[luma], Vec::new(), OutputTarget::Srgb);
+    for dev in gpus() {
+        let want = render(dev, &free, &img, None, None, &outs);
+        let (chain, codes, _) = held_case(1.0, id, w, h, Some(0));
+        let got = render(dev, &chain, &img, Some(&codes), None, &outs);
+        assert_bit_equal("a skin plane of 0", planar(&got[0]), planar(&want[0]));
+        let got = render(dev, &chain, &img, None, None, &outs);
+        assert_bit_equal("no planes bound", planar(&got[0]), planar(&want[0]));
+        let (chain, codes, _) = held_case(1.0, id, w, h, Some(u16::MAX));
+        let got = render(dev, &chain, &img, Some(&codes), None, &outs);
+        let want = render(dev, &luma_only, &img, None, None, &outs);
+        let n = w * h;
+        let mut worst = 0.0f64;
+        for i in 0..n {
+            for c in 0..3 {
+                let (a, b) = (planar(&got[0])[c * n + i], planar(&want[0])[c * n + i]);
+                if f64::from(a.abs()) < SANE_CODE && f64::from(b.abs()) < SANE_CODE {
+                    worst = worst.max(f64::from((a - b).abs()));
+                }
+            }
+        }
+        eprintln!(
+            "{:?}: a skin plane of 65535 at hold 1 differs from the luma curve alone by {worst:.2e}",
+            dev.mode
+        );
+        assert!(worst <= LOGC4_GATE, "{worst:.3e}");
+    }
 }

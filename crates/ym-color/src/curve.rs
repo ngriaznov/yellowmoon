@@ -403,6 +403,22 @@ impl BakedCurves {
     /// Applies stage C11 to a LogC4 pixel: luma as `v += curve(L) - L`, then R, G, B per channel.
     #[must_use]
     pub fn apply(&self, v: LogC4) -> LogC4 {
+        self.apply_held(v, 1.0)
+    }
+
+    /// [`BakedCurves::apply`] with the three channel curves held back by `weight` (`docs/34` section 7.1, *Skin hold*): a channel
+    /// goes to `x + weight * (curve(x) - x)`, the curve mixed with the identity at each pixel, the law Strength uses on the knots
+    /// (a Strength mixes the knots, this mixes the values: equal at the knots and, in between, within the spline's own
+    /// difference). The luma curve is not held. At a weight of 1 or more the bits are `apply`'s.
+    #[must_use]
+    pub fn apply_held(&self, v: LogC4, weight: f64) -> LogC4 {
+        let hold = |x: f64, e: f64| {
+            if weight < 1.0 {
+                x + weight.max(0.0) * (e - x)
+            } else {
+                e
+            }
+        };
         let mut out: Vec3 = v.0;
         if !self.luma.is_identity() {
             let l = v.luma();
@@ -412,13 +428,13 @@ impl BakedCurves {
             }
         }
         if !self.r.is_identity() {
-            out[0] = self.r.eval_extended(out[0]);
+            out[0] = hold(out[0], self.r.eval_extended(out[0]));
         }
         if !self.g.is_identity() {
-            out[1] = self.g.eval_extended(out[1]);
+            out[1] = hold(out[1], self.g.eval_extended(out[1]));
         }
         if !self.b.is_identity() {
-            out[2] = self.b.eval_extended(out[2]);
+            out[2] = hold(out[2], self.b.eval_extended(out[2]));
         }
         LogC4(out)
     }

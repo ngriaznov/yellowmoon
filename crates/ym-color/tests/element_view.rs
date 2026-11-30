@@ -72,6 +72,7 @@ fn chain(stop: Stop, view: Option<(u32, usize)>, live: [bool; ELEMENT_COUNT]) ->
         reference: Some(ReferenceStep {
             hue: HueStep::default(),
             elements: ElementStep::new(grades),
+            skin_hold: 0.0,
         }),
         ..NodeParams::default()
     };
