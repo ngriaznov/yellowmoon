@@ -1518,3 +1518,111 @@ fn a_fit_with_match_brightness_gives_the_same_bits_on_one_thread_and_many_and_tw
     assert_eq!(pins[0], pins[1], "one thread and four");
     assert_eq!(pins[1], pins[2], "two runs");
 }
+
+// ---------------------------------------------------------------------------------------------
+// RG-26: the skin hold (`docs/34` section 7.1)
+// ---------------------------------------------------------------------------------------------
+
+/// The fit writes `skin_hold` 1 when Skin protection is on and the photo has a skin mask the fit can see, and 0 with the switch off or
+/// no skin; the photo's render through the held node differs from the render with the hold taken off in the skin's place and nowhere
+/// else; the same bits on 1 and 4 threads.
+#[test]
+fn the_fit_writes_the_skin_hold_and_the_render_holds_skin_by_it() {
+    let r = rig_with(2, SceneModel::fake_default());
+    r.add_node(0, json!({}));
+    let path = r.file_of("other.png", &r.picture(1));
+    r.core
+        .reference_choose_file(r.ids[0], 2, &path, None)
+        .unwrap();
+    let before = r.settings(0);
+    // Skin protection on, skin in the photo: the hold is written with the fit.
+    let one = fit_with(&r, 0, 1).expect("a fit");
+    assert_eq!(one.status, FitStatus::Fitted);
+    let held = r.node(0);
+    assert_eq!(held.skin_hold, 1.0);
+    let fitted_picture = r.picture(0);
+    // The same numbers with the hold taken off: a different picture, in the skin's place only.
+    let mut off = r.settings(0);
+    off.nodes.reference_grade_mut(2).expect("node").skin_hold = 0.0;
+    r.core
+        .update_settings(r.ids[0], &SettingsPatch::between(&r.settings(0), &off))
+        .unwrap();
+    let free_picture = r.picture(0);
+    r.core
+        .update_settings(
+            r.ids[0],
+            &SettingsPatch::between(&r.settings(0), &{
+                let mut on = r.settings(0);
+                on.nodes.reference_grade_mut(2).expect("node").skin_hold = 1.0;
+                on
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        fitted_picture.rgb,
+        r.picture(0).rgb,
+        "the render is a function of the settings"
+    );
+    let (w, h) = (fitted_picture.width, fitted_picture.height);
+    let (mut moved_in_skin, mut moved_elsewhere) = (0usize, 0usize);
+    for y in 0..h {
+        for x in 0..w {
+            let i = 3 * (y * w + x);
+            let same = fitted_picture.rgb[i..i + 3] == free_picture.rgb[i..i + 3];
+            let (u, v) = ((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
+            // Skin is the upper half of the disc of radius 0.18 round the centre (`SceneModel::fake_default`); the soft edge
+            // reaches a few per cent of the short side beyond it.
+            let near_skin = (u - 0.5).hypot(v - 0.5) < 0.18 + 0.08 && v < 0.5 + 0.08;
+            if !same && near_skin {
+                moved_in_skin += 1;
+            }
+            if !same && !near_skin {
+                moved_elsewhere += 1;
+            }
+        }
+    }
+    println!(
+        "SKIN HOLD: {moved_in_skin} pixels moved by the hold in the skin's place, {moved_elsewhere} elsewhere"
+    );
+    assert!(moved_in_skin > 100, "{moved_in_skin}");
+    assert_eq!(
+        moved_elsewhere, 0,
+        "the hold moved pixels away from the skin"
+    );
+    // The same bits on 4 threads (the hold is part of what the fit decides).
+    r.core.update_settings(r.ids[0], &one.undo).unwrap();
+    assert_eq!(r.settings(0), before);
+    let four = fit_with(&r, 0, 4).expect("a fit");
+    assert_eq!(pin_of(&one, &held), pin_of(&four, &r.node(0)));
+    assert_eq!(r.node(0), held);
+    // Skin protection off: no hold.
+    r.core.update_settings(r.ids[0], &four.undo).unwrap();
+    r.add_node(
+        0,
+        serde_json::to_value({
+            let mut n = r.node(0);
+            n.skin_protection = false;
+            n
+        })
+        .unwrap(),
+    );
+    let off = fit_with(&r, 0, 1).expect("a fit");
+    assert_eq!(off.status, FitStatus::Fitted);
+    assert_eq!(r.node(0).skin_hold, 0.0);
+}
+
+/// A photo with no skin mask the fit can see (the fake scene with no skin) is fitted with no hold, with the switch on: what the fit judged
+/// is what is drawn.
+#[test]
+fn a_photo_with_no_skin_is_fitted_with_no_hold() {
+    let r = rig(2);
+    r.add_node(0, json!({}));
+    let path = r.file_of("other.png", &r.picture(1));
+    r.core
+        .reference_choose_file(r.ids[0], 2, &path, None)
+        .unwrap();
+    let out = fit_with(&r, 0, 1).expect("a fit");
+    assert_eq!(out.status, FitStatus::Fitted);
+    assert!(r.node(0).skin_protection);
+    assert_eq!(r.node(0).skin_hold, 0.0);
+}

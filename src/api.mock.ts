@@ -1028,7 +1028,7 @@ function clampReferenceGrade(s: ReferenceGradeItem): ReferenceGradeItem {
     },
     strength: clamp(s.strength, 0, 100),
     match_brightness: clamp(s.match_brightness ?? 0, 0, 100),
-    ...(s.skin_hold ? { skin_hold: clamp(s.skin_hold, 0, 1) } : {}),
+    skin_hold: clamp(s.skin_hold ?? 0, 0, 1),
   };
 }
 
@@ -3969,7 +3969,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
               return;
             }
             // The fixed fit, as one patch of the node's fitted fields; the node's other fields are left alone.
-            rec.settings = patched(rec, { nodes: { [String(nodeId)]: fixedFitPatch() } });
+            // As the core writes it (`docs/34` section 5.6): with Skin protection on the fit also writes the skin hold, 1 (a node with no hold has none).
+            const hold = { skin_hold: item?.kind === "reference_grade" && item.skin_protection ? 1 : 0 };
+            rec.settings = patched(rec, { nodes: { [String(nodeId)]: { ...fixedFitPatch(), ...hold } } });
             albumEdited();
             emitSoon("render_stats", RENDER_STATS);
             scheduleThumbnail(rec);

@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Changed
+
+- **Reference Grade keeps the frame's colour off skin.** A fit now keeps its colour moves (the red, green and blue curves, the saturation and the two hue curves) from acting on skin, so the colours inside a face no longer follow moves chosen for the whole frame; the brightness curve and the skin's own grade still act, so skin keeps the frame's brightness and contrast and takes its colour from its own grade alone. It follows **Skin protection**: the switch on writes the hold at the next fit, off leaves it out. The node has a new setting, `skin_hold`, that the fit writes; it has no control in the panel. A photo without a Reference Grade node, and a node fitted before this change, come out with the same pixels. The pipeline version is 0.18.0, and an older build refuses a node that has the setting.
+
 ## [0.2.5-beta.2] - 2026-11-28
 
 A second pre-release (a beta) of 0.2.5 for testing. It adds the **Reference Grade** node, and it has everything of 0.2.5-beta.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.17.0 (0.2.5-beta.1 had 0.16.1): a photo without a Reference Grade node comes out with the same pixels as in 0.2.5-beta.1. A settings file, preset or album that has a Reference Grade node needs this version: an older build refuses it.

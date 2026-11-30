@@ -495,6 +495,7 @@ export function newReferenceGrade(id: number, pos: NodePos, name = REFERENCE_GRA
     strength: 100,
     skin_protection: true,
     match_brightness: 0,
+    skin_hold: 0,
     masks: { invert: false, items: [] },
   };
 }

@@ -695,8 +695,8 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
       // A Reference Grade node is a corrector's trim and grade and four fields of its own (`docs/34` §3.1), which are plain numbers too: the hue curves,
       // the element grades, Strength, Skin protection and Match brightness fold in at once, as the core will.
       if (nodeOf(settings, id)?.kind === "reference_grade") {
-        const { hue_curves, elements, strength, skin_protection, match_brightness } = node;
-        const own = { ...(hue_curves ? { hue_curves } : {}), ...(elements ? { elements } : {}), ...(strength !== undefined ? { strength } : {}), ...(skin_protection !== undefined ? { skin_protection } : {}), ...(match_brightness !== undefined ? { match_brightness } : {}) };
+        const { hue_curves, elements, strength, skin_protection, match_brightness, skin_hold } = node;
+        const own = { ...(hue_curves ? { hue_curves } : {}), ...(elements ? { elements } : {}), ...(strength !== undefined ? { strength } : {}), ...(skin_protection !== undefined ? { skin_protection } : {}), ...(match_brightness !== undefined ? { match_brightness } : {}), ...(skin_hold !== undefined ? { skin_hold } : {}) };
         if (Object.keys(own).length > 0) settings = applyPatch(settings, { nodes: { [key]: own } });
       }
     } else if (typeof id === "number" && (nodeOf(settings, id)?.kind === "film" || nodeOf(settings, id)?.kind === "face_refinement" || nodeOf(settings, id)?.kind === "blur")) {

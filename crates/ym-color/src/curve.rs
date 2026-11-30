@@ -454,6 +454,35 @@ mod tests {
         assert!(c.bake().is_identity());
     }
 
+    /// RG-26 (`docs/34` section 7.1): the skin hold mixes the **values** of a channel curve with the identity, Strength mixes its **knots**.
+    /// For fitted-style channel curves (three knots, the middle one moved by up to a stop of code, 0.0648) the two differ by the spline's own
+    /// interpolation only; the worst difference over the curves, the weights and the whole range is printed and held to 1e-3 of a code.
+    #[test]
+    fn mixing_a_curves_values_and_mixing_its_knots_differ_by_the_splines_interpolation_only() {
+        let mut worst = 0.0f64;
+        for k in 0..41 {
+            let d = (f64::from(k) - 20.0) / 20.0 * 0.0648;
+            for pos in [0.2784, 0.45, 0.62] {
+                let knots = [(0.0, 0.0), (pos, pos + d), (1.0, 1.0)];
+                let full = Curve::new(&knots).unwrap();
+                for w in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                    let mixed: Vec<(f64, f64)> =
+                        knots.iter().map(|&(x, y)| (x, x + w * (y - x))).collect();
+                    let by_knots = Curve::new(&mixed).unwrap();
+                    for i in 0..=1000 {
+                        let x = f64::from(i) / 1000.0;
+                        let by_values = x + w * (full.eval(x) - x);
+                        worst = worst.max((by_knots.eval(x) - by_values).abs());
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "hold by values against Strength by knots, worst difference {worst:.3e} of a code"
+        );
+        assert!(worst < 1e-3, "{worst:.3e}");
+    }
+
     #[test]
     fn limits() {
         let pts: Vec<(f64, f64)> = (0..17)

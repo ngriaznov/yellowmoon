@@ -851,7 +851,7 @@ export interface ReferenceGradeNode {
   /** 0 to 100, percent: how far the next fit moves the photo's brightness toward the reference's; changes no pixel by itself (`docs/34` section 5.8). */
   match_brightness: number;
   /** 0 to 1: how far the fit's colour operators are kept off skin (`docs/34` section 7.1); the fit writes it, and a document without it reads 0. */
-  skin_hold?: number;
+  skin_hold: number;
   masks: MaskSettings;
 }
 
