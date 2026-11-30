@@ -884,6 +884,13 @@
           "default": 0,
           "description": "Percent: how far the next fit moves the photo's brightness toward the reference's, up to 1.5 stops (docs/34 section 5.8). It changes no pixel by itself. A document without it reads 0."
         },
+        "skin_hold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0,
+          "description": "How far the fit's colour operators (the red, green and blue curves, the saturation and the two hue curves) are kept off skin: at a pixel they act by 1 - skin_hold * a, with a the skin element's soft mask (docs/34 section 7.1). The fit writes 1 when Skin protection is on and skin was found, else 0. Strength does not scale it. Written only above 0; a document without it reads 0."
+        },
         "masks": {
           "$ref": "#/$defs/masks"
         }

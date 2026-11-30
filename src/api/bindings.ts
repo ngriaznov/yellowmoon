@@ -3152,6 +3152,8 @@ export type NodePatch = {
 	skin_protection?: boolean | null,
 	/**  A Reference Grade node's new Match brightness, percent. */
 	match_brightness?: number | null,
+	/**  A Reference Grade node's new skin hold, 0 to 1. */
+	skin_hold?: number | null,
 	/**  A Layer's new blend mode. */
 	mode?: BlendMode | null,
 	/**  A Layer's new opacity, 0 to 1. */
@@ -3857,6 +3859,8 @@ export type ReferenceGradeNode = {
 	skin_protection: boolean,
 	/**  0 to 100, in percent: how far the next fit moves the photo's brightness toward the reference's. */
 	match_brightness: number,
+	/**  0 to 1: how far the fit's colour operators are kept off skin (`docs/34` section 7.1). A document without it reads 0. */
+	skin_hold: number,
 	/**  The masks: they limit where the whole node acts. */
 	masks: MaskSettings,
 };

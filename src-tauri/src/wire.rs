@@ -1616,7 +1616,7 @@ pub struct Elements {
 }
 
 /// A Reference Grade node: fits its own grade to a reference picture (`docs/34`). It carries a corrector's trims and grade, two
-/// hue curves and the element grades, a Strength and the Skin protection switch. It writes every field.
+/// hue curves and the element grades, a Strength and the Skin protection switch. It writes every field but `skin_hold`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct ReferenceGradeNode {
     /// 2 to 2147483647 (every numbered node shares the numbers).
@@ -1641,6 +1641,9 @@ pub struct ReferenceGradeNode {
     pub skin_protection: bool,
     /// 0 to 100, in percent: how far the next fit moves the photo's brightness toward the reference's.
     pub match_brightness: Num,
+    /// 0 to 1: how far the fit's colour operators are kept off skin (`docs/34` section 7.1). A document without it reads 0.
+    #[serde(default)]
+    pub skin_hold: Num,
     /// The masks: they limit where the whole node acts.
     pub masks: MaskSettings,
 }
@@ -2643,6 +2646,9 @@ pub struct NodePatch {
     /// A Reference Grade node's new Match brightness, percent.
     #[serde(default)]
     pub match_brightness: Option<Num>,
+    /// A Reference Grade node's new skin hold, 0 to 1.
+    #[serde(default)]
+    pub skin_hold: Option<Num>,
     /// A Layer's new blend mode.
     #[serde(default)]
     pub mode: Option<BlendMode>,
@@ -2704,6 +2710,7 @@ impl Serialize for NodePatch {
             elements,
             skin_protection,
             match_brightness,
+            skin_hold,
         );
         if let Some(v) = &self.blur_type {
             map.serialize_entry("type", v)?;

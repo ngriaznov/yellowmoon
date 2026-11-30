@@ -1452,7 +1452,7 @@ fn an_album_with_a_reference_grade_node_round_trips_and_an_older_build_refuses_i
         "the same document"
     );
     // The version of the pipeline that wrote it is recorded.
-    assert_eq!(good["written_by"]["pipeline"], json!("0.17.0"));
+    assert_eq!(good["written_by"]["pipeline"], json!("0.18.0"));
     // An older build does not know the kind: the same document, with the kind as that build would see it.
     let dir = tempfile::tempdir().unwrap();
     let mut old = good.clone();

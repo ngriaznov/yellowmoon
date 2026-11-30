@@ -31,7 +31,7 @@ use super::mixers::{MIXER_INPUTS, MixerNode, OPACITY_RANGE};
 use super::reference::{
     DEFAULT_REFERENCE_NAME, ELEMENT_CHROMA_RANGE, ELEMENT_EXPOSURE_RANGE_EV, ELEMENT_HUE_CAPS_DEG,
     ELEMENT_NAMES, ElementValues, HUE_VS_HUE_RANGE_DEG, HUE_VS_SAT_RANGE, HuePoint,
-    MATCH_BRIGHTNESS_RANGE, MAX_HUE_POINTS, ReferenceGradeNode, check_shape,
+    MATCH_BRIGHTNESS_RANGE, MAX_HUE_POINTS, ReferenceGradeNode, SKIN_HOLD_RANGE, check_shape,
 };
 use super::uniform::{
     ColorUniformNode, TARGET_LIGHTNESS_RANGE_EV, TARGET_SATURATION_RANGE, UNIFORM_AMOUNT_RANGE,
@@ -1671,6 +1671,7 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "strength",
             "skin_protection",
             "match_brightness",
+            "skin_hold",
             "masks",
         ],
         NodeKind::Parallel => &["name", "bypass"],
@@ -2542,6 +2543,13 @@ impl ReferenceGradeNode {
         )?;
         self.match_brightness = v;
         s.note(node, SettingsField::MatchBrightness, c);
+        let (v, c) = clamp_to(
+            &format!("{prefix}.skin_hold"),
+            self.skin_hold,
+            SKIN_HOLD_RANGE,
+        )?;
+        self.skin_hold = v;
+        s.note(node, SettingsField::SkinHold, c);
         let changed = self.masks.sanitise(&format!("{prefix}.masks"))?;
         s.note(node, SettingsField::Masks, changed);
         Ok(())

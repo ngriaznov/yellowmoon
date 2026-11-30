@@ -438,6 +438,81 @@ fn a_document_without_match_brightness_reads_zero_and_the_field_round_trips() {
     assert_eq!(item["match_brightness"], json!(35.0));
 }
 
+/// RG-26 (`docs/34` section 3.1): `skin_hold` is 0 to 1, written only above 0, read as 0 when a document has none, set by a patch, put
+/// back to 0 by Reset, and not scaled by Strength.
+#[test]
+fn skin_hold_is_held_to_its_range_written_only_above_zero_and_not_scaled_by_strength() {
+    let item_of = |s: &DevelopSettings| {
+        serde_json::to_value(s).unwrap()["nodes"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == json!(2))
+            .unwrap()
+            .clone()
+    };
+    // No hold: the field is not in the document (so every earlier document and export is byte for byte what it was).
+    let (s, clamped) = with_node(json!({})).unwrap();
+    assert!(clamped.is_empty());
+    assert_eq!(node_of(&s).skin_hold, 0.0);
+    assert!(item_of(&s).get("skin_hold").is_none());
+    // A hold above 0 is written and round-trips.
+    let (s, clamped) = with_node(json!({ "skin_hold": 1 })).unwrap();
+    assert!(clamped.is_empty());
+    assert_eq!(node_of(&s).skin_hold, 1.0);
+    assert_eq!(item_of(&s)["skin_hold"], json!(1.0));
+    let back: DevelopSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(back, s);
+    // The range.
+    let (s, clamped) = with_node(json!({ "skin_hold": 1.4 })).unwrap();
+    assert!(reported(&clamped, SettingsField::SkinHold));
+    assert_eq!(node_of(&s).skin_hold, 1.0);
+    let (s, clamped) = with_node(json!({ "skin_hold": -0.2 })).unwrap();
+    assert!(reported(&clamped, SettingsField::SkinHold));
+    assert_eq!(node_of(&s).skin_hold, 0.0);
+    let (s, clamped) = with_node(json!({ "skin_hold": 0.5 })).unwrap();
+    assert!(!reported(&clamped, SettingsField::SkinHold));
+    assert_eq!(node_of(&s).skin_hold, 0.5);
+    assert!(ym_core::settings::SKIN_HOLD_RANGE == (0.0, 1.0));
+    // Strength does not scale it, at any Strength.
+    for strength in [0, 35, 100] {
+        let (s, _) = with_node(json!({ "skin_hold": 1, "strength": strength })).unwrap();
+        assert_eq!(node_of(&s).effective().skin_hold, 1.0);
+    }
+    // A patch sets it (and only it), a not finite number is refused, and Reset puts it back.
+    let mut s = base();
+    let report = s
+        .apply_patch(
+            &patch_of(json!({ "nodes": { "2": { "skin_hold": 1 } } })),
+            None,
+        )
+        .unwrap();
+    assert!(report.changed.contains(&FieldRef {
+        node: rid(2),
+        field: SettingsField::SkinHold
+    }));
+    assert_eq!(node_of(&s).skin_hold, 1.0);
+    assert_eq!(node_of(&s).strength, node_of(&base()).strength);
+    let before = s.clone();
+    assert!(
+        s.apply_patch(
+            &SettingsPatch::node(
+                rid(2),
+                NodePatch {
+                    skin_hold: Some(f64::NAN),
+                    ..NodePatch::default()
+                }
+            ),
+            None
+        )
+        .is_err()
+    );
+    assert_eq!(s, before);
+    let reset = SettingsPatch::reset_in(&s, rid(2), SettingsField::SkinHold, &LookId::neutral());
+    s.apply_patch(&reset, None).unwrap();
+    assert_eq!(node_of(&s).skin_hold, 0.0);
+}
+
 #[test]
 fn a_number_that_is_not_finite_is_refused_and_nothing_is_applied() {
     let mut s = base();
@@ -877,7 +952,7 @@ fn reset_puts_the_defaults_back_and_keeps_name_bypass_place_masks_and_links() {
             "trim": { "tint": 9 }, "grade": { "brightness": 7, "saturation": -20 },
             "hue_curves": { "hue_vs_hue": [ { "hue_deg": 10, "value": 5 } ] },
             "elements": { "sky": { "hue_deg": 12 }, "subject": { "exposure_ev": 0.3 } },
-            "strength": 40, "skin_protection": false, "match_brightness": 80,
+            "strength": 40, "skin_protection": false, "match_brightness": 80, "skin_hold": 1,
             "masks": { "items": [ { "kind": "radial" } ] } } } })),
         None,
     )
@@ -893,6 +968,7 @@ fn reset_puts_the_defaults_back_and_keeps_name_bypass_place_masks_and_links() {
     assert_eq!(n.elements, d.elements);
     assert_eq!((n.strength, n.skin_protection), (100.0, true));
     assert_eq!(n.match_brightness, 0.0);
+    assert_eq!(n.skin_hold, 0.0);
     assert!(n.bypass);
     assert_eq!(n.name, "Sky");
     assert_eq!(n.pos, [4.0, 1.0]);
@@ -1117,6 +1193,7 @@ fn the_kind_is_in_all_and_its_names_and_fields_are_the_specs() {
                 | SettingsField::Strength
                 | SettingsField::SkinProtection
                 | SettingsField::MatchBrightness
+                | SettingsField::SkinHold
         ) || f.is_grade();
         assert_eq!(has, want, "{f:?}");
     }
@@ -1125,6 +1202,7 @@ fn the_kind_is_in_all_and_its_names_and_fields_are_the_specs() {
         SettingsField::Elements,
         SettingsField::SkinProtection,
         SettingsField::MatchBrightness,
+        SettingsField::SkinHold,
     ] {
         assert_eq!(f.group(), Some(ym_core::settings::StageGroup::Grade));
         assert_eq!(
@@ -1146,7 +1224,7 @@ fn an_older_build_refuses_the_kind_with_the_unknown_kind_sentence() {
         e,
         SettingsError::Graph(GraphError::UnknownKind(_))
     ));
-    assert_eq!(ym_core::version::PIPELINE_VERSION, "0.17.0");
+    assert_eq!(ym_core::version::PIPELINE_VERSION, "0.18.0");
 }
 
 // ---------------------------------------------------------------------------------------------

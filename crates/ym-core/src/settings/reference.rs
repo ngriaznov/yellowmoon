@@ -25,6 +25,8 @@ pub const HUE_VS_SAT_RANGE: (f64, f64) = (0.0, 8.0);
 pub const ELEMENT_EXPOSURE_RANGE_EV: (f64, f64) = (-1.0, 1.0);
 /// Range of Match brightness, in percent (`docs/34` section 5.8).
 pub const MATCH_BRIGHTNESS_RANGE: (f64, f64) = (0.0, 100.0);
+/// Range of the skin hold, 0 to 1 (`docs/34` section 3.1, `skin_hold`).
+pub const SKIN_HOLD_RANGE: (f64, f64) = (0.0, 1.0);
 /// Range of an element's chroma ratio.
 pub const ELEMENT_CHROMA_RANGE: (f64, f64) = (0.5, 1.6);
 /// The members of `elements`, in the order of `docs/34` section 2.3: the six elements, then the subject.
@@ -163,7 +165,7 @@ impl Elements {
     }
 }
 
-/// A Reference Grade node (`docs/34` section 3.1). It writes every field.
+/// A Reference Grade node (`docs/34` section 3.1). It writes every field but `skin_hold`, which it writes above 0.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ReferenceGradeNode {
@@ -189,8 +191,19 @@ pub struct ReferenceGradeNode {
     /// 0 to 100, in percent: how far the next fit moves the photo's brightness toward the reference's (`docs/34` section 5.8);
     /// it changes no pixel by itself. A document without it reads 0.
     pub match_brightness: f64,
+    /// 0 to 1: how far the fit's colour operators (the red, green and blue curves, the saturation and the two hue curves) are kept
+    /// off skin: at a pixel they act by `1 - skin_hold * a_skin`, with `a_skin` the skin element's soft mask (`docs/34` section 7.1,
+    /// *Skin hold*). The fit writes 1 when Skin protection is on and skin was found, else 0. Strength does not scale it. It is
+    /// written to a document only when above 0 (a document without it reads 0, and every earlier document is unchanged).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub skin_hold: f64,
     /// The masks, as a corrector's: they limit where the whole node acts.
     pub masks: MaskSettings,
+}
+
+/// Whether a number is exactly 0 (`skip_serializing_if` of `skin_hold`).
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Default for ReferenceGradeNode {
@@ -207,6 +220,7 @@ impl Default for ReferenceGradeNode {
             strength: 100.0,
             skin_protection: true,
             match_brightness: 0.0,
+            skin_hold: 0.0,
             masks: MaskSettings::default(),
         }
     }
@@ -235,6 +249,8 @@ pub struct EffectiveReference {
     pub hue_curves: HueCurves,
     /// The element grades scaled by Strength.
     pub elements: Elements,
+    /// The skin hold as stored: Strength does not scale it (`docs/34` section 3.2).
+    pub skin_hold: f64,
 }
 
 impl EffectiveReference {
@@ -262,6 +278,7 @@ impl ReferenceGradeNode {
             grade: self.grade.clone(),
             hue_curves: self.hue_curves.clone(),
             elements: self.elements,
+            skin_hold: self.skin_hold,
         };
         n.grade.make_manual();
         if k >= 1.0 {

@@ -793,7 +793,7 @@ pub fn live_element_nodes(
         .filter_map(|id| {
             let r = s.nodes.reference_grade(id).filter(|r| !r.bypass)?;
             let step = reference_step_of(&r.effective());
-            let live = std::array::from_fn(|e| step.elements.is_live(e));
+            let live = std::array::from_fn(|e| step.plane_live(e));
             live.iter().any(|&l| l).then_some((id, live))
         })
         .collect()
@@ -1152,12 +1152,27 @@ fn reference_step_of(e: &EffectiveReference) -> ReferenceStep {
         hue_deg: v.hue_deg,
         chroma: v.chroma,
     });
+    let hue = HueStep::new(
+        &hue_pairs(&e.hue_curves.hue_vs_hue),
+        &hue_pairs(&e.hue_curves.hue_vs_sat),
+    );
+    // The colour operators the hold acts on: the red, green and blue curves (a curve with every knot on `y = x` is the identity),
+    // the grade's saturation and the hue curves. With none of them live there is nothing to hold and no plane is asked for.
+    let curve_live = |c: &[[f64; 2]]| c.iter().any(|p| p[0] != p[1]);
+    let saturation_live = matches!(&e.grade.saturation, AutoOr::Manual(v) if v.value != 0.0);
+    let colour_live = !hue.is_identity()
+        || saturation_live
+        || curve_live(&e.grade.curve.red)
+        || curve_live(&e.grade.curve.green)
+        || curve_live(&e.grade.curve.blue);
     ReferenceStep {
-        hue: HueStep::new(
-            &hue_pairs(&e.hue_curves.hue_vs_hue),
-            &hue_pairs(&e.hue_curves.hue_vs_sat),
-        ),
+        hue,
         elements: ElementStep::new(grades),
+        skin_hold: if colour_live {
+            e.skin_hold.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
     }
 }
 
@@ -1693,9 +1708,10 @@ fn nodes_key(
             // two keys. The element planes have their own key, the photo's scene key (RG-04).
             let _ = write!(
                 k,
-                "refgrade{id}:{}:{:x}:{:?}:{:?}:{:?}:{:?}:{:?};",
+                "refgrade{id}:{}:{:x}:{:x}:{:?}:{:?}:{:?}:{:?}:{:?};",
                 r.bypass,
                 r.strength.to_bits(),
+                r.skin_hold.to_bits(),
                 r.trim,
                 r.grade,
                 r.hue_curves,

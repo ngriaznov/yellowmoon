@@ -826,6 +826,9 @@ pub struct NodePatch {
     /// New Match brightness, percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_brightness: Option<f64>,
+    /// New skin hold, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin_hold: Option<f64>,
 
     // A Layer (`docs/25` section 2.1); `name` and `bypass` above are the four mixer kinds' too.
     /// New blend mode.
@@ -922,7 +925,7 @@ impl NodePatch {
             opacity => "opacity", blur_type => "type", soft => "soft", motion => "motion",
             zoom => "zoom", respect_mask_edges => "respect_mask_edges",
             hue_curves => "hue_curves", elements => "elements", skin_protection => "skin_protection",
-            match_brightness => "match_brightness",
+            match_brightness => "match_brightness", skin_hold => "skin_hold",
         );
         v
     }
@@ -973,6 +976,7 @@ impl NodePatch {
             SettingsField::Elements => self.elements.is_some(),
             SettingsField::SkinProtection => self.skin_protection.is_some(),
             SettingsField::MatchBrightness => self.match_brightness.is_some(),
+            SettingsField::SkinHold => self.skin_hold.is_some(),
             grade_field => self
                 .grade
                 .as_ref()
@@ -1120,6 +1124,7 @@ impl NodePatch {
             respect_mask_edges,
             skin_protection,
             match_brightness,
+            skin_hold,
         );
         if let Some(h) = other.hue_curves {
             match &mut self.hue_curves {
@@ -1444,6 +1449,7 @@ impl NodePatch {
             SettingsField::Strength => p.strength = Some(n.strength),
             SettingsField::SkinProtection => p.skin_protection = Some(n.skin_protection),
             SettingsField::MatchBrightness => p.match_brightness = Some(n.match_brightness),
+            SettingsField::SkinHold => p.skin_hold = Some(n.skin_hold),
             _ => return Self::of_graded_field(&n.trim, &n.grade, field),
         }
         Some(p)
@@ -1972,6 +1978,9 @@ impl NodePatch {
         if let Some(v) = self.match_brightness {
             next.match_brightness = v;
         }
+        if let Some(v) = self.skin_hold {
+            next.skin_hold = v;
+        }
         if let Some(m) = &self.masks {
             m.apply(&mut next.masks, &NodeId::Corrector(id).to_string())?;
         }
@@ -2242,6 +2251,7 @@ impl DevelopSettings {
                     SettingsField::MatchBrightness => {
                         a.match_brightness.to_bits() == b.match_brightness.to_bits()
                     }
+                    SettingsField::SkinHold => a.skin_hold.to_bits() == b.skin_hold.to_bits(),
                     _ => graded_same(&a.trim, &a.grade, &b.trim, &b.grade, field),
                 }
             }

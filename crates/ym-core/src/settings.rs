@@ -127,7 +127,7 @@ pub use reference::{
     DEFAULT_REFERENCE_NAME, ELEMENT_CHROMA_RANGE, ELEMENT_EXPOSURE_RANGE_EV, ELEMENT_HUE_CAPS_DEG,
     ELEMENT_NAMES, EffectiveReference, ElementValues, Elements, HUE_VS_HUE_RANGE_DEG,
     HUE_VS_SAT_RANGE, HueCurves, HuePoint, MATCH_BRIGHTNESS_RANGE, MAX_HUE_POINTS,
-    ReferenceGradeNode, SubjectValues, hue_pairs,
+    ReferenceGradeNode, SKIN_HOLD_RANGE, SubjectValues, hue_pairs,
 };
 pub use uniform::{
     ColorUniformNode, TARGET_LIGHTNESS_RANGE_EV, TARGET_SATURATION_RANGE, TargetValue,
@@ -426,6 +426,8 @@ pub enum SettingsField {
     SkinProtection,
     /// A Reference Grade node's `match_brightness`.
     MatchBrightness,
+    /// A Reference Grade node's `skin_hold`.
+    SkinHold,
     /// A Layer's blend `mode`.
     Mode,
     /// A Layer's `opacity`.
@@ -435,7 +437,7 @@ pub enum SettingsField {
 impl SettingsField {
     /// Every field, in the order of the settings table (the Output's and the Input's, then the grade's,
     /// then the corrector's own).
-    pub const ALL: [SettingsField; 52] = [
+    pub const ALL: [SettingsField; 53] = [
         SettingsField::Look,
         SettingsField::LookIntensity,
         SettingsField::Exposure,
@@ -486,6 +488,7 @@ impl SettingsField {
         SettingsField::Elements,
         SettingsField::SkinProtection,
         SettingsField::MatchBrightness,
+        SettingsField::SkinHold,
         SettingsField::Mode,
         SettingsField::Opacity,
     ];
@@ -544,6 +547,7 @@ impl SettingsField {
             Self::Elements => "elements",
             Self::SkinProtection => "skin_protection",
             Self::MatchBrightness => "match_brightness",
+            Self::SkinHold => "skin_hold",
             Self::Mode => "mode",
             Self::Opacity => "opacity",
         }
@@ -671,6 +675,7 @@ impl SettingsField {
                             | Self::Strength
                             | Self::SkinProtection
                             | Self::MatchBrightness
+                            | Self::SkinHold
                     )
             }
             NodeKind::Parallel => matches!(self, Self::Name | Self::Bypass | Self::Pos),
@@ -723,6 +728,7 @@ impl SettingsField {
             | Self::Elements
             | Self::SkinProtection
             | Self::MatchBrightness
+            | Self::SkinHold
             | Self::Mode
             | Self::Opacity
             | Self::Contrast
@@ -2621,6 +2627,7 @@ mod tests {
             F::Elements,
             F::SkinProtection,
             F::MatchBrightness,
+            F::SkinHold,
             F::BlurType,
             F::Soft,
             F::BlurLens,
@@ -2649,6 +2656,6 @@ mod tests {
             assert_eq!(back, f);
         }
         assert_eq!(F::BlurLens.name(), F::Lens.name());
-        assert_eq!(SettingsField::ALL.len(), 52);
+        assert_eq!(SettingsField::ALL.len(), 53);
     }
 }

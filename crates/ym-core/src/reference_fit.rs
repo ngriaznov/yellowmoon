@@ -102,6 +102,19 @@ pub fn apply_numbers(node: &mut ReferenceGradeNode, n: &Numbers) {
     };
 }
 
+/// The skin hold a fit of `node` on `photo` writes and judges with (`docs/34` section 7.1, *Skin hold*): 1 when Skin protection is on
+/// and the photo has a skin mask the fit can see (skin covers at least 2 % of the analysis picture, as for every element mask), else 0.
+/// A photo with no such mask has no weighting in the fit's candidates, so it is not written for the render either: what the fit
+/// judged is what is drawn.
+#[must_use]
+pub fn skin_hold_for(node: &ReferenceGradeNode, photo: &FitPhoto) -> f64 {
+    if node.skin_protection && photo.mask_ok[ym_color::hue::SKIN] {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// The chain's candidate renderer (`docs/34` section 2.2). It holds its own copy of the photo's chain (a candidate replaces the node
 /// in it), so each of the fit's two side-by-side searches has one of its own over the same [`FitPhoto`].
 pub struct ChainCandidates<'a> {
@@ -119,6 +132,7 @@ impl<'a> ChainCandidates<'a> {
         let mut base = node.clone();
         base.bypass = false;
         base.strength = 100.0;
+        base.skin_hold = skin_hold_for(node, photo);
         Self {
             photo,
             chain: photo.chain.clone(),
@@ -602,7 +616,7 @@ pub fn fit_node(
     held: &HeldReference,
     cancel: &CancelToken,
     progress: &mut (dyn FnMut(FitEvent) + Send),
-) -> Result<(FitResult, Vec<String>, Vec<ElementFound>, BrightnessMove), FitFailure> {
+) -> Result<FitRun, FitFailure> {
     let Some(base) = src.settings.nodes.reference_grade(node) else {
         return Err(FitFailure::NotReferenceGrade(node));
     };
@@ -655,6 +669,11 @@ pub fn fit_node(
         ),
     }
     .map_err(|e| FitFailure::Failed(e.to_string()))?;
+    // The candidates are rendered with the skin hold (`ChainCandidates::new`): P6 compares a skin object's colour move with the photo as
+    // it is and not with the frame's (`docs/34` section 5.10.2).
+    fixed
+        .structure
+        .set_skin_held(skin_hold_for(base, &photo) > 0.0);
     // EVALUATION ONLY: another weight of the structure term, to calibrate it (`docs/34` section 5.10.4).
     #[cfg(feature = "eval-scene")]
     if let Some(w) = renderer.eval_structure_weight() {
@@ -710,13 +729,41 @@ pub fn fit_node(
             });
         },
     )?;
-    Ok((result, notes, found, brightness))
+    let skin_hold = skin_hold_for(base, &photo);
+    Ok(FitRun {
+        result,
+        notes,
+        found,
+        brightness,
+        skin_hold,
+    })
+}
+
+/// What [`fit_node`] found: the fit, its notes, the elements found, Match brightness's move and the skin hold the fit judged with.
+pub struct FitRun {
+    /// The search's result.
+    pub result: FitResult,
+    /// The notes for the card.
+    pub notes: Vec<String>,
+    /// The six elements and their shares.
+    pub found: Vec<ElementFound>,
+    /// What Match brightness did.
+    pub brightness: BrightnessMove,
+    /// The skin hold the candidates were rendered with ([`skin_hold_for`]); the fit writes it unless the result is the identity.
+    pub skin_hold: f64,
 }
 
 /// The settings with the node's fitted fields set to a fit's numbers.
-fn with_numbers(settings: &DevelopSettings, node: u32, n: &Numbers) -> Option<DevelopSettings> {
+fn with_numbers(
+    settings: &DevelopSettings,
+    node: u32,
+    n: &Numbers,
+    skin_hold: f64,
+) -> Option<DevelopSettings> {
     let mut next = settings.clone();
-    apply_numbers(next.nodes.reference_grade_mut(node)?, n);
+    let node = next.nodes.reference_grade_mut(node)?;
+    apply_numbers(node, n);
+    node.skin_hold = skin_hold;
     Some(next)
 }
 
@@ -916,16 +963,23 @@ impl Core {
             .get(photo, node)
             .ok_or(FitFailure::NoReference)?;
         let src = PhotoSource::from_session(&self.session, photo)?;
-        let (result, mut notes, found, brightness) =
-            fit_node(&self.renderer, &src, node, &held, cancel, progress)?;
+        let FitRun {
+            result,
+            mut notes,
+            found,
+            brightness,
+            skin_hold,
+        } = fit_node(&self.renderer, &src, node, &held, cancel, progress)?;
+        // A fit that is the identity holds nothing; every other fit writes the hold it judged with.
+        let skin_hold = if result.identity { 0.0 } else { skin_hold };
         if cancel.is_cancelled() {
             return Err(FitFailure::Cancelled);
         }
-        let next = with_numbers(&src.settings, node, &result.numbers)
+        let next = with_numbers(&src.settings, node, &result.numbers, skin_hold)
             .ok_or(FitFailure::NotReferenceGrade(node))?;
         // One patch of the fitted fields, against what the photo holds now (a hand edit made while the fit ran stays).
         let now = self.session.view(photo)?.settings;
-        let patch_settings = with_numbers(&now, node, &result.numbers).unwrap_or(next);
+        let patch_settings = with_numbers(&now, node, &result.numbers, skin_hold).unwrap_or(next);
         let applied = SettingsPatch::between(&now, &patch_settings);
         let undo = SettingsPatch::between(&patch_settings, &now);
         self.update_settings(photo, &applied)?;

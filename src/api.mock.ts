@@ -1028,6 +1028,7 @@ function clampReferenceGrade(s: ReferenceGradeItem): ReferenceGradeItem {
     },
     strength: clamp(s.strength, 0, 100),
     match_brightness: clamp(s.match_brightness ?? 0, 0, 100),
+    ...(s.skin_hold ? { skin_hold: clamp(s.skin_hold, 0, 1) } : {}),
   };
 }
 
