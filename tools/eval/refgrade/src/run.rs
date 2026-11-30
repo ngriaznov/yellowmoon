@@ -663,6 +663,30 @@ pub fn run(opts: &RunOpts) -> Result<()> {
                         rec["inside"] =
                             crate::objects::object_record(&p0, &px, &eval.scene, &fit.result.terms);
                         rec["objective"] = json!(fit.result.total);
+                        // RG-25: the fit's numbers and every term of its objective, and how the skin's colour strength and the rest of the
+                        // frame's changed (mean Oklab chroma of the fit over the photo's), so a run can be compared bit for bit and the
+                        // skin read against the frame.
+                        rec["x"] = json!(fit.result.x.to_vec());
+                        rec["terms"] = json!(
+                            fit.result
+                                .terms
+                                .named()
+                                .into_iter()
+                                .collect::<std::collections::BTreeMap<_, _>>()
+                        );
+                        let chroma_ratio = |skin: bool| {
+                            let (mut a, mut b, mut n) = (0.0f64, 0.0f64, 0usize);
+                            for (i, (q0, q1)) in p0.iter().zip(&px).enumerate() {
+                                if eval.scene.skin[i] == skin {
+                                    a += q0.ok[0].hypot(q0.ok[1]);
+                                    b += q1.ok[0].hypot(q1.ok[1]);
+                                    n += 1;
+                                }
+                            }
+                            (n > 0 && a > 1e-9).then(|| b / a)
+                        };
+                        rec["skin_chroma_ratio"] = json!(chroma_ratio(true));
+                        rec["frame_chroma_ratio"] = json!(chroma_ratio(false));
                         rec["identity"] = json!(fit.result.identity);
                         rec["evals"] = json!(fit.result.evals);
                         rec["scene_seconds"] = json!(scene_seconds);
