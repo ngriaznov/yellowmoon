@@ -11314,6 +11314,7 @@ dependencies = [
 name = "ym-color"
 version = "0.2.5-beta.2"
 dependencies = [
+ "png 0.18.1",
  "proptest",
  "rayon",
  "serde",

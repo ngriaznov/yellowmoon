@@ -545,6 +545,7 @@ fn the_kind_has_its_names_and_a_field_belongs_to_the_kinds_that_have_it() {
             SettingsField::AllFaces,
             SettingsField::Faces,
             SettingsField::Protect,
+            SettingsField::Note,
         ]
     );
     assert_eq!(SettingsField::AllFaces.name(), "all");

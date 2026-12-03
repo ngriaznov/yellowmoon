@@ -18,7 +18,9 @@ use std::sync::{Arc, OnceLock};
 use ym_ml::eomt::{self, Eomt};
 use ym_ml::mediapipe::selfie::{self, SelfieNet, SelfieSegmenter};
 use ym_ml::model::MlError;
-use ym_ml::scene::{BUILT, GROUND, SKIN, SKY, SUBJECT, SceneBits, VEGETATION, WATER, make_scene};
+use ym_ml::scene::{
+    BUILT, GROUND, SKIN, SKY, SUBJECT, SceneBits, SceneParts, VEGETATION, WATER, make_scene_parts,
+};
 
 use super::RenderError;
 use super::resident::{Clock, ModelSlot, SlotError, Unload, Unloadable};
@@ -377,6 +379,25 @@ impl SceneModel {
         height: usize,
         cancel: &(dyn Fn() -> bool + Sync),
     ) -> Result<SceneBits, RenderError> {
+        self.parts_of(rgb, width, height, None, cancel)
+            .map(|p| p.scene)
+    }
+
+    /// [`SceneModel::scene_of`] with what the Reference Grade by a coding agent also reads (`docs/35` section 6.2): the hair, and the
+    /// person mask the skin and hair were taken in. `person`, when given, replaces the segmenter's `person` for the skin and the
+    /// hair (Apple Vision's People); the class elements and the subject are the segmenter's either way. A fake scene has no hair.
+    ///
+    /// # Errors
+    ///
+    /// As [`SceneModel::scene_of`].
+    pub(crate) fn parts_of(
+        &self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        person: Option<&[bool]>,
+        cancel: &(dyn Fn() -> bool + Sync),
+    ) -> Result<SceneParts, RenderError> {
         let failed = |text: &str| {
             RenderError::Mask(format!(
                 "The Elements can't be made: {}.",
@@ -399,7 +420,7 @@ impl SceneModel {
                     return Err(failed("the scene has the wrong size"));
                 }
                 // The fake draws bits only: its classes are read off them (as `ElementScene::class_at` does).
-                let classes = bits
+                let classes: Vec<u8> = bits
                     .iter()
                     .map(|&b| {
                         (0..5)
@@ -407,12 +428,21 @@ impl SceneModel {
                             .map_or(if b & SKIN != 0 { 7 } else { 0 }, |e| e as u8 + 1)
                     })
                     .collect();
-                Ok(SceneBits {
-                    width,
-                    height,
-                    bits,
-                    classes,
-                    skin_available: *skin,
+                let person = match person {
+                    Some(p) if p.len() == width * height => p.to_vec(),
+                    // A fake draws bits only: its person is its subject (a disc, with the skin on its upper half).
+                    _ => bits.iter().map(|&b| b & SUBJECT != 0).collect(),
+                };
+                Ok(SceneParts {
+                    scene: SceneBits {
+                        width,
+                        height,
+                        bits,
+                        classes,
+                        skin_available: *skin,
+                    },
+                    hair: vec![false; width * height],
+                    person,
                 })
             }
             Net::Network {
@@ -456,11 +486,21 @@ impl SceneModel {
                     None
                 };
                 let stopped = || cancel();
-                self.run(|| make_scene(&net, skin_net.as_deref(), rgb, width, height, &stopped))
-                    .map_err(|e| match e {
-                        MlError::Cancelled => RenderError::Cancelled,
-                        other => failed(&other.to_string()),
-                    })
+                self.run(|| {
+                    make_scene_parts(
+                        &net,
+                        skin_net.as_deref(),
+                        rgb,
+                        width,
+                        height,
+                        person,
+                        &stopped,
+                    )
+                })
+                .map_err(|e| match e {
+                    MlError::Cancelled => RenderError::Cancelled,
+                    other => failed(&other.to_string()),
+                })
             }
         }
     }

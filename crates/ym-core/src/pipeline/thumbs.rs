@@ -59,9 +59,9 @@ use super::frame::{
     render_view, sample_view_routed,
 };
 use super::geometry::Affine;
-use super::graph::{Job, RenderOptions, Renderer, face_source};
+use super::graph::{ComputeDevice, Job, RenderOptions, Renderer, face_source};
 use super::object::{OBJECT_PICTURE_PX, object_source};
-use super::viewport::ViewportState;
+use super::viewport::{MaskView, ViewportState};
 use crate::apple_auto::{AdvisorPicture, PICTURE_LONG_EDGE_PX};
 use crate::reference::{ReferenceError, ReferencePicture, SCENE_LONG_EDGE_PX};
 use crate::session::{PhotoId, PictureInput, PictureRenderer, ThumbnailInput, ThumbnailRenderer};
@@ -228,7 +228,7 @@ pub fn settings_ending_at(settings: &DevelopSettings, node: u32) -> DevelopSetti
 }
 
 /// [`settings_ending_at`] for any output port: the Output reads `from`.
-fn ending_at_output(settings: &DevelopSettings, from: NodeRef) -> DevelopSettings {
+pub(super) fn ending_at_output(settings: &DevelopSettings, from: NodeRef) -> DevelopSettings {
     let mut s = settings.clone();
     let into_output = NodeRef::picture(NodeId::Output);
     let link = NodeLink {
@@ -737,7 +737,29 @@ impl Renderer {
         long_edge: usize,
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
-        let mut job = Job::new(self, src, cancel)?.with_gpu_priority(Priority::Thumbnail);
+        self.whole_view(src, long_edge, None, false, cancel)
+            .map(|(picture, _)| picture)
+    }
+
+    /// [`Renderer::whole_picture`] with two more choices, for the Reference Grade by a coding agent (`docs/35` section 6.1): `mask`
+    /// makes the picture the mask view of a node (Mask only style: the code value is the mask), and `cpu` runs the request without the
+    /// graphics device this renderer has (the CPU reference path). The device the colour pass ran on comes back with the pixels.
+    pub(super) fn whole_view(
+        &self,
+        src: &PhotoSource,
+        long_edge: usize,
+        mask: Option<MaskView>,
+        cpu: bool,
+        cancel: &CancelToken,
+    ) -> Result<(AdvisorPicture, ComputeDevice), RenderError> {
+        let mut job = Job::new(self, src, cancel)?
+            .with_gpu_priority(Priority::Thumbnail)
+            .with_mask_view(mask);
+        if cpu {
+            let mut options = (*self.options()).clone();
+            options.gpu = None;
+            job = job.with_options(Arc::new(options));
+        }
         let image = job.final_size()?;
         let (width, height) = thumbnail_size(image, long_edge);
         let spec = ViewSpec {
@@ -757,7 +779,7 @@ impl Renderer {
             background: self.options().background,
             gpu_priority: Priority::Thumbnail,
             dither_origin: (0, 0),
-            // The model gets bytes in memory; this renderer has no device anyway.
+            // The model gets bytes in memory; a renderer without a device makes them on the CPU.
             output: FrameOutput::Host,
         };
         let frame = render_view(job, &spec)?;
@@ -767,7 +789,7 @@ impl Renderer {
             .for_each(|(d, s)| {
                 d.copy_from_slice(&s[..3]);
             });
-        Ok(AdvisorPicture { width, height, rgb })
+        Ok((AdvisorPicture { width, height, rgb }, frame.report.device))
     }
 
     /// The pictures the faces are looked for in and masked on ([`face_source`]): the Input's picture in the final frame, whole,

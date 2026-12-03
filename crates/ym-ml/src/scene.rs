@@ -188,15 +188,31 @@ pub fn subject_mask(elements: &[u8], width: usize, height: usize) -> Vec<bool> {
 /// first pixel (row by row). Iterative, so a large component cannot overflow the stack.
 #[must_use]
 pub fn components(mask: &[bool], width: usize, height: usize) -> Vec<(usize, [usize; 4])> {
-    let mut seen = vec![false; width * height];
-    let mut out = Vec::new();
+    label_components(mask, width, height).list
+}
+
+/// The components of a mask and the label of every pixel ([`label_components`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Components {
+    /// Each component's pixel count and box `[x0, y0, x1, y1]` (inclusive), in the order of their first pixel (row by row).
+    pub list: Vec<(usize, [usize; 4])>,
+    /// `width * height` labels: 0 for a pixel outside the mask, else 1 plus the component's place in [`Components::list`].
+    pub label: Vec<u32>,
+}
+
+/// [`components`] with the pixels of each: the label map of the 4-connected components of `mask`.
+#[must_use]
+pub fn label_components(mask: &[bool], width: usize, height: usize) -> Components {
+    let mut label = vec![0u32; width * height];
+    let mut list = Vec::new();
     for start in 0..width * height {
-        if !mask[start] || seen[start] {
+        if !mask[start] || label[start] != 0 {
             continue;
         }
+        let id = list.len() as u32 + 1;
         let (mut count, mut bb) = (0usize, [width, height, 0usize, 0usize]);
         let mut stack = vec![start];
-        seen[start] = true;
+        label[start] = id;
         while let Some(i) = stack.pop() {
             let (x, y) = (i % width, i / width);
             count += 1;
@@ -207,36 +223,49 @@ pub fn components(mask: &[bool], width: usize, height: usize) -> Vec<(usize, [us
                 (x, y.wrapping_sub(1)),
                 (x, y + 1),
             ] {
-                if nx < width && ny < height && mask[ny * width + nx] && !seen[ny * width + nx] {
-                    seen[ny * width + nx] = true;
+                if nx < width && ny < height && mask[ny * width + nx] && label[ny * width + nx] == 0
+                {
+                    label[ny * width + nx] = id;
                     stack.push(ny * width + nx);
                 }
             }
         }
-        out.push((count, bb));
+        list.push((count, bb));
     }
-    out
+    Components { list, label }
 }
 
-/// The skin of a picture (`docs/34` section 4b.3): `segment` gives the class probabilities of a square crop of the picture (the
+/// The pixels of a person's component: skin and hair as the Selfie network classes them ([`person_parts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonParts {
+    /// `BodySkin` and `FaceSkin` pixels of `person`.
+    pub skin: Vec<bool>,
+    /// `Hair` pixels of `person`.
+    pub hair: Vec<bool>,
+}
+
+/// The skin and the hair of a picture (`docs/34` section 4b.3): `segment` gives the class probabilities of a square crop of the picture (the
 /// network of MediaPipe's Selfie Multiclass on it); the result is the pixels of `person` that the crop of their component calls
 /// `BodySkin` or `FaceSkin`, where the class of a pixel is the one of the highest probability (the last of equals, as the POC took
 /// it). Nothing is looked for when `person` covers less than [`PERSON_MIN_SHARE`] of the picture, and a component that covers less
 /// than [`SKIN_COMPONENT_MIN_SHARE`] has no crop and no skin.
 ///
+/// Hair is the pixels of `person` whose class of the highest probability is `Hair`, from the same crops.
+///
 /// # Errors
 ///
 /// The error of `segment`, the first time it fails.
-pub fn skin_mask(
+pub fn person_parts(
     person: &[bool],
     width: usize,
     height: usize,
     segment: &dyn Fn(&Roi) -> Result<ClassMap>,
-) -> Result<Vec<bool>> {
+) -> Result<PersonParts> {
     let mut skin = vec![false; width * height];
+    let mut hair = vec![false; width * height];
     let n = (width * height) as f64;
     if n == 0.0 || (person.iter().filter(|&&p| p).count() as f64) / n < PERSON_MIN_SHARE {
-        return Ok(skin);
+        return Ok(PersonParts { skin, hair });
     }
     const CLASSES: [Class; 6] = [
         Class::Background,
@@ -271,10 +300,29 @@ pub fn skin_mask(
                     .into_iter()
                     .max_by(|a, b| map.prob(*a, u, v).total_cmp(&map.prob(*b, u, v)));
                 skin[i] = matches!(best, Some(Class::BodySkin | Class::FaceSkin));
+                hair[i] = matches!(best, Some(Class::Hair));
             }
         }
     }
-    Ok(skin)
+    Ok(PersonParts { skin, hair })
+}
+
+/// The skin of a picture (`docs/34` section 4b.3): `segment` gives the class probabilities of a square crop of the picture (the
+/// network of MediaPipe's Selfie Multiclass on it); the result is the pixels of `person` that the crop of their component calls
+/// `BodySkin` or `FaceSkin`, where the class of a pixel is the one of the highest probability (the last of equals, as the POC took
+/// it). Nothing is looked for when `person` covers less than [`PERSON_MIN_SHARE`] of the picture, and a component that covers less
+/// than [`SKIN_COMPONENT_MIN_SHARE`] has no crop and no skin.
+///
+/// # Errors
+///
+/// The error of `segment`, the first time it fails.
+pub fn skin_mask(
+    person: &[bool],
+    width: usize,
+    height: usize,
+    segment: &dyn Fn(&Roi) -> Result<ClassMap>,
+) -> Result<Vec<bool>> {
+    Ok(person_parts(person, width, height, segment)?.skin)
 }
 
 /// The scene of a label map on a `width x height` grid, from the picture `rgb` of that grid (8 bits, rows top to bottom, three bytes
@@ -291,31 +339,79 @@ pub fn scene_from_labels(
     height: usize,
     selfie: Option<&SelfieSegmenter>,
 ) -> Result<SceneBits> {
+    Ok(parts_from_labels(labels, rgb, width, height, selfie, None)?.scene)
+}
+
+/// A scene with what the Reference Grade by a coding agent also needs (`docs/35` section 6.2): hair, and the person mask the skin and
+/// hair were looked for in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneParts {
+    /// The scene: the five class elements, the subject and skin, as [`scene_from_labels`] makes it.
+    pub scene: SceneBits,
+    /// `Hair` pixels of the person, `width * height` (empty of true when the Selfie weights were not there).
+    pub hair: Vec<bool>,
+    /// The person mask the skin and hair were taken in: the segmenter's `person`, or the one handed in.
+    pub person: Vec<bool>,
+}
+
+/// [`scene_from_labels`] with the hair and the person mask. `person` replaces the segmenter's `person` for the skin and the hair
+/// (Apple Vision's People on a Mac); the five class elements and the subject are the segmenter's either way. With `None` the
+/// scene is the one [`scene_from_labels`] makes, bit for bit.
+///
+/// # Errors
+///
+/// As [`scene_from_labels`]; [`MlError::Shape`] too when `person` is not `width * height`.
+pub fn parts_from_labels(
+    labels: &LabelMap,
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    selfie: Option<&SelfieSegmenter>,
+    person: Option<&[bool]>,
+) -> Result<SceneParts> {
     let src = Rgb8::new(width, height, rgb)?;
     let grid = labels.resized_nearest(width, height);
     let mut bits = class_bits(&grid);
     let elements = grid.elements();
     let subject = subject_mask(&elements, width, height);
-    let skin = match selfie {
-        Some(seg) => skin_mask(&person_mask(&grid), width, height, &|roi| {
+    let person = match person {
+        Some(p) if p.len() == width * height => p.to_vec(),
+        Some(p) => {
+            return Err(MlError::Shape(format!(
+                "the person mask holds {} pixels, {} expected ({width} x {height})",
+                p.len(),
+                width * height
+            )));
+        }
+        None => person_mask(&grid),
+    };
+    let parts = match selfie {
+        Some(seg) => person_parts(&person, width, height, &|roi| {
             seg.segment(&src as &dyn PixelSource, roi, Resample::Box)
         })?,
-        None => vec![false; width * height],
+        None => PersonParts {
+            skin: vec![false; width * height],
+            hair: vec![false; width * height],
+        },
     };
     for (i, b) in bits.iter_mut().enumerate() {
         if subject[i] {
             *b |= SUBJECT;
         }
-        if skin[i] {
+        if parts.skin[i] {
             *b |= SKIN;
         }
     }
-    Ok(SceneBits {
-        width,
-        height,
-        bits,
-        classes: elements,
-        skin_available: selfie.is_some(),
+    Ok(SceneParts {
+        scene: SceneBits {
+            width,
+            height,
+            bits,
+            classes: elements,
+            skin_available: selfie.is_some(),
+        },
+        hair: parts.hair,
+        person,
     })
 }
 
@@ -338,6 +434,27 @@ pub fn make_scene(
         return Err(MlError::Cancelled);
     }
     scene_from_labels(&labels, rgb, width, height, selfie)
+}
+
+/// [`make_scene`] with the hair and the person mask ([`parts_from_labels`]).
+///
+/// # Errors
+///
+/// As [`make_scene`].
+pub fn make_scene_parts(
+    eomt: &Eomt,
+    selfie: Option<&SelfieSegmenter>,
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    person: Option<&[bool]>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<SceneParts> {
+    let labels = eomt.segment_with(rgb, width, height, cancel)?;
+    if cancel() {
+        return Err(MlError::Cancelled);
+    }
+    parts_from_labels(&labels, rgb, width, height, selfie, person)
 }
 
 #[cfg(test)]

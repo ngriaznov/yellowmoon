@@ -23,6 +23,8 @@ proptest.workspace = true
 # JPEG decoder for the auto-exposure gate's embedded-JPEG comparison tests (licence MIT OR Apache-2.0 OR Zlib;
 # already in the build through ym-export's tests). Tests only.
 zune-jpeg = "0.5"
+# PNG decoder for the grade-check fixtures (tests/grade_check.rs). MIT OR Apache-2.0, already in the workspace.
+png.workspace = true
 
 # Plain timing harness (no criterion): `cargo bench -p ym-color --bench color_cpu`.
 [[bench]]
