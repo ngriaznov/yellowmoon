@@ -25,6 +25,7 @@ pub mod encode;
 pub mod exposure;
 pub mod gamut;
 pub mod grade;
+pub mod grade_check;
 pub mod icc;
 pub mod illum;
 pub mod letterbox;

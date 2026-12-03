@@ -1,0 +1,85 @@
+{
+ "regions": [
+  {
+   "name": "sky",
+   "render": {
+    "mask": "mask_sky.png"
+   },
+   "reference": {
+    "mask": "mask_ref_sky.png"
+   }
+  },
+  {
+   "name": "skin",
+   "render": {
+    "mask": "mask_skin.png"
+   },
+   "reference": {
+    "mask": "mask_ref_skin.png"
+   }
+  },
+  {
+   "name": "garment",
+   "pair": "palette",
+   "render": {
+    "mask": "mask_garment.png"
+   },
+   "reference": {
+    "mask": "mask_ref_shirt.png"
+   }
+  },
+  {
+   "name": "ground",
+   "render": {
+    "mask": "mask_ground.png"
+   },
+   "reference": {
+    "frame": true,
+    "tone": "shadows",
+    "hue": "orange"
+   }
+  },
+  {
+   "name": "wall box",
+   "render": {
+    "box": [
+     0.0,
+     0.45,
+     0.3,
+     0.7
+    ]
+   },
+   "reference": {
+    "box": [
+     0.8,
+     0.4,
+     1.0,
+     0.75
+    ]
+   }
+  },
+  {
+   "name": "tiny",
+   "render": {
+    "mask": "mask_tiny.png"
+   },
+   "reference": {
+    "box": [
+     0.0,
+     0.4,
+     0.2,
+     0.8
+    ]
+   }
+  },
+  {
+   "name": "missing",
+   "render": {
+    "mask": "mask_missing.png"
+   },
+   "reference": {
+    "mask": "mask_ref_sky.png"
+   }
+  }
+ ]
+}
