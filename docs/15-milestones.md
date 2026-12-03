@@ -573,7 +573,7 @@ Goal: the **Reference Grade** node of `docs/35`: a container node whose inner gr
 
 Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the spec · **AG-02** mock-ups · **AG-03** removing the numeric node · **AG-04** the container in the core · **AG-05** the view inside · **AG-06** pictures and measurement · **AG-07** the catalogue, brief and tables · **AG-08** the round request · **AG-09** the grade service · **AG-10** the panel · **AG-11** `ym grade` · **AG-12** evaluation, speed and finish. **[HUMAN]** AG-H1 answer `docs/35` §15 · AG-H2 review the mock-ups · AG-H3 try a build on a Mac with your own Claude Code or `agy` · AG-H4 the look on your photos.
 
-**AG-01 · The spec.** `docs/35`, this milestone, `docs/STATUS.md`. No product code. *Done when:* the owner has answered §15 (AG-H1) and the answers are written into the spec. **Written 2026-12-03 (branch `ag-01-spec`); waiting on AG-H1.**
+**AG-01 · The spec.** `docs/35`, this milestone, `docs/STATUS.md`. No product code. *Done when:* the owner has answered §15 (AG-H1) and the answers are written into the spec. **Done 2026-12-03 (branch `ag-01-spec`): the owner took every recommended answer (`docs/35` §15.1); questions 10 and 11 stay open.**
 
 **AG-02 · Mock-ups** (AG-01). `design/agent-grade/` from the app's DOM and CSS, as `design/blur/`: the states of `docs/35` §17. *Done when:* the owner approves them (AG-H2).
 

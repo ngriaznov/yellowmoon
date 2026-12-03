@@ -2,7 +2,7 @@
 
 Reference Grade is a node that matches the photo to a reference picture the way a colourist would, by building a small graph of ordinary Yellowmoon nodes inside itself. The person's own coding agent (Claude Code or Antigravity's `agy`, `docs/22`) does the building: Yellowmoon shows it the photo, the reference, its renders, pictures of its masks and measured tables, and the agent answers with the nodes, their masks and their settings, round after round, until it decides the grade is done. The result is not a black box: the node is a container that the person can **open**, to see every node the agent made, what each one does and why, and change any of them. It replaces the numeric Reference Grade of `docs/34` (the owner, 2026-12-01).
 
-**Status: planned (AG-01, 2026-12-03). Nothing is built. The owner's questions are in §15.** The proof of concept and the rules this spec builds on are in `research/rg-agent-2026-12-01.md` and `research/rg-agent/`; models that might help were researched in `research/reports/Colour grading models for agent RG.md` (none ships; §1.2).
+**Status: planned (AG-01, 2026-12-03); the owner took every recommended answer the same day (AG-H1, "Go with recommendations, make the mock-ups"; §15.1). Open: question 10 (skin under a near-colourless look, which had no recommendation) and question 11 (the version). Nothing is built; the mock-ups are AG-02.** The proof of concept and the rules this spec builds on are in `research/rg-agent-2026-12-01.md` and `research/rg-agent/`; models that might help were researched in `research/reports/Colour grading models for agent RG.md` (none ships; §1.2).
 
 **In short.**
 
@@ -372,6 +372,10 @@ Each has a recommended answer; the spec is written to it.
 9. **Strength** on the container, default 100 %. *Recommended: yes.*
 10. **Skin under a near-colourless look** (open since 2026-12-01, `docs/STATUS.md`): keep a natural minimum of skin colour, or follow the reference fully? The brief needs the answer.
 11. **The version** that ships it is yours (the 0.2.5 betas carry the numeric node, which leaves first).
+
+### 15.1 Answered (AG-H1, 2026-12-03)
+
+The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take the recommended answer, as the spec is written: going inside now and in place later; editing inside, with Grade again keeping the person's edits; no model passed, with the notice for a Haiku-class model; the structure pass and six rounds, 5 minutes per request and 20 per grade; the agent chosen in Auto grading; the separate consent of §7.5; old beta nodes removed on reading with the notice; `ym grade` in this milestone; Strength at 100 % by default. **Still open:** question 10 (no recommendation was given; the brief of AG-07 needs it) and question 11 (the version).
 
 ## 16. Decisions made while writing
 
