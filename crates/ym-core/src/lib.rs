@@ -27,6 +27,7 @@
 
 #![warn(missing_docs)]
 
+pub mod agent_grade;
 pub mod album;
 pub mod app;
 pub mod apple_auto;
