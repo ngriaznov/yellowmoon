@@ -1,17 +1,16 @@
-# RG-08 (docs/34 section 7.3, docs/17 section 11a): the `diag-alf` gate for the Reference Grade node's kernel change. The rule of
-# docs/STATUS.md (2026-11-20 and 2026-11-21, the llvmpipe miscompiles on AMD Zen 4 and 5) says a change to `node_apply` or `run_nodes`
-# in color.wgsl must pass this workflow before a release. RG-08 changed `node_apply`'s signature (one more argument, `rpix`) and put an
-# early return below its N_SKIP return (variant H1: a node with N_HUE or N_ELEM returns from `rg_apply`); the body below is main's.
-# Each of the eight jobs (they land on the four CPU types: AMD EPYC 9V74 and 9V45, EPYC 7763, Xeon Platinum 8573C) prints its CPU,
-# builds the test binaries gpu_alf_look, gpu_masks, gpu_chain, gpu_uniform and gpu_reference_grade at MAIN_REV (main) and at RG_REV (the
-# RG-08 commit) and runs each three times. gpu_reference_grade does not exist at main (that cell reads "nobuild"). The gate is 0 failures of
-# every test on every runner, reported in docs/STATUS.md. Edit the two revisions below, push the branch `diag-alf-rg08` or dispatch the
-# workflow from it (Actions > Diag alf RG-08 > Run workflow, branch diag-alf-rg08).
-name: Diag alf RG-08
+# AG-03 (docs/35 section 12, docs/17 section 11a): the `diag-alf` gate for the colour kernel after the numeric Reference Grade is
+# removed. The rule of docs/STATUS.md (2026-11-20 and 2026-11-21, the llvmpipe miscompiles on AMD Zen 4 and 5) says a change to
+# `node_apply` or `run_nodes` in color.wgsl must pass this workflow before a release. AG-03 takes the RG-08 additions out of
+# `node_apply` (its `rpix` argument and the hue and element block), so the kernel is the one of before RG-08 again.
+# Each of the eight jobs (they land on the CPU types AMD EPYC 9V74 and 9V45, EPYC 7763, Xeon Platinum 8573C) prints its CPU,
+# builds the test binaries gpu_alf_look, gpu_masks, gpu_chain and gpu_uniform at MAIN_REV (main) and at AG_REV (the AG-03 commit)
+# and runs each three times. The gate is 0 failures of every test on every runner, reported in docs/STATUS.md. This branch is a
+# diagnostic branch only and is never merged.
+name: Diag alf AG-03
 
 on:
   push:
-    branches: [diag-alf-rg08]
+    branches: [diag-alf-ag03]
   workflow_dispatch:
 
 permissions:
@@ -31,8 +30,8 @@ jobs:
         index: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       YM_REQUIRE_GPU: "1"
-      MAIN_REV: 87bf9afe155e29589ac74057842e4420b34015f2
-      RG_REV: 9e3d1f229750cdc0051e9bb7bd8d87c39a3005c0
+      MAIN_REV: ddd11e71ec3eee6accbd9d1c43434122396a45a7
+      AG_REV: ed11a1ee5f48d5a2dd97b1dca501419df7a7d1a4
       WGPU_BACKEND: vulkan
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +55,7 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Build the test binaries at main and at the RG-08 commit
+      - name: Build the test binaries at main and at the AG-03 commit
         run: |
           set +e
           root="$PWD"
@@ -97,24 +96,21 @@ jobs:
               fi
             fi
             ( cd "$dir" && rustup toolchain install > "$root/bins/$name.toolchain.log" 2>&1
-              extra=""; [ "$name" = main ] || extra="--test gpu_reference_grade"
-              cargo test --release -p ym-gpu --test gpu_alf_look --test gpu_masks --test gpu_chain --test gpu_uniform $extra --no-run --message-format=json \
+                            cargo test --release -p ym-gpu --test gpu_alf_look --test gpu_masks --test gpu_chain --test gpu_uniform --no-run --message-format=json \
                 > "$root/bins/$name.build.json" 2> "$root/bins/$name.build.log"
               echo "cargo exit: $?" >> "$root/bins/$name.build.log" )
             python3 -I "$RUNNER_TEMP/cargo_json.py" errors < "$root/bins/$name.build.json" > "$root/bins/$name.errors.log"
-            for t in gpu_alf_look gpu_masks gpu_chain gpu_uniform gpu_reference_grade; do
+            for t in gpu_alf_look gpu_masks gpu_chain gpu_uniform; do
               bin=$(python3 -I "$RUNNER_TEMP/cargo_json.py" exe "$t" < "$root/bins/$name.build.json" | tail -n 1)
               if [ -n "$bin" ] && [ -f "$bin" ]; then
                 cp "$bin" "$root/bins/$name-$t" && chmod +x "$root/bins/$name-$t"
-              elif [ "$name" = main ] && [ "$t" = gpu_reference_grade ]; then
-                :
               else
                 fail "$name" "no $t executable in cargo JSON"
               fi
             done
           }
           build main "$MAIN_REV"
-          build rg08 "$RG_REV"
+          build ag03 "$AG_REV"
           ls -l "$root/bins"
       - name: Run the binaries
         run: |
@@ -146,9 +142,9 @@ jobs:
           touch "$out/failing-tests.txt"
           cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)
           line="CPU $cpu"
-          for name in main rg08; do
+          for name in main ag03; do
             line="$line | $name:"
-            for t in gpu_alf_look gpu_masks gpu_chain gpu_uniform gpu_reference_grade; do
+            for t in gpu_alf_look gpu_masks gpu_chain gpu_uniform; do
               r=$(runs $name $t "")
               line="$line $t $r"
             done
