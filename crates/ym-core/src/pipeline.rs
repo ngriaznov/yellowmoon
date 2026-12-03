@@ -50,6 +50,8 @@ pub mod depth;
 pub mod faces;
 pub mod frame;
 pub mod geometry;
+pub mod grade_elements;
+pub mod grade_pictures;
 pub mod graph;
 pub mod object;
 pub mod raw;
@@ -76,6 +78,14 @@ pub use frame::level::{
 pub use frame::{
     ChromaSample, ChromaTap, DeviceFrame, FitFrame, FrameOptions, FrameOutput, FullImage,
     FullRequest, FullTarget, PixelSample, PixelWindow, RenderedFrame, ViewportFrame,
+};
+pub use grade_elements::{
+    ELEMENT_MIN_SHARE, ElementSources, ElementsFound, PeopleSource, PersonBox,
+};
+pub use grade_pictures::{
+    CROP_GROWTH, CROP_RENDER_PX, GRADE_PICTURE_PX, GradePicture, MASK_PICTURE_PX, MAX_CROPS,
+    MAX_MASK_PICTURES, MaskPicture, NodePath, PersonCrop, before_source, grown_box,
+    inner_nodes_with_masks,
 };
 pub use graph::{
     ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,
