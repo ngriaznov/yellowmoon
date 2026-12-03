@@ -93,6 +93,12 @@ pub struct Preferences {
     /// (`docs/22` section 10.2). Both false by default; saved together with the choice that needs
     /// it, and a patch cannot choose a cloud provider without it.
     pub auto_consent: AutoConsent,
+    /// Whether the person agreed to Reference Grade sending its pictures through Claude Code and
+    /// through Antigravity (`docs/35` section 7.5): a separate, one-time consent for each program,
+    /// asked on the first Grade, because a grade sends the reference and several pictures a round.
+    /// Both false by default; an older file without the key reads as both false. Nothing else reads
+    /// or writes it: the grade service asks it before a round (AG-09), the panel saves it (AG-10).
+    pub grade_consent: AutoConsent,
     /// "Instructions" for the Auto grading (`docs/19` section 2, one text for every provider,
     /// `docs/22` D1): the person's own instructions for the model, at most
     /// [`crate::apple_auto::INSTRUCTIONS_MAX_CHARS`] characters; `""` (absent, empty or only
@@ -116,6 +122,7 @@ impl Default for Preferences {
             last_used_folders: LastUsedFolders::default(),
             auto_provider: AutoProvider::Apple,
             auto_consent: AutoConsent::default(),
+            grade_consent: AutoConsent::default(),
             apple_auto_instructions: String::new(),
             single_key_shortcuts: true,
         }
@@ -153,6 +160,9 @@ pub struct PreferencesPatch {
     /// Replaces the whole `auto_consent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_consent: Option<AutoConsent>,
+    /// Replaces the whole `grade_consent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grade_consent: Option<AutoConsent>,
     /// Replaces `apple_auto_instructions` (`""` or the default text: the default). Checked by
     /// [`PreferencesPatch::check`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,6 +199,9 @@ impl PreferencesPatch {
         }
         if let Some(v) = self.auto_consent {
             prefs.auto_consent = v;
+        }
+        if let Some(v) = self.grade_consent {
+            prefs.grade_consent = v;
         }
         if let Some(v) = &self.apple_auto_instructions {
             prefs.apple_auto_instructions = own_instructions(v);
@@ -368,15 +381,15 @@ where
     Some(serde_json::from_value(Value::Object(merged)).unwrap_or_default())
 }
 
-/// Reads `auto_consent` (`docs/22` section 10.1): a missing key is false, keys of other names are
+/// Reads `auto_consent` or `grade_consent` (`docs/22` section 10.1, `docs/35` section 7.5), `key` being
+/// the name that is reported: a missing key is false, keys of other names are
 /// dropped, a value that is not a boolean is false with a warning, and a value that is not an object
 /// is all false with a warning.
-fn parse_consent(value: Value, warnings: &mut Vec<String>) -> AutoConsent {
+fn parse_consent(key: &str, value: Value, warnings: &mut Vec<String>) -> AutoConsent {
     let Value::Object(fields) = value else {
-        warnings.push(
-            "Preference \"auto_consent\" is not a group of settings, so no consent is used."
-                .to_owned(),
-        );
+        warnings.push(format!(
+            "Preference \"{key}\" is not a group of settings, so no consent is used."
+        ));
         return AutoConsent::default();
     };
     let mut read = |name: &str| match fields.get(name) {
@@ -384,7 +397,7 @@ fn parse_consent(value: Value, warnings: &mut Vec<String>) -> AutoConsent {
         Some(Value::Bool(b)) => *b,
         Some(_) => {
             warnings.push(format!(
-                "Preference \"auto_consent.{name}\" has a value that can't be used, so its default is used."
+                "Preference \"{key}.{name}\" has a value that can't be used, so its default is used."
             ));
             false
         }
@@ -470,7 +483,10 @@ pub fn parse(text: &str) -> ParsedPreferences {
         }
     };
     if let Some(v) = map.remove("auto_consent") {
-        p.auto_consent = parse_consent(v, &mut warnings);
+        p.auto_consent = parse_consent("auto_consent", v, &mut warnings);
+    }
+    if let Some(v) = map.remove("grade_consent") {
+        p.grade_consent = parse_consent("grade_consent", v, &mut warnings);
     }
     if let Some(v) = take::<String>(&mut map, "apple_auto_instructions", &mut warnings) {
         // Longer than the model takes (a file edited by hand): the default, with a warning.
@@ -838,6 +854,79 @@ mod tests {
         assert!(kept.warnings.is_empty());
     }
 
+    /// `grade_consent` (`docs/35` section 7.5) is its own key beside `auto_consent`: it reads as the
+    /// same forgiving group, a file without it is both false, a patch replaces it whole and
+    /// touches nothing else, and it never gives Auto grading a consent.
+    #[test]
+    fn grade_consent_is_its_own_key_with_a_default_of_none() {
+        let both = AutoConsent {
+            claude: true,
+            agy: true,
+        };
+        // An older file has no key: both false, no warning.
+        let old = parse(r#"{ "auto_consent": { "claude": true, "agy": true } }"#);
+        assert_eq!(old.preferences.grade_consent, AutoConsent::default());
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert_eq!(Preferences::default().grade_consent, AutoConsent::default());
+        // The two consents are read apart.
+        let apart = parse(
+            r#"{ "auto_consent": { "claude": true }, "grade_consent": { "agy": true, "gemini": true } }"#,
+        );
+        assert_eq!(
+            apart.preferences.auto_consent,
+            AutoConsent {
+                claude: true,
+                agy: false
+            }
+        );
+        assert_eq!(
+            apart.preferences.grade_consent,
+            AutoConsent {
+                claude: false,
+                agy: true
+            }
+        );
+        assert!(apart.warnings.is_empty(), "{:?}", apart.warnings);
+        // Forgiving as `auto_consent` is, and the warning names this key.
+        let odd = parse(r#"{ "grade_consent": { "claude": "yes", "agy": true } }"#);
+        assert_eq!(
+            odd.preferences.grade_consent,
+            AutoConsent {
+                claude: false,
+                agy: true
+            }
+        );
+        assert!(
+            odd.warnings[0].contains("grade_consent.claude"),
+            "{:?}",
+            odd.warnings
+        );
+        let not_a_group = parse(r#"{ "grade_consent": 3 }"#);
+        assert_eq!(
+            not_a_group.preferences.grade_consent,
+            AutoConsent::default()
+        );
+        assert!(not_a_group.warnings[0].contains("\"grade_consent\""));
+        // A patch replaces it whole; Auto's consent is untouched, so choosing a cloud provider for
+        // Auto grading is still refused on the grade consent alone.
+        let mut prefs = Preferences::default();
+        let patch = PreferencesPatch {
+            grade_consent: Some(both),
+            ..PreferencesPatch::default()
+        };
+        assert!(patch.apply(&mut prefs));
+        assert_eq!(prefs.grade_consent, both);
+        assert_eq!(prefs.auto_consent, AutoConsent::default());
+        let choose = PreferencesPatch {
+            auto_provider: Some(AutoProvider::Claude),
+            ..PreferencesPatch::default()
+        };
+        assert!(choose.check_against(&prefs).is_err());
+        // It round-trips through the JSON the file holds.
+        let text = serde_json::to_string(&prefs).unwrap();
+        assert_eq!(parse(&text).preferences.grade_consent, both);
+    }
+
     #[test]
     fn a_patch_cannot_choose_a_cloud_provider_without_its_consent() {
         let dir = tempfile::tempdir().unwrap();
@@ -1024,6 +1113,7 @@ mod tests {
                 "last_used_folders": { "open": null, "export": null, "looks_import": null },
                 "auto_provider": "apple",
                 "auto_consent": { "claude": false, "agy": false },
+                "grade_consent": { "claude": false, "agy": false },
                 "apple_auto_instructions": "",
                 "single_key_shortcuts": true
             })

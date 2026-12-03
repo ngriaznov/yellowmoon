@@ -2112,6 +2112,11 @@ export interface Preferences {
   /** Whether the person agreed to send photos through Claude Code and through Antigravity (`docs/22` section 10.2). */
   auto_consent: AutoConsent;
   /**
+   * Whether the person agreed to Reference Grade sending its pictures through Claude Code and through Antigravity (`docs/35` section 7.5):
+   * a consent of its own for each program, asked on the first Grade. Both false by default.
+   */
+  grade_consent: AutoConsent;
+  /**
    * Instructions for the grading model (`docs/19` section 2, `docs/22` D1): the person's own instructions, at most 2000 characters, one
    * text for every provider; "" (the default) means `AutoStatus.default_instructions`.
    */
