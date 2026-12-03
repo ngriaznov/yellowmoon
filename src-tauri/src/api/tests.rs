@@ -5038,8 +5038,22 @@ fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
         (String(x), String(y)) => x == y,
         (Array(x), Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_json(p, q)),
         (Object(x), Object(y)) => {
-            x.len() == y.len()
+            // The core writes `note` and `summary` only when they are not empty (`docs/35` section 2.1); the wire types always have
+            // them (specta cannot say "omitted when empty"), so an empty text on one side and no key on the other are the same.
+            let kept = |m: &serde_json::Map<std::string::String, serde_json::Value>| {
+                m.iter()
+                    .filter(|(k, v)| {
+                        !(matches!(k.as_str(), "note" | "summary")
+                            && **v == String(std::string::String::new()))
+                    })
+                    .count()
+            };
+            kept(x) == kept(y)
                 && x.iter()
+                    .filter(|(k, v)| {
+                        !(matches!(k.as_str(), "note" | "summary")
+                            && **v == String(std::string::String::new()))
+                    })
                     .all(|(k, v)| y.get(k).is_some_and(|w| same_json(v, w)))
         }
         _ => false,
