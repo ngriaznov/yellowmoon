@@ -1,0 +1,409 @@
+# 35 · Reference Grade by a coding agent
+
+Reference Grade is a node that matches the photo to a reference picture the way a colourist would, by building a small graph of ordinary Yellowmoon nodes inside itself. The person's own coding agent (Claude Code or Antigravity's `agy`, `docs/22`) does the building: Yellowmoon shows it the photo, the reference, its renders, pictures of its masks and measured tables, and the agent answers with the nodes, their masks and their settings, round after round, until it decides the grade is done. The result is not a black box: the node is a container that the person can **open**, to see every node the agent made, what each one does and why, and change any of them. It replaces the numeric Reference Grade of `docs/34` (the owner, 2026-12-01).
+
+**Status: planned (AG-01, 2026-12-03). Nothing is built. The owner's questions are in §15.** The proof of concept and the rules this spec builds on are in `research/rg-agent-2026-12-01.md` and `research/rg-agent/`; models that might help were researched in `research/reports/Colour grading models for agent RG.md` (none ships; §1.2).
+
+**In short.**
+
+- **A container node** (§2). A new kind, `agent_grade`, shown as **Reference Grade**. It holds its own inner graph (Input, ordinary numbered nodes with their masks and links, Output) in the same JSON shape as the photo's graph. It has a Strength and the usual Bypass. In the photo's graph it is one card.
+- **The core renders it by inlining** (§3): at plan time the inner nodes are put in the container's place, so they render exactly as the same nodes placed in the graph by hand. Nothing new runs on the GPU; app and `ym` stay byte-identical.
+- **Seeing what was generated** (§4). Double-click the card, press Enter, or click **Show nodes** to go inside. The node view then shows the inner graph with a breadcrumb (*Graph › Reference Grade*), every inner node with its thumbnail, its name and the agent's one-line reason, its panel and its mask. Esc or the breadcrumb goes back. The person may change anything inside. **Ungroup** turns the inner nodes into ordinary nodes of the photo's graph.
+- **The grade** (§5) runs in rounds: a structure pass, then up to six rounds. Each round Yellowmoon renders, measures and asks; the agent answers the whole inner graph, a note per node and whether it is done. Yellowmoon validates every answer. An error, a timeout or a bad answer puts back the last good inner graph and says what went wrong (the owner's rule). The whole grade is one undo step; the rounds stay in a list for the session, and any round can be put back.
+- **Yellowmoon measures, the agent decides** (§6): renders on the GPU when there is one, mask pictures, crops of every person, a gap table per element against the reference and a shading check, all in Rust. The node catalogue the agent reads is **generated from the settings schema at run time**, so new node kinds need no change here.
+- **Providers** (§7): only Claude Code and `agy`, only when one is chosen in Preferences › Auto grading, with its own one-time consent. Each round is one fresh run of the person's program; Yellowmoon opens no connection (rule 7). The program's default model is used (the owner, 2026-12-01).
+- **The reference** is chosen as in `docs/34` (an image file or a photo in the strip) and is **never stored** (§9).
+- **`ym`** renders documents with the node like any other and gets `ym grade` to run a grade from the command line (§10).
+- **The numeric Reference Grade leaves** (§12): its fit, hue curves, element grades, kernel row, network file, tabs, CLI flags and golden entry. Its reference reading, its segmenter and its colour measures stay and are reused.
+
+## 1. What it does
+
+### 1.1 The owner's decisions (2026-12-01 and 2026-12-03)
+
+| Decision | Where it lands |
+|---|---|
+| Reference Grade uses the coding agent chosen for Auto grading; only Claude Code and `agy`; none chosen, no Reference Grade | §2.5, §7 |
+| The node holds a subgraph of ordinary Yellowmoon nodes, a "mini Yellowmoon" | §2 |
+| A first pass decides the structure; editing follows; the panel reports progress | §5.1, §8 |
+| When done, the node can be opened or expanded to see the generated graph ("It needs to be expandable so users can navigate inside to see what was actually generated", 2026-12-03) | §4 |
+| The default model of each agent; the model decides when it is done | §5.5, §7.4 |
+| An error reverts to the previous subgraph and shows the error | §5.4 |
+| The node catalogue is metadata, so new node kinds work without changing the node | §6.5 |
+| Renders prefer the GPU | §6.1 |
+| Drop the numeric Reference Grade of the betas altogether; build on 0.2.4 | §12 |
+| Haiku-class models are not used ("we don't be using haiku") | §7.4 |
+
+### 1.2 What it reuses, and what it does not
+
+- **From `docs/22`:** program discovery, version and sign-in checks, the process runner (process groups, job objects, the environment profile, temp folders, redaction, cancel), the fakes `ym-fake-claude` and `ym-fake-agy`, the consent pattern and the rule-7 test. New: a multi-picture **round request** (§7.1); today's request is one picture in, fixed Auto fields out.
+- **From `docs/34`:** reading a reference (file types, ICC, black bars, sizes; `crates/ym-core/src/reference.rs`), a strip photo as a reference (`Renderer::reference_snapshot`), the chooser UI (Image file… and Photo in the strip), the fit's progress and cancel plumbing as a pattern, the EoMT segmenter (`crates/ym-ml/src/eomt/`) as the element finder for measuring, and the CIELAB measures of `crates/ym-color/src/refgrade/measure.rs`.
+- **From `docs/23`:** the graph, its patches and checks, `Stop::Picture` and `Stop::Mask` (`crates/ym-color/src/plan.rs`), node thumbnails (`Renderer::node_thumbnails`), the mask view.
+- **From the proof of concept:** the agent's brief, the catalogue additions, the control-strength table, the hue map, the gap and shading tables (`research/rg-agent/`), rewritten for the product (§6). The Python tools never ship (rule 6).
+- **No outside model.** The research of 2026-12-02 found no grading model that can ship (licences, sizes, display-referred training); none is used.
+
+### 1.3 Not in this version
+
+Showing the inner nodes inline in the photo's graph (an "expand in place" frame; §4.8). Containers inside containers. Masks on the container itself. A relight node (the agent must not reshape light on people; it waits for that node). Grading several photos at once. A memory of the person's corrections across photos (rule 4). Apple Intelligence as the grader (one picture, 30 s, fixed fields; `docs/19`).
+
+## 2. The node: a container
+
+### 2.1 Format
+
+```json
+{
+  "id": 4, "kind": "agent_grade", "name": "Reference Grade", "bypass": false, "pos": [3, 0],
+  "strength": 1,
+  "summary": "A warm, low-key look with crushed blacks and muted greens; faces kept warm.",
+  "graph": {
+    "items": [
+      { "id": "input" },
+      { "id": 1, "kind": "corrector", "name": "Global look", "note": "Warm the frame and lower its key to the reference's.", "trim": { "exposure_ev": -0.6, "temperature": 40 } },
+      { "id": 2, "kind": "corrector", "name": "People", "note": "Keep both faces warm and a little lighter than the frame.", "trim": { "exposure_ev": 0.2 },
+        "masks": { "items": [ { "kind": "object", "box": [0.12, 0.10, 0.40, 1.0], "points": [[0.2, 0.15, true]], "feather": 0.01, "refine": 0.6 } ] } },
+      { "id": "output" }
+    ],
+    "links": [
+      { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+      { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+      { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } }
+    ]
+  }
+}
+```
+
+- `strength`: 0 to 1, default 1. The container's result is mixed with its input picture exactly as a Layer node in Normal mode mixes at that opacity (`docs/25`), so 0 is the input and 1 the inner graph's result.
+- `summary`: the agent's sentence for the look, at most 240 characters; empty until graded.
+- `graph`: the inner graph, the same JSON shape as the photo's `nodes` (`docs/23` §3). Read over a default inner graph of Input → Output (a container with nothing inside passes its picture through).
+- `note`: a new optional field on **every** numbered node, inside or outside a container, at most 240 characters, plain text. The agent writes its reason for each node there; the person can write their own. It renders nothing.
+- Nothing else is stored: no reference, no provider, no model name, no round history, no time (§5.7, §9).
+
+### 2.2 The inner graph
+
+- **Ids** are the inner graph's own, 1 to 2^31−1; they do not share the photo's id space. A path names an inner node: `(4, 2)` is node 2 inside container 4.
+- **Input and Output** are fixed, have no settings and stand for the container's ports: the inner Input offers the picture (and key) arriving at the container; the inner Output takes the picture the container gives on. The Output needs exactly one picture link, as in the photo's graph.
+- **No Main inside.** Main is the photo's (it carries Auto, `docs/23`); every inner node starts at 0 and adds to what comes in, as every non-Main node does. The agent never edits nodes outside its container.
+- **Allowed kinds** are every numbered kind except `agent_grade` (no nesting in this version) and except the kinds this machine cannot render (Face Refinement without its models). Mask kinds are those `ym doctor` lists as available (no Subject or People off a Mac).
+- **Limits:** at most 32 inner nodes; the container counts as one of the photo's 64; every other limit of `docs/23` §3.5 applies inside (masks, points, links, one link per input, no cycles; dead branches allowed).
+- **Checks** are `NodeGraph::check` run on the inner graph with the rules above, plus a new error for a container inside a container. A patch that breaks them changes nothing (`docs/23` §3.7).
+
+### 2.3 Ports, Bypass and Strength
+
+The container has the ports of a corrector: picture and key in, picture and key out. The key arriving at the container is the inner Input's key; the container's key out is what the inner Output's key port receives, or, with nothing linked there, the key that came in. Bypass passes the picture and key through. Strength is §2.1.
+
+### 2.4 The card
+
+One card like any node: its name, the thumbnail of the container's output, its number chip, a **stack glyph** that says it holds nodes, a small count ("5 nodes"), and a state badge: *Not graded*, *Grading · 3 of 6*, *Graded*, *Stopped* or *Error*. Double-click on the thumbnail opens it (§4.2); double-click on the name renames it, as today.
+
+### 2.5 When it is offered
+
+Add node › **Reference Grade**, "Match a reference picture with Claude Code or Antigravity.", is listed only when the effective Auto provider is `claude` or `agy` (`AutoStatus.effective`, `docs/22` §10.4; checking or unavailable providers do not count). A document that already holds the node renders, opens and can be edited anywhere; only **Grade** needs the provider, and says so when it is missing (§8.1).
+
+## 3. Rendering: inlining
+
+### 3.1 The flat plan
+
+The compiler never sees a container. `plan_graph` (`crates/ym-core/src/pipeline/color.rs`) replaces each live container by its inner nodes, with plan-internal ids made from the path, before `compile_with`:
+
+- the links into the container's ports go to whatever the inner Input feeds;
+- whatever feeds the inner Output goes where the container's outputs went;
+- Strength below 1 adds one implicit mix step, the Layer node's Normal-mode maths, between the container's input and the inner result;
+- Bypass, or an inner graph of Input → Output, inlines nothing.
+
+Topological order, fusion, registers and spatial steps are then exactly those of the same nodes placed in the graph by hand. Ties inside a container break by the inner `pos`, then the inner id, in the container's place in the outer order.
+
+### 3.2 Keys and caches
+
+The grade key (`GradeKey`, `nodes_key`) includes the whole inner graph and Strength. `name`, `note`, `summary` and `pos`, inside or out, re-run nothing (`docs/23` §3.7). Raster mask planes keep their keys with the path in place of the node id.
+
+### 3.3 Thumbnails and mask view inside
+
+`node_thumbnails` returns one picture per inner node (the picture at that node within the whole photo's graph, through the Output), keyed by path. `MaskView` gains an optional `inner` id; the mask view of an inner node compiles to `Stop::Mask` at its plan id. Show mask, the eye and Mask only work inside as outside.
+
+### 3.4 Same bytes
+
+A container's render is bit-identical on the CPU to the same nodes placed inline by hand, and within today's tolerances on a device; app and `ym` give the same bytes (rule 6). `PIPELINE_VERSION` takes a minor step for the new kind and the `note` field (§12 removes the numeric node's row in the same version). One golden entry: a container of four inner nodes with an Object, a Linear and a Colour range mask, at Strength 0.7.
+
+## 4. Seeing what was generated
+
+### 4.1 Closed
+
+In the photo's graph the container is one card (§2.4). Selecting it opens its panel (§8). The photo above always shows the whole graph's result.
+
+### 4.2 Going inside
+
+Any of: double-click on the card's thumbnail; Enter with the card selected; **Show nodes** in the panel; a node's name in the panel's Nodes tab (which also selects that node). The node view then shows the inner graph:
+
+- **Breadcrumb** at the left of the graph toolbar: *Graph › Reference Grade* (the container's name), each part a button.
+- **The inner Input and Output** as the usual Input and Output markers, labelled *In* and *Out*.
+- **Every inner node** as an ordinary card: name, thumbnail, chip (*4·1*, *4·2*, …: the container's number and the inner one), glyphs, and the agent's note as the card's tooltip and under the name in its panel head.
+- **The panel** of the selected inner node is the node's usual panel with all its tabs, its masks and Show mask. The first inner node is selected on entry.
+- **The toolbar** keeps Add node, Bypass, Delete, Show mask and Expand; Add node adds inside.
+
+### 4.3 What the person sees and can do inside
+
+Everything an ordinary graph allows: read every setting and mask, look at each mask on the photo, move cards, rename, bypass a node to see what it does, change settings, add, delete and relink nodes. Changes are ordinary patches of the inner graph (§11) and ordinary undo steps. While a grade runs, the inside is read-only: the cards and panels show the agent's latest round live, and the controls say "Grading… Cancel to edit."
+
+### 4.4 Leaving
+
+The breadcrumb's *Graph*, Esc (when no menu, drag or text field holds it), or Backspace with nothing selected. The container is selected again in the photo's graph. Switching photos leaves first.
+
+### 4.5 Ungroup
+
+More (⋯) › **Ungroup nodes**: the inner nodes become ordinary nodes of the photo's graph in the container's place, with new ids, their links rewired and their notes kept; Strength below 1 becomes a Layer node in Normal mode at that opacity, so the render does not change by a bit. One undo step. The grade's round history (§5.7) goes with it.
+
+### 4.6 Keyboard and screen readers
+
+Enter on a container goes in; Esc goes out; the breadcrumb is a `nav` with `aria-label="Graph path"`; the inner graph region announces "Inside Reference Grade, 5 nodes". The focus-order goldens of `docs/28` get the inside view and the breadcrumb.
+
+### 4.7 Copy and paste
+
+Copy on a container copies it whole; Paste in the photo's graph makes a new container. Inner nodes copy and paste like ordinary nodes, inside the same or another container, or out into the photo's graph. A container cannot be pasted inside a container.
+
+### 4.8 Later: in place
+
+Showing the inner nodes inside a frame in the photo's graph, without going in, is later work (§1.3); going inside is the one way in this version.
+
+## 5. The grade
+
+### 5.1 Stages
+
+1. **Prepare** (no agent, a few seconds). Read the reference (§9). Render the **before** picture: the photo through the whole graph with this container bypassed, at 768 px on the long edge, through the person's Output. Find the elements of the before picture and the reference (§6.2). Measure both (§6.3).
+2. **Structure pass** (round 0). The agent gets the brief, the catalogue, the tables, the before picture, the reference and the current inner graph (empty for a first grade), and answers its reading of the look, its pairing of elements, and the first inner graph with names, masks, notes and starting values.
+3. **Rounds 1 to 6.** Yellowmoon validates and renders the inner graph, makes its mask pictures and crops, measures, and asks again with the round's pictures and tables and a short history of the earlier rounds. The agent answers the next inner graph, the notes, a sentence on what it changed, and `done` with its reasons.
+4. **End.** When the agent answers `done`, or the sixth round has been rendered, the last valid inner graph stays and the panel says how it ended (§8.1).
+
+### 5.2 What a round sends
+
+| Item | Form | Round 0 | Rounds 1 to 6 |
+|---|---|---|---|
+| The brief (§6.5) | system text | yes | yes |
+| The catalogue (§6.5) | text | yes | yes |
+| Control strengths and hue map (§6.5) | text | yes | yes |
+| The reference | JPEG, 768 px | yes | yes |
+| The before picture | JPEG, 768 px | yes | yes |
+| The current render | JPEG, 768 px | no | yes |
+| Mask pictures, one per inner node with masks, mask beside the node's input | JPEG, 512 px | no | yes, at most 8 |
+| Crops of each person's head and shoulders, render beside before, 3× | JPEG | no | yes, at most 4 |
+| The gap table and the shading table (§6.3, §6.4) | text | the reference's and the before picture's | the render's against both |
+| The current inner graph | JSON | yes | yes |
+| The history: each earlier round's sentence, its flags and the person's edits since the last round (§5.8) | text | no | yes |
+
+At most 16 pictures a round. Nothing else leaves: no file name, path, metadata or original (as `docs/22` §2.2).
+
+### 5.3 What the agent answers
+
+One JSON object, checked against a schema built with the catalogue:
+
+```json
+{
+  "look": "A warm, low-key look ...",
+  "changed": "Lowered the frame 0.3 EV; pulled the sky toward teal.",
+  "graph": { "items": [ ... ], "links": [ ... ] },
+  "notes": { "1": "Warm the frame ...", "2": "Keep both faces warm ..." },
+  "regions": [ { "name": "red bus", "box": [0.55, 0.40, 0.80, 0.70], "pair": "palette" } ],
+  "done": false,
+  "reasons": []
+}
+```
+
+- `graph` is the **whole** inner graph, never a partial edit: it is small, and a whole answer is easy to check and to put back.
+- `regions` names objects the agent wants measured by box from the next round (§6.3); elements Yellowmoon finds itself need no box.
+- `done: true` needs `reasons`: one line per flagged row of the tables, saying why it stays (the accepted reasons of the brief).
+
+### 5.4 Validation and the revert rule
+
+An answer is applied only if it parses, matches the schema, and its inner graph passes §2.2 and renders. If it fails, the agent is asked once more in the same round with the errors in plain words ("Node 3 has a Subject mask, and this computer cannot make one."). If the second answer fails too, or the program fails (not installed, signed out, rate-limited, timed out, crashed), the grade stops: the inner graph goes back to the **last good round** (or to what it was before the grade, if no round got through), and the panel shows what happened, for example "Claude Code reported a rate limit. Your grade is back to round 3." Nothing is half-applied.
+
+### 5.5 Done and the caps
+
+The agent decides when it is done (the owner). Yellowmoon caps: the structure pass and **six rounds**; **5 minutes** per request; **20 minutes** per grade (§15, question 4). At a cap, the last valid inner graph stays and the panel says "Stopped after 6 rounds" or "Stopped after 20 minutes". The final inner graph is the agent's last valid one, not one Yellowmoon picks by its numbers.
+
+### 5.6 Cancel
+
+Cancel (or Esc in the panel) stops the request in flight (`docs/22` §9.4) and keeps the last good round. Quitting cancels.
+
+### 5.7 Undo and the round history
+
+- The whole grade is **one undo step**: Undo puts back the inner graph from before the grade.
+- Each round is kept **for the session** in the panel's Rounds tab: its number, a thumbnail, the agent's sentence, and its table summary ("14 of 16 rows in tolerance; no flags"). **Use this round** sets the inner graph to that round's (one undo step). The history is session memory only (rule 4): it is not saved, not copied, not in presets or albums, and closing the photo or quitting drops it.
+
+### 5.8 Grade again and the person's edits
+
+**Grade again** starts from the current inner graph, the person's edits included. The history tells the agent what the person changed since its last round ("You set node 2's exposure to +0.4; node 5 was deleted"), and the brief says the person's edits stand unless they make a reference gap worse, in which case the agent says so in its note. **Start over** (in Grade again's menu) empties the inner graph first. A grade never touches nodes outside its container.
+
+## 6. Measurement and the agent's material
+
+### 6.1 Pictures
+
+- **Renders** go through the session's renderer with its device when there is one (the owner: GPU first), else the CPU (`docs/17` Auto policy); `ym grade` follows `--cpu` and `YELLOWMOON_GPU`. A headless call renders the whole photo at a given long edge to sRGB bytes: `Renderer::whole_picture` exists but runs without the device today; the grade's call uses the device.
+- **Mask pictures** come from a new headless call that compiles `Stop::Mask(path)` in Mask only style at 512 px; the node's input picture is drawn beside it. This replaces the proof of concept's ±4 EV probe renders: one render, exact, and white skies and black shadows read correctly.
+- **Crops**: each person's box (§6.2), grown by a quarter, from a 1536 px render, beside the same crop of the before picture.
+
+### 6.2 Elements
+
+Elements are found on the before picture and on the reference: EoMT classes (sky, vegetation, water, ground, built, person; `crates/ym-ml/src/eomt/`, kept from `docs/34`), skin and hair from the shipped MediaPipe Selfie Multiclass model, people as instances from EoMT, or from Apple Vision People on a Mac. Regions the agent names by box (§5.3) are added from the next round. Pairing is by class (sky with sky, skin only with skin); an element the reference lacks is compared with the reference's colour in the same tone band and hue family (the proof of concept's `palette.py --near`).
+
+### 6.3 The gap table
+
+In Rust, a new module `ym_color::grade_check`, using the CIELAB code of `refgrade/measure.rs`: frame L\* p10, p50 and p90; colour by tone rank (the darkest 30 %, middle 40 % and brightest 30 %); and every paired element's median L\*, hue and chroma, against the reference. Tolerances as in the proof of concept: ΔL\* ≤ 5, Δhue ≤ 10° (judged only where both chromas are above 8), Δchroma ≤ 5. Palette regions (objects that take the reference's palette) are not judged on L\* against the reference. Display CIELAB of the 768 px sRGB pictures, so the gaps are what a person sees.
+
+### 6.4 The shading table
+
+For every element and region, against the before picture: spread (L\* p90 − p10) and own lightness, flagged *flattened* below 0.6 × min(frame ratio, 1), *harsher* above 1.7 × max(frame ratio, 1), *repainted* for a palette region whose lightness moved more than 8 L\* beyond the frame's own move (`research/rg-agent-2026-12-01.md` §5). Flags count like gaps.
+
+### 6.5 The brief, the catalogue and the tables
+
+- **The catalogue is generated at run time** from the settings schema compiled into the core (`crates/ym-core/schema/settings.schema.json`), restricted to the kinds and mask kinds of §2.2: every kind and field with its range, default and description, a JSON example of every kind and mask kind, then the additions. It is the proof of concept's `catalog.py`, rewritten in Rust. A new node kind appears in it with no change to Reference Grade. **The schema's descriptions become product text**: the units and meanings the proof of concept found missing are added (`research/rg-agent/schema-proposals.md`: mask feather and grow as fractions of the long edge, Brightness range in LogC4 codes, node hue against displayed hue, Colour Uniform's compression).
+- **Data files**, ours, shipped in the bundle (`data/agent-grade/`): `brief.md` (the proof of concept's brief, rewritten for a loop where Yellowmoon measures and renders: no shell, no tools), `catalog-additions.md`, `effects.json` (what one step of each control does to a neutral and to skin) and `hue_map.json` (displayed hue to node hue). The last two are made by a Rust tool, `tools/agent-grade/calibrate`, from CC0 or synthetic photos, and carry the `PIPELINE_VERSION` they were made at; a test fails when they are older than the pipeline.
+
+## 7. Providers
+
+### 7.1 The round request
+
+`ym-agents` gets a second request beside today's Auto request: `GradeRound { system, text, pictures, schema, timeout }` → the JSON answer or a failure kind (`docs/22` §9.1's kinds). It uses the same discovery, process runner, environment profile, temp folders, redaction, cancel and quit handling. One grade holds one of the provider's concurrency slots; its failures do not count toward Auto's breaker. Every round is a **fresh, stateless run**: the request carries everything (§5.2), and no program session is kept between rounds.
+
+### 7.2 Claude Code
+
+As `docs/22` §7.2 with these changes: no `--model` and no `--effort` (§7.4); `--max-turns 3`; the pictures as image blocks in the one stream-json user message, each labelled by a text block before it ("Reference:", "Before:", "Mask of node 2:"); the system prompt file is the brief; the schema as today. Limits that hold: 100 pictures and 10 MB of stdin per request (`research/cli-auto-2026-10-26.md` §2.2); a round of 16 JPEGs at 768 px is about 3 MB.
+
+### 7.3 Antigravity (`agy`)
+
+As `docs/22` §8.2: the pictures are files in the run's working folder (`reference.jpg`, `before.jpg`, `render.jpg`, `mask-2.jpg`, `person-1.jpg`, …) named with `@` in the prompt, `--sandbox`, the schema file, `--print-timeout` just under the request timeout, no `--continue`. It keeps the Experimental badge; that its pictures arrive in `-p` mode is still unverified (`docs/22` §19) and is checked in AG-08.
+
+### 7.4 The model
+
+The program's own default model is used: Yellowmoon passes no model and no effort (the owner, 2026-12-01). `YELLOWMOON_CLAUDE_MODEL` and `YELLOWMOON_AGY_MODEL` still override for development. The model that answered is read from the result (`docs/22` §7.3). A Haiku-class model failed in the proof of concept; when one answers, the panel says so ("Claude Code answered with a small model. Grades are much better with Sonnet or Opus; change the model in Claude Code.") and the grade goes on.
+
+### 7.5 Consent and what leaves the computer
+
+A grade sends much more than Auto: several pictures a round, for up to seven rounds, and the reference. So it has its own one-time consent per provider, `grade_consent {claude, agy}` in `preferences.json` (a preference, allowed by rule 4), asked on the first Grade:
+
+> **Grade with Claude Code?**
+> Reference Grade sends Claude Code the reference picture, small copies of this photo as it is graded (768 pixels on the long side), pictures of its masks and measurements, up to seven times per grade. Claude Code sends them to Anthropic, or to the service it is set up to use, with your own sign-in. Yellowmoon itself makes no connection. Answers differ from run to run.
+> [Cancel] [Grade with Claude Code]
+
+`agy` gets the same with its names. `ym grade --auto-provider claude` is the consent for that run, as today (D16).
+
+### 7.6 Rule 7
+
+Yellowmoon opens no connection: the person's program does, with their sign-in. `crates/ym-agents/tests/no_network.rs` keeps covering `ym-agents` and `ym-cli`.
+
+## 8. The panel
+
+The container's panel has three tabs; inner nodes have their usual panels.
+
+### 8.1 Grade
+
+- **Reference**: the chooser of `docs/34` §9.2 (Choose reference… › Image file… or Photo in the strip), a thumbnail of the chosen reference, Clear.
+- **Grade** (primary), then **Grade again** with a menu holding **Start over**. Disabled without a reference, while grading, or without a provider ("Reference Grade needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.").
+- **While grading**: a progress bar by round (*Round 3 of 6*), the stage (*Preparing* · *Asking Claude Code* · *Rendering* · *Measuring*), the agent's last sentence, and **Cancel (Esc)**.
+- **After**: the summary (the look), how it ended (*Graded in 4 rounds* · *Stopped after 6 rounds* · *Stopped: Claude Code reported a rate limit. Your grade is back to round 3.*), **Strength**, and **Show nodes**.
+- A model notice (§7.4) when it applies.
+
+### 8.2 Rounds
+
+The session's rounds (§5.7), newest first: thumbnail, *Round n*, the sentence, the table summary, **Use this round**. Empty before a grade: "Rounds appear here while Reference Grade works."
+
+### 8.3 Nodes
+
+The inner nodes in plan order: chip, name, note, and a mask glyph. Clicking one goes inside with that node selected (§4.2). This tab is the quick answer to "what did it make?" without leaving the graph.
+
+### 8.4 Copy
+
+Short, plain sentences (AGENTS.md): no "AI", no exclamation marks, errors that say what happened and what to do. Every sentence of this section is in one table in AG-10 with its key.
+
+## 9. References
+
+As `docs/34` §6, unchanged: JPEG, PNG or TIFF, or another photo in the strip rendered through its own settings; ICC, orientation and black bars as there. The reference is held in memory for the session and **never stored**: not in settings, presets, albums, logs or caches (`docs/34` §6.6). After reopening an album, Grade again asks for a reference again; the inner graph itself is in the album and renders without it.
+
+## 10. `ym`
+
+- `ym render` renders documents with containers like any other (§3.4); no provider is needed.
+- `ym grade <photo> --reference <picture> [--auto-provider claude|agy] [--settings <file>] [--node <id>] [--out-settings <file>] [--json]` runs a grade with the same core service: it adds a container after Main (or grades container `--node`), prints the rounds to stderr (*Round 3 of 6 · Asking Claude Code*), writes the settings document, and exits 0 when the grade ended by `done` or a cap, 1 on an error (with the last good inner graph written). Ctrl-C cancels as today. `--json` prints the rounds' sentences and table summaries.
+- The numeric `--reference`, `--reference-strength`, `--no-skin-protection` and `--reference-node` of `ym render` are removed (§12).
+
+## 11. Patches, undo, presets and albums
+
+- **Patches**: a container's `NodePatch` gains `graph`, a patch of the inner graph with the same shape as `SettingsPatch` (`nodes`, `remove`, `links`), plus `strength` and `summary`; every node's patch gains `note`. The webview, inside a container, wraps each patch it makes as `{ "nodes": { "4": { "graph": … } } }`, so undo and history (`src/state/history.ts`) work unchanged. A grade's result lands as one such patch.
+- **Presets**: a container is in the `nodes` group and travels whole, with its inner graph (`docs/30` §2). A preset drops Object clicks and Brush strokes inside containers as it does outside.
+- **Albums** hold the container whole in the photo's settings (`docs/31`). An older build refuses an album with the new kind (`UnknownKind`, the newer-version sentence), as for any new kind.
+
+## 12. Removing the numeric Reference Grade
+
+Goes: the fit (`crates/ym-core/src/reference_fit.rs`; `crates/ym-color/src/refgrade/{network,objective,params,search}.rs`; `data/refgrade/`), the node kind `reference_grade` with its hue curves and element grades (`crates/ym-core/src/settings/reference.rs` and their patches and schema parts), the kernel's hue row (`crates/ym-gpu/src/shaders/color.wgsl` `N_HUE`, `R_HUE`; `tests/gpu_reference_grade.rs`), its plan step, the evaluation tool (`tools/eval/refgrade/`), the CLI flags (`crates/ym-cli/src/reference_cmd.rs` and its tests), the golden entry `node-reference-grade`, the fit's commands and events (`fit_reference`, `cancel_fit`, `fit_progress`), and the Reference, Light/Colour, Hue and Elements tabs of that node.
+
+Stays and is reused: `crates/ym-core/src/reference.rs` and `reference_snapshot` (§9), the EoMT segmenter and scene plumbing (§6.2), `refgrade/measure.rs`'s CIELAB code moved into `grade_check` (§6.3), `deltae.rs`, `icc.rs`, `letterbox.rs`, `reduce.rs`, the chooser UI.
+
+Old documents: a `reference_grade` node in an album or preset (only the 0.2.5 betas made them) is removed when the document is read, its picture link bridged, with the notice "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again." (§15, question 7). `docs/34` and `design/reference-grade/` stay for history, marked superseded.
+
+## 13. Tests and gates
+
+| Area | *Done when* |
+|---|---|
+| Inlining | A container of N inner nodes renders bit-identically on the CPU to the same nodes placed inline by hand, for random inner graphs (the random-graph test draws containers) and the golden entry; within the device tolerances on lavapipe and Metal; app and `ym` byte-identical. Strength 0 equals the input; 1 equals the inner result. |
+| Checks | No container in a container; inner limits; inner Input and Output rules; unknown kinds; old `reference_grade` documents read with the node removed and the notice. |
+| Patches and undo | Inner patches, `note`, `strength`; undo and redo inside; copy and paste of containers and inner nodes; presets and albums round-trip; Ungroup renders bit-identically. |
+| Thumbnails and masks | Inner thumbnails by path; the mask view of an inner node equals the same node's mask outside a container. |
+| Measurement | `grade_check` matches the proof of concept's tables on committed synthetic fixtures (within 0.1 L\*, 1° hue); the shading check flags the synthetic flat-filled garment and passes the shaded one. |
+| Catalogue | Every example of the generated catalogue passes the core's checks; only kinds and mask kinds available on the machine appear; a test kind added to the schema appears with no other change. |
+| The loop | With the fakes: a grade of three rounds ending `done`; a bad answer repaired; two bad answers revert with the message; a timeout, a rate limit, a crash and sign-out mid-grade revert to the last good round; cancel keeps the last good round; the caps; an unavailable mask kind is refused with its sentence; nothing written to disk but the temp folders, and those deleted; `no_network` passes. |
+| `ym grade` | Rounds on stderr, the settings file, exit codes, Ctrl-C. |
+| The view | e2e: going inside by double-click, Enter, Show nodes and the Nodes tab; the breadcrumb; Esc; the inside read-only while grading; Ungroup; panel states at 1440×900, 1180×760 and 1800×1100 with no clipped tab; focus-order goldens. |
+| Quality (AG-H4) | On the owner's Mac, with their own Claude Code: the ten proof-of-concept pairs and ten new ones (kept local). Proposed: the median grade takes at most 10 minutes; no line, halo or flat-fill flag on any final; at least 70 % of the gap rows in tolerance; and the owner's verdict. The thresholds change only with the owner. |
+
+**Gate AG:** the rows above; `golden check` with the one new entry; `cargo deny check`; the owner's approval of a test build (AG-H4).
+
+## 14. Speed
+
+Proposed budgets on an M-series Mac with its GPU (measured in AG-12 and AG-H3): a 768 px render ≤ 0.3 s; a mask picture ≤ 0.2 s; measuring a round ≤ 0.5 s; finding elements once per grade ≤ 3 s (EoMT measured 1.7 s on four Linux cores); Yellowmoon's own work ≤ 3 s per round. The agent's answer dominates and is not ours to budget; the proof of concept took 20 to 45 minutes per photo on a Linux CPU, mostly renders, which the GPU and the exact mask pictures remove. Inlining adds nothing to an export or a slider move (the plan is the same as the inline graph's).
+
+## 15. Questions for the owner
+
+Each has a recommended answer; the spec is written to it.
+
+1. **Seeing inside.** Going inside the node (with a breadcrumb) and Ungroup now; showing the nodes in place, inside a frame in the photo's graph, later. *Recommended: yes.*
+2. **Editing inside.** The person may change anything inside; Grade again keeps their edits unless they make a gap worse; Start over empties it. *Recommended: yes.*
+3. **The model.** No model is passed (your decision): Claude Code's own default is used, which may be Opus (slower, uses more of the person's plan). A notice when a Haiku-class model answers. *Recommended: as written.*
+4. **Caps.** The structure pass and six rounds; 5 minutes per request; 20 minutes per grade. *Recommended: as written.*
+5. **Which agent.** The one chosen in Preferences › Auto grading; no separate setting. *Recommended: yes.*
+6. **Consent.** A separate one-time consent for Reference Grade with the wording of §7.5. *Recommended: yes.*
+7. **Old nodes.** Numeric Reference Grade nodes in albums and presets from the 0.2.5 betas are removed on reading, with a notice. *Recommended: yes.*
+8. **`ym grade`** in this milestone. *Recommended: yes.*
+9. **Strength** on the container, default 100 %. *Recommended: yes.*
+10. **Skin under a near-colourless look** (open since 2026-12-01, `docs/STATUS.md`): keep a natural minimum of skin colour, or follow the reference fully? The brief needs the answer.
+11. **The version** that ships it is yours (the 0.2.5 betas carry the numeric node, which leaves first).
+
+## 16. Decisions made while writing
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | A real container node with its own inner graph, not a UI-only group of ordinary nodes | One atomic thing to grade, revert, copy, preset and ungroup; the agent can only touch its own nodes |
+| 2 | The core inlines containers at plan time | No new kernel or render path; bit-identical to the same nodes by hand; caches and fusion unchanged |
+| 3 | Inner ids are their own space; paths name inner nodes | Copy, paste and presets need no renumbering of the photo's graph |
+| 4 | No Main inside; inner nodes add to what comes in | Main's Auto belongs to the photo; the agent never edits outside its container |
+| 5 | No containers in containers in this version | Keeps checks, paths and the view simple |
+| 6 | The inner patch has the shape of `SettingsPatch` | The webview, undo and history work unchanged inside |
+| 7 | `note` on every numbered node | The agent's reasons have a home the person can read and edit; useful everywhere |
+| 8 | The agent answers the whole inner graph each round | Small, easy to check and to put back; no partial edits to reconcile |
+| 9 | One repair try for a bad answer, then revert | A malformed answer is common and cheap to fix; a second one means the run is not working |
+| 10 | Stateless rounds, everything resent | Matches today's one-shot runner and privacy (`--no-session-persistence`); no program session left behind |
+| 11 | The final graph is the agent's last valid one | The owner: the model decides when it is done |
+| 12 | Cancel keeps the last good round; Undo goes back to before the grade | The person decides when to stop; nothing is lost either way |
+| 13 | The round history is session memory | Rule 4 |
+| 14 | Mask pictures from `Stop::Mask`, not probe renders | One exact render instead of five approximate ones |
+| 15 | Measurement and the catalogue in Rust | Rule 6: nothing runs Python |
+| 16 | EoMT stays as the element finder | Already shipped, MIT, runs on every platform; measuring needs classes on both pictures |
+| 17 | A grade holds one provider slot; its failures do not trip Auto's breaker | A long grade must not block or break Auto grading |
+| 18 | The reference is never stored | `docs/34` §6.6 |
+
+## 17. Mock-ups
+
+To be made in AG-02, in `design/agent-grade/`, from the app's DOM and CSS like `design/blur/`: the closed card in the photo's graph (each badge); the inside view with the breadcrumb, In and Out, chips and a selected inner node; the Grade tab before, during and after a grade and with an error; the Rounds tab; the Nodes tab; the consent dialog; the Add node menu entry; Ungroup.
+
+## 18. Tasks
+
+Milestone **AG** in `docs/15-milestones.md`: AG-01 this spec · AG-02 mock-ups · AG-03 removing the numeric node · AG-04 the container in the core · AG-05 the view inside · AG-06 pictures and measurement · AG-07 the catalogue, brief and tables · AG-08 the round request · AG-09 the grade service · AG-10 the panel · AG-11 `ym grade` · AG-12 evaluation, speed and finish; [HUMAN] AG-H1 to AG-H4.
+
+## 19. As built
+
+*(Filled in by the tasks as they land.)*

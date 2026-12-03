@@ -511,7 +511,7 @@ Tasks: **CG-01** spec (this) · **CG-02** the fields in the core: format, schema
 
 ---
 
-## RG · Reference Grade (specified from the POC's round 15)
+## RG · Reference Grade (specified from the POC's round 15; dropped by the owner on 2026-12-01, replaced by milestone AG)
 
 The **Reference Grade** node: the person gives a reference picture (an image file, or another photo in the filmstrip) and the node **fits its own grade**, at run time, so that the photo seen through the person's real Output (their look and the cine rendering) matches the reference. The grade is global (curves, saturation, hue curves) **and per element** (sky, vegetation, water, ground, built, skin, and the subject), found with a scene segmenter (EoMT small, MIT) and a small hand-written network that sets the targets; a staged search sets the node's numbers through the real chain, under walls against harm. The spec is `docs/34-reference-grade.md`; the research is `research/reference-grade-2026-11-23.md`. **The owner's decisions:** 2026-11-23 the approach is a fit at run time, reference sources are both image files and photos in the strip, and hue moves use **a new hue-curve field on the node** (a change to the colour kernel's node code, so **the `diag-alf` workflow must pass on the four runner types before a release**); 2026-11-24 "Start the spec. But we want POC of our reference grade approach so I could see how it works before we do full implementation", then "Grading should be per-element if needed and global" and "We still want a small hand-written model"; **2026-11-25 (RG-H1):** grade per element with a scene segmenter (EoMT small; skin from MediaPipe; the network ships as a text file), a fit may take several seconds with progress and Cancel, a quality round on skin and tinted whites before release, and every recommended default of the 18 questions of `docs/34` §14. The node writes its fitted numbers as ordinary settings; the reference and the scene are never saved (rule 4); `PIPELINE_VERSION` takes the next minor step (0.17.0).
 
@@ -564,6 +564,44 @@ Tasks (details below; the *Done when* of each is the gate of `docs/34` §10 that
 **Order.** RG-01 and RG-H1 (done); RG-02, RG-03 and RG-05 after RG-H1 (in parallel); RG-04 after RG-03; RG-06 after RG-02, RG-04 and RG-05; RG-07 any time; RG-H2 after RG-07; RG-08 after RG-02 and RG-04; RG-09 after RG-06 and RG-08; RG-10 after RG-06; RG-11 after RG-10; RG-12 after RG-H2 and RG-09; RG-H3 after RG-12; RG-13 after RG-10; RG-H4 after RG-13; RG-14 last. **RG-08's `diag-alf` gate blocks any release that contains it.**
 
 **Gate RG:** the gates of `docs/34` §10 pass (format and identity, the hue maths and the element step, the segmenter and the masks, the network, the objective and the fit's properties, reference loading, app and `ym` byte-identical, the golden with the current entries unchanged and one added, device parity on lavapipe and Metal, **`diag-alf` clean on the four runner types**, the Rust node no worse than round 15 on any line, the quality round on a fresh held-out set, the interface); the owner has seen the mock-ups and the screenshots and has timed a fit on a Mac; the blind A/B (RG-H4) meets the owner's bar.
+
+---
+
+## AG · Reference Grade by a coding agent
+
+Goal: the **Reference Grade** node of `docs/35`: a container node whose inner graph of ordinary nodes the person's coding agent (Claude Code or `agy`) builds in rounds to match a reference picture, which the person can open to see and change every node it made. **The owner's decisions, 2026-12-01:** drop the numeric Reference Grade of the betas and build on 0.2.4; Reference Grade only with Claude Code or `agy`; a structure pass, then editing with progress in the panel; the default model of each agent; the model decides when it is done; an error reverts to the previous subgraph; the node catalogue is metadata; renders prefer the GPU. **2026-12-03:** "It needs to be expandable so users can navigate inside to see what was actually generated." The spec is `docs/35`; the research is `research/rg-agent-2026-12-01.md`, `research/rg-agent/` and `research/reports/Colour grading models for agent RG.md`.
+
+Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the spec · **AG-02** mock-ups · **AG-03** removing the numeric node · **AG-04** the container in the core · **AG-05** the view inside · **AG-06** pictures and measurement · **AG-07** the catalogue, brief and tables · **AG-08** the round request · **AG-09** the grade service · **AG-10** the panel · **AG-11** `ym grade` · **AG-12** evaluation, speed and finish. **[HUMAN]** AG-H1 answer `docs/35` §15 · AG-H2 review the mock-ups · AG-H3 try a build on a Mac with your own Claude Code or `agy` · AG-H4 the look on your photos.
+
+**AG-01 · The spec.** `docs/35`, this milestone, `docs/STATUS.md`. No product code. *Done when:* the owner has answered §15 (AG-H1) and the answers are written into the spec. **Written 2026-12-03 (branch `ag-01-spec`); waiting on AG-H1.**
+
+**AG-02 · Mock-ups** (AG-01). `design/agent-grade/` from the app's DOM and CSS, as `design/blur/`: the states of `docs/35` §17. *Done when:* the owner approves them (AG-H2).
+
+**AG-03 · Removing the numeric Reference Grade** (AG-01). Everything `docs/35` §12 lists as going, with its tests, docs and the golden entry; what it lists as staying is kept and still tested; old `reference_grade` nodes are removed on reading with the notice. *Done when:* the "Checks" row's old-document case passes, `golden check` passes without the entry, and nothing that stays lost a test.
+
+**AG-04 · The container in the core** (AG-03). The `agent_grade` kind, `note`, `strength`, `summary`; the inner graph and its checks; the recursive patch; inlining at plan time; keys; inner thumbnails and mask view by path; copy and paste; presets and albums; the Ungroup operation; the schema; the golden entry; `PIPELINE_VERSION`. *Done when:* the Inlining, Checks, Patches and undo, and Thumbnails and masks rows pass in the core and in `ym`.
+
+**AG-05 · The view inside** (AG-04, AG-02). The closed card, going inside and leaving, the breadcrumb, inner cards with chips and notes, editing inside, read-only while grading, Ungroup, keyboard and screen readers. *Done when:* the View row passes, without the grading states (AG-10).
+
+**AG-06 · Pictures and measurement** (AG-04). Headless renders on the device, mask pictures from `Stop::Mask`, crops, elements (EoMT, the skin model, People on a Mac), `ym_color::grade_check` with the gap and shading tables. *Done when:* the Measurement row passes.
+
+**AG-07 · The catalogue, brief and tables** (AG-04). The catalogue generator in Rust; `data/agent-grade/` (brief, additions, `effects.json`, `hue_map.json`); `tools/agent-grade/calibrate`; the schema's descriptions (units, LogC4 codes, node hue). *Done when:* the Catalogue row passes and the tables carry the current `PIPELINE_VERSION`.
+
+**AG-08 · The round request** (AG-01). `GradeRound` in `ym-agents` for Claude Code and `agy`, many pictures, the schema, timeouts, cancel, the fakes' grading scenarios; check that `agy` receives the pictures in `-p` mode. *Done when:* the fakes pass every scenario of the Loop row that is the request's own, and `no_network` passes.
+
+**AG-09 · The grade service** (AG-06, AG-07, AG-08). The stages, validation and the repair try, the revert rule, the caps, cancel, progress events, the round history, Grade again with the person's edits, the consent. *Done when:* the Loop row passes in the core.
+
+**AG-10 · The panel** (AG-05, AG-09). The Grade, Rounds and Nodes tabs, the Add node entry and its availability, the consent dialog, every sentence in one table. *Done when:* the View row passes with the grading states and the screenshots are approved.
+
+**AG-11 · `ym grade`** (AG-09). *Done when:* the `ym grade` row passes and `docs/10` describes it.
+
+**AG-12 · Evaluation, speed and finish** (AG-10, AG-11). The quality run of `docs/35` §13 on the local pairs, the speed of §14, the docs, CHANGELOG and `docs/STATUS.md`. *Done when:* the numbers are in `docs/STATUS.md` and Gate AG is reported, passed or failed.
+
+**[HUMAN] AG-H1 · Answer `docs/35` §15.** **[HUMAN] AG-H2 · Review the mock-ups.** **[HUMAN] AG-H3 · Try a build on a Mac** with your own Claude Code or `agy`: the time per grade and per round, the GPU renders, the consent, the view inside. **[HUMAN] AG-H4 · The look on your photos**, against your own references (kept local): the quality gate of `docs/35` §13.
+
+**Order.** AG-01 → AG-02 and AG-03 → AG-04 → AG-05, AG-06, AG-07 and AG-08 (in parallel) → AG-09 → AG-10 → AG-11 → AG-12.
+
+**Gate AG:** the tests of `docs/35` §13 pass; `golden check` with the one new entry; `cargo deny check`; app and `ym` byte for byte on documents with containers; `no_network` passes; the owner's approval of a test build (AG-H4).
 
 ---
 
