@@ -79,7 +79,7 @@ fn networks() -> Option<(Eomt, Option<SelfieSegmenter>)> {
     Some((eomt, selfie))
 }
 
-/// The guide the render makes (`ColorChain::scene_guide_pixel`) for a picture that already is 8-bit sRGB: its L\*/100.
+/// The guide the render makes (the guide the render made before AG-03 removed `ColorChain::scene_guide_pixel`) for a picture that already is 8-bit sRGB: its L\*/100.
 fn lightness(rgb: &[u8]) -> Vec<f32> {
     let decode = |c: u8| {
         let e = f64::from(c) / 255.0;

@@ -5,7 +5,7 @@
 //! scene's bits are carried to the output pixel by nearest neighbour through the pixel's place in the photo
 //! (`⌊place · size⌋`, which for a frame with no geometry is the centre-mapped `⌊(x + ½) / W · S⌋` of the spec), and each element's
 //! binary mask is made soft by a **guided filter** (He, Sun and Tang) whose guide is the **L\*/100 of the Input's picture** at the
-//! render's grid ([`crate::display::ColorChain::scene_guide_pixel`]):
+//! render's grid (the 8-bit sRGB codes of the render; the chain no longer makes it, so the caller passes it in):
 //!
 //! * the radius is `r = max(1, round(0.02 · the photo's short side))` output pixels ([`element_radius`]), ε = 1e-3 ([`ELEMENT_EPS`]);
 //! * the window means are **box means cut at the frame** (a mean over the pixels that exist);
