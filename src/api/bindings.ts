@@ -118,6 +118,8 @@ export const commands = {
 	depth?: boolean,
 	/**  Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says. */
 	face?: number | null,
+	/**  A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the mask of the inner node with this inner id. */
+	inner?: number | null,
 } | null) => __TAURI_INVOKE<null>("viewport_set_mode", { mode, maskView }),
 	/**  `set_before(before)`: the photo before the look and the display transform. */
 	setBefore: (before: boolean) => __TAURI_INVOKE<null>("set_before", { before }),
@@ -2597,6 +2599,11 @@ export type MaskView = {
 	depth?: boolean,
 	/**  Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says. */
 	face?: number | null,
+	/**
+	 *  A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the mask of the inner
+	 *  node with this inner id is shown, as an ordinary node's is outside. `None` shows `node` itself.
+	 */
+	inner?: number | null,
 };
 
 /**
@@ -2986,6 +2993,11 @@ export type NodeRef = {
 export type NodeThumbnail = {
 	/**  The corrector (a card of the node view; the Input and the Output have none). */
 	node: number,
+	/**
+	 *  With `node` a Reference Grade container: the inner id of the node inside it that this is the picture of (`docs/35` section
+	 *  3.3). Without it, the picture is of `node` itself, which for a container is the picture at its output.
+	 */
+	inner?: number | null,
 	/**
 	 *  Where the PNG is (the `ym-frame://` scheme, `http://ym-frame.localhost/` on Windows). Take
 	 *  it as it comes: the path holds an id of this launch of the app.

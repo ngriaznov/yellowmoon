@@ -83,6 +83,7 @@ mod inline;
 mod masks;
 mod mixers;
 mod patch;
+mod ungroup;
 mod uniform;
 
 pub use agent::{
@@ -127,6 +128,7 @@ pub use patch::{
     FilmStockPatch, GradePatch, GrainPatch, HalationPatch, LightsPatch, NodePatch, PatchReport,
     PrintPatch, ProtectPatch, SettingsPatch, TrimPatch, UniformAmountsPatch,
 };
+pub use ungroup::Ungrouped;
 pub use uniform::{
     ColorUniformNode, TARGET_LIGHTNESS_RANGE_EV, TARGET_SATURATION_RANGE, TargetValue,
     UNIFORM_AMOUNT_RANGE, UniformAmounts, wrap_hue_deg,

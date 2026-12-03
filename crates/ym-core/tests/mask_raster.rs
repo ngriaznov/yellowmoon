@@ -614,6 +614,7 @@ fn the_mask_view_shows_the_brush_plane_on_the_cpu_and_on_the_device() {
     let st = |style| {
         let mut st = ViewportState::new(ViewportRect::cell(300.0, 300.0, 1.0));
         st.mask_view = Some(MaskView {
+            inner: None,
             node: 2,
             style,
             row: None,
@@ -692,6 +693,7 @@ fn view_100(
     ];
     if mask {
         st.mask_view = Some(MaskView {
+            inner: None,
             node: 2,
             style: MaskStyle::MaskOnly,
             row: None,
@@ -1178,6 +1180,7 @@ fn state(zoom_100: bool, style: Option<MaskStyle>) -> ViewportState {
         st.mode = ym_core::pipeline::ViewportMode::Percent { value: 100.0 };
     }
     st.mask_view = style.map(|style| MaskView {
+        inner: None,
         node: 2,
         style,
         row: None,

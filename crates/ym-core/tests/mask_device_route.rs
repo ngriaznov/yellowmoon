@@ -181,6 +181,7 @@ fn view(zoom_100: bool, mask: Option<(MaskStyle, Option<u32>)>) -> ViewportState
         st.mode = ViewportMode::Percent { value: 100.0 };
     }
     st.mask_view = mask.map(|(style, row)| MaskView {
+        inner: None,
         node: 2,
         style,
         row,
@@ -528,6 +529,7 @@ fn an_object_row_with_a_point_but_no_model_and_a_retina_cell() {
             st.mode = ViewportMode::Percent { value: 100.0 };
         }
         st.mask_view = style.map(|style| MaskView {
+            inner: None,
             node: 2,
             style,
             row: None,

@@ -151,6 +151,12 @@ impl NodeGraph {
         self.inlined.containers.get(&container).map(|c| &c.picture)
     }
 
+    /// The ids of the containers the inlining replaced, in order.
+    #[must_use]
+    pub fn inlined_containers(&self) -> Vec<u32> {
+        self.inlined.containers.keys().copied().collect()
+    }
+
     /// The containers the inlining replaced, with their inner ids and the plan ids they got: `(container, inner, plan id)`.
     #[must_use]
     pub fn inlined_paths(&self) -> Vec<(u32, u32, u32)> {
@@ -290,7 +296,7 @@ impl NodeGraph {
     }
 
     /// Copies inner node `id` of `inner` into this (flat) graph under the plan id `plan`, at `pos`.
-    fn take_inner_node(&mut self, inner: &NodeGraph, id: u32, plan: u32, pos: [f64; 2]) {
+    pub(super) fn take_inner_node(&mut self, inner: &NodeGraph, id: u32, plan: u32, pos: [f64; 2]) {
         if let Some(n) = inner.corrector(id) {
             let mut n = n.clone();
             n.pos = pos;

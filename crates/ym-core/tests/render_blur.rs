@@ -304,6 +304,7 @@ fn show_mask_does_not_run_the_blur() {
     let r = renderer(1024, 4);
     let mut st = ViewportState::new(ViewportRect::cell(320.0, 210.0, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node: 2,
         style: MaskStyle::MaskOnly,
         row: None,

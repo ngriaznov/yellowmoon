@@ -193,6 +193,7 @@ fn map(
 fn mask_frame(r: &Renderer, src: &PhotoSource, state: &ViewportState) -> RenderedFrame {
     let mut state = state.clone();
     state.mask_view = Some(MaskView {
+        inner: None,
         node: 1,
         style: MaskStyle::MaskOnly,
         row: None,

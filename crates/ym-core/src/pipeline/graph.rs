@@ -2362,10 +2362,36 @@ impl<'a> Job<'a> {
         let Some((view, _)) = self.mask else {
             return Ok(());
         };
+        // A node inside a Reference Grade container (`MaskView::inner`, `docs/35` section 3.3): the view reads the photo as the
+        // render plans it, the container replaced by its inner nodes, and shows the mask of the inner node at its plan id, which
+        // an ordinary node of the same place would have. An inner node the photo no longer has leaves the frame as the photo.
+        let flat_src;
+        let (src, view) = match view.inner {
+            None => (self.src, view),
+            Some(inner) => {
+                let flat = self.src.settings.inlined().into_owned();
+                let Some(plan) = flat.nodes.plan_id(view.node, Some(inner)) else {
+                    self.mask = None;
+                    return Ok(());
+                };
+                flat_src = PhotoSource {
+                    settings: flat,
+                    ..self.src.clone()
+                };
+                (
+                    &flat_src,
+                    MaskView {
+                        node: plan,
+                        inner: None,
+                        ..view
+                    },
+                )
+            }
+        };
         // Show skin areas: the photo as it is, with a face's areas tinted on it (`Job::face_view`). No plan, no mask chain: the
         // frame is the normal one, and `render_view` tints the finished pixels from the analysis' cached masks.
         if let Some(face) = view.face
-            && self.src.settings.nodes.face_refinement(view.node).is_some()
+            && src.settings.nodes.face_refinement(view.node).is_some()
         {
             self.mask = None;
             self.face_view = self.faces_for_view().map(|e| (face, e));
@@ -2374,7 +2400,7 @@ impl<'a> Job<'a> {
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
         // undo took it away) leaves the frame as the photo, not an error. A node has a mask when it is a corrector, a Film, Face
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).
-        if self.src.settings.nodes.masks_of(view.node).is_none() {
+        if src.settings.nodes.masks_of(view.node).is_none() {
             self.mask = None;
             return Ok(());
         }
@@ -2382,15 +2408,14 @@ impl<'a> Job<'a> {
         // is the node's own view.
         let only = view
             .row
-            .and_then(|r| only_row(&self.src.settings, view.node, r as usize));
+            .and_then(|r| only_row(&src.settings, view.node, r as usize));
         // Show depth (`MaskView::depth`) is the Mask only view of a Depth row whose steps are left out: the settings carry the row
         // alone, plain (the plane of the whole map has no Grow, Feather, Refine edges, Invert or Opacity), and the style is Mask
         // only. On any other row or kind the flag means nothing.
         let depth_row = view.depth
             && view.row.is_some_and(|r| {
                 matches!(
-                    self.src
-                        .settings
+                    src.settings
                         .nodes
                         .masks_of(view.node)
                         .and_then(|m| m.items.get(r as usize))
@@ -2430,13 +2455,13 @@ impl<'a> Job<'a> {
         self.mask = Some((view, None));
         let (view, plan) = match only {
             Some(settings) => {
-                let src = PhotoSource {
+                let row_src = PhotoSource {
                     settings,
-                    ..self.src.clone()
+                    ..src.clone()
                 };
                 (
                     view,
-                    self.grade_to_in(&src, target, true, PlanStop::Mask(view.node))?,
+                    self.grade_to_in(&row_src, target, true, PlanStop::Mask(view.node))?,
                 )
             }
             None => {
@@ -2447,7 +2472,7 @@ impl<'a> Job<'a> {
                 };
                 (
                     view,
-                    self.grade_to(target, true, PlanStop::Mask(view.node))?,
+                    self.grade_to_in(src, target, true, PlanStop::Mask(view.node))?,
                 )
             }
         };

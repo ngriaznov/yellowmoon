@@ -187,18 +187,19 @@ impl Shared {
         for thumbnail in made {
             if self
                 .frames
-                .has_node_thumbnail(id, thumbnail.node, thumbnail.version)
+                .has_node_thumbnail(id, thumbnail.slot, thumbnail.version)
             {
                 continue;
             }
             let url = self.frames.put_node_thumbnail(
                 id,
-                thumbnail.node,
+                thumbnail.slot,
                 thumbnail.version,
                 thumbnail.png,
             );
             changed.push(NodeThumbnail {
                 node: thumbnail.node,
+                inner: thumbnail.inner,
                 url,
             });
         }

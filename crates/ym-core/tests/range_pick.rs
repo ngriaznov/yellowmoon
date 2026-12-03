@@ -151,6 +151,7 @@ fn cell() -> ViewportState {
 fn mask_only() -> ViewportState {
     let mut st = cell();
     st.mask_view = Some(MaskView {
+        inner: None,
         node: NODE,
         style: MaskStyle::MaskOnly,
         row: None,

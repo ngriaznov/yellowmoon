@@ -109,6 +109,7 @@ fn selected(
 ) -> Selected {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node: 2,
         style: MaskStyle::MaskOnly,
         row: None,

@@ -867,6 +867,7 @@ fn view(
     }
     st.before = before;
     st.mask_view = mask.map(|(node, style, row)| MaskView {
+        inner: None,
         node,
         style,
         row,

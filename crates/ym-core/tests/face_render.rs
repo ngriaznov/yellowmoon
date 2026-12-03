@@ -1007,6 +1007,7 @@ fn cells_equal_the_whole_frame(r: &Renderer, route: &str, device: bool) {
 fn areas_view(face: Option<u32>, node: u32) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(600.0, 400.0, 1.0));
     st.mask_view = Some(ym_core::pipeline::MaskView {
+        inner: None,
         node,
         style: ym_core::pipeline::MaskStyle::Overlay,
         row: None,

@@ -102,6 +102,7 @@ fn object_row(extra: Value) -> Value {
 fn mask_view(node: u32) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node,
         style: MaskStyle::MaskOnly,
         row: None,

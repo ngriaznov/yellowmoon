@@ -146,6 +146,9 @@ pub enum GraphError {
     /// More correctors than the limit.
     #[error("A photo can have up to 64 nodes.")]
     TooManyNodes,
+    /// Ungroup was asked of a node that is not a Reference Grade (`docs/35` section 4.5).
+    #[error("Node {0} is not a Reference Grade, so there is nothing to ungroup.")]
+    NotAContainer(String),
     /// A Reference Grade node inside a Reference Grade node (`docs/35` section 2.2).
     #[error("A Reference Grade can't hold another Reference Grade.")]
     ContainerInContainer,

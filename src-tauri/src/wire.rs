@@ -3785,6 +3785,10 @@ pub struct MaskView {
     /// Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says.
     #[serde(default)]
     pub face: Option<u32>,
+    /// A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the mask of the inner
+    /// node with this inner id is shown, as an ordinary node's is outside. `None` shows `node` itself.
+    #[serde(default)]
+    pub inner: Option<u32>,
 }
 
 /// A kind of mask row (`docs/23` section 3.3), as the row's `kind` is written: what `mask_kinds` lists and the Add
@@ -4591,6 +4595,10 @@ pub struct ThumbnailReady {
 pub struct NodeThumbnail {
     /// The corrector (a card of the node view; the Input and the Output have none).
     pub node: u32,
+    /// With `node` a Reference Grade container: the inner id of the node inside it that this is the picture of (`docs/35` section
+    /// 3.3). Without it, the picture is of `node` itself, which for a container is the picture at its output.
+    #[serde(default)]
+    pub inner: Option<u32>,
     /// Where the PNG is (the `ym-frame://` scheme, `http://ym-frame.localhost/` on Windows). Take
     /// it as it comes: the path holds an id of this launch of the app.
     pub url: String,

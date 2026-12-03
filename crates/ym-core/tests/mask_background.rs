@@ -121,6 +121,7 @@ const CELL: f64 = 300.0;
 fn mask_view(node: u32) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node,
         style: MaskStyle::MaskOnly,
         row: None,
@@ -802,6 +803,7 @@ fn a_frame_made_from_kept_planes_is_the_frame_made_without_them_with_a_backgroun
                 st.mode = ym_core::pipeline::ViewportMode::Percent { value: 100.0 };
             }
             st.mask_view = style.map(|style| MaskView {
+                inner: None,
                 node: 2,
                 style,
                 row: None,

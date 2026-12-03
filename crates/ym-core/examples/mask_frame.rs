@@ -112,6 +112,7 @@ impl Run<'_> {
             st.set_mode(ViewportMode::Percent { value: 100.0 }, image);
         }
         st.mask_view = mask.map(|style| MaskView {
+            inner: None,
             node: 2,
             style,
             row: None,

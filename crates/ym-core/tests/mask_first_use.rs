@@ -143,6 +143,7 @@ fn view(zoom_100: bool, mask: Option<(MaskStyle, Option<u32>)>) -> ViewportState
         st.mode = ViewportMode::Percent { value: 100.0 };
     }
     st.mask_view = mask.map(|(style, row)| MaskView {
+        inner: None,
         node: 2,
         style,
         row,

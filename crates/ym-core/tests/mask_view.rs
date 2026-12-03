@@ -151,6 +151,7 @@ fn gpu() -> Option<Arc<Gpu>> {
 fn view(style: Option<MaskStyle>, node: u32) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = style.map(|style| MaskView {
+        inner: None,
         node,
         style,
         row: None,
@@ -699,6 +700,7 @@ fn a_magnified_view_takes_the_overlay_too() {
             let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
             st.set_mode(ViewportMode::Percent { value: percent }, image);
             st.mask_view = Some(MaskView {
+                inner: None,
                 node: 1,
                 style,
                 row: None,

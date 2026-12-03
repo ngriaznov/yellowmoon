@@ -263,6 +263,7 @@ fn edit_depth(src: &PhotoSource, f: impl FnOnce(&mut ym_core::settings::DepthMas
 fn mask_view(node: u32) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node,
         style: MaskStyle::MaskOnly,
         row: None,
@@ -1332,6 +1333,7 @@ fn the_mask_view_of_a_depth_row_shows_its_gradient_and_invert_is_its_complement(
 fn show_view(row: Option<u32>, style: MaskStyle, depth: bool) -> ViewportState {
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node: 2,
         style,
         row,
@@ -1455,6 +1457,7 @@ fn show_depth_takes_the_depth_rows_of_the_nodes_upstream_at_their_limits() {
     // Showing node 3's row: node 2's row stays its gradient, node 3's is the map.
     let mut st = ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node: 3,
         style: MaskStyle::MaskOnly,
         row: Some(0),

@@ -34,6 +34,7 @@
 //!   path ([`AdvisorPictures`], the session's [`PictureRenderer`] hook).
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -189,8 +190,14 @@ static NODE_THUMBNAIL_VERSION: AtomicU64 = AtomicU64::new(1);
 /// One node's thumbnail ([`Renderer::node_thumbnails`]).
 #[derive(Debug, Clone)]
 pub struct NodeThumbnail {
-    /// The corrector.
+    /// The corrector; for the picture of a node inside a Reference Grade container, the container (`docs/35` section 3.3).
     pub node: u32,
+    /// The inner id of the node inside container `node`; `None` for the node itself (a container's own picture is the picture
+    /// at its output, with `inner` `None`).
+    pub inner: Option<u32>,
+    /// The number the picture is kept and served under: `node` for a node of the photo's graph, the plan id of the inner node
+    /// ([`crate::settings::NodeGraph::plan_id`], which has the top bit and so never equals a node's id) for an inner node.
+    pub slot: u32,
     /// Names this picture: it changes when the picture is made again and stays while it is served
     /// from memory, so a caller that remembers what it showed knows whether the picture is new.
     pub version: u64,
@@ -523,13 +530,43 @@ impl Renderer {
         src: &PhotoSource,
         cancel: &CancelToken,
     ) -> Result<Vec<NodeThumbnail>, RenderError> {
-        let ids: Vec<u32> = node_plan(&src.settings.nodes, Stop::Output)?
-            .cards
-            .iter()
-            // A mixer, a Splitter and a Combiner have no number and no thumbnail (`docs/25` section 5.2).
-            .filter(|card| card.number.is_some())
-            .map(|card| card.id)
+        // The photo as the render plans it: a Reference Grade container replaced by its inner nodes, so that an inner node has a
+        // picture of its own, by path (`docs/35` section 3.3). A photo with no container is the photo itself.
+        let flat = src.settings.inlined();
+        let inner_of: BTreeMap<u32, (u32, u32)> = flat
+            .nodes
+            .inlined_paths()
+            .into_iter()
+            .map(|(container, inner, plan)| (plan, (container, inner)))
             .collect();
+        // What each picture is the picture of: a node's own, or for a container the port that carries its result.
+        let mut wanted: Vec<(u32, u32, Option<u32>, NodeRef)> =
+            node_plan(&flat.nodes, Stop::Output)?
+                .cards
+                .iter()
+                // A mixer, a Splitter and a Combiner have no number and no thumbnail (`docs/25` section 5.2).
+                .filter(|card| card.number.is_some())
+                .map(|card| match inner_of.get(&card.id) {
+                    Some(&(container, inner)) => (
+                        card.id,
+                        container,
+                        Some(inner),
+                        NodeRef::picture(NodeId::Corrector(card.id)),
+                    ),
+                    None => (
+                        card.id,
+                        card.id,
+                        None,
+                        NodeRef::picture(NodeId::Corrector(card.id)),
+                    ),
+                })
+                .collect();
+        for container in flat.nodes.inlined_containers() {
+            if let Some(from) = flat.nodes.inlined_picture(container) {
+                wanted.push((container, container, None, from.clone()));
+            }
+        }
+        let ids: Vec<u32> = wanted.iter().map(|w| w.0).collect();
         // The view, and the part of every key that does not depend on the node: the raw group,
         // the geometry, the lens, the size and the output sharpening.
         let (spec, shared) = {
@@ -554,16 +591,18 @@ impl Renderer {
         let graph = self.graph(src.id);
         graph.retain_node_thumbnails(&ids);
         let mut out = Vec::with_capacity(ids.len());
-        for node in ids {
+        for (slot, node, inner, from) in wanted {
             if cancel.is_cancelled() {
                 return Err(RenderError::Cancelled);
             }
-            let stopped = src.with_settings(settings_ending_at(&src.settings, node));
+            let stopped = src.with_settings(ending_at_output(&flat, from));
             let mut job = Job::new(self, &stopped, cancel)?.with_gpu_priority(Priority::Thumbnail);
             let key = format!("{shared}|{:?}", job.grade_key(spec.target, true)?);
-            if let Some(kept) = graph.cached_node_thumbnail(node, &key) {
+            if let Some(kept) = graph.cached_node_thumbnail(slot, &key) {
                 out.push(NodeThumbnail {
                     node,
+                    inner,
+                    slot,
                     version: kept.version,
                     png: kept.png,
                     fresh: false,
@@ -580,7 +619,7 @@ impl Renderer {
             let png = Arc::new(encode_png_rgb8(spec.out_w, spec.out_h, &rgb)?);
             let version = NODE_THUMBNAIL_VERSION.fetch_add(1, Ordering::Relaxed);
             graph.store_node_thumbnail(
-                node,
+                slot,
                 NodeThumbnailEntry {
                     key,
                     version,
@@ -589,6 +628,8 @@ impl Renderer {
             );
             out.push(NodeThumbnail {
                 node,
+                inner,
+                slot,
                 version,
                 png,
                 fresh: true,

@@ -1684,6 +1684,11 @@ export interface MaskView {
    * the photo, whatever `style` says. Left out, or `null`, is the node's mask as usual.
    */
   face?: number | null;
+  /**
+   * A node inside a Reference Grade container (`docs/35` §3.3): with `node` naming the container, the mask of the inner node with this inner
+   * id is shown, as an ordinary node's is outside. Left out, or `null`, is `node` itself.
+   */
+  inner?: number | null;
 }
 
 /**
@@ -1879,6 +1884,11 @@ export interface ViewportFrame {
 export interface NodeThumbnail {
   /** The corrector (a card of the node view). */
   node: number;
+  /**
+   * With `node` a Reference Grade container: the inner id of the node inside it that this is the picture of (`docs/35` §3.3).
+   * Without it, the picture is of `node` itself, which for a container is the picture at its output.
+   */
+  inner?: number | null;
   /**
    * Where the PNG is (`ym-frame://localhost/<launch>/node-<photo>-<node>-<version>.png`, `http://ym-frame.localhost/…` on Windows):
    * the picture after the node and then through the Output, about 160 px on its long edge. A new picture has a new address, and an

@@ -192,6 +192,7 @@ fn show_mask_and_node_thumbnails_work_for_a_film_node() {
     // is not made at all for it.
     let mut st = ViewportState::new(ViewportRect::cell(300.0, 300.0, 1.0));
     st.mask_view = Some(MaskView {
+        inner: None,
         node: 2,
         style: MaskStyle::MaskOnly,
         row: None,

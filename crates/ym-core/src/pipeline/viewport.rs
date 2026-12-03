@@ -129,6 +129,11 @@ pub struct MaskView {
     /// Refinement node ignores it.
     #[serde(default)]
     pub face: Option<u32>,
+    /// A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the view shows the
+    /// mask of the inner node with this inner id, as it shows an ordinary node's mask outside. `None` is `node` itself. An
+    /// inner id the container does not have leaves the photo. Row, Show depth and Show skin areas work inside as outside.
+    #[serde(default)]
+    pub inner: Option<u32>,
 }
 
 /// Pointer input over the photo (`viewport_input`). Coordinates are CSS pixels in the cell.

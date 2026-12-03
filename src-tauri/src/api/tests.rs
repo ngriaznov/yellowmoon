@@ -1501,6 +1501,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
         .viewport_set_mode(
             &ViewportMode::Percent { value: Num(100.0) },
             Some(&MaskView {
+                inner: None,
                 node: 1,
                 style: MaskStyle::Overlay,
                 row: None,
@@ -1515,6 +1516,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
     assert_eq!(
         on.mask_view,
         Some(CoreView {
+            inner: None,
             node: 1,
             style: CoreStyle::Overlay,
             row: None,
@@ -1531,6 +1533,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
         .viewport_set_mode(
             &ViewportMode::Percent { value: Num(100.0) },
             Some(&MaskView {
+                inner: None,
                 node: 2,
                 style: MaskStyle::MaskOnly,
                 row: Some(3),
@@ -1545,6 +1548,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
     assert_eq!(
         h.api.viewport().snapshot_synced().1.mask_view,
         Some(CoreView {
+            inner: None,
             node: 2,
             style: CoreStyle::MaskOnly,
             row: Some(3),
@@ -1577,6 +1581,7 @@ fn a_mask_view_belongs_to_its_photo() {
         .viewport_set_mode(
             &ViewportMode::Fit,
             Some(&MaskView {
+                inner: None,
                 node: 1,
                 style: MaskStyle::MaskOnly,
                 row: None,
@@ -6860,6 +6865,7 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
         .expect("pick");
     after_each(&h);
     let shown = MaskView {
+        inner: None,
         node: 2,
         style: MaskStyle::Overlay,
         row: Some(0),
@@ -6959,6 +6965,7 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
         let _ = h.api.sample_pixel(150.0, 150.0);
     };
     let shown = MaskView {
+        inner: None,
         node: 2,
         style: MaskStyle::Overlay,
         row: Some(0),

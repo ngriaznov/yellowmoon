@@ -2655,6 +2655,117 @@ fn a_settings_file_with_a_reference_grade_node_of_a_test_version_warns_and_rende
     );
 }
 
+/// The entropy-coded data of a JPEG: what follows the Start of Scan header. The files carry the settings in their metadata, which
+/// differ between two documents that make the same picture, so the pictures are compared by this.
+fn jpeg_scan(bytes: &[u8]) -> Vec<u8> {
+    let mut i = 2;
+    while i + 4 <= bytes.len() {
+        assert_eq!(bytes[i], 0xFF, "a marker at {i}");
+        let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        if bytes[i + 1] == 0xDA {
+            return bytes[i + 2 + len..].to_vec();
+        }
+        i += 2 + len;
+    }
+    panic!("no scan in the file");
+}
+
+/// A settings file with a Reference Grade container (`docs/35` sections 3 and 13): the record holds the container whole, and the
+/// photo is the one the same nodes placed in the photo's graph by hand write, byte for byte, at Strength 1 and at 0.7 (a Layer in
+/// Normal mode at that opacity over the container's input).
+#[test]
+fn a_settings_file_with_a_reference_grade_container_renders_as_the_same_nodes_placed_by_hand() {
+    let sb = Sandbox::new();
+    let arw = sb.arw("a.ARW");
+    let link = |from: &str, to: &str, port: &str| {
+        let node = |n: &str| match n.parse::<u32>() {
+            Ok(id) => id.to_string(),
+            Err(_) => format!("\"{n}\""),
+        };
+        format!(
+            r#"{{ "from": {{ "node": {}, "port": "picture" }}, "to": {{ "node": {}, "port": "{port}" }} }}"#,
+            node(from),
+            node(to)
+        )
+    };
+    let nodes = |a: u32, b: u32| {
+        format!(
+            r#"{{ "id": {a}, "kind": "corrector", "trim": {{ "exposure_ev": 0.5 }} }},
+               {{ "id": {b}, "kind": "corrector", "trim": {{ "temperature": 60, "tint": -25 }},
+                  "grade": {{ "contrast": {{ "kind": "manual", "value": 30 }} }} }}"#
+        )
+    };
+    let container = |strength: f64| {
+        format!(
+            r#"{{ "nodes": {{
+                "items": [ {{ "id": 2, "kind": "agent_grade", "strength": {strength},
+                    "summary": "A warm look.",
+                    "graph": {{ "items": [ {{ "id": "input" }}, {}, {{ "id": "output" }} ],
+                        "links": [ {}, {}, {} ] }} }} ],
+                "links": [ {}, {}, {} ] }} }}"#,
+            nodes(1, 2),
+            link("input", "1", "picture"),
+            link("1", "2", "picture"),
+            link("2", "output", "picture"),
+            link("input", "1", "picture"),
+            link("1", "2", "picture"),
+            link("2", "output", "picture"),
+        )
+    };
+    let by_hand = |opacity: Option<f64>| {
+        let layer = opacity.map_or(String::new(), |o| {
+            format!(r#", {{ "id": 20, "kind": "layer", "mode": "normal", "opacity": {o} }}"#)
+        });
+        let tail = match opacity {
+            None => vec![link("12", "output", "picture")],
+            Some(_) => vec![
+                link("1", "20", "picture.1"),
+                link("12", "20", "picture.2"),
+                link("20", "output", "picture"),
+            ],
+        };
+        let middle = format!("{}, {}", link("11", "12", "picture"), tail.join(", "));
+        format!(
+            r#"{{ "nodes": {{ "items": [ {}{layer} ],
+                "links": [ {}, {}, {middle} ] }} }}"#,
+            nodes(11, 12),
+            link("input", "1", "picture"),
+            link("1", "11", "picture"),
+        )
+    };
+    let render = |name: &str, doc: String| {
+        let file = sb.root().join(format!("{name}.json"));
+        std::fs::write(&file, doc).expect("write");
+        let out = sb
+            .ym()
+            .args(["render", "--cpu", "--json", "--settings"])
+            .arg(&file)
+            .arg(&arw)
+            .arg("--out")
+            .arg(sb.root().join(format!("{name}-out")))
+            .assert()
+            .success();
+        let o = json_lines(&out.get_output().stdout)[0].clone();
+        assert_eq!(o["status"], "ok", "{name}");
+        let bytes = std::fs::read(o["output"].as_str().expect("output")).expect("the photo");
+        (o, jpeg_scan(&bytes))
+    };
+    let (record, one) = render("c1", container(1.0));
+    let items = record["settings"]["nodes"]["items"]
+        .as_array()
+        .expect("items");
+    let held = items
+        .iter()
+        .find(|i| i["kind"] == "agent_grade")
+        .expect("the container is in the record");
+    assert_eq!(held["summary"], "A warm look.");
+    assert_eq!(held["graph"]["items"].as_array().map(Vec::len), Some(4));
+    assert_eq!(one, render("h1", by_hand(None)).1, "Strength 1");
+    let (_, mixed) = render("c07", container(0.7));
+    assert_eq!(mixed, render("h07", by_hand(Some(0.7))).1, "Strength 0.7");
+    assert_ne!(one, mixed, "Strength changes the photo");
+}
+
 /// A settings file with a Blur node is read and checked and the photo is written; the record holds the node as the document does.
 /// The node blurs where its masks select (`render_nodes.rs` and `render_blur.rs` compare the pixels on the core).
 #[test]
