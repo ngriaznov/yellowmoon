@@ -1,0 +1,60 @@
+{
+  "pipeline_version": "0.18.0",
+  "made_with": "a synthetic scene of 24 flat patches, a chain of Colour Uniform nodes with target saturation 4 and all three compressions at 100, developed with the default look on the CPU path",
+  "node_hue": [
+    0.0,
+    30.0,
+    60.0,
+    90.0,
+    120.0,
+    150.0,
+    180.0,
+    210.0,
+    240.0,
+    270.0,
+    300.0,
+    330.0
+  ],
+  "display_hue": [
+    14.26,
+    51.98,
+    107.82,
+    140.41,
+    153.43,
+    165.06,
+    189.47,
+    240.29,
+    294.17,
+    319.52,
+    334.38,
+    351.2
+  ],
+  "chroma": [
+    35.75,
+    26.44,
+    29.33,
+    42.93,
+    46.37,
+    38.01,
+    27.38,
+    24.04,
+    33.5,
+    48.34,
+    53.49,
+    47.06
+  ],
+  "lightness": [
+    39.47,
+    43.86,
+    47.03,
+    48.22,
+    48.15,
+    46.2,
+    42.62,
+    38.05,
+    33.23,
+    31.19,
+    32.55,
+    35.55
+  ]
+}

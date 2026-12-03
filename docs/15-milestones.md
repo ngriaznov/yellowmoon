@@ -585,7 +585,7 @@ Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the
 
 **AG-06 · Pictures and measurement** (AG-04). Headless renders on the device, mask pictures from `Stop::Mask`, crops, elements (EoMT, the skin model, People on a Mac), `ym_color::grade_check` with the gap and shading tables. *Done when:* the Measurement row passes.
 
-**AG-07 · The catalogue, brief and tables** (AG-04). The catalogue generator in Rust; `data/agent-grade/` (brief, additions, `effects.json`, `hue_map.json`); `tools/agent-grade/calibrate`; the schema's descriptions (units, LogC4 codes, node hue). *Done when:* the Catalogue row passes and the tables carry the current `PIPELINE_VERSION`.
+**AG-07 · The catalogue, brief and tables** (AG-04). The catalogue generator in Rust; `data/agent-grade/` (brief, additions, `effects.json`, `hue_map.json`); `tools/agent-grade/calibrate` (makes the two tables from a synthetic scene); the schema's descriptions (units, LogC4 codes, node hue). *Done when:* the Catalogue row passes and the tables carry the current `PIPELINE_VERSION`.
 
 **AG-08 · The round request** (AG-01). `GradeRound` in `ym-agents` for Claude Code and `agy`, many pictures, the schema, timeouts, cancel, the fakes' grading scenarios; check that `agy` receives the pictures in `-p` mode. *Done when:* the fakes pass every scenario of the Loop row that is the request's own, and `no_network` passes.
 
