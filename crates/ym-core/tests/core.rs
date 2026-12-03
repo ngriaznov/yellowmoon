@@ -270,6 +270,8 @@ fn choosing_a_destination_remembers_the_folder_in_the_preferences_and_nothing_el
         // switch is read for the migration and never written again.
         "auto_provider",
         "auto_consent",
+        // Reference Grade's own consent for each program (docs/35 section 7.5), beside Auto's.
+        "grade_consent",
         // "Instructions", the tenth, one text for every provider (the owner's request of 2026-10-19).
         "apple_auto_instructions",
         // "Single-key shortcuts", the eleventh (docs/28 A-P11; the owner took the default of
@@ -861,7 +863,9 @@ fn the_export_preferences_and_looks_types_have_the_fields_of_the_typescript_inte
     // `auto_provider` and `auto_consent` (docs/22 section 10) are fields on both sides, and the
     // old `apple_auto` is on neither.
     let ts = ts_interface_keys(&source, "Preferences");
-    assert!(ts.contains("auto_provider") && ts.contains("auto_consent"));
+    assert!(
+        ts.contains("auto_provider") && ts.contains("auto_consent") && ts.contains("grade_consent")
+    );
     assert!(!ts.contains("apple_auto"));
     check("Preferences", serde_json::to_value(&prefs).expect("json"));
     check(

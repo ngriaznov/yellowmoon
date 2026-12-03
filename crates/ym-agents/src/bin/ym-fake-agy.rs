@@ -81,10 +81,22 @@ fn request(args: &[String], prompt: &str, scenario: &str, recorder: &Recorder) {
     {
         reject("an option Yellowmoon never passes");
     }
-    for flag in ["--effort", "--print-timeout"] {
+    let grade = value_of(args, "--json-schema")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|text| text.contains("\"graph\""));
+    // A grading round passes no effort (docs/35 section 7.4); Auto's request does.
+    let flags: &[&str] = if grade {
+        &["--print-timeout"]
+    } else {
+        &["--effort", "--print-timeout"]
+    };
+    for flag in flags {
         if value_of(args, flag).is_none_or(String::is_empty) {
             reject(&format!("{flag} needs a value"));
         }
+    }
+    if grade && has(args, "--effort") {
+        reject("a grading round passes no --effort");
     }
     let Some(schema_path) = value_of(args, "--json-schema") else {
         reject("--json-schema is missing");
@@ -92,12 +104,19 @@ fn request(args: &[String], prompt: &str, scenario: &str, recorder: &Recorder) {
     let Ok(schema_text) = std::fs::read_to_string(schema_path) else {
         reject("--json-schema does not name a readable file");
     };
-    fakes::check_schema(&schema_text);
-    if !prompt.contains("@photo.jpg") {
-        reject("the prompt does not mention @photo.jpg");
+    let is_grade = fakes::check_schema(&schema_text);
+    if is_grade != grade {
+        reject("the schema and the request do not agree on what is asked");
     }
     if prompt.starts_with('-') || prompt.starts_with('/') {
         reject("the prompt begins with - or /");
+    }
+    if grade {
+        grade_request(prompt, scenario, recorder);
+        return;
+    }
+    if !prompt.contains("@photo.jpg") {
+        reject("the prompt does not mention @photo.jpg");
     }
     // The working folder holds exactly the photograph.
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -214,6 +233,68 @@ fn request(args: &[String], prompt: &str, scenario: &str, recorder: &Recorder) {
             let answer = Value::Object(twist(answer_for(&picture, &word), scenario));
             envelope("SUCCESS", Some(answer), None, &[]);
         }
+    }
+}
+
+/// One grading round (`docs/35` section 7.3): the pictures are the `.jpg` files of the working folder,
+/// each named with `@` in the prompt; a long text may be the folder's `request.md`, named the same way.
+fn grade_request(prompt: &str, _scenario: &str, recorder: &Recorder) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut names: Vec<String> = std::fs::read_dir(&cwd)
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let mut pictures = Vec::new();
+    for name in &names {
+        if name == "request.md" {
+            if !prompt.contains("@request.md") {
+                reject("the prompt does not mention @request.md");
+            }
+            continue;
+        }
+        if !name.ends_with(".jpg") {
+            reject(&format!(
+                "the working folder holds {name:?}, which is not a picture"
+            ));
+        }
+        if !prompt.contains(&format!("@{name}")) {
+            reject(&format!("the prompt does not mention @{name}"));
+        }
+        match std::fs::read(cwd.join(name)) {
+            Ok(jpeg) => pictures.push(jpeg),
+            Err(_) => reject(&format!("{name} cannot be read")),
+        }
+    }
+    fakes::check_grade_pictures(&pictures);
+    let index = request_index();
+    fakes::delay(recorder);
+    let step = fakes::grade_step(index);
+    match step.as_str() {
+        "rate" => {
+            eprintln!(
+                "AGY_ERROR: {{\"status\":\"RESOURCE_EXHAUSTED\",\"code\":429,\"retryable\":true,\"id\":\"fake\"}}"
+            );
+            std::process::exit(3);
+        }
+        "crash" => {
+            eprintln!("fatal: key sk-ant-FAKE0123456789 was rejected");
+            std::process::exit(3);
+        }
+        "signedout" => signed_out(),
+        "timeout" => slow(),
+        "words" => envelope("SUCCESS", None, None, &[]),
+        // `agy` names no model, so a Haiku-class answer cannot be told from the envelope.
+        "haiku" => reject("the agy double names no model: haiku is for Claude Code"),
+        other => envelope(
+            "SUCCESS",
+            Some(fakes::grade_answer(other, index)),
+            None,
+            &[],
+        ),
     }
 }
 

@@ -1192,6 +1192,7 @@ function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" 
     last_used_folders: { open: null, export: null, looks_import: null },
     auto_provider: options.autoProvider,
     auto_consent: { ...options.consent },
+    grade_consent: { claude: false, agy: false },
     apple_auto_instructions: "",
     single_key_shortcuts: true,
   };
@@ -1203,10 +1204,12 @@ function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" 
  * read as nothing, without a word, as the core reads `preferences.json`.
  */
 function withoutRetired(stored: Preferences): Preferences {
-  const { apple_auto: retired, display_rendering: retiredDisplay, ...rest } = stored as Preferences & { apple_auto?: boolean; display_rendering?: unknown };
+  const { apple_auto: retired, display_rendering: retiredDisplay, ...rest } = stored as Omit<Preferences, "grade_consent"> &
+    Partial<Pick<Preferences, "grade_consent">> & { apple_auto?: boolean; display_rendering?: unknown };
   void retired;
   void retiredDisplay;
-  return rest;
+  // A page that kept a file from before Reference Grade's consent has none: both false, as the core reads it.
+  return { ...rest, grade_consent: rest.grade_consent ?? { claude: false, agy: false } };
 }
 
 /** Whether the photo's graph has a Depth row with the eye on: the mock then "makes" the photo's depth map in the background. */

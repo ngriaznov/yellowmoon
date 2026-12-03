@@ -13,6 +13,7 @@
 //! | `YM_FAKE_VERSION` | replaces the version it prints |
 //! | `YM_FAKE_FAILS=<n>` | the first n requests fail (for the breaker) |
 //! | `YM_FAKE_PLAN=<steps>` | a comma list of what each request does, by its index: `ok`, `fail` (a failure the breaker counts: `cli_failed`), `rate` (`rate_limited`), `bad` (an answer that does not validate), `refused` (Claude Code only), `signedout` (`not_signed_in`); requests after the list are `ok` |
+//! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model) and `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
 //! | `YM_FAKE_COUNTER=<folder>` | where requests are counted, for `YM_FAKE_FAILS` and `late_signout` (default: the record folder) |
 //! | `YM_FAKE_DELAY_MS` | a request sleeps this long before it answers |
 //! | `version.txt` | next to the double: its first line is the version it prints (a copy per version) |
@@ -134,6 +135,7 @@ pub fn planned(index: usize) -> Option<String> {
 /// Whether requests are counted: `late_signout`, `YM_FAKE_FAILS` and `YM_FAKE_PLAN` need their index.
 pub fn counting(scenario: &str) -> bool {
     scenario == "late_signout"
+        || std::env::var_os("YM_FAKE_GRADE").is_some()
         || std::env::var_os("YM_FAKE_FAILS").is_some()
         || std::env::var_os("YM_FAKE_PLAN").is_some()
 }
@@ -518,8 +520,9 @@ pub fn require(args: &[String], flag: &str) {
     }
 }
 
-/// Rejects the run unless `schema_text` is a JSON Schema of an object that requires `scene` and `plan`.
-pub fn check_schema(schema_text: &str) {
+/// Rejects the run unless `schema_text` is a JSON Schema of an object that requires `scene` and `plan`
+/// (Auto's request) or `graph` and `done` (a grading round's). True for a grading round.
+pub fn check_schema(schema_text: &str) -> bool {
     let Ok(schema) = serde_json::from_str::<Value>(schema_text) else {
         reject("the schema is not JSON");
     };
@@ -527,9 +530,93 @@ pub fn check_schema(schema_text: &str) {
         reject("the schema's root is not an object");
     }
     let required = schema.get("required").and_then(Value::as_array);
-    let has_both =
-        required.is_some_and(|r| r.contains(&json!("scene")) && r.contains(&json!("plan")));
-    if !has_both {
-        reject("the schema does not require scene and plan");
+    let requires =
+        |names: &[&str]| required.is_some_and(|r| names.iter().all(|n| r.contains(&json!(n))));
+    if requires(&["graph", "done"]) {
+        return true;
     }
+    if !requires(&["scene", "plan"]) {
+        reject("the schema does not require scene and plan, nor graph and done");
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------------------------
+// Grading rounds (docs/35 sections 5 and 7)
+// ---------------------------------------------------------------------------------------------
+
+/// What grading round number `index` does according to `YM_FAKE_GRADE` (`good` when the list has ended
+/// or the variable is not set).
+pub fn grade_step(index: usize) -> String {
+    let plan = std::env::var("YM_FAKE_GRADE").unwrap_or_default();
+    let step = plan.split(',').nth(index).map_or("good", str::trim);
+    match step {
+        "good" | "done" | "bad" | "words" | "rate" | "crash" | "signedout" | "timeout"
+        | "haiku" | "unavailable_mask" => step.to_owned(),
+        other => reject(&format!("YM_FAKE_GRADE has the step {other:?}")),
+    }
+}
+
+/// The grading answer of `step` for round `index`: whole inner graph, a note per node, the sentence,
+/// `done` and its reasons (`docs/35` section 5.3).
+pub fn grade_answer(step: &str, index: usize) -> Value {
+    let mut items = vec![
+        json!({"id": "input"}),
+        json!({"id": 1, "kind": "corrector", "name": "Global look", "note": "Warm the frame.",
+               "trim": {"exposure_ev": -0.3 - 0.1 * index as f64}}),
+    ];
+    let mut links = vec![json!({"from": {"node": "input", "port": "picture"},
+                                "to": {"node": 1, "port": "picture"}})];
+    let mut last = 1;
+    let mut notes = Map::new();
+    notes.insert("1".into(), json!("Warm the frame."));
+    if step == "unavailable_mask" {
+        items.push(
+            json!({"id": 2, "kind": "corrector", "name": "People", "note": "Keep faces warm.",
+                          "trim": {"exposure_ev": 0.2},
+                          "masks": {"items": [{"kind": "subject", "feather": 0.01}]}}),
+        );
+        links.push(
+            json!({"from": {"node": 1, "port": "picture"}, "to": {"node": 2, "port": "picture"}}),
+        );
+        notes.insert("2".into(), json!("Keep faces warm."));
+        last = 2;
+    }
+    items.push(json!({"id": "output"}));
+    links.push(json!({"from": {"node": last, "port": "picture"},
+                      "to": {"node": "output", "port": "picture"}}));
+    let mut answer = json!({
+        "look": "A warm, low-key look.",
+        "changed": format!("Round {index}: lowered the frame a little."),
+        "graph": {"items": items, "links": links},
+        "notes": notes,
+        "regions": [{"name": "red bus", "box": [0.55, 0.40, 0.80, 0.70], "pair": "palette"}],
+        "done": false,
+        "reasons": []
+    });
+    match step {
+        "done" => {
+            answer["done"] = json!(true);
+            answer["reasons"] = json!(["Row 3 stays: the reference's blacks are lifted too."]);
+        }
+        "bad" => {
+            answer["graph"] = json!({"items": answer["graph"]["items"].clone()});
+            answer["done"] = json!("yes");
+        }
+        _ => {}
+    }
+    answer
+}
+
+/// Checks the pictures of a grading request: at least one, each a one-scan JPEG. Returns how many.
+pub fn check_grade_pictures(pictures: &[Vec<u8>]) -> usize {
+    if pictures.is_empty() {
+        reject("a grading round has no picture");
+    }
+    for jpeg in pictures {
+        if let Err(why) = decode_jpeg(jpeg) {
+            reject(&why);
+        }
+    }
+    pictures.len()
 }

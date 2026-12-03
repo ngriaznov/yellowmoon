@@ -7,6 +7,9 @@
 //! crate opens no network connection, uses no HTTP client (`tests/no_network.rs` checks its
 //! dependency tree) and never touches the person's credentials (hard rule 7).
 //!
+//! `grade` is the round request of Reference Grade (`docs/35` section 7): one stateless grading round with many
+//! pictures, over the same runner, and apart from the breaker.
+//!
 //! The pieces: `discovery` finds a program (the known install folders, `PATH`, the login shell),
 //! `process` is the one place a child is started (a process group or a job object, caps, a deadline, a
 //! cancel token, redaction), `probe` and `advisor` hold the cached availability and the probes that fill
@@ -35,11 +38,16 @@ internal_modules!(
     advisor, agy, breaker, claude, discovery, env_hook, jpeg, probe, process, schema, tool,
 );
 
+pub mod grade;
 mod system;
 #[cfg(feature = "test-support")]
 pub mod testing;
 
 pub use agy::AgyAdvisor;
 pub use claude::ClaudeAdvisor;
+pub use grade::{
+    GradeAnswer, GradeCancel, GradeError, GradePicture, GradeRound, GradeRunner, GradeText,
+    is_haiku_class,
+};
 pub use system::{StartProbe, TEST_PROVIDERS_ENV, system_advisors};
 pub use tool::Tool;

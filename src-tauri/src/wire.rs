@@ -4436,6 +4436,9 @@ pub struct Preferences {
     pub auto_provider: AutoProvider,
     /// Whether the person agreed to send photos through Claude Code and through Antigravity.
     pub auto_consent: AutoConsent,
+    /// Whether the person agreed to Reference Grade sending its pictures through Claude Code and
+    /// through Antigravity (`docs/35` section 7.5): its own consent for each program.
+    pub grade_consent: AutoConsent,
     /// Instructions for the grading model (`docs/19` section 2, `docs/22` D1): the person's own, at
     /// most 2000 characters, one text for every provider; `""` is the default.
     pub apple_auto_instructions: String,
@@ -4473,6 +4476,9 @@ pub struct PreferencesPatch {
     /// New consent for the two programs; replaces the saved one whole.
     #[serde(default)]
     pub auto_consent: Option<AutoConsent>,
+    /// New consent of Reference Grade for the two programs; replaces the saved one whole.
+    #[serde(default)]
+    pub grade_consent: Option<AutoConsent>,
     /// New instructions (`""` or the default text: the default); at most 2000 characters, longer
     /// text is refused.
     #[serde(default)]

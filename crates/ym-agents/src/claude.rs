@@ -149,6 +149,21 @@ fn stdin_line(jpeg: &[u8]) -> Vec<u8> {
 /// Reads what the program printed (`docs/22` section 7.3). The exit code alone decides nothing: a
 /// signed-out run has `subtype: "success"` and `is_error: true`.
 fn interpret(output: &RunOutput) -> Result<AdvisorAnswer, Fail> {
+    let (structured, model) = structured_of(output)?;
+    let parsed = schema::parse_answer(&structured).map_err(|e| Fail::new(FailureKind::BadAnswer, e))?;
+    AdvisorAnswer {
+        steps: parsed.steps,
+        scene: parsed.scene,
+        plan: parsed.plan,
+        served_model: model,
+    }
+    .checked()
+    .map_err(|e| Fail::new(e.kind, e.message))
+}
+
+/// The part of [`interpret`] that every request shares (Auto's and a grade's round): the failures, and
+/// the `structured_output` of the last `result` event with the id of the model that answered.
+pub(crate) fn structured_of(output: &RunOutput) -> Result<(Value, Option<String>), Fail> {
     match &output.outcome {
         Outcome::SpawnFailed(why) => {
             return Err(Fail::new(
@@ -212,18 +227,7 @@ fn interpret(output: &RunOutput) -> Result<AdvisorAnswer, Fail> {
     }
 
     match result.get("structured_output").filter(|v| !v.is_null()) {
-        Some(structured) => {
-            let parsed =
-                schema::parse_answer(structured).map_err(|e| Fail::new(FailureKind::BadAnswer, e))?;
-            AdvisorAnswer {
-                steps: parsed.steps,
-                scene: parsed.scene,
-                plan: parsed.plan,
-                served_model: served_model(&result),
-            }
-            .checked()
-            .map_err(|e| Fail::new(e.kind, e.message))
-        }
+        Some(structured) => Ok((structured.clone(), served_model(&result))),
         None if result.get("stop_reason").and_then(Value::as_str) == Some("refusal") => {
             Err(Fail::new(FailureKind::Refused, ""))
         }
