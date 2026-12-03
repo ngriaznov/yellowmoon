@@ -343,7 +343,7 @@ test.describe("Delete and the refusals", () => {
     await card(page, 4).click();
     await tools(page).getByRole("button", { name: "More" }).click();
     await expect(page.getByRole("menuitem", { name: /^Move (earlier|later)/ })).toHaveCount(0);
-    await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Link picture to", "Remove link", "Delete node"]);
+    await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Edit note", "Link picture to", "Remove link", "Delete node"]);
     await page.keyboard.press("Escape");
     // The menu returns the focus to its opener when it has finished closing (the glass close animation delays it):
     // wait for that, or the return lands after the card's focus() and takes the focus back.

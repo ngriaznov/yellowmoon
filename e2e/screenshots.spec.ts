@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { MockOptions } from "../src/api.mock";
 import type { GradePatch } from "../src/api/types";
 import { configureMock, lookTilesLoaded, openApp, openPhotos, showUpdateReady } from "./helpers/app";
+import { containerView, enterContainer, setGradeRun } from "./helpers/agent";
 import { compareScreen } from "./helpers/compare";
 import { FOUR_NODES, GRADED_NODES, LAYER_GRAPH, mixerView, PARALLEL_GRAPH, ROWS_07B, TRIO_GRAPH, WARP_PINS } from "./helpers/states";
 
@@ -599,5 +600,29 @@ test.describe("Photos", () => {
     await expect.poll(async () => page.locator(".ym-look-tile img").count()).toBe(2);
     await lookTilesLoaded(page);
     await compareScreen(page, "photos-look-search");
+  });
+});
+
+test.describe("The Reference Grade container (docs/35, AG-05)", () => {
+  test("its closed card selected: the stack glyph, the count, Graded, and the Nodes card (photos-agent-closed.png)", async ({ page }) => {
+    await containerView(page);
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-closed");
+  });
+
+  test("inside it: Graph > Reference Grade, In and Out, the first inner node selected with its note (photos-agent-inside.png)", async ({ page }) => {
+    await containerView(page);
+    await enterContainer(page);
+    await showUpdateReady(page);
+    await compareScreen(page, "photos-agent-inside");
+  });
+
+  test("inside it while a grade runs: the inside read only, Grading 3 of 6 (photos-agent-inside-grading.png)", async ({ page }) => {
+    await containerView(page);
+    await setGradeRun(page, 4, 2, { kind: "grading", round: 3, of: 6 });
+    await enterContainer(page);
+    await showUpdateReady(page);
+    await compareScreen(page, "photos-agent-inside-grading");
   });
 });

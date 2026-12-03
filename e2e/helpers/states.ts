@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { containerView, enterContainer, setGradeRun } from "./agent";
 import { configureMock, dropFiles, failNext, lookTilesLoaded, openApp, openPhotos, settle, showUpdateReady } from "./app";
 
 // Every page state of the app that can be reached on the mock API: the 30 states of the dark glass interface (C2), the ones its
@@ -1227,6 +1228,19 @@ export const STATES: readonly PageState[] = [
   ["95-blur-motion", (p) => blurView(p, { type: "motion" })],
   ["96-blur-zoom", (p) => blurView(p, { type: "zoom", more: { zoom: { amount: 40, center: [0.35, 0.4] } } })],
   ["97-blur-zoom-pick", (p) => blurView(p, { type: "zoom", picking: true })],
+  // The Reference Grade container (docs/35, AG-05): its closed card selected with the Nodes card in the panel, the view inside it with the
+  // breadcrumb and the first inner node selected, and the same while a grade runs (the inside read only, the badge "Grading · 3 of 6").
+  ["103-agent-closed", async (p) => (await containerView(p), await showUpdateReady(p))],
+  ["104-agent-inside", async (p) => (await containerView(p), await enterContainer(p), await showUpdateReady(p))],
+  [
+    "105-agent-inside-grading",
+    async (p) => {
+      await containerView(p);
+      await setGradeRun(p, 4, 2, { kind: "grading", round: 3, of: 6 });
+      await enterContainer(p);
+      await showUpdateReady(p);
+    },
+  ],
 ];
 
 /** Opens one state in a new page of the browser, at the size of the screenshots. */
