@@ -338,9 +338,6 @@ pub fn parse_answer(output: &Value) -> Result<Parsed, String> {
 // A grading round's answer (docs/35 section 5.3)
 // ---------------------------------------------------------------------------------------------
 
-/// The longest `note` of a node (`docs/35` section 2.1).
-pub const NOTE_MAX_CHARS: usize = 240;
-
 /// The form of a grading round's answer as one compact JSON string (`docs/35` section 5.3), the default
 /// when the caller brings none (AG-07 builds one with the catalogue). The inner graph is checked only as
 /// an object with `items` and `links`: the core's own checks run on it afterwards (AG-09). Everything is

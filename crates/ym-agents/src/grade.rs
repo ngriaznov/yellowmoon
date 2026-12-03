@@ -111,7 +111,7 @@ pub struct GradeRound {
     /// The pictures, in the order the agent sees them; at most [`MAX_PICTURES`].
     pub pictures: Vec<GradePicture>,
     /// The answer's JSON Schema, when it is built with the catalogue; `None` is
-    /// [`schema::grade_schema_text`].
+    /// the default grade schema.
     pub schema: Option<String>,
     /// The time limit of this request ([`REQUEST_TIMEOUT`]).
     pub timeout: Duration,
