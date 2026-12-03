@@ -66,6 +66,7 @@ const calls: Row[] = [
   ["applyLook", () => tauriApi.applyLook("all", "builtin:neutral", 80), "apply_look", { scope: "all", lookId: "builtin:neutral", intensity: 80 }, true],
   ["rerunAuto", () => tauriApi.rerunAuto(3), "rerun_auto", { photoId: 3 }],
   ["copySettings", () => tauriApi.copySettings(3), "copy_settings", { photoId: 3 }],
+  ["ungroupNodes", () => tauriApi.ungroupNodes(3, 4), "ungroup_nodes", { photoId: 3, node: 4 }],
   ["pasteSettings", () => tauriApi.pasteSettings([4, 5], mainGradePatch({ contrast: manual(4) })), "paste_settings", { photoIds: [4, 5], patch: mainGradePatch({ contrast: manual(4) }) }],
   ["setMenuState", () => tauriApi.setMenuState({ copy_settings: true, paste_settings: false, paste_settings_to_picked: false, save_preset: false, apply_preset: false, save: false, save_as: false }), "set_menu_state", { state: { copy_settings: true, paste_settings: false, paste_settings_to_picked: false, save_preset: false, apply_preset: false, save: false, save_as: false } }, true],
   ["perfReport", () => tauriApi.perfReport('{"page":"x"}'), "perf_report", { report: '{"page":"x"}' }, true],

@@ -75,6 +75,7 @@ import type {
   SessionChange,
   SessionState,
   SettingsPatch,
+  UngroupPlan,
   SourceRecognition,
   ThumbnailReady,
   ViewportInfo,
@@ -145,6 +146,8 @@ export interface Api {
    * photo that is unknown, failed or not developed yet.
    */
   copySettings(photoId: PhotoId): Promise<SettingsPatch>;
+  /** The patch that turns the Reference Grade `node` into ordinary nodes (`docs/35` §4.5); send it with `updateSettings`, one undo step. */
+  ungroupNodes(photoId: PhotoId, node: number): Promise<UngroupPlan>;
   /**
    * `paste_settings` (addition, 2026-10-16): apply a copied patch to every photo in `photoIds` in one call. A photo that is still
    * developing, failed or unknown is skipped. The answer holds each changed photo's before and after patches (one undo step). A
@@ -506,6 +509,7 @@ export const tauriApi: Api = {
   applyLook: (scope, lookId, intensity) => unit(commands.applyLook(scope, lookId, intensity)),
   rerunAuto: (photoId) => commands.rerunAuto(photoId),
   copySettings: (photoId) => narrowed(commands.copySettings(photoId)),
+  ungroupNodes: (photoId, node) => commands.ungroupNodes(photoId, node) as unknown as Promise<UngroupPlan>,
   pasteSettings: (photoIds, patch) => narrowed(commands.pasteSettings(photoIds, patch)),
   setMenuState: (state) => unit(commands.setMenuState(state)),
   perfReport: (report) => unit(commands.perfReport(report)),

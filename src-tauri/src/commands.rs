@@ -24,8 +24,8 @@ use crate::wire::{
     Orientation, PasteReport, PhotoId, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect, PresetList,
     PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, ThumbnailReady, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
-    WatchStatus,
+    SourceRecognition, ThumbnailReady, UngroupPlan, ViewportInfo, ViewportInput, ViewportMode,
+    ViewportRect, WatchStatus,
 };
 
 /// The managed state: the command handlers, or why the application could not start.
@@ -271,6 +271,18 @@ pub async fn copy_settings(
     photo_id: PhotoId,
 ) -> Result<SettingsPatch, AppError> {
     run(&state, move |api| api.copy_settings(photo_id)).await
+}
+
+/// `ungroup_nodes(photo_id, node)`: the patch that turns the Reference Grade `node` into ordinary nodes of the photo's graph, with
+/// the new ids (`docs/35` section 4.5). Nothing changes: send the patch with `update_settings`, so that it is one undo step.
+#[tauri::command]
+#[specta::specta]
+pub async fn ungroup_nodes(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    node: u32,
+) -> Result<UngroupPlan, AppError> {
+    run(&state, move |api| api.ungroup_nodes(photo_id, node)).await
 }
 
 /// `paste_settings(photo_ids, patch)`: applies a copied patch to those photos in one call; the
@@ -1172,6 +1184,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             apply_look,
             rerun_auto,
             copy_settings,
+            ungroup_nodes,
             paste_settings,
             set_menu_state,
             histogram,

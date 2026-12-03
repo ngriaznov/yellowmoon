@@ -845,6 +845,8 @@ pub enum NodeKind {
     ColorUniform,
     /// A Blur node (`docs/33`).
     Blur,
+    /// A Reference Grade container (`docs/35`).
+    AgentGrade,
     /// A Parallel mixer (`docs/25`).
     Parallel,
     /// A Layer mixer (`docs/25`).
@@ -1272,6 +1274,9 @@ pub struct CorrectorNode {
     pub grade: NodeGrade,
     /// The masks.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A Film node's `film`: the negative.
@@ -1348,6 +1353,9 @@ pub struct FilmNode {
     pub strength: Num,
     /// The masks.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// The amounts of the Face Refinement tools for one face (`docs/27` section 3).
@@ -1410,6 +1418,9 @@ pub struct FaceRefinementNode {
     pub protect: BrushMask,
     /// The masks.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A Colour Uniform node's target colour, in the units the panel shows (`docs/32` section 5.1).
@@ -1459,6 +1470,9 @@ pub struct ColorUniformNode {
     pub grade: Option<NodeGrade>,
     /// The masks: the node's whole selection.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 impl Serialize for ColorUniformNode {
@@ -1560,6 +1574,9 @@ pub struct BlurNode {
     pub respect_mask_edges: bool,
     /// The masks: the node's whole selection and its weights.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// How a Layer blends an input over the ones below it (`docs/25` section 3.3), in linear light.
@@ -1593,6 +1610,9 @@ pub struct ParallelNode {
     pub bypass: bool,
     /// The card's place on the canvas, in grid units.
     pub pos: [Num; 2],
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A Layer mixer: stacks its inputs and blends each over the ones below it (`docs/25`).
@@ -1610,6 +1630,9 @@ pub struct LayerNode {
     pub mode: BlendMode,
     /// 0 to 1.
     pub opacity: Num,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A Splitter: sends the red, green and blue of a picture to three outputs (`docs/25`).
@@ -1621,6 +1644,9 @@ pub struct SplitterNode {
     pub name: String,
     /// The card's place on the canvas, in grid units.
     pub pos: [Num; 2],
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A Combiner: joins three pictures into one, a channel from each (`docs/25`).
@@ -1632,6 +1658,96 @@ pub struct CombinerNode {
     pub name: String,
     /// The card's place on the canvas, in grid units.
     pub pos: [Num; 2],
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// The inner Input or Output of a Reference Grade container: no settings, only a place (`docs/35` section 2.1). Written without a
+/// `kind`; the card's place only when it is not the default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct InnerEnd {
+    /// `"input"` or `"output"`.
+    pub id: NodeId,
+    /// The card's place on the canvas, in grid units; left out, the default place.
+    #[serde(default)]
+    pub pos: Option<[Num; 2]>,
+}
+
+/// A node of a container's inner graph: the inner Input or Output (no `kind`), or an ordinary node told by its `kind` (never a
+/// Reference Grade, and never Main: inner ids start at 1 and mean nothing outside the container).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+// Boxing would change nothing on the wire; a graph holds few of these and they are built once per settings change.
+#[allow(clippy::large_enum_variant)]
+#[serde(untagged)]
+pub enum InnerItem {
+    /// The inner Input or Output.
+    End(InnerEnd),
+    /// Any other node.
+    Node(NodeItem),
+}
+
+/// The graph inside a Reference Grade container: the same shape as the photo's, with its own ids (`docs/35` section 2.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct InnerGraph {
+    /// The nodes: the inner Input, the nodes by inner id, the inner Output.
+    pub items: Vec<InnerItem>,
+    /// The links, in the container's id space.
+    pub links: Vec<NodeLink>,
+}
+
+impl Default for InnerGraph {
+    /// Input → Output, nothing inside: what a document with no `graph` means.
+    fn default() -> Self {
+        let end = |id: ym_core::settings::NodeId| {
+            InnerItem::End(InnerEnd {
+                id: NodeId(id),
+                pos: None,
+            })
+        };
+        Self {
+            items: vec![
+                end(ym_core::settings::NodeId::Input),
+                end(ym_core::settings::NodeId::Output),
+            ],
+            links: vec![NodeLink {
+                from: NodeRef {
+                    node: NodeId(ym_core::settings::NodeId::Input),
+                    port: Port::Picture,
+                },
+                to: NodeRef {
+                    node: NodeId(ym_core::settings::NodeId::Output),
+                    port: Port::Picture,
+                },
+            }],
+        }
+    }
+}
+
+/// A Reference Grade container: a node that holds a graph of its own, the nodes a coding agent built to match the photo to a
+/// reference picture (`docs/35`). It renders as its inner nodes placed in its place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AgentGradeNode {
+    /// 2 to 2147483647 (every numbered node shares the numbers).
+    pub id: NodeId,
+    /// The card's name, 1 to 32 characters.
+    pub name: String,
+    /// A bypassed container passes its picture and key through.
+    pub bypass: bool,
+    /// The card's place on the canvas, in grid units.
+    pub pos: [Num; 2],
+    /// 0 to 1: how much of the inner result is mixed over the container's input picture.
+    pub strength: Num,
+    /// The agent's sentence for the look, at most 240 characters; empty until graded.
+    #[serde(default)]
+    pub summary: String,
+    /// The inner graph; left out, Input → Output.
+    #[serde(default)]
+    pub graph: InnerGraph,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A node of the graph, told by its `kind`.
@@ -1652,6 +1768,8 @@ pub enum NodeItem {
     ColorUniform(ColorUniformNode),
     /// A Blur node.
     Blur(BlurNode),
+    /// A Reference Grade container.
+    AgentGrade(AgentGradeNode),
     /// A Parallel mixer.
     Parallel(ParallelNode),
     /// A Layer mixer.
@@ -2432,7 +2550,7 @@ pub struct NodePatch {
     /// A Film node's grain to change.
     #[serde(default)]
     pub grain: Option<GrainPatch>,
-    /// New Strength of a Film node, percent.
+    /// New Strength of a Film node, percent; of a Reference Grade, 0 to 1.
     #[serde(default)]
     pub strength: Option<Num>,
     /// A Face Refinement node's "Same for all faces" on or off.
@@ -2475,6 +2593,15 @@ pub struct NodePatch {
     /// A Layer's new opacity, 0 to 1.
     #[serde(default)]
     pub opacity: Option<Num>,
+    /// A node's new note, at most 240 characters (empty clears it).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// A Reference Grade's new summary, at most 240 characters.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// A Reference Grade's inner graph to change: a patch of the same shape, in the container's id space (`docs/35` section 11).
+    #[serde(default)]
+    pub graph: Option<Box<SettingsPatch>>,
 }
 
 impl Serialize for NodePatch {
@@ -2526,6 +2653,9 @@ impl Serialize for NodePatch {
             motion,
             zoom,
             respect_mask_edges,
+            note,
+            summary,
+            graph,
         );
         if let Some(v) = &self.blur_type {
             map.serialize_entry("type", v)?;
@@ -3218,6 +3348,26 @@ pub struct PasteReport {
     pub pasted: Vec<PastedPhoto>,
     /// The photos left out: still developing, failed or not in the session.
     pub skipped: Vec<PhotoId>,
+}
+
+/// One inner node of an ungrouped Reference Grade and the id it has in the photo's graph now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct UngroupedNode {
+    /// The id inside the container.
+    pub inner: u32,
+    /// The id in the photo's graph.
+    pub node: u32,
+}
+
+/// The answer of `ungroup_nodes` (`docs/35` section 4.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct UngroupPlan {
+    /// The patch that ungroups the container: send it with `update_settings`, so that it is one undo step.
+    pub patch: SettingsPatch,
+    /// The new id of each inner node, in the order of the inner places.
+    pub nodes: Vec<UngroupedNode>,
+    /// The ids of the Layer "Strength" and the Parallel "Pass" that stand for a Strength below 1; `null` at Strength 1.
+    pub strength: Option<[u32; 2]>,
 }
 
 // ---------------------------------------------------------------------------------------------

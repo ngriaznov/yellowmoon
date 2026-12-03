@@ -7173,3 +7173,87 @@ fn a_photo_of_the_strip_is_a_reference_but_not_the_photo_being_graded() {
     );
     assert_eq!(&served(&h, &info.thumbnail)[1..4], b"PNG");
 }
+
+/// AG-04 (`docs/35` section 4.5): a patch adds a Reference Grade with an inner graph, the settings come back with it (and the inner
+/// graph crosses the wire whole), and `ungroup_nodes` answers with the patch that turns it into ordinary nodes, which
+/// `update_settings` applies as one change; the answer names the new ids. A node that is not a container is refused with the core's
+/// sentence.
+#[test]
+fn ungroup_nodes_answers_with_the_patch_and_the_settings_hold_the_container_whole() {
+    let h = Harness::new();
+    h.open(1);
+    h.develop();
+    let id = h.first();
+    let link = |from: serde_json::Value, to: serde_json::Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
+    let add: SettingsPatch = serde_json::from_value(json!({
+        "nodes": { "2": { "kind": "agent_grade", "name": "Matched", "strength": 0.6, "summary": "Warm.", "note": "why",
+            "graph": {
+                "nodes": { "1": { "kind": "corrector", "name": "Warm", "note": "Warm it.", "trim": { "exposure_ev": 0.3 } } },
+                "links": [ link(json!("input"), json!(1)), link(json!(1), json!("output")) ] } } },
+        "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!("output")) ]
+    }))
+    .expect("a patch");
+    let resolved = h.api.update_settings(id, &add).expect("added");
+    let container = resolved
+        .settings
+        .nodes
+        .items
+        .iter()
+        .find_map(|i| match i {
+            NodeItem::AgentGrade(n) => Some(n.clone()),
+            _ => None,
+        })
+        .expect("the container is in the settings");
+    assert_eq!(container.name, "Matched");
+    assert_eq!(container.summary, "Warm.");
+    assert_eq!(container.note, "why");
+    assert_eq!(
+        container.graph.items.len(),
+        3,
+        "the inner Input, node 1 and the inner Output"
+    );
+    assert!(
+        matches!(&container.graph.items[0], InnerItem::End(e) if e.id == NodeId(ym_core::settings::NodeId::Input))
+    );
+    assert!(
+        container
+            .graph
+            .items
+            .iter()
+            .any(|i| matches!(i, InnerItem::Node(NodeItem::Corrector(c)) if c.note == "Warm it."))
+    );
+    // Ungroup: the patch, the new ids, and the Layer and the Pass for a Strength below 1.
+    let plan = h.api.ungroup_nodes(id, 2).expect("a plan");
+    assert_eq!(plan.nodes.len(), 1);
+    assert_eq!(plan.nodes[0].inner, 1);
+    assert!(plan.nodes[0].node > 2);
+    let [layer, pass] = plan.strength.expect("a layer and a pass");
+    assert!(
+        plan.patch
+            .remove
+            .contains(&NodeId(ym_core::settings::NodeId::Corrector(2)))
+    );
+    let after = h.api.update_settings(id, &plan.patch).expect("applied");
+    let kinds: Vec<&'static str> = after
+        .settings
+        .nodes
+        .items
+        .iter()
+        .map(|i| match i {
+            NodeItem::AgentGrade(_) => "agent_grade",
+            NodeItem::Layer(l) if l.name == "Strength" => "strength",
+            NodeItem::Parallel(p) if p.name == "Pass" => "pass",
+            _ => "other",
+        })
+        .collect();
+    assert!(!kinds.contains(&"agent_grade"));
+    assert!(kinds.contains(&"strength") && kinds.contains(&"pass"));
+    let _ = (layer, pass);
+    // Nothing left to ungroup: node 2 is now an ordinary node.
+    let err = h.api.ungroup_nodes(id, 2).expect_err("not a container");
+    assert!(
+        err.message.contains("is not a Reference Grade"),
+        "{}",
+        err.message
+    );
+}

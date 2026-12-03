@@ -1408,6 +1408,88 @@ fn an_album_with_a_color_uniform_node_round_trips_and_an_older_build_refuses_it(
     ));
 }
 
+/// AG-04 (`docs/35` section 11): a Reference Grade container is in the file whole, with its inner graph, summary, notes and Strength,
+/// inside the photo's settings and with no change to the album's own version; reading and writing the text again changes nothing, an
+/// album opened on another computer has the same settings, and a build that does not know the kind refuses the album.
+#[test]
+fn an_album_with_a_reference_grade_container_round_trips_and_an_older_build_refuses_it() {
+    let (a, path) = ten_photos();
+    let ids = a.core.session.photo_ids();
+    let doc = json!({ "nodes": {
+        "items": [ { "id": 2, "kind": "agent_grade", "name": "Matched", "pos": [1, 0], "strength": 0.7,
+            "summary": "A warm, low-key look.", "note": "Made for the harbour.",
+            "graph": { "items": [
+                { "id": "input" },
+                { "id": 1, "kind": "corrector", "name": "Warm", "note": "Warm the frame.", "trim": { "exposure_ev": -0.4, "temperature": 30 } },
+                { "id": 2, "kind": "corrector", "name": "People", "masks": { "invert": false, "items": [
+                    { "kind": "linear", "mode": "add", "invert": false, "enabled": true, "opacity": 1,
+                      "center": [0.5, 0.5], "angle_deg": 20, "feather": 0.2 } ] } },
+                { "id": "output" } ],
+              "links": [
+                { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+                { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+                { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
+    let (s, _) = DevelopSettings::from_value(doc, &LookId::neutral()).expect("a container");
+    a.set(ids[3], s.clone());
+    a.core.album_save(&path).expect("saved");
+    let good = read_json(&path);
+    assert_eq!(good["yellowmoon_album"], json!(1), "the version stays 1");
+    let items = good["photos"][3]["settings"]["nodes"]["items"]
+        .as_array()
+        .expect("items");
+    let node = items
+        .iter()
+        .find(|i| i["kind"] == "agent_grade")
+        .expect("the container is in the file");
+    assert_eq!(node["strength"], json!(0.7));
+    assert_eq!(node["summary"], json!("A warm, low-key look."));
+    assert_eq!(node["note"], json!("Made for the harbour."));
+    let inner = node["graph"]["items"].as_array().expect("the inner graph");
+    assert_eq!(inner.len(), 4);
+    assert_eq!(inner[1]["note"], json!("Warm the frame."));
+    // Reading and writing the text again changes nothing.
+    let album = Album::from_json(&good.to_string()).expect("reads");
+    assert_eq!(album.photos[3].settings, s);
+    assert_eq!(
+        read_json_text(&album.to_json().expect("writes")),
+        good,
+        "the same document"
+    );
+    // Another computer has the same photo settings.
+    let b = rig();
+    b.core
+        .album_open(&path, OpenOptions::default())
+        .expect("opens");
+    let there = b.stored();
+    assert!(
+        there.iter().any(|t| t.1 == s),
+        "the container photo came back as it was"
+    );
+    // An older build does not know the kind.
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = good.clone();
+    for item in old["photos"][3]["settings"]["nodes"]["items"]
+        .as_array_mut()
+        .unwrap()
+    {
+        if item["kind"] == "agent_grade" {
+            item["kind"] = json!("a_kind_from_a_later_build");
+        }
+    }
+    let file = dir.path().join("older.ymalbum");
+    std::fs::write(&file, old.to_string()).unwrap();
+    let e = a
+        .core
+        .album_open(&file, OpenOptions::default())
+        .expect_err("refused");
+    assert_eq!(e.to_string(), TOO_NEW_SENTENCE);
+    assert_eq!(e.scope(), "album");
+}
+
 /// AG-03 (`docs/35` section 12): a Reference Grade node of the 0.2.5 test versions in a photo's settings is removed when the album is
 /// read: its picture link is bridged, so the photo is the one the album would hold without it, and the open says so. The album still
 /// opens (it is not a newer version's), and saving it writes the document without the node.

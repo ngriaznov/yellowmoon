@@ -10,6 +10,8 @@
  */
 import type {
   BrushStroke,
+  InnerGraph,
+  NodesSettings,
   Curves,
   DevelopSettings,
   FaceSettings,
@@ -27,6 +29,7 @@ import type {
   ResolvedCorrector,
   ResolvedValues,
   SettingsPatch,
+  UngroupPlan,
 } from "../api/types";
 
 /** The Input's id. */
@@ -54,6 +57,8 @@ export type ColorUniformItem = Extract<NodeItem, { kind: "color_uniform" }>;
 export type BlurItem = Extract<NodeItem, { kind: "blur" }>;
 /** A node that has a card in the node view and a number: a corrector (Main included), a Film node, a Face Refinement node, a Colour Uniform node, or a Blur node. */
 export type CardItem = CorrectorItem | FilmItem | FaceRefinementItem | ColorUniformItem | BlurItem;
+/** A Reference Grade container as an item of the graph (`docs/35`). */
+export type AgentGradeItem = Extract<NodeItem, { kind: "agent_grade" }>;
 /** A node of `docs/25` as an item of the graph: a Parallel, a Layer, a Splitter or a Combiner. It has a glyph card and no number. */
 export type MixerItem = Extract<NodeItem, { kind: "parallel" | "layer" | "splitter" | "combiner" }>;
 
@@ -458,6 +463,32 @@ export function newColorUniform(id: number, pos: NodePos, name = COLOR_UNIFORM_N
   };
 }
 
+/** The name a new Reference Grade has (`docs/35` section 2.1). */
+export const AGENT_GRADE_NAME = "Reference Grade";
+
+/** A new Reference Grade (`docs/35` section 2.1): Strength 100 %, nothing inside. Its summary and graph are left out until they are not the defaults. */
+export function newAgentGrade(id: number, pos: NodePos, name = AGENT_GRADE_NAME): AgentGradeItem {
+  return { kind: "agent_grade", id, name, bypass: false, pos, strength: 1 };
+}
+
+/** The inner graph of a container with nothing inside: Input → Output. */
+export function defaultInnerGraph(): InnerGraph {
+  return {
+    items: [{ id: INPUT_ID }, { id: OUTPUT_ID }],
+    links: [{ from: { node: INPUT_ID, port: "picture" }, to: { node: OUTPUT_ID, port: "picture" } }],
+  };
+}
+
+/** A container's inner graph as a document the patch functions work on (they only read `nodes.items` and `nodes.links`). */
+export const innerAsDocumentForTests = (graph: InnerGraph | undefined): DevelopSettings => innerAsDocument(graph);
+const innerAsDocument = (graph: InnerGraph | undefined): DevelopSettings => ({ nodes: (graph ?? defaultInnerGraph()) as unknown as NodesSettings });
+
+/** An inner graph with a patch applied, as the core applies an inner patch (`docs/35` section 11); the default graph is left out, as the core writes it. */
+export function applyInnerPatch(graph: InnerGraph | undefined, patch: SettingsPatch): InnerGraph | undefined {
+  const next = applyPatch(innerAsDocument(graph), patch).nodes as unknown as InnerGraph;
+  return same(next, defaultInnerGraph()) ? undefined : next;
+}
+
 /** The name a new Blur node has (`docs/33` section 4). */
 export const BLUR_NAME = "Blur";
 
@@ -554,8 +585,9 @@ export function defaultSettings(look: LookId = NEUTRAL_LOOK): DevelopSettings {
 }
 
 /** The order the core writes nodes in: the Input first, the correctors by id, the Output last. */
-export function inCanonicalOrder(items: readonly NodeItem[]): NodeItem[] {
-  const rank = (item: NodeItem): number => (item.kind === "input" ? 0 : item.kind === "output" ? 2 : 1);
+export function inCanonicalOrder<T extends { id: NodeId }>(items: readonly T[]): T[] {
+  // By id, so that the inner Input and Output of a container, which have no `kind`, are first and last as well.
+  const rank = (item: { id: NodeId }): number => (item.id === INPUT_ID ? 0 : item.id === OUTPUT_ID ? 2 : 1);
   return [...items].sort((a, b) => rank(a) - rank(b) || (typeof a.id === "number" && typeof b.id === "number" ? a.id - b.id : 0));
 }
 
@@ -606,6 +638,7 @@ function foldNode(first: NodePatch, second: NodePatch): NodePatch {
       out[field] = lights ? { ...earlier, ...value, lights } : { ...earlier, ...value };
     } else if (MERGED_FIELDS.has(field) && isObject(earlier) && isObject(value)) out[field] = { ...earlier, ...value };
     else if (field === "masks" && isObject(earlier) && isObject(value)) out[field] = foldMasks(earlier as MasksPatch, value as MasksPatch);
+    else if (field === "graph" && isObject(earlier) && isObject(value)) out[field] = foldPatches(earlier as SettingsPatch, value as SettingsPatch);
     else out[field] = value;
   }
   return out as NodePatch;
@@ -684,7 +717,7 @@ function applyGrade(grade: NodeGrade, patch: GradePatch): NodeGrade {
 
 /** A node with a node patch applied: whole fields replace, `rolloff`, `decode`, `lens`, `trim`, `grade` and `masks` merge their parts. */
 function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
-  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, ...fields } = patch;
+  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, graph, ...fields } = patch;
   const next: Record<string, unknown> = { ...item };
   for (const [key, value] of Object.entries(fields)) if (value !== undefined) next[key] = value;
   if (item.kind === "input") {
@@ -725,6 +758,16 @@ function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
     if (grade) next.grade = applyGrade(item.grade ?? neutralGrade(), grade);
     if (masks) next.masks = applyMasks(item.masks, masks);
   }
+  if (item.kind === "agent_grade") {
+    // The inner graph is patched by a patch of its own; empty text and the default graph are left out, as the core writes them.
+    if (graph) {
+      const inner = applyInnerPatch(item.graph, graph);
+      if (inner) next.graph = inner;
+      else delete next.graph;
+    }
+    if (next.summary === "") delete next.summary;
+  }
+  if (next.note === "") delete next.note;
   if (item.kind === "blur") {
     // Each type's group merges the parts it names, as the core does (`docs/33` section 5.3); `type` and `respect_mask_edges` replace.
     if (soft) next.soft = { ...item.soft, ...soft };
@@ -744,6 +787,7 @@ function addedNode(id: NodeId, patch: NodePatch, correctors: number): NodeItem {
   if (patch.kind === "film") return applyNode(newFilm(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "face_refinement") return applyNode(newFaceRefinement(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "blur") return applyNode(newBlur(typeof id === "number" ? id : MAIN_ID, pos), patch);
+  if (patch.kind === "agent_grade") return applyNode(newAgentGrade(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "color_uniform") return applyNode(newColorUniform(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "parallel" || patch.kind === "layer" || patch.kind === "splitter" || patch.kind === "combiner") {
     return applyNode(newMixer(patch.kind, typeof id === "number" ? id : MAIN_ID, pos), patch);
@@ -791,7 +835,14 @@ export interface GraphDiff {
 /** A node as a patch that adds it whole: every field with the node's `kind`. */
 export function nodeAsPatch(item: NodeItem): NodePatch {
   const { id: _id, ...fields } = item;
-  return clone(fields) as NodePatch;
+  const patch = clone(fields) as NodePatch;
+  // A container's `graph` in a patch is a patch of its inner graph, from the default (Input → Output), not a graph (`docs/35` section 11).
+  if (item.kind === "agent_grade") {
+    const inner = diffGraph(innerAsDocument(undefined), innerAsDocument(item.graph))?.after;
+    if (inner) patch.graph = inner;
+    else delete patch.graph;
+  }
+  return patch;
 }
 
 /** The row fields that differ, as the two row patches of `masks.edit`; null when the rows are the same. */
@@ -883,11 +934,16 @@ export function diffGraph(before: DevelopSettings, after: DevelopSettings): Grap
     }
     const nb: Record<string, unknown> = {};
     const na: Record<string, unknown> = {};
-    for (const key of Object.keys(item)) {
+    // The keys of both: a note, a summary or an inner graph that went back to its default is left out of the document, not null in it.
+    for (const key of new Set([...Object.keys(item), ...Object.keys(old)])) {
       if (key === "id" || key === "kind") continue;
-      const oldValue = (old as unknown as Record<string, unknown>)[key];
-      const newValue = (item as unknown as Record<string, unknown>)[key];
+      const left = (old as unknown as Record<string, unknown>)[key];
+      const right = (item as unknown as Record<string, unknown>)[key];
+      const empty = key === "note" || key === "summary" ? "" : undefined;
+      const oldValue = left === undefined ? empty : left;
+      const newValue = right === undefined ? empty : right;
       if (same(oldValue, newValue)) continue;
+      if (newValue === undefined && key !== "graph") continue;
       if ((key === "grade" || key === "trim") && isObject(oldValue) && isObject(newValue)) {
         const gb: Record<string, unknown> = {};
         const ga: Record<string, unknown> = {};
@@ -898,6 +954,13 @@ export function diffGraph(before: DevelopSettings, after: DevelopSettings): Grap
         }
         nb[key] = gb;
         na[key] = ga;
+      } else if (key === "graph" && item.kind === "agent_grade" && old.kind === "agent_grade") {
+        // The inside of a container is diffed as a graph of its own, so that an undo inside it is a patch of the inner graph (`docs/35` section 11).
+        const d = diffGraph(innerAsDocument(old.graph), innerAsDocument(item.graph));
+        if (d) {
+          nb[key] = d.before;
+          na[key] = d.after;
+        }
       } else if (key === "masks" && isCardItem(item) && isCardItem(old)) {
         const d = diffMasks(old.masks, item.masks);
         if (d) {
@@ -926,4 +989,109 @@ export function diffGraph(before: DevelopSettings, after: DevelopSettings): Grap
     a.links = clone(after.nodes.links);
   }
   return isEmptyPatch(a) && isEmptyPatch(b) ? null : { before: b, after: a };
+}
+
+// ---------------------------------------------------------------------------
+// Ungroup (`docs/35` section 4.5)
+// ---------------------------------------------------------------------------
+
+/** Why Ungroup is refused, in the core's sentences. */
+export const UNGROUP_TEXT = {
+  notAContainer: (id: number) => `Node ${id} is not a Reference Grade, so there is nothing to ungroup.`,
+  tooManyNodes: "A photo can have up to 64 nodes.",
+} as const;
+
+/** The most numbered nodes a photo can have, Main included (`docs/23` section 3.5). */
+const MAX_NODES = 64;
+
+/**
+ * The page's mirror of `DevelopSettings::ungrouped` (`crates/ym-core/src/settings/ungroup.rs`): the inner nodes of Reference Grade `container`
+ * become ordinary nodes with new ids (the next free ones, in the order of the inner places), linked as they were inside; a Strength below 1
+ * becomes a Layer "Strength" at that opacity over what fed the container, with the inner result on its input 2 through a Parallel "Pass" of one
+ * input. A bypassed container, or one that passes its picture through, becomes its nodes as a branch nothing reads.
+ *
+ * @throws Error with the core's sentence when the node is not a container or the result would have more than 64 nodes.
+ */
+export function ungroupContainer(settings: DevelopSettings, container: number): UngroupPlan & { settings: DevelopSettings } {
+  const node = settings.nodes.items.find((item): item is AgentGradeItem => item.kind === "agent_grade" && item.id === container);
+  if (!node) throw new Error(UNGROUP_TEXT.notAContainer(container));
+  const inner = node.graph ?? defaultInnerGraph();
+  const innerNodes = inner.items.filter((item): item is NodeItem => "kind" in item);
+  const at = node.pos;
+  const place = (item: NodeItem): NodePos => ("pos" in item ? item.pos : [0, 0]);
+  const order = [...innerNodes].sort((a, b) => place(a)[0] - place(b)[0] || place(a)[1] - place(b)[1] || (a.id as number) - (b.id as number));
+  let next = Math.max(container, ...settings.nodes.items.filter((i) => typeof i.id === "number").map((i) => i.id as number));
+  const ids = new Map<number, number>();
+  for (const item of order) ids.set(item.id as number, ++next);
+  const origin: NodePos = [Math.min(...order.map((i) => place(i)[0])), Math.min(...order.map((i) => place(i)[1]))];
+  let right = at[0];
+  const items: NodeItem[] = settings.nodes.items.filter((i) => i.id !== container);
+  for (const item of order) {
+    const p = place(item);
+    const pos: NodePos = [at[0] + (p[0] - origin[0]), at[1] + (p[1] - origin[1])];
+    right = Math.max(right, pos[0]);
+    items.push({ ...clone(item), id: ids.get(item.id as number) as number, pos } as unknown as NodeItem);
+  }
+  const links = settings.nodes.links;
+  const picture = (n: NodeId): NodeLink["to"] => ({ node: n, port: "picture" });
+  const sPic = links.find((l) => l.to.node === container && l.to.port === "picture")?.from ?? { node: INPUT_ID, port: "picture" as const };
+  const sKey = links.find((l) => l.to.node === container && l.to.port === "key")?.from;
+  const innerRef = (from: NodeLink["from"]): NodeLink["from"] | undefined => {
+    if (from.node === INPUT_ID) return from.port === "picture" ? sPic : from.port === "key" ? sKey : undefined;
+    if (from.node === OUTPUT_ID) return undefined;
+    const to = ids.get(from.node);
+    return to === undefined ? undefined : { node: to, port: from.port };
+  };
+  const feeding = (port: NodeLink["to"]): NodeLink["from"] | undefined => {
+    const link = inner.links.find((l) => l.to.node === port.node && l.to.port === port.port);
+    return link ? innerRef(link.from) : undefined;
+  };
+  const result = feeding(picture(OUTPUT_ID)) ?? sPic;
+  const inert = node.bypass || inner.links.some((l) => l.to.node === OUTPUT_ID && l.to.port === "picture" && l.from.node === INPUT_ID && l.from.port === "picture");
+  const extra: NodeLink[] = [];
+  let strength: [number, number] | null = null;
+  let pictureOut = sPic;
+  let keyOut = sKey;
+  if (!inert) {
+    keyOut = feeding({ node: OUTPUT_ID, port: "key" }) ?? sKey;
+    if (node.strength < 1) {
+      const pass = ++next;
+      const layer = ++next;
+      items.push({ kind: "parallel", id: pass, name: "Pass", bypass: false, pos: [right + 1, at[1]] });
+      items.push({ kind: "layer", id: layer, name: "Strength", bypass: false, pos: [right + 2, at[1]], mode: "normal", opacity: node.strength });
+      extra.push({ from: result, to: { node: pass, port: "picture.1" } });
+      extra.push({ from: sPic, to: { node: layer, port: "picture.1" } });
+      extra.push({ from: { node: pass, port: "picture" }, to: { node: layer, port: "picture.2" } });
+      strength = [layer, pass];
+      pictureOut = { node: layer, port: "picture" };
+    } else {
+      pictureOut = result;
+    }
+  } else {
+    pictureOut = sPic;
+  }
+  const out: NodeLink[] = [];
+  for (const l of links) {
+    if (l.to.node === container) continue;
+    if (l.from.node === container) {
+      const from = l.from.port === "picture" ? pictureOut : l.from.port === "key" ? keyOut : undefined;
+      if (from) out.push({ from, to: l.to });
+    } else out.push(l);
+  }
+  for (const l of inner.links) {
+    const to = typeof l.to.node === "number" ? ids.get(l.to.node) : undefined;
+    const from = innerRef(l.from);
+    if (to !== undefined && from) out.push({ from, to: { node: to, port: l.to.port } });
+  }
+  out.push(...extra);
+  const numbered = items.filter((i) => i.kind !== "input" && i.kind !== "output").length;
+  if (numbered > MAX_NODES) throw new Error(UNGROUP_TEXT.tooManyNodes);
+  const after: DevelopSettings = { nodes: { items: inCanonicalOrder(items), links: out } };
+  const diff = diffGraph(settings, after);
+  return {
+    settings: after,
+    patch: diff?.after ?? {},
+    nodes: order.map((item) => ({ inner: item.id as number, node: ids.get(item.id as number) as number })),
+    strength,
+  };
 }

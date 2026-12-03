@@ -1031,6 +1031,20 @@ impl Core {
         Ok(self.session.copy_settings(id)?)
     }
 
+    /// `ungroup_nodes`: the patch that ungroups a Reference Grade container ([`Session::ungroup_nodes`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CoreError::Session`] for a photo that is unknown, failed or not developed yet, a node that is not a container, or a result
+    /// that would break the graph's rules.
+    pub fn ungroup_nodes(
+        &self,
+        id: PhotoId,
+        container: u32,
+    ) -> Result<crate::settings::Ungrouped, CoreError> {
+        Ok(self.session.ungroup_nodes(id, container)?)
+    }
+
     /// `paste_settings`: applies a copied patch to the photos in `ids` ([`Session::paste_settings`]).
     /// A look in the patch whose file is gone, or that is not in the library any more, is refused,
     /// as `apply_look` refuses it: the photos would not draw.

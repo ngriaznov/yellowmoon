@@ -73,6 +73,11 @@ export const commands = {
 	 */
 	copySettings: (photoId: PhotoId) => __TAURI_INVOKE<SettingsPatch>("copy_settings", { photoId }),
 	/**
+	 *  `ungroup_nodes(photo_id, node)`: the patch that turns the Reference Grade `node` into ordinary nodes of the photo's graph, with
+	 *  the new ids (`docs/35` section 4.5). Nothing changes: send the patch with `update_settings`, so that it is one undo step.
+	 */
+	ungroupNodes: (photoId: PhotoId, node: number) => __TAURI_INVOKE<UngroupPlan>("ungroup_nodes", { photoId, node }),
+	/**
 	 *  `paste_settings(photo_ids, patch)`: applies a copied patch to those photos in one call; the
 	 *  answer says which took it (with each one's change as an undo step) and which were skipped.
 	 */
@@ -118,7 +123,10 @@ export const commands = {
 	depth?: boolean,
 	/**  Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says. */
 	face?: number | null,
-	/**  A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the mask of the inner node with this inner id. */
+	/**
+	 *  A node inside a Reference Grade container (`docs/35` section 3.3): with `node` naming the container, the mask of the inner
+	 *  node with this inner id is shown, as an ordinary node's is outside. `None` shows `node` itself.
+	 */
 	inner?: number | null,
 } | null) => __TAURI_INVOKE<null>("viewport_set_mode", { mode, maskView }),
 	/**  `set_before(before)`: the photo before the look and the display transform. */
@@ -455,6 +463,29 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  A Reference Grade container: a node that holds a graph of its own, the nodes a coding agent built to match the photo to a
+ *  reference picture (`docs/35`). It renders as its inner nodes placed in its place.
+ */
+export type AgentGradeNode = {
+	/**  2 to 2147483647 (every numbered node shares the numbers). */
+	id: "input" | "output" | number,
+	/**  The card's name, 1 to 32 characters. */
+	name: string,
+	/**  A bypassed container passes its picture and key through. */
+	bypass: boolean,
+	/**  The card's place on the canvas, in grid units. */
+	pos: [number, number],
+	/**  0 to 1: how much of the inner result is mixed over the container's input picture. */
+	strength: number,
+	/**  The agent's sentence for the look, at most 240 characters; empty until graded. */
+	summary?: string,
+	/**  The inner graph; left out, Input → Output. */
+	graph?: InnerGraph,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none. */
+	note?: string,
+};
+
 /**
  *  `album_changed` (`docs/31` section 6): the open album became edited, was saved, opened or closed. No data; the page asks
  *  `album_state`, and the shell has set the window's title and edited dot already.
@@ -921,6 +952,8 @@ export type BlurNode = {
 	respect_mask_edges: boolean,
 	/**  The masks: the node's whole selection and its weights. */
 	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  A Blur node's Soft values. */
@@ -1128,6 +1161,8 @@ export type ColorUniformNode = {
 	grade?: NodeGrade | null,
 	/**  The masks: the node's whole selection. */
 	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  Colour › Colour warp: at most 16 pins, in order; none by default. */
@@ -1172,6 +1207,8 @@ export type CombinerNode = {
 	name: string,
 	/**  The card's place on the canvas, in grid units. */
 	pos: [number, number],
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  A corrector node, Main (id 1) included. */
@@ -1190,6 +1227,8 @@ export type CorrectorNode = {
 	grade: NodeGrade,
 	/**  The masks. */
 	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**
@@ -1574,6 +1613,8 @@ export type FaceRefinementNode = {
 	protect: BrushMask,
 	/**  The masks. */
 	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  The amounts of the Face Refinement tools for one face (`docs/27` section 3). */
@@ -1679,6 +1720,8 @@ export type FilmNode = {
 	strength: number,
 	/**  The masks. */
 	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  One still paper of the Film node's paper picker. */
@@ -1880,6 +1923,35 @@ export type ImportResult = {
 	refused: ImportRefused[],
 };
 
+/**
+ *  The inner Input or Output of a Reference Grade container: no settings, only a place (`docs/35` section 2.1). Written without a
+ *  `kind`; the card's place only when it is not the default.
+ */
+export type InnerEnd = {
+	/**  `"input"` or `"output"`. */
+	id: "input" | "output" | number,
+	/**  The card's place on the canvas, in grid units; left out, the default place. */
+	pos?: [number, number] | null,
+};
+
+/**  The graph inside a Reference Grade container: the same shape as the photo's, with its own ids (`docs/35` section 2.2). */
+export type InnerGraph = {
+	/**  The nodes: the inner Input, the nodes by inner id, the inner Output. */
+	items: InnerItem[],
+	/**  The links, in the container's id space. */
+	links: NodeLink[],
+};
+
+/**
+ *  A node of a container's inner graph: the inner Input or Output (no `kind`), or an ordinary node told by its `kind` (never a
+ *  Reference Grade, and never Main: inner ids start at 1 and mean nothing outside the container).
+ */
+export type InnerItem = 
+/**  The inner Input or Output. */
+InnerEnd | 
+/**  Any other node. */
+NodeItem;
+
 /**  Which of the Input's `Auto` fields are still automatic; the UI shows the AUTO tag for these. */
 export type InputAutoFlags = {
 	/**  `exposure` is Auto. */
@@ -1965,6 +2037,8 @@ export type LayerNode = {
 	mode: BlendMode,
 	/**  0 to 1. */
 	opacity: number,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  One lens of the Lens card's menu (`LensInfo` in `types.ts`, `lens_list`). */
@@ -2838,6 +2912,10 @@ export type NodeItem =
 {
 	kind: "blur",
 } & BlurNode | 
+/**  A Reference Grade container. */
+{
+	kind: "agent_grade",
+} & AgentGradeNode | 
 /**  A Parallel mixer. */
 {
 	kind: "parallel",
@@ -2871,6 +2949,8 @@ export type NodeKind =
 "color_uniform" | 
 /**  A Blur node (`docs/33`). */
 "blur" | 
+/**  A Reference Grade container (`docs/35`). */
+"agent_grade" | 
 /**  A Parallel mixer (`docs/25`). */
 "parallel" | 
 /**  A Layer mixer (`docs/25`). */
@@ -2951,7 +3031,7 @@ export type NodePatch = {
 	halation?: HalationPatch | null,
 	/**  A Film node's grain to change. */
 	grain?: GrainPatch | null,
-	/**  New Strength of a Film node, percent. */
+	/**  New Strength of a Film node, percent; of a Reference Grade, 0 to 1. */
 	strength?: number | null,
 	/**  A Face Refinement node's "Same for all faces" on or off. */
 	same_for_all?: boolean | null,
@@ -2979,6 +3059,12 @@ export type NodePatch = {
 	mode?: BlendMode | null,
 	/**  A Layer's new opacity, 0 to 1. */
 	opacity?: number | null,
+	/**  A node's new note, at most 240 characters (empty clears it). */
+	note?: string | null,
+	/**  A Reference Grade's new summary, at most 240 characters. */
+	summary?: string | null,
+	/**  A Reference Grade's inner graph to change: a patch of the same shape, in the container's id space (`docs/35` section 11). */
+	graph?: SettingsPatch | null,
 };
 
 /**  One end of a link: a node and one of its ports. */
@@ -3180,6 +3266,8 @@ export type ParallelNode = {
 	bypass: boolean,
 	/**  The card's place on the canvas, in grid units. */
 	pos: [number, number],
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  The answer of `paste_settings`. */
@@ -3973,6 +4061,8 @@ export type SplitterNode = {
 	name: string,
 	/**  The card's place on the canvas, in grid units. */
 	pos: [number, number],
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
+	note?: string,
 };
 
 /**  The straightener's answer (`docs/20-auto-crop.md` §3). */
@@ -4037,6 +4127,24 @@ export type TrimPatch = {
 	temperature?: number | null,
 	/**  New tint trim. */
 	tint?: number | null,
+};
+
+/**  The answer of `ungroup_nodes` (`docs/35` section 4.5). */
+export type UngroupPlan = {
+	/**  The patch that ungroups the container: send it with `update_settings`, so that it is one undo step. */
+	patch: SettingsPatch,
+	/**  The new id of each inner node, in the order of the inner places. */
+	nodes: UngroupedNode[],
+	/**  The ids of the Layer "Strength" and the Parallel "Pass" that stand for a Strength below 1; `null` at Strength 1. */
+	strength: [number, number] | null,
+};
+
+/**  One inner node of an ungrouped Reference Grade and the id it has in the photo's graph now. */
+export type UngroupedNode = {
+	/**  The id inside the container. */
+	inner: number,
+	/**  The id in the photo's graph. */
+	node: number,
 };
 
 /**  A Colour Uniform node's `compress`: how far each axis is pulled to the target, in percent. */

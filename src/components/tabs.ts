@@ -90,6 +90,8 @@ export const NODE_TABS: Readonly<Record<PanelKind, readonly TabId[]>> = {
   face_refinement: ["face", "mask"],
   color_uniform: ["compress", "light", "color", "curve", "mask"],
   blur: ["blur", "mask"],
+  // The Grade, Rounds and Nodes tabs of a Reference Grade are AG-10 (`docs/35` §8): until then its panel has none.
+  agent_grade: [],
   output: ["look", "detail"],
   parallel: ["inputs"],
   layer: ["blend"],
@@ -110,6 +112,7 @@ export const FIRST_NODE_TAB: Readonly<Record<PanelKind, TabId>> = {
   face_refinement: "face",
   color_uniform: "compress",
   blur: "blur",
+  agent_grade: "light",
 };
 
 /**

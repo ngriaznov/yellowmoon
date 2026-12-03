@@ -43,8 +43,8 @@ use crate::wire::{
     PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, ThumbnailReady, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
-    VisionState, WatchStatus, convert,
+    SourceRecognition, ThumbnailReady, UngroupPlan, UngroupedNode, ViewportInfo, ViewportInput,
+    ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -939,6 +939,33 @@ impl AppApi {
             .copy_settings(core_id(id))
             .map_err(AppError::from)?;
         convert(&patch)
+    }
+
+    /// `ungroup_nodes`: the patch that turns a Reference Grade container into ordinary nodes, with the new ids
+    /// (`ym_core::settings::DevelopSettings::ungrouped`). Nothing changes here: the webview sends the patch with
+    /// `update_settings`, so that the change is one undo step like any other.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] for a photo that is unknown, failed or not developed yet, for a node that is not a container, and for a result
+    /// that would have more than 64 nodes.
+    pub fn ungroup_nodes(&self, id: PhotoId, node: u32) -> Result<UngroupPlan, AppError> {
+        let un = self
+            .core
+            .ungroup_nodes(core_id(id), node)
+            .map_err(AppError::from)?;
+        Ok(UngroupPlan {
+            patch: convert(&un.patch)?,
+            nodes: un
+                .ids
+                .iter()
+                .map(|(inner, node)| UngroupedNode {
+                    inner: *inner,
+                    node: *node,
+                })
+                .collect(),
+            strength: un.strength.map(|(layer, pass)| [layer, pass]),
+        })
     }
 
     /// `paste_settings`: applies a copied patch to every photo in `ids` in one call under one lock

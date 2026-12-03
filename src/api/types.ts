@@ -380,6 +380,7 @@ export type NodeKind =
   | "face_refinement"
   | "color_uniform"
   | "blur"
+  | "agent_grade"
   | "parallel"
   | "layer"
   | "splitter"
@@ -563,6 +564,8 @@ export interface CorrectorNode {
   trim: NodeTrim;
   grade: NodeGrade;
   masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** A Film node's negative (`docs/24` section 4.5). */
@@ -623,6 +626,8 @@ export interface FilmNode {
   /** How much of the film look is applied, 0 to 100 percent. */
   strength: number;
   masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /**
@@ -685,6 +690,8 @@ export interface FaceRefinementNode {
   /** The protection plane: painted areas are left alone by every tool. One plane for the node. */
   protect: BrushMask;
   masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** A Colour Uniform node's target colour, in the units the panel shows (`docs/32` section 5.1). */
@@ -724,6 +731,8 @@ export interface ColorUniformNode {
   /** A corrector's grade, run after the trims; the core leaves it out at the neutral grade (a manual 0 everywhere), and a left-out one reads so. */
   grade?: NodeGrade | null;
   masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** The kind of blur a Blur node makes (`docs/33` section 2.1). `"spin"` is not a type until BL-17. */
@@ -784,6 +793,8 @@ export interface BlurNode {
   /** Whether colours from outside the mask are kept out of the blur (`docs/33` section 2.3). */
   respect_mask_edges: boolean;
   masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** How a Layer blends an input over the ones below it (`docs/25` section 3.3), computed in linear light. */
@@ -805,6 +816,8 @@ export interface ParallelNode {
   /** A bypassed Parallel outputs its base. */
   bypass: boolean;
   pos: NodePos;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** A Layer mixer: stacks its inputs and blends each over the ones below it (`docs/25`). */
@@ -817,6 +830,8 @@ export interface LayerNode {
   mode: BlendMode;
   /** 0 to 1. */
   opacity: number;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** A Splitter: sends the red, green and blue of a picture to three outputs (`docs/25`). */
@@ -824,6 +839,8 @@ export interface SplitterNode {
   id: NodeId;
   name: string;
   pos: NodePos;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
 }
 
 /** A Combiner: joins three pictures into one, a channel from each (`docs/25`). */
@@ -831,6 +848,47 @@ export interface CombinerNode {
   id: NodeId;
   name: string;
   pos: NodePos;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` §2.1). Left out when there is none. */
+  note?: string;
+}
+
+/** The inner Input or Output of a Reference Grade container: no settings, only a place. Written without a `kind`. */
+export interface InnerEnd {
+  /** `"input"` or `"output"`. */
+  id: NodeId;
+  /** Left out, the default place. */
+  pos?: NodePos | null;
+}
+
+/** A node of a container's inner graph: the inner Input or Output, or an ordinary node told by its `kind` (never a Reference Grade). */
+export type InnerItem = InnerEnd | NodeItem;
+
+/** The graph inside a Reference Grade container: the same shape as the photo's, with its own ids (`docs/35` §2.2). */
+export interface InnerGraph {
+  items: InnerItem[];
+  links: NodeLink[];
+}
+
+/**
+ * A Reference Grade container: a node that holds a graph of its own, the nodes a coding agent built to match the photo to a
+ * reference picture (`docs/35`). It renders as its inner nodes placed in its place.
+ */
+export interface AgentGradeNode {
+  /** 2 to 2³¹ − 1; every numbered node shares the numbers. */
+  id: NodeId;
+  /** The card's name, 1 to 32 characters ("Reference Grade"). */
+  name: string;
+  /** A bypassed container passes its picture and key through. */
+  bypass: boolean;
+  pos: NodePos;
+  /** 0 to 1: how much of the inner result is mixed over the container's input picture. */
+  strength: number;
+  /** The agent's sentence for the look, at most 240 characters; left out until graded. */
+  summary?: string;
+  /** The inner graph; left out, Input → Output. */
+  graph?: InnerGraph;
+  /** The reason for the node, at most 240 characters; left out when there is none. */
+  note?: string;
 }
 
 /** A node of the graph, told by its `kind`. */
@@ -842,6 +900,7 @@ export type NodeItem =
   | ({ kind: "face_refinement" } & FaceRefinementNode)
   | ({ kind: "color_uniform" } & ColorUniformNode)
   | ({ kind: "blur" } & BlurNode)
+  | ({ kind: "agent_grade" } & AgentGradeNode)
   | ({ kind: "parallel" } & ParallelNode)
   | ({ kind: "layer" } & LayerNode)
   | ({ kind: "splitter" } & SplitterNode)
@@ -964,6 +1023,7 @@ export interface NodePatch {
   halation?: Partial<HalationSettings>;
   grain?: Partial<GrainSettings>;
   /** A Film node's Strength, percent. */
+  /** A Film node's Strength in percent, or a Reference Grade's, 0 to 1. */
   strength?: number;
   /** A Face Refinement node's "Same for all faces". */
   same_for_all?: boolean;
@@ -998,6 +1058,12 @@ export interface NodePatch {
   mode?: BlendMode;
   /** A Layer's opacity, 0 to 1. */
   opacity?: number;
+  /** A node's new note, at most 240 characters (empty clears it). */
+  note?: string;
+  /** A Reference Grade's new summary, at most 240 characters. */
+  summary?: string;
+  /** A Reference Grade's inner graph to change: a patch of the same shape, in the container's id space (`docs/35` §11). */
+  graph?: SettingsPatch;
 }
 
 /**
@@ -1027,6 +1093,23 @@ export interface PasteReport {
   pasted: PastedPhoto[];
   /** The photos left out: still developing, failed or not in the session. */
   skipped: PhotoId[];
+}
+
+/** One inner node of an ungrouped Reference Grade and the id it has in the photo's graph now. */
+export interface UngroupedNode {
+  /** The id inside the container. */
+  inner: number;
+  /** The id in the photo's graph. */
+  node: number;
+}
+
+/** The answer of `ungroup_nodes` (`docs/35` §4.5): send `patch` with `update_settings`, so that Ungroup is one undo step. */
+export interface UngroupPlan {
+  patch: SettingsPatch;
+  /** The new id of each inner node, in the order of the inner places. */
+  nodes: UngroupedNode[];
+  /** The ids of the Layer "Strength" and the Parallel "Pass" that stand for a Strength below 1; `null` at Strength 1. */
+  strength: [layer: number, pass: number] | null;
 }
 
 /** Which of the Input's `Auto` fields are still automatic; the UI shows the AUTO tag for these. */

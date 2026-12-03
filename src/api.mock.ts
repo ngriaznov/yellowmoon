@@ -129,6 +129,7 @@ import type {
   SessionChange,
   SessionState,
   SettingsPatch,
+  UngroupPlan,
   SourceKind,
   SourceRecognition,
   ThumbnailReady,
@@ -168,6 +169,7 @@ import {
   inputOf,
   inputPatch,
   isGlyphItem,
+  AGENT_GRADE_NAME,
   MAIN_ID,
   MIXER_NAMES,
   mainGradePatch,
@@ -178,9 +180,10 @@ import {
   OUTPUT_ID,
   outputOf,
   outputPatch,
+  ungroupContainer,
   withoutLook,
 } from "./state/settingsGraph";
-import type { BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem } from "./state/settingsGraph";
+import type { AgentGradeItem, BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem } from "./state/settingsGraph";
 import { bytesToUrl } from "./state/photo";
 import { MOCK_REFERENCE_TEXT, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
 
@@ -989,6 +992,14 @@ function clampBlur(s: BlurItem): BlurItem {
 }
 
 /** A node of `docs/25` in its ranges: the name trimmed and cut (an empty one reads as the kind's name), a Layer's opacity 0 to 1. */
+function clampAgentGrade(s: AgentGradeItem): AgentGradeItem {
+  const name = s.name.trim().slice(0, 32);
+  const out: AgentGradeItem = { ...s, name: name === "" ? AGENT_GRADE_NAME : name, strength: clamp(s.strength, 0, 1) };
+  if (out.note !== undefined) out.note = out.note.slice(0, 240);
+  if (out.summary !== undefined) out.summary = out.summary.slice(0, 240);
+  return out;
+}
+
 function clampMixer(s: MixerItem): MixerItem {
   const name = s.name.trim().slice(0, 32);
   const named = { ...s, name: name === "" ? MIXER_NAMES[s.kind] : name };
@@ -1005,6 +1016,7 @@ export function clampSettings(s: DevelopSettings): DevelopSettings {
     if (item.kind === "corrector") return clampCorrector(item);
     if (item.kind === "color_uniform") return clampColorUniform(item);
     if (item.kind === "blur") return clampBlur(item);
+    if (item.kind === "agent_grade") return clampAgentGrade(item);
     return clampMixer(item);
   });
   return { nodes: { items, links: s.nodes.links } };
@@ -3620,6 +3632,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         if (rec.skipReason) fail("open", "This file can't be opened, so there are no settings to copy.");
         if (rec.phase < 3) fail("open", "That photo is still developing. Try again in a moment.");
         return copiedPatch(resolveSettings(photoId, rec.settings, estimates()));
+      }),
+    ungroupNodes: (photoId, node) =>
+      run("ungroupNodes", (): UngroupPlan => {
+        const rec = photo(photoId);
+        if (rec.skipReason) fail("open", "This file can't be opened, so there is nothing to ungroup.");
+        if (rec.phase < 3) fail("open", "That photo is still developing. Try again in a moment.");
+        try {
+          const { settings: _after, ...plan } = ungroupContainer(rec.settings, node);
+          return plan;
+        } catch (e) {
+          return fail("render", e instanceof Error ? e.message : String(e));
+        }
       }),
     pasteSettings: (photoIds, patch: SettingsPatch) =>
       run("pasteSettings", (): PasteReport => {

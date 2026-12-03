@@ -801,6 +801,11 @@ export function joinWords(words: readonly string[]): string {
 }
 
 /** The kinds of a node's enabled mask rows, in the order of the rows, each named once. */
+/** How many nodes a Reference Grade holds: its inner nodes, not the inner Input and Output. */
+export function innerNodeCount(node: { graph?: { items: ReadonlyArray<{ id: NodeId }> } }): number {
+  return (node.graph?.items ?? []).filter((item) => item.id !== "input" && item.id !== "output").length;
+}
+
 export function maskKindNames(node: Pick<CardItem, "masks">): string[] {
   const names: string[] = [];
   for (const row of node.masks.items) {
@@ -836,6 +841,12 @@ export function headLine(settings: DevelopSettings, id: NodeId, states: Readonly
   if (node.kind === "color_uniform") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : "Colour Uniform";
   // A Blur node's line is its type (`docs/33` section 2.6).
   if (node.kind === "blur") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : BLUR_TYPE_NAME[node.type];
+  // A Reference Grade's line is what it holds (`docs/35` section 2.4); the states of the grade come with its panel.
+  if (node.kind === "agent_grade") {
+    const held = innerNodeCount(node);
+    if (node.bypass) return "Reference Grade · bypassed";
+    return held === 0 ? "Reference Grade · empty" : `Reference Grade · ${held} ${held === 1 ? "node" : "nodes"}`;
+  }
   const label = node.kind === "film" ? "Film" : node.kind === "face_refinement" ? "Faces" : "Corrector";
   if (node.bypass) return `${label} · bypassed`;
   if (states.get(node.id as number)?.live === false) return `${label} · not connected`;
@@ -894,8 +905,12 @@ export function cardName(settings: DevelopSettings, id: NodeId, states: Readonly
     return parts.join(", ");
   }
   const number = states.get(node.id as number)?.number ?? 0;
-  const masks = maskKindNames(node);
+  const masks = node.kind === "agent_grade" ? [] : maskKindNames(node);
   const parts = [`Node ${number}`, node.name];
+  if (node.kind === "agent_grade") {
+    const held = innerNodeCount(node);
+    parts.push(held === 0 ? "holds no nodes" : `holds ${held} ${held === 1 ? "node" : "nodes"}`);
+  }
   if (masks.length > 0) parts.push(`masked by ${joinWords(masks)}`);
   if (node.bypass) parts.push("bypassed");
   if (dead) parts.push("not connected");

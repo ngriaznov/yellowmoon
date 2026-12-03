@@ -3391,6 +3391,22 @@ impl Session {
         Ok(SettingsPatch::copied_from(&self.settings(id)?))
     }
 
+    /// Ungroup (`docs/35` section 4.5): the patch that turns Reference Grade container `container` of the photo into ordinary nodes
+    /// ([`DevelopSettings::ungrouped`](crate::settings::DevelopSettings::ungrouped)), with the new ids. Nothing changes here: the
+    /// caller applies the patch as any other, which makes it one undo step.
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::settings`], and [`SessionError::Settings`] when the node is not a container or the result would break the
+    /// graph's rules.
+    pub fn ungroup_nodes(
+        &self,
+        id: PhotoId,
+        container: u32,
+    ) -> Result<crate::settings::Ungrouped, SessionError> {
+        Ok(self.settings(id)?.settings.ungrouped(container)?)
+    }
+
     /// `paste_settings`: applies `patch` (what [`Session::copy_settings`] made) to every photo in
     /// `ids`, in one call under one lock, so a hundred photos are one change and not a hundred
     /// commands. The crop, the orientation and the Pick white point are never touched, whatever
