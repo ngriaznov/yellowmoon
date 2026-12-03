@@ -131,6 +131,10 @@ pub struct ColorUniformNode {
     pub grade: NodeGrade,
     /// The masks, as a corrector's: the node's whole selection.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 fn trim_is_default(t: &NodeTrim) -> bool {
@@ -153,6 +157,7 @@ impl Default for ColorUniformNode {
             trim: NodeTrim::default(),
             grade: NodeGrade::neutral(),
             masks: MaskSettings::default(),
+            note: String::new(),
         }
     }
 }

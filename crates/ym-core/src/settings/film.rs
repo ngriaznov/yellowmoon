@@ -134,6 +134,10 @@ pub struct FilmNode {
     pub strength: f64,
     /// The masks, as a corrector's.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for FilmNode {
@@ -149,6 +153,7 @@ impl Default for FilmNode {
             grain: GrainSettings::default(),
             strength: 100.0,
             masks: MaskSettings::default(),
+            note: String::new(),
         }
     }
 }

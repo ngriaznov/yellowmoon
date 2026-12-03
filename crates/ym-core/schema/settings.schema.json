@@ -54,6 +54,9 @@
               },
               {
                 "$ref": "#/$defs/combiner_node"
+              },
+              {
+                "$ref": "#/$defs/agent_grade_node"
               }
             ]
           }
@@ -336,6 +339,12 @@
         },
         "masks": {
           "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -486,6 +495,12 @@
         },
         "masks": {
           "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -543,6 +558,12 @@
         },
         "masks": {
           "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -602,6 +623,12 @@
         },
         "masks": {
           "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -710,6 +737,12 @@
         },
         "masks": {
           "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -1062,7 +1095,10 @@
         "combine": {
           "description": "How the rows combine: `add` (the rows add up; the default, left out of a written document) or `intersect` (only where every row overlaps). Docs/23 sections 3.3 and 4.2.",
           "type": "string",
-          "enum": ["add", "intersect"],
+          "enum": [
+            "add",
+            "intersect"
+          ],
           "default": "add"
         },
         "items": {
@@ -2250,6 +2286,12 @@
         "bypass": {
           "type": "boolean",
           "default": false
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -2302,6 +2344,12 @@
           "minimum": 0,
           "maximum": 1,
           "default": 1
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -2330,6 +2378,12 @@
           "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Splitter\").",
           "type": "string",
           "default": "Splitter"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
         }
       }
     },
@@ -2358,6 +2412,731 @@
           "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Combiner\").",
           "type": "string",
           "default": "Combiner"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "agent_grade_node": {
+      "description": "A Reference Grade container (docs/35 section 2.1): a numbered node with the ports of a corrector that holds a graph of its own, the nodes a coding agent built to match the photo to a reference picture. It renders by inlining its inner graph in its place. Its `graph` has its own ids, a fixed inner Input and Output, no Main and no Reference Grade (a container inside a container is refused), and at most 32 nodes besides the Input and Output; the other graph rules apply inside. A bypassed container, or one with nothing inside, passes its picture and key through.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "A numbered node's id: an integer 2 to 2147483647, unique within the photo.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "agent_grade"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Reference Grade\").",
+          "type": "string",
+          "default": "Reference Grade"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "strength": {
+          "description": "0 to 1; a value outside is clamped. How much of the inner result is mixed over the container's input picture: 0 is the input, 1 the inner result.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "summary": {
+          "description": "The agent's sentence for the look, at most 240 characters (a longer one is cut). Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        },
+        "graph": {
+          "$ref": "#/$defs/inner_graph"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_corrector_node": {
+      "description": "Inside a Reference Grade: A corrector node, Main (id 1) included. A node with an id the default graph does not have must give its `kind`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "corrector"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Main\" for node 1, \"Corrector\").",
+          "type": "string",
+          "default": "Corrector"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "trim": {
+          "$ref": "#/$defs/trim"
+        },
+        "grade": {
+          "$ref": "#/$defs/grade"
+        },
+        "masks": {
+          "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_film_node": {
+      "description": "Inside a Reference Grade: A Film node (docs/24): a colour negative, an enlarger, a print and a scan. A node with an id the default graph does not have must give its `kind`. The stock and the paper are profile ids of data/film/ (`ym film list`); a stock or paper that is not there is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "film"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Film\").",
+          "type": "string",
+          "default": "Film"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "film": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "stock": {
+              "description": "The profile id of a camera film.",
+              "type": "string",
+              "default": "kodak_portra_400"
+            },
+            "exposure_ev": {
+              "type": "number",
+              "minimum": -4,
+              "maximum": 4,
+              "default": 0,
+              "description": "Stops; 0 is the Input's exposure."
+            }
+          }
+        },
+        "print": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paper": {
+              "description": "The profile id of a paper; null is the stock's matching paper. A slide takes none (it reads as null).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "exposure_ev": {
+              "type": "number",
+              "minimum": -3,
+              "maximum": 3,
+              "default": 0,
+              "description": "Stops; 0 keeps the app's brightness."
+            },
+            "lights": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "c": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50,
+                  "default": 0
+                },
+                "m": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50,
+                  "default": 0
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50,
+                  "default": 0
+                }
+              }
+            }
+          }
+        },
+        "halation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 300,
+              "default": 100,
+              "description": "Percent; 100 is the stock's own."
+            },
+            "size": {
+              "type": "number",
+              "minimum": 50,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        },
+        "grain": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 200,
+              "default": 100,
+              "description": "Percent; 100 is the stock's own."
+            },
+            "size": {
+              "type": "number",
+              "minimum": 50,
+              "maximum": 200,
+              "default": 100
+            },
+            "seed": {
+              "description": "Not in the interface; it keeps the grain a function of the settings.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "default": 0
+            }
+          }
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 100,
+          "description": "Percent: how much of the film look is applied."
+        },
+        "masks": {
+          "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_face_refinement_node": {
+      "description": "Inside a Reference Grade: A Face Refinement node (docs/27): retouches the faces it finds (found automatically, numbered from 1, left to right) with Blemish, Dark circles, Even skin and Texture, Skin grading and Teeth whitening, leaving the painted `protect` areas alone. A node with an id the default graph does not have must give its `kind`. Until the render step lands (S-11b) the node passes its picture through unchanged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "face_refinement"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Face Refinement\").",
+          "type": "string",
+          "default": "Face Refinement"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "same_for_all": {
+          "description": "\"Same for all faces\": when true, `all` serves every face and `faces` is kept but not used.",
+          "type": "boolean",
+          "default": true
+        },
+        "all": {
+          "description": "The amounts every face takes while `same_for_all` is true, and when `faces` is empty.",
+          "$ref": "#/$defs/face_settings"
+        },
+        "faces": {
+          "description": "The amounts per face; entry n is face n + 1, numbered from 1, left to right. At most 32. A face past the end of the list takes face 1's amounts.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/face_settings"
+          },
+          "default": []
+        },
+        "protect": {
+          "description": "The protection plane: strokes painted on the photo, in the format of a Brush mask row (without its row fields). Painted areas are left alone by every tool; at most 100,000 points in all.",
+          "$ref": "#/$defs/protect_plane"
+        },
+        "masks": {
+          "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_color_uniform_node": {
+      "description": "Inside a Reference Grade: A Colour Uniform node (docs/32): pulls the colours its masks let through toward one target colour, by a percentage on each of hue, saturation and lightness. It has no range of its own: its masks are its whole selection, and a `range` field is refused. With no `target`, or with all three `compress` amounts 0, it changes nothing. A node with an id the default graph does not have must give its `kind`. The pull runs first, then the trim and grade.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "color_uniform"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Uniform\").",
+          "type": "string",
+          "default": "Uniform"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "target": {
+          "description": "The colour pulled toward, or null for none (the node then does nothing).",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/target_value"
+            }
+          ],
+          "default": null
+        },
+        "compress": {
+          "description": "How far each axis is pulled to the target, in percent. A partial object is read over the defaults.",
+          "$ref": "#/$defs/uniform_amounts"
+        },
+        "trim": {
+          "description": "A corrector's trims, run after the pull (docs/32 section 12a). Written only when not all 0.",
+          "$ref": "#/$defs/trim"
+        },
+        "grade": {
+          "description": "A corrector's grade, colour warp and curves, run after the trims (docs/32 section 12a). Auto reads as a manual 0. Written only when it differs from the neutral grade.",
+          "$ref": "#/$defs/grade"
+        },
+        "masks": {
+          "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_blur_node": {
+      "description": "Inside a Reference Grade: A Blur node (docs/33): Soft, Lens, Motion or Zoom blur of the picture, with its masks as the weights that keep the colours from outside them out of the blur (`respect_mask_edges`). Every type's group is kept, so switching `type` finds each one's values where they were; a partial group is read over the defaults. Another field, a `range` among them, is refused, and so is a `type` that is not one of the four. Radius 0, Length 0 or Amount 0 (of the chosen type) changes nothing. A node with an id the default graph does not have must give its `kind`. Until the render step lands (BL-04) a render passes the picture through unchanged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "blur"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Blur\").",
+          "type": "string",
+          "default": "Blur"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "$ref": "#/$defs/blur_type"
+        },
+        "soft": {
+          "$ref": "#/$defs/blur_soft"
+        },
+        "lens": {
+          "$ref": "#/$defs/blur_lens"
+        },
+        "motion": {
+          "$ref": "#/$defs/blur_motion"
+        },
+        "zoom": {
+          "$ref": "#/$defs/blur_zoom"
+        },
+        "respect_mask_edges": {
+          "description": "On, colours from outside the mask are not blurred in, so there is no glow around the subject. Off, the whole picture is blurred and the mask decides where the blur shows. With no mask the two are the same.",
+          "type": "boolean",
+          "default": true
+        },
+        "masks": {
+          "$ref": "#/$defs/masks"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_parallel_node": {
+      "description": "Inside a Reference Grade: A Parallel mixer (docs/25 section 3.2): adds the change each of its inputs makes to the picture they started from, on LogC4 code values. It has the inputs picture.1 to picture.N (N at most 8) and the output picture, no masks and no controls. A bypassed Parallel outputs its base.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "parallel"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Parallel\").",
+          "type": "string",
+          "default": "Parallel"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_layer_node": {
+      "description": "Inside a Reference Grade: A Layer mixer (docs/25 section 3.3): stacks its inputs, input 1 at the bottom, and blends each over the ones below it in linear light, through the mask of the node that feeds it times `opacity`. It has the inputs picture.1 to picture.N (N at most 8) and the output picture, and no masks. A bypassed Layer outputs input 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "layer"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Layer\").",
+          "type": "string",
+          "default": "Layer"
+        },
+        "bypass": {
+          "type": "boolean",
+          "default": false
+        },
+        "mode": {
+          "description": "How a layer blends over the ones below it.",
+          "enum": [
+            "normal",
+            "add",
+            "subtract",
+            "multiply",
+            "lighten",
+            "darken",
+            "difference"
+          ],
+          "default": "normal"
+        },
+        "opacity": {
+          "description": "0 to 1; a value outside is clamped.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_splitter_node": {
+      "description": "Inside a Reference Grade: A Splitter (docs/25 section 3.4): sends the red, green and blue of its `picture` input to the outputs `red`, `green` and `blue`, each a grey picture of one channel. No masks, no Bypass.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "splitter"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Splitter\").",
+          "type": "string",
+          "default": "Splitter"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_combiner_node": {
+      "description": "Inside a Reference Grade: A Combiner (docs/25 section 3.4): joins the pictures on its inputs `red`, `green` and `blue` into one picture, a channel from each. No masks, no Bypass.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "An inner node's id: an integer 1 to 2147483647, unique within the container's own graph.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "combiner"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        },
+        "name": {
+          "description": "1 to 32 characters after trimming; a longer name is cut and an empty one reads as the default (\"Combiner\").",
+          "type": "string",
+          "default": "Combiner"
+        },
+        "note": {
+          "description": "The reason for the node, plain text, at most 240 characters (a longer note is cut); it renders nothing. Written only when not empty.",
+          "type": "string",
+          "maxLength": 240,
+          "default": ""
+        }
+      }
+    },
+    "inner_input": {
+      "description": "The inner Input of a Reference Grade: the container's picture and key, as they arrive. It carries no settings but its place.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "const": "input"
+        },
+        "kind": {
+          "const": "input"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        }
+      }
+    },
+    "inner_output": {
+      "description": "The inner Output of a Reference Grade: the container's result. It carries no settings but its place.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "const": "output"
+        },
+        "kind": {
+          "const": "output"
+        },
+        "pos": {
+          "$ref": "#/$defs/pos"
+        }
+      }
+    },
+    "inner_link": {
+      "description": "A link inside a Reference Grade: the same rules as the photo's, in the container's own id space. The inner Input has a picture and a key to give; the inner Output takes one picture and may take a key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/node_ref"
+        },
+        "to": {
+          "$ref": "#/$defs/node_ref"
+        }
+      }
+    },
+    "inner_graph": {
+      "description": "The inner graph of a Reference Grade: the same shape as the photo's `nodes`, with its own ids, the inner Input and Output, no Main and no Reference Grade; at most 32 nodes besides the Input and Output. Left out, the graph is Input → Output.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 34,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/inner_input"
+              },
+              {
+                "$ref": "#/$defs/inner_output"
+              },
+              {
+                "$ref": "#/$defs/inner_corrector_node"
+              },
+              {
+                "$ref": "#/$defs/inner_film_node"
+              },
+              {
+                "$ref": "#/$defs/inner_face_refinement_node"
+              },
+              {
+                "$ref": "#/$defs/inner_color_uniform_node"
+              },
+              {
+                "$ref": "#/$defs/inner_blur_node"
+              },
+              {
+                "$ref": "#/$defs/inner_parallel_node"
+              },
+              {
+                "$ref": "#/$defs/inner_layer_node"
+              },
+              {
+                "$ref": "#/$defs/inner_splitter_node"
+              },
+              {
+                "$ref": "#/$defs/inner_combiner_node"
+              }
+            ]
+          }
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 257,
+          "items": {
+            "$ref": "#/$defs/inner_link"
+          }
         }
       }
     }

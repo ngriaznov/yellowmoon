@@ -192,7 +192,9 @@ pub struct PhotoSource {
     pub profile: Arc<Profile>,
     /// The automatic estimates (burst and pooled values applied).
     pub estimates: Arc<AutoEstimates>,
-    /// The settings.
+    /// The settings, with the Reference Grade containers inlined (`docs/35` section 3.1): the constructors make the graph the
+    /// render plans, in which no container is left and an inner node has its plan id. A caller that sets this field itself gives
+    /// settings it has inlined ([`DevelopSettings::inlined`]).
     pub settings: DevelopSettings,
     /// The Pick white sample that belongs to `settings.white_pick`.
     pub pick: Option<PickedWhite>,
@@ -250,7 +252,7 @@ impl PhotoSource {
             id: view.id,
             profile: Arc::clone(&view.profile),
             estimates: Arc::clone(&view.estimates),
-            settings: view.settings.clone(),
+            settings: view.settings.inlined().into_owned(),
             pick: view.pick,
             fingerprint: raw_fingerprint(&raw),
             sensor: view.camera.matched.sensor,
@@ -283,7 +285,7 @@ impl PhotoSource {
             raw: Arc::clone(input.raw),
             profile: Arc::clone(input.profile),
             estimates: Arc::clone(input.estimates),
-            settings: input.settings.clone(),
+            settings: input.settings.inlined().into_owned(),
             pick: None,
             fingerprint: raw_fingerprint(input.raw),
             sensor: input.camera.matched.sensor,
@@ -296,7 +298,7 @@ impl PhotoSource {
     #[must_use]
     pub fn with_settings(&self, settings: DevelopSettings) -> Self {
         Self {
-            settings,
+            settings: settings.inlined().into_owned(),
             ..self.clone()
         }
     }
@@ -733,6 +735,8 @@ pub fn node_masks(m: &MaskSettings) -> NodeMasks {
 /// photo's blur map ([`GradeRequest::background`]), made once per photo.
 #[must_use]
 pub fn uses_background(s: &DevelopSettings, stop: Stop) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, stop) else {
         return false;
     };
@@ -749,6 +753,8 @@ pub fn uses_background(s: &DevelopSettings, stop: Stop) -> bool {
 /// map ([`ObjectPlanes::depth_map`]), made once per photo by the background worker.
 #[must_use]
 pub fn uses_depth(s: &DevelopSettings, stop: Stop) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, stop) else {
         return false;
     };
@@ -766,6 +772,8 @@ pub fn uses_depth(s: &DevelopSettings, stop: Stop) -> bool {
 /// needs the photo's faces.
 #[must_use]
 pub fn live_face_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, stop) else {
         return Vec::new();
     };
@@ -780,6 +788,8 @@ pub fn live_face_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
 /// says "Finding faces…" while it runs.
 #[must_use]
 pub fn has_face_node(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     s.nodes
         .numbered()
         .into_iter()
@@ -791,6 +801,8 @@ pub fn has_face_node(s: &DevelopSettings) -> bool {
 /// "Finding…" while it runs.
 #[must_use]
 pub fn has_depth_row(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     s.nodes.all_masks().any(|(_, m)| {
         m.items
             .iter()
@@ -802,6 +814,8 @@ pub fn has_depth_row(s: &DevelopSettings) -> bool {
 /// (the mask view can show a dead node's mask): the app says "Finding…" while the first blur map is made.
 #[must_use]
 pub fn has_background_row(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     s.nodes.all_masks().any(|(_, m)| {
         m.items
             .iter()
@@ -820,6 +834,8 @@ pub fn uses_photo_position(s: &DevelopSettings) -> bool {
 /// includes the node even when the Output does not need it.
 #[must_use]
 pub fn uses_photo_position_to(s: &DevelopSettings, stop: Stop) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, stop) else {
         return false;
     };
@@ -847,6 +863,8 @@ pub fn unmakeable_mask(s: &DevelopSettings) -> Option<String> {
 /// row were fine.
 #[must_use]
 pub fn unmakeable_mask_with(s: &DevelopSettings, support: MaskSupport) -> Option<String> {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let plan = node_plan(&s.nodes, Stop::Output).ok()?;
     let mut planes = 0usize;
     for id in plan.node_ids() {
@@ -900,6 +918,8 @@ pub fn object_rows(s: &DevelopSettings, stop: Stop) -> Vec<&ObjectMask> {
 /// starts SAM's encoder in the background for the photo being looked at (`docs/23` section 4.4).
 #[must_use]
 pub fn has_object_row(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     s.nodes.all_masks().any(|(_, m)| {
         m.items
             .iter()
@@ -911,6 +931,8 @@ pub fn has_object_row(s: &DevelopSettings) -> bool {
 /// `stop` (the Output, or a node's mask for the mask view), Subject first.
 #[must_use]
 pub fn vision_kinds_to(s: &DevelopSettings, stop: Stop) -> Vec<VisionKind> {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, stop) else {
         return Vec::new();
     };
@@ -936,6 +958,8 @@ pub fn vision_kinds_to(s: &DevelopSettings, stop: Stop) -> Vec<VisionKind> {
 /// section 4.5), and the app says "Finding…" while they run.
 #[must_use]
 pub fn vision_kinds(s: &DevelopSettings) -> Vec<VisionKind> {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let mut kinds: Vec<VisionKind> = s
         .nodes
         .all_masks()
@@ -955,6 +979,8 @@ pub fn vision_kinds(s: &DevelopSettings) -> Vec<VisionKind> {
 /// before the colour pass, and a view too big for one device window is made on the CPU.
 #[must_use]
 pub fn uses_rasters(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, Stop::Output) else {
         return false;
     };
@@ -970,6 +996,8 @@ pub fn uses_rasters(s: &DevelopSettings) -> bool {
 /// says so.
 #[must_use]
 pub fn has_film(s: &DevelopSettings) -> bool {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
     let Ok(plan) = node_plan(&s.nodes, Stop::Output) else {
         return false;
     };
@@ -1039,6 +1067,8 @@ fn uniform_step_of(u: &ColorUniformNode) -> UniformStep {
 /// [`plan_joins`].
 #[must_use]
 pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
+    // A Reference Grade container is replaced by its inner nodes first (`docs/35` section 3.1).
+    let g = &*g.inlined();
     let nodes = g
         .numbered()
         .into_iter()
@@ -1056,7 +1086,9 @@ pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
                 | NodeKind::Splitter
                 | NodeKind::Combiner
                 | NodeKind::Input
-                | NodeKind::Output => return None,
+                | NodeKind::Output
+                // A container is inlined before the plan is made (`NodeGraph::inlined`): none is left here.
+                | NodeKind::AgentGrade => return None,
             }
             let pos = g.pos(NodeId::Corrector(id))?;
             Some(PlanNode {
@@ -1084,6 +1116,7 @@ pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
 /// blend, with its `m` as the alpha: `docs/25` section 3.3).
 #[must_use]
 pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
+    let g = &*g.inlined();
     // The picture output of a node that has a mask `m` to give: a corrector or Film node that is not bypassed.
     let masked = |src: PictureSource| match src {
         PictureSource::Node(n) => match g.kind_of(NodeId::Corrector(n)) {
@@ -1115,7 +1148,8 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
                 | NodeKind::ColorUniform
                 | NodeKind::Blur
                 | NodeKind::Input
-                | NodeKind::Output => {
+                | NodeKind::Output
+                | NodeKind::AgentGrade => {
                     return None;
                 }
             };
@@ -1126,7 +1160,12 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
                     let source = picture_into(g, node, port);
                     JoinInput {
                         source,
-                        graded: kind == JoinKind::Layer && i > 0 && source.is_some_and(masked),
+                        // The implicit Strength layer of a container reads its input 2 as linked in, whatever feeds it
+                        // (`docs/35` section 3.1).
+                        graded: kind == JoinKind::Layer
+                            && i > 0
+                            && !g.implicit_layer(id)
+                            && source.is_some_and(masked),
                     }
                 })
                 .collect();
@@ -1159,6 +1198,7 @@ fn mixer_ports(g: &NodeGraph, id: u32) -> Vec<Port> {
 /// [`RenderError::Color`] when the graph cannot be compiled (a validated graph can, unless `stop`
 /// names a node it does not have, or a mask stop names a mixer, a Splitter or a Combiner, which have no mask).
 pub fn node_plan(g: &NodeGraph, stop: Stop) -> Result<Plan, RenderError> {
+    let g = &*g.inlined();
     plan::compile_with(&plan_graph(g), &plan_joins(g), stop)
         .map_err(|e| RenderError::Color(e.to_string()))
 }
@@ -1211,6 +1251,7 @@ fn node_set(
     background: Option<&Arc<BlurMap>>,
     objects: Option<&Arc<ObjectPlanes>>,
 ) -> Result<NodeParts, RenderError> {
+    let s = &*s.inlined();
     let plan = node_plan(&s.nodes, stop)?;
     let mut rasters = RasterSet::default();
     let mut masks = std::collections::BTreeMap::new();
@@ -1362,7 +1403,8 @@ fn node_set(
                 | NodeKind::Splitter
                 | NodeKind::Combiner
                 | NodeKind::Input
-                | NodeKind::Output,
+                | NodeKind::Output
+                | NodeKind::AgentGrade,
             )
             | None => {}
         }
@@ -1448,6 +1490,7 @@ fn nodes_key(
     background: Option<&Arc<BlurMap>>,
     objects: Option<&Arc<ObjectPlanes>>,
 ) -> String {
+    let s = &*s.inlined();
     let plan = match node_plan(&s.nodes, stop) {
         Ok(plan) => plan,
         Err(e) => return format!("no-plan:{e}"),

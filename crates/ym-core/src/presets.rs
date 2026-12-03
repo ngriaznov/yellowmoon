@@ -351,6 +351,7 @@ impl PresetGroup {
                 (main, F::Bypass),
                 (main, F::Trim),
                 (main, F::Masks),
+                (main, F::Note),
                 (input, F::Pos),
                 (main, F::Pos),
                 (output, F::Pos),
@@ -422,6 +423,12 @@ fn group_patch(settings: &DevelopSettings, groups: &[PresetGroup]) -> SettingsPa
                 crate::settings::NodePatch::whole_mixer(m),
             );
         }
+        for (id, a) in &g.agent_grades {
+            patch.nodes.insert(
+                NodeId::Corrector(*id),
+                crate::settings::NodePatch::whole_agent_grade(a),
+            );
+        }
         patch.links = Some(g.links.clone());
     }
     patch
@@ -430,7 +437,11 @@ fn group_patch(settings: &DevelopSettings, groups: &[PresetGroup]) -> SettingsPa
 /// Empties what a preset never holds (`docs/30` section 3): the Object rows' clicks and the Brush rows' strokes, in every node
 /// that has masks (Face Refinement's too), and the Protect strokes of Face Refinement nodes.
 fn empty_rows_for_preset(settings: &mut DevelopSettings) {
-    let g = &mut settings.nodes;
+    empty_graph_rows_for_preset(&mut settings.nodes);
+}
+
+/// [`empty_rows_for_preset`] for one graph and, whole, the inner graph of every Reference Grade in it (`docs/35` section 4.5).
+fn empty_graph_rows_for_preset(g: &mut crate::settings::NodeGraph) {
     let masks = std::iter::once(&mut g.main.masks)
         .chain(g.extra.values_mut().map(|c| &mut c.masks))
         .chain(g.films.values_mut().map(|f| &mut f.masks))
@@ -441,6 +452,9 @@ fn empty_rows_for_preset(settings: &mut DevelopSettings) {
         for row in &mut m.items {
             *row = row.emptied_for_preset();
         }
+    }
+    for container in g.agent_grades.values_mut() {
+        empty_graph_rows_for_preset(&mut container.graph);
     }
     // Protect strokes are painted over one face's moles and scars: like a Brush row's, they are not saved.
     for face in g.faces.values_mut() {

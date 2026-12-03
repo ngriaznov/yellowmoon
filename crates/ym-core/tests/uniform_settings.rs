@@ -882,6 +882,7 @@ fn the_kind_is_in_all_and_its_names_are_the_specs() {
             SettingsField::Name
                 | SettingsField::Bypass
                 | SettingsField::Pos
+                | SettingsField::Note
                 | SettingsField::Masks
                 | SettingsField::Target
                 | SettingsField::Compress

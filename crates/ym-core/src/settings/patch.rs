@@ -7,13 +7,14 @@ use serde::{Deserialize, Deserializer, Serialize};
 use ym_color::wb::LightSource;
 use ym_looks::library::LookId;
 
+use super::agent::AgentGradeNode;
 use super::blur::{BlurNode, BlurType};
 use super::face::{FaceRefinementNode, FaceSettings};
 use super::film::FilmNode;
 use super::graph::Sanitiser;
 use super::graph::{
-    CorrectorNode, GraphError, InputNode, MAIN_ID, NodeGrade, NodeId, NodeKind, NodeLink, NodePos,
-    NodeTrim, OutputNode, node_fields,
+    CorrectorNode, GraphError, InputNode, MAIN_ID, NodeGrade, NodeGraph, NodeId, NodeKind,
+    NodeLink, NodePos, NodeTrim, OutputNode, node_fields,
 };
 use super::masks::{BrushMask, BrushStroke, MasksPatch};
 use super::mixers::{BlendMode, MixerNode};
@@ -611,6 +612,20 @@ pub struct NodePatch {
     /// New opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+
+    // Every numbered node: its note (`docs/35` section 2.1).
+    /// The node's new note, at most 240 characters; an empty one clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+
+    // A Reference Grade node (`docs/35` section 11); `name`, `bypass`, `strength` (0 to 1 here) and `note` above are its too.
+    /// The agent's sentence for the look, at most 240 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// A patch of the inner graph, with the shape of a [`SettingsPatch`]: the inner nodes by their own ids, the inner nodes to
+    /// remove and the inner links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Box<SettingsPatch>>,
 }
 
 /// A node-level patch of a photo's settings (`update_settings(photo_id, patch)`), `docs/23`
@@ -694,7 +709,8 @@ impl NodePatch {
             strength => "strength", same_for_all => "same_for_all", all => "all", faces => "faces",
             protect => "protect", target => "target", compress => "compress", mode => "mode",
             opacity => "opacity", blur_type => "type", soft => "soft", motion => "motion",
-            zoom => "zoom", respect_mask_edges => "respect_mask_edges",
+            zoom => "zoom", respect_mask_edges => "respect_mask_edges", note => "note",
+            summary => "summary", graph => "graph",
         );
         v
     }
@@ -741,6 +757,9 @@ impl NodePatch {
             SettingsField::RespectMaskEdges => self.respect_mask_edges.is_some(),
             SettingsField::Mode => self.mode.is_some(),
             SettingsField::Opacity => self.opacity.is_some(),
+            SettingsField::Note => self.note.is_some(),
+            SettingsField::Summary => self.summary.is_some(),
+            SettingsField::Graph => self.graph.is_some(),
             grade_field => self
                 .grade
                 .as_ref()
@@ -826,6 +845,9 @@ impl NodePatch {
         {
             p.zoom = None;
         }
+        if p.graph.as_ref().is_some_and(|g| g.is_empty()) {
+            p.graph = None;
+        }
 
         p == NodePatch::default()
     }
@@ -876,6 +898,9 @@ impl NodePatch {
             motion,
             zoom,
             respect_mask_edges,
+            note,
+            summary,
+            graph,
         );
         if let Some(g) = other.grade {
             match &mut self.grade {
@@ -971,6 +996,7 @@ impl NodePatch {
             SettingsField::Name => p.name = Some(n.name.clone()),
             SettingsField::Bypass => p.bypass = Some(n.bypass),
             SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
             SettingsField::Masks => {
                 p.masks = Some(MasksPatch {
                     invert: Some(n.masks.invert),
@@ -1036,6 +1062,7 @@ impl NodePatch {
             SettingsField::Name => p.name = Some(n.name.clone()),
             SettingsField::Bypass => p.bypass = Some(n.bypass),
             SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
             SettingsField::Masks => {
                 p.masks = Some(MasksPatch {
                     invert: Some(n.masks.invert),
@@ -1087,6 +1114,7 @@ impl NodePatch {
             SettingsField::Name => p.name = Some(n.name.clone()),
             SettingsField::Bypass => p.bypass = Some(n.bypass),
             SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
             SettingsField::Masks => {
                 p.masks = Some(MasksPatch {
                     invert: Some(n.masks.invert),
@@ -1129,6 +1157,7 @@ impl NodePatch {
             SettingsField::Name => p.name = Some(n.name.clone()),
             SettingsField::Bypass => p.bypass = Some(n.bypass),
             SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
             SettingsField::Masks => {
                 p.masks = Some(MasksPatch {
                     invert: Some(n.masks.invert),
@@ -1175,6 +1204,7 @@ impl NodePatch {
             SettingsField::Name => p.name = Some(n.name.clone()),
             SettingsField::Bypass => p.bypass = Some(n.bypass),
             SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
             SettingsField::Masks => {
                 p.masks = Some(MasksPatch {
                     invert: Some(n.masks.invert),
@@ -1234,12 +1264,48 @@ impl NodePatch {
         p
     }
 
+    /// The patch that carries one field of a Reference Grade node. Its `graph` is the whole inner graph as a patch
+    /// ([`SettingsPatch::whole_inner`]).
+    fn of_agent_grade_field(n: &AgentGradeNode, field: SettingsField) -> Option<Self> {
+        let mut p = Self::default();
+        match field {
+            SettingsField::Name => p.name = Some(n.name.clone()),
+            SettingsField::Bypass => p.bypass = Some(n.bypass),
+            SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Strength => p.strength = Some(n.strength),
+            SettingsField::Summary => p.summary = Some(n.summary.clone()),
+            SettingsField::Note => p.note = Some(n.note.clone()),
+            SettingsField::Graph => p.graph = Some(Box::new(SettingsPatch::whole_inner(&n.graph))),
+            _ => return None,
+        }
+        Some(p)
+    }
+
+    /// A patch that holds every field of a Reference Grade node, with its `kind` and its whole inner graph, so that it adds the
+    /// node when the photo does not have it.
+    #[must_use]
+    pub fn whole_agent_grade(n: &AgentGradeNode) -> Self {
+        let mut p = Self {
+            kind: Some(NodeKind::AgentGrade),
+            ..Self::default()
+        };
+        for f in SettingsField::ALL {
+            if f.belongs_to(NodeKind::AgentGrade)
+                && let Some(one) = Self::of_agent_grade_field(n, f)
+            {
+                p.absorb(one);
+            }
+        }
+        p
+    }
+
     /// The patch that carries one field of a node of `docs/25`.
     fn of_mixer_field(n: &MixerNode, field: SettingsField) -> Option<Self> {
         let mut p = Self::default();
         match (n, field) {
             (_, SettingsField::Name) => p.name = Some(n.name().to_owned()),
             (_, SettingsField::Pos) => p.pos = Some(n.pos()),
+            (_, SettingsField::Note) => p.note = Some(n.note().to_owned()),
             (MixerNode::Parallel(m), SettingsField::Bypass) => p.bypass = Some(m.bypass),
             (MixerNode::Layer(m), SettingsField::Bypass) => p.bypass = Some(m.bypass),
             (MixerNode::Layer(m), SettingsField::Mode) => p.mode = Some(m.mode),
@@ -1698,6 +1764,25 @@ impl NodePatch {
         Ok(())
     }
 
+    fn apply_agent_grade(&self, next: &mut AgentGradeNode) -> Result<(), SettingsError> {
+        if let Some(v) = &self.name {
+            next.name.clone_from(v);
+        }
+        if let Some(v) = self.bypass {
+            next.bypass = v;
+        }
+        if let Some(v) = self.strength {
+            next.strength = v;
+        }
+        if let Some(v) = &self.summary {
+            next.summary.clone_from(v);
+        }
+        if let Some(g) = &self.graph {
+            next.graph.apply_inner_patch(g)?;
+        }
+        Ok(())
+    }
+
     fn apply_mixer(&self, next: &mut MixerNode) {
         if let Some(v) = &self.name {
             next.name_mut().clone_from(v);
@@ -1795,7 +1880,30 @@ impl DevelopSettings {
 
     fn field_equals(&self, o: &DevelopSettings, node: NodeId, field: SettingsField) -> bool {
         let (a, b) = (&self.nodes, &o.nodes);
+        // A note is every numbered node's.
+        if field == SettingsField::Note {
+            return match node {
+                NodeId::Corrector(n) => a.note_of(n) == b.note_of(n),
+                NodeId::Input | NodeId::Output => true,
+            };
+        }
         match node {
+            NodeId::Corrector(n)
+                if a.agent_grades.contains_key(&n) || b.agent_grades.contains_key(&n) =>
+            {
+                let (Some(a), Some(b)) = (a.agent_grade(n), b.agent_grade(n)) else {
+                    return true;
+                };
+                match field {
+                    SettingsField::Name => a.name == b.name,
+                    SettingsField::Bypass => a.bypass == b.bypass,
+                    SettingsField::Pos => a.pos == b.pos,
+                    SettingsField::Strength => a.strength.to_bits() == b.strength.to_bits(),
+                    SettingsField::Summary => a.summary == b.summary,
+                    SettingsField::Graph => a.graph == b.graph,
+                    _ => true,
+                }
+            }
             NodeId::Input => {
                 let (a, b) = (&a.input, &b.input);
                 match field {
@@ -2046,13 +2154,7 @@ impl DevelopSettings {
                     return Err(GraphError::CannotRemove.into());
                 }
                 NodeId::Corrector(n) => {
-                    if next.nodes.extra.remove(n).is_none()
-                        && next.nodes.films.remove(n).is_none()
-                        && next.nodes.faces.remove(n).is_none()
-                        && next.nodes.uniforms.remove(n).is_none()
-                        && next.nodes.blurs.remove(n).is_none()
-                        && next.nodes.mixers.remove(n).is_none()
-                    {
+                    if !next.nodes.remove_numbered(*n) {
                         return Err(GraphError::PatchUnknownNode(id.to_string()).into());
                     }
                     next.nodes
@@ -2088,51 +2190,7 @@ impl DevelopSettings {
                 if np.kind.is_none() {
                     return Err(GraphError::PatchUnknownNode(id.to_string()).into());
                 }
-                let pos = [next.nodes.node_count() as f64, 0.0];
-                if let Some(mut m) = MixerNode::new_of(actual) {
-                    *m.pos_mut() = pos;
-                    next.nodes.mixers.insert(n, m);
-                } else if actual == NodeKind::FaceRefinement {
-                    next.nodes.faces.insert(
-                        n,
-                        FaceRefinementNode {
-                            pos,
-                            ..FaceRefinementNode::default()
-                        },
-                    );
-                } else if actual == NodeKind::ColorUniform {
-                    next.nodes.uniforms.insert(
-                        n,
-                        ColorUniformNode {
-                            pos,
-                            ..ColorUniformNode::default()
-                        },
-                    );
-                } else if actual == NodeKind::Blur {
-                    next.nodes.blurs.insert(
-                        n,
-                        BlurNode {
-                            pos,
-                            ..BlurNode::default()
-                        },
-                    );
-                } else if actual == NodeKind::Film {
-                    next.nodes.films.insert(
-                        n,
-                        FilmNode {
-                            pos,
-                            ..FilmNode::default()
-                        },
-                    );
-                } else {
-                    next.nodes.extra.insert(
-                        n,
-                        CorrectorNode {
-                            pos,
-                            ..CorrectorNode::default()
-                        },
-                    );
-                }
+                next.nodes.insert_new(n, actual);
                 added.push(*id);
             }
             np.check_kind(actual)?;
@@ -2150,39 +2208,7 @@ impl DevelopSettings {
                         next.nodes.output.pos = p;
                     }
                 }
-                NodeId::Corrector(n) => {
-                    if let Some(c) = next.nodes.corrector_mut(n) {
-                        np.apply_corrector(c, n)?;
-                        if let Some(p) = np.pos {
-                            c.pos = p;
-                        }
-                    } else if let Some(f) = next.nodes.film_mut(n) {
-                        np.apply_film(f, n)?;
-                        if let Some(p) = np.pos {
-                            f.pos = p;
-                        }
-                    } else if let Some(f) = next.nodes.face_refinement_mut(n) {
-                        np.apply_face_refinement(f, n)?;
-                        if let Some(p) = np.pos {
-                            f.pos = p;
-                        }
-                    } else if let Some(u) = next.nodes.color_uniform_mut(n) {
-                        np.apply_color_uniform(u, n)?;
-                        if let Some(p) = np.pos {
-                            u.pos = p;
-                        }
-                    } else if let Some(b) = next.nodes.blur_mut(n) {
-                        np.apply_blur(b, n)?;
-                        if let Some(p) = np.pos {
-                            b.pos = p;
-                        }
-                    } else if let Some(m) = next.nodes.mixer_mut(n) {
-                        np.apply_mixer(m);
-                        if let Some(p) = np.pos {
-                            *m.pos_mut() = p;
-                        }
-                    }
-                }
+                NodeId::Corrector(n) => next.nodes.apply_numbered(n, np)?,
             }
         }
         if let Some(links) = &patch.links {
@@ -2221,6 +2247,255 @@ impl DevelopSettings {
             removed,
             links_changed,
         })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Patching the nodes of a graph, the photo's or a container's
+// ---------------------------------------------------------------------------------------------
+
+impl NodeGraph {
+    /// The note of a numbered node, whatever its kind.
+    #[must_use]
+    pub fn note_of(&self, id: u32) -> Option<&str> {
+        self.corrector(id)
+            .map(|n| n.note.as_str())
+            .or_else(|| self.films.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.faces.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.uniforms.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.blurs.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.agent_grades.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.mixers.get(&id).map(MixerNode::note))
+    }
+
+    /// The note of a numbered node, to change.
+    pub fn note_mut(&mut self, id: u32) -> Option<&mut String> {
+        if self.corrector(id).is_some() {
+            return self.corrector_mut(id).map(|n| &mut n.note);
+        }
+        if self.films.contains_key(&id) {
+            return self.films.get_mut(&id).map(|n| &mut n.note);
+        }
+        if self.faces.contains_key(&id) {
+            return self.faces.get_mut(&id).map(|n| &mut n.note);
+        }
+        if self.uniforms.contains_key(&id) {
+            return self.uniforms.get_mut(&id).map(|n| &mut n.note);
+        }
+        if self.blurs.contains_key(&id) {
+            return self.blurs.get_mut(&id).map(|n| &mut n.note);
+        }
+        if self.agent_grades.contains_key(&id) {
+            return self.agent_grades.get_mut(&id).map(|n| &mut n.note);
+        }
+        self.mixers.get_mut(&id).map(MixerNode::note_mut)
+    }
+
+    /// Removes the numbered node `id` (not Main of the photo's graph); false when there is none. Its links are the caller's.
+    pub(crate) fn remove_numbered(&mut self, id: u32) -> bool {
+        let extra = self.is_inner() || id != MAIN_ID;
+        (extra && self.extra.remove(&id).is_some())
+            | self.films.remove(&id).is_some()
+            | self.faces.remove(&id).is_some()
+            | self.uniforms.remove(&id).is_some()
+            | self.blurs.remove(&id).is_some()
+            | self.agent_grades.remove(&id).is_some()
+            | self.mixers.remove(&id).is_some()
+    }
+
+    /// Adds a new numbered node of `kind` at its defaults, at the end of the row.
+    pub(crate) fn insert_new(&mut self, id: u32, kind: NodeKind) {
+        let pos = [self.node_count() as f64, 0.0];
+        if let Some(mut m) = MixerNode::new_of(kind) {
+            *m.pos_mut() = pos;
+            self.mixers.insert(id, m);
+        } else if kind == NodeKind::FaceRefinement {
+            self.faces.insert(
+                id,
+                FaceRefinementNode {
+                    pos,
+                    ..FaceRefinementNode::default()
+                },
+            );
+        } else if kind == NodeKind::ColorUniform {
+            self.uniforms.insert(
+                id,
+                ColorUniformNode {
+                    pos,
+                    ..ColorUniformNode::default()
+                },
+            );
+        } else if kind == NodeKind::Blur {
+            self.blurs.insert(
+                id,
+                BlurNode {
+                    pos,
+                    ..BlurNode::default()
+                },
+            );
+        } else if kind == NodeKind::AgentGrade {
+            self.agent_grades.insert(
+                id,
+                AgentGradeNode {
+                    pos,
+                    ..AgentGradeNode::default()
+                },
+            );
+        } else if kind == NodeKind::Film {
+            self.films.insert(
+                id,
+                FilmNode {
+                    pos,
+                    ..FilmNode::default()
+                },
+            );
+        } else {
+            self.extra.insert(
+                id,
+                CorrectorNode {
+                    pos,
+                    ..CorrectorNode::default()
+                },
+            );
+        }
+    }
+
+    /// Applies a node patch to the numbered node `id`, whatever its kind: its own fields, its place and its note.
+    pub(crate) fn apply_numbered(&mut self, id: u32, np: &NodePatch) -> Result<(), SettingsError> {
+        if let Some(c) = self.corrector_mut(id) {
+            np.apply_corrector(c, id)?;
+            if let Some(p) = np.pos {
+                c.pos = p;
+            }
+        } else if let Some(f) = self.film_mut(id) {
+            np.apply_film(f, id)?;
+            if let Some(p) = np.pos {
+                f.pos = p;
+            }
+        } else if let Some(f) = self.face_refinement_mut(id) {
+            np.apply_face_refinement(f, id)?;
+            if let Some(p) = np.pos {
+                f.pos = p;
+            }
+        } else if let Some(u) = self.color_uniform_mut(id) {
+            np.apply_color_uniform(u, id)?;
+            if let Some(p) = np.pos {
+                u.pos = p;
+            }
+        } else if let Some(b) = self.blur_mut(id) {
+            np.apply_blur(b, id)?;
+            if let Some(p) = np.pos {
+                b.pos = p;
+            }
+        } else if let Some(f) = self.agent_grade_mut(id) {
+            np.apply_agent_grade(f)?;
+            if let Some(p) = np.pos {
+                f.pos = p;
+            }
+        } else if let Some(m) = self.mixer_mut(id) {
+            np.apply_mixer(m);
+            if let Some(p) = np.pos {
+                *m.pos_mut() = p;
+            }
+        }
+        if let Some(v) = &np.note
+            && let Some(t) = self.note_mut(id)
+        {
+            t.clone_from(v);
+        }
+        Ok(())
+    }
+
+    /// Applies a patch of a container's inner graph (`docs/35` section 11): the same shape as a patch of the photo, with the
+    /// inner ids. The inner Input and Output take only a `pos`; nothing in an inner graph is Main; a container cannot be added.
+    /// The caller checks the result and keeps the old graph when it breaks a rule.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] for a node that is not there, a kind that is not the node's, a field its kind does not have, an inner
+    /// Input or Output asked to change a setting, and [`GraphError::ContainerInContainer`].
+    pub(crate) fn apply_inner_patch(&mut self, patch: &SettingsPatch) -> Result<(), SettingsError> {
+        for id in &patch.remove {
+            match id {
+                NodeId::Input | NodeId::Output => return Err(GraphError::CannotRemove.into()),
+                NodeId::Corrector(n) => {
+                    if !self.remove_numbered(*n) {
+                        return Err(GraphError::PatchUnknownNode(id.to_string()).into());
+                    }
+                    self.links
+                        .retain(|l| l.from.node != *id && l.to.node != *id);
+                }
+            }
+        }
+        for (id, np) in &patch.nodes {
+            let exists = self.has(*id);
+            let actual = self.kind_of(*id).unwrap_or_else(|| match np.kind {
+                Some(k) if k.is_numbered_extra() && matches!(id, NodeId::Corrector(_)) => k,
+                _ => id.kind(),
+            });
+            if actual == NodeKind::AgentGrade {
+                return Err(GraphError::ContainerInContainer.into());
+            }
+            if let Some(k) = np.kind
+                && k != actual
+            {
+                return Err(GraphError::PatchWrongKind {
+                    node: id.sentence(),
+                    actual: actual.with_article(),
+                    given: k.with_article(),
+                }
+                .into());
+            }
+            if !exists {
+                let NodeId::Corrector(n) = *id else {
+                    return Err(GraphError::PatchUnknownNode(id.to_string()).into());
+                };
+                if np.kind.is_none() {
+                    return Err(GraphError::PatchUnknownNode(id.to_string()).into());
+                }
+                self.insert_new(n, actual);
+            }
+            match *id {
+                NodeId::Input | NodeId::Output => {
+                    // Fixed, with no settings: only the place.
+                    if let Some(field) = np.field_names().first() {
+                        return Err(GraphError::UnknownField {
+                            kind: actual.sentence(),
+                            field: (*field).to_owned(),
+                        }
+                        .into());
+                    }
+                    if let Some(p) = np.pos {
+                        if *id == NodeId::Input {
+                            self.input.pos = p;
+                        } else {
+                            self.output.pos = p;
+                        }
+                    }
+                }
+                NodeId::Corrector(n) => {
+                    np.check_kind(actual)?;
+                    self.apply_numbered(n, np)?;
+                }
+            }
+        }
+        if let Some(links) = &patch.links {
+            self.links.clone_from(links);
+        }
+        Ok(())
+    }
+
+    /// Empties the Object clicks and Brush strokes of every node's rows, as Copy settings and presets leave them behind
+    /// (`MaskItem::emptied`).
+    pub(crate) fn empty_object_rows(&mut self) {
+        let ids: Vec<u32> = self.numbered().into_iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(m) = self.masks_of_mut(id) {
+                for row in &mut m.items {
+                    *row = row.emptied();
+                }
+            }
+        }
     }
 }
 
@@ -2388,6 +2663,57 @@ impl SettingsPatch {
         })
     }
 
+    /// The patch that builds `inner`, a container's inner graph, from the default inner graph: every node whole with its kind,
+    /// the places of the Input and the Output, and the links.
+    #[must_use]
+    pub fn whole_inner(inner: &NodeGraph) -> Self {
+        let mut patch = Self::default();
+        for (id, kind) in inner.numbered() {
+            let node = NodeId::Corrector(id);
+            let np = match kind {
+                NodeKind::Corrector => inner.corrector(id).map(NodePatch::whole_corrector),
+                NodeKind::Film => inner.film(id).map(NodePatch::whole_film),
+                NodeKind::FaceRefinement => inner
+                    .face_refinement(id)
+                    .map(NodePatch::whole_face_refinement),
+                NodeKind::ColorUniform => {
+                    inner.color_uniform(id).map(NodePatch::whole_color_uniform)
+                }
+                NodeKind::Blur => inner.blur(id).map(NodePatch::whole_blur),
+                NodeKind::AgentGrade => inner.agent_grade(id).map(NodePatch::whole_agent_grade),
+                NodeKind::Parallel | NodeKind::Layer | NodeKind::Splitter | NodeKind::Combiner => {
+                    inner.mixer(id).map(NodePatch::whole_mixer)
+                }
+                NodeKind::Input | NodeKind::Output => None,
+            };
+            if let Some(np) = np {
+                patch.nodes.insert(node, np);
+            }
+        }
+        for (id, pos) in [
+            (NodeId::Input, inner.input.pos),
+            (NodeId::Output, inner.output.pos),
+        ] {
+            patch.nodes.insert(
+                id,
+                NodePatch {
+                    pos: Some(pos),
+                    ..NodePatch::default()
+                },
+            );
+        }
+        patch.links = Some(inner.links.clone());
+        patch
+    }
+
+    /// The patch that turns the inner graph `from` into `to`, as [`SettingsPatch::between`] does for a photo: what an undo entry
+    /// holds for a change inside a container.
+    #[must_use]
+    pub fn between_inner(from: &NodeGraph, to: &NodeGraph) -> Self {
+        let wrap = |g: &NodeGraph| DevelopSettings { nodes: g.clone() };
+        Self::between(&wrap(from), &wrap(to))
+    }
+
     /// The patch that takes `field` of `node` in `from` (every part of it).
     #[must_use]
     pub fn of_field(from: &DevelopSettings, node: NodeId, field: SettingsField) -> Self {
@@ -2400,8 +2726,21 @@ impl SettingsPatch {
     pub fn of_fields(from: &DevelopSettings, node: NodeId, fields: &[SettingsField]) -> Self {
         let mut np = NodePatch::default();
         for field in fields {
+            // A note is every numbered node's.
+            if *field == SettingsField::Note {
+                if let NodeId::Corrector(n) = node
+                    && let Some(t) = from.nodes.note_of(n)
+                {
+                    np.note = Some(t.to_owned());
+                }
+                continue;
+            }
             let one = match node {
                 NodeId::Input => NodePatch::of_input_field(&from.nodes.input, *field),
+                NodeId::Corrector(n) if from.nodes.agent_grades.contains_key(&n) => from
+                    .nodes
+                    .agent_grade(n)
+                    .and_then(|f| NodePatch::of_agent_grade_field(f, *field)),
                 NodeId::Output => NodePatch::of_output_field(&from.nodes.output, *field),
                 NodeId::Corrector(n) if from.nodes.mixers.contains_key(&n) => from
                     .nodes
@@ -2460,6 +2799,8 @@ impl SettingsPatch {
                     patch.nodes.insert(id, NodePatch::whole_color_uniform(f));
                 } else if let Some(f) = to.nodes.blur(n) {
                     patch.nodes.insert(id, NodePatch::whole_blur(f));
+                } else if let Some(f) = to.nodes.agent_grade(n) {
+                    patch.nodes.insert(id, NodePatch::whole_agent_grade(f));
                 } else if let Some(m) = to.nodes.mixer(n) {
                     patch.nodes.insert(id, NodePatch::whole_mixer(m));
                 }
@@ -2470,7 +2811,14 @@ impl SettingsPatch {
             by_node.entry(r.node).or_default().push(r.field);
         }
         for (id, fields) in by_node {
-            for (id, np) in Self::of_fields(to, id, &fields).nodes {
+            for (id, mut np) in Self::of_fields(to, id, &fields).nodes {
+                // The inner graph is patched from the one `from` has (`remove` and the links of the inner patch), not whole.
+                if np.graph.is_some()
+                    && let NodeId::Corrector(n) = id
+                    && let (Some(a), Some(b)) = (from.nodes.agent_grade(n), to.nodes.agent_grade(n))
+                {
+                    np.graph = Some(Box::new(SettingsPatch::between_inner(&a.graph, &b.graph)));
+                }
                 patch.nodes.insert(id, np);
             }
         }
@@ -2529,6 +2877,7 @@ impl SettingsPatch {
                         SettingsField::Name
                             | SettingsField::Bypass
                             | SettingsField::Pos
+                            | SettingsField::Note
                             | SettingsField::Masks
                             | SettingsField::Protect
                     )
@@ -2614,6 +2963,14 @@ impl SettingsPatch {
                 .nodes
                 .insert(NodeId::Corrector(*id), NodePatch::whole_blur(&f));
         }
+        for (id, f) in &g.agent_grades {
+            // A container travels whole; the clicks of its Object rows stay behind like any other node's.
+            let mut f = f.clone();
+            f.graph.empty_object_rows();
+            patch
+                .nodes
+                .insert(NodeId::Corrector(*id), NodePatch::whole_agent_grade(&f));
+        }
         for (id, m) in &g.mixers {
             patch
                 .nodes
@@ -2670,6 +3027,9 @@ fn defaults_for(node: NodeId, default_look: &LookId, kind: NodeKind) -> DevelopS
             }
             NodeKind::Blur => {
                 d.nodes.blurs.insert(n, BlurNode::default());
+            }
+            NodeKind::AgentGrade => {
+                d.nodes.agent_grades.insert(n, AgentGradeNode::default());
             }
             NodeKind::Parallel | NodeKind::Layer | NodeKind::Splitter | NodeKind::Combiner => {
                 if let Some(m) = MixerNode::new_of(kind) {

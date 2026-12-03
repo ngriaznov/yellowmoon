@@ -191,6 +191,10 @@ pub struct BlurNode {
     pub respect_mask_edges: bool,
     /// The masks, as a corrector's: the node's whole selection and, with Respect mask edges, its weights.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for BlurNode {
@@ -207,6 +211,7 @@ impl Default for BlurNode {
             zoom: BlurZoom::default(),
             respect_mask_edges: true,
             masks: MaskSettings::default(),
+            note: String::new(),
         }
     }
 }

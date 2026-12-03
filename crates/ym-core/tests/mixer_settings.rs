@@ -172,7 +172,7 @@ fn the_four_kinds_have_names_and_sentences() {
         assert_eq!(kind.sentence(), sentence);
         assert_eq!(NodeKind::parse(name).unwrap(), kind);
     }
-    assert_eq!(NodeKind::ALL.len(), 11);
+    assert_eq!(NodeKind::ALL.len(), 12);
     assert_eq!(
         NodeKind::parse("outside").unwrap_err().to_string(),
         "This settings file has a node of a kind (“outside”) that this version of Yellowmoon does not have. Update Yellowmoon."
@@ -1137,16 +1137,23 @@ fn a_field_belongs_to_the_kinds_that_have_it() {
         let layer = f.belongs_to(NodeKind::Layer);
         assert_eq!(
             layer,
-            matches!(f, F::Name | F::Bypass | F::Pos | F::Mode | F::Opacity),
+            matches!(
+                f,
+                F::Name | F::Bypass | F::Pos | F::Note | F::Mode | F::Opacity
+            ),
             "{f:?}"
         );
         assert_eq!(
             f.belongs_to(NodeKind::Parallel),
-            matches!(f, F::Name | F::Bypass | F::Pos),
+            matches!(f, F::Name | F::Bypass | F::Pos | F::Note),
             "{f:?}"
         );
         for kind in [NodeKind::Splitter, NodeKind::Combiner] {
-            assert_eq!(f.belongs_to(kind), matches!(f, F::Name | F::Pos), "{f:?}");
+            assert_eq!(
+                f.belongs_to(kind),
+                matches!(f, F::Name | F::Pos | F::Note),
+                "{f:?}"
+            );
         }
         // The new fields belong to no other kind.
         if matches!(f, F::Mode | F::Opacity) {

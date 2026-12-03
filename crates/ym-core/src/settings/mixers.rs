@@ -82,6 +82,10 @@ pub struct ParallelNode {
     pub bypass: bool,
     /// The card's place.
     pub pos: NodePos,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for ParallelNode {
@@ -90,6 +94,7 @@ impl Default for ParallelNode {
             name: DEFAULT_PARALLEL_NAME.to_owned(),
             bypass: false,
             pos: [0.0, 0.0],
+            note: String::new(),
         }
     }
 }
@@ -108,6 +113,10 @@ pub struct LayerNode {
     pub mode: BlendMode,
     /// How much of each layer above input 1 shows, 0 to 1.
     pub opacity: f64,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for LayerNode {
@@ -118,6 +127,7 @@ impl Default for LayerNode {
             pos: [0.0, 0.0],
             mode: BlendMode::Normal,
             opacity: 1.0,
+            note: String::new(),
         }
     }
 }
@@ -130,6 +140,10 @@ pub struct SplitterNode {
     pub name: String,
     /// The card's place.
     pub pos: NodePos,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for SplitterNode {
@@ -137,6 +151,7 @@ impl Default for SplitterNode {
         Self {
             name: DEFAULT_SPLITTER_NAME.to_owned(),
             pos: [0.0, 0.0],
+            note: String::new(),
         }
     }
 }
@@ -149,6 +164,10 @@ pub struct CombinerNode {
     pub name: String,
     /// The card's place.
     pub pos: NodePos,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for CombinerNode {
@@ -156,6 +175,7 @@ impl Default for CombinerNode {
         Self {
             name: DEFAULT_COMBINER_NAME.to_owned(),
             pos: [0.0, 0.0],
+            note: String::new(),
         }
     }
 }
@@ -190,7 +210,8 @@ impl MixerNode {
             | NodeKind::Film
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
-            | NodeKind::Blur => None,
+            | NodeKind::Blur
+            | NodeKind::AgentGrade => None,
         }
     }
 
@@ -257,6 +278,27 @@ impl MixerNode {
         }
     }
 
+    /// The node's note (`docs/35` section 2.1).
+    #[must_use]
+    pub fn note(&self) -> &str {
+        match self {
+            Self::Parallel(n) => &n.note,
+            Self::Layer(n) => &n.note,
+            Self::Splitter(n) => &n.note,
+            Self::Combiner(n) => &n.note,
+        }
+    }
+
+    /// The node's note, to change.
+    pub fn note_mut(&mut self) -> &mut String {
+        match self {
+            Self::Parallel(n) => &mut n.note,
+            Self::Layer(n) => &mut n.note,
+            Self::Splitter(n) => &mut n.note,
+            Self::Combiner(n) => &mut n.note,
+        }
+    }
+
     /// The name a new node of this kind has.
     #[must_use]
     pub fn default_name(&self) -> &'static str {
@@ -303,7 +345,8 @@ impl MixerNode {
             | NodeKind::Film
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
-            | NodeKind::Blur => {
+            | NodeKind::Blur
+            | NodeKind::AgentGrade => {
                 return Ok(None);
             }
         }))

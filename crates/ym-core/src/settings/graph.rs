@@ -18,6 +18,10 @@ use serde_json::{Map, Value};
 use ym_color::wb::LightSource;
 use ym_looks::library::LookId;
 
+use super::agent::{
+    AGENT_STRENGTH_RANGE, AgentGradeNode, DEFAULT_AGENT_GRADE_NAME, MAX_INNER_NODES,
+    MAX_NOTE_CHARS, MAX_SUMMARY_CHARS, cut_chars,
+};
 use super::blur::{
     BLUR_AMOUNT_RANGE, BLUR_BLADES_MAX, BLUR_BLADES_MIN, BLUR_CENTER_RANGE, BlurNode, wrap_deg,
 };
@@ -26,6 +30,7 @@ use super::film::{
     FILM_EXPOSURE_RANGE_EV, FilmNode, GRAIN_AMOUNT_RANGE, HALATION_AMOUNT_RANGE, LIGHTS_RANGE,
     PRINT_EXPOSURE_RANGE_EV, SIZE_RANGE, STRENGTH_RANGE,
 };
+use super::inline::InlineMap;
 use super::masks::MaskSettings;
 use super::mixers::{MIXER_INPUTS, MixerNode, OPACITY_RANGE};
 use super::uniform::{
@@ -141,6 +146,12 @@ pub enum GraphError {
     /// More correctors than the limit.
     #[error("A photo can have up to 64 nodes.")]
     TooManyNodes,
+    /// A Reference Grade node inside a Reference Grade node (`docs/35` section 2.2).
+    #[error("A Reference Grade can't hold another Reference Grade.")]
+    ContainerInContainer,
+    /// More nodes inside a Reference Grade node than the limit.
+    #[error("A Reference Grade can hold up to 32 nodes.")]
+    TooManyInnerNodes,
     /// A mixer's input is numbered past the last (`picture.9` and above).
     #[error("A mixer can have up to 8 inputs.")]
     TooManyMixerInputs,
@@ -329,12 +340,14 @@ pub enum NodeKind {
     Splitter,
     /// A Combiner (`docs/25`).
     Combiner,
+    /// A Reference Grade container (`docs/35`).
+    AgentGrade,
 }
 
 impl NodeKind {
     /// Every kind. The scheduler's footprint list (`pipeline::schedule::step_kind`) is an exhaustive `match` over the same
     /// kinds, and the random-graph test draws from this list (`docs/23` section 5.12).
-    pub const ALL: [NodeKind; 11] = [
+    pub const ALL: [NodeKind; 12] = [
         NodeKind::Input,
         NodeKind::Output,
         NodeKind::Corrector,
@@ -346,6 +359,7 @@ impl NodeKind {
         NodeKind::Layer,
         NodeKind::Splitter,
         NodeKind::Combiner,
+        NodeKind::AgentGrade,
     ];
 
     /// "an input", "an output", "a corrector", "a film node", "a parallel mixer", "a layer mixer", "a splitter",
@@ -364,6 +378,7 @@ impl NodeKind {
             Self::Layer => "a layer mixer",
             Self::Splitter => "a splitter",
             Self::Combiner => "a combiner",
+            Self::AgentGrade => "a Reference Grade node",
         }
     }
 
@@ -382,6 +397,7 @@ impl NodeKind {
             Self::Layer => "A layer mixer",
             Self::Splitter => "A splitter",
             Self::Combiner => "A combiner",
+            Self::AgentGrade => "A Reference Grade node",
         }
     }
 
@@ -400,6 +416,7 @@ impl NodeKind {
             Self::Layer => "layer",
             Self::Splitter => "splitter",
             Self::Combiner => "combiner",
+            Self::AgentGrade => "agent_grade",
         }
     }
 
@@ -414,17 +431,18 @@ impl NodeKind {
             | Self::Film
             | Self::FaceRefinement
             | Self::ColorUniform
-            | Self::Blur => false,
+            | Self::Blur
+            | Self::AgentGrade => false,
         }
     }
 
     /// Whether this is a numbered kind other than a corrector (a Film node, a Face Refinement node, a Colour Uniform
-    /// node, a Blur node or one of `docs/25`'s four): the kinds a patch names to add such a node.
+    /// node, a Blur node, a Reference Grade node or one of `docs/25`'s four): the kinds a patch names to add such a node.
     #[must_use]
     pub fn is_numbered_extra(self) -> bool {
         matches!(
             self,
-            Self::Film | Self::FaceRefinement | Self::ColorUniform | Self::Blur
+            Self::Film | Self::FaceRefinement | Self::ColorUniform | Self::Blur | Self::AgentGrade
         ) || self.is_mixer_family()
     }
 
@@ -452,6 +470,7 @@ impl NodeKind {
             "layer" => Ok(Self::Layer),
             "splitter" => Ok(Self::Splitter),
             "combiner" => Ok(Self::Combiner),
+            "agent_grade" => Ok(Self::AgentGrade),
             other => Err(GraphError::UnknownKind(other.to_owned())),
         }
     }
@@ -662,7 +681,8 @@ pub fn ports_out(kind: NodeKind) -> &'static [Port] {
         | NodeKind::Film
         | NodeKind::FaceRefinement
         | NodeKind::ColorUniform
-        | NodeKind::Blur => &[Port::Picture, Port::Key],
+        | NodeKind::Blur
+        | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Splitter => &[Port::Red, Port::Green, Port::Blue],
         NodeKind::Output => &[],
     }
@@ -677,7 +697,8 @@ pub fn ports_in(kind: NodeKind) -> &'static [Port] {
         | NodeKind::Film
         | NodeKind::FaceRefinement
         | NodeKind::ColorUniform
-        | NodeKind::Blur => &[Port::Picture, Port::Key],
+        | NodeKind::Blur
+        | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Output | NodeKind::Splitter => &[Port::Picture],
         NodeKind::Parallel | NodeKind::Layer => mixer_inputs(),
         NodeKind::Combiner => &[Port::Red, Port::Green, Port::Blue],
@@ -908,6 +929,10 @@ pub struct CorrectorNode {
     pub grade: NodeGrade,
     /// The masks.
     pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; renders nothing (`docs/35` section 2.1). Written only
+    /// when it is not empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Default for CorrectorNode {
@@ -920,6 +945,7 @@ impl Default for CorrectorNode {
             trim: NodeTrim::default(),
             grade: NodeGrade::neutral(),
             masks: MaskSettings::default(),
+            note: String::new(),
         }
     }
 }
@@ -966,10 +992,18 @@ pub struct NodeGraph {
     /// The nodes of `docs/25` (Parallel, Layer, Splitter, Combiner) by id. They share the number space of the
     /// correctors and the Film nodes, and count toward the 64.
     pub mixers: BTreeMap<u32, MixerNode>,
+    /// The Reference Grade containers by id (`docs/35`). They share the number space of every other numbered node and count as
+    /// one node each toward the 64. An inner graph has none.
+    pub agent_grades: BTreeMap<u32, AgentGradeNode>,
     /// The Output.
     pub output: OutputNode,
     /// The links.
     pub links: Vec<NodeLink>,
+    /// Whether this is a container's inner graph (`docs/35` section 2.2): its own id space with no Main, a fixed Input and Output
+    /// with no settings, at most 32 nodes and no container.
+    pub(crate) inner: bool,
+    /// What [`NodeGraph::inlined`] did, for a graph it made: empty for every graph read from a document.
+    pub(crate) inlined: InlineMap,
 }
 
 impl NodeGraph {
@@ -986,9 +1020,48 @@ impl NodeGraph {
             uniforms: BTreeMap::new(),
             blurs: BTreeMap::new(),
             mixers: BTreeMap::new(),
+            agent_grades: BTreeMap::new(),
             output: OutputNode::with_look(look),
             links: Self::default_links(),
+            inner: false,
+            inlined: InlineMap::default(),
         }
+    }
+
+    /// The default inner graph of a Reference Grade node: Input → Output, nothing inside (`docs/35` section 2.1).
+    #[must_use]
+    pub fn new_inner() -> Self {
+        let mut g = Self::with_look(LookId::neutral());
+        g.inner = true;
+        g.links = vec![NodeLink::picture(NodeId::Input, NodeId::Output)];
+        g.output.pos = [0.0, 0.0];
+        g
+    }
+
+    /// Whether this is a container's inner graph.
+    #[must_use]
+    pub fn is_inner(&self) -> bool {
+        self.inner
+    }
+
+    /// Whether this inner graph is the default one (nothing inside, Input → Output), which is not written.
+    #[must_use]
+    pub fn is_default_inner(&self) -> bool {
+        *self == Self::new_inner()
+    }
+
+    /// Whether this inner graph passes its picture through: nothing but Input → Output as far as the render goes (the Output's
+    /// picture link comes from the Input). A container with such a graph inlines nothing.
+    #[must_use]
+    pub fn is_pass_through(&self) -> bool {
+        self.links.iter().any(|l| {
+            l.to == NodeRef::picture(NodeId::Output) && l.from == NodeRef::picture(NodeId::Input)
+        })
+    }
+
+    /// Whether id 1 is Main here: in the photo's graph it is, in an inner graph it is an ordinary node.
+    fn is_main(&self, id: u32) -> bool {
+        id == MAIN_ID && !self.inner
     }
 
     /// The links of the default graph: Input → Main → Output, pictures.
@@ -1003,7 +1076,7 @@ impl NodeGraph {
     /// The corrector with this id (Main is 1).
     #[must_use]
     pub fn corrector(&self, id: u32) -> Option<&CorrectorNode> {
-        if id == MAIN_ID {
+        if self.is_main(id) {
             Some(&self.main)
         } else {
             self.extra.get(&id)
@@ -1012,7 +1085,7 @@ impl NodeGraph {
 
     /// The corrector with this id, to change.
     pub fn corrector_mut(&mut self, id: u32) -> Option<&mut CorrectorNode> {
-        if id == MAIN_ID {
+        if self.is_main(id) {
             Some(&mut self.main)
         } else {
             self.extra.get_mut(&id)
@@ -1021,13 +1094,16 @@ impl NodeGraph {
 
     /// Every corrector by id, Main first.
     pub fn correctors(&self) -> impl Iterator<Item = (u32, &CorrectorNode)> {
-        std::iter::once((MAIN_ID, &self.main)).chain(self.extra.iter().map(|(id, n)| (*id, n)))
+        (!self.inner)
+            .then_some((MAIN_ID, &self.main))
+            .into_iter()
+            .chain(self.extra.iter().map(|(id, n)| (*id, n)))
     }
 
-    /// The number of correctors, Main included.
+    /// The number of correctors, Main included (an inner graph has no Main).
     #[must_use]
     pub fn corrector_count(&self) -> usize {
-        1 + self.extra.len()
+        usize::from(!self.inner) + self.extra.len()
     }
 
     /// The Film node with this id.
@@ -1074,6 +1150,17 @@ impl NodeGraph {
         self.blurs.get_mut(&id)
     }
 
+    /// The Reference Grade container with this id.
+    #[must_use]
+    pub fn agent_grade(&self, id: u32) -> Option<&AgentGradeNode> {
+        self.agent_grades.get(&id)
+    }
+
+    /// The Reference Grade container with this id, to change.
+    pub fn agent_grade_mut(&mut self, id: u32) -> Option<&mut AgentGradeNode> {
+        self.agent_grades.get_mut(&id)
+    }
+
     /// The node of `docs/25` with this id.
     #[must_use]
     pub fn mixer(&self, id: u32) -> Option<&MixerNode> {
@@ -1099,7 +1186,7 @@ impl NodeGraph {
 
     /// The mask rows of a numbered node, to change.
     pub fn masks_of_mut(&mut self, id: u32) -> Option<&mut MaskSettings> {
-        if id == MAIN_ID {
+        if self.is_main(id) {
             return Some(&mut self.main.masks);
         }
         if self.extra.contains_key(&id) {
@@ -1137,6 +1224,7 @@ impl NodeGraph {
             + self.uniforms.len()
             + self.blurs.len()
             + self.mixers.len()
+            + self.agent_grades.len()
     }
 
     /// The numbered nodes with their kinds, by id.
@@ -1150,6 +1238,11 @@ impl NodeGraph {
             .chain(self.uniforms.keys().map(|id| (*id, NodeKind::ColorUniform)))
             .chain(self.blurs.keys().map(|id| (*id, NodeKind::Blur)))
             .chain(self.mixers.iter().map(|(id, m)| (*id, m.kind())))
+            .chain(
+                self.agent_grades
+                    .keys()
+                    .map(|id| (*id, NodeKind::AgentGrade)),
+            )
             .collect();
         v.sort_by_key(|(id, _)| *id);
         v
@@ -1167,6 +1260,9 @@ impl NodeGraph {
             NodeId::Corrector(n) if self.blurs.contains_key(&n) => Some(NodeKind::Blur),
             NodeId::Corrector(n) if self.mixers.contains_key(&n) => {
                 self.mixers.get(&n).map(MixerNode::kind)
+            }
+            NodeId::Corrector(n) if self.agent_grades.contains_key(&n) => {
+                Some(NodeKind::AgentGrade)
             }
             NodeId::Corrector(n) => self.corrector(n).map(|_| NodeKind::Corrector),
         }
@@ -1220,13 +1316,14 @@ impl NodeGraph {
                 .or_else(|| self.face_refinement(n).map(|f| f.pos))
                 .or_else(|| self.color_uniform(n).map(|f| f.pos))
                 .or_else(|| self.blur(n).map(|f| f.pos))
+                .or_else(|| self.agent_grade(n).map(|f| f.pos))
                 .or_else(|| self.mixer(n).map(MixerNode::pos)),
         }
     }
 
     /// The position of a numbered node, to change.
     pub fn pos_mut(&mut self, id: u32) -> Option<&mut NodePos> {
-        if id == MAIN_ID {
+        if self.is_main(id) {
             return Some(&mut self.main.pos);
         }
         if self.extra.contains_key(&id) {
@@ -1243,6 +1340,9 @@ impl NodeGraph {
         }
         if self.blurs.contains_key(&id) {
             return self.blurs.get_mut(&id).map(|f| &mut f.pos);
+        }
+        if self.agent_grades.contains_key(&id) {
+            return self.agent_grades.get_mut(&id).map(|f| &mut f.pos);
         }
         self.mixers.get_mut(&id).map(MixerNode::pos_mut)
     }
@@ -1283,9 +1383,32 @@ impl NodeGraph {
     ///
     /// The first rule that is broken, as a [`GraphError`].
     pub fn check(&self) -> Result<(), GraphError> {
-        if self.node_count() > MAX_CORRECTORS {
+        if self.inner {
+            // An inner graph (`docs/35` section 2.2): no container inside, at most 32 nodes.
+            if !self.agent_grades.is_empty() {
+                return Err(GraphError::ContainerInContainer);
+            }
+            if self.node_count() > MAX_INNER_NODES {
+                return Err(GraphError::TooManyInnerNodes);
+            }
+        } else if self.node_count() > MAX_CORRECTORS {
             return Err(GraphError::TooManyNodes);
         }
+        // The inner Input also offers the key arriving at the container, and the inner Output also takes the key that goes on.
+        let out_ports = |kind: NodeKind| -> &'static [Port] {
+            if self.inner && kind == NodeKind::Input {
+                &[Port::Picture, Port::Key]
+            } else {
+                ports_out(kind)
+            }
+        };
+        let in_ports = |kind: NodeKind| -> &'static [Port] {
+            if self.inner && kind == NodeKind::Output {
+                &[Port::Picture, Port::Key]
+            } else {
+                ports_in(kind)
+            }
+        };
         for link in &self.links {
             for end in [&link.from, &link.to] {
                 if !self.has(end.node) {
@@ -1297,7 +1420,7 @@ impl NodeGraph {
             }
             let from_kind = self.kind_of(link.from.node).unwrap_or(NodeKind::Corrector);
             let to_kind = self.kind_of(link.to.node).unwrap_or(NodeKind::Corrector);
-            if !ports_out(from_kind).contains(&link.from.port) {
+            if !out_ports(from_kind).contains(&link.from.port) {
                 return Err(GraphError::UnknownPort {
                     node: link.from.node.sentence(),
                     port: link.from.port.to_string(),
@@ -1306,7 +1429,7 @@ impl NodeGraph {
             if to_kind.is_mixer() && link.to.port.is_past_last_input() {
                 return Err(GraphError::TooManyMixerInputs);
             }
-            if !ports_in(to_kind).contains(&link.to.port) {
+            if !in_ports(to_kind).contains(&link.to.port) {
                 return Err(GraphError::UnknownPort {
                     node: link.to.node.sentence(),
                     port: link.to.port.to_string(),
@@ -1348,9 +1471,10 @@ impl NodeGraph {
         if !into.contains_key(&(NodeId::Output, &Port::Picture)) {
             return Err(GraphError::OutputLink);
         }
-        let main_from_input = self.links.iter().any(|l| {
-            l.to == NodeRef::picture(NodeId::MAIN) && l.from == NodeRef::picture(NodeId::Input)
-        });
+        let main_from_input = self.inner
+            || self.links.iter().any(|l| {
+                l.to == NodeRef::picture(NodeId::MAIN) && l.from == NodeRef::picture(NodeId::Input)
+            });
         if !main_from_input {
             return Err(GraphError::MainInput);
         }
@@ -1411,7 +1535,20 @@ impl Serialize for NodeGraph {
             Ok(v)
         }
         let mut items = Vec::with_capacity(self.node_count() + 2);
-        items.push(item(NodeId::Input, NodeKind::Input, &self.input)?);
+        // An inner graph's Input and Output have no settings: they are written with their place when it is not the default.
+        let fixed = |id: NodeId, pos: NodePos, default: NodePos| -> Value {
+            let mut map = Map::new();
+            map.insert("id".to_owned(), Value::String(id.to_string()));
+            if pos != default {
+                map.insert("pos".to_owned(), serde_json::json!(pos));
+            }
+            Value::Object(map)
+        };
+        if self.inner {
+            items.push(fixed(NodeId::Input, self.input.pos, INPUT_POS));
+        } else {
+            items.push(item(NodeId::Input, NodeKind::Input, &self.input)?);
+        }
         for (id, kind) in self.numbered() {
             let node = NodeId::Corrector(id);
             match kind {
@@ -1440,6 +1577,11 @@ impl Serialize for NodeGraph {
                         items.push(item(node, kind, c)?);
                     }
                 }
+                NodeKind::AgentGrade => {
+                    if let Some(f) = self.agent_grade(id) {
+                        items.push(item(node, kind, f)?);
+                    }
+                }
                 NodeKind::Parallel | NodeKind::Layer | NodeKind::Splitter | NodeKind::Combiner => {
                     if let Some(m) = self.mixer(id) {
                         match m {
@@ -1454,7 +1596,15 @@ impl Serialize for NodeGraph {
                 NodeKind::Input | NodeKind::Output => {}
             }
         }
-        items.push(item(NodeId::Output, NodeKind::Output, &self.output)?);
+        if self.inner {
+            items.push(fixed(
+                NodeId::Output,
+                self.output.pos,
+                [self.node_count() as f64, 0.0],
+            ));
+        } else {
+            items.push(item(NodeId::Output, NodeKind::Output, &self.output)?);
+        }
         let mut map = serializer.serialize_map(Some(2))?;
         map.serialize_entry("items", &items)?;
         map.serialize_entry("links", &self.links)?;
@@ -1486,9 +1636,9 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "orientation",
         ],
         NodeKind::Output => &["look", "look_intensity", "output_sharpening"],
-        NodeKind::Corrector => &["name", "bypass", "trim", "grade", "masks"],
+        NodeKind::Corrector => &["name", "bypass", "trim", "grade", "masks", "note"],
         NodeKind::Film => &[
-            "name", "bypass", "film", "print", "halation", "grain", "strength", "masks",
+            "name", "bypass", "film", "print", "halation", "grain", "strength", "masks", "note",
         ],
         NodeKind::FaceRefinement => &[
             "name",
@@ -1498,9 +1648,10 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "faces",
             "protect",
             "masks",
+            "note",
         ],
         NodeKind::ColorUniform => &[
-            "name", "bypass", "target", "compress", "trim", "grade", "masks",
+            "name", "bypass", "target", "compress", "trim", "grade", "masks", "note",
         ],
         NodeKind::Blur => &[
             "name",
@@ -1512,10 +1663,12 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "zoom",
             "respect_mask_edges",
             "masks",
+            "note",
         ],
-        NodeKind::Parallel => &["name", "bypass"],
-        NodeKind::Layer => &["name", "bypass", "mode", "opacity"],
-        NodeKind::Splitter | NodeKind::Combiner => &["name"],
+        NodeKind::Parallel => &["name", "bypass", "note"],
+        NodeKind::Layer => &["name", "bypass", "mode", "opacity", "note"],
+        NodeKind::Splitter | NodeKind::Combiner => &["name", "note"],
+        NodeKind::AgentGrade => &["name", "bypass", "strength", "summary", "graph", "note"],
     }
 }
 
@@ -1534,6 +1687,21 @@ impl NodeGraph {
     /// one id, a field the node's kind does not have or a new node without a `kind`;
     /// [`SettingsError::Parse`] for anything serde refuses.
     pub fn read(value: Value, default_look: &LookId) -> Result<Self, SettingsError> {
+        Self::read_with(value, default_look, false)
+    }
+
+    /// Reads the inner graph of a Reference Grade node (`docs/35` section 2.2) over the default inner graph (Input → Output): the
+    /// same document shape as [`NodeGraph::read`], with ids of its own, no Main, an Input and Output that carry only a `pos`, and
+    /// no container.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeGraph::read`], and [`GraphError::ContainerInContainer`] for an `agent_grade` node.
+    pub fn read_inner(value: Value) -> Result<Self, SettingsError> {
+        Self::read_with(value, &LookId::neutral(), true)
+    }
+
+    fn read_with(value: Value, default_look: &LookId, inner: bool) -> Result<Self, SettingsError> {
         let Value::Object(mut doc) = value else {
             return Err(SettingsError::Parse(
                 "`nodes` must be an object with `items` and `links`".to_owned(),
@@ -1546,7 +1714,11 @@ impl NodeGraph {
                 "unknown field `{key}` in `nodes`, expected `items` or `links`"
             )));
         }
-        let mut graph = Self::with_look(default_look.clone());
+        let mut graph = if inner {
+            Self::new_inner()
+        } else {
+            Self::with_look(default_look.clone())
+        };
         // The fixed three keep the default graph's places unless the document lists them.
         let mut unplaced: BTreeSet<NodeId> = BTreeSet::new();
         let mut placed: BTreeSet<NodeId> = BTreeSet::new();
@@ -1591,6 +1763,9 @@ impl NodeGraph {
                 }
                 None => None,
             };
+            if inner && given == Some(NodeKind::AgentGrade) {
+                return Err(GraphError::ContainerInContainer.into());
+            }
             let kind = match (id, given) {
                 (NodeId::Input, None | Some(NodeKind::Input)) => NodeKind::Input,
                 (NodeId::Output, None | Some(NodeKind::Output)) => NodeKind::Output,
@@ -1605,16 +1780,28 @@ impl NodeGraph {
                         | NodeKind::Parallel
                         | NodeKind::Layer
                         | NodeKind::Splitter
-                        | NodeKind::Combiner),
+                        | NodeKind::Combiner
+                        | NodeKind::AgentGrade),
                     ),
-                ) if n != MAIN_ID => k,
-                (NodeId::Corrector(n), None) if n == MAIN_ID => NodeKind::Corrector,
+                ) if inner || n != MAIN_ID => k,
+                (NodeId::Corrector(n), None) if n == MAIN_ID && !inner => NodeKind::Corrector,
                 (NodeId::Corrector(_), None) => {
                     return Err(GraphError::NeedsKind(id.to_string()).into());
                 }
                 _ => return Err(GraphError::MissingFixed.into()),
             };
             for key in map.keys() {
+                // An inner Input and Output have no settings: only their place.
+                if inner
+                    && matches!(kind, NodeKind::Input | NodeKind::Output)
+                    && !COMMON_FIELDS.contains(&key.as_str())
+                {
+                    return Err(GraphError::UnknownField {
+                        kind: kind.sentence(),
+                        field: key.clone(),
+                    }
+                    .into());
+                }
                 if !COMMON_FIELDS.contains(&key.as_str())
                     && !node_fields(kind).contains(&key.as_str())
                     && is_field_of_some_kind(key)
@@ -1640,6 +1827,17 @@ impl NodeGraph {
                 unplaced.insert(id);
             }
             match id {
+                NodeId::Input if inner => {
+                    if let Some(p) = map.get("pos") {
+                        graph.input.pos = serde_json::from_value(p.clone()).map_err(parse_error)?;
+                    }
+                }
+                NodeId::Output if inner => {
+                    if let Some(p) = map.get("pos") {
+                        graph.output.pos =
+                            serde_json::from_value(p.clone()).map_err(parse_error)?;
+                    }
+                }
                 NodeId::Input => graph.input = read_node(map)?,
                 NodeId::Output => {
                     let named = map.contains_key("look");
@@ -1654,6 +1852,19 @@ impl NodeGraph {
                         .map_err(parse_error)?
                         .ok_or_else(|| GraphError::UnknownKind(kind.name().to_owned()))?;
                     graph.mixers.insert(n, node);
+                }
+                NodeId::Corrector(n) if kind == NodeKind::AgentGrade => {
+                    // The inner graph is read by the inner rules, so that its own sentences reach the caller.
+                    let inner_graph = map.remove("graph");
+                    let named = map.contains_key("name");
+                    let mut node: AgentGradeNode = read_node(map)?;
+                    if !named {
+                        node.name = DEFAULT_AGENT_GRADE_NAME.to_owned();
+                    }
+                    if let Some(v) = inner_graph {
+                        node.graph = Self::read_inner(v)?;
+                    }
+                    graph.agent_grades.insert(n, node);
                 }
                 NodeId::Corrector(n) if kind == NodeKind::FaceRefinement => {
                     let named = map.contains_key("name");
@@ -1699,20 +1910,20 @@ impl NodeGraph {
                     let named = map.contains_key("name");
                     let graded = map.contains_key("grade");
                     let mut node: CorrectorNode = read_node(map)?;
-                    if n == MAIN_ID && !graded {
+                    if n == MAIN_ID && !inner && !graded {
                         // Main's missing grade is Auto where there is Auto (a new corrector's own
                         // default is a manual 0, `docs/23` section 3.2).
                         node.grade = NodeGrade::default();
                     }
                     if !named {
-                        node.name = if n == MAIN_ID {
+                        node.name = if n == MAIN_ID && !inner {
                             MAIN_NAME
                         } else {
                             DEFAULT_NAME
                         }
                         .to_owned();
                     }
-                    if n == MAIN_ID {
+                    if n == MAIN_ID && !inner {
                         graph.main = node;
                     } else {
                         graph.extra.insert(n, node);
@@ -1729,6 +1940,7 @@ impl NodeGraph {
             || !graph.faces.is_empty()
             || !graph.uniforms.is_empty()
             || !graph.blurs.is_empty()
+            || !graph.agent_grades.is_empty()
             || !graph.mixers.is_empty())
             && !placed.contains(&NodeId::Output)
         {
@@ -1831,7 +2043,7 @@ pub(crate) struct Sanitiser {
 }
 
 impl Sanitiser {
-    fn note(&mut self, node: NodeId, field: SettingsField, changed: bool) {
+    pub(crate) fn note(&mut self, node: NodeId, field: SettingsField, changed: bool) {
         let r = FieldRef { node, field };
         if changed && !self.clamped.contains(&r) {
             self.clamped.push(r);
@@ -2071,24 +2283,26 @@ impl NodeGrade {
 }
 
 impl CorrectorNode {
-    fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
+    fn sanitise(
+        &mut self,
+        s: &mut Sanitiser,
+        id: u32,
+        is_main: bool,
+        prefix: &str,
+    ) -> Result<(), SettingsError> {
         let node = NodeId::Corrector(id);
         // The name is trimmed and cut, and an empty one reads as the default.
         let trimmed: String = self.name.trim().chars().take(MAX_NAME_CHARS).collect();
         let trimmed = trimmed.trim().to_owned();
         self.name = if trimmed.is_empty() {
-            if id == MAIN_ID {
-                MAIN_NAME
-            } else {
-                DEFAULT_NAME
-            }
-            .to_owned()
+            if is_main { MAIN_NAME } else { DEFAULT_NAME }.to_owned()
         } else {
             trimmed
         };
         clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
         self.trim.sanitise(s, node, prefix)?;
-        if id != MAIN_ID {
+        if !is_main {
             // Auto belongs to Main (`docs/23` section 3.2): here it is a manual 0, silently.
             self.grade.make_manual();
         }
@@ -2110,6 +2324,7 @@ impl FilmNode {
             trimmed
         };
         clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
         // The stock and the paper must be in the data (`docs/24` section 4.5). A slide takes no paper: it reads
         // as `null`, silently, like an Auto in a corrector other than Main.
         if let Some(c) = crate::film::catalogue() {
@@ -2184,6 +2399,7 @@ impl FaceRefinementNode {
             trimmed
         };
         clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
         if self.faces.len() > MAX_FACES {
             return Err(GraphError::TooManyFaces.into());
         }
@@ -2213,6 +2429,7 @@ impl ColorUniformNode {
             trimmed
         };
         clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
         if let Some(t) = &mut self.target {
             // The hue is any finite number, read modulo 360: not clamped, not reported.
             if !t.hue_deg.is_finite() {
@@ -2268,6 +2485,7 @@ impl BlurNode {
             trimmed
         };
         clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
         let (r, c) = clamp_to(
             &format!("{prefix}.soft.radius"),
             self.soft.radius,
@@ -2345,11 +2563,41 @@ impl MixerNode {
             trimmed
         };
         clamp_pos(s, node, prefix, self.pos_mut())?;
+        cut_chars(self.note_mut(), MAX_NOTE_CHARS);
         if let MixerNode::Layer(layer) = self {
             let (v, c) = clamp_to(&format!("{prefix}.opacity"), layer.opacity, OPACITY_RANGE)?;
             layer.opacity = v;
             s.note(node, SettingsField::Opacity, c);
         }
+        Ok(())
+    }
+}
+
+impl AgentGradeNode {
+    fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
+        let node = NodeId::Corrector(id);
+        let trimmed: String = self.name.trim().chars().take(MAX_NAME_CHARS).collect();
+        let trimmed = trimmed.trim().to_owned();
+        self.name = if trimmed.is_empty() {
+            DEFAULT_AGENT_GRADE_NAME.to_owned()
+        } else {
+            trimmed
+        };
+        clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
+        cut_chars(&mut self.summary, MAX_SUMMARY_CHARS);
+        let (v, c) = clamp_to(
+            &format!("{prefix}.strength"),
+            self.strength,
+            AGENT_STRENGTH_RANGE,
+        )?;
+        self.strength = v;
+        s.note(node, SettingsField::Strength, c);
+        // The inner graph keeps its own rules; what it clamps is reported as a change of the graph.
+        let mut inner = Sanitiser::default();
+        self.graph
+            .sanitise_at(&mut inner, &format!("{prefix}.graph"))?;
+        s.note(node, SettingsField::Graph, !inner.clamped.is_empty());
         Ok(())
     }
 }
@@ -2363,7 +2611,20 @@ impl NodeGraph {
     /// [`SettingsError::NotFinite`] for a number that is not a number, the errors of the curves,
     /// the crop and the masks, and [`SettingsError::Graph`] for a broken rule.
     pub(crate) fn sanitise(&mut self, s: &mut Sanitiser) -> Result<(), SettingsError> {
-        if self.node_count() > MAX_CORRECTORS {
+        self.sanitise_at(s, "nodes")
+    }
+
+    /// [`NodeGraph::sanitise`] for the graph at `root` in the document (`nodes`, or `nodes.items[4].graph` for the inner graph
+    /// of node 4), so that an error names the field it is in.
+    fn sanitise_at(&mut self, s: &mut Sanitiser, root: &str) -> Result<(), SettingsError> {
+        if self.inner {
+            if !self.agent_grades.is_empty() {
+                return Err(GraphError::ContainerInContainer.into());
+            }
+            if self.node_count() > MAX_INNER_NODES {
+                return Err(GraphError::TooManyInnerNodes.into());
+            }
+        } else if self.node_count() > MAX_CORRECTORS {
             return Err(GraphError::TooManyNodes.into());
         }
         // An id is a corrector's, a Film node's, a Face Refinement node's or a node of `docs/25`, never two of them.
@@ -2374,6 +2635,7 @@ impl NodeGraph {
                 + usize::from(self.uniforms.contains_key(id))
                 + usize::from(self.blurs.contains_key(id))
                 + usize::from(self.mixers.contains_key(id))
+                + usize::from(self.agent_grades.contains_key(id))
         };
         if let Some(id) = self
             .films
@@ -2382,16 +2644,20 @@ impl NodeGraph {
             .chain(self.uniforms.keys())
             .chain(self.blurs.keys())
             .chain(self.mixers.keys())
-            .find(|id| **id == MAIN_ID || owners(id) > 1)
+            .chain(self.agent_grades.keys())
+            .find(|id| (!self.inner && **id == MAIN_ID) || owners(id) > 1)
         {
             return Err(GraphError::DuplicateId(id.to_string()).into());
         }
-        self.input.sanitise(s, &format!("nodes.items[{}]", 0))?;
+        if !self.inner {
+            self.input.sanitise(s, &format!("{root}.items[{}]", 0))?;
+        }
         for (id, _) in self.numbered() {
             let index = self.item_index(NodeId::Corrector(id));
-            let prefix = format!("nodes.items[{index}]");
+            let prefix = format!("{root}.items[{index}]");
+            let is_main = self.is_main(id);
             if let Some(c) = self.corrector_mut(id) {
-                c.sanitise(s, id, &prefix)?;
+                c.sanitise(s, id, is_main, &prefix)?;
             } else if let Some(f) = self.film_mut(id) {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.face_refinement_mut(id) {
@@ -2400,12 +2666,16 @@ impl NodeGraph {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.blur_mut(id) {
                 f.sanitise(s, id, &prefix)?;
+            } else if let Some(f) = self.agent_grade_mut(id) {
+                f.sanitise(s, id, &prefix)?;
             } else if let Some(m) = self.mixer_mut(id) {
                 m.sanitise(s, id, &prefix)?;
             }
         }
-        let index = self.item_index(NodeId::Output);
-        self.output.sanitise(s, &format!("nodes.items[{index}]"))?;
+        if !self.inner {
+            let index = self.item_index(NodeId::Output);
+            self.output.sanitise(s, &format!("{root}.items[{index}]"))?;
+        }
         self.sort_links();
         self.check()?;
         Ok(())

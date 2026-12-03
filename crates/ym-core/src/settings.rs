@@ -74,15 +74,21 @@ use ym_profiles::profile::Profile;
 use crate::auto::{AutoEstimates, AutoSummary, MainAuto};
 use crate::session::PhotoId;
 
+mod agent;
 mod blur;
 mod face;
 mod film;
 mod graph;
+mod inline;
 mod masks;
 mod mixers;
 mod patch;
 mod uniform;
 
+pub use agent::{
+    AGENT_STRENGTH_RANGE, AgentGradeNode, DEFAULT_AGENT_GRADE_NAME, MAX_INNER_NODES,
+    MAX_NOTE_CHARS, MAX_SUMMARY_CHARS,
+};
 pub use blur::{
     BLUR_AMOUNT_RANGE, BLUR_BLADES_MAX, BLUR_BLADES_MIN, BLUR_CENTER_RANGE, BLUR_DEFAULT_AMOUNT,
     BlurLens, BlurMotion, BlurNode, BlurSoft, BlurType, BlurZoom, wrap_deg,
@@ -414,12 +420,18 @@ pub enum SettingsField {
     Mode,
     /// A Layer's `opacity`.
     Opacity,
+    /// A node's `note` (`docs/35` section 2.1): the reason for the node. It renders nothing.
+    Note,
+    /// A Reference Grade node's `summary`: the agent's sentence for the look. It renders nothing.
+    Summary,
+    /// A Reference Grade node's inner `graph`.
+    Graph,
 }
 
 impl SettingsField {
     /// Every field, in the order of the settings table (the Output's and the Input's, then the grade's,
     /// then the corrector's own).
-    pub const ALL: [SettingsField; 48] = [
+    pub const ALL: [SettingsField; 51] = [
         SettingsField::Look,
         SettingsField::LookIntensity,
         SettingsField::Exposure,
@@ -468,6 +480,9 @@ impl SettingsField {
         SettingsField::RespectMaskEdges,
         SettingsField::Mode,
         SettingsField::Opacity,
+        SettingsField::Note,
+        SettingsField::Summary,
+        SettingsField::Graph,
     ];
 
     /// The JSON name of the field.
@@ -522,6 +537,9 @@ impl SettingsField {
             Self::RespectMaskEdges => "respect_mask_edges",
             Self::Mode => "mode",
             Self::Opacity => "opacity",
+            Self::Note => "note",
+            Self::Summary => "summary",
+            Self::Graph => "graph",
         }
     }
 
@@ -581,7 +599,12 @@ impl SettingsField {
                 self.is_grade()
                     || matches!(
                         self,
-                        Self::Name | Self::Bypass | Self::Pos | Self::Trim | Self::Masks
+                        Self::Name
+                            | Self::Bypass
+                            | Self::Pos
+                            | Self::Trim
+                            | Self::Masks
+                            | Self::Note
                     )
             }
             NodeKind::Film => matches!(
@@ -595,6 +618,7 @@ impl SettingsField {
                     | Self::Halation
                     | Self::Grain
                     | Self::Strength
+                    | Self::Note
             ),
             NodeKind::FaceRefinement => matches!(
                 self,
@@ -606,6 +630,7 @@ impl SettingsField {
                     | Self::AllFaces
                     | Self::Faces
                     | Self::Protect
+                    | Self::Note
             ),
             NodeKind::ColorUniform => {
                 self.is_grade()
@@ -618,6 +643,7 @@ impl SettingsField {
                             | Self::Target
                             | Self::Compress
                             | Self::Trim
+                            | Self::Note
                     )
             }
             NodeKind::Blur => matches!(
@@ -632,13 +658,28 @@ impl SettingsField {
                     | Self::Motion
                     | Self::Zoom
                     | Self::RespectMaskEdges
+                    | Self::Note
             ),
-            NodeKind::Parallel => matches!(self, Self::Name | Self::Bypass | Self::Pos),
+            NodeKind::Parallel => {
+                matches!(self, Self::Name | Self::Bypass | Self::Pos | Self::Note)
+            }
             NodeKind::Layer => matches!(
                 self,
-                Self::Name | Self::Bypass | Self::Pos | Self::Mode | Self::Opacity
+                Self::Name | Self::Bypass | Self::Pos | Self::Mode | Self::Opacity | Self::Note
             ),
-            NodeKind::Splitter | NodeKind::Combiner => matches!(self, Self::Name | Self::Pos),
+            NodeKind::Splitter | NodeKind::Combiner => {
+                matches!(self, Self::Name | Self::Pos | Self::Note)
+            }
+            NodeKind::AgentGrade => matches!(
+                self,
+                Self::Name
+                    | Self::Bypass
+                    | Self::Pos
+                    | Self::Strength
+                    | Self::Summary
+                    | Self::Graph
+                    | Self::Note
+            ),
         }
     }
 
@@ -656,7 +697,7 @@ impl SettingsField {
             | Self::Rolloff => StageGroup::Color,
             Self::Crop | Self::Orientation => StageGroup::Geometry,
             Self::OutputSharpening => StageGroup::Output,
-            Self::Name | Self::Pos => return None,
+            Self::Name | Self::Pos | Self::Note | Self::Summary => return None,
             Self::Look
             | Self::LookIntensity
             | Self::Bypass
@@ -681,6 +722,7 @@ impl SettingsField {
             | Self::RespectMaskEdges
             | Self::Mode
             | Self::Opacity
+            | Self::Graph
             | Self::Contrast
             | Self::Brightness
             | Self::Highlights
@@ -2584,6 +2626,6 @@ mod tests {
             assert_eq!(back, f);
         }
         assert_eq!(F::BlurLens.name(), F::Lens.name());
-        assert_eq!(SettingsField::ALL.len(), 48);
+        assert_eq!(SettingsField::ALL.len(), 51);
     }
 }

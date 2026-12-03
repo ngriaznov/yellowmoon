@@ -20,6 +20,9 @@ use crate::settings::{MaskKind, NodeKind};
 pub fn step_kind(kind: NodeKind) -> Option<StepKind> {
     match kind {
         NodeKind::Input | NodeKind::Output => None,
+        // A Reference Grade container is never a step: the plan is made from its inner nodes (`NodeGraph::inlined`,
+        // `docs/35` section 3.1), which have their own kinds.
+        NodeKind::AgentGrade => None,
         NodeKind::Corrector => Some(StepKind::Corrector),
         NodeKind::Film => Some(StepKind::Film),
         // The plan compiler runs the node as a corrector step. When the node is live and the photo has faces, the chain gives it a
@@ -526,7 +529,7 @@ mod tests {
             let d = node_footprint(k, 7);
             assert_eq!(
                 d.is_some(),
-                !matches!(k, NodeKind::Input | NodeKind::Output)
+                !matches!(k, NodeKind::Input | NodeKind::Output | NodeKind::AgentGrade)
             );
         }
         for k in MaskKind::ALL {
