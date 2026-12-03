@@ -16,7 +16,10 @@
 //! [`check`] makes a [`GradeCheck`]; [`GradeCheck::summary`] is the count for the Rounds tab ("14 of 16 rows in tolerance; no flags");
 //! [`GradeCheck::gap_text`] and [`GradeCheck::shading_text`] are the two tables as the agent reads them.
 
+mod pairing;
 mod text;
+
+pub use pairing::{Element, ElementClass, pair_elements, region_element};
 
 use crate::consts::{REC709, Vec3, linalg};
 use crate::deltae::{d65_white_xyz, xyz_to_lab};
@@ -444,7 +447,7 @@ impl Side {
         self
     }
 
-    fn select(
+    pub(crate) fn select(
         &self,
         pic: &LabPicture,
         which: &'static str,
@@ -593,6 +596,10 @@ fn sorted_l(pic: &LabPicture, sel: &[bool]) -> Vec<f64> {
 }
 
 /// The statistics of the selected pixels; `None` under 20 pixels.
+pub(crate) fn select_stats(pic: &LabPicture, sel: &[bool]) -> Option<Stats> {
+    stats(pic, sel)
+}
+
 fn stats(pic: &LabPicture, sel: &[bool]) -> Option<Stats> {
     let n = sel.iter().filter(|s| **s).count();
     if n < STATS_MIN_PX {

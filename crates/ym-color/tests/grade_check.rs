@@ -5,8 +5,9 @@
 use serde_json::Value;
 use std::path::PathBuf;
 use ym_color::grade_check::{
-    Area, CheckInput, ElementMask, GapFlag, GapRow, GradeCheck, HueFamily, LabPicture, Nearest,
-    Pair, RegionSpec, ShadeFlag, Side, ToneBand, check, nearest_palette, palette,
+    Area, CheckInput, Element, ElementClass, ElementMask, GapFlag, GapRow, GradeCheck, HueFamily,
+    LabPicture, Nearest, Pair, RegionSpec, ShadeFlag, Side, ToneBand, check, nearest_palette,
+    pair_elements, palette, region_element,
 };
 
 const L_TOL: f64 = 0.1;
@@ -495,4 +496,87 @@ fn the_check_is_deterministic() {
     let b = run("render_flat.png", true);
     assert_eq!(a.gap_text(), b.gap_text());
     assert_eq!(a.shading_text(), b.shading_text());
+}
+
+fn element(class: ElementClass, name: &str, mask_file: &str, pair: Pair) -> Element {
+    Element {
+        class,
+        name: name.to_owned(),
+        mask: mask(mask_file),
+        pair,
+    }
+}
+
+#[test]
+fn elements_pair_by_class_and_the_rest_take_the_nearest_reference_colour() {
+    let (r, f, b) = (
+        picture("render_shaded.png"),
+        picture("reference.png"),
+        picture("before.png"),
+    );
+    let render_els = [
+        element(ElementClass::Sky, "sky", "mask_sky.png", Pair::Same),
+        element(ElementClass::Skin, "skin", "mask_skin.png", Pair::Same),
+        element(
+            ElementClass::Built,
+            "garment",
+            "mask_garment.png",
+            Pair::Palette,
+        ),
+        element(
+            ElementClass::Ground,
+            "ground",
+            "mask_ground.png",
+            Pair::Same,
+        ),
+    ];
+    // The reference has a sky, skin and a ground; the garment (palette) never pairs by class.
+    let ref_els = [
+        element(ElementClass::Skin, "skin", "mask_ref_skin.png", Pair::Same),
+        element(ElementClass::Sky, "sky", "mask_ref_sky.png", Pair::Same),
+        element(
+            ElementClass::Ground,
+            "ground",
+            "mask_ref_ground.png",
+            Pair::Same,
+        ),
+    ];
+    let specs = pair_elements(&r, &f, &render_els, &ref_els).expect("pairs");
+    assert_eq!(specs.len(), 4);
+    // Sky and skin: the reference's own mask of the class (skin never meets sky).
+    assert_eq!(specs[0].reference, Side::mask(mask("mask_ref_sky.png")));
+    assert_eq!(specs[1].reference, Side::mask(mask("mask_ref_skin.png")));
+    assert_eq!(specs[3].reference, Side::mask(mask("mask_ref_ground.png")));
+    // The garment takes the reference's colour nearest its own: the purple shirt colour (hue 288), in the midtones or shadows.
+    let g = &specs[2];
+    assert!(
+        g.name
+            .starts_with("garment (no counterpart: the reference's purple in the "),
+        "{}",
+        g.name
+    );
+    assert_eq!(g.reference.hue, Some(HueFamily::Purple));
+    assert!(g.reference.tone.is_some() && matches!(g.reference.area, Area::Frame));
+    // And the check runs on them.
+    let c = check(&CheckInput {
+        render: &r,
+        reference: &f,
+        before: Some(&b),
+        regions: &specs,
+    })
+    .expect("check");
+    assert_eq!(c.regions.len(), 4);
+    assert!(c.regions[0].is_judged() && c.regions[1].is_judged());
+    // An element of a class the reference has no element of, and a region named by a box, use the near rule too.
+    let (w, h) = (r.width(), r.height());
+    let boxed = region_element("red bus", [0.36, 0.40, 0.72, 0.80], true, w, h).expect("region");
+    let more = pair_elements(&r, &f, &[boxed], &[]).expect("pairs");
+    assert!(
+        more[0]
+            .name
+            .starts_with("red bus (no counterpart: the reference's "),
+        "{}",
+        more[0].name
+    );
+    assert_eq!(more[0].pair, Pair::Palette);
 }
