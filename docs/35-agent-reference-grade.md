@@ -92,7 +92,7 @@ The container has the ports of a corrector: picture and key in, picture and key 
 
 ### 2.4 The card
 
-One card like any node: its name, the thumbnail of the container's output, its number chip, a **stack glyph** that says it holds nodes, a small count ("5 nodes"), and a state badge: *Not graded*, *Grading · 3 of 6*, *Graded*, *Stopped* or *Error*. Double-click on the thumbnail opens it (§4.2); double-click on the name renames it, as today.
+One card like any node: its name, the thumbnail of the container's output, its number chip, a **stack glyph** that says it holds nodes, a small count ("5 nodes", "Empty"), and a state badge: *Not graded*, *Grading · 3 of 6*, *Graded*, *Stopped* (a cap or Cancel ended it before the agent said it was done) or *Error* (the run failed and the last good round was put back). A double-click anywhere on the card but its name opens it (§4.2); a double-click on the name renames it, as today. The panel head shows the same count under the name (never the word "container").
 
 ### 2.5 When it is offered
 
@@ -131,13 +131,14 @@ In the photo's graph the container is one card (§2.4). Selecting it opens its p
 
 ### 4.2 Going inside
 
-Any of: double-click on the card's thumbnail; Enter with the card selected; **Show nodes** in the panel; a node's name in the panel's Nodes tab (which also selects that node). The node view then shows the inner graph:
+Any of: double-click on the card (not on its name); Enter with the card selected; **Show nodes** in the panel; a node's name in the panel's Nodes tab (which also selects that node). The node view then shows the inner graph:
 
 - **Breadcrumb** at the left of the graph toolbar: *Graph › Reference Grade* (the container's name), each part a button.
 - **The inner Input and Output** as the usual Input and Output markers, labelled *In* and *Out*.
-- **Every inner node** as an ordinary card: name, thumbnail, chip (*4·1*, *4·2*, …: the container's number and the inner one), glyphs, and the agent's note as the card's tooltip and under the name in its panel head.
+- **Every inner node** as an ordinary card: name, thumbnail, chip (*4·1*, *4·2*, …: the container's number and the inner one), glyphs, and the agent's note as the card's tooltip and under the name in its panel head, at most three lines there (the whole note in the tooltip). The person edits a note with a double-click on it in the panel head, as the name is renamed, or More › Edit note.
 - **The panel** of the selected inner node is the node's usual panel with all its tabs, its masks and Show mask. The first inner node is selected on entry.
 - **The toolbar** keeps Add node, Bypass, Delete, Show mask and Expand; Add node adds inside.
+- **The zoom** is Fit on entry, so every inner node shows (five cards and In and Out need about 1,200 px at 100 %).
 
 ### 4.3 What the person sees and can do inside
 
@@ -212,7 +213,7 @@ One JSON object, checked against a schema built with the catalogue:
 
 ### 5.4 Validation and the revert rule
 
-An answer is applied only if it parses, matches the schema, and its inner graph passes §2.2 and renders. If it fails, the agent is asked once more in the same round with the errors in plain words ("Node 3 has a Subject mask, and this computer cannot make one."). If the second answer fails too, or the program fails (not installed, signed out, rate-limited, timed out, crashed), the grade stops: the inner graph goes back to the **last good round** (or to what it was before the grade, if no round got through), and the panel shows what happened, for example "Claude Code reported a rate limit. Your grade is back to round 3." Nothing is half-applied.
+An answer is applied only if it parses, matches the schema, and its inner graph passes §2.2 and renders. If it fails, the agent is asked once more in the same round with the errors in plain words ("Node 3 has a Subject mask, and this computer cannot make one."). If the second answer fails too, or the program fails (not installed, signed out, rate-limited, timed out, crashed), the grade stops: the inner graph goes back to the **last good round** (or to what it was before the grade, if no round got through), and the panel shows what happened, for example "Claude Code reported a rate limit. Your grade is back to round 3.", with the card's *Error* badge. Nothing is half-applied.
 
 ### 5.5 Done and the caps
 
@@ -296,13 +297,13 @@ The container's panel has three tabs; inner nodes have their usual panels.
 
 - **Reference**: the chooser of `docs/34` §9.2 (Choose reference… › Image file… or Photo in the strip), a thumbnail of the chosen reference, Clear.
 - **Grade** (primary), then **Grade again** with a menu holding **Start over**. Disabled without a reference, while grading, or without a provider ("Reference Grade needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.").
-- **While grading**: a progress bar by round (*Round 3 of 6*), the stage (*Preparing* · *Asking Claude Code* · *Rendering* · *Measuring*), the agent's last sentence, and **Cancel (Esc)**.
-- **After**: the summary (the look), how it ended (*Graded in 4 rounds* · *Stopped after 6 rounds* · *Stopped: Claude Code reported a rate limit. Your grade is back to round 3.*), **Strength**, and **Show nodes**.
+- **While grading**: a progress bar by round (*Round 3 of 6*; the structure pass reads *Reading the look*), the stage (*Preparing* · *Asking Claude Code* · *Rendering* · *Measuring*), the agent's last sentence, and **Cancel (Esc)**.
+- **After**: the summary (the look), how it ended (*Graded in 4 rounds* · *Stopped after 6 rounds* · *Claude Code reported a rate limit. Your grade is back to round 3.* with the *Error* badge), **Strength**, and **Show nodes**.
 - A model notice (§7.4) when it applies.
 
 ### 8.2 Rounds
 
-The session's rounds (§5.7), newest first: thumbnail, *Round n*, the sentence, the table summary, **Use this round**. Empty before a grade: "Rounds appear here while Reference Grade works."
+The session's rounds (§5.7), newest first: thumbnail, *Round n* (the structure pass is *Structure*), the sentence, the table summary (amber when it has a flag), **Use this round** (or an off *In use* on the round in use); a quiet line says "Rounds are kept until you close this photo." Empty before a grade: "Rounds appear here while Reference Grade works."
 
 ### 8.3 Nodes
 
@@ -402,7 +403,7 @@ The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take t
 
 ## 17. Mock-ups
 
-To be made in AG-02, in `design/agent-grade/`, from the app's DOM and CSS like `design/blur/`: the closed card in the photo's graph (each badge); the inside view with the breadcrumb, In and Out, chips and a selected inner node; the Grade tab before, during and after a grade and with an error; the Rounds tab; the Nodes tab; the consent dialog; the Add node menu entry; Ungroup.
+`design/agent-grade/` (AG-02, 2026-12-03; waiting on the owner's review, AG-H2): fourteen screens and a states sheet, made like `design/blur/` from the app's DOM and CSS with the synthetic village and harbour drawings of `design/reference-grade/` (no photograph, no film still). They show the closed card, the inside view with the breadcrumb and notes, Show mask inside, a new node, the reference chooser, a grade running, the inside while grading, an error, the Rounds and Nodes tabs, the consent dialog, the Add node entry, Ungroup and the graph after it, and every state of the card. `mockup-notes.md` lists what the drawings decided; this spec took from them: the count in the panel head, a double-click anywhere on the card but its name, Fit on entry, the note at most three lines in the head and edited there, *Error* versus *Stopped*, *Reading the look* and *Structure* for round 0. Left to the owner's review: the card cuts names at about ten letters, so the default name draws as "Reference…" (a shorter default, or accept it); the breadcrumb at the toolbar's left moves Add node, Bypass and Delete on entering (or place it after Delete); without a provider the Add node entry is not drawn at all (the owner's decision of 2026-12-01), so a person without one never learns it exists.
 
 ## 18. Tasks
 

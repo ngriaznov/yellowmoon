@@ -1,0 +1,109 @@
+/* Mockup-only additions for design/agent-grade/ (AG-02). The rest is the app's CSS (mixers/html/app.css, nodes/html/nv.css, mixers/html/mixers.css,
+   skin/html/skin.css, colour-uniform/html/cc.css, reference-grade/html/rg.css). */
+
+/* ---- the container's card: stack glyph, count, state badge ---- */
+.ym-gnode__mask[data-glyph="agent_grade"] { color: var(--glass-label-secondary); }
+.ag-count { font-size: 10.5px; font-weight: 700; color: var(--glass-label-secondary); white-space: nowrap; letter-spacing: 0.01em; }
+.ag-badge { position: absolute; left: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 5px; height: 17px; padding: 0 7px 0 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; color: #f2f2f2; background: rgba(18,18,20,.86); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.ag-badge i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #62d68f; }
+.ag-badge[data-state="none"] { color: rgba(255,255,255,.78); }
+.ag-badge[data-state="none"] i { background: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.6); }
+.ag-badge[data-state="grading"] i { width: 8px; height: 8px; background: transparent; border: 1.6px solid rgba(255,255,255,.28); border-top-color: var(--tab-look, #ffc20e); box-sizing: border-box; }
+.ag-badge[data-state="stopped"] i { border-radius: 1px; width: 6px; height: 6px; background: #c8c8cc; }
+.ag-badge[data-state="error"] { color: #ffb4ad; box-shadow: inset 0 0 0 1px rgba(255,106,96,.6); }
+.ag-badge[data-state="error"] i { background: #ff6a60; }
+.ym-gnode[data-bypass] .ag-badge { opacity: .6; }
+
+/* ---- the breadcrumb at the left of the graph toolbar ---- */
+.ag-crumb { display: flex; align-items: center; gap: 0; flex-shrink: 0; height: 30px; margin-right: 6px; padding-right: 10px; border-right: 1px solid var(--rim); }
+.ag-crumb button.ag-crumb__btn { height: 28px; padding: 0 8px; background: transparent !important; box-shadow: none !important; --glass-liquid-opacity: 0%; font-size: 13px; font-weight: 700; color: var(--glass-label-secondary); }
+.ag-crumb button.ag-crumb__btn::before, .ag-crumb button.ag-crumb__btn::after { display: none !important; }
+.ag-crumb button.ag-crumb__btn[aria-current="page"] { color: var(--glass-label); }
+.ag-crumb svg.ag-crumb__sep { color: var(--glass-label-tertiary); margin: 0 -1px; }
+.nv2-bar [aria-disabled="true"] { opacity: .45; }
+
+/* ---- the canvas: the grading pill, the tooltip of a card, a scaled graph ---- */
+.ag-pill { position: absolute; z-index: 5; left: 14px; top: 12px; display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  background: rgba(24,24,26,.82); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2), 0 4px 14px rgba(0,0,0,.4); color: #f2f2f2; }
+.ag-pill .sk-spin { width: 13px; height: 13px; margin: 0; border-width: 2px; }
+.ag-tipwrap { position: absolute; z-index: 20; }
+.ag-scale { position: absolute; inset: 0; transform-origin: 0 0; }
+.ag-ro .ym-gnode__box { cursor: default; }
+
+/* ---- the node head with the agent's note under the name ---- */
+.ym-nodehead.ag-hasnote { height: auto; min-height: 52px; align-items: flex-start; padding-top: 10px; padding-bottom: 10px; }
+.ym-nodehead.ag-hasnote .ym-nodehead__chip { margin-top: 1px; }
+.ym-nodehead.ag-hasnote .ym-nodehead__text { flex-wrap: wrap; row-gap: 3px; align-items: baseline; }
+.ym-nodehead.ag-hasnote .ym-nodehead__actions { margin-top: -1px; }
+.ag-note { flex-basis: 100%; margin: 0; font-size: 12.5px; line-height: 1.4; font-weight: 500; color: var(--glass-label-secondary); white-space: normal; }
+.ym-nodehead__chip.ag-inner { min-width: 34px; font-size: 12px; font-weight: 800; }
+
+/* ---- the Grade tab ---- */
+.ag-sum { margin: 2px 0 6px; font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--glass-label); }
+.ag-end { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--glass-label-secondary); }
+.ag-actions { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; }
+.ag-actions > .rg-btn { flex: 1 1 auto; min-width: 0; }
+.ag-actions > .rg-btn.ag-grade { flex: 1 1 auto; }
+.ag-split { display: flex; flex: 1 1 auto; min-width: 0; }
+.ag-split > button { justify-content: center; }
+.ag-split > button:first-child { flex: 1 1 auto; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.ag-split > button:last-child { flex: 0 0 38px; width: 38px; padding: 0; margin-left: 2px; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
+.ag-showrow { display: flex; margin-top: 12px; }
+.ag-showrow > button { flex: 1 1 auto; justify-content: center; }
+.ag-prog-head { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 0 8px; }
+.ag-prog-head b { font-size: 15px; font-weight: 800; }
+.ag-prog-head span { font-size: 12.5px; font-weight: 600; color: var(--glass-label-secondary); }
+.ag-stage { display: flex; align-items: center; gap: 9px; margin: 12px 0 6px; font-size: 13.5px; font-weight: 600; }
+.ag-stage .sk-spin { width: 14px; height: 14px; margin: 0; border-width: 2px; }
+.ag-said { margin: 0 0 14px; padding: 9px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; color: var(--glass-label-secondary); background: color-mix(in oklch, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--rim); }
+.ag-busy-actions { display: flex; }
+.ag-busy-actions > button { flex: 1; justify-content: center; }
+.ag-ro-note { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 9px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; background: color-mix(in oklch, var(--ink) 8%, transparent); box-shadow: inset 0 0 0 1px var(--rim); }
+.ag-ro-note .sk-spin { width: 14px; height: 14px; margin: 0; border-width: 2px; }
+.ag-ro-note button { margin-left: auto; }
+.ag-modelnote { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--glass-label-secondary); }
+.ag-modelnote svg { flex-shrink: 0; margin-top: 1px; }
+.ag-tabs button { font-size: 13px !important; }
+
+/* ---- the Rounds tab ---- */
+.ag-round { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--rim); }
+.ag-round:first-of-type { border-top: 0; padding-top: 2px; }
+.ag-round img { display: block; width: 88px; height: 59px; object-fit: cover; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--rim); }
+.ag-round__n { margin: 0; font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+.ag-round__s { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--glass-label); }
+.ag-round__t { margin: 3px 0 0; font-size: 12px; line-height: 1.35; color: var(--glass-label-secondary); }
+.ag-round__t[data-flags="true"] { color: #ffcf8a; }
+.ag-round__btn { grid-column: 2; margin-top: 6px; }
+.ag-round__btn button { height: 28px; font-size: 12.5px; }
+.ag-inuse { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; color: var(--glass-label-secondary); box-shadow: inset 0 0 0 1px var(--rim); }
+.ag-rounds-note { margin: 4px 0 0; font-size: 12.5px; color: var(--glass-label-secondary); }
+
+/* ---- the Nodes tab ---- */
+.ag-nrow { display: grid; grid-template-columns: 38px minmax(0, 1fr) 20px; gap: 2px 12px; align-items: start; padding: 11px 10px; margin: 0 -10px; border-radius: 12px; }
+.ag-nrow + .ag-nrow { margin-top: 2px; }
+.ag-nrow[data-hover="true"] { background: color-mix(in oklch, var(--ink) 9%, transparent); }
+.ag-nrow__chip { display: inline-grid; place-items: center; height: 22px; border-radius: 7px; font-size: 12px; font-weight: 800; letter-spacing: .04em; background: color-mix(in oklch, var(--ink) 16%, transparent); box-shadow: inset 0 0 0 1px var(--rim); margin-top: 1px; }
+.ag-nrow__name { margin: 0; font-size: 14.5px; font-weight: 800; }
+.ag-nrow__name small { font-size: 11.5px; font-weight: 600; color: var(--glass-label-secondary); margin-left: 8px; }
+.ag-nrow__note { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--glass-label-secondary); }
+.ag-nrow__g { display: flex; justify-content: flex-end; gap: 4px; color: var(--mask); padding-top: 3px; }
+.ag-nrow__g.is-none { color: transparent; }
+
+/* ---- the consent dialog ---- */
+.ag-consent { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--glass-label); }
+.ag-consent + .ag-consent { margin-top: 10px; }
+
+/* ---- sheets ---- */
+.ag-badges { display: flex; flex-wrap: wrap; gap: 26px 28px; }
+.ag-cardcell { width: 250px; }
+.ag-cardcell .mx-cell__stage { height: 230px; }
+.ag-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ag-table th { text-align: left; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--glass-label-secondary); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rim); }
+.ag-table td { vertical-align: top; padding: 7px 12px 7px 0; border-bottom: 1px solid color-mix(in oklch, var(--ink) 8%, transparent); line-height: 1.4; }
+.ag-table td:first-child { color: var(--glass-label-tertiary); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; white-space: nowrap; width: 210px; }
+.ag-table td:nth-child(2) { color: var(--glass-label-secondary); width: 110px; }
+.ag-menu-static { position: relative !important; display: block; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+.sk-row[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.ag-ro-note { margin: 14px 24px 0; }
