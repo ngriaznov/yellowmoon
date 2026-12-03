@@ -1,4 +1,4 @@
-//! The soft masks of the Reference Grade element grades (`docs/34-reference-grade.md` section 4a.3, RG-04).
+//! The soft masks of the scene's elements (`docs/34-reference-grade.md` section 4a.3, kept for the Reference Grade of `docs/35`).
 //!
 //! A scene ([`ElementScene`]) says for every pixel of the Input's picture which of the seven elements it belongs to (sky,
 //! vegetation, water, ground, built, skin, subject; `ym_ml::scene` makes it, `ym-core` keeps it per photo). At any render size the
@@ -23,19 +23,15 @@
 //! products and sums in a fixed order, no fused multiply-add. The result is stored as a u16 code like every raster plane
 //! ([`crate::mask_raster::quantise`]), so that the device (RG-08) reads the same codes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use crate::mask::PhotoFrame;
+use crate::mask_raster::{Area, PositionAt, box_mean, par_rows};
 
-use crate::hue::ELEMENT_COUNT;
-use crate::mask::{PhotoFrame, RasterPlanes};
-use crate::mask_raster::{Area, PLANE_ONE, PositionAt, box_mean, par_rows, quantise};
-
+/// The number of elements a scene tells apart: sky, vegetation, water, ground, built, skin and the subject.
+pub const ELEMENT_COUNT: usize = 7;
 /// The guided filter's radius as a share of the photo's short side (`docs/34` section 4a.3, step 2).
 pub const ELEMENT_RADIUS_SHARE: f64 = 0.02;
 /// The guided filter's regularisation ε, on a guide in [0, 1].
 pub const ELEMENT_EPS: f64 = 1e-3;
-/// A fit makes the masks of every element that covers at least this share of the picture (`docs/34` section 4a.3, step 5).
-pub const FIT_MIN_SHARE: f64 = 0.02;
 
 /// The radius of the guided filter for a render whose photo has `u_px` output pixels along its long edge and the aspect `aspect`
 /// (the `PhotoFrame`'s `(W, H) / L`): `max(1, round(0.02 · short side))` output pixels, the short side being `u_px · min(aspect)`.
@@ -145,17 +141,6 @@ impl ElementScene {
         }
         out
     }
-}
-
-/// The live elements of one Reference Grade node of the plan, with the scene they are made from.
-#[derive(Debug, Clone)]
-pub struct ElementRow {
-    /// The node's id.
-    pub node: u32,
-    /// Which elements are live (their effective grade is not the identity): only these make a mask.
-    pub live: [bool; ELEMENT_COUNT],
-    /// The photo's scene.
-    pub scene: Arc<ElementScene>,
 }
 
 /// What a render knows for the element planes of one window.
@@ -348,111 +333,6 @@ pub fn soft_masks_of_picture(
         guide,
     };
     soft_masks(scene, wanted, &job)
-}
-
-/// The element planes of a window for the Reference Grade nodes of a chain: for every node with a live element, a u16 plane
-/// (row-major, the window's size) for each live element that has pixels.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ElementPlanes {
-    /// The window's width.
-    pub width: usize,
-    /// The window's height.
-    pub height: usize,
-    /// For every node, the planes of its seven elements; an empty plane is 0 everywhere.
-    pub nodes: BTreeMap<u32, [Vec<u16>; ELEMENT_COUNT]>,
-}
-
-impl ElementPlanes {
-    /// Whether no node has a plane.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
-    }
-
-    /// These planes (of a window) placed in an `extent_w x extent_h` extent with the window's first pixel at `at`, 0 around them.
-    ///
-    /// # Panics
-    ///
-    /// When the window does not fit in the extent at `at`: a mistake of the caller.
-    #[must_use]
-    pub fn placed(&self, at: (usize, usize), extent_w: usize, extent_h: usize) -> ElementPlanes {
-        assert!(
-            at.0 + self.width <= extent_w && at.1 + self.height <= extent_h,
-            "a window of planes lies inside the extent they are placed in"
-        );
-        if (self.width, self.height) == (extent_w, extent_h) {
-            return self.clone();
-        }
-        let nodes = self
-            .nodes
-            .iter()
-            .map(|(&id, planes)| {
-                let placed: [Vec<u16>; ELEMENT_COUNT] = std::array::from_fn(|e| {
-                    if planes[e].is_empty() {
-                        return Vec::new();
-                    }
-                    let mut out = vec![0u16; extent_w * extent_h];
-                    for y in 0..self.height {
-                        let dst = (at.1 + y) * extent_w + at.0;
-                        out[dst..dst + self.width]
-                            .copy_from_slice(&planes[e][y * self.width..(y + 1) * self.width]);
-                    }
-                    out
-                });
-                (id, placed)
-            })
-            .collect();
-        ElementPlanes {
-            width: extent_w,
-            height: extent_h,
-            nodes,
-        }
-    }
-
-    /// The value in [0, 1] of element `e` of node `node` at `(x, y)` of the window: 0 for a plane that is not there.
-    #[must_use]
-    pub fn value(&self, node: u32, e: usize, x: usize, y: usize) -> f64 {
-        match self.nodes.get(&node).and_then(|p| p.get(e)) {
-            Some(p) if !p.is_empty() && x < self.width && y < self.height => {
-                f64::from(p[y * self.width + x]) / PLANE_ONE
-            }
-            _ => 0.0,
-        }
-    }
-}
-
-impl RasterPlanes for ElementPlanes {
-    fn value(&self, _plane: usize, _x: usize, _y: usize) -> f64 {
-        0.0
-    }
-
-    fn element(&self, node: u32, element: usize, x: usize, y: usize) -> f64 {
-        ElementPlanes::value(self, node, element, x, y)
-    }
-}
-
-/// The planes of every row over `job.window`, quantised to u16 codes. A row with no live element is left out.
-#[must_use]
-pub fn element_planes(rows: &[ElementRow], job: &ElementJob<'_>) -> ElementPlanes {
-    let mut planes = ElementPlanes {
-        width: job.window.w,
-        height: job.window.h,
-        nodes: BTreeMap::new(),
-    };
-    for row in rows {
-        if !row.live.iter().any(|&l| l) {
-            continue;
-        }
-        let soft = soft_masks(&row.scene, &row.live, job);
-        let codes: [Vec<u16>; ELEMENT_COUNT] = std::array::from_fn(|e| {
-            soft[e].as_ref().map_or_else(Vec::new, |q| {
-                q.iter().map(|&v| quantise(f64::from(v))).collect()
-            })
-        });
-        // A node whose live elements have no pixel anywhere in view makes no plane at all.
-        planes.nodes.insert(row.node, codes);
-    }
-    planes
 }
 
 #[cfg(test)]
@@ -712,11 +592,7 @@ mod tests {
         let r = element_radius(1.0 / photo.pixel, photo.aspect);
         assert_eq!(r, 8);
         assert_eq!(scene.radius(1.0 / photo.pixel), 8);
-        let rows = [ElementRow {
-            node: 5,
-            live: [true, false, true, false, false, false, true],
-            scene: Arc::new(scene),
-        }];
+        let live = [true, false, true, false, false, false, true];
         let whole = {
             let job = ElementJob {
                 photo,
@@ -726,15 +602,17 @@ mod tests {
                 position: &pos,
                 guide: &guide,
             };
-            element_planes(&rows, &job)
+            soft_masks(&scene, &live, &job)
         };
         assert!(
-            whole.nodes[&5][0].iter().any(|&c| c > 0 && c < 65535),
+            whole[0]
+                .as_ref()
+                .is_some_and(|p| p.iter().any(|&c| c > 0.0 && c < 1.0)),
             "a soft edge exists"
         );
         for tile in [97usize, 160, 256] {
-            let mut stitched: [Vec<u16>; ELEMENT_COUNT] =
-                std::array::from_fn(|_| vec![0u16; w * h]);
+            let mut stitched: [Vec<f32>; ELEMENT_COUNT] =
+                std::array::from_fn(|_| vec![0.0f32; w * h]);
             for ty in (0..h).step_by(tile) {
                 for tx in (0..w).step_by(tile) {
                     let window = Area {
@@ -765,11 +643,9 @@ mod tests {
                         position: &tile_pos,
                         guide: &g,
                     };
-                    let planes = element_planes(&rows, &job);
-                    for (dst, src) in stitched.iter_mut().zip(&planes.nodes[&5]) {
-                        if src.is_empty() {
-                            continue;
-                        }
+                    let planes = soft_masks(&scene, &live, &job);
+                    for (dst, src) in stitched.iter_mut().zip(&planes) {
+                        let Some(src) = src else { continue };
                         for y in 0..window.h {
                             for x in 0..window.w {
                                 dst[(ty + y) * w + tx + x] = src[y * window.w + x];
@@ -780,12 +656,12 @@ mod tests {
             }
             for e in [0usize, 2, 6] {
                 assert!(
-                    stitched[e] == whole.nodes[&5][e],
+                    Some(&stitched[e]) == whole[e].as_ref(),
                     "tile {tile}: element {e} differs from the whole frame"
                 );
             }
             // An element that is not live has no plane at either size.
-            assert!(whole.nodes[&5][1].is_empty());
+            assert!(whole[1].is_none());
         }
         // A halo one box short differs: the test sees what it guards.
         let window = Area {
@@ -816,56 +692,38 @@ mod tests {
             position: &tile_pos,
             guide: &g,
         };
-        let planes = element_planes(&rows, &job);
+        let planes = soft_masks(&scene, &live, &job);
         let mut differs = false;
         for y in 0..window.h {
             for x in 0..window.w {
-                differs |= planes.nodes[&5][0][y * window.w + x]
-                    != whole.nodes[&5][0][(window.y as usize + y) * w + window.x as usize + x];
+                let got = planes[0].as_ref().map(|p| p[y * window.w + x]);
+                let want = whole[0]
+                    .as_ref()
+                    .map(|p| p[(window.y as usize + y) * w + window.x as usize + x]);
+                differs |= got != want;
             }
         }
         assert!(differs, "a halo of one pixel should not be enough");
     }
 
     #[test]
-    fn the_same_bits_on_two_runs_and_the_planes_read_back_as_codes() {
+    fn the_same_bits_on_two_runs_and_the_whole_picture_call_is_the_window_call() {
         let (w, h) = (96, 64);
         let guide = guide_of(w, h, 8);
-        let scene = Arc::new(scene_of(w, h, |x, _| u8::from(x > 40) << 3));
+        let scene = scene_of(w, h, |x, _| u8::from(x > 40) << 3);
         let pos =
             |x: usize, y: usize| Some([(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64]);
         let job = whole_job(w, h, &guide, &pos);
-        let rows = [ElementRow {
-            node: 2,
-            live: [false, false, false, true, false, false, false],
-            scene,
-        }];
-        let a = element_planes(&rows, &job);
-        let b = element_planes(&rows, &job);
-        assert_eq!(a, b);
-        let v = RasterPlanes::element(&a, 2, 3, 80, 10);
-        assert!(v > 0.9);
-        assert_eq!(RasterPlanes::element(&a, 2, 3, 2, 10), 0.0);
-        assert_eq!(
-            RasterPlanes::element(&a, 2, 0, 80, 10),
-            0.0,
-            "an element that is not live"
-        );
-        assert_eq!(RasterPlanes::element(&a, 9, 3, 80, 10), 0.0, "another node");
-        // Placed in a larger extent, with 0 around.
-        let placed = a.placed((5, 7), w + 10, h + 20);
-        assert_eq!(placed.value(2, 3, 85, 17), v);
-        assert_eq!(placed.value(2, 3, 2, 2), 0.0);
-        // The whole-picture call of the fit gives the f32 planes the quantised ones come from.
         let mut wanted = [false; ELEMENT_COUNT];
         wanted[3] = true;
-        let fit = soft_masks_of_picture(&rows[0].scene, &wanted, &guide, w, h);
-        let plane = fit[3].as_ref().expect("a plane");
-        assert!(
-            plane
-                .iter()
-                .zip(&a.nodes[&2][3])
-                .all(|(&f, &c)| quantise(f64::from(f)) == c)
-        );
+        let a = soft_masks(&scene, &wanted, &job);
+        let b = soft_masks(&scene, &wanted, &job);
+        assert_eq!(a, b);
+        let plane = a[3].as_ref().expect("a plane");
+        assert!(plane[10 * w + 80] > 0.9);
+        assert_eq!(plane[10 * w + 2], 0.0);
+        assert!(a[0].is_none(), "an element that is not wanted has no plane");
+        let whole = soft_masks_of_picture(&scene, &wanted, &guide, w, h);
+        assert_eq!(whole[3].as_ref(), Some(plane));
     }
 }

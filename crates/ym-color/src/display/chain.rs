@@ -52,14 +52,12 @@ use crate::camera_default::CameraDefault;
 use crate::consts::Vec3;
 use crate::consts::linalg::{self, Mat3};
 use crate::curve::CurveSet;
-use crate::encode::{OutputSpace, dither_8bit, max_code, quantize};
+use crate::encode::{OutputSpace, dither_8bit, quantize};
 use crate::gamut::{LinearAwg4, LinearRec709};
 use crate::grade::GradeParams;
-use crate::hue::ELEMENT_COUNT;
 use crate::logc::LogC4;
 use crate::look::{LookTransform, blend_display_linear, intensity_fraction};
 use crate::mask::{PixelAt, PreparedMasks};
-use crate::mask_element::{ElementRow, element_halo};
 use crate::mask_raster::RasterSet;
 use crate::plan::{
     JoinKind, JoinStep, KeyRef, PLAN_INPUTS, PLAN_KEYS, PLAN_REGISTERS, PictureOut, PictureRef,
@@ -173,16 +171,6 @@ pub struct ChainParams {
     /// Combiner needs no entry, and a mixer with none is a Parallel or Layer at its defaults (not bypassed, Normal,
     /// opacity 0 - set it). Empty for a photo without a mixer, which then runs exactly as it did.
     pub joins: BTreeMap<u32, JoinParams>,
-    /// The Reference Grade nodes of the plan that have a live element grade, each with the photo's scene its soft masks are
-    /// made from (`docs/34` section 4a.3): empty for a plan with none, or when the scene is not made. The render makes the
-    /// planes before the colour pass ([`ColorChain::uses_elements`]).
-    pub elements: Vec<ElementRow>,
-    /// Show one element (`docs/34` section 9.6, RG-12b): with the plan ending at the mask of the Reference Grade node `.0`, the mask
-    /// the chain makes is that node's soft mask of element `.1` (`docs/34` section 4a.3, the one the node grades with) in place
-    /// of the node's own mask rows. The element must be live in [`ChainParams::elements`] for the render to make its plane;
-    /// a pixel with no plane is 0. `None` is the mask view of the node's own rows. A view of the CPU road only (the device records
-    /// do not read it), which is why the viewport never routes such a frame to the device.
-    pub element_view: Option<(u32, usize)>,
 }
 
 impl ChainParams {
@@ -201,7 +189,6 @@ impl ChainParams {
                 curves: self.curves.clone(),
                 masks: self.nodes.main.masks.clone(),
                 uniform: None,
-                reference: None,
             })
         } else {
             self.nodes.others.get(&id).cloned()
@@ -228,8 +215,6 @@ impl ChainParams {
             rasters: RasterSet::default(),
             films: BTreeMap::new(),
             joins: BTreeMap::new(),
-            elements: Vec::new(),
-            element_view: None,
         }
     }
 }
@@ -337,10 +322,6 @@ pub struct ColorChain {
     buffers: usize,
     look: LookStage,
     display: PreparedDisplay,
-    /// C12 for sRGB, whatever the output: the picture the element masks' guide is the lightness of (`docs/34` section 4a.3).
-    guide_display: PreparedDisplay,
-    /// The element rows of the plan's nodes that have a live element.
-    elements: Vec<ElementRow>,
     output: OutputTarget,
     space: OutputSpace,
     dither: bool,
@@ -349,19 +330,6 @@ pub struct ColorChain {
     /// Set when C12 is not our cine rendering, so the DNG holds the scene values the cine rendering turns
     /// into this chain's picture (see [`ColorChain::dng_inverts_display`]).
     dng_inverse: Option<DngDisplayInverse>,
-}
-
-/// One Reference Grade node's element planes in the layout of [`ColorChain::element_layout`].
-#[derive(Debug, Clone)]
-pub struct ElementPlaneRow {
-    /// The node's id.
-    pub node: u32,
-    /// The elements the colour pass reads a plane for: live in the row and not at the identity.
-    pub live: [bool; ELEMENT_COUNT],
-    /// The photo's scene the planes are made from.
-    pub scene: Arc<crate::mask_element::ElementScene>,
-    /// How many live elements the earlier entries have.
-    pub first: usize,
 }
 
 /// What a join step gives back.
@@ -391,9 +359,6 @@ fn sanitize(c: f64) -> f64 {
 fn unit(x: f64) -> f64 {
     if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
-
-/// The linear value of each 8-bit sRGB code, for [`ColorChain::scene_guide_pixel`].
-static SRGB_CODE_LINEAR: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
 
 impl ColorChain {
     /// Prepares the chain.
@@ -441,7 +406,6 @@ impl ColorChain {
                         &WarpParams::default(),
                         &CurveSet::default(),
                         None,
-                        None,
                         &crate::mask::NodeMasks::default(),
                     );
                     return Ok((*step, node));
@@ -456,7 +420,6 @@ impl ColorChain {
                     &n.warp,
                     &n.curves,
                     n.uniform.as_ref(),
-                    n.reference.as_ref(),
                     &n.masks,
                 );
                 Ok((*step, node))
@@ -482,13 +445,6 @@ impl ColorChain {
             buffers: plan.buffers.len(),
             look,
             display: PreparedDisplay::new(params.output),
-            guide_display: PreparedDisplay::new(OutputTarget::Srgb),
-            elements: params
-                .elements
-                .iter()
-                .filter(|r| r.live.iter().any(|&l| l) && plan.steps().any(|s| s.node == r.node))
-                .cloned()
-                .collect(),
             output: params.output,
             space: params.output.space(),
             dither: params.dither,
@@ -684,11 +640,7 @@ impl ColorChain {
                 let need_mask = node.masks().blends(key.is_some()) || step.key_out.is_some();
                 Self::run_film(*film, node, v_in, linear, (key, need_mask), at, step.node)
             } else {
-                // A Reference Grade node's seven soft masks at this pixel, read from the render's planes.
-                let planes = node
-                    .has_elements()
-                    .then(|| Self::element_masks(node, step.node, at));
-                let made = node.apply(v_in, linear, stages, planes.as_ref()).0;
+                let made = node.apply(v_in, linear, stages).0;
                 // The mask: needed for the blend, and for the key output (also of a node that is skipped).
                 let blends = node.masks().blends(key.is_some());
                 let m = if (blends && !node.skips()) || step.key_out.is_some() {
@@ -712,8 +664,6 @@ impl ColorChain {
             put(step.picture_out, out, registers, buffers);
             put(step.graded_out, graded, registers, buffers);
             if let Some(o) = step.key_out {
-                // Show one element: the soft mask of the element stands for the node's mask in the key (the picture is unchanged).
-                let m = self.shown_element(step.node, at).unwrap_or(m);
                 if let Some(s) = o.slot {
                     slots[usize::from(s)] = m;
                 }
@@ -722,19 +672,6 @@ impl ColorChain {
                 }
             }
         }
-    }
-
-    /// The value of the element the mask view shows ([`ChainParams::element_view`]) at a pixel when node `id` is the viewed node: the
-    /// element's soft mask from the render's planes, 0 where there is no plane. `None` for any other node, or with no element view.
-    fn shown_element(&self, id: u32, at: PixelAt<'_>) -> Option<f64> {
-        let (node, element) = self.params.element_view?;
-        (node == id).then(|| {
-            at.and_then(|s| s.raster).map_or(0.0, |spot| {
-                spot.planes
-                    .element(id, element, spot.x, spot.y)
-                    .clamp(0.0, 1.0)
-            })
-        })
     }
 
     /// What the plan's result is, from the state its last step left.
@@ -801,27 +738,12 @@ impl ColorChain {
             &n.warp,
             &n.curves,
             n.uniform.as_ref(),
-            n.reference.as_ref(),
             &n.masks,
         );
         if id != crate::plan::MAIN_NODE {
             self.params.nodes.others.insert(id, n.clone());
         }
         Ok(())
-    }
-
-    /// The seven element soft masks of a Reference Grade node at a pixel, from the render's planes; a mask of an element at the
-    /// identity is not read (it makes no mask), and a pixel with no planes has every mask 0.
-    fn element_masks(node: &PreparedNode, id: u32, at: PixelAt<'_>) -> [f64; ELEMENT_COUNT] {
-        let mut masks = [0.0; ELEMENT_COUNT];
-        if let Some(spot) = at.and_then(|s| s.raster) {
-            for (e, m) in masks.iter_mut().enumerate() {
-                if node.element_is_live(e) {
-                    *m = spot.planes.element(id, e, spot.x, spot.y).clamp(0.0, 1.0);
-                }
-            }
-        }
-        masks
     }
 
     /// A mixer, a Splitter or a Combiner on one pixel (`docs/25` section 3): reads every input before anything is
@@ -987,16 +909,8 @@ impl ColorChain {
                 (None, Some(reach)) if is_blur => StepKind::Blur.declared(reach),
                 (None, Some(reach)) => StepKind::Film.declared(reach),
                 (None, None) if node.is_uniform() => StepKind::ColorUniform.declared(0),
-                (None, None) if node.is_reference() => StepKind::ReferenceGrade.declared(0),
                 (None, None) => StepKind::Corrector.declared(0),
             });
-            // A Reference Grade node with live elements reads the planes of its soft masks: made from the photo (the scene and the
-            // guide) and filtered over a window of `2 r + 1` pixels each side (`mask_element`), like a raster row's.
-            if let Some(row) = self.elements.iter().find(|r| r.node == step.node) {
-                declared.push(
-                    crate::mask::OpKind::Raster.declared(element_halo(row.scene.radius(u_px))),
-                );
-            }
             if self.params.rasters.is_empty() {
                 continue;
             }
@@ -1104,13 +1018,11 @@ impl ColorChain {
     // ---- single pixels -------------------------------------------------------------------------
 
     /// Whether any mask row of the plan's nodes reads the pixel's place in the photo (a Linear or a
-    /// Radial), or needs it to make its plane (a raster row), or a Reference Grade node reads its element planes there: a
+    /// Radial), or needs it to make its plane (a raster row): a
     /// render then needs the photo-frame position of every pixel ([`Frame::with_photo`](super::Frame::with_photo)).
     #[must_use]
     pub fn uses_photo_position(&self) -> bool {
-        self.has_films()
-            || self.uses_elements()
-            || self.steps.iter().any(|(_, n)| n.masks().needs_position())
+        self.has_films() || self.steps.iter().any(|(_, n)| n.masks().needs_position())
     }
 
     /// Whether any mask row of the plan's nodes reads a raster plane that exists: the render then makes the planes of
@@ -1122,65 +1034,10 @@ impl ColorChain {
         !self.params.rasters.is_empty() && self.steps.iter().any(|(_, n)| n.masks().needs_rasters())
     }
 
-    /// Whether the plan runs a Reference Grade node with a live element grade whose scene is there: the render then makes the
-    /// element planes of [`ColorChain::element_rows`] over its window before the colour pass ([`crate::mask_element`]).
-    #[must_use]
-    pub fn uses_elements(&self) -> bool {
-        !self.elements.is_empty()
-    }
-
-    /// Whether the render makes planes of any kind before the colour pass: raster rows or element masks.
+    /// Whether the render makes planes of any kind before the colour pass: raster rows.
     #[must_use]
     pub fn uses_planes(&self) -> bool {
-        self.uses_rasters() || self.uses_elements()
-    }
-
-    /// The Reference Grade nodes with live elements, with their scenes.
-    #[must_use]
-    pub fn element_rows(&self) -> &[ElementRow] {
-        &self.elements
-    }
-
-    /// How the element planes of the chain are laid out after its raster planes (`docs/34` section 7.2): one entry for each
-    /// element row, in [`ColorChain::element_rows`] order, with the elements that are live in the row **and** whose grade is
-    /// not the identity (the elements the colour pass reads a plane for). `first` counts the live elements of the earlier entries,
-    /// so the plane of the `k`-th live element of an entry is `raster rows + first + k`. The device records read this one list.
-    #[must_use]
-    pub fn element_layout(&self) -> Vec<ElementPlaneRow> {
-        let mut first = 0;
-        let mut out = Vec::with_capacity(self.elements.len());
-        for row in &self.elements {
-            let node = self.steps.iter().find(|(s, _)| s.node == row.node);
-            let mut live = [false; ELEMENT_COUNT];
-            if let Some((_, n)) = node {
-                for (e, l) in live.iter_mut().enumerate() {
-                    *l = row.live[e] && n.element_is_live(e);
-                }
-            }
-            let count = live.iter().filter(|&&l| l).count();
-            out.push(ElementPlaneRow {
-                node: row.node,
-                live,
-                scene: Arc::clone(&row.scene),
-                first,
-            });
-            first += count;
-        }
-        out
-    }
-
-    /// A chain of the same C1 to C8 with no node, no look and the sRGB cine rendering: its C12 is the picture the element
-    /// masks' guide is the lightness of (`docs/34` section 4a.3, step 3), which the device makes with a second colour pass
-    /// ([`ColorChain::scene_guide_pixel`] is its CPU twin).
-    ///
-    /// # Errors
-    ///
-    /// [`DisplayError::NonFiniteMatrix`], as [`ColorChain::new`].
-    pub fn scene_guide_chain(&self) -> Result<ColorChain, DisplayError> {
-        let mut p = ChainParams::new(self.params.matrix, self.params.tone);
-        p.output = OutputTarget::Srgb;
-        p.dither = false;
-        ColorChain::new(&p)
+        self.uses_rasters()
     }
 
     /// The raster rows of the chain, in plane order.
@@ -1197,33 +1054,6 @@ impl ColorChain {
         let c6 = self.c1_to_c6(camera_rgb);
         let c7 = self.tone.apply_rgb(c6);
         unit(PreparedMasks::luma_of(LogC4([0.0; 3]), Some(c7)))
-    }
-
-    /// The guide of the element masks for one camera pixel (`docs/34` section 4a.3, step 3): the CIELAB L\*, divided by 100, of
-    /// the Input's picture as `docs/23` section 4.7 renders it: C1 to C8, the Neutral look and the cine rendering to sRGB, no node,
-    /// no look the person chose, no output sharpening, rounded to 8-bit codes with no dither, as the picture the segmenter reads.
-    /// It depends on the output target and on nothing a node does, so grading a node never moves its own masks.
-    #[must_use]
-    pub fn scene_guide_pixel(&self, camera_rgb: Vec3) -> f32 {
-        let c6 = self.c1_to_c6(camera_rgb);
-        let c7 = self.tone.apply_rgb(c6);
-        let c8 = LinearAwg4(c7).to_logc4();
-        let linear = self.guide_display.display_linear(c8);
-        let coded = OutputSpace::Srgb.encode_clamped(linear);
-        // The 8-bit code's linear value, from a table of the 256 codes (the same `srgb_decode` of each code over 255).
-        let table = SRGB_CODE_LINEAR.get_or_init(|| {
-            std::array::from_fn(|c| {
-                OutputSpace::Srgb.decode_channel(c as f64 / f64::from(max_code(8)))
-            })
-        });
-        let decoded = coded.map(|c| table[usize::from(quantize(c, 8))]);
-        let y = 0.2126 * decoded[0] + 0.7152 * decoded[1] + 0.0722 * decoded[2];
-        let f = if y > 216.0 / 24389.0 {
-            y.cbrt()
-        } else {
-            (24389.0 / 27.0 * y + 16.0) / 116.0
-        };
-        unit((116.0 * f - 16.0) / 100.0) as f32
     }
 
     /// Every stage's value for one camera pixel whose place in the photo frame is not known: the mask

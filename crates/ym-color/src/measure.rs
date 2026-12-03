@@ -5,13 +5,14 @@
 //! This is the proof of concept's `measure` with the round-15 flags fixed on (the cast off the whites and the skin, Oklab for the
 //! purple band), written again under the house rules: `f64`, a fixed order, no I/O.
 
-use std::collections::BTreeMap;
-
 use crate::consts::{REC709, Vec3, linalg};
 use crate::deltae::{d65_white_xyz, xyz_to_lab};
 use crate::encode::srgb_decode;
 
-use super::{ELEMENT_NAMES, SECTORS};
+/// The six elements the measures report on, in the order of [`Measure::el`].
+pub const ELEMENT_NAMES: [&str; 6] = ["sky", "vegetation", "water", "ground", "built", "skin"];
+/// The hue sectors: 60 degrees each, centred on 0, 60, ... 300.
+pub const SECTORS: usize = 6;
 
 /// The segmenter's element numbers of a pixel (`ym_ml::eomt::Element`).
 pub mod class {
@@ -284,7 +285,7 @@ pub struct SectorMeasure {
     pub n: usize,
 }
 
-/// What the network and the objective read from a picture.
+/// What is measured on a picture: lightness ranks, casts, tints, elements and hue sectors.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Measure {
     /// L\* at 2 % of the pixels' ranks.
@@ -639,59 +640,6 @@ pub fn sector_exclusions(p: &Measure, r: &Measure) -> [bool; 6] {
     excl
 }
 
-/// The network's input values from the photo's and the reference's measures, in the order of
-/// [`Network::inputs`](super::network::Network::inputs).
-#[must_use]
-pub fn network_inputs(p: &Measure, r: &Measure) -> BTreeMap<String, f64> {
-    let mut m = BTreeMap::new();
-    for (x, q) in [("P", p), ("R", r)] {
-        m.insert(format!("{x}.p2"), q.p2);
-        m.insert(format!("{x}.p50"), q.p50);
-        m.insert(format!("{x}.p98"), q.p98);
-        m.insert(format!("{x}.iqr_rel"), q.iqr_rel);
-        m.insert(format!("{x}.logsat"), q.logsat);
-        m.insert(format!("{x}.subj"), if q.subj { 1.0 } else { 0.0 });
-        m.insert(format!("{x}.sep"), q.sep);
-        m.insert(format!("{x}.cast_a"), q.cast_a);
-        m.insert(format!("{x}.cast_b"), q.cast_b);
-        m.insert(format!("{x}.conc"), q.conc);
-        m.insert(format!("{x}.magenta_share"), q.magenta_share);
-        for (b, name) in ["s", "m", "h"].iter().enumerate() {
-            m.insert(format!("{x}.tint_{name}_a"), q.tint[b][0]);
-            m.insert(format!("{x}.tint_{name}_b"), q.tint[b][1]);
-        }
-        for (k, e) in ELEMENT_NAMES.iter().enumerate() {
-            let em = &q.el[k];
-            m.insert(format!("{x}.{e}.share"), em.share);
-            m.insert(format!("{x}.{e}.L"), em.l);
-            m.insert(format!("{x}.{e}.h"), em.h);
-            m.insert(format!("{x}.{e}.C"), em.c);
-            m.insert(format!("{x}.{e}.logC"), em.logc);
-        }
-        for j in 0..SECTORS {
-            m.insert(format!("{x}.s{j}.share"), q.sec[j].share);
-            m.insert(format!("{x}.s{j}.logC"), q.sec[j].logc);
-        }
-    }
-    for (k, e) in ELEMENT_NAMES.iter().enumerate() {
-        let d = if p.el[k].has_hue && r.el[k].has_hue {
-            wrap_deg(r.el[k].h - p.el[k].h)
-        } else {
-            0.0
-        };
-        m.insert(format!("D.{e}.dh"), d);
-    }
-    for j in 0..SECTORS {
-        let d = if p.sec[j].n > 0 && r.sec[j].n > 0 {
-            wrap_deg(r.sec[j].hue - p.sec[j].hue)
-        } else {
-            0.0
-        };
-        m.insert(format!("D.s{j}.dh"), d);
-    }
-    m
-}
-
 /// The measures as they were made before RG-11: the picture sorted whole, every median taken from a sorted copy, every statistic
 /// evaluated where it is used. The oracle of the equivalence test below; the product's [`measure`] must give the same bits.
 #[cfg(test)]
@@ -707,11 +655,7 @@ pub(super) mod by_sorting {
     }
 
     #[must_use]
-    pub(in crate::refgrade) fn measure_by_sorting(
-        px: &[Px],
-        scene: &PixelScene,
-        excl: &[bool; 6],
-    ) -> Measure {
+    pub(super) fn measure_by_sorting(px: &[Px], scene: &PixelScene, excl: &[bool; 6]) -> Measure {
         use class::{ARCHITECTURE, INTERIOR, OTHER_STUFF, OTHER_THING, PERSON, SKY, UNLABELLED};
         let n = px.len();
         assert!(n > 0 && scene.len() == n, "a picture and its scene");
@@ -951,7 +895,7 @@ pub(super) mod by_sorting {
     }
 
     /// A picture of `n` pixels with many ties (lightness and chroma on a coarse grid), every class, skin and subject.
-    pub(in crate::refgrade) fn picture(n: usize, seed: u64, coarse: bool) -> (Vec<Px>, PixelScene) {
+    pub(super) fn picture(n: usize, seed: u64, coarse: bool) -> (Vec<Px>, PixelScene) {
         let mut r = Rng(seed | 1);
         let conv = LabConv::new();
         let mut px = Vec::with_capacity(n);
@@ -1000,5 +944,104 @@ pub(super) mod by_sorting {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px_of(lab: [f64; 3], ok: [f64; 2]) -> Px {
+        Px::new(lab, ok, false, lab[0] < 2.5)
+    }
+
+    fn conv(srgb: [f64; 3]) -> Px {
+        LabConv::new().px_of_codes(srgb)
+    }
+
+    /// A photo and a reference of the same layout (sky, vegetation, skin, whites, ground), the reference warmer and darker.
+    fn pair() -> (Vec<Px>, PixelScene, Vec<Px>, PixelScene) {
+        let n = 1024usize;
+        let mut p_px = Vec::new();
+        let mut classes = Vec::new();
+        let mut skin = Vec::new();
+        for i in 0..n {
+            let u = i as f64 / n as f64;
+            let (px, c, s) = if u < 0.30 {
+                (
+                    conv([0.35 + 0.1 * u, 0.55, 0.85 - 0.1 * u]),
+                    class::SKY,
+                    false,
+                )
+            } else if u < 0.55 {
+                (conv([0.25, 0.45 + 0.1 * u, 0.20]), class::VEGETATION, false)
+            } else if u < 0.65 {
+                (conv([0.80, 0.55, 0.45 + 0.05 * u]), class::PERSON, true)
+            } else if u < 0.80 {
+                (
+                    conv([0.92, 0.93, 0.92 - 0.05 * u]),
+                    class::ARCHITECTURE,
+                    false,
+                )
+            } else {
+                (conv([0.45 + 0.2 * u, 0.40, 0.30]), class::GROUND, false)
+            };
+            p_px.push(px);
+            classes.push(c);
+            skin.push(s);
+        }
+        let scene = PixelScene {
+            class: classes,
+            skin,
+            subject: vec![false; n],
+        };
+        let r_px: Vec<Px> = p_px
+            .iter()
+            .map(|q| {
+                let lab = [(q.lab[0] * 0.9).max(0.0), q.lab[1] + 4.0, q.lab[2] + 6.0];
+                px_of(lab, [q.ok[0] + 0.01, q.ok[1] + 0.02])
+            })
+            .collect();
+        let r_scene = scene.clone();
+        (p_px, scene, r_px, r_scene)
+    }
+
+    #[test]
+    fn measures_follow_their_definitions_on_a_picture_made_by_hand() {
+        // 100 pixels, L* 0 to 99 in order: p2 at rank 0.02 * 99 = 1.98, p50 at 49.5, p98 at 97.02.
+        let px: Vec<Px> = (0..100)
+            .map(|i| px_of([i as f64, 0.0, 0.0], [0.0, 0.0]))
+            .collect();
+        let scene = PixelScene::blank(100);
+        let m = measure(&px, &scene, &[false; 6]);
+        assert!(
+            (m.p2 - 1.98).abs() < 1e-9
+                && (m.p50 - 49.5).abs() < 1e-9
+                && (m.p98 - 97.02).abs() < 1e-9
+        );
+        let (p75, p25) = (74.25, 24.75);
+        assert!((m.iqr_rel - (p75 - p25) / (97.02 - 1.98)).abs() < 1e-9);
+        // No colour at all: the overall chroma is ln(max(0, 1)) = 0, the cast 0, conc 0.
+        assert_eq!((m.logsat, m.cast_a, m.cast_b, m.conc), (0.0, 0.0, 0.0, 0.0));
+        // No subject, no element.
+        assert!(!m.subj && m.sep == 0.0 && m.el.iter().all(|e| e.share == 0.0));
+    }
+
+    #[test]
+    fn the_sector_exclusion_needs_both_pictures_at_two_percent() {
+        let (p_px, scene, r_px, r_scene) = pair();
+        let p = measure(&p_px, &scene, &[false; 6]);
+        let r = measure(&r_px, &r_scene, &[false; 6]);
+        assert_eq!(
+            sector_exclusions(&p, &r),
+            [true, true, false, true, true, false],
+            "sky, vegetation, ground and built are in both; skin is never excluded"
+        );
+        let none = sector_exclusions(
+            &p,
+            &measure(&r_px, &PixelScene::blank(r_px.len()), &[false; 6]),
+        );
+        assert_eq!(none, [false; 6]);
+        assert!(wrap_deg(190.0) == -170.0 && oklab_hue([0.0, -1.0]) == 270.0 && SECTORS == 6);
     }
 }
