@@ -376,7 +376,7 @@ Each has a recommended answer; the spec is written to it.
 
 ### 15.1 Answered (AG-H1, 2026-12-03)
 
-The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take the recommended answer, as the spec is written: going inside now and in place later; editing inside, with Grade again keeping the person's edits; no model passed, with the notice for a Haiku-class model; the structure pass and six rounds, 5 minutes per request and 20 per grade; the agent chosen in Auto grading; the separate consent of §7.5; old beta nodes removed on reading with the notice; `ym grade` in this milestone; Strength at 100 % by default. **Still open:** question 10 (no recommendation was given; the brief of AG-07 needs it) and question 11 (the version).
+The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take the recommended answer, as the spec is written: going inside now and in place later; editing inside, with Grade again keeping the person's edits; no model passed, with the notice for a Haiku-class model; the structure pass and six rounds, 5 minutes per request and 20 per grade; the agent chosen in Auto grading; the separate consent of §7.5; old beta nodes removed on reading with the notice; `ym grade` in this milestone; Strength at 100 % by default. Question 10 and question 11 were answered later the same day (2026-12-03): **skin keeps a natural minimum of warmth and colour** under a near-colourless reference while the rest of the frame follows it, so faces never go grey unless the reference itself is black-and-white ("Keep natural skin"; the brief of AG-07 says so); and the node **ships in a 0.2.5 beta** ("produce me a beta 0.2.5 build with agentic RG").
 
 ## 16. Decisions made while writing
 
