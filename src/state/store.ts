@@ -78,7 +78,6 @@ import type {
   ObjectState,
   DepthState,
   FaceState,
-  FitProgress,
   VisionState,
   OpenProgress,
   OpenSummary,
@@ -125,8 +124,8 @@ import { applyProgress, startRun } from "../export/run";
 import { templateProblem } from "../export/template";
 import type { ExportRun } from "../export/run";
 import { diffSettings, PhotoHistory } from "./history";
-import { cardKey, EMPTY_CARD, fittedKey, lookKey, REFERENCE_TEXT } from "./reference";
-import type { FitRun, ReferenceCard } from "./reference";
+import { cardKey, EMPTY_CARD, REFERENCE_TEXT } from "./reference";
+import type { ReferenceCard } from "./reference";
 import type { HistoryEntry } from "./history";
 import { perfCount } from "../perf";
 import { stampTick } from "../perfTimeline";
@@ -224,6 +223,8 @@ interface PresetApplyReportLike {
   pasted: PastedPhoto[];
   skipped: PhotoId[];
   missing_look: string | null;
+  /** A Reference Grade node of the test versions that the preset held and that was removed on reading (`docs/35` §12). */
+  notice?: string | null;
 }
 
 /** Said when a drop holds nothing the app can open. */
@@ -234,7 +235,7 @@ export const ALREADY_OPEN_NOTICE = "These photos are already open.";
 
 /** Whether two mask views are the same one (a node and a style, or none). */
 function sameMaskView(a: MaskView | null, b: MaskView | null): boolean {
-  return a === b || (a !== null && b !== null && a.node === b.node && a.style === b.style && (a.row ?? null) === (b.row ?? null) && (a.depth ?? false) === (b.depth ?? false) && (a.face ?? null) === (b.face ?? null) && (a.element ?? null) === (b.element ?? null));
+  return a === b || (a !== null && b !== null && a.node === b.node && a.style === b.style && (a.row ?? null) === (b.row ?? null) && (a.depth ?? false) === (b.depth ?? false) && (a.face ?? null) === (b.face ?? null));
 }
 
 /** How long an open reads before Start and Photos say how far it has got (`openProgress`). */
@@ -342,13 +343,6 @@ export interface AppState {
    * Esc) and when the Face tab goes away. The core draws the skin areas tinted over the photo, whatever the style says.
    */
   skinAreas: number | null;
-  /**
-   * The element whose eye is on, on the Elements tab of the Reference Grade node on show (`docs/34` §9.6): its number (0 sky, 1 vegetation, 2 water, 3 ground,
-   * 4 built, 5 skin, 6 subject, as `MaskView.element` numbers them), or null. View state like the mask eye: not saved, not undone, not copied, exclusive with Show
-   * mask, the row eyes, Show depth and Show skin areas, and it ends where they do (another node, the photo, Before, Esc) and when the Elements tab goes away.
-   * The core draws that element's soft mask in the style of the View card.
-   */
-  elementEye: number | null;
   /** The mask view the core was last told to draw: what {@link AppState.maskView} comes to for the node on show (the browser build's fixture draws it). */
   maskShown: MaskView | null;
   /** "Apply to" on the Look card. */
@@ -386,9 +380,8 @@ export interface AppState {
    */
   uniformGrey: { photo: PhotoId; node: number; target: TargetValue } | null;
   /**
-   * What the page knows of each Reference Grade node's reference and fit, for the session (`docs/34` §3.7): the reference the core holds (its label, notes and
-   * small picture), a fit under way, the last fit's status, the look it was made under and the numbers it wrote (so that the status line can say the look changed
-   * or the numbers were edited), and the last error. Keyed by `cardKey` (photo and node). Never saved, never in the settings; the next session starts with none.
+   * What the page knows of each node's reference, for the session (`docs/35` §9): the reference the core holds (its label, notes and
+   * small picture) and the last error. Keyed by `cardKey` (photo and node). Never saved, never in the settings; the next session starts with none.
    */
   references: Record<string, ReferenceCard>;
   /**
@@ -553,7 +546,6 @@ export function initialState(): AppState {
     maskEye: null,
     showDepth: null,
     skinAreas: null,
-    elementEye: null,
     maskShown: null,
     applyScope: "this",
     collapsedLookLibraries: [],
@@ -681,7 +673,7 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
       values = { ...values, main: (next?.resolved ?? resolved) as ResolvedCorrector };
       if (next) auto = { ...auto, main: next.auto };
-    } else if (typeof id === "number" && (nodeOf(settings, id)?.kind === "corrector" || nodeOf(settings, id)?.kind === "reference_grade")) {
+    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "corrector") {
       // Another corrector (the node view's cards and panel): the fields that need no resolving, so that a card dropped where it was
       // moved, a name typed, a bypass pressed and a slider of its panel show at once. Its grade is plain numbers, with no Auto to
       // resolve (`docs/23` §3.2: Auto in a corrector other than Main is a manual 0), so it is direct too, and so are its masks (a row
@@ -692,13 +684,6 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
       const next = node.grade && have ? directGrade(stored as CorrectorItem, resolved as ResolvedCorrector, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
       if (have) values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? ((next?.resolved ?? resolved) as ResolvedCorrector) : n)) };
-      // A Reference Grade node is a corrector's trim and grade and four fields of its own (`docs/34` §3.1), which are plain numbers too: the hue curves,
-      // the element grades, Strength and Skin protection fold in at once, as the core will.
-      if (nodeOf(settings, id)?.kind === "reference_grade") {
-        const { hue_curves, elements, strength, skin_protection } = node;
-        const own = { ...(hue_curves ? { hue_curves } : {}), ...(elements ? { elements } : {}), ...(strength !== undefined ? { strength } : {}), ...(skin_protection !== undefined ? { skin_protection } : {}) };
-        if (Object.keys(own).length > 0) settings = applyPatch(settings, { nodes: { [key]: own } });
-      }
     } else if (typeof id === "number" && (nodeOf(settings, id)?.kind === "film" || nodeOf(settings, id)?.kind === "face_refinement" || nodeOf(settings, id)?.kind === "blur")) {
       // A Film node (`docs/24`), a Face Refinement node (`docs/27`) or a Blur node (`docs/33`): its fields are plain numbers and ids, so the page folds the patch in at once, as the core will.
       settings = applyPatch(settings, { nodes: { [key]: node } });
@@ -1076,7 +1061,6 @@ export class AppStore {
       api.on("vision_state", (e) => this.onVisionState(e)),
       api.on("depth_state", (e) => this.onDepthState(e)),
       api.on("face_state", (e) => this.onFaceState(e)),
-      api.on("fit_progress", (e) => this.onFitProgress(e)),
       // The core says it once per stay at the critical level; Dismiss hides it until the core says it again.
       api.on("memory_notice", (e) => this.set({ memoryNotice: e.message })),
       // The system's Reduce Transparency, Reduce Motion and Increase Contrast become attributes of the root (`docs/28` A-P12).
@@ -1741,8 +1725,7 @@ export class AppStore {
       maskEye: null,
       showDepth: null,
       skinAreas: null,
-      elementEye: null,
-      brushTool: false,
+        brushTool: false,
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
@@ -1984,8 +1967,7 @@ export class AppStore {
       maskEye: null,
       showDepth: null,
       skinAreas: null,
-      elementEye: null,
-      brushTool: false,
+        brushTool: false,
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
@@ -2416,7 +2398,7 @@ export class AppStore {
   async setBefore(before: boolean): Promise<void> {
     if (before === this.state.before) return;
     // The Before view has no mask (`docs/23` §5.8): a row's eye ends there.
-    this.set(before && (this.state.maskEye !== null || this.state.showDepth !== null || (this.state.skinAreas !== null || this.state.elementEye !== null)) ? { before, maskEye: null, showDepth: null, skinAreas: null, elementEye: null } : { before });
+    this.set(before && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null) ? { before, maskEye: null, showDepth: null, skinAreas: null } : { before });
     if (before) this.syncMaskView();
     try {
       await this.api.setBefore(before);
@@ -2437,17 +2419,17 @@ export class AppStore {
   setMaskView(change: Partial<MaskViewState>): void {
     const next = { ...this.state.maskView, ...change };
     const eye = this.state.maskEye;
-    // With a row's eye or an element's eye on the style is the eye's: choosing one changes how that mask shows and leaves Show mask off.
-    if ((eye !== null || this.state.elementEye !== null) && change.on === undefined) {
+    // With a row's eye on the style is the eye's: choosing one changes how that mask shows and leaves Show mask off.
+    if (eye !== null && change.on === undefined) {
       if (next.style === this.state.maskView.style) return;
       this.set({ maskView: next });
       this.syncMaskView();
       return;
     }
     if (change.style !== undefined && change.on === undefined) next.on = true;
-    if (next.on === this.state.maskView.on && next.style === this.state.maskView.style && eye === null && (!next.on || (this.state.showDepth === null && (this.state.skinAreas === null && this.state.elementEye === null)))) return;
+    if (next.on === this.state.maskView.on && next.style === this.state.maskView.style && eye === null && (!next.on || (this.state.showDepth === null && this.state.skinAreas === null))) return;
     // Show mask on ends the eye: one mask at a time.
-    this.set(next.on && (eye !== null || this.state.showDepth !== null || (this.state.skinAreas !== null || this.state.elementEye !== null)) ? { maskView: next, maskEye: null, showDepth: null, skinAreas: null, elementEye: null } : { maskView: next });
+    this.set(next.on && (eye !== null || this.state.showDepth !== null || this.state.skinAreas !== null) ? { maskView: next, maskEye: null, showDepth: null, skinAreas: null } : { maskView: next });
     this.syncMaskView();
   }
 
@@ -2465,8 +2447,8 @@ export class AppStore {
   setMaskEye(row: number | null): void {
     if (row !== null && this.maskNode === null) return;
     // Whatever ends the eye ends Show depth with it (they are one view at a time), and an eye on ends Show depth.
-    if (row === this.state.maskEye && (row !== null || (this.state.showDepth === null && (this.state.skinAreas === null && this.state.elementEye === null)))) return;
-    this.set(row === null ? { maskEye: null, showDepth: null, skinAreas: null, elementEye: null } : { maskEye: row, showDepth: null, skinAreas: null, elementEye: null, maskView: { ...this.state.maskView, on: false } });
+    if (row === this.state.maskEye && (row !== null || (this.state.showDepth === null && this.state.skinAreas === null))) return;
+    this.set(row === null ? { maskEye: null, showDepth: null, skinAreas: null } : { maskEye: row, showDepth: null, skinAreas: null, maskView: { ...this.state.maskView, on: false } });
     this.syncMaskView();
   }
 
@@ -2478,7 +2460,7 @@ export class AppStore {
   setShowDepth(row: number | null): void {
     if (row !== null && this.maskNode === null) return;
     if (row === this.state.showDepth) return;
-    this.set(row === null ? { showDepth: null } : { showDepth: row, maskEye: null, skinAreas: null, elementEye: null, maskView: { ...this.state.maskView, on: false } });
+    this.set(row === null ? { showDepth: null } : { showDepth: row, maskEye: null, skinAreas: null, maskView: { ...this.state.maskView, on: false } });
     this.syncMaskView();
   }
 
@@ -2490,18 +2472,7 @@ export class AppStore {
   setSkinAreas(face: number | null): void {
     if (face !== null && this.maskNode === null) return;
     if (face === this.state.skinAreas) return;
-    this.set(face === null ? { skinAreas: null } : { skinAreas: face, elementEye: null, maskEye: null, showDepth: null, maskView: { ...this.state.maskView, on: false } });
-    this.syncMaskView();
-  }
-
-  /**
-   * The eye of an Elements card (`docs/34` §9.6): shows that element's soft mask of the Reference Grade node on show, in the style of the View card, or ends it
-   * (`null`). View state like the row eyes, no patch and no undo step, one view at a time: it turns the other eyes and Show mask off. Ignored while there is no node on show.
-   */
-  setElementEye(element: number | null): void {
-    if (element !== null && this.maskNode === null) return;
-    if (element === this.state.elementEye) return;
-    this.set(element === null ? { elementEye: null } : { elementEye: element, maskEye: null, showDepth: null, skinAreas: null, maskView: { ...this.state.maskView, on: false } });
+    this.set(face === null ? { skinAreas: null } : { skinAreas: face, maskEye: null, showDepth: null, maskView: { ...this.state.maskView, on: false } });
     this.syncMaskView();
   }
 
@@ -2512,7 +2483,7 @@ export class AppStore {
    */
   setMaskNode(node: number | null): void {
     // A row's eye is for one node: another node, or none, ends it.
-    if (node !== this.maskNode && (this.state.maskEye !== null || this.state.showDepth !== null || (this.state.skinAreas !== null || this.state.elementEye !== null))) this.set({ maskEye: null, showDepth: null, skinAreas: null, elementEye: null });
+    if (node !== this.maskNode && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null)) this.set({ maskEye: null, showDepth: null, skinAreas: null });
     this.maskNode = node;
     this.syncMaskView();
   }
@@ -2528,8 +2499,7 @@ export class AppStore {
     const node = this.maskNode;
     let wanted: MaskView | null = null;
     if (node !== null && photo !== null) {
-      if (this.state.elementEye !== null) wanted = { node, style, element: this.state.elementEye };
-      else if (this.state.skinAreas !== null) wanted = { node, style: "overlay", face: this.state.skinAreas };
+      if (this.state.skinAreas !== null) wanted = { node, style: "overlay", face: this.state.skinAreas };
       else if (this.state.showDepth !== null) wanted = { node, style: "mask_only", row: this.state.showDepth, depth: true };
       else if (eye !== null) wanted = { node, style, row: eye };
       else if (on) wanted = { node, style };
@@ -3514,7 +3484,8 @@ export class AppStore {
         }
       }
       await this.landReport(report, current);
-      this.showNotice(appliedNotice(name, report.pasted.length, left + report.skipped.length, only, report.missing_look));
+      const applied = appliedNotice(name, report.pasted.length, left + report.skipped.length, only, report.missing_look);
+      this.showNotice(report.notice ? `${applied} ${report.notice}` : applied);
       void this.refreshPresets();
     });
   }
@@ -3776,6 +3747,8 @@ export class AppStore {
       this.adoptSession(session, true);
       await this.refreshThumbnails();
       if (this.state.screen !== "photos" && session.photos.some(isReady)) this.set({ screen: "photos" });
+      // What the album held that is not kept: a Reference Grade node of the test versions, removed when it was read (`docs/35` §12).
+      if (session.opened?.notice) this.showNotice(session.opened.notice);
       void this.refreshPresets();
     } catch (error) {
       const failure = toAppError(error);
@@ -4197,7 +4170,7 @@ export class AppStore {
     if (this.scatterWatchers > 0) void this.requestChromaScatter();
   }
 
-  // --- Reference Grade (`docs/34` §9.2, §9.3, §9.5) ------------------------------------------------
+  // --- References (`docs/35` §9, kept from `docs/34` §9.2 and §9.5) --------------------------------
 
   /** Changes one node's card: what `change` returns replaces it. A card that is empty again is dropped. */
   private setCard(photo: PhotoId, node: number, change: (card: ReferenceCard) => ReferenceCard): void {
@@ -4206,29 +4179,22 @@ export class AppStore {
     this.set({ references: { ...this.state.references, [key]: next } });
   }
 
-  /** `fit_progress`: the step the fit is at. A late event of a fit that has ended is ignored. */
-  private onFitProgress(e: FitProgress): void {
-    if (!this.state.references[cardKey(e.photo_id, e.node_id)]?.fit) return;
-    const run: FitRun = e.step === "scene" ? { step: "scene" } : { step: "search", search: e.search, of: e.of, fraction: e.fraction };
-    this.setCard(e.photo_id, e.node_id, (card) => ({ ...card, fit: run }));
-  }
-
-  /** Whether the node of the photo has a Reference Grade node by this id (an undo may have taken it away). */
+  /** Whether the photo has a node by this id (an undo may have taken it away). The code is generic over a node id: the node that grades against a reference takes it from here. */
   private referenceNode(photo: PhotoId, node: number): boolean {
     const rs = this.state.settings[photo];
-    return rs !== undefined && nodeOf(rs.settings, node)?.kind === "reference_grade";
+    return rs !== undefined && nodeOf(rs.settings, node) !== undefined;
   }
 
-  /** The sentence an error of a Reference Grade command carries (the card shows it as a notice, with no code). */
+  /** The sentence an error of a reference command carries (the card shows it as a notice, with no code). */
   private referenceError(error: unknown): string {
     return typeof error === "object" && error !== null && "message" in error && typeof (error as { message: unknown }).message === "string"
       ? (error as { message: string }).message
-      : REFERENCE_TEXT.fitFailed;
+      : REFERENCE_TEXT.failed;
   }
 
-  /** The reference the core holds for the node, as the card shows it, with what the last choosing left cleared: the last fit, the error. */
+  /** The reference the core holds for the node, as the card shows it, with the last error cleared. */
   private referenceChosen(photo: PhotoId, node: number, info: ReferenceInfo): void {
-    this.setCard(photo, node, (card) => ({ ...card, info, result: null, error: null }));
+    this.setCard(photo, node, (card) => ({ ...card, info, error: null }));
   }
 
   /**
@@ -4280,77 +4246,13 @@ export class AppStore {
     }
   }
 
-  /**
-   * Fit (and Fit again): fits the node to its reference (`docs/34` §5, §3.3). The card shows the step while it runs; the photo does not change until the fit is
-   * done, and a cancel changes nothing. The result is one patch of the fitted fields, which is one undo step; the page keeps the look and the numbers of the
-   * fit so that the status line can say when either has changed. Patches still on their way land first.
-   */
-  async fitReference(node: number): Promise<void> {
-    const photo = this.currentId();
-    if (photo === null || !this.referenceNode(photo, node) || this.state.references[cardKey(photo, node)]?.fit) return;
-    this.setCard(photo, node, (card) => ({ ...card, fit: { step: "scene" }, error: null }));
-    await this.whenIdle(photo);
-    // The fit is made under the Output's look as it is now: a look that changes while it runs makes the fit stale at once (`docs/34` §2.2).
-    const started = this.state.settings[photo];
-    if (!started) {
-      this.setCard(photo, node, (card) => ({ ...card, fit: null }));
-      return;
-    }
-    const startLook = lookKey(started.settings);
-    try {
-      const report = await this.api.fitReference(photo, node);
-      if (report.status === "cancelled") {
-        this.setCard(photo, node, (card) => ({ ...card, fit: null }));
-        return;
-      }
-      // A fit takes seconds and the panel stays live: Strength, a trim or another node may have changed meanwhile, each with its own undo step. The step of the
-      // fit is the difference between the settings the page holds when the result lands (patches on their way included) and the result, so it holds only
-      // what the fit wrote.
-      await this.whenIdle(photo);
-      const before = this.state.settings[photo]?.settings;
-      if (before) {
-        const entry = diffSettings(before, report.settings.settings);
-        if (entry) this.historyOf(photo).push(entry);
-      }
-      this.setSettings(photo, report.settings);
-      const item = nodeOf(report.settings.settings, node);
-      this.setCard(photo, node, (card) => ({
-        ...card,
-        fit: null,
-        sceneMissing: false,
-        result: {
-          status: report.status === "already_close" ? "already_close" : "fitted",
-          look: startLook,
-          fitted: item?.kind === "reference_grade" ? fittedKey(item) : "",
-          notes: report.notes,
-          shares: report.shares,
-        },
-      }));
-      this.syncHistoryFlags();
-    } catch (error) {
-      const message = this.referenceError(error);
-      this.setCard(photo, node, (card) => ({ ...card, fit: null, error: message, sceneMissing: card.sceneMissing || message === REFERENCE_TEXT.sceneMissing }));
-    }
-  }
-
-  /** Cancel (Esc) while a fit runs: the core stops between candidates and the fit resolves cancelled, with nothing changed. Reports whether a fit was running. */
-  cancelReferenceFit(): boolean {
-    const photo = this.currentId();
-    if (photo === null) return false;
-    const running = Object.entries(this.state.references).find(([key, card]) => card.fit && key.startsWith(`${photo}:`));
-    if (!running) return false;
-    const node = Number(running[0].slice(String(photo).length + 1));
-    void this.api.cancelFit(photo, node).catch((error) => this.fail(error));
-    return true;
-  }
-
-  /** Lets the core go of the node's reference; the node's numbers stay as they are (`clear_reference`, `docs/34` §9.5). */
+  /** Lets the core go of the node's reference (`clear_reference`). */
   async clearReference(node: number): Promise<void> {
     const photo = this.currentId();
     if (photo === null) return;
     try {
       await this.api.clearReference(photo, node);
-      this.setCard(photo, node, (card) => ({ ...card, info: null, result: null, error: null }));
+      this.setCard(photo, node, (card) => ({ ...card, info: null, error: null }));
     } catch (error) {
       this.fail(error);
     }
@@ -4361,7 +4263,7 @@ export class AppStore {
     return this.state.references[cardKey(photo, node)];
   }
 
-  /** Clears the card's error (the notice has a way to be dismissed by choosing again; nothing else clears it but the next choice or fit). */
+  /** Clears the card's error (the notice has a way to be dismissed by choosing again; nothing else clears it but the next choice). */
   dismissReferenceError(photo: PhotoId, node: number): void {
     this.setCard(photo, node, (card) => ({ ...card, error: null }));
   }

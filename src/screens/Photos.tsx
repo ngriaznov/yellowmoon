@@ -343,7 +343,7 @@ export function Photos() {
   // A Film node has the corrector's panel until its own tabs are built (F-09, `docs/24` §4.1).
   const onKind: PanelKind = selectedItem ? panelKindOf(selectedItem.kind) : "corrector";
   // A corrector and a Film node both have masks (`docs/24` section 4.3).
-  const hasMasks = onKind === "corrector" || onKind === "film" || onKind === "face_refinement" || onKind === "color_uniform" || onKind === "blur" || onKind === "reference_grade";
+  const hasMasks = onKind === "corrector" || onKind === "film" || onKind === "face_refinement" || onKind === "color_uniform" || onKind === "blur";
   const nodeTab = nodeTabs[onKind];
   const nodeTabList = NODE_TABS[onKind];
   const onNodeNow = useLatest(onNode);
@@ -444,14 +444,9 @@ export function Photos() {
   const hiddenNodes = useAppState((s) => hiddenByPhoto(s.settings));
   // A Colour Uniform node that was just added opens on its Compress tab with Pick colour on (`docs/32` §4).
   // A Blur node that was just added opens on its Blur tab (`docs/33` §4).
-  // A Reference Grade node that was just added opens on its Reference tab and asks for nothing: no file dialog opens by itself (`docs/34` §2.1).
-  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur" | "reference_grade"): void => {
+  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur"): void => {
     if (kind === "blur") {
       setNodeTabs((was) => ({ ...was, blur: "blur" }));
-      return;
-    }
-    if (kind === "reference_grade") {
-      setNodeTabs((was) => ({ ...was, reference_grade: "reference" }));
       return;
     }
     setNodeTabs((was) => ({ ...was, color_uniform: "compress" }));
@@ -495,11 +490,11 @@ export function Photos() {
     [photos, thumbnails, included, hiddenNodes],
   );
 
-  // Choose reference › Photo in the strip (`docs/34` §9.2): the filmstrip takes the graph's place while the node is on its Reference tab in the node view.
+  // Choose reference › Photo in the strip (`docs/35` §9, kept from `docs/34` §9.2): the filmstrip takes the graph's place while a node is choosing its reference in the node view.
   // The photo being graded is off ("This photo"), and so is one still developing or that could not be opened ("Developing"), each with its tooltip.
   const choosing = useAppState((s) => s.choosing);
   const chooserOn =
-    choosing !== null && panel === "tools" && nodesOn && !cropping && choosing.photo === photo?.id && choosing.node === onNode && onKind === "reference_grade" && nodeTab === "reference";
+    choosing !== null && panel === "tools" && nodesOn && !cropping && choosing.photo === photo?.id && choosing.node === onNode;
   useEffect(() => {
     if (choosing !== null && !chooserOn) store.stopChoosingReference();
   }, [store, choosing, chooserOn]);
@@ -967,7 +962,6 @@ export function Photos() {
           return true;
         case "escape":
           // A fit that runs is cancelled first (`docs/34` §9.2: "Cancel (Esc)"), then the strip's chooser ends.
-          if (store.cancelReferenceFit()) return true;
           if (store.stopChoosingReference()) return true;
           if (picking) setPicking(null);
           else if (placing) {
@@ -977,7 +971,7 @@ export function Photos() {
             requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-mask-rows] li[data-selected] .ym-mask-row__select")?.focus());
           } else if (brush && !before) store.setBrushTool(false);
           else if (object && objectAsked && !before) store.setObjectTool(false);
-          else if (store.getState().maskEye !== null || store.getState().showDepth !== null || store.getState().skinAreas !== null || store.getState().elementEye !== null) store.setMaskEye(null);
+          else if (store.getState().maskEye !== null || store.getState().showDepth !== null || store.getState().skinAreas !== null) store.setMaskEye(null);
           else if (crop.session) crop.session.cancel();
           else if (panel === "export") store.closeExport();
           else if (view === "nodes" && graph.escape()) return true;

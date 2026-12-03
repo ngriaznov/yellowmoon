@@ -155,6 +155,8 @@ export interface OpenSummary {
   already_open: number;
   /** True when `cancel_open` stopped the call: `added` files were read before that and kept (`docs/26` H-10). The core always says; absent means false. */
   cancelled?: boolean;
+  /** What an album held that is not kept (`docs/35` §12): the sentence of a Reference Grade node of the test versions that was removed on reading. Absent when there is none. */
+  notice?: string | null;
 }
 
 /**
@@ -378,7 +380,6 @@ export type NodeKind =
   | "face_refinement"
   | "color_uniform"
   | "blur"
-  | "reference_grade"
   | "parallel"
   | "layer"
   | "splitter"
@@ -785,72 +786,6 @@ export interface BlurNode {
   masks: MaskSettings;
 }
 
-/** A point of a Reference Grade node's hue curve (`docs/34` section 4.1). */
-export interface HuePoint {
-  /** The hue in degrees on the LogC4 chroma-plane axis (0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta); any finite number is read modulo 360 and stored in [0, 360). */
-  hue_deg: number;
-  /** `hue_vs_hue`: the degrees the hue turns, -180 to 180. `hue_vs_sat`: the chroma multiplier, 0 to 8. */
-  value: number;
-}
-
-/** A Reference Grade node's two hue curves: periodic, at most 16 points each, an empty list is the identity (`docs/34` section 4.1). */
-export interface HueCurves {
-  hue_vs_hue: HuePoint[];
-  hue_vs_sat: HuePoint[];
-}
-
-/** One element's grade (`docs/34` section 4a.1). */
-export interface ElementValues {
-  /** Stops, -1 to 1. */
-  exposure_ev: number;
-  /** Degrees, within the element's cap (sky 40, vegetation 35, water 35, ground 30, built 25, skin 15). */
-  hue_deg: number;
-  /** A ratio, 0.5 to 1.6; 1 is unchanged. */
-  chroma: number;
-}
-
-/** The subject's grade: an exposure offset alone. */
-export interface SubjectValues {
-  /** Stops, -1 to 1. */
-  exposure_ev: number;
-}
-
-/** A Reference Grade node's element grades. */
-export interface Elements {
-  sky: ElementValues;
-  vegetation: ElementValues;
-  water: ElementValues;
-  ground: ElementValues;
-  built: ElementValues;
-  skin: ElementValues;
-  subject: SubjectValues;
-}
-
-/**
- * A Reference Grade node: fits its own grade to a reference picture (`docs/34`). It carries a corrector's trims and grade, two hue
- * curves, the element grades, a Strength and the Skin protection switch, and it writes every field. The reference is never stored.
- */
-export interface ReferenceGradeNode {
-  /** 2 to 2³¹ − 1; every numbered node shares the numbers. */
-  id: NodeId;
-  /** The card's name, 1 to 32 characters ("Match"). */
-  name: string;
-  /** A bypassed node passes its picture through. */
-  bypass: boolean;
-  pos: NodePos;
-  /** The person's trims; the fit does not write them. */
-  trim: NodeTrim;
-  /** A corrector's grade (Auto reads as a manual 0); the fit writes `curve` and `saturation`. */
-  grade: NodeGrade;
-  hue_curves: HueCurves;
-  elements: Elements;
-  /** 0 to 100, percent: how much of the fit is shown, with no re-fit (`docs/34` section 3.2). */
-  strength: number;
-  /** Whether the next fit keeps skin from drifting; changes no pixel by itself. */
-  skin_protection: boolean;
-  masks: MaskSettings;
-}
-
 /** How a Layer blends an input over the ones below it (`docs/25` section 3.3), computed in linear light. */
 export type BlendMode =
   | "normal"
@@ -907,7 +842,6 @@ export type NodeItem =
   | ({ kind: "face_refinement" } & FaceRefinementNode)
   | ({ kind: "color_uniform" } & ColorUniformNode)
   | ({ kind: "blur" } & BlurNode)
-  | ({ kind: "reference_grade" } & ReferenceGradeNode)
   | ({ kind: "parallel" } & ParallelNode)
   | ({ kind: "layer" } & LayerNode)
   | ({ kind: "splitter" } & SplitterNode)
@@ -1029,7 +963,7 @@ export interface NodePatch {
   print?: { paper?: string | null; exposure_ev?: number; lights?: Partial<PrintLights> };
   halation?: Partial<HalationSettings>;
   grain?: Partial<GrainSettings>;
-  /** A Film node's or a Reference Grade node's Strength, percent. */
+  /** A Film node's Strength, percent. */
   strength?: number;
   /** A Face Refinement node's "Same for all faces". */
   same_for_all?: boolean;
@@ -1060,12 +994,6 @@ export interface NodePatch {
   zoom?: Partial<BlurZoom>;
   /** A Blur node's Respect mask edges. */
   respect_mask_edges?: boolean;
-  /** A Reference Grade node's hue curves; a curve given replaces that curve, a curve left out stays. */
-  hue_curves?: Partial<HueCurves>;
-  /** A Reference Grade node's element grades, member by member; only the parts to change. */
-  elements?: { [K in keyof Elements]?: Partial<Elements[K]> };
-  /** A Reference Grade node's Skin protection. */
-  skin_protection?: boolean;
   /** A Layer's blend mode. */
   mode?: BlendMode;
   /** A Layer's opacity, 0 to 1. */
@@ -1557,6 +1485,8 @@ export interface PresetApplyReport {
   skipped: PhotoId[];
   /** The name of the preset's look when the library has none ("Warm evening uses the look Film warm, which isn't imported. Everything else was applied."); `null` otherwise. */
   missing_look: string | null;
+  /** The sentence of a Reference Grade node of the test versions that the preset held and that was removed on reading (`docs/35` §12); absent when there was none. */
+  notice?: string | null;
 }
 
 /** A name of an import that exists and was not replaced. */
@@ -1754,12 +1684,6 @@ export interface MaskView {
    * the photo, whatever `style` says. Left out, or `null`, is the node's mask as usual.
    */
   face?: number | null;
-  /**
-   * Show one element (`docs/34` §9.6): with `node` naming a Reference Grade node, the frame shows the soft mask of its element `element` (0 sky,
-   * 1 vegetation, 2 water, 3 ground, 4 built, 5 skin, 6 subject, as the settings number them), as `style` says. A number past the end, another kind of
-   * node, or a photo whose scene is not made yet leaves the photo. Left out, or `null`, is the node's mask as usual.
-   */
-  element?: number | null;
 }
 
 /**
@@ -1850,12 +1774,12 @@ export interface FaceState {
   message: string | null;
 }
 
-/** Where a held reference came from (`docs/34` §3.7): an image file the person chose, or another photo of the strip. */
+/** Where a held reference came from (`docs/35` §9): an image file the person chose, or another photo of the strip. */
 export type ReferenceKind = "file" | "photo";
 
 /**
- * What the Reference tab shows of a reference the core holds for a node, for the session (`docs/34` §9.5; the answer of `reference_choose_file` and
- * `reference_choose_photo`): a label ("harbour-dusk.jpg", "Photo 3 of 7"), the sentences of the notes (§9.3) and the address of a small PNG of it on the
+ * What the card shows of a reference the core holds for a node, for the session (`docs/35` §9; the answer of `reference_choose_file` and
+ * `reference_choose_photo`): a label ("harbour-dusk.jpg", "Photo 3 of 7"), the sentences of the notes (`docs/34` §9.3) and the address of a small PNG of it on the
  * `ym-frame` scheme. The picture itself never crosses the bridge, and nothing here is saved.
  */
 export interface ReferenceInfo {
@@ -1866,45 +1790,6 @@ export interface ReferenceInfo {
   notes: string[];
   grey: boolean;
   thumbnail: string;
-}
-
-/** How a fit ended: it wrote a fit, found the photo already close (and wrote the identity), or was cancelled (and wrote nothing). */
-export type FitStatus = "fitted" | "already_close" | "cancelled";
-
-/** One element's share of the photo as the last fit found it (`docs/34` §9.4a): `element` is `sky`, `vegetation`, `water`, `ground`, `built` or `skin`. */
-export interface ElementShare {
-  element: string;
-  share: number;
-}
-
-/**
- * What `fit_reference` answers (`docs/34` §9.5): how the fit ended, the notes (the fit's own, then the reference's), whether skin was found, the elements'
- * shares of the photo and the photo's settings as they are now, from which the page records the one undo step of the fit.
- */
-export interface FitReport {
-  photo_id: PhotoId;
-  node_id: number;
-  status: FitStatus;
-  notes: string[];
-  skin_found: boolean;
-  shares: ElementShare[];
-  settings: ResolvedSettings;
-}
-
-/** Which step a fit is at: finding what is in the two pictures, or a search. */
-export type FitStep = "scene" | "search";
-
-/**
- * `fit_progress` (addition, `docs/34` §9.3): where a Reference Grade fit is. `search` and `of` are 0 and 3 while the scene is made, then 1 to 3 of 3;
- * `fraction` is how far the fit is, 0 to 1, and never goes back.
- */
-export interface FitProgress {
-  photo_id: PhotoId;
-  node_id: number;
-  step: FitStep;
-  search: number;
-  of: number;
-  fraction: number;
 }
 
 /**
@@ -2492,8 +2377,6 @@ export interface ApiEvents {
   depth_state: DepthState;
   /** The face worker started or ended its work for a photo, and where the faces are (`docs/27` S-11b: the Face Refinement node says "Finding faces…"). */
   face_state: FaceState;
-  /** A Reference Grade fit is under way (`docs/34` §9.3): the page shows the step and the bar. */
-  fit_progress: FitProgress;
   /** The computer is short of memory and background work is paused (the sentence), or it is not any more (`null`). */
   memory_notice: MemoryNotice;
   /** One of the system's display options changed (Reduce Transparency, Reduce Motion, Increase Contrast; macOS only). */

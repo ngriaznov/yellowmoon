@@ -10,7 +10,6 @@ import { cardName, chipText } from "../../state/graphOps";
 import { isCardItem, nodeOf } from "../../state/settingsGraph";
 import type { CardItem } from "../../state/settingsGraph";
 import { BlurGlyph } from "./BlurGlyph";
-import { ReferenceGlyph } from "./ReferenceGlyph";
 import { Port } from "./Port";
 import { useGraphUi } from "./graphUi";
 
@@ -202,11 +201,6 @@ export function NodeCard({ data }: NodeProps) {
                 {node.kind === "blur" ? (
                   <Tip text="Blur" glyph="blur" className="ym-gnode__face">
                     <BlurGlyph />
-                  </Tip>
-                ) : null}
-                {node.kind === "reference_grade" ? (
-                  <Tip text="Reference Grade" glyph="reference" className="ym-gnode__face">
-                    <ReferenceGlyph />
                   </Tip>
                 ) : null}
                 {glyphs.ai ? (

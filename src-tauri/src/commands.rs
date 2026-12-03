@@ -18,7 +18,7 @@ use crate::system;
 use crate::wire::{
     self, AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoStatus, ChromaSample,
     ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar,
-    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState, FilmCatalogue, FitReport,
+    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState, FilmCatalogue,
     FocusPlaneResult, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
     LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind, MaskView, MenuState,
     NodeId, Num, OpenKind, Orientation, PasteReport, PhotoId, PixelSample, Preferences,
@@ -519,7 +519,7 @@ pub async fn face_state(
     run(&state, move |api| api.face_state(photo_id)).await
 }
 
-// --- Reference Grade (`docs/34` section 9.5) ----------------------------------------------------
+// --- References (`docs/35` section 9) -----------------------------------------------------------
 
 /// `reference_choose_file(photo_id, node_id)`: the system's open panel for a picture (JPEG, PNG or TIFF), then the file as the node's
 /// reference. `null` when the panel is cancelled. The file is only read; the core holds the reduced pictures for the session. A file
@@ -567,34 +567,7 @@ pub async fn reference_choose_photo(
     .await
 }
 
-/// `fit_reference(photo_id, node_id)`: fits the node to its reference and writes the result as one patch. It answers when the fit ends
-/// (several seconds); `fit_progress` events say where it is. A cancel answers `cancelled` with the settings unchanged.
-#[tauri::command]
-#[specta::specta]
-pub async fn fit_reference(
-    state: State<'_, AppState>,
-    photo_id: PhotoId,
-    node_id: u32,
-) -> Result<FitReport, AppError> {
-    run(&state, move |api| api.fit_reference(photo_id, node_id)).await
-}
-
-/// `cancel_fit(photo_id, node_id)`: stops the node's fit between candidates; the fit then answers `cancelled`.
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_fit(
-    state: State<'_, AppState>,
-    photo_id: PhotoId,
-    node_id: u32,
-) -> Result<(), AppError> {
-    run(&state, move |api| {
-        api.cancel_fit(photo_id, node_id);
-        Ok(())
-    })
-    .await
-}
-
-/// `clear_reference(photo_id, node_id)`: lets go of the node's reference. The node's numbers stay as they are.
+/// `clear_reference(photo_id, node_id)`: lets go of the node's reference.
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_reference(
@@ -1221,8 +1194,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             face_crop,
             reference_choose_file,
             reference_choose_photo,
-            fit_reference,
-            cancel_fit,
             clear_reference,
             lens_list,
             looks_list,
@@ -1298,7 +1269,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             wire::VisionState,
             wire::DepthState,
             wire::FaceState,
-            wire::FitProgress,
             wire::MemoryNotice,
             wire::DisplayOptions,
         ])

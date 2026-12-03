@@ -631,6 +631,7 @@ fn removing_the_last_photos_empties_the_session_and_undo_fills_it_again() {
             added: 2,
             already_open: 0,
             cancelled: false,
+            notice: None,
         })
     );
     h.api.close_session();
@@ -950,6 +951,7 @@ fn opening_files_reports_how_far_the_reading_has_got() {
             added: 0,
             already_open: 3,
             cancelled: false,
+            notice: None,
         })
     );
 }
@@ -964,6 +966,7 @@ fn opening_more_files_adds_to_the_session_and_says_what_was_new() {
             added: 2,
             already_open: 0,
             cancelled: false,
+            notice: None,
         })
     );
     let ids: Vec<_> = first.photos.iter().map(|p| p.id).collect();
@@ -980,6 +983,7 @@ fn opening_more_files_adds_to_the_session_and_says_what_was_new() {
             added: 0,
             already_open: 2,
             cancelled: false,
+            notice: None,
         })
     );
     assert_eq!(again.photos.len(), 2);
@@ -994,6 +998,7 @@ fn opening_more_files_adds_to_the_session_and_says_what_was_new() {
             added: 1,
             already_open: 2,
             cancelled: false,
+            notice: None,
         })
     );
     assert_eq!(
@@ -1501,7 +1506,6 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 row: None,
                 depth: false,
                 face: None,
-                element: None,
             }),
         )
         .expect("mask view");
@@ -1516,7 +1520,6 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
             row: None,
             depth: false,
             face: None,
-            element: None
         })
     );
     assert_eq!(on.mode, zoomed.mode);
@@ -1534,8 +1537,6 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 // Show depth travels with the view (`docs/23` section 9).
                 depth: true,
                 face: None,
-                // The element eye of a Reference Grade node travels with it too (`docs/34` section 9.6).
-                element: Some(4),
             }),
         )
         .expect("mask view");
@@ -1549,7 +1550,6 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
             row: Some(3),
             depth: true,
             face: None,
-            element: Some(4)
         })
     );
 
@@ -1582,7 +1582,6 @@ fn a_mask_view_belongs_to_its_photo() {
                 row: None,
                 depth: false,
                 face: None,
-                element: None,
             }),
         )
         .expect("mask view");
@@ -6866,7 +6865,6 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
         row: Some(0),
         depth: false,
         face: None,
-        element: None,
     };
     if mask_view.is_some() {
         h.api
@@ -6966,7 +6964,6 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
         row: Some(0),
         depth: false,
         face: None,
-        element: None,
     };
     for round in 0..rounds {
         h.api
@@ -7048,13 +7045,14 @@ fn churn_around_a_colour_uniform_node_leaves_the_preview_alive_on_the_device() {
     colour_uniform_churn(true, 25);
 }
 
-// --- Reference Grade (`docs/34` section 9.5, RG-12) -------------------------------------------
+// --- References (`docs/35` section 9, kept from RG-12) ----------------------------------------
 
-/// A photo's settings with a Reference Grade node 2 after Main.
+/// A photo's settings with a node 2 after Main: the code that holds a reference is generic over a node id, and a corrector
+/// stands in for the node that takes it (AG-04).
 fn with_reference_node(h: &Harness) -> PhotoId {
     let id = h.first();
     let patch: SettingsPatch = serde_json::from_value(json!({
-        "nodes": { "2": { "kind": "reference_grade", "name": "Match", "pos": [1.0, 0.0] } },
+        "nodes": { "2": { "kind": "corrector", "name": "Match", "pos": [1.0, 0.0] } },
         "links": [
             { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
             { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
@@ -7132,9 +7130,15 @@ fn a_reference_that_cannot_be_used_says_why_in_the_words_of_the_spec() {
         say("photo.heic", b"....ftypheic"),
         "Yellowmoon reads JPEG, PNG and TIFF pictures. Save this one as one of those, then choose it again."
     );
-    // A node that is not a Reference Grade node.
+    // A node the photo does not have.
     let path = write_reference_png(&h, "ok.png");
-    assert!(h.api.reference_choose_path(id, 1, &path, None).is_err());
+    assert_eq!(
+        h.api
+            .reference_choose_path(id, 9, &path, None)
+            .expect_err("no node 9")
+            .message,
+        "Node 9 is not in this photo."
+    );
 }
 
 #[test]
@@ -7161,100 +7165,4 @@ fn a_photo_of_the_strip_is_a_reference_but_not_the_photo_being_graded() {
         ("Photo 2 of 2", ReferenceKind::Photo)
     );
     assert_eq!(&served(&h, &info.thumbnail)[1..4], b"PNG");
-}
-
-#[test]
-fn a_fit_reports_its_steps_writes_one_patch_and_a_cancel_changes_nothing() {
-    let h = Harness::with_scene(ym_core::pipeline::SceneModel::fake_default());
-    h.open(2);
-    h.develop();
-    let id = with_reference_node(&h);
-    // Without a reference there is nothing to fit.
-    assert_eq!(
-        h.api
-            .fit_reference(id, 2)
-            .expect_err("no reference")
-            .message,
-        "Choose a reference first."
-    );
-    let path = write_reference_png(&h, "ref.png");
-    h.api
-        .reference_choose_path(id, 2, &path, None)
-        .expect("the reference");
-    let before = h.api.get_settings(id).expect("settings");
-
-    // A cancel, asked as soon as the fit says it began: the answer is `cancelled` and the settings are as they were.
-    let api = Arc::clone(&h.api);
-    let fit = std::thread::spawn(move || api.fit_reference(id, 2));
-    let began = h.events.wait_for(WAIT, |e| match e {
-        AppEvent::FitProgress(p) => Some(p.clone()),
-        _ => None,
-    });
-    let began = began.expect("a fit_progress event");
-    assert_eq!(
-        (began.photo_id, began.node_id, began.step),
-        (id, 2, FitStep::Scene)
-    );
-    h.api.cancel_fit(id, 2);
-    let cancelled = fit
-        .join()
-        .expect("the fit thread")
-        .expect("a cancel is an answer");
-    assert_eq!(cancelled.status, crate::wire::FitStatus::Cancelled);
-    assert!(cancelled.shares.is_empty());
-    assert_eq!(
-        cancelled.settings.settings, before.settings,
-        "a cancel changes nothing"
-    );
-
-    // Again, to the end: one patch of the node's fitted fields, the six shares and the settings as they are now.
-    let report = h.api.fit_reference(id, 2).expect("the fit");
-    assert!(matches!(
-        report.status,
-        crate::wire::FitStatus::Fitted | crate::wire::FitStatus::AlreadyClose
-    ));
-    assert_eq!(report.shares.len(), 6);
-    assert_eq!(report.shares[0].element, "sky");
-    assert_eq!(report.settings, h.api.get_settings(id).expect("settings"));
-    let steps: Vec<FitProgress> = h
-        .events
-        .events()
-        .into_iter()
-        .filter_map(|e| match e {
-            AppEvent::FitProgress(p) => Some(p),
-            _ => None,
-        })
-        .collect();
-    assert!(steps.iter().any(|p| p.step == FitStep::Search && p.of == 3));
-    // The bar never goes back within a fit: from the last scene event on, which began the second fit.
-    let from = steps
-        .iter()
-        .rposition(|p| p.step == FitStep::Scene)
-        .expect("a scene event");
-    let fractions: Vec<f64> = steps[from..].iter().map(|p| p.fraction.0).collect();
-    assert!(fractions.windows(2).all(|w| w[0] <= w[1]), "{fractions:?}");
-}
-
-#[test]
-fn a_fit_that_ends_leaves_the_entry_of_a_newer_fit_of_the_same_node_so_it_can_still_be_cancelled() {
-    let registry = FitRegistry::default();
-    let (first, second) = (CancelToken::new(), CancelToken::new());
-    let one = registry.start(4, 2, &first);
-    let two = registry.start(4, 2, &second);
-    assert_ne!(one, two);
-    // The first fit ends: it takes out its own entry, which the second has replaced, so nothing is removed.
-    registry.finish(4, 2, one);
-    registry.cancel(4, 2);
-    assert!(second.is_cancelled() && !first.is_cancelled());
-    // The second ends: now the node has none, and a cancel is nothing.
-    registry.finish(4, 2, two);
-    let third = CancelToken::new();
-    registry.cancel(4, 2);
-    assert!(!third.is_cancelled());
-    // A different node is its own.
-    let other = CancelToken::new();
-    let id = registry.start(4, 3, &other);
-    registry.cancel(4, 2);
-    assert!(!other.is_cancelled());
-    registry.finish(4, 3, id);
 }

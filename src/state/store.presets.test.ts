@@ -113,6 +113,15 @@ describe("applying a preset", () => {
     expect(seen).toEqual(["start Warm evening", "end Warm evening", "start Cool morning", "end Cool morning"]);
   });
 
+  it("adds the sentence of a Reference Grade node of a test version that the preset held, removed when it was read (`docs/35` §12)", async () => {
+    const { api, store } = await onPhotos();
+    const real = api.presetApply.bind(api);
+    const NOTICE = "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again.";
+    vi.spyOn(api, "presetApply").mockImplementation(async (...args) => ({ ...(await real(...args)), notice: NOTICE }));
+    await store.applyPreset("Warm evening");
+    expect(store.getState().notice).toBe(`Applied Warm evening to ${store.currentPhoto()!.file_name.replace(/\.ARW$/i, "")}. ${NOTICE}`);
+  });
+
   it("gives each photo its own undo step", async () => {
     const { api, store } = await onPhotos();
     const ids = photoIds(store);

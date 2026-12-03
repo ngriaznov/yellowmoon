@@ -9,6 +9,11 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Removed
+
+- The numeric **Reference Grade** of the 0.2.5 betas: the node with a fit, two hue curves and a grade for each of seven parts of the photo, its **Reference**, **Hue** and **Elements** tabs, the **Add node › Reference Grade** entry and `ym render --reference` (with `--reference-strength`, `--no-skin-protection` and `--reference-node`). A new Reference Grade, built by a coding agent you already use, replaces it in a later version (`docs/35`). The segmenter that finds the sky, the foliage and the rest stays, and so does the way to choose a reference picture.
+- A photo, album, preset or settings file made with the betas' Reference Grade still opens: the node is taken out, the photo renders as if it were bypassed, and the app (or `ym`, as a warning) says "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+
 ## [0.2.5-beta.2] - 2026-11-28
 
 A second pre-release (a beta) of 0.2.5 for testing. It adds the **Reference Grade** node, and it has everything of 0.2.5-beta.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.17.0 (0.2.5-beta.1 had 0.16.1): a photo without a Reference Grade node comes out with the same pixels as in 0.2.5-beta.1. A settings file, preset or album that has a Reference Grade node needs this version: an older build refuses it.

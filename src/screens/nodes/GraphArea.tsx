@@ -31,7 +31,7 @@ export interface GraphAreaProps extends PhotoSwitcherProps {
   /** The toolbar's Show mask: the same as M. */
   onToggleMask?: () => void;
   /**
-   * The strip is a chooser for a Reference Grade node's reference (`docs/34` §9.2): the filmstrip takes the canvas's place (the owner's answer at RG-H2) and
+   * The strip is a chooser for a node's reference (`docs/35` §9, kept from `docs/34` §9.2): the filmstrip takes the canvas's place and
    * the toolbar is dimmed and inert, as while Crop shows. `photos` are the strip's, with the photos that cannot be chosen marked `off`; `onChoose` takes the one clicked.
    */
   chooser?: { photos: readonly FilmstripPhoto[]; currentId: number | string | null; onChoose: (id: number | string) => void };
@@ -73,7 +73,6 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           onAddFaceRefinement={settings ? graph.addFaceRefinement : undefined}
           onAddColorUniform={settings ? graph.addColorUniform : undefined}
           onAddBlur={settings ? graph.addBlur : undefined}
-          onAddReferenceGrade={settings ? graph.addReferenceGrade : undefined}
           onAddParallel={settings ? graph.addParallel : undefined}
           onAddLayer={settings ? graph.addLayer : undefined}
           onAddTrio={settings ? graph.addTrio : undefined}
@@ -113,7 +112,6 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           currentId={chooser.currentId}
           onSelect={chooser.onChoose}
           caption={`Choose a reference · ${Math.max(1, chooser.photos.findIndex((p) => p.id === chooser.currentId) + 1)} of ${chooser.photos.length}`}
-          tab="reference"
         />
       ) : null}
       <div className="ym-graph__canvas" data-graph data-selected-node={String(selected)} hidden={chooser !== undefined || undefined}>

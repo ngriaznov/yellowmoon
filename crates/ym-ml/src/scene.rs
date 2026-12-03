@@ -45,7 +45,7 @@ pub const SKIN: u8 = 1 << 5;
 /// Bit of `subject`.
 pub const SUBJECT: u8 = 1 << 6;
 
-/// The names of the seven elements, in bit order (the order of `ElementGrade`s in `ym_color::hue`).
+/// The names of the seven elements, in bit order (the order `ym_color::mask_element` uses).
 pub const ELEMENT_NAMES: [&str; ELEMENT_COUNT] = [
     "sky",
     "vegetation",

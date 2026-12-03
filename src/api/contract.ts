@@ -67,9 +67,6 @@ export type FromCore = AllTrue<{
   faceBox: Assignable<B.FaceBox, T.FaceBox>;
   faceState: Assignable<B.FaceState, T.FaceState>;
   referenceInfo: Assignable<B.ReferenceInfo, T.ReferenceInfo>;
-  fitReport: Assignable<B.FitReport, T.FitReport>;
-  elementShare: Assignable<B.ElementShare, T.ElementShare>;
-  fitProgress: Assignable<B.FitProgress, T.FitProgress>;
   memoryNotice: Assignable<B.MemoryNotice, T.MemoryNotice>;
   displayOptions: Assignable<B.DisplayOptions, T.DisplayOptions>;
   depthFar: Assignable<B.DepthFar, T.DepthFar>;
@@ -120,12 +117,6 @@ export type Both = AllTrue<{
   blurMotion: Same<T.BlurMotion, B.BlurMotion>;
   blurZoom: Same<T.BlurZoom, B.BlurZoom>;
   blurNode: Same<T.BlurNode, B.BlurNode>;
-  huePoint: Same<T.HuePoint, B.HuePoint>;
-  hueCurves: Same<T.HueCurves, B.HueCurves>;
-  elementValues: Same<T.ElementValues, B.ElementValues>;
-  subjectValues: Same<T.SubjectValues, B.SubjectValues>;
-  elements: Same<T.Elements, B.Elements>;
-  referenceGradeNode: Same<T.ReferenceGradeNode, B.ReferenceGradeNode>;
   colorWarpPin: Same<T.ColorWarpPin, B.ColorWarpPin>;
   lensKind: Same<T.LensKind, B.LensKind>;
   lensSettings: Same<T.LensSettings, B.LensSettings>;
@@ -137,8 +128,6 @@ export type Both = AllTrue<{
   focusReason: Same<T.FocusReason, B.FocusReason>;
   facePhase: Same<T.FacePhase, B.FacePhase>;
   referenceKind: Same<T.ReferenceKind, B.ReferenceKind>;
-  fitStatus: Same<T.FitStatus, B.FitStatus>;
-  fitStep: Same<T.FitStep, B.FitStep>;
   maskFindPrompt: Same<T.MaskFindPrompt, B.MaskFindPrompt>;
   mapFrom: Same<T.MapFrom, B.MapFrom>;
   chromaTap: Same<T.ChromaTap, B.ChromaTap>;

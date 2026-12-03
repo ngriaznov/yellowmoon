@@ -1,18 +1,16 @@
 /**
- * The Reference Grade commands on the mock API (`docs/34` §9.5): a stand-in reference held per node, the errors and notes a file name asks for, a fixed fit with
- * `fit_progress` events, Cancel that changes nothing, and the rules of the core the page relies on (the node must be a Reference Grade node, the photo cannot be
- * its own reference). The contract with the shell is `api.test.ts` and the Rust `bindings` test.
+ * The reference commands on the mock API (`docs/35` §9, kept from `docs/34` §9.5): a stand-in reference held per node, the errors and notes a file name asks
+ * for, and the rules of the core the page relies on (the node must be in the photo, the photo cannot be its own reference). The code is generic over a node
+ * id, so a corrector stands in for the node that takes the reference (AG-04). The contract with the shell is `api.test.ts` and the Rust `bindings` test.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi } from "./api.mock";
 import type { MockApi } from "./api.mock";
-import type { AppError, FitProgress, NodeLink, ReferenceGradeNode, SettingsPatch } from "./api/types";
-import { nodeOf } from "./state/settingsGraph";
-import type { ReferenceGradeItem } from "./state/settingsGraph";
+import type { AppError, NodeLink, SettingsPatch } from "./api/types";
 
 const ARW = ["~/Pictures/Lisbon/DSC04201.ARW", "~/Pictures/Lisbon/DSC04202.ARW", "~/Pictures/Lisbon/DSC04203.ARW"];
 const picture = (from: number | "input", to: number | "output"): NodeLink => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
-const ADD: SettingsPatch = { nodes: { "2": { kind: "reference_grade", name: "Match", pos: [1, 0] } }, links: [picture("input", 1), picture(1, 2), picture(2, "output")] };
+const ADD: SettingsPatch = { nodes: { "2": { kind: "corrector", name: "Match", pos: [1, 0] } }, links: [picture("input", 1), picture(1, 2), picture(2, "output")] };
 
 let api: MockApi;
 beforeEach(async () => {
@@ -35,7 +33,6 @@ const rejection = async (promise: Promise<unknown>): Promise<AppError> => {
   }
   throw new Error("expected a rejection");
 };
-const node = async (): Promise<ReferenceGradeItem> => nodeOf((await api.getSettings(1)).settings, 2) as ReferenceGradeItem;
 
 describe("choosing a reference", () => {
   it("holds a file for the node and answers its label, notes and a picture; the settings do not name it", async () => {
@@ -69,91 +66,21 @@ describe("choosing a reference", () => {
     expect(await rejection(api.referenceChooseFile(1, 2))).toEqual({ scope: "render", message });
   });
 
-  it("refuses a node that is not a Reference Grade node", async () => {
-    expect((await rejection(api.referenceChooseFile(1, 1))).message).toBe("Node 1 is not a Reference Grade node.");
+  it("refuses a node the photo does not have", async () => {
+    expect((await rejection(api.referenceChooseFile(1, 9))).message).toBe("Node 9 is not in this photo.");
+    expect((await rejection(api.referenceChoosePhoto(1, 9, 2, "Photo 2 of 3"))).message).toBe("Node 9 is not in this photo.");
   });
 
-  it("takes a photo of the strip but not the photo itself, and not one that is not ready", async () => {
+  it("takes a photo of the strip but not the photo itself", async () => {
     expect(await api.referenceChoosePhoto(1, 2, 2, "Photo 2 of 3")).toMatchObject({ label: "Photo 2 of 3", source: "photo" });
     expect(await rejection(api.referenceChoosePhoto(1, 2, 1, "Photo 1 of 3"))).toEqual({ scope: "render", message: "That's the photo you're grading. Choose another." });
   });
-});
 
-describe("the fit", () => {
-  it("needs a reference", async () => {
-    expect((await rejection(api.fitReference(1, 2))).message).toBe("Choose a reference first.");
-  });
-
-  it("reports its steps, then writes the fixed fit as one patch of the node's fitted fields and answers the settings and the shares", async () => {
+  it("lets go of a reference: the node's settings are not touched", async () => {
+    api.queueChoice("reference", "~/Pictures/harbour-dusk.jpg");
     await api.referenceChooseFile(1, 2);
-    const steps: FitProgress[] = [];
-    api.on("fit_progress", (e) => steps.push(e));
-    const before = await node();
-    const running = api.fitReference(1, 2);
-    await vi.advanceTimersByTimeAsync(10_000);
-    const report = await running;
-    expect(steps.map((s) => [s.step, s.search])).toEqual([["scene", 0], ["search", 1], ["search", 2], ["search", 3]]);
-    expect(steps.every((s) => s.photo_id === 1 && s.node_id === 2 && s.of === 3)).toBe(true);
-    expect(steps.map((s) => s.fraction)).toEqual([...steps.map((s) => s.fraction)].sort((a, b) => a - b));
-    expect(report.status).toBe("fitted");
-    expect(report.shares.map((s) => s.element)).toEqual(["sky", "vegetation", "water", "ground", "built", "skin"]);
-    expect(report.shares.find((s) => s.element === "water")!.share).toBeLessThan(0.02);
-    const after = nodeOf(report.settings.settings, 2) as ReferenceGradeItem;
-    expect(after.hue_curves.hue_vs_hue).toHaveLength(6);
-    expect(after.hue_curves.hue_vs_sat).toHaveLength(6);
-    expect(after.elements.water).toEqual({ exposure_ev: 0, hue_deg: 0, chroma: 1 });
-    expect(after.grade.saturation).toEqual({ kind: "manual", value: -12 });
-    // What the fit does not write stays: the name, Strength, Skin protection, the trim and the masks.
-    expect([after.name, after.strength, after.skin_protection, after.trim, after.masks]).toEqual([before.name, before.strength, before.skin_protection, before.trim, before.masks]);
-    expect((await api.getSettings(1)).settings).toEqual(report.settings.settings);
-  });
-
-  it("is the same fit every time, whatever the reference", async () => {
-    await api.referenceChooseFile(1, 2);
-    const first = api.fitReference(1, 2);
-    await vi.advanceTimersByTimeAsync(10_000);
-    const one = (nodeOf((await first).settings.settings, 2) as ReferenceGradeNode).elements;
-    api.queueChoice("reference", "~/Pictures/other.png");
-    await api.referenceChooseFile(1, 2);
-    const second = api.fitReference(1, 2);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect((nodeOf((await second).settings.settings, 2) as ReferenceGradeNode).elements).toEqual(one);
-  });
-
-  it("a cancel answers cancelled and changes nothing", async () => {
-    await api.referenceChooseFile(1, 2);
-    const before = JSON.stringify((await api.getSettings(1)).settings);
-    const running = api.fitReference(1, 2);
-    await vi.advanceTimersByTimeAsync(500);
-    await api.cancelFit(1, 2);
-    const report = await running;
-    expect(report.status).toBe("cancelled");
-    expect(report.shares).toEqual([]);
-    expect(JSON.stringify(report.settings.settings)).toBe(before);
-    expect(JSON.stringify((await api.getSettings(1)).settings)).toBe(before);
-    // A cancel with no fit is nothing.
-    await expect(api.cancelFit(1, 2)).resolves.toBeUndefined();
-  });
-
-  it("clear_reference lets go of the reference, so a fit needs a new one", async () => {
-    await api.referenceChooseFile(1, 2);
+    const before = await api.getSettings(1);
     await api.clearReference(1, 2);
-    expect((await rejection(api.fitReference(1, 2))).message).toBe("Choose a reference first.");
-  });
-
-  it("an error of the next fit can be injected, as for every command", async () => {
-    await api.referenceChooseFile(1, 2);
-    api.failNext("fitReference", { scope: "render", message: "The grade couldn't be fitted. Try another reference." });
-    expect((await rejection(api.fitReference(1, 2))).message).toBe("The grade couldn't be fitted. Try another reference.");
-  });
-});
-
-describe("the node in the resolved settings (resolvedGraded)", () => {
-  it("has an entry in values.nodes with its trim and grade, as Colour Uniform has", async () => {
-    const rs = await api.getSettings(1);
-    expect(rs.values.nodes.map((n) => n.id)).toContain(2);
-    const entry = rs.values.nodes.find((n) => n.id === 2)!;
-    expect(entry.trim).toEqual({ exposure_ev: 0, temperature: 0, tint: 0 });
-    expect(entry.grade.saturation).toBe(0);
+    expect(await api.getSettings(1)).toEqual(before);
   });
 });

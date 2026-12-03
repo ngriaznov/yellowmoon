@@ -347,7 +347,7 @@ pub struct SessionChange {
 }
 
 /// What one `open_paths` or `open_dialog` call did to the session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct OpenSummary {
     /// ARW files added to the filmstrip.
     pub added: u32,
@@ -355,6 +355,10 @@ pub struct OpenSummary {
     pub already_open: u32,
     /// True when `cancel_open` stopped the call: `added` files were read before that and kept.
     pub cancelled: bool,
+    /// What an album held that is not kept (`docs/35` section 12): the sentence of a Reference Grade node of the test versions that was
+    /// removed on reading. `null` when there is nothing to say.
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -841,8 +845,6 @@ pub enum NodeKind {
     ColorUniform,
     /// A Blur node (`docs/33`).
     Blur,
-    /// A Reference Grade node (`docs/34`).
-    ReferenceGrade,
     /// A Parallel mixer (`docs/25`).
     Parallel,
     /// A Layer mixer (`docs/25`).
@@ -1560,89 +1562,6 @@ pub struct BlurNode {
     pub masks: MaskSettings,
 }
 
-/// A point of a Reference Grade node's hue curve (`docs/34` section 4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-pub struct HuePoint {
-    /// The hue in degrees on the LogC4 chroma-plane axis; any number, read modulo 360.
-    pub hue_deg: Num,
-    /// `hue_vs_hue`: degrees the hue turns, -180 to 180. `hue_vs_sat`: the chroma multiplier, 0 to 8.
-    pub value: Num,
-}
-
-/// A Reference Grade node's two hue curves. An empty list is the identity; at most 16 points each.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct HueCurves {
-    /// Degrees the hue turns at each hue.
-    pub hue_vs_hue: Vec<HuePoint>,
-    /// The chroma multiplier at each hue.
-    pub hue_vs_sat: Vec<HuePoint>,
-}
-
-/// One element's grade (`docs/34` section 4a.1).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-pub struct ElementValues {
-    /// The exposure offset in stops, -1 to 1.
-    pub exposure_ev: Num,
-    /// The hue turn in degrees, within the element's cap (40, 35, 35, 30, 25, 15).
-    pub hue_deg: Num,
-    /// The chroma ratio, 0.5 to 1.6.
-    pub chroma: Num,
-}
-
-/// The subject's grade: an exposure offset alone.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-pub struct SubjectValues {
-    /// The exposure offset in stops, -1 to 1.
-    pub exposure_ev: Num,
-}
-
-/// A Reference Grade node's element grades.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-pub struct Elements {
-    /// The sky.
-    pub sky: ElementValues,
-    /// Trees, grass, flowers, plants.
-    pub vegetation: ElementValues,
-    /// Sea, river, other water.
-    pub water: ElementValues,
-    /// Sand, earth, road, rock, mountain, snow.
-    pub ground: ElementValues,
-    /// Buildings, walls, roofs and the surfaces of interiors.
-    pub built: ElementValues,
-    /// The skin of people.
-    pub skin: ElementValues,
-    /// The person, or the main object.
-    pub subject: SubjectValues,
-}
-
-/// A Reference Grade node: fits its own grade to a reference picture (`docs/34`). It carries a corrector's trims and grade, two
-/// hue curves and the element grades, a Strength and the Skin protection switch. It writes every field.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct ReferenceGradeNode {
-    /// 2 to 2147483647 (every numbered node shares the numbers).
-    pub id: NodeId,
-    /// The card's name, 1 to 32 characters.
-    pub name: String,
-    /// A bypassed node passes its picture through.
-    pub bypass: bool,
-    /// The card's place on the canvas, in grid units.
-    pub pos: [Num; 2],
-    /// The person's trims.
-    pub trim: NodeTrim,
-    /// The corrector's grade; a fit writes its curves and saturation.
-    pub grade: NodeGrade,
-    /// The hue curves.
-    pub hue_curves: HueCurves,
-    /// The element grades.
-    pub elements: Elements,
-    /// 0 to 100, in percent.
-    pub strength: Num,
-    /// Whether the next fit keeps skin from drifting.
-    pub skin_protection: bool,
-    /// The masks: they limit where the whole node acts.
-    pub masks: MaskSettings,
-}
-
 /// How a Layer blends an input over the ones below it (`docs/25` section 3.3), in linear light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -1733,8 +1652,6 @@ pub enum NodeItem {
     ColorUniform(ColorUniformNode),
     /// A Blur node.
     Blur(BlurNode),
-    /// A Reference Grade node.
-    ReferenceGrade(ReferenceGradeNode),
     /// A Parallel mixer.
     Parallel(ParallelNode),
     /// A Layer mixer.
@@ -2051,70 +1968,6 @@ pub struct UniformAmountsPatch {
     pub lightness: Option<Num>,
 }
 
-/// A Reference Grade node's `hue_curves` to change: a curve given replaces that curve. Serialising leaves absent fields out (see
-/// [`NodePatch`]).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub struct HueCurvesPatch {
-    /// The new `hue_vs_hue` curve.
-    #[serde(default)]
-    pub hue_vs_hue: Option<Vec<HuePoint>>,
-    /// The new `hue_vs_sat` curve.
-    #[serde(default)]
-    pub hue_vs_sat: Option<Vec<HuePoint>>,
-}
-
-/// One element's values to change. Serialising leaves absent fields out (see [`NodePatch`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub struct ElementPatch {
-    /// New exposure offset, stops.
-    #[serde(default)]
-    pub exposure_ev: Option<Num>,
-    /// New hue turn, degrees.
-    #[serde(default)]
-    pub hue_deg: Option<Num>,
-    /// New chroma ratio.
-    #[serde(default)]
-    pub chroma: Option<Num>,
-}
-
-/// The subject's values to change. Serialising leaves absent fields out (see [`NodePatch`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub struct SubjectPatch {
-    /// New exposure offset, stops.
-    #[serde(default)]
-    pub exposure_ev: Option<Num>,
-}
-
-/// A Reference Grade node's `elements` to change, member by member. Serialising leaves absent fields out (see [`NodePatch`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub struct ElementsPatch {
-    /// The sky.
-    #[serde(default)]
-    pub sky: Option<ElementPatch>,
-    /// Vegetation.
-    #[serde(default)]
-    pub vegetation: Option<ElementPatch>,
-    /// Water.
-    #[serde(default)]
-    pub water: Option<ElementPatch>,
-    /// Ground.
-    #[serde(default)]
-    pub ground: Option<ElementPatch>,
-    /// Built surfaces.
-    #[serde(default)]
-    pub built: Option<ElementPatch>,
-    /// Skin.
-    #[serde(default)]
-    pub skin: Option<ElementPatch>,
-    /// The subject.
-    #[serde(default)]
-    pub subject: Option<SubjectPatch>,
-}
-
 /// A Blur node's `soft` group to change. Serialising leaves absent fields out (see [`NodePatch`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
@@ -2291,19 +2144,6 @@ serialize_present!(
 );
 serialize_present!(UniformAmountsPatch, hue, saturation, lightness);
 serialize_present!(BlurSoftPatch, radius);
-serialize_present!(HueCurvesPatch, hue_vs_hue, hue_vs_sat);
-serialize_present!(ElementPatch, exposure_ev, hue_deg, chroma);
-serialize_present!(SubjectPatch, exposure_ev);
-serialize_present!(
-    ElementsPatch,
-    sky,
-    vegetation,
-    water,
-    ground,
-    built,
-    skin,
-    subject
-);
 serialize_present!(BlurMotionPatch, length, angle_deg);
 serialize_present!(BlurZoomPatch, amount, center);
 serialize_present!(PrintPatch, paper, exposure_ev, lights);
@@ -2592,7 +2432,7 @@ pub struct NodePatch {
     /// A Film node's grain to change.
     #[serde(default)]
     pub grain: Option<GrainPatch>,
-    /// New Strength of a Film node or a Reference Grade node, percent.
+    /// New Strength of a Film node, percent.
     #[serde(default)]
     pub strength: Option<Num>,
     /// A Face Refinement node's "Same for all faces" on or off.
@@ -2629,15 +2469,6 @@ pub struct NodePatch {
     /// A Blur node's Respect mask edges, on or off.
     #[serde(default)]
     pub respect_mask_edges: Option<bool>,
-    /// A Reference Grade node's hue curves to change; a curve given replaces that curve.
-    #[serde(default)]
-    pub hue_curves: Option<HueCurvesPatch>,
-    /// A Reference Grade node's element grades to change, member by member.
-    #[serde(default)]
-    pub elements: Option<ElementsPatch>,
-    /// A Reference Grade node's Skin protection, on or off.
-    #[serde(default)]
-    pub skin_protection: Option<bool>,
     /// A Layer's new blend mode.
     #[serde(default)]
     pub mode: Option<BlendMode>,
@@ -2695,9 +2526,6 @@ impl Serialize for NodePatch {
             motion,
             zoom,
             respect_mask_edges,
-            hue_curves,
-            elements,
-            skin_protection,
         );
         if let Some(v) = &self.blur_type {
             map.serialize_entry("type", v)?;
@@ -3502,6 +3330,10 @@ pub struct PresetApplyReport {
     pub skipped: Vec<PhotoId>,
     /// The name of the preset's look when the library has none.
     pub missing_look: Option<String>,
+    /// The sentence of a Reference Grade node of the test versions that the preset's file held and that was removed on reading
+    /// (`docs/35` section 12). `null` when the preset had none.
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 /// A name of an import that exists and was not replaced (`ImportExists` of `types.ts`).
@@ -3953,11 +3785,6 @@ pub struct MaskView {
     /// Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says.
     #[serde(default)]
     pub face: Option<u32>,
-    /// Show one element (`docs/34` section 9.6): with `node` naming a Reference Grade node, the frame shows the soft mask of its element
-    /// `element` (0 sky, 1 vegetation, 2 water, 3 ground, 4 built, 5 skin, 6 subject, as the settings number them), as `style` says.
-    /// A number past the end, another kind of node, or a photo whose scene is not made yet leaves the photo.
-    #[serde(default)]
-    pub element: Option<u32>,
 }
 
 /// A kind of mask row (`docs/23` section 3.3), as the row's `kind` is written: what `mask_kinds` lists and the Add
@@ -4141,7 +3968,7 @@ pub struct FaceState {
     pub message: Option<String>,
 }
 
-/// Where a held reference came from (`docs/34` section 3.7): a file the person chose, or a photo of the strip.
+/// Where a held reference came from (`docs/35` section 9): a file the person chose, or a photo of the strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceKind {
@@ -4151,13 +3978,13 @@ pub enum ReferenceKind {
     Photo,
 }
 
-/// What the Reference tab shows of a reference the core holds for a node, for the session (`docs/34` section 9.5): a label, the
-/// notes of section 9.3 and a thumbnail on the `ym-frame` scheme. The picture itself never crosses the bridge.
+/// What the card shows of a reference the core holds for a node, for the session (`docs/35` section 9): a label, the
+/// notes and a thumbnail on the `ym-frame` scheme. The picture itself never crosses the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ReferenceInfo {
     /// The photo whose node holds it.
     pub photo_id: PhotoId,
-    /// The Reference Grade node.
+    /// The node.
     pub node_id: u32,
     /// The name shown under the thumbnail: the file's name, or "Photo 3 of 7".
     pub label: String,
@@ -4169,77 +3996,6 @@ pub struct ReferenceInfo {
     pub grey: bool,
     /// The address of a PNG of the reference (at most 256 px wide), on the `ym-frame` scheme.
     pub thumbnail: String,
-}
-
-/// How a fit ended (`fit_reference`): it wrote a fit, found the photo already close (and wrote the identity), or was cancelled (and
-/// wrote nothing).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum FitStatus {
-    /// The node holds a fit.
-    Fitted,
-    /// The photo is already close to the reference; the fitted fields are the identity.
-    AlreadyClose,
-    /// The person pressed Cancel. Nothing was changed.
-    Cancelled,
-}
-
-/// One element's share of the photo, as the last fit found it (`docs/34` section 9.4a).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct ElementShare {
-    /// `sky`, `vegetation`, `water`, `ground`, `built` or `skin`.
-    pub element: String,
-    /// Its share of the photo, 0 to 1.
-    pub share: Num,
-}
-
-/// What `fit_reference` answers (`docs/34` section 9.5): how the fit ended, the notes, the elements' shares and, when it wrote a fit,
-/// the photo's settings as they are now (the page records the one undo step from them).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct FitReport {
-    /// The photo.
-    pub photo_id: PhotoId,
-    /// The node.
-    pub node_id: u32,
-    /// How the fit ended.
-    pub status: FitStatus,
-    /// The fit's notes, then the reference's own ("No skin was found, so Skin protection did nothing.").
-    pub notes: Vec<String>,
-    /// Whether skin was found in the photo.
-    pub skin_found: bool,
-    /// The six elements' shares of the photo; empty when the fit was cancelled.
-    pub shares: Vec<ElementShare>,
-    /// The photo's settings after the fit (unchanged after a cancel).
-    pub settings: ResolvedSettings,
-}
-
-/// Which step a fit is at (`fit_progress`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum FitStep {
-    /// Finding what is in the two pictures.
-    Scene,
-    /// Searching: `search` of `of`.
-    Search,
-}
-
-/// `fit_progress { photo_id, node_id, step, search, of, fraction }` (addition, `docs/34` section 9.3): where a fit is. `search` and `of`
-/// are 0 and 3 for the scene step, 1 to 3 and 3 for a search; `fraction` is how far the fit is, 0 to 1, and never goes back.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, Event)]
-#[tauri_specta(event_name = "fit_progress")]
-pub struct FitProgress {
-    /// The photo.
-    pub photo_id: PhotoId,
-    /// The node.
-    pub node_id: u32,
-    /// The step.
-    pub step: FitStep,
-    /// The search, 1 to 3; 0 while the scene is made.
-    pub search: u32,
-    /// The number of searches (3).
-    pub of: u32,
-    /// How far the fit is, 0 to 1.
-    pub fraction: Num,
 }
 
 /// `memory_notice { message }` (addition, `docs/26` H-14): the computer is short of memory. `message` is the sentence the error bar shows

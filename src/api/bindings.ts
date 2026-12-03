@@ -118,12 +118,6 @@ export const commands = {
 	depth?: boolean,
 	/**  Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says. */
 	face?: number | null,
-	/**
-	 *  Show one element (`docs/34` section 9.6): with `node` naming a Reference Grade node, the frame shows the soft mask of its element
-	 *  `element` (0 sky, 1 vegetation, 2 water, 3 ground, 4 built, 5 skin, 6 subject, as the settings number them), as `style` says.
-	 *  A number past the end, another kind of node, or a photo whose scene is not made yet leaves the photo.
-	 */
-	element?: number | null,
 } | null) => __TAURI_INVOKE<null>("viewport_set_mode", { mode, maskView }),
 	/**  `set_before(before)`: the photo before the look and the display transform. */
 	setBefore: (before: boolean) => __TAURI_INVOKE<null>("set_before", { before }),
@@ -215,7 +209,7 @@ export const commands = {
 	referenceChooseFile: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<{
 	/**  The photo whose node holds it. */
 	photo_id: PhotoId,
-	/**  The Reference Grade node. */
+	/**  The node. */
 	node_id: number,
 	/**  The name shown under the thumbnail: the file's name, or "Photo 3 of 7". */
 	label: string,
@@ -233,14 +227,7 @@ export const commands = {
 	 *  its own settings. `label` is what the card says under the thumbnail ("Photo 3 of 7").
 	 */
 	referenceChoosePhoto: (photoId: PhotoId, nodeId: number, otherId: PhotoId, label: string) => __TAURI_INVOKE<ReferenceInfo>("reference_choose_photo", { photoId, nodeId, otherId, label }),
-	/**
-	 *  `fit_reference(photo_id, node_id)`: fits the node to its reference and writes the result as one patch. It answers when the fit ends
-	 *  (several seconds); `fit_progress` events say where it is. A cancel answers `cancelled` with the settings unchanged.
-	 */
-	fitReference: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<FitReport>("fit_reference", { photoId, nodeId }),
-	/**  `cancel_fit(photo_id, node_id)`: stops the node's fit between candidates; the fit then answers `cancelled`. */
-	cancelFit: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<null>("cancel_fit", { photoId, nodeId }),
-	/**  `clear_reference(photo_id, node_id)`: lets go of the node's reference. The node's numbers stay as they are. */
+	/**  `clear_reference(photo_id, node_id)`: lets go of the node's reference. */
 	clearReference: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<null>("clear_reference", { photoId, nodeId }),
 	/**
 	 *  `lens_list()`: the lenses of the Lens card's menu, in menu order, with their names, lines and
@@ -447,7 +434,6 @@ export const events = {
 	exportBusy: makeEvent<ExportBusy>("export_busy"),
 	exportProgress: makeEvent<ExportProgress>("export_progress"),
 	faceState: makeEvent<FaceState>("face_state"),
-	fitProgress: makeEvent<FitProgress>("fit_progress"),
 	looksChanged: makeEvent<LooksChanged>("looks_changed"),
 	looksImportProgress: makeEvent<LooksImportProgress>("looks_import_progress"),
 	memoryNotice: makeEvent<MemoryNotice>("memory_notice"),
@@ -1376,70 +1362,6 @@ export type DownloadFound = {
 	package_hint: PackageId | null,
 };
 
-/**  One element's values to change. Serialising leaves absent fields out (see [`NodePatch`]). */
-export type ElementPatch = {
-	/**  New exposure offset, stops. */
-	exposure_ev?: number | null,
-	/**  New hue turn, degrees. */
-	hue_deg?: number | null,
-	/**  New chroma ratio. */
-	chroma?: number | null,
-};
-
-/**  One element's share of the photo, as the last fit found it (`docs/34` section 9.4a). */
-export type ElementShare = {
-	/**  `sky`, `vegetation`, `water`, `ground`, `built` or `skin`. */
-	element: string,
-	/**  Its share of the photo, 0 to 1. */
-	share: number,
-};
-
-/**  One element's grade (`docs/34` section 4a.1). */
-export type ElementValues = {
-	/**  The exposure offset in stops, -1 to 1. */
-	exposure_ev: number,
-	/**  The hue turn in degrees, within the element's cap (40, 35, 35, 30, 25, 15). */
-	hue_deg: number,
-	/**  The chroma ratio, 0.5 to 1.6. */
-	chroma: number,
-};
-
-/**  A Reference Grade node's element grades. */
-export type Elements = {
-	/**  The sky. */
-	sky: ElementValues,
-	/**  Trees, grass, flowers, plants. */
-	vegetation: ElementValues,
-	/**  Sea, river, other water. */
-	water: ElementValues,
-	/**  Sand, earth, road, rock, mountain, snow. */
-	ground: ElementValues,
-	/**  Buildings, walls, roofs and the surfaces of interiors. */
-	built: ElementValues,
-	/**  The skin of people. */
-	skin: ElementValues,
-	/**  The person, or the main object. */
-	subject: SubjectValues,
-};
-
-/**  A Reference Grade node's `elements` to change, member by member. Serialising leaves absent fields out (see [`NodePatch`]). */
-export type ElementsPatch = {
-	/**  The sky. */
-	sky?: ElementPatch | null,
-	/**  Vegetation. */
-	vegetation?: ElementPatch | null,
-	/**  Water. */
-	water?: ElementPatch | null,
-	/**  Ground. */
-	ground?: ElementPatch | null,
-	/**  Built surfaces. */
-	built?: ElementPatch | null,
-	/**  Skin. */
-	skin?: ElementPatch | null,
-	/**  The subject. */
-	subject?: SubjectPatch | null,
-};
-
 /**  `error { scope, message }`: an error that did not come back from a command (a background job). */
 export type ErrorEvent = {
 	/**  Where it came from. */
@@ -1798,65 +1720,6 @@ export type FilmStockSettings = {
 };
 
 /**
- *  `fit_progress { photo_id, node_id, step, search, of, fraction }` (addition, `docs/34` section 9.3): where a fit is. `search` and `of`
- *  are 0 and 3 for the scene step, 1 to 3 and 3 for a search; `fraction` is how far the fit is, 0 to 1, and never goes back.
- */
-export type FitProgress = {
-	/**  The photo. */
-	photo_id: PhotoId,
-	/**  The node. */
-	node_id: number,
-	/**  The step. */
-	step: FitStep,
-	/**  The search, 1 to 3; 0 while the scene is made. */
-	search: number,
-	/**  The number of searches (3). */
-	of: number,
-	/**  How far the fit is, 0 to 1. */
-	fraction: number,
-};
-
-/**
- *  What `fit_reference` answers (`docs/34` section 9.5): how the fit ended, the notes, the elements' shares and, when it wrote a fit,
- *  the photo's settings as they are now (the page records the one undo step from them).
- */
-export type FitReport = {
-	/**  The photo. */
-	photo_id: PhotoId,
-	/**  The node. */
-	node_id: number,
-	/**  How the fit ended. */
-	status: FitStatus,
-	/**  The fit's notes, then the reference's own ("No skin was found, so Skin protection did nothing."). */
-	notes: string[],
-	/**  Whether skin was found in the photo. */
-	skin_found: boolean,
-	/**  The six elements' shares of the photo; empty when the fit was cancelled. */
-	shares: ElementShare[],
-	/**  The photo's settings after the fit (unchanged after a cancel). */
-	settings: ResolvedSettings,
-};
-
-/**
- *  How a fit ended (`fit_reference`): it wrote a fit, found the photo already close (and wrote the identity), or was cancelled (and
- *  wrote nothing).
- */
-export type FitStatus = 
-/**  The node holds a fit. */
-"fitted" | 
-/**  The photo is already close to the reference; the fitted fields are the identity. */
-"already_close" | 
-/**  The person pressed Cancel. Nothing was changed. */
-"cancelled";
-
-/**  Which step a fit is at (`fit_progress`). */
-export type FitStep = 
-/**  Finding what is in the two pictures. */
-"scene" | 
-/**  Searching: `search` of `of`. */
-"search";
-
-/**
  *  The answer of `focus_plane` (`docs/23` section 9, Focus plane): with a limit, `far` as `sample_depth`'s and `reason` null;
  *  without one, `far` null and the `reason`. The page writes the limit as one row patch, one undo step; `exact_centre` is true
  *  when the camera's point is exactly the frame's centre, which Sony also writes when it does not know where it focused (the
@@ -1976,33 +1839,6 @@ export type HistogramData = {
 	green: number[],
 	/**  Blue bins. */
 	blue: number[],
-};
-
-/**  A Reference Grade node's two hue curves. An empty list is the identity; at most 16 points each. */
-export type HueCurves = {
-	/**  Degrees the hue turns at each hue. */
-	hue_vs_hue: HuePoint[],
-	/**  The chroma multiplier at each hue. */
-	hue_vs_sat: HuePoint[],
-};
-
-/**
- *  A Reference Grade node's `hue_curves` to change: a curve given replaces that curve. Serialising leaves absent fields out (see
- *  [`NodePatch`]).
- */
-export type HueCurvesPatch = {
-	/**  The new `hue_vs_hue` curve. */
-	hue_vs_hue?: HuePoint[] | null,
-	/**  The new `hue_vs_sat` curve. */
-	hue_vs_sat?: HuePoint[] | null,
-};
-
-/**  A point of a Reference Grade node's hue curve (`docs/34` section 4.1). */
-export type HuePoint = {
-	/**  The hue in degrees on the LogC4 chroma-plane axis; any number, read modulo 360. */
-	hue_deg: number,
-	/**  `hue_vs_hue`: degrees the hue turns, -180 to 180. `hue_vs_sat`: the chroma multiplier, 0 to 8. */
-	value: number,
 };
 
 /**  What to do when the target file exists. */
@@ -2761,12 +2597,6 @@ export type MaskView = {
 	depth?: boolean,
 	/**  Show skin areas (`docs/27` S-11c): with `node` naming a Face Refinement node, the frame shows face `face`'s skin areas tinted over the photo, whatever `style` says. */
 	face?: number | null,
-	/**
-	 *  Show one element (`docs/34` section 9.6): with `node` naming a Reference Grade node, the frame shows the soft mask of its element
-	 *  `element` (0 sky, 1 vegetation, 2 water, 3 ground, 4 built, 5 skin, 6 subject, as the settings number them), as `style` says.
-	 *  A number past the end, another kind of node, or a photo whose scene is not made yet leaves the photo.
-	 */
-	element?: number | null,
 };
 
 /**
@@ -3001,10 +2831,6 @@ export type NodeItem =
 {
 	kind: "blur",
 } & BlurNode | 
-/**  A Reference Grade node. */
-{
-	kind: "reference_grade",
-} & ReferenceGradeNode | 
 /**  A Parallel mixer. */
 {
 	kind: "parallel",
@@ -3038,8 +2864,6 @@ export type NodeKind =
 "color_uniform" | 
 /**  A Blur node (`docs/33`). */
 "blur" | 
-/**  A Reference Grade node (`docs/34`). */
-"reference_grade" | 
 /**  A Parallel mixer (`docs/25`). */
 "parallel" | 
 /**  A Layer mixer (`docs/25`). */
@@ -3120,7 +2944,7 @@ export type NodePatch = {
 	halation?: HalationPatch | null,
 	/**  A Film node's grain to change. */
 	grain?: GrainPatch | null,
-	/**  New Strength of a Film node or a Reference Grade node, percent. */
+	/**  New Strength of a Film node, percent. */
 	strength?: number | null,
 	/**  A Face Refinement node's "Same for all faces" on or off. */
 	same_for_all?: boolean | null,
@@ -3144,12 +2968,6 @@ export type NodePatch = {
 	zoom?: BlurZoomPatch | null,
 	/**  A Blur node's Respect mask edges, on or off. */
 	respect_mask_edges?: boolean | null,
-	/**  A Reference Grade node's hue curves to change; a curve given replaces that curve. */
-	hue_curves?: HueCurvesPatch | null,
-	/**  A Reference Grade node's element grades to change, member by member. */
-	elements?: ElementsPatch | null,
-	/**  A Reference Grade node's Skin protection, on or off. */
-	skin_protection?: boolean | null,
 	/**  A Layer's new blend mode. */
 	mode?: BlendMode | null,
 	/**  A Layer's new opacity, 0 to 1. */
@@ -3303,6 +3121,11 @@ export type OpenSummary = {
 	already_open: number,
 	/**  True when `cancel_open` stopped the call: `added` files were read before that and kept. */
 	cancelled: boolean,
+	/**
+	 *  What an album held that is not kept (`docs/35` section 12): the sentence of a Reference Grade node of the test versions that was
+	 *  removed on reading. `null` when there is nothing to say.
+	 */
+	notice?: string | null,
 };
 
 /**  The Output: the look and the output sharpening. */
@@ -3589,6 +3412,11 @@ export type PresetApplyReport = {
 	skipped: PhotoId[],
 	/**  The name of the preset's look when the library has none. */
 	missing_look: string | null,
+	/**
+	 *  The sentence of a Reference Grade node of the test versions that the preset's file held and that was removed on reading
+	 *  (`docs/35` section 12). `null` when the preset had none.
+	 */
+	notice?: string | null,
 };
 
 /**  One preset of `presets_list` (`PresetEntry` of `types.ts`). */
@@ -3829,42 +3657,13 @@ package_id: PackageId | null } |
 reason: string };
 
 /**
- *  A Reference Grade node: fits its own grade to a reference picture (`docs/34`). It carries a corrector's trims and grade, two
- *  hue curves and the element grades, a Strength and the Skin protection switch. It writes every field.
- */
-export type ReferenceGradeNode = {
-	/**  2 to 2147483647 (every numbered node shares the numbers). */
-	id: "input" | "output" | number,
-	/**  The card's name, 1 to 32 characters. */
-	name: string,
-	/**  A bypassed node passes its picture through. */
-	bypass: boolean,
-	/**  The card's place on the canvas, in grid units. */
-	pos: [number, number],
-	/**  The person's trims. */
-	trim: NodeTrim,
-	/**  The corrector's grade; a fit writes its curves and saturation. */
-	grade: NodeGrade,
-	/**  The hue curves. */
-	hue_curves: HueCurves,
-	/**  The element grades. */
-	elements: Elements,
-	/**  0 to 100, in percent. */
-	strength: number,
-	/**  Whether the next fit keeps skin from drifting. */
-	skin_protection: boolean,
-	/**  The masks: they limit where the whole node acts. */
-	masks: MaskSettings,
-};
-
-/**
- *  What the Reference tab shows of a reference the core holds for a node, for the session (`docs/34` section 9.5): a label, the
- *  notes of section 9.3 and a thumbnail on the `ym-frame` scheme. The picture itself never crosses the bridge.
+ *  What the card shows of a reference the core holds for a node, for the session (`docs/35` section 9): a label, the
+ *  notes and a thumbnail on the `ym-frame` scheme. The picture itself never crosses the bridge.
  */
 export type ReferenceInfo = {
 	/**  The photo whose node holds it. */
 	photo_id: PhotoId,
-	/**  The Reference Grade node. */
+	/**  The node. */
 	node_id: number,
 	/**  The name shown under the thumbnail: the file's name, or "Photo 3 of 7". */
 	label: string,
@@ -3878,7 +3677,7 @@ export type ReferenceInfo = {
 	thumbnail: string,
 };
 
-/**  Where a held reference came from (`docs/34` section 3.7): a file the person chose, or a photo of the strip. */
+/**  Where a held reference came from (`docs/35` section 9): a file the person chose, or a photo of the strip. */
 export type ReferenceKind = 
 /**  An image file (JPEG, PNG or TIFF). */
 "file" | 
@@ -4173,24 +3972,12 @@ export type StraightenKind =
 /**  No horizon or verticals that agree, or a tilt beyond 10°. */
 "unsure";
 
-/**  The subject's values to change. Serialising leaves absent fields out (see [`NodePatch`]). */
-export type SubjectPatch = {
-	/**  New exposure offset, stops. */
-	exposure_ev?: number | null,
-};
-
 /**  Where Auto crop's subject came from. */
 export type SubjectSource = 
 /**  The camera's focus point. */
 "camera" | 
 /**  The picture alone. */
 "picture";
-
-/**  The subject's grade: an exposure offset alone. */
-export type SubjectValues = {
-	/**  The exposure offset in stops, -1 to 1. */
-	exposure_ev: number,
-};
 
 /**  A Colour Uniform node's target colour, in the units the panel shows (`docs/32` section 5.1). */
 export type TargetValue = {

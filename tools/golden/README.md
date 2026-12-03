@@ -34,8 +34,6 @@ cargo run -p golden --release -- update --note "why the pictures changed"
 `--testdata DIR` (else `$YM_TESTDATA`, else `testdata/`), `--refs DIR`, `--expected FILE`, `--jobs N`, `--report FILE`
 (everything as JSON), `--quiet`.
 
-**The scene.** Every render runs with `YELLOWMOON_TEST_SCENE=fake` (`ym_core::pipeline::SceneModel::fake_default`: sky across the top third, vegetation and built surfaces in the middle, ground and a patch of water below, a disc of subject with skin on its upper half), so the one entry whose element grades need a scene, `node-reference-grade` (RG-09), never depends on the segmenter's weights. No other entry reads it.
-
 **What a render is.** One `ym render --cpu --apple-auto off --json --quiet --settings <the entry's settings> --format png --bits 16 --colour-space srgb` (with `YELLOWMOON_GPU=off`: golden hashes pin the CPU reference, `docs/17-gpu.md` section 12; Apple Auto off: the golden pictures are Yellowmoon's own Auto on every machine, also on a Mac where Apple Intelligence could answer, `docs/19` section 7)
 process per file, in an empty `YELLOWMOON_HOME` (so the user's default look, display rendering and imported looks cannot
 change it). One process per file because a photo's automatic exposure and pooled noise model depend on the other photos

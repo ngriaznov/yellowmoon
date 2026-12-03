@@ -83,7 +83,6 @@ import type {
   ExportJobId,
   FaceBox,
   FaceState,
-  FitReport,
   FocusPlaneResult,
   ExportOptions,
   GradeValues,
@@ -155,7 +154,7 @@ import { scenePng, hexToRgb } from "./fixtures/png";
 import { layerAt, SCENES, type Scene } from "./fixtures/scenes";
 import { canvasOf, fitInCell, fitInside, imageAspectOf } from "./screens/crop/cropMath";
 import { copiedPatch, pastedOnto, refusalOfPatch, validateGraph } from "./fixtures/graph";
-import { hasBackgroundRow, hasObjectRow, maskViewSvg, masksOfView, MOCK_DEPTH, pickDepthFar, SCENES_WITH_PEOPLE, skinAreasSvg, elementViewSvg, visionFoundIn, visionRowKinds } from "./fixtures/maskView";
+import { hasBackgroundRow, hasObjectRow, maskViewSvg, masksOfView, MOCK_DEPTH, pickDepthFar, SCENES_WITH_PEOPLE, skinAreasSvg, visionFoundIn, visionRowKinds } from "./fixtures/maskView";
 import { diffSettings } from "./state/history";
 import { changedGroups, MOCK_PRESET_RECIPES, patchFor, presetFromPhoto, presetFromRecipe, presetMatches } from "./fixtures/presets";
 import type { StoredPreset } from "./fixtures/presets";
@@ -181,9 +180,9 @@ import {
   outputPatch,
   withoutLook,
 } from "./state/settingsGraph";
-import type { BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem, ReferenceGradeItem } from "./state/settingsGraph";
+import type { BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem } from "./state/settingsGraph";
 import { bytesToUrl } from "./state/photo";
-import { fixedFitPatch, MOCK_FIT_STEP_MS, MOCK_REFERENCE_TEXT, MOCK_SHARES, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
+import { MOCK_REFERENCE_TEXT, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
 
 // ---------------------------------------------------------------------------
 // Fixture constants
@@ -989,47 +988,6 @@ function clampBlur(s: BlurItem): BlurItem {
   };
 }
 
-/** The most hue turn of each element, in degrees (`docs/34` section 4a.1): the fit's own caps. */
-const ELEMENT_HUE_CAPS = { sky: 40, vegetation: 35, water: 35, ground: 30, built: 25, skin: 15 } as const;
-
-/**
- * A Reference Grade node in its ranges (`docs/34` section 3.4): the name trimmed and cut, the corrector's trim and grade as another corrector's
- * (no Auto), hue points read modulo 360 (not reported), sorted by hue, their values held to ±180 degrees (`hue_vs_hue`) and 0 to 8
- * (`hue_vs_sat`), each element's values held to ±1 stop, its cap in degrees and a ratio of 0.5 to 1.6, Strength to 0 to 100.
- */
-function clampReferenceGrade(s: ReferenceGradeItem): ReferenceGradeItem {
-  const name = s.name.trim().slice(0, 32);
-  const wrap = (v: number): number => ((v % 360) + 360) % 360 || 0;
-  const curve = (points: readonly { hue_deg: number; value: number }[], lo: number, hi: number) =>
-    points
-      .slice(0, 16)
-      .map((p) => ({ hue_deg: wrap(p.hue_deg), value: clamp(p.value, lo, hi) }))
-      .sort((a, b) => a.hue_deg - b.hue_deg);
-  const element = (v: ReferenceGradeItem["elements"]["sky"], cap: number) => ({
-    exposure_ev: clamp(v.exposure_ev, -1, 1),
-    hue_deg: clamp(v.hue_deg, -cap, cap),
-    chroma: clamp(v.chroma, 0.5, 1.6),
-  });
-  const e = s.elements;
-  return {
-    ...s,
-    name: name === "" ? "Match" : name,
-    trim: { exposure_ev: clamp(s.trim.exposure_ev, -4, 4), temperature: clamp(s.trim.temperature, -100, 100), tint: clamp(s.trim.tint, -100, 100) },
-    grade: clampGrade(s.grade, false),
-    hue_curves: { hue_vs_hue: curve(s.hue_curves.hue_vs_hue, -180, 180), hue_vs_sat: curve(s.hue_curves.hue_vs_sat, 0, 8) },
-    elements: {
-      sky: element(e.sky, ELEMENT_HUE_CAPS.sky),
-      vegetation: element(e.vegetation, ELEMENT_HUE_CAPS.vegetation),
-      water: element(e.water, ELEMENT_HUE_CAPS.water),
-      ground: element(e.ground, ELEMENT_HUE_CAPS.ground),
-      built: element(e.built, ELEMENT_HUE_CAPS.built),
-      skin: element(e.skin, ELEMENT_HUE_CAPS.skin),
-      subject: { exposure_ev: clamp(e.subject.exposure_ev, -1, 1) },
-    },
-    strength: clamp(s.strength, 0, 100),
-  };
-}
-
 /** A node of `docs/25` in its ranges: the name trimmed and cut (an empty one reads as the kind's name), a Layer's opacity 0 to 1. */
 function clampMixer(s: MixerItem): MixerItem {
   const name = s.name.trim().slice(0, 32);
@@ -1047,7 +1005,6 @@ export function clampSettings(s: DevelopSettings): DevelopSettings {
     if (item.kind === "corrector") return clampCorrector(item);
     if (item.kind === "color_uniform") return clampColorUniform(item);
     if (item.kind === "blur") return clampBlur(item);
-    if (item.kind === "reference_grade") return clampReferenceGrade(item);
     return clampMixer(item);
   });
   return { nodes: { items, links: s.nodes.links } };
@@ -1128,10 +1085,6 @@ export function resolveSettings(photoId: PhotoId, settings: DevelopSettings, est
       ...settings.nodes.items
         .filter((item): item is ColorUniformItem => item.kind === "color_uniform")
         .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const, trim: item.trim ?? { exposure_ev: 0, temperature: 0, tint: 0 }, grade: item.grade ?? neutralGrade() }, null)),
-      // A Reference Grade node writes its trim and grade whole (`docs/34` §3.5); it has no Auto.
-      ...settings.nodes.items
-        .filter((item): item is ReferenceGradeItem => item.kind === "reference_grade")
-        .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const }, null)),
     ],
     output: { pos: output.pos, look: output.look, look_intensity: output.look_intensity, output_sharpening: output.output_sharpening },
   };
@@ -1955,10 +1908,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (options.faces === "missing") return { photo_id: id, phase: "models_missing", faces: [], message: FACES_MODELS_MISSING };
     return faceStates.get(id) ?? { photo_id: id, phase: "finding", faces: [], message: null };
   };
-  /** The reference the mock holds for each Reference Grade node (`photo:node`), as the core holds it for the session: a label, the notes and a picture. */
+  /** The reference the mock holds for each node (`photo:node`), as the core holds it for the session: a label, the notes and a picture. */
   const references = new Map<string, ReferenceInfo>();
-  /** The fits under way (`photo:node`): the timer of the step it is at and how to end it, so that `cancel_fit` and a reset can stop it. */
-  const fits = new Map<string, { timer: ReturnType<typeof setTimeout> | null; cancelled: boolean; finish: (cancelled: boolean) => void }>();
   /** The photos whose Object features the mock has "made" (`object_state` says "preparing" for a moment, once for each photo). */
   const objectReady = new Set<PhotoId>();
   /** The encoder of the photos that are getting ready: when it ends, and what waits for it (`mask_find`). */
@@ -2063,9 +2014,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (!view || viewport.before) return "";
     const node = nodeOf(rec.settings, view.node);
     const skin = node?.kind === "face_refinement" && typeof view.face === "number" ? view.face : null;
-    const element = node?.kind === "reference_grade" && typeof view.element === "number" ? view.element : null;
-    if (typeof view.element === "number" && element === null) return "";
-    if (!node || (node.kind !== "corrector" && skin === null && element === null)) return "";
+    if (!node || (node.kind !== "corrector" && skin === null)) return "";
     const { orientation, crop } = inputOf(rec.settings);
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
     const aspect = imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) * crossed;
@@ -2085,7 +2034,6 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       people: scene.people && options.maskKinds.includes("people") && (ready?.has("people") ?? false),
     };
     const depth = { on: view.depth === true, ready: depthReady.has(rec.summary.id) && depthFailure(rec.summary.id) === null };
-    if (element !== null) return elementViewSvg(element, view.style, { x: fit.x * width, y: fit.y * height, width: fit.width * width, height: fit.height * height }, frame);
     if (skin !== null) {
       const face = faceStateOf(rec.summary.id).faces.find((f) => f.number === skin);
       return face ? skinAreasSvg(face, frame) : "";
@@ -3438,11 +3386,6 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     depthTimers.clear();
     depthWaiting.clear();
     references.clear();
-    for (const fit of [...fits.values()]) {
-      if (fit.timer !== null) clearTimeout(fit.timer);
-      fit.finish(true);
-    }
-    fits.clear();
     objectReady.clear();
     for (const entry of objectEncoders.values()) clearTimeout(entry.timer);
     objectEncoders.clear();
@@ -3919,7 +3862,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     referenceChooseFile: (photoId, nodeId) =>
       run("referenceChooseFile", (): ReferenceInfo | null => {
         const rec = photo(photoId);
-        if (nodeOf(rec.settings, nodeId)?.kind !== "reference_grade") fail("render", `Node ${nodeId} is not a Reference Grade node.`);
+        if (!nodeOf(rec.settings, nodeId)) fail("render", `Node ${nodeId} is not in this photo.`);
         const path = choices.reference.length > 0 ? choices.reference.shift() : "~/Pictures/harbour-dusk.jpg";
         if (path === null || path === undefined) return null;
         const outcome = referenceFileOutcome(path);
@@ -3939,67 +3882,13 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     referenceChoosePhoto: (photoId, nodeId, otherId, label) =>
       run("referenceChoosePhoto", (): ReferenceInfo => {
         const rec = photo(photoId);
-        if (nodeOf(rec.settings, nodeId)?.kind !== "reference_grade") fail("render", `Node ${nodeId} is not a Reference Grade node.`);
+        if (!nodeOf(rec.settings, nodeId)) fail("render", `Node ${nodeId} is not in this photo.`);
         if (otherId === photoId) fail("render", MOCK_REFERENCE_TEXT.samePhoto);
         const other = photo(otherId);
         if (other.phase < 3 || other.skipReason) fail("render", MOCK_REFERENCE_TEXT.notReady);
         const info: ReferenceInfo = { photo_id: photoId, node_id: nodeId, label, source: "photo", notes: [], grey: false, thumbnail: referencePicture(other.scene.name) };
         references.set(`${photoId}:${nodeId}`, info);
         return info;
-      }),
-    fitReference: (photoId, nodeId) =>
-      runAsync("fitReference", (): Promise<FitReport> => {
-        const rec = photo(photoId);
-        if (nodeOf(rec.settings, nodeId)?.kind !== "reference_grade") fail("render", `Node ${nodeId} is not a Reference Grade node.`);
-        const key = `${photoId}:${nodeId}`;
-        if (!references.has(key)) fail("render", MOCK_REFERENCE_TEXT.noReference);
-        return new Promise<FitReport>((resolve) => {
-          const progress = (step: "scene" | "search", search: number): void =>
-            emit("fit_progress", { photo_id: photoId, node_id: nodeId, step, search, of: 3, fraction: step === "scene" ? 0.05 : search / 3 - 0.1 });
-          const finish = (cancelled: boolean): void => {
-            fits.delete(key);
-            if (cancelled) {
-              resolve({ photo_id: photoId, node_id: nodeId, status: "cancelled", notes: [], skin_found: false, shares: [], settings: resolveSettings(photoId, rec.settings, estimates()) });
-              return;
-            }
-            // The fixed fit, as one patch of the node's fitted fields; the node's other fields are left alone.
-            rec.settings = patched(rec, { nodes: { [String(nodeId)]: fixedFitPatch() } });
-            albumEdited();
-            emitSoon("render_stats", RENDER_STATS);
-            scheduleThumbnail(rec);
-            if (rec === photos[current]) sendFrame();
-            resolve({
-              photo_id: photoId,
-              node_id: nodeId,
-              status: "fitted",
-              notes: references.get(key)?.notes ?? [],
-              skin_found: true,
-              shares: MOCK_SHARES.map((e) => ({ ...e })),
-              settings: resolveSettings(photoId, rec.settings, estimates()),
-            });
-          };
-          const run4 = { timer: null as ReturnType<typeof setTimeout> | null, cancelled: false, finish };
-          fits.set(key, run4);
-          let step = 0;
-          const next = (): void => {
-            if (!fits.has(key)) return;
-            if (step > 3) {
-              finish(false);
-              return;
-            }
-            progress(step === 0 ? "scene" : "search", step);
-            step += 1;
-            run4.timer = setTimeout(next, MOCK_FIT_STEP_MS / options.speed);
-          };
-          next();
-        });
-      }),
-    cancelFit: (photoId, nodeId) =>
-      run("cancelFit", () => {
-        const fit = fits.get(`${photoId}:${nodeId}`);
-        if (!fit) return;
-        if (fit.timer !== null) clearTimeout(fit.timer);
-        fit.finish(true);
       }),
     clearReference: (photoId, nodeId) =>
       run("clearReference", () => {

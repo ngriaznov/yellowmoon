@@ -49,6 +49,19 @@ describe("opening an album", () => {
     expect(folderTitle(session)).toBe("Lisbon");
   });
 
+  it("says what the album held that is not kept: a Reference Grade node of a test version, removed when it was read (`docs/35` §12)", async () => {
+    const { api, store } = await started();
+    const real = api.albumOpen.bind(api);
+    const NOTICE = "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again.";
+    vi.spyOn(api, "albumOpen").mockImplementation(async (...args) => {
+      const session = await real(...args);
+      return { ...session, opened: { added: session.photos.length, already_open: 0, notice: NOTICE } };
+    });
+    await store.openPaths([LISBON]);
+    expect(store.getState().session?.album?.name).toBe("Lisbon");
+    expect(store.getState().notice).toBe(NOTICE);
+  });
+
   it("is refused with a plain sentence together with photos, or with another album, and the session is not replaced", async () => {
     const { store } = await started({ albums: ["Lisbon", "Porto"] });
     await store.openPaths([LISBON, "/x/DSC04201.ARW"]);
