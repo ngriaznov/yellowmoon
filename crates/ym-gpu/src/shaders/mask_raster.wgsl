@@ -32,11 +32,6 @@
 //   5 UP        q = a G + b with a and b bilinearly upsampled from the coarse grid, quantised into outp.
 //   6 FINAL     q = a G + b at full resolution, quantised into outp.
 //   7 QUANT     work[a] quantised into outp.
-//   9 RESAMPLE_NN  as RESAMPLE, for an element's scene plane (docs/34 section 4a.3): the nearest pixel of S0 at the place of each pixel
-//               (floor(place * size), clamped), 1 where its code is not 0, else 0.
-//  10 SCENE_GUIDE  in place over a colour stage image bound as `work` (planes 0 to 2: display-linear sRGB; pa: x the plane's length, y, z
-//               its size, w its stride): plane 0 becomes the element guide, the CIELAB L* / 100 of the 8-bit sRGB codes of the pixel
-//               (the CPU reference of this op is in the tests; the chain's own `scene_guide_pixel` was removed with the Reference Grade node).
 
 struct RU {
     op: vec4<u32>,    // x: the op; y: fold mode (0 mean, 1 max, 2 min); z: fold axis (0 x, 1 y); w: fold radius
