@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- The core of the new **Reference Grade**: a node that holds a graph of its own. It renders exactly as the same nodes placed in the photo by hand, has a Strength from 0 to 100 %, and is saved in presets and albums whole. **More › Ungroup nodes** turns it into ordinary nodes without changing the picture by a bit. Every node can now carry a short **note** (up to 240 characters) that shows nothing in the picture. The pipeline version is 0.18.0. The node has no panel yet.
+
 ### Removed
 
 - The numeric **Reference Grade** of the 0.2.5 betas: the node with a fit, two hue curves and a grade for each of seven parts of the photo, its **Reference**, **Hue** and **Elements** tabs, the **Add node › Reference Grade** entry and `ym render --reference` (with `--reference-strength`, `--no-skin-protection` and `--reference-node`). A new Reference Grade, built by a coding agent you already use, replaces it in a later version (`docs/35`). The segmenter that finds the sky, the foliage and the rest stays, and so does the way to choose a reference picture.

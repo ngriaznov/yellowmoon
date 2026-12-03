@@ -1196,6 +1196,51 @@ fn three_correctors_are_the_same_files_through_the_app_path_and_the_binary() {
     three_correctors_leg(false);
 }
 
+/// A Reference Grade container (`docs/35`, AG-04): Main, then a container at Strength 60 % holding two correctors in a line, one
+/// with a trim and one with a curve and a saturation. Through the app and through the binary the same bytes, and a picture that is
+/// not the default graph's.
+fn container_graph() -> serde_json::Value {
+    let picture = |from: serde_json::Value, to: serde_json::Value| {
+        serde_json::json!({
+            "from": { "node": from, "port": "picture" },
+            "to": { "node": to, "port": "picture" }
+        })
+    };
+    serde_json::json!({ "nodes": {
+        "items": [
+            { "id": 1 },
+            { "id": 2, "kind": "agent_grade", "pos": [1, 0], "name": "Matched", "strength": 0.6,
+              "summary": "Warmer, with a softer curve.",
+              "graph": {
+                "items": [
+                    { "id": "input" },
+                    { "id": 1, "kind": "corrector", "pos": [0, 0], "name": "Warm", "note": "Warm it.",
+                      "trim": { "exposure_ev": 0.4, "temperature": 25, "tint": -8 } },
+                    { "id": 2, "kind": "corrector", "pos": [1, 0], "name": "Curve",
+                      "grade": { "curve": { "luma": [[0, 0], [0.25, 0.18], [0.6, 0.66], [1, 1]] },
+                                 "saturation": { "kind": "manual", "value": -15 } } },
+                    { "id": "output" }
+                ],
+                "links": [
+                    picture("input".into(), 1.into()),
+                    picture(1.into(), 2.into()),
+                    picture(2.into(), "output".into())
+                ]
+              } }
+        ],
+        "links": [
+            picture("input".into(), 1.into()),
+            picture(1.into(), 2.into()),
+            picture(2.into(), "output".into())
+        ]
+    } })
+}
+
+#[test]
+fn a_reference_grade_container_is_the_same_files_through_the_app_path_and_the_binary() {
+    graph_leg("a container", container_graph(), 1, false);
+}
+
 /// Masks (N-10, N-13): a Linear and a Radial, a Colour range and a Brightness range, a node that only makes a mask
 /// whose key feeds another (with a Background row cut from the photo's blur map, N-15), and a Brush row with Grow,
 /// Feather and Refine edges: the app and the binary write the same bytes.
@@ -2183,6 +2228,12 @@ fn masked_nodes_are_the_same_files_through_the_app_path_and_the_binary_on_the_de
 #[test]
 fn three_correctors_are_the_same_files_through_the_app_path_and_the_binary_on_the_device() {
     three_correctors_leg(true);
+}
+
+#[test]
+fn a_reference_grade_container_is_the_same_files_through_the_app_path_and_the_binary_on_the_device()
+{
+    graph_leg("a container", container_graph(), 1, true);
 }
 
 #[test]

@@ -213,6 +213,8 @@ Every item has `id`, `kind` and `pos`. **`id`** is `"input"`, `"output"` or an i
 
 A node has only the fields of its kind below; another field is an unknown field and is refused.
 
+**`note`** (AG-04, `docs/35` §2.1): every numbered node has an optional `note`, plain text of at most 240 characters, default empty, written only when not empty. It renders nothing and re-runs nothing (§3.7). **Reference Grade** (`kind` `agent_grade`, `docs/35`): a container with `strength` (0 to 1, default 1), `summary` (at most 240 characters) and `graph`, an inner graph of the shape of `nodes` with its own ids (the inner Input and Output are `{"id":"input"}` and `{"id":"output"}`, no Main, no container inside, at most 32 nodes). It is inlined into the plan, so the compiler never sees it.
+
 **Input** (`kind` `input`; fixed name, no bypass). Today's names and types, moved:
 
 | Field | Type / range | Default | Simple view |
@@ -398,6 +400,8 @@ each part optional:
 **Re-run** (`reset_automatic`) resets the Auto fields of the Input and Main and leaves the rest of the graph alone. **Apply to** copies the Output's `look` and `look_intensity` only (`{ "nodes": { "output": { "look": …, "look_intensity": … } } }`), as it always copied the look and its intensity.
 
 The webview builds patches with pure functions (`src/state/graphOps.ts`, section 7.2; `src/state/settingsGraph.ts`: `inputOf`, `mainOf`, `outputOf` and `patchOf(node, partial)`), and the core takes any valid patch.
+
+**Inside a container** (AG-04): a container's `NodePatch` has `graph`, a `SettingsPatch` of its inner graph (recursive), plus `strength`, `summary` and `note`. The patch is checked as a whole, the inner graph by the inner rules; undo is the patch between the two settings, so it restores the inner graph too. **Ungroup** (More › Ungroup nodes) answers the patch that replaces the container by its nodes (`docs/35` §4.5). **Reset** on a container puts Strength at 100 %, the summary empty and the inner graph at Input → Output and keeps the note.
 
 ### 3.8 Copy settings and Paste
 
@@ -636,6 +640,8 @@ Resample, grow, feather and guided filter run **before the colour pass**, as ker
 ### 5.7 Node thumbnails
 
 Each card shows the picture after its node: the plan stopped there, then the Output (so a thumbnail looks like the photo the person knows), rendered at about 160 px on the long edge on the thumbnail path (`pipeline/thumbs.rs`), one thumbnail for every node of the photo, dead ones included. They are made **after a change lands, not during a drag** (the page asks when a final patch lands and when a node is added or removed) and are **kept in memory**, keyed by the photo, the node and the plan up to it, so a change late in the graph makes no new thumbnail for the nodes before it. `node_thumbnails(photo)` is answered by a `node_thumbnails_ready` event (section 9); they are PNGs on the `ym-frame` scheme like the look tiles.
+
+A container's inner nodes have thumbnails and a mask view of their own, keyed by the path (the container's id and the inner id): the picture at an inner node is the one of the same node placed outside (AG-04, `docs/35` §3.3).
 
 ### 5.8 Show mask
 

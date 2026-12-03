@@ -4169,3 +4169,160 @@ fn the_unstable_view_rule_exempts_only_the_cpus_own_unstable_values() {
         "no pinned graph has a view value that moves by 3 codes"
     );
 }
+
+// ---- the Reference Grade container (docs/35, AG-04) --------------------------------------------------------------
+
+/// The container form of a generated graph: Main stays outside, its picture feeds the container, and every other node of the
+/// graph (the Input's and Main's links become the inner Input's) goes inside with its own ids, the links into the Output
+/// reaching the inner Output. `None` when the graph does not fit (a node the container refuses, too many nodes, an Input link
+/// that does not go to Main) or the settings of either form are not valid.
+fn containerised(g: &Graph, strength: f64) -> Option<DevelopSettings> {
+    let items = g.json["nodes"]["items"].as_array()?;
+    let links = g.json["nodes"]["links"].as_array()?;
+    let mut inner = vec![json!({ "id": "input" })];
+    for n in items {
+        match n["id"].as_u64() {
+            Some(1) | None => {}
+            Some(_) => inner.push(n.clone()),
+        }
+    }
+    inner.push(json!({ "id": "output" }));
+    let mut inner_links = Vec::new();
+    for l in links {
+        let (from, to) = (&l["from"]["node"], &l["to"]["node"]);
+        if from == "input" {
+            if to != 1 {
+                return None;
+            }
+            continue;
+        }
+        if to == 1 {
+            return None;
+        }
+        let mut l = l.clone();
+        if *from == json!(1) {
+            l["from"]["node"] = json!("input");
+        }
+        inner_links.push(l);
+    }
+    let pic = |a: Value, b: Value| json!({ "from": { "node": a, "port": "picture" }, "to": { "node": b, "port": "picture" } });
+    let doc = json!({ "nodes": {
+        "items": [ { "id": 1 },
+            { "id": 2, "kind": "agent_grade", "pos": [1.0, 0.0], "strength": strength,
+              "graph": { "items": inner, "links": inner_links } } ],
+        "links": [ pic(json!("input"), json!(1)), pic(json!(1), json!(2)), pic(json!(2), json!("output")) ] } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .ok()?
+        .validated()
+        .ok()
+        .map(|v| v.0)
+}
+
+/// Graphs of `graphs()` in container form (and the same graphs flat), on the CPU reference path.
+fn container_graphs() -> Vec<(Graph, DevelopSettings)> {
+    graphs()
+        .into_iter()
+        .filter(|g| g.compare && !g.blur_refused())
+        .filter_map(|g| containerised(&g, 1.0).map(|c| (g, c)))
+        .collect()
+}
+
+/// A graph in its container form renders the same bits as the graph flat, whatever the tile size and thread count, and the
+/// same bits again on a repeat; at Strength 0 it renders the picture without the container.
+#[test]
+fn container_graphs_are_the_flat_graph_whatever_the_tiles_and_the_threads() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let plain_bits = full_bits(&cpu_renderer(256, 1), &d.source(), 1);
+    let configs = [(97usize, 1usize), (160, 3), (256, 4)];
+    let renderers: Vec<Renderer> = configs.iter().map(|&(t, n)| cpu_renderer(t, n)).collect();
+    let all = container_graphs();
+    assert!(all.len() >= 8, "only {} graphs fit a container", all.len());
+    for (g, boxed) in &all {
+        let name = format!("seed {} graph {}", g.seed, g.index);
+        let flat = full_bits(
+            &renderers[0],
+            &d.source().with_settings(g.settings.clone()),
+            configs[0].1,
+        );
+        let src = d.source().with_settings(boxed.clone());
+        for (r, &(tile, threads)) in renderers.iter().zip(&configs) {
+            assert!(
+                full_bits(r, &src, threads) == flat,
+                "{name}: the container at tile {tile} on {threads} threads is not the flat graph's bits; settings: {}",
+                g.json
+            );
+        }
+        if let Some(zero) = containerised(g, 0.0) {
+            assert!(
+                full_bits(&renderers[0], &d.source().with_settings(zero), configs[0].1)
+                    == plain_bits,
+                "{name}: Strength 0 is not the picture without the container"
+            );
+        }
+    }
+}
+
+/// The device runs a container graph (the plan is flat, so nothing is refused that the flat graph is not) and its frame is within
+/// the CPU renderer's bounds.
+#[test]
+fn container_graphs_run_on_the_device_and_match_the_cpu() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(gpu) = gpu() else { return };
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let cpu = renderer(None, 256);
+    let device = renderer(Some(gpu), 256);
+    let st = view(false, false, None);
+    let mut run = 0;
+    for (g, boxed) in container_graphs().iter().take(6) {
+        let name = format!("seed {} graph {}", g.seed, g.index);
+        let src = d.source().with_settings(boxed.clone());
+        // The first frame of a Depth or Face row makes its map; the frames compared are the ones after it.
+        let flat_src = d.source().with_settings(g.settings.clone());
+        let states = vec![("fit".to_owned(), view(false, false, None))];
+        for r in [&device, &cpu] {
+            for one in [&flat_src, &src] {
+                settle_depth(r, one, &states);
+                settle_faces(r, one, &states);
+            }
+        }
+        let flat_device = frame(&device, &flat_src, &st);
+        let got = frame(&device, &src, &st);
+        assert_eq!(
+            (got.report.device_refused, got.report.cpu_reason.is_some()),
+            (
+                flat_device.report.device_refused,
+                flat_device.report.cpu_reason.is_some()
+            ),
+            "{name}: the container changes what the device refuses"
+        );
+        if got.report.device_refused || got.report.cpu_reason.is_some() {
+            continue;
+        }
+        run += 1;
+        // The plan is the flat graph's up to the ids (a seeded step may draw from them), so the frames agree within the bound.
+        let (same, same_over) = frame_diff(&got, &flat_device);
+        assert!(
+            same <= 2 && same_over < got.rgba.len() / 100,
+            "{name}: the device's frame is {same} codes from the flat graph's ({same_over} over 1)"
+        );
+        let (worst, over) = frame_diff(&got, &frame(&cpu, &src, &st));
+        assert!(
+            worst <= 2 && over < got.rgba.len() / 100,
+            "{name}: {worst} codes, {over} over 1"
+        );
+    }
+    assert!(run > 0, "no container graph ran on the device");
+}

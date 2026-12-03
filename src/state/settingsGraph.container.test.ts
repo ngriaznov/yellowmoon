@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DevelopSettings, InnerGraph, NodeItem, NodeLink, SettingsPatch } from "../api/types";
 import { createMockApi } from "../api.mock";
+import { resetNode } from "./graphOps";
 import {
   applyPatch,
   defaultSettings,
@@ -160,5 +161,26 @@ describe("Ungroup", () => {
     expect(plan.patch.remove).toContain(2);
     expect(plan.patch.links).toBeDefined();
     expect(typeof api.ungroupNodes).toBe("function");
+  });
+});
+
+describe("Reset on a Reference Grade", () => {
+  it("puts Strength, the summary and the inner graph at their defaults and keeps the note, the name and the links", () => {
+    const start = withContainer(0.4);
+    const noted: DevelopSettings = {
+      nodes: { ...start.nodes, items: start.nodes.items.map((i) => (i.id === 2 ? ({ ...i, note: "Why." } as NodeItem) : i)) },
+    };
+    const out = resetNode(noted, 2);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const after = applyPatch(noted, out.patch);
+    const box = after.nodes.items.find((i) => i.id === 2);
+    expect(box).toMatchObject({ kind: "agent_grade", name: "Reference Grade", note: "Why.", strength: 1 });
+    expect((box as { summary?: string }).summary ?? "").toBe("");
+    expect(innerAsDocumentForTests((box as { graph?: InnerGraph }).graph).nodes.items.map((i) => i.id)).toEqual(["input", "output"]);
+    expect(after.nodes.links).toEqual(noted.nodes.links);
+    // Nothing left to reset: an empty patch.
+    const again = resetNode(after, 2);
+    expect(again).toEqual({ ok: true, patch: {} });
   });
 });

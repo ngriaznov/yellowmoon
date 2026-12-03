@@ -481,7 +481,7 @@ export function defaultInnerGraph(): InnerGraph {
 
 /** A container's inner graph as a document the patch functions work on (they only read `nodes.items` and `nodes.links`). */
 export const innerAsDocumentForTests = (graph: InnerGraph | undefined): DevelopSettings => innerAsDocument(graph);
-const innerAsDocument = (graph: InnerGraph | undefined): DevelopSettings => ({ nodes: (graph ?? defaultInnerGraph()) as unknown as NodesSettings });
+export const innerAsDocument = (graph: InnerGraph | undefined): DevelopSettings => ({ nodes: (graph ?? defaultInnerGraph()) as unknown as NodesSettings });
 
 /** An inner graph with a patch applied, as the core applies an inner patch (`docs/35` section 11); the default graph is left out, as the core writes it. */
 export function applyInnerPatch(graph: InnerGraph | undefined, patch: SettingsPatch): InnerGraph | undefined {

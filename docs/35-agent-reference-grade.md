@@ -121,7 +121,7 @@ The grade key (`GradeKey`, `nodes_key`) includes the whole inner graph and Stren
 
 ### 3.4 Same bytes
 
-A container's render is bit-identical on the CPU to the same nodes placed inline by hand, and within today's tolerances on a device; app and `ym` give the same bytes (rule 6). `PIPELINE_VERSION` takes a minor step for the new kind and the `note` field (§12 removes the numeric node's row in the same version). One golden entry: a container of four inner nodes with an Object, a Linear and a Colour range mask, at Strength 0.7.
+A container's render is bit-identical on the CPU to the same nodes placed inline by hand, and within today's tolerances on a device; app and `ym` give the same bytes (rule 6). `PIPELINE_VERSION` takes a minor step for the new kind and the `note` field (§12 removes the numeric node's row in the same version). One golden entry, `node-agent-grade` (as built, §19: two inner correctors, the second under an inverted Radial row, at Strength 0.7; no Object row, since the golden set renders without model weights).
 
 ## 4. Seeing what was generated
 
@@ -150,7 +150,7 @@ The breadcrumb's *Graph*, Esc (when no menu, drag or text field holds it), or Ba
 
 ### 4.5 Ungroup
 
-More (⋯) › **Ungroup nodes**: the inner nodes become ordinary nodes of the photo's graph in the container's place, with new ids, their links rewired and their notes kept; Strength below 1 becomes a Layer node in Normal mode at that opacity, so the render does not change by a bit. One undo step. The grade's round history (§5.7) goes with it.
+More (⋯) › **Ungroup nodes**: the inner nodes become ordinary nodes of the photo's graph in the container's place, with new ids, their links rewired and their notes kept; Strength below 1 becomes a Layer node **"Strength"** in Normal mode at that opacity over what fed the container, with the inner result reaching its second input through a one-input Parallel node **"Pass"** (a Layer reads an input with the mask of the node that feeds it, and the container's Strength is the opacity alone; the Pass carries the picture on with no mask), so the render does not change by a bit. One undo step. The grade's round history (§5.7) goes with it.
 
 ### 4.6 Keyboard and screen readers
 
@@ -400,6 +400,9 @@ The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take t
 | 16 | EoMT stays as the element finder | Already shipped, MIT, runs on every platform; measuring needs classes on both pictures |
 | 17 | A grade holds one provider slot; its failures do not trip Auto's breaker | A long grade must not block or break Auto grading |
 | 18 | The reference is never stored | `docs/34` §6.6 |
+| 19 | **The Strength join reads the inner result as linked in** (AG-04). The implicit Layer at path (container, 0) takes the container's input as its picture 1 and the inner result as its picture 2 with the alpha of the Strength alone, never the mask of the node that feeds the inner Output | A masked last inner node would otherwise mix at its mask times Strength, and the container would not equal the same nodes with a Layer by hand |
+| 20 | **Ungroup writes a Layer "Strength" and a one-input Parallel "Pass"** for a Strength below 1 | Keeps the render bit-identical after Ungroup, including with a masked last inner node; both are ordinary nodes the person can edit or delete |
+| 21 | **Reset on a container** puts Strength at 100 %, the summary empty and the inner graph at Input → Output, and keeps the note, the name, the bypass and the links; one patch, one undo step that restores the inner graph | The grade is what Reset clears; the note is the person's or the agent's words about the node and Reset never touches a note on any kind |
 
 ## 17. Mock-ups
 
@@ -412,6 +415,20 @@ Milestone **AG** in `docs/15-milestones.md`: AG-01 this spec · AG-02 mock-ups �
 ## 19. As built
 
 *(Filled in by the tasks as they land.)*
+
+**AG-04: the container in the core (branch `ag-04-container`, 2026-12-03; from `ag-03-remove-numeric-rg`; not pushed).**
+
+- *Format.* `NodeKind::AgentGrade` (JSON `agent_grade`, `crates/ym-core/src/settings/agent.rs`: `AgentGradeNode` with `strength` 0 to 1, `summary` cut at 240 characters, the inner graph), `note` (240 characters) on every numbered node, the inner checks (`NodeGraph::new_inner`, `read_inner` and the inner-graph rules in `settings/graph.rs`: own ids, inner Input and Output written as `{"id":"input"}` with no `kind`, no Main, no container inside, at most 32 nodes, the other limits of `docs/23` §3.5), and `settings.schema.json`. A container inside a container ("A Reference Grade can't hold another Reference Grade.") and more than 32 inner nodes ("A Reference Grade can hold up to 32 nodes.") are refused with their own sentences.
+- *Inlining.* `NodeGraph::inlined` (`settings/inline.rs`) runs in `plan_graph`; the plan id of an inner node is `0x8000_0000 | container << 16 | inner` (a path hash past 15 and 16 bits), the implicit Strength Layer is path (container, 0). `PhotoSource.settings` is already flat, so what remains of the containers is the `InlineMap` of the graph (`inlined_containers()`), which thumbnails and the mask view read. A bypassed or empty container inlines nothing.
+- *Keys.* The grade key hashes the flat plan, so the inner graph and Strength are in it and no name, note, summary or place is.
+- *Thumbnails and mask view.* `NodeThumbnail` and `MaskView` carry an optional `inner`; the picture of an inner node equals the picture of the same node placed outside, and so does its mask view (`tests/agent_grade_render.rs`).
+- *Patches.* `NodePatch.graph` is a recursive `SettingsPatch`; undo is `SettingsPatch::between`; the webview mirror (`settingsGraph.ts`: `applyInnerPatch`, `diffGraph`, `foldNode`) and the mock follow it. Copy, paste, presets and albums carry the container whole (`tests/album.rs`, `tests/presets.rs`).
+- *Ungroup.* `DevelopSettings::ungrouped` and `SettingsPatch::ungroup` (`settings/ungroup.rs`), `Session::ungroup_nodes`, the shell command `ungroup_nodes` (answers `UngroupPlan`: the patch, the new id of each inner node, the Layer and the Pass) and `ungroupContainer` in the webview. The render after Ungroup is bit-identical, a masked last inner node included (decisions 19 and 20).
+- *Reset.* Decision 21 (`resetNode`).
+- *Version.* `PIPELINE_VERSION` **0.18.0**: a new kind and a new field; no existing graph changes by a bit.
+- *Golden.* `node-agent-grade` (72 of 72 identical on the CPU; the picture is the same as two correctors placed by hand, which `tests/agent_grade_render.rs` holds). Deviation from §3.4 as first written: two inner correctors under an inverted Radial row and Strength 0.7, no Object or Colour range row (the golden render has no model weights, and the other mask kinds have their own entries).
+- *Random graphs.* `tests/any_graph.rs` wraps the generated graphs in a container: the same bits as the flat graph at tiles 97, 160 and 256 and 1, 3 and 4 threads, Strength 0 equals the picture without it, and on the device (lavapipe in CI) the frame equals the flat graph's frame and is within the CPU's bounds.
+- *Not in this task.* The panel, the view inside, the grade itself and `ym grade` (AG-05 and later).
 
 **AG-03: the numeric Reference Grade is gone (branch `ag-03-remove-numeric-rg`, 2026-12-03).**
 

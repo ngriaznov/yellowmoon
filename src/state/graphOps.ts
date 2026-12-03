@@ -16,6 +16,8 @@ import {
   numberedOf,
   defaultGrade,
   defaultInput,
+  diffGraph,
+  innerAsDocument,
   INPUT_ID,
   isEmptyPatch,
   MAIN_ID,
@@ -542,6 +544,12 @@ export function resetNode(settings: DevelopSettings, id: NodeId, defaults: { loo
     // The type and every type's values go back to the defaults, Zoom's centre too; the masks, the name, the bypass and the links stay (`docs/33` section 2.6).
     const { type, soft, lens, motion, zoom, respect_mask_edges } = newBlur(0, [0, 0]);
     patch = { type, soft, lens, motion, zoom, respect_mask_edges };
+  } else if (node.kind === "agent_grade") {
+    // Strength back to 100 %, the summary empty and the inner graph back to Input → Output; the note, the name, the bypass and the
+    // links stay (`docs/35` section 16, decision 21). The graph goes back as the inner patch that empties it, so undo puts it back.
+    patch = { strength: 1, summary: "" };
+    const emptied = diffGraph(innerAsDocument(node.graph), innerAsDocument(undefined))?.after;
+    if (emptied) patch.graph = emptied;
   } else if (node.kind === "layer") {
     // A Layer's Mode and Opacity; its inputs, name and bypass stay.
     patch = { mode: "normal", opacity: 1 };
