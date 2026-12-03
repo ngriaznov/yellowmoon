@@ -750,6 +750,9 @@ class Recipes(unittest.TestCase):
                 # the golden entry with Mask Intersect on (docs/23 section 4.2, MI-05): one corrector whose masks intersect
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["corrector"])
                 self.assertEqual(e["settings"]["nodes"]["items"][0]["masks"]["combine"], "intersect")
+            elif e.get("group") == "node-agent-grade":
+                # the golden entry with a Reference Grade container (docs/35 section 3.1, AG-04)
+                self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["agent_grade"])
             elif e.get("group") == "node-uniform":
                 # the golden entries with a node on (docs/32 section 8): the same file as an entry of the set, settings of one node
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["color_uniform"])

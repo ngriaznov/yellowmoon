@@ -183,6 +183,7 @@ def manifest(full: bool = True) -> dict:
     entries.extend(motion_blur_entries(entries))
     entries.extend(lens_blur_entries(entries))
     entries.extend(mask_intersect_entries(entries))
+    entries.extend(agent_grade_entries(entries))
     return {"entries": entries}
 
 
@@ -405,5 +406,40 @@ def mask_intersect_entries(entries: list[dict]) -> list[dict]:
     entry = {k: v for k, v in base.items() if k != "sidecar"}
     entry["id"] = f"synthetic/node-mask-intersect__{UNIFORM_BASE}__lossless-l"
     entry["group"] = "node-mask-intersect"
+    entry["settings"] = {"nodes": {"items": [node], "links": links}}
+    return [entry]
+
+
+# The golden entry with a Reference Grade container (AG-04, docs/35 section 3.1): the same ARW file as the entry of ``UNIFORM_BASE``
+# under settings that add one container after Main at Strength 70, with an inner graph of two correctors (an exposure and warmth
+# trim, then a darkening trim under a Radial row). A new entry, so no existing hash moves; `expected.json` pins its picture from
+# the pipeline version that has the kind (0.18.0).
+def agent_grade_entries(entries: list[dict]) -> list[dict]:
+    """The golden entry with a Reference Grade container: a copy of the entry of ``UNIFORM_BASE`` with settings that add the
+    container after Main. No sidecar (a node moves the picture from the scene's truth on purpose)."""
+    base = next(e for e in entries if e["id"] == f"synthetic/{UNIFORM_BASE}__lossless-l")
+    pic = lambda a, b: {"from": {"node": a, "port": "picture"}, "to": {"node": b, "port": "picture"}}
+    inner = [
+        {"id": "input"},
+        {"id": 1, "kind": "corrector", "name": "Warm", "pos": [1, 0], "trim": {"exposure_ev": 0.4, "temperature": 600}},
+        {"id": 2, "kind": "corrector", "name": "Edge", "pos": [2, 0], "trim": {"exposure_ev": -0.8},
+         "masks": {"invert": True, "items": [
+             {"kind": "radial", "mode": "add", "invert": False, "enabled": True, "opacity": 1,
+              "center": [0.5, 0.5], "radii": [0.4, 0.35], "angle_deg": 0, "feather": 0.4}]}},
+        {"id": "output"},
+    ]
+    node = {
+        "id": 2,
+        "kind": "agent_grade",
+        "name": "Matched",
+        "pos": [1, 0],
+        "strength": 0.7,
+        "summary": "Warmer, with the edges pulled down.",
+        "graph": {"items": inner, "links": [pic("input", 1), pic(1, 2), pic(2, "output")]},
+    }
+    links = [pic("input", 1), pic(1, 2), pic(2, "output")]
+    entry = {k: v for k, v in base.items() if k != "sidecar"}
+    entry["id"] = f"synthetic/node-agent-grade__{UNIFORM_BASE}__lossless-l"
+    entry["group"] = "node-agent-grade"
     entry["settings"] = {"nodes": {"items": [node], "links": links}}
     return [entry]

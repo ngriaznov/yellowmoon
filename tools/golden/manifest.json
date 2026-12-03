@@ -3132,6 +3132,161 @@
       },
       "expected_hash": "",
       "reference": ""
+    },
+    {
+      "id": "synthetic/node-agent-grade__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-agent-grade",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "agent_grade",
+              "name": "Matched",
+              "pos": [
+                1,
+                0
+              ],
+              "strength": 0.7,
+              "summary": "Warmer, with the edges pulled down.",
+              "graph": {
+                "items": [
+                  {
+                    "id": "input"
+                  },
+                  {
+                    "id": 1,
+                    "kind": "corrector",
+                    "name": "Warm",
+                    "pos": [
+                      1,
+                      0
+                    ],
+                    "trim": {
+                      "exposure_ev": 0.4,
+                      "temperature": 600
+                    }
+                  },
+                  {
+                    "id": 2,
+                    "kind": "corrector",
+                    "name": "Edge",
+                    "pos": [
+                      2,
+                      0
+                    ],
+                    "trim": {
+                      "exposure_ev": -0.8
+                    },
+                    "masks": {
+                      "invert": true,
+                      "items": [
+                        {
+                          "kind": "radial",
+                          "mode": "add",
+                          "invert": false,
+                          "enabled": true,
+                          "opacity": 1,
+                          "center": [
+                            0.5,
+                            0.5
+                          ],
+                          "radii": [
+                            0.4,
+                            0.35
+                          ],
+                          "angle_deg": 0,
+                          "feather": 0.4
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "output"
+                  }
+                ],
+                "links": [
+                  {
+                    "from": {
+                      "node": "input",
+                      "port": "picture"
+                    },
+                    "to": {
+                      "node": 1,
+                      "port": "picture"
+                    }
+                  },
+                  {
+                    "from": {
+                      "node": 1,
+                      "port": "picture"
+                    },
+                    "to": {
+                      "node": 2,
+                      "port": "picture"
+                    }
+                  },
+                  {
+                    "from": {
+                      "node": 2,
+                      "port": "picture"
+                    },
+                    "to": {
+                      "node": "output",
+                      "port": "picture"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": ""
     }
   ]
 }
