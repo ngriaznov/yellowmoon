@@ -505,7 +505,7 @@
       }
     },
     "face_refinement_node": {
-      "description": "A Face Refinement node (docs/27): retouches the faces it finds (found automatically, numbered from 1, left to right) with Blemish, Dark circles, Even skin and Texture, Skin grading and Teeth whitening, leaving the painted `protect` areas alone. A node with an id the default graph does not have must give its `kind`. Until the render step lands (S-11b) the node passes its picture through unchanged.",
+      "description": "A Face Refinement node (docs/27): retouches the faces it finds (found automatically, numbered from 1, left to right) with Blemish, Dark circles, Even skin and Texture, Skin grading and Teeth whitening, leaving the painted `protect` areas alone. A node with an id the default graph does not have must give its `kind`.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -643,11 +643,11 @@
       ],
       "properties": {
         "hue_deg": {
-          "description": "Degrees. Any finite number; it is read modulo 360 into [0, 360) (not clamped, not reported).",
+          "description": "Degrees, the NODE hue: the angle in the chroma plane (red 0, yellow 60, green 120, cyan 180, blue 240, magenta 300, nominal). It is not the CIELAB hue of the displayed picture; the two differ by tens of degrees (see the hue map). Any finite number; it is read modulo 360 into [0, 360).",
           "type": "number"
         },
         "saturation": {
-          "description": "The chroma of the colour times 100. A value outside the range is clamped (below 2 is held at 2, so a target is never grey).",
+          "description": "100 times the length of the colour in the chroma plane, 2 to 50 (a value outside is clamped; below 2 is held at 2, so a target is never grey). Skin is about 5 to 12. It is not the displayed CIELAB chroma, which is larger and not proportional: start at 2 to 6, render and measure.",
           "type": "number",
           "minimum": 2,
           "maximum": 50
@@ -661,23 +661,26 @@
       }
     },
     "uniform_amounts": {
-      "description": "A Colour Uniform node's Compress amounts, in percent. 0 moves nothing; at 100 every colour the masks let through fully takes the target's value on that axis.",
+      "description": "A Colour Uniform node's Compress amounts, in percent. 0 moves nothing; at 100 every colour the masks let through fully takes the target's value on that axis. The hue pull is full up to 90 degrees from the target's node hue, partial from there and zero from 150 degrees on, so colours opposite the target keep their hue. Saturation and lightness at 100 flatten the shading to one value: on anything with shading use hue up to 100, saturation at most 50 and lightness 0.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "hue": {
+          "description": "Percent, 0 to 100.",
           "type": "number",
           "minimum": 0,
           "maximum": 100,
           "default": 0
         },
         "saturation": {
+          "description": "Percent, 0 to 100. Keep it at 50 or less on anything with shading.",
           "type": "number",
           "minimum": 0,
           "maximum": 100,
           "default": 0
         },
         "lightness": {
+          "description": "Percent, 0 to 100. Keep it at 0 on anything with shading; set the level with the node's exposure.",
           "type": "number",
           "minimum": 0,
           "maximum": 100,
@@ -686,7 +689,7 @@
       }
     },
     "blur_node": {
-      "description": "A Blur node (docs/33): Soft, Lens, Motion or Zoom blur of the picture, with its masks as the weights that keep the colours from outside them out of the blur (`respect_mask_edges`). Every type's group is kept, so switching `type` finds each one's values where they were; a partial group is read over the defaults. Another field, a `range` among them, is refused, and so is a `type` that is not one of the four. Radius 0, Length 0 or Amount 0 (of the chosen type) changes nothing. A node with an id the default graph does not have must give its `kind`. Until the render step lands (BL-04) a render passes the picture through unchanged.",
+      "description": "A Blur node (docs/33): Soft, Lens, Motion or Zoom blur of the picture, with its masks as the weights that keep the colours from outside them out of the blur (`respect_mask_edges`). Every type's group is kept, so switching `type` finds each one's values where they were; a partial group is read over the defaults. Another field, a `range` among them, is refused, and so is a `type` that is not one of the four. Radius 0, Length 0 or Amount 0 (of the chosen type) changes nothing. A node with an id the default graph does not have must give its `kind`.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -940,12 +943,14 @@
           "default": []
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
@@ -983,18 +988,21 @@
       "additionalProperties": false,
       "properties": {
         "exposure_ev": {
+          "description": "Stops, applied in linear light before the grade. 0.1 stop is a small step. A plain number, not Auto or Manual.",
           "type": "number",
           "minimum": -4,
           "maximum": 4,
           "default": 0
         },
         "temperature": {
+          "description": "100 moves the white 50 mired along the daylight locus: positive is warmer, negative cooler. A weak control: tens of units are needed for a visible change. A plain number.",
           "type": "number",
           "minimum": -100,
           "maximum": 100,
           "default": 0
         },
         "tint": {
+          "description": "100 moves the white 0.01 across the daylight locus: positive adds magenta, negative green. A weak control. A plain number.",
           "type": "number",
           "minimum": -100,
           "maximum": 100,
@@ -1127,6 +1135,9 @@
           "$ref": "#/$defs/mask_background"
         },
         {
+          "$ref": "#/$defs/mask_depth"
+        },
+        {
           "$ref": "#/$defs/mask_linear"
         },
         {
@@ -1144,7 +1155,7 @@
       ]
     },
     "mask_object": {
-      "description": "Object (SAM 2.1 from clicks or a box): `points` are [x, y, positive] in the photo frame, at most 256; with no point and no box it selects nothing.",
+      "description": "Object (SAM 2.1 from clicks or a box): `points` are [x, y, positive] in the photo frame, at most 256; with no point and no box it selects nothing. For a standing person give a `box` around the whole person as well as points on head, hair, body and legs.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1176,6 +1187,7 @@
           "default": 1
         },
         "points": {
+          "description": "Each point is [x, y, positive]: x and y are fractions of the photo's width and height, and `positive` is the JSON true (inside the object) or false (outside), never 1 or 0.",
           "type": "array",
           "maxItems": 256,
           "items": {
@@ -1237,18 +1249,21 @@
           "default": null
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
           "default": 0
         },
         "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1289,18 +1304,21 @@
           "default": 1
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
           "default": 0
         },
         "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1341,18 +1359,21 @@
           "default": 1
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
           "default": 0
         },
         "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1405,18 +1426,83 @@
           "default": 0.5
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
           "default": 0
         },
         "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5
+        }
+      }
+    },
+    "mask_depth": {
+      "description": "Depth (a gradient over the photo's depth order: full at the nearest part, none at `far` and beyond). It needs the depth weights; `ym doctor` says whether this machine has them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "depth"
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "subtract"
+          ],
+          "default": "add"
+        },
+        "invert": {
+          "type": "boolean",
+          "default": false
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "far": {
+          "description": "Where the mask fades out, 0.02 to 1: a place in the photo's depth order, not a distance. 0 is the nearest part and 1 the farthest, so 0.35 fades the mask out at 35 % of the depth order. The default 1 is the whole depth.",
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 1,
+          "default": 1
+        },
+        "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "default": 0
+        },
+        "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1457,6 +1543,7 @@
           "default": 1
         },
         "center": {
+          "description": "[x, y]: a point of the line, as fractions of the photo's width and height.",
           "type": "array",
           "prefixItems": [
             {
@@ -1484,6 +1571,7 @@
           "default": 0
         },
         "feather": {
+          "description": "Width of the gradient across the line, as a fraction of the photo's long edge. 0.2 to 0.5 are ordinary here.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1524,6 +1612,7 @@
           "default": 1
         },
         "center": {
+          "description": "[x, y]: the middle of the oval, as fractions of the photo's width and height.",
           "type": "array",
           "prefixItems": [
             {
@@ -1545,6 +1634,7 @@
           ]
         },
         "radii": {
+          "description": "[rx, ry]: half the oval's width and height, as fractions of the photo's long edge.",
           "type": "array",
           "prefixItems": [
             {
@@ -1572,6 +1662,7 @@
           "default": 0
         },
         "feather": {
+          "description": "Width of the soft edge, as a fraction of the photo's long edge. 0.2 to 0.5 are ordinary here.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1619,18 +1710,21 @@
           "default": []
         },
         "feather": {
+          "description": "Softness of the edge as a fraction of the photo's long edge: 0.01 is 1 %. On this kind of row 0.005 to 0.02 is a soft edge. 0.1 or more spreads the node's change far outside the selection and shows as a halo.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0
         },
         "grow": {
+          "description": "Moves the edge out (positive) or in (negative), as a fraction of the photo's long edge. 0 keeps it; 0.003 closes a cut outline.",
           "type": "number",
           "minimum": -1,
           "maximum": 1,
           "default": 0
         },
         "refine": {
+          "description": "0 to 1: how closely the edge follows fine detail such as hair. 0.5 or more suits a person.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1639,7 +1733,7 @@
       }
     },
     "mask_color_range": {
-      "description": "Colour range: a centre in the chroma plane of C9 (at most 0.5 long), a width and a softness.",
+      "description": "Colour range: a centre in the chroma plane (at most 0.5 long), a width and a softness. It reads the chroma of the node's input, not its tone, so a neutral shadow and a neutral highlight are the same to it.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1671,6 +1765,7 @@
           "default": 1
         },
         "center": {
+          "description": "[a, b] in the chroma plane. Its angle is the NODE hue (red 0, yellow 60, green 120, cyan 180, blue 240, magenta 300 degrees, nominal), which is not the CIELAB hue of the displayed picture; its length is the saturation divided by 100. For node hue h and length r the centre is [r cos h, r sin h]. A typical colour sits 0.05 to 0.15 from the middle.",
           "type": "array",
           "prefixItems": [
             {
@@ -1692,6 +1787,7 @@
           ]
         },
         "width": {
+          "description": "Radius of the selected disc in the chroma plane: 0.02 picks one colour, 0.05 most of a natural colour family. A document without `width` reads 0.05.",
           "type": "number",
           "minimum": 0.005,
           "maximum": 0.3,
@@ -1706,7 +1802,7 @@
       }
     },
     "mask_brightness_range": {
-      "description": "Brightness range: low, high and a softness. A `low` above `high` is read as both at their mean.",
+      "description": "Brightness range: `low`, `high` and a softness. It reads the picture that comes INTO the node, in LogC4 code values, not the brightness you see on screen. A `low` above `high` is read as both at their mean.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1738,18 +1834,21 @@
           "default": 1
         },
         "low": {
+          "description": "LogC4 code value (0 to 1) of the luma of the node's input picture. Middle grey is 0.2784 and one stop is about 0.065. A white sky in the displayed picture sits near 0.7 to 0.8, so 0.9 would select nothing.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 0.35
         },
         "high": {
+          "description": "LogC4 code value (0 to 1) of the luma of the node's input picture, as `low`. 1 is the top code; nothing is brighter.",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
           "default": 1
         },
         "softness": {
+          "description": "0 to 1. It widens the edges on the dark side of each end: with q = the larger of 0.25 x softness and 0.02, the mask rises over [low - q, low] and falls over [high, high + q].",
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -1762,6 +1861,7 @@
       "additionalProperties": false,
       "properties": {
         "size": {
+          "description": "The brush's diameter as a fraction of the photo's long edge.",
           "type": "number",
           "minimum": 0.001,
           "maximum": 0.25,
@@ -2129,7 +2229,7 @@
       }
     },
     "disc_point": {
-      "description": "[a, b] with a^2 + b^2 <= 1 (the core scales a longer vector back to the circle).",
+      "description": "[a, b] with a^2 + b^2 <= 1 (the core scales a longer vector back to the circle). a is red (+) against cyan (-), b is green (+) against blue (-); a point of radius 1 moves the zone by 0.03 code values.",
       "type": "array",
       "prefixItems": [
         {
@@ -2169,6 +2269,7 @@
           "default": false
         },
         "range": {
+          "description": "Radius, in the chroma plane, of the colours near `source` that the pin moves: 0.02 is a narrow pin, 0.05 a wide one.",
           "type": "number",
           "minimum": 0.01,
           "maximum": 0.25,
@@ -2207,7 +2308,7 @@
       }
     },
     "chroma_point": {
-      "description": "[a, b] on the chroma plane of the colour warp (a: red against cyan, b: green against blue) with a^2 + b^2 <= 0.25 (the core scales a longer vector back to |c| = 0.5).",
+      "description": "[a, b] on the chroma plane (a: red against cyan, b: green against blue) with a^2 + b^2 <= 0.25 (the core scales a longer vector back to |c| = 0.5). Its angle is the NODE hue, not the displayed one. Skin is about 0.05 to 0.10 from the middle.",
       "type": "array",
       "prefixItems": [
         {
@@ -2225,7 +2326,7 @@
       "minItems": 2
     },
     "curve": {
-      "description": "2 to 16 control points [x, y] in [0, 1]^2, x strictly increasing. Default: the identity [[0, 0], [1, 1]].",
+      "description": "2 to 16 control points [x, y] in [0, 1]^2, x strictly increasing; give both ends. x and y are LogC4 code values, not display values: middle grey is x = 0.2784 and x = 0.5 is about 3.4 stops above it. Default: the identity [[0, 0], [1, 1]]. A channel left out stays the identity.",
       "type": "array",
       "minItems": 2,
       "maxItems": 16,
@@ -2678,7 +2779,7 @@
       }
     },
     "inner_face_refinement_node": {
-      "description": "Inside a Reference Grade: A Face Refinement node (docs/27): retouches the faces it finds (found automatically, numbered from 1, left to right) with Blemish, Dark circles, Even skin and Texture, Skin grading and Teeth whitening, leaving the painted `protect` areas alone. A node with an id the default graph does not have must give its `kind`. Until the render step lands (S-11b) the node passes its picture through unchanged.",
+      "description": "Inside a Reference Grade: A Face Refinement node (docs/27): retouches the faces it finds (found automatically, numbered from 1, left to right) with Blemish, Dark circles, Even skin and Texture, Skin grading and Teeth whitening, leaving the painted `protect` areas alone. A node with an id the default graph does not have must give its `kind`.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2806,7 +2907,7 @@
       }
     },
     "inner_blur_node": {
-      "description": "Inside a Reference Grade: A Blur node (docs/33): Soft, Lens, Motion or Zoom blur of the picture, with its masks as the weights that keep the colours from outside them out of the blur (`respect_mask_edges`). Every type's group is kept, so switching `type` finds each one's values where they were; a partial group is read over the defaults. Another field, a `range` among them, is refused, and so is a `type` that is not one of the four. Radius 0, Length 0 or Amount 0 (of the chosen type) changes nothing. A node with an id the default graph does not have must give its `kind`. Until the render step lands (BL-04) a render passes the picture through unchanged.",
+      "description": "Inside a Reference Grade: A Blur node (docs/33): Soft, Lens, Motion or Zoom blur of the picture, with its masks as the weights that keep the colours from outside them out of the blur (`respect_mask_edges`). Every type's group is kept, so switching `type` finds each one's values where they were; a partial group is read over the defaults. Another field, a `range` among them, is refused, and so is a `type` that is not one of the four. Radius 0, Length 0 or Amount 0 (of the chosen type) changes nothing. A node with an id the default graph does not have must give its `kind`.",
       "type": "object",
       "additionalProperties": false,
       "required": [
