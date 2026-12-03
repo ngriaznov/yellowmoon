@@ -5,12 +5,15 @@
  * tacked an HMR timestamp onto the app's own import.
  */
 import type { MockApi } from "./api.mock";
+import type { GradeRun } from "./state/gradeState";
 import type { Updater } from "./updater";
 
 /** What `window.__yellowmoon` holds. */
 export interface YellowmoonHooks {
   mockApi: MockApi;
   updater: Updater;
+  /** The page's store, set once the app is up: the tests drive state the mock has no road for (a grade run, `docs/35`). */
+  store?: { setGradeRun(photo: number, node: number, run: GradeRun | null): void };
 }
 
 declare global {

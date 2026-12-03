@@ -39,6 +39,7 @@ import {
   same,
 } from "./settingsGraph";
 import type { CardItem, MixerItem } from "./settingsGraph";
+import { countText, MAX_INNER_NODES } from "./scope";
 import { clampToDisc } from "../components/warpMath";
 import { FIRST_PICK_AMOUNTS, targetFromSample } from "../components/uniformMath";
 import { COLOR_RANGE_REACH, newMask, withMask } from "./maskRows";
@@ -73,6 +74,8 @@ export const GRAPH_OP_TEXT = {
   mainDelete: "Main can't be deleted. Bypass it instead.",
   /** Add at 64 nodes. */
   tooMany: "A photo can have up to 64 nodes.",
+  noNote: "The input and the output have no note.",
+  tooManyInside: "A Reference Grade can hold up to 32 nodes.",
   /** Bypass on the Input or the Output. */
   noBypass: "The input and the output can't be bypassed.",
   /** Show mask on the Input or the Output (the toolbar's tooltip). */
@@ -353,9 +356,21 @@ const isGlyph = (node: NodeItem): node is MixerItem => isGlyphKind(node.kind);
 /** True for a node that has a place on the canvas the page moves: every node but the Input and the Output. */
 const hasPlace = (node: NodeItem): node is CardItem | MixerItem => node.kind !== "input" && node.kind !== "output";
 
-/** The id a new node gets: one more than the largest the page has used in the session (`usedMax`), so a deleted id is not reused. */
+/**
+ * Where "after the Input" means: Main in the photo's graph. Inside a Reference Grade there is no Main (`state/scope.ts`), so it is the
+ * Input itself, and a new node goes into the Input's link.
+ */
+const firstNode = (settings: DevelopSettings): NodeId => (nodeOf(settings, MAIN_ID) ? MAIN_ID : INPUT_ID);
+/** How many numbered nodes the graph may hold: 64 in a photo, 32 inside a Reference Grade (`docs/35` §2.2). */
+const nodeLimit = (settings: DevelopSettings): number => (nodeOf(settings, MAIN_ID) ? MAX_CORRECTORS : MAX_INNER_NODES);
+const tooManyText = (settings: DevelopSettings): string => (nodeOf(settings, MAIN_ID) ? GRAPH_OP_TEXT.tooMany : GRAPH_OP_TEXT.tooManyInside);
+
+/**
+ * The id a new node gets: one more than the largest the page has used in the session (`usedMax`), so a deleted id is not reused. Inside a
+ * Reference Grade the view has no Main, and id 1 is still taken (inner node 1 is node 2 of the view, `state/scope.ts`), so the first is 2.
+ */
 export function nextNodeId(settings: DevelopSettings, usedMax = 0): number {
-  const largest = Math.max(usedMax, ...settings.nodes.items.map((item) => (typeof item.id === "number" ? item.id : 0)));
+  const largest = Math.max(usedMax, MAIN_ID, ...settings.nodes.items.map((item) => (typeof item.id === "number" ? item.id : 0)));
   return Math.min(largest + 1, MAX_ID);
 }
 
@@ -444,13 +459,14 @@ export function addFilmNode(id: number, pos: NodePos, name = FILM_DEFAULT_NAME):
  * it takes to leave N its unit: none where a gap is), and N is selected. Refused at 64 nodes.
  */
 export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" } = {}): GraphOutcome {
-  if (numberedOf(settings).length >= MAX_CORRECTORS) return refuse(GRAPH_OP_TEXT.tooMany);
+  if (numberedOf(settings).length >= nodeLimit(settings)) return refuse(tooManyText(settings));
   const links = settings.nodes.links;
-  let after: NodeId = selected === INPUT_ID ? MAIN_ID : selected;
+  const first = firstNode(settings);
+  let after: NodeId = selected === INPUT_ID ? first : selected;
   let into: NodeLink | undefined;
   if (after === OUTPUT_ID) {
     into = linkInto(links, picture(OUTPUT_ID));
-    after = into?.from.node ?? MAIN_ID;
+    after = into?.from.node ?? first;
   } else {
     into = linkToPutInto(links, after);
   }
@@ -488,7 +504,7 @@ export function remove(settings: DevelopSettings, id: NodeId): GraphOutcome {
   const before = firstSource(links, node);
   const rest = sortedLinks([...links.filter((l) => l.from.node !== id && l.to.node !== id), ...picturesOut(links, id).map((l) => ({ from: before, to: l.to }))]);
   const gone = { ...settings, nodes: { ...settings.nodes, items: settings.nodes.items.filter((item) => item.id !== id) } };
-  return done({ remove: [id], links: renumbered(gone, rest) }, before.node === INPUT_ID ? MAIN_ID : before.node);
+  return done({ remove: [id], links: renumbered(gone, rest) }, before.node === INPUT_ID ? firstNode(settings) : before.node);
 }
 
 /**
@@ -576,6 +592,21 @@ export function rename(settings: DevelopSettings, id: NodeId, name: string): Gra
   if (node.kind === "input" || node.kind === "output") return refuse(GRAPH_OP_TEXT.noRename);
   const clean = cleanName(name);
   return clean === "" || clean === node.name ? nothing : done({ nodes: { [String(id)]: { name: clean } } });
+}
+
+/** The longest note a node has (`docs/35` section 2.1). */
+export const NOTE_MAX = 240;
+
+/**
+ * **Edit note** (`docs/35` §4.2): the node's note, plain text, cut at 240 characters; trimmed, and empty clears it. A note that is the one the node
+ * has changes nothing. Every numbered node has one, inside a Reference Grade or outside; the Input and the Output have none.
+ */
+export function setNote(settings: DevelopSettings, id: NodeId, text: string): GraphOutcome {
+  const node = nodeOf(settings, id);
+  if (!node) return refuse(GRAPH_OP_TEXT.gone);
+  if (node.kind === "input" || node.kind === "output") return refuse(GRAPH_OP_TEXT.noNote);
+  const clean = Array.from(text.trim()).slice(0, NOTE_MAX).join("");
+  return clean === ((node as { note?: string }).note ?? "") ? nothing : done({ nodes: { [String(id)]: { note: clean } } });
 }
 
 /** `pos` as the page keeps it: two decimals (a hundredth of a unit is about two pixels), inside the core's bounds. */
@@ -851,9 +882,9 @@ export function headLine(settings: DevelopSettings, id: NodeId, states: Readonly
   if (node.kind === "blur") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : BLUR_TYPE_NAME[node.type];
   // A Reference Grade's line is what it holds (`docs/35` section 2.4); the states of the grade come with its panel.
   if (node.kind === "agent_grade") {
-    const held = innerNodeCount(node);
-    if (node.bypass) return "Reference Grade · bypassed";
-    return held === 0 ? "Reference Grade · empty" : `Reference Grade · ${held} ${held === 1 ? "node" : "nodes"}`;
+    const count = countText(node);
+    if (node.bypass) return `${count} · bypassed`;
+    return states.get(node.id as number)?.live === false ? `${count} · not connected` : count;
   }
   const label = node.kind === "film" ? "Film" : node.kind === "face_refinement" ? "Faces" : "Corrector";
   if (node.bypass) return `${label} · bypassed`;
@@ -988,11 +1019,12 @@ export function describeEnd(settings: DevelopSettings, end: NodeRef, states: Rea
  */
 function addTarget(settings: DevelopSettings, selected: NodeId): { node: NodeItem; out: NodeRef; into: NodeLink | undefined } | null {
   const links = settings.nodes.links;
-  let at: NodeId = selected === INPUT_ID ? MAIN_ID : selected;
+  const first = firstNode(settings);
+  let at: NodeId = selected === INPUT_ID ? first : selected;
   let into: NodeLink | undefined;
   if (at === OUTPUT_ID) {
     into = linkInto(links, picture(OUTPUT_ID));
-    at = into?.from.node ?? MAIN_ID;
+    at = into?.from.node ?? first;
   } else {
     into = linkToPutInto(links, at);
   }
@@ -1010,7 +1042,7 @@ function addTarget(settings: DevelopSettings, selected: NodeId): { node: NodeIte
  * and the nodes after S move one unit right. N is selected. One patch. Refused from 63 nodes: it adds two.
  */
 export function insertMixer(settings: DevelopSettings, selected: NodeId, kind: "parallel" | "layer", options: { usedMax?: number; name?: string } = {}): GraphOutcome {
-  if (numberedOf(settings).length + 2 > MAX_CORRECTORS) return refuse(GRAPH_OP_TEXT.tooMany);
+  if (numberedOf(settings).length + 2 > nodeLimit(settings)) return refuse(tooManyText(settings));
   const target = addTarget(settings, selected);
   if (!target) return refuse(GRAPH_OP_TEXT.gone);
   const { node: s, out } = target;
@@ -1054,7 +1086,7 @@ export function insertMixer(settings: DevelopSettings, selected: NodeId, kind: "
  * refused from 60 nodes.
  */
 export function insertTrio(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number } = {}): GraphOutcome {
-  if (numberedOf(settings).length + 5 > MAX_CORRECTORS) return refuse(GRAPH_OP_TEXT.tooMany);
+  if (numberedOf(settings).length + 5 > nodeLimit(settings)) return refuse(tooManyText(settings));
   const target = addTarget(settings, selected);
   if (!target) return refuse(GRAPH_OP_TEXT.gone);
   const { node: s, out, into } = target;

@@ -106,6 +106,7 @@ import type {
   ViewportBusy,
   ViewportFrame,
   ViewportInput,
+  UngroupPlan,
   ViewportMode,
   ViewportRect,
 } from "../api/types";
@@ -151,6 +152,8 @@ import {
   updatedNotice,
 } from "./presets";
 import { gestureHeld, onGestureEnd } from "./gestureHold";
+import type { GradeRun, GradeRuns } from "./gradeState";
+import { innerPictureKey } from "./scope";
 import { share } from "./share";
 import {
   applyMasks,
@@ -235,7 +238,7 @@ export const ALREADY_OPEN_NOTICE = "These photos are already open.";
 
 /** Whether two mask views are the same one (a node and a style, or none). */
 function sameMaskView(a: MaskView | null, b: MaskView | null): boolean {
-  return a === b || (a !== null && b !== null && a.node === b.node && a.style === b.style && (a.row ?? null) === (b.row ?? null) && (a.depth ?? false) === (b.depth ?? false) && (a.face ?? null) === (b.face ?? null));
+  return a === b || (a !== null && b !== null && a.node === b.node && a.style === b.style && (a.row ?? null) === (b.row ?? null) && (a.depth ?? false) === (b.depth ?? false) && (a.face ?? null) === (b.face ?? null) && (a.inner ?? null) === (b.inner ?? null));
 }
 
 /** How long an open reads before Start and Photos say how far it has got (`openProgress`). */
@@ -307,6 +310,11 @@ export interface AppState {
    * Kept for the running app only, like the thumbnails.
    */
   nodeThumbnails: Readonly<Record<PhotoId, Readonly<Record<number, string>>>>;
+  /**
+   * The grade runs of each photo's Reference Grade containers, by container id (`docs/35` §2.4, §4.3): what the card's badge says and
+   * whether the inside is read only. Empty until the grade service (AG-09, AG-10) sets one with {@link AppStore.setGradeRun}.
+   */
+  gradeRuns: Readonly<Record<PhotoId, GradeRuns>>;
   /** Resolved settings by photo id, for the photos that were shown. */
   settings: Readonly<Record<PhotoId, ResolvedSettings>>;
   /** The look library; null until it has been asked for. */
@@ -536,6 +544,7 @@ export function initialState(): AppState {
     session: null,
     thumbnails: {},
     nodeThumbnails: {},
+    gradeRuns: {},
     settings: {},
     looks: null,
     lenses: null,
@@ -684,6 +693,9 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
       const next = node.grade && have ? directGrade(stored as CorrectorItem, resolved as ResolvedCorrector, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
       if (have) values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? ((next?.resolved ?? resolved) as ResolvedCorrector) : n)) };
+    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "agent_grade") {
+      // A Reference Grade (`docs/35` §11): its strength, summary, note, name, place and bypass, and the patch of its inner graph, are folded in at once.
+      settings = applyPatch(settings, { nodes: { [key]: node } });
     } else if (typeof id === "number" && (nodeOf(settings, id)?.kind === "film" || nodeOf(settings, id)?.kind === "face_refinement" || nodeOf(settings, id)?.kind === "blur")) {
       // A Film node (`docs/24`), a Face Refinement node (`docs/27`) or a Blur node (`docs/33`): its fields are plain numbers and ids, so the page folds the patch in at once, as the core will.
       settings = applyPatch(settings, { nodes: { [key]: node } });
@@ -878,6 +890,8 @@ export class AppStore {
   private rect: ViewportRect | null = null;
   /** The corrector the node view has selected and shows (`setMaskNode`); null in the simple view, while Crop or Export shows and on the Input and the Output. */
   private maskNode: number | null = null;
+  /** With `maskNode` a Reference Grade: the inner id of the node inside it whose mask is shown (`docs/35` §3.3). */
+  private maskInner: number | null = null;
   /** The mask view the core was last told about, with the photo it was told on (a new photo starts without one in the core). */
   private maskSent: { photo: PhotoId | null; view: MaskView | null } | null = { photo: null, view: null };
   /** `mask_kinds` has been asked for (or answered): the Add mask menu's list is read once. */
@@ -1234,15 +1248,30 @@ export class AppStore {
       const next: Record<number, string> = { ...had };
       let changed = false;
       for (const t of e.thumbnails) {
-        const old = next[t.node];
+        // The picture of a node inside a container is kept under its own key (`innerPictureKey`), never under the container's.
+        const key = t.inner === null || t.inner === undefined ? t.node : innerPictureKey(t.node, t.inner);
+        const old = next[key];
         if (old === t.url) continue;
         // The shell's addresses are not ours to free; the mock's `blob:` ones are.
         if (old) releaseUrl(old);
-        next[t.node] = t.url;
+        next[key] = t.url;
         changed = true;
       }
       return changed ? { ...s, nodeThumbnails: { ...s.nodeThumbnails, [e.photo_id]: next } } : s;
     });
+  }
+
+  /**
+   * Sets, or with `null` clears, the run of a Reference Grade container of a photo (`docs/35` §2.4, §4.3). The card's badge and the read
+   * only inside follow it. The grade service (AG-09, AG-10) is the one caller; the tests call it too.
+   */
+  setGradeRun(photo: PhotoId, node: number, run: GradeRun | null): void {
+    const had = this.state.gradeRuns[photo] ?? {};
+    if (run === null ? had[node] === undefined : JSON.stringify(had[node]) === JSON.stringify(run)) return;
+    const next: Record<number, GradeRun> = { ...had };
+    if (run === null) delete next[node];
+    else next[node] = run;
+    this.set({ gradeRuns: { ...this.state.gradeRuns, [photo]: next } });
   }
 
   /**
@@ -1288,6 +1317,11 @@ export class AppStore {
     const kept = this.state.nodeThumbnails[id];
     if (!kept) return;
     const present = new Set(cardsOf(settings).map((n) => n.id as number));
+    for (const item of settings.nodes.items) {
+      if (item.kind !== "agent_grade") continue;
+      for (const inner of item.graph?.items ?? []) if (typeof inner.id === "number") present.add(innerPictureKey(item.id as number, inner.id));
+      present.add(item.id as number);
+    }
     const gone = Object.keys(kept)
       .map(Number)
       .filter((node) => !present.has(node));
@@ -2481,10 +2515,11 @@ export class AppStore {
    * not while Crop or Export shows, not on the Input or the Output), else null. The view's on and style are kept meanwhile, and apply
    * again when there is a node. The core is told whenever this, the view or the style changes, and again for a new photo.
    */
-  setMaskNode(node: number | null): void {
+  setMaskNode(node: number | null, inner: number | null = null): void {
     // A row's eye is for one node: another node, or none, ends it.
-    if (node !== this.maskNode && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null)) this.set({ maskEye: null, showDepth: null, skinAreas: null });
+    if ((node !== this.maskNode || inner !== this.maskInner) && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null)) this.set({ maskEye: null, showDepth: null, skinAreas: null });
     this.maskNode = node;
+    this.maskInner = node === null ? null : inner;
     this.syncMaskView();
   }
 
@@ -2497,12 +2532,14 @@ export class AppStore {
     const eye = this.state.maskEye;
     const photo = this.currentId();
     const node = this.maskNode;
+    const inner = this.maskInner;
     let wanted: MaskView | null = null;
     if (node !== null && photo !== null) {
       if (this.state.skinAreas !== null) wanted = { node, style: "overlay", face: this.state.skinAreas };
       else if (this.state.showDepth !== null) wanted = { node, style: "mask_only", row: this.state.showDepth, depth: true };
       else if (eye !== null) wanted = { node, style, row: eye };
       else if (on) wanted = { node, style };
+      if (wanted && inner !== null) wanted = { ...wanted, inner };
     }
     if (!sameMaskView(this.state.maskShown, wanted)) this.set({ maskShown: wanted });
     const sent = this.maskSent;
@@ -3273,6 +3310,23 @@ export class AppStore {
     const sender = this.senders.get(id);
     if (!sender || (!sender.busy && sender.queue.length === 0)) return Promise.resolve();
     return new Promise((resolve) => sender.idle.push(resolve));
+  }
+
+  /**
+   * More › Ungroup nodes (`docs/35` §4.5): asks the core for the patch that turns Reference Grade `node` of the photo on screen into ordinary
+   * nodes, and sends it as one patch, so it is one undo step. Resolves with the plan (the new id of each inner node), or null when the core refused.
+   */
+  async ungroupNodes(node: number): Promise<UngroupPlan | null> {
+    const id = this.currentId();
+    if (id === null) return null;
+    try {
+      const plan = await this.api.ungroupNodes(id, node);
+      await this.update(plan.patch, true, id);
+      return plan;
+    } catch (error) {
+      this.fail(error);
+      return null;
+    }
   }
 
   /** "Re-run" on the Automatic card: recompute the estimates and put exposure, white balance and noise back to Auto. */

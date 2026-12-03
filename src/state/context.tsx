@@ -15,6 +15,10 @@ export interface StoreProviderProps {
 /** Connects the store to the core's events for as long as it is mounted, and offers it to the tree. */
 export function StoreProvider({ store, children }: StoreProviderProps) {
   useEffect(() => store.connect(), [store]);
+  // A browser build on the mock hands the store to the tests (`src/testHooks.ts`).
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.__yellowmoon) window.__yellowmoon.store = store;
+  }, [store]);
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
 }
 
