@@ -14,7 +14,8 @@ export function NodeMarker({ data }: NodeProps) {
   const ui = useGraphUi();
   const id = (data as { id: NodeId }).id;
   const which = id === "input" ? "input" : "output";
-  const word = which === "input" ? "Input" : "Output";
+  // Inside a Reference Grade the markers are the container's own ends, called In and Out (`docs/35` §4.2).
+  const word = ui.scope ? (which === "input" ? "In" : "Out") : which === "input" ? "Input" : "Output";
   const selected = ui.selected === id;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;

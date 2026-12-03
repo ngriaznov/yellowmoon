@@ -2860,3 +2860,206 @@ html[data-glass="off"] *::after {
 .ym-graph__bar[data-dimmed] {
   opacity: 0.75;
 }
+
+/* ---- A Reference Grade: its card, the breadcrumb, the note in the head and the read-only inside (docs/35 §2.4, §4; design/agent-grade/) ---- */
+/* The state badge is a dark glass pill on the card's picture, bottom left; its dot says the state. */
+.ym-gnode__badge {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 17px;
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  background: rgb(18 18 20 / 0.86);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  color: #f2f2f2;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ym-gnode__badge i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #62d68f;
+}
+.ym-gnode__badge[data-badge="not_graded"] {
+  color: rgb(255 255 255 / 0.78);
+}
+.ym-gnode__badge[data-badge="not_graded"] i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.6);
+}
+.ym-gnode__badge[data-badge="grading"] i {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.6px solid rgb(255 255 255 / 0.28);
+  border-top-color: var(--tab-look);
+  background: transparent;
+  animation: ym-spin 0.9s linear infinite;
+}
+.ym-gnode__badge[data-badge="stopped"] i {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: #c8c8cc;
+}
+.ym-gnode__badge[data-badge="error"] {
+  box-shadow: inset 0 0 0 1px rgb(255 106 96 / 0.6);
+  color: #ffb4ad;
+}
+.ym-gnode__badge[data-badge="error"] i {
+  background: #ff6a60;
+}
+.ym-gnode[data-bypass] .ym-gnode__badge {
+  opacity: 0.6;
+}
+@keyframes ym-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ym-gnode__badge[data-badge="grading"] i {
+    animation: none;
+  }
+}
+:root[data-reduce-motion] .ym-gnode__badge[data-badge="grading"] i {
+  animation: none;
+}
+.ym-gnode__count {
+  overflow: hidden;
+  color: var(--glass-label-secondary);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The note as the card's tooltip: 20 rem wide, its lines kept. */
+.ym-gnode__tip {
+  display: block;
+  max-width: 20rem;
+  white-space: pre-line;
+}
+
+/* The breadcrumb, after Delete: Graph › Reference Grade, behind a rule. */
+.ym-crumbs {
+  display: flex;
+  flex-shrink: 1;
+  align-items: center;
+  min-width: 0;
+  height: 30px;
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--rim);
+}
+.ym-crumbs button.ym-crumbs__part {
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--glass-label-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ym-crumbs button.ym-crumbs__part[data-current] {
+  color: var(--glass-label);
+  cursor: default;
+}
+.ym-crumbs__sep {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0 -1px;
+  color: var(--glass-label-tertiary);
+}
+
+/* The node's head grows to hold the note under the name and the line: at most three lines, the whole note in its tooltip. */
+.ym-nodehead[data-note] {
+  height: auto;
+  min-height: 52px;
+  align-items: flex-start;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.ym-nodehead[data-note] .ym-nodehead__chip {
+  margin-top: 1px;
+}
+.ym-nodehead[data-note] .ym-nodehead__text {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.ym-nodehead[data-note] .ym-nodehead__actions {
+  margin-top: -1px;
+}
+.ym-nodehead__note {
+  display: -webkit-box;
+  flex-basis: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--glass-label-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.ym-nodehead textarea.ym-nodehead__notebox {
+  flex-basis: 100%;
+  min-height: 3.4rem;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* The panel of a Reference Grade in this task: its look and Show nodes. */
+.ym-agent__summary {
+  margin: 2px 0 6px;
+  color: var(--glass-label);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.ym-agent__count {
+  margin: 0 0 12px;
+  color: var(--glass-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Inside while the grade runs: a banner at the top of the panel, the controls dimmed and off (docs/35 §4.3). */
+.ym-grading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--rim);
+  background: color-mix(in oklch, var(--tab-look) 10%, transparent);
+  color: var(--glass-label);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ym-grading > span {
+  flex: 1;
+  min-width: 0;
+}
+/* While the grade runs the controls are inert. They are not faded: text at half opacity would fall under the contrast the page keeps (docs/28); the banner above says why. */
+.ym-tools__scroll[data-readonly] {
+  filter: saturate(0.4);
+  pointer-events: none;
+}
+.ym-graph__canvas[data-readonly] .ym-gnode__box {
+  cursor: default;
+}

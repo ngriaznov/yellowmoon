@@ -3,8 +3,11 @@ import type { DevelopSettings, NodeId } from "../../api/types";
 import { Button, Filmstrip } from "../../components";
 import type { FilmstripPhoto } from "../../components";
 import { GRAPH_OP_TEXT } from "../../state/graphOps";
+import { GRADING_TEXT } from "../../state/gradeState";
+import type { GradeRun } from "../../state/gradeState";
 import { INPUT_ID, isCardItem, isGlyphItem, MAIN_ID, nodeOf, numberedOf, OUTPUT_ID } from "../../state/settingsGraph";
 import { AddNodeMenu } from "./AddNodeMenu";
+import { Breadcrumb } from "./Breadcrumb";
 import { NodeGraph } from "./NodeGraph";
 import { PhotoSwitcher } from "./PhotoSwitcher";
 import type { PhotoSwitcherProps } from "./PhotoSwitcher";
@@ -35,6 +38,19 @@ export interface GraphAreaProps extends PhotoSwitcherProps {
    * the toolbar is dimmed and inert, as while Crop shows. `photos` are the strip's, with the photos that cannot be chosen marked `off`; `onChoose` takes the one clicked.
    */
   chooser?: { photos: readonly FilmstripPhoto[]; currentId: number | string | null; onChoose: (id: number | string) => void };
+  /**
+   * Inside a Reference Grade (`docs/35` §4.2): the container's name, its number and what it holds. The toolbar shows the breadcrumb, Add node
+   * adds inside, and the canvas is a region that says where it is. Null in the photo's graph.
+   */
+  scope?: { id: number; name: string; number: number; count: string } | null;
+  /** The breadcrumb's *Graph*, Esc and Backspace: leave the container. */
+  onLeave?: () => void;
+  /** The run of a container, for its badge (`docs/35` §2.4). */
+  runOf?: (id: NodeId) => GradeRun | undefined;
+  /** Inside while the grade runs: Add node, Bypass and Delete are off with "Grading… Cancel to edit." */
+  readOnly?: boolean;
+  /** Goes inside a container (`docs/35` §4.2). */
+  onOpen?: (id: NodeId) => void;
   /** The node view is closed but kept built (U-02): the area takes no room, is not drawn and is not drawn again. */
   hidden?: boolean;
 }
@@ -53,14 +69,14 @@ function deleteReason(id: NodeId, link: boolean): string | null {
  * the selected link first), with the sentence that says why when they are off; Show mask turns the core's mask view on and off (N-11; off on the Input and the Output). While Crop or
  * Export shows, the whole area is `inert` and dimmed.
  */
-export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, expanded, onToggleExpanded, dimmed, chooser, maskOn = false, onToggleMask, hidden = false, ...switcher }: GraphAreaProps) {
+export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, expanded, onToggleExpanded, dimmed, chooser, maskOn = false, onToggleMask, hidden = false, scope = null, onLeave, runOf, readOnly = false, onOpen, ...switcher }: GraphAreaProps) {
   const node = settings ? nodeOf(settings, selected) : undefined;
   const count = settings ? numberedOf(settings).length : 0;
   const isCard = isCardItem(node);
   // A Splitter and a Combiner have no Bypass and no mask; a Parallel and a Layer have Bypass and no mask (`docs/25` §5.5).
   const noBypassKind = node?.kind === "splitter" || node?.kind === "combiner";
-  const bypassOff = !isCard && !(isGlyphItem(node) && !noBypassKind);
-  const deleteOff = deleteReason(selected, graph.selectedLink !== null);
+  const bypassOff = (!isCard && node?.kind !== "agent_grade" && !(isGlyphItem(node) && !noBypassKind)) || readOnly;
+  const deleteOff = readOnly ? GRADING_TEXT : deleteReason(selected, graph.selectedLink !== null);
   // The Input and the Output have no mask: the view's on or off is kept and applies again on a corrector.
   const maskOff = !isCard;
   const maskOffReason = isGlyphItem(node) ? GRAPH_OP_TEXT.glyphNoMask : GRAPH_OP_TEXT.noMask;
@@ -77,12 +93,14 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           onAddLayer={settings ? graph.addLayer : undefined}
           onAddTrio={settings ? graph.addTrio : undefined}
           count={count}
+          inside={scope !== null}
+          readOnly={readOnly ? GRADING_TEXT : undefined}
         />
         <Button
           variant="header"
           pressed={node !== undefined && "bypass" in node && node.bypass}
           disabled={bypassOff}
-          title={bypassOff ? (noBypassKind ? GRAPH_OP_TEXT.glyphNoBypass : GRAPH_OP_TEXT.noBypass) : "Bypass this node (B)"}
+          title={readOnly ? GRADING_TEXT : bypassOff ? (noBypassKind ? GRAPH_OP_TEXT.glyphNoBypass : GRAPH_OP_TEXT.noBypass) : "Bypass this node (B)"}
           onClick={graph.toggleBypass}
         >
           Bypass
@@ -90,6 +108,7 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
         <Button variant="header" disabled={deleteOff !== null} title={deleteOff ?? (graph.selectedLink ? "Delete the link" : "Delete this node")} onClick={graph.deleteSelection}>
           Delete
         </Button>
+        {scope && onLeave ? <Breadcrumb name={scope.name} onLeave={onLeave} /> : null}
         <span className="ym-graph__spacer" />
         <PhotoSwitcher {...switcher} />
         <Button
@@ -114,7 +133,16 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           caption={`Choose a reference · ${Math.max(1, chooser.photos.findIndex((p) => p.id === chooser.currentId) + 1)} of ${chooser.photos.length}`}
         />
       ) : null}
-      <div className="ym-graph__canvas" data-graph data-selected-node={String(selected)} hidden={chooser !== undefined || undefined}>
+      <div
+        className="ym-graph__canvas"
+        data-graph
+        data-selected-node={String(selected)}
+        data-inside={scope ? "" : undefined}
+        data-readonly={readOnly || undefined}
+        role={scope ? "region" : undefined}
+        aria-label={scope ? `Inside ${scope.name}, ${scope.count}` : undefined}
+        hidden={chooser !== undefined || undefined}
+      >
         {settings ? (
           <NodeGraph
             settings={settings}
@@ -133,6 +161,10 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
             onReconnect={graph.reconnect}
             onDisconnect={graph.disconnect}
             onRefuse={graph.refuse}
+            scope={scope}
+            runOf={runOf}
+            readOnly={readOnly}
+            onOpen={onOpen}
           />
         ) : null}
       </div>

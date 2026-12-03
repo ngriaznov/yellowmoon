@@ -18,10 +18,12 @@ import {
   reorderInto,
   resetNode,
   sameLink,
+  setNote,
   toggleBypass,
 } from "../../state/graphOps";
 import type { GraphOutcome } from "../../state/graphOps";
 import { BLUR_NAME, COLOR_UNIFORM_NAME, INPUT_ID, MAIN_ID, nodeOf, OUTPUT_ID } from "../../state/settingsGraph";
+import { GRADING_TEXT } from "../../state/gradeState";
 import type { AppStore } from "../../state/store";
 
 /** What the graph's toolbar, menus, keys and canvas ask for. Each is one patch and one undo step, or a sentence in the error bar. */
@@ -57,6 +59,12 @@ export interface NodeGraphActions {
   resetNode: () => void;
   startRename: (id?: NodeId, where?: "card" | "head") => void;
   finishRename: (id: NodeId, name: string | null) => void;
+  /** The node whose note is being typed (`docs/35` §4.2): a text box in the panel's head. */
+  noting: NodeId | null;
+  /** More › Edit note, or a double click on the note in the head. */
+  startNote: (id?: NodeId) => void;
+  /** The note typed, or null when Esc cancels. One undo step. */
+  finishNote: (id: NodeId, text: string | null) => void;
   moveCard: (id: NodeId, pos: NodePos) => void;
   reorderInto: (id: NodeId, link: NodeLink) => void;
   moveEarlier: () => void;
@@ -84,6 +92,13 @@ export interface UseNodeGraphOptions {
   select: (id: NodeId) => void;
   /** A node of this kind was added and is selected (Colour Uniform: the screen opens its Compress tab and turns Pick colour on; Blur: its Blur tab). */
   onAdded?: (id: NodeId, kind: "color_uniform" | "blur") => void;
+  /**
+   * Inside a Reference Grade: its id. `store` is then the scoped store (`state/scopedStore.ts`) and `settings` the inner graph as the view
+   * has it, so every operation here works on the inside and sends the patch of the inner graph; the ids a node has used are kept apart.
+   */
+  scope?: number | null;
+  /** The grade runs: every operation says "Grading… Cancel to edit." and changes nothing (`docs/35` §4.3). */
+  readOnly?: boolean;
 }
 
 /**
@@ -92,37 +107,45 @@ export interface UseNodeGraphOptions {
  * is one undo step. The new node, or the one before a deleted node, is selected once the core has answered, so a node that was never
  * made is never selected.
  */
-export function useNodeGraph({ store, settings, photoId, selected, select, onAdded }: UseNodeGraphOptions): NodeGraphActions {
+export function useNodeGraph({ store, settings, photoId, selected, select, onAdded, scope = null, readOnly = false }: UseNodeGraphOptions): NodeGraphActions {
   const [selectedLink, setSelectedLink] = useState<NodeLink | null>(null);
   const [renaming, setRenaming] = useState<NodeId | null>(null);
   const [renamingIn, setRenamingIn] = useState<"card" | "head">("card");
+  const [noting, setNoting] = useState<NodeId | null>(null);
   // The largest id the page has seen for each photo: a node that is deleted does not give its id to the next one (`docs/23` §3.2).
-  const used = useRef(new Map<PhotoId, number>());
-  const latest = useRef({ settings, photoId, selected, selectedLink });
-  latest.current = { settings, photoId, selected, selectedLink };
+  const used = useRef(new Map<string, number>());
+  const usedKey = `${photoId ?? ""}:${scope ?? ""}`;
+  const latest = useRef({ settings, photoId, selected, selectedLink, readOnly });
+  latest.current = { settings, photoId, selected, selectedLink, readOnly };
 
   useEffect(() => {
     if (settings === null || photoId === null) return;
-    let most = used.current.get(photoId) ?? 0;
+    let most = used.current.get(usedKey) ?? 0;
     for (const item of settings.nodes.items) if (typeof item.id === "number") most = Math.max(most, item.id);
-    used.current.set(photoId, most);
-  }, [settings, photoId]);
+    used.current.set(usedKey, most);
+  }, [settings, photoId, usedKey]);
 
   // A photo, or an undo, that takes away the link or the node the page is on: both let go.
   useEffect(() => {
     setRenaming(null);
+    setNoting(null);
     setSelectedLink(null);
-  }, [photoId]);
+  }, [photoId, scope]);
   useEffect(() => {
     if (selectedLink && settings && !settings.nodes.links.some((l) => sameLink(l, selectedLink))) setSelectedLink(null);
   }, [settings, selectedLink]);
 
+  const usedMax = (): number => used.current.get(`${latest.current.photoId ?? ""}:${scope ?? ""}`) ?? 0;
   const refuse = useCallback((reason: string): void => store.reportError({ scope: "render", message: reason }), [store]);
 
   /** Sends what an operation answers, or says why it is refused. */
   const apply = useCallback(
     (outcome: GraphOutcome, added?: "color_uniform" | "blur"): void => {
       const { photoId: id } = latest.current;
+      if (latest.current.readOnly) {
+        refuse(GRADING_TEXT);
+        return;
+      }
       if (!outcome.ok) {
         refuse(outcome.reason);
         return;
@@ -162,15 +185,15 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
     renamingIn,
     selectNode,
     selectLink: setSelectedLink,
-    addCorrector: () => act((s, here) => insertAfter(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0 })),
-    addFilm: () => act((s, here) => insertAfter(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0, kind: "film", name: "Film" })),
-    addFaceRefinement: () => act((s, here) => insertAfter(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0, kind: "face_refinement", name: "Face Refinement" })),
+    addCorrector: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax() })),
+    addFilm: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "film", name: "Film" })),
+    addFaceRefinement: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "face_refinement", name: "Face Refinement" })),
     addColorUniform: () =>
-      act((s, here) => insertAfter(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0, kind: "color_uniform", name: COLOR_UNIFORM_NAME }), "color_uniform"),
-    addBlur: () => act((s, here) => insertAfter(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0, kind: "blur", name: BLUR_NAME }), "blur"),
-    addParallel: () => act((s, here) => insertMixer(s, here, "parallel", { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0 })),
-    addLayer: () => act((s, here) => insertMixer(s, here, "layer", { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0 })),
-    addTrio: () => act((s, here) => insertTrio(s, here, { usedMax: used.current.get(latest.current.photoId ?? -1) ?? 0 })),
+      act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "color_uniform", name: COLOR_UNIFORM_NAME }), "color_uniform"),
+    addBlur: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "blur", name: BLUR_NAME }), "blur"),
+    addParallel: () => act((s, here) => insertMixer(s, here, "parallel", { usedMax: usedMax() })),
+    addLayer: () => act((s, here) => insertMixer(s, here, "layer", { usedMax: usedMax() })),
+    addTrio: () => act((s, here) => insertTrio(s, here, { usedMax: usedMax() })),
     deleteSelection: () => {
       const { selectedLink: link } = latest.current;
       if (link) {
@@ -196,6 +219,20 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
       setRenaming(null);
       if (name !== null) act((s) => rename(s, id, name));
     },
+    noting,
+    startNote: (id) => {
+      const target = id ?? latest.current.selected;
+      const node = latest.current.settings ? nodeOf(latest.current.settings, target) : undefined;
+      if (node && node.kind !== "input" && node.kind !== "output") {
+        select(target);
+        setRenaming(null);
+        setNoting(target);
+      }
+    },
+    finishNote: (id, text) => {
+      setNoting(null);
+      if (text !== null) act((s) => setNote(s, id, text));
+    },
     moveCard: (id, pos) => act((s) => moveCard(s, id, pos)),
     reorderInto: (id, link) => act((s) => reorderInto(s, id, link)),
     moveEarlier: () => act((s, here) => moveEarlier(s, here)),
@@ -211,6 +248,10 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
     escape: () => {
       if (renaming !== null) {
         setRenaming(null);
+        return true;
+      }
+      if (noting !== null) {
+        setNoting(null);
         return true;
       }
       if (latest.current.selectedLink) {
@@ -241,10 +282,10 @@ function useStableActions(actions: NodeGraphActions): NodeGraphActions {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return out;
   }, []);
-  const { selectedLink, renaming, renamingIn } = actions;
+  const { selectedLink, renaming, renamingIn, noting } = actions;
   return useMemo(
-    () => ({ ...proxies, selectedLink, renaming, renamingIn }) as unknown as NodeGraphActions,
-    [proxies, selectedLink, renaming, renamingIn],
+    () => ({ ...proxies, selectedLink, renaming, renamingIn, noting }) as unknown as NodeGraphActions,
+    [proxies, selectedLink, renaming, renamingIn, noting],
   );
 }
 

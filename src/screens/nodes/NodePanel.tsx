@@ -2,10 +2,14 @@ import type { ReactNode } from "react";
 import type { NodeId, PhotoSummary, ResolvedSettings } from "../../api/types";
 import { NODE_TABS, panelKindOf, TabBar, tabPanelProps } from "../../components";
 import type { TabId } from "../../components";
+import { Spinner } from "@/components/glass/spinner";
+import { Button } from "../../components";
+import { GRADING_TEXT } from "../../state/gradeState";
 import { isReady } from "../../state/photo";
 import { nodeOf } from "../../state/settingsGraph";
 import type { AppStore } from "../../state/store";
 import { facesLine } from "./faceModel";
+import { AgentGradeBody } from "./AgentGradeBody";
 import { NodeHead } from "./NodeHead";
 import { NodeMoreMenu } from "./NodeMoreMenu";
 import { NodeTab } from "./NodeTabs";
@@ -44,6 +48,16 @@ export interface NodePanelProps {
   foot: ReactNode;
   /** Full screen: the panel is not shown. */
   hidden?: boolean;
+  /** Inside a Reference Grade: its number for the chips (`docs/35` §4.2). Null in the photo's graph. */
+  scope?: { number: number } | null;
+  /** The grade is running and the inside is read only: a banner says so and the controls are off (`docs/35` §4.3). */
+  readOnly?: boolean;
+  /** The banner's Cancel (Esc): AG-10's grade service stops the run. Without it the banner has no button. */
+  onCancelGrade?: () => void;
+  /** *Show nodes* of a Reference Grade's panel: goes inside. */
+  onShowNodes?: (id: NodeId) => void;
+  /** More › Ungroup nodes of a Reference Grade. */
+  onUngroup?: (id: NodeId) => void;
 }
 
 /**
@@ -52,7 +66,7 @@ export interface NodePanelProps {
  * · Curve · Mask, the Output Look · Detail), the cards of the tab (`NodeTab`) and the foot row. There is no title block, no Automatic
  * card and no Tone card here, and no notice of what the simple view cannot show. Every control writes the selected node.
  */
-export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth = false, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, foot, hidden }: NodePanelProps) {
+export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth = false, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, foot, hidden, scope = null, readOnly = false, onCancelGrade, onShowNodes, onUngroup }: NodePanelProps) {
   const item = rs ? nodeOf(rs.settings, node) : undefined;
   // A Face Refinement node's head says how many faces there are (`face_state`); the panel asks the core when it opens.
   const faces = useFaces(store, photo?.id ?? null, item?.kind === "face_refinement");
@@ -73,13 +87,18 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
     );
   }
   const settings = rs.settings;
+  const marker = item.kind === "input" || item.kind === "output";
+  // The Output has no More; neither have the inner Input and Output.
   const more =
-    item.kind === "output" ? undefined : (
+    item.kind === "output" || (scope && marker) ? undefined : (
       <NodeMoreMenu
         settings={settings}
         node={node}
         side="bottom"
         buttonClassName="ym-nodehead__btn"
+        readOnly={readOnly}
+        onEditNote={() => graph.startNote(node)}
+        onUngroup={item.kind === "agent_grade" && onUngroup ? () => onUngroup(node) : undefined}
         onRename={() => graph.startRename(node, "head")}
         onMoveEarlier={graph.moveEarlier}
         onMoveLater={graph.moveLater}
@@ -98,11 +117,32 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
         onRename={(name) => graph.finishRename(node, name)}
         onBypass={graph.toggleBypass}
         onReset={graph.resetNode}
+        scope={scope}
+        readOnly={readOnly}
+        noting={graph.noting === node}
+        onStartNote={() => graph.startNote(node)}
+        onNote={(text) => graph.finishNote(node, text)}
         line={item.kind === "face_refinement" ? facesLine(faces) : undefined}
         more={more}
       />
-      <TabBar value={tab} onChange={onTab} tabs={NODE_TABS[panelKindOf(item.kind)]} />
-      <div className="ym-tools__scroll" {...tabPanelProps(tab)}>
+      {readOnly ? (
+        <div className="ym-grading" role="status" data-grading-banner>
+          <Spinner aria-hidden="true" />
+          <span>{GRADING_TEXT}</span>
+          {onCancelGrade ? (
+            <Button variant="secondary" size="sm" onClick={onCancelGrade}>
+              Cancel (Esc)
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {scope && marker ? null : item.kind === "agent_grade" ? null : <TabBar value={tab} onChange={onTab} tabs={NODE_TABS[panelKindOf(item.kind)]} />}
+      <div className="ym-tools__scroll" data-readonly={readOnly || undefined} inert={readOnly || undefined} {...(scope && marker ? {} : item.kind === "agent_grade" ? {} : tabPanelProps(tab))}>
+        {item.kind === "agent_grade" ? (
+          <AgentGradeBody node={item} onShowNodes={() => onShowNodes?.(node)} />
+        ) : scope && marker ? (
+          <p className="ym-tools__notice">{item.kind === "input" ? "Every node inside starts from this picture." : "This is the picture the Reference Grade gives back."}</p>
+        ) : (
         <NodeTab
           key={String(node)}
           store={store}
@@ -124,6 +164,7 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
           onPickCentre={onPickCentre}
           graph={graph}
         />
+        )}
       </div>
       <div className="ym-tools__foot" role="group" aria-label="Copy and paste settings">
         {foot}

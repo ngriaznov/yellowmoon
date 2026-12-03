@@ -23,6 +23,9 @@ export function graphKey(settings: DevelopSettings): string {
       item.kind,
       "name" in item ? item.name : null,
       "bypass" in item ? item.bypass : null,
+      "note" in item ? item.note : null,
+      // What a container's card shows: how many nodes it holds and whether it holds a summary (Graded).
+      item.kind === "agent_grade" ? [item.graph?.items.length ?? 0, item.summary ?? ""] : null,
       "pos" in item ? item.pos : null,
       "masks" in item ? item.masks.items.map((row) => [row.kind, row.enabled]) : null,
     ]),

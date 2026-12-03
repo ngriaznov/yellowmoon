@@ -14,6 +14,7 @@ import {
 } from "@/components/glass/dropdown-menu";
 import { Button } from "../../components";
 import { cardStates, endName, GRAPH_OP_TEXT, linksOf, linkTargets, reorderAvailability } from "../../state/graphOps";
+import { GRADING_TEXT } from "../../state/gradeState";
 import { CHANNEL_PORTS } from "../../state/ports";
 import { isCardItem, isGlyphItem, MAIN_ID, nodeOf } from "../../state/settingsGraph";
 
@@ -32,6 +33,12 @@ export interface NodeMoreMenuProps {
   side?: "top" | "bottom";
   /** A class for the button, for the head's round icon. */
   buttonClassName?: string;
+  /** More › Edit note: the note becomes a text box in the head (`docs/35` §4.2). Without it there is no such item. */
+  onEditNote?: () => void;
+  /** More › Ungroup nodes, on a Reference Grade (`docs/35` §4.5). */
+  onUngroup?: () => void;
+  /** The grade is running: the items that change the graph are off with "Grading… Cancel to edit." */
+  readOnly?: boolean;
 }
 
 /**
@@ -44,12 +51,14 @@ export interface NodeMoreMenuProps {
  * It is the third icon of the node's head (N-09; until then a button of the graph's toolbar), and opens down the panel, to the left of
  * its button, from there.
  */
-export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLater, onLink, onRemoveLink, onDelete, side = "top", buttonClassName }: NodeMoreMenuProps) {
+export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLater, onLink, onRemoveLink, onDelete, side = "top", buttonClassName, onEditNote, onUngroup, readOnly = false }: NodeMoreMenuProps) {
   const item = nodeOf(settings, node);
   const states = cardStates(settings);
   const glyph = isGlyphItem(item);
   // A corrector, a Film node or one of the four kinds of `docs/25`: they are renamed and deleted; only correctors have Move and a key.
-  const corrector = isCardItem(item) || glyph;
+  const container = item?.kind === "agent_grade";
+  const corrector = isCardItem(item) || glyph || container;
+  const off = readOnly ? { disabled: true, "aria-description": GRADING_TEXT } : {};
   const reorder = reorderAvailability(settings, node);
   // A Splitter has three picture outputs and links each by its name; every other node has one.
   const outputs = item?.kind === "splitter" ? CHANNEL_PORTS : (["picture"] as const);
@@ -65,6 +74,7 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
   // Rename puts a text box on the card. It opens once the menu has closed and is gone (the menu keeps the focus until then, and takes it
   // back to its button when it closes: not this time, the text box has it).
   const renaming = useRef(false);
+  const noting = useRef(false);
 
   const submenu = (label: string, entries: ReactNode[]): ReactNode => (
     <DropdownMenuSub>
@@ -84,14 +94,20 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
         aria-label="More"
         className="ym-more-menu"
         onCloseAutoFocus={(event) => {
-          if (!renaming.current) return;
-          renaming.current = false;
-          event.preventDefault();
-          onRename();
+          if (renaming.current) {
+            renaming.current = false;
+            event.preventDefault();
+            onRename();
+          } else if (noting.current) {
+            noting.current = false;
+            event.preventDefault();
+            onEditNote?.();
+          }
         }}
       >
         {corrector ? (
           <DropdownMenuItem
+            {...off}
             onSelect={() => {
               renaming.current = true;
             }}
@@ -99,12 +115,27 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
             Rename
           </DropdownMenuItem>
         ) : null}
+        {container && onUngroup ? (
+          <DropdownMenuItem {...off} onSelect={onUngroup}>
+            Ungroup nodes
+          </DropdownMenuItem>
+        ) : null}
+        {corrector && onEditNote ? (
+          <DropdownMenuItem
+            {...off}
+            onSelect={() => {
+              noting.current = true;
+            }}
+          >
+            Edit note
+          </DropdownMenuItem>
+        ) : null}
         {corrector && !glyph && node !== MAIN_ID ? (
           <>
-            <DropdownMenuItem disabled={reorder.earlier !== null} onSelect={onMoveEarlier}>
+            <DropdownMenuItem disabled={reorder.earlier !== null || readOnly} onSelect={onMoveEarlier}>
               Move earlier
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={reorder.later !== null} onSelect={onMoveLater}>
+            <DropdownMenuItem disabled={reorder.later !== null || readOnly} onSelect={onMoveLater}>
               Move later
             </DropdownMenuItem>
           </>
@@ -143,7 +174,7 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
         {corrector ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" disabled={node === MAIN_ID} aria-description={node === MAIN_ID ? GRAPH_OP_TEXT.mainDelete : undefined} onSelect={onDelete}>
+            <DropdownMenuItem variant="destructive" disabled={node === MAIN_ID || readOnly} aria-description={readOnly ? GRADING_TEXT : node === MAIN_ID ? GRAPH_OP_TEXT.mainDelete : undefined} onSelect={onDelete}>
               Delete node
             </DropdownMenuItem>
           </>

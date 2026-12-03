@@ -6,6 +6,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import type { DevelopSettings, NodeId, NodeLink, NodePos, NodeRef } from "../../api/types";
 import { cardStates, GRAPH_OP_TEXT, inputStates, sameLink, sameRef } from "../../state/graphOps";
 import type { InputState } from "../../state/graphOps";
+import type { GradeRun } from "../../state/gradeState";
 import { INPUT_ID, MAIN_ID, nodeOf, numberedOf, OUTPUT_ID } from "../../state/settingsGraph";
 import { isGlyphKind } from "../../state/ports";
 import { CARD_H, glyphPosOf, isMarker, layoutGraph, linkUnder, neighbourIn, portPoint, posOf } from "./graphLayout";
@@ -24,6 +25,8 @@ import { MAX_ZOOM, MIN_ZOOM, ZoomControl } from "./ZoomControl";
 const nodeTypes = { card: NodeCard, glyph: GlyphCard, marker: NodeMarker };
 const edgeTypes = { link: LinkEdge };
 const NO_LIT: ReadonlyMap<string, InputState> = new Map();
+const NO_RUN = (): undefined => undefined;
+const NO_OPEN = (): void => undefined;
 
 /** The text under the link of a graph that has Main alone (`docs/23` §7.2). */
 export const EMPTY_GRAPH_HINT = "Add a node to change only part of the photo.";
@@ -62,6 +65,14 @@ export interface NodeGraphProps {
   onDisconnect: (link: NodeLink) => void;
   /** Something the graph cannot do, said in the error bar. */
   onRefuse: (reason: string) => void;
+  /** Inside a Reference Grade: its name and its number (`docs/35` §4.2); null in the photo's graph. */
+  scope?: { id: number; name: string; number: number } | null;
+  /** The run of a container, for its badge. */
+  runOf?: (id: NodeId) => GradeRun | undefined;
+  /** The grade is running: the inside shows its rounds and takes no edit (`docs/35` §4.3). */
+  readOnly?: boolean;
+  /** Goes inside a container (double-click, Enter). */
+  onOpen?: (id: NodeId) => void;
 }
 
 /**
@@ -92,7 +103,7 @@ function useRevealed(layout: GraphLayout, selected: NodeId, root: React.RefObjec
 }
 
 function Canvas(props: NodeGraphProps) {
-  const { settings, selected, selectedLink, renaming, thumbnailOf, onSelect, onSelectLink, onStartRename, onRename, onMove, onReorder, onConnect, onReconnect, onDisconnect, onRefuse } = props;
+  const { settings, selected, selectedLink, renaming, thumbnailOf, onSelect, onSelectLink, onStartRename, onRename, onMove, onReorder, onConnect, onReconnect, onDisconnect, onRefuse, scope = null, runOf = NO_RUN, readOnly = false, onOpen = NO_OPEN } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const [moved, setMoved] = useState<ReadonlyMap<NodeId, XY>>(new Map());
   const [dropLink, setDropLink] = useState<NodeLink | null>(null);
@@ -127,7 +138,7 @@ function Canvas(props: NodeGraphProps) {
         // of that node are then not drawn until the node is measured again, and in the built app that second measurement can fail to come
         // (the node element is only observed again when the render sees it uninitialised), so the links stayed gone after a few drags.
         measured: { width: box.w, height: box.h },
-        draggable: !isMarker(id),
+        draggable: !isMarker(id) && !readOnly,
         selectable: false,
         focusable: false,
         connectable: false,
@@ -191,7 +202,7 @@ function Canvas(props: NodeGraphProps) {
 
   const onPortDown = useCallback(
     (event: ReactPointerEvent, end: NodeRef, side: "in" | "out"): void => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || readOnly) return;
       const link = side === "in" ? settings.nodes.links.find((l) => sameRef(l.to, end)) : undefined;
       if (side === "in" && !link) return;
       event.preventDefault();
@@ -229,14 +240,18 @@ function Canvas(props: NodeGraphProps) {
       lit,
       hover,
       thumbnailOf,
+      scope,
+      runOf,
+      readOnly,
+      onOpen,
       onSelect: select,
       onNavigate: navigate,
-      onStartRename,
+      onStartRename: readOnly ? NO_OPEN : onStartRename,
       onRename: finishRename,
       onDeleteLink: onDisconnect,
       onPortDown,
     }),
-    [settings, states, selected, selectedLink, renaming, dropLink, draft, lit, hover, thumbnailOf, select, navigate, onStartRename, finishRename, onDisconnect, onPortDown],
+    [settings, states, selected, selectedLink, renaming, dropLink, draft, lit, hover, thumbnailOf, scope, runOf, readOnly, onOpen, select, navigate, onStartRename, finishRename, onDisconnect, onPortDown],
   );
 
   const onNodesChange = useCallback((changes: NodeChange[]): void => {
@@ -352,7 +367,7 @@ function Canvas(props: NodeGraphProps) {
 /** The graph of the node view (`docs/23` §7.2): the cards, the markers, the ports and the links on `@xyflow/react`'s canvas. */
 export function NodeGraph(props: NodeGraphProps) {
   return (
-    <ReactFlowProvider key={props.photoKey ?? "none"}>
+    <ReactFlowProvider key={`${props.photoKey ?? "none"}:${props.scope?.id ?? ""}`}>
       <Canvas {...props} />
     </ReactFlowProvider>
   );

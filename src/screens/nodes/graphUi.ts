@@ -7,6 +7,7 @@ import { createContext, useContext } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { DevelopSettings, NodeId, NodeLink, NodeRef } from "../../api/types";
 import type { CardState, InputState } from "../../state/graphOps";
+import type { GradeRun } from "../../state/gradeState";
 
 /** An input port's key in the maps below. */
 export const portKey = (ref: NodeRef): string => `${ref.node}:${ref.port}`;
@@ -39,6 +40,14 @@ export interface GraphUi {
   hover: string | null;
   /** The picture of a node (`docs/23` §5.7): the one the core made for it, else the photo's own thumbnail until that arrives; none without either. */
   thumbnailOf: (id: NodeId) => string | undefined;
+  /** Inside a Reference Grade: its name and its own number, which the inner chips carry in front ("4·1"); null in the photo's graph. */
+  scope: { id: number; name: string; number: number } | null;
+  /** The run of a container (`docs/35` §2.4): what its badge says. AG-10's grade service sets it with `setGradeRun`. */
+  runOf: (id: NodeId) => GradeRun | undefined;
+  /** Inside, while the grade runs: the cards keep their look and their pictures, and nothing edits them (`docs/35` §4.3). */
+  readOnly: boolean;
+  /** Goes inside a Reference Grade (a double click on its card, Enter). */
+  onOpen: (id: NodeId) => void;
   onSelect: (id: NodeId) => void;
   /** An arrow key on a card: the node next to it in that direction, selected and focused. */
   onNavigate: (from: NodeId, direction: "left" | "right" | "up" | "down") => void;

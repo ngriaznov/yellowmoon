@@ -5,6 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { TooltipTrigger } from "@/components/glass/tooltip";
 import { OptionalTooltip } from "@/components/OptionalTooltip";
 import { Button } from "../../components";
+import { MAX_INNER_NODES } from "../../state/scope";
 import { BlurGlyph } from "./BlurGlyph";
 
 /** Most nodes a photo can have, Main included (`docs/23` §3.5). */
@@ -32,13 +33,22 @@ export interface AddNodeMenuProps {
   onAddTrio?: () => void;
   /** How many numbered nodes the photo has: an item that adds more than a photo has room for is off, with the sentence as its tooltip. */
   count?: number;
+  /**
+   * Inside a Reference Grade: the room is 32 nodes, not 64 (`docs/35` §2.2), and the new node goes inside. There is no nesting, so the
+   * Reference Grade entry that AG-10 adds to this menu is not offered inside (`refuseInside`).
+   */
+  inside?: boolean;
+  /** The grade is running: the menu is off with this sentence as its tooltip (`docs/35` §4.3). */
+  readOnly?: string;
 }
 
 /** Why an item is off at this many nodes: "A photo can have up to 64 nodes." when none fits, else how many the item adds; null when it fits. */
-export function blockedText(adds: number, count: number): string | null {
-  if (count + adds <= MAX_NODES) return null;
-  if (adds === 1 || count >= MAX_NODES) return "A photo can have up to 64 nodes.";
-  return `This adds ${adds === 2 ? "two" : "five"} nodes, and a photo can have up to 64.`;
+export function blockedText(adds: number, count: number, inside = false): string | null {
+  const max = inside ? MAX_INNER_NODES : MAX_NODES;
+  if (count + adds <= max) return null;
+  const room = inside ? "A Reference Grade can hold up to 32 nodes." : "A photo can have up to 64 nodes.";
+  if (adds === 1 || count >= max) return room;
+  return `This adds ${adds === 2 ? "two" : "five"} nodes, and ${inside ? "a Reference Grade can hold up to 32" : "a photo can have up to 64"}.`;
 }
 
 function Line({ name, line }: { name: string; line: string }) {
@@ -56,7 +66,7 @@ function Line({ name, line }: { name: string; line: string }) {
  * photo has no room for the nodes it adds: at 64 nodes all of them say "A photo can have up to 64 nodes.", Parallel and Layer (two
  * nodes) from 63 and Splitter and combiner (five) from 60 say how many they add. The tooltip is the item's description for a screen reader.
  */
-export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddParallel, onAddLayer, onAddTrio, count = 0 }: AddNodeMenuProps) {
+export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddParallel, onAddLayer, onAddTrio, count = 0, inside = false, readOnly }: AddNodeMenuProps) {
   const items: ReadonlyArray<{ key: keyof typeof ADDS; name: string; line: string; icon: ReactNode; onAdd?: () => void }> = [
     { key: "corrector", name: "Corrector", line: "Grades all or part of the photo.", icon: <SlidersVerticalIcon aria-hidden="true" />, onAdd: onAddCorrector },
     { key: "film", name: "Film", line: "Models a colour negative, a print and a scan.", icon: <FilmIcon aria-hidden="true" />, onAdd: onAddFilm },
@@ -70,14 +80,14 @@ export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, on
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="header">
+        <Button variant="header" disabled={readOnly !== undefined} title={readOnly}>
           Add node
           <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" aria-label="Add node" className="ym-add-node-menu">
         {items.map((item, i) => {
-          const blocked = blockedText(ADDS[item.key], count);
+          const blocked = blockedText(ADDS[item.key], count, inside);
           return (
             <Fragment key={item.key}>
               {i === 5 ? <DropdownMenuSeparator /> : null}

@@ -153,7 +153,8 @@ export function layoutGraph(settings: DevelopSettings, moved: ReadonlyMap<NodeId
   const cards = [...boxes.values()];
   const left = cards.length > 0 ? Math.min(...cards.map((b) => b.x)) : 0;
   const right = cards.length > 0 ? Math.max(...cards.map((b) => b.x + b.w)) : CARD_W;
-  const main = boxes.get(MAIN_ID);
+  // The Input sits on Main's row; inside a Reference Grade, where there is no Main, on the row of the leftmost card.
+  const main = boxes.get(MAIN_ID) ?? [...boxes.values()].find((b) => b.x === left);
   const feeder = settings.nodes.links.find((l) => l.to.node === OUTPUT_ID && l.to.port === "picture")?.from.node;
   const feeding = (typeof feeder === "number" ? boxes.get(feeder) : undefined) ?? main;
   const around = (centre: number, row: Box | undefined): Box => ({

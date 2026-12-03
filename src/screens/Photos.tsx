@@ -13,7 +13,10 @@ import { maskRowKinds } from "../state/maskRows";
 import { REFERENCE_TEXT } from "../state/reference";
 import { lookLabeller, looksInDisplayOrder } from "../state/looks";
 import { folderSubline, folderTitle, isReady, photoName } from "../state/photo";
-import { MASK_KIND_NAME } from "../state/graphOps";
+import { cardStates, MASK_KIND_NAME } from "../state/graphOps";
+import { isGrading } from "../state/gradeState";
+import { containerOf, firstInnerNode, heldBy, innerId, innerPictureKey, innerSettings } from "../state/scope";
+import { INSIDE_UNAVAILABLE, scopedStore } from "../state/scopedStore";
 import { hiddenByPhoto, hiddenFromSimpleView, INPUT_ID, isCardItem, MAIN_ID, masksOf, nodeOf, OUTPUT_ID } from "../state/settingsGraph";
 import type { AppStore } from "../state/store";
 import type { Shortcut } from "../state/shortcuts";
@@ -278,6 +281,7 @@ const GraphHost = memo(
 export function Photos() {
   perfCount("Photos");
   const store = useStore();
+  const { text: announced, announcer } = useAnnouncer();
   const session = useAppState((s) => s.session);
   const looks = useAppState((s) => s.looks);
   const before = useAppState((s) => s.before);
@@ -308,6 +312,8 @@ export function Photos() {
     nodesFocus.current = direction;
   };
   const [selectedNode, setSelectedNode] = useState<NodeId>(MAIN_ID);
+  // The Reference Grade the node view is inside, or null in the photo's graph (`docs/35` §4). It is the window's: nothing is kept.
+  const [scope, setScope] = useState<number | null>(null);
   // The tab each kind of node shows in the node view; nodes of one kind share it (`docs/23` §7.5 *Tab memory*).
   const [nodeTabs, setNodeTabs] = useState<Record<PanelKind, TabId>>(FIRST_NODE_TAB);
   // Pick white (Colour › White balance, or W) or Pick colour (Colour › Colour warp): one crosshair layer over the photo, so the two are
@@ -337,9 +343,20 @@ export function Photos() {
   const photos = session?.photos ?? [];
   const cropping = crop.active;
   // The node the graph and the panel are on: the one that was chosen while the photo has it (an undo may take it away), else Main.
-  const graphSettings = rs?.settings ?? null;
+  // Inside a Reference Grade the graph, the panel and the keys work on the inner graph as the view has it (`state/scope.ts`).
+  const container = containerOf(rs?.settings, scope);
+  const inside = scope !== null && container !== undefined;
+  const viewRs = useMemo(() => (rs && container ? innerSettings(rs, container) : rs), [rs, container]);
+  const graphSettings = viewRs?.settings ?? null;
   const selectedItem = graphSettings ? nodeOf(graphSettings, selectedNode) : undefined;
-  const onNode = selectedItem ? selectedNode : MAIN_ID;
+  const onNode = selectedItem ? selectedNode : inside && container ? firstInnerNode(container) : MAIN_ID;
+  // The run of the container the view is inside: while it grades, the inside is read only (`docs/35` §4.3).
+  const gradeRuns = useAppState((s) => s.gradeRuns);
+  const runsOfPhoto = photo ? gradeRuns[photo.id] : undefined;
+  const runOf = useCallback((id: NodeId) => (typeof id === "number" ? runsOfPhoto?.[id] : undefined), [runsOfPhoto]);
+  const readOnly = inside && isGrading(scope === null ? undefined : runsOfPhoto?.[scope]);
+  const readOnlyNow = useLatest(readOnly);
+
   // A Film node has the corrector's panel until its own tabs are built (F-09, `docs/24` §4.1).
   const onKind: PanelKind = selectedItem ? panelKindOf(selectedItem.kind) : "corrector";
   // A corrector and a Film node both have masks (`docs/24` section 4.3).
@@ -384,8 +401,9 @@ export function Photos() {
   const photoId = photo?.id ?? null;
   useEffect(() => {
     setPicking(null);
-    // A node of the last photo may not be on this one.
+    // A node of the last photo may not be on this one; switching photos leaves a Reference Grade first (`docs/35` §4.4).
     setSelectedNode(MAIN_ID);
+    setScope(null);
   }, [photoId, setPicking]);
   // The selected pin of the colour warp is an index into one node's pins: another node starts with none.
   useEffect(() => {
@@ -426,16 +444,19 @@ export function Photos() {
   // in the simple view or full screen), not while Crop or Export shows, and only on a corrector: the Input and the Output have no mask. The
   // view's on and style are the store's and come back with the node; the core is told when any of them changes, and for a new photo.
   const maskOn = useAppState((s) => s.maskView.on);
-  const maskNode = nodesOn && !cropping && panel !== "export" && graphSettings !== null && hasMasks && typeof onNode === "number" ? onNode : null;
+  const viewMaskNode = nodesOn && !cropping && panel !== "export" && graphSettings !== null && hasMasks && typeof onNode === "number" ? onNode : null;
+  // The core is told the container and the inner id (`MaskView.inner`, `docs/35` §3.3), not the view's number.
+  const maskNode = viewMaskNode === null ? null : (scope ?? viewMaskNode);
+  const maskInner = viewMaskNode !== null && scope !== null ? innerId(viewMaskNode) : null;
   const photoOnScreen = photo?.id ?? null;
   useEffect(() => {
-    store.setMaskNode(maskNode);
-  }, [store, maskNode, photoOnScreen]);
+    store.setMaskNode(maskNode, maskInner);
+  }, [store, maskNode, maskInner, photoOnScreen]);
   // Leaving the screen ends it.
   useEffect(() => () => store.setMaskNode(null), [store]);
   // A mask row's eye is an index into the node's rows (`docs/23` §7.6): it ends when the rows come to be other rows (one is added, removed or moved,
   // an undo, a paste), and when a pick starts. The node, the photo, the Before view and Esc end it in the store and below.
-  const maskRowsKey = `${photoOnScreen}:${maskNode}:${maskRowKinds(graphSettings, maskNode)}`;
+  const maskRowsKey = `${photoOnScreen}:${scope ?? ""}:${viewMaskNode}:${maskRowKinds(graphSettings, viewMaskNode)}`;
   useEffect(() => store.setMaskEye(null), [store, maskRowsKey]);
   useEffect(() => {
     if (picking !== null) store.setMaskEye(null);
@@ -452,16 +473,78 @@ export function Photos() {
     setNodeTabs((was) => ({ ...was, color_uniform: "compress" }));
     setAsked({ mode: "uniform", node: id });
   }, []);
-  const graph = useNodeGraph({ store, settings: graphSettings, photoId: photo?.id ?? null, selected: onNode, select: setSelectedNode, onAdded });
+  // Inside a Reference Grade the panel and the graph's operations talk to the scoped store: it wraps what they send as a patch of the
+  // container and reads the inner graph back (`state/scopedStore.ts`).
+  const scoped = useMemo(
+    () => (scope === null ? store : scopedStore(store, scope, () => containerOf(store.currentSettings()?.settings, scope), () => readOnlyNow.current)),
+    [store, scope, readOnlyNow],
+  );
+  const graph = useNodeGraph({ store: scoped, settings: graphSettings, photoId: photo?.id ?? null, selected: onNode, select: setSelectedNode, onAdded, scope, readOnly });
+  const rsNow = useLatest(rs);
+  const scopeNow = useLatest(scope);
+  // The focus goes to a card once the graph is drawn again for the other graph: the selected card inside, the container when leaving.
+  const cardFocus = useRef<NodeId | null>(null);
+  /**
+   * Goes inside Reference Grade `id` (`docs/35` §4.2): a double click on its card, Enter, *Show nodes*, and the Nodes tab of AG-10 with
+   * `inner` (the inner id of the node to select). The first inner node is selected when none is named.
+   */
+  const enter = useCallback(
+    (id: NodeId, inner?: number): void => {
+      const target = containerOf(rsNow.current?.settings, typeof id === "number" ? id : null);
+      if (!target || typeof id !== "number") return;
+      setPicking(null);
+      setScope(id);
+      const first = inner !== undefined ? inner + 1 : firstInnerNode(target);
+      setSelectedNode(first);
+      cardFocus.current = first;
+      announcer.say(`Inside ${target.name}, ${heldBy(target)} ${heldBy(target) === 1 ? "node" : "nodes"}.`);
+    },
+    [rsNow, setPicking, announcer],
+  );
+  /** Leaves the container: the container is selected again (`docs/35` §4.4). */
+  const leave = useCallback((): void => {
+    const was = scopeNow.current;
+    if (was === null) return;
+    setPicking(null);
+    setScope(null);
+    setSelectedNode(was);
+    cardFocus.current = was;
+    announcer.say("Back in the graph.");
+  }, [scopeNow, setPicking, announcer]);
+  // An undo that takes the container away leaves it too.
+  useEffect(() => {
+    if (scope !== null && !container && rs) setScope(null);
+  }, [scope, container, rs]);
+  useEffect(() => {
+    const target = cardFocus.current;
+    if (target === null) return;
+    cardFocus.current = null;
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-node-card="${String(target)}"]`)?.focus({ preventScroll: true })));
+  }, [scope]);
+  /** More › Ungroup nodes: the container's nodes become ordinary nodes of the photo's graph, one undo step (`docs/35` §4.5). */
+  const ungroup = useCallback(
+    (id: NodeId): void => {
+      if (typeof id !== "number") return;
+      void store.ungroupNodes(id).then((plan) => {
+        if (!plan) return;
+        setScope(null);
+        setSelectedNode(plan.nodes[0]?.node ?? MAIN_ID);
+        cardFocus.current = plan.nodes[0]?.node ?? MAIN_ID;
+      });
+    },
+    [store],
+  );
   const graphView = useGraphView(graphSettings);
   // A card shows the picture after its node (`docs/23` §5.7), which the store asks the core for while the node view is on (when a change
   // has landed, never during a drag). Until a node's first picture arrives its card shows the photo's thumbnail, the filmstrip's.
   useEffect(() => (nodesOn ? store.watchNodeThumbnails() : undefined), [store, nodesOn]);
   const nodePictures = useAppState((s) => (photo ? s.nodeThumbnails[photo.id] : undefined));
   const photoThumbnail = photo ? thumbnails[photo.id] : undefined;
+  // Inside a Reference Grade a card shows the picture the core made for that inner node (kept under `innerPictureKey`).
   const thumbnailOf = useCallback(
-    (id: NodeId): string | undefined => (typeof id === "number" ? nodePictures?.[id] : undefined) ?? photoThumbnail,
-    [nodePictures, photoThumbnail],
+    (id: NodeId): string | undefined =>
+      (typeof id === "number" ? nodePictures?.[scope === null ? id : innerPictureKey(scope, innerId(id))] : undefined) ?? photoThumbnail,
+    [nodePictures, photoThumbnail, scope],
   );
 
   // In the Export panel the filmstrip dims the photos that won't be exported.
@@ -625,6 +708,8 @@ export function Photos() {
     }
     store.setPanel("tools");
     if (view === "nodes") {
+      // The Input that holds the photo's white is the photo's, not the container's: W leaves a Reference Grade first.
+      setScope(null);
       setSelectedNode(INPUT_ID);
       setNodeTabs((was) => ({ ...was, input: "color" }));
       setPicking("white", INPUT_ID);
@@ -657,6 +742,12 @@ export function Photos() {
   const pickedNode = view === "nodes" && typeof onNode === "number" ? onNode : MAIN_ID;
   const onPicked = useCallback(
     (point: { x: number; y: number }): void => {
+      // The picks that name a node to the core (everything but Pick white) cannot reach an inner node yet (`state/scopedStore.ts`).
+      if (scope !== null && picking !== "white") {
+        store.reportError({ scope: "render", message: INSIDE_UNAVAILABLE });
+        setPicking(null);
+        return;
+      }
       if (picking === "color") {
         void store.pickColor(point.x, point.y, pickedNode);
         return;
@@ -685,41 +776,41 @@ export function Photos() {
       setPicking(null);
       void store.pickWhite(point.x, point.y);
     },
-    [store, picking, pickedNode, setPicking, rowIndex, onNode],
+    [store, picking, pickedNode, setPicking, rowIndex, onNode, scope],
   );
   // The handles of the selected row of the selected node (`docs/23` §7.6 *On the photo*): in the node view, whatever tab the panel shows; none
   // while Crop or Export shows (the graph is read only), none while a pick is on (PhotoView), none for a row that is off or a kind with no handles.
   const maskHandles = useMemo(
     () =>
-      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && hasHandles(selectedMask)
+      scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && hasHandles(selectedMask)
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
-    [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   // The Zoom centre on the photo (`docs/33` §2.2): the handle of the selected Zoom blur's centre, on the Blur tab, in the node view; with Pick centre on the click
   // that sets it too (also in full screen, where the pick stays on). Crop, Export and Before hide it, as they hide the handles.
   const zoomCentre = useMemo(
     () =>
-      (nodesOn || picking === "centre") && !cropping && panel !== "export" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && typeof onNode === "number"
+      scope === null && (nodesOn || picking === "centre") && !cropping && panel !== "export" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && typeof onNode === "number"
         ? { node: onNode, center: selectedItem.zoom.center, picking: picking === "centre", onPick: onPicked }
         : null,
-    [nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
+    [scope, nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
   );
   // The Brush tool (`docs/23` §7.6): on for the selected Brush row while the store says so (adding a Brush row, a click on it or on Paint or Erase starts it;
   // another row, another node or photo and Esc end it), in the node view with the row on. Crop, Export, Before and a pick hide it (PhotoView draws the pick
   // layer, the crop frame or the brush, never two).
   const brushAsked = useAppState((s) => s.brushTool);
   // A Face Refinement node's Face tab (`docs/27` S-11c): the same Brush tool paints the node's protection, and with the tool off the faces are drawn on the photo.
-  const faceTab = nodesOn && !cropping && panel !== "export" && selectedItem?.kind === "face_refinement" && nodeTab === "face" && typeof onNode === "number";
+  const faceTab = scope === null && nodesOn && !cropping && panel !== "export" && selectedItem?.kind === "face_refinement" && nodeTab === "face" && typeof onNode === "number";
   const faceState = useAppState((s) => (photo ? s.faces[photo.id] : undefined));
   const brush = useMemo(
     () =>
       brushAsked && faceTab && typeof onNode === "number"
         ? { node: onNode, index: -1, protect: true }
-        : brushAsked && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "brush" && selectedMask.enabled
+        : brushAsked && scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "brush" && selectedMask.enabled
           ? { node: onNode, index: rowIndex }
           : null,
-    [brushAsked, faceTab, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [brushAsked, faceTab, scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   const faces = useMemo(
     () =>
@@ -733,10 +824,10 @@ export function Photos() {
   const objectAsked = useAppState((s) => s.objectTool);
   const object = useMemo(
     () =>
-      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "object" && selectedMask.enabled
+      scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "object" && selectedMask.enabled
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
-    [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   // The look chip says "MASK · LINEAR" while the selected node has a selected mask row (`docs/23` §7.1).
   const showingDepth = useAppState((s) => s.showDepth !== null);
@@ -760,7 +851,6 @@ export function Photos() {
 
   // What a shortcut did is said in the live region (`docs/28` A-08). The sentence is made after the action has settled, from the store as it
   // then is; a key held down says its last sentence once, at the end.
-  const { text: announced, announcer } = useAnnouncer();
   const tell = (action: Announced, held: boolean, pending: Promise<unknown> | void, on: boolean | (() => boolean) = true): void => {
     void Promise.resolve(pending).then(() => {
       const state = store.getState();
@@ -832,7 +922,7 @@ export function Photos() {
     else if (wasFull.current) announcer.clear();
     wasFull.current = fullScreen.on;
   }, [fullScreen.on, announcer]);
-  const onShortcut = (shortcut: Shortcut, held = false): boolean => {
+  const onShortcut = (shortcut: Shortcut, held = false, key = ""): boolean => {
       switch (shortcut.action) {
         case "open-files":
           void store.openDialog("files");
@@ -879,6 +969,11 @@ export function Photos() {
         case "move-node-earlier":
         case "move-node-later":
           if (view !== "nodes" || cropping || panel === "export") return false;
+          // Inside a Reference Grade, Backspace with nothing to delete (a link is not selected, and the In or the Out is) leaves it (`docs/35` §4.4).
+          if (shortcut.action === "delete-node" && key === "Backspace" && scope !== null && graph.selectedLink === null && (onNode === INPUT_ID || onNode === OUTPUT_ID)) {
+            leave();
+            return true;
+          }
           if (shortcut.action === "delete-node") graph.deleteSelection();
           else if (shortcut.action === "bypass-node") {
             // Said only where the graph can bypass the node (not the Input, the Output or a glyph's splitter and combiner).
@@ -975,6 +1070,8 @@ export function Photos() {
           else if (crop.session) crop.session.cancel();
           else if (panel === "export") store.closeExport();
           else if (view === "nodes" && graph.escape()) return true;
+          // Esc leaves a Reference Grade when nothing else holds it: no menu, drag or text box reaches here (`docs/35` §4.4).
+          else if (view === "nodes" && scope !== null) leave();
           else if (fullScreen.on) fullScreen.leave();
           else return false;
           return true;
@@ -998,7 +1095,7 @@ export function Photos() {
   }, [store]);
 
   useShortcuts(
-    (shortcut, event) => onShortcut(shortcut, event.repeat),
+    (shortcut, event) => onShortcut(shortcut, event.repeat, event.key),
     {
       // The number keys pick looks on the Look tab, which in the node view is the Output's.
       tab: panel === "tools" ? (view === "nodes" ? nodeTab : tab) : undefined,
@@ -1021,9 +1118,13 @@ export function Photos() {
     // The node view's panel edits the selected node: its head, its kind's tabs and its cards (`docs/23` §7.5).
     panelNode = (
       <NodePanel
-        store={store}
+        store={scoped}
         photo={photo}
-        rs={rs}
+        rs={viewRs}
+        scope={inside && container ? { number: cardStates(rs?.settings ?? ({ nodes: { items: [], links: [] } } as never)).get(scope as number)?.number ?? 0 } : null}
+        readOnly={readOnly}
+        onShowNodes={enter}
+        onUngroup={ungroup}
         node={onNode}
         tab={nodeTab}
         onTab={showNodeTab}
@@ -1099,6 +1200,12 @@ export function Photos() {
   }
 
   const exporting = panel === "export";
+  // What the graph says of the container it is inside: its name, its number (for the chips) and what it holds (for the region's name).
+  const scopeNumber = inside && rs ? (cardStates(rs.settings).get(scope as number)?.number ?? 0) : 0;
+  const scopeInfo = useMemo(
+    () => (inside && container && scope !== null ? { id: scope, name: container.name, number: scopeNumber, count: `${heldBy(container)} ${heldBy(container) === 1 ? "node" : "nodes"}` } : null),
+    [inside, container, scope, scopeNumber],
+  );
   const onPreviousPhoto = useStableCallback(() => stepPhoto(-1));
   const onNextPhoto = useStableCallback(() => stepPhoto(1));
   const onToggleMask = useStableCallback(() => store.toggleMaskView());
@@ -1219,6 +1326,11 @@ export function Photos() {
           chooser={chooser}
           maskOn={maskOn}
           onToggleMask={onToggleMask}
+          scope={scopeInfo}
+          onLeave={leave}
+          runOf={runOf}
+          readOnly={readOnly}
+          onOpen={enter}
         />
       ) : null}
 

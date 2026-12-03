@@ -239,7 +239,7 @@ describe("the head", () => {
     expect(within(screen.getByRole("group", { name: "Graph tools" })).queryByRole("button", { name: "More" })).toBeNull();
     await h!.user.click(within(head()).getByRole("button", { name: "More" }));
     const menu = await screen.findByRole("menu", { name: "More" });
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename", "Move earlier", "Move later", "Link picture to", "Link key to", "Remove link", "Delete node"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename", "Edit note", "Move earlier", "Move later", "Link picture to", "Link key to", "Remove link", "Delete node"]);
     await h!.user.click(within(menu).getByRole("menuitem", { name: "Rename" }));
     const box = await within(head()).findByRole("textbox", { name: "Node name" });
     await waitFor(() => expect(box).toHaveFocus());

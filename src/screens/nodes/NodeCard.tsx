@@ -7,6 +7,8 @@ import { Input } from "@/components/glass/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/glass/tooltip";
 import { OptionalTooltip } from "@/components/OptionalTooltip";
 import { cardName, chipText } from "../../state/graphOps";
+import { cardBadge } from "../../state/gradeState";
+import { countText } from "../../state/scope";
 import { isCardItem, nodeOf } from "../../state/settingsGraph";
 import type { CardItem } from "../../state/settingsGraph";
 import { BlurGlyph } from "./BlurGlyph";
@@ -57,6 +59,17 @@ function HalfDiscGlyph() {
   );
 }
 
+/** Three offset cards: the glyph of a container, which holds nodes (`docs/35` §2.4; it does not read as the Layer node's diamonds). */
+export function StackGlyph() {
+  return (
+    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="9" width="12" height="12" rx="2" />
+      <path d="M9 5h10a2 2 0 0 1 2 2v10" />
+      <path d="M13 1h6" />
+    </svg>
+  );
+}
+
 /** The circle with a slash of a bypassed node. */
 function SlashGlyph() {
   return (
@@ -68,7 +81,7 @@ function SlashGlyph() {
 }
 
 /** A glyph of the footer with the tooltip that names it. */
-function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "reference"; className?: string; children: React.ReactNode }) {
+function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "reference" | "stack"; className?: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -148,13 +161,19 @@ export function CardName({ id, name }: { id: NodeId; name: string }) {
 export function NodeCard({ data }: NodeProps) {
   const ui = useGraphUi();
   const id = (data as { id: NodeId }).id;
-  const node = nodeOf(ui.settings, id);
-  if (!isCardItem(node)) return null;
+  const item = nodeOf(ui.settings, id);
+  const container = item?.kind === "agent_grade" ? item : undefined;
+  if (!isCardItem(item) && !container) return null;
+  const node = (container ?? item) as NonNullable<typeof item> & { name: string; bypass: boolean; note?: string };
   const state = ui.states.get(node.id as number);
   const dead = state?.live === false;
   const selected = ui.selected === id;
-  const glyphs = maskGlyphsOf(node);
+  const glyphs = isCardItem(item) ? maskGlyphsOf(item) : { ai: false, plain: false };
   const thumbnail = ui.thumbnailOf(id);
+  const badge = container ? cardBadge(container, ui.runOf(id)) : null;
+  // The note is the card's tooltip inside a Reference Grade (and outside it, where a node has one); a card that is not connected says so too.
+  const tip = [node.note ?? "", dead ? "Not connected to the output." : ""].filter((t) => t !== "").join("\n\n") || null;
+  const chip = ui.scope ? `${ui.scope.number}·${state?.number ?? 0}` : chipText(state?.number ?? 0);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[event.key] as "left" | "right" | "up" | "down" | undefined;
@@ -163,31 +182,49 @@ export function NodeCard({ data }: NodeProps) {
       ui.onNavigate(id, direction);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      ui.onSelect(id);
+      // Enter on a selected container goes inside (`docs/35` §4.6).
+      if (container && event.key === "Enter" && selected) ui.onOpen(id);
+      else ui.onSelect(id);
     }
   };
   return (
-    <div className="ym-gnode" data-selected={selected || undefined} data-quiet={(selected && ui.linkSelected) || undefined} data-bypass={node.bypass || undefined} data-dead={dead || undefined}>
+    <div className="ym-gnode" data-container={container ? "" : undefined} data-selected={selected || undefined} data-quiet={(selected && ui.linkSelected) || undefined} data-bypass={node.bypass || undefined} data-dead={dead || undefined}>
       <CardName id={id} name={node.name} />
-      <OptionalTooltip text={dead ? "Not connected to the output." : null}>
+      <OptionalTooltip text={tip ? <span className="ym-gnode__tip">{tip}</span> : null}>
         <TooltipTrigger asChild>
           <div
             className="ym-gnode__box"
             role="button"
             tabIndex={selected ? 0 : -1}
             aria-pressed={selected}
-            aria-label={cardName(ui.settings, id, ui.states)}
+            aria-label={badge ? `${cardName(ui.settings, id, ui.states)}, ${badge.label.toLowerCase()}` : cardName(ui.settings, id, ui.states)}
             data-node-card={String(id)}
             onClick={() => ui.onSelect(id)}
+            onDoubleClick={container ? () => ui.onOpen(id) : undefined}
+            // Inside a Reference Grade the note's tooltip opens on hover only: the panel head shows the same note, and an open tooltip
+            // would take the first Esc that is meant to leave (`docs/35` §4.4).
+            onFocus={ui.scope ? (event) => event.preventDefault() : undefined}
             onKeyDown={onKeyDown}
           >
             <div className="ym-gnode__thumb">
               {thumbnail ? <img src={thumbnail} alt="" draggable={false} /> : null}
               {node.bypass ? <span className="ym-gnode__slash" /> : null}
+              {badge ? (
+                <span className="ym-gnode__badge" data-badge={badge.kind} aria-hidden="true">
+                  <i />
+                  {badge.label}
+                </span>
+              ) : null}
             </div>
             <div className="ym-gnode__foot">
-              <span className="ym-gnode__num">{chipText(state?.number ?? 0)}</span>
+              <span className="ym-gnode__num">{chip}</span>
+              {container ? <span className="ym-gnode__count">{countText(container)}</span> : null}
               <span className="ym-gnode__tools">
+                {container ? (
+                  <Tip text="Holds nodes" glyph="stack" className="ym-gnode__face">
+                    <StackGlyph />
+                  </Tip>
+                ) : null}
                 {node.kind === "face_refinement" ? (
                   <Tip text="Face Refinement" glyph="face" className="ym-gnode__face">
                     <ScanFaceIcon aria-hidden="true" width={13} height={13} />
