@@ -190,8 +190,7 @@ impl MixerNode {
             | NodeKind::Film
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
-            | NodeKind::Blur
-            | NodeKind::ReferenceGrade => None,
+            | NodeKind::Blur => None,
         }
     }
 
@@ -304,8 +303,7 @@ impl MixerNode {
             | NodeKind::Film
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
-            | NodeKind::Blur
-            | NodeKind::ReferenceGrade => {
+            | NodeKind::Blur => {
                 return Ok(None);
             }
         }))

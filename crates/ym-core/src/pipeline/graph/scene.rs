@@ -30,21 +30,18 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ym_color::mask_element::ElementScene;
-use ym_color::plan::Stop as PlanStop;
 use ym_gpu::queue::CancelToken;
 use ym_ml::scene::RULES_VERSION;
 
 use super::object::fnv;
-use super::{Job, PhotoGraph, Renderer, lock};
+use super::{PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
-use crate::pipeline::color::{PhotoSource, live_element_nodes_viewing};
+use crate::pipeline::color::PhotoSource;
 use crate::pipeline::scene::{
-    NO_SCENE_MODEL_SENTENCE, NO_SKIN_MODEL_SENTENCE, SCENE_FORMAT_VERSION,
-    SCENE_MODEL_MISSING_NOTE, SKIN_MODEL_MISSING_NOTE, SceneModel, ScenePhase,
+    NO_SCENE_MODEL_SENTENCE, SCENE_FORMAT_VERSION, SceneModel, ScenePhase,
 };
 use crate::reference::ReferencePicture;
 use crate::session::PhotoId;
-use crate::settings::DevelopSettings;
 
 /// How long the background worker waits before it starts the networks, so that a drag of the Input's exposure (which asks for a
 /// new scene on every tick) makes one scene, not a hundred (the same wait as the Object encoder's).
@@ -72,16 +69,22 @@ pub struct ReferenceScene {
     /// The seven element bits at every pixel of the reference's scene picture.
     pub scene: Arc<ElementScene>,
     /// Whether skin could be looked for (the Selfie weights were there).
+    // Read by the measuring of the Reference Grade agent (`docs/35` section 6.2, AG-06).
+    #[allow(dead_code)]
     pub skin_available: bool,
 }
 
 /// The photo's scene with what it was made from.
 pub(crate) struct SceneEntry {
     /// What the scene was made from.
+    // `key` and `scene` are read by the measuring of the Reference Grade agent (`docs/35` section 6.2, AG-06).
+    #[allow(dead_code)]
     pub(crate) key: String,
     /// The scene.
+    #[allow(dead_code)]
     pub(crate) scene: Arc<ElementScene>,
     /// Whether skin could be looked for (the Selfie weights were there).
+    #[allow(dead_code)]
     pub(crate) skin_available: bool,
     /// Milliseconds the picture and the networks took (for the log and the tests).
     pub(crate) ms: f64,
@@ -170,6 +173,7 @@ impl SceneSlot {
     }
 
     /// The scene the photo has, whatever picture it was made from.
+    #[allow(dead_code)]
     pub(crate) fn latest(&self) -> Option<Arc<SceneEntry>> {
         lock(&self.state).ready.clone()
     }
@@ -187,13 +191,6 @@ impl SceneSlot {
     pub(crate) fn ready_key(&self) -> Option<String> {
         lock(&self.state).ready.as_ref().map(|e| e.key.clone())
     }
-}
-
-/// What a request remembers of its Reference Grade nodes' scene.
-#[derive(Default)]
-pub(crate) struct JobScene {
-    key: Option<SceneKey>,
-    scene: Option<Arc<ElementScene>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -580,10 +577,6 @@ impl Renderer {
         let model = self
             .scene_model()
             .ok_or_else(|| RenderError::Mask(NO_SCENE_MODEL_SENTENCE.to_owned()))?;
-        #[cfg(feature = "eval-scene")]
-        if let Some(made) = self.eval_reference_scene(&model, reference)? {
-            return Ok(made);
-        }
         let picture = reference.scene();
         let rgb = picture.srgb8();
         let made = model.scene_of(&rgb, picture.width, picture.height, &|| {
@@ -607,117 +600,5 @@ impl Renderer {
                 classes: made.classes,
             }),
         })
-    }
-
-    /// The sentence for a Reference Grade node that has a live element grade in a photo of this computer when it has no scene
-    /// model (`docs/34` decision 26: an export does not write the photo without the element step, as it does not for a Depth row
-    /// without its model), or a live Skin grade and no skin model; `None` otherwise. A bypassed node and one whose element
-    /// grades are all at the identity (Strength 0 included) need no model.
-    #[must_use]
-    pub fn unmakeable_reference_node(&self, s: &DevelopSettings) -> Option<String> {
-        let live = crate::pipeline::color::live_element_nodes(s, PlanStop::Output);
-        if live.is_empty() {
-            return None;
-        }
-        let Some(model) = self.scene_model() else {
-            return Some(NO_SCENE_MODEL_SENTENCE.to_owned());
-        };
-        (live.iter().any(|(_, l)| l[5]) && !model.skin_available())
-            .then(|| NO_SKIN_MODEL_SENTENCE.to_owned())
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// A request
-// ---------------------------------------------------------------------------------------------
-
-impl Job<'_> {
-    /// The Reference Grade node and element this request's mask view shows (`MaskView::element`) when the plan ends at that node's
-    /// mask: the plan of an element view. `None` for every other plan, the Output's included.
-    pub(crate) fn element_view_for(&self, stop: PlanStop) -> Option<(u32, usize)> {
-        let (view, _) = self.mask.as_ref()?;
-        let element = usize::try_from(view.element?).ok()?;
-        (stop == PlanStop::Mask(view.node)).then_some((view.node, element))
-    }
-
-    /// The photo's scene for the plan that ends at `stop`, when that plan has a Reference Grade node with a live element grade.
-    /// `None` for a plan with none, when this machine has no model (a viewer says so in the frame's notes and an export fails with
-    /// the `mask` error), and (for a viewer) when the photo has no scene yet: the worker is started in the background and the
-    /// element step does nothing until the listener tells the page to draw again. A viewer keeps the latest scene of another
-    /// picture meanwhile. An export makes the scene itself when the photo has none of the right key.
-    ///
-    /// # Errors
-    ///
-    /// For an export, [`RenderError::Mask`] with the plain sentence; [`RenderError::Cancelled`]; the errors of the picture.
-    pub(crate) fn scene_for(
-        &mut self,
-        settings: &DevelopSettings,
-        stop: PlanStop,
-    ) -> Result<Option<Arc<ElementScene>>, RenderError> {
-        let live = live_element_nodes_viewing(settings, stop, self.element_view_for(stop));
-        if live.is_empty() {
-            return Ok(None);
-        }
-        let Some(model) = self.opts.scene_model.clone().filter(|m| m.available()) else {
-            if self.restartable {
-                return Err(RenderError::Mask(NO_SCENE_MODEL_SENTENCE.to_owned()));
-            }
-            self.note(SCENE_MODEL_MISSING_NOTE);
-            return Ok(None);
-        };
-        let wants_skin = live.iter().any(|(_, l)| l[5]);
-        if wants_skin && !model.skin_available() {
-            if self.restartable {
-                return Err(RenderError::Mask(NO_SKIN_MODEL_SENTENCE.to_owned()));
-            }
-            self.note(SKIN_MODEL_MISSING_NOTE);
-        }
-        if let Some(scene) = &self.scene.scene {
-            return Ok(Some(Arc::clone(scene)));
-        }
-        let key = match &self.scene.key {
-            Some(k) => k.clone(),
-            None => {
-                let k = self.r.scene_key(self.src)?;
-                self.scene.key = Some(k.clone());
-                k
-            }
-        };
-        let ready = self.g.scene.latest();
-        if let Some(e) = ready.as_ref().filter(|e| e.key == key.text) {
-            self.skin_made(wants_skin, e.skin_available)?;
-            self.scene.scene = Some(Arc::clone(&e.scene));
-            return Ok(Some(Arc::clone(&e.scene)));
-        }
-        if self.restartable {
-            self.check()?;
-            let cancel = self.cancel;
-            let entry = self
-                .r
-                .ensure_scene_entry(&self.g, &model, self.src, &key, false, cancel)?;
-            self.skin_made(wants_skin, entry.skin_available)?;
-            self.scene.scene = Some(Arc::clone(&entry.scene));
-            return Ok(Some(Arc::clone(&entry.scene)));
-        }
-        // A scene that failed for this picture is not asked for again; the frame says why and the step does nothing.
-        match self.g.scene.failure(&key.text) {
-            Some(why) => self.note(&why),
-            None => self.r.scene_prepare_keyed(&self.g, &model, self.src, key),
-        }
-        // Meanwhile the latest scene, from another picture: it stays put while the picture moves.
-        Ok(ready.map(|e| Arc::clone(&e.scene)))
-    }
-
-    /// A scene was made with no skin although a node asks for it (the skin network failed to load when it ran): an export fails
-    /// with the `mask` error, a viewer says so.
-    fn skin_made(&mut self, wanted: bool, made: bool) -> Result<(), RenderError> {
-        if !wanted || made {
-            return Ok(());
-        }
-        if self.restartable {
-            return Err(RenderError::Mask(NO_SKIN_MODEL_SENTENCE.to_owned()));
-        }
-        self.note(SKIN_MODEL_MISSING_NOTE);
-        Ok(())
     }
 }

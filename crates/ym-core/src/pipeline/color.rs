@@ -35,10 +35,9 @@ use ym_color::consts::Vec3;
 use ym_color::curve::{Curve, CurveSet};
 use ym_color::display::{
     BeforePoint, ChainParams, ColorChain, FilmStep, JoinParams, LookSetting, MainNode, NodeParams,
-    NodeSet, OutputTarget, ReferenceStep, Trim, UniformStep,
+    NodeSet, OutputTarget, Trim, UniformStep,
 };
 use ym_color::grade::{ColorBalance, GradeParams};
-use ym_color::hue::{ElementGrade, ElementStep, HueStep};
 use ym_color::look::LookTransform;
 use ym_color::mask::{MaskKind, MaskRow, NodeMasks};
 use ym_color::mask_depth::DepthSource;
@@ -67,9 +66,8 @@ use crate::auto::{AutoEstimates, as_shot_gains, as_shot_rggb};
 use crate::session::{PhotoId, PhotoView, PickedWhite, ThumbnailInput};
 use crate::settings::{
     AutoOr, BlendMode, BlurNode, BlurType, ColorUniformNode, ColorWarp, CurvePoint, Curves,
-    DevelopSettings, EffectiveReference, LensSettings, MIXER_INPUTS, MaskCombine, MaskMode,
-    MaskSettings, MaskShape, MaskSupport, MixerNode, NodeGrade, NodeGraph, NodeId, NodeKind,
-    NodeTrim, ObjectMask, Port, hue_pairs,
+    DevelopSettings, LensSettings, MIXER_INPUTS, MaskCombine, MaskMode, MaskSettings, MaskShape,
+    MaskSupport, MixerNode, NodeGrade, NodeGraph, NodeId, NodeKind, NodeTrim, ObjectMask, Port,
 };
 use crate::vision::VisionKind;
 
@@ -777,89 +775,6 @@ pub fn live_face_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
         .collect()
 }
 
-/// The Reference Grade nodes of the plan that ends at `stop` with a live element grade (not bypassed, and some element's effective
-/// grade, Strength applied, not the identity), each with which elements are live, in the plan's order. The render then needs the
-/// photo's scene and makes the soft masks of those elements only (`docs/34` section 4a.3, step 5).
-#[must_use]
-pub fn live_element_nodes(
-    s: &DevelopSettings,
-    stop: Stop,
-) -> Vec<(u32, [bool; ym_color::hue::ELEMENT_COUNT])> {
-    let Ok(plan) = node_plan(&s.nodes, stop) else {
-        return Vec::new();
-    };
-    plan.node_ids()
-        .into_iter()
-        .filter_map(|id| {
-            let r = s.nodes.reference_grade(id).filter(|r| !r.bypass)?;
-            let step = reference_step_of(&r.effective());
-            let live = std::array::from_fn(|e| step.elements.is_live(e));
-            live.iter().any(|&l| l).then_some((id, live))
-        })
-        .collect()
-}
-
-/// [`live_element_nodes`] for a plan that may end at an element view (`MaskView::element`, `docs/34` section 9.6): with `view` naming
-/// Reference Grade node `.0` and element `.1`, and `stop` the mask of that node, the one node with the one element live, whatever
-/// the node's grades, Strength and Bypass say (a view shows the mask, which does not depend on the grade, and the render makes only
-/// that plane). Any other plan, or an element past the end, is [`live_element_nodes`].
-#[must_use]
-pub fn live_element_nodes_viewing(
-    s: &DevelopSettings,
-    stop: Stop,
-    view: Option<(u32, usize)>,
-) -> Vec<(u32, [bool; ym_color::hue::ELEMENT_COUNT])> {
-    if let (Some((node, e)), Stop::Mask(m)) = (view, stop)
-        && node == m
-        && e < ym_color::hue::ELEMENT_COUNT
-        && s.nodes.reference_grade(node).is_some()
-    {
-        let mut live = [false; ym_color::hue::ELEMENT_COUNT];
-        live[e] = true;
-        return vec![(node, live)];
-    }
-    live_element_nodes(s, stop)
-}
-
-/// The element rows of a chain: the live Reference Grade nodes of the plan that ends at `stop`, with the photo's `scene`. Empty
-/// when the scene is not there (the element step then does nothing).
-#[must_use]
-pub fn element_rows(
-    s: &DevelopSettings,
-    stop: Stop,
-    scene: Option<&Arc<ym_color::mask_element::ElementScene>>,
-) -> Vec<ym_color::mask_element::ElementRow> {
-    element_rows_viewing(s, stop, scene, None)
-}
-
-/// [`element_rows`] for a plan that may end at an element view ([`live_element_nodes_viewing`]).
-#[must_use]
-pub fn element_rows_viewing(
-    s: &DevelopSettings,
-    stop: Stop,
-    scene: Option<&Arc<ym_color::mask_element::ElementScene>>,
-    view: Option<(u32, usize)>,
-) -> Vec<ym_color::mask_element::ElementRow> {
-    let Some(scene) = scene else {
-        return Vec::new();
-    };
-    live_element_nodes_viewing(s, stop, view)
-        .into_iter()
-        .map(|(node, live)| ym_color::mask_element::ElementRow {
-            node,
-            live,
-            scene: Arc::clone(scene),
-        })
-        .collect()
-}
-
-/// Whether the photo has a Reference Grade node with a live element grade in a node the Output needs: the core starts the scene
-/// worker in the background for the photo being looked at, and the node says "Finding…" while it runs.
-#[must_use]
-pub fn has_live_elements(s: &DevelopSettings) -> bool {
-    !live_element_nodes(s, Stop::Output).is_empty()
-}
-
 /// Whether the photo has a Face Refinement node anywhere in its graph, live or not, in a node the Output needs or not: the
 /// core starts the face worker in the background for the photo being looked at (`docs/27` decision 9), and the node's panel
 /// says "Finding faces…" while it runs.
@@ -1036,20 +951,18 @@ pub fn vision_kinds(s: &DevelopSettings) -> Vec<VisionKind> {
     kinds
 }
 
-/// Whether the photo's plan has a node with a raster row, or a live element grade: the render then makes the raster planes over its window
+/// Whether the photo's plan has a node with a raster row: the render then makes the raster planes over its window
 /// before the colour pass, and a view too big for one device window is made on the CPU.
 #[must_use]
 pub fn uses_rasters(s: &DevelopSettings) -> bool {
     let Ok(plan) = node_plan(&s.nodes, Stop::Output) else {
         return false;
     };
-    // The element planes of a Reference Grade node are made by the same pass, beside the raster rows' (`docs/34` section 7.2).
-    has_live_elements(s)
-        || plan.node_ids().into_iter().any(|id| {
-            s.nodes
-                .masks_of(id)
-                .is_some_and(|m| node_masks(m).prepare().needs_rasters())
-        })
+    plan.node_ids().into_iter().any(|id| {
+        s.nodes
+            .masks_of(id)
+            .is_some_and(|m| node_masks(m).prepare().needs_rasters())
+    })
 }
 
 /// Whether the photo's plan has a Film node that does something (not bypassed, Strength above 0): the picture then has
@@ -1120,47 +1033,6 @@ fn uniform_step_of(u: &ColorUniformNode) -> UniformStep {
     }
 }
 
-/// A Reference Grade node's parameters as the chain runs them (`docs/34` section 7.1): the corrector's trims, grade, colour warp and
-/// curves from the effective values (Strength applied once, `ReferenceGradeNode::effective`), then the hue curves and the element
-/// grades, with the node's `masks`. The plan makes this for every Reference Grade node; the fit makes it for each candidate, with no
-/// masks (a reference describes the whole picture, `docs/34` section 5.1).
-///
-/// # Errors
-///
-/// [`RenderError::Color`] for a curve `ym_color` refuses (settings validation normally stops these earlier).
-pub fn reference_node_params(
-    r: &crate::settings::ReferenceGradeNode,
-    masks: ym_color::mask::NodeMasks,
-) -> Result<NodeParams, RenderError> {
-    let e = r.effective();
-    Ok(NodeParams {
-        bypass: r.bypass,
-        trim: trim_of(&e.trim),
-        grade: grade_params_of(&e.grade, None),
-        warp: ColorWarp::to_color(&e.grade.color_warp),
-        curves: curves_of(&e.grade.curve)?,
-        masks,
-        uniform: None,
-        reference: Some(reference_step_of(&e)),
-    })
-}
-
-/// The chain's hue and element steps of a Reference Grade node, from its effective values (`docs/34` section 7.1).
-fn reference_step_of(e: &EffectiveReference) -> ReferenceStep {
-    let grades = e.elements.all().map(|v| ElementGrade {
-        exposure_ev: v.exposure_ev,
-        hue_deg: v.hue_deg,
-        chroma: v.chroma,
-    });
-    ReferenceStep {
-        hue: HueStep::new(
-            &hue_pairs(&e.hue_curves.hue_vs_hue),
-            &hue_pairs(&e.hue_curves.hue_vs_sat),
-        ),
-        elements: ElementStep::new(grades),
-    }
-}
-
 /// The graph as the plan compiler reads it: every corrector and Film node with its place, its picture source
 /// (the link into its picture input) and its key source, and the picture the Output reads. An input with no link
 /// is `None` (the compiler reads the Input's picture there). The mixers, Splitters and Combiners are
@@ -1178,8 +1050,7 @@ pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
                 | NodeKind::Film
                 | NodeKind::FaceRefinement
                 | NodeKind::ColorUniform
-                | NodeKind::Blur
-                | NodeKind::ReferenceGrade => {}
+                | NodeKind::Blur => {}
                 NodeKind::Parallel
                 | NodeKind::Layer
                 | NodeKind::Splitter
@@ -1223,7 +1094,6 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
             Some(NodeKind::FaceRefinement) => g.face_refinement(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::ColorUniform) => g.color_uniform(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::Blur) => g.blur(n).is_some_and(|f| !f.bypass),
-            Some(NodeKind::ReferenceGrade) => g.reference_grade(n).is_some_and(|f| !f.bypass),
             _ => false,
         },
         PictureSource::Input | PictureSource::Split(..) => false,
@@ -1244,7 +1114,6 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
                 | NodeKind::FaceRefinement
                 | NodeKind::ColorUniform
                 | NodeKind::Blur
-                | NodeKind::ReferenceGrade
                 | NodeKind::Input
                 | NodeKind::Output => {
                     return None;
@@ -1439,21 +1308,7 @@ fn node_set(
                         curves: curves_of(&u.grade.curve)?,
                         masks: masks.remove(&id).unwrap_or_default(),
                         uniform: Some(uniform_step_of(u)),
-                        reference: None,
                     },
-                );
-            }
-            Some(NodeKind::ReferenceGrade) => {
-                let Some(r) = s.nodes.reference_grade(id) else {
-                    continue;
-                };
-                // A corrector-like step (`docs/34` section 7.1): the corrector's trims, grade, colour warp and curves from the
-                // effective values (Strength applied once, `ReferenceGradeNode::effective`), then the hue curves and the element
-                // grades. A bypassed node and one with every step at its identity are skipped by the chain; its key output is
-                // still the mask of its Mask tab.
-                others.insert(
-                    id,
-                    reference_node_params(r, masks.remove(&id).unwrap_or_default())?,
                 );
             }
             Some(NodeKind::Blur) => {
@@ -1496,7 +1351,6 @@ fn node_set(
                         curves: curves_of(&c.grade.curve)?,
                         masks: masks.remove(&id).unwrap_or_default(),
                         uniform: None,
-                        reference: None,
                     },
                 );
             }
@@ -1686,41 +1540,6 @@ fn nodes_key(
                 Warp::new(&u.grade.color_warp.to_color()),
                 u.grade.curve,
             );
-        } else if let Some(r) = s.nodes.reference_grade(id) {
-            // A Reference Grade node, by everything that makes its picture (not its name, place or Skin protection, which
-            // changes no pixel): Bypass, the stored trims, grade, hue curves and element grades with Strength (the effective
-            // values follow from them), and its masks. The floats print as their shortest round-trip text, so two values are
-            // two keys. The element planes have their own key, the photo's scene key (RG-04).
-            let _ = write!(
-                k,
-                "refgrade{id}:{}:{:x}:{:?}:{:?}:{:?}:{:?}:{:?};",
-                r.bypass,
-                r.strength.to_bits(),
-                r.trim,
-                r.grade,
-                r.hue_curves,
-                r.elements,
-                node_masks(&r.masks),
-            );
-            // The element planes: named by the photo's scene (the segmenter's input, the weights and the rules' version) when the node
-            // has a live element grade and the scene is there; a scene not made yet, or no model, says "none".
-            let view = objects.and_then(|p| p.element_view());
-            if live_element_nodes_viewing(s, stop, view)
-                .iter()
-                .any(|(n, _)| *n == id)
-            {
-                // An element view makes one plane of the node: the element is part of the key.
-                if let Some((n, e)) = view.filter(|(n, _)| *n == id && stop == Stop::Mask(id)) {
-                    let _ = write!(k, "show{n}:{e};");
-                }
-                let _ = write!(
-                    k,
-                    "scene:{};",
-                    objects
-                        .and_then(|p| p.scene())
-                        .map_or_else(|| "none".to_owned(), |sc| format!("{:x}", sc.key))
-                );
-            }
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a
             // type's values are kept when another is chosen, but only the chosen type's make the picture; the key still
@@ -1956,13 +1775,6 @@ pub fn grade_plan_to(
     params.rasters = rasters;
     params.films = films;
     params.joins = joins;
-    // An element view (`MaskView::element`): the plan that ends at the node's mask shows one element's soft mask.
-    let view = req
-        .objects
-        .and_then(|o| o.element_view())
-        .filter(|&(n, _)| stop == Stop::Mask(n));
-    params.elements = element_rows_viewing(s, stop, req.objects.and_then(|o| o.scene()), view);
-    params.element_view = view.filter(|_| !params.elements.is_empty());
     params.output = req.target;
     params.dither = req.dither;
     params.before = BeforePoint::CameraDefault;
@@ -2089,173 +1901,5 @@ mod schedule_tests {
         assert_eq!(chain.film_reads().get(&3), Some(&vec![2]));
         assert_eq!(chain.film_reads().get(&2), Some(&vec![]));
         assert_eq!(chain.schedule(1.0, &|_| Some(25)).total_reach(), 50);
-    }
-}
-
-/// The Reference Grade node in the plan (`docs/34` section 7.1): its step kind, its live and dead state, its numbering, its
-/// effective values in the chain, and the key that must change with every number that makes the picture.
-#[cfg(test)]
-mod reference_plan_tests {
-    use super::*;
-    use serde_json::{Value, json};
-    use ym_color::schedule::StepKind;
-
-    fn graph(node: Value, extra: Vec<Value>) -> DevelopSettings {
-        let mut items = vec![json!({ "id": 1 })];
-        items.extend(extra);
-        let mut n = json!({ "id": 2, "kind": "reference_grade", "pos": [2, 0.0] });
-        n.as_object_mut()
-            .expect("an object")
-            .extend(node.as_object().expect("an object").clone());
-        items.push(n);
-        let doc = json!({ "nodes": { "items": items, "links": [
-            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
-            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
-            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
-        serde_json::from_value::<DevelopSettings>(doc)
-            .expect("a document")
-            .validated()
-            .expect("a valid graph")
-            .0
-    }
-
-    fn key(s: &DevelopSettings) -> String {
-        nodes_key(s, Stop::Output, None, None)
-    }
-
-    #[test]
-    fn the_node_is_a_corrector_like_step_with_its_own_kind_and_a_number() {
-        assert_eq!(
-            super::super::schedule::step_kind(NodeKind::ReferenceGrade),
-            Some(StepKind::ReferenceGrade)
-        );
-        let s = graph(
-            json!({ "hue_curves": { "hue_vs_sat": [ { "hue_deg": 90, "value": 1.4 } ] } }),
-            vec![],
-        );
-        let plan = node_plan(&s.nodes, Stop::Output).expect("a plan");
-        assert_eq!(plan.node_ids(), vec![1, 2]);
-        // The node is a live step with a picture and a key output, like a corrector's.
-        let (set, _, films, _) = node_set(&s, Stop::Output, None, None).expect("nodes");
-        assert!(films.is_empty(), "no spatial pass");
-        let params = set.others.get(&2).expect("the node's parameters");
-        let step = params.reference.as_ref().expect("a reference step");
-        assert!(!step.hue.is_identity() && step.elements.is_identity());
-        // A node with nothing set carries a step at its identity (the chain skips it).
-        let s = graph(json!({}), vec![]);
-        let (set, _, _, _) = node_set(&s, Stop::Output, None, None).expect("nodes");
-        assert!(
-            set.others[&2]
-                .reference
-                .as_ref()
-                .expect("a step")
-                .is_identity()
-        );
-        // A dead node (nothing reads it) is not a step.
-        let mut dead = graph(json!({}), vec![]);
-        dead.nodes.links.retain(|l| l.to.node != NodeId::Output);
-        dead.nodes.links.push(crate::settings::NodeLink::picture(
-            NodeId::MAIN,
-            NodeId::Output,
-        ));
-        let plan = node_plan(&dead.nodes, Stop::Output).expect("a plan");
-        assert_eq!(plan.node_ids(), vec![1]);
-    }
-
-    #[test]
-    fn the_chain_runs_the_effective_values_so_strength_is_applied_once() {
-        let node = json!({
-            "grade": { "saturation": { "kind": "manual", "value": -20 },
-                       "curve": { "luma": [[0, 0], [0.4, 0.5], [1, 1]] } },
-            "hue_curves": { "hue_vs_hue": [ { "hue_deg": 30, "value": 40 } ] },
-            "elements": { "sky": { "hue_deg": 20, "chroma": 1.5 } } });
-        let full = graph(node.clone(), vec![]);
-        let mut half_node = node;
-        half_node["strength"] = json!(50);
-        let half = graph(half_node, vec![]);
-        let get = |s: &DevelopSettings| {
-            let (set, _, _, _) = node_set(s, Stop::Output, None, None).expect("nodes");
-            set.others[&2].clone()
-        };
-        let (f, h) = (get(&full), get(&half));
-        assert!((f.grade.saturation + 20.0).abs() < 1e-12);
-        assert!((h.grade.saturation + 10.0).abs() < 1e-12);
-        let sky = |p: &NodeParams| p.reference.as_ref().expect("step").elements.grades()[0];
-        assert!((sky(&f).hue_deg - 20.0).abs() < 1e-12 && (sky(&f).chroma - 1.5).abs() < 1e-12);
-        assert!(
-            (sky(&h).hue_deg - 10.0).abs() < 1e-12
-                && (sky(&h).chroma - 1.5f64.sqrt()).abs() < 1e-12
-        );
-        // The hue table of the half-strength node is half as deep.
-        let top = |p: &NodeParams| {
-            p.reference
-                .as_ref()
-                .expect("step")
-                .hue
-                .hue_vs_hue()
-                .expect("a curve")
-                .values()[0]
-        };
-        assert!((top(&f) - 40.0).abs() < 1e-12 && (top(&h) - 20.0).abs() < 1e-12);
-        // The same numbers through the same function: the device's packing reads `effective` too.
-        let n = full.nodes.reference_grade(2).expect("the node");
-        assert_eq!(n.effective().elements.sky.hue_deg, 20.0);
-    }
-
-    #[test]
-    fn the_key_changes_with_every_value_that_makes_the_picture_and_with_nothing_else() {
-        let base = graph(json!({}), vec![]);
-        let k0 = key(&base);
-        let changed = |node: Value| key(&graph(node, vec![]));
-        for (what, node) in [
-            ("strength", json!({ "strength": 70 })),
-            ("bypass", json!({ "bypass": true })),
-            ("trim", json!({ "trim": { "tint": 3 } })),
-            (
-                "saturation",
-                json!({ "grade": { "saturation": { "kind": "manual", "value": 5 } } }),
-            ),
-            (
-                "curve",
-                json!({ "grade": { "curve": { "red": [[0, 0], [0.5, 0.52], [1, 1]] } } }),
-            ),
-            (
-                "hue_vs_hue",
-                json!({ "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": 1 } ] } }),
-            ),
-            (
-                "hue_vs_sat",
-                json!({ "hue_curves": { "hue_vs_sat": [ { "hue_deg": 0, "value": 1.1 } ] } }),
-            ),
-            (
-                "an element",
-                json!({ "elements": { "water": { "chroma": 0.9 } } }),
-            ),
-            (
-                "the subject",
-                json!({ "elements": { "subject": { "exposure_ev": 0.1 } } }),
-            ),
-            (
-                "a mask",
-                json!({ "masks": { "items": [ { "kind": "radial" } ] } }),
-            ),
-        ] {
-            assert_ne!(changed(node), k0, "{what} is not in the key");
-        }
-        // A hue value is its own key: two values give two keys.
-        let a =
-            changed(json!({ "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": 1 } ] } }));
-        let b = changed(
-            json!({ "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": 1.0000001 } ] } }),
-        );
-        assert_ne!(a, b);
-        // The name, the place and Skin protection change no pixel and leave the key alone.
-        for node in [
-            json!({ "name": "Other" }),
-            json!({ "pos": [5, 1] }),
-            json!({ "skin_protection": false }),
-        ] {
-            assert_eq!(changed(node.clone()), k0, "{node}");
-        }
     }
 }

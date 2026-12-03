@@ -741,7 +741,7 @@ pub struct PhotoGraph {
     vision: vision::VisionSlot,
     /// The photo's depth map and the worker's state (`depth::DepthSlot`).
     depth: depth::DepthSlot,
-    /// The photo's scene for the element masks of Reference Grade nodes and the worker's state (`scene::SceneSlot`).
+    /// The photo's scene and the worker's state (`scene::SceneSlot`).
     scene: scene::SceneSlot,
     /// The photo's faces with their masks and blemish maps, and the worker's state (`faces::FaceSlot`).
     faces: faces::FaceSlot,
@@ -1124,9 +1124,6 @@ struct Inner {
     /// The renderer that makes a strip photo's snapshot for a reference (`docs/34` section 6.4, `Renderer::reference_snapshot`): no
     /// graphics device, the same looks as this one, so the picture is the CPU reference path's and has the photo's own look.
     snapshot_reference: std::sync::OnceLock<Result<Renderer, RenderError>>,
-    /// What the evaluation tool changed in the scene of a fit (`pipeline::eval_scene`); only with the `eval-scene` feature.
-    #[cfg(feature = "eval-scene")]
-    eval_scene: Mutex<crate::pipeline::eval_scene::Slots>,
     /// The latest picture SAM and Vision read, with the hash of its key (`Renderer::object_key`): the Object worker and the
     /// Subject and People worker of a photo with rows of both kinds read the same 1024 px picture, made once
     /// (`Renderer::object_picture`). The lock is held while the picture is made, so the second worker waits for the first
@@ -1216,12 +1213,6 @@ impl std::fmt::Debug for Renderer {
 }
 
 impl Renderer {
-    /// EVALUATION ONLY: what the evaluation tool changed in the scene of a fit.
-    #[cfg(feature = "eval-scene")]
-    pub(super) fn eval_slots(&self) -> &Mutex<crate::pipeline::eval_scene::Slots> {
-        &self.inner.eval_scene
-    }
-
     /// A renderer that takes its looks from `looks`.
     ///
     /// # Errors
@@ -1258,8 +1249,6 @@ impl Renderer {
                 object_listener: Mutex::new(None),
                 object_reference: std::sync::OnceLock::new(),
                 snapshot_reference: std::sync::OnceLock::new(),
-                #[cfg(feature = "eval-scene")]
-                eval_scene: Mutex::new(crate::pipeline::eval_scene::Slots::default()),
                 object_picture: Mutex::new(None),
                 object_pictures_made: AtomicU64::new(0),
                 vision_listener: Mutex::new(None),
@@ -1594,7 +1583,6 @@ impl Renderer {
                 .is_none_or(|g| lock(&g.state).blur.is_none()))
             || (!crate::pipeline::color::vision_kinds(settings).is_empty()
                 && self.vision_working(id))
-            || (crate::pipeline::color::has_live_elements(settings) && self.scene_working(id))
             || (crate::pipeline::color::has_depth_row(settings) && self.depth_working(id))
             || (crate::pipeline::color::has_face_node(settings) && self.faces_working(id))
     }
@@ -2211,8 +2199,6 @@ pub(crate) struct Job<'a> {
     vision: vision::JobVision,
     /// What this request found out about the photo's Depth rows (`depth::JobDepth`).
     depth: depth::JobDepth,
-    /// What this request found out about the photo's scene for its Reference Grade nodes (`scene::JobScene`).
-    scene: scene::JobScene,
     /// What this request found out about the photo's Face Refinement nodes (`faces::JobFaces`).
     faces: faces::JobFaces,
 }
@@ -2298,7 +2284,6 @@ impl<'a> Job<'a> {
             object: object::JobObjects::default(),
             vision: vision::JobVision::default(),
             depth: depth::JobDepth::default(),
-            scene: scene::JobScene::default(),
             faces: faces::JobFaces::default(),
         }
     }
@@ -2339,12 +2324,11 @@ impl<'a> Job<'a> {
         }
         let (v, g) = self.mask.as_ref()?;
         Some(format!(
-            "mask:{}:{:?}:{:?}:{}:{:?}:{}",
+            "mask:{}:{:?}:{:?}:{}:{}",
             v.node,
             v.style,
             v.row,
             v.depth,
-            v.element,
             g.as_ref()
                 .map(|g| format!("{:?}", g.key))
                 .unwrap_or_default()
@@ -2385,33 +2369,6 @@ impl<'a> Job<'a> {
         {
             self.mask = None;
             self.face_view = self.faces_for_view().map(|e| (face, e));
-            return Ok(());
-        }
-        // Show one element (`MaskView::element`): a Reference Grade node's soft mask of one element, in place of the node's own rows.
-        // A number past the end, or a node that is not a Reference Grade node, leaves the photo.
-        if let Some(element) = view.element {
-            let known = (element as usize) < ym_color::hue::ELEMENT_COUNT
-                && self.src.settings.nodes.reference_grade(view.node).is_some();
-            if !known {
-                self.mask = None;
-                return Ok(());
-            }
-            let view = MaskView {
-                row: None,
-                depth: false,
-                face: None,
-                ..view
-            };
-            // The plan below is made for this view (`Job::element_view_for` names the node and element to the planes).
-            self.mask = Some((view, None));
-            let plan = self.grade_to(target, true, PlanStop::Mask(view.node))?;
-            // No scene yet (the worker was started in the background) or no model on this computer: no plane can be made, and the
-            // photo stays as it is rather than showing an empty mask.
-            if !plan.chain.uses_elements() {
-                self.mask = None;
-                return Ok(());
-            }
-            self.mask = Some((view, Some(plan)));
             return Ok(());
         }
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
@@ -3519,9 +3476,8 @@ impl<'a> Job<'a> {
         if stages.is_empty() {
             return Ok(None);
         }
-        // Show skin areas is tinted on the CPU's pixels, and an element view reads its planes on the CPU road.
-        if self.face_view.is_some() || self.mask.as_ref().is_some_and(|(v, _)| v.element.is_some())
-        {
+        // Show skin areas is tinted on the CPU's pixels.
+        if self.face_view.is_some() {
             return Ok(None);
         }
         if self.g.view_gpu_failed.load(Ordering::SeqCst)

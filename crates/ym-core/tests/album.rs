@@ -261,24 +261,15 @@ fn ten_photos() -> (Rig, PathBuf) {
         { "id": 7, "kind": "blur", "name": "Background", "pos": [4, 0], "type": "zoom",
           "zoom": { "amount": 35, "center": [0.25, 0.75] }, "respect_mask_edges": false,
           "masks": { "invert": false, "items": [
-            { "kind": "subject", "mode": "add", "invert": true, "enabled": true, "opacity": 1, "feather": 0.08 } ] } },
-        // A Reference Grade node with fitted-style numbers (RG-02): it travels in `settings` as stored.
-        { "id": 8, "kind": "reference_grade", "name": "Match", "pos": [5, 0], "strength": 80, "skin_protection": false,
-          "grade": { "saturation": { "kind": "manual", "value": -12 },
-                     "curve": { "luma": [[0, 0], [0.2784, 0.27], [1, 1]] } },
-          "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": -4 }, { "hue_deg": 120, "value": 6 } ],
-                          "hue_vs_sat": [ { "hue_deg": 240, "value": 1.2 } ] },
-          "elements": { "sky": { "exposure_ev": -0.3, "hue_deg": 8, "chroma": 1.1 }, "subject": { "exposure_ev": 0.2 } } } ],
+            { "kind": "subject", "mode": "add", "invert": true, "enabled": true, "opacity": 1, "feather": 0.08 } ] } } ],
         "links": [
             { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
             { "from": { "node": 1, "port": "picture" }, "to": { "node": 6, "port": "picture" } },
             { "from": { "node": 6, "port": "picture" }, "to": { "node": 7, "port": "picture" } },
-            { "from": { "node": 7, "port": "picture" }, "to": { "node": 8, "port": "picture" } },
-            { "from": { "node": 8, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
+            { "from": { "node": 7, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
     let (u, _) = DevelopSettings::from_value(uniform, &LookId::neutral()).expect("a node");
     s.nodes.uniforms = u.nodes.uniforms;
     s.nodes.blurs = u.nodes.blurs;
-    s.nodes.references = u.nodes.references;
     s.nodes.links = u.nodes.links;
     s.main_mut().masks = every_mask();
     r.set(ids[2], s);
@@ -1417,61 +1408,89 @@ fn an_album_with_a_color_uniform_node_round_trips_and_an_older_build_refuses_it(
     ));
 }
 
-/// RG-02: the Reference Grade node is in the file as `"kind": "reference_grade"` inside the photo's settings, as stored (the fitted
-/// numbers, Strength and Skin protection; nothing of a reference), with no change to the album's version; a build that does not
-/// know the kind refuses the album with the album's sentence.
+/// AG-03 (`docs/35` section 12): a Reference Grade node of the 0.2.5 test versions in a photo's settings is removed when the album is
+/// read: its picture link is bridged, so the photo is the one the album would hold without it, and the open says so. The album still
+/// opens (it is not a newer version's), and saving it writes the document without the node.
 #[test]
-fn an_album_with_a_reference_grade_node_round_trips_and_an_older_build_refuses_it() {
+fn an_album_with_a_reference_grade_node_of_a_test_version_opens_without_it_and_says_so() {
     let (a, path) = ten_photos();
     a.core.album_save(&path).expect("saved");
-    let good = read_json(&path);
-    assert_eq!(good["yellowmoon_album"], json!(1), "the version stays 1");
-    let items = good["photos"][2]["settings"]["nodes"]["items"]
-        .as_array()
-        .expect("items");
-    let node = items
-        .iter()
-        .find(|i| i["kind"] == "reference_grade")
-        .expect("the node is in the file");
-    assert_eq!(node["strength"], json!(80.0));
-    assert_eq!(node["skin_protection"], json!(false));
-    assert_eq!(node["hue_curves"]["hue_vs_hue"][1]["value"], json!(6.0));
-    assert_eq!(node["elements"]["sky"]["hue_deg"], json!(8.0));
-    assert_eq!(node["elements"]["subject"]["exposure_ev"], json!(0.2));
-    let album = Album::from_json(&good.to_string()).expect("reads");
-    let n = album.photos[2]
-        .settings
-        .nodes
-        .reference_grade(8)
-        .expect("the node");
-    assert_eq!(n.hue_curves.hue_vs_sat[0].hue_deg, 240.0);
+    let clean = read_json(&path);
+    assert!(
+        clean["photos"][2]["settings"]["nodes"]["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|i| i["kind"] != "reference_grade"),
+        "the build writes no such node"
+    );
+    // The same album as the 0.2.5 betas wrote it: node 8 after the Blur node (7), a key link into it and one out of it.
+    let mut old = clean.clone();
+    let settings = &mut old["photos"][2]["settings"]["nodes"];
+    settings["items"].as_array_mut().unwrap().push(json!({
+        "id": 8, "kind": "reference_grade", "name": "Match", "pos": [5, 0], "strength": 80, "skin_protection": false,
+        "grade": { "saturation": { "kind": "manual", "value": -12 },
+                   "curve": { "luma": [[0, 0], [0.2784, 0.27], [1, 1]] } },
+        "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": -4 }, { "hue_deg": 120, "value": 6 } ],
+                        "hue_vs_sat": [ { "hue_deg": 240, "value": 1.2 } ] },
+        "elements": { "sky": { "exposure_ev": -0.3, "hue_deg": 8, "chroma": 1.1 }, "subject": { "exposure_ev": 0.2 } } }));
+    let links = settings["links"].as_array_mut().unwrap();
+    links.retain(|l| !(l["from"]["node"] == json!(7) && l["to"]["node"] == json!("output")));
+    links.push(
+        json!({ "from": { "node": 7, "port": "picture" }, "to": { "node": 8, "port": "picture" } }),
+    );
+    links.push(json!({ "from": { "node": 8, "port": "picture" }, "to": { "node": "output", "port": "picture" } }));
+    links.push(json!({ "from": { "node": 6, "port": "key" }, "to": { "node": 8, "port": "key" } }));
+    let album = Album::from_json(&old.to_string()).expect("reads");
+    let want = Album::from_json(&clean.to_string()).expect("reads");
+    assert_eq!(
+        album.photos[2].settings, want.photos[2].settings,
+        "as if it were bypassed"
+    );
+    assert!(album.photos[2].removed_reference_grade);
+    assert!(
+        album
+            .photos
+            .iter()
+            .enumerate()
+            .all(|(n, p)| n == 2 || !p.removed_reference_grade)
+    );
+    assert!(!want.photos[2].removed_reference_grade);
     assert_eq!(
         read_json_text(&album.to_json().expect("writes")),
-        good,
-        "the same document"
+        clean,
+        "saved again, the album is the one without the node"
     );
-    // The version of the pipeline that wrote it is recorded.
-    assert_eq!(good["written_by"]["pipeline"], json!("0.17.0"));
-    // An older build does not know the kind: the same document, with the kind as that build would see it.
+    // Opened by the core: no error, and the outcome says what was removed.
     let dir = tempfile::tempdir().unwrap();
-    let mut old = good.clone();
-    for item in old["photos"][2]["settings"]["nodes"]["items"]
-        .as_array_mut()
-        .unwrap()
-    {
-        if item["kind"] == "reference_grade" {
-            item["kind"] = json!("a_kind_from_a_later_build");
-        }
-    }
-    let file = dir.path().join("older.ymalbum");
+    let file = dir.path().join("beta.ymalbum");
     std::fs::write(&file, old.to_string()).unwrap();
-    let e = a
+    let outcome = a
         .core
         .album_open(&file, OpenOptions::default())
-        .expect_err("refused");
-    assert_eq!(e.to_string(), TOO_NEW_SENTENCE);
+        .expect("opens");
+    assert_eq!(
+        outcome.notice.as_deref(),
+        Some(
+            "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+        )
+    );
+    // An album without the node says nothing.
+    let file = dir.path().join("clean.ymalbum");
+    std::fs::write(&file, clean.to_string()).unwrap();
+    let outcome = a
+        .core
+        .album_open(&file, OpenOptions::default())
+        .expect("opens");
+    assert_eq!(outcome.notice, None);
+    // A kind that is really unknown is still a newer version's.
+    let mut newer = clean.clone();
+    newer["photos"][2]["settings"]["nodes"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": 8, "kind": "a_kind_from_a_later_build", "pos": [5, 0] }));
     assert!(matches!(
-        Album::from_json(&old.to_string()),
+        Album::from_json(&newer.to_string()),
         Err(AlbumError::TooNew)
     ));
 }

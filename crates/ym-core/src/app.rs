@@ -229,8 +229,8 @@ pub struct Core {
     memory: Arc<crate::memory::Guard>,
     /// The poll thread, while it runs ([`Core::start_memory_watch`]). Ended first when the core is dropped.
     watch: Mutex<Option<crate::memory::Watch>>,
-    /// The references of the Reference Grade nodes, held for the session and never saved (`docs/34` section 3.7).
-    pub(crate) references: crate::reference_fit::ReferenceHold,
+    /// The references chosen for nodes, held for the session and never saved (`docs/35` section 9).
+    pub(crate) references: crate::reference_hold::ReferenceHold,
 }
 
 /// What an advisor's change notification does: the session reads the availability again, then the
@@ -454,7 +454,7 @@ impl Core {
             auto_hub,
             memory,
             watch: Mutex::new(None),
-            references: crate::reference_fit::ReferenceHold::default(),
+            references: crate::reference_hold::ReferenceHold::default(),
         })
     }
 
@@ -817,7 +817,7 @@ impl Core {
         patch: &SettingsPatch,
     ) -> Result<crate::settings::ResolvedSettings, SessionError> {
         let resolved = self.session.update_settings(id, patch)?;
-        // A reference is held for a Reference Grade node: a node that is gone has none (`docs/34` section 3.7).
+        // A reference is held for a node: a node that is gone has none (`docs/35` section 9).
         if !self.references.is_empty() {
             self.references.prune(id, &resolved.settings);
         }
@@ -833,26 +833,6 @@ impl Core {
         self.prepare_vision(id);
         self.prepare_depth(id);
         self.prepare_faces(id);
-        self.prepare_scene(id);
-    }
-
-    /// Asks for the scene of the photo in the background when it is the photo being looked at and has a Reference Grade node with a
-    /// live element grade ([`Renderer::scene_prepare`]; `docs/34` section 4a.3, step 4). Returns at once; the picture and the
-    /// networks run on the worker, which waits 150 ms so that a drag of the Input's exposure makes one scene. Nothing happens for a
-    /// photo that is not current, one without such a node, and a copy of Yellowmoon with no scene model.
-    pub fn prepare_scene(&self, id: PhotoId) {
-        if self.session.current() != Some(id) || !self.renderer.scene_available() {
-            return;
-        }
-        let Ok(view) = self.session.view(id) else {
-            return;
-        };
-        if !crate::pipeline::color::has_live_elements(&view.settings) {
-            return;
-        }
-        if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
-            self.renderer.scene_prepare(&src);
-        }
     }
 
     /// Asks for the faces of the photo in the background when it is the photo being looked at and has a Face Refinement node

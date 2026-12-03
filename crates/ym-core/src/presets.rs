@@ -416,12 +416,6 @@ fn group_patch(settings: &DevelopSettings, groups: &[PresetGroup]) -> SettingsPa
                 crate::settings::NodePatch::whole_blur(b),
             );
         }
-        for (id, r) in &g.references {
-            patch.nodes.insert(
-                NodeId::Corrector(*id),
-                crate::settings::NodePatch::whole_reference_grade(r),
-            );
-        }
         for (id, m) in &g.mixers {
             patch.nodes.insert(
                 NodeId::Corrector(*id),
@@ -442,7 +436,6 @@ fn empty_rows_for_preset(settings: &mut DevelopSettings) {
         .chain(g.films.values_mut().map(|f| &mut f.masks))
         .chain(g.uniforms.values_mut().map(|u| &mut u.masks))
         .chain(g.blurs.values_mut().map(|b| &mut b.masks))
-        .chain(g.references.values_mut().map(|r| &mut r.masks))
         .chain(g.faces.values_mut().map(|f| &mut f.masks));
     for m in masks {
         for row in &mut m.items {
@@ -529,6 +522,9 @@ pub struct Preset {
     pub look: Option<PresetLook>,
     /// The whole settings document read over the default graph. The groups say which fields count; the rest are ignored.
     pub settings: DevelopSettings,
+    /// The file held a Reference Grade node of the 0.2.5 test versions, which was removed when it was read (`docs/35` section 12).
+    /// Never written.
+    pub removed_reference_grade: bool,
 }
 
 /// What applying a preset to a photo is: the patch, and the look that was left out because it is not in the library.
@@ -602,6 +598,7 @@ impl Preset {
             groups,
             look,
             settings,
+            removed_reference_grade: false,
         })
     }
 
@@ -762,6 +759,7 @@ impl Preset {
         let Some(settings @ Value::Object(_)) = settings else {
             return Err(PresetError::NotAPreset);
         };
+        let removed_reference_grade = crate::settings::has_removed_reference_grade(&settings);
         let settings = match DevelopSettings::from_value(settings, &LookId::neutral()) {
             Ok((s, _)) => s,
             Err(SettingsError::OldForm) => return Err(PresetError::NotAPreset),
@@ -795,6 +793,7 @@ impl Preset {
             groups,
             look,
             settings,
+            removed_reference_grade,
         })
     }
 }

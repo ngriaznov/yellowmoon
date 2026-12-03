@@ -281,6 +281,9 @@ pub struct LoadedSettings {
     /// `(entry, field names)` for every document that had values out of range; the entry is empty
     /// for a global document. A field is named `<node>.<field>`, for example `1.grade.contrast`.
     pub clamped: Vec<(String, Vec<String>)>,
+    /// The entries whose document held a Reference Grade node of the 0.2.5 test versions, which was removed when it was read
+    /// (`docs/35` section 12); the entry is empty for a global document.
+    pub removed_reference_grade: Vec<String>,
 }
 
 /// Whether a key of a per-file settings object can name a photo: photos are ARW files.
@@ -345,6 +348,8 @@ impl SettingsFile {
             ));
         }
         if names.is_empty() {
+            let removed =
+                ym_core::settings::has_removed_reference_grade(&Value::Object(map.clone()));
             let (settings, clamped) = DevelopSettings::from_value(Value::Object(map), default_look)
                 .map_err(|e| format!("The settings file can't be used: {e}"))?;
             let clamped = if clamped.is_empty() {
@@ -355,11 +360,20 @@ impl SettingsFile {
             return Ok(LoadedSettings {
                 file: Self::Global(Box::new(settings)),
                 clamped,
+                removed_reference_grade: if removed {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
             });
         }
         let mut per_file = BTreeMap::new();
         let mut all_clamped = Vec::new();
+        let mut removed = Vec::new();
         for (name, doc) in map {
+            if ym_core::settings::has_removed_reference_grade(&doc) {
+                removed.push(name.clone());
+            }
             let (settings, clamped) = DevelopSettings::from_value(doc, default_look)
                 .map_err(|e| format!("The settings for {name} can't be used: {e}"))?;
             if !clamped.is_empty() {
@@ -370,6 +384,7 @@ impl SettingsFile {
         Ok(LoadedSettings {
             file: Self::PerFile(per_file),
             clamped: all_clamped,
+            removed_reference_grade: removed,
         })
     }
 

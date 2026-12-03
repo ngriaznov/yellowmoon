@@ -293,6 +293,9 @@ pub struct AlbumPhoto {
     pub settings: DevelopSettings,
     /// The provider's answer the photo uses, where one answered.
     pub auto: Option<AutoAnswer>,
+    /// The file held a Reference Grade node of the 0.2.5 test versions, which was removed when it was read
+    /// (`docs/35` section 12). Never written.
+    pub removed_reference_grade: bool,
 }
 
 /// An album: the strip as it is saved.
@@ -352,6 +355,9 @@ pub struct AlbumOutcome {
     pub photos: Vec<(PhotoId, AlbumPhotoState)>,
     /// The album as the session now keeps it: not edited.
     pub album: AlbumState,
+    /// What the album held that is not kept (`docs/35` section 12): the sentence of a Reference Grade node of the test versions that
+    /// was removed on reading, when the album had one. `None` otherwise.
+    pub notice: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -470,6 +476,7 @@ impl Album {
                 picked: c.picked,
                 settings: c.settings,
                 auto: c.answer.as_ref().and_then(AutoAnswer::from_applied),
+                removed_reference_grade: false,
             });
         }
         Ok(Self {
@@ -624,17 +631,21 @@ fn read_photo(item: Value) -> Result<AlbumPhoto, AlbumError> {
         Some(Value::Bool(b)) => b,
         Some(_) => return Err(AlbumError::NotAnAlbum),
     };
+    let removed_reference_grade;
     let settings = match m.remove("settings") {
-        Some(v @ Value::Object(_)) => match DevelopSettings::from_value(v, &LookId::neutral()) {
-            Ok((s, _)) => s,
-            Err(SettingsError::OldForm) => return Err(AlbumError::NotAnAlbum),
-            Err(SettingsError::Parse(_)) => return Err(AlbumError::TooNew),
-            // A node kind this version does not have is a newer version's (`docs/31` section 2), not a broken file.
-            Err(SettingsError::Graph(crate::settings::GraphError::UnknownKind(_))) => {
-                return Err(AlbumError::TooNew);
+        Some(v @ Value::Object(_)) => {
+            removed_reference_grade = crate::settings::has_removed_reference_grade(&v);
+            match DevelopSettings::from_value(v, &LookId::neutral()) {
+                Ok((s, _)) => s,
+                Err(SettingsError::OldForm) => return Err(AlbumError::NotAnAlbum),
+                Err(SettingsError::Parse(_)) => return Err(AlbumError::TooNew),
+                // A node kind this version does not have is a newer version's (`docs/31` section 2), not a broken file.
+                Err(SettingsError::Graph(crate::settings::GraphError::UnknownKind(_))) => {
+                    return Err(AlbumError::TooNew);
+                }
+                Err(e) => return Err(AlbumError::Settings(e)),
             }
-            Err(e) => return Err(AlbumError::Settings(e)),
-        },
+        }
         _ => return Err(AlbumError::NotAnAlbum),
     };
     let auto = match m.remove("auto") {
@@ -651,6 +662,7 @@ fn read_photo(item: Value) -> Result<AlbumPhoto, AlbumError> {
         picked,
         settings,
         auto,
+        removed_reference_grade,
     })
 }
 

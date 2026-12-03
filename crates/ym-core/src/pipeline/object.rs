@@ -250,41 +250,12 @@ pub struct ObjectPlanes {
     /// The photo's faces for the Face Refinement nodes of the plan (`docs/27` decision 13): `None` for a plan with no live
     /// node, a computer with no face model, and a viewer whose photo has none yet (the node then passes its picture through).
     faces: Option<Arc<super::graph::FaceEntry>>,
-    /// The photo's scene for the element masks of the Reference Grade nodes of the plan (`docs/34` section 4a.3): `None` for a plan
-    /// with no live element grade, a computer with no scene model, and a viewer whose photo has none yet (the element step then
-    /// does nothing).
-    scene: Option<Arc<ym_color::mask_element::ElementScene>>,
-    /// The element the request shows (`MaskView::element`, `docs/34` section 9.6): a Reference Grade node and the number of its
-    /// element. The plan that ends at that node's mask makes that element's soft mask and shows it.
-    element_view: Option<(u32, usize)>,
 }
 
 impl ObjectPlanes {
-    /// Names the element a mask view shows.
-    pub(crate) fn set_element_view(&mut self, view: (u32, usize)) {
-        self.element_view = Some(view);
-    }
-
-    /// The Reference Grade node and element a mask view shows, when the request is an element view.
-    #[must_use]
-    pub fn element_view(&self) -> Option<(u32, usize)> {
-        self.element_view
-    }
-
     /// Adds the plane of the rows that have this prompt.
     pub(crate) fn insert(&mut self, prompt: u64, plane: Arc<SourcePlane>) {
         self.planes.insert(prompt, plane);
-    }
-
-    /// Adds the photo's scene, which the Reference Grade nodes' element masks are made from.
-    pub(crate) fn insert_scene(&mut self, scene: Arc<ym_color::mask_element::ElementScene>) {
-        self.scene = Some(scene);
-    }
-
-    /// The photo's scene for the Reference Grade nodes' element masks.
-    #[must_use]
-    pub fn scene(&self) -> Option<&Arc<ym_color::mask_element::ElementScene>> {
-        self.scene.as_ref()
     }
 
     /// Adds the photo's faces, which the Face Refinement nodes retouch.
@@ -342,7 +313,6 @@ impl ObjectPlanes {
             && self.depth.is_none()
             && self.depth_show.is_none()
             && self.faces.is_none()
-            && self.scene.is_none()
     }
 
     /// The plane of an Object row, by what the row asks (its points and box). `None` for a row with none or whose

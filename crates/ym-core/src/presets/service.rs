@@ -90,6 +90,10 @@ pub struct PresetApplyReport {
     pub skipped: Vec<PhotoId>,
     /// The name of the preset's look when it is not in the library (`missing_look_sentence` words it); `null` otherwise.
     pub missing_look: Option<String>,
+    /// The sentence of a Reference Grade node of the 0.2.5 test versions that the preset's file held and that was removed on
+    /// reading (`docs/35` section 12); left out when the preset had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 /// A name that exists and was not replaced.
@@ -536,6 +540,9 @@ impl PresetService {
             pasted: report.pasted,
             skipped: report.skipped,
             missing_look: patch.missing_look,
+            notice: preset
+                .removed_reference_grade
+                .then(|| crate::settings::REMOVED_REFERENCE_GRADE_NOTICE.to_owned()),
         })
     }
 

@@ -127,8 +127,7 @@ fn emptied(s: &DevelopSettings) -> DevelopSettings {
         .chain(g.extra.values_mut().map(|c| &mut c.masks))
         .chain(g.films.values_mut().map(|f| &mut f.masks))
         .chain(g.uniforms.values_mut().map(|u| &mut u.masks))
-        .chain(g.blurs.values_mut().map(|b| &mut b.masks))
-        .chain(g.references.values_mut().map(|r| &mut r.masks));
+        .chain(g.blurs.values_mut().map(|b| &mut b.masks));
     for m in masks {
         for row in &mut m.items {
             *row = row.emptied_for_preset();
@@ -424,71 +423,72 @@ fn a_color_uniform_node_travels_with_the_nodes_group() {
     assert_eq!(r.settings(target).nodes.extra, own.nodes.extra);
 }
 
-/// RG-02: a Reference Grade node (fitted-style curves, saturation, hue curves, element grades, Strength, Skin protection and a mask
-/// row) is in the `nodes` group like any node, is saved from a photo that has it, applies the same numbers to another photo (it does
-/// not re-fit: there is nothing to fit from) and arrives with its Brush strokes emptied. The field test of `docs/30` section 14
-/// (every field is in one group) holds for the new fields: they are in the group that carries every other node whole.
+/// AG-03 (`docs/35` section 12): a preset file made by the 0.2.5 betas holds a Reference Grade node in its `nodes` group. The node is
+/// removed when the file is read, its picture link bridged, and applying the preset gives the photo what the preset holds without
+/// it and says so; a preset that never had the node says nothing. The preset file is left as it was (nothing is written).
 #[test]
-fn a_reference_grade_node_travels_with_the_nodes_group_and_applies_the_same_numbers() {
+fn a_preset_with_a_reference_grade_node_of_a_test_version_applies_without_it_and_says_so() {
     let r = rig(2);
     let (source, target) = (r.ids[0], r.ids[1]);
-    let doc = json!({ "nodes": {
-        "items": [
-            { "id": 2, "kind": "reference_grade", "name": "Match", "pos": [1, 0],
-              "grade": { "saturation": { "kind": "manual", "value": -12 },
-                         "curve": { "luma": [[0, 0], [0.2784, 0.27], [1, 1]],
-                                    "blue": [[0, 0], [0.2784, 0.27], [1, 1]] } },
-              "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": -4 }, { "hue_deg": 120, "value": 6 } ],
-                              "hue_vs_sat": [ { "hue_deg": 240, "value": 1.2 } ] },
-              "elements": { "sky": { "exposure_ev": -0.3, "hue_deg": 8, "chroma": 1.1 },
-                            "skin": { "hue_deg": 3 }, "subject": { "exposure_ev": 0.2 } },
-              "strength": 65, "skin_protection": false,
-              "masks": { "invert": false, "items": [
-                { "kind": "brush", "mode": "add", "strokes": [ { "size": 0.02, "points": [[0.1, 0.2], [0.3, 0.4]] } ] },
-                { "kind": "radial", "mode": "add" }
-              ] } } ],
-        "links": [
-            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
-            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
-            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
-    let (mut s, _) = DevelopSettings::from_value(doc, &r.core.looks.effective_default())
-        .expect("a graph with the node");
-    s.nodes.extra.clear();
-    r.set(source, s.clone());
-    let want = emptied(&r.settings(source));
-    let node = want.nodes.reference_grade(2).expect("the node");
-    assert_eq!(node.strength, 65.0);
-    assert!(!node.skin_protection);
-    assert_eq!(node.masks.items.len(), 2, "the rows stay");
-    // The group's own table has nothing for it: it is carried whole with the other nodes.
-    assert!(
-        PresetGroup::Nodes
-            .fields()
-            .iter()
-            .all(|(n, _)| !matches!(n, NodeId::Corrector(2)))
-    );
-    r.save("Match", &[PresetGroup::Nodes], source);
     let mut own = DevelopSettings::with_look(r.core.looks.effective_default());
-    own.nodes.extra.insert(9, CorrectorNode::default());
-    r.set(target, own);
-    r.apply("Match", &[target]);
+    own.nodes.extra.insert(2, CorrectorNode::default());
+    r.set(source, own.clone());
+    let entry = r.save("Plain", &[PresetGroup::Nodes], source);
+    // The same preset as a beta wrote it: node 3, a Reference Grade node, after node 2.
+    let file = r.core.presets.path_of("Plain").expect("the file");
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let nodes = &mut doc["settings"]["nodes"];
+    nodes["items"].as_array_mut().unwrap().push(json!({
+        "id": 3, "kind": "reference_grade", "name": "Match", "pos": [2, 0], "strength": 65, "skin_protection": false,
+        "grade": { "saturation": { "kind": "manual", "value": -12 } },
+        "hue_curves": { "hue_vs_hue": [ { "hue_deg": 0, "value": -4 }, { "hue_deg": 120, "value": 6 } ],
+                        "hue_vs_sat": [ { "hue_deg": 240, "value": 1.2 } ] },
+        "elements": { "sky": { "exposure_ev": -0.3, "hue_deg": 8, "chroma": 1.1 }, "subject": { "exposure_ev": 0.2 } },
+        "masks": { "invert": false, "items": [ { "kind": "radial", "mode": "add" } ] } }));
+    let links = nodes["links"].as_array_mut().unwrap();
+    let into_output = links
+        .iter()
+        .position(|l| l["to"]["node"] == json!("output"))
+        .expect("a link into the Output");
+    let last = links.remove(into_output);
+    links.push(json!({ "from": last["from"], "to": { "node": 3, "port": "picture" } }));
+    links.push(json!({ "from": { "node": 3, "port": "picture" }, "to": { "node": "output", "port": "picture" } }));
+    let old = serde_json::to_string_pretty(&doc).unwrap();
+    std::fs::write(&file, &old).unwrap();
+
+    let plain = std::fs::read_to_string(r.core.presets.path_of("Plain").unwrap()).unwrap();
+    assert_eq!(plain, old, "written as the beta wrote it");
+    let report = r.apply("Plain", &[target]);
+    assert_eq!(
+        report.notice.as_deref(),
+        Some(
+            "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+        )
+    );
     let after = r.settings(target);
-    assert_eq!(after.nodes.references, want.nodes.references);
-    assert_eq!(after.nodes.links, want.nodes.links);
-    assert!(after.nodes.extra.is_empty());
-    let json = serde_json::to_string(&after.nodes.references).unwrap();
-    assert!(
-        !json.contains("\"points\":[["),
-        "no Brush stroke arrives: {json}"
+    assert_eq!(
+        after.nodes.extra, own.nodes.extra,
+        "the node is bridged away"
     );
-    // Another group leaves the target's own nodes alone.
-    let mut own = DevelopSettings::with_look(r.core.looks.effective_default());
-    own.nodes.extra.insert(9, CorrectorNode::default());
-    r.set(target, own.clone());
-    r.save("Light only", &[PresetGroup::Light], source);
-    r.apply("Light only", &[target]);
-    assert!(r.settings(target).nodes.references.is_empty());
-    assert_eq!(r.settings(target).nodes.extra, own.nodes.extra);
+    assert!(
+        after
+            .nodes
+            .links
+            .iter()
+            .all(|l| l.from.node != NodeId::Corrector(3) && l.to.node != NodeId::Corrector(3)),
+        "no link to the removed node: {:?}",
+        after.nodes.links
+    );
+    assert_eq!(after.nodes.links, own.nodes.links);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        old,
+        "the file is read only"
+    );
+    // The same preset with no node says nothing.
+    r.save("Clean", &[PresetGroup::Nodes], source);
+    assert_eq!(r.apply("Clean", &[target]).notice, None);
+    let _ = entry;
 }
 
 /// BL-11: a Blur node (type, every group, the Zoom centre, the switch and masks: a Subject row, a Radial row and a Brush row) is

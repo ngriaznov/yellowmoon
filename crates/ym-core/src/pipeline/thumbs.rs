@@ -65,8 +65,8 @@ use crate::apple_auto::{AdvisorPicture, PICTURE_LONG_EDGE_PX};
 use crate::reference::{ReferenceError, ReferencePicture, SCENE_LONG_EDGE_PX};
 use crate::session::{PhotoId, PictureInput, PictureRenderer, ThumbnailInput, ThumbnailRenderer};
 use crate::settings::{
-    ColorWarp, Curves, DevelopSettings, Elements, HueCurves, MaskSettings, NodeGrade, NodeId,
-    NodeKind, NodeLink, NodeRef, NodeTrim,
+    ColorWarp, Curves, DevelopSettings, MaskSettings, NodeGrade, NodeId, NodeKind, NodeLink,
+    NodeRef, NodeTrim,
 };
 use ym_color::look::LookTransform;
 use ym_color::plan::Stop;
@@ -377,38 +377,6 @@ pub(crate) fn signal_source(
             }
             Ok((Cow::Owned(src.with_settings(settings)), Read::Last))
         }
-        // A Reference Grade node (`docs/34` section 7.1): the signal at the node is a corrector's, with the node's hue curves and element
-        // grades (which come after the curve) taken out for the curve's and the warp's input.
-        Some(NodeId::Corrector(k))
-            if src.settings.nodes.kind_of(NodeId::Corrector(k))
-                == Some(NodeKind::ReferenceGrade) =>
-        {
-            let mut settings = settings_ending_at(&src.settings, k);
-            settings.output_mut().look = LookId::neutral();
-            if matches!(tap, Tap::CurveInput | Tap::WarpInput) {
-                let key_input = NodeRef::key(NodeId::Corrector(k));
-                settings.nodes.links.retain(|l| l.to != key_input);
-            }
-            if let Some(node) = settings.nodes.reference_grade_mut(k) {
-                match tap {
-                    Tap::CurveInput => {
-                        node.grade.curve = Curves::default();
-                        node.hue_curves = HueCurves::default();
-                        node.elements = Elements::default();
-                        node.masks = MaskSettings::default();
-                    }
-                    Tap::WarpInput => {
-                        node.grade.curve = Curves::default();
-                        node.grade.color_warp = ColorWarp::default();
-                        node.hue_curves = HueCurves::default();
-                        node.elements = Elements::default();
-                        node.masks = MaskSettings::default();
-                    }
-                    Tap::NodeInput => node.bypass = true,
-                }
-            }
-            Ok((Cow::Owned(src.with_settings(settings)), Read::Last))
-        }
         // A Blur node (`docs/33` section 6): the signal at the node is the picture it reads, as a Colour Uniform node's. The
         // histogram and the scatter at the node read its input; the same rewrite with the node bypassed.
         Some(NodeId::Corrector(k))
@@ -673,25 +641,6 @@ impl Renderer {
         let picture = picture.map_err(SnapshotError::Render)?;
         ReferencePicture::from_snapshot(src.id, graded, picture.width, picture.height, &picture.rgb)
             .map_err(SnapshotError::Reference)
-    }
-
-    /// EVALUATION ONLY (`eval-scene`): `src` as it is (its settings and look), whole, at the segmenter's picture size
-    /// ([`OBJECT_PICTURE_PX`] on the long edge), sRGB, 8 bits, on the CPU reference path: the photo's default render through its
-    /// look, which the proof of concept's label maps were made from.
-    ///
-    /// # Errors
-    ///
-    /// [`RenderError`] for unusable data or a cancelled job.
-    #[cfg(feature = "eval-scene")]
-    pub(crate) fn eval_default_picture(
-        &self,
-        src: &PhotoSource,
-        cancel: &CancelToken,
-    ) -> Result<AdvisorPicture, RenderError> {
-        let renderer = self.snapshot_renderer()?;
-        let picture = renderer.whole_picture(src, super::object::OBJECT_PICTURE_PX, cancel);
-        renderer.forget(src.id);
-        picture
     }
 
     /// SAM's picture of a photo (`docs/algorithms/06` section 5.7, [`object_source`]): the Input's picture, whole, in the photo

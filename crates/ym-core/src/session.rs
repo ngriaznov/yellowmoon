@@ -3954,6 +3954,11 @@ impl Session {
         AlbumOutcome {
             photos: states,
             album: AlbumState::new(album_path, false),
+            notice: album
+                .photos
+                .iter()
+                .any(|p| p.removed_reference_grade)
+                .then(|| crate::settings::REMOVED_REFERENCE_GRADE_NOTICE.to_owned()),
         }
     }
 
