@@ -147,6 +147,26 @@ fn interpret(
     own_limit: Duration,
     version: Option<&str>,
 ) -> Result<AdvisorAnswer, Fail> {
+    let structured = structured_of(output, own_limit, version)?;
+    let parsed = schema::parse_answer(&structured).map_err(|e| Fail::new(FailureKind::BadAnswer, e))?;
+    AdvisorAnswer {
+        steps: parsed.steps,
+        scene: parsed.scene,
+        plan: parsed.plan,
+        // The envelope names no model: the session shows the slug that was passed, or `default`.
+        served_model: None,
+    }
+    .checked()
+    .map_err(|e| Fail::new(e.kind, e.message))
+}
+
+/// The part of [`interpret`] that every request shares (Auto's and a grade's round): the failures, and
+/// the envelope's `structured_output`.
+pub(crate) fn structured_of(
+    output: &RunOutput,
+    own_limit: Duration,
+    version: Option<&str>,
+) -> Result<Value, Fail> {
     match &output.outcome {
         Outcome::SpawnFailed(why) => {
             return Err(Fail::new(
@@ -219,19 +239,7 @@ fn interpret(
         }
     }
     match envelope.get("structured_output").filter(|v| !v.is_null()) {
-        Some(structured) => {
-            let parsed =
-                schema::parse_answer(structured).map_err(|e| Fail::new(FailureKind::BadAnswer, e))?;
-            AdvisorAnswer {
-                steps: parsed.steps,
-                scene: parsed.scene,
-                plan: parsed.plan,
-                // The envelope names no model: the session shows the slug that was passed, or `default`.
-                served_model: None,
-            }
-            .checked()
-            .map_err(|e| Fail::new(e.kind, e.message))
-        }
+        Some(structured) => Ok(structured.clone()),
         None => Err(Fail::new(
             FailureKind::BadAnswer,
             "Antigravity answered in words instead of the answer form",

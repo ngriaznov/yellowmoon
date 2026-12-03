@@ -334,6 +334,211 @@ pub fn parse_answer(output: &Value) -> Result<Parsed, String> {
     Ok(Parsed { steps, scene, plan })
 }
 
+// ---------------------------------------------------------------------------------------------
+// A grading round's answer (docs/35 section 5.3)
+// ---------------------------------------------------------------------------------------------
+
+/// The longest `note` of a node (`docs/35` section 2.1).
+pub const NOTE_MAX_CHARS: usize = 240;
+
+/// The form of a grading round's answer as one compact JSON string (`docs/35` section 5.3), the default
+/// when the caller brings none (AG-07 builds one with the catalogue). The inner graph is checked only as
+/// an object with `items` and `links`: the core's own checks run on it afterwards (AG-09). Everything is
+/// plain types, required and descriptions, ASCII only and with no double quote or backslash inside a
+/// description, so that both programs take it as given. Like Auto's form it asks `done`'s reasons in
+/// words, not with `if`/`then`: [`parse_grade`] checks that.
+#[must_use]
+pub fn grade_schema_text() -> &'static str {
+    concat!(
+        "{\"type\":\"object\",\"title\":\"GradeAnswer\",\"additionalProperties\":false,",
+        "\"required\":[\"look\",\"changed\",\"graph\",\"notes\",\"done\"],\"properties\":{",
+        "\"look\":{\"type\":\"string\",\"maxLength\":600,\"description\":\"Your reading of the look of the reference and how this photo will get it, in at most three sentences.\"},",
+        "\"changed\":{\"type\":\"string\",\"maxLength\":400,\"description\":\"One sentence on what you changed since the last round, or what the first graph does.\"},",
+        "\"graph\":{\"type\":\"object\",\"required\":[\"items\",\"links\"],\"properties\":{",
+        "\"items\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}},",
+        "\"links\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},",
+        "\"description\":\"The whole inner graph, never a partial edit: the input and output items, every node with its kind, settings and masks, and every link.\"},",
+        "\"notes\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\",\"maxLength\":240},",
+        "\"description\":\"One note per node: the node id as text, for example 1, and your reason for the node in at most 240 characters.\"},",
+        "\"regions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,",
+        "\"required\":[\"name\",\"box\"],\"properties\":{\"name\":{\"type\":\"string\"},",
+        "\"box\":{\"type\":\"array\",\"minItems\":4,\"maxItems\":4,\"items\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}},",
+        "\"pair\":{\"type\":\"string\"}}},",
+        "\"description\":\"Objects you want measured by box from the next round: left, top, right and bottom as fractions of the picture.\"},",
+        "\"done\":{\"type\":\"boolean\",\"description\":\"True when the grade is finished; then reasons must have one line for every flagged row of the tables.\"},",
+        "\"reasons\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},",
+        "\"description\":\"Why each flagged row stays, when done is true.\"}}}"
+    )
+}
+
+/// One object the agent wants measured by box (`docs/35` section 5.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradeRegion {
+    /// What it is called.
+    pub name: String,
+    /// Left, top, right, bottom as fractions of the picture.
+    pub bounds: [f64; 4],
+    /// The element of the other picture it pairs with, when named.
+    pub pair: Option<String>,
+}
+
+/// A grading answer that passed its schema and the checks of [`parse_grade`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradeBody {
+    /// The agent's reading of the look.
+    pub look: String,
+    /// What it changed.
+    pub changed: String,
+    /// The whole inner graph, as the agent wrote it (an object with `items` and `links`).
+    pub graph: Value,
+    /// A note per node id.
+    pub notes: std::collections::BTreeMap<String, String>,
+    /// The objects it wants measured.
+    pub regions: Vec<GradeRegion>,
+    /// Whether the grade is finished.
+    pub done: bool,
+    /// Why flagged rows stay.
+    pub reasons: Vec<String>,
+}
+
+/// The most problems [`parse_grade`] lists: enough to repair an answer, short enough to quote.
+pub const MAX_PROBLEMS: usize = 10;
+
+fn default_grade_validator() -> Result<&'static jsonschema::Validator, String> {
+    static VALIDATOR: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
+    VALIDATOR
+        .get_or_init(|| compile(grade_schema_text()))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn compile(text: &str) -> Result<jsonschema::Validator, String> {
+    let schema: Value = serde_json::from_str(text).map_err(|e| format!("the schema is not JSON: {e}"))?;
+    jsonschema::draft202012::new(&schema).map_err(|e| format!("the schema cannot be used: {e}"))
+}
+
+/// Whether `text` is a JSON Schema that can be used to read a grading answer.
+pub fn check_grade_schema(text: &str) -> Result<(), String> {
+    compile(text).map(|_| ())
+}
+
+/// Reads a grading round's `structured_output` against `schema` (the caller's, else
+/// [`grade_schema_text`]). A JSON string is parsed once; keys with a `null` value and keys that are not
+/// in the form are dropped. On failure the error is the list of problems in plain words, each saying
+/// where (`graph.links`) and what, at most [`MAX_PROBLEMS`], so that the repair try can quote them back
+/// to the agent.
+pub fn parse_grade(output: &Value, schema: Option<&str>) -> Result<GradeBody, Vec<String>> {
+    let parsed_text;
+    let object = match output {
+        Value::Object(map) => map,
+        Value::String(text) => {
+            parsed_text = serde_json::from_str::<Value>(text)
+                .map_err(|e| vec![clip(&format!("the answer is not JSON: {e}"), 300)])?;
+            parsed_text
+                .as_object()
+                .ok_or_else(|| vec!["the answer is not a JSON object".to_owned()])?
+        }
+        _ => return Err(vec!["the answer is not a JSON object".to_owned()]),
+    };
+    const KEYS: [&str; 7] = ["look", "changed", "graph", "notes", "regions", "done", "reasons"];
+    let kept: Map<String, Value> = object
+        .iter()
+        .filter(|(k, v)| KEYS.contains(&k.as_str()) && !v.is_null())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let kept = Value::Object(kept);
+
+    let custom;
+    let validator = match schema {
+        Some(text) => {
+            custom = compile(text).map_err(|e| vec![e])?;
+            &custom
+        }
+        None => default_grade_validator().map_err(|e| vec![e])?,
+    };
+    let mut problems: Vec<String> = validator
+        .iter_errors(&kept)
+        .map(|error| {
+            let at = error.instance_path().to_string();
+            let text = if at.is_empty() {
+                error.to_string()
+            } else {
+                format!("at {}: {error}", at.trim_start_matches('/').replace('/', "."))
+            };
+            clip(&text, 300)
+        })
+        .collect();
+    problems.truncate(MAX_PROBLEMS);
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+
+    let text_of = |key: &str| kept.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    let notes: std::collections::BTreeMap<String, String> = kept
+        .get("notes")
+        .and_then(Value::as_object)
+        .map(|n| {
+            n.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let regions: Vec<GradeRegion> = kept
+        .get("regions")
+        .and_then(Value::as_array)
+        .map(|rs| {
+            rs.iter()
+                .filter_map(|r| {
+                    let b: Vec<f64> = r.get("box")?.as_array()?.iter().filter_map(Value::as_f64).collect();
+                    Some(GradeRegion {
+                        name: r.get("name")?.as_str()?.to_owned(),
+                        bounds: [*b.first()?, *b.get(1)?, *b.get(2)?, *b.get(3)?],
+                        pair: r.get("pair").and_then(Value::as_str).map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let reasons: Vec<String> = kept
+        .get("reasons")
+        .and_then(Value::as_array)
+        .map(|rs| rs.iter().filter_map(|r| r.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    let done = kept.get("done").and_then(Value::as_bool).unwrap_or(false);
+
+    // What a schema without `if` cannot say.
+    let mut more = Vec::new();
+    for key in notes.keys() {
+        if key.parse::<u32>().is_err() {
+            more.push(format!(
+                "at notes.{key}: a note is named by a node id as text, such as \"1\""
+            ));
+        }
+        if more.len() >= MAX_PROBLEMS {
+            break;
+        }
+    }
+    if done && reasons.iter().all(|r| r.trim().is_empty()) {
+        more.push(
+            "at reasons: done is true, so reasons needs one line for every flagged row of the tables"
+                .to_owned(),
+        );
+    }
+    if !more.is_empty() {
+        more.truncate(MAX_PROBLEMS);
+        return Err(more);
+    }
+    Ok(GradeBody {
+        look: text_of("look"),
+        changed: text_of("changed"),
+        graph: kept.get("graph").cloned().unwrap_or(Value::Null),
+        notes,
+        regions,
+        done,
+        reasons,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +666,78 @@ mod tests {
                 assert_eq!(got, Some(*code), "{} {name}", field.json);
             }
         }
+    }
+
+    fn grade_answer() -> Value {
+        json!({
+            "look": "Warm and low.", "changed": "First graph.",
+            "graph": {"items": [{"id": "input"}, {"id": "output"}], "links": []},
+            "notes": {"1": "why"}, "done": false
+        })
+    }
+
+    #[test]
+    fn the_grade_schema_is_compact_ascii_valid_json() {
+        let text = grade_schema_text();
+        assert!(text.is_ascii() && !text.contains('\\'), "ASCII, no backslash");
+        assert!(text.len() < 4096, "{} bytes", text.len());
+        let value: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(value["required"], json!(["look", "changed", "graph", "notes", "done"]));
+        assert!(jsonschema::draft202012::new(&value).is_ok());
+        assert!(!text.contains("\"if\""), "no if/then: Claude Code and agy take plain forms");
+        assert!(check_grade_schema(text).is_ok());
+        assert!(check_grade_schema("{\"type\":\"nope\"}").is_err());
+    }
+
+    #[test]
+    fn a_grade_answer_is_read_as_an_object_or_as_json_text() {
+        let body = parse_grade(&grade_answer(), None).unwrap();
+        assert_eq!(body.look, "Warm and low.");
+        assert_eq!(body.graph["items"].as_array().unwrap().len(), 2);
+        assert!(!body.done && body.reasons.is_empty() && body.regions.is_empty());
+        let as_text = Value::String(grade_answer().to_string());
+        assert_eq!(parse_grade(&as_text, None).unwrap(), body);
+        // Nulls and keys outside the form are dropped, as Auto's are.
+        let mut noisy = grade_answer();
+        noisy["regions"] = Value::Null;
+        noisy["thoughts"] = json!("hmm");
+        assert_eq!(parse_grade(&noisy, None).unwrap(), body);
+        assert_eq!(parse_grade(&json!(3), None).unwrap_err(), ["the answer is not a JSON object"]);
+        assert!(parse_grade(&Value::String("{".into()), None).unwrap_err()[0].starts_with("the answer is not JSON"));
+    }
+
+    #[test]
+    fn problems_say_where_and_are_capped() {
+        let mut bad = grade_answer();
+        bad["graph"] = json!({"items": 3});
+        bad["notes"] = json!({"1": 4});
+        let problems = parse_grade(&bad, None).unwrap_err();
+        assert!(problems.iter().any(|p| p.starts_with("at graph.items:")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.starts_with("at graph:") && p.contains("links")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.starts_with("at notes.1:")), "{problems:?}");
+        let missing = parse_grade(&json!({}), None).unwrap_err();
+        assert_eq!(missing.len(), 5, "one per required key: {missing:?}");
+        let many = json!({"look": 1, "changed": 1, "graph": 1, "notes": 1, "done": 1, "regions": [1,2,3,4,5,6,7,8,9,10,11,12]});
+        assert!(parse_grade(&many, None).unwrap_err().len() <= MAX_PROBLEMS);
+    }
+
+    #[test]
+    fn done_needs_reasons_and_notes_need_node_ids() {
+        let mut done = grade_answer();
+        done["done"] = json!(true);
+        let problems = parse_grade(&done, None).unwrap_err();
+        assert!(problems[0].starts_with("at reasons:"), "{problems:?}");
+        done["reasons"] = json!(["  "]);
+        assert!(parse_grade(&done, None).is_err(), "a blank line is no reason");
+        done["reasons"] = json!(["Row 2 stays: the sky is lifted in the reference too."]);
+        assert!(parse_grade(&done, None).unwrap().done);
+        let mut named = grade_answer();
+        named["notes"] = json!({"Global look": "x"});
+        assert!(parse_grade(&named, None).unwrap_err()[0].starts_with("at notes.Global look:"));
+        let mut regions = grade_answer();
+        regions["regions"] = json!([{"name": "bus", "box": [0.1, 0.2, 0.3, 1.4]}]);
+        assert!(parse_grade(&regions, None).is_err(), "a box is inside the picture");
+        regions["regions"] = json!([{"name": "bus", "box": [0.1, 0.2, 0.3, 0.4]}]);
+        assert_eq!(parse_grade(&regions, None).unwrap().regions[0].bounds, [0.1, 0.2, 0.3, 0.4]);
     }
 }

@@ -97,10 +97,21 @@ fn request(args: &[String], scenario: &str, recorder: &Recorder) {
     if value_of(args, "--tools").map(String::as_str) != Some("") {
         reject("--tools must be followed by an empty argument");
     }
-    for flag in ["--max-turns", "--model", "--effort"] {
+    let grade = value_of(args, "--json-schema").is_some_and(|s| s.contains("\"graph\""));
+    // Auto's request names its model and effort; a grading round names neither (docs/35 section 7.4)
+    // unless a developer variable did.
+    let flags: &[&str] = if grade {
+        &["--max-turns"]
+    } else {
+        &["--max-turns", "--model", "--effort"]
+    };
+    for flag in flags {
         if value_of(args, flag).is_none_or(String::is_empty) {
             reject(&format!("{flag} needs a value"));
         }
+    }
+    if grade && has(args, "--effort") {
+        reject("a grading round passes no --effort");
     }
     if args
         .iter()
@@ -117,10 +128,17 @@ fn request(args: &[String], scenario: &str, recorder: &Recorder) {
     let Some(schema) = value_of(args, "--json-schema") else {
         reject("--json-schema is missing");
     };
-    fakes::check_schema(schema);
+    let is_grade = fakes::check_schema(schema);
+    if is_grade != grade {
+        reject("the schema and the request do not agree on what is asked");
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     if std::fs::read_dir(&cwd).map(|d| d.count()).unwrap_or(1) != 0 {
         reject("the working folder is not empty");
+    }
+    if grade {
+        grade_request(&instructions, recorder);
+        return;
     }
 
     if scenario == "crash" {
@@ -246,6 +264,96 @@ fn request(args: &[String], scenario: &str, recorder: &Recorder) {
             "end_turn",
         ),
     }
+}
+
+/// One grading round (`docs/35` sections 5.2 and 7.2): the one user message holds text blocks and, for
+/// every picture, a label (a text block) and then the image block. The round's behaviour is the step of
+/// `YM_FAKE_GRADE` for its index.
+fn grade_request(instructions: &str, recorder: &Recorder) {
+    if instructions.trim().is_empty() {
+        reject("the system prompt file is empty");
+    }
+    let index = request_index();
+    let stdin = read_stdin();
+    recorder.write("stdin.bin", &stdin);
+    let Some(line) = stdin.split(|b| *b == b'\n').find(|l| !l.is_empty()) else {
+        reject("standard input has no line");
+    };
+    let Ok(message) = serde_json::from_slice::<Value>(line) else {
+        reject("standard input does not start with a JSON line");
+    };
+    let content = message
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if message.get("type") != Some(&json!("user")) {
+        reject("the line is not a user message");
+    }
+    let mut pictures = Vec::new();
+    let mut previous_was_label = false;
+    for block in &content {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => previous_was_label = true,
+            Some("image") => {
+                if !previous_was_label {
+                    reject("an image block is not preceded by its label");
+                }
+                previous_was_label = false;
+                if block.pointer("/source/type") != Some(&json!("base64"))
+                    || block.pointer("/source/media_type") != Some(&json!("image/jpeg"))
+                {
+                    reject("an image block is not a base64 image/jpeg block");
+                }
+                let data = block
+                    .pointer("/source/data")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data) else {
+                    reject("the image data is not base64");
+                };
+                pictures.push(jpeg);
+            }
+            _ => reject("a block is neither text nor image"),
+        }
+    }
+    fakes::check_grade_pictures(&pictures);
+    fakes::delay(recorder);
+    let step = fakes::grade_step(index);
+    match step.as_str() {
+        "rate" => error_result(
+            "API Error: rate limited",
+            Some(429),
+            &[
+                json!({"type": "system", "subtype": "api_retry", "attempt": 1, "error": "rate_limit"}),
+            ],
+        ),
+        "crash" => {
+            eprintln!("fatal: key sk-ant-FAKE0123456789 was rejected");
+            std::process::exit(3);
+        }
+        "signedout" => error_result("Not logged in \u{b7} Please run /login", None, &[]),
+        "timeout" => fakes::slow(),
+        "words" => success(
+            None,
+            "Here is my opinion of the grade, in words.",
+            "end_turn",
+        ),
+        "haiku" => grade_success(fakes::grade_answer("good", index), "claude-haiku-4-5"),
+        other => grade_success(fakes::grade_answer(other, index), "claude-fake-1"),
+    }
+}
+
+/// The events and the success `result` line of a grading round, naming the model that answered.
+fn grade_success(structured: Value, model: &str) {
+    out(b"{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake\"}\n");
+    let result = json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": "",
+        "stop_reason": "end_turn", "terminal_reason": "completed", "num_turns": 2,
+        "modelUsage": {"claude-fake-aux": {"outputTokens": 2}, model: {"outputTokens": 900}},
+        "structured_output": structured, "session_id": "fake", "uuid": "fake"
+    });
+    out(format!("{result}\n").as_bytes());
 }
 
 /// The scenario's answer object.
