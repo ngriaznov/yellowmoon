@@ -22,7 +22,7 @@ Reference Grade is a node that matches the photo to a reference picture the way 
 
 | Decision | Where it lands |
 |---|---|
-| Reference Grade uses the coding agent chosen for Auto grading; only Claude Code and `agy`; none chosen, no Reference Grade | §2.5, §7 |
+| Reference Grade uses the coding agent chosen for Auto grading; only Claude Code and `agy`; none chosen, no grading (the Add node entry is shown disabled with what it needs; the owner, 2026-12-03, AG-H2) | §2.5, §7 |
 | The node holds a subgraph of ordinary Yellowmoon nodes, a "mini Yellowmoon" | §2 |
 | A first pass decides the structure; editing follows; the panel reports progress | §5.1, §8 |
 | When done, the node can be opened or expanded to see the generated graph ("It needs to be expandable so users can navigate inside to see what was actually generated", 2026-12-03) | §4 |
@@ -96,7 +96,7 @@ One card like any node: its name, the thumbnail of the container's output, its n
 
 ### 2.5 When it is offered
 
-Add node › **Reference Grade**, "Match a reference picture with Claude Code or Antigravity.", is listed only when the effective Auto provider is `claude` or `agy` (`AutoStatus.effective`, `docs/22` §10.4; checking or unavailable providers do not count). A document that already holds the node renders, opens and can be edited anywhere; only **Grade** needs the provider, and says so when it is missing (§8.1).
+Add node › **Reference Grade**, "Match a reference picture with Claude Code or Antigravity.", is always listed. It can be chosen only when the effective Auto provider is `claude` or `agy` (`AutoStatus.effective`, `docs/22` §10.4; checking or unavailable providers do not count); otherwise it is disabled and its line reads "Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.", so a person without one learns that it exists (the owner, 2026-12-03, AG-H2). A document that already holds the node renders, opens and can be edited anywhere; only **Grade** needs the provider, and says so when it is missing (§8.1).
 
 ## 3. Rendering: inlining
 
@@ -133,7 +133,7 @@ In the photo's graph the container is one card (§2.4). Selecting it opens its p
 
 Any of: double-click on the card (not on its name); Enter with the card selected; **Show nodes** in the panel; a node's name in the panel's Nodes tab (which also selects that node). The node view then shows the inner graph:
 
-- **Breadcrumb** at the left of the graph toolbar: *Graph › Reference Grade* (the container's name), each part a button.
+- **Breadcrumb** in the graph toolbar after Delete, before the photo switcher: *Graph › Reference Grade* (the container's name), each part a button, so Add node, Bypass and Delete stay where they are (the owner, 2026-12-03, AG-H2).
 - **The inner Input and Output** as the usual Input and Output markers, labelled *In* and *Out*.
 - **Every inner node** as an ordinary card: name, thumbnail, chip (*4·1*, *4·2*, …: the container's number and the inner one), glyphs, and the agent's note as the card's tooltip and under the name in its panel head, at most three lines there (the whole note in the tooltip). The person edits a note with a double-click on it in the panel head, as the name is renamed, or More › Edit note.
 - **The panel** of the selected inner node is the node's usual panel with all its tabs, its masks and Show mask. The first inner node is selected on entry.
@@ -403,7 +403,7 @@ The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take t
 
 ## 17. Mock-ups
 
-`design/agent-grade/` (AG-02, 2026-12-03; waiting on the owner's review, AG-H2): fourteen screens and a states sheet, made like `design/blur/` from the app's DOM and CSS with the synthetic village and harbour drawings of `design/reference-grade/` (no photograph, no film still). They show the closed card, the inside view with the breadcrumb and notes, Show mask inside, a new node, the reference chooser, a grade running, the inside while grading, an error, the Rounds and Nodes tabs, the consent dialog, the Add node entry, Ungroup and the graph after it, and every state of the card. `mockup-notes.md` lists what the drawings decided; this spec took from them: the count in the panel head, a double-click anywhere on the card but its name, Fit on entry, the note at most three lines in the head and edited there, *Error* versus *Stopped*, *Reading the look* and *Structure* for round 0. Left to the owner's review: the card cuts names at about ten letters, so the default name draws as "Reference…" (a shorter default, or accept it); the breadcrumb at the toolbar's left moves Add node, Bypass and Delete on entering (or place it after Delete); without a provider the Add node entry is not drawn at all (the owner's decision of 2026-12-01), so a person without one never learns it exists.
+`design/agent-grade/` (AG-02, 2026-12-03; reviewed by the owner the same day, AG-H2): fourteen screens and a states sheet, made like `design/blur/` from the app's DOM and CSS with the synthetic village and harbour drawings of `design/reference-grade/` (no photograph, no film still). They show the closed card, the inside view with the breadcrumb and notes, Show mask inside, a new node, the reference chooser, a grade running, the inside while grading, an error, the Rounds and Nodes tabs, the consent dialog, the Add node entry, Ungroup and the graph after it, and every state of the card. `mockup-notes.md` lists what the drawings decided; this spec took from them: the count in the panel head, a double-click anywhere on the card but its name, Fit on entry, the note at most three lines in the head and edited there, *Error* versus *Stopped*, *Reading the look* and *Structure* for round 0. The owner's review (AG-H2, 2026-12-03): **names cut at about ten letters on cards are accepted** ("Accept the cut"; the default name stays *Reference Grade*); **the breadcrumb goes after Delete**, so the toolbar does not move ("Ok"); **the Add node entry is shown disabled without a provider**, with what it needs ("Yes"; §2.5). Pages 02, 03, 07 and 12 were redrawn to match.
 
 ## 18. Tasks
 

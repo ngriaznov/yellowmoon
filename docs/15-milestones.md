@@ -575,7 +575,7 @@ Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the
 
 **AG-01 · The spec.** `docs/35`, this milestone, `docs/STATUS.md`. No product code. *Done when:* the owner has answered §15 (AG-H1) and the answers are written into the spec. **Done 2026-12-03 (branch `ag-01-spec`): the owner took every recommended answer (`docs/35` §15.1); questions 10 and 11 stay open.**
 
-**AG-02 · Mock-ups** (AG-01). `design/agent-grade/` from the app's DOM and CSS, as `design/blur/`: the states of `docs/35` §17. *Done when:* the owner approves them (AG-H2). **Made 2026-12-03 (branch `ag-02-mockups`); waiting on AG-H2.**
+**AG-02 · Mock-ups** (AG-01). `design/agent-grade/` from the app's DOM and CSS, as `design/blur/`: the states of `docs/35` §17. *Done when:* the owner approves them (AG-H2). **Done 2026-12-03 (branch `ag-02-mockups`): the owner's review (AG-H2) accepted the cut names, moved the breadcrumb after Delete and asked for the disabled Add node entry (`docs/35` §17).**
 
 **AG-03 · Removing the numeric Reference Grade** (AG-01). Everything `docs/35` §12 lists as going, with its tests, docs and the golden entry; what it lists as staying is kept and still tested; old `reference_grade` nodes are removed on reading with the notice. *Done when:* the "Checks" row's old-document case passes, `golden check` passes without the entry, and nothing that stays lost a test.
 

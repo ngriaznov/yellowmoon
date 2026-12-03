@@ -16,7 +16,7 @@
 .ym-gnode[data-bypass] .ag-badge { opacity: .6; }
 
 /* ---- the breadcrumb at the left of the graph toolbar ---- */
-.ag-crumb { display: flex; align-items: center; gap: 0; flex-shrink: 0; height: 30px; margin-right: 6px; padding-right: 10px; border-right: 1px solid var(--rim); }
+.ag-crumb { display: flex; align-items: center; gap: 0; flex-shrink: 0; height: 30px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--rim); }
 .ag-crumb button.ag-crumb__btn { height: 28px; padding: 0 8px; background: transparent !important; box-shadow: none !important; --glass-liquid-opacity: 0%; font-size: 13px; font-weight: 700; color: var(--glass-label-secondary); }
 .ag-crumb button.ag-crumb__btn::before, .ag-crumb button.ag-crumb__btn::after { display: none !important; }
 .ag-crumb button.ag-crumb__btn[aria-current="page"] { color: var(--glass-label); }

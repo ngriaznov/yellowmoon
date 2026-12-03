@@ -162,7 +162,7 @@ def editor(graph_html, extra="", mask_on=False, inside=False, ro=False, zoom="10
     cr = crumb() if inside else ""
     cls = " ag-ro" if ro else ""
     return (
-        f'<section aria-label="Node editor" class="ym-filmstrip nv2-editor{cls}" data-tab="look"><div class="nv2-bar">{cr}{add}{byp}{dele}'
+        f'<section aria-label="Node editor" class="ym-filmstrip nv2-editor{cls}" data-tab="look"><div class="nv2-bar">{add}{byp}{dele}{cr}'
         f'<span class="nv2-bar__sp"></span>{bar["switcher"]}{msk}{exp}</div>'
         f'<div class="nv2-canvas" style="--cw:1040px;"{" data-inside=\"true\" role=\"region\" aria-label=\"Inside Reference Grade, 5 nodes\"" if inside else ""}>{graph_html}{z}{extra}</div></section>'
     )
@@ -526,7 +526,9 @@ def menu_shell(items, label, left=None, top=None, right=None, width=356, cls="",
             out.append(M.SEP)
             continue
         nm, ic, line, hl = it
-        hs = ' style="background:color-mix(in oklch, var(--ink) 12%, transparent)"' if hl else ""
+        hs = ' style="background:color-mix(in oklch, var(--ink) 12%, transparent)"' if hl is True else ""
+        if hl == "off":
+            hs = ' aria-disabled="true" data-disabled="" style="opacity:.45"'
         if line:
             out.append(f'<div class="{M.ITEM_CLASS}" data-slot="dropdown-menu-item" role="menuitem" tabindex="-1"{hs}>{svg(ic, 24)}<span class="ym-menu-line"><span class="ym-menu-line__name">{nm}</span><span class="ym-menu-line__text">{line}</span></span></div>')
         else:
@@ -539,13 +541,13 @@ def menu_shell(items, label, left=None, top=None, right=None, width=356, cls="",
             f'style="width:{width}px;outline:none;--glass-liquid-opacity:90%;--glass-liquid-blur:22px">{"".join(out)}</div></div>')
 
 
-ADD_ITEMS = lambda hl: [
+ADD_ITEMS = lambda hl, line="Match a reference picture with Claude Code or Antigravity.": [
     ("Corrector", M.ICON["corrector"], "Grades all or part of the photo.", False),
     ("Film", M.ICON["film"], "Models a colour negative, a print and a scan.", False),
     ("Face Refinement", M.ICON["face_refinement"] if "face_refinement" in M.ICON else S.FACE_ICON, "Refines each face: skin, under-eyes and teeth.", False),
     ("Colour Uniform", C.CC_ICON, "Pulls colours toward one colour.", False),
     ("Blur", '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5" stroke-dasharray="2 2.6"/><circle cx="12" cy="12" r="10" stroke-dasharray="1.2 3.6"/>', "Soft, lens, motion or zoom blur.", False),
-    ("Reference Grade", STACK, "Match a reference picture with Claude Code or Antigravity.", hl),
+    ("Reference Grade", STACK, line, hl),
     None,
     ("Parallel", M.ICON["parallel"], "Grade branches side by side.", False),
     ("Layer", M.ICON["layer"], "Blend one branch over another.", False),
@@ -553,7 +555,7 @@ ADD_ITEMS = lambda hl: [
 ]
 
 
-def p12():
+def p12(off=False):
     g = M.Graph()
     mid = 160
     g.marker("input", "Input", 34, mid)
@@ -564,11 +566,14 @@ def p12():
     aside06 = M.BODY06[M.BODY06.find("<aside"): M.BODY06.find("</aside>") + 8].replace('src="../assets/', 'src="' + S.A).replace("Mountain", "Main").replace("Corrector · 2 masks", "Corrector · Auto").replace('<span class="nv-num">02</span>', '<span class="nv-num">01</span>')
     tail = '<div aria-live="polite" class="sr-only"></div></div></div>'
     menu = menu_shell(ADD_ITEMS(True), "Add node", left=12, bottom=None, top=None) if False else None
-    m = menu_shell(ADD_ITEMS(True), "Add node", left=12, top=300, cls="ym-add-node-menu")
+    m = menu_shell(ADD_ITEMS("off", "Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.") if off else ADD_ITEMS(True), "Add node", left=12, top=300, cls="ym-add-node-menu")
     m = m.replace("position:fixed;left:12px;top:300px;", "position:fixed;left:12px;bottom:372px;")
     inner = photo("scene.jpg") + M.editor(g.render(h=327), M.BAR06, False, add_open=True, mask_off=False) + aside06 + tail + m
-    inner += callout(400, 560, "<b>One new item, after Blur.</b> It is listed only when Claude Code or Antigravity is the Auto provider; with none it is not drawn. Adds a Reference Grade after the selected node and selects it, on its Grade tab. It does not ask for a picture.", 400)
-    write("12.html", page("Add node menu", inner))
+    if off:
+        inner += callout(400, 560, "<b>No provider.</b> The entry is shown, off, with the sentence that says what to do. It turns on when Claude Code or Antigravity is the Auto provider (docs/35 §2.5). A document that already has the node still renders and edits.", 400)
+    else:
+        inner += callout(400, 560, "<b>One new item, after Blur.</b> Adds a Reference Grade after the selected node and selects it, on its Grade tab. It does not ask for a picture. Without a provider it is shown off: see 12b.", 400)
+    write("12b.html" if off else "12.html", page("Add node menu, no provider" if off else "Add node menu", inner))
 
 
 def more_items(hl="Ungroup nodes"):
@@ -622,6 +627,7 @@ def sheet_card(caption, body, note=""):
 
 COPY = [
     ("add.item", "Add node menu", "Reference Grade · Match a reference picture with Claude Code or Antigravity."),
+    ("add.item.off", "Add node menu, no provider", "Reference Grade · Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading. (the entry is off)"),
     ("add.64", "Add node menu, 64 nodes", "A photo can have up to 64 nodes."),
     ("tab.grade / rounds / nodes", "Tabs", "Grade · Rounds · Nodes"),
     ("head.line", "Panel head", "5 nodes · Empty · Bypassed · Not connected"),
@@ -680,9 +686,9 @@ def states_page():
         card_cell("Bypassed", "half-strength picture and the slash", state="graded", bypass=True),
         card_cell("One node", "count “1 node”", state="graded", count="1 node"),
     ]
-    bar = (f'<div class="nv2-bar" style="position:static;width:560px;border:1px solid var(--rim);border-radius:14px">{crumb()}{M.BAR06["add"]}{M.BAR06["bypass"]}{M.BAR06["delete"]}</div>')
+    bar = (f'<div class="nv2-bar" style="position:static;width:560px;border:1px solid var(--rim);border-radius:14px">{M.BAR06["add"]}{M.BAR06["bypass"]}{M.BAR06["delete"]}{crumb()}</div>')
     crumb_cells = (
-        f'<figure class="sk-cell"><div class="sk-cell__stage" style="width:600px;padding:10px">{bar}</div><figcaption>The breadcrumb<small>at the left of the graph toolbar, inside only; “Graph” goes back, the current part is not a link</small></figcaption></figure>'
+        f'<figure class="sk-cell"><div class="sk-cell__stage" style="width:600px;padding:10px">{bar}</div><figcaption>The breadcrumb<small>in the graph toolbar after Delete, before the photo switcher, inside only; “Graph” goes back, the current part is not a link</small></figcaption></figure>'
     )
     panels = [
         sheet_card("Grade, no provider", reference_card(tiny=True) + grade_card("graded", no_provider=True, ended="Graded in 4 rounds"), "Grade again is off and says why; the nodes still open and edit"),
@@ -707,5 +713,5 @@ def states_page():
 
 
 if __name__ == "__main__":
-    for f in (p01, p02, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12, p13, p14, states_page):
+    for f in (p01, p02, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12, lambda: p12(True), p13, p14, states_page):
         f()

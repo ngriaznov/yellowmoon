@@ -9,7 +9,7 @@ try { ({ chromium } = require("playwright")); } catch { ({ chromium } = require(
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shots = {
   "01": "01-closed-card", "02": "02-inside", "03": "03-inside-show-mask", "04": "04-new-node", "05": "05-choose-reference", "06": "06-grading", "07": "07-inside-while-grading",
-  "08": "08-error", "09": "09-rounds", "10": "10-nodes-tab", "11": "11-consent", "12": "12-add-node-menu", "13": "13-ungroup-menu", "14": "14-ungrouped", states: "states",
+  "08": "08-error", "09": "09-rounds", "10": "10-nodes-tab", "11": "11-consent", "12": "12-add-node-menu", "12b": "12b-add-node-no-provider", "13": "13-ungroup-menu", "14": "14-ungrouped", states: "states",
 };
 const sheets = new Set(["states"]);
 const only = process.argv.slice(2);

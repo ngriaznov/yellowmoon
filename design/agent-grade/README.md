@@ -2,7 +2,7 @@
 
 Mock-ups for the **Reference Grade** container node (node kind `agent_grade`; the spec is `docs/35-agent-reference-grade.md`; task AG-02, 2026-12-03, waiting on the owner's review). Same method as `design/blur/`, `design/colour-uniform/`, `design/mixers/` and `design/reference-grade/`: pages at 1440 × 900 built from the app's captured DOM and CSS, shot at 2× to JPEGs, the graph at 100 % zoom unless a page says otherwise. `index.html` walks through the pictures. `docs/35` wins wherever the two differ; `mockup-notes.md` lists what the drawings decided and what looked wrong once drawn.
 
-**What the node is.** In the photo's graph it is one card (stack glyph, a count such as "5 nodes", a state badge). The person can go inside it to see the graph of ordinary nodes that Claude Code or Antigravity made, with a breadcrumb *Graph › Reference Grade*, the inner Input and Output labelled *In* and *Out*, chips *2·1* to *2·5* and the agent's one-line note on each node. Its panel has three tabs: Grade, Rounds and Nodes.
+**What the node is.** In the photo's graph it is one card (stack glyph, a count such as "5 nodes", a state badge). The person can go inside it to see the graph of ordinary nodes that Claude Code or Antigravity made, with a breadcrumb *Graph › Reference Grade* in the toolbar after Delete, the inner Input and Output labelled *In* and *Out*, chips *2·1* to *2·5* and the agent's one-line note on each node. Its panel has three tabs: Grade, Rounds and Nodes.
 
 **The pictures are drawings, and the results are drawings.** The photo before grading is the drawn lakeside village, the reference is the drawn harbour at dusk, and the graded pictures are the earlier numeric mock-ups' computed results (`design/reference-grade/html/assets/`, copied by `html/make_assets.py`). The picture with the person's mask (`show-mask-person.jpg`) and the rounds' thumbnails are made from them by the same script. No photograph, no film still, no third-party picture, nobody's likeness. **No agent was run: the sentences, notes, rounds and numbers are invented to show the screens** (the notes follow the examples of the spec). The inner cards' thumbnails are the drawings' stages, not the output of the five nodes.
 
@@ -20,15 +20,16 @@ Mock-ups for the **Reference Grade** container node (node kind `agent_grade`; th
 | `10-nodes-tab.jpg` | Nodes tab: chip, name, note and a mask glyph per inner node |
 | `11-consent.jpg` | The consent dialog of §7.5 over the app |
 | `12-add-node-menu.jpg` | Add node menu with Reference Grade and its line |
+| `12b-add-node-no-provider.jpg` | The same menu with no provider: the entry is shown, off, with "Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading." |
 | `13-ungroup-menu.jpg` | The container's More menu with Ungroup nodes |
 | `14-ungrouped.jpg` | After Ungroup: Input → Main → five nodes → Output, numbered 02 to 06, at Fit 82 % |
 | `states.jpg` | Sheet: the card in every state (five badges, selected, bypassed, one node), the breadcrumb, panel states (no provider, a cap, the model notice, the structure pass, empty Rounds and Nodes), the Grade again menu and a table of every sentence of the panel with a key |
 
-`01` to `14` are 2880 × 1800; `states` is a full-page sheet at 1.5×.
+`01` to `14` (with `12b`) are 2880 × 1800; `states` is a full-page sheet at 1.5×.
 
 ## Files
 
-- `html/pages/01.html` … `14.html` and `states.html` are the screens as pages. They load the app's compiled stylesheet and the other mock-ups' sheets from `design/mixers/html/`, `design/nodes/html/`, `design/skin/html/`, `design/colour-uniform/html/cc.css` and `design/reference-grade/html/rg.css`, then `html/ag.css` (the new pieces only: the card's badge and count, the breadcrumb, the head's note, the three tabs, the sheets). The pictures come from `html/assets/`; keep the folders together. The folder may be removed later.
+- `html/pages/01.html` … `14.html` (with `12b.html`) and `states.html` are the screens as pages. They load the app's compiled stylesheet and the other mock-ups' sheets from `design/mixers/html/`, `design/nodes/html/`, `design/skin/html/`, `design/colour-uniform/html/cc.css` and `design/reference-grade/html/rg.css`, then `html/ag.css` (the new pieces only: the card's badge and count, the breadcrumb, the head's note, the three tabs, the sheets). The pictures come from `html/assets/`; keep the folders together. The folder may be removed later.
 - `html/build.py` writes the pages (Python 3, `bs4`; it imports the Reference Grade, Colour Uniform, skin and mixers builders, so it is not run with `-I`). `html/make_assets.py` copies and derives the pictures (Pillow, numpy). `shoot.mjs` renders the pages.
 - To rebuild, in this folder (Playwright is found through `NODE_PATH`; never run `playwright install`):
 
