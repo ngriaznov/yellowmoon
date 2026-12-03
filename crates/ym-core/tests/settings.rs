@@ -343,7 +343,10 @@ fn the_rust_types_have_the_fields_of_the_typescript_interfaces() {
         item
     };
     check("InputNode", untagged(&items[0]));
-    check("CorrectorNode", untagged(&items[1]));
+    // `note` is written only when it is not empty (docs/35 section 2.1), so the check adds it.
+    let mut corrector = untagged(&items[1]);
+    corrector["note"] = serde_json::json!("A note.");
+    check("CorrectorNode", corrector);
     check("OutputNode", untagged(&items[4]));
     check("NodeTrim", items[1]["trim"].clone());
     check("NodeGrade", items[1]["grade"].clone());
