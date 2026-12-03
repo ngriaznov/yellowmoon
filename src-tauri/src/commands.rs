@@ -18,14 +18,14 @@ use crate::system;
 use crate::wire::{
     self, AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoStatus, ChromaSample,
     ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar,
-    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState, FilmCatalogue,
-    FocusPlaneResult, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
-    LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind, MaskView, MenuState,
-    NodeId, Num, OpenKind, Orientation, PasteReport, PhotoId, PixelSample, Preferences,
-    PreferencesPatch, PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect,
-    PresetList, PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState,
-    SettingsPatch, SourceRecognition, ThumbnailReady, ViewportInfo, ViewportInput, ViewportMode,
-    ViewportRect, WatchStatus,
+    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState, FilmCatalogue, FocusPlaneResult,
+    HistogramData, ImportResult, LensInfo, Look, LookId, LookInput, LooksImportResult, MapFrom,
+    MaskFindPrompt, MaskFindResult, MaskKind, MaskView, MenuState, NodeId, Num, OpenKind,
+    Orientation, PasteReport, PhotoId, PixelSample, Preferences, PreferencesPatch,
+    PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect, PresetList,
+    PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
+    SourceRecognition, ThumbnailReady, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
+    WatchStatus,
 };
 
 /// The managed state: the command handlers, or why the application could not start.

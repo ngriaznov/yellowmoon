@@ -224,7 +224,7 @@ interface PresetApplyReportLike {
   skipped: PhotoId[];
   missing_look: string | null;
   /** A Reference Grade node of the test versions that the preset held and that was removed on reading (`docs/35` §12). */
-  notice?: string | null;
+  notice: string | null;
 }
 
 /** Said when a drop holds nothing the app can open. */
@@ -3467,7 +3467,7 @@ export class AppStore {
     const only = chosen.length === 1 ? photoName((chosen[0] as PhotoSummary).file_name) : null;
     const ready = Promise.all(ids.map((id) => this.whenIdle(id))).then(() => undefined);
     await this.applyAfter(ready, async () => {
-      let report: PresetApplyReportLike = { pasted: [], skipped: [], missing_look: null };
+      let report: PresetApplyReportLike = { pasted: [], skipped: [], missing_look: null, notice: null };
       if (ids.length > 0) {
         for (const id of ids) this.pasting.add(id);
         try {

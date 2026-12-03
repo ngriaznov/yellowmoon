@@ -1,9 +1,13 @@
-//! The measures of a picture and its scene, `X.*` of `docs/34` section 4b.4.
+//! The measures of a picture and its scene, `X.*` of `docs/34` section 4b.4. They moved here from `ym_color::refgrade` when the numeric
+//! Reference Grade was removed (AG-03); the Reference Grade of `docs/35` reads them for its gap table (§6.3, AG-06).
 //!
-//! Measured in CIELAB with the D65 white on the picture's sRGB display codes, clamped to 0 to 1. The photo is measured on the 8192
-//! sample pixels of section 5.1 rendered with the node at its identity, the reference on every pixel of its analysis picture.
+//! Measured in CIELAB with the D65 white on the picture's sRGB display codes, clamped to 0 to 1.
 //! This is the proof of concept's `measure` with the round-15 flags fixed on (the cast off the whites and the skin, Oklab for the
 //! purple band), written again under the house rules: `f64`, a fixed order, no I/O.
+
+// The measures index several per-element and per-band tables at once (the shares, the lightnesses, the hues), as the spec lays them
+// out; an index keeps those lines next to their definitions.
+#![allow(clippy::needless_range_loop)]
 
 use crate::consts::{REC709, Vec3, linalg};
 use crate::deltae::{d65_white_xyz, xyz_to_lab};

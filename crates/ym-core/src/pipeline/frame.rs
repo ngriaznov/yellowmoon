@@ -810,7 +810,7 @@ fn cpu_rasters(
         CpuPlanes {
             width: window.w,
             height: window.h,
-            ..CpuPlanes::default()
+            planes: Vec::new(),
         }
     };
     Some(planes)

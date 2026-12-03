@@ -1485,8 +1485,8 @@ export interface PresetApplyReport {
   skipped: PhotoId[];
   /** The name of the preset's look when the library has none ("Warm evening uses the look Film warm, which isn't imported. Everything else was applied."); `null` otherwise. */
   missing_look: string | null;
-  /** The sentence of a Reference Grade node of the test versions that the preset held and that was removed on reading (`docs/35` §12); absent when there was none. */
-  notice?: string | null;
+  /** The sentence of a Reference Grade node of the test versions that the preset held and that was removed on reading (`docs/35` §12); `null` when there was none. */
+  notice: string | null;
 }
 
 /** A name of an import that exists and was not replaced. */

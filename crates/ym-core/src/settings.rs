@@ -2584,6 +2584,6 @@ mod tests {
             assert_eq!(back, f);
         }
         assert_eq!(F::BlurLens.name(), F::Lens.name());
-        assert_eq!(SettingsField::ALL.len(), 51);
+        assert_eq!(SettingsField::ALL.len(), 48);
     }
 }

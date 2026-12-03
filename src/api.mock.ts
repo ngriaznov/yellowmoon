@@ -4200,7 +4200,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("presetApply", (): PresetApplyReport => {
         const preset = presetNamed(name);
         const usable = lookUsableFor(preset);
-        const report: PresetApplyReport = { pasted: [], skipped: [], missing_look: usable ? null : (preset.look?.name ?? "") };
+        const report: PresetApplyReport = { pasted: [], skipped: [], missing_look: usable ? null : (preset.look?.name ?? ""), notice: null };
         for (const id of new Set(photoIds)) {
           const rec = photos.find((p) => p.summary.id === id);
           if (!rec || rec.skipReason || rec.phase < 3) {

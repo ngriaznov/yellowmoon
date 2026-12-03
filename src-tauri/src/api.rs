@@ -36,15 +36,15 @@ use crate::viewport::{FrameSink, FrameStore, Viewport, core_id};
 use crate::wire::{
     AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoStatus, ChromaSample, ChromaScatter,
     ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar, DepthState,
-    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase,
-    FaceState, FocusPlaneResult, FocusReason, HistogramData,
-    ImportResult, LensInfo, Look, LookId, LookInput, LooksImportProgress, LooksImportResult,
-    MapFrom, MaskFindPrompt, MaskFindResult, MaskKind, MaskView, MemoryNotice, NodeId, Num,
-    ObjectState, OpenProgress, OpenSummary, Orientation, PasteReport, PhotoId, PhotoProgress,
-    PixelSample, Preferences, PreferencesPatch, PresetApplyReport, PresetEntry, PresetGroup,
-    PresetInspect, PresetList, PresetSource, ReferenceInfo, ReferenceKind, ResolvedSettings,
-    SessionChange, SessionState, SettingsPatch, SourceRecognition, ThumbnailReady, ViewportInfo,
-    ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
+    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase, FaceState,
+    FocusPlaneResult, FocusReason, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
+    LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
+    MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary, Orientation,
+    PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
+    PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
+    ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
+    SourceRecognition, ThumbnailReady, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
+    VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
