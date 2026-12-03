@@ -1,0 +1,346 @@
+{
+  "pipeline_version": "0.18.0",
+  "made_with": "a synthetic scene of 24 flat patches, developed with the default look and no sharpening on the CPU path, each control measured by a central difference over a few steps either side",
+  "neutral_base": {
+    "l": 61.89,
+    "a": 0.0,
+    "b": 0.0
+  },
+  "skin_base": {
+    "l": 59.37,
+    "a": 19.5,
+    "b": 21.89
+  },
+  "controls": [
+    {
+      "control": "trim.exposure_ev",
+      "step": "0.1 EV",
+      "neutral": {
+        "dl": 1.786,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 1.713,
+        "dc": -0.369,
+        "dhue": -0.04
+      },
+      "what": "brightness of the whole range, like opening the lens"
+    },
+    {
+      "control": "trim.temperature",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.104,
+        "dc": 1.246,
+        "dhue": 86.96
+      },
+      "skin": {
+        "dl": 0.053,
+        "dc": 1.089,
+        "dhue": 0.86
+      },
+      "what": "warmer (+) or cooler (-) white balance"
+    },
+    {
+      "control": "trim.tint",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.041,
+        "dc": 0.743,
+        "dhue": 328.43
+      },
+      "skin": {
+        "dl": 0.051,
+        "dc": 0.094,
+        "dhue": -1.22
+      },
+      "what": "magenta (+) or green (-) white balance"
+    },
+    {
+      "control": "grade.contrast",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.725,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 0.565,
+        "dc": 0.245,
+        "dhue": -0.07
+      },
+      "what": "steepens the tones about mid grey"
+    },
+    {
+      "control": "grade.brightness",
+      "step": "10 units",
+      "neutral": {
+        "dl": 1.775,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 1.747,
+        "dc": -0.52,
+        "dhue": -0.1
+      },
+      "what": "lifts or lowers every tone"
+    },
+    {
+      "control": "grade.highlights",
+      "step": "10 units",
+      "neutral": {
+        "dl": 1.384,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 1.195,
+        "dc": -0.528,
+        "dhue": -0.03
+      },
+      "what": "the bright tones only"
+    },
+    {
+      "control": "grade.shadows",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.376,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 0.62,
+        "dc": -0.118,
+        "dhue": -0.05
+      },
+      "what": "the dark tones only"
+    },
+    {
+      "control": "grade.white",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.018,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 0.025,
+        "dc": -0.014,
+        "dhue": 0.0
+      },
+      "what": "where white sits"
+    },
+    {
+      "control": "grade.black",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.131,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": 0.267,
+        "dc": -0.047,
+        "dhue": -0.02
+      },
+      "what": "where black sits"
+    },
+    {
+      "control": "grade.saturation",
+      "step": "10 units",
+      "neutral": {
+        "dl": 0.0,
+        "dc": 0.0,
+        "dhue": null
+      },
+      "skin": {
+        "dl": -0.138,
+        "dc": 3.331,
+        "dhue": 0.74
+      },
+      "what": "strength of every colour"
+    },
+    {
+      "control": "grade.color_balance.shadows.a",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": -0.009,
+        "dc": 0.29,
+        "dhue": 11.81
+      },
+      "skin": {
+        "dl": -0.015,
+        "dc": 0.397,
+        "dhue": -0.57
+      },
+      "what": "red (+) against cyan (-) in this range"
+    },
+    {
+      "control": "grade.color_balance.shadows.b",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": 0.071,
+        "dc": 0.365,
+        "dhue": 137.84
+      },
+      "skin": {
+        "dl": 0.102,
+        "dc": 0.023,
+        "dhue": 0.97
+      },
+      "what": "green (+) against blue (-) in this range"
+    },
+    {
+      "control": "grade.color_balance.midtones.a",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": -0.059,
+        "dc": 1.773,
+        "dhue": 11.84
+      },
+      "skin": {
+        "dl": -0.078,
+        "dc": 1.551,
+        "dhue": -2.22
+      },
+      "what": "red (+) against cyan (-) in this range"
+    },
+    {
+      "control": "grade.color_balance.midtones.b",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": 0.424,
+        "dc": 2.251,
+        "dhue": 137.91
+      },
+      "skin": {
+        "dl": 0.388,
+        "dc": 0.078,
+        "dhue": 3.77
+      },
+      "what": "green (+) against blue (-) in this range"
+    },
+    {
+      "control": "grade.color_balance.highlights.a",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": -0.035,
+        "dc": 1.066,
+        "dhue": 11.82
+      },
+      "skin": {
+        "dl": -0.068,
+        "dc": 0.866,
+        "dhue": -1.25
+      },
+      "what": "red (+) against cyan (-) in this range"
+    },
+    {
+      "control": "grade.color_balance.highlights.b",
+      "step": "0.1 of radius",
+      "neutral": {
+        "dl": 0.258,
+        "dc": 1.344,
+        "dhue": 137.87
+      },
+      "skin": {
+        "dl": 0.202,
+        "dc": 0.039,
+        "dhue": 2.04
+      },
+      "what": "green (+) against blue (-) in this range"
+    },
+    {
+      "control": "grade.curve.red@0.5",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": 0.656,
+        "dc": 5.033,
+        "dhue": 11.82
+      },
+      "skin": {
+        "dl": 0.543,
+        "dc": 4.22,
+        "dhue": -6.51
+      },
+      "what": "one channel's output at upper mid tones"
+    },
+    {
+      "control": "grade.curve.red@0.28",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": 0.818,
+        "dc": 6.285,
+        "dhue": 11.82
+      },
+      "skin": {
+        "dl": 0.685,
+        "dc": 5.132,
+        "dhue": -7.88
+      },
+      "what": "one channel's output at mid grey"
+    },
+    {
+      "control": "grade.curve.green@0.5",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": 1.957,
+        "dc": 7.276,
+        "dhue": 154.19
+      },
+      "skin": {
+        "dl": 1.743,
+        "dc": -2.146,
+        "dhue": 11.47
+      },
+      "what": "one channel's output at upper mid tones"
+    },
+    {
+      "control": "grade.curve.green@0.28",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": 2.438,
+        "dc": 9.105,
+        "dhue": 154.21
+      },
+      "skin": {
+        "dl": 2.283,
+        "dc": -2.787,
+        "dhue": 15.03
+      },
+      "what": "one channel's output at mid grey"
+    },
+    {
+      "control": "grade.curve.blue@0.5",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": -0.15,
+        "dc": 4.501,
+        "dhue": 290.82
+      },
+      "skin": {
+        "dl": 0.017,
+        "dc": -2.276,
+        "dhue": -5.05
+      },
+      "what": "one channel's output at upper mid tones"
+    },
+    {
+      "control": "grade.curve.blue@0.28",
+      "step": "+0.01 of output",
+      "neutral": {
+        "dl": -0.178,
+        "dc": 5.632,
+        "dhue": 290.8
+      },
+      "skin": {
+        "dl": 0.014,
+        "dc": -3.167,
+        "dhue": -7.11
+      },
+      "what": "one channel's output at mid grey"
+    }
+  ]
+}

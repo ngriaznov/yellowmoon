@@ -75,6 +75,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-calibrate"
+version = "0.2.5-beta.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "golden",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ym-core",
+ "ym-looks",
+ "ym-raw",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

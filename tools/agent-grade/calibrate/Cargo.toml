@@ -1,0 +1,33 @@
+[package]
+name = "agent-calibrate"
+description = "Makes data/agent-grade/effects.json and hue_map.json: renders a synthetic patch scene through the real `ym` binary and measures the displayed picture (docs/35 section 16, AG-07)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "agent_calibrate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-calibrate"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+ym-core.workspace = true
+# Test tooling, never shipped: the `ym` runner and the 16-bit PNG reader are the golden runner's.
+golden = { path = "../../golden" }
+# Test tooling, never shipped: the synthetic ARW writer lives behind this feature.
+ym-raw = { workspace = true, features = ["testgen"] }
+
+[dev-dependencies]
+ym-looks.workspace = true
