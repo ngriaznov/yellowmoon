@@ -9,6 +9,23 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.5-beta.4] - 2026-12-04
+
+A fourth pre-release (a beta) of 0.2.5 for testing. It has everything in 0.2.5-beta.3 and changes how long a Reference Grade may take. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is unchanged (0.18.0), so no pixels change.
+
+### Changed
+
+- A Reference Grade may now take up to **30 minutes** (it was 20). A single request to Claude Code or Antigravity still has 5 minutes, and a grade is still the structure pass and up to six rounds.
+
+### Fixed
+
+- When the time runs out during a round, the grade now stops with "Stopped after 30 minutes" and keeps the last good round. Before, Antigravity's own time limit could fire first and the panel showed its error instead.
+- An error from Antigravity is shown as one plain sentence, not as the raw data it printed.
+
+### Known limits
+
+- The known limits of 0.2.5-beta.3 still apply (see its section below).
+
 ## [0.2.5-beta.3] - 2026-12-04
 
 A third pre-release (a beta) of 0.2.5 for testing. It replaces the Reference Grade of 0.2.5-beta.2 with a new one that your own coding program builds for you, and it has everything else of 0.2.5-beta.2. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.18.0 (0.2.5-beta.2 had 0.17.0): a photo without a Reference Grade node comes out with the same pixels as in 0.2.5-beta.2.
