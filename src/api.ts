@@ -35,6 +35,7 @@ import type {
   ApplyScope,
   AppInfo,
   DisplayOptions,
+  AutoProvider,
   AutoStatus,
   ChromaSample,
   ChromaScatter,
@@ -71,6 +72,8 @@ import type {
   Preferences,
   PreferencesPatch,
   ReferenceInfo,
+  GradeRoundInfo,
+  UsedGradeRound,
   ResolvedSettings,
   SessionChange,
   SessionState,
@@ -274,6 +277,23 @@ export interface Api {
   referenceChoosePhoto(photoId: PhotoId, nodeId: number, otherId: PhotoId, label: string): Promise<ReferenceInfo>;
   /** `clear_reference`: lets go of the node's reference. */
   clearReference(photoId: PhotoId, nodeId: number): Promise<void>;
+
+  // --- The grade of a Reference Grade container (`docs/35` §5, AG-09) ------
+
+  /**
+   * `start_grade` (`docs/35` §5): starts the grade of a Reference Grade container with Claude Code (`"claude"`) or Antigravity (`"agy"`). Resolves at once;
+   * rejects with the sentence for the person when the grade cannot start (no reference, no consent, the program is not signed in). A grade that starts says how
+   * it goes with `grade_progress`, `grade_round` and, last, `grade_ended`, whose `patch` the page applies as one undo step. `startOver` empties the inner graph first.
+   */
+  startGrade(photoId: PhotoId, nodeId: number, provider: AutoProvider, startOver: boolean): Promise<void>;
+  /** `cancel_grade`: cancels the grade of a node; the last good round stays and `grade_ended` follows. Resolves whether a grade was running. */
+  cancelGrade(photoId: PhotoId, nodeId: number): Promise<boolean>;
+  /** `grade_rounds`: the rounds of the node's last grade of this session, oldest first, for the Rounds tab. Memory only. */
+  gradeRounds(photoId: PhotoId, nodeId: number): Promise<GradeRoundInfo[]>;
+  /** `use_grade_round`: the patch that puts a round back; apply it with `update_settings` (one undo step). */
+  useGradeRound(photoId: PhotoId, nodeId: number, round: number): Promise<UsedGradeRound>;
+  /** `grade_consent_set`: records the answer to "Grade with Claude Code?" (`docs/35` §7.5); a grade does not start without a yes. Resolves the preferences. */
+  gradeConsentSet(provider: AutoProvider, agreed: boolean): Promise<Preferences>;
 
   // --- Lens ----------------------------------------------------------------
 
@@ -535,6 +555,11 @@ export const tauriApi: Api = {
   referenceChooseFile: (photoId, nodeId) => commands.referenceChooseFile(photoId, nodeId),
   referenceChoosePhoto: (photoId, nodeId, otherId, label) => commands.referenceChoosePhoto(photoId, nodeId, otherId, label),
   clearReference: (photoId, nodeId) => unit(commands.clearReference(photoId, nodeId)),
+  startGrade: (photoId, nodeId, provider, startOver) => unit(commands.startGrade(photoId, nodeId, provider, startOver)),
+  cancelGrade: (photoId, nodeId) => commands.cancelGrade(photoId, nodeId),
+  gradeRounds: (photoId, nodeId) => commands.gradeRounds(photoId, nodeId),
+  useGradeRound: (photoId, nodeId, round) => commands.useGradeRound(photoId, nodeId, round) as unknown as Promise<UsedGradeRound>,
+  gradeConsentSet: (provider, agreed) => commands.gradeConsentSet(provider, agreed),
 
   lensList: () => commands.lensList(),
   looksList: () => commands.looksList(),

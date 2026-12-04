@@ -13,7 +13,7 @@
  * Deliberate differences, each stated where it is excluded: `SettingsPatch` (the generated node patch allows `null` in every field and a
  * plain number for an Auto-or-value field, so the narrower one is what the screens send), `UpdateState` (the shell never sends it; the updater runs in the webview), the unit
  * commands (`null` on the wire, `void` in `Api`), `looksImport` (an optional `input`), `viewportInfo` (the mock has no viewport) and
- * `copySettings` and `pasteSettings` (they answer patches, which the generated type allows `null` in every field of; `tauriApi` narrows
+ * `copySettings`, `pasteSettings`, `useGradeRound` and the `grade_ended` event (they answer patches, which the generated type allows `null` in every field of; `tauriApi` narrows
  * them, see `narrowed` in `api.ts`).
  */
 import type { Api } from "../api";
@@ -67,6 +67,11 @@ export type FromCore = AllTrue<{
   faceBox: Assignable<B.FaceBox, T.FaceBox>;
   faceState: Assignable<B.FaceState, T.FaceState>;
   referenceInfo: Assignable<B.ReferenceInfo, T.ReferenceInfo>;
+  gradeProgress: Assignable<B.GradeProgress, T.GradeProgress>;
+  gradeRoundInfo: Assignable<B.GradeRoundInfo, T.GradeRoundInfo>;
+  gradeRoundEvent: Assignable<B.GradeRoundEvent, T.GradeRoundEvent>;
+  gradeEnded: Assignable<Omit<B.GradeEnded, "patch">, Omit<T.GradeEnded, "patch">>;
+  usedGradeRound: Assignable<Omit<B.UsedGradeRound, "patch">, Omit<T.UsedGradeRound, "patch">>;
   memoryNotice: Assignable<B.MemoryNotice, T.MemoryNotice>;
   displayOptions: Assignable<B.DisplayOptions, T.DisplayOptions>;
   depthFar: Assignable<B.DepthFar, T.DepthFar>;
@@ -128,6 +133,8 @@ export type Both = AllTrue<{
   focusReason: Same<T.FocusReason, B.FocusReason>;
   facePhase: Same<T.FacePhase, B.FacePhase>;
   referenceKind: Same<T.ReferenceKind, B.ReferenceKind>;
+  gradeStage: Same<T.GradeStage, B.GradeStage>;
+  gradeEndKind: Same<T.GradeEndKind, B.GradeEndKind>;
   maskFindPrompt: Same<T.MaskFindPrompt, B.MaskFindPrompt>;
   mapFrom: Same<T.MapFrom, B.MapFrom>;
   chromaTap: Same<T.ChromaTap, B.ChromaTap>;
@@ -190,7 +197,10 @@ type OwnEvents = "update_state";
 export type Events = AllTrue<
   {
     [Name in Exclude<T.ApiEventName, OwnEvents>]: Camel<Name> extends keyof typeof events
-      ? Assignable<PayloadOf<(typeof events)[Camel<Name>]>, T.ApiEvents[Name]>
+      ? Name extends "grade_ended"
+        ? // The patch inside is the generated one that allows `null` in every field (as `copySettings`'s answer is); the rest is checked.
+          Assignable<Omit<PayloadOf<(typeof events)[Camel<Name>]>, "patch">, Omit<T.ApiEvents[Name], "patch">>
+        : Assignable<PayloadOf<(typeof events)[Camel<Name>]>, T.ApiEvents[Name]>
       : false;
   } & {
     [Key in keyof typeof events]: Key extends Camel<T.ApiEventName> ? true : false;

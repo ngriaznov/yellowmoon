@@ -77,6 +77,7 @@ import type {
   NodeThumbnailsReady,
   ObjectState,
   DepthState,
+  GradeEnded,
   FaceState,
   VisionState,
   OpenProgress,
@@ -1065,6 +1066,11 @@ export class AppStore {
       // service, D7).
       api.on("auto_status_changed", () => void this.refreshAutoCached()),
       api.on("error", (error) => this.set({ error })),
+      // The Reference Grade (`docs/35` §5): the badge follows the progress; the end carries one patch, one undo step.
+      api.on("grade_progress", (e) =>
+        this.setGradeRun(e.photo_id, e.node_id, { kind: "grading", round: Math.max(1, e.round), of: e.of, stage: e.line }),
+      ),
+      api.on("grade_ended", (e) => void this.onGradeEnded(e)),
       api.on("export_progress", (e) => this.onExportProgress(e)),
       api.on("menu_action", (e) => this.menuHandler?.(e.action, e.preset)),
       api.on("viewport_frame", (frame) => this.onFrame(frame)),
@@ -1259,6 +1265,15 @@ export class AppStore {
       }
       return changed ? { ...s, nodeThumbnails: { ...s.nodeThumbnails, [e.photo_id]: next } } : s;
     });
+  }
+
+  /** A grade ended: its patch (the last good round) is applied as one undo step, then the card's run is set from how it ended. */
+  private async onGradeEnded(e: GradeEnded): Promise<void> {
+    try {
+      if (e.patch) await this.update(e.patch, true, e.photo_id);
+    } finally {
+      this.setGradeRun(e.photo_id, e.node_id, e.end === "done" ? null : { kind: e.end });
+    }
   }
 
   /**

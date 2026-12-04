@@ -1880,6 +1880,75 @@ export interface ReferenceInfo {
   thumbnail: string;
 }
 
+/** What the grade service is doing (`docs/35` §5.1). */
+export type GradeStage = "preparing" | "asking" | "rendering" | "measuring";
+
+/** How a grade ended: `done` is *Graded*, `stopped` is the sixth round, 20 minutes or Cancel, `error` is a failure (`docs/35` §5). */
+export type GradeEndKind = "done" | "stopped" | "error";
+
+/**
+ * `grade_progress` (`docs/35` §5.1): a step of a running grade. `round` is 0 for the structure pass (*Reading the look*) and 1 to `of` after. `line` is
+ * the sentence for the panel ("Round 3 of 6 · Asking Claude Code"), `sentence` the agent's last one, `notice` the sentence for a small model
+ * (§7.4), set once one has answered.
+ */
+export interface GradeProgress {
+  photo_id: PhotoId;
+  node_id: number;
+  stage: GradeStage;
+  round: number;
+  of: number;
+  line: string;
+  sentence: string | null;
+  notice: string | null;
+}
+
+/** One round of the grade for the Rounds tab (`docs/35` §5.7, §8.2). Session memory only: it is never saved. */
+export interface GradeRoundInfo {
+  /** 0 is the structure pass (the tab says *Structure*). */
+  round: number;
+  sentence: string;
+  /** "14 of 16 rows in tolerance; no flags". */
+  summary: string;
+  /** A shading flag was raised: the line is amber. */
+  flagged: boolean;
+  /** The address of a PNG of the round's render (at most 160 px on the long edge) on the `ym-frame` scheme. */
+  thumbnail: string;
+  /** This round is what the node holds now. */
+  in_use: boolean;
+}
+
+/** `grade_round`: a round of a running grade got through (validated, rendered and measured). */
+export interface GradeRoundEvent {
+  photo_id: PhotoId;
+  node_id: number;
+  entry: GradeRoundInfo;
+}
+
+/**
+ * `grade_ended` (`docs/35` §5): the grade is over; always the last event of a grade. `patch` is the container with the last good round in it: apply it
+ * with `update_settings` as one undo step, then clear the run. `null` when nothing is to change.
+ */
+export interface GradeEnded {
+  photo_id: PhotoId;
+  node_id: number;
+  end: GradeEndKind;
+  /** "Graded in 4 rounds", "Stopped after 6 rounds", "Claude Code reported a rate limit. Your grade is back to round 3.". */
+  message: string;
+  /** The round the node holds now (0 is the structure pass); `null` when no round got through. */
+  kept_round: number | null;
+  summary: string;
+  patch: SettingsPatch | null;
+  model: string | null;
+  notice: string | null;
+}
+
+/** `use_grade_round`'s answer: the patch that puts a round back (one undo step), and the summary it carries. */
+export interface UsedGradeRound {
+  round: number;
+  patch: SettingsPatch;
+  summary: string;
+}
+
 /**
  * `depth_state` (addition): the core's depth worker for a photo has ended (`docs/23` §4.8). `failed` is the plain sentence of the failure ("The Depth mask can't
  * be made: …") or `null` when the map is ready. The Depth rows with the eye on say "Finding…" while it runs (`viewport_busy.finding`); when it ends the photo is
@@ -2475,6 +2544,12 @@ export interface ApiEvents {
   depth_state: DepthState;
   /** The face worker started or ended its work for a photo, and where the faces are (`docs/27` S-11b: the Face Refinement node says "Finding faces…"). */
   face_state: FaceState;
+  /** A step of a running Reference Grade (`docs/35` §5.1): the stage, the round and the sentence for the panel. */
+  grade_progress: GradeProgress;
+  /** A round of a running grade got through (`docs/35` §5.7). */
+  grade_round: GradeRoundEvent;
+  /** The grade is over; its patch is the one undo step (`docs/35` §5). */
+  grade_ended: GradeEnded;
   /** The computer is short of memory and background work is paused (the sentence), or it is not any more (`null`). */
   memory_notice: MemoryNotice;
   /** One of the system's display options changed (Reduce Transparency, Reduce Motion, Increase Contrast; macOS only). */

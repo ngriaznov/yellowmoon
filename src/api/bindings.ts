@@ -240,6 +240,28 @@ export const commands = {
 	/**  `clear_reference(photo_id, node_id)`: lets go of the node's reference. */
 	clearReference: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<null>("clear_reference", { photoId, nodeId }),
 	/**
+	 *  `start_grade(photo_id, node_id, provider, start_over)` (`docs/35` section 5, AG-09): starts the grade of a Reference Grade container
+	 *  with Claude Code (`claude`) or Antigravity (`agy`). It answers at once, with the sentence for the person when the grade cannot start (no
+	 *  reference, no consent, the program is not signed in); a grade that starts says how it goes with the events `grade_progress`,
+	 *  `grade_round` and, last, `grade_ended`, which carries the one patch to apply with `update_settings`. `start_over` empties the inner
+	 *  graph first.
+	 */
+	startGrade: (photoId: PhotoId, nodeId: number, provider: AutoProvider, startOver: boolean) => __TAURI_INVOKE<null>("start_grade", { photoId, nodeId, provider, startOver }),
+	/**
+	 *  `cancel_grade(photo_id, node_id)`: cancels the grade of a node; the last good round stays and `grade_ended` follows. Answers whether a
+	 *  grade was running.
+	 */
+	cancelGrade: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<boolean>("cancel_grade", { photoId, nodeId }),
+	/**  `grade_rounds(photo_id, node_id)`: the rounds of the node's last grade of this session, for the Rounds tab. Memory only. */
+	gradeRounds: (photoId: PhotoId, nodeId: number) => __TAURI_INVOKE<GradeRoundInfo[]>("grade_rounds", { photoId, nodeId }),
+	/**  `use_grade_round(photo_id, node_id, round)`: the patch that puts a round back; apply it with `update_settings` (one undo step). */
+	useGradeRound: (photoId: PhotoId, nodeId: number, round: number) => __TAURI_INVOKE<UsedGradeRound>("use_grade_round", { photoId, nodeId, round }),
+	/**
+	 *  `grade_consent_set(provider, agreed)`: records the person's answer to "Grade with Claude Code?" (`docs/35` section 7.5). A grade does
+	 *  not start without a yes. Answers the preferences.
+	 */
+	gradeConsentSet: (provider: AutoProvider, agreed: boolean) => __TAURI_INVOKE<Preferences>("grade_consent_set", { provider, agreed }),
+	/**
 	 *  `lens_list()`: the lenses of the Lens card's menu, in menu order, with their names, lines and
 	 *  starting amounts. Empty when the lens data could not be loaded.
 	 */
@@ -444,6 +466,9 @@ export const events = {
 	exportBusy: makeEvent<ExportBusy>("export_busy"),
 	exportProgress: makeEvent<ExportProgress>("export_progress"),
 	faceState: makeEvent<FaceState>("face_state"),
+	gradeEnded: makeEvent<GradeEnded>("grade_ended"),
+	gradeProgress: makeEvent<GradeProgress>("grade_progress"),
+	gradeRound: makeEvent<GradeRoundEvent>("grade_round"),
 	looksChanged: makeEvent<LooksChanged>("looks_changed"),
 	looksImportProgress: makeEvent<LooksImportProgress>("looks_import_progress"),
 	memoryNotice: makeEvent<MemoryNotice>("memory_notice"),
@@ -1789,6 +1814,45 @@ export type FocusReason =
 /**  The depth map could not be made. */
 "map_failed";
 
+/**  How a grade ended (`docs/35` section 5): `done` is *Graded*; `stopped` is a cap or Cancel; `error` is a failure. */
+export type GradeEndKind = 
+/**  The agent said it was done. */
+"done" | 
+/**  The sixth round, 20 minutes or Cancel ended it; the last good round stays. */
+"stopped" | 
+/**  A failure; the last good round, or the node as it was, stays. */
+"error";
+
+/**
+ *  `grade_ended { photo_id, node_id, end, message, kept_round, summary, patch, model, notice }` (`docs/35` section 5): the grade is over,
+ *  always the last event of a grade. `patch` is the container with the last good round in it (graph, notes and summary): **apply it
+ *  with `update_settings` as one undo step**, then clear the run; null when nothing is to change (a failure with no good round, a
+ *  cancel before the first round). The shell never changes the photo's settings itself.
+ */
+export type GradeEnded = {
+	/**  The photo. */
+	photo_id: PhotoId,
+	/**  The Reference Grade container. */
+	node_id: number,
+	/**  How it ended. */
+	end: GradeEndKind,
+	/**
+	 *  The sentence for the panel: "Graded in 4 rounds", "Stopped after 6 rounds", "Claude Code reported a rate limit. Your grade is
+	 *  back to round 3.".
+	 */
+	message: string,
+	/**  The round the node holds now (0 is the structure pass); null when no round got through. */
+	kept_round: number | null,
+	/**  The look the node's summary says now. */
+	summary: string,
+	/**  The container as one patch from what the photo holds now, or null. */
+	patch: SettingsPatch | null,
+	/**  The model that answered last, where the program names one. */
+	model: string | null,
+	/**  The sentence for a small model, or null. */
+	notice: string | null,
+};
+
 /**
  *  A corrector's grade to change: the old patch's fields, under the same names. Serialising leaves
  *  absent fields out (see [`NodePatch`]).
@@ -1815,6 +1879,70 @@ export type GradePatch = {
 	/**  Curves to replace. */
 	curve?: CurvesPatch | null,
 };
+
+/**
+ *  `grade_progress { photo_id, node_id, stage, round, of, line, sentence, notice }` (`docs/35` section 5.1): a step of a running grade.
+ *  `round` is 0 for the structure pass (*Reading the look*) and 1 to `of` after; `line` is the sentence for the panel ("Round 3 of 6
+ *  · Asking Claude Code"); `sentence` is the agent's last one; `notice` is the sentence for a small model (`docs/35` section 7.4), once.
+ */
+export type GradeProgress = {
+	/**  The photo. */
+	photo_id: PhotoId,
+	/**  The Reference Grade container. */
+	node_id: number,
+	/**  What the service is doing. */
+	stage: GradeStage,
+	/**  The round: 0 is the structure pass. */
+	round: number,
+	/**  How many rounds there can be after the structure pass (6). */
+	of: number,
+	/**  "Round 3 of 6 · Asking Claude Code", "Reading the look · Asking Claude Code", "Preparing". */
+	line: string,
+	/**  What the agent said it changed last; null before its first answer. */
+	sentence: string | null,
+	/**  "Claude Code answered with a small model. ..." once a small model has answered; null otherwise. */
+	notice: string | null,
+};
+
+/**  `grade_round { photo_id, node_id, entry }`: a round got through (validated, rendered and measured). */
+export type GradeRoundEvent = {
+	/**  The photo. */
+	photo_id: PhotoId,
+	/**  The Reference Grade container. */
+	node_id: number,
+	/**  The round. */
+	entry: GradeRoundInfo,
+};
+
+/**
+ *  One round of the grade (`docs/35` sections 5.7 and 8.2), for the Rounds tab. Session memory only: the shell keeps it in memory
+ *  and nowhere else.
+ */
+export type GradeRoundInfo = {
+	/**  The round: 0 is the structure pass (the tab says *Structure*). */
+	round: number,
+	/**  The agent's sentence: its reading of the look for round 0, what it changed after. */
+	sentence: string,
+	/**  "14 of 16 rows in tolerance; no flags". */
+	summary: string,
+	/**  A shading flag was raised: the line is amber. */
+	flagged: boolean,
+	/**  The address of a PNG of the round's render (at most 160 px on the long edge), on the `ym-frame` scheme. */
+	thumbnail: string,
+	/**  This round is what the node holds now. */
+	in_use: boolean,
+};
+
+/**  What the grade service is doing (`docs/35` section 5.1): the stage of the card's progress line. */
+export type GradeStage = 
+/**  Rendering the before picture, reading the reference and finding the elements. */
+"preparing" | 
+/**  A request is with the person's program ("Asking Claude Code"). */
+"asking" | 
+/**  Rendering a candidate graph, its mask pictures and crops. */
+"rendering" | 
+/**  Making the tables. */
+"measuring";
 
 /**  A corrector's grade with every `Auto` replaced by the number it resolves to. */
 export type GradeValues = {
@@ -4196,6 +4324,19 @@ version: string } |
 { phase: "error"; 
 /**  The reason, shown on hover. */
 message: string };
+
+/**
+ *  The answer of `use_grade_round` (`docs/35` section 5.7): the container's patch to a round; apply it with `update_settings` as one
+ *  undo step.
+ */
+export type UsedGradeRound = {
+	/**  The round. */
+	round: number,
+	/**  The patch from what the photo holds now to the round's graph, notes and summary. */
+	patch: SettingsPatch,
+	/**  The summary the round carries. */
+	summary: string,
+};
 
 /**  Which viewport backend draws the photo. */
 export type ViewportBackendKind = 

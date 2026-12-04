@@ -119,6 +119,8 @@ import type {
   PhotoSummary,
   PixelSample,
   Preferences,
+  GradeRoundInfo,
+  UsedGradeRound,
   ReferenceInfo,
   PreferencesPatch,
   Recognition,
@@ -1872,6 +1874,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   let nextJobId = 1;
 
   let preferences = defaultPreferences();
+  /** The grades running (by `photo:node`) and the rounds of the last grade of each node, session memory only. */
+  const graders = new Map<string, { cancelled: boolean }>();
+  const gradeRoundsByNode = new Map<string, GradeRoundInfo[]>();
   let looks: Look[] = [];
   let importedPackages: PackageId[] = [];
   let userLooks: Look[] = [];
@@ -3920,6 +3925,91 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     clearReference: (photoId, nodeId) =>
       run("clearReference", () => {
         references.delete(`${photoId}:${nodeId}`);
+      }),
+
+    // --- The grade of a Reference Grade container (`docs/35` §5, AG-09): three plausible rounds, ending `done`, for the panel's tests and the browser demo.
+    startGrade: (photoId, nodeId, provider, startOver) =>
+      run("startGrade", () => {
+        const rec = photo(photoId);
+        const key = `${photoId}:${nodeId}`;
+        if (nodeOf(rec.settings, nodeId)?.kind !== "agent_grade") fail("render", `Node ${nodeId} is not a Reference Grade.`);
+        if (!references.has(key)) fail("render", "Choose a reference picture first.");
+        if (provider !== "claude" && provider !== "agy") fail("render", "Choose Claude Code or Antigravity to grade with.");
+        if (!preferences.grade_consent[provider]) fail("render", consentRefusal(provider));
+        if (graders.has(key)) fail("render", "This node is already being graded.");
+        const tool = provider === "claude" ? "Claude Code" : "Antigravity";
+        const total = 3;
+        const entries: GradeRoundInfo[] = [];
+        graders.set(key, { cancelled: false });
+        gradeRoundsByNode.set(key, entries);
+        const sentences = ["The sky is cooler and the shadows are lifted.", "The skin tones move warmer.", "The highlights are held back a little."];
+        const step = (round: number): void => {
+          const state = graders.get(key);
+          if (!state) return;
+          const end = (kind: "done" | "stopped", message: string): void => {
+            graders.delete(key);
+            const kept = entries.length > 0 ? entries[entries.length - 1] : null;
+            if (kept) entries.forEach((e) => (e.in_use = e === kept));
+            emit("grade_ended", {
+              photo_id: photoId,
+              node_id: nodeId,
+              end: kind,
+              message,
+              kept_round: kept ? kept.round : null,
+              summary: kept ? kept.sentence : "",
+              patch: kept ? { nodes: { [String(nodeId)]: { summary: kept.sentence } } } : null,
+              model: null,
+              notice: null,
+            });
+          };
+          if (state.cancelled) {
+            end("stopped", entries.length > 0 ? `Cancelled. Your grade is at round ${entries.length}.` : "Cancelled. Nothing was changed.");
+            return;
+          }
+          if (round > total) {
+            end("done", `Graded in ${total} rounds`);
+            return;
+          }
+          emit("grade_progress", { photo_id: photoId, node_id: nodeId, stage: "asking", round, of: 6, line: `Round ${round} of 6 · Asking ${tool}`, sentence: null, notice: null });
+          setTimeout(() => {
+            if (graders.get(key)?.cancelled) return step(round);
+            const entry: GradeRoundInfo = {
+              round,
+              sentence: sentences[round - 1] ?? "",
+              summary: `${10 + round * 2} of 16 rows in tolerance; no flags`,
+              flagged: false,
+              thumbnail: referencePicture(rec.scene.name),
+              in_use: false,
+            };
+            entries.push(entry);
+            emit("grade_round", { photo_id: photoId, node_id: nodeId, entry: { ...entry } });
+            setTimeout(() => step(round + 1), 0);
+          }, 0);
+        };
+        void startOver;
+        setTimeout(() => step(1), 0);
+      }),
+    cancelGrade: (photoId, nodeId) =>
+      run("cancelGrade", (): boolean => {
+        const state = graders.get(`${photoId}:${nodeId}`);
+        if (!state) return false;
+        state.cancelled = true;
+        return true;
+      }),
+    gradeRounds: (photoId, nodeId) => run("gradeRounds", (): GradeRoundInfo[] => (gradeRoundsByNode.get(`${photoId}:${nodeId}`) ?? []).map((e) => ({ ...e }))),
+    useGradeRound: (photoId, nodeId, round) =>
+      run("useGradeRound", (): UsedGradeRound => {
+        const entries = gradeRoundsByNode.get(`${photoId}:${nodeId}`) ?? [];
+        const entry = entries.find((e) => e.round === round);
+        if (!entry) fail("render", `This grade has no round ${round}.`);
+        entries.forEach((e) => (e.in_use = e === entry));
+        return { round, summary: entry.sentence, patch: { nodes: { [String(nodeId)]: { summary: entry.sentence } } } };
+      }),
+    gradeConsentSet: (provider, agreed) =>
+      run("gradeConsentSet", () => {
+        if (provider !== "claude" && provider !== "agy") fail("preferences", "Only Claude Code and Antigravity need a yes.");
+        preferences = { ...preferences, grade_consent: { ...preferences.grade_consent, [provider]: agreed } };
+        return preferences;
       }),
 
     lensList: () => run("lensList", () => (options.lensesMissing ? [] : MOCK_LENSES.map((lens) => ({ ...lens })))),
