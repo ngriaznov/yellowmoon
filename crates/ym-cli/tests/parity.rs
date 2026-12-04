@@ -1953,6 +1953,7 @@ fn object_is_found(app: &App) {
         .mask_find(
             app.photo,
             2,
+            None,
             0,
             ObjectPrompt::Point {
                 x: 0.5,

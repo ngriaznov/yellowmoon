@@ -315,27 +315,30 @@ pub fn set_menu_state(app: AppHandle, state: MenuState) -> Result<(), AppError> 
 }
 
 /// `histogram(photo_id, at)`: the RGB histogram of the signal at a node (`docs/01`): the input of
-/// its curve, or `"input"`, the Input's output; `null` is Main's, the photo as it is rendered now.
+/// its curve, or `"input"`, the Input's output; `null` is Main's, the photo as it is rendered now. With `inner`, `at` names a Reference
+/// Grade container and the signal is that of its inner node with this inner id (`docs/35` section 3.3).
 #[tauri::command]
 #[specta::specta]
 pub async fn histogram(
     state: State<'_, AppState>,
     photo_id: PhotoId,
     at: Option<NodeId>,
+    inner: Option<u32>,
 ) -> Result<HistogramData, AppError> {
-    run(&state, move |api| api.histogram(photo_id, at)).await
+    run(&state, move |api| api.histogram(photo_id, at, inner)).await
 }
 
 /// `chroma_scatter(photo_id, at)`: the photo's colours at the input of a node's colour warp, for
-/// its plane; `null` is Main's.
+/// its plane; `null` is Main's. `inner` as for `histogram`.
 #[tauri::command]
 #[specta::specta]
 pub async fn chroma_scatter(
     state: State<'_, AppState>,
     photo_id: PhotoId,
     at: Option<NodeId>,
+    inner: Option<u32>,
 ) -> Result<ChromaScatter, AppError> {
-    run(&state, move |api| api.chroma_scatter(photo_id, at)).await
+    run(&state, move |api| api.chroma_scatter(photo_id, at, inner)).await
 }
 
 /// `suggest_crop(photo_id, aspect, orientation)`: Auto crop's proposal (`docs/20-auto-crop.md` §3).
@@ -427,7 +430,8 @@ pub async fn sample_pixel(
 /// `tap` is `warp_input` (or `null`): at the input of the node's colour warp, after its trim and grade; or `node_input`:
 /// at the picture the node reads, before its trim and grade, which is what a Colour range selects on. `null` on the paper
 /// around the photo. The answer also carries `tone`, the mean of the three codes. `radius_px` (left out: 0) reads the mean
-/// colour of the square of `2 * radius_px + 1` pixels about the point (`docs/32` section 3.11).
+/// colour of the square of `2 * radius_px + 1` pixels about the point (`docs/32` section 3.11). With `inner`, `at` names a Reference
+/// Grade container and the colour is read in its inner node with this inner id, at the picture that comes into it (`docs/35` section 3.3).
 #[tauri::command]
 #[specta::specta]
 pub async fn sample_chroma(
@@ -437,9 +441,10 @@ pub async fn sample_chroma(
     at: Option<NodeId>,
     tap: Option<ChromaTap>,
     radius_px: Option<Num>,
+    inner: Option<u32>,
 ) -> Result<Option<ChromaSample>, AppError> {
     run(&state, move |api| {
-        api.sample_chroma_radius(x.0, y.0, at, tap, radius_px.map_or(0.0, |r| r.0))
+        api.sample_chroma_radius(x.0, y.0, at, inner, tap, radius_px.map_or(0.0, |r| r.0))
     })
     .await
 }
@@ -469,7 +474,8 @@ pub async fn mask_kinds(state: State<'_, AppState>) -> Result<Vec<MaskKind>, App
 /// `mask_find(photo_id, node, mask, prompt)` (`docs/23` section 9): runs SAM for the Object row `mask` of `node` with the
 /// person's click or box added, and answers what the row's `points` and `box` become, or that nothing was found. It changes no
 /// settings: the page sends a found answer as one row patch (one undo step). It waits for the encoder if it is still
-/// running.
+/// running. With `inner`, `node` is a Reference Grade container and the row is that of its inner node with this inner id (`docs/35`
+/// section 3.3).
 #[tauri::command]
 #[specta::specta]
 pub async fn mask_find(
@@ -478,9 +484,10 @@ pub async fn mask_find(
     node: u32,
     mask: u32,
     prompt: MaskFindPrompt,
+    inner: Option<u32>,
 ) -> Result<MaskFindResult, AppError> {
     run(&state, move |api| {
-        api.mask_find(photo_id, node, mask, prompt)
+        api.mask_find(photo_id, node, inner, mask, prompt)
     })
     .await
 }
@@ -916,7 +923,7 @@ pub async fn film_catalogue(state: State<'_, AppState>) -> Result<FilmCatalogue,
 /// `film_tile(photo_id, node, stock)` (`docs/24` section 4.4): the photo through one stock in Film node `node`, at the photo's
 /// settings. The answer is the address of a PNG of at most 240 px on the `ym-frame` scheme
 /// (`ym-frame://localhost/<launch>/look-<photo>-<n>.png`), made at the thumbnails' priority and cancelled when the person moves to
-/// another photo.
+/// another photo. With `inner`, `node` is a Reference Grade container and the Film node is its inner node with this inner id.
 #[tauri::command]
 #[specta::specta]
 pub async fn film_tile(
@@ -924,8 +931,12 @@ pub async fn film_tile(
     photo_id: PhotoId,
     node: u32,
     stock: String,
+    inner: Option<u32>,
 ) -> Result<String, AppError> {
-    run(&state, move |api| api.film_tile(photo_id, node, &stock)).await
+    run(&state, move |api| {
+        api.film_tile(photo_id, node, inner, &stock)
+    })
+    .await
 }
 
 /// `node_thumbnails(photo_id)` (`docs/23` sections 5.7 and 9): asks for the thumbnails of every node of

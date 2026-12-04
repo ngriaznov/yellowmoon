@@ -162,6 +162,7 @@ import { diffSettings } from "./state/history";
 import { changedGroups, MOCK_PRESET_RECIPES, patchFor, presetFromPhoto, presetFromRecipe, presetMatches } from "./fixtures/presets";
 import type { StoredPreset } from "./fixtures/presets";
 import { cardStates, linkInto } from "./state/graphOps";
+import { containerOf } from "./state/scope";
 import {
   applyPatch,
   correctorsOf,
@@ -2643,7 +2644,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * as they always did; a corrector other than Main answers its id. A node the photo does not have and the Output are refused in the
    * core's words.
    */
-  function signalNode(rec: PhotoRecord, at: NodeId | undefined): number | null {
+  /** The node `inner` of the Reference Grade container `at`, or the core's sentence for a path that names nothing (`PhotoSource::plan_node`). */
+  function innerNode(rec: PhotoRecord, at: NodeId | undefined, inner: number): NodeItem {
+    const item = typeof at === "number" ? containerOf(rec.settings, at)?.graph?.items.find((i) => i.id === inner) : undefined;
+    if (!item) fail("render", "That node is not inside this Reference Grade.");
+    return item as NodeItem;
+  }
+
+  function signalNode(rec: PhotoRecord, at: NodeId | undefined, inner?: number): number | null {
+    // A node inside a Reference Grade (`docs/35` §3.3, AG-05b) is read as the core reads one: by its path, and a path that names nothing is refused. The mock
+    // renders no inner picture (decision 33), so the signal is the photo's own at Main.
+    if (inner !== undefined) {
+      innerNode(rec, at, inner);
+      return null;
+    }
     if (at === undefined || at === "input" || at === MAIN_ID) return null;
     if (at === "output") fail("render", "The output has no picture to read here.");
     const kind = nodeOf(rec.settings, at)?.kind;
@@ -3688,10 +3702,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         menuState = { ...state };
       }),
     perfReport: () => run("perfReport", () => undefined),
-    histogram: (photoId, at) =>
+    histogram: (photoId, at, inner) =>
       run("histogram", (): HistogramData => {
         const rec = photo(photoId);
-        const node = signalNode(rec, at);
+        const node = signalNode(rec, at, inner);
         if (node !== null) return sceneHistogram(signalSceneAt(rec, node, "curve"));
         const { values } = resolveSettings(photoId, rec.settings, estimates());
         // Exposure moves the plot along the tonal scale. Before does not: the core's histogram is always that of the
@@ -3700,10 +3714,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return sceneHistogram(at === "input" ? adjustScene(rec.scene, { ...adjustmentOf(rec, false) }) : developed(rec), shift);
       }),
 
-    chromaScatter: (photoId, at) =>
+    chromaScatter: (photoId, at, inner) =>
       run("chromaScatter", (): ChromaScatter => {
         const rec = photo(photoId);
-        const node = signalNode(rec, at);
+        const node = signalNode(rec, at, inner);
         // The photo's colours at the warp's input, seeded by the photo so the dots are the same on every run. At another corrector they
         // are the colours after the nodes before it and its own trims and grade (`docs/01`).
         const scene = node === null ? warpInput(rec) : signalSceneAt(rec, node, "warp");
@@ -3780,11 +3794,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return { r, g, b };
       }),
 
-    sampleChroma: (x, y, at, tap, _radiusPx) =>
+    sampleChroma: (x, y, at, tap, _radiusPx, inner) =>
       run("sampleChroma", (): ChromaSample | null => {
         const rec = photos[current];
         if (!rec) fail("viewport", "Open a photo first.");
-        const node = signalNode(rec, at);
+        const node = signalNode(rec, at, inner);
         // On the paper around a letterboxed picture there is no colour to pick.
         const point = photoPointAt(rec, x, y);
         if (!point) return null;
@@ -3812,11 +3826,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         });
       }),
     maskKinds: () => run("maskKinds", (): MaskKind[] => [...options.maskKinds]),
-    maskFind: (photoId, node, mask, prompt) =>
+    maskFind: (photoId, node, mask, prompt, inner) =>
       runAsync("maskFind", async (): Promise<MaskFindResult> => {
-        if (!options.maskKinds.includes("object")) fail("mask", "This copy of Yellowmoon has no Object model. Reinstall the app.");
         const rec = photo(photoId);
-        const item = nodeOf(rec.settings, node);
+        // The path first, as the core resolves it before it looks for the model.
+        const item = inner === undefined ? nodeOf(rec.settings, node) : innerNode(rec, node, inner);
+        if (!options.maskKinds.includes("object")) fail("mask", "This copy of Yellowmoon has no Object model. Reinstall the app.");
         const row = masksOf(item)?.items[mask];
         if (row?.kind !== "object") fail("mask", "That mask is not an Object mask. Select an Object mask and try again.");
         if (prompt.kind === "point" && row.points.length >= 256) fail("mask", "An Object mask can have up to 256 points.");
@@ -4024,13 +4039,17 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return bytesToUrl(Array.from(scenePng(developed(rec, lookId, 100))));
       }),
     filmCatalogue: () => run("filmCatalogue", () => mockFilmCatalogue()),
-    filmTile: (photoId, node, stock) =>
+    filmTile: (photoId, node, stock, inner) =>
       run("filmTile", (): string => {
         const rec = photo(photoId);
-        if (nodeOf(rec.settings, node)?.kind !== "film") fail("render", `This photo has no Film node ${node}.`);
+        const held = inner === undefined ? nodeOf(rec.settings, node) : innerNode(rec, node, inner);
+        if (held?.kind !== "film") fail("render", `This photo has no Film node ${node}.`);
         if (!MOCK_FILM_STOCKS.some((s) => s.id === stock)) fail("render", `Unknown film stock "${stock}". Run "ym film list" to see the stocks.`);
         // The photo as it is now with this node's stock replaced, through the Output's look (an address, as the shell answers).
-        const settings = applyPatch(rec.settings, { nodes: { [String(node)]: { film: { stock } } } });
+        const settings = applyPatch(
+          rec.settings,
+          inner === undefined ? { nodes: { [String(node)]: { film: { stock } } } } : { nodes: { [String(node)]: { graph: { nodes: { [String(inner)]: { film: { stock } } } } } } },
+        );
         const output = outputOf(settings);
         const scene = developScene(throughFilms(rec, settings), { slug: lookSlug(output.look), intensity: output.look_intensity }, adjustmentOf(rec, true));
         return bytesToUrl(Array.from(scenePng(scene)));

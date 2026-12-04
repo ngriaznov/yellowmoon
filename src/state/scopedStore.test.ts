@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockApi } from "../api.mock";
 import type { InnerGraph, NodeItem, NodeLink, SettingsPatch } from "../api/types";
 import { containerOf, innerPictureKey } from "./scope";
-import { INSIDE_UNAVAILABLE, scopedStore } from "./scopedStore";
+import { scopedStore } from "./scopedStore";
 import { defaultSettings, newAgentGrade, newCorrector } from "./settingsGraph";
 import type { AgentGradeItem } from "./settingsGraph";
 import { createStore } from "./store";
@@ -76,15 +76,6 @@ describe("the store inside", () => {
     locked = false;
     await scoped.update({ nodes: { "2": { name: "Cool" } } }, true);
     expect((containerOf(store.currentSettings()?.settings, 2) as AgentGradeItem).graph!.items.find((i) => i.id === 1)).toMatchObject({ name: "Cool" });
-  });
-
-  it("says that a tool which names a node of the photo cannot reach an inner node, and does nothing", async () => {
-    const { store } = await seeded();
-    const scoped = scopedStore(store, 2, () => containerOf(store.currentSettings()?.settings, 2));
-    const before = JSON.stringify(store.currentSettings()?.settings);
-    await scoped.pickColor?.(2, [0.5, 0.5] as never, "a" as never).catch(() => undefined);
-    expect(store.getState().error?.message).toBe(INSIDE_UNAVAILABLE);
-    expect(JSON.stringify(store.currentSettings()?.settings)).toBe(before);
   });
 });
 

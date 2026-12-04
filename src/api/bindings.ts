@@ -86,14 +86,15 @@ export const commands = {
 	setMenuState: (state: MenuState) => __TAURI_INVOKE<null>("set_menu_state", { state }),
 	/**
 	 *  `histogram(photo_id, at)`: the RGB histogram of the signal at a node (`docs/01`): the input of
-	 *  its curve, or `"input"`, the Input's output; `null` is Main's, the photo as it is rendered now.
+	 *  its curve, or `"input"`, the Input's output; `null` is Main's, the photo as it is rendered now. With `inner`, `at` names a Reference
+	 *  Grade container and the signal is that of its inner node with this inner id (`docs/35` section 3.3).
 	 */
-	histogram: (photoId: PhotoId, at: "input" | "output" | number | null) => __TAURI_INVOKE<HistogramData>("histogram", { photoId, at }),
+	histogram: (photoId: PhotoId, at: "input" | "output" | number | null, inner: number | null) => __TAURI_INVOKE<HistogramData>("histogram", { photoId, at, inner }),
 	/**
 	 *  `chroma_scatter(photo_id, at)`: the photo's colours at the input of a node's colour warp, for
-	 *  its plane; `null` is Main's.
+	 *  its plane; `null` is Main's. `inner` as for `histogram`.
 	 */
-	chromaScatter: (photoId: PhotoId, at: "input" | "output" | number | null) => __TAURI_INVOKE<ChromaScatter>("chroma_scatter", { photoId, at }),
+	chromaScatter: (photoId: PhotoId, at: "input" | "output" | number | null, inner: number | null) => __TAURI_INVOKE<ChromaScatter>("chroma_scatter", { photoId, at, inner }),
 	/**  `suggest_crop(photo_id, aspect, orientation)`: Auto crop's proposal (`docs/20-auto-crop.md` §3). */
 	suggestCrop: (photoId: PhotoId, aspect: CropAspect, orientation: 0 | 90 | 180 | 270) => __TAURI_INVOKE<CropSuggestion>("suggest_crop", { photoId, aspect, orientation }),
 	/**  `viewport_info()` (addition): which backend draws the photo, `native` or `fallback`. */
@@ -138,7 +139,8 @@ export const commands = {
 	 *  `tap` is `warp_input` (or `null`): at the input of the node's colour warp, after its trim and grade; or `node_input`:
 	 *  at the picture the node reads, before its trim and grade, which is what a Colour range selects on. `null` on the paper
 	 *  around the photo. The answer also carries `tone`, the mean of the three codes. `radius_px` (left out: 0) reads the mean
-	 *  colour of the square of `2 * radius_px + 1` pixels about the point (`docs/32` section 3.11).
+	 *  colour of the square of `2 * radius_px + 1` pixels about the point (`docs/32` section 3.11). With `inner`, `at` names a Reference
+	 *  Grade container and the colour is read in its inner node with this inner id, at the picture that comes into it (`docs/35` section 3.3).
 	 */
 	sampleChroma: (x: number, y: number, at: "input" | "output" | number | null, tap: 
 /**
@@ -150,14 +152,14 @@ export const commands = {
  *  At the node's own input, before its trim and its grade: Pick colour of a Colour range,
  *  which selects on the chroma of exactly this.
  */
-"node_input" | null, radiusPx: number | null) => __TAURI_INVOKE<{
+"node_input" | null, radiusPx: number | null, inner: number | null) => __TAURI_INVOKE<{
 	/**  Along `e1`, red against cyan. */
 	a: number,
 	/**  Along `e2`, green against blue. */
 	b: number,
 	/**  The tone: the mean of the three LogC4 codes of the same colour (`docs/32` section 3.11). */
 	tone: number,
-} | null>("sample_chroma", { x, y, at, tap, radiusPx }),
+} | null>("sample_chroma", { x, y, at, tap, radiusPx, inner }),
 	/**
 	 *  `viewport_map_points(points, from)` (`docs/23` sections 3.6 and 9): maps points between the photo frame and the cell,
 	 *  for the handles and outlines the page draws over the photo. `from` is `photo` (points in the photo frame, answered as
@@ -174,9 +176,10 @@ export const commands = {
 	 *  `mask_find(photo_id, node, mask, prompt)` (`docs/23` section 9): runs SAM for the Object row `mask` of `node` with the
 	 *  person's click or box added, and answers what the row's `points` and `box` become, or that nothing was found. It changes no
 	 *  settings: the page sends a found answer as one row patch (one undo step). It waits for the encoder if it is still
-	 *  running.
+	 *  running. With `inner`, `node` is a Reference Grade container and the row is that of its inner node with this inner id (`docs/35`
+	 *  section 3.3).
 	 */
-	maskFind: (photoId: PhotoId, node: number, mask: number, prompt: MaskFindPrompt) => __TAURI_INVOKE<MaskFindResult>("mask_find", { photoId, node, mask, prompt }),
+	maskFind: (photoId: PhotoId, node: number, mask: number, prompt: MaskFindPrompt, inner: number | null) => __TAURI_INVOKE<MaskFindResult>("mask_find", { photoId, node, mask, prompt, inner }),
 	/**
 	 *  `sample_depth(photo_id, x, y)` (`docs/23` section 9, Pick depth): the far limit `{ far }` for the depth at the
 	 *  photo-frame point, or null when no depth map can be made. It changes no settings: the page writes the answer
@@ -358,9 +361,9 @@ export const commands = {
 	 *  `film_tile(photo_id, node, stock)` (`docs/24` section 4.4): the photo through one stock in Film node `node`, at the photo's
 	 *  settings. The answer is the address of a PNG of at most 240 px on the `ym-frame` scheme
 	 *  (`ym-frame://localhost/<launch>/look-<photo>-<n>.png`), made at the thumbnails' priority and cancelled when the person moves to
-	 *  another photo.
+	 *  another photo. With `inner`, `node` is a Reference Grade container and the Film node is its inner node with this inner id.
 	 */
-	filmTile: (photoId: PhotoId, node: number, stock: string) => __TAURI_INVOKE<string>("film_tile", { photoId, node, stock }),
+	filmTile: (photoId: PhotoId, node: number, stock: string, inner: number | null) => __TAURI_INVOKE<string>("film_tile", { photoId, node, stock, inner }),
 	/**
 	 *  `node_thumbnails(photo_id)` (`docs/23` sections 5.7 and 9): asks for the thumbnails of every node of
 	 *  the photo. Answers `null` at once; the pictures that changed arrive as a `node_thumbnails_ready`

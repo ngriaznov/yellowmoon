@@ -69,7 +69,7 @@ export function UniformTab({ store, rs, node, item, picking, onPick }: UniformTa
   const send = (partial: Parameters<typeof patchOf>[1], final = true): void => void store.update(patchOf(node, partial), final, rs.photo_id);
   const setTarget = (field: keyof TargetValue, value: number, final: boolean): void => send({ target: { ...(target ?? TARGET_REST), [field]: value } }, final);
   const setAmount = (field: keyof UniformAmounts, value: number, final: boolean): void => send({ compress: { [field]: value } }, final);
-  const note = target !== null && grey !== null && grey.photo === rs.photo_id && grey.node === node && grey.target.hue_deg === target.hue_deg && grey.target.saturation === target.saturation && grey.target.lightness_ev === target.lightness_ev;
+  const note = target !== null && grey !== null && grey.photo === rs.photo_id && grey.node === node && grey.within === store.within && grey.target.hue_deg === target.hue_deg && grey.target.saturation === target.saturation && grey.target.lightness_ev === target.lightness_ev;
   const shown = target ?? TARGET_REST;
   const dash = (text: (v: number) => string) => (target === null ? () => "–" : text);
   const amountsSet = AMOUNT_KEYS.some(([key]) => item.compress[key] !== 0);

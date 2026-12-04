@@ -619,6 +619,7 @@ fn an_object_mask_is_byte_identical_through_the_app_path_and_the_binary_on_the_d
         .mask_find(
             app.photo,
             2,
+            None,
             1,
             ObjectPrompt::Point {
                 x: 0.5,

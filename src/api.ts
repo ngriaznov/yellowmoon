@@ -169,15 +169,16 @@ export interface Api {
    * `histogram`: the RGB histogram of the photo as it is rendered now (Light tab, Curve plot).
    * Addition to `docs/01`; ask again after every `render_stats` event. `at` (`docs/01`, `docs/23` §9) is the node whose signal it
    * is: `"input"` (the Input's output) or a corrector (the input of its curve); left out it is Main's, which is what the simple view
-   * reads and never names.
+   * reads and never names. `inner` (AG-05b, `docs/35` §3.3): with `at` a Reference Grade container, the signal of its inner node with this inner id
+   * (the picture that comes into it); it is always the last argument and left out for a node of the photo's own graph.
    */
-  histogram(photoId: PhotoId, at?: NodeId): Promise<HistogramData>;
+  histogram(photoId: PhotoId, at?: NodeId, inner?: number): Promise<HistogramData>;
   /**
    * `chroma_scatter` (addition, the colour warp of 2026-10-17): the photo's colours on the colour warp's plane, at the warp's input, at
    * most 2048 points, for the faint scatter behind Colour › Colour warp. Ask again after `render_stats`, as for the histogram.
-   * `at` is the node whose warp the colours are at the input of (left out: Main's), as for `histogram`.
+   * `at` is the node whose warp the colours are at the input of (left out: Main's), as for `histogram`; so is `inner`.
    */
-  chromaScatter(photoId: PhotoId, at?: NodeId): Promise<ChromaScatter>;
+  chromaScatter(photoId: PhotoId, at?: NodeId, inner?: number): Promise<ChromaScatter>;
   /**
    * `suggest_crop` (Auto crop, 2026-10-22): the straighten angle and up to three frames for the photo at an aspect and orientation,
    * best first (`docs/20-auto-crop.md` §3). The first call for a photo renders and analyses its picture; later ones are quick.
@@ -211,9 +212,9 @@ export interface Api {
    * where in that node: `"warp_input"` (left out) the input of its colour warp, after its own trim and grade, for the warp's Pick colour;
    * `"node_input"` the picture the node reads, before its trim and grade, for a Colour range's (`docs/23` §7.6, §9). `radiusPx` (default 0)
    * makes the colour the mean of the square of `2·radiusPx + 1` pixels about the point, and the answer carries `tone` (`docs/32` §3.11; the
-   * shell passes both from CU-10, until then the page's own pick of a Colour Uniform node finds no `tone` and does nothing).
+   * shell passes both from CU-10, until then the page's own pick of a Colour Uniform node finds no `tone` and does nothing). `inner` as for `histogram`.
    */
-  sampleChroma(x: number, y: number, at?: NodeId, tap?: ChromaTap, radiusPx?: number): Promise<ChromaSample | null>;
+  sampleChroma(x: number, y: number, at?: NodeId, tap?: ChromaTap, radiusPx?: number, inner?: number): Promise<ChromaSample | null>;
   /**
    * `viewport_map_points` (`docs/23` §3.6, §9): maps points between the photo frame and the cell, for the handles and outlines the page draws over
    * the photo. `from` is `"photo"` (points `[x, y]` in the photo frame, answered as CSS pixels from the cell's corner, which may lie outside the
@@ -229,9 +230,10 @@ export interface Api {
    * `mask_find` (`docs/23` §9): runs SAM for the Object row `mask` of `node` (an index into its `masks.items`) with the person's click or box added.
    * Answers **found**, with what the row's `points` and `box` become and the decoder's `took_ms`, or **nothing found**. It changes no settings: the page
    * sends a found answer as one row patch (one undo step). It waits for the encoder if it is still running. A model that is missing, a mask that is not
-   * an Object row and a row with 256 points reject with the scope `mask`.
+   * an Object row and a row with 256 points reject with the scope `mask`. With `inner`, `node` is a Reference Grade container and the row is that of its inner
+   * node with this inner id (AG-05b, `docs/35` §3.3).
    */
-  maskFind(photoId: PhotoId, node: number, mask: number, prompt: MaskFindPrompt): Promise<MaskFindResult>;
+  maskFind(photoId: PhotoId, node: number, mask: number, prompt: MaskFindPrompt, inner?: number): Promise<MaskFindResult>;
   /**
    * `sample_depth` (`docs/23` §9, Pick depth): the far limit for the depth under a click at `(x, y)` of the photo frame (shares of its width and height), as
    * `{ far }` (the depth plus 0.1, at most 1), or `null` when no depth map can be made. It changes no settings: the page writes the answer as one `masks.edit` row
@@ -325,9 +327,10 @@ export interface Api {
   /**
    * `film_tile` (`docs/24` §4.4, F-09): the photo as it is developed now with the stock of Film node `node` replaced by `stock`, for
    * the stock picker's tiles. Like `lookThumbnail`: the address of a PNG of at most 240 px on the `ym-frame` scheme, made at the
-   * thumbnails' priority and cancelled when the person moves to another photo. A new request is a new address.
+   * thumbnails' priority and cancelled when the person moves to another photo. A new request is a new address. With `inner`, `node` is a Reference Grade
+   * container and the Film node is its inner node with this inner id (AG-05b).
    */
-  filmTile(photoId: PhotoId, node: number, stock: string): Promise<string>;
+  filmTile(photoId: PhotoId, node: number, stock: string, inner?: number): Promise<string>;
   /**
    * `node_thumbnails` (`docs/23` §5.7, §9): asks for the thumbnails of every node of the photo, dead ones included: each is the photo
    * after that node and then through the Output, about 160 px on the long edge. Resolves at once; the pictures that changed since the
@@ -533,8 +536,8 @@ export const tauriApi: Api = {
   pasteSettings: (photoIds, patch) => narrowed(commands.pasteSettings(photoIds, patch)),
   setMenuState: (state) => unit(commands.setMenuState(state)),
   perfReport: (report) => unit(commands.perfReport(report)),
-  histogram: (photoId, at) => commands.histogram(photoId, at ?? null),
-  chromaScatter: (photoId, at) => commands.chromaScatter(photoId, at ?? null),
+  histogram: (photoId, at, inner) => commands.histogram(photoId, at ?? null, inner ?? null),
+  chromaScatter: (photoId, at, inner) => commands.chromaScatter(photoId, at ?? null, inner ?? null),
   suggestCrop: (photoId, aspect, orientation) => commands.suggestCrop(photoId, aspect, orientation),
 
   viewportInfo: () => commands.viewportInfo(),
@@ -543,10 +546,10 @@ export const tauriApi: Api = {
   viewportSetMode: (mode, maskView) => unit(commands.viewportSetMode(mode, maskView ?? null)),
   setBefore: (before) => unit(commands.setBefore(before)),
   samplePixel: (x, y) => commands.samplePixel(x, y),
-  sampleChroma: (x, y, at, tap, radiusPx) => commands.sampleChroma(x, y, at ?? null, tap ?? null, radiusPx ?? null),
+  sampleChroma: (x, y, at, tap, radiusPx, inner) => commands.sampleChroma(x, y, at ?? null, tap ?? null, radiusPx ?? null, inner ?? null),
   viewportMapPoints: (points, from) => commands.viewportMapPoints(points, from),
   maskKinds: () => commands.maskKinds(),
-  maskFind: (photoId, node, mask, prompt) => commands.maskFind(photoId, node, mask, prompt),
+  maskFind: (photoId, node, mask, prompt, inner) => commands.maskFind(photoId, node, mask, prompt, inner ?? null),
   sampleDepth: (photoId, x, y) => commands.sampleDepth(photoId, x, y),
   focusPlane: (photoId) => commands.focusPlane(photoId),
   retryDepth: (photoId) => unit(commands.retryDepth(photoId)),
@@ -565,7 +568,7 @@ export const tauriApi: Api = {
   looksList: () => commands.looksList(),
   lookThumbnail: (photoId, lookId) => commands.lookThumbnail(photoId, lookId),
   filmCatalogue: () => commands.filmCatalogue(),
-  filmTile: (photoId, node, stock) => commands.filmTile(photoId, node, stock),
+  filmTile: (photoId, node, stock, inner) => commands.filmTile(photoId, node, stock, inner ?? null),
   nodeThumbnails: (photoId) => unit(commands.nodeThumbnails(photoId)),
   looksImport: (path, input) => commands.looksImport(path, input ?? null),
   looksRecognise: (path) => commands.looksRecognise(path),

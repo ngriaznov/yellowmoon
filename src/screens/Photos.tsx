@@ -16,7 +16,7 @@ import { folderSubline, folderTitle, isReady, photoName } from "../state/photo";
 import { cardStates, MASK_KIND_NAME } from "../state/graphOps";
 import { isGrading } from "../state/gradeState";
 import { containerOf, firstInnerNode, heldBy, innerId, innerPictureKey, innerSettings } from "../state/scope";
-import { INSIDE_UNAVAILABLE, scopedStore } from "../state/scopedStore";
+import { scopedStore } from "../state/scopedStore";
 import { hiddenByPhoto, hiddenFromSimpleView, INPUT_ID, isCardItem, MAIN_ID, masksOf, nodeOf, OUTPUT_ID } from "../state/settingsGraph";
 import type { AppStore } from "../state/store";
 import type { Shortcut } from "../state/shortcuts";
@@ -742,75 +742,71 @@ export function Photos() {
   const pickedNode = view === "nodes" && typeof onNode === "number" ? onNode : MAIN_ID;
   const onPicked = useCallback(
     (point: { x: number; y: number }): void => {
-      // The picks that name a node to the core (everything but Pick white) cannot reach an inner node yet (`state/scopedStore.ts`).
-      if (scope !== null && picking !== "white") {
-        store.reportError({ scope: "render", message: INSIDE_UNAVAILABLE });
-        setPicking(null);
-        return;
-      }
+      // Inside a Reference Grade the picks that name a node go through the scoped store, which names the container and the inner node to the core
+      // (`state/scopedStore.ts`, AG-05b); Pick white is the photo's own and stays on the store.
       if (picking === "color") {
-        void store.pickColor(point.x, point.y, pickedNode);
+        void scoped.pickColor(point.x, point.y, pickedNode);
         return;
       }
       if (picking === "centre") {
         // One `zoom.center` patch; a click on the paper around the photo sets nothing and the pick stays on.
-        if (typeof onNode === "number") void store.pickCentre(point.x, point.y, onNode).then((set) => set && setPicking(null));
+        if (typeof onNode === "number") void scoped.pickCentre(point.x, point.y, onNode).then((set) => set && setPicking(null));
         return;
       }
       if (picking === "uniform") {
         // The first pick of the node is one patch with the target, the amounts and the Colour range row (`docs/32` §2.3). A pick that sets the target
         // turns Pick colour off, so the button shows unpressed (the owner, 2026-11-21); a click on the paper sets nothing and the pick stays on.
-        if (typeof onNode === "number") void store.pickUniform(point.x, point.y, onNode).then((set) => set && setPicking(null));
+        if (typeof onNode === "number") void scoped.pickUniform(point.x, point.y, onNode).then((set) => set && setPicking(null));
         return;
       }
       if (picking === "range") {
         // The chroma at the node, set as the centre of the selected Colour range row (`docs/23` §7.6).
-        if (rowIndex !== null && typeof onNode === "number") void store.pickRange(point.x, point.y, onNode, rowIndex);
+        if (rowIndex !== null && typeof onNode === "number") void scoped.pickRange(point.x, point.y, onNode, rowIndex);
         return;
       }
       if (picking === "depth") {
         // The band around the depth under the click, set on the selected Depth row (`docs/23` §4.8).
-        if (rowIndex !== null && typeof onNode === "number") void store.pickDepth(point.x, point.y, onNode, rowIndex);
+        if (rowIndex !== null && typeof onNode === "number") void scoped.pickDepth(point.x, point.y, onNode, rowIndex);
         return;
       }
       setPicking(null);
       void store.pickWhite(point.x, point.y);
     },
-    [store, picking, pickedNode, setPicking, rowIndex, onNode, scope],
+    [store, scoped, picking, pickedNode, setPicking, rowIndex, onNode],
   );
   // The handles of the selected row of the selected node (`docs/23` §7.6 *On the photo*): in the node view, whatever tab the panel shows; none
   // while Crop or Export shows (the graph is read only), none while a pick is on (PhotoView), none for a row that is off or a kind with no handles.
   const maskHandles = useMemo(
     () =>
-      scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && hasHandles(selectedMask)
+      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && hasHandles(selectedMask)
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
-    [scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   // The Zoom centre on the photo (`docs/33` §2.2): the handle of the selected Zoom blur's centre, on the Blur tab, in the node view; with Pick centre on the click
   // that sets it too (also in full screen, where the pick stays on). Crop, Export and Before hide it, as they hide the handles.
   const zoomCentre = useMemo(
     () =>
-      scope === null && (nodesOn || picking === "centre") && !cropping && panel !== "export" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && typeof onNode === "number"
+      (nodesOn || picking === "centre") && !cropping && panel !== "export" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && typeof onNode === "number"
         ? { node: onNode, center: selectedItem.zoom.center, picking: picking === "centre", onPick: onPicked }
         : null,
-    [scope, nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
+    [nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
   );
   // The Brush tool (`docs/23` §7.6): on for the selected Brush row while the store says so (adding a Brush row, a click on it or on Paint or Erase starts it;
   // another row, another node or photo and Esc end it), in the node view with the row on. Crop, Export, Before and a pick hide it (PhotoView draws the pick
   // layer, the crop frame or the brush, never two).
   const brushAsked = useAppState((s) => s.brushTool);
   // A Face Refinement node's Face tab (`docs/27` S-11c): the same Brush tool paints the node's protection, and with the tool off the faces are drawn on the photo.
-  const faceTab = scope === null && nodesOn && !cropping && panel !== "export" && selectedItem?.kind === "face_refinement" && nodeTab === "face" && typeof onNode === "number";
+  const faceTab = nodesOn && !cropping && panel !== "export" && selectedItem?.kind === "face_refinement" && nodeTab === "face" && typeof onNode === "number";
   const faceState = useAppState((s) => (photo ? s.faces[photo.id] : undefined));
   const brush = useMemo(
     () =>
       brushAsked && faceTab && typeof onNode === "number"
         ? { node: onNode, index: -1, protect: true }
-        : brushAsked && scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "brush" && selectedMask.enabled
+        : brushAsked && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "brush" && selectedMask.enabled
           ? { node: onNode, index: rowIndex }
           : null,
-    [brushAsked, faceTab, scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [brushAsked, faceTab, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   const faces = useMemo(
     () =>
@@ -824,10 +820,10 @@ export function Photos() {
   const objectAsked = useAppState((s) => s.objectTool);
   const object = useMemo(
     () =>
-      scope === null && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "object" && selectedMask.enabled
+      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "object" && selectedMask.enabled
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
-    [scope, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   // The look chip says "MASK · LINEAR" while the selected node has a selected mask row (`docs/23` §7.1).
   const showingDepth = useAppState((s) => s.showDepth !== null);
@@ -873,12 +869,12 @@ export function Photos() {
     (action: "point-added" | "point-removed" | "points-placed", positive = true): void => {
       const target = objectNow.current;
       const id = photoNow.current?.id;
-      const item = id === undefined || !target ? undefined : nodeOf(store.getState().settings[id]?.settings ?? ({} as never), target.node);
+      const item = id === undefined || !target ? undefined : nodeOf(scoped.getState().settings[id]?.settings ?? ({} as never), target.node);
       const row = masksOf(item)?.items[target?.index ?? -1];
       const points = row?.kind === "object" ? row.points.length : 0;
       announcer.say(announcementFor(action, { ...announceFacts(store.getState(), store.fitPercentExact()), points, positive }));
     },
-    [store, announcer, objectNow, photoNow],
+    [store, scoped, announcer, objectNow, photoNow],
   );
   const placing = useMemo(
     () =>
@@ -889,7 +885,7 @@ export function Photos() {
               const target = objectNow.current;
               const id = photoNow.current?.id ?? null;
               if (!target || id === null) return;
-              void store.clickObject(target.node, target.index, negative ? "remove" : "add", false, [point.x, point.y], id).then((found) => {
+              void scoped.clickObject(target.node, target.index, negative ? "remove" : "add", false, [point.x, point.y], id).then((found) => {
                 if (found) sayPoints("point-added", !negative);
               });
             },
@@ -897,13 +893,13 @@ export function Photos() {
               const target = objectNow.current;
               const id = photoNow.current?.id ?? null;
               if (!target || id === null) return;
-              void store.removeLastObjectPoint(target.node, target.index, id).then((left) => {
+              void scoped.removeLastObjectPoint(target.node, target.index, id).then((left) => {
                 if (left !== null) sayPoints("point-removed");
               });
             },
           }
         : null,
-    [placingOn, store, objectNow, photoNow, sayPoints],
+    [placingOn, scoped, objectNow, photoNow, sayPoints],
   );
   // The mode ends with the row on the photo (Crop, Export, the node view's Mask tab left for another photo...); Before only hides it.
   useEffect(() => {
@@ -1279,7 +1275,7 @@ export function Photos() {
 
       <div className="ym-viewer">
         <PhotoView
-          store={store}
+          store={scoped}
           photo={photo}
           rs={rs}
           lookName={lookName}
