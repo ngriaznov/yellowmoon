@@ -593,6 +593,8 @@ export interface MockOptions {
   autoProvider?: AutoProvider;
   /** The saved `auto_consent` a fresh mock starts with (`?mockConsent=claude,agy`). Default: none. */
   consent?: AutoConsent;
+  /** The programs whose Reference Grade question was answered yes (`?mockGradeConsent=claude,agy`, `docs/35` §7.5). Default: none. */
+  gradeConsent?: AutoConsent;
   /** The operating system the mock says it runs on, for the words that differ on Windows (`?mockOs=windows`). Default `macos`. */
   os?: "macos" | "windows" | "linux";
   /**
@@ -1221,7 +1223,7 @@ function defaultExportOptions(): ExportOptions {
   };
 }
 
-function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" | "consent"> = DEFAULT_OPTIONS): Preferences {
+function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" | "consent" | "gradeConsent"> = DEFAULT_OPTIONS): Preferences {
   return {
     default_look: NEUTRAL,
     export_defaults: defaultExportOptions(),
@@ -1231,7 +1233,7 @@ function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" 
     last_used_folders: { open: null, export: null, looks_import: null },
     auto_provider: options.autoProvider,
     auto_consent: { ...options.consent },
-    grade_consent: { claude: false, agy: false },
+    grade_consent: { ...options.gradeConsent },
     apple_auto_instructions: "",
     single_key_shortcuts: true,
   };
@@ -1316,6 +1318,8 @@ const DEFAULT_OPTIONS: Required<MockOptions> = {
   missingLooks: [],
   lensesMissing: false,
   holdAt: Number.POSITIVE_INFINITY,
+  grade: {},
+  gradeConsent: { claude: false, agy: false },
   initialSettings: {},
   photoOverrides: {},
   downloads: [],
@@ -1447,6 +1451,8 @@ export function optionsFromLocation(search: string | undefined = typeof location
   if (autoProvider === "yellowmoon" || autoProvider === "apple" || autoProvider === "claude" || autoProvider === "agy") out.autoProvider = autoProvider;
   const consent = parseMockConsent(params.get("mockConsent"));
   if (consent) out.consent = consent;
+  const gradeConsent = parseMockConsent(params.get("mockGradeConsent"));
+  if (gradeConsent) out.gradeConsent = gradeConsent;
   const os = params.get("mockOs");
   if (os === "macos" || os === "windows" || os === "linux") out.os = os;
   const masks = parseMockMasks(params.get("mockMasks"));
@@ -4065,7 +4071,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
             if (outcome === "error") end("error", `${tool} reported a rate limit. Your grade is back to round ${entries[entries.length - 1]?.round ?? 0}.`);
             else if (outcome === "rounds") end("stopped", "Stopped after 6 rounds");
             else if (outcome === "minutes") end("stopped", "Stopped after 20 minutes");
-            else end("done", `Graded in ${last} round${last === 1 ? "" : "s"}`);
+            else end("done", `Graded in ${last} round${Number(last) === 1 ? "" : "s"}`);
             return;
           }
           progress(round, "asking");

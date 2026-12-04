@@ -26,6 +26,7 @@
     {"role":"button","name":"Bypass this node","outline":"solid","ring":"outline"},
     {"role":"button","name":"Reset this node","outline":"solid","ring":"outline"},
     {"role":"button","name":"More","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Cancel (Esc)","outline":"solid","ring":"outline"},
     {"role":"tab","name":"Light","outline":"solid","ring":"outline"},
     {"role":"button","name":"Copy settings","outline":"solid","ring":"outline"},
     {"role":"button","name":"Paste","outline":"solid","ring":"outline"}

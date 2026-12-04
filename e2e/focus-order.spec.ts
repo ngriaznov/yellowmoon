@@ -63,6 +63,13 @@ const STATE_NAMES = [
   "103-agent-closed",
   "104-agent-inside",
   "105-agent-inside-grading",
+  "106-agent-grade-empty",
+  "107-agent-grading",
+  "108-agent-grade-done",
+  "109-agent-grade-error",
+  "110-agent-rounds",
+  "111-agent-nodes",
+  "112-agent-consent",
   "05-wizard-1-choose",
   "09-wizard-5-finish",
 ] as const;

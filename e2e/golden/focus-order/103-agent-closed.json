@@ -24,6 +24,13 @@
     {"role":"button","name":"Bypass this node","outline":"solid","ring":"outline"},
     {"role":"button","name":"Reset this node","outline":"solid","ring":"outline"},
     {"role":"button","name":"More","outline":"solid","ring":"outline"},
+    {"role":"tab","name":"Grade","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Choose reference…","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Clear","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Grade again","outline":"solid","ring":"outline"},
+    {"role":"button","name":"More ways to grade","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Strength","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Strength value","outline":"solid","ring":"outline"},
     {"role":"button","name":"Show nodes","outline":"solid","ring":"outline"},
     {"role":"button","name":"Copy settings","outline":"solid","ring":"outline"},
     {"role":"button","name":"Paste","outline":"solid","ring":"outline"}

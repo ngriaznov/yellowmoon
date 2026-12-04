@@ -1,0 +1,8 @@
+{
+  "state": "112-agent-consent",
+  "end": "wraps",
+  "stops": [
+    {"role":"button","name":"Grade with Claude Code","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Cancel","outline":"solid","ring":"outline"}
+  ]
+}

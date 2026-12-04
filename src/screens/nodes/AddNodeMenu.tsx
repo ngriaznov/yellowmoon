@@ -106,7 +106,7 @@ export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, on
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" aria-label="Add node" className="ym-add-node-menu">
-        {items.map((item, i) => {
+        {items.map((item) => {
           const blocked = blockedText(ADDS[item.key], count, inside);
           return (
             <Fragment key={item.key}>

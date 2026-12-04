@@ -13,7 +13,7 @@
  * Deliberate differences, each stated where it is excluded: `SettingsPatch` (the generated node patch allows `null` in every field and a
  * plain number for an Auto-or-value field, so the narrower one is what the screens send), `UpdateState` (the shell never sends it; the updater runs in the webview), the unit
  * commands (`null` on the wire, `void` in `Api`), `looksImport` (an optional `input`), `viewportInfo` (the mock has no viewport) and
- * `copySettings`, `pasteSettings`, `useGradeRound` and the `grade_ended` event (they answer patches, which the generated type allows `null` in every field of; `tauriApi` narrows
+ * `copySettings`, `pasteSettings`, `useGradeRound` and the `grade_round` and `grade_ended` events (they answer patches, which the generated type allows `null` in every field of; `tauriApi` narrows
  * them, see `narrowed` in `api.ts`).
  */
 import type { Api } from "../api";
@@ -69,7 +69,7 @@ export type FromCore = AllTrue<{
   referenceInfo: Assignable<B.ReferenceInfo, T.ReferenceInfo>;
   gradeProgress: Assignable<B.GradeProgress, T.GradeProgress>;
   gradeRoundInfo: Assignable<B.GradeRoundInfo, T.GradeRoundInfo>;
-  gradeRoundEvent: Assignable<B.GradeRoundEvent, T.GradeRoundEvent>;
+  gradeRoundEvent: Assignable<Omit<B.GradeRoundEvent, "patch">, Omit<T.GradeRoundEvent, "patch">>;
   gradeEnded: Assignable<Omit<B.GradeEnded, "patch">, Omit<T.GradeEnded, "patch">>;
   usedGradeRound: Assignable<Omit<B.UsedGradeRound, "patch">, Omit<T.UsedGradeRound, "patch">>;
   memoryNotice: Assignable<B.MemoryNotice, T.MemoryNotice>;
@@ -197,7 +197,7 @@ type OwnEvents = "update_state";
 export type Events = AllTrue<
   {
     [Name in Exclude<T.ApiEventName, OwnEvents>]: Camel<Name> extends keyof typeof events
-      ? Name extends "grade_ended"
+      ? Name extends "grade_ended" | "grade_round"
         ? // The patch inside is the generated one that allows `null` in every field (as `copySettings`'s answer is); the rest is checked.
           Assignable<Omit<PayloadOf<(typeof events)[Camel<Name>]>, "patch">, Omit<T.ApiEvents[Name], "patch">>
         : Assignable<PayloadOf<(typeof events)[Camel<Name>]>, T.ApiEvents[Name]>

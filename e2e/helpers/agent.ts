@@ -79,3 +79,35 @@ export async function enterContainer(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: /^Inside Reference Grade/ })).toBeVisible();
   await page.waitForTimeout(400);
 }
+
+/** The programs the panel specs run on: Claude Code is Auto's program and both questions were answered (the Reference Grade one only when `asked` is off). */
+export const AGENT_PROGRAM = { mockProviders: "claude", mockAutoProvider: "claude", mockConsent: "claude", mockGradeConsent: "claude" } as const;
+
+/**
+ * The node view of DSC04204 on `options` of the mock (`mockGrade`, the providers), with a Reference Grade (2) selected when `graph` is given (`{ inner: 0, summary: "" }` is
+ * an empty one), else the plain graph. The panel's states of `docs/35` §8 and AG-10's screenshots start here.
+ */
+export async function agentPanel(page: Page, options: Record<string, string | number>, graph?: Parameters<typeof containerGraph>[0]): Promise<void> {
+  await openApp(page, { ...AGENT_MOCKUP, ...options });
+  if (graph) await configureMock(page, { initialSettings: { DSC04204: containerGraph(graph) } as never });
+  await openPhotos(page);
+  await page.getByRole("tab", { name: "Light", exact: true }).click();
+  await page.getByRole("button", { name: "Nodes", exact: true }).click();
+  if (graph) {
+    await page.getByRole("button", { name: /^Node 2, Reference Grade/ }).click();
+    await expect(page.getByRole("button", { name: /^Node 2, Reference Grade/ })).toHaveAttribute("aria-pressed", "true");
+  }
+}
+
+/** Chooses the mock's reference file (`harbour-dusk.jpg`) on the Grade tab. */
+export async function chooseMockReference(page: Page): Promise<void> {
+  const tools = page.getByRole("complementary", { name: "Tools" });
+  await tools.getByRole("button", { name: "Choose reference…" }).click();
+  await page.getByRole("menuitem", { name: "Image file…" }).click();
+  await expect(page.getByTestId("reference-name")).toHaveText("harbour-dusk.jpg");
+}
+
+/** Presses Grade (or Grade again) in the panel. */
+export async function pressGrade(page: Page): Promise<void> {
+  await page.getByRole("complementary", { name: "Tools" }).getByRole("button", { name: /^Grade( again)?$/ }).click();
+}

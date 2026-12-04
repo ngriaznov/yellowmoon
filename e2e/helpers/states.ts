@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { containerView, enterContainer, setGradeRun } from "./agent";
+import { AGENT_PROGRAM, agentPanel, chooseMockReference, containerView, enterContainer, pressGrade, setGradeRun } from "./agent";
 import { configureMock, dropFiles, failNext, lookTilesLoaded, openApp, openPhotos, settle, showUpdateReady } from "./app";
 
 // Every page state of the app that can be reached on the mock API: the 30 states of the dark glass interface (C2), the ones its
@@ -1239,6 +1239,84 @@ export const STATES: readonly PageState[] = [
       await setGradeRun(p, 4, 2, { kind: "grading", round: 3, of: 6 });
       await enterContainer(p);
       await showUpdateReady(p);
+    },
+  ],
+  // The panel of a Reference Grade (docs/35 §8, AG-10): the Grade tab empty, while it runs, done and in error, Rounds, Nodes, the consent question and the Add node menu with and without a program.
+  ["106-agent-grade-empty", async (p) => (await agentPanel(p, AGENT_PROGRAM, { inner: 0, summary: "" }), await showUpdateReady(p))],
+  [
+    "107-agent-grading",
+    async (p) => {
+      await agentPanel(p, { ...AGENT_PROGRAM, mockGrade: "ms:0,hold:2" }, { inner: 0, summary: "" });
+      await chooseMockReference(p);
+      await pressGrade(p);
+      await expect(p.getByTestId("grade-stage")).toContainText("Asking Claude Code");
+      await showUpdateReady(p);
+    },
+  ],
+  [
+    "108-agent-grade-done",
+    async (p) => {
+      await agentPanel(p, { ...AGENT_PROGRAM, mockGrade: "ms:0" }, { inner: 0, summary: "" });
+      await chooseMockReference(p);
+      await pressGrade(p);
+      await expect(p.getByText("Graded in 3 rounds")).toBeVisible();
+      await showUpdateReady(p);
+    },
+  ],
+  [
+    "109-agent-grade-error",
+    async (p) => {
+      await agentPanel(p, { ...AGENT_PROGRAM, mockGrade: "ms:0,error,small" }, { inner: 0, summary: "" });
+      await chooseMockReference(p);
+      await pressGrade(p);
+      await expect(p.getByText(/reported a rate limit/)).toBeVisible();
+      await showUpdateReady(p);
+    },
+  ],
+  [
+    "110-agent-rounds",
+    async (p) => {
+      await agentPanel(p, { ...AGENT_PROGRAM, mockGrade: "ms:0" }, { inner: 0, summary: "" });
+      await chooseMockReference(p);
+      await pressGrade(p);
+      await expect(p.getByText("Graded in 3 rounds")).toBeVisible();
+      await p.getByRole("tab", { name: "Rounds", exact: true }).click();
+      await expect(p.getByRole("list", { name: "Rounds" }).getByRole("listitem")).toHaveCount(4);
+      await showUpdateReady(p);
+    },
+  ],
+  [
+    "111-agent-nodes",
+    async (p) => {
+      await agentPanel(p, AGENT_PROGRAM, {});
+      await p.getByRole("tab", { name: "Nodes", exact: true }).click();
+      await expect(p.getByRole("list", { name: "Nodes" }).getByRole("button")).toHaveCount(3);
+      await showUpdateReady(p);
+    },
+  ],
+  [
+    "112-agent-consent",
+    async (p) => {
+      await agentPanel(p, { ...AGENT_PROGRAM, mockGradeConsent: "agy", mockGrade: "ms:0" }, { inner: 0, summary: "" });
+      await chooseMockReference(p);
+      await pressGrade(p);
+      await expect(p.getByRole("dialog", { name: "Grade with Claude Code?" })).toBeVisible();
+    },
+  ],
+  [
+    "113-agent-add-menu",
+    async (p) => {
+      await agentPanel(p, AGENT_PROGRAM);
+      await p.getByRole("button", { name: "Add node" }).click();
+      await expect(p.getByRole("menuitem", { name: /^Reference Grade/ })).toBeVisible();
+    },
+  ],
+  [
+    "114-agent-add-menu-off",
+    async (p) => {
+      await agentPanel(p, { mockProviders: "none" });
+      await p.getByRole("button", { name: "Add node" }).click();
+      await expect(p.getByRole("menuitem", { name: /^Reference Grade/ })).toHaveAttribute("aria-disabled", "true");
     },
   ],
 ];

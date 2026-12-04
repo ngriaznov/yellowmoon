@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { MockOptions } from "../src/api.mock";
 import type { GradePatch } from "../src/api/types";
 import { configureMock, lookTilesLoaded, openApp, openPhotos, showUpdateReady } from "./helpers/app";
-import { containerView, enterContainer, setGradeRun } from "./helpers/agent";
+import { AGENT_PROGRAM, agentPanel, chooseMockReference, containerView, enterContainer, pressGrade, setGradeRun } from "./helpers/agent";
 import { compareScreen } from "./helpers/compare";
 import { FOUR_NODES, GRADED_NODES, LAYER_GRAPH, mixerView, PARALLEL_GRAPH, ROWS_07B, TRIO_GRAPH, WARP_PINS } from "./helpers/states";
 
@@ -624,5 +624,88 @@ test.describe("The Reference Grade container (docs/35, AG-05)", () => {
     await enterContainer(page);
     await showUpdateReady(page);
     await compareScreen(page, "photos-agent-inside-grading");
+  });
+});
+
+test.describe("The panel of a Reference Grade (docs/35 section 8, AG-10)", () => {
+  const EMPTY = { inner: 0, summary: "" } as const;
+  /** A grade the mock plays to its end (or holds), from an empty container with the reference chosen. */
+  async function graded(page: Page, mockGrade: string): Promise<void> {
+    await agentPanel(page, { ...AGENT_PROGRAM, mockGrade }, EMPTY);
+    await chooseMockReference(page);
+    await pressGrade(page);
+  }
+
+  test("Grade tab, nothing chosen yet (photos-agent-grade-empty.png)", async ({ page }) => {
+    await agentPanel(page, AGENT_PROGRAM, EMPTY);
+    await showUpdateReady(page);
+    await compareScreen(page, "photos-agent-grade-empty");
+  });
+
+  test("Grade tab while a grade runs: Round 2 of 6, Asking Claude Code, Cancel (photos-agent-grade-running.png)", async ({ page }) => {
+    await graded(page, "ms:0,hold:2");
+    await expect(page.getByTestId("grade-stage")).toContainText("Asking Claude Code");
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-grade-running");
+  });
+
+  test("Grade tab done: the look, Strength, Show nodes (photos-agent-grade-done.png)", async ({ page }) => {
+    await graded(page, "ms:0");
+    await expect(page.getByText("Graded in 3 rounds")).toBeVisible();
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-grade-done");
+  });
+
+  test("Grade tab after an error: the round kept, the small-model notice (photos-agent-grade-error.png)", async ({ page }) => {
+    await graded(page, "ms:0,error,small");
+    await expect(page.getByText(/reported a rate limit/)).toBeVisible();
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-grade-error");
+  });
+
+  test("Rounds tab (photos-agent-rounds.png)", async ({ page }) => {
+    await graded(page, "ms:0");
+    await expect(page.getByText("Graded in 3 rounds")).toBeVisible();
+    await page.getByRole("tab", { name: "Rounds", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Rounds" }).getByRole("listitem")).toHaveCount(4);
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-rounds");
+  });
+
+  test("Nodes tab (photos-agent-nodes.png)", async ({ page }) => {
+    await agentPanel(page, AGENT_PROGRAM, {});
+    await page.getByRole("tab", { name: "Nodes", exact: true }).click();
+    await showUpdateReady(page);
+    await page.waitForTimeout(400);
+    await compareScreen(page, "photos-agent-nodes");
+  });
+
+  test("the question before the first Grade with a program (dialog-agent-consent.png)", async ({ page }) => {
+    await agentPanel(page, { ...AGENT_PROGRAM, mockGradeConsent: "agy" }, EMPTY);
+    await chooseMockReference(page);
+    await pressGrade(page);
+    await expect(page.getByRole("dialog", { name: "Grade with Claude Code?" })).toBeVisible();
+    await dialogsSettled(page);
+    await compareScreen(page, "dialog-agent-consent");
+  });
+
+  test("the Add node menu with Reference Grade on (photos-agent-add-menu.png)", async ({ page }) => {
+    await agentPanel(page, AGENT_PROGRAM);
+    await page.getByRole("button", { name: "Add node" }).click();
+    await expect(page.getByRole("menuitem", { name: /^Reference Grade/ })).toBeVisible();
+    await dialogsSettled(page);
+    await compareScreen(page, "photos-agent-add-menu");
+  });
+
+  test("the Add node menu without a program: Reference Grade off, with its sentence (photos-agent-add-menu-off.png)", async ({ page }) => {
+    await agentPanel(page, { mockProviders: "none" });
+    await page.getByRole("button", { name: "Add node" }).click();
+    await expect(page.getByRole("menuitem", { name: /^Reference Grade/ })).toHaveAttribute("aria-disabled", "true");
+    await dialogsSettled(page);
+    await compareScreen(page, "photos-agent-add-menu-off");
   });
 });

@@ -14,6 +14,9 @@ export interface NodesTabProps {
   onEnter: (inner: number) => void;
 }
 
+/** An inner node as the tab reads it: the name and the agent's note are on every kind. */
+type Named = NodeItem & { name: string; note?: string };
+
 /** The masks an inner node has, for its glyphs: an Object mask (the sparkle), any mask (the half-disc). A Film node has the film strip. */
 function glyphsOf(node: NodeItem): { object: boolean; mask: boolean; film: boolean } {
   const rows = (node as { masks?: { items?: Array<{ kind: string }> } }).masks?.items ?? [];
@@ -28,7 +31,7 @@ export function NodesTab({ item, number, onEnter }: NodesTabProps) {
   const view = innerView(item);
   const rows = [...cardStates(view)]
     .filter(([, state]) => state.number > 0)
-    .map(([id, state]) => ({ node: view.nodes.items.find((n) => n.id === id) as NodeItem, number: state.number }))
+    .map(([id, state]) => ({ node: view.nodes.items.find((n) => n.id === id) as Named, number: state.number }))
     .filter((row) => row.node !== undefined);
   return (
     <Card title={say("nodes.title")} tag={<span className="ym-agent__tagline">{say("nodes.hint")}</span>} last>

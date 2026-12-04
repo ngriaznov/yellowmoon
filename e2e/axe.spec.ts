@@ -39,7 +39,7 @@ interface Allowed {
   reason: string;
 }
 
-/** The seven states with a menu open. */
+/** The states with a menu open. */
 const MENUS = [
   "43-nodes-add-node",
   "52-nodes-link-selected",
@@ -48,6 +48,8 @@ const MENUS = [
   "70-film-paper-list",
   "77-mixers-add-node-menu",
   "80-mixers-layer-mode-menu",
+  "113-agent-add-menu",
+  "114-agent-add-menu-off",
 ] as const;
 
 const RADIX_MENU =
@@ -61,7 +63,7 @@ export const ALLOWED: readonly Allowed[] = [
   { rule: "region", states: MENUS, reason: RADIX_MENU + " The portal's wrapper is outside every landmark." },
   {
     rule: "scrollable-region-focusable",
-    states: ["43-nodes-add-node", "52-nodes-link-selected", "59-nodes-add-mask-menu"],
+    states: ["43-nodes-add-node", "52-nodes-link-selected", "59-nodes-add-mask-menu", "113-agent-add-menu", "114-agent-add-menu-off"],
     reason: RADIX_MENU + " The menu's own list scrolls; its items take the focus (roving), and the list itself is a role=menu that Radix manages.",
   },
   {
