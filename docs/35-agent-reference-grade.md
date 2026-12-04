@@ -297,7 +297,7 @@ The container's panel has three tabs; inner nodes have their usual panels.
 
 ### 8.1 Grade
 
-- **Reference**: the chooser of `docs/34` §9.2 (Choose reference… › Image file… or Photo in the strip), a thumbnail of the chosen reference, Clear.
+- **Reference**: the chooser of `docs/34` §9.2 (Choose reference… › Image file… or Photo in the strip), a thumbnail of the chosen reference, Clear. The picture is shown whole, letterboxed in its box whatever its shape (wide, square or tall), and the box keeps its height (128 px) before, during and after a grade, so a screenshot can show the reference and the result together (decision 90).
 - **Grade** (primary), then **Grade again** with a menu holding **Start over**. Disabled without a reference, while grading, or without a provider ("Reference Grade needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.").
 - **While grading**: a progress bar by round (*Round 3 of 6*; the structure pass reads *Reading the look*), the stage (*Preparing* · *Asking Claude Code* · *Rendering* · *Measuring*), the agent's last sentence, and **Cancel (Esc)**.
 - **After**: the summary (the look), how it ended (*Graded in 4 rounds* · *Stopped after 6 rounds* · *Claude Code reported a rate limit. Your grade is back to round 3.* with the *Error* badge), **Strength**, and **Show nodes**.
@@ -564,6 +564,7 @@ The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take t
 | 87 | **The mock plays a grade as the core does** (`?mockGrade=ms:400,hold:2,error,rounds,minutes,small`): the structure pass is round 0, each round has its stage, sentence, patch and summary, `hold:n` stops at round n until cancelled | e2e states that do not depend on timing |
 | 88 | **A time-out that the grade's cap caused ends the grade as "Stopped after N minutes", for both programs.** A request is given `min(5 minutes, what is left of the grade)`; when it was given less than 5 minutes and times out, the service ends the grade as `Stopped(Minutes)` with the last good round kept (the structure pass and the repair try included), as it does when nothing is left. `agy`'s own `--print-timeout` fires before our clock, so exit 3 with `DEADLINE_EXCEEDED` after our own limit (`round.timeout - 15 s`) is a time-out, the rule the exit-0 envelope already had; before it, it stays the program's error. `ym grade` uses the same service and exits 0 with the sentence (`docs/10`) | The program's own deadline is the cap speaking; the person should see the cap, not a program error |
 | 89 | **An `AGY_ERROR:` line is shown by its `short_error`.** The text after the marker is read as JSON and its `short_error` (trimmed, one line, no final full stop) is what "{Tool} reported an error: {words}" says; with no JSON or no `short_error`, the line as before. Auto (`docs/22`) reads it the same way | The panel showed raw data |
+| 90 | **The reference picture is shown whole and does not shrink while grading.** The thumbnail box stays 128 px high in every state, the picture is letterboxed (`object-fit: contain` on an image that fills the box) and never cropped. The owner's report of 2026-12-04 (screenshots of before and after); mock-up 06 drew it smaller | The box shrank to 88 px while grading and the image took its natural height, so `overflow: hidden` cut the bottom off |
 
 ## 17. Mock-ups
 

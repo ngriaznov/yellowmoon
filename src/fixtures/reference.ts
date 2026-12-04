@@ -34,11 +34,16 @@ export function referenceFileOutcome(path: string): { error: string } | { notes:
 /** The name the card shows under a reference's picture: the file's name. */
 export const referenceLabelOf = (path: string): string => path.split("/").pop() ?? path;
 
-/** A stand-in for a reference's picture: a harbour at dusk, drawn as an SVG (teal water, an amber sky), 16:9, as a data address. */
+/**
+ * A stand-in for a reference's picture: a harbour at dusk, drawn as an SVG (teal water, an amber sky), 16:9, as a data address. A seed (a file name) with
+ * `tall` or `portrait` in it gets the same drawing 9:16, and one with `square` gets it 1:1, so the card can be tried with every shape.
+ */
 export function referencePicture(seed: string): string {
+  const lower = seed.toLowerCase();
+  const [w, h] = /tall|portrait/.test(lower) ? [144, 256] : lower.includes("square") ? [200, 200] : [256, 144];
   const hue = [...seed].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0);
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="144" viewBox="0 0 256 144">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 256 144" preserveAspectRatio="xMidYMid slice">` +
     `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f4a63"/><stop offset=".62" stop-color="#e59a4a"/></linearGradient></defs>` +
     `<rect width="256" height="144" fill="url(#s)"/><rect y="88" width="256" height="56" fill="#0f3a4a"/>` +
     `<rect x="${20 + (hue % 40)}" y="62" width="150" height="26" fill="#10222c"/>` +

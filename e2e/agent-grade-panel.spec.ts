@@ -102,6 +102,72 @@ test.describe("the consent question", () => {
   });
 });
 
+/** The thumb box of the Reference card and the rectangle the picture is drawn in (`object-fit: contain`), both in page pixels. */
+async function referenceBoxes(page: Page) {
+  return panel(page)
+    .locator(".ym-agent__thumb")
+    .evaluate((box) => {
+      const img = box.querySelector("img");
+      if (!img) throw new Error("no reference picture");
+      const b = box.getBoundingClientRect();
+      const e = img.getBoundingClientRect();
+      const scale = Math.min(e.width / img.naturalWidth, e.height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      const drawn = { left: e.left + (e.width - w) / 2, top: e.top + (e.height - h) / 2, right: e.left + (e.width + w) / 2, bottom: e.top + (e.height + h) / 2 };
+      return { box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, height: b.height }, element: { height: e.height }, drawn, fit: getComputedStyle(img).objectFit };
+    });
+}
+
+/** The whole picture is inside the box (to a pixel), the element is the box's size and fits by `contain`: nothing is cropped. */
+function expectWhole(r: Awaited<ReturnType<typeof referenceBoxes>>): void {
+  expect(r.fit).toBe("contain");
+  expect(r.element.height).toBeCloseTo(r.box.height, 0);
+  expect(r.drawn.left).toBeGreaterThanOrEqual(r.box.left - 1);
+  expect(r.drawn.top).toBeGreaterThanOrEqual(r.box.top - 1);
+  expect(r.drawn.right).toBeLessThanOrEqual(r.box.right + 1);
+  expect(r.drawn.bottom).toBeLessThanOrEqual(r.box.bottom + 1);
+}
+
+test.describe("the Reference card picture", () => {
+  test("is shown whole and the box keeps its height before, during and after a grade", async ({ page }) => {
+    await emptyContainer(page, { ...PROVIDER, mockGrade: "ms:0,hold:2" });
+    await chooseFile(page);
+    await expect(panel(page).locator(".ym-agent__thumb img")).toBeVisible();
+    await expect.poll(() => panel(page).locator(".ym-agent__thumb img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+    const before = await referenceBoxes(page);
+    expectWhole(before);
+    expect(before.box.height).toBeCloseTo(128, 0);
+    await panel(page).getByRole("button", { name: "Grade", exact: true }).click();
+    await expect(page.getByTestId("grade-running")).toContainText("Round 2 of 6");
+    const during = await referenceBoxes(page);
+    expectWhole(during);
+    expect(during.box.height).toBeCloseTo(before.box.height, 0);
+    await panel(page).getByRole("button", { name: "Cancel (Esc)" }).click();
+    await expect(panel(page).getByText(/^Cancelled\./)).toBeVisible();
+    const after = await referenceBoxes(page);
+    expectWhole(after);
+    expect(after.box.height).toBeCloseTo(before.box.height, 0);
+  });
+
+  for (const [name, ratio] of [["tall-portrait.jpg", 9 / 16], ["square.jpg", 1]] as const) {
+    test(`shows a ${name} picture whole, letterboxed`, async ({ page }) => {
+      await emptyContainer(page, { ...PROVIDER, mockGrade: "ms:0,hold:2" });
+      await page.evaluate((file) => window.__yellowmoon!.mockApi.queueChoice("reference", `~/Pictures/${file}`), name);
+      await panel(page).getByRole("button", { name: "Choose reference…" }).click();
+      await page.getByRole("menuitem", { name: "Image file…" }).click();
+      await expect(page.getByTestId("reference-name")).toHaveText(name);
+      await expect.poll(() => panel(page).locator(".ym-agent__thumb img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+      const r = await referenceBoxes(page);
+      expectWhole(r);
+      expect(r.box.height).toBeCloseTo(128, 0);
+      // The shape is kept: the drawn picture has the picture's own ratio and uses the full height of the box.
+      expect((r.drawn.right - r.drawn.left) / (r.drawn.bottom - r.drawn.top)).toBeCloseTo(ratio, 1);
+      expect(r.drawn.bottom - r.drawn.top).toBeCloseTo(128, 0);
+    });
+  }
+});
+
 test.describe("a grade", () => {
   test("shows the state line and Cancel while it runs, the inside read only, and Esc cancels", async ({ page }) => {
     const problems = watchErrors(page);

@@ -3026,6 +3026,7 @@ html[data-glass="off"] *::after {
 /* The panel of a Reference Grade (`docs/35` §8; design/agent-grade/04 to 10): the Grade, Rounds and Nodes tabs. */
 .ym-agent__ref { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 4px; }
 .ym-agent__thumb {
+  position: relative;
   display: grid;
   place-items: center;
   height: 128px;
@@ -3035,8 +3036,8 @@ html[data-glass="off"] *::after {
   box-shadow: inset 0 0 0 1px var(--rim);
   color: var(--glass-label-secondary);
 }
-.ym-agent__thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.ym-agent__ref[data-small] .ym-agent__thumb { height: 88px; }
+/* The picture fills the box and `contain` letterboxes it: the whole picture shows, wide, square or tall, and the box keeps its height while grading. */
+.ym-agent__thumb img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .ym-agent__name { margin: 0; font-size: 13px; font-weight: 700; color: var(--glass-label); overflow-wrap: anywhere; }
 .ym-agent__row { display: flex; gap: 8px; }
 .ym-agent__row > :first-child { flex: 1 1 auto; min-width: 0; }

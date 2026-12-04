@@ -720,7 +720,7 @@ export interface MockApi extends Api {
   queueChoice(kind: "exported", answer: string | null): void;
   /**
    * The answer of the next Choose reference › Image file… panel: the path of the file, or `null` for a cancelled panel. The file's name stands in for its
-   * content: `damaged`, `tiny` and `empty` in it raise the errors of `docs/34` §9.3, `bars`, `profile` and `grey` add its notes, and a name that ends in
+   * content: `damaged`, `tiny` and `empty` in it raise the errors of `docs/34` §9.3, `bars`, `profile` and `grey` add its notes, and `tall` or `portrait` in it gives a 9:16 picture and `square` a 1:1 one, and a name that ends in
    * `.heic` (or another format the core does not read) is not supported. Without an answer the panel chooses `~/Pictures/harbour-dusk.jpg`.
    */
   queueChoice(kind: "reference", answer: string | null): void;

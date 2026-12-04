@@ -71,7 +71,7 @@ export function GradeTab({ store, photoId, node, item, onShowNodes }: GradeTabPr
   return (
     <>
       <Card title={say("ref.title")}>
-        <div className="ym-agent__ref" data-small={grading || undefined}>
+        <div className="ym-agent__ref">
           <div className="ym-agent__thumb" data-empty={info ? undefined : ""}>
             {info ? <img src={info.thumbnail} alt="" draggable={false} /> : <ImagesIcon aria-hidden="true" />}
           </div>
