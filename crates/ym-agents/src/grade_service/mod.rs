@@ -5,7 +5,7 @@
 //!
 //! 1. **Prepare**: the before picture (the photo with this container bypassed, at 768 px), the reference, the elements of both.
 //! 2. **The structure pass** (round 0): the brief, the catalogue, the tables, the two pictures and the container's current inner
-//!    graph go to the person's program through a [`GradeRunner`](crate::grade::GradeRunner); the answer is the first inner graph.
+//!    graph go to the person's program through a [`GradeRunner`]; the answer is the first inner graph.
 //! 3. **Rounds 1 to 6**: every answer is validated (it parses, matches the answer's form, passes the core's checks for an inner graph
 //!    with this machine's availability, and renders), measured, and sent back with its render, its mask pictures, the crops of the
 //!    people, the tables and the history. A bad answer is asked again once in the same round with the problems in plain words.

@@ -21,6 +21,8 @@
 //! hook `YELLOWMOON_TEST_AUTO_PROVIDERS`. The two test doubles, `ym-fake-claude` and `ym-fake-agy`, are
 //! binaries of this crate; they are not part of any shipped build.
 
+// rustdoc walks auto traits through wgpu/naga types that `ym-core` exposes; the default limit of 128 overflows (E0275).
+#![recursion_limit = "256"]
 #![warn(missing_docs)]
 
 /// Declares the internal modules: private normally, public (and hidden from the documentation) with the
