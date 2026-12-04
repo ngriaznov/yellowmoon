@@ -9,14 +9,32 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.5-beta.3] - 2026-12-04
+
+A third pre-release (a beta) of 0.2.5 for testing. It replaces the Reference Grade of 0.2.5-beta.2 with a new one that your own coding program builds for you, and it has everything else of 0.2.5-beta.2. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.18.0 (0.2.5-beta.2 had 0.17.0): a photo without a Reference Grade node comes out with the same pixels as in 0.2.5-beta.2.
+
 ### Added
 
-- The core of the new **Reference Grade**: a node that holds a graph of its own. It renders exactly as the same nodes placed in the photo by hand, has a Strength from 0 to 100 %, and is saved in presets and albums whole. **More › Ungroup nodes** turns it into ordinary nodes without changing the picture by a bit. Every node can now carry a short **note** (up to 240 characters) that shows nothing in the picture. The pipeline version is 0.18.0. The node has no panel yet.
+- **Reference Grade, built by Claude Code or Antigravity.** **Add node › Reference Grade** matches your photo to a picture you like. You choose the reference picture, press **Grade**, and the program you already use (Claude Code or Antigravity) builds the grade over a few rounds. Each round looks at your photo and the reference, and adjusts the nodes. The panel shows the rounds as they happen.
+  - **Grade** starts a grade and **Cancel** (or Esc) stops it; your photo keeps the best round so far. **Grade again** carries on from the current nodes, and **Start over** begins from nothing. The **Rounds** tab lists every round with a small picture and a line on what changed, and **Use this round** goes back to one. The **Nodes** tab lists what was made.
+  - The first time you grade with a program, Yellowmoon says what will be sent to it (the reference picture, small copies of your photo as it is graded, pictures of its masks and measurements, up to seven times per grade) and asks you to agree. You agree once for each program. The program makes its own connection with your own sign-in; Yellowmoon itself makes none.
+  - **Strength** (0 to 100 %) scales the whole grade without grading again.
+- **The node holds ordinary nodes.** Open it (double-click, or Enter on a selected node) to see and change what was made: every node inside works like one in your photo, and the tools (histogram, chroma and the rest) work inside it too. Every node can carry a short **note** (up to 240 characters) that shows nothing in the picture; the grade leaves a note on each node to say why it is there. **More › Ungroup nodes** turns the node into ordinary nodes in your photo, without changing the picture by a bit. The node is saved in presets and albums whole.
+- **`ym grade`.** `ym grade <photo> --reference <picture>` runs a grade from the command line with the same core as the app, and writes the settings (`--out-settings`) or a report (`--json`). It prints a line for each round, and Ctrl-C stops it and keeps the best round so far. See `docs/10`.
 
 ### Removed
 
-- The numeric **Reference Grade** of the 0.2.5 betas: the node with a fit, two hue curves and a grade for each of seven parts of the photo, its **Reference**, **Hue** and **Elements** tabs, the **Add node › Reference Grade** entry and `ym render --reference` (with `--reference-strength`, `--no-skin-protection` and `--reference-node`). A new Reference Grade, built by a coding agent you already use, replaces it in a later version (`docs/35`). The segmenter that finds the sky, the foliage and the rest stays, and so does the way to choose a reference picture.
-- A photo, album, preset or settings file made with the betas' Reference Grade still opens: the node is taken out, the photo renders as if it were bypassed, and the app (or `ym`, as a warning) says "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+- The numeric **Reference Grade** of 0.2.5-beta.2: the node with a fit, two hue curves and a grade for each of seven parts of the photo, its **Reference**, **Hue** and **Elements** tabs, and `ym render --reference` (with `--reference-strength`, `--no-skin-protection` and `--reference-node`). The new Reference Grade above replaces it. The segmenter that finds the sky, the foliage and the rest stays.
+- A photo, album, preset or settings file made with the old Reference Grade still opens: the node is taken out, the photo renders as if it were bypassed, and the app (or `ym`, as a warning) says "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+
+### Known limits
+
+- Grading needs Claude Code or Antigravity installed on this computer and signed in. Without one, Add node › Reference Grade is off and says where to choose one (Preferences › Auto grading).
+- Yellowmoon itself makes no connection. The program you choose does, under your own account and its own terms, and it can be slow or refuse a request.
+- Two grades of the same photo and reference come out different. The rounds depend on what the program answers, so the result differs between runs; a finished grade is saved exactly as it is, and it renders the same every time.
+- A grade matches the look of the whole picture. A vignette, or a look that differs between the two halves of the frame, may not be copied.
+- Reference Grade has not been checked on a Mac yet, and the graphics card path of the nodes inside it has not run on a Mac GPU.
+- The known limits of 0.2.4 still apply (see its section below).
 
 ## [0.2.5-beta.2] - 2026-11-28
 
