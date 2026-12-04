@@ -723,6 +723,13 @@ impl Core {
         self.session.read_auto_availability();
     }
 
+    /// Waits until the program of `provider` is not being checked, or `timeout` has passed, whatever provider Auto has chosen (the
+    /// Reference Grade uses its own program, `docs/35` section 7), then reads the availability again.
+    pub fn settle_provider(&self, provider: crate::auto_provider::AutoProvider, timeout: Duration) {
+        self.advisors.settle_provider(provider, timeout);
+        self.session.read_auto_availability();
+    }
+
     // --- Lens -------------------------------------------------------------------------------
 
     /// `lens_list`: the seven lenses of `data/lenses` in menu order, with what the Lens card shows

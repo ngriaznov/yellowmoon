@@ -224,6 +224,13 @@ impl Core {
         ))
     }
 
+    /// The node's held reference itself, for the grade service (`docs/35` section 5.1): its pictures are read, never kept anywhere
+    /// else. `None` when the node holds none.
+    #[must_use]
+    pub fn reference_held(&self, photo: PhotoId, node: u32) -> Option<Arc<HeldReference>> {
+        self.references.get(photo, node)
+    }
+
     /// What the card shows of the node's held reference, when it has one.
     #[must_use]
     pub fn reference_info(&self, photo: PhotoId, node: u32) -> Option<ReferenceInfo> {

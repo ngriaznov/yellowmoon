@@ -7,6 +7,9 @@
 //! crate opens no network connection, uses no HTTP client (`tests/no_network.rs` checks its
 //! dependency tree) and never touches the person's credentials (hard rule 7).
 //!
+//! `grade_service` is the loop of Reference Grade (`docs/35` section 5) that the app and `ym grade` both run: stages, validation and
+//! the repair try, the revert rule, the caps, cancel, the rounds of the session.
+//!
 //! `grade` is the round request of Reference Grade (`docs/35` section 7): one stateless grading round with many
 //! pictures, over the same runner, and apart from the breaker.
 //!
@@ -39,6 +42,7 @@ internal_modules!(
 );
 
 pub mod grade;
+pub mod grade_service;
 mod system;
 #[cfg(feature = "test-support")]
 pub mod testing;

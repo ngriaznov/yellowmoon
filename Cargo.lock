@@ -11286,7 +11286,10 @@ dependencies = [
  "which 8.0.6",
  "windows",
  "ym-agents",
+ "ym-color",
  "ym-core",
+ "ym-gpu",
+ "ym-raw",
  "zune-jpeg",
 ]
 

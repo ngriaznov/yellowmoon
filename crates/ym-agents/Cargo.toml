@@ -15,6 +15,8 @@ test-support = []
 
 [dependencies]
 ym-core.workspace = true
+ym-color.workspace = true
+ym-gpu.workspace = true
 # Finding the programs: PATH and PATHEXT (MIT).
 which.workspace = true
 # Starting them: a process group on Unix (a session of its own for the login-shell lookup, `process-session`), a job
@@ -45,5 +47,6 @@ zune-jpeg = "0.5"
 windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+ym-raw = { workspace = true, features = ["testgen"] }
 # Turns `test-support` on for this crate's own integration tests, so a plain `cargo test -p ym-agents` runs them.
 ym-agents = { workspace = true, features = ["test-support"] }
