@@ -331,6 +331,46 @@ impl PhotoSource {
         self.raw.meta.orientation
     }
 
+    /// The id the render plans node `node` under, or inner node `inner` of the Reference Grade container `node` (`docs/35`
+    /// section 3.3, AG-05b): without `inner`, `node` itself; with it, the plan id made from the path
+    /// ([`NodeGraph::plan_id`]), which the tools that name a node read the node's input, masks and settings by. `settings` here are
+    /// the inlined ones, so every tool that takes a node of a [`PhotoSource`] takes the plan id.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Color`] with a plain sentence when `inner` names no node of the container, or the container inlined nothing
+    /// (bypassed, or empty).
+    pub fn plan_node(&self, node: u32, inner: Option<u32>) -> Result<u32, RenderError> {
+        match inner {
+            None => Ok(node),
+            Some(i) => self.settings.nodes.plan_id(node, Some(i)).ok_or_else(|| {
+                RenderError::Color("That node is not inside this Reference Grade.".to_owned())
+            }),
+        }
+    }
+
+    /// [`PhotoSource::plan_node`] for the `at` of the tools that read a signal (`histogram`, `chroma_scatter`, `sample_chroma`):
+    /// `None` is Main's, a node is a corrector; `inner` goes with a corrector, the container.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Color`] as [`PhotoSource::plan_node`], and for an `inner` beside the Input, the Output or Main's none.
+    pub fn plan_at(
+        &self,
+        at: Option<NodeId>,
+        inner: Option<u32>,
+    ) -> Result<Option<NodeId>, RenderError> {
+        match (at, inner) {
+            (at, None) => Ok(at),
+            (Some(NodeId::Corrector(container)), Some(_)) => {
+                Ok(Some(NodeId::Corrector(self.plan_node(container, inner)?)))
+            }
+            (_, Some(_)) => Err(RenderError::Color(
+                "That node is not inside this Reference Grade.".to_owned(),
+            )),
+        }
+    }
+
     /// The Pick white sample to give the chain: the one that belongs to the current `white_pick`.
     #[must_use]
     pub fn picked_white(&self) -> Option<Vec3> {

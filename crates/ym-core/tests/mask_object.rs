@@ -642,7 +642,7 @@ fn the_core_offers_object_asks_for_the_features_when_the_row_appears_and_a_find_
     let before = core.session.settings(id).expect("settings").settings;
     // A click waits for it and answers the row's new points; the settings are the person's to change, not the find's.
     let found = core
-        .mask_find(id, 1, 0, point(0.45, 0.5, true), &CancelToken::new())
+        .mask_find(id, 1, None, 0, point(0.45, 0.5, true), &CancelToken::new())
         .expect("answer");
     assert!(matches!(found, MaskFound::Found { ref points, .. } if points == &[(0.45, 0.5, true)]));
     assert_eq!(
@@ -659,6 +659,7 @@ fn the_core_offers_object_asks_for_the_features_when_the_row_appears_and_a_find_
         .mask_find(
             id,
             1,
+            None,
             0,
             ObjectPrompt::Box {
                 x0: 0.5,

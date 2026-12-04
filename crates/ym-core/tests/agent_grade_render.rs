@@ -6,7 +6,9 @@
 //! * the grade key sees the inner graph and Strength, and nothing of `name`, `note`, `summary` or `pos`, inside or out;
 //! * every inner node has a thumbnail, by path, equal to that of the same node placed by hand, and the container's own is the
 //!   picture at its output;
-//! * the mask view of an inner node is the mask view of the same node outside a container.
+//! * the mask view of an inner node is the mask view of the same node outside a container;
+//! * the tools that name a node (the histogram, the chroma scatter, Pick colour at both taps and a Film stock tile, AG-05b) read an inner
+//!   node by its path as they read the same node outside a container, and refuse a path that names nothing.
 mod common;
 
 use common::*;
@@ -14,10 +16,10 @@ use serde_json::{Value, json};
 use ym_color::display::OutputTarget;
 use ym_core::pipeline::color::{GradeRequest, color_plan, grade_key};
 use ym_core::pipeline::{
-    FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, PhotoSource, Renderer,
-    ViewportRect, ViewportState,
+    ChromaTap, FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, PhotoSource,
+    Renderer, ViewportRect, ViewportState,
 };
-use ym_core::settings::DevelopSettings;
+use ym_core::settings::{DevelopSettings, NodeId};
 use ym_gpu::queue::CancelToken;
 
 const MODEL: &str = "ILCE-7RM4";
@@ -372,6 +374,128 @@ fn the_mask_view_of_an_inner_node_is_the_same_nodes_mask_outside_a_container() {
         frame(&r, &inside, &view_of(1, Some(1), MaskStyle::Overlay)),
         plain
     );
+}
+
+// ---- Tools that name a node (AG-05b) ----------------------------------------------------------------------------------
+
+#[test]
+fn an_inner_node_is_named_by_its_path_and_a_path_that_names_nothing_is_refused() {
+    let d = photo();
+    let base = d.source();
+    let inside = base.with_settings(with_container(0.7, json!({})));
+    // Without a path the node is itself; with one, the plan id the render gives it (the top bit, no id of the photo's graph).
+    assert_eq!(inside.plan_node(5, None).unwrap(), 5);
+    let ids: Vec<u32> = (1..=3)
+        .map(|i| inside.plan_node(2, Some(i)).expect("an inner node"))
+        .collect();
+    assert!(ids.iter().all(|id| id & 0x8000_0000 != 0));
+    assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+    assert_eq!(
+        inside.plan_at(Some(NodeId::Corrector(2)), Some(2)).unwrap(),
+        Some(NodeId::Corrector(ids[1]))
+    );
+    assert_eq!(
+        inside.plan_at(Some(NodeId::Input), None).unwrap(),
+        Some(NodeId::Input)
+    );
+    assert_eq!(inside.plan_at(None, None).unwrap(), None);
+    // No such inner node, a node that is no container, a container that inlined nothing, and a path beside the Input or Main's none.
+    let refused = "That node is not inside this Reference Grade.";
+    for result in [
+        inside.plan_node(2, Some(9)).map(|_| ()),
+        inside.plan_node(1, Some(1)).map(|_| ()),
+        inside.plan_node(7, Some(1)).map(|_| ()),
+        base.with_settings(with_container(1.0, json!({ "bypass": true })))
+            .plan_node(2, Some(1))
+            .map(|_| ()),
+        inside.plan_at(Some(NodeId::Input), Some(1)).map(|_| ()),
+        inside.plan_at(None, Some(1)).map(|_| ()),
+    ] {
+        assert_eq!(result.unwrap_err().to_string(), refused);
+    }
+}
+
+#[test]
+fn the_readings_at_an_inner_node_are_the_readings_at_the_same_node_outside_a_container() {
+    let d = photo();
+    let base = d.source();
+    let r = renderer();
+    let cancel = CancelToken::new();
+    // Strength 0.7: the Layer after the container changes nothing that comes into the inner nodes.
+    let inside = base.with_settings(with_container(0.7, json!({})));
+    let outside = base.with_settings(by_hand(Some(0.7)));
+    let state = ViewportState::new(ViewportRect::cell(300.0, 200.0, 1.0));
+    for inner in 1..=3u32 {
+        let at_in = inside
+            .plan_at(Some(NodeId::Corrector(2)), Some(inner))
+            .expect("a path");
+        let at_out = Some(NodeId::Corrector(11 + inner));
+        let what = format!("inner node {inner}");
+        assert_eq!(
+            r.histogram_at(&inside, at_in, &cancel).unwrap(),
+            r.histogram_at(&outside, at_out, &cancel).unwrap(),
+            "{what}: the histogram"
+        );
+        assert_eq!(
+            r.chroma_scatter_at(&inside, at_in, &cancel).unwrap(),
+            r.chroma_scatter_at(&outside, at_out, &cancel).unwrap(),
+            "{what}: the scatter"
+        );
+        for (tap, radius) in [
+            (ChromaTap::WarpInput, 0),
+            (ChromaTap::NodeInput, 0),
+            (ChromaTap::NodeInput, 3),
+        ] {
+            let read = |src: &PhotoSource, at| {
+                r.sample_chroma_square(src, at, tap, radius, &state, (150.0, 100.0), &cancel)
+                    .unwrap()
+                    .expect("a point of the photo")
+            };
+            assert_eq!(
+                read(&inside, at_in),
+                read(&outside, at_out),
+                "{what}: Pick colour at {tap:?} over {radius}"
+            );
+        }
+    }
+    // The readings differ from node to node, so equal answers are not the same answer asked for the wrong node.
+    let at = |inner| {
+        inside
+            .plan_at(Some(NodeId::Corrector(2)), Some(inner))
+            .unwrap()
+    };
+    assert_ne!(
+        r.histogram_at(&inside, at(1), &cancel).unwrap(),
+        r.histogram_at(&inside, at(3), &cancel).unwrap()
+    );
+}
+
+#[test]
+fn a_film_stock_tile_of_an_inner_film_node_is_the_tile_of_the_same_node_outside() {
+    let d = photo();
+    let base = d.source();
+    let r = renderer();
+    let film =
+        json!({ "kind": "film", "pos": [1.0, 0.0], "film": { "stock": "kodak_portra_400" } });
+    let with = |mut node: Value, id: u32| {
+        node["id"] = json!(id);
+        node
+    };
+    let inside = base.with_settings(settings(json!({ "nodes": {
+        "items": [ { "id": 1 }, { "id": 2, "kind": "agent_grade", "graph": { "items": [
+            { "id": "input" }, with(film.clone(), 1), { "id": "output" } ],
+            "links": [ pic(json!("input"), json!(1)), pic(json!(1), json!("output")) ] } } ],
+        "links": [ pic(json!("input"), json!(1)), pic(json!(1), json!(2)), pic(json!(2), json!("output")) ] } })));
+    let outside = base.with_settings(settings(json!({ "nodes": {
+        "items": [ { "id": 1 }, with(film, 12) ],
+        "links": [ pic(json!("input"), json!(1)), pic(json!(1), json!(12)), pic(json!(12), json!("output")) ] } })));
+    let cancel = CancelToken::new();
+    for stock in ["kodak_portra_400", "fujifilm_velvia_100"] {
+        let node = inside.plan_node(2, Some(1)).expect("the film node");
+        let tile = ym_core::film_tiles::film_tile_png(&r, &inside, node, stock, &cancel).unwrap();
+        let hand = ym_core::film_tiles::film_tile_png(&r, &outside, 12, stock, &cancel).unwrap();
+        assert_eq!(tile, hand, "{stock}");
+    }
 }
 
 // ---- Ungroup ----------------------------------------------------------------------------------------------------------

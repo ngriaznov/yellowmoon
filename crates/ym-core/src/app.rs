@@ -953,8 +953,9 @@ impl Core {
         crate::settings::mask_unavailable_with(self.renderer.mask_support())
     }
 
-    /// `mask_find(photo_id, node, mask, prompt)` (`docs/23` section 9): what the row would become with the click or the box,
-    /// or that nothing was found there. It changes no settings. See [`Renderer::mask_find`].
+    /// `mask_find(photo_id, node, inner, mask, prompt)` (`docs/23` section 9): what the row would become with the click or the box,
+    /// or that nothing was found there; with `inner`, `node` is a Reference Grade container and the row is that of its inner node.
+    /// It changes no settings. See [`Renderer::mask_find`].
     ///
     /// # Errors
     ///
@@ -964,11 +965,14 @@ impl Core {
         &self,
         id: PhotoId,
         node: u32,
+        inner: Option<u32>,
         mask: usize,
         prompt: crate::pipeline::ObjectPrompt,
         cancel: &ym_gpu::queue::CancelToken,
     ) -> Result<crate::pipeline::MaskFound, CoreError> {
         let src = crate::pipeline::PhotoSource::from_session(&self.session, id)?;
+        // A node inside a Reference Grade container is read by its plan id (`PhotoSource::plan_node`, `docs/35` section 3.3).
+        let node = src.plan_node(node, inner)?;
         Ok(self.renderer.mask_find(&src, node, mask, prompt, cancel)?)
     }
 

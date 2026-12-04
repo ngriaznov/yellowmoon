@@ -413,7 +413,7 @@ fn closing_the_session_cancels_its_queued_renders_and_forgets_what_they_cached()
             let (id, look) = (*id, look.clone());
             [
                 std::thread::spawn(move || a.look_thumbnail(id, &look).map(|png| png.len())),
-                std::thread::spawn(move || b.histogram(id, None).map(|_| 0)),
+                std::thread::spawn(move || b.histogram(id, None, None).map(|_| 0)),
             ]
         })
         .collect();
@@ -1141,14 +1141,14 @@ fn the_panel_signals_read_the_picture_after_a_mixer_and_into_a_splitter() {
     .expect("patch");
     h.api.update_settings(id, &patch).expect("update");
     let at = |n: u32| wire_node(Core::Corrector(n));
-    let two = h.api.histogram(id, at(2)).expect("histogram");
+    let two = h.api.histogram(id, at(2), None).expect("histogram");
     // A Layer of one input is that input's picture; a Splitter reads the picture on the link into it.
-    assert_eq!(h.api.histogram(id, at(3)).expect("histogram"), two);
-    assert_eq!(h.api.histogram(id, at(4)).expect("histogram"), two);
-    assert_ne!(two, h.api.histogram(id, None).expect("histogram"));
+    assert_eq!(h.api.histogram(id, at(3), None).expect("histogram"), two);
+    assert_eq!(h.api.histogram(id, at(4), None).expect("histogram"), two);
+    assert_ne!(two, h.api.histogram(id, None, None).expect("histogram"));
     assert_eq!(
-        h.api.chroma_scatter(id, at(3)).expect("scatter"),
-        h.api.chroma_scatter(id, at(2)).expect("scatter")
+        h.api.chroma_scatter(id, at(3), None).expect("scatter"),
+        h.api.chroma_scatter(id, at(2), None).expect("scatter")
     );
     assert_eq!(
         h.api
@@ -1354,7 +1354,7 @@ fn rerun_histogram_and_look_thumbnails() {
         "Re-run sets exposure back to Auto"
     );
 
-    let histogram = h.api.histogram(id, None).expect("histogram");
+    let histogram = h.api.histogram(id, None, None).expect("histogram");
     for channel in [&histogram.red, &histogram.green, &histogram.blue] {
         assert_eq!(channel.len(), 64);
     }
@@ -1861,7 +1861,7 @@ fn choosing_photos_while_everything_else_changes_never_stalls_the_viewport() {
                         _ => {
                             // The readout and the pick race with all of it; either answer is fine.
                             let _ = api.sample_pixel(40.0, 30.0);
-                            let _ = api.histogram(photo, None);
+                            let _ = api.histogram(photo, None, None);
                         }
                     }
                 }
@@ -2059,26 +2059,26 @@ fn the_panel_signals_take_a_node_across_the_bridge() {
     let id = h.first();
     h.rect(300.0, 300.0);
     assert!(h.api.viewport().wait_idle(WAIT));
-    let main = h.api.histogram(id, None).expect("histogram");
-    let dots = h.api.chroma_scatter(id, None).expect("scatter");
+    let main = h.api.histogram(id, None, None).expect("histogram");
+    let dots = h.api.chroma_scatter(id, None, None).expect("scatter");
     // Left out, or Main, is what it was before nodes.
-    assert_eq!(h.api.histogram(id, None).expect("histogram"), main);
+    assert_eq!(h.api.histogram(id, None, None).expect("histogram"), main);
     assert_eq!(
         h.api
-            .histogram(id, wire_node(Core::MAIN))
+            .histogram(id, wire_node(Core::MAIN), None)
             .expect("histogram"),
         main
     );
-    assert_eq!(h.api.chroma_scatter(id, None).expect("scatter"), dots);
+    assert_eq!(h.api.chroma_scatter(id, None, None).expect("scatter"), dots);
     // A node the photo does not have, and the Output, are refused in words.
     let missing = h
         .api
-        .histogram(id, wire_node(Core::Corrector(2)))
+        .histogram(id, wire_node(Core::Corrector(2)), None)
         .expect_err("no node 2");
     assert_eq!(missing.message, "This photo has no node 2.");
     let output = h
         .api
-        .chroma_scatter(id, wire_node(Core::Output))
+        .chroma_scatter(id, wire_node(Core::Output), None)
         .expect_err("the output");
     assert_eq!(output.message, "The output has no picture to read here.");
     assert!(
@@ -2091,21 +2091,21 @@ fn the_panel_signals_take_a_node_across_the_bridge() {
     h.api
         .update_settings(id, &three_node_patch())
         .expect("update");
-    assert_eq!(h.api.histogram(id, None).expect("histogram"), main);
+    assert_eq!(h.api.histogram(id, None, None).expect("histogram"), main);
     let two = h
         .api
-        .histogram(id, wire_node(Core::Corrector(2)))
+        .histogram(id, wire_node(Core::Corrector(2)), None)
         .expect("histogram");
     let three = h
         .api
-        .histogram(id, wire_node(Core::Corrector(3)))
+        .histogram(id, wire_node(Core::Corrector(3)), None)
         .expect("histogram");
     assert_ne!(two, main);
     assert_ne!(three, two);
-    assert!(h.api.histogram(id, wire_node(Core::Input)).is_ok());
+    assert!(h.api.histogram(id, wire_node(Core::Input), None).is_ok());
     assert_eq!(
         h.api
-            .chroma_scatter(id, wire_node(Core::Corrector(3)))
+            .chroma_scatter(id, wire_node(Core::Corrector(3)), None)
             .expect("scatter")
             .points
             .len()
@@ -2228,16 +2228,19 @@ fn pick_colour_and_the_chroma_scatter_cross_the_bridge() {
     let last = opened.photos.last().expect("photos").id;
     let early = h
         .api
-        .chroma_scatter(last, None)
+        .chroma_scatter(last, None, None)
         .expect("no error while developing");
     assert!(early.points.len().is_multiple_of(2));
     h.develop();
     let id = h.first();
-    let scatter = h.api.chroma_scatter(id, None).expect("scatter");
+    let scatter = h.api.chroma_scatter(id, None, None).expect("scatter");
     assert!(!scatter.points.is_empty() && scatter.points.len() <= 2 * 2048);
     assert_eq!(scatter.points.len() % 2, 0);
-    assert_eq!(h.api.chroma_scatter(id, None).expect("scatter"), scatter);
-    assert!(h.api.chroma_scatter(PhotoId(9999), None).is_err());
+    assert_eq!(
+        h.api.chroma_scatter(id, None, None).expect("scatter"),
+        scatter
+    );
+    assert!(h.api.chroma_scatter(PhotoId(9999), None, None).is_err());
     // Pick colour: the photo's chroma under the pointer, `null` on the paper and for a point that
     // is not a number.
     h.rect(300.0, 300.0);
@@ -2268,39 +2271,39 @@ fn pick_colour_and_the_chroma_scatter_cross_the_bridge() {
     // `null` and a huge radius is held to the core's limit instead of failing.
     assert_eq!(
         h.api
-            .sample_chroma_radius(150.0, 150.0, None, None, 0.0)
+            .sample_chroma_radius(150.0, 150.0, None, None, None, 0.0)
             .expect("radius 0"),
         Some(inside)
     );
     for odd in [f64::NAN, -3.0, f64::NEG_INFINITY] {
         assert_eq!(
             h.api
-                .sample_chroma_radius(150.0, 150.0, None, None, odd)
+                .sample_chroma_radius(150.0, 150.0, None, None, None, odd)
                 .expect("odd radius"),
             Some(inside)
         );
     }
     let square = h
         .api
-        .sample_chroma_radius(150.0, 150.0, None, None, 3.0)
+        .sample_chroma_radius(150.0, 150.0, None, None, None, 3.0)
         .expect("radius 3")
         .expect("a point of the photo");
     assert!(square.a.0.is_finite() && square.b.0.is_finite() && square.tone.0.is_finite());
     assert_eq!(
         h.api
-            .sample_chroma_radius(150.0, 150.0, None, None, 3.0)
+            .sample_chroma_radius(150.0, 150.0, None, None, None, 3.0)
             .expect("radius 3"),
         Some(square)
     );
     assert_eq!(
         h.api
-            .sample_chroma_radius(150.0, 5.0, None, None, 3.0)
+            .sample_chroma_radius(150.0, 5.0, None, None, None, 3.0)
             .expect("paper"),
         None
     );
     assert!(
         h.api
-            .sample_chroma_radius(150.0, 150.0, None, None, 1.0e9)
+            .sample_chroma_radius(150.0, 150.0, None, None, None, 1.0e9)
             .expect("a huge radius")
             .is_some()
     );
@@ -4474,7 +4477,7 @@ fn real_files_open_draw_and_answer_the_readouts() {
         let centre = h.api.sample_pixel(360.0, 240.0).expect("a pixel");
         assert!(u16::from(centre.r) + u16::from(centre.g) + u16::from(centre.b) > 0);
         h.api
-            .histogram(photo.id, None)
+            .histogram(photo.id, None, None)
             .unwrap_or_else(|e| panic!("{}: {e}", photo.file_name));
         h.api
             .look_thumbnail(photo.id, &LookId("builtin:neutral".to_owned()))
@@ -5376,7 +5379,7 @@ fn core_types_convert_without_loss() {
     assert_same(
         "histogram",
         &histogram,
-        &h.api.histogram(id, None).expect("histogram"),
+        &h.api.histogram(id, None, None).expect("histogram"),
     );
     let scatter = core
         .renderer
@@ -5385,7 +5388,7 @@ fn core_types_convert_without_loss() {
     assert_same(
         "chroma_scatter",
         &scatter,
-        &h.api.chroma_scatter(id, None).expect("scatter"),
+        &h.api.chroma_scatter(id, None, None).expect("scatter"),
     );
     let sample = ym_core::pipeline::ChromaSample {
         a: 0.125,
@@ -5663,7 +5666,7 @@ fn mask_find_refuses_what_is_not_an_object_row_with_the_scope_mask_and_a_plain_s
     };
     let err = h
         .api
-        .mask_find(id, 1, 0, click)
+        .mask_find(id, 1, None, 0, click)
         .expect_err("a Radial is not an Object row");
     assert_eq!(err.scope, ErrorScope::Mask);
     // Where the weights are the model says what is wrong with the request; where they are not, that there is no model.
@@ -5676,7 +5679,10 @@ fn mask_find_refuses_what_is_not_an_object_row_with_the_scope_mask_and_a_plain_s
         }
     );
     // A row that is not there is the same refusal.
-    let err = h.api.mask_find(id, 1, 7, click).expect_err("no such row");
+    let err = h
+        .api
+        .mask_find(id, 1, None, 7, click)
+        .expect_err("no such row");
     assert_eq!(err.scope, ErrorScope::Mask);
 }
 
@@ -5712,13 +5718,19 @@ fn mask_find_reaches_an_object_row_on_a_colour_uniform_node_and_a_blur_node() {
     };
     for node in [2, 3] {
         if object_weights() {
-            let found = h.api.mask_find(id, node, 0, click).expect("an answer");
+            let found = h
+                .api
+                .mask_find(id, node, None, 0, click)
+                .expect("an answer");
             assert!(
                 matches!(found, MaskFindResult::Found { .. }),
                 "node {node}: {found:?}"
             );
         } else {
-            let err = h.api.mask_find(id, node, 0, click).expect_err("no model");
+            let err = h
+                .api
+                .mask_find(id, node, None, 0, click)
+                .expect_err("no model");
             assert_eq!(err.scope, ErrorScope::Mask);
             assert_eq!(
                 err.message,
@@ -5727,7 +5739,7 @@ fn mask_find_reaches_an_object_row_on_a_colour_uniform_node_and_a_blur_node() {
         }
     }
     // A node that has no row 5 is still the refusal.
-    assert!(h.api.mask_find(id, 2, 5, click).is_err());
+    assert!(h.api.mask_find(id, 2, None, 5, click).is_err());
 }
 
 /// The whole path through the shell: an Object row on the photo being looked at starts the encoder (`object_state` says so, and says when it has
@@ -5765,6 +5777,7 @@ fn mask_find_answers_in_the_shapes_of_the_wire_and_object_state_comes_as_events(
         .mask_find(
             id,
             1,
+            None,
             0,
             MaskFindPrompt::Point {
                 x: Num(0.5),
@@ -6834,7 +6847,7 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
     h.frame_of_size(300, 300);
     let after_each = |h: &Harness| {
         h.api.node_thumbnails(id);
-        h.api.histogram(id, None).expect("histogram");
+        h.api.histogram(id, None, None).expect("histogram");
         h.api.sample_pixel(150.0, 150.0).expect("pixel");
         assert!(h.api.node_thumbnailer().wait_idle(WAIT));
         settled_frame(h)
@@ -6861,6 +6874,7 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
             150.0,
             100.0,
             wire_node(Core::Corrector(2)),
+            None,
             Some(ChromaTap::NodeInput),
             3.0,
         )
@@ -6975,7 +6989,7 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
     let link = |from: serde_json::Value, to: serde_json::Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
     let ask = |h: &Harness| {
         h.api.node_thumbnails(id);
-        let _ = h.api.histogram(id, None);
+        let _ = h.api.histogram(id, None, None);
         let _ = h.api.sample_pixel(150.0, 150.0);
     };
     let shown = MaskView {
@@ -7002,6 +7016,7 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
             150.0,
             100.0,
             wire_node(Core::Corrector(2)),
+            None,
             Some(ChromaTap::NodeInput),
             3.0,
         );
@@ -7269,5 +7284,194 @@ fn ungroup_nodes_answers_with_the_patch_and_the_settings_hold_the_container_whol
         err.message.contains("is not a Reference Grade"),
         "{}",
         err.message
+    );
+}
+
+/// AG-05b (`docs/35` section 3.3): the tools that name a node (the histogram, the chroma scatter, Pick colour, a stock tile and the Object
+/// click) take an inner id beside the container's, and what they answer for the inner node is what they answer for the same node placed
+/// in the photo's graph by hand. A path that names nothing is refused with the core's sentence.
+#[test]
+fn the_tools_that_name_a_node_reach_an_inner_node_by_its_path_through_the_bridge() {
+    use crate::wire::{ChromaTap, MaskFindPrompt, MaskFindResult};
+    use ym_core::settings::NodeId as Core;
+    let h = Harness::new();
+    h.open(1);
+    h.develop();
+    let id = h.first();
+    h.rect(300.0, 300.0);
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let link = |from: serde_json::Value, to: serde_json::Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
+    let object = json!({ "kind": "object", "mode": "add", "invert": false, "enabled": true, "opacity": 1, "points": [], "box": null, "feather": 0, "grow": 0, "refine": 0.5 });
+    let warm = json!({ "kind": "corrector", "name": "Warm", "pos": [1.0, 0.0],
+        "trim": { "exposure_ev": 0.5, "temperature": 40.0 }, "masks": { "invert": false, "items": [object] } });
+    let film =
+        json!({ "kind": "film", "pos": [2.0, 0.0], "film": { "stock": "kodak_portra_400" } });
+    let patch =
+        |v: serde_json::Value| -> SettingsPatch { serde_json::from_value(v).expect("a patch") };
+    // Inside: Input -> 1 -> container 2 (a corrector and a film node) -> Output.
+    h.api
+        .update_settings(
+            id,
+            &patch(json!({
+                "nodes": { "2": { "kind": "agent_grade", "pos": [1.0, 0.0], "graph": {
+                    "nodes": { "1": warm.clone(), "2": film.clone() },
+                    "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!("output")) ] } } },
+                "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!("output")) ],
+            })),
+        )
+        .expect("a container");
+    let tap = Some(ChromaTap::NodeInput);
+    let read = |at: u32, inner: Option<u32>, stock: &str| {
+        let corrector = wire_node(Core::Corrector(at));
+        let tile = h
+            .api
+            .film_tile(id, at, inner, stock)
+            .map(|url| served(&h, &url));
+        (
+            h.api.histogram(id, corrector, inner),
+            h.api.chroma_scatter(id, corrector, inner),
+            h.api
+                .sample_chroma_radius(150.0, 120.0, corrector, inner, None, 0.0),
+            h.api
+                .sample_chroma_radius(150.0, 120.0, corrector, inner, tap, 3.0),
+            tile,
+        )
+    };
+    let inside_warm = read(2, Some(1), "kodak_ektar_100");
+    let inside_film = read(2, Some(2), "kodak_ektar_100");
+    let found_in = |inner: u32| {
+        let click = MaskFindPrompt::Point {
+            x: Num(0.5),
+            y: Num(0.5),
+            positive: true,
+        };
+        h.api.mask_find(id, 2, Some(inner), 0, click)
+    };
+    let object_in = found_in(1);
+    // Outside: the same two nodes in the photo's graph, ids 3 and 4.
+    h.api
+        .update_settings(
+            id,
+            &patch(json!({
+                "remove": [2],
+                "nodes": { "3": warm, "4": film },
+                "links": [ link(json!("input"), json!(1)), link(json!(1), json!(3)), link(json!(3), json!(4)), link(json!(4), json!("output")) ],
+            })),
+        )
+        .expect("the same nodes by hand");
+    let outside_warm = read(3, None, "kodak_ektar_100");
+    let outside_film = read(4, None, "kodak_ektar_100");
+    let object_out = h.api.mask_find(
+        id,
+        3,
+        None,
+        0,
+        MaskFindPrompt::Point {
+            x: Num(0.5),
+            y: Num(0.5),
+            positive: true,
+        },
+    );
+    // The corrector: every reading. The film node has no light or colour tab, so only its stock tile is asked for.
+    let (inside, outside) = (inside_warm, outside_warm);
+    assert_eq!(inside.0.expect("histogram"), outside.0.expect("histogram"));
+    assert_eq!(inside.1.expect("scatter"), outside.1.expect("scatter"));
+    let (a, b) = (inside.2.expect("chroma"), outside.2.expect("chroma"));
+    assert!(a.is_some(), "a point of the photo");
+    assert_eq!(a, b, "Pick colour at the warp");
+    assert_eq!(
+        inside.3.expect("chroma"),
+        outside.3.expect("chroma"),
+        "Pick colour at the node's input"
+    );
+    // A corrector has no stock: its tile is refused both ways.
+    assert!(inside.4.is_err() && outside.4.is_err());
+    assert_eq!(
+        inside_film.4.expect("a tile"),
+        outside_film.4.expect("a tile"),
+        "the stock tile"
+    );
+    // The Object click: found where there is a model, the same refusal where there is none, the same either way.
+    match (object_in, object_out) {
+        (
+            Ok(MaskFindResult::Found {
+                points: a,
+                box_: ba,
+                ..
+            }),
+            Ok(MaskFindResult::Found {
+                points: b,
+                box_: bb,
+                ..
+            }),
+        ) => {
+            assert!(object_weights());
+            assert_eq!((a, ba), (b, bb));
+        }
+        (Err(a), Err(b)) => {
+            assert!(!object_weights());
+            assert_eq!((a.scope, a.message), (b.scope, b.message));
+        }
+        (a, b) => panic!("inside {a:?} and outside {b:?} differ"),
+    }
+    // A path that names nothing: the sentence of the core, for every tool.
+    h.api
+        .update_settings(
+            id,
+            &patch(json!({
+                "nodes": { "2": { "kind": "agent_grade", "pos": [1.0, 0.0], "graph": {
+                    "nodes": { "1": { "kind": "corrector", "pos": [1.0, 0.0] } },
+                    "links": [ link(json!("input"), json!(1)), link(json!(1), json!("output")) ] } } },
+                "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!("output")) ],
+            })),
+        )
+        .expect("a container again");
+    let nowhere = "That node is not inside this Reference Grade.";
+    let at = wire_node(Core::Corrector(2));
+    assert_eq!(
+        h.api
+            .histogram(id, at, Some(9))
+            .expect_err("no node 9")
+            .message,
+        nowhere
+    );
+    assert_eq!(
+        h.api
+            .chroma_scatter(id, at, Some(9))
+            .expect_err("no node 9")
+            .message,
+        nowhere
+    );
+    assert_eq!(
+        h.api
+            .sample_chroma_radius(150.0, 120.0, at, Some(9), None, 0.0)
+            .expect_err("no node 9")
+            .message,
+        nowhere
+    );
+    assert_eq!(
+        h.api
+            .film_tile(id, 2, Some(9), "kodak_ektar_100")
+            .expect_err("no node 9")
+            .message,
+        nowhere
+    );
+    let click = MaskFindPrompt::Point {
+        x: Num(0.5),
+        y: Num(0.5),
+        positive: true,
+    };
+    let err = h
+        .api
+        .mask_find(id, 2, Some(9), 0, click)
+        .expect_err("no node 9");
+    assert_eq!(err.message, nowhere);
+    // Beside the Input there is no inside.
+    assert_eq!(
+        h.api
+            .histogram(id, wire_node(Core::Input), Some(1))
+            .expect_err("the Input")
+            .message,
+        nowhere
     );
 }

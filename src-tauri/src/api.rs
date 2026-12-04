@@ -1014,17 +1014,28 @@ impl AppApi {
     /// asked for after every frame, so it runs as a thumbnail-priority job: a viewport frame that is
     /// wanted meanwhile goes first, as it does for the Look tab's tiles.
     ///
+    /// With `inner`, `at` is a Reference Grade container and the signal is that of its inner node, at the picture that comes into
+    /// it (`docs/35` section 3.3, AG-05b); the same node placed outside a container reads the same.
+    ///
     /// # Errors
     ///
     /// [`AppError`] for an unknown or unfinished photo, a node that cannot be read and a
     /// cancelled render.
-    pub fn histogram(&self, id: PhotoId, at: Option<NodeId>) -> Result<HistogramData, AppError> {
+    pub fn histogram(
+        &self,
+        id: PhotoId,
+        at: Option<NodeId>,
+        inner: Option<u32>,
+    ) -> Result<HistogramData, AppError> {
         let id = core_id(id);
         let src = PhotoSource::from_session(&self.core.session, id).map_err(session_error)?;
+        let at = src
+            .plan_at(at.map(|n| n.0), inner)
+            .map_err(AppError::from)?;
         let histogram = self
             .core
             .renderer
-            .spawn_histogram_at(src, at.map(|n| n.0))
+            .spawn_histogram_at(src, at)
             .wait()
             .map_err(job_error)?
             .map_err(AppError::from)?;
@@ -1041,11 +1052,12 @@ impl AppApi {
     /// # Errors
     ///
     /// [`AppError`] for an unknown or failed photo, a node that cannot be read and a cancelled
-    /// render.
+    /// render. `inner` as for [`AppApi::histogram`].
     pub fn chroma_scatter(
         &self,
         id: PhotoId,
         at: Option<NodeId>,
+        inner: Option<u32>,
     ) -> Result<ChromaScatter, AppError> {
         let id = core_id(id);
         let src = match PhotoSource::from_session(&self.core.session, id) {
@@ -1053,10 +1065,13 @@ impl AppApi {
             Err(SessionError::NotReady(_)) => return Ok(ChromaScatter { points: Vec::new() }),
             Err(e) => return Err(session_error(e)),
         };
+        let at = src
+            .plan_at(at.map(|n| n.0), inner)
+            .map_err(AppError::from)?;
         let scatter = self
             .core
             .renderer
-            .spawn_chroma_scatter_at(src, at.map(|n| n.0))
+            .spawn_chroma_scatter_at(src, at)
             .wait()
             .map_err(job_error)?
             .map_err(AppError::from)?;
@@ -1198,7 +1213,7 @@ impl AppApi {
         at: Option<NodeId>,
         tap: Option<ChromaTap>,
     ) -> Result<Option<ChromaSample>, AppError> {
-        self.sample_chroma_radius(x, y, at, tap, 0.0)
+        self.sample_chroma_radius(x, y, at, None, tap, 0.0)
     }
 
     /// `sample_chroma` (test-only) with the optional `radius_px`: the colour is the mean of the square of `2 * radius_px + 1`
@@ -1212,12 +1227,17 @@ impl AppApi {
         x: f64,
         y: f64,
         at: Option<NodeId>,
+        inner: Option<u32>,
         tap: Option<ChromaTap>,
         radius_px: f64,
     ) -> Result<Option<ChromaSample>, AppError> {
         let (photo, state) = self.viewport.snapshot_synced();
         let Some(photo) = photo else { return Ok(None) };
         let src = PhotoSource::from_session(&self.core.session, photo).map_err(session_error)?;
+        // `inner` names a node inside the Reference Grade `at`: read by its plan id, at the picture that comes into it (`docs/35` 3.3).
+        let at = src
+            .plan_at(at.map(|n| n.0), inner)
+            .map_err(AppError::from)?;
         let tap = match tap {
             None | Some(ChromaTap::WarpInput) => ym_core::pipeline::ChromaTap::WarpInput,
             Some(ChromaTap::NodeInput) => ym_core::pipeline::ChromaTap::NodeInput,
@@ -1227,7 +1247,7 @@ impl AppApi {
             .renderer
             .sample_chroma_square(
                 &src,
-                at.map(|n| n.0),
+                at,
                 tap,
                 // A radius that is not a number or is negative reads one pixel; the core holds a large one to its limit.
                 if radius_px.is_finite() && radius_px > 0.0 {
@@ -1301,6 +1321,7 @@ impl AppApi {
         &self,
         photo: PhotoId,
         node: u32,
+        inner: Option<u32>,
         mask: u32,
         prompt: MaskFindPrompt,
     ) -> Result<MaskFindResult, AppError> {
@@ -1322,6 +1343,7 @@ impl AppApi {
             .mask_find(
                 core_id(photo),
                 node,
+                inner,
                 mask as usize,
                 prompt,
                 &CancelToken::new(),
@@ -1636,9 +1658,17 @@ impl AppApi {
     /// # Errors
     ///
     /// [`AppError`] with scope `render` for a node the photo does not have, a stock that is not offered, or a cancelled render.
-    pub fn film_tile(&self, photo: PhotoId, node: u32, stock: &str) -> Result<String, AppError> {
+    pub fn film_tile(
+        &self,
+        photo: PhotoId,
+        node: u32,
+        inner: Option<u32>,
+        stock: &str,
+    ) -> Result<String, AppError> {
         let src =
             PhotoSource::from_session(&self.core.session, core_id(photo)).map_err(session_error)?;
+        // A Film node inside a Reference Grade container is the node by its plan id (`docs/35` section 3.3).
+        let node = src.plan_node(node, inner).map_err(AppError::from)?;
         let png =
             ym_core::film_tiles::spawn_film_tile(&self.core.renderer, src, node, stock.to_owned())
                 .wait()
