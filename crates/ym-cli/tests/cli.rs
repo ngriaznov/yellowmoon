@@ -64,7 +64,9 @@ fn help(args: &[&str]) -> String {
 #[test]
 fn help_lists_every_top_level_command() {
     let stdout = help(&[]);
-    for command in ["render", "info", "looks", "presets", "lenses", "doctor"] {
+    for command in [
+        "render", "info", "grade", "looks", "presets", "lenses", "doctor",
+    ] {
         assert!(stdout.contains(command), "{command}:\n{stdout}");
     }
     assert!(stdout.contains("Exit codes:"), "{stdout}");
@@ -75,6 +77,7 @@ fn help_snapshots_of_every_command() {
     insta::assert_snapshot!("help_ym", help(&[]));
     insta::assert_snapshot!("help_render", help(&["render"]));
     insta::assert_snapshot!("help_info", help(&["info"]));
+    insta::assert_snapshot!("help_grade", help(&["grade"]));
     insta::assert_snapshot!("help_doctor", help(&["doctor"]));
     insta::assert_snapshot!("help_looks", help(&["looks"]));
     insta::assert_snapshot!("help_looks_list", help(&["looks", "list"]));

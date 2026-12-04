@@ -11,6 +11,7 @@ mod develop;
 mod doctor;
 mod exit;
 mod film_cmd;
+mod grade;
 mod info;
 mod inputs;
 mod lenses_cmd;
@@ -85,12 +86,14 @@ fn run(cli: Cli) -> u8 {
     let json = match &cli.command {
         Command::Render(args) => args.json,
         Command::Info(args) => args.json,
+        Command::Grade(args) => args.json,
         _ => false,
     };
     let mut console = Console::new(cli.quiet, cli.verbose, json);
     match cli.command {
         Command::Render(args) => render::run(&args, &mut console),
         Command::Info(args) => info::run(&args, &mut console),
+        Command::Grade(args) => grade::run(&args, &mut console),
         Command::Looks(command) => looks_cmd::run(&command, &mut console),
         Command::Presets(command) => presets_cmd::run(&command, &mut console),
         Command::Film(command) => film_cmd::run(&command, &mut console),

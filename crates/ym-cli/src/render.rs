@@ -420,7 +420,7 @@ impl Stdout {
 }
 
 /// What `--require-gpu` (or `YELLOWMOON_GPU=require`) says when no device opens.
-fn no_gpu_message(choice: &PolicyChoice, reason: &str) -> String {
+pub(crate) fn no_gpu_message(choice: &PolicyChoice, reason: &str) -> String {
     let asked = match choice.source {
         PolicySource::Flag(flag) => format!("{} was given", flag.text()),
         PolicySource::Environment | PolicySource::Default => {
@@ -432,7 +432,7 @@ fn no_gpu_message(choice: &PolicyChoice, reason: &str) -> String {
 
 /// What is said about the graphics device once it is open: the adapter and the stages on a line of
 /// detail, a software adapter that `Auto` left alone, and a warning when none was found.
-fn report_gpu(console: &mut Console, slot: &GpuSlot) {
+pub(crate) fn report_gpu(console: &mut Console, slot: &GpuSlot) {
     let adapter = slot.adapter().map(gpu_line).unwrap_or_default();
     match slot.outcome() {
         GpuOutcome::Using => console.detail(&format!("GPU: {adapter}; stages: {}", slot.stages())),
@@ -460,7 +460,49 @@ const fn device_name(device: ComputeDevice) -> &'static str {
     }
 }
 
-fn read_settings_text(path: &Path) -> Result<String, Failure> {
+/// Reads and checks the `--settings` file (`-` is stdin), and says on `console` what reading it changed: a Reference Grade
+/// node of the 0.2.5 test versions that was removed (`docs/35` section 12) and the values that were out of range. `ym render`
+/// and `ym grade` read the file the same way.
+///
+/// # Errors
+///
+/// A usage failure (exit code 2) when the file cannot be read or used.
+pub(crate) fn load_settings_file(
+    path: &Path,
+    default_look: &LookId,
+    console: &mut Console,
+) -> Result<SettingsFile, Failure> {
+    let LoadedSettings {
+        file,
+        clamped,
+        removed_reference_grade,
+    } = SettingsFile::parse(&read_settings_text(path)?, default_look).map_err(Failure::usage)?;
+    // A Reference Grade node of the 0.2.5 test versions is read away; the person is told (`docs/35` section 12).
+    for entry in removed_reference_grade {
+        console.warn(&if entry.is_empty() {
+            ym_core::settings::REMOVED_REFERENCE_GRADE_NOTICE.to_owned()
+        } else {
+            format!(
+                "{entry}: {}",
+                ym_core::settings::REMOVED_REFERENCE_GRADE_NOTICE
+            )
+        });
+    }
+    for (entry, fields) in clamped {
+        let whom = if entry.is_empty() {
+            "The settings file".to_owned()
+        } else {
+            format!("The settings for {entry}")
+        };
+        console.warn(&format!(
+            "{whom} had out-of-range values for {}; they were limited to their range.",
+            fields.join(", ")
+        ));
+    }
+    Ok(file)
+}
+
+pub(crate) fn read_settings_text(path: &Path) -> Result<String, Failure> {
     if path.as_os_str() == "-" {
         let mut text = String::new();
         io::Read::read_to_string(&mut io::stdin().lock(), &mut text)
@@ -545,6 +587,7 @@ fn run_checked(args: &RenderArgs, console: &mut Console) -> Result<u8, Failure> 
         forced_profile: args.profile.clone(),
         auto: Some(choice),
         auto_instructions,
+        grade_program: None,
     })?;
     let core = &rt.core;
     for notice in rt.auto_notices() {
@@ -592,37 +635,7 @@ fn run_checked(args: &RenderArgs, console: &mut Console) -> Result<u8, Failure> 
     // The settings file.
     let default_look = core.looks.effective_default();
     let settings_file = match &args.settings {
-        Some(path) => {
-            let LoadedSettings {
-                file,
-                clamped,
-                removed_reference_grade,
-            } = SettingsFile::parse(&read_settings_text(path)?, &default_look)
-                .map_err(Failure::usage)?;
-            // A Reference Grade node of the 0.2.5 test versions is read away; the person is told (`docs/35` section 12).
-            for entry in removed_reference_grade {
-                console.warn(&if entry.is_empty() {
-                    ym_core::settings::REMOVED_REFERENCE_GRADE_NOTICE.to_owned()
-                } else {
-                    format!(
-                        "{entry}: {}",
-                        ym_core::settings::REMOVED_REFERENCE_GRADE_NOTICE
-                    )
-                });
-            }
-            for (entry, fields) in clamped {
-                let whom = if entry.is_empty() {
-                    "The settings file".to_owned()
-                } else {
-                    format!("The settings for {entry}")
-                };
-                console.warn(&format!(
-                    "{whom} had out-of-range values for {}; they were limited to their range.",
-                    fields.join(", ")
-                ));
-            }
-            Some(file)
-        }
+        Some(path) => Some(load_settings_file(path, &default_look, console)?),
         None => None,
     };
 

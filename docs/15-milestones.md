@@ -593,7 +593,7 @@ Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the
 
 **AG-10 · The panel** (AG-05, AG-09). The Grade, Rounds and Nodes tabs, the Add node entry and its availability, the consent dialog, every sentence in one table. *Done when:* the View row passes with the grading states and the screenshots are approved.
 
-**AG-11 · `ym grade`** (AG-09). *Done when:* the `ym grade` row passes and `docs/10` describes it.
+**AG-11 · `ym grade`** (AG-09). *Done when:* the `ym grade` row passes and `docs/10` describes it. **Done 2026-12-04 (branch `ag-11-ym-grade`):** `ym grade` over the grade service, rounds on stderr, the settings document, exit codes, `--json` and Ctrl-C; `crates/ym-cli/tests/grade.rs` (16 tests over the fakes); `docs/10` and `docs/35` decisions 70 to 77.
 
 **AG-12 · Evaluation, speed and finish** (AG-10, AG-11). The quality run of `docs/35` §13 on the local pairs, the speed of §14, the docs, CHANGELOG and `docs/STATUS.md`. *Done when:* the numbers are in `docs/STATUS.md` and Gate AG is reported, passed or failed.
 

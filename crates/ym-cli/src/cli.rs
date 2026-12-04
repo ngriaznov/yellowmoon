@@ -55,6 +55,8 @@ pub enum Command {
     Render(Box<RenderArgs>),
     /// Print metadata and the automatic estimates without rendering.
     Info(InfoArgs),
+    /// Grade a photo against a reference picture with Claude Code or Antigravity (Reference Grade): the settings come out as a document.
+    Grade(Box<GradeArgs>),
     /// Manage the look library.
     #[command(subcommand)]
     Looks(LooksCommand),
@@ -679,6 +681,56 @@ fn bits(text: &str) -> Result<BitDepth, String> {
         "16" => Ok(BitDepth::Sixteen),
         other => Err(format!("the bit depth must be 8 or 16, not `{other}`")),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// grade
+// ---------------------------------------------------------------------------------------------
+
+/// Arguments of `ym grade` (`docs/35-agent-reference-grade.md` section 10, `docs/10-cli.md`).
+#[derive(Debug, Clone, Args)]
+#[command(
+    after_help = "Examples:\n  ym grade DSC04204.ARW --reference still.jpg --auto-provider claude --out-settings grade.json\n  ym render DSC04204.ARW --settings grade.json --out ~/Exports\n  ym grade DSC04204.ARW --reference still.jpg --auto-provider agy --settings look.json --node 3\n\nThe photo's settings come out as a document that `ym render --settings` reads: with --node the container of that number holds the grade, without it a Reference Grade is added after Main. The rounds are printed on stderr as they happen. Exit codes: 0 the grade ended done or at a limit of rounds or minutes, 1 an error (the last good round is still written), 2 usage error, 4 no usable GPU, 5 no photo, 130 interrupted (the last good round is written)."
+)]
+pub struct GradeArgs {
+    /// The photo to grade: one ARW file.
+    #[arg(required = true, value_name = "PHOTO")]
+    pub photo: PathBuf,
+    /// The picture to match: a JPEG, PNG or TIFF file. It is only read, and held in memory for this run.
+    #[arg(long, required = true, value_name = "PICTURE")]
+    pub reference: PathBuf,
+    /// The program that grades: claude (the Claude Code installed on this computer) or agy (the Antigravity installed on this
+    /// computer). Naming it is your consent for this run: ym sends it the reference picture, 768 px copies of the photo as it is
+    /// graded and pictures of the masks and measurements, up to seven times, and the program sends them to its service with your
+    /// own sign-in; ym itself makes no connection. Default: the program saved in Preferences > Auto grading, when you agreed to
+    /// Reference Grade using it in the app. Answers differ from run to run.
+    #[arg(
+        long,
+        value_enum,
+        ignore_case = true,
+        value_name = "claude|agy",
+        hide_possible_values = true
+    )]
+    pub auto_provider: Option<AutoProviderArg>,
+    /// A JSON settings file, or `-` for stdin: the photo's settings before the grade, as `ym render --settings` reads them.
+    /// Default: the photo's own (the rule's Auto and the default look).
+    #[arg(long, value_name = "FILE")]
+    pub settings: Option<PathBuf>,
+    /// Grade this Reference Grade node (its number in the settings), from what it holds now. Default: add a Reference Grade
+    /// after Main.
+    #[arg(long, value_name = "ID")]
+    pub node: Option<u32>,
+    /// Write the settings document here (over a file that is there). Default: print it on stdout, or in `settings` of the
+    /// object with --json.
+    #[arg(long, value_name = "FILE")]
+    pub out_settings: Option<PathBuf>,
+    /// Print one JSON object on stdout when the grade ends: how it ended, the rounds (sentence, table summary, flags), the
+    /// model and the settings document.
+    #[arg(long)]
+    pub json: bool,
+    /// Render the grade's pictures on the CPU. Beats YELLOWMOON_GPU.
+    #[arg(long)]
+    pub cpu: bool,
 }
 
 // ---------------------------------------------------------------------------------------------

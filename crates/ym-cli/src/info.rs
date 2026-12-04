@@ -268,6 +268,7 @@ fn run_to(args: &InfoArgs, console: &mut Console, out: &mut dyn Write) -> Result
             forced_profile: args.profile.clone(),
             auto: Some(choice),
             auto_instructions,
+            grade_program: None,
         })?)
     } else {
         None

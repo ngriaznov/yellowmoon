@@ -199,6 +199,7 @@ pub fn run(path: &Path, repeat: u32) -> Result<Value, Failure> {
         forced_profile: None,
         auto: None,
         auto_instructions: None,
+        grade_program: None,
     })?;
     rt.core.attach_gpu(&slot);
     let gpu = slot.gpu().cloned();
