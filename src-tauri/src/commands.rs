@@ -16,16 +16,16 @@ use tauri_specta::{Builder, collect_commands, collect_events};
 use crate::api::AppApi;
 use crate::system;
 use crate::wire::{
-    self, AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoStatus, ChromaSample,
-    ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar,
-    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState, FilmCatalogue, FocusPlaneResult,
-    HistogramData, ImportResult, LensInfo, Look, LookId, LookInput, LooksImportResult, MapFrom,
-    MaskFindPrompt, MaskFindResult, MaskKind, MaskView, MenuState, NodeId, Num, OpenKind,
-    Orientation, PasteReport, PhotoId, PixelSample, Preferences, PreferencesPatch,
-    PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect, PresetList,
-    PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, ThumbnailReady, UngroupPlan, ViewportInfo, ViewportInput, ViewportMode,
-    ViewportRect, WatchStatus,
+    self, AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoProvider, AutoStatus,
+    ChromaSample, ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect,
+    CropSuggestion, DepthFar, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState,
+    FilmCatalogue, FocusPlaneResult, GradeRoundInfo, HistogramData, ImportResult, LensInfo, Look,
+    LookId, LookInput, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
+    MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, PhotoId, PixelSample,
+    Preferences, PreferencesPatch, PresetApplyReport, PresetEntry, PresetExported, PresetGroup,
+    PresetInspect, PresetList, PresetSource, ReferenceInfo, ResolvedSettings, SessionChange,
+    SessionState, SettingsPatch, SourceRecognition, ThumbnailReady, UngroupPlan, UsedGradeRound,
+    ViewportInfo, ViewportInput, ViewportMode, ViewportRect, WatchStatus,
 };
 
 /// The managed state: the command handlers, or why the application could not start.
@@ -592,6 +592,76 @@ pub async fn clear_reference(
         Ok(())
     })
     .await
+}
+
+/// `start_grade(photo_id, node_id, provider, start_over)` (`docs/35` section 5, AG-09): starts the grade of a Reference Grade container
+/// with Claude Code (`claude`) or Antigravity (`agy`). It answers at once, with the sentence for the person when the grade cannot start (no
+/// reference, no consent, the program is not signed in); a grade that starts says how it goes with the events `grade_progress`,
+/// `grade_round` and, last, `grade_ended`, which carries the one patch to apply with `update_settings`. `start_over` empties the inner
+/// graph first.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_grade(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    node_id: u32,
+    provider: AutoProvider,
+    start_over: bool,
+) -> Result<(), AppError> {
+    run(&state, move |api| {
+        api.start_grade(photo_id, node_id, provider, start_over)
+    })
+    .await
+}
+
+/// `cancel_grade(photo_id, node_id)`: cancels the grade of a node; the last good round stays and `grade_ended` follows. Answers whether a
+/// grade was running.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_grade(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    node_id: u32,
+) -> Result<bool, AppError> {
+    run(&state, move |api| Ok(api.cancel_grade(photo_id, node_id))).await
+}
+
+/// `grade_rounds(photo_id, node_id)`: the rounds of the node's last grade of this session, for the Rounds tab. Memory only.
+#[tauri::command]
+#[specta::specta]
+pub async fn grade_rounds(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    node_id: u32,
+) -> Result<Vec<GradeRoundInfo>, AppError> {
+    run(&state, move |api| api.grade_rounds(photo_id, node_id)).await
+}
+
+/// `use_grade_round(photo_id, node_id, round)`: the patch that puts a round back; apply it with `update_settings` (one undo step).
+#[tauri::command]
+#[specta::specta]
+pub async fn use_grade_round(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    node_id: u32,
+    round: u32,
+) -> Result<UsedGradeRound, AppError> {
+    run(&state, move |api| {
+        api.use_grade_round(photo_id, node_id, round)
+    })
+    .await
+}
+
+/// `grade_consent_set(provider, agreed)`: records the person's answer to "Grade with Claude Code?" (`docs/35` section 7.5). A grade does
+/// not start without a yes. Answers the preferences.
+#[tauri::command]
+#[specta::specta]
+pub async fn grade_consent_set(
+    state: State<'_, AppState>,
+    provider: AutoProvider,
+    agreed: bool,
+) -> Result<Preferences, AppError> {
+    run(&state, move |api| api.grade_consent_set(provider, agreed)).await
 }
 
 /// `face_crop(photo_id, number)` (`docs/27` S-11c): the picture of face `number` (1-based) for the Faces card. The answer is the address
@@ -1208,6 +1278,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             reference_choose_file,
             reference_choose_photo,
             clear_reference,
+            start_grade,
+            cancel_grade,
+            grade_rounds,
+            use_grade_round,
+            grade_consent_set,
             lens_list,
             looks_list,
             look_thumbnail,
@@ -1282,6 +1357,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             wire::VisionState,
             wire::DepthState,
             wire::FaceState,
+            wire::GradeProgress,
+            wire::GradeRoundEvent,
+            wire::GradeEnded,
             wire::MemoryNotice,
             wire::DisplayOptions,
         ])

@@ -38,9 +38,10 @@ use tauri_specta::Event;
 
 use crate::wire::{
     AlbumChanged, AppError, AutoStatusChanged, DepthState, DownloadFound, ErrorEvent, ExportBusy,
-    ExportProgress, FaceState, LooksChanged, LooksImportProgress, MemoryNotice,
-    NodeThumbnailsReady, ObjectState, OpenProgress, PhotoId, PhotoProgress, PresetsChanged,
-    RenderStats, SettingsChanged, ThumbnailReady, ViewportBusy, ViewportFrame, VisionState,
+    ExportProgress, FaceState, GradeEnded, GradeProgress, GradeRoundEvent, LooksChanged,
+    LooksImportProgress, MemoryNotice, NodeThumbnailsReady, ObjectState, OpenProgress, PhotoId,
+    PhotoProgress, PresetsChanged, RenderStats, SettingsChanged, ThumbnailReady, ViewportBusy,
+    ViewportFrame, VisionState,
 };
 
 /// The least time between two `render_stats` events, between two `viewport_busy` events, and between
@@ -68,6 +69,12 @@ pub enum AppEvent {
     AlbumChanged,
     /// `auto_status_changed` (`docs/22` section 12.6): a provider's availability changed.
     AutoStatusChanged,
+    /// `grade_progress` (`docs/35` section 5.1): a step of a running grade.
+    GradeProgress(GradeProgress),
+    /// `grade_round` (`docs/35` section 5.7): a round of a grade got through.
+    GradeRound(GradeRoundEvent),
+    /// `grade_ended` (`docs/35` section 5): a grade is over; it carries the one patch to apply.
+    GradeEnded(GradeEnded),
     /// `error`.
     Error(AppError),
     /// `looks_import_progress`.
@@ -110,6 +117,9 @@ impl AppEvent {
             Self::PresetsChanged => "presets_changed",
             Self::AlbumChanged => "album_changed",
             Self::AutoStatusChanged => "auto_status_changed",
+            Self::GradeProgress(_) => "grade_progress",
+            Self::GradeRound(_) => "grade_round",
+            Self::GradeEnded(_) => "grade_ended",
             Self::Error(_) => "error",
             Self::LooksImportProgress(_) => "looks_import_progress",
             Self::OpenProgress(_) => "open_progress",
@@ -175,6 +185,9 @@ fn send<R: Runtime>(app: &tauri::AppHandle<R>, event: AppEvent) {
             AlbumChanged.emit(app)
         }
         AppEvent::AutoStatusChanged => AutoStatusChanged.emit(app),
+        AppEvent::GradeProgress(e) => e.emit(app),
+        AppEvent::GradeRound(e) => e.emit(app),
+        AppEvent::GradeEnded(e) => e.emit(app),
         AppEvent::Error(e) => ErrorEvent::from(e).emit(app),
         AppEvent::LooksImportProgress(e) => e.emit(app),
         AppEvent::OpenProgress(e) => e.emit(app),

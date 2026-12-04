@@ -7271,3 +7271,139 @@ fn ungroup_nodes_answers_with_the_patch_and_the_settings_hold_the_container_whol
         err.message
     );
 }
+
+// --- The grade service through the shell (`docs/35` section 5, AG-09) ---------------------------
+
+/// A harness whose Claude Code is the double, a photo with a Reference Grade container as node 2 holding a reference, and the folder
+/// the double records its requests in. `None` when the double is not built.
+fn grade_rig(plan: &str) -> Option<(Arc<Harness>, PhotoId, tempfile::TempDir)> {
+    use ym_agents::advisor::Source;
+    use ym_agents::tool::{Tool, Tuning};
+    use ym_core::auto_provider::{AutoProvider as Core, ProviderAdvisors};
+    let double = ym_agents::testing::require_fake_cli(Tool::Claude)?;
+    let record = tempfile::tempdir().expect("record folder");
+    let tuning = Tuning::for_tool(Tool::Claude)
+        .with_env("YM_FAKE_GRADE", plan)
+        .with_env("YM_FAKE_RECORD", &record.path().to_string_lossy());
+    let claude = ym_agents::ClaudeAdvisor::custom(Source::Program(double), tuning.clone());
+    let h = Harness::with_advisors(ProviderAdvisors::default().with(Core::Claude, claude));
+    h.api.set_grade_tuning(tuning);
+    h.open(1);
+    h.develop();
+    let id = h.first();
+    let link = |from: serde_json::Value, to: serde_json::Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
+    let add: SettingsPatch = serde_json::from_value(json!({
+        "nodes": { "2": { "kind": "agent_grade", "name": "Matched" } },
+        "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!("output")) ]
+    }))
+    .expect("a patch");
+    h.api.update_settings(id, &add).expect("the container");
+    let path = write_reference_png(&h, "ref.png");
+    h.api
+        .reference_choose_path(id, 2, &path, None)
+        .expect("the reference");
+    Some((Arc::new(h), id, record))
+}
+
+fn grade_ended(h: &Harness) -> Option<crate::wire::GradeEnded> {
+    h.events.events().into_iter().find_map(|e| match e {
+        AppEvent::GradeEnded(e) => Some(e),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_grade_does_not_start_without_the_persons_yes() {
+    let Some((h, id, _record)) = grade_rig("good,done") else {
+        return;
+    };
+    let err = h
+        .api
+        .start_grade(id, 2, AutoProvider::Claude, false)
+        .expect_err("no consent");
+    assert!(!err.message.is_empty());
+    assert!(grade_ended(&h).is_none(), "nothing started");
+    let err = h
+        .api
+        .start_grade(id, 2, AutoProvider::Apple, false)
+        .expect_err("not a program");
+    assert!(err.message.contains("Claude Code"));
+}
+
+#[test]
+fn a_grade_runs_through_the_shell_with_progress_rounds_and_one_patch() {
+    let Some((h, id, _record)) = grade_rig("good,good,done") else {
+        return;
+    };
+    let prefs = h
+        .api
+        .grade_consent_set(AutoProvider::Claude, true)
+        .expect("consent");
+    assert!(prefs.grade_consent.claude);
+    h.api
+        .start_grade(id, 2, AutoProvider::Claude, false)
+        .expect("started");
+    wait_until("the grade to end", || grade_ended(&h).is_some());
+    let ended = grade_ended(&h).expect("ended");
+    assert_eq!((ended.photo_id, ended.node_id), (id, 2));
+    assert_eq!(
+        ended.end,
+        crate::wire::GradeEndKind::Done,
+        "{}",
+        ended.message
+    );
+    assert!(ended.message.starts_with("Graded in "), "{}", ended.message);
+    assert!(ended.patch.is_some(), "one patch");
+    let events = h.events.events();
+    let progress = events
+        .iter()
+        .filter(|e| matches!(e, AppEvent::GradeProgress(_)))
+        .count();
+    assert!(progress >= 4, "progress events: {progress}");
+    let rounds: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AppEvent::GradeRound(r) => Some(r.entry.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(rounds.len() >= 2, "{rounds:?}");
+    for r in &rounds {
+        let png = served(&h, &r.thumbnail);
+        assert_eq!(&png[1..4], b"PNG");
+    }
+    // The history is there for the Rounds tab and any round can be put back, as a patch.
+    let kept = h.api.grade_rounds(id, 2).expect("rounds");
+    assert_eq!(
+        kept.len(),
+        rounds.len(),
+        "the structure pass and the rounds, as events said"
+    );
+    assert_eq!(kept[0].round, 0);
+    assert_eq!(kept.iter().filter(|r| r.in_use).count(), 1);
+    let used = h.api.use_grade_round(id, 2, 1).expect("round 1");
+    assert_eq!(used.round, 1);
+    assert!(h.api.use_grade_round(id, 2, 99).is_err());
+}
+
+#[test]
+fn a_failing_program_reverts_with_its_message_and_cancel_has_nothing_to_cancel_after() {
+    let Some((h, id, _record)) = grade_rig("good,rate") else {
+        return;
+    };
+    h.api
+        .grade_consent_set(AutoProvider::Claude, true)
+        .expect("consent");
+    h.api
+        .start_grade(id, 2, AutoProvider::Claude, false)
+        .expect("started");
+    wait_until("the grade to end", || grade_ended(&h).is_some());
+    let ended = grade_ended(&h).expect("ended");
+    assert_eq!(ended.end, crate::wire::GradeEndKind::Error);
+    assert!(
+        ended.message.contains("rate limit") && ended.message.contains("Your grade is back to"),
+        "{}",
+        ended.message
+    );
+    assert!(!h.api.cancel_grade(id, 2), "nothing is running");
+}

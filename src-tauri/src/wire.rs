@@ -4152,6 +4152,130 @@ pub struct ReferenceInfo {
     pub thumbnail: String,
 }
 
+// ---------------------------------------------------------------------------------------------
+// The grade of a Reference Grade container (docs/35 sections 5 and 8, AG-09)
+// ---------------------------------------------------------------------------------------------
+
+/// What the grade service is doing (`docs/35` section 5.1): the stage of the card's progress line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GradeStage {
+    /// Rendering the before picture, reading the reference and finding the elements.
+    Preparing,
+    /// A request is with the person's program ("Asking Claude Code").
+    Asking,
+    /// Rendering a candidate graph, its mask pictures and crops.
+    Rendering,
+    /// Making the tables.
+    Measuring,
+}
+
+/// How a grade ended (`docs/35` section 5): `done` is *Graded*; `stopped` is a cap or Cancel; `error` is a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GradeEndKind {
+    /// The agent said it was done.
+    Done,
+    /// The sixth round, 20 minutes or Cancel ended it; the last good round stays.
+    Stopped,
+    /// A failure; the last good round, or the node as it was, stays.
+    Error,
+}
+
+/// `grade_progress { photo_id, node_id, stage, round, of, line, sentence, notice }` (`docs/35` section 5.1): a step of a running grade.
+/// `round` is 0 for the structure pass (*Reading the look*) and 1 to `of` after; `line` is the sentence for the panel ("Round 3 of 6
+/// · Asking Claude Code"); `sentence` is the agent's last one; `notice` is the sentence for a small model (`docs/35` section 7.4), once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "grade_progress")]
+pub struct GradeProgress {
+    /// The photo.
+    pub photo_id: PhotoId,
+    /// The Reference Grade container.
+    pub node_id: u32,
+    /// What the service is doing.
+    pub stage: GradeStage,
+    /// The round: 0 is the structure pass.
+    pub round: u32,
+    /// How many rounds there can be after the structure pass (6).
+    pub of: u32,
+    /// "Round 3 of 6 · Asking Claude Code", "Reading the look · Asking Claude Code", "Preparing".
+    pub line: String,
+    /// What the agent said it changed last; null before its first answer.
+    pub sentence: Option<String>,
+    /// "Claude Code answered with a small model. ..." once a small model has answered; null otherwise.
+    pub notice: Option<String>,
+}
+
+/// One round of the grade (`docs/35` sections 5.7 and 8.2), for the Rounds tab. Session memory only: the shell keeps it in memory
+/// and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct GradeRoundInfo {
+    /// The round: 0 is the structure pass (the tab says *Structure*).
+    pub round: u32,
+    /// The agent's sentence: its reading of the look for round 0, what it changed after.
+    pub sentence: String,
+    /// "14 of 16 rows in tolerance; no flags".
+    pub summary: String,
+    /// A shading flag was raised: the line is amber.
+    pub flagged: bool,
+    /// The address of a PNG of the round's render (at most 160 px on the long edge), on the `ym-frame` scheme.
+    pub thumbnail: String,
+    /// This round is what the node holds now.
+    pub in_use: bool,
+}
+
+/// `grade_round { photo_id, node_id, entry }`: a round got through (validated, rendered and measured).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "grade_round")]
+pub struct GradeRoundEvent {
+    /// The photo.
+    pub photo_id: PhotoId,
+    /// The Reference Grade container.
+    pub node_id: u32,
+    /// The round.
+    pub entry: GradeRoundInfo,
+}
+
+/// `grade_ended { photo_id, node_id, end, message, kept_round, summary, patch, model, notice }` (`docs/35` section 5): the grade is over,
+/// always the last event of a grade. `patch` is the container with the last good round in it (graph, notes and summary): **apply it
+/// with `update_settings` as one undo step**, then clear the run; null when nothing is to change (a failure with no good round, a
+/// cancel before the first round). The shell never changes the photo's settings itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "grade_ended")]
+pub struct GradeEnded {
+    /// The photo.
+    pub photo_id: PhotoId,
+    /// The Reference Grade container.
+    pub node_id: u32,
+    /// How it ended.
+    pub end: GradeEndKind,
+    /// The sentence for the panel: "Graded in 4 rounds", "Stopped after 6 rounds", "Claude Code reported a rate limit. Your grade is
+    /// back to round 3.".
+    pub message: String,
+    /// The round the node holds now (0 is the structure pass); null when no round got through.
+    pub kept_round: Option<u32>,
+    /// The look the node's summary says now.
+    pub summary: String,
+    /// The container as one patch from what the photo holds now, or null.
+    pub patch: Option<SettingsPatch>,
+    /// The model that answered last, where the program names one.
+    pub model: Option<String>,
+    /// The sentence for a small model, or null.
+    pub notice: Option<String>,
+}
+
+/// The answer of `use_grade_round` (`docs/35` section 5.7): the container's patch to a round; apply it with `update_settings` as one
+/// undo step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct UsedGradeRound {
+    /// The round.
+    pub round: u32,
+    /// The patch from what the photo holds now to the round's graph, notes and summary.
+    pub patch: SettingsPatch,
+    /// The summary the round carries.
+    pub summary: String,
+}
+
 /// `memory_notice { message }` (addition, `docs/26` H-14): the computer is short of memory. `message` is the sentence the error bar shows
 /// as a notice ("Your Mac is short of memory, so Yellowmoon paused background work. Close other apps to speed it up again."), or null
 /// when the level is normal again and the sentence goes. Sent once on the way into the critical level and once when the level is

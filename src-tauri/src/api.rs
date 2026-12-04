@@ -34,17 +34,18 @@ use crate::node_thumbs::NodeThumbnailer;
 use crate::thumbs::Thumbnails;
 use crate::viewport::{FrameSink, FrameStore, Viewport, core_id};
 use crate::wire::{
-    AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoStatus, ChromaSample, ChromaScatter,
-    ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar, DepthState,
-    ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase, FaceState,
-    FocusPlaneResult, FocusReason, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
+    AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoProvider, AutoStatus, ChromaSample,
+    ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar,
+    DepthState, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase, FaceState,
+    FocusPlaneResult, FocusReason, GradeEndKind, GradeEnded, GradeProgress, GradeRoundEvent,
+    GradeRoundInfo, GradeStage, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
     LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
     MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary, Orientation,
     PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, ThumbnailReady, UngroupPlan, UngroupedNode, ViewportInfo, ViewportInput,
-    ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
+    SourceRecognition, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo,
+    ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -188,6 +189,11 @@ pub struct AppApi {
     home: Option<PathBuf>,
     /// The frames and thumbnails the webview loads from the `ym-frame` scheme.
     frames: Arc<FrameStore>,
+    /// The grades of Reference Grade containers: what runs and the rounds of the session (`docs/35` section 5).
+    grades: Arc<ym_agents::grade_service::GradeService>,
+    /// The tuning of the programs a grade starts, which the tests set to name a double's plan; the app never does.
+    #[cfg(test)]
+    grade_tuning: Mutex<Option<ym_agents::tool::Tuning>>,
     /// Orders "queue an export" against "restart the app": see [`AppApi::begin_restart`].
     lifecycle: Mutex<Lifecycle>,
 }
@@ -534,6 +540,9 @@ impl AppApi {
             elevate,
             home: config.home.or_else(ym_export::naming::home_dir),
             frames,
+            grades: ym_agents::grade_service::GradeService::new(),
+            #[cfg(test)]
+            grade_tuning: Mutex::new(None),
             lifecycle: Mutex::new(Lifecycle::Running),
         }))
     }
@@ -573,6 +582,8 @@ impl AppApi {
             &self.watch,
             Arc::clone(&self.emitter),
         );
+        // Quitting cancels a running grade and kills its program (`docs/35` section 5.6).
+        self.grades.cancel_all();
         self.core.shutdown();
     }
 
@@ -671,6 +682,8 @@ impl AppApi {
 
     /// `close_session`: forgets the photos and stops what is developing; exports keep going.
     pub fn close_session(&self) {
+        self.grades.cancel_all();
+        self.grades.forget_all();
         self.core.close_session();
         self.thumbs.clear();
         self.node_thumbs.clear();
@@ -762,6 +775,9 @@ impl AppApi {
         if !outcome.removed.is_empty() {
             self.thumbs.forget(&outcome.removed);
             self.node_thumbs.forget(&outcome.removed);
+            for id in &outcome.removed {
+                self.grades.forget_photo(*id);
+            }
             let gone: Vec<u32> = outcome.removed.iter().map(|id| id.0).collect();
             self.frames.set_aside_photos(&gone);
             self.sync_current();
@@ -1536,6 +1552,271 @@ impl AppApi {
     /// `clear_reference(photo_id, node_id)`: lets go of the node's reference. Returns whether there was one.
     pub fn clear_reference(&self, photo: PhotoId, node: u32) -> bool {
         self.core.reference_clear(core_id(photo), node)
+    }
+
+    // --- The grade of a Reference Grade container (`docs/35` section 5) -----------------------
+
+    /// The wire form of a round of the history: the render's thumbnail goes to the `ym-frame` scheme.
+    fn grade_round_info(
+        &self,
+        photo: PhotoId,
+        node: u32,
+        e: &ym_agents::grade_service::RoundEntry,
+    ) -> Result<GradeRoundInfo, AppError> {
+        let png = ym_core::pipeline::thumbs::encode_png_rgb8(
+            e.thumbnail.width,
+            e.thumbnail.height,
+            &e.thumbnail.rgb,
+        )
+        .map_err(AppError::from)?;
+        let thumbnail =
+            self.frames
+                .put_look_tile(photo.0, &format!("grade:{node}:{}", e.round), png);
+        Ok(GradeRoundInfo {
+            round: e.round,
+            sentence: e.sentence.clone(),
+            summary: e.summary.clone(),
+            flagged: e.flagged,
+            thumbnail,
+            in_use: e.in_use,
+        })
+    }
+
+    /// `start_grade(photo_id, node_id, provider, start_over)`: starts the grade of a Reference Grade container with Claude Code or
+    /// Antigravity (`docs/35` section 5). It checks that the grade can start (a reference is chosen, the person agreed to send
+    /// pictures through the program, the program can answer, nothing else is grading this node) and says why not, in words; then the
+    /// grade runs on a thread of its own and says how it goes with `grade_progress`, `grade_round` and, last, `grade_ended`. The
+    /// photo's settings are not touched while it runs: `grade_ended` carries the one patch to apply.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] whose message is the sentence for the person.
+    pub fn start_grade(
+        &self,
+        photo: PhotoId,
+        node: u32,
+        provider: AutoProvider,
+        start_over: bool,
+    ) -> Result<(), AppError> {
+        use ym_agents::grade_service::{GradeEvent, GradeRequest, runner_for};
+        use ym_agents::tool::Tool;
+        let tool = match provider {
+            AutoProvider::Claude => Tool::Claude,
+            AutoProvider::Agy => Tool::Agy,
+            _ => {
+                return Err(AppError::new(
+                    ErrorScope::App,
+                    "Reference Grade works with Claude Code or Antigravity.",
+                ));
+            }
+        };
+        let app_error =
+            |e: ym_agents::grade_service::StartError| AppError::new(ErrorScope::App, e.to_string());
+        #[cfg(test)]
+        let runner = match self
+            .grade_tuning
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            Some(tuning) => ym_agents::grade_service::runner_with(&self.core, tool, tuning),
+            None => runner_for(&self.core, tool),
+        };
+        #[cfg(not(test))]
+        let runner = runner_for(&self.core, tool);
+        let runner = runner.map_err(app_error)?;
+        let mut request = GradeRequest::new(core_id(photo), node);
+        request.start_over = start_over;
+        let job = self
+            .grades
+            .begin(&self.core, runner, request)
+            .map_err(app_error)?;
+        let core = Arc::clone(&self.core);
+        let emitter = Arc::clone(&self.emitter);
+        let frames = Arc::clone(&self.frames);
+        let rounds_api = (photo, node);
+        // The notice of a small model rides on the next progress event.
+        let notice = Mutex::new(None::<String>);
+        let last = Mutex::new(None::<GradeProgress>);
+        let started = std::thread::Builder::new()
+            .name("grade".to_owned())
+            .spawn(move || {
+                let thumbnail =
+                    |e: &ym_agents::grade_service::RoundEntry| -> Option<GradeRoundInfo> {
+                        let png = ym_core::pipeline::thumbs::encode_png_rgb8(
+                            e.thumbnail.width,
+                            e.thumbnail.height,
+                            &e.thumbnail.rgb,
+                        )
+                        .ok()?;
+                        let thumbnail = frames.put_look_tile(
+                            photo.0,
+                            &format!("grade:{}:{}", rounds_api.1, e.round),
+                            png,
+                        );
+                        Some(GradeRoundInfo {
+                            round: e.round,
+                            sentence: e.sentence.clone(),
+                            summary: e.summary.clone(),
+                            flagged: e.flagged,
+                            thumbnail,
+                            in_use: e.in_use,
+                        })
+                    };
+                let sink = |event: GradeEvent| match event {
+                    GradeEvent::Progress(p) => {
+                        let progress = GradeProgress {
+                            photo_id: photo,
+                            node_id: node,
+                            stage: match p.stage {
+                                ym_agents::grade_service::Stage::Preparing => GradeStage::Preparing,
+                                ym_agents::grade_service::Stage::Asking => GradeStage::Asking,
+                                ym_agents::grade_service::Stage::Rendering => GradeStage::Rendering,
+                                ym_agents::grade_service::Stage::Measuring => GradeStage::Measuring,
+                            },
+                            round: p.round,
+                            of: p.of,
+                            line: p.line,
+                            sentence: p.sentence,
+                            notice: notice
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .clone(),
+                        };
+                        *last.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(progress.clone());
+                        emitter.emit(AppEvent::GradeProgress(progress));
+                    }
+                    GradeEvent::Notice { text, .. } => {
+                        *notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.clone());
+                        let seen = last.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                        if let Some(mut p) = seen {
+                            p.notice = Some(text);
+                            emitter.emit(AppEvent::GradeProgress(p));
+                        }
+                    }
+                    GradeEvent::Round { entry, .. } => {
+                        if let Some(entry) = thumbnail(&entry) {
+                            emitter.emit(AppEvent::GradeRound(GradeRoundEvent {
+                                photo_id: photo,
+                                node_id: node,
+                                entry,
+                            }));
+                        }
+                    }
+                    GradeEvent::Ended(r) => {
+                        let patch = r
+                            .patch
+                            .as_ref()
+                            .and_then(|p| convert::<_, SettingsPatch>(p).ok());
+                        emitter.emit(AppEvent::GradeEnded(GradeEnded {
+                            photo_id: photo,
+                            node_id: node,
+                            end: match r.end {
+                                ym_agents::grade_service::End::Done => GradeEndKind::Done,
+                                ym_agents::grade_service::End::Stopped(_) => GradeEndKind::Stopped,
+                                ym_agents::grade_service::End::Error => GradeEndKind::Error,
+                            },
+                            message: r.message,
+                            kept_round: r.kept_round,
+                            summary: r.summary,
+                            patch,
+                            model: r.model,
+                            notice: r.notice,
+                        }));
+                    }
+                };
+                job.run(&core, &sink);
+            });
+        if let Err(e) = started {
+            // The job was dropped with the closure, which gives its place back.
+            return Err(AppError::internal(e));
+        }
+        Ok(())
+    }
+
+    /// `cancel_grade(photo_id, node_id)`: stops the grade of a node: the request in flight is cancelled and the last good round stays
+    /// (`grade_ended` follows). Returns whether a grade was running.
+    pub fn cancel_grade(&self, photo: PhotoId, node: u32) -> bool {
+        self.grades.cancel(core_id(photo), node)
+    }
+
+    /// `grade_rounds(photo_id, node_id)`: the rounds of the node's last grade of this session, oldest first, for the Rounds tab. Kept in
+    /// memory only: closing the photo drops them.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] only when a thumbnail cannot be encoded (a bug).
+    pub fn grade_rounds(&self, photo: PhotoId, node: u32) -> Result<Vec<GradeRoundInfo>, AppError> {
+        self.grades
+            .rounds(core_id(photo), node)
+            .iter()
+            .map(|e| self.grade_round_info(photo, node, e))
+            .collect()
+    }
+
+    /// `use_grade_round(photo_id, node_id, round)`: the patch that puts a round of the node's grade back (`docs/35` section 5.7). The
+    /// page applies it with `update_settings`, so that it is one undo step; nothing changes here.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] with "That round isn't kept any more." for a round the session does not hold, and "A grade is running. Cancel it
+    /// first." while the node is grading.
+    pub fn use_grade_round(
+        &self,
+        photo: PhotoId,
+        node: u32,
+        round: u32,
+    ) -> Result<UsedGradeRound, AppError> {
+        let used = self
+            .grades
+            .use_round(&self.core, core_id(photo), node, round)
+            .map_err(|e| AppError::new(ErrorScope::App, e.to_string()))?;
+        Ok(UsedGradeRound {
+            round: used.round,
+            patch: convert(&used.patch)?,
+            summary: used.summary,
+        })
+    }
+
+    /// `grade_consent_set(provider, agreed)`: records that the person agreed, or no longer agrees, to Reference Grade sending its
+    /// pictures through Claude Code or Antigravity (`docs/35` section 7.5). A grade refuses to start without it. The dialog is the
+    /// panel's.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] for a provider that is neither program, or a preferences file that cannot be saved.
+    pub fn grade_consent_set(
+        &self,
+        provider: AutoProvider,
+        agreed: bool,
+    ) -> Result<Preferences, AppError> {
+        let mut consent = self.core.preferences_get().grade_consent;
+        match provider {
+            AutoProvider::Claude => consent.claude = agreed,
+            AutoProvider::Agy => consent.agy = agreed,
+            _ => {
+                return Err(AppError::new(
+                    ErrorScope::Preferences,
+                    "Reference Grade works with Claude Code or Antigravity.",
+                ));
+            }
+        }
+        let patch = ym_core::preferences::PreferencesPatch {
+            grade_consent: Some(consent),
+            ..Default::default()
+        };
+        let next = self.core.preferences_set(&patch).map_err(AppError::from)?;
+        convert(&next)
+    }
+
+    /// The tuning the tests give the programs a grade starts (the plan of a double).
+    #[cfg(test)]
+    pub(crate) fn set_grade_tuning(&self, tuning: ym_agents::tool::Tuning) {
+        *self
+            .grade_tuning
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(tuning);
     }
 
     // --- Lens ---------------------------------------------------------------------------------

@@ -91,6 +91,9 @@ mod tests {
             "vision_state",
             "depth_state",
             "face_state",
+            "grade_progress",
+            "grade_round",
+            "grade_ended",
             "display_options",
         ] {
             assert!(
