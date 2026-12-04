@@ -1620,8 +1620,8 @@ impl AppApi {
         provider: AutoProvider,
         start_over: bool,
     ) -> Result<(), AppError> {
-        use ym_agents::grade_service::{GradeEvent, GradeRequest, runner_for};
         use ym_agents::Tool;
+        use ym_agents::grade_service::{GradeEvent, GradeRequest, runner_for};
         let tool = match provider {
             AutoProvider::Claude => Tool::Claude,
             AutoProvider::Agy => Tool::Agy,
