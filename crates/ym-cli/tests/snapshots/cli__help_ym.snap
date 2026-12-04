@@ -9,6 +9,7 @@ Usage: ym [OPTIONS] <COMMAND>
 Commands:
   render   Develop and export photos. Defaults match the app: automatic development and the default look. Options change them for this run only
   info     Print metadata and the automatic estimates without rendering
+  grade    Grade a photo against a reference picture with Claude Code or Antigravity (Reference Grade): the settings come out as a document
   looks    Manage the look library
   presets  Manage presets: saved recipes of some of a photo's settings (`ym render --preset` applies them)
   film     Show the film stocks and papers that a Film node of a `--settings` file can use
