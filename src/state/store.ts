@@ -153,7 +153,7 @@ import {
 } from "./presets";
 import { gestureHeld, onGestureEnd } from "./gestureHold";
 import type { GradeRun, GradeRuns } from "./gradeState";
-import { innerPictureKey } from "./scope";
+import { containerOf, innerId, innerPictureKey, innerView, wrapInner } from "./scope";
 import { share } from "./share";
 import {
   applyMasks,
@@ -386,7 +386,7 @@ export interface AppState {
    * The last pick of a Colour Uniform node that was too grey for a hue and was held at Saturation 2 (`docs/32` §2.1): the photo, the node
    * and the target it was held at. The Target card shows its note while the node still has exactly this target, so the note is gone at the next change.
    */
-  uniformGrey: { photo: PhotoId; node: number; target: TargetValue } | null;
+  uniformGrey: { photo: PhotoId; node: number; within: number | null; target: TargetValue } | null;
   /**
    * What the page knows of each node's reference, for the session (`docs/35` §9): the reference the core holds (its label, notes and
    * small picture) and the last error. Keyed by `cardKey` (photo and node). Never saved, never in the settings; the next session starts with none.
@@ -913,6 +913,8 @@ export class AppStore {
   private histogramAgain = false;
   /** The node the histogram on show is of (`at`, `docs/01`): undefined is Main's, as the simple view reads it. */
   private histogramAt: NodeId | undefined = undefined;
+  /** The Reference Grade container `histogramAt` is a node of (the node's id is then the view's), or null (`watchHistogram`). */
+  private histogramWithin: number | null = null;
   /** Who has the histogram on show (the Light and Curve tabs): while there is one, `render_stats` keeps it fresh. */
   private histogramWatchers = 0;
   /** Of those, who also show the middle readout (the Light tab). */
@@ -924,6 +926,8 @@ export class AppStore {
   private scatterAgain = false;
   /** The node whose warp the scatter on show is at the input of (`at`): undefined is Main's. */
   private scatterAt: NodeId | undefined = undefined;
+  /** As `histogramWithin`, for the scatter. */
+  private scatterWithin: number | null = null;
   /** Who shows the colour warp's plane (the Colour tab): while there is one, `render_stats` keeps its scatter fresh. */
   private scatterWatchers = 0;
   private scatterTimer: ReturnType<typeof setTimeout> | null = null;
@@ -949,6 +953,12 @@ export class AppStore {
    * state a toggle went to, or whether Undo and Redo had a step. With no Photos screen it is `null`.
    */
   announce: ((action: Announced, on?: boolean) => void) | null = null;
+
+  /**
+   * The Reference Grade container this store works inside (`state/scopedStore.ts`, `docs/35` §4.3): always null here. The store of the view inside a
+   * container answers with the container's id, so a panel can tell which graph the node ids it holds belong to.
+   */
+  readonly within: number | null = null;
 
   /**
    * `batchMs` is how long event-driven changes may wait to be drawn together (about two frames);
@@ -2722,7 +2732,7 @@ export class AppStore {
    * selection goes, so the card says why). In the node view `node` is the corrector whose Colour tab is shown: the chroma is read at the
    * input of its warp (`sample_chroma`'s `at`) and the pin goes into its pins.
    */
-  async pickColor(x: number, y: number, node: number = MAIN_ID): Promise<void> {
+  async pickColor(x: number, y: number, node: number = MAIN_ID, within: number | null = null): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     // Wheel and drag input still on its way lands first: the click names a spot of the picture as that input left it.
@@ -2731,21 +2741,21 @@ export class AppStore {
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = node === MAIN_ID ? await this.api.sampleChroma(x, y) : await this.api.sampleChroma(x, y, node);
+      sample = within !== null ? await this.api.sampleChroma(x, y, within, undefined, undefined, innerId(node)) : node === MAIN_ID ? await this.api.sampleChroma(x, y) : await this.api.sampleChroma(x, y, node);
     } catch (error) {
       this.fail(error);
       return;
     }
-    const rs = this.state.settings[id];
-    if (!sample || !rs || this.currentId() !== id) return;
-    const pins = gradeOf(rs.settings, node).color_warp.pins;
+    const settings = this.settingsFor(id, within);
+    if (!sample || !settings || this.currentId() !== id) return;
+    const pins = gradeOf(settings, node).color_warp.pins;
     if (pins.length >= WARP_MAX_PINS) {
       this.selectWarpPin(null);
       return;
     }
     const next = [...pins, movingPin(clampToDisc([sample.a, sample.b], WARP_COORD_LIMIT))];
     this.selectWarpPin(next.length - 1);
-    await this.update(patchOf(node, { grade: { color_warp: { pins: next } } }), true);
+    await this.update(this.scoped(patchOf(node, { grade: { color_warp: { pins: next } } }), within), true);
   }
 
   /**
@@ -2755,28 +2765,45 @@ export class AppStore {
    * around the photo changes nothing, nor does a node that is gone, or a core that does not answer a tone. Resolves with whether the target was set: the screen
    * turns Pick colour off then (the owner, 2026-11-21: off after each pick).
    */
-  async pickUniform(x: number, y: number, node: number): Promise<boolean> {
+  async pickUniform(x: number, y: number, node: number, within: number | null = null): Promise<boolean> {
     const id = this.currentId();
     if (id === null) return false;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = await this.api.sampleChroma(x, y, node, "node_input", UNIFORM_PICK_RADIUS_PX);
+      sample = within !== null ? await this.api.sampleChroma(x, y, within, "node_input", UNIFORM_PICK_RADIUS_PX, innerId(node)) : await this.api.sampleChroma(x, y, node, "node_input", UNIFORM_PICK_RADIUS_PX);
     } catch (error) {
       this.fail(error);
       return false;
     }
-    const rs = this.state.settings[id];
-    if (!sample || sample.tone === undefined || !rs || this.currentId() !== id) return false;
-    const picked = uniformPick(rs.settings, node, { a: sample.a, b: sample.b, tone: sample.tone });
+    const settings = this.settingsFor(id, within);
+    if (!sample || sample.tone === undefined || !settings || this.currentId() !== id) return false;
+    const picked = uniformPick(settings, node, { a: sample.a, b: sample.b, tone: sample.tone });
     if (!picked) return false;
     const held = (picked.patch.nodes?.[String(node)] as { target?: TargetValue } | undefined)?.target;
-    this.set({ uniformGrey: picked.tooGrey && held ? { photo: id, node, target: held } : null });
-    await this.update(picked.patch, true, id);
+    this.set({ uniformGrey: picked.tooGrey && held ? { photo: id, node, within, target: held } : null });
+    await this.update(this.scoped(picked.patch, within), true, id);
     // The row the first pick added is the selected one, so the Mask tab shows its card (`design/colour-uniform/03b-mask-tab.jpg`).
     if (picked.first && (picked.patch.nodes?.[String(node)] as { masks?: unknown } | undefined)?.masks) this.selectMaskRow(0);
     return true;
+  }
+
+  /**
+   * The settings a tool reads a node from: the photo's own, or with `within` (the id of a Reference Grade container, `docs/35` §4.3, AG-05b) the container's
+   * inner graph as the view has it, with its ids shifted up by one (`state/scope.ts`), so that a tool addresses an inner node by the id the panel has and
+   * `innerId` turns it into the core's path at the one place that asks. `undefined` for a photo with no settings yet and a container that is gone.
+   */
+  private settingsFor(id: PhotoId, within: number | null): DevelopSettings | undefined {
+    const rs = this.state.settings[id];
+    if (!rs || within === null) return rs?.settings;
+    const container = containerOf(rs.settings, within);
+    return container ? innerView(container) : undefined;
+  }
+
+  /** A patch of a node of that view as the patch the core takes: wrapped as a patch of the container inside one, which is one undo step as any (`docs/35` §11). */
+  private scoped(patch: SettingsPatch, within: number | null): SettingsPatch {
+    return within === null ? patch : wrapInner(within, patch);
   }
 
   /** Selects a pin of the colour warp (an index into the current photo's pins), or none. */
@@ -2791,24 +2818,25 @@ export class AppStore {
    * middle). One undo step. A click on the paper around the photo changes nothing, and nor does a row that is no longer a Colour
    * range (taken away, or moved, while the reading was on its way).
    */
-  async pickRange(x: number, y: number, node: number, row: number): Promise<void> {
+  async pickRange(x: number, y: number, node: number, row: number, within: number | null = null): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = await this.api.sampleChroma(x, y, node, "node_input");
+      sample = within !== null ? await this.api.sampleChroma(x, y, within, "node_input", undefined, innerId(node)) : await this.api.sampleChroma(x, y, node, "node_input");
     } catch (error) {
       this.fail(error);
       return;
     }
     if (!sample || this.currentId() !== id) return;
-    const item = this.state.settings[id] ? nodeOf(this.state.settings[id].settings, node) : undefined;
+    const settings = this.settingsFor(id, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
     const target = isCardItem(item) ? item.masks.items[row] : undefined;
     if (target?.kind !== "color_range") return;
     const center = clampToDisc([sample.a, sample.b], COLOR_RANGE_REACH);
-    await this.update(patchOf(node, { masks: { edit: { [String(row)]: { center } } } }), true);
+    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { center } } } }), within), true);
   }
 
   /**
@@ -2840,7 +2868,7 @@ export class AppStore {
    * (`sample_depth`, waiting for the depth map if it is still being made) and the number is written as a `masks.edit` row patch: one undo step. A
    * refusal goes to the error bar; no map to read (it failed) changes nothing. Nothing is written for a row that is not a Depth row any more.
    */
-  async pickDepth(x: number, y: number, node: number, row: number): Promise<void> {
+  async pickDepth(x: number, y: number, node: number, row: number, within: number | null = null): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
@@ -2855,8 +2883,8 @@ export class AppStore {
       this.fail(error);
       return;
     }
-    if (!picked || this.currentId() !== id || this.depthRowAt(id, node, row) === undefined) return;
-    await this.update(patchOf(node, { masks: { edit: { [String(row)]: { far: picked.far } } } }), true, id);
+    if (!picked || this.currentId() !== id || this.depthRowAt(id, node, row, within) === undefined) return;
+    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { far: picked.far } } } }), within), true, id);
   }
 
   /**
@@ -2865,7 +2893,7 @@ export class AppStore {
    * core's) and written as one `zoom.center` patch, held to the frame and to four decimals: one undo step. A click on the paper around the photo changes
    * nothing, nor does a node that is gone or is not a Blur node. Answers whether a centre was written (the pick ends only then).
    */
-  async pickCentre(x: number, y: number, node: number): Promise<boolean> {
+  async pickCentre(x: number, y: number, node: number, within: number | null = null): Promise<boolean> {
     const id = this.currentId();
     if (id === null) return false;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
@@ -2873,17 +2901,17 @@ export class AppStore {
     const mapped = await this.mapPoints([[x, y]], "cell");
     const at = mapped?.[0];
     if (!at || this.currentId() !== id) return false;
-    const rs = this.state.settings[id];
-    if (!rs || nodeOf(rs.settings, node)?.kind !== "blur") return false;
+    const settings = this.settingsFor(id, within);
+    if (!settings || nodeOf(settings, node)?.kind !== "blur") return false;
     const hold = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
-    await this.update(patchOf(node, { zoom: { center: [hold(at[0]), hold(at[1])] } }), true, id);
+    await this.update(this.scoped(patchOf(node, { zoom: { center: [hold(at[0]), hold(at[1])] } }), within), true, id);
     return true;
   }
 
   /** The Depth row `row` of `node` of a photo, as the page has it. */
-  private depthRowAt(id: PhotoId, node: number, row: number): Extract<MaskItem, { kind: "depth" }> | undefined {
-    const rs = this.state.settings[id];
-    const item = rs ? nodeOf(rs.settings, node) : undefined;
+  private depthRowAt(id: PhotoId, node: number, row: number, within: number | null = null): Extract<MaskItem, { kind: "depth" }> | undefined {
+    const settings = this.settingsFor(id, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
     const target = isCardItem(item) ? item.masks.items[row] : undefined;
     return target?.kind === "depth" ? target : undefined;
   }
@@ -2894,7 +2922,7 @@ export class AppStore {
    * the camera's point is exactly the frame's centre the limit is made and the card says to check it (`focusCentre`). A depth map that could not be made changes
    * nothing: its failure is the row's own (`depth_state`).
    */
-  async focusPlane(node: number, row: number): Promise<void> {
+  async focusPlane(node: number, row: number, within: number | null = null): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     let answer: FocusPlaneResult;
@@ -2908,9 +2936,9 @@ export class AppStore {
       this.set({ noFocusPoint: { ...this.state.noFocusPoint, [id]: true } });
       return;
     }
-    if (answer.far === null || this.currentId() !== id || this.depthRowAt(id, node, row) === undefined) return;
+    if (answer.far === null || this.currentId() !== id || this.depthRowAt(id, node, row, within) === undefined) return;
     const { far } = answer;
-    await this.update(patchOf(node, { masks: { edit: { [String(row)]: { far } } } }), true, id);
+    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { far } } } }), within), true, id);
     const next = { ...this.state.focusCentre };
     if (answer.exact_centre) next[id] = far;
     else delete next[id];
@@ -2961,22 +2989,22 @@ export class AppStore {
    * object, or draw a box." A refusal of the core (no Object model, 256 points) goes to the error bar with its own sentence. The row says "Finding…" while
    * the core works. Resolves with whether a mask was found.
    */
-  findObject(node: number, row: number, prompt: MaskFindPrompt, photoId: PhotoId | null = this.currentId()): Promise<boolean> {
+  findObject(node: number, row: number, prompt: MaskFindPrompt, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
     if (photoId === null) return Promise.resolve(false);
     const id = photoId;
     const run = async (): Promise<boolean> => {
-      const rs = this.state.settings[id];
-      const item = rs ? nodeOf(rs.settings, node) : undefined;
+      const settings = this.settingsFor(id, within);
+      const item = settings ? nodeOf(settings, node) : undefined;
       const target = isCardItem(item) ? item.masks.items[row] : undefined;
       if (target?.kind !== "object") return false;
       this.set({ objectFinding: id });
       try {
-        const found = await this.api.maskFind(id, node, row, prompt);
+        const found = within === null ? await this.api.maskFind(id, node, row, prompt) : await this.api.maskFind(id, within, row, prompt, innerId(node));
         if (found.kind === "nothing") {
           this.set({ error: { scope: "mask", message: NOTHING_FOUND } });
           return false;
         }
-        await this.update(patchOf(node, { masks: { edit: { [String(row)]: { points: found.points, box: found.box } } } }), true, id);
+        await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { points: found.points, box: found.box } } } }), within), true, id);
         this.showPill(foundText(found.took_ms));
         return true;
       } catch (error) {
@@ -2996,25 +3024,25 @@ export class AppStore {
    * pixels. The core maps it to the photo frame (`viewport_map_points`, null on the paper: nothing is asked), {@link clickPrompt} gives the point's sign
    * for the tool and ⌥, and {@link Store.findObject} asks. The one road of both, so the same place gives the same `points`. Resolves with whether a mask was found.
    */
-  async clickObject(node: number, row: number, tool: ObjectMode, alt: boolean, at: [number, number], photoId: PhotoId | null = this.currentId()): Promise<boolean> {
+  async clickObject(node: number, row: number, tool: ObjectMode, alt: boolean, at: [number, number], photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
     const mapped = await this.mapPoints([at], "cell");
     const place = mapped?.[0];
     const prompt = place ? clickPrompt(tool, alt, place[0], place[1]) : null;
-    return prompt ? this.findObject(node, row, prompt, photoId) : false;
+    return prompt ? this.findObject(node, row, prompt, photoId, within) : false;
   }
 
   /**
    * Takes the last point out of an Object row (`docs/28` A-11, Backspace of "Place points"): one `masks.edit` row patch of `points`, one undo step. The box
    * stays. Resolves with how many points the row has now, or null when there was none to take (or the row is not an Object row).
    */
-  async removeLastObjectPoint(node: number, row: number, photoId: PhotoId | null = this.currentId()): Promise<number | null> {
+  async removeLastObjectPoint(node: number, row: number, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<number | null> {
     if (photoId === null) return null;
-    const rs = this.state.settings[photoId];
-    const item = rs ? nodeOf(rs.settings, node) : undefined;
+    const settings = this.settingsFor(photoId, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
     const target = masksOf(item)?.items[row];
     if (target?.kind !== "object" || target.points.length === 0) return null;
     const points = target.points.slice(0, -1);
-    await this.update(patchOf(node, { masks: { edit: { [String(row)]: { points } } } }), true, photoId);
+    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { points } } } }), within), true, photoId);
     return points.length;
   }
 
@@ -3047,17 +3075,17 @@ export class AppStore {
    * moved while the stroke was being mapped) takes nothing. A stroke that would take the row over 100,000 points is refused with the core's
    * sentence in the error bar, before anything is sent, and changes nothing. Resolves with whether the stroke was sent.
    */
-  async addStroke(node: number, row: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId()): Promise<boolean> {
+  async addStroke(node: number, row: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
     if (photoId === null) return false;
-    const rs = this.state.settings[photoId];
-    const item = rs ? nodeOf(rs.settings, node) : undefined;
+    const settings = this.settingsFor(photoId, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
     const target = isCardItem(item) ? item.masks.items[row] : undefined;
     if (target?.kind !== "brush" || stroke.points.length === 0) return false;
     if (brushPointCount(target) + stroke.points.length > MAX_BRUSH_POINTS) {
       this.fail({ scope: "render", message: BRUSH_FULL });
       return false;
     }
-    await this.update(patchOf(node, { masks: { edit: { [String(row)]: { strokes_append: [stroke] } } } }), true, photoId);
+    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { strokes_append: [stroke] } } } }), within), true, photoId);
     return true;
   }
 
@@ -3066,17 +3094,17 @@ export class AppStore {
    * step. A stroke that would take the plane over 100,000 points is refused with the core's sentence in the error bar and changes nothing. Resolves with whether
    * the stroke was sent.
    */
-  async addProtectStroke(node: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId()): Promise<boolean> {
+  async addProtectStroke(node: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
     if (photoId === null) return false;
-    const rs = this.state.settings[photoId];
-    const item = rs ? nodeOf(rs.settings, node) : undefined;
+    const settings = this.settingsFor(photoId, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
     if (item?.kind !== "face_refinement" || stroke.points.length === 0) return false;
     const have = item.protect.strokes.reduce((n, s) => n + s.points.length, 0);
     if (have + stroke.points.length > MAX_BRUSH_POINTS) {
       this.fail({ scope: "render", message: BRUSH_FULL });
       return false;
     }
-    await this.update(patchOf(node, { protect: { strokes_append: [stroke] } }), true, photoId);
+    await this.update(this.scoped(patchOf(node, { protect: { strokes_append: [stroke] } }), within), true, photoId);
     return true;
   }
 
@@ -4018,8 +4046,8 @@ export class AppStore {
    * are asked for; what waits is dropped when the photo's settings change or the person moves to another photo
    * (`Superseded`, as for {@link lookThumbnail}).
    */
-  filmTile(photoId: PhotoId, node: number, stock: string, key: string): Promise<string> {
-    const picture = `${node} ${key}`;
+  filmTile(photoId: PhotoId, node: number, stock: string, key: string, within: number | null = null): Promise<string> {
+    const picture = `${within === null ? node : `${within}.${innerId(node)}`} ${key}`;
     let entry = this.filmTiles.get(photoId);
     if (!entry || entry.key !== picture) {
       if (entry) {
@@ -4032,7 +4060,7 @@ export class AppStore {
     const cache = entry.urls;
     let tile = cache.get(stock);
     if (!tile) {
-      const request = this.filmTileLimiter.run({ photoId, key: picture }, () => this.api.filmTile(photoId, node, stock));
+      const request = this.filmTileLimiter.run({ photoId, key: picture }, () => (within === null ? this.api.filmTile(photoId, node, stock) : this.api.filmTile(photoId, within, stock, innerId(node))));
       const made: LookThumb = { promise: request, url: null };
       tile = made;
       cache.set(stock, made);
@@ -4049,9 +4077,9 @@ export class AppStore {
   }
 
   /** Drops the address of a stock tile whose picture did not load (the shell keeps a bounded amount of tiles); the next {@link filmTile} asks again. */
-  forgetFilmTile(photoId: PhotoId, node: number, stock: string, key: string, url: string): void {
+  forgetFilmTile(photoId: PhotoId, node: number, stock: string, key: string, url: string, within: number | null = null): void {
     const entry = this.filmTiles.get(photoId);
-    if (entry?.key !== `${node} ${key}`) return;
+    if (entry?.key !== `${within === null ? node : `${within}.${innerId(node)}`} ${key}`) return;
     const tile = entry.urls.get(stock);
     if (tile?.url !== url) return;
     entry.urls.delete(stock);
@@ -4085,9 +4113,10 @@ export class AppStore {
         if (asked === null) break;
         // The simple view names no node (Main's); the node view names the selected one (`docs/01`).
         const at = this.histogramAt;
-        const data = await (at === undefined ? this.api.histogram(asked) : this.api.histogram(asked, at));
+        const within = this.histogramWithin;
+        const data = await (within !== null && typeof at === "number" ? this.api.histogram(asked, within, innerId(at)) : at === undefined ? this.api.histogram(asked) : this.api.histogram(asked, at));
         // An answer for a node the panel has left is not shown; the request for the new one is already waiting.
-        if (this.histogramAt !== at) this.histogramAgain = true;
+        if (this.histogramAt !== at || this.histogramWithin !== within) this.histogramAgain = true;
         else if (this.currentId() === asked) this.set({ histogram: data });
       } while (this.histogramAgain);
     } catch {
@@ -4103,12 +4132,14 @@ export class AppStore {
    * reports (`render_stats`), at most every {@link HISTOGRAM_THROTTLE_MS}: every request is a job in the one queue of the core that
    * also draws the viewport, so asking per frame made each frame wait for the plot. Nothing is asked for while nobody watches. `at` is
    * the node whose signal it is (`docs/01`: a corrector's curve input, or `"input"`); left out, Main's. A tab that changes node calls
-   * the function this returns and watches again, which asks at once for the new node.
+   * the function this returns and watches again, which asks at once for the new node. With `within` (the id of a Reference Grade container, AG-05b), `at` is a
+   * node of its inner graph as the view has it (`state/scope.ts`) and the signal is that of the inner node, at the picture that comes into it.
    */
-  watchHistogram(options: { readout?: boolean; at?: NodeId } = {}): () => void {
+  watchHistogram(options: { readout?: boolean; at?: NodeId; within?: number | null } = {}): () => void {
     const readout = options.readout === true;
     this.histogramWatchers += 1;
     this.histogramAt = options.at;
+    this.histogramWithin = options.within ?? null;
     if (readout) this.readoutWatchers += 1;
     void this.requestHistogram();
     if (readout) void this.refreshMiddleReadout();
@@ -4175,8 +4206,9 @@ export class AppStore {
         const asked = this.currentId();
         if (asked === null) break;
         const at = this.scatterAt;
-        const data = await (at === undefined ? this.api.chromaScatter(asked) : this.api.chromaScatter(asked, at));
-        if (this.scatterAt !== at) this.scatterAgain = true;
+        const within = this.scatterWithin;
+        const data = await (within !== null && typeof at === "number" ? this.api.chromaScatter(asked, within, innerId(at)) : at === undefined ? this.api.chromaScatter(asked) : this.api.chromaScatter(asked, at));
+        if (this.scatterAt !== at || this.scatterWithin !== within) this.scatterAgain = true;
         else if (this.currentId() === asked) this.set({ chromaScatter: data });
       } while (this.scatterAgain);
     } catch {
@@ -4192,9 +4224,10 @@ export class AppStore {
    * as the histogram is (`watchHistogram`). Nothing is asked for while nobody watches. `at` is the node whose warp it is (`docs/01`);
    * left out, Main's.
    */
-  watchChromaScatter(options: { at?: NodeId } = {}): () => void {
+  watchChromaScatter(options: { at?: NodeId; within?: number | null } = {}): () => void {
     this.scatterWatchers += 1;
     this.scatterAt = options.at;
+    this.scatterWithin = options.within ?? null;
     void this.requestChromaScatter();
     let watching = true;
     return () => {
