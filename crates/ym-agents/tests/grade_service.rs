@@ -302,6 +302,41 @@ fn a_grade_of_three_rounds_ends_done_with_one_patch() {
     }
 }
 
+/// AG-10 (`docs/35` section 4.3): each round's event carries the container's patch for that round and its summary, so the panel can show the
+/// inside live; the last round's equals the end's patch, and applying none of them is the service's rule.
+#[test]
+fn each_round_event_carries_the_round_s_inner_graph_and_summary() {
+    let rig = Rig::new();
+    let mut fx = fx(Tool::Claude, "good,good,done");
+    let (result, events) = grade(&rig, &mut fx, request(&rig));
+    let rounds: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            GradeEvent::Round {
+                entry,
+                patch,
+                summary,
+                ..
+            } => Some((entry.round, patch.clone(), summary.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rounds.len(), 3);
+    for (round, patch, summary) in &rounds {
+        let patch = patch
+            .as_ref()
+            .unwrap_or_else(|| panic!("round {round} has a patch"));
+        assert!(!patch.is_empty(), "round {round}");
+        assert_eq!(summary, "A warm, low-key look.", "round {round}");
+    }
+    assert_eq!(rounds.last().and_then(|r| r.1.clone()), result.patch);
+    assert_eq!(
+        rig.inner().get("summary"),
+        None,
+        "nothing applied while it ran"
+    );
+}
+
 #[test]
 fn progress_names_the_round_and_what_is_going_on() {
     let rig = Rig::new();

@@ -7387,6 +7387,21 @@ fn a_grade_runs_through_the_shell_with_progress_rounds_and_one_patch() {
         let png = served(&h, &r.thumbnail);
         assert_eq!(&png[1..4], b"PNG");
     }
+    // AG-10 (`docs/35` section 4.3): each round's event carries the container's patch and the look, so the panel can show the inside live; the last
+    // one is the end's patch, and nothing was applied to the photo while the grade ran.
+    let live: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AppEvent::GradeRound(r) => Some((r.patch.clone(), r.summary.clone())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        live.iter()
+            .all(|(patch, summary)| patch.is_some() && !summary.is_empty()),
+        "{live:?}"
+    );
+    assert_eq!(live.last().and_then(|l| l.0.clone()), ended.patch);
     // The history is there for the Rounds tab and any round can be put back, as a patch.
     let kept = h.api.grade_rounds(id, 2).expect("rounds");
     assert_eq!(

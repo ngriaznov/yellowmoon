@@ -261,6 +261,12 @@ pub enum GradeEvent {
         node: u32,
         /// The entry.
         entry: RoundEntry,
+        /// The container as one patch from what the photo holds now, with this round's inner graph, notes and summary in it: what the
+        /// panel shows read-only inside while the grade runs (`docs/35` section 4.3). It is never applied; `None` when the photo can no
+        /// longer take the graph (the end says so).
+        patch: Option<SettingsPatch>,
+        /// The look this round's summary says (the end's `summary` for the same round), cut as the container takes it.
+        summary: String,
     },
     /// A notice for the panel: a small model answered.
     Notice {
@@ -1142,10 +1148,23 @@ impl Drive<'_> {
             .service
             .push(self.photo(), self.node(), record.clone());
         self.records.push(record);
+        let live = self.core.session.view(self.photo()).ok().and_then(|v| {
+            with_inner(
+                &v.settings,
+                self.node(),
+                &a.graph,
+                Some(&a.body.look),
+                &self.available,
+            )
+            .ok()
+            .map(|next| patch_between(&v.settings, &next))
+        });
         (self.sink)(GradeEvent::Round {
             photo: self.photo(),
             node: self.node(),
             entry,
+            patch: live,
+            summary: clip(&a.body.look, graph::NOTE_MAX),
         });
         if a.model.is_some() {
             self.model.clone_from(&a.model);

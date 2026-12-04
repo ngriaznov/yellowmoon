@@ -4224,8 +4224,10 @@ pub struct GradeRoundInfo {
     pub in_use: bool,
 }
 
-/// `grade_round { photo_id, node_id, entry }`: a round got through (validated, rendered and measured).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+/// `grade_round { photo_id, node_id, entry, patch, summary }`: a round got through (validated, rendered and measured). `patch` and `summary`
+/// are what the page shows read-only inside the container while the grade runs (`docs/35` section 4.3): they are never applied, and
+/// `grade_ended` still carries the one patch that is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "grade_round")]
 pub struct GradeRoundEvent {
     /// The photo.
@@ -4234,6 +4236,11 @@ pub struct GradeRoundEvent {
     pub node_id: u32,
     /// The round.
     pub entry: GradeRoundInfo,
+    /// The container as one patch from what the photo holds, with this round's inner graph, notes and summary in it; null when the photo
+    /// can no longer take it. Shown, never applied.
+    pub patch: Option<SettingsPatch>,
+    /// The look this round's summary says, cut to the container's limit.
+    pub summary: String,
 }
 
 /// `grade_ended { photo_id, node_id, end, message, kept_round, summary, patch, model, notice }` (`docs/35` section 5): the grade is over,

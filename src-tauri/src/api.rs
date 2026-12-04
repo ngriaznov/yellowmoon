@@ -1717,12 +1717,21 @@ impl AppApi {
                             emitter.emit(AppEvent::GradeProgress(p));
                         }
                     }
-                    GradeEvent::Round { entry, .. } => {
+                    GradeEvent::Round {
+                        entry,
+                        patch,
+                        summary,
+                        ..
+                    } => {
                         if let Some(entry) = thumbnail(&entry) {
                             emitter.emit(AppEvent::GradeRound(GradeRoundEvent {
                                 photo_id: photo,
                                 node_id: node,
                                 entry,
+                                patch: patch
+                                    .as_ref()
+                                    .and_then(|p| convert::<_, SettingsPatch>(p).ok()),
+                                summary,
                             }));
                         }
                     }

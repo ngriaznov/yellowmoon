@@ -1907,7 +1907,11 @@ export type GradeProgress = {
 	notice: string | null,
 };
 
-/**  `grade_round { photo_id, node_id, entry }`: a round got through (validated, rendered and measured). */
+/**
+ *  `grade_round { photo_id, node_id, entry, patch, summary }`: a round got through (validated, rendered and measured). `patch` and `summary`
+ *  are what the page shows read-only inside the container while the grade runs (`docs/35` section 4.3): they are never applied, and
+ *  `grade_ended` still carries the one patch that is.
+ */
 export type GradeRoundEvent = {
 	/**  The photo. */
 	photo_id: PhotoId,
@@ -1915,6 +1919,13 @@ export type GradeRoundEvent = {
 	node_id: number,
 	/**  The round. */
 	entry: GradeRoundInfo,
+	/**
+	 *  The container as one patch from what the photo holds, with this round's inner graph, notes and summary in it; null when the photo
+	 *  can no longer take it. Shown, never applied.
+	 */
+	patch: SettingsPatch | null,
+	/**  The look this round's summary says, cut to the container's limit. */
+	summary: string,
 };
 
 /**
