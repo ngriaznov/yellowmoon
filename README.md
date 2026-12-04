@@ -33,6 +33,25 @@ Another A1 photo in the app on a Mac. Left: Auto set by Antigravity, with the Si
 |---|---|
 | ![The photo with Auto set by Antigravity and the Signature look](docs/images/readme/before-after-auto.jpg) | ![The same photo in the Before view, the camera's default rendering](docs/images/readme/before-after-before.jpg) |
 
+## Reference Grade
+
+Reference Grade gives a photo the look of a picture you like. You choose the picture, and Claude Code or Antigravity, which you already use, builds the grade out of Yellowmoon's own nodes. You can open the result, read why each node is there and change it.
+
+| Photo, Auto only | Reference | Reference Grade |
+|---|---|---|
+| ![An A7 III portrait of a bearded man, developed with Auto only](docs/images/readme/reference-grade-photo.jpg) | ![A reference picture with a cold, night-blue look](docs/images/readme/reference-grade-reference.jpg) | ![The same portrait after Reference Grade](docs/images/readme/reference-grade-result.jpg) |
+
+Here Claude (Sonnet) built three nodes over several rounds: **Main** darkens the photo and adds contrast, **Cool sky** cools and mutes everything but the man, and **Person** cools and mutes the man himself, each through its own Object mask. The result is not an exact copy of the reference, and another run would build a different grade.
+
+- **Add node › Reference Grade**, choose a picture (**Image file…** or a photo in the strip), then press **Grade**.
+- Claude Code or Antigravity, the program you chose in **Preferences › Auto grading**, builds ordinary Yellowmoon nodes inside the node. It works in a structure pass and then up to six rounds, within 30 minutes.
+- The first time you grade with a program, Yellowmoon says what is sent and asks you to agree. The program connects with your own sign-in; Yellowmoon itself makes no connection.
+- Open the node to see and change every node in it, each with a note on why it is there.
+- **Strength** scales the whole grade. **Grade again** keeps your edits, and **Start over** begins from nothing. **Rounds** goes back to an earlier round.
+- **Ungroup nodes** turns it into ordinary nodes in your photo.
+- `ym grade` does the same from the command line.
+- Answers differ from run to run.
+
 ## Why
 
 I like how ARRI looks, but I can't afford an ALEXA. I've used LUTs that smart people make, and they're hit-or-miss: a LUT is static, and it can't know what light a photo was taken in.
@@ -55,6 +74,7 @@ I don't intend to compete with existing raw processors or to replace any of them
 - Exports JPEG, TIFF, PNG, and DNG with your look baked in.
 - A command-line tool, `ym`, with the same results as the app, for scripts and batch jobs.
 - Auto can ask a grader to fine-tune each photo: Apple's on-device model on macOS 27, or the Claude Code or Antigravity you have installed (below).
+- Reference Grade, from 0.2.5. **Add node › Reference Grade** matches a photo to a picture you like: Claude Code or Antigravity builds the grade out of ordinary nodes, which you can open, change or ungroup (see Reference Grade above). `ym grade` does the same from the command line.
 - Nodes and masks, behind a button. The **Nodes** button turns a photo into a small graph (the Input, corrector nodes you add, the Output) so you can grade part of it: a corrector takes masks that are shapes (Linear, Radial), ranges of colour or brightness, painted strokes (Brush), the out-of-focus background, an object you click (found by SAM 2.1 small, bundled, run on your Mac's processor), or the main subject and people (Apple's Vision, on Macs that support it). A node's masks can add up (the default) or intersect, keeping only where every mask overlaps. Show mask (M) shows what a mask selects. The simple view stays the default, and nothing about nodes or masks is saved with a photo.
 - A Depth mask, from 0.2.2. **Add mask › Depth** selects by distance from the camera: the nearest part of the photo is fully selected, the farthest not at all, and everything in between is graded, from a depth map that Depth Anything V2-Small (bundled) makes from the photo on your Mac's processor. Click the photo with **Pick depth** to make the mask fade out just past that point, or use **Focus plane** to do the same at the camera's focus point. **Show depth** shows the map.
 - A Film node, from 0.2.1. **Add node › Film** makes a photo look as if it had been shot on a colour film, printed on paper and scanned. Pick one of 20 stocks (colour negative, cine negative and slide) and, if you want, a paper; set the exposure, the enlarger's filtering, halation and grain. It takes masks and links like any corrector, and `ym film list` lists the stocks for a `--settings` file. The profiles are modelled on the makers' published data: see the credits.
@@ -127,6 +147,7 @@ ym render ~/Pictures/2026-10-04 --look neutral --format jpeg --long-edge 3000
 ym info DSC04204.ARW
 ym render DSC04204.ARW --auto-provider yellowmoon   # Default Auto, the same on every computer
 ym render DSC04204.ARW --auto-provider claude       # Claude Code grades it (sends a small copy of the photo to Anthropic)
+ym grade DSC04204.ARW --reference still.jpg --auto-provider claude --out-settings grade.json   # builds a Reference Grade
 ym looks import ~/Downloads/<ARRI look package>.zip
 ym render DSC04204.ARW --settings graph.json        # settings that need more than the flags: other nodes, masks, links
                                                     # (an export's XMP holds a photo's settings as ym:Settings, in the same form)
