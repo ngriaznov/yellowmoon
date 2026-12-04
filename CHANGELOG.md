@@ -9,6 +9,18 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.5-beta.5] - 2026-12-04
+
+A fifth pre-release (a beta) of 0.2.5 for testing. It has everything in 0.2.5-beta.4 and fixes how the Reference Grade panel shows the reference picture. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is unchanged (0.18.0), so no pixels change.
+
+### Fixed
+
+- The reference picture on the Grade tab is shown whole, whatever its shape. Before, its lower part was cut off, most of all while grading, when the picture also got smaller. It now keeps its size before, during and after a grade, so a screenshot can show the reference and the result together.
+
+### Known limits
+
+- The known limits of 0.2.5-beta.3 still apply (see its section below).
+
 ## [0.2.5-beta.4] - 2026-12-04
 
 A fourth pre-release (a beta) of 0.2.5 for testing. It has everything in 0.2.5-beta.3 and changes how long a Reference Grade may take. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is unchanged (0.18.0), so no pixels change.
