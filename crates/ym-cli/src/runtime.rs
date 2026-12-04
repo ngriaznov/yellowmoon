@@ -37,6 +37,16 @@ static HANDLING: AtomicBool = AtomicBool::new(false);
 /// stopped by its parent's death on Unix (`docs/22` section 9.4).
 static RUNNING_ADVISORS: OnceLock<ProviderAdvisors> = OnceLock::new();
 
+/// What the Ctrl-C handler does first, besides stopping the Auto programs: `ym grade` cancels its grade here, so that the program
+/// it asked is stopped at once and the last good round is kept (`docs/35` section 10).
+static CANCEL_HOOK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Registers what the Ctrl-C handler calls before it stops the Auto programs, on every signal. The first registration wins: a
+/// process has one run.
+pub fn register_cancel_hook(hook: impl Fn() + Send + Sync + 'static) {
+    let _ = CANCEL_HOOK.set(Box::new(hook));
+}
+
 /// Tells the Ctrl-C handler which advisors the run has, so that a signal kills the programs they
 /// started (`docs/22` section 9.4). The first registration wins: a process has one run.
 pub fn register_advisors(advisors: &ProviderAdvisors) {
@@ -89,6 +99,9 @@ pub fn install_interrupt_handler() {
         // Before anything that can wake the command up (stopping the programs cancels the probe a
         // command waits for): `main` must see that a signal is being handled.
         HANDLING.store(true, Ordering::SeqCst);
+        if let Some(hook) = CANCEL_HOOK.get() {
+            hook();
+        }
         // First of all: the programs a request or a probe started must not outlive `ym`, and the
         // process must not end, or tell the command to end, before they are gone.
         stop_auto_programs();
@@ -126,6 +139,17 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
 
+/// The preferences the app saved (`preferences.json` of the app folder), read without opening the core: `ym grade` needs the
+/// saved Auto program before it knows which advisor to start.
+///
+/// # Errors
+///
+/// A usage failure (exit code 2) when the data or app folder cannot be found, as for [`Runtime::open`].
+pub fn saved_preferences() -> Result<ym_core::preferences::Preferences, Failure> {
+    let options = CoreOptions::from_environment().map_err(|e| Failure::usage(e.to_string()))?;
+    Ok(PreferencesStore::open(&options.app_root).get())
+}
+
 /// The failure a [`CoreError`] stands for. A missing data folder is a usage error with the message
 /// of `docs/01` (exit code 2), and so is a profile id that does not exist.
 pub fn core_failure(error: &CoreError) -> Failure {
@@ -151,6 +175,10 @@ pub struct CoreSettings {
     /// Instructions for the model for this run instead of the `apple_auto_instructions` preference
     /// (`--auto-instructions FILE`, read by [`read_instructions`]).
     pub auto_instructions: Option<String>,
+    /// The program a Reference Grade will ask (`ym grade`, `docs/35` section 10): its advisor is probed and waited for
+    /// (up to [`AUTO_SETTLE`]) before the core opens, whatever provider Auto uses, so the grade starts with the program's
+    /// state known. `None` for every other command.
+    pub grade_program: Option<AutoProvider>,
 }
 
 /// How long `ym` waits for the program it is going to use to say whether it can answer (`docs/22`
@@ -261,6 +289,10 @@ impl Runtime {
             if chosen.is_cloud() && (choice.is_explicit() || prefs.auto_consent.get(chosen)) {
                 advisors.refresh(Some(chosen));
                 advisors.settle_provider(chosen, AUTO_SETTLE);
+            }
+            if let Some(program) = settings.grade_program {
+                advisors.refresh(Some(program));
+                advisors.settle_provider(program, AUTO_SETTLE);
             }
             options.advisors = advisors;
             options.auto_choice = choice;
