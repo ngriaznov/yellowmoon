@@ -112,7 +112,7 @@ fn request(args: &[String], prompt: &str, scenario: &str, recorder: &Recorder) {
         reject("the prompt begins with - or /");
     }
     if grade {
-        grade_request(prompt, scenario, recorder);
+        grade_request(args, prompt, scenario, recorder);
         return;
     }
     if !prompt.contains("@photo.jpg") {
@@ -238,7 +238,7 @@ fn request(args: &[String], prompt: &str, scenario: &str, recorder: &Recorder) {
 
 /// One grading round (`docs/35` section 7.3): the pictures are the `.jpg` files of the working folder,
 /// each named with `@` in the prompt; a long text may be the folder's `request.md`, named the same way.
-fn grade_request(prompt: &str, _scenario: &str, recorder: &Recorder) {
+fn grade_request(args: &[String], prompt: &str, _scenario: &str, recorder: &Recorder) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut names: Vec<String> = std::fs::read_dir(&cwd)
         .map(|d| {
@@ -286,6 +286,17 @@ fn grade_request(prompt: &str, _scenario: &str, recorder: &Recorder) {
         }
         "signedout" => signed_out(),
         "timeout" => slow(),
+        // The program's own `--print-timeout` firing: it waits that long, then reports the deadline.
+        "deadline" => {
+            let seconds = value_of(args, "--print-timeout")
+                .and_then(|v| v.trim_end_matches('s').parse::<u64>().ok())
+                .unwrap_or(1);
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            eprintln!(
+                "AGY_ERROR: {{\"short_error\":\"print timed out after {seconds}s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false}}"
+            );
+            std::process::exit(3);
+        }
         "words" => envelope("SUCCESS", None, None, &[]),
         // `agy` names no model, so a Haiku-class answer cannot be told from the envelope.
         "haiku" => reject("the agy double names no model: haiku is for Claude Code"),

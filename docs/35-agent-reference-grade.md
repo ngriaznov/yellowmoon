@@ -217,7 +217,7 @@ An answer is applied only if it parses, matches the schema, and its inner graph 
 
 ### 5.5 Done and the caps
 
-The agent decides when it is done (the owner). Yellowmoon caps: the structure pass and **six rounds**; **5 minutes** per request; **20 minutes** per grade (§15, question 4). At a cap, the last valid inner graph stays and the panel says "Stopped after 6 rounds" or "Stopped after 20 minutes". The final inner graph is the agent's last valid one, not one Yellowmoon picks by its numbers.
+The agent decides when it is done (the owner). Yellowmoon caps: the structure pass and **six rounds**; **5 minutes** per request; **30 minutes** per grade (§15, question 4; it was 20 until 2026-12-04). A request that was given only what was left of the grade and runs out of it ends the grade as a cap, not as an error (decision 88). At a cap, the last valid inner graph stays and the panel says "Stopped after 6 rounds" or "Stopped after 30 minutes". The final inner graph is the agent's last valid one, not one Yellowmoon picks by its numbers.
 
 ### 5.6 Cancel
 
@@ -385,7 +385,7 @@ Short, plain sentences (AGENTS.md): no "AI", no exclamation marks, errors that s
 | `end.done` | Graded in {n} rounds |
 | `end.done.one` | Graded in 1 round |
 | `end.cap.rounds` | Stopped after 6 rounds |
-| `end.cap.time` | Stopped after 20 minutes |
+| `end.cap.time` | Stopped after 30 minutes |
 | `end.cancel` | Cancelled. Your grade is at round {n}. |
 | `end.cancel.structure` | Cancelled. Your grade is at the structure pass. |
 | `end.cancel.none` | Cancelled. Nothing was changed. |
@@ -462,7 +462,7 @@ Each has a recommended answer; the spec is written to it.
 1. **Seeing inside.** Going inside the node (with a breadcrumb) and Ungroup now; showing the nodes in place, inside a frame in the photo's graph, later. *Recommended: yes.*
 2. **Editing inside.** The person may change anything inside; Grade again keeps their edits unless they make a gap worse; Start over empties it. *Recommended: yes.*
 3. **The model.** No model is passed (your decision): Claude Code's own default is used, which may be Opus (slower, uses more of the person's plan). A notice when a Haiku-class model answers. *Recommended: as written.*
-4. **Caps.** The structure pass and six rounds; 5 minutes per request; 20 minutes per grade. *Recommended: as written.*
+4. **Caps.** The structure pass and six rounds; 5 minutes per request; 20 minutes per grade (30 since 2026-12-04, §15.1). *Recommended: as written.*
 5. **Which agent.** The one chosen in Preferences › Auto grading; no separate setting. *Recommended: yes.*
 6. **Consent.** A separate one-time consent for Reference Grade with the wording of §7.5. *Recommended: yes.*
 7. **Old nodes.** Numeric Reference Grade nodes in albums and presets from the 0.2.5 betas are removed on reading, with a notice. *Recommended: yes.*
@@ -474,6 +474,8 @@ Each has a recommended answer; the spec is written to it.
 ### 15.1 Answered (AG-H1, 2026-12-03)
 
 The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take the recommended answer, as the spec is written: going inside now and in place later; editing inside, with Grade again keeping the person's edits; no model passed, with the notice for a Haiku-class model; the structure pass and six rounds, 5 minutes per request and 20 per grade; the agent chosen in Auto grading; the separate consent of §7.5; old beta nodes removed on reading with the notice; `ym grade` in this milestone; Strength at 100 % by default. Question 10 and question 11 were answered later the same day (2026-12-03): **skin keeps a natural minimum of warmth and colour** under a near-colourless reference while the rest of the frame follows it, so faces never go grey unless the reference itself is black-and-white ("Keep natural skin"; the brief of AG-07 says so); and the node **ships in a 0.2.5 beta** ("produce me a beta 0.2.5 build with agentic RG").
+
+**Caps again (the owner, 2026-12-04, after the first real grades with `agy`).** Rounds took about 3.5 minutes each, so the 20 minutes ran out in round 5 and the panel showed the program's own error. The owner chose "30 min grade, 5 min round" over 40/8 and 60/10: **30 minutes per grade**, 5 minutes per request and six rounds after the structure pass stay. The 20 minutes above is the history of the first answer.
 
 ## 16. Decisions made while writing
 
@@ -560,6 +562,8 @@ The owner: "Go with recommendations, make the mock-ups." Questions 1 to 9 take t
 | 85 | **Esc cancels a grade** when the focus is in the panel, as the Cancel (Esc) button says; **Use this round** is not offered while a grade runs; the Rounds tab asks the core for its history when it opens | §5.6, §5.7 |
 | 86 | **The Add node menus are not in the contrast audit.** The menu lines of every item in that menu (not only Reference Grade's) are the tertiary grey at 3.2 to 4.3 : 1; the other Add node menus (states 43, 66, 77) are left out of that audit the same way. It is listed in `docs/STATUS.md` | A change to the shared menu line is its own task |
 | 87 | **The mock plays a grade as the core does** (`?mockGrade=ms:400,hold:2,error,rounds,minutes,small`): the structure pass is round 0, each round has its stage, sentence, patch and summary, `hold:n` stops at round n until cancelled | e2e states that do not depend on timing |
+| 88 | **A time-out that the grade's cap caused ends the grade as "Stopped after N minutes", for both programs.** A request is given `min(5 minutes, what is left of the grade)`; when it was given less than 5 minutes and times out, the service ends the grade as `Stopped(Minutes)` with the last good round kept (the structure pass and the repair try included), as it does when nothing is left. `agy`'s own `--print-timeout` fires before our clock, so exit 3 with `DEADLINE_EXCEEDED` after our own limit (`round.timeout - 15 s`) is a time-out, the rule the exit-0 envelope already had; before it, it stays the program's error. `ym grade` uses the same service and exits 0 with the sentence (`docs/10`) | The program's own deadline is the cap speaking; the person should see the cap, not a program error |
+| 89 | **An `AGY_ERROR:` line is shown by its `short_error`.** The text after the marker is read as JSON and its `short_error` (trimmed, one line, no final full stop) is what "{Tool} reported an error: {words}" says; with no JSON or no `short_error`, the line as before. Auto (`docs/22`) reads it the same way | The panel showed raw data |
 
 ## 17. Mock-ups
 
@@ -649,3 +653,5 @@ Milestone **AG** in `docs/15-milestones.md`: AG-01 this spec · AG-02 mock-ups �
 - *Shared, not copied.* The settings file is read by `render::load_settings_file` (the code `render` had inline, now one function: same warnings), the GPU policy and its sentences by the functions of `render`; `runtime.rs` gained `CoreSettings::grade_program`, `saved_preferences` and `register_cancel_hook`.
 - *Tests.* `crates/ym-cli/tests/grade.rs` (16, over `ym-fake-claude`; run with `YM_REQUIRE_FAKE_CLI=1` so a missing double fails): `done` writes the container and exits 0, the rounds on stderr in order, the rounds limit exits 0 with "Stopped after 6 rounds", a rate limit after round 1 exits 1 with round 1 written, a crash before any round exits 1 and leaves the container empty, `--node` on the container of an earlier run (no second container) and on a corrector or a missing node (exit 2), `--json`, the small-model warning, no program named or saved (and `apple`, `yellowmoon`), the saved program with and without the app's grade consent, a program that is not installed (exit 1), a reference too small (exit 2) and a missing photo (exit 5), the photo never written, the document rendering with `ym render --settings`, Ctrl-C by `SIGINT` during round 1 (exit 130, the structure pass on stdout, no temporary folder). Three unit tests in `src/grade.rs` for where the container goes. The help snapshots (`help_ym`, the new `help_grade`) and `no_network` (which covers `ym-cli`) pass.
 - *Not verified.* Against a real Claude Code or `agy` (AG-H3); the 20-minute cap and a GPU render through `ym grade` (the tests use `--cpu` and the caps are the service's own, tested in `crates/ym-agents/tests/grade_service.rs`); Ctrl-C twice.
+
+**30-minute cap and plain `agy` errors (`ag-grade-time-cap`, 2026-12-04).** `Limits::default().total` is 30 minutes. `GradeService::ask` marks a request whose time was cut to what was left of the grade and ends the grade as `Stopped(Minutes)` when that request times out (`Fail::OutOfTime`). `agy::exit_three` returns a time-out for `DEADLINE_EXCEEDED` after our own limit and shows an error line by its `short_error`. The agy double has a `deadline` grading step. Tests: `crates/ym-agents/src/agy.rs` (unit), `crates/ym-agents/tests/grade_service.rs`. The mock-up HTML and pictures under `design/agent-grade/` still show "20 minutes" (only the copy row in `build.py` was changed).

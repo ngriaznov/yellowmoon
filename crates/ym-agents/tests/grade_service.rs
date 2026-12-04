@@ -568,11 +568,11 @@ fn the_sixth_round_ends_the_grade_with_its_sentence() {
 }
 
 #[test]
-fn twenty_minutes_end_the_grade_and_keep_the_last_good_round() {
+fn thirty_minutes_end_the_grade_and_keep_the_last_good_round() {
     let rig = Rig::new();
     let mut fx = fx(Tool::Claude, "good,timeout");
     let mut req = request(&rig);
-    // The cap is 20 minutes; the test shortens it. A request never gets more than what is left of it.
+    // The cap is 30 minutes; the test shortens it. A request never gets more than what is left of it.
     req.limits = Limits {
         rounds: 6,
         request: Duration::from_secs(300),
@@ -589,7 +589,56 @@ fn twenty_minutes_end_the_grade_and_keep_the_last_good_round() {
     assert_eq!(result.message, "Stopped after 20 seconds");
     assert_eq!(result.kept_round, Some(0));
     assert!(started.elapsed() < Duration::from_secs(120));
-    assert_eq!(Limits::default().total, Duration::from_secs(1200));
+    assert_eq!(Limits::default().total, Duration::from_secs(1800));
+}
+
+#[test]
+fn a_request_cut_by_the_grade_cap_that_times_out_ends_the_grade_as_minutes() {
+    // `agy` double: round 1 gets only what is left of the grade, so its own `--print-timeout` fires
+    // first and it exits 3 with DEADLINE_EXCEEDED. That is the cap, not an error.
+    let rig = Rig::new();
+    let mut fx = fx(Tool::Agy, "good,deadline");
+    let mut req = request(&rig);
+    req.limits = Limits {
+        rounds: 6,
+        request: Duration::from_secs(300),
+        total: Duration::from_secs(14),
+    };
+    let (result, _) = grade(&rig, &mut fx, req);
+    assert_eq!(
+        result.end,
+        End::Stopped(StopReason::Minutes),
+        "{}",
+        result.message
+    );
+    assert_eq!(result.message, "Stopped after 14 seconds");
+    assert_eq!(result.kept_round, Some(0));
+    assert!(result.patch.is_some());
+    assert_eq!(fx.runs().len(), 2, "the structure pass and the cut round");
+    assert_eq!(fx.leftovers(), 0);
+}
+
+#[test]
+fn a_request_that_runs_out_of_its_own_time_is_still_an_error() {
+    // The request has its whole 12 s and the grade has plenty left: the time-out is the request's, not the cap's.
+    let rig = Rig::new();
+    let mut fx = fx(Tool::Agy, "good,deadline");
+    let mut req = request(&rig);
+    req.limits = Limits {
+        rounds: 6,
+        request: Duration::from_secs(12),
+        total: Duration::from_secs(600),
+    };
+    let (result, _) = grade(&rig, &mut fx, req);
+    assert_eq!(result.end, End::Error, "{}", result.message);
+    assert!(
+        result
+            .message
+            .starts_with("Antigravity gave no answer within 12 seconds"),
+        "{}",
+        result.message
+    );
+    assert!(!result.message.contains('{'));
 }
 
 #[test]

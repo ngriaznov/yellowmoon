@@ -558,7 +558,7 @@ Look: A warm, low-key look.
 Settings written to grade.json.
 ```
 
-A small model's notice is a warning, the end is the service's own sentence (*Graded in N rounds*, *Stopped after 6 rounds*, *Stopped after 20 minutes*, *Cancelled. Your grade is at round N.*, or an error such as *Claude Code reported a rate limit. Your grade is back to round 3.* after `Error:`; `docs/35` decision 59). `--quiet` leaves the errors.
+A small model's notice is a warning, the end is the service's own sentence (*Graded in N rounds*, *Stopped after 6 rounds*, *Stopped after 30 minutes*, *Cancelled. Your grade is at round N.*, or an error such as *Claude Code reported a rate limit. Your grade is back to round 3.* after `Error:`; `docs/35` decision 59). `--quiet` leaves the errors.
 
 **stdout** carries data only: the settings document (`{"nodes": …}`, pretty-printed; the whole graph of the photo, the container with its inner graph, notes and summary included), which `ym render --settings` reads, or nothing when `--out-settings` names a file. With `--json` it is one object on one line instead:
 

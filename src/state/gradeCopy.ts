@@ -88,7 +88,7 @@ export const CORE_COPY = {
   "end.done": "Graded in {n} rounds",
   "end.done.one": "Graded in 1 round",
   "end.cap.rounds": "Stopped after 6 rounds",
-  "end.cap.time": "Stopped after 20 minutes",
+  "end.cap.time": "Stopped after 30 minutes",
   "end.cancel": "Cancelled. Your grade is at round {n}.",
   "end.cancel.structure": "Cancelled. Your grade is at the structure pass.",
   "end.cancel.none": "Cancelled. Nothing was changed.",

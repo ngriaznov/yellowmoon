@@ -4070,7 +4070,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           if (round > last) {
             if (outcome === "error") end("error", `${tool} reported a rate limit. Your grade is back to round ${entries[entries.length - 1]?.round ?? 0}.`);
             else if (outcome === "rounds") end("stopped", "Stopped after 6 rounds");
-            else if (outcome === "minutes") end("stopped", "Stopped after 20 minutes");
+            else if (outcome === "minutes") end("stopped", "Stopped after 30 minutes");
             else end("done", `Graded in ${last} round${Number(last) === 1 ? "" : "s"}`);
             return;
           }

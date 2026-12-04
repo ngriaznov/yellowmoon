@@ -650,7 +650,7 @@ COPY = [
     ("grade.cancel", "While grading", "Cancel (Esc)"),
     ("grade.end.done", "After", "Graded in 4 rounds · Graded in 1 round"),
     ("grade.end.cap.rounds", "After", "Stopped after 6 rounds"),
-    ("grade.end.cap.time", "After", "Stopped after 20 minutes"),
+    ("grade.end.cap.time", "After", "Stopped after 30 minutes"),
     ("grade.end.cancel", "After (draft)", "Cancelled. Your grade is back to round 3."),
     ("grade.end.error", "After", "Stopped: Claude Code reported a rate limit. Your grade is back to round 3."),
     ("grade.end.error0", "After (draft)", "Stopped: Claude Code reported a rate limit. Your nodes are as they were before the grade."),

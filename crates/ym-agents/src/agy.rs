@@ -196,7 +196,7 @@ pub(crate) fn structured_of(
             ));
         }
         Some(1) if signed_out() => return Err(Fail::new(FailureKind::NotSignedIn, "")),
-        Some(3) => return Err(exit_three(&stderr)),
+        Some(3) => return Err(exit_three(&stderr, output.elapsed, own_limit)),
         code => {
             let code = code.map_or_else(|| "none".to_owned(), |c| c.to_string());
             return Err(Fail::new(
@@ -248,8 +248,11 @@ pub(crate) fn structured_of(
 }
 
 /// Exit 3: a turn that ended on an agent or model API error, with an `AGY_ERROR:` line on standard
-/// error. Its field names are unverified, so the line is searched as text, not by key.
-fn exit_three(stderr: &str) -> Fail {
+/// error. The line is usually a JSON object; its `short_error` is what a person is shown, and the kind is
+/// found by searching the whole line as text, because its other field names are unverified. A deadline
+/// error after our own clock's `own_limit` is the program's `--print-timeout` firing: a time-out, like
+/// the exit-0 case in [`structured_of`].
+fn exit_three(stderr: &str, elapsed: Duration, own_limit: Duration) -> Fail {
     let Some(line) = stderr.lines().rev().find(|l| l.contains("AGY_ERROR:")) else {
         return Fail::new(
             FailureKind::CliFailed,
@@ -276,9 +279,26 @@ fn exit_three(stderr: &str) -> Fail {
         || has("LOGIN REQUIRED")
     {
         Fail::new(FailureKind::NotSignedIn, "")
+    } else if has("DEADLINE EXCEEDED") && elapsed >= own_limit {
+        Fail::new(FailureKind::Timeout, "")
     } else {
-        Fail::new(FailureKind::CliFailed, message(line))
+        Fail::new(FailureKind::CliFailed, error_words(line))
     }
+}
+
+/// The words of an `AGY_ERROR:` line for a person: the `short_error` of its JSON object, else the line
+/// as it is. One line, trimmed, with no full stop at its end.
+fn error_words(line: &str) -> String {
+    let text = line.split_once("AGY_ERROR:").map_or(line, |(_, rest)| rest).trim();
+    let short = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("short_error").and_then(Value::as_str).map(str::to_owned))
+        .filter(|s| !s.trim().is_empty());
+    let Some(short) = short else {
+        return message(line);
+    };
+    let one_line = short.split_whitespace().collect::<Vec<_>>().join(" ");
+    message(one_line.trim_end_matches(['.', ' ']))
 }
 
 /// `text` as upper case words, each between single spaces, the whole between two more: `_`, `-`,
@@ -494,6 +514,42 @@ mod tests {
         let stderr = "AGY_ERROR: {\"code\":500}\nAGY_ERROR: {\"code\":429}\nquota everywhere";
         assert_eq!(kind(run_of("", 3, stderr)), RateLimited);
         assert_eq!(kind(run_of("", 3, "quota 429 unauthenticated")), CliFailed);
+    }
+
+    #[test]
+    fn a_deadline_error_is_a_time_out_only_past_our_own_limit() {
+        let line = r#"AGY_ERROR: {"short_error":"print timed out after 2m16s with the turn still in progress; the response is partial","status":"DEADLINE_EXCEEDED","retryable":false}"#;
+        let limit = Duration::from_secs(131);
+        let after = interpret(&exited("", 3, line, Duration::from_secs(136)), limit, None);
+        assert_eq!(kind(after), FailureKind::Timeout);
+        // Before our own clock the program did not run out of its time: it is its error, in plain words.
+        let before = interpret(&exited("", 3, line, Duration::from_secs(20)), limit, None);
+        match before {
+            Err(Fail::Failed(FailureKind::CliFailed, text)) => {
+                assert_eq!(
+                    text,
+                    "print timed out after 2m16s with the turn still in progress; the response is partial"
+                );
+                assert!(!text.contains('{'));
+            }
+            other => panic!("expected cli_failed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_error_line_is_shown_as_its_short_error() {
+        let words = |stderr: &str| match run_of("", 3, stderr) {
+            Err(Fail::Failed(FailureKind::CliFailed, text)) => text,
+            other => panic!("expected cli_failed, got {other:?}"),
+        };
+        assert_eq!(
+            words(r#"AGY_ERROR: {"short_error":"  the model failed.\n","status":"INTERNAL","retryable":true}"#),
+            "the model failed"
+        );
+        // No short_error, or no JSON: the line as it was.
+        assert_eq!(words(r#"AGY_ERROR: {"status":"INTERNAL"}"#), r#"AGY_ERROR: {"status":"INTERNAL"}"#);
+        assert_eq!(words("AGY_ERROR: it broke"), "AGY_ERROR: it broke");
+        assert_eq!(words(r#"AGY_ERROR: {"short_error":"  ","status":"INTERNAL"}"#), r#"AGY_ERROR: {"short_error":"  ","status":"INTERNAL"}"#);
     }
 
     #[test]

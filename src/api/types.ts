@@ -1883,7 +1883,7 @@ export interface ReferenceInfo {
 /** What the grade service is doing (`docs/35` §5.1). */
 export type GradeStage = "preparing" | "asking" | "rendering" | "measuring";
 
-/** How a grade ended: `done` is *Graded*, `stopped` is the sixth round, 20 minutes or Cancel, `error` is a failure (`docs/35` §5). */
+/** How a grade ended: `done` is *Graded*, `stopped` is the sixth round, 30 minutes or Cancel, `error` is a failure (`docs/35` §5). */
 export type GradeEndKind = "done" | "stopped" | "error";
 
 /**

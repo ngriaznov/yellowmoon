@@ -83,7 +83,7 @@ describe("grading with the mock", () => {
     };
     expect(await play({ outcome: "error" })).toMatchObject({ end: "error", message: "Claude Code reported a rate limit. Your grade is back to round 2.", kept_round: 2 });
     expect(await play({ outcome: "rounds" })).toMatchObject({ end: "stopped", message: "Stopped after 6 rounds", kept_round: 6 });
-    expect(await play({ outcome: "minutes" })).toMatchObject({ end: "stopped", message: "Stopped after 20 minutes" });
+    expect(await play({ outcome: "minutes" })).toMatchObject({ end: "stopped", message: "Stopped after 30 minutes" });
     const small = await play({ small: true });
     expect(small.notice).toMatch(/small model/);
     expect(small.model).toBe("claude-haiku-4");

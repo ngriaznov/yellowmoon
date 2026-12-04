@@ -4176,7 +4176,7 @@ pub enum GradeStage {
 pub enum GradeEndKind {
     /// The agent said it was done.
     Done,
-    /// The sixth round, 20 minutes or Cancel ended it; the last good round stays.
+    /// The sixth round, 30 minutes or Cancel ended it; the last good round stays.
     Stopped,
     /// A failure; the last good round, or the node as it was, stays.
     Error,

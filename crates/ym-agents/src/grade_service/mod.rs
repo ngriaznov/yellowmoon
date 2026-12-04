@@ -9,7 +9,7 @@
 //! 3. **Rounds 1 to 6**: every answer is validated (it parses, matches the answer's form, passes the core's checks for an inner graph
 //!    with this machine's availability, and renders), measured, and sent back with its render, its mask pictures, the crops of the
 //!    people, the tables and the history. A bad answer is asked again once in the same round with the problems in plain words.
-//! 4. **End**: the agent says `done`, the sixth round is rendered, 20 minutes have passed, the person cancels, or something fails. The
+//! 4. **End**: the agent says `done`, the sixth round is rendered, 30 minutes have passed, the person cancels, or something fails. The
 //!    last good round stays.
 //!
 //! **Nothing is half-applied, and nothing is applied during the grade.** The service never changes the photo's settings: every
@@ -59,7 +59,7 @@ pub struct Limits {
     pub rounds: u32,
     /// One request: 5 minutes.
     pub request: Duration,
-    /// The whole grade: 20 minutes.
+    /// The whole grade: 30 minutes.
     pub total: Duration,
 }
 
@@ -68,7 +68,7 @@ impl Default for Limits {
         Self {
             rounds: MAX_ROUNDS,
             request: crate::grade::REQUEST_TIMEOUT,
-            total: Duration::from_secs(20 * 60),
+            total: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -218,7 +218,7 @@ pub enum End {
 pub enum StopReason {
     /// The sixth round was rendered.
     Rounds,
-    /// 20 minutes passed.
+    /// 30 minutes passed.
     Minutes,
     /// The person cancelled (or Yellowmoon is quitting).
     Cancelled,
@@ -647,6 +647,8 @@ enum Fail {
     Run(GradeError),
     Bad(Vec<String>),
     Cancelled,
+    /// The request had only what was left of the grade's time and ran out of it.
+    OutOfTime,
 }
 
 fn problems_text(problems: &[String]) -> String {
@@ -974,6 +976,9 @@ impl Drive<'_> {
                 Err(Fail::Cancelled) => {
                     return self.finish(End::Stopped(StopReason::Cancelled), None);
                 }
+                Err(Fail::OutOfTime) => {
+                    return self.finish(End::Stopped(StopReason::Minutes), None);
+                }
                 Err(Fail::Run(GradeError::Timeout { .. })) if self.remaining().is_zero() => {
                     return self.finish(End::Stopped(StopReason::Minutes), None);
                 }
@@ -1042,17 +1047,16 @@ impl Drive<'_> {
                     text.clone(),
                 ));
             }
-            round.timeout = self
-                .job
-                .req
-                .limits
-                .request
-                .min(self.remaining())
-                .max(Duration::from_secs(1));
+            // A request never gets more than what is left of the grade. One that was cut that way and
+            // ran out of time was ended by the grade's cap, not by its own 5 minutes.
+            let request = self.job.req.limits.request;
+            let cut = self.remaining() < request;
+            round.timeout = request.min(self.remaining()).max(Duration::from_secs(1));
             self.progress(Stage::Asking, round_no);
             let answer = match self.job.runner.run(&round) {
                 Ok(a) => a,
                 Err(GradeError::Cancelled) => return Err(Fail::Cancelled),
+                Err(GradeError::Timeout { .. }) if cut => return Err(Fail::OutOfTime),
                 Err(e) if e.is_repairable() && attempt == 0 => {
                     problems_before = e.repair_text();
                     continue;

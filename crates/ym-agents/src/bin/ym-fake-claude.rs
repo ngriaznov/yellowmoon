@@ -334,6 +334,7 @@ fn grade_request(instructions: &str, recorder: &Recorder) {
         }
         "signedout" => error_result("Not logged in \u{b7} Please run /login", None, &[]),
         "timeout" => fakes::slow(),
+        "deadline" => reject("the Claude Code double has no deadline step: it is for agy"),
         "words" => success(
             None,
             "Here is my opinion of the grade, in words.",

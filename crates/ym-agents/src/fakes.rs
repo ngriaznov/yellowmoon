@@ -13,7 +13,7 @@
 //! | `YM_FAKE_VERSION` | replaces the version it prints |
 //! | `YM_FAKE_FAILS=<n>` | the first n requests fail (for the breaker) |
 //! | `YM_FAKE_PLAN=<steps>` | a comma list of what each request does, by its index: `ok`, `fail` (a failure the breaker counts: `cli_failed`), `rate` (`rate_limited`), `bad` (an answer that does not validate), `refused` (Claude Code only), `signedout` (`not_signed_in`); requests after the list are `ok` |
-//! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model), `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask) and `masked` (a valid answer whose node 2 has a `radial` mask: a round with a mask picture); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
+//! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `deadline` (`agy` only: sleeps for its `--print-timeout`, then exits 3 with an `AGY_ERROR:` line that says `DEADLINE_EXCEEDED`), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model), `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask) and `masked` (a valid answer whose node 2 has a `radial` mask: a round with a mask picture); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
 //! | `YM_FAKE_COUNTER=<folder>` | where requests are counted, for `YM_FAKE_FAILS` and `late_signout` (default: the record folder) |
 //! | `YM_FAKE_DELAY_MS` | a request sleeps this long before it answers |
 //! | `version.txt` | next to the double: its first line is the version it prints (a copy per version) |
@@ -552,7 +552,7 @@ pub fn grade_step(index: usize) -> String {
     let step = plan.split(',').nth(index).map_or("good", str::trim);
     match step {
         "good" | "done" | "bad" | "words" | "rate" | "crash" | "signedout" | "timeout"
-        | "haiku" | "unavailable_mask" | "masked" => step.to_owned(),
+        | "deadline" | "haiku" | "unavailable_mask" | "masked" => step.to_owned(),
         other => reject(&format!("YM_FAKE_GRADE has the step {other:?}")),
     }
 }
