@@ -6,13 +6,15 @@ import { TooltipTrigger } from "@/components/glass/tooltip";
 import { OptionalTooltip } from "@/components/OptionalTooltip";
 import { Button } from "../../components";
 import { MAX_INNER_NODES } from "../../state/scope";
+import { say } from "../../state/gradeCopy";
 import { BlurGlyph } from "./BlurGlyph";
+import { StackGlyph } from "./NodeCard";
 
 /** Most nodes a photo can have, Main included (`docs/23` §3.5). */
 const MAX_NODES = 64;
 
 /** What each item of the menu adds, by the number of nodes (`docs/25` §5.1): the item is off when the photo cannot take them all. */
-const ADDS = { corrector: 1, film: 1, face_refinement: 1, color_uniform: 1, blur: 1, parallel: 2, layer: 2, trio: 5 } as const;
+const ADDS = { corrector: 1, film: 1, face_refinement: 1, color_uniform: 1, blur: 1, agent_grade: 1, parallel: 2, layer: 2, trio: 5 } as const;
 
 export interface AddNodeMenuProps {
   /** Adds a corrector after the selected node. Without it the item is off. */
@@ -25,6 +27,13 @@ export interface AddNodeMenuProps {
   onAddColorUniform?: () => void;
   /** Adds a Blur node after the selected node, and opens its Blur tab (`docs/33` §4). Without it the item is off. */
   onAddBlur?: () => void;
+  /** Adds a Reference Grade (an empty container) after the selected node (`docs/35` §2.5). Without it the item is off. */
+  onAddAgentGrade?: () => void;
+  /**
+   * Claude Code or Antigravity is the effective Auto provider (`AutoStatus.effective`, `docs/22` §10.4). The Reference Grade item is always listed;
+   * without a provider it is off and its line says what to do. Never offered inside a container (there is no nesting).
+   */
+  agentAvailable?: boolean;
   /** Adds a Parallel with a corrector beside the selected node (`docs/25` §5.4). */
   onAddParallel?: () => void;
   /** Adds a Layer with a corrector beside the selected node. */
@@ -66,13 +75,24 @@ function Line({ name, line }: { name: string; line: string }) {
  * photo has no room for the nodes it adds: at 64 nodes all of them say "A photo can have up to 64 nodes.", Parallel and Layer (two
  * nodes) from 63 and Splitter and combiner (five) from 60 say how many they add. The tooltip is the item's description for a screen reader.
  */
-export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddParallel, onAddLayer, onAddTrio, count = 0, inside = false, readOnly }: AddNodeMenuProps) {
+export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddAgentGrade, agentAvailable = false, onAddParallel, onAddLayer, onAddTrio, count = 0, inside = false, readOnly }: AddNodeMenuProps) {
   const items: ReadonlyArray<{ key: keyof typeof ADDS; name: string; line: string; icon: ReactNode; onAdd?: () => void }> = [
     { key: "corrector", name: "Corrector", line: "Grades all or part of the photo.", icon: <SlidersVerticalIcon aria-hidden="true" />, onAdd: onAddCorrector },
     { key: "film", name: "Film", line: "Models a colour negative, a print and a scan.", icon: <FilmIcon aria-hidden="true" />, onAdd: onAddFilm },
     { key: "face_refinement", name: "Face Refinement", line: "Refines each face: skin, under-eyes and teeth.", icon: <ScanFaceIcon aria-hidden="true" />, onAdd: onAddFaceRefinement },
     { key: "color_uniform", name: "Colour Uniform", line: "Pulls colours toward one colour.", icon: <FoldHorizontalIcon aria-hidden="true" />, onAdd: onAddColorUniform },
     { key: "blur", name: "Blur", line: "Soft, lens, motion or zoom blur.", icon: <BlurGlyph size={16} />, onAdd: onAddBlur },
+    ...(inside
+      ? []
+      : [
+          {
+            key: "agent_grade" as const,
+            name: say("add.name"),
+            line: agentAvailable ? say("add.item") : say("add.item.off"),
+            icon: <StackGlyph />,
+            onAdd: agentAvailable ? onAddAgentGrade : undefined,
+          },
+        ]),
     { key: "parallel", name: "Parallel", line: "Grade branches side by side.", icon: <ChevronsRightIcon aria-hidden="true" />, onAdd: onAddParallel },
     { key: "layer", name: "Layer", line: "Blend one branch over another.", icon: <LayersIcon aria-hidden="true" />, onAdd: onAddLayer },
     { key: "trio", name: "Splitter and combiner", line: "Split a picture, then join it again.", icon: <SplitIcon aria-hidden="true" />, onAdd: onAddTrio },
@@ -90,7 +110,7 @@ export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, on
           const blocked = blockedText(ADDS[item.key], count, inside);
           return (
             <Fragment key={item.key}>
-              {i === 5 ? <DropdownMenuSeparator /> : null}
+              {item.key === "parallel" ? <DropdownMenuSeparator /> : null}
               <OptionalTooltip text={blocked} side="right">
                 <TooltipTrigger asChild>
                   <DropdownMenuItem

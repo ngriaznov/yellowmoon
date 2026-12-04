@@ -490,6 +490,13 @@ function sectionLooks(): Look[] {
 /** Options for `createMockApi`, `configure` and `reset`. */
 export interface MockOptions {
   /**
+   * How a grade plays (`?mockGrade=ms:400,hold:2,error,small`, `docs/35` §5, AG-10): `ms` is the time of each step (default 0: every timer at once, as the unit tests
+   * want), `hold` stops the grade at the start of that round until it is cancelled or the option is cleared (so a test can look at "Round 2 of 6 · Asking Claude
+   * Code" for as long as it needs), `outcome` is how it ends (`done` after three rounds, `error` after two with the rate limit, `rounds` the sixth round,
+   * `minutes` the twentieth minute) and `small` makes the answering model a small one.
+   */
+  grade?: { ms?: number; hold?: number; outcome?: "done" | "error" | "rounds" | "minutes"; small?: boolean };
+  /**
    * Speed of simulated work. 1 matches the mockups (about 4 s to develop 12 photos);
    * 10 is ten times faster; `Infinity` runs every timer at 0 ms. Default 1.
    */
@@ -995,6 +1002,35 @@ function clampBlur(s: BlurItem): BlurItem {
 }
 
 /** A node of `docs/25` in its ranges: the name trimmed and cut (an empty one reads as the kind's name), a Layer's opacity 0 to 1. */
+/** The notes the mock's agent writes for its inner nodes, by the node's place (`design/agent-grade/`: the drawing's names). */
+const MOCK_INNER = [
+  { name: "Global look", note: "Warm the frame and lower its key to the reference's." },
+  { name: "Sky", note: "Pull the sky toward the reference's teal and keep its clouds." },
+  { name: "Foliage", note: "Mute the greens and turn them a little yellow, as in the reference." },
+  { name: "People", note: "Keep the face warm and a little lighter than the frame." },
+  { name: "Grain", note: "Add a fine grain, as the reference has." },
+] as const;
+
+/**
+ * The container as one patch for the mock's round `count - 1` (`docs/35` §11): `count` inner correctors in a line, each with the agent's note, and the nodes
+ * of the container's present graph that the round does not have removed. What the core's `grade_round` event and `grade_ended` carry, as a patch.
+ */
+function containerPatch(settings: DevelopSettings, container: number, count: number, summary: string): SettingsPatch {
+  const held = Math.min(count, MOCK_INNER.length);
+  const nodes: Record<string, unknown> = {};
+  for (let i = 1; i <= held; i++) {
+    const inner = MOCK_INNER[i - 1];
+    nodes[String(i)] = { kind: "corrector", name: inner?.name ?? `Node ${i}`, note: inner?.note, pos: [i - 1, 0] };
+  }
+  const link = (from: number | "input", to: number | "output") => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
+  const links = [link("input", 1)];
+  for (let i = 1; i < held; i++) links.push(link(i, i + 1));
+  links.push(link(held, "output"));
+  const present = (nodeOf(settings, container) as AgentGradeItem | undefined)?.graph?.items ?? [];
+  const remove = present.map((item) => item.id).filter((id): id is number => typeof id === "number" && id > held);
+  return { nodes: { [String(container)]: { summary, graph: { nodes, links, ...(remove.length > 0 ? { remove } : {}) } } } } as unknown as SettingsPatch;
+}
+
 function clampAgentGrade(s: AgentGradeItem): AgentGradeItem {
   const name = s.name.trim().slice(0, 32);
   const out: AgentGradeItem = { ...s, name: name === "" ? AGENT_GRADE_NAME : name, strength: clamp(s.strength, 0, 1) };
@@ -1417,6 +1453,16 @@ export function optionsFromLocation(search: string | undefined = typeof location
   if (masks) out.maskKinds = masks;
   const maskFind = params.get("mockMaskFind");
   if (maskFind === "none" || maskFind === "scene") out.maskFind = maskFind;
+  const grade = params.get("mockGrade");
+  if (grade !== null) {
+    const parts = grade.split(",");
+    const number = (name: string): number | undefined => {
+      const part = parts.find((p) => p.startsWith(`${name}:`));
+      return part !== undefined && Number.isFinite(Number(part.slice(name.length + 1))) ? Number(part.slice(name.length + 1)) : undefined;
+    };
+    const outcome = (["error", "rounds", "minutes"] as const).find((o) => parts.includes(o));
+    out.grade = { ms: number("ms"), hold: number("hold"), outcome: outcome ?? "done", small: parts.includes("small") };
+  }
   const depth = params.get("mockDepth");
   if (depth === "ok" || depth === "fail" || depth === "fail-always") out.depth = depth;
   const presets = params.get("mockPresets");
@@ -3942,7 +3988,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         references.delete(`${photoId}:${nodeId}`);
       }),
 
-    // --- The grade of a Reference Grade container (`docs/35` §5, AG-09): three plausible rounds, ending `done`, for the panel's tests and the browser demo.
+    // --- The grade of a Reference Grade container (`docs/35` §5, AG-09, AG-10): a structure pass and plausible rounds, for the panel's tests and the browser demo.
+    // `MockOptions.grade` sets the pace and the ending. Each round's event carries the container's patch, as the core's does; the end applies the last one.
     startGrade: (photoId, nodeId, provider, startOver) =>
       run("startGrade", () => {
         const rec = photo(photoId);
@@ -3953,56 +4000,108 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         if (!preferences.grade_consent[provider]) fail("render", consentRefusal(provider));
         if (graders.has(key)) fail("render", "This node is already being graded.");
         const tool = provider === "claude" ? "Claude Code" : "Antigravity";
-        const total = 3;
+        const plan = options.grade ?? {};
+        const outcome = plan.outcome ?? "done";
+        const last = outcome === "rounds" ? 6 : outcome === "error" || outcome === "minutes" ? 2 : 3;
+        const ms = plan.ms ?? 0;
+        void startOver; // the mock's rounds replace the whole inner graph, so a fresh start and a restart look alike
         const entries: GradeRoundInfo[] = [];
+        const patches = new Map<number, SettingsPatch>();
+        const summaries = new Map<number, string>();
         graders.set(key, { cancelled: false });
         gradeRoundsByNode.set(key, entries);
-        const sentences = ["The sky is cooler and the shadows are lifted.", "The skin tones move warmer.", "The highlights are held back a little."];
+        const small = plan.small === true ? `${tool} answered with a small model. Grades are much better with Sonnet or Opus; change the model in ${tool}.` : null;
+        const sentences = [
+          "Read the look: a warm, low-key frame with a cool sky.",
+          "The sky is cooler and the shadows are lifted.",
+          "The skin tones move warmer.",
+          "The highlights are held back a little.",
+          "Lifted the face 0.2 EV and added a fine grain.",
+          "Matched the frame's tone first; colour comes next.",
+          "A last pass on the greens.",
+        ];
+        const flagged = (round: number): boolean => round === 2 && outcome === "rounds";
+        const wait = (then: () => void, delay = ms): void => void setTimeout(then, delay);
+        const sayNow = (round: number): string | null => (round === 0 ? null : (entries[entries.length - 1]?.sentence ?? null));
+        const progress = (round: number, stage: "preparing" | "asking" | "rendering" | "measuring"): void => {
+          const head = round === 0 ? "Reading the look" : `Round ${round} of 6`;
+          const label = stage === "preparing" ? "Preparing" : stage === "asking" ? `Asking ${tool}` : stage === "rendering" ? "Rendering" : "Measuring";
+          emit("grade_progress", {
+            photo_id: photoId,
+            node_id: nodeId,
+            stage,
+            round,
+            of: 6,
+            line: stage === "preparing" ? label : `${head} · ${label}`,
+            sentence: sayNow(round),
+            notice: small !== null && entries.length > 0 ? small : null,
+          });
+        };
+        const end = (kind: "done" | "stopped" | "error", message: string): void => {
+          graders.delete(key);
+          const kept = entries.length > 0 ? entries[entries.length - 1] : null;
+          if (kept) entries.forEach((e) => (e.in_use = e === kept));
+          emit("grade_ended", {
+            photo_id: photoId,
+            node_id: nodeId,
+            end: kind,
+            message,
+            kept_round: kept ? kept.round : null,
+            summary: kept ? (summaries.get(kept.round) ?? "") : "",
+            patch: kept ? (patches.get(kept.round) ?? null) : null,
+            model: plan.small === true ? "claude-haiku-4" : null,
+            notice: small !== null && entries.length > 0 ? small : null,
+          });
+        };
         const step = (round: number): void => {
           const state = graders.get(key);
           if (!state) return;
-          const end = (kind: "done" | "stopped", message: string): void => {
-            graders.delete(key);
-            const kept = entries.length > 0 ? entries[entries.length - 1] : null;
-            if (kept) entries.forEach((e) => (e.in_use = e === kept));
-            emit("grade_ended", {
-              photo_id: photoId,
-              node_id: nodeId,
-              end: kind,
-              message,
-              kept_round: kept ? kept.round : null,
-              summary: kept ? kept.sentence : "",
-              patch: kept ? { nodes: { [String(nodeId)]: { summary: kept.sentence } } } : null,
-              model: null,
-              notice: null,
+          if (state.cancelled) {
+            const at = entries[entries.length - 1];
+            end("stopped", at === undefined ? "Cancelled. Nothing was changed." : at.round === 0 ? "Cancelled. Your grade is at the structure pass." : `Cancelled. Your grade is at round ${at.round}.`);
+            return;
+          }
+          if (round > last) {
+            if (outcome === "error") end("error", `${tool} reported a rate limit. Your grade is back to round ${entries[entries.length - 1]?.round ?? 0}.`);
+            else if (outcome === "rounds") end("stopped", "Stopped after 6 rounds");
+            else if (outcome === "minutes") end("stopped", "Stopped after 20 minutes");
+            else end("done", `Graded in ${last} round${last === 1 ? "" : "s"}`);
+            return;
+          }
+          progress(round, "asking");
+          const held = (): boolean => plan.hold === round && options.grade?.hold === round;
+          const answer = (): void => {
+            if (graders.get(key)?.cancelled) return step(round);
+            if (held()) return wait(answer, 40);
+            progress(round, "rendering");
+            wait(() => {
+              if (graders.get(key)?.cancelled) return step(round);
+              progress(round, "measuring");
+              wait(() => {
+                if (graders.get(key)?.cancelled) return step(round);
+                const sentence = sentences[round] ?? "";
+                const look = "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
+                const entry: GradeRoundInfo = {
+                  round,
+                  sentence,
+                  summary: round === 0 ? "No tables yet" : flagged(round) ? `${10 + round} of 16 rows in tolerance; 1 flag` : `${10 + round * 2} of 16 rows in tolerance; no flags`,
+                  flagged: flagged(round),
+                  thumbnail: referencePicture(rec.scene.name),
+                  in_use: false,
+                };
+                const patch = containerPatch(rec.settings, nodeId, round + 1, look);
+                entries.push(entry);
+                patches.set(round, patch);
+                summaries.set(round, look);
+                emit("grade_round", { photo_id: photoId, node_id: nodeId, entry: { ...entry }, patch, summary: look });
+                wait(() => step(round + 1), 0);
+              });
             });
           };
-          if (state.cancelled) {
-            end("stopped", entries.length > 0 ? `Cancelled. Your grade is at round ${entries.length}.` : "Cancelled. Nothing was changed.");
-            return;
-          }
-          if (round > total) {
-            end("done", `Graded in ${total} rounds`);
-            return;
-          }
-          emit("grade_progress", { photo_id: photoId, node_id: nodeId, stage: "asking", round, of: 6, line: `Round ${round} of 6 · Asking ${tool}`, sentence: null, notice: null });
-          setTimeout(() => {
-            if (graders.get(key)?.cancelled) return step(round);
-            const entry: GradeRoundInfo = {
-              round,
-              sentence: sentences[round - 1] ?? "",
-              summary: `${10 + round * 2} of 16 rows in tolerance; no flags`,
-              flagged: false,
-              thumbnail: referencePicture(rec.scene.name),
-              in_use: false,
-            };
-            entries.push(entry);
-            emit("grade_round", { photo_id: photoId, node_id: nodeId, entry: { ...entry } });
-            setTimeout(() => step(round + 1), 0);
-          }, 0);
+          wait(answer);
         };
-        void startOver;
-        setTimeout(() => step(1), 0);
+        progress(0, "preparing");
+        wait(() => step(0), 0);
       }),
     cancelGrade: (photoId, nodeId) =>
       run("cancelGrade", (): boolean => {
@@ -4018,7 +4117,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const entry = entries.find((e) => e.round === round);
         if (!entry) fail("render", `This grade has no round ${round}.`);
         entries.forEach((e) => (e.in_use = e === entry));
-        return { round, summary: entry.sentence, patch: { nodes: { [String(nodeId)]: { summary: entry.sentence } } } };
+        const look = "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
+        return { round, summary: look, patch: containerPatch(photo(photoId).settings, nodeId, round + 1, look) };
       }),
     gradeConsentSet: (provider, agreed) =>
       run("gradeConsentSet", () => {

@@ -1,28 +1,27 @@
-import { Button, Card, NodesGlyph } from "../../components";
-import { countText } from "../../state/scope";
+import type { PhotoId } from "../../api/types";
+import type { TabId } from "../../components";
 import type { AgentGradeItem } from "../../state/settingsGraph";
+import type { AppStore } from "../../state/store";
+import { GradeTab } from "./GradeTab";
+import { NodesTab } from "./NodesTab";
+import { RoundsTab } from "./RoundsTab";
 
 export interface AgentGradeBodyProps {
-  node: AgentGradeItem;
-  /** *Show nodes*: goes inside with the first inner node selected (`docs/35` §4.2). */
-  onShowNodes: () => void;
+  store: AppStore;
+  photoId: PhotoId;
+  node: number;
+  item: AgentGradeItem;
+  /** The tab on show: `grade`, `rounds` or `nodes` (`NODE_TABS.agent_grade`). */
+  tab: TabId;
+  /** The container's number on its card, for the chips of the Nodes tab. */
+  number: number;
+  /** *Show nodes* and a name of the Nodes tab: goes inside (`enter(id, inner?)`), with that inner node selected when one is named. */
+  onEnter: (id: number, inner?: number) => void;
 }
 
-/**
- * What the panel of a Reference Grade holds in this task (`docs/35` §8): the look the agent wrote and **Show nodes**, which goes inside. AG-10
- * puts the Grade, Rounds and Nodes tabs in its place (`NODE_TABS.agent_grade`), with this card's Show nodes at the foot of the Grade tab.
- */
-export function AgentGradeBody({ node, onShowNodes }: AgentGradeBodyProps) {
-  const summary = node.summary ?? "";
-  return (
-    <Card title="Nodes">
-      <p className="ym-agent__summary" data-summary>
-        {summary === "" ? "Nothing has graded this node yet." : summary}
-      </p>
-      <p className="ym-agent__count">{countText(node)}</p>
-      <Button variant="secondary" block icon={<NodesGlyph />} onClick={onShowNodes}>
-        Show nodes
-      </Button>
-    </Card>
-  );
+/** What the panel of a Reference Grade holds under its tabs (`docs/35` §8): the Grade, Rounds or Nodes tab. */
+export function AgentGradeBody({ store, photoId, node, item, tab, number, onEnter }: AgentGradeBodyProps) {
+  if (tab === "rounds") return <RoundsTab store={store} photoId={photoId} node={node} />;
+  if (tab === "nodes") return <NodesTab item={item} number={number} onEnter={(inner) => onEnter(node, inner)} />;
+  return <GradeTab store={store} photoId={photoId} node={node} item={item} onShowNodes={() => onEnter(node)} />;
 }

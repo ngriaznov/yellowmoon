@@ -6,6 +6,7 @@
  * `gradeRuns` (`AppStore.setGradeRun`), so AG-10 has one call to make; the card, the panel and the read-only inside all read it here.
  */
 import type { PhotoId } from "../api/types";
+import { say } from "./gradeCopy";
 import type { AgentGradeItem } from "./settingsGraph";
 
 /** A grade that is running or that ended without being done. `Graded` is not a run: it is read from the node (`summary`). */
@@ -27,14 +28,14 @@ export interface CardBadge {
 }
 
 /** What the controls inside a container say while it is grading (`docs/35` §4.3). */
-export const GRADING_TEXT = "Grading… Cancel to edit.";
+export const GRADING_TEXT = say("inside.ro");
 
 /** The badge of a container: its run when there is one, else *Graded* when it holds a summary and *Not graded* when it does not. */
 export function cardBadge(node: Pick<AgentGradeItem, "summary">, run?: GradeRun): CardBadge {
-  if (run?.kind === "grading") return { kind: "grading", label: `Grading · ${run.round} of ${run.of}` };
-  if (run?.kind === "stopped") return { kind: "stopped", label: "Stopped" };
-  if (run?.kind === "error") return { kind: "error", label: "Error" };
-  return (node.summary ?? "") === "" ? { kind: "not_graded", label: "Not graded" } : { kind: "graded", label: "Graded" };
+  if (run?.kind === "grading") return { kind: "grading", label: say("badge.grading", { round: run.round, of: run.of }) };
+  if (run?.kind === "stopped") return { kind: "stopped", label: say("badge.stopped") };
+  if (run?.kind === "error") return { kind: "error", label: say("badge.error") };
+  return (node.summary ?? "") === "" ? { kind: "not_graded", label: say("badge.not_graded") } : { kind: "graded", label: say("badge.graded") };
 }
 
 /** True while the grade runs: the inside of the container is read only. */

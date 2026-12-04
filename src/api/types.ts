@@ -1917,11 +1917,18 @@ export interface GradeRoundInfo {
   in_use: boolean;
 }
 
-/** `grade_round`: a round of a running grade got through (validated, rendered and measured). */
+/**
+ * `grade_round`: a round of a running grade got through (validated, rendered and measured). `patch` is the container as one patch from what the
+ * photo holds, with this round's inner graph, notes and summary in it, and `summary` the look it says: the page shows them read-only inside the
+ * container while the grade runs (`docs/35` §4.3) and never applies them; `grade_ended` carries the one patch that is. `patch` is `null` when the photo
+ * can no longer take the graph.
+ */
 export interface GradeRoundEvent {
   photo_id: PhotoId;
   node_id: number;
   entry: GradeRoundInfo;
+  patch: SettingsPatch | null;
+  summary: string;
 }
 
 /**

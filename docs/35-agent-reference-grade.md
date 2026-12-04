@@ -313,7 +313,101 @@ The inner nodes in plan order: chip, name, note, and a mask glyph. Clicking one 
 
 ### 8.4 Copy
 
-Short, plain sentences (AGENTS.md): no "AI", no exclamation marks, errors that say what happened and what to do. Every sentence of this section is in one table in AG-10 with its key.
+Short, plain sentences (AGENTS.md): no "AI", no exclamation marks, errors that say what happened and what to do. Every sentence of this section is in one table, `src/state/gradeCopy.ts` (AG-10, decision 80), and the three tables below are that file's: `gradeCopy.node.test.ts` fails when they differ. A `{name}` is filled in at run time (`{tool}` is *Claude Code* or *Antigravity*). Antigravity's consent body is the same with its names and its own line on where the pictures go.
+
+**What the page says** (`COPY`):
+
+<!-- copy:page -->
+| Key | Text |
+|---|---|
+| `add.name` | Reference Grade |
+| `add.item` | Match a reference picture with Claude Code or Antigravity. |
+| `add.item.off` | Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading. |
+| `tab.grade` | Grade |
+| `tab.rounds` | Rounds |
+| `tab.nodes` | Nodes |
+| `count.empty` | Empty |
+| `count.one` | {n} node |
+| `count.many` | {n} nodes |
+| `badge.not_graded` | Not graded |
+| `badge.grading` | Grading · {round} of {of} |
+| `badge.graded` | Graded |
+| `badge.stopped` | Stopped |
+| `badge.error` | Error |
+| `ref.title` | Reference |
+| `ref.none` | No reference |
+| `ref.choose` | Choose reference… |
+| `ref.menu.file` | Image file… |
+| `ref.menu.photo` | Photo in the strip |
+| `ref.clear` | Clear |
+| `grade.title` | Grade |
+| `grade.button` | Grade |
+| `grade.again` | Grade again |
+| `grade.again.menu` | Start over |
+| `grade.hint.none` | Choose a picture to match. |
+| `grade.hint.ready` | Press Grade to match the photo to this picture. |
+| `grade.hint.provider` | Reference Grade needs Claude Code or Antigravity. Choose one in Preferences › Auto grading. |
+| `grade.round` | Round {round} of {of} |
+| `grade.round0` | Reading the look |
+| `grade.stage.preparing` | Preparing |
+| `grade.stage.asking` | Asking {tool} |
+| `grade.stage.rendering` | Rendering |
+| `grade.stage.measuring` | Measuring |
+| `grade.cancel` | Cancel (Esc) |
+| `grade.strength` | Strength |
+| `grade.show` | Show nodes |
+| `rounds.title` | Rounds |
+| `rounds.hint` | this session |
+| `rounds.empty` | Rounds appear here while Reference Grade works. |
+| `rounds.round` | Round {n} |
+| `rounds.structure` | Structure |
+| `rounds.use` | Use this round |
+| `rounds.inuse` | In use |
+| `rounds.note` | Rounds are kept until you close this photo. |
+| `nodes.title` | Nodes |
+| `nodes.hint` | in the order they run |
+| `nodes.empty` | Nothing inside yet. Choose a reference and press Grade. |
+| `nodes.film` | Film |
+| `nodes.row.aria` | Show node {chip} {name} inside Reference Grade |
+| `inside.ro` | Grading… Cancel to edit. |
+| `consent.title` | Grade with {tool}? |
+| `consent.body.claude` | Reference Grade sends Claude Code the reference picture, small copies of this photo as it is graded (768 pixels on the long side), pictures of its masks and measurements, up to seven times per grade. Claude Code sends them to Anthropic, or to the service it is set up to use, with your own sign-in. Yellowmoon itself makes no connection. Answers differ from run to run. |
+| `consent.body.agy` | Reference Grade sends Antigravity the reference picture, small copies of this photo as it is graded (768 pixels on the long side), pictures of its masks and measurements, up to seven times per grade. Antigravity sends them to Google with your own sign-in. Yellowmoon itself makes no connection. Answers differ from run to run. |
+| `consent.cancel` | Cancel |
+| `consent.agree` | Grade with {tool} |
+<!-- /copy:page -->
+
+**What the core says and the page shows as it is** (`CORE_COPY`; §5.4, §5.5, §7.4, decision 59). The page never writes these; the mock repeats them:
+
+<!-- copy:core -->
+| Key | Text |
+|---|---|
+| `end.done` | Graded in {n} rounds |
+| `end.done.one` | Graded in 1 round |
+| `end.cap.rounds` | Stopped after 6 rounds |
+| `end.cap.time` | Stopped after 20 minutes |
+| `end.cancel` | Cancelled. Your grade is at round {n}. |
+| `end.cancel.structure` | Cancelled. Your grade is at the structure pass. |
+| `end.cancel.none` | Cancelled. Nothing was changed. |
+| `end.error` | Claude Code reported a rate limit. Your grade is back to round 3. |
+| `end.error.none` | Claude Code reported a rate limit. Your nodes are as they were before the grade. |
+| `model.small` | Claude Code answered with a small model. Grades are much better with Sonnet or Opus; change the model in Claude Code. |
+| `start.reference` | Choose a reference picture first. |
+| `start.busy` | This node is already being graded. |
+<!-- /copy:core -->
+
+**What other files already hold** (`ELSEWHERE`; a test finds each in its file):
+
+<!-- copy:elsewhere -->
+| Key | Text | File |
+|---|---|---|
+| `inside.crumb` | Graph path | `src/screens/nodes/Breadcrumb.tsx` |
+| `inside.region` | `Inside ${scope.name}, ${scope.count}` | `src/screens/nodes/GraphArea.tsx` |
+| `inside.in` | In | `src/screens/nodes/NodeMarker.tsx` |
+| `more.ungroup` | Ungroup nodes | `src/screens/nodes/NodeMoreMenu.tsx` |
+| `inside.nesting` | A Reference Grade can't hold another Reference Grade. | `src/state/scope.ts` |
+| `add.inner.room` | A Reference Grade can hold up to 32 nodes. | `src/state/graphOps.ts` |
+<!-- /copy:elsewhere -->
 
 ## 9. References
 

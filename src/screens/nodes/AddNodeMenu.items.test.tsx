@@ -11,14 +11,14 @@ async function open(count: number, onAddColorUniform?: () => void) {
 }
 
 describe("the Colour Uniform item of Add node (docs/32 section 4)", () => {
-  it("adds one node: on at 63 nodes, off at 64 with the sentence, and the rule comes after the fifth item", async () => {
+  it("adds one node: on at 63 nodes, off at 64 with the sentence, and the rule comes after the sixth item", async () => {
     const add = vi.fn();
     const { user, menu } = await open(63, add);
     const item = within(menu).getByRole("menuitem", { name: /^Colour Uniform/ });
     expect(item).not.toHaveAttribute("aria-disabled", "true");
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Parallel", "Layer", "Splitter and combiner"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Reference Grade", "Parallel", "Layer", "Splitter and combiner"]);
     const rule = menu.querySelector('[role="separator"]')!;
-    expect(rule.previousElementSibling?.textContent).toMatch(/^Blur/);
+    expect(rule.previousElementSibling?.textContent).toMatch(/^Reference Grade/);
     await user.click(item);
     expect(add).toHaveBeenCalledTimes(1);
   });

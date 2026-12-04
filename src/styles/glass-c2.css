@@ -63,7 +63,7 @@ html.dark {
 /* The Mask tab of a corrector (docs/23 §7.6) has the mask accent, as the other tabs have theirs: --mask in tokens.css. */
 [data-tab="mask"] { --primary: var(--mask); --primary-foreground: var(--mask-ink); --ring: var(--mask); }
 /* The tabs of a Film node (docs/24 section 4.1) take the Look tab's yellow (screens 02 to 08 of design/film). */
-[data-tab="film"], [data-tab="face"], [data-tab="print"], [data-tab="halation"], [data-tab="grain"], [data-tab="inputs"], [data-tab="blend"], [data-tab="channels"] { --primary: var(--tab-look); --primary-foreground: var(--tab-look-ink); --ring: var(--tab-look); }
+[data-tab="film"], [data-tab="face"], [data-tab="print"], [data-tab="halation"], [data-tab="grain"], [data-tab="inputs"], [data-tab="blend"], [data-tab="channels"], [data-tab="grade"], [data-tab="rounds"], [data-tab="nodes"] { --primary: var(--tab-look); --primary-foreground: var(--tab-look-ink); --ring: var(--tab-look); }
 
 body {
   font-family: var(--font);
@@ -3023,20 +3023,97 @@ html[data-glass="off"] *::after {
   line-height: 1.4;
 }
 
-/* The panel of a Reference Grade in this task: its look and Show nodes. */
-.ym-agent__summary {
-  margin: 2px 0 6px;
-  color: var(--glass-label);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.45;
-}
-.ym-agent__count {
-  margin: 0 0 12px;
+/* The panel of a Reference Grade (`docs/35` §8; design/agent-grade/04 to 10): the Grade, Rounds and Nodes tabs. */
+.ym-agent__ref { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 4px; }
+.ym-agent__thumb {
+  display: grid;
+  place-items: center;
+  height: 128px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: color-mix(in oklch, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rim);
   color: var(--glass-label-secondary);
-  font-size: 13px;
-  font-weight: 600;
 }
+.ym-agent__thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ym-agent__ref[data-small] .ym-agent__thumb { height: 88px; }
+.ym-agent__name { margin: 0; font-size: 13px; font-weight: 700; color: var(--glass-label); overflow-wrap: anywhere; }
+.ym-agent__row { display: flex; gap: 8px; }
+.ym-agent__row > :first-child { flex: 1 1 auto; min-width: 0; }
+.ym-agent__notes { display: flex; flex-direction: column; gap: 6px; empty-cells: hide; }
+.ym-agent__notes:empty { display: none; }
+.ym-agent__notice { font-size: 12.5px; line-height: 1.4; margin-top: 8px; }
+.ym-agent__notice svg { flex-shrink: 0; }
+.ym-agent__run { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 6px; }
+.ym-agent__round { margin: 0; font-size: 15px; font-weight: 800; color: var(--glass-label); }
+.ym-agent__stage { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 14px; font-weight: 600; color: var(--glass-label); }
+.ym-agent__said {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--glass-label-secondary);
+  background: color-mix(in oklch, var(--ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.ym-agent__after { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 6px; }
+.ym-agent__grade { align-self: flex-start; }
+.ym-agent__actions { display: flex; gap: 4px; }
+.ym-agent__actions .ym-agent__again { flex: 1 1 auto; border-start-end-radius: 6px; border-end-end-radius: 6px; }
+.ym-agent__actions .ym-agent__caret { flex: 0 0 auto; min-width: 36px; padding-inline: 8px; border-start-start-radius: 6px; border-end-start-radius: 6px; }
+.ym-agent__hint { margin: 0; font-size: 13px; line-height: 1.45; color: var(--glass-label-secondary); border-top: 1px solid var(--rim); padding-top: 10px; }
+.ym-agent__summary { margin: 2px 0 0; color: var(--glass-label); font-size: 14px; font-weight: 700; line-height: 1.45; }
+.ym-agent__end { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--glass-label-secondary); }
+.ym-agent__end[data-end="error"] { color: #ff9b94; }
+.ym-agent__end svg { flex-shrink: 0; margin-top: 1px; width: 14px; height: 14px; }
+.ym-agent__empty { margin: 8px 0 14px; font-size: 13.5px; line-height: 1.45; color: var(--glass-label-secondary); }
+.ym-agent__quiet { margin: 6px 0 12px; font-size: 12.5px; color: var(--glass-label-secondary); }
+.ym-agent__tagline { margin-inline-start: auto; font-size: 12.5px; font-weight: 600; color: var(--glass-label-secondary); text-transform: none; letter-spacing: 0; }
+.ym-agent__rounds, .ym-agent__nodes { list-style: none; margin: 0; padding: 0; }
+.ym-agent__round-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--rim); }
+.ym-agent__round-row:first-child { border-top: 0; padding-top: 4px; }
+.ym-agent__round-row img { display: block; width: 88px; height: 59px; object-fit: cover; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--rim); }
+.ym-agent__round-title { margin: 0; font-size: 14px; font-weight: 800; color: var(--glass-label); }
+.ym-agent__round-sentence { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--glass-label); }
+.ym-agent__round-summary { margin: 3px 0 6px; font-size: 12px; line-height: 1.35; color: var(--glass-label-secondary); }
+.ym-agent__round-summary[data-flags] { color: #ffcf8a; }
+.ym-agent__node {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.ym-agent__node:hover { background: color-mix(in oklch, var(--ink) 9%, transparent); }
+.ym-agent__node:focus-visible { outline: var(--ym-focus-width, 2px) solid var(--tab-look); outline-offset: -2px; }
+.ym-agent__chip {
+  display: inline-grid;
+  place-items: center;
+  height: 22px;
+  min-width: 34px;
+  padding: 0 4px;
+  margin-top: 1px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: color-mix(in oklch, var(--ink) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.ym-agent__node-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ym-agent__node-name { font-size: 14.5px; font-weight: 800; color: var(--glass-label); }
+.ym-agent__node-kind { margin-inline-start: 8px; font-size: 12px; font-weight: 600; color: var(--glass-label-secondary); }
+.ym-agent__node-note { font-size: 13px; line-height: 1.4; color: var(--glass-label-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.ym-agent__node-glyphs { display: inline-flex; gap: 4px; color: var(--mask, #e56bd2); }
+.ym-agent__node-glyphs svg { width: 14px; height: 14px; }
 
 /* Inside while the grade runs: a banner at the top of the panel, the controls dimmed and off (docs/35 §4.3). */
 .ym-grading {

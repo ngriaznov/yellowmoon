@@ -11,6 +11,7 @@
  */
 import type { DevelopSettings, InnerGraph, InnerItem, NodeId, NodeItem, NodeLink, NodePatch, NodeRef, ResolvedCorrector, ResolvedSettings, SettingsPatch } from "../api/types";
 import { cardStates } from "./graphOps";
+import { say } from "./gradeCopy";
 import { MAIN_ID } from "./settingsGraph";
 import type { AgentGradeItem } from "./settingsGraph";
 
@@ -128,7 +129,7 @@ export const heldBy = (container: Pick<AgentGradeItem, "graph">): number =>
 /** "5 nodes", "1 node", "Empty": what the card and the panel's head say a container holds (`docs/35` §2.4). */
 export const countText = (container: Pick<AgentGradeItem, "graph">): string => {
   const held = heldBy(container);
-  return held === 0 ? "Empty" : `${held} ${held === 1 ? "node" : "nodes"}`;
+  return held === 0 ? say("count.empty") : say(held === 1 ? "count.one" : "count.many", { n: held });
 };
 
 /** The key a node's picture is kept under in the store's table: the inner node of a container has a negative one. */

@@ -30,7 +30,9 @@ import {
   defaultFaceSettings,
   FACE_REFINEMENT_NAME,
   COLOR_UNIFORM_NAME,
+  AGENT_GRADE_NAME,
   BLUR_NAME,
+  newAgentGrade,
   newBlur,
   DEFAULT_STOCK,
   nodeAsPatch,
@@ -446,6 +448,11 @@ export function addBlurNode(id: number, pos: NodePos, name = BLUR_NAME): Record<
   return { [String(id)]: nodeAsPatch(newBlur(id, clampPos(pos), name)) };
 }
 
+/** A new Reference Grade (`docs/35` §2.5): an empty container, *Not graded*, as a patch that adds it whole. */
+export function addAgentGradeNode(id: number, pos: NodePos, name = AGENT_GRADE_NAME): Record<string, NodePatch> {
+  return { [String(id)]: nodeAsPatch(newAgentGrade(id, clampPos(pos), name)) };
+}
+
 /** A new Film node (`docs/24` section 4.5), Portra 400 on its matching paper, as a patch that adds it whole. */
 export function addFilmNode(id: number, pos: NodePos, name = FILM_DEFAULT_NAME): Record<string, NodePatch> {
   return { [String(id)]: nodeAsPatch(newFilm(id, clampPos(pos), name)) };
@@ -458,7 +465,7 @@ export function addFilmNode(id: number, pos: NodePos, name = FILM_DEFAULT_NAME):
  * Output's incoming link. N's `pos` is the node's plus one unit to the right, the nodes downstream of N move one unit right (as far as
  * it takes to leave N its unit: none where a gap is), and N is selected. Refused at 64 nodes.
  */
-export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" } = {}): GraphOutcome {
+export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" | "agent_grade" } = {}): GraphOutcome {
   if (numberedOf(settings).length >= nodeLimit(settings)) return refuse(tooManyText(settings));
   const links = settings.nodes.links;
   const first = firstNode(settings);
@@ -483,7 +490,9 @@ export function insertAfter(settings: DevelopSettings, selected: NodeId, options
           ? addColorUniformNode(id, slot.pos, options.name)
           : options.kind === "blur"
             ? addBlurNode(id, slot.pos, options.name)
-            : addNode(id, slot.pos, options.name);
+            : options.kind === "agent_grade"
+              ? addAgentGradeNode(id, slot.pos, options.name)
+              : addNode(id, slot.pos, options.name);
   const nodes = { ...added, ...shifted(settings, downstreamOf(next, id), id, slot.delta) };
   return done({ nodes, links: next }, id);
 }

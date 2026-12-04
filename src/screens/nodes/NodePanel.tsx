@@ -4,6 +4,8 @@ import { NODE_TABS, panelKindOf, TabBar, tabPanelProps } from "../../components"
 import type { TabId } from "../../components";
 import { Spinner } from "@/components/glass/spinner";
 import { Button } from "../../components";
+import { useAppState } from "../../state/context";
+import { cardStates } from "../../state/graphOps";
 import { GRADING_TEXT } from "../../state/gradeState";
 import { isReady } from "../../state/photo";
 import { nodeOf } from "../../state/settingsGraph";
@@ -52,10 +54,10 @@ export interface NodePanelProps {
   scope?: { number: number } | null;
   /** The grade is running and the inside is read only: a banner says so and the controls are off (`docs/35` §4.3). */
   readOnly?: boolean;
-  /** The banner's Cancel (Esc): AG-10's grade service stops the run. Without it the banner has no button. */
+  /** The banner's Cancel (Esc) and Esc in a Reference Grade's panel: stops the run (`store.cancelGrade`). Without it the banner has no button. */
   onCancelGrade?: () => void;
   /** *Show nodes* of a Reference Grade's panel: goes inside. */
-  onShowNodes?: (id: NodeId) => void;
+  onShowNodes?: (id: NodeId, inner?: number) => void;
   /** More › Ungroup nodes of a Reference Grade. */
   onUngroup?: (id: NodeId) => void;
 }
@@ -70,6 +72,8 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
   const item = rs ? nodeOf(rs.settings, node) : undefined;
   // A Face Refinement node's head says how many faces there are (`face_state`); the panel asks the core when it opens.
   const faces = useFaces(store, photo?.id ?? null, item?.kind === "face_refinement");
+  // Esc in a Reference Grade's panel, or in the panel of a node inside it while it grades, cancels the grade (`docs/35` §5.6); the screen does not leave the node view on it.
+  const running = useAppState((s) => (photo && typeof node === "number" ? s.gradeRuns[photo.id]?.[node]?.kind === "grading" : false));
   if (!photo || !rs || !item || !isReady(photo)) {
     return (
       <aside aria-label="Tools" className="ym-tools" data-node-panel hidden={hidden || undefined}>
@@ -108,7 +112,19 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
       />
     );
   return (
-    <aside aria-label="Tools" className="ym-tools" data-node-panel data-node-kind={item.kind} hidden={hidden || undefined}>
+    <aside
+      aria-label="Tools"
+      className="ym-tools"
+      data-node-panel
+      data-node-kind={item.kind}
+      hidden={hidden || undefined}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !((item.kind === "agent_grade" && running) || readOnly) || !onCancelGrade || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancelGrade();
+      }}
+    >
       <NodeHead
         settings={settings}
         node={node}
@@ -136,10 +152,18 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
           ) : null}
         </div>
       ) : null}
-      {scope && marker ? null : item.kind === "agent_grade" ? null : <TabBar value={tab} onChange={onTab} tabs={NODE_TABS[panelKindOf(item.kind)]} />}
-      <div className="ym-tools__scroll" data-readonly={readOnly || undefined} inert={readOnly || undefined} {...(scope && marker ? {} : item.kind === "agent_grade" ? {} : tabPanelProps(tab))}>
-        {item.kind === "agent_grade" ? (
-          <AgentGradeBody node={item} onShowNodes={() => onShowNodes?.(node)} />
+      {scope && marker ? null : <TabBar value={tab} onChange={onTab} tabs={NODE_TABS[panelKindOf(item.kind)]} />}
+      <div className="ym-tools__scroll" data-readonly={readOnly || undefined} inert={readOnly || undefined} {...(scope && marker ? {} : tabPanelProps(tab))}>
+        {item.kind === "agent_grade" && typeof node === "number" ? (
+          <AgentGradeBody
+            store={store}
+            photoId={photo.id}
+            node={node}
+            item={item}
+            tab={tab}
+            number={cardStates(settings).get(node)?.number ?? 0}
+            onEnter={(id, inner) => onShowNodes?.(id, inner)}
+          />
         ) : scope && marker ? (
           <p className="ym-tools__notice">{item.kind === "input" ? "Every node inside starts from this picture." : "This is the picture the Reference Grade gives back."}</p>
         ) : (

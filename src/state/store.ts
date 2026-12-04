@@ -154,6 +154,8 @@ import {
 } from "./presets";
 import { gestureHeld, onGestureEnd } from "./gestureHold";
 import type { GradeRun, GradeRuns } from "./gradeState";
+import { EMPTY_PANEL, ended as panelEnded, panelKey, progressed, roundDone, started, withRounds } from "./gradePanel";
+import type { GradePanelState } from "./gradePanel";
 import { containerOf, innerId, innerPictureKey, innerView, wrapInner } from "./scope";
 import { share } from "./share";
 import {
@@ -316,6 +318,11 @@ export interface AppState {
    * whether the inside is read only. Empty until the grade service (AG-09, AG-10) sets one with {@link AppStore.setGradeRun}.
    */
   gradeRuns: Readonly<Record<PhotoId, GradeRuns>>;
+  /**
+   * What each Reference Grade container's panel knows of its grade, by `photo:node` (`docs/35` §8, `state/gradePanel.ts`): the last step, the
+   * rounds, the round showing live inside and how the last grade ended. Session memory only (rule 4).
+   */
+  gradePanels: Readonly<Record<string, GradePanelState>>;
   /** Resolved settings by photo id, for the photos that were shown. */
   settings: Readonly<Record<PhotoId, ResolvedSettings>>;
   /** The look library; null until it has been asked for. */
@@ -546,6 +553,7 @@ export function initialState(): AppState {
     thumbnails: {},
     nodeThumbnails: {},
     gradeRuns: {},
+    gradePanels: {},
     settings: {},
     looks: null,
     lenses: null,
@@ -1077,9 +1085,12 @@ export class AppStore {
       api.on("auto_status_changed", () => void this.refreshAutoCached()),
       api.on("error", (error) => this.set({ error })),
       // The Reference Grade (`docs/35` §5): the badge follows the progress; the end carries one patch, one undo step.
-      api.on("grade_progress", (e) =>
-        this.setGradeRun(e.photo_id, e.node_id, { kind: "grading", round: Math.max(1, e.round), of: e.of, stage: e.line }),
-      ),
+      api.on("grade_progress", (e) => {
+        this.setGradePanel(e.photo_id, e.node_id, (p) => progressed(p, e));
+        this.setGradeRun(e.photo_id, e.node_id, { kind: "grading", round: Math.max(1, e.round), of: e.of, stage: e.line });
+      }),
+      // A round shows read-only inside while the grade runs; it is never applied (§4.3).
+      api.on("grade_round", (e) => this.setGradePanel(e.photo_id, e.node_id, (p) => roundDone(p, e))),
       api.on("grade_ended", (e) => void this.onGradeEnded(e)),
       api.on("export_progress", (e) => this.onExportProgress(e)),
       api.on("menu_action", (e) => this.menuHandler?.(e.action, e.preset)),
@@ -1282,7 +1293,86 @@ export class AppStore {
     try {
       if (e.patch) await this.update(e.patch, true, e.photo_id);
     } finally {
+      this.setGradePanel(e.photo_id, e.node_id, (p) => panelEnded(p, e));
       this.setGradeRun(e.photo_id, e.node_id, e.end === "done" ? null : { kind: e.end });
+      void this.refreshGradeRounds(e.photo_id, e.node_id);
+    }
+  }
+
+  /** Changes one container's panel state: what `change` returns replaces it. */
+  private setGradePanel(photo: PhotoId, node: number, change: (panel: GradePanelState) => GradePanelState): void {
+    const key = panelKey(photo, node);
+    this.set({ gradePanels: { ...this.state.gradePanels, [key]: change(this.state.gradePanels[key] ?? EMPTY_PANEL) } });
+  }
+
+  /** The panel state of a container of a photo (`EMPTY_PANEL` when it has none). */
+  gradePanelOf(photo: PhotoId, node: number): GradePanelState {
+    return this.state.gradePanels[panelKey(photo, node)] ?? EMPTY_PANEL;
+  }
+
+  /** Asks the core for the rounds it holds for a container (they outlive the panel: which one is in use moves with the end and with Use this round). */
+  async refreshGradeRounds(photo: PhotoId, node: number): Promise<void> {
+    try {
+      const rounds = await this.api.gradeRounds(photo, node);
+      this.setGradePanel(photo, node, (p) => withRounds(p, rounds));
+    } catch {
+      // The tab keeps the rounds it has.
+    }
+  }
+
+  /**
+   * Grade (`docs/35` §5, §8.1): starts the grade of a container of the photo on screen with `provider`. `startOver` empties the inner graph first. The
+   * core says why a grade cannot start in a sentence ("Choose a reference picture first."), which the Grade tab shows; the badge and the read only
+   * inside follow `grade_progress`. Resolves whether it started.
+   */
+  async startGrade(node: number, provider: AutoProvider, startOver = false): Promise<boolean> {
+    const photo = this.currentId();
+    if (photo === null) return false;
+    this.setGradePanel(photo, node, (p) => started(p, provider));
+    try {
+      await this.api.startGrade(photo, node, provider, startOver);
+      // The first event may be a moment away: the card says so at once, as a step would.
+      this.setGradeRun(photo, node, { kind: "grading", round: 1, of: 6, stage: "Preparing" });
+      return true;
+    } catch (error) {
+      const refusal = typeof error === "object" && error !== null && "message" in error ? String((error as { message: unknown }).message) : String(error);
+      this.setGradePanel(photo, node, (p) => ({ ...p, refusal }));
+      return false;
+    }
+  }
+
+  /** Cancel (Esc): stops the grade of a container; the last good round stays and `grade_ended` follows. */
+  async cancelGrade(node: number): Promise<void> {
+    const photo = this.currentId();
+    if (photo === null) return;
+    try {
+      await this.api.cancelGrade(photo, node);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /** Use this round: puts the inner graph of a round back, as one ordinary undo step. */
+  async useGradeRound(node: number, round: number): Promise<void> {
+    const photo = this.currentId();
+    if (photo === null) return;
+    try {
+      const used = await this.api.useGradeRound(photo, node, round);
+      await this.update(used.patch, true, photo);
+      await this.refreshGradeRounds(photo, node);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /** The person's answer to "Grade with Claude Code?" (`docs/35` §7.5): recorded by the core; the preferences follow its answer. */
+  async answerGradeConsent(provider: AutoProvider, agreed: boolean): Promise<boolean> {
+    try {
+      this.set({ preferences: await this.api.gradeConsentSet(provider, agreed) });
+      return true;
+    } catch (error) {
+      this.fail(error);
+      return false;
     }
   }
 

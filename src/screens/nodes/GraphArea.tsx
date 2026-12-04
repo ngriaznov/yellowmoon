@@ -51,6 +51,8 @@ export interface GraphAreaProps extends PhotoSwitcherProps {
   readOnly?: boolean;
   /** Goes inside a container (`docs/35` §4.2). */
   onOpen?: (id: NodeId) => void;
+  /** Claude Code or Antigravity is the effective Auto provider: the Reference Grade entry of Add node is on (`docs/35` §2.5). */
+  agentAvailable?: boolean;
   /** The node view is closed but kept built (U-02): the area takes no room, is not drawn and is not drawn again. */
   hidden?: boolean;
 }
@@ -69,7 +71,7 @@ function deleteReason(id: NodeId, link: boolean): string | null {
  * the selected link first), with the sentence that says why when they are off; Show mask turns the core's mask view on and off (N-11; off on the Input and the Output). While Crop or
  * Export shows, the whole area is `inert` and dimmed.
  */
-export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, expanded, onToggleExpanded, dimmed, chooser, maskOn = false, onToggleMask, hidden = false, scope = null, onLeave, runOf, readOnly = false, onOpen, ...switcher }: GraphAreaProps) {
+export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, expanded, onToggleExpanded, dimmed, chooser, maskOn = false, onToggleMask, hidden = false, scope = null, onLeave, runOf, readOnly = false, onOpen, agentAvailable = false, ...switcher }: GraphAreaProps) {
   const node = settings ? nodeOf(settings, selected) : undefined;
   const count = settings ? numberedOf(settings).length : 0;
   const isCard = isCardItem(node);
@@ -89,6 +91,8 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           onAddFaceRefinement={settings ? graph.addFaceRefinement : undefined}
           onAddColorUniform={settings ? graph.addColorUniform : undefined}
           onAddBlur={settings ? graph.addBlur : undefined}
+          onAddAgentGrade={settings ? graph.addAgentGrade : undefined}
+          agentAvailable={agentAvailable}
           onAddParallel={settings ? graph.addParallel : undefined}
           onAddLayer={settings ? graph.addLayer : undefined}
           onAddTrio={settings ? graph.addTrio : undefined}

@@ -7,12 +7,13 @@
  */
 
 import type { NodeKind } from "../api/types";
+import { COPY } from "../state/gradeCopy";
 
 /** Tab ids. American spelling in identifiers; the label reads "Colour". `mask` is the corrector's Mask tab of the node view (`docs/23` §7.6). */
-export type TabId = "look" | "lens" | "light" | "color" | "detail" | "curve" | "raw" | "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur";
+export type TabId = "look" | "lens" | "light" | "color" | "detail" | "curve" | "raw" | "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "grade" | "rounds" | "nodes";
 
 /** The tabs that only the node view has: the Mask tab, a Film node's four and the one tab of each of the nodes of `docs/25`. */
-export type NodeOnlyTabId = "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur";
+export type NodeOnlyTabId = "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "grade" | "rounds" | "nodes";
 
 /** One tab: its id, the caps label and the blurb under the title (`design/mockups/photos.html`). */
 export interface TabInfo {
@@ -42,6 +43,13 @@ export const TABS: readonly TabInfo[] = [
 
 /** The Mask tab of a corrector in the node view: the mask accent (`--mask`). It has no place in the simple view's bar. */
 export const MASK_TAB: TabInfo = { id: "mask", label: "Mask", blurb: "Where in the photo this node acts." };
+
+/** The three tabs of a Reference Grade container (`docs/35` §8): they take the Look tab's yellow and have no place in the simple view's bar. */
+export const AGENT_TABS: Readonly<Record<"grade" | "rounds" | "nodes", TabInfo>> = {
+  grade: { id: "grade", label: COPY["tab.grade"], blurb: "The reference, and the grade that matches the photo to it." },
+  rounds: { id: "rounds", label: COPY["tab.rounds"], blurb: "Each round of the grade, kept until you close the photo." },
+  nodes: { id: "nodes", label: COPY["tab.nodes"], blurb: "The nodes the grade made." },
+};
 
 /** The tabs of a Film node (`docs/24` section 4.1): they have no place in the simple view's bar, and they take the Look tab's yellow. */
 export const FILM_TABS: Readonly<Record<"film" | "print" | "halation" | "grain", TabInfo>> = {
@@ -90,8 +98,7 @@ export const NODE_TABS: Readonly<Record<PanelKind, readonly TabId[]>> = {
   face_refinement: ["face", "mask"],
   color_uniform: ["compress", "light", "color", "curve", "mask"],
   blur: ["blur", "mask"],
-  // The Grade, Rounds and Nodes tabs of a Reference Grade are AG-10 (`docs/35` §8): until then its panel has none.
-  agent_grade: [],
+  agent_grade: ["grade", "rounds", "nodes"],
   output: ["look", "detail"],
   parallel: ["inputs"],
   layer: ["blend"],
@@ -112,7 +119,7 @@ export const FIRST_NODE_TAB: Readonly<Record<PanelKind, TabId>> = {
   face_refinement: "face",
   color_uniform: "compress",
   blur: "blur",
-  agent_grade: "light",
+  agent_grade: "grade",
 };
 
 /**
@@ -132,7 +139,7 @@ export const NODE_FOR_SIMPLE_TAB: Readonly<Record<Exclude<TabId, NodeOnlyTabId>,
 
 /** The simple view's tab that stands for `tab`: itself when it is one of the seven, Light for the node view's own (Mask, a Film node's and the mixers'). */
 export function simpleTabOf(tab: TabId): Exclude<TabId, NodeOnlyTabId> {
-  return tab === "mask" || tab === "film" || tab === "face" || tab === "print" || tab === "halation" || tab === "grain" || tab === "inputs" || tab === "blend" || tab === "channels" || tab === "compress" || tab === "blur" ? "light" : tab;
+  return tab === "mask" || tab === "grade" || tab === "rounds" || tab === "nodes" || tab === "film" || tab === "face" || tab === "print" || tab === "halation" || tab === "grain" || tab === "inputs" || tab === "blend" || tab === "channels" || tab === "compress" || tab === "blur" ? "light" : tab;
 }
 
 /** The tab info for an id. */
@@ -150,7 +157,9 @@ export function tabInfo(id: TabId): TabInfo {
           ? FILM_TABS[id]
           : id === "inputs" || id === "blend" || id === "channels"
             ? MIXER_TABS[id]
-            : TABS.find((tab) => tab.id === id);
+            : id === "grade" || id === "rounds" || id === "nodes"
+              ? AGENT_TABS[id]
+              : TABS.find((tab) => tab.id === id);
   // TABS and the Mask tab hold every TabId, so this cannot be undefined.
   return info as TabInfo;
 }

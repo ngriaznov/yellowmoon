@@ -17,6 +17,7 @@ import { cardStates, MASK_KIND_NAME } from "../state/graphOps";
 import { isGrading } from "../state/gradeState";
 import { containerOf, firstInnerNode, heldBy, innerId, innerPictureKey, innerSettings } from "../state/scope";
 import { scopedStore } from "../state/scopedStore";
+import { withLive } from "../state/gradePanel";
 import { hiddenByPhoto, hiddenFromSimpleView, INPUT_ID, isCardItem, MAIN_ID, masksOf, nodeOf, OUTPUT_ID } from "../state/settingsGraph";
 import type { AppStore } from "../state/store";
 import type { Shortcut } from "../state/shortcuts";
@@ -287,7 +288,10 @@ export function Photos() {
   const before = useAppState((s) => s.before);
   const thumbnails = useAppState((s) => s.thumbnails);
   const photo = useCurrentPhoto();
-  const rs = useCurrentSettings();
+  const realRs = useCurrentSettings();
+  // While a grade runs the screen shows the agent's latest round (`docs/35` §4.3): the settings with the live round folded in. The store's own are untouched.
+  const gradePanels = useAppState((s) => s.gradePanels);
+  const rs = useMemo(() => withLive(realRs, photo?.id ?? null, gradePanels), [realRs, photo?.id, gradePanels]);
 
   // What changes often is read where it is shown, not here: the zoom and `render_stats` by the zoom button and the status text, the
   // export run by the Export cell. A frame drawn by the viewport or a tile finished by an export does not redraw this screen.
@@ -352,6 +356,12 @@ export function Photos() {
   const onNode = selectedItem ? selectedNode : inside && container ? firstInnerNode(container) : MAIN_ID;
   // The run of the container the view is inside: while it grades, the inside is read only (`docs/35` §4.3).
   const gradeRuns = useAppState((s) => s.gradeRuns);
+  // Claude Code or Antigravity grades now (`AutoStatus.effective`): the Reference Grade entry of Add node is on (`docs/35` §2.5).
+  useEffect(() => {
+    // The cached read starts no program (`docs/22` D7); `auto_status_changed` keeps it right after.
+    if (view === "nodes") void store.refreshAutoCached();
+  }, [view, store]);
+  const agentAvailable = useAppState((s) => s.auto?.effective === "claude" || s.auto?.effective === "agy");
   const runsOfPhoto = photo ? gradeRuns[photo.id] : undefined;
   const runOf = useCallback((id: NodeId) => (typeof id === "number" ? runsOfPhoto?.[id] : undefined), [runsOfPhoto]);
   const readOnly = inside && isGrading(scope === null ? undefined : runsOfPhoto?.[scope]);
@@ -465,7 +475,12 @@ export function Photos() {
   const hiddenNodes = useAppState((s) => hiddenByPhoto(s.settings));
   // A Colour Uniform node that was just added opens on its Compress tab with Pick colour on (`docs/32` §4).
   // A Blur node that was just added opens on its Blur tab (`docs/33` §4).
-  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur"): void => {
+  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur" | "agent_grade"): void => {
+    if (kind === "agent_grade") {
+      // A new Reference Grade opens on its Grade tab, asking for a reference (`docs/35` §2.5).
+      setNodeTabs((was) => ({ ...was, agent_grade: "grade" }));
+      return;
+    }
     if (kind === "blur") {
       setNodeTabs((was) => ({ ...was, blur: "blur" }));
       return;
@@ -476,7 +491,7 @@ export function Photos() {
   // Inside a Reference Grade the panel and the graph's operations talk to the scoped store: it wraps what they send as a patch of the
   // container and reads the inner graph back (`state/scopedStore.ts`).
   const scoped = useMemo(
-    () => (scope === null ? store : scopedStore(store, scope, () => containerOf(store.currentSettings()?.settings, scope), () => readOnlyNow.current)),
+    () => (scope === null ? store : scopedStore(store, scope, () => containerOf(withLive(store.currentSettings(), store.currentPhoto()?.id ?? null, store.getState().gradePanels)?.settings, scope), () => readOnlyNow.current)),
     [store, scope, readOnlyNow],
   );
   const graph = useNodeGraph({ store: scoped, settings: graphSettings, photoId: photo?.id ?? null, selected: onNode, select: setSelectedNode, onAdded, scope, readOnly });
@@ -1120,6 +1135,7 @@ export function Photos() {
         scope={inside && container ? { number: cardStates(rs?.settings ?? ({ nodes: { items: [], links: [] } } as never)).get(scope as number)?.number ?? 0 } : null}
         readOnly={readOnly}
         onShowNodes={enter}
+        onCancelGrade={() => typeof onNode === "number" && void store.cancelGrade(scope ?? onNode)}
         onUngroup={ungroup}
         node={onNode}
         tab={nodeTab}
@@ -1325,6 +1341,7 @@ export function Photos() {
           scope={scopeInfo}
           onLeave={leave}
           runOf={runOf}
+          agentAvailable={agentAvailable}
           readOnly={readOnly}
           onOpen={enter}
         />
