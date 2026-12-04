@@ -9,6 +9,46 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-04
+
+The stable release that follows five pre-releases (0.2.5-beta.1 to 0.2.5-beta.5), so the app's updater and Homebrew offer it. If you are updating from 0.2.4, this is everything that is new since then. It adds **Reference Grade**, built by Claude Code or Antigravity, nodes that hold nodes and notes on nodes, **`ym grade`**, and a fix for 12-bit uncompressed ARW files. The pipeline version is 0.18.0 (0.2.4 had 0.16.0). A photo comes out with the same pixels as in 0.2.4, with one exception: a 12-bit uncompressed ARW file, which 0.2.4 rendered blown out and magenta, now renders correctly. A settings file, preset or album that has a Reference Grade node needs this version: an older build refuses it.
+
+### Added
+
+- **Reference Grade, built by Claude Code or Antigravity.** **Add node › Reference Grade** matches your photo to a picture you like. You choose the reference picture (**Image file…** or one of your photos in the filmstrip), press **Grade**, and the program you already use (Claude Code or Antigravity) builds the grade over a structure pass and up to six rounds. Each round looks at your photo and the reference, and adjusts the nodes. The panel shows the rounds as they happen.
+  - **Grade** starts a grade and **Cancel** (or Esc) stops it; your photo keeps the best round so far. A grade may take up to 30 minutes, and a single request to the program has 5. **Grade again** carries on from the current nodes, and **Start over** begins from nothing. The **Rounds** tab lists every round with a small picture and a line on what changed, and **Use this round** goes back to one. The **Nodes** tab lists what was made.
+  - The first time you grade with a program, Yellowmoon says what will be sent to it (the reference picture, small copies of your photo as it is graded, pictures of its masks and measurements, up to seven times per grade) and asks you to agree. You agree once for each program. The program makes its own connection with your own sign-in; Yellowmoon itself makes none.
+  - **Strength** (0 to 100 %) scales the whole grade without grading again.
+  - The reference picture is shown whole, whatever its shape, and keeps its size before, during and after a grade.
+- **The node holds ordinary nodes.** Open it (double-click, or Enter on a selected node) to see and change what was made: every node inside works like one in your photo, and the tools (histogram, chroma and the rest) work inside it too. Every node can carry a short **note** (up to 240 characters) that shows nothing in the picture; the grade leaves a note on each node to say why it is there. **More › Ungroup nodes** turns the node into ordinary nodes in your photo, without changing the picture by a bit. The node is saved in presets and albums whole.
+- **`ym grade`.** `ym grade <photo> --reference <picture>` runs a grade from the command line with the same core as the app, and writes the settings (`--out-settings`) or a report (`--json`). It prints a line for each round, and Ctrl-C stops it and keeps the best round so far. See `docs/10`.
+
+### Changed
+
+- **Plain error sentences.** A grade that stops says why in one plain sentence, for example "Stopped after 30 minutes", and keeps the last good round. An error from Antigravity is shown as a sentence, not as the raw data it printed.
+
+### Fixed
+
+- **12-bit uncompressed ARW files are no longer blown out and magenta.** Some bodies write 12-bit samples into an uncompressed file (the A9, A7S II and A99 II, in continuous Hi or with the electronic shutter). The samples are written on the 14-bit scale, but the decoder read the black and white levels on the 12-bit scale, so every sample came out about four times too bright and the highlights clipped to magenta. The levels are now read on the samples' own scale. 14-bit uncompressed, compressed (cRAW), lossless and packed 12-bit files are unchanged.
+- **A library is updated** (`cookie` 0.18.3, which the app's window library pulls in) for a security advisory against 0.18.2. Nothing changes in how the app works.
+
+### Known limits
+
+- Grading needs Claude Code or Antigravity installed on this computer and signed in. Without one, Add node › Reference Grade is off and says where to choose one (Preferences › Auto grading).
+- Yellowmoon itself makes no connection. The program you choose does, under your own account and its own terms, and it can be slow or refuse a request.
+- Two grades of the same photo and reference come out different. The rounds depend on what the program answers, so the result differs between runs; a finished grade is saved exactly as it is, and it renders the same every time.
+- A grade matches the look of the whole picture. A vignette, or a look that differs between the two halves of the frame, may not be copied.
+- Reference Grade has not been checked on a Mac yet, and the graphics card path of the nodes inside it has not run on a Mac GPU.
+- The known limits of 0.2.4 still apply (see its section below).
+
+### Notes for people who tried the betas
+
+- 0.2.5-beta.2 had an earlier, numeric Reference Grade, which is gone. A photo, album, preset or settings file made with it still opens: that node is taken out, the photo renders as if it were bypassed, and the app (or `ym`, as a warning) says "This photo had a Reference Grade from a test version. It was removed; add Reference Grade to grade it again."
+
+### Credits
+
+- The sky, plants, water and other parts of a picture that a grade measures are found by **EoMT**, the Encoder-only Mask Transformer (its small panoptic checkpoint; Copyright (c) 2025 Mobile Perception Systems Lab at TU/e), under the MIT licence: [github.com/tue-mps/eomt](https://github.com/tue-mps/eomt). Yellowmoon bundles its weights converted to safetensors and runs them with its own code. The notice is item 15 of `NOTICE`, which ships in the app, and the model card is `data/models/eomt/MODEL_CARD.md`.
+
 ## [0.2.5-beta.5] - 2026-12-04
 
 A fifth pre-release (a beta) of 0.2.5 for testing. It has everything in 0.2.5-beta.4 and fixes how the Reference Grade panel shows the reference picture. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is unchanged (0.18.0), so no pixels change.
