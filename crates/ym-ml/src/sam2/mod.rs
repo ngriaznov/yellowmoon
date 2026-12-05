@@ -62,6 +62,7 @@ mod decoder;
 pub(crate) mod kernels;
 pub(crate) mod preprocess;
 mod trunk;
+pub mod zoom;
 
 use decoder::{Kind, MaskDecoder, PromptEncoder, check_finite};
 use kernels::Packed;

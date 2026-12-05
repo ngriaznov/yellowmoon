@@ -68,3 +68,8 @@ path = "examples/bokeh_maps.rs"
 [[example]]
 name = "mesh_time"
 path = "examples/mesh_time.rs"
+
+# Object-mask quality against ground truth (OM-01); reads a dataset folder given on the command line, ships nothing.
+[[example]]
+name = "object_bench"
+path = "examples/object_bench.rs"
