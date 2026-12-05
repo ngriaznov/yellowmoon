@@ -9,6 +9,21 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-05
+
+A small release after 0.2.5 that changes how Reference Grade chooses its masks. The pipeline version is unchanged (0.18.0), so a photo comes out with the same pixels as in 0.2.5, and settings files, presets and albums are the same as in 0.2.5.
+
+### Changed
+
+- **Reference Grade selects people with People and Subject masks first.** When a grade needs a mask for a person, the main subject or an object, Claude Code or Antigravity is now asked to use the masks Yellowmoon finds itself: one People mask for everyone in the photo, a Subject mask for a main subject that is not only people, and Object masks for other things. These follow hair, beards and small children far more closely than painted strokes. Linear and Radial masks are kept for gradients over large areas, such as the sky.
+- **A Brush mask is the last choice.** The program may still paint a Brush mask, but only for a part the other masks cannot select after their own settings were tried, such as a patch of light or a reflection, and never for a whole person, subject or object that they can select. Brush masks you painted yourself are left as they are.
+
+### Known limits
+
+- People and Subject masks need a Mac (Apple's Vision framework). On another computer the program is asked to use Object masks instead.
+- The change has not yet been checked with a real grade on a Mac.
+- The known limits of 0.2.5 still apply (see its section below).
+
 ## [0.2.5] - 2026-12-04
 
 The stable release that follows five pre-releases (0.2.5-beta.1 to 0.2.5-beta.5), so the app's updater and Homebrew offer it. If you are updating from 0.2.4, this is everything that is new since then. It adds **Reference Grade**, built by Claude Code or Antigravity, nodes that hold nodes and notes on nodes, **`ym grade`**, and a fix for 12-bit uncompressed ARW files. The pipeline version is 0.18.0 (0.2.4 had 0.16.0). A photo comes out with the same pixels as in 0.2.4, with one exception: a 12-bit uncompressed ARW file, which 0.2.4 rendered blown out and magenta, now renders correctly. A settings file, preset or album that has a Reference Grade node needs this version: an older build refuses it.
