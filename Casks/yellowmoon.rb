@@ -1,6 +1,6 @@
 cask "yellowmoon" do
-  version "0.2.5"
-  sha256 "f6543cfea8f5308c2313c2edda2eb9b41f8967d65a2eaaa29abbf7f7c187ecd9"
+  version "0.2.6"
+  sha256 "c74c773ca2417430227b540ee250722b1111f682e2c1c05bb8e5c81fe48af97c"
 
   url "https://github.com/ngriaznov/yellowmoon/releases/download/v#{version}/Yellowmoon_#{version}_universal.dmg"
   name "Yellowmoon"
