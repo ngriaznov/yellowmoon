@@ -356,3 +356,110 @@ fn print_the_catalogue() {
         c.examples.len()
     );
 }
+
+/// The first sentence of the text after `from`, to the end of its line.
+fn after<'a>(text: &'a str, from: &str) -> &'a str {
+    let i = text.find(from).unwrap_or_else(|| panic!("no {from:?}"));
+    text[i..].lines().next().expect("a line")
+}
+
+#[test]
+fn the_brief_orders_the_masks_people_then_subject_then_object_and_brush_last() {
+    let b = brief();
+    let at = |needle: &str| b.find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
+    let choosing = at("## Choosing a mask");
+    assert!(choosing < at("## A person is always one selection"));
+    // People first, then Subject, then Object, then the gradients, and Brush last.
+    let order = [
+        "a People row, whenever the catalogue lists one",
+        "a Subject row when the catalogue lists one",
+        "**Other objects**",
+        "Linear and Radial rows are gradients",
+        "A Brush row is the last choice.",
+    ];
+    let mut last = choosing;
+    for needle in order {
+        let i = at(needle);
+        assert!(i > last, "{needle:?} is out of order");
+        last = i;
+    }
+    assert!(b.contains("One People row selects every person at once"));
+    assert!(b.contains("one Object row per person"));
+    assert!(b.contains("never make or trim the outline") || b.contains("never make or trim"));
+    assert!(!b.contains("refuses") && !b.contains("Never a Brush"));
+    assert!(b.contains("Never select a whole person, subject or object with a Brush row"));
+    assert!(b.contains("A Brush row the person added stays as it is"));
+    assert!(b.contains("`refine`, `grow`, `feather`"));
+    // The old rule that sent every person to an Object row is gone.
+    assert!(!b.contains("Several people: one row per person."));
+}
+
+#[test]
+fn a_machine_with_people_and_subject_lists_them_with_examples_and_lists_brush_too() {
+    let c = catalogue_for(&everything()).expect("the catalogue");
+    for kind in ["people", "subject"] {
+        assert!(c.mask_kinds.iter().any(|k| k == kind), "{kind}");
+        assert!(c.text.contains(&format!("### mask row `{kind}`")), "{kind}");
+        assert!(
+            c.examples.iter().any(|e| e.name == format!("mask:{kind}")),
+            "{kind}"
+        );
+    }
+    // Brush stays in the catalogue on every machine: the last choice, after the detectors.
+    assert!(c.mask_kinds.iter().any(|k| k == "brush"));
+    assert!(c.text.contains("### mask row `brush`"));
+    assert!(c.examples.iter().any(|e| e.name == "mask:brush"));
+    // The additions: what People and Subject select, no points, the fields, an example of each.
+    for must in [
+        "find their selection themselves and need no points",
+        "`feather`, `grow` and `refine`",
+        "{\"kind\":\"people\",\"feather\":0.01,\"grow\":0,\"refine\":0.6}",
+        "{\"kind\":\"subject\",\"feather\":0.01,\"grow\":0,\"refine\":0.6}",
+        "The mask picture shows exactly what they found",
+        "**Brush rows are the last choice.**",
+    ] {
+        assert!(c.text.contains(must), "{must:?}");
+    }
+    // The example answer's People node uses a People row.
+    let at = c
+        .text
+        .find("**The shape of a whole answer.**")
+        .expect("the answer");
+    let answer = &c.text[at..at + 1600];
+    assert!(answer.contains("\"kind\": \"people\""), "{answer}");
+    assert!(!answer.contains("\"kind\": \"object\""), "{answer}");
+    assert!(after(&c.text, "The People node uses a People row").contains("Object row"));
+    // No marker of the generator reaches the agent.
+    assert!(!c.text.contains("<!--"));
+}
+
+#[test]
+fn a_machine_without_people_and_subject_is_told_to_use_object_rows_and_not_told_about_them() {
+    // The Linux availability: the SAM weights, and no Vision.
+    let masks = MaskSupport::new(true, MaskSupport::bare().vision);
+    let c = catalogue_for(&Availability::of_machine(true, masks)).expect("the catalogue");
+    assert!(!c.mask_kinds.iter().any(|k| k == "people" || k == "subject"));
+    assert!(!c.text.contains("find their selection themselves"));
+    assert!(!c.text.contains("A People row finds"));
+    assert!(!c.text.contains("A Subject row finds"));
+    assert!(!c.text.contains("\"kind\":\"people\""));
+    assert!(!c.text.contains("\"kind\": \"people\""));
+    assert!(
+        c.text
+            .contains("This computer has no People row, so the People node uses an Object row")
+    );
+    let at = c
+        .text
+        .find("**The shape of a whole answer.**")
+        .expect("the answer");
+    assert!(c.text[at..at + 1600].contains("\"kind\": \"object\""));
+    assert!(c.mask_kinds.iter().any(|k| k == "brush"));
+    assert!(c.text.contains("**Brush rows are the last choice.**"));
+    assert!(!c.text.contains("<!--"));
+    // Only Vision's People: its entry is there, Subject's is not.
+    let people_only = Availability::everything().without_mask_kind("subject");
+    let c = catalogue_for(&people_only).expect("the catalogue");
+    assert!(c.text.contains("A People row finds every person itself"));
+    assert!(!c.text.contains("A Subject row finds"));
+    assert!(!c.text.contains("\"kind\":\"subject\""));
+}

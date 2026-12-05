@@ -597,9 +597,11 @@ Tasks (*Done when* of each is the row of `docs/35` §13 it names): **AG-01** the
 
 **AG-12 · Evaluation, speed and finish** (AG-10, AG-11). The quality run of `docs/35` §13 on the local pairs, the speed of §14, the docs, CHANGELOG and `docs/STATUS.md`. *Done when:* the numbers are in `docs/STATUS.md` and Gate AG is reported, passed or failed.
 
+**AG-13 · People and subject masks first** (AG-09). The brief and the catalogue send the agent to a People row for people, a Subject row for the main subject and Object rows for other things, and to a Brush row only last, for what those cannot select; the agent keeps Brush and the grade service refuses nothing the machine can make. *Done when:* the brief carries the order with Brush last and the catalogue lists People and Subject with an example of each on a machine that can make them, and not on one that cannot; the catalogue lists Brush on every machine, with how its strokes are written; an answer that adds a Brush row is accepted with no repair try; `docs/35` decisions 91 to 93. **Done 2026-12-05 (branch `ag-13-detector-masks`).**
+
 **[HUMAN] AG-H1 · Answer `docs/35` §15.** **[HUMAN] AG-H2 · Review the mock-ups.** **[HUMAN] AG-H3 · Try a build on a Mac** with your own Claude Code or `agy`: the time per grade and per round, the GPU renders, the consent, the view inside. **[HUMAN] AG-H4 · The look on your photos**, against your own references (kept local): the quality gate of `docs/35` §13.
 
-**Order.** AG-01 → AG-02 and AG-03 → AG-04 → AG-05, AG-06, AG-07 and AG-08 (in parallel) → AG-09 → AG-10 → AG-11 → AG-12.
+**Order.** AG-01 → AG-02 and AG-03 → AG-04 → AG-05, AG-06, AG-07 and AG-08 (in parallel) → AG-09 → AG-10 → AG-11 → AG-12; AG-13 after AG-09.
 
 **Gate AG:** the tests of `docs/35` §13 pass; `golden check` with the one new entry; `cargo deny check`; app and `ym` byte for byte on documents with containers; `no_network` passes; the owner's approval of a test build (AG-H4).
 

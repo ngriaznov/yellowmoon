@@ -135,6 +135,50 @@ pub struct Catalogue {
 /// The settings schema compiled into the core.
 pub const SETTINGS_SCHEMA: &str = include_str!("../../schema/settings.schema.json");
 
+/// The additions with the parts that depend on the machine chosen.
+///
+/// A part is written `<!--if people subject-->` (kept when this machine can make every mask kind named), then
+/// optionally `<!--else if people-->` parts and one `<!--else-->`, and `<!--end-->`. The first part whose kinds are all
+/// available is kept; the marker lines never reach the agent. Text outside the markers is always kept. Parts do not nest.
+fn additions_for(text: &str, available: &Availability) -> String {
+    let mut out = String::new();
+    // None outside a part; otherwise whether a branch has been kept already, and whether this one is.
+    let mut part: Option<(bool, bool)> = None;
+    for line in text.lines() {
+        let marker = line
+            .trim()
+            .strip_prefix("<!--")
+            .and_then(|l| l.strip_suffix("-->"))
+            .map(str::trim);
+        let holds = |kinds: &str| kinds.split_whitespace().all(|k| available.has_mask_kind(k));
+        match marker {
+            Some(m) if m.starts_with("if ") => {
+                let on = holds(&m[3..]);
+                part = Some((on, on));
+            }
+            Some(m) if m.starts_with("else if ") => {
+                if let Some((done, _)) = part {
+                    let on = !done && holds(&m[8..]);
+                    part = Some((done || on, on));
+                }
+            }
+            Some("else") => {
+                if let Some((done, _)) = part {
+                    part = Some((true, !done));
+                }
+            }
+            Some("end") => part = None,
+            _ => {
+                if part.is_none_or(|(_, keep)| keep) {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The catalogue of this computer: [`SETTINGS_SCHEMA`] and the shipped additions, restricted to `available`.
 ///
 /// # Errors
@@ -319,7 +363,7 @@ pub fn generate(
             );
         }
     }
-    out.push_str(additions.trim_end());
+    out.push_str(additions_for(additions, available).trim_end());
     out.push('\n');
 
     examples.extend(shapes.into_iter().map(|s| Example {

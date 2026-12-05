@@ -664,6 +664,18 @@ fn an_unavailable_mask_kind_is_refused_with_its_sentence() {
 }
 
 #[test]
+fn an_answer_that_adds_a_brush_row_is_accepted_with_no_repair_try() {
+    let rig = Rig::new();
+    let mut fx = fx(Tool::Claude, "brush_mask,done");
+    let (result, _) = grade(&rig, &mut fx, request(&rig));
+    assert_eq!(result.end, End::Done, "{}", result.message);
+    // One request per round: the Brush row was not sent back, and round 1 is not a repair of round 0.
+    assert_eq!(fx.runs().len(), 2);
+    assert!(!fx.stdin(1).contains("Brush mask"), "{}", fx.stdin(1));
+    assert!(result.patch.is_some());
+}
+
+#[test]
 fn rounds_after_the_first_carry_mask_pictures_and_the_regions_the_agent_named() {
     let rig = Rig::new();
     let mut fx = fx(Tool::Claude, "masked,masked,done");
