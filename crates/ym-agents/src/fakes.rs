@@ -13,7 +13,7 @@
 //! | `YM_FAKE_VERSION` | replaces the version it prints |
 //! | `YM_FAKE_FAILS=<n>` | the first n requests fail (for the breaker) |
 //! | `YM_FAKE_PLAN=<steps>` | a comma list of what each request does, by its index: `ok`, `fail` (a failure the breaker counts: `cli_failed`), `rate` (`rate_limited`), `bad` (an answer that does not validate), `refused` (Claude Code only), `signedout` (`not_signed_in`); requests after the list are `ok` |
-//! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `deadline` (`agy` only: sleeps for its `--print-timeout`, then exits 3 with an `AGY_ERROR:` line that says `DEADLINE_EXCEEDED`), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model), `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask), `masked` (a valid answer whose node 2 has a `radial` mask: a round with a mask picture) and `brush_mask` (a valid answer whose node 2 has a `brush` mask with one stroke); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
+//! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `deadline` (`agy` only: sleeps for its `--print-timeout`, then exits 3 with an `AGY_ERROR:` line that says `DEADLINE_EXCEEDED`), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model), `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask), `masked` (a valid answer whose node 2 has a `radial` mask: a round with a mask picture) `brush_mask` (a valid answer whose node 2 has a `brush` mask with one stroke) and `people_mask` (a valid answer whose node 2 has a `people` mask); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
 //! | `YM_FAKE_COUNTER=<folder>` | where requests are counted, for `YM_FAKE_FAILS` and `late_signout` (default: the record folder) |
 //! | `YM_FAKE_DELAY_MS` | a request sleeps this long before it answers |
 //! | `version.txt` | next to the double: its first line is the version it prints (a copy per version) |
@@ -552,7 +552,9 @@ pub fn grade_step(index: usize) -> String {
     let step = plan.split(',').nth(index).map_or("good", str::trim);
     match step {
         "good" | "done" | "bad" | "words" | "rate" | "crash" | "signedout" | "timeout"
-        | "deadline" | "haiku" | "unavailable_mask" | "masked" | "brush_mask" => step.to_owned(),
+        | "deadline" | "haiku" | "unavailable_mask" | "masked" | "brush_mask" | "people_mask" => {
+            step.to_owned()
+        }
         other => reject(&format!("YM_FAKE_GRADE has the step {other:?}")),
     }
 }
@@ -570,11 +572,15 @@ pub fn grade_answer(step: &str, index: usize) -> Value {
     let mut last = 1;
     let mut notes = Map::new();
     notes.insert("1".into(), json!("Warm the frame."));
-    if matches!(step, "unavailable_mask" | "masked" | "brush_mask") {
+    if matches!(
+        step,
+        "unavailable_mask" | "masked" | "brush_mask" | "people_mask"
+    ) {
         let row = match step {
             "masked" => json!({"kind": "radial", "feather": 0.01}),
             "brush_mask" => json!({"kind": "brush", "feather": 0.01, "strokes": [
                 {"size": 0.05, "hardness": 0.5, "erase": false, "points": [[0.3, 0.3], [0.5, 0.6]]}]}),
+            "people_mask" => json!({"kind": "people", "feather": 0.01}),
             _ => json!({"kind": "subject", "feather": 0.01}),
         };
         items.push(
