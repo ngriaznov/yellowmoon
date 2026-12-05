@@ -395,6 +395,23 @@ fn the_brief_orders_the_masks_people_then_subject_then_object_and_brush_last() {
 }
 
 #[test]
+fn the_box_and_the_points_of_one_element_go_in_one_object_row() {
+    let b = brief();
+    let at = |needle: &str| b.find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
+    // The rule sits in "Choosing a mask", after the Object rows and before the gradients, so the order of AG-13 holds.
+    let rule = at("One Object row holds the box AND its points together");
+    assert!(rule > at("**Other objects**") && rule < at("Linear and Radial rows are gradients"));
+    assert!(b.contains(
+        "Never split one element into a row with the box and a second row with the points"
+    ));
+    assert!(b.contains("two separate selections that only add up"));
+    // A People row that finds nobody is said, and the agent then uses one Object row per person.
+    assert!(b.contains("Vision found no person"));
+    let c = catalogue_for(&everything()).expect("the catalogue");
+    assert!(c.text.contains("go in ONE Object row, never in two"));
+}
+
+#[test]
 fn a_machine_with_people_and_subject_lists_them_with_examples_and_lists_brush_too() {
     let c = catalogue_for(&everything()).expect("the catalogue");
     for kind in ["people", "subject"] {
