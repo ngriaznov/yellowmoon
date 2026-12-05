@@ -9,6 +9,21 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-05
+
+A small release after 0.2.6 that fixes how Reference Grade gets its masks. The pipeline version is unchanged (0.18.0), so a photo comes out with the same pixels as in 0.2.6, and settings files, presets and albums are the same as in 0.2.6.
+
+### Fixed
+
+- **Reference Grade's pictures now wait for the masks they need.** Before, the first picture of a People, Subject or Object row was shown with an empty mask, so the grade saw no person and fell back to coarse Object rows. The pictures now wait until those masks are made. A re-grade of a photo with a child now uses a People row, and the mask is cleaner.
+- **The next round says which mask rows selected nothing.** If a row finds nothing in the photo, for example no person for a People row, the program is told so in the next round and can change that row.
+- **One Object row holds an element's box and points.** The instructions now ask the program to put the box and the points of one element in the same Object row, not in two rows. If no person is found, it uses one Object row for each person.
+
+### Known limits
+
+- People and Subject masks need a Mac (Apple's Vision framework). On another computer the program is asked to use Object masks instead.
+- The known limits of 0.2.6 still apply (see its section below).
+
 ## [0.2.6] - 2026-12-05
 
 A small release after 0.2.5 that changes how Reference Grade chooses its masks. The pipeline version is unchanged (0.18.0), so a photo comes out with the same pixels as in 0.2.5, and settings files, presets and albums are the same as in 0.2.5.
