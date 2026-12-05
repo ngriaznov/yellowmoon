@@ -2160,6 +2160,10 @@ pub(crate) struct Job<'a> {
     /// An export restarts the whole photo on the CPU after a device error, instead of finishing the
     /// tiles that are left on the CPU (never a mix of devices in one export, `docs/17-gpu.md` section 9).
     restartable: bool,
+    /// This request waits for the detector masks its rows need (Subject, People and Object) and makes them when the photo has
+    /// none, as an export does, but changes nothing else: the device is not restarted on the CPU, a failed request is not an error
+    /// of the picture, and the priority stays the caller's ([`Job::with_masks_made`]).
+    wait_for_masks: bool,
     /// The device error that asked for such a restart ([`Job::take_gpu_restart`]).
     restart: Option<String>,
     /// A restart on the CPU was taken ([`Job::take_gpu_restart`]): this request's picture is the
@@ -2268,6 +2272,7 @@ impl<'a> Job<'a> {
             opts: r.options(),
             gpu_priority: Priority::Export,
             restartable: true,
+            wait_for_masks: false,
             restart: None,
             gpu_restarted: false,
             raw_ranges: Vec::new(),
@@ -2294,6 +2299,27 @@ impl<'a> Job<'a> {
     pub fn with_mask_view(mut self, view: Option<MaskView>) -> Self {
         self.mask = view.map(|v| (v, None));
         self
+    }
+
+    /// This request makes the Subject, People and Object masks its rows need, and waits for them, when the photo has none for
+    /// its picture (cancellable by the request's token). The masks go into the photo's graph, so the viewer and the later
+    /// requests reuse them. It is for the pictures the Reference Grade shows a coding agent (`docs/35` decision 94): a mask that is
+    /// not there yet would show the agent a black picture, and the picture would depend on timing. The interactive viewer never
+    /// sets it and never waits.
+    ///
+    /// This is not `restartable` on purpose. That flag also restarts a failed device render on the CPU (a grade picture is
+    /// allowed to come from either device, `docs/17` D8), makes a failed Vision request an error of the picture (a grade says so
+    /// in its material and goes on) and re-makes the Object features for each request (a grade keeps them in the photo's graph).
+    #[must_use]
+    pub fn with_masks_made(mut self) -> Self {
+        self.wait_for_masks = true;
+        self
+    }
+
+    /// Whether this request waits for detector masks it does not have: an export and a request with
+    /// [`Job::with_masks_made`].
+    pub(crate) fn makes_masks(&self) -> bool {
+        self.restartable || self.wait_for_masks
     }
 
     /// The mask view of this request, when it has one.
