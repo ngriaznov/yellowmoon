@@ -20,7 +20,8 @@ use ym_core::settings::{
     MaskKind, MaskSupport, NO_OBJECT_MODEL_SENTENCE, SettingsPatch, mask_kinds_with,
     mask_unavailable_with,
 };
-use ym_ml::sam2::{Decoding, Picture, Prompt};
+use ym_ml::sam2::zoom::{CandidatePolicy, choose_candidate, takes_stable_best};
+use ym_ml::sam2::{Decoding, Picture, Prompt, soft_mask};
 
 use common::*;
 use serde_json::{Value, json};
@@ -299,6 +300,32 @@ fn s0_from_stored_points_is_the_decoders_soft_mask_on_the_picture_the_input_rend
             "the plane is the decoder's soft mask for {points:?} {bbox:?}"
         );
         assert!(plane.data.iter().any(|&c| c > 60_000) && plane.data.iter().any(|&c| c < 5_000));
+        // OM-02: a row of two points or more takes the stable best of the decoder's four masks, every other row the
+        // single mask of `decode_raw`; the plane is the soft mask of exactly that candidate.
+        let logits = if takes_stable_best(&prompt) {
+            let all = sam.decode_candidates(&features, &prompt).expect("all four");
+            all.candidate_logits(choose_candidate(&all, CandidatePolicy::StableBestIou))
+                .to_vec()
+        } else {
+            sam.decode_raw(&features, &prompt)
+                .expect("raw")
+                .low_res_logits()
+                .to_vec()
+        };
+        assert_eq!(
+            takes_stable_best(&prompt),
+            points.len() >= 2,
+            "{points:?} {bbox:?}"
+        );
+        let by_rule: Vec<u16> = soft_mask(&logits, w, h)
+            .data
+            .iter()
+            .map(|&v| ym_color::mask_raster::quantise(f64::from(v)))
+            .collect();
+        assert!(
+            plane.data == by_rule,
+            "the plane follows the OM-02 rule for {points:?} {bbox:?}"
+        );
     }
     // A row with no point and no box selects nothing: its node changes nothing, the frame is the photo's own.
     let empty = plain(&r, &with_row(&d.source(), &[], None));

@@ -1,5 +1,5 @@
 {
-  "pipeline_version": "0.18.0",
+  "pipeline_version": "0.18.1",
   "made_with": "a synthetic scene of 24 flat patches, a chain of Colour Uniform nodes with target saturation 4 and all three compressions at 100, developed with the default look on the CPU path",
   "node_hue": [
     0.0,

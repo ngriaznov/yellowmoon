@@ -1,5 +1,5 @@
 {
-  "pipeline_version": "0.18.0",
+  "pipeline_version": "0.18.1",
   "made_with": "a synthetic scene of 24 flat patches, developed with the default look and no sharpening on the CPU path, each control measured by a central difference over a few steps either side",
   "neutral_base": {
     "l": 61.89,

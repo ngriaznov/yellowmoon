@@ -20,6 +20,9 @@
 //! * `D7` 7 positive points and no box,
 //! * `C`  two rows, `A` and `D7`, combined with the screen rule (what an agent did with a box row and a points row).
 //!
+//! The variant `product` takes the mask the product takes (`Sam2::decode_object`, OM-02); it must equal `c_stable` on a row of
+//! two points or more and `base` on a box alone.
+//!
 //! Points sit at interior maxima of the object's distance transform, spread out (the point that maximises the smaller of its
 //! distance to the edge and to the points already taken). Everything is deterministic.
 //!
@@ -27,8 +30,14 @@
 //! Grow 0 and Feather 0: IoU, boundary F-score at a tolerance of 0.3 % and of 1 % of the image diagonal, and the IoU inside
 //! a band of 1 % of the diagonal around the true edge ("band IoU": how well the edge itself is placed).
 //!
-//! Limits: the guide of the guided filter is the picture's own sRGB luma, not the pipeline's C7 luma; the pictures come from
-//! the folder's size, so a crop of a 1920 px picture is interpolated where a 6000 px raw would add detail.
+//! `--guide pipeline` (the default) makes the guided filter's guide the way the pipeline does, as far as an sRGB picture
+//! allows ([`guide_pipeline`]: the LogC4 code of the picture's luminance); `--guide srgb` is the first bench's plain sRGB
+//! luma. `--ids FILE` runs the pictures named in it (`set/id` per line), `--overlay-dir DIR` writes an outline overlay of every
+//! row and variant it scores (truth green, prediction red).
+//!
+//! Limits: the guide is derived from an 8-bit display-rendered picture, so it is the pipeline's curve on a JPEG's tones, not
+//! on a demosaiced raw with Auto's exposure; the pictures come from the folder's size, so a crop of a 1920 px picture is
+//! interpolated where a 6000 px raw would add detail.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -82,6 +91,81 @@ fn load_rgb(path: &Path) -> (usize, usize, Vec<u8>) {
         let info = d.info().expect("jpeg header");
         (usize::from(info.width), usize::from(info.height), rgb)
     }
+}
+
+/// How the guide of the guided filter is made from the picture's sRGB codes.
+#[derive(Clone, Copy, PartialEq)]
+enum GuideKind {
+    /// The pipeline's own guide, as close as an sRGB picture allows (`guide_pipeline`).
+    Pipeline,
+    /// The first bench's guide: the sRGB luma code, `0.2126 R + 0.7152 G + 0.0722 B` of the encoded values, over 255.
+    Srgb,
+}
+
+/// The guide of Refine edges the way the pipeline makes it (`ColorChain::guide_pixel`, `docs/algorithms/06` section 5.1):
+/// `encode(Y(lin))` of the linear AWG4 values C7 made, held to [0, 1], with `encode` the LogC4 curve.
+///
+/// A picture that is already sRGB is turned into those values by decoding each channel with the sRGB curve to linear
+/// Rec.709. Rec.709 and AWG4 share the D65 white, so the luminance `Y` of the pixel is the same number in both
+/// (`0.2126 R + 0.7152 G + 0.0722 B` of the linear Rec.709 values) and no matrix is needed. What is not the same as in the
+/// pipeline: (1) a raw photo's exposure comes from Auto, here linear 1.0 stays linear 1.0, so an sRGB picture's mid grey
+/// (code 118) lands near LogC4 0.28 as Auto's target does but a dark or a bright picture sits where its codes put it;
+/// (2) C7's highlight range and low-light toe are skipped (they act on the top stops and are an expansion of a few
+/// percent below the knee); (3) the picture is the 8-bit, display-rendered JPEG, whose own tone curve and noise differ from
+/// the demosaiced raw. The curve is what matters for the filter (`eps` is a variance of the guide, and LogC4 lifts the
+/// shadows and squeezes the highlights against sRGB luma), and that part is the pipeline's own code.
+fn guide_pipeline(rgb: &[u8]) -> Vec<f64> {
+    let lin: Vec<f64> = (0..=255u32)
+        .map(|c| {
+            let v = f64::from(c) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
+        .collect();
+    rgb.chunks(3)
+        .map(|p| {
+            let y = 0.2126 * lin[usize::from(p[0])]
+                + 0.7152 * lin[usize::from(p[1])]
+                + 0.0722 * lin[usize::from(p[2])];
+            ym_color::logc::logc4_encode(y).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// The first bench's guide, kept to repeat it.
+fn guide_srgb(rgb: &[u8]) -> Vec<f64> {
+    rgb.chunks(3)
+        .map(|p| {
+            (0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])) / 255.0
+        })
+        .collect()
+}
+
+/// An overlay of a prediction on its picture: the truth's outline in green, the prediction's in red (yellow where both).
+fn write_overlay(path: &Path, rgb: &[u8], pred: &[bool], t: &Truth) {
+    let pb = boundary(pred, t.w, t.h);
+    let mut out = rgb.to_vec();
+    for i in 0..t.w * t.h {
+        let (g, r) = (t.edge[i], pb[i]);
+        let c = match (g, r) {
+            (true, true) => [255, 255, 0],
+            (true, false) => [0, 255, 0],
+            (false, true) => [255, 0, 0],
+            _ => continue,
+        };
+        out[i * 3..i * 3 + 3].copy_from_slice(&c);
+    }
+    let file = File::create(path).expect("create overlay");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), t.w as u32, t.h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .expect("png header")
+        .write_image_data(&out)
+        .expect("png data");
 }
 
 /// Per output index along one axis: the first source index and the area-coverage weights.
@@ -407,6 +491,8 @@ struct Variant {
     refine: f64,
     eps_scale: f64,
     radius_scale: f64,
+    /// The mask the product takes (`Sam2::decode_object`, OM-02) instead of a policy of this tool.
+    product: bool,
 }
 
 const FP: Outside = Outside::FirstPass { blend: 0.05 };
@@ -423,6 +509,7 @@ fn variants() -> Vec<Variant> {
         refine: 0.5,
         eps_scale: 1.0,
         radius_scale: 1.0,
+        product: false,
     };
     let v = |name, f: &dyn Fn(Variant) -> Variant| f(Variant { name, ..b });
     vec![
@@ -435,6 +522,7 @@ fn variants() -> Vec<Variant> {
             policy: BestMultiIou,
             ..x
         }),
+        v("product", &|x| Variant { product: true, ..x }),
         v("c_stable", &|x| Variant {
             policy: StableBestIou,
             ..x
@@ -492,6 +580,9 @@ fn variants() -> Vec<Variant> {
         }),
         v("base_r0", &|x| Variant { refine: 0.0, ..x }),
         v("base_r1", &|x| Variant { refine: 1.0, ..x }),
+        v("base_r.6", &|x| Variant { refine: 0.6, ..x }),
+        v("base_r.7", &|x| Variant { refine: 0.7, ..x }),
+        v("base_r.85", &|x| Variant { refine: 0.85, ..x }),
         v("base_eps.1", &|x| Variant {
             eps_scale: 0.1,
             ..x
@@ -534,6 +625,8 @@ fn variants() -> Vec<Variant> {
 struct Row {
     prompt: Prompt,
     first: Decoded,
+    /// What the product takes for the prompt (`Sam2::decode_object`).
+    object: Decoded,
     /// Crop of the box, of the mask joined with the box.
     crop_box: CropRect,
     crop_mask: CropRect,
@@ -591,10 +684,13 @@ impl Ctx<'_> {
 
     /// `S0` of a row for a variant, and the share of the picture the crop covers (1 without a zoom).
     fn s0(&mut self, ri: usize, row: &Row, v: &Variant) -> (SoftMask, f64) {
-        let first = row
-            .first
-            .candidate_logits(choose_candidate(&row.first, v.policy))
-            .to_vec();
+        let first = if v.product {
+            row.object.low_res_logits().to_vec()
+        } else {
+            row.first
+                .candidate_logits(choose_candidate(&row.first, v.policy))
+                .to_vec()
+        };
         let long = if v.hi { self.s0_hi } else { 1024 };
         if v.zoom == Zoom::No {
             let s0 = if v.logit {
@@ -713,6 +809,9 @@ fn main() {
         (1usize, usize::MAX, 2000usize, 2048usize, 0usize);
     let mut csv: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
+    let mut guide_kind = GuideKind::Pipeline;
+    let mut ids_file: Option<PathBuf> = None;
+    let mut overlay_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut next = || args.next().expect("a value");
@@ -726,6 +825,15 @@ fn main() {
             "--s0-hi" => s0_hi = next().parse().expect("number"),
             "--threads" => threads = next().parse().expect("number"),
             "--csv" => csv = Some(PathBuf::from(next())),
+            "--guide" => {
+                guide_kind = match next().as_str() {
+                    "pipeline" => GuideKind::Pipeline,
+                    "srgb" => GuideKind::Srgb,
+                    other => panic!("--guide pipeline|srgb, not {other}"),
+                }
+            }
+            "--ids" => ids_file = Some(PathBuf::from(next())),
+            "--overlay-dir" => overlay_dir = Some(PathBuf::from(next())),
             "--variants" => only = Some(next().split(',').map(str::to_owned).collect()),
             other => panic!("unknown argument {other}"),
         }
@@ -778,6 +886,16 @@ fn main() {
             })
             .collect();
         ids.sort();
+        let wanted: Option<Vec<String>> = ids_file.as_ref().map(|f| {
+            std::fs::read_to_string(f)
+                .expect("ids file")
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(&format!("{set}/")).map(str::to_owned))
+                .collect()
+        });
+        if let Some(w) = &wanted {
+            ids.retain(|i| w.contains(i));
+        }
         for id in ids.into_iter().step_by(stride).take(limit) {
             let image = ["jpg", "png"]
                 .iter()
@@ -888,13 +1006,10 @@ fn main() {
         timing.first_secs += t.elapsed().as_secs_f64();
         timing.first_encodes += 1;
 
-        let guide: Vec<f64> = rgb
-            .chunks(3)
-            .map(|p| {
-                (0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]))
-                    / 255.0
-            })
-            .collect();
+        let guide = match guide_kind {
+            GuideKind::Pipeline => guide_pipeline(&rgb),
+            GuideKind::Srgb => guide_srgb(&rgb),
+        };
         let mut ctx = Ctx {
             model: &model,
             e: (w, h),
@@ -926,9 +1041,11 @@ fn main() {
             let crop_box = CropRect::around(box_ext, (w, h), 0.15);
             let crop_mask =
                 CropRect::around(union_extent(ext, prompt.bbox.unwrap_or(ext)), (w, h), 0.15);
+            let object = model.decode_object(&f1, prompt).expect("decode_object");
             rows.push(Row {
                 prompt: prompt.clone(),
                 first,
+                object,
                 crop_box,
                 crop_mask,
             });
@@ -951,6 +1068,10 @@ fn main() {
             }
             let mut emit = |style: &'static str, plane: &[u16], cs: f64| {
                 let pred: Vec<bool> = plane.iter().map(|&c| c >= 32768).collect();
+                if let Some(dir) = &overlay_dir {
+                    let name = format!("{}_{}_{}.png", it.id, style, v.name);
+                    write_overlay(&dir.join(name), &ctx.rgb, &pred, &truth);
+                }
                 results.push(Result {
                     set: it.set.clone(),
                     id: it.id.clone(),

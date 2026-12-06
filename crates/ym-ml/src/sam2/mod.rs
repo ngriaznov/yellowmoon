@@ -63,6 +63,7 @@ pub(crate) mod kernels;
 pub(crate) mod preprocess;
 mod trunk;
 pub mod zoom;
+use zoom::{CandidatePolicy, choose_candidate, takes_stable_best};
 
 use decoder::{Kind, MaskDecoder, PromptEncoder, check_finite};
 use kernels::Packed;
@@ -901,22 +902,7 @@ impl Sam2 {
     /// As [`Sam2::decode_raw`].
     pub fn decode_candidates(&self, features: &Features, prompt: &Prompt) -> Result<Decoded> {
         let raw = self.run_decoder(features, prompt)?;
-        let plane = LOW_RES_PX * LOW_RES_PX;
-        let best = argmax(&raw.iou[1..]);
-        let logits: Vec<f32> = raw
-            .logits
-            .iter()
-            .map(|&v| v.clamp(-LOGIT_CLAMP, LOGIT_CLAMP))
-            .collect();
-        debug_assert_eq!(logits.len(), raw.iou.len() * plane);
-        Ok(Decoded {
-            iou: raw.iou.to_vec(),
-            logits,
-            object_score: raw.object_score,
-            chosen: 1 + best,
-            multimask: true,
-            token: 1 + best,
-        })
+        Ok(all_candidates(&raw))
     }
 
     /// The prompt encoder and the decoder, before any choice of a mask.
@@ -998,7 +984,53 @@ impl Sam2 {
     ///
     /// As [`Sam2::decode_raw`].
     pub fn decode(&self, features: &Features, prompt: &Prompt) -> Result<Decoding> {
-        Ok(judge(self.decode_raw(features, prompt)?))
+        Ok(judge(self.decode_object(features, prompt)?))
+    }
+
+    /// What an Object row takes from the decoder (OM-02, `docs/algorithms/06` section 6.1): [`Sam2::decode_raw`], except for a
+    /// prompt of [`STABLE_BEST_MIN_POINTS`] points or more (with or without a box), which takes the candidate that
+    /// [`CandidatePolicy::StableBestIou`] chooses among the decoder's four masks. A box alone, one click and a box with one click
+    /// keep the choice of `decode_raw`. The result holds the one mask taken, so `candidates()` is 1, `chosen` 0 and `token` the
+    /// decoder token it came from.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sam2::decode_raw`].
+    pub fn decode_object(&self, features: &Features, prompt: &Prompt) -> Result<Decoded> {
+        if !takes_stable_best(prompt) {
+            return self.decode_raw(features, prompt);
+        }
+        let all = all_candidates(&self.run_decoder(features, prompt)?);
+        let token = choose_candidate(&all, CandidatePolicy::StableBestIou);
+        Ok(Decoded {
+            iou: vec![all.iou[token]],
+            logits: all.candidate_logits(token).to_vec(),
+            object_score: all.object_score,
+            chosen: 0,
+            multimask: false,
+            token,
+        })
+    }
+}
+
+/// The four masks the decoder made, as [`Sam2::decode_candidates`] gives them: the single-mask token first, then the three
+/// multimask ones, the logits clamped; `chosen` is the multimask token of the highest predicted IoU.
+fn all_candidates(raw: &decoder::Raw) -> Decoded {
+    let plane = LOW_RES_PX * LOW_RES_PX;
+    let best = argmax(&raw.iou[1..]);
+    let logits: Vec<f32> = raw
+        .logits
+        .iter()
+        .map(|&v| v.clamp(-LOGIT_CLAMP, LOGIT_CLAMP))
+        .collect();
+    debug_assert_eq!(logits.len(), raw.iou.len() * plane);
+    Decoded {
+        iou: raw.iou.to_vec(),
+        logits,
+        object_score: raw.object_score,
+        chosen: 1 + best,
+        multimask: true,
+        token: 1 + best,
     }
 }
 

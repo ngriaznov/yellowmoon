@@ -1,9 +1,11 @@
-//! Prototypes for better Object masks (OM-01, phase 1). **Nothing in the pipeline calls this module yet**: it holds the
-//! pieces that `crates/ym-ml/examples/object_bench.rs` measures against ground truth, so that the numbers and the code
-//! that may ship are the same code.
+//! Better Object masks (OM-01 measured them, OM-02 ships the first part). It holds the pieces that
+//! `crates/ym-ml/examples/object_bench.rs` measures against ground truth, so that the numbers and the code that ships are
+//! the same code. **The pipeline calls only [`CandidatePolicy::StableBestIou`] through [`takes_stable_best`]** (by way of
+//! [`Sam2::decode_object`](super::Sam2::decode_object)); the zoomed second pass below is a prototype that nothing calls.
 //!
 //! * [`CandidatePolicy`] and [`choose_candidate`]: which of the decoder's four masks (the single-mask token and the three
-//!   multimask tokens) is taken for a box or several points. Today it is the single-mask token unless it is unstable.
+//!   multimask tokens) is taken for a box or several points. A row of [`STABLE_BEST_MIN_POINTS`] points or more takes
+//!   `StableBestIou`; every other prompt keeps the single-mask token unless it is unstable (`Current`).
 //! * [`s0_from_logits`] and [`soft_mask_logits`]: `S0` made by sampling the 256 x 256 *logits* bilinearly and taking the
 //!   sigmoid afterwards (what `ym_retouch::teeth::crop_mask` does), at any long edge, instead of the sigmoid first.
 //! * [`CropRect`], [`crop_rgb8`], [`remap_prompt`], [`mask_extent`]: the zoomed second pass. The prompt's extent, or the first
@@ -32,8 +34,22 @@ pub enum CandidatePolicy {
     /// The multimask candidate with the highest predicted IoU (tokens 1 to 3), never the single-mask token.
     BestMultiIou,
     /// The highest predicted IoU among the candidates whose stability is at least [`STABILITY_THRESHOLD`]; all four when none
-    /// is stable.
+    /// is stable. **A tie** (equal predicted IoU) goes to the lowest index: the single-mask token before the multimask ones.
     StableBestIou,
+}
+
+/// The fewest points an Object row has to take the [`CandidatePolicy::StableBestIou`] rule (OM-02). Measured on 278 objects
+/// (`docs/STATUS.md`, OM-02), the mean IoU against the single-mask choice: 7 points and no box +0.83 points, a box and 7
+/// points +0.26, a box and 3 points -0.17 (neutral: 5 objects worse and 6 better by more than 1 point, two objects make the
+/// mean). For a box alone it is 0.37 worse, so a box alone and a single click keep the old choice. The count is every point of
+/// the row, positive or negative (the bench measured positive points only).
+pub const STABLE_BEST_MIN_POINTS: usize = 2;
+
+/// Whether an Object row with this prompt takes [`CandidatePolicy::StableBestIou`]: it has at least
+/// [`STABLE_BEST_MIN_POINTS`] points, with or without a box.
+#[must_use]
+pub fn takes_stable_best(prompt: &Prompt) -> bool {
+    prompt.points.len() >= STABLE_BEST_MIN_POINTS
 }
 
 /// The index (0 to 3, the order of [`Decoded::candidate_logits`]) the policy takes. `decoded` must hold four candidates, as
@@ -425,5 +441,73 @@ mod tests {
         let e = mask_extent(&l).expect("extent");
         assert_eq!(e, [32.0 / 256.0, 64.0 / 256.0, 96.0 / 256.0, 128.0 / 256.0]);
         assert!(mask_extent(&vec![-1.0; 256 * 256]).is_none());
+    }
+
+    /// Four candidates: `stable[i]` makes candidate `i` a clean mask (stability 1) or a mask whose edge sits on the
+    /// stability band (stability 0); `iou[i]` is its predicted IoU.
+    fn four(stable: [bool; 4], iou: [f32; 4]) -> Decoded {
+        let n = LOW_RES_PX * LOW_RES_PX;
+        let mut logits = Vec::with_capacity(4 * n);
+        for s in stable {
+            // 0.01 is above -STABILITY_DELTA and not above STABILITY_DELTA: outside the inner area, inside the outer one.
+            logits.extend(std::iter::repeat_n(if s { 10.0f32 } else { 0.01 }, n));
+        }
+        Decoded {
+            logits,
+            iou: iou.to_vec(),
+            object_score: 1.0,
+            chosen: 1,
+            multimask: true,
+            token: 1,
+        }
+    }
+
+    #[test]
+    fn only_a_prompt_of_two_points_or_more_takes_the_stable_best_rule() {
+        let boxed = Prompt::rect(0.1, 0.1, 0.9, 0.9);
+        assert!(
+            !takes_stable_best(&boxed),
+            "a box alone keeps the old choice"
+        );
+        assert!(!takes_stable_best(&Prompt::click(0.5, 0.5)));
+        assert!(!takes_stable_best(
+            &boxed.clone().with_point(0.5, 0.5, true)
+        ));
+        let two = Prompt::click(0.4, 0.5).with_point(0.6, 0.5, true);
+        assert!(takes_stable_best(&two), "two points, no box");
+        assert!(takes_stable_best(
+            &boxed
+                .clone()
+                .with_point(0.4, 0.5, true)
+                .with_point(0.6, 0.5, true)
+        ));
+        assert!(takes_stable_best(&two.with_point(0.9, 0.9, false)));
+    }
+
+    #[test]
+    fn the_stable_best_rule_takes_the_best_iou_among_the_stable_candidates() {
+        // Candidate 2 has the best IoU of the stable ones; candidate 3 has more but is not stable.
+        let d = four([true, true, true, false], [0.80, 0.85, 0.90, 0.95]);
+        assert_eq!(choose_candidate(&d, CandidatePolicy::StableBestIou), 2);
+        // The old rule keeps the single-mask token while it is stable, whatever the IoUs say.
+        assert_eq!(choose_candidate(&d, CandidatePolicy::Current), 0);
+        // The single-mask token wins when it has the best IoU of the stable ones.
+        let d = four([true, true, false, true], [0.95, 0.85, 0.99, 0.90]);
+        assert_eq!(choose_candidate(&d, CandidatePolicy::StableBestIou), 0);
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_lowest_index_and_when_none_is_stable_all_four_compete() {
+        let d = four([true, true, true, true], [0.9, 0.9, 0.9, 0.9]);
+        assert_eq!(choose_candidate(&d, CandidatePolicy::StableBestIou), 0);
+        let d = four([false, true, true, false], [0.7, 0.8, 0.8, 0.9]);
+        assert_eq!(choose_candidate(&d, CandidatePolicy::StableBestIou), 1);
+        let d = four([false; 4], [0.7, 0.9, 0.8, 0.9]);
+        assert_eq!(choose_candidate(&d, CandidatePolicy::StableBestIou), 1);
+        // The same decoder answer, asked twice, is the same choice.
+        assert_eq!(
+            choose_candidate(&d, CandidatePolicy::StableBestIou),
+            choose_candidate(&d, CandidatePolicy::StableBestIou)
+        );
     }
 }

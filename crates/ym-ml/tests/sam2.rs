@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use ym_ml::sam2::zoom::{CandidatePolicy, choose_candidate};
 use ym_ml::sam2::{
     Decoded, Decoding, Features, MlError, Picture, Point, Prompt, Sam2, WEIGHTS_FILE,
 };
@@ -914,4 +915,66 @@ fn every_candidate_mask_of_a_prompt_is_available_for_face_refinement() {
         model.decode_candidates(&features, &Prompt::default()),
         Err(MlError::Input(_))
     ));
+}
+
+#[test]
+fn an_object_row_takes_the_stable_best_mask_from_two_points_and_the_old_mask_otherwise() {
+    if !heavy_ok() {
+        return;
+    }
+    let Some(model) = model() else { return };
+    let (w, h) = (96usize, 64usize);
+    let mut rgb = vec![30u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 - 48.0, y as f32 - 32.0);
+            if dx * dx + dy * dy < 400.0 {
+                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[220, 200, 180]);
+            }
+        }
+    }
+    let features = model
+        .encode(&Picture::new(w, h, &rgb).expect("picture"))
+        .expect("encode");
+    // A box alone, a click and a box with a click are `decode_raw`, bit for bit.
+    let boxed = Prompt::rect(0.3, 0.2, 0.7, 0.8);
+    for p in [
+        boxed.clone(),
+        Prompt::click(0.5, 0.5),
+        boxed.clone().with_point(0.5, 0.5, true),
+    ] {
+        let (a, b) = (
+            model.decode_raw(&features, &p).expect("raw"),
+            model.decode_object(&features, &p).expect("object"),
+        );
+        assert_eq!(bits(&a.logits), bits(&b.logits));
+        assert_eq!(
+            (a.token, a.chosen, a.multimask),
+            (b.token, b.chosen, b.multimask)
+        );
+    }
+    // Two or more points, with or without a box: the mask is the candidate the rule chooses among the four.
+    for p in [
+        Prompt::click(0.5, 0.5).with_point(0.45, 0.45, true),
+        boxed
+            .clone()
+            .with_point(0.5, 0.5, true)
+            .with_point(0.05, 0.05, false),
+        boxed
+            .with_point(0.5, 0.5, true)
+            .with_point(0.45, 0.55, true)
+            .with_point(0.55, 0.45, true),
+    ] {
+        let all = model.decode_candidates(&features, &p).expect("all");
+        let want = choose_candidate(&all, CandidatePolicy::StableBestIou);
+        let got = model.decode_object(&features, &p).expect("object");
+        assert_eq!((got.candidates(), got.chosen, got.token), (1, 0, want));
+        assert_eq!(bits(got.low_res_logits()), bits(all.candidate_logits(want)));
+        assert_eq!(got.iou[0], all.iou[want]);
+        // `decode` is the object path and the same answer twice is the same bits.
+        match model.decode(&features, &p).expect("decode") {
+            Decoding::Found(d) => assert_eq!(bits(d.low_res_logits()), bits(got.low_res_logits())),
+            Decoding::NothingFound { .. } => {}
+        }
+    }
 }

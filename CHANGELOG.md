@@ -9,6 +9,9 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Changed
+- An Object mask made with two points or more (with or without a box) now takes the decoder's best stable mask of its four candidates. On 278 hand-labelled objects this is 0.26 to 0.83 points of IoU better with 7 points (a box and 3 points is neutral); a box alone and a single point are as before. The pipeline version is 0.18.1: a photo with such an Object row comes out a little differently.
+
 ## [0.2.6] - 2026-12-05
 
 A small release after 0.2.5 that changes how Reference Grade chooses its masks. The pipeline version is unchanged (0.18.0), so a photo comes out with the same pixels as in 0.2.5, and settings files, presets and albums are the same as in 0.2.5.
