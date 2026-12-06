@@ -21,7 +21,7 @@
 //! * `C`  two rows, `A` and `D7`, combined with the screen rule (what an agent did with a box row and a points row).
 //!
 //! The variant `product` takes the mask the product takes (`Sam2::decode_object`, OM-02); it must equal `c_stable` on a row of
-//! two points or more and `base` on a box alone.
+//! two points or more and no box (D7) and `base` on every row with a box (A, B3, B7).
 //!
 //! Points sit at interior maxima of the object's distance transform, spread out (the point that maximises the smaller of its
 //! distance to the edge and to the points already taken). Everything is deterministic.

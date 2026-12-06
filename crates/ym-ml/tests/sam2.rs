@@ -918,7 +918,8 @@ fn every_candidate_mask_of_a_prompt_is_available_for_face_refinement() {
 }
 
 #[test]
-fn an_object_row_takes_the_stable_best_mask_from_two_points_and_the_old_mask_otherwise() {
+fn an_object_row_takes_the_stable_best_mask_from_two_points_without_a_box_and_the_old_mask_otherwise()
+ {
     if !heavy_ok() {
         return;
     }
@@ -936,12 +937,22 @@ fn an_object_row_takes_the_stable_best_mask_from_two_points_and_the_old_mask_oth
     let features = model
         .encode(&Picture::new(w, h, &rgb).expect("picture"))
         .expect("encode");
-    // A box alone, a click and a box with a click are `decode_raw`, bit for bit.
+    // A click and every row with a box (alone, with a click, with 3 points, with a negative point) are `decode_raw`, bit for
+    // bit.
     let boxed = Prompt::rect(0.3, 0.2, 0.7, 0.8);
     for p in [
         boxed.clone(),
         Prompt::click(0.5, 0.5),
         boxed.clone().with_point(0.5, 0.5, true),
+        boxed
+            .clone()
+            .with_point(0.5, 0.5, true)
+            .with_point(0.45, 0.55, true)
+            .with_point(0.55, 0.45, true),
+        boxed
+            .clone()
+            .with_point(0.5, 0.5, true)
+            .with_point(0.05, 0.05, false),
     ] {
         let (a, b) = (
             model.decode_raw(&features, &p).expect("raw"),
@@ -953,15 +964,13 @@ fn an_object_row_takes_the_stable_best_mask_from_two_points_and_the_old_mask_oth
             (b.token, b.chosen, b.multimask)
         );
     }
-    // Two or more points, with or without a box: the mask is the candidate the rule chooses among the four.
+    // Two or more points and no box: the mask is the candidate the rule chooses among the four.
     for p in [
         Prompt::click(0.5, 0.5).with_point(0.45, 0.45, true),
-        boxed
-            .clone()
-            .with_point(0.5, 0.5, true)
-            .with_point(0.05, 0.05, false),
-        boxed
-            .with_point(0.5, 0.5, true)
+        Prompt::click(0.5, 0.5)
+            .with_point(0.05, 0.05, false)
+            .with_point(0.45, 0.55, true),
+        Prompt::click(0.5, 0.5)
             .with_point(0.45, 0.55, true)
             .with_point(0.55, 0.45, true),
     ] {

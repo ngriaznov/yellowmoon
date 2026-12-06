@@ -10,7 +10,7 @@ moves the entries below from Unreleased into a dated section for that version.
 ## [Unreleased]
 
 ### Changed
-- An Object mask made with two points or more (with or without a box) now takes the decoder's best stable mask of its four candidates. On 278 hand-labelled objects this is 0.26 to 0.83 points of IoU better with 7 points (a box and 3 points is neutral); a box alone and a single point are as before. The pipeline version is 0.18.1: a photo with such an Object row comes out a little differently.
+- An Object mask made with two points or more and no box now takes the decoder's best stable mask of its four candidates. On 278 hand-labelled objects, with 7 points, this is 0.66 points of IoU better. A mask with a box (alone or with points) and one made with a single point are as before. The pipeline version is 0.18.1: a photo with such an Object row comes out a little differently.
 
 ## [0.2.6] - 2026-12-05
 

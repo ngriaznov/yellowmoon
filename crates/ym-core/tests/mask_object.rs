@@ -261,13 +261,17 @@ fn s0_from_stored_points_is_the_decoders_soft_mask_on_the_picture_the_input_rend
     let features = sam
         .encode(&Picture::new(w, h, &rgb).expect("picture"))
         .expect("encode");
-    let cases: [(Points, Option<[f64; 4]>); 3] = [
+    let cases: [(Points, Option<[f64; 4]>); 4] = [
         (vec![(0.45, 0.5, true)], None),
         (
             vec![(0.45, 0.5, true), (0.3, 0.45, false), (0.55, 0.55, true)],
             None,
         ),
         (vec![(0.45, 0.5, true)], Some([0.3, 0.2, 0.6, 0.8])),
+        (
+            vec![(0.45, 0.5, true), (0.3, 0.45, false), (0.55, 0.55, true)],
+            Some([0.3, 0.2, 0.6, 0.8]),
+        ),
     ];
     for (points, bbox) in cases {
         let prompt = Prompt {
@@ -300,7 +304,7 @@ fn s0_from_stored_points_is_the_decoders_soft_mask_on_the_picture_the_input_rend
             "the plane is the decoder's soft mask for {points:?} {bbox:?}"
         );
         assert!(plane.data.iter().any(|&c| c > 60_000) && plane.data.iter().any(|&c| c < 5_000));
-        // OM-02: a row of two points or more takes the stable best of the decoder's four masks, every other row the
+        // OM-02: a row of two points or more and no box takes the stable best of the decoder's four masks, every other row the
         // single mask of `decode_raw`; the plane is the soft mask of exactly that candidate.
         let logits = if takes_stable_best(&prompt) {
             let all = sam.decode_candidates(&features, &prompt).expect("all four");
@@ -314,7 +318,7 @@ fn s0_from_stored_points_is_the_decoders_soft_mask_on_the_picture_the_input_rend
         };
         assert_eq!(
             takes_stable_best(&prompt),
-            points.len() >= 2,
+            points.len() >= 2 && bbox.is_none(),
             "{points:?} {bbox:?}"
         );
         let by_rule: Vec<u16> = soft_mask(&logits, w, h)

@@ -4,8 +4,8 @@
 //! [`Sam2::decode_object`](super::Sam2::decode_object)); the zoomed second pass below is a prototype that nothing calls.
 //!
 //! * [`CandidatePolicy`] and [`choose_candidate`]: which of the decoder's four masks (the single-mask token and the three
-//!   multimask tokens) is taken for a box or several points. A row of [`STABLE_BEST_MIN_POINTS`] points or more takes
-//!   `StableBestIou`; every other prompt keeps the single-mask token unless it is unstable (`Current`).
+//!   multimask tokens) is taken for a box or several points. A row with no box and [`STABLE_BEST_MIN_POINTS`] points or
+//!   more takes `StableBestIou`; every other prompt keeps the single-mask token unless it is unstable (`Current`).
 //! * [`s0_from_logits`] and [`soft_mask_logits`]: `S0` made by sampling the 256 x 256 *logits* bilinearly and taking the
 //!   sigmoid afterwards (what `ym_retouch::teeth::crop_mask` does), at any long edge, instead of the sigmoid first.
 //! * [`CropRect`], [`crop_rgb8`], [`remap_prompt`], [`mask_extent`]: the zoomed second pass. The prompt's extent, or the first
@@ -38,18 +38,18 @@ pub enum CandidatePolicy {
     StableBestIou,
 }
 
-/// The fewest points an Object row has to take the [`CandidatePolicy::StableBestIou`] rule (OM-02). Measured on 278 objects
-/// (`docs/STATUS.md`, OM-02), the mean IoU against the single-mask choice: 7 points and no box +0.83 points, a box and 7
-/// points +0.26, a box and 3 points -0.17 (neutral: 5 objects worse and 6 better by more than 1 point, two objects make the
-/// mean). For a box alone it is 0.37 worse, so a box alone and a single click keep the old choice. The count is every point of
-/// the row, positive or negative (the bench measured positive points only).
+/// The fewest points a row with no box has to take the [`CandidatePolicy::StableBestIou`] rule (OM-02). Measured on 278
+/// objects (`docs/STATUS.md`, OM-02), the mean IoU against the single-mask choice: 7 points and no box +0.66 points (19
+/// objects better and 7 worse by more than 3); a box and 7 points +0.26 (4 and 1), a box and 3 points -0.17 (3 and 4, one
+/// of them -41.6); a box alone -0.37. A box says which object is meant, so every row with a box keeps the single-mask choice.
+/// The count is every point of the row, positive or negative (the bench measured positive points only).
 pub const STABLE_BEST_MIN_POINTS: usize = 2;
 
-/// Whether an Object row with this prompt takes [`CandidatePolicy::StableBestIou`]: it has at least
-/// [`STABLE_BEST_MIN_POINTS`] points, with or without a box.
+/// Whether an Object row with this prompt takes [`CandidatePolicy::StableBestIou`]: it has **no box** and at least
+/// [`STABLE_BEST_MIN_POINTS`] points. A prompt of points alone is ambiguous, which the stability fallback is for.
 #[must_use]
 pub fn takes_stable_best(prompt: &Prompt) -> bool {
-    prompt.points.len() >= STABLE_BEST_MIN_POINTS
+    prompt.bbox.is_none() && prompt.points.len() >= STABLE_BEST_MIN_POINTS
 }
 
 /// The index (0 to 3, the order of [`Decoded::candidate_logits`]) the policy takes. `decoded` must hold four candidates, as
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_prompt_of_two_points_or_more_takes_the_stable_best_rule() {
+    fn only_a_prompt_of_two_points_or_more_and_no_box_takes_the_stable_best_rule() {
         let boxed = Prompt::rect(0.1, 0.1, 0.9, 0.9);
         assert!(
             !takes_stable_best(&boxed),
@@ -475,11 +475,16 @@ mod tests {
         ));
         let two = Prompt::click(0.4, 0.5).with_point(0.6, 0.5, true);
         assert!(takes_stable_best(&two), "two points, no box");
-        assert!(takes_stable_best(
+        // A box keeps the single-mask choice whatever the number of points.
+        assert!(!takes_stable_best(
             &boxed
                 .clone()
                 .with_point(0.4, 0.5, true)
                 .with_point(0.6, 0.5, true)
+                .with_point(0.5, 0.3, true)
+        ));
+        assert!(!takes_stable_best(
+            &boxed.with_point(0.4, 0.5, true).with_point(0.9, 0.9, false)
         ));
         assert!(takes_stable_best(&two.with_point(0.9, 0.9, false)));
     }
