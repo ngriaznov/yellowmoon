@@ -84,7 +84,7 @@ pub use grade_elements::{
 };
 pub use grade_pictures::{
     CROP_GROWTH, CROP_RENDER_PX, GRADE_PICTURE_PX, GradePicture, MASK_PICTURE_PX, MAX_CROPS,
-    MAX_MASK_PICTURES, MaskPicture, NodePath, PersonCrop, before_source, grown_box,
+    MAX_MASK_PICTURES, MaskFinding, MaskPicture, NodePath, PersonCrop, before_source, grown_box,
     inner_nodes_with_masks,
 };
 pub use graph::{

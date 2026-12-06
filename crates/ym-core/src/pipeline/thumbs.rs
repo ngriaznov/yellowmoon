@@ -737,24 +737,29 @@ impl Renderer {
         long_edge: usize,
         cancel: &CancelToken,
     ) -> Result<AdvisorPicture, RenderError> {
-        self.whole_view(src, long_edge, None, false, cancel)
+        self.whole_view(src, long_edge, None, false, false, cancel)
             .map(|(picture, _)| picture)
     }
 
     /// [`Renderer::whole_picture`] with two more choices, for the Reference Grade by a coding agent (`docs/35` section 6.1): `mask`
     /// makes the picture the mask view of a node (Mask only style: the code value is the mask), and `cpu` runs the request without the
-    /// graphics device this renderer has (the CPU reference path). The device the colour pass ran on comes back with the pixels.
+    /// graphics device this renderer has (the CPU reference path). `masks_made` makes the request wait for the Subject, People and Object
+    /// masks its rows need ([`Job::with_masks_made`]): the Reference Grade's pictures do, the Apple Auto advisor's do not. The device the colour pass ran on comes back with the pixels.
     pub(super) fn whole_view(
         &self,
         src: &PhotoSource,
         long_edge: usize,
         mask: Option<MaskView>,
         cpu: bool,
+        masks_made: bool,
         cancel: &CancelToken,
     ) -> Result<(AdvisorPicture, ComputeDevice), RenderError> {
         let mut job = Job::new(self, src, cancel)?
             .with_gpu_priority(Priority::Thumbnail)
             .with_mask_view(mask);
+        if masks_made {
+            job = job.with_masks_made();
+        }
         if cpu {
             let mut options = (*self.options()).clone();
             options.gpu = None;

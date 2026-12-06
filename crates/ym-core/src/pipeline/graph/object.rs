@@ -16,7 +16,9 @@
 //! * **`mask_find`** ([`Renderer::mask_find`]) adds the click or the box to the row, waits for the encoder if it is running,
 //!   decodes, and answers the row's new points and box. Only a found mask is answered; the plane it made is kept
 //!   ([`ObjectSlot`]), so the render that follows does not run the decoder again.
-//! * **A render** takes the planes of the Object rows from [`Job::objects_for`]. A viewer never waits for the encoder: it draws
+//! * **A render** takes the planes of the Object rows from [`Job::objects_for`]. The pictures of the Reference Grade by a coding
+//!   agent ([`Job::with_masks_made`], `docs/35` decision 94) wait for the encoder and leave the features in the photo's graph.
+//!   A viewer never waits for the encoder: it draws
 //!   the latest features it has (the mask stays where it was while the Input's exposure moves), or nothing, and the listener
 //!   tells the page to draw again when the new features are ready. An export makes the features itself when the photo has none
 //!   of the right key, so its bytes depend on nothing but the file and the settings.
@@ -646,6 +648,29 @@ impl Renderer {
     }
 }
 
+impl Renderer {
+    /// Whether the photo's features for `src`'s picture are made and the decoder selected nothing for this Object row (a prompt it
+    /// refused, or an object it did not find): for the material of a grade (`docs/35` decision 94). False while the features are not
+    /// made, and for a row with no point and no box.
+    pub(crate) fn object_row_found_nothing(&self, src: &PhotoSource, o: &ObjectMask) -> bool {
+        if !asks_for_mask(o) {
+            return false;
+        }
+        let Some(g) = self.existing_graph(src.id) else {
+            return false;
+        };
+        let Ok(key) = self.object_key(src) else {
+            return false;
+        };
+        let ready = lock(&g.object.state).ready.clone();
+        ready.filter(|f| f.key == key).is_some_and(|f| {
+            g.object
+                .plane(plane_key(f.hash, prompt_key(&o.points, o.box_)))
+                .is_none()
+        })
+    }
+}
+
 /// The decoder on a prompt and the plane of its soft mask, kept in the photo's slot: `Ok(Ok(plane))` for a mask,
 /// `Ok(Err(nothing))` when the decoder finds nothing there. The same plane (`plane_key`) is found again by the render that
 /// follows, which runs no decoder.
@@ -791,6 +816,17 @@ impl Job<'_> {
         if let Some(f) = ready.as_ref().filter(|f| f.key == key) {
             self.object.features = Some(Arc::clone(f));
             return Ok(Some(Arc::clone(f)));
+        }
+        if self.wait_for_masks && !self.restartable {
+            // A grade picture waits for the encoder (the one that runs already, or its own) and leaves the features in the
+            // photo's graph.
+            self.check()?;
+            let cancel = self.cancel;
+            let made = self
+                .r
+                .ensure_object_features(&self.g, model, self.src, &key, false, cancel)?;
+            self.object.features = Some(Arc::clone(&made));
+            return Ok(Some(made));
         }
         if self.restartable {
             self.check()?;

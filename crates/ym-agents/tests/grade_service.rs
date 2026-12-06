@@ -24,6 +24,7 @@ use ym_core::auto_provider::AutoConsent;
 use ym_core::preferences::PreferencesPatch;
 use ym_core::session::{OpenOptions, PhotoId};
 use ym_core::settings::{DevelopSettings, SettingsPatch};
+use ym_core::vision::{FakeAnswer, FakeVision, VisionKind, VisionMasks, VisionProvider};
 use ym_gpu::queue::CancelToken;
 use ym_raw::testgen::ArwBuilder;
 
@@ -73,6 +74,11 @@ fn pic(from: Value, to: Value) -> Value {
 
 impl Rig {
     fn new() -> Self {
+        Self::with_vision(None)
+    }
+
+    /// A rig whose core has this Vision provider (the Mac's People and Subject masks).
+    fn with_vision(vision: Option<Arc<dyn VisionProvider>>) -> Self {
         let app = tempfile::tempdir().expect("app root");
         let folder = tempfile::tempdir().expect("photos");
         let white: [f64; 3] = [0.62, 1.0, 0.55];
@@ -92,6 +98,7 @@ impl Rig {
         let data = ym_core::data_dir::find_data_dir().expect("the data folder");
         let mut options = CoreOptions::new(data.clone(), app.path().to_path_buf());
         options.render.data_root = Some(data);
+        options.render.vision = vision.map(VisionMasks::new);
         options.decode_threads = 2;
         options.thumbnails = false;
         let core = Core::open(options).expect("a core");
@@ -690,6 +697,42 @@ fn rounds_after_the_first_carry_mask_pictures_and_the_regions_the_agent_named() 
     assert!(
         round1.contains("red bus"),
         "the named region is a row of the gap table"
+    );
+}
+
+/// AG-14 (`docs/35` decision 94): a People row that found nobody is said in words in the next round, so the agent never has to guess
+/// from a black mask picture; a row that found someone is not.
+#[test]
+fn a_detector_row_that_found_nothing_is_said_in_the_next_round() {
+    let none = FakeVision::new().answering(VisionKind::People, FakeAnswer::NothingFound);
+    let rig = Rig::with_vision(Some(Arc::new(none)));
+    let mut first = fx(Tool::Claude, "people_mask,people_mask,done");
+    let (result, _) = grade(&rig, &mut first, request(&rig));
+    assert_eq!(result.end, End::Done, "{}", result.message);
+    assert!(!first.stdin(0).contains("Mask rows that selected nothing"));
+    let round1 = first.stdin(1);
+    assert!(
+        round1.contains("Mask rows that selected nothing"),
+        "{round1}"
+    );
+    assert!(
+        round1.contains("Node 2 'People', row 1 (People): Vision found no person in this photo."),
+        "{round1}"
+    );
+    assert!(
+        round1.contains("Mask of node 2"),
+        "the mask picture is still sent"
+    );
+
+    // A People row that finds someone is not listed.
+    let rig = Rig::with_vision(Some(Arc::new(FakeVision::new())));
+    let mut again = fx(Tool::Claude, "people_mask,people_mask,done");
+    let (result, _) = grade(&rig, &mut again, request(&rig));
+    assert_eq!(result.end, End::Done, "{}", result.message);
+    assert!(
+        !again.stdin(1).contains("Mask rows that selected nothing"),
+        "{}",
+        again.stdin(1)
     );
 }
 

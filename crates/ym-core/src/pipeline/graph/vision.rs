@@ -10,11 +10,14 @@
 //!   ([`Renderer::object_key`]: the raw group's numbers and the Input's colour, never a node's grade or the look) and
 //!   the request. Nothing goes to disk. Grading a node, changing the look or moving a slider of another node never makes a
 //!   mask again; the Input's exposure does, as it moves the picture.
-//! * **A viewer never waits.** A frame draws the masks the photo has. For a mask it has not, it asks for one in the
+//! * **A viewer never waits; a grade picture does.** A frame draws the masks the photo has. For a mask it has not, it asks for one in the
 //!   background ([`Renderer::vision_prepare`]: one worker per photo that waits a moment, so a drag of the Input's
 //!   exposure makes one mask, not a hundred) and the row selects nothing until the listener ([`VisionPhase`]) tells the
 //!   page to draw again. While the picture changes it keeps the latest mask of the request it has, as Object does, so the
-//!   mask stays put during a drag. The app says "Finding…" under the row meanwhile (`viewport_busy.finding`).
+//!   mask stays put during a drag. The app says "Finding…" under the row meanwhile (`viewport_busy.finding`). The pictures
+//!   of the Reference Grade by a coding agent ([`Job::with_masks_made`], `docs/35` decision 94) make the masks their rows
+//!   need and wait for them, as an export does, and keep them in the photo's graph (a request that fails is kept as a
+//!   failure; the material says so), so that what the agent sees never depends on timing.
 //! * **The probe comes first, and an unsupported row costs nothing.** The worker asks the computer what it supports
 //!   before anything else (the probe is one 64 x 64 request per run, and it usually ran already: the shell asks at
 //!   launch). A request the computer refuses is never asked for: where the probe has run, nothing starts a worker for it
@@ -298,6 +301,19 @@ impl Renderer {
     #[must_use]
     pub fn vision_makes(&self, id: PhotoId) -> u64 {
         self.existing_graph(id).map_or(0, |g| g.vision.makes())
+    }
+
+    /// What the photo's graph holds of a Subject or People request on `src`'s picture: `Some(false)` when it found nothing,
+    /// `Some(true)` when it failed, `None` when it found something or was never made (for the material of a grade,
+    /// `docs/35` decision 94).
+    pub(crate) fn vision_row_outcome(&self, src: &PhotoSource, kind: VisionKind) -> Option<bool> {
+        let g = self.existing_graph(src.id)?;
+        let hash = fnv(&self.object_key(src).ok()?);
+        match g.vision.entry(hash, kind)?.result {
+            VisionResult::NothingFound => Some(false),
+            VisionResult::Failed => Some(true),
+            VisionResult::Found(_) => None,
+        }
     }
 
     /// The requests whose newest result for the photo found nothing (the rows say "Nothing found").
@@ -630,7 +646,7 @@ impl Job<'_> {
             return Ok(Vec::new());
         };
         // An export asks the computer and waits for the answer; a viewer reads what is known, and the worker asks.
-        let support = if self.restartable {
+        let support = if self.makes_masks() {
             Some(masks.support())
         } else {
             masks.support_if_known()
@@ -666,15 +682,15 @@ impl Job<'_> {
                 Some(VisionResult::NothingFound) => {
                     self.vision.known.insert(kind, None);
                 }
-                // A viewer does not ask again; an export does.
-                Some(VisionResult::Failed) if !self.restartable => {}
+                // A viewer does not ask again; an export and a grade picture do.
+                Some(VisionResult::Failed) if !self.makes_masks() => {}
                 _ => missing.push(kind),
             }
         }
         if missing.is_empty() {
             return Ok(planes);
         }
-        if self.restartable {
+        if self.makes_masks() {
             self.check()?;
             let cancel = self.cancel;
             let made = self
@@ -682,14 +698,37 @@ impl Job<'_> {
                 .make_vision(&masks, self.src, &missing, hash, cancel)?;
             for (kind, result) in made {
                 match result {
-                    Ok(VisionResult::Found(p)) => {
-                        self.vision.known.insert(kind, Some(Arc::clone(&p)));
-                        planes.push((kind, p));
+                    Ok(result) => {
+                        let plane = match &result {
+                            VisionResult::Found(p) => Some(Arc::clone(p)),
+                            _ => None,
+                        };
+                        if !self.restartable {
+                            // A grade picture keeps what it made in the photo's graph, for the rounds and the viewer after it.
+                            self.g.vision.keep(VisionEntry {
+                                picture: hash,
+                                kind,
+                                result,
+                            });
+                        }
+                        if let Some(p) = &plane {
+                            planes.push((kind, Arc::clone(p)));
+                        }
+                        self.vision.known.insert(kind, plane);
                     }
-                    Ok(_) => {
+                    Err(e) if self.restartable => {
+                        return Err(RenderError::Mask(failed_sentence(kind, &e)));
+                    }
+                    Err(e) => {
+                        // A grade picture goes on without the row's effect; the material says that the request failed.
+                        tracing::warn!(error = %e, kind = kind.label(), "the Vision mask for a grade picture could not be made");
+                        self.g.vision.keep(VisionEntry {
+                            picture: hash,
+                            kind,
+                            result: VisionResult::Failed,
+                        });
                         self.vision.known.insert(kind, None);
                     }
-                    Err(e) => return Err(RenderError::Mask(failed_sentence(kind, &e))),
                 }
             }
             lock(&self.g.vision.state).makes += missing.len() as u64;

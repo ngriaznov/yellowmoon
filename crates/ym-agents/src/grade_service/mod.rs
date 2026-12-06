@@ -30,7 +30,9 @@ use serde_json::Value;
 use ym_core::agent_grade::{Availability, brief, catalogue_for, tables_text};
 use ym_core::app::Core;
 use ym_core::auto_provider::{ProviderState, unavailable_words};
-use ym_core::pipeline::{GradePicture as CorePicture, PhotoSource};
+use ym_core::pipeline::{
+    GradePicture as CorePicture, MaskFinding, PhotoSource, inner_nodes_with_masks,
+};
 use ym_core::session::PhotoId;
 use ym_core::settings::{DevelopSettings, SettingsPatch};
 use ym_gpu::queue::CancelToken;
@@ -953,6 +955,24 @@ impl Drive<'_> {
                     ));
                     for p in extra {
                         round = round.with_picture(p);
+                    }
+                    // A People, Subject or Object row that selected nothing is said in words, so that the agent never has to guess
+                    // from a black mask picture (`docs/35` decision 94).
+                    let empty: Vec<String> = self
+                        .core
+                        .renderer
+                        .mask_findings(
+                            &prev.candidate,
+                            &inner_nodes_with_masks(&prev.candidate, req.node),
+                        )
+                        .iter()
+                        .map(MaskFinding::sentence)
+                        .collect();
+                    if !empty.is_empty() {
+                        round = round.with_text(GradeText::new(
+                            "Mask rows that selected nothing",
+                            empty.join("\n"),
+                        ));
                     }
                     let text = prev.tables.check.as_ref();
                     round = round.with_text(GradeText::new(
