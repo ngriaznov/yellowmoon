@@ -9,8 +9,18 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-06
+
+A small release after 0.2.7 that makes Object masks made with points alone follow the object more closely. The pipeline version is 0.18.1 (0.2.7 had 0.18.0): a photo with an Object row of two points or more and no box comes out a little differently; every other photo comes out with the same pixels as in 0.2.7, and settings files, presets and albums are read and written as in 0.2.7.
+
 ### Changed
-- An Object mask made with two points or more and no box now takes the decoder's best stable mask of its four candidates. On 278 hand-labelled objects, with 7 points, this is 0.66 points of IoU better. A mask with a box (alone or with points) and one made with a single point are as before. The pipeline version is 0.18.1: a photo with such an Object row comes out a little differently.
+
+- **Object masks made with points alone follow the object more closely.** An Object row with two points or more and no box now takes the steadiest of the four masks the model proposes, in place of the one it scores highest. On 278 hand-outlined objects prompted with 7 points, the mask matches the outline better on average (IoU 84.24 against 83.58). An Object row with a box, alone or with points, and one with a single point give the same mask as in 0.2.7.
+
+### Known limits
+
+- People and Subject masks need a Mac (Apple's Vision framework). On another computer Reference Grade's program is asked to use Object masks instead.
+- The known limits of 0.2.7 still apply (see its section below).
 
 ## [0.2.7] - 2026-12-05
 
