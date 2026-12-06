@@ -988,7 +988,7 @@ impl Sam2 {
     }
 
     /// What an Object row takes from the decoder (OM-02, `docs/algorithms/06` section 6.1): [`Sam2::decode_raw`], except for a
-    /// prompt with **no box** and [`STABLE_BEST_MIN_POINTS`] points or more (positive or negative), which takes the candidate
+    /// prompt with **no box** and [`STABLE_BEST_MIN_POINTS`](zoom::STABLE_BEST_MIN_POINTS) points or more (positive or negative), which takes the candidate
     /// that [`CandidatePolicy::StableBestIou`] chooses among the decoder's four masks. A box, with any number of points, and one
     /// click keep the choice of `decode_raw`. The result holds the one mask taken, so `candidates()` is 1, `chosen` 0 and `token` the
     /// decoder token it came from.
