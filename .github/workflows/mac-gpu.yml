@@ -206,44 +206,37 @@ jobs:
         run: |
           target/release/golden check --device gpu --reference render --subset tools/golden/gpu-subset.txt \
             --ym target/release/ym --require-all --report golden-gpu-${{ matrix.runner }}.json 2>&1 | tee golden-gpu-${{ matrix.runner }}.txt
-      # One of the owner's photos (the owner's own photos, allowed in CI: docs/16, 2026-10-14): the readme-photos branch, raw files in Git LFS,
-      # cached by the checksums of tools/fetch/owner-photos.sha256. The cache holds the files and not the clone's .git
-      # (persist-credentials is off, so no token can end up in a cache).
-      - name: Owner photos (readme-photos branch, Git LFS)
+      # One public Sony A1 photo (Play Raw 60282, CC BY-SA), pinned by SHA-256 in tools/fetch/white-scale-photos.json, downloaded once and cached.
+      # `shasum -a 256 -c` and not `--quiet`: the Digest::SHA that ships with macOS's Perl 5.34 (6.02) probably lacks that option.
+      - name: Public A1 photo (Play Raw 60282, cached)
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
-        id: owner
+        id: photo
         uses: actions/cache@v4
         with:
-          path: |
-            testdata/readme-photos/src
-            !testdata/readme-photos/src/.git
-          key: owner-photos-${{ hashFiles('tools/fetch/owner-photos.sha256') }}
-      - name: Fetch the owner photos (cache miss)
-        if: ${{ !cancelled() && steps.owner.outputs.cache-hit != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
-        uses: actions/checkout@v4
-        with:
-          ref: readme-photos
-          lfs: true
-          path: testdata/readme-photos/src
-          persist-credentials: false
-      # Not tools/fetch/owner-photos.sh --verify: on a Mac that script falls back to `shasum --quiet`, an option the Digest::SHA that
-      # ships with macOS's Perl 5.34 (6.02) probably lacks (newer versions have it), and the runners have no unprefixed sha256sum.
-      # Plain `shasum -a 256 -c` works with every version; it lists each file as OK.
-      - name: Verify the owner photos
+          path: testdata/ci-photo
+          key: ci-photo-${{ hashFiles('tools/fetch/white-scale-photos.json') }}
+      - name: Fetch the public A1 photo (cache miss)
+        if: ${{ !cancelled() && steps.photo.outputs.cache-hit != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
+        run: |
+          mkdir -p testdata/ci-photo
+          curl --fail --location --silent --show-error --retry 4 --retry-all-errors \
+            --output testdata/ci-photo/60282_DSC00636.ARW \
+            'https://pixls-discuss.s3.dualstack.us-east-1.amazonaws.com/original/3X/1/0/1026834290dd5f275581873e8001ef473b832171.ARW'
+      - name: Verify the public A1 photo
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
-        run: cd testdata/readme-photos/src && shasum -a 256 -c "$GITHUB_WORKSPACE/tools/fetch/owner-photos.sha256"
+        run: cd testdata/ci-photo && echo '3ad41be5de8eafddf22dd9a93067bd742ac0cbc0e55f6cb7d5a9cbcdf36abc48  60282_DSC00636.ARW' | shasum -a 256 -c -
       - name: One real photo, the device against the CPU (golden metric)
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
         run: |
           target/release/golden device-check --ym target/release/ym --long-edge 1500 \
-            --report device-check-${{ matrix.runner }}.json testdata/readme-photos/src/A1M01749.ARW 2>&1 | tee device-check-${{ matrix.runner }}.txt
+            --report device-check-${{ matrix.runner }}.json testdata/ci-photo/60282_DSC00636.ARW 2>&1 | tee device-check-${{ matrix.runner }}.txt
       # The report of docs/10 `ym doctor --bench` on the same photo, for the record (a shared VM: the numbers are not a speed).
       - name: ym doctor --bench on the device (print only)
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
         continue-on-error: true
         env:
           YELLOWMOON_GPU: require
-        run: target/release/ym doctor --bench testdata/readme-photos/src/A1M01749.ARW --repeat 3 2>&1 | tee bench-${{ matrix.runner }}.txt
+        run: target/release/ym doctor --bench testdata/ci-photo/60282_DSC00636.ARW --repeat 3 2>&1 | tee bench-${{ matrix.runner }}.txt
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4

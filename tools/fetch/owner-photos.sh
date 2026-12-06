@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Fetch Mykyta Griaznov's own photos (the readme-photos branch, raw files in Git LFS) into
-# testdata/readme-photos/src/ and check every file's SHA-256 against tools/fetch/owner-photos.sha256.
+# Verify Mykyta Griaznov's own photos in testdata/readme-photos/src/ against tools/fetch/owner-photos.sha256.
 #
-#   tools/fetch/owner-photos.sh            clone or update the branch, pull the LFS files, verify
+#   tools/fetch/owner-photos.sh            say where the photos must be, then verify them
 #   tools/fetch/owner-photos.sh --verify   check the files already on disk (no network)
 #
-# The photos are © Mykyta Griaznov, all rights reserved, not Apache-2.0. He permits them in this
-# repository (that branch), as test and evaluation data, in CI, and in images made from them that the
-# repository may publish (NOTICE item 9). They are never bundled with the app.
-# Exit codes: 0 ok, 1 verification failure, 2 usage, 127 a required tool is missing.
+# The owner removed the readme-photos branch (Git LFS) on 2026-12-06, so nothing is fetched any more and CI
+# does not use these photos (it uses a public A1 file, see docs/STATUS.md). A person who has the files can copy
+# them into testdata/readme-photos/src/; the local tests that read them skip when they are missing.
+# The photos are © Mykyta Griaznov, all rights reserved, not Apache-2.0, and are never bundled with the app.
+# Exit codes: 0 ok, 1 files missing or a checksum differs, 2 usage.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,6 +16,10 @@ dest="$root/testdata/readme-photos/src"
 sums="$root/tools/fetch/owner-photos.sha256"
 
 verify() {
+  if [ ! -d "$dest" ]; then
+    echo "owner photos: $dest does not exist" >&2
+    return 1
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
     (cd "$dest" && sha256sum --check --quiet "$sums")
   else
@@ -24,18 +28,13 @@ verify() {
 }
 
 case "${1:-}" in
-  --verify) verify || exit 1; echo "owner photos: $(wc -l < "$sums" | tr -d ' ') files verified"; exit 0 ;;
-  "") ;;
-  *) sed -n '2,7p' "$0" >&2; exit 2 ;;
+  --verify) ;;
+  "")
+    echo "The owner's photos are no longer on GitHub: the readme-photos branch was removed on 2026-12-06." >&2
+    echo "A person who has them can copy them into testdata/readme-photos/src/; they are checked now." >&2
+    ;;
+  *) sed -n '2,5p' "$0" >&2; exit 2 ;;
 esac
 
-git lfs version >/dev/null 2>&1 || { echo "error: Git LFS is required (https://git-lfs.com)" >&2; exit 127; }
-if [ -d "$dest/.git" ]; then
-  git -C "$dest" fetch --quiet --depth 1 origin readme-photos
-  git -C "$dest" checkout --quiet --force FETCH_HEAD
-else
-  git clone --quiet --depth 1 --branch readme-photos --single-branch "$(git -C "$root" remote get-url origin)" "$dest"
-fi
-git -C "$dest" lfs pull
-verify || exit 1
+verify || { echo "owner photos: missing or changed files in $dest" >&2; exit 1; }
 echo "owner photos: $(wc -l < "$sums" | tr -d ' ') files verified"

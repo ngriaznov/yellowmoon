@@ -89,7 +89,7 @@ cargo build --release -p ym-cli && cargo build --release -p golden
 golden check --device gpu --subset tools/golden/gpu-subset.txt          # the ten files a push checks (WGPU_BACKEND=vulkan on Linux)
 golden check --device gpu                                               # all 61, the nightly run
 golden check --device gpu --reference render --subset ...               # a Mac: against a CPU render of the same run
-golden device-check --long-edge 1500 testdata/readme-photos/src/A1M01749.ARW   # one real photo, CPU against device
+golden device-check --long-edge 1500 testdata/ci-photo/60282_DSC00636.ARW   # one real photo, CPU against device
 ```
 
 **What a GPU render is.** `ym render --require-gpu --apple-auto off --json` with `YELLOWMOON_GPU=require`, one process per file as for the CPU. Strict means no silent
@@ -130,8 +130,8 @@ lossless L, 12 and 14 bit, camera-processed (Lossless M), the highest ISO, a tun
 `--subset FILE` applies to every runner command, after `--set` and `--filter`.
 
 **Real photos.** `golden device-check FILE...` needs no manifest: it renders each file twice (`--cpu`, then strictly on the device), at a long edge of `--long-edge` pixels (default 1500; 0 compares the
-full-size pictures; the raw chain still runs at full resolution on both paths, so the work compared is the same), and applies the gates with `--reference render`. CI feeds it one of the owner's photos
-(`testdata/readme-photos/src/A1M01749.ARW`, the `readme-photos` branch in Git LFS, cached by `tools/fetch/owner-photos.sha256`; `tools/fetch/owner-photos.sh --verify` checks the files). First measurement on lavapipe, long edge 1500: ΔE00 median 0 (mean 6.5e-5), p99 3.8e-4, max 0.0283, 94 of 4 500 000 samples (2.09e-5) more than 8 codes off (largest 102), 82 s for both renders on four shared cores; well inside the gates, so CI passes no overrides.
+full-size pictures; the raw chain still runs at full resolution on both paths, so the work compared is the same), and applies the gates with `--reference render`. CI feeds it one public Sony A1 photo
+(`testdata/ci-photo/60282_DSC00636.ARW`, Play Raw post 60282, CC BY-SA, pinned in `tools/fetch/white-scale-photos.json`, downloaded and cached by the workflow). The first measurement below was made on the owner's A1M01749 (no longer used in CI); the numbers on the public file are not recorded yet. First measurement on lavapipe, long edge 1500: ΔE00 median 0 (mean 6.5e-5), p99 3.8e-4, max 0.0283, 94 of 4 500 000 samples (2.09e-5) more than 8 codes off (largest 102), 82 s for both renders on four shared cores; well inside the gates, so CI passes no overrides.
 
 ## `golden truth`
 

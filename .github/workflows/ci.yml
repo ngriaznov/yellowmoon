@@ -449,8 +449,8 @@ jobs:
   # (the cache the `golden` job above filled; this job needs it) by the CIEDE2000 statistics of the 1/4 downsample and the share
   # of samples more than 8 codes of 16 bits off. The gates are the lavapipe calibration of tools/golden (GpuGate::CALIBRATED).
   # A push checks the ten files of tools/golden/gpu-subset.txt (the four CFA phases, cRAW, lossless L, 12 and 14 bit,
-  # camera-processed, the highest ISO); the nightly run takes all 61. One of the owner's photos (the readme-photos branch,
-  # Git LFS, cached by the checksums of tools/fetch/owner-photos.sha256) goes through the same comparison at a long edge of 1500 px.
+  # camera-processed, the highest ISO); the nightly run takes all 61. One public Sony A1 photo (Play Raw 60282,
+  # CC BY-SA, pinned in tools/fetch/white-scale-photos.json, downloaded and cached here) goes through the same comparison at a long edge of 1500 px.
   golden-gpu:
     needs: golden
     runs-on: ubuntu-24.04
@@ -492,33 +492,30 @@ jobs:
           target/release/golden check --device gpu "${subset[@]}" --ym target/release/ym --require-all \
             --report golden-gpu-report.json | tee golden-gpu.txt
           { echo '### golden check --device gpu (lavapipe)'; echo '```text'; tail -n 4 golden-gpu.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Owner photos (readme-photos branch, Git LFS)
+      - name: Public A1 photo (Play Raw 60282, cached)
         if: ${{ !cancelled() }}
-        id: owner
+        id: photo
         uses: actions/cache@v4
         with:
-          path: |
-            testdata/readme-photos/src
-            !testdata/readme-photos/src/.git
-          key: owner-photos-${{ hashFiles('tools/fetch/owner-photos.sha256') }}
-      - name: Fetch the owner photos (cache miss)
-        if: ${{ !cancelled() && steps.owner.outputs.cache-hit != 'true' }}
-        uses: actions/checkout@v4
-        with:
-          ref: readme-photos
-          lfs: true
-          path: testdata/readme-photos/src
-          persist-credentials: false
-      - name: Verify the owner photos
+          path: testdata/ci-photo
+          key: ci-photo-${{ hashFiles('tools/fetch/white-scale-photos.json') }}
+      - name: Fetch the public A1 photo (cache miss)
+        if: ${{ !cancelled() && steps.photo.outputs.cache-hit != 'true' }}
+        run: |
+          mkdir -p testdata/ci-photo
+          curl --fail --location --silent --show-error --retry 4 --retry-all-errors \
+            --output testdata/ci-photo/60282_DSC00636.ARW \
+            'https://pixls-discuss.s3.dualstack.us-east-1.amazonaws.com/original/3X/1/0/1026834290dd5f275581873e8001ef473b832171.ARW'
+      - name: Verify the public A1 photo
         if: ${{ !cancelled() }}
-        run: tools/fetch/owner-photos.sh --verify
+        run: cd testdata/ci-photo && echo '3ad41be5de8eafddf22dd9a93067bd742ac0cbc0e55f6cb7d5a9cbcdf36abc48  60282_DSC00636.ARW' | sha256sum -c -
       - name: One real photo, the device against the CPU (golden metric)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-report.json \
-            testdata/readme-photos/src/A1M01749.ARW | tee device-check.txt
-          { echo '### golden device-check, A1M01749 (lavapipe)'; echo '```text'; tail -n 4 device-check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            testdata/ci-photo/60282_DSC00636.ARW | tee device-check.txt
+          { echo '### golden device-check, 60282_DSC00636.ARW (lavapipe)'; echo '```text'; tail -n 4 device-check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

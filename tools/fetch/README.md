@@ -123,7 +123,9 @@ A `files` entry: `id` (`rawdb:ILCE-1/<name>`), `source`, `body`, `name`, `source
 
 ## Mykyta's own photos (`owner-photos.sh`)
 
-`tools/fetch/owner-photos.sh` clones or updates the `readme-photos` branch into `testdata/readme-photos/src/`, pulls its Git LFS files and checks every file against `tools/fetch/owner-photos.sha256` (`--verify` checks without network). The photos are © Mykyta Griaznov; he permits them as test and evaluation data, in CI and in published images made from them (`docs/test-photo-sources.md`). In CI prefer `actions/checkout` with `ref: readme-photos`, `lfs: true` and a cache keyed on `owner-photos.sha256`: Git LFS bandwidth on a free account is limited.
+The owner removed the `readme-photos` branch on 2026-12-06, so nothing fetches these photos any more and CI does not use them. `tools/fetch/owner-photos.sh` (with or without `--verify`) now only checks the files in `testdata/readme-photos/src/` against `tools/fetch/owner-photos.sha256`; a person who has the photos copies them there by hand. The photos are © Mykyta Griaznov, all rights reserved. The local tests that read that folder skip when it is missing.
+
+CI uses one public Sony A1 file instead: `60282_DSC00636.ARW` from Play Raw post 60282 (CC BY-SA), pinned in `tools/fetch/white-scale-photos.json`. The workflows `ci.yml` (`golden-gpu`), `mac-gpu.yml` and `build.yml` download it with `curl` into `testdata/ci-photo/`, check its SHA-256 and cache it with `actions/cache`, keyed on the hash of `white-scale-photos.json`.
 
 ## Tier 2: finding Play Raw files
 

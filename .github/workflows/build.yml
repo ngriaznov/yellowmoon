@@ -342,25 +342,24 @@ jobs:
       - name: Build the frontend
         run: npm ci && npm run build
 
-      # The owner's photos (the owner's own photos, allowed in CI: docs/16, 2026-10-14), as in mac-gpu.yml.
-      - name: Owner photos (readme-photos branch, Git LFS)
-        id: owner
+      # One public Sony A1 photo (Play Raw 60282, CC BY-SA), as in mac-gpu.yml. The app opens its folder, which holds this file only.
+      - name: Public A1 photo (Play Raw 60282, cached)
+        if: ${{ !cancelled() }}
+        id: photo
         uses: actions/cache@v4
         with:
-          path: |
-            testdata/readme-photos/src
-            !testdata/readme-photos/src/.git
-          key: owner-photos-${{ hashFiles('tools/fetch/owner-photos.sha256') }}
-      - name: Fetch the owner photos (cache miss)
-        if: ${{ steps.owner.outputs.cache-hit != 'true' }}
-        uses: actions/checkout@v4
-        with:
-          ref: readme-photos
-          lfs: true
-          path: testdata/readme-photos/src
-          persist-credentials: false
-      - name: Verify the owner photos
-        run: cd testdata/readme-photos/src && shasum -a 256 -c "$GITHUB_WORKSPACE/tools/fetch/owner-photos.sha256"
+          path: testdata/ci-photo
+          key: ci-photo-${{ hashFiles('tools/fetch/white-scale-photos.json') }}
+      - name: Fetch the public A1 photo (cache miss)
+        if: ${{ !cancelled() && steps.photo.outputs.cache-hit != 'true' }}
+        run: |
+          mkdir -p testdata/ci-photo
+          curl --fail --location --silent --show-error --retry 4 --retry-all-errors \
+            --output testdata/ci-photo/60282_DSC00636.ARW \
+            'https://pixls-discuss.s3.dualstack.us-east-1.amazonaws.com/original/3X/1/0/1026834290dd5f275581873e8001ef473b832171.ARW'
+      - name: Verify the public A1 photo
+        if: ${{ !cancelled() }}
+        run: cd testdata/ci-photo && echo '3ad41be5de8eafddf22dd9a93067bd742ac0cbc0e55f6cb7d5a9cbcdf36abc48  60282_DSC00636.ARW' | shasum -a 256 -c -
 
       - name: Build the app (development profile, the frontend embedded)
         run: |
@@ -378,7 +377,7 @@ jobs:
           # The input script starts at 70 s, after both captures (the picture is up within 20 s, the second capture follows 5 s
           # later, 65 s at the very latest), and the run is held until 100 s so that it can finish and be read.
           YM_SMOKE=1 YM_SMOKE_WINDOW=red YM_SMOKE_HOLD=100 YM_PERF=1 YM_PERF_SCRIPT=1 YM_PERF_SCRIPT_AT=70 \
-            YM_SMOKE_OPEN="$GITHUB_WORKSPACE/testdata/readme-photos/src" \
+            YM_SMOKE_OPEN="$GITHUB_WORKSPACE/testdata/ci-photo" \
             target/debug/yellowmoon-app > viewport/app.log 2>&1 &
           pid=$!
           # One capture early, while the app surely runs, and one once the picture is there (or after 60 s).
