@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Updated the JSON library (`serde_json` 1.0.157) for two security advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650).** One is about reading a raw JSON value from a map, which Yellowmoon does not do; the other is about a stack overflow on deeply nested input. Nothing changes in how Yellowmoon works.
+
 ## [0.2.8] - 2026-12-06
 
 A small release after 0.2.7 that makes Object masks made with points alone follow the object more closely. The pipeline version is 0.18.1 (0.2.7 had 0.18.0): a photo with an Object row of two points or more and no box comes out a little differently; every other photo comes out with the same pixels as in 0.2.7, and settings files, presets and albums are read and written as in 0.2.7.
