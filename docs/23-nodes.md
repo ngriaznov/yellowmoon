@@ -25,6 +25,8 @@ The maths is in `docs/algorithms/06-masks.md` (the node's order, the two trims, 
 
 **Added in 0.2.4 (specified, CG-01; the owner, 2026-11-22): Light, Colour and Curve on the Colour Uniform node.** "On color uniform node add a standard light/color/curve tabs so I can control the final view or the colour uniform result." The node gains a corrector's `trim` and `grade` (written only when they differ from the defaults) and its Light, Colour and Curve tabs; the pull runs first and the corrector's steps on its result, under one blend (section 1.3). The spec is `docs/32` §12a; the tasks are milestone CG of `docs/15`; `PIPELINE_VERSION` takes the next minor step.
 
+**Planned for 0.2.9 (specified, RL-01; not built; the owner, 2026-12-07): the Relight node** (`relight`, milestone RL of `docs/15`): one virtual light per node, Directional, Point or Spot, that lights the photo from surfaces estimated from the depth map of section 4.8 (and Face Mesh on faces), through the node's masks; a negative Strength darkens. It is a numbered node like a corrector, on the Blur node's route, in linear light. The spec is `docs/36-relight.md`; the owner's answers (RL-H1) are pending, and nothing in this file changes until the node is built.
+
 ### 1.2 The three zones
 
 | Zone | What it does | Today's stages | Space out |

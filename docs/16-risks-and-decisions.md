@@ -182,6 +182,20 @@ The owner's requests: "Can we in next release also add blur node? It should tole
 | `PIPELINE_VERSION` | **The next minor step, 0.14.0** (above Colour Uniform's 0.13.0 and the raw-constants refresh's 0.13.1); no existing graph changes by a bit |
 | Open | The owner's look on real photos on a Mac (BL-H2) and the speed check on a Mac (M0-H4) |
 
+### Relight (owner, 2026-12-07; planned, RL-H1 not answered)
+
+The owner's request: "Let's stash it [a volumetric fog node, parked: `research/fog-node-2026-12-07.md`] and plan Relight node, similar to Resolve relight." Milestone RL (`docs/15`), specified in `docs/36-relight.md`. **Nothing below is decided by the owner yet**; the rows are the spec's recommendations, and the owner's answers (`docs/36` §11) replace them.
+
+| Topic | Recommendation (not yet decided) |
+|---|---|
+| Name and shape | **One node, Relight** (identifier `relight`), one light per node, with a Type control: **Directional, Point, Spot**; more lights are more nodes |
+| Law | In linear AWG4, `out = X · 2^(m · s · L · c · h)`: Strength in EV (negative is "shade"), a wrapped-Lambert light map, the light's colour at luma 1, a roll-off for clipped highlights; the node applies its own Strength and colour (Resolve writes a light matte and the person grades through it) |
+| Surfaces | **Derived from the shipped depth map first** (no new weights, quality unmeasured), Face Mesh on faces; a local bench against MoGe-2 ViT-S normal decides whether to ship a model. A model is the owner's decision of the Depth Anything V2-Small kind (its weights licence over training sets with their own terms); our own head would cost an estimated 2 to 8 USD of Modal time, any spend needing the owner's permission (hard limit 30 USD) |
+| Not in the first release | Shadows (occlusion, then contact shadows), specular, Flatten shading, Face mask rows, the light map as a key output |
+| Agent Grade | **Excluded from the agent's kinds in the first release** (`docs/35` §1.3, `docs/36` §6.6) |
+| `PIPELINE_VERSION` | **The next minor step, 0.19.0** (now 0.18.1); no existing graph changes by a bit |
+| Open | The owner's answers (RL-H1), the bench (RL-02), the look on real photos on a Mac (RL-H3) |
+
 ### Presets (owner, 2026-11-16)
 
 - **Presets persist, as a recipe and not a photo's edit.** The lead proposed them and the owner answered: "Go with your recommendations on presets". A preset is a name and the settings of the groups the person ticks (Look, Lens, Light, Colour, Detail, Curve, RAW, Nodes), saved as `presets/<name>.ympreset` beside `looks/`. Hard rule 4 of `AGENTS.md` now reads "imported looks, presets and a few preferences"; a preset is about no photo, and the photo's own settings are still kept nowhere. The Presets card is the last card of the Look tab, after the Look card, and **replaces the Tone card** (the owner, 2026-11-16, on seeing the mock-ups: "Presets should be at the end after tone on Look panel. In fact, remove tone section from Look and replace with Presets"; Temperature, Contrast and Saturation stay on Colour, Light and Colour, and P-05 removes the card; the Tone line above stands until then); Auto stays Auto; applying goes through the Paste path; `ym presets` and `ym render --preset` give the same bytes as the app. The earlier line "Presets are not planned until the features settle" (`design/nodes/mockup-notes.md`) is replaced. `docs/30-presets.md`.
