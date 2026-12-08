@@ -343,8 +343,8 @@ impl Graph {
             .is_empty()
     }
 
-    /// Whether a live Relight node of the graph has a type the device does not run yet (Directional runs since RL-08; Point, Spot
-    /// and Fill follow with RL-09, RL-10 and RL-27): the plan is refused and the frame is the CPU's.
+    /// Whether a live Relight node of the graph has a type the device does not run yet (Directional runs since RL-08, Point and Spot
+    /// since RL-09 and RL-10; Fill follows with RL-27): the plan is refused and the frame is the CPU's.
     fn relight_refused(&self) -> bool {
         let live =
             ym_core::pipeline::live_relight_nodes(&self.settings, ym_color::plan::Stop::Output);
@@ -354,7 +354,7 @@ impl Graph {
                     && n["id"]
                         .as_u64()
                         .is_some_and(|id| live.contains(&(id as u32)))
-                    && n["light"]["type"] != "directional"
+                    && n["light"]["type"] == "fill"
             })
         })
     }

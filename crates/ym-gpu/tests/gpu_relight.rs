@@ -12,7 +12,11 @@
 //! | a node whose `L` is 1 everywhere | bit for bit a corrector with the same trims and grade, on the device |
 //! | the sky (`L` = 0) and a mask of 0 | bit for bit the input's picture, on the device |
 //! | bands of rows (the plan buffer cut to 7 rows) | bit for bit the whole window |
-//! | a Point, Spot or Fill node | refused by name ("a Point Relight node is not on the device yet") |
+//! | a Fill node | refused by name ("a Fill Relight node is not on the device yet") |
+//! | the `L` plane of Point lights (places inside and outside the window and the frame, Heights 0 to 100, Reaches 1 to 100, Softness 0 to 100) on a hemisphere and a plane, whole and cut to a window of a larger photo, windows of 97, 160 and 256 px | max `abs(gpu - cpu)` at most [`L_BOUND`] (1e-5), and within [`NEAR_BOUND`] (1e-3) of a Height 0 light closer than [`R_FLOOR`] |
+//! | the `L` plane of Spot lights (the same, Beam angles 10 to 120, Beam edge 0 to 100, targets in and out of the frame) | as Point |
+//! | a Point or Spot light with a source that has no position planes | `L` exactly 0 (the CPU's frame with no photo map) |
+//! | the picture after a Point or Spot node (C10, LogC4), windows of 97, 160 and 256 px, with and without a raster mask | at most [`LOGC4_GATE`] (2e-4) from the CPU chain |
 //!
 //! The device is the lavapipe software Vulkan adapter in CI (`WGPU_BACKEND=vulkan`, `YM_REQUIRE_GPU=1`); the Metal runners run the same
 //! file (`mac-gpu.yml`).
@@ -35,14 +39,16 @@ use ym_color::mask_raster::CpuPlanes;
 use ym_color::plan::{MAIN_NODE, PictureSource, PlanGraph, PlanNode, Stop as PlanStop, compile};
 use ym_color::relight::{Directional, Fill, Light, LightMap, Point, Spot};
 use ym_color::relight_scene::{AnalyticScene, FakeSurface};
-use ym_color::relight_surface::SurfacePlanes;
+use ym_color::relight_surface::{Frame as SurfaceFrame, PlaneView, SurfacePlanes};
 use ym_gpu::cpu::RgbImage;
-use ym_gpu::cpu::relight::light_plane;
+use ym_gpu::cpu::relight::{PlacedPlanes, light_plane, light_plane_placed};
+use ym_gpu::image::GpuImage;
 use ym_gpu::kernels::PixelData;
 use ym_gpu::kernels::color::{ColorOutput, PreparedChain, Stop};
 use ym_gpu::kernels::mask_raster::RasterPlanes;
-use ym_gpu::kernels::relight::{LightKernel, SurfaceRows, light_plane_host};
+use ym_gpu::kernels::relight::{LightKernel, SurfaceRows, light_plane_host, light_plane_host_at};
 use ym_gpu::queue::{JobSpec, Priority};
+use ym_gpu::stream::PassList;
 
 /// The `L` plane's bound against the CPU's, absolute (`docs/36` section 4.5, *starting*).
 const L_BOUND: f64 = 1e-5;
@@ -64,8 +70,14 @@ const ROWS: SurfaceRows = SurfaceRows {
 /// The planes `[nx, ny, rho, sky]` of an analytic scene on a `w x h` grid, with a sky of 1 on the left sixth and a soft sky of about
 /// a half along the bottom eighth.
 fn scene_planes(scene: AnalyticScene, w: usize, h: usize) -> Vec<Vec<u16>> {
+    let p = scene_surface(scene, w, h);
+    vec![p.nx, p.ny, p.rho, p.sky]
+}
+
+/// [`scene_planes`] with the focal length, as the surface the grid holds.
+fn scene_surface(scene: AnalyticScene, w: usize, h: usize) -> SurfacePlanes {
     let out = FakeSurface::new(scene, w.max(h), 3.7).output(w, h);
-    let p = SurfacePlanes::from_model(&out, None, 1).expect("planes");
+    let mut p = SurfacePlanes::from_model(&out, None, 1).expect("planes");
     let mut sky = p.sky.clone();
     for y in 0..h {
         for x in 0..w {
@@ -76,7 +88,8 @@ fn scene_planes(scene: AnalyticScene, w: usize, h: usize) -> Vec<Vec<u16>> {
             }
         }
     }
-    vec![p.nx, p.ny, p.rho, sky]
+    p.sky = sky;
+    p
 }
 
 /// Planes of random codes: every `nx` and `ny` in the full range (so a pair outside the unit circle is common), `rho` anything, the
@@ -266,6 +279,19 @@ fn chain_of(
     planes: &[Vec<u16>],
     (w, h): (usize, usize),
 ) -> ColorChain {
+    chain_of_map(light.map(map_of), 3.7, params, mask_plane, planes, (w, h))
+}
+
+/// [`chain_of`] with the light map made by the caller (a Point or Spot light reads the surface's places) and the focal length of the
+/// surface.
+fn chain_of_map(
+    map: Option<LightMap>,
+    f_tilde: f64,
+    params: &NodeParams,
+    mask_plane: Option<usize>,
+    planes: &[Vec<u16>],
+    (w, h): (usize, usize),
+) -> ColorChain {
     let plan = compile(
         &PlanGraph {
             nodes: vec![
@@ -300,18 +326,18 @@ fn chain_of(
         ny: planes[1].clone(),
         rho: planes[2].clone(),
         sky: planes[3].clone(),
-        f_tilde: 3.7,
+        f_tilde,
         median_depth: 1.0,
         valid: w,
     };
     let extra = planes.get(4).map(|v| (7u64, v.as_slice()));
     p.rasters = surface.raster_set(extra);
-    if let Some(l) = light {
+    if let Some(map) = map {
         p.relights.insert(
             2,
             RelightStep {
-                map: Arc::new(map_of(l)),
-                f_tilde: 3.7,
+                map: Arc::new(map),
+                f_tilde,
                 rows: [0, 1, 2, 3],
                 vis: None,
             },
@@ -593,39 +619,16 @@ fn a_chain_with_no_planes_has_no_light_on_the_device() {
 fn a_type_with_no_kernel_is_refused_by_name_and_the_plan_stays_the_cpus() {
     let (w, h) = (32usize, 24usize);
     let planes = scene_planes(AnalyticScene::Plane, w, h);
-    let lights = [
-        (
-            "Point",
-            Light::Point(Point {
-                position: [0.3, 0.3],
-                height: 25.0,
-                reach: 15.0,
-                softness: 20.0,
-            }),
-        ),
-        (
-            "Spot",
-            Light::Spot(Spot {
-                position: [0.3, 0.3],
-                target: [0.6, 0.6],
-                height: 25.0,
-                reach: 15.0,
-                beam_deg: 50.0,
-                beam_edge: 40.0,
-                softness: 20.0,
-            }),
-        ),
-        (
-            "Fill",
-            Light::Fill(Fill {
-                azimuth_deg: 0.0,
-                elevation_deg: 0.0,
-                spread: 0.0,
-                occlusion: 0.0,
-                radius: 20.0,
-            }),
-        ),
-    ];
+    let lights = [(
+        "Fill",
+        Light::Fill(Fill {
+            azimuth_deg: 0.0,
+            elevation_deg: 0.0,
+            spread: 0.0,
+            occlusion: 0.0,
+            radius: 20.0,
+        }),
+    )];
     for dev in gpus() {
         for (name, light) in &lights {
             let chain = chain_of(Some(light), &busy(), None, &planes, (w, h));
@@ -644,4 +647,629 @@ fn a_type_with_no_kernel_is_refused_by_name_and_the_plan_stays_the_cpus() {
             );
         }
     }
+}
+
+// ---- Point and Spot: the light's place and the pixels' places -----------------------------------------------
+
+/// The distance, in long edges, within which a Height 0 light's surroundings are held to [`NEAR_BOUND`] and not to [`L_BOUND`]. A light on
+/// the surface has `r` down to nothing, and the direction `Lv = (P_l - P) / r` carries the f32 error of the two places over `r`
+/// (about `2e-7 |P| / r`: 1e-5 at `r = 0.02 |P|`); the pixel under the light is rounding noise on the CPU as well (the oracle holds `r` only
+/// to a hair's breadth, `docs/36` section 4.4). Every light with a Height of 5 or more is at least 0.05 from the surface.
+const R_FLOOR: f64 = 0.03;
+/// The cone `K = smoothstep(cos theta_o, cos theta_i, cos theta)` changes by at most `1.5 sin(theta_o) / (cos theta_i - cos theta_o)`
+/// per radian of the angle `theta` between the beam's axis and the ray to the light (the smoothstep's slope 1.5 over its width, and
+/// `d cos / d theta` at the rim). The direction `Lv` is made from f32 places of `rho (a, b, -f~)` with `|P|` of 1 to 5, whose last place is
+/// 1e-7 to 5e-7, and the light is 0.05 or more from the surface or the pixel: an angle off by up to [`ANGLE_ERROR_RAD`] (measured at worst
+/// 2.5e-6 on this set). A pixel on the rim of a narrow or hair-edged beam can then be off by up to that slope times the angle error:
+/// 9e-5 for a 10 degree beam with Beam edge 100 and 1e-4 at Beam edge 0 on a pixel that lands in the 1e-3 rad band (the band is
+/// thin: the slope there is 1500 per radian). A beam with a soft edge over a wide angle has a bound under [`L_BOUND`] and is held to it.
+const ANGLE_ERROR_RAD: f64 = 5e-6;
+/// The bound in that neighbourhood, absolute (measured: a few 1e-4 at the pixels next to the light, the pixel under it excluded).
+const NEAR_BOUND: f64 = 1e-3;
+
+/// A window of the photo's grid: the part of the surface the device is given.
+#[derive(Clone, Copy, Debug)]
+struct Win {
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+}
+
+fn cut(planes: &[Vec<u16>], grid_w: usize, win: Win) -> Vec<Vec<u16>> {
+    planes
+        .iter()
+        .map(|p| {
+            let mut out = Vec::with_capacity(win.w * win.h);
+            for y in 0..win.h {
+                let at = (win.y0 + y) * grid_w + win.x0;
+                out.extend_from_slice(&p[at..at + win.w]);
+            }
+            out
+        })
+        .collect()
+}
+
+/// The pixels' places in the photo frame over a window, as the sampler writes them (x first, then y; the centre of the pixel over the
+/// photo): the planes 4 and 5 of the source.
+fn positions(grid: (usize, usize), win: Win) -> Vec<f32> {
+    let n = win.w * win.h;
+    let mut out = vec![0.0f32; 2 * n];
+    for y in 0..win.h {
+        for x in 0..win.w {
+            out[y * win.w + x] = ((win.x0 + x) as f64 + 0.5) as f32 / grid.0 as f32;
+            out[n + y * win.w + x] = ((win.y0 + y) as f64 + 0.5) as f32 / grid.1 as f32;
+        }
+    }
+    out
+}
+
+/// The source image of six planes the colour pass reads: the picture is not read by the light map, so it is zero; the planes 4 and 5
+/// are the places.
+fn source_with_places(
+    ctx: &ym_gpu::device::GpuContext,
+    grid: (usize, usize),
+    win: Win,
+) -> Result<GpuImage, ym_gpu::device::GpuError> {
+    let n = win.w * win.h;
+    let mut data = vec![0.0f32; 4 * n];
+    data.extend(positions(grid, win));
+    GpuImage::upload(
+        ctx,
+        "relight places",
+        win.w,
+        win.h,
+        6,
+        &data,
+        ym_gpu::cpu::Placement::whole(win.w, win.h),
+    )
+}
+
+/// The photo's aspect (width, height over the long edge) of a grid.
+fn aspect_of(grid: (usize, usize)) -> [f64; 2] {
+    PhotoFrame::new(
+        grid.0 as f64,
+        grid.1 as f64,
+        1.0 / grid.0.max(grid.1) as f64,
+    )
+    .aspect
+}
+
+fn view_of(surface: &SurfacePlanes) -> PlaneView<'_> {
+    PlaneView {
+        width: surface.width,
+        height: surface.height,
+        nx: &surface.nx,
+        ny: &surface.ny,
+        rho: &surface.rho,
+        sky: &surface.sky,
+        vis: None,
+        f_tilde: surface.f_tilde,
+        frame: SurfaceFrame::whole(surface.width, surface.height),
+    }
+}
+
+fn point(position: [f64; 2], height: f64, reach: f64, softness: f64) -> Light {
+    Light::Point(Point {
+        position,
+        height,
+        reach,
+        softness,
+    })
+}
+
+#[allow(clippy::too_many_arguments)] // the fields of a Spot
+fn spot(
+    position: [f64; 2],
+    target: [f64; 2],
+    height: f64,
+    reach: f64,
+    beam_deg: f64,
+    beam_edge: f64,
+    softness: f64,
+) -> Light {
+    Light::Spot(Spot {
+        position,
+        target,
+        height,
+        reach,
+        beam_deg,
+        beam_edge,
+        softness,
+    })
+}
+
+/// Handles inside the frame, on its edge and corner, outside it (read from the nearest pixel), over the sky and off the window a
+/// test cuts.
+const PLACES: [[f64; 2]; 7] = [
+    [0.5, 0.4],
+    [0.1, 0.9],
+    [0.95, 0.05],
+    [0.0, 0.0],
+    [1.0, 1.0],
+    [-0.2, 1.3],
+    [0.72, 0.31],
+];
+
+/// Point lights: places, Heights, Reaches and Softness that cover the ranges, mixed so that every value meets every other kind.
+fn point_lights() -> Vec<Light> {
+    let mut rng = Rng(0x9017);
+    let mut out = Vec::new();
+    for (i, position) in PLACES.iter().enumerate() {
+        for (j, height) in [0.0, 5.0, 25.0, 100.0].into_iter().enumerate() {
+            let reach = [1.0, 15.0, 60.0, 100.0][(i + j) % 4];
+            let softness = [0.0, 20.0, 100.0][(i + 2 * j) % 3];
+            out.push(point(*position, height, reach, softness));
+        }
+        out.push(point(
+            *position,
+            rng.range(0.0, 100.0),
+            rng.range(0.0, 100.0),
+            rng.range(0.0, 100.0),
+        ));
+    }
+    out
+}
+
+/// Spot lights: the Point grid's places and Heights, targets in and out of the frame (and on the light), Beam angles 10 to 120, Beam
+/// edge 0 to 100.
+fn spot_lights() -> Vec<Light> {
+    let mut rng = Rng(0x5907);
+    let targets = [[0.6, 0.6], [0.5, 0.5], [1.4, -0.3], [0.1, 0.9], [0.3, 0.3]];
+    let mut out = Vec::new();
+    for (i, position) in PLACES.iter().enumerate() {
+        for (j, height) in [0.0, 5.0, 25.0, 100.0].into_iter().enumerate() {
+            let k = i + j;
+            out.push(spot(
+                *position,
+                targets[k % targets.len()],
+                height,
+                [1.0, 15.0, 60.0, 100.0][k % 4],
+                [10.0, 50.0, 120.0, 30.0][(k + 1) % 4],
+                [0.0, 40.0, 100.0][(k + 2) % 3],
+                [0.0, 20.0, 100.0][k % 3],
+            ));
+        }
+        out.push(spot(
+            *position,
+            [rng.range(-0.2, 1.2), rng.range(-0.2, 1.2)],
+            rng.range(0.0, 100.0),
+            rng.range(0.0, 100.0),
+            rng.range(10.0, 120.0),
+            rng.range(0.0, 100.0),
+            rng.range(0.0, 100.0),
+        ));
+    }
+    // A target on the light itself (Height 0 over the same place): the beam points into the picture.
+    out.push(spot([0.4, 0.4], [0.4, 0.4], 0.0, 40.0, 50.0, 40.0, 20.0));
+    out
+}
+
+/// The worst absolute difference between the device's `L` and the twin's over `lights`, on the window `win` of the grid's surface,
+/// and the light it was at, the worst difference within [`R_FLOOR`] of a Height 0 light (the pixel it sits on is left out) and the
+/// worst difference that was held to [`L_BOUND`] itself. The first is scaled by the bound the light is held to
+/// ([`ANGLE_ERROR_RAD`]: [`L_BOUND`] for every light but a Spot whose cone is steep), so it passes below [`L_BOUND`].
+fn measure_placed(
+    dev: &common::TestGpu,
+    surface: &SurfacePlanes,
+    win: Win,
+    lights: &[Light],
+) -> (f64, Light, f64, f64) {
+    let (surface, lights) = (surface.clone(), lights.to_vec());
+    dev.gpu
+        .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+            let grid = (surface.width, surface.height);
+            let whole = [
+                surface.nx.clone(),
+                surface.ny.clone(),
+                surface.rho.clone(),
+                surface.sky.clone(),
+            ];
+            let codes = cut(&whole, grid.0, win);
+            let view = view_of(&surface);
+            let raster = RasterPlanes::from_codes(ctx, win.w, win.h, &codes)?;
+            let image = source_with_places(ctx, grid, win)?;
+            let pos = positions(grid, win);
+            let aspect = aspect_of(grid);
+            let mut worst = (0.0f64, lights[0]);
+            let (mut near, mut raw) = (0.0f64, 0.0f64);
+            for light in &lights {
+                // The bound of the light: a Spot's cone edge in angle.
+                let bound = match light {
+                    Light::Spot(s) => {
+                        let outer = (s.beam_deg / 2.0).to_radians();
+                        let inner = (outer * (1.0 - s.beam_edge / 100.0))
+                            .min(outer - ym_color::relight::HAIRS_BREADTH_RAD)
+                            .max(0.0);
+                        let slope = 1.5 * outer.sin() / (inner.cos() - outer.cos());
+                        (slope * ANGLE_ERROR_RAD).max(L_BOUND)
+                    }
+                    _ => L_BOUND,
+                };
+                let map = LightMap::new(light, &view);
+                let kernel = LightKernel::of(&map).expect("a Point or Spot kernel");
+                let device = light_plane_host_at(
+                    ctx,
+                    &raster,
+                    ROWS,
+                    &kernel,
+                    Some((
+                        &image,
+                        [aspect[0] as f32, aspect[1] as f32],
+                        surface.f_tilde as f32,
+                    )),
+                )?;
+                let twin = light_plane_placed(
+                    &map,
+                    &codes[0],
+                    &codes[1],
+                    &codes[3],
+                    &PlacedPlanes {
+                        rho: &codes[2],
+                        pos: &pos,
+                        aspect,
+                        f_tilde: surface.f_tilde,
+                    },
+                );
+                let (position, height) = match light {
+                    Light::Point(p) => (p.position, p.height),
+                    Light::Spot(s) => (s.position, s.height),
+                    _ => unreachable!("a placed light"),
+                };
+                let handle = view.handle(position);
+                for y in 0..win.h {
+                    for x in 0..win.w {
+                        let i = y * win.w + x;
+                        let at = view.place(win.x0 + x, win.y0 + y);
+                        let r = ((at[0] - handle[0]).powi(2)
+                            + (at[1] - handle[1]).powi(2)
+                            + (at[2] - handle[2]).powi(2))
+                        .sqrt();
+                        let g = device[i];
+                        assert!(
+                            g.is_finite() && (0.0..=1.0).contains(&g),
+                            "L is {g} for {light:?}"
+                        );
+                        let d = (f64::from(g) - twin[i]).abs();
+                        if height == 0.0 && r < R_FLOOR {
+                            if r > 1e-3 {
+                                near = near.max(d);
+                            }
+                            continue;
+                        }
+                        raw = raw.max(d);
+                        let scaled = d * L_BOUND / bound;
+                        if scaled > worst.0 {
+                            worst = (scaled, *light);
+                        }
+                    }
+                }
+            }
+            Ok((worst.0, worst.1, near, raw))
+        })
+        .expect("GPU light map")
+}
+
+/// The windows a grid is run over: the whole grid, and a part of it (odd sizes, off the corner) so that the light may stand outside.
+fn windows(grid: (usize, usize)) -> [Win; 2] {
+    [
+        Win {
+            x0: 0,
+            y0: 0,
+            w: grid.0,
+            h: grid.1,
+        },
+        Win {
+            x0: grid.0 / 3,
+            y0: grid.1 / 4,
+            w: grid.0 / 2 + 1,
+            h: grid.1 / 2 + 1,
+        },
+    ]
+}
+
+fn placed_l_plane_parity(name: &str, lights: &[Light]) {
+    let mut overall = 0.0f64;
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            // The source image of these tests is f32; the legacy f16 storage modes read it as another type (the device never runs
+            // in them: `StorageMode::F32` is what it uses).
+            continue;
+        }
+        for size in SIZES {
+            let grid = (size, size * 3 / 4 + 1);
+            for (scene_name, scene) in [
+                ("hemisphere", AnalyticScene::Hemisphere),
+                ("plane", AnalyticScene::Plane),
+                ("groove", AnalyticScene::Groove),
+            ] {
+                let surface = scene_surface(scene, grid.0, grid.1);
+                for win in windows(grid) {
+                    let (worst, at, near, raw) = measure_placed(dev, &surface, win, lights);
+                    eprintln!(
+                        "{name} {scene_name} {grid:?} window {win:?}: L device against CPU {worst:.2e} (gate {L_BOUND:.0e}, raw {raw:.2e}) at {at:?}; within {R_FLOOR} of a Height 0 light {near:.2e} (bound {NEAR_BOUND:.0e})"
+                    );
+                    assert!(
+                        near < NEAR_BOUND,
+                        "{name} {scene_name} {grid:?} {win:?}: near the light {near}"
+                    );
+                    assert!(
+                        worst < L_BOUND,
+                        "{name} {scene_name} {grid:?} {win:?}: {worst} at {at:?}"
+                    );
+                    overall = overall.max(worst);
+                }
+            }
+        }
+    }
+    eprintln!("{name}: the worst L difference over everything is {overall:.2e}");
+}
+
+#[test]
+fn the_l_plane_of_point_lights_is_within_1e_5_of_the_cpu_twin() {
+    placed_l_plane_parity("Point", &point_lights());
+}
+
+#[test]
+fn the_l_plane_of_spot_lights_is_within_1e_5_of_the_cpu_twin() {
+    placed_l_plane_parity("Spot", &spot_lights());
+}
+
+#[test]
+fn a_placed_light_with_no_places_has_no_light() {
+    let (w, h) = (40usize, 30usize);
+    let surface = scene_surface(AnalyticScene::Plane, w, h);
+    let codes = vec![
+        surface.nx.clone(),
+        surface.ny.clone(),
+        surface.rho.clone(),
+        surface.sky.clone(),
+    ];
+    let view = view_of(&surface);
+    for dev in gpus() {
+        for light in [
+            point([0.5, 0.5], 25.0, 60.0, 20.0),
+            spot([0.5, 0.5], [0.7, 0.7], 25.0, 60.0, 90.0, 40.0, 20.0),
+        ] {
+            let (codes, map) = (codes.clone(), LightMap::new(&light, &view));
+            let got = dev
+                .gpu
+                .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+                    let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+                    let kernel = LightKernel::of(&map).expect("kernel");
+                    light_plane_host(ctx, &raster, ROWS, &kernel)
+                })
+                .expect("GPU light map");
+            assert!(got.iter().all(|&l| l == 0.0), "{light:?}");
+        }
+    }
+}
+
+/// The window is the light: a Point light at Height 0 with Reach 100 at the centre of a plane square to the camera is brightest at its
+/// own place and falls off with the distance, and a Spot's cone cuts what is outside the beam (an independent check of the maths, with
+/// no CPU twin in the way).
+#[test]
+fn a_point_lights_pool_is_brightest_at_the_light_and_a_spots_beam_has_a_rim() {
+    let (w, h) = (64usize, 48usize);
+    let surface = scene_surface(AnalyticScene::Plane, w, h);
+    // No sky on this plane: the scene's sky of the test surfaces is removed.
+    let mut surface = surface;
+    surface.sky = vec![0; w * h];
+    let codes = vec![
+        surface.nx.clone(),
+        surface.ny.clone(),
+        surface.rho.clone(),
+        surface.sky.clone(),
+    ];
+    let view = view_of(&surface);
+    let grid = (w, h);
+    let win = Win { x0: 0, y0: 0, w, h };
+    let aspect = aspect_of(grid);
+    let f_tilde = surface.f_tilde as f32;
+    let lights = [
+        point([0.5, 0.5], 10.0, 100.0, 0.0),
+        spot([0.5, 0.5], [0.5, 0.75], 10.0, 100.0, 40.0, 50.0, 0.0),
+    ];
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            continue;
+        }
+        let planes: Vec<Vec<f32>> = lights
+            .iter()
+            .map(|light| {
+                let (codes, map) = (codes.clone(), LightMap::new(light, &view));
+                dev.gpu
+                    .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+                        let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+                        let image = source_with_places(ctx, grid, win)?;
+                        let kernel = LightKernel::of(&map).expect("kernel");
+                        light_plane_host_at(
+                            ctx,
+                            &raster,
+                            ROWS,
+                            &kernel,
+                            Some((&image, [aspect[0] as f32, aspect[1] as f32], f_tilde)),
+                        )
+                    })
+                    .expect("GPU light map")
+            })
+            .collect();
+        let at = |plane: &[f32], x: usize, y: usize| plane[y * w + x];
+        // The pool: the light's pixel is the brightest and a far corner is dark.
+        let pool = &planes[0];
+        let top = pool.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            at(pool, 32, 24) >= top - 1e-6,
+            "the pool's peak is at the light"
+        );
+        assert!(at(pool, 32, 24) > at(pool, 50, 24), "falls off sideways");
+        assert!(at(pool, 50, 24) > at(pool, 63, 47), "falls off further");
+        // The beam points down: below the light is lit, above it is not (outside the cone), and between the two the edge is soft.
+        let beam = &planes[1];
+        assert!(at(beam, 32, 40) > 0.1, "the beam's centre is lit");
+        assert_eq!(at(beam, 32, 2), 0.0, "behind the light is outside the cone");
+        let across: Vec<f32> = (0..w).map(|x| at(beam, x, 40)).collect();
+        let steps = across
+            .windows(2)
+            .map(|p| (p[1] - p[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(steps < 0.2, "the edge is never a step: {steps}");
+    }
+}
+
+// ---- the picture after a Point or Spot node ------------------------------------------------------------------
+
+/// The device's C10 over the image with the planes bound and the pixels' places the sampler would write for an untouched grid (the
+/// colour pass reads them as the CPU's `Grid` map gives them).
+fn device_c10_placed(
+    dev: &common::TestGpu,
+    chain: &ColorChain,
+    img: &RgbImage,
+    planes: &[Vec<u16>],
+) -> Vec<f32> {
+    let (chain, img, codes) = (chain.clone(), img.clone(), planes.to_vec());
+    dev.gpu
+        .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+            let (w, h) = (img.width, img.height);
+            let n = w * h;
+            let win = Win { x0: 0, y0: 0, w, h };
+            // Planes: the picture, the letterbox mask (none outside the photo) and the places.
+            let mut data = img.data.clone();
+            data.extend(vec![0.0f32; n]);
+            data.extend(positions((w, h), win));
+            let src = GpuImage::upload(
+                ctx,
+                "relight source",
+                w,
+                h,
+                6,
+                &data,
+                ym_gpu::cpu::Placement::whole(w, h),
+            )?;
+            let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+            let frame = PhotoFrame::new(w as f64, h as f64, 1.0 / w.max(h) as f64);
+            let prepared = PreparedChain::new(ctx, &chain)?
+                .with_rasters(raster)
+                .with_photo_frame(frame);
+            let dst = GpuImage::alloc(
+                ctx,
+                "relight out",
+                w,
+                h,
+                4,
+                ym_gpu::cpu::Placement::whole(w, h),
+            )?;
+            let mut passes = PassList::new(ctx, "relight picture");
+            prepared.encode_stage(
+                &mut passes,
+                &src,
+                ym_gpu::cpu::tiling::Rect::whole(w, h),
+                Stop::C10,
+                &dst,
+                (0, 0),
+            )?;
+            let read = dst.encode_read(&mut passes)?;
+            let _src = passes.keep(src.buf);
+            let done = passes.submit()?.finish()?;
+            let all = dst.take(&done, read)?;
+            Ok(all[..3 * n].to_vec())
+        })
+        .expect("GPU render")
+}
+
+fn picture_parity(name: &str, lights: &[Light]) {
+    let mut overall = 0.0f64;
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            continue;
+        }
+        for size in SIZES {
+            let (w, h) = (size, size * 3 / 4 + 1);
+            let img = chains::camera_image(w, h, 0x4321 + size as u64);
+            for (scene_name, scene) in [
+                ("hemisphere", AnalyticScene::Hemisphere),
+                ("plane", AnalyticScene::Plane),
+            ] {
+                let surface = scene_surface(scene, w, h);
+                let base = vec![
+                    surface.nx.clone(),
+                    surface.ny.clone(),
+                    surface.rho.clone(),
+                    surface.sky.clone(),
+                ];
+                let view = view_of(&surface);
+                for masked in [false, true] {
+                    let mut planes = base.clone();
+                    if masked {
+                        planes.push(mask_plane(w, h));
+                    }
+                    for light in lights {
+                        let map = LightMap::new(light, &view);
+                        let chain = chain_of_map(
+                            Some(map),
+                            surface.f_tilde,
+                            &busy(),
+                            masked.then_some(4),
+                            &planes,
+                            (w, h),
+                        );
+                        let cpu = cpu_c10(&chain, &img, &planes);
+                        let device = device_c10_placed(dev, &chain, &img, &planes);
+                        let (worst, beyond) = worst_logc4(&device, &cpu);
+                        eprintln!(
+                            "{name} {scene_name} {w} x {h} mask {masked} {light:?}: C10 device against CPU {worst:.2e} (gate {LOGC4_GATE:.0e}), beyond {beyond:.1e}"
+                        );
+                        assert!(
+                            worst < LOGC4_GATE,
+                            "{name} {scene_name} {w} x {h} {light:?}: {worst}"
+                        );
+                        assert!(
+                            beyond < 1e-3,
+                            "{name} {scene_name} {w} x {h} {light:?}: {beyond}"
+                        );
+                        overall = overall.max(worst);
+                        let plain = chain_of_map(
+                            None,
+                            surface.f_tilde,
+                            &busy(),
+                            masked.then_some(4),
+                            &planes,
+                            (w, h),
+                        );
+                        let moved = cpu
+                            .iter()
+                            .zip(&cpu_c10(&plain, &img, &planes))
+                            .filter(|(a, b)| (*a - *b).abs() > 1e-4)
+                            .count();
+                        assert!(moved > 0, "the light did nothing: {light:?}");
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{name} picture: the worst difference in LogC4 over everything is {overall:.2e}");
+}
+
+#[test]
+fn the_picture_after_a_point_node_is_within_the_correctors_gate_of_the_cpu() {
+    picture_parity(
+        "Point",
+        &[
+            point([0.45, 0.4], 25.0, 60.0, 20.0),
+            point([0.8, 0.7], 5.0, 30.0, 0.0),
+            point([0.1, 0.2], 60.0, 100.0, 100.0),
+        ],
+    );
+}
+
+#[test]
+fn the_picture_after_a_spot_node_is_within_the_correctors_gate_of_the_cpu() {
+    picture_parity(
+        "Spot",
+        &[
+            spot([0.3, 0.3], [0.6, 0.6], 25.0, 60.0, 50.0, 40.0, 20.0),
+            spot([0.8, 0.2], [0.4, 0.8], 10.0, 80.0, 90.0, 0.0, 0.0),
+            spot([0.5, 0.5], [0.5, 0.9], 40.0, 100.0, 120.0, 100.0, 100.0),
+        ],
+    );
 }
