@@ -8,8 +8,9 @@
 //! `kappa = m L` ([`super::color`]). The pass reads the surface planes the raster pass left (`nx`, `ny` and the sky as u16 codes in
 //! the planes the colour kernel binds at 7); it needs no decode and no encode of the picture and reads no pixel of it.
 //!
-//! **Types.** Directional is built (RL-08): `L = max(0, (N . Lv + w) / (1 + w))` with `w` Softness / 100, times `1 - sky`. Point, Spot and
-//! Fill are the branches RL-09, RL-10 and RL-27 fill: [`LightKernel::of`] gives the name of a type with no branch yet and the
+//! **Types.** Directional is built (RL-08): `L = max(0, (N . Lv + w) / (1 + w))` with `w` Softness / 100, times `1 - sky`. Fill (RL-27)
+//! is the same expression with `w = 1 + 2a` (`a` the Spread), times `1 - o + o v` with its visibility plane `v` (RL-22: a raster row,
+//! `LightPass::vis`) when Occlusion `o` is above 0. Point and Spot are the branches RL-09 and RL-10 fill: [`LightKernel::of`] gives the name of a type with no branch yet and the
 //! colour chain refuses a plan with such a node ([`super::color::ChainTables::prepare`]), so the device never draws a light the CPU
 //! would draw another way.
 //!
@@ -29,6 +30,7 @@ use crate::stream::PassList;
 
 /// The kernel's light type codes (`K_*` in `relight.wgsl`).
 const K_DIRECTIONAL: u32 = 0;
+const K_FILL: u32 = 3;
 
 /// "No plane" in the uniform (the colour kernel's `NODE_NONE`).
 const NO_PLANE: u32 = u32::MAX;
@@ -44,7 +46,7 @@ struct RelightU {
     rst: [u32; 4],
     /// The planes of `nx`, `ny`, `rho` and the sky.
     rows: [u32; 4],
-    /// x: the plane of the visibility `v` ([`NO_PLANE`]: none; Fill reads it), y, z, w: 0.
+    /// x: the raster plane of the visibility `v` ([`NO_PLANE`]: none; Fill reads it), y: Fill's Occlusion as f32 bits, z, w: 0.
     vis: [u32; 4],
     /// Directional: the unit vector to the light and the wrap `w`.
     lv: [f32; 4],
@@ -56,6 +58,8 @@ pub struct LightKernel {
     kind: u32,
     lv: [f32; 3],
     w: f32,
+    /// Fill's Occlusion as a fraction (0 for the other types).
+    o: f32,
 }
 
 impl LightKernel {
@@ -63,13 +67,20 @@ impl LightKernel {
     ///
     /// # Errors
     ///
-    /// The type's name (`"Point"`, `"Spot"`, `"Fill"`) when the kernel has no branch for it yet.
+    /// The type's name (`"Point"`, `"Spot"`) when the kernel has no branch for it yet.
     pub fn of(map: &LightMap) -> Result<Self, &'static str> {
         match map.kernel_light()? {
             KernelLight::Directional { lv, w } => Ok(Self {
                 kind: K_DIRECTIONAL,
                 lv: lv.map(|v| v as f32),
                 w: w as f32,
+                o: 0.0,
+            }),
+            KernelLight::Fill { lv, w, o } => Ok(Self {
+                kind: K_FILL,
+                lv: lv.map(|v| v as f32),
+                w: w as f32,
+                o: o as f32,
             }),
         }
     }
@@ -103,6 +114,8 @@ pub(crate) struct LightPass<'a> {
     pub window: (usize, usize),
     /// The plane of the plan buffer that takes `L`.
     pub plane: u32,
+    /// The raster row of Fill's visibility `v` (a Fill with Occlusion above 0), when the chain has one.
+    pub vis: Option<u32>,
 }
 
 /// Records the pass: `L` of every pixel of the window into plane `plane` of `dst`, a plan buffer whose planes are `window.0 *
@@ -121,7 +134,7 @@ pub(crate) fn encode_light_plane(
         dims: [w as u32, h as u32, pass.plane, pass.light.kind],
         rst: pass.rst,
         rows: [pass.rows.nx, pass.rows.ny, pass.rows.rho, pass.rows.sky],
-        vis: [NO_PLANE, 0, 0, 0],
+        vis: [pass.vis.unwrap_or(NO_PLANE), pass.light.o.to_bits(), 0, 0],
         lv: [
             pass.light.lv[0],
             pass.light.lv[1],
@@ -154,6 +167,21 @@ pub fn light_plane_host(
     rows: SurfaceRows,
     light: &LightKernel,
 ) -> Result<Vec<f32>, GpuError> {
+    light_plane_host_vis(ctx, planes, rows, None, light)
+}
+
+/// [`light_plane_host`] for a Fill with Occlusion: `vis` is the raster row of `v` among `planes`.
+///
+/// # Errors
+///
+/// As [`light_plane_host`].
+pub fn light_plane_host_vis(
+    ctx: &GpuContext,
+    planes: &RasterPlanes,
+    rows: SurfaceRows,
+    vis: Option<u32>,
+    light: &LightKernel,
+) -> Result<Vec<f32>, GpuError> {
     let (w, h) = (planes.width, planes.height);
     if w == 0 || h == 0 {
         return Err(GpuError::InvalidInput(
@@ -179,6 +207,7 @@ pub fn light_plane_host(
         light: *light,
         window: (w, h),
         plane: 0,
+        vis,
     };
     encode_light_plane(&mut passes, &pass, &out)?;
     let read = passes.read(&out, 0, n as u64 * 4)?;

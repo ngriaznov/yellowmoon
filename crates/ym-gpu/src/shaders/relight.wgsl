@@ -4,8 +4,8 @@
 // kernel multiplies it by the node's mask `m` to get the key `kappa = m L` (so the colour kernel gains no binding).
 //
 // One kernel, one entry point, the light type chosen by `RL.dims.w`. The types are the branches of `light_at`: Directional is here
-// (RL-08); Point, Spot and Fill are separate tasks (RL-09, RL-10, RL-27) and are the three empty branches below, which host code
-// never dispatches while they are empty. Fill's law is Directional's wrapped Lambert with `w = 1 + 2a` and so is the same expression.
+// (RL-08) and Fill (RL-27, with its occlusion, RL-22); Point and Spot are separate tasks (RL-09, RL-10) and are the empty branches below,
+// which host code never dispatches while they are empty. Fill's law is Directional's wrapped Lambert with `w = 1 + 2a`.
 // Nothing reads a picture: the light map is the same for any trim, grade or exposure.
 //
 // Bindings: 0 the uniform; 1 the raster planes (u16 codes, two to a word, read); 2 the plan buffer (f32 planes, read_write).
@@ -15,8 +15,8 @@ struct RelightU {
     dims: vec4<u32>,   // x: window width, y: window height, z: the plane of `pbuf` that takes L, w: the light type (K_*)
     rst: vec4<u32>,    // the raster planes, as `CU.rst` of the colour kernel: x: words in a plane, y: the first row of this dispatch, z: the row stride (elements), w: the number of planes
     rows: vec4<u32>,   // the planes of nx, ny, rho and the sky
-    vis: vec4<u32>,    // x: the plane of the visibility v (Fill; 0xffffffff: none), y, z, w: 0
-    lv: vec4<f32>,     // Directional: xyz the unit vector to the light, w the wrap w = Softness / 100
+    vis: vec4<u32>,    // x: the raster plane of the visibility v (Fill; 0xffffffff: none), y: Fill's Occlusion o as f32 bits, z, w: 0
+    lv: vec4<f32>,     // Directional and Fill: xyz the unit vector to the light, w the wrap (Directional: Softness / 100; Fill: 1 + 2a)
 };
 
 @group(0) @binding(0) var<uniform> RL: RelightU;
@@ -71,8 +71,9 @@ fn light_at(n: vec3<f32>) -> f32 {
         return 0.0;
     }
     if (kind == K_FILL) {
-        // RL-27: Directional's wrap with w = 1 + 2a, and the visibility plane.
-        return 0.0;
+        // RL-27: Fill's law (N . Lv + 1 + 2a) / (2 + 2a) is Directional's wrap with w = 1 + 2a (`lv.w`); the visibility is
+        // applied by `relight_main`, which reads its plane.
+        return wrapped_lambert(n, RL.lv.xyz, RL.lv.w);
     }
     return 0.0;
 }
@@ -92,6 +93,12 @@ fn relight_main(gid: vec3<u32>) {
         let normal = surface_normal(surface_code(RL.rows.x, rpix), surface_code(RL.rows.y, rpix));
         let sky = f32(surface_code(RL.rows.w, rpix)) / 65535.0;
         l = light_at(normal);
+        // Fill's occlusion (RL-22): L <- L (1 - o + o v), v the raster plane's code / 65535. Occlusion 0, or no plane, is the law alone.
+        let o = bitcast<f32>(RL.vis.y);
+        if (RL.dims.w == K_FILL && RL.vis.x < RL.rst.w && o > 0.0) {
+            let v = f32(surface_code(RL.vis.x, rpix)) / 65535.0;
+            l = l * (1.0 - o + o * v);
+        }
         if (is_nan_f(l)) {
             l = 0.0;
         } else {

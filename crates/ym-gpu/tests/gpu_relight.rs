@@ -12,7 +12,10 @@
 //! | a node whose `L` is 1 everywhere | bit for bit a corrector with the same trims and grade, on the device |
 //! | the sky (`L` = 0) and a mask of 0 | bit for bit the input's picture, on the device |
 //! | bands of rows (the plan buffer cut to 7 rows) | bit for bit the whole window |
-//! | a Point, Spot or Fill node | refused by name ("a Point Relight node is not on the device yet") |
+//! | a Point or Spot node | refused by name ("a Point Relight node is not on the device yet") |
+//! | the `L` plane of Fill lights (directions, Spread 0 to 100, Occlusion 0 to 100) on a hemisphere, a plane, a ramp, a groove and random codes, with and without the visibility plane `v`, windows of 97, 160 and 256 px | at most [`L_BOUND`] (1e-5) from the twin |
+//! | the picture after a Fill node, with Occlusion 0 and 60, the CPU on 1, 3 and 4 threads | at most [`LOGC4_GATE`] (2e-4) |
+//! | `v` and the light | the device's `L(o = 1) / L(o = 0)` is `v` for any light, so `v` does not move with the light; Directional ignores a `v` row |
 //!
 //! The device is the lavapipe software Vulkan adapter in CI (`WGPU_BACKEND=vulkan`, `YM_REQUIRE_GPU=1`); the Metal runners run the same
 //! file (`mac-gpu.yml`).
@@ -35,13 +38,14 @@ use ym_color::mask_raster::CpuPlanes;
 use ym_color::plan::{MAIN_NODE, PictureSource, PlanGraph, PlanNode, Stop as PlanStop, compile};
 use ym_color::relight::{Directional, Fill, Light, LightMap, Point, Spot};
 use ym_color::relight_scene::{AnalyticScene, FakeSurface};
+use ym_color::relight_occlusion::visibility;
 use ym_color::relight_surface::SurfacePlanes;
 use ym_gpu::cpu::RgbImage;
-use ym_gpu::cpu::relight::light_plane;
+use ym_gpu::cpu::relight::{light_plane, light_plane_vis};
 use ym_gpu::kernels::PixelData;
 use ym_gpu::kernels::color::{ColorOutput, PreparedChain, Stop};
 use ym_gpu::kernels::mask_raster::RasterPlanes;
-use ym_gpu::kernels::relight::{LightKernel, SurfaceRows, light_plane_host};
+use ym_gpu::kernels::relight::{LightKernel, SurfaceRows, light_plane_host, light_plane_host_vis};
 use ym_gpu::queue::{JobSpec, Priority};
 
 /// The `L` plane's bound against the CPU's, absolute (`docs/36` section 4.5, *starting*).
@@ -264,6 +268,18 @@ fn chain_of(
     params: &NodeParams,
     mask_plane: Option<usize>,
     planes: &[Vec<u16>],
+    size: (usize, usize),
+) -> ColorChain {
+    chain_with(light, params, mask_plane, None, planes, size)
+}
+
+/// [`chain_of`] with a visibility row: the raster row of `v` (a Fill with Occlusion reads it; `planes[4]` is that plane).
+fn chain_with(
+    light: Option<&Light>,
+    params: &NodeParams,
+    mask_plane: Option<usize>,
+    vis: Option<usize>,
+    planes: &[Vec<u16>],
     (w, h): (usize, usize),
 ) -> ColorChain {
     let plan = compile(
@@ -313,7 +329,7 @@ fn chain_of(
                 map: Arc::new(map_of(l)),
                 f_tilde: 3.7,
                 rows: [0, 1, 2, 3],
-                vis: None,
+                vis,
             },
         );
     }
@@ -349,6 +365,16 @@ impl PhotoMap for Grid {
 
 /// The CPU chain's last LogC4 value over the image with the planes bound.
 fn cpu_c10(chain: &ColorChain, img: &RgbImage, planes: &[Vec<u16>]) -> Vec<f32> {
+    cpu_c10_threads(chain, img, planes, 1)
+}
+
+/// [`cpu_c10`] on `threads` threads.
+fn cpu_c10_threads(
+    chain: &ColorChain,
+    img: &RgbImage,
+    planes: &[Vec<u16>],
+    threads: usize,
+) -> Vec<f32> {
     let (w, h) = (img.width, img.height);
     let cpu_planes = CpuPlanes {
         width: w,
@@ -363,7 +389,7 @@ fn cpu_c10(chain: &ColorChain, img: &RgbImage, planes: &[Vec<u16>]) -> Vec<f32> 
         .with_rasters(&cpu_planes);
     let mut out = vec![0.0f32; 3 * w * h];
     chain
-        .render_logc4_f32(&frame, Layout::Planar, &mut out, 1)
+        .render_logc4_f32(&frame, Layout::Planar, &mut out, threads)
         .expect("render");
     out
 }
@@ -615,16 +641,6 @@ fn a_type_with_no_kernel_is_refused_by_name_and_the_plan_stays_the_cpus() {
                 softness: 20.0,
             }),
         ),
-        (
-            "Fill",
-            Light::Fill(Fill {
-                azimuth_deg: 0.0,
-                elevation_deg: 0.0,
-                spread: 0.0,
-                occlusion: 0.0,
-                radius: 20.0,
-            }),
-        ),
     ];
     for dev in gpus() {
         for (name, light) in &lights {
@@ -643,5 +659,264 @@ fn a_type_with_no_kernel_is_refused_by_name_and_the_plan_stays_the_cpus() {
                 "{name}: {text}"
             );
         }
+    }
+}
+
+// ---- Fill (RL-27) and its occlusion (RL-22) -----------------------------------------------------------------------
+
+fn fill(azimuth_deg: f64, elevation_deg: f64, spread: f64, occlusion: f64) -> Light {
+    Light::Fill(Fill {
+        azimuth_deg,
+        elevation_deg,
+        spread,
+        occlusion,
+        radius: 20.0,
+    })
+}
+
+/// The grid of Fill lights the parity runs over: three directions (the sky above, a side, below the horizon), three Spreads and
+/// three Occlusions.
+fn fill_lights() -> Vec<Light> {
+    let mut out = Vec::new();
+    for (az, el) in [(0.0, 0.0), (137.5, 45.0), (315.0, 90.0)] {
+        for spread in [0.0, 25.0, 100.0] {
+            for occlusion in [0.0, 60.0, 100.0] {
+                out.push(fill(az, el, spread, occlusion));
+            }
+        }
+    }
+    out
+}
+
+/// The five planes of a scene: the surface's four (see [`scene_planes`]) and `v` for Radius 20, made on `threads` threads.
+fn scene_planes_vis(scene: AnalyticScene, w: usize, h: usize, threads: usize) -> Vec<Vec<u16>> {
+    let mut planes = scene_planes(scene, w, h);
+    let out = FakeSurface::new(scene, w.max(h), 3.7).output(w, h);
+    let p = SurfacePlanes::from_model(&out, None, 1).expect("planes");
+    planes.push(visibility(&p.view(), 20.0, threads).codes());
+    planes
+}
+
+/// Random codes for the five planes: the surface's four and a `v` of any code.
+fn random_planes_vis(w: usize, h: usize, seed: u64) -> Vec<Vec<u16>> {
+    let mut planes = random_planes(w, h, seed);
+    let mut rng = Rng(seed ^ 0xface);
+    planes.push(
+        (0..w * h)
+            .map(|_| (rng.next_u64() >> 48) as u16)
+            .collect(),
+    );
+    planes
+}
+
+/// The worst `abs(device - twin)` of `L` over every Fill light of [`fill_lights`], with the `v` plane (`planes[4]`) bound.
+fn measure_fill(dev: &common::TestGpu, planes: &[Vec<u16>], w: usize, h: usize) -> (f64, Light) {
+    let (codes, all) = (planes.to_vec(), fill_lights());
+    dev.gpu
+        .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+            let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+            let mut worst = (0.0f64, all[0]);
+            for light in &all {
+                let map = map_of(light);
+                let kernel = LightKernel::of(&map).expect("a Fill kernel");
+                let device = light_plane_host_vis(ctx, &raster, ROWS, Some(4), &kernel)?;
+                let twin = light_plane_vis(&map, &codes[0], &codes[1], &codes[3], Some(&codes[4]));
+                for (g, c) in device.iter().zip(&twin) {
+                    assert!(
+                        g.is_finite() && (0.0..=1.0).contains(g),
+                        "L is {g} for {light:?}"
+                    );
+                    let d = (f64::from(*g) - c).abs();
+                    if d > worst.0 {
+                        worst = (d, *light);
+                    }
+                }
+            }
+            Ok(worst)
+        })
+        .expect("GPU light map")
+}
+
+#[test]
+fn fill_l_plane_is_within_1e_5_of_the_cpu_twin() {
+    let mut overall = 0.0f64;
+    for dev in gpus() {
+        for (i, size) in SIZES.into_iter().enumerate() {
+            let (w, h) = (size, size * 3 / 4 + 1);
+            // The plane `v` is made on 1, 3 and 4 threads, one count to a size (the bits are the same for any count).
+            let threads = [1, 3, 4][i];
+            let cases: Vec<(&str, Vec<Vec<u16>>)> = vec![
+                (
+                    "hemisphere",
+                    scene_planes_vis(AnalyticScene::Hemisphere, w, h, threads),
+                ),
+                (
+                    "plane",
+                    scene_planes_vis(AnalyticScene::Plane, w, h, threads),
+                ),
+                ("ramp", scene_planes_vis(AnalyticScene::Ramp, w, h, threads)),
+                (
+                    "groove",
+                    scene_planes_vis(AnalyticScene::Groove, w, h, threads),
+                ),
+                ("random codes", random_planes_vis(w, h, 0x77 + size as u64)),
+            ];
+            for (name, planes) in cases {
+                let (worst, at) = measure_fill(dev, &planes, w, h);
+                eprintln!(
+                    "{:?} Fill {name} {w} x {h}: L device against CPU {worst:.2e} (gate {L_BOUND:.0e}) at {at:?}",
+                    dev.mode
+                );
+                assert!(worst < L_BOUND, "{name} {w} x {h}: {worst} at {at:?}");
+                overall = overall.max(worst);
+            }
+        }
+    }
+    eprintln!("Fill L plane: the worst difference over everything is {overall:.2e}");
+}
+
+#[test]
+fn fills_law_is_exact_where_it_is_one_half_and_zero() {
+    let (w, h) = (40usize, 30usize);
+    let n = w * h;
+    // The wall square to the camera: N = (0, 0, 1). A light from the camera's axis is N . Lv = 1 (L = 1 for every Spread); one at
+    // right angles (elevation 0 is the picture's plane) is N . Lv = 0 (L = (1 + 2a) / (2 + 2a): a half at Spread 0).
+    let planes = vec![
+        vec![32768u16; n],
+        vec![32768u16; n],
+        vec![32768u16; n],
+        vec![0u16; n],
+    ];
+    for dev in gpus() {
+        let codes = planes.clone();
+        let got = dev
+            .gpu
+            .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+                let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+                let mut out = Vec::new();
+                for (el, spread) in [(90.0, 0.0), (90.0, 100.0), (0.0, 0.0), (-90.0, 0.0)] {
+                    let k = LightKernel::of(&map_of(&fill(0.0, el, spread, 0.0))).expect("kernel");
+                    out.push(light_plane_host(ctx, &raster, ROWS, &k)?[0]);
+                }
+                Ok(out)
+            })
+            .expect("GPU light map");
+        assert_eq!(got[0], 1.0, "facing the light, Spread 0");
+        assert_eq!(got[1], 1.0, "facing the light, Spread 100");
+        assert!((got[2] - 0.5).abs() < 1e-6, "at right angles: {}", got[2]);
+        assert_eq!(got[3], 0.0, "facing away, Spread 0");
+    }
+}
+
+#[test]
+fn v_does_not_move_with_the_light_and_directional_ignores_it() {
+    let (w, h) = (160usize, 121usize);
+    let planes = scene_planes_vis(AnalyticScene::Groove, w, h, 4);
+    for dev in gpus() {
+        let codes = planes.clone();
+        let (a, b, d_with, d_without) = dev
+            .gpu
+            .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+                let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+                let l = |light: Light, vis: Option<u32>| -> Result<Vec<f32>, ym_gpu::device::GpuError> {
+                    let k = LightKernel::of(&map_of(&light)).expect("kernel");
+                    light_plane_host_vis(ctx, &raster, ROWS, vis, &k)
+                };
+                // Spread 100 keeps the law at 0.5 or more, so the ratio of the occluded map to the plain one is `v` where there is
+                // no sky, for any direction.
+                let full = |az, el| -> Result<Vec<f32>, ym_gpu::device::GpuError> {
+                    let plain = l(fill(az, el, 100.0, 0.0), Some(4))?;
+                    let occluded = l(fill(az, el, 100.0, 100.0), Some(4))?;
+                    Ok(occluded
+                        .iter()
+                        .zip(&plain)
+                        .map(|(o, p)| if *p > 0.0 { o / p } else { -1.0 })
+                        .collect())
+                };
+                Ok((
+                    full(0.0, 0.0)?,
+                    full(250.0, 35.0)?,
+                    l(directional(315.0, 45.0, 20.0), Some(4))?,
+                    l(directional(315.0, 45.0, 20.0), None)?,
+                ))
+            })
+            .expect("GPU light map");
+        let mut checked = 0;
+        for i in 0..w * h {
+            if a[i] < 0.0 || b[i] < 0.0 {
+                continue;
+            }
+            let v = f64::from(planes[4][i]) / 65535.0;
+            assert!((f64::from(a[i]) - v).abs() < 2e-5, "pixel {i}: {} vs {v}", a[i]);
+            assert!((f64::from(b[i]) - v).abs() < 2e-5, "pixel {i}: {} vs {v}", b[i]);
+            checked += 1;
+        }
+        assert!(checked > w * h / 2, "{checked} pixels had light");
+        // The groove has crevices: v is below 1 somewhere.
+        assert!(planes[4].iter().any(|&c| c < 60000));
+        assert_bit_equal("Directional ignores v", &d_with, &d_without);
+    }
+}
+
+#[test]
+fn the_picture_after_a_fill_node_is_within_the_correctors_gate_of_the_cpu() {
+    let mut overall = 0.0f64;
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            continue;
+        }
+        for (i, size) in SIZES.into_iter().enumerate() {
+            let (w, h) = (size, size * 3 / 4 + 1);
+            let threads = [1, 3, 4][i];
+            let img = chains::camera_image(w, h, 0x4321 + size as u64);
+            for (name, scene) in [
+                ("hemisphere", AnalyticScene::Hemisphere),
+                ("plane", AnalyticScene::Plane),
+                ("groove", AnalyticScene::Groove),
+            ] {
+                let planes = scene_planes_vis(scene, w, h, threads);
+                for light in [
+                    fill(0.0, 0.0, 0.0, 0.0),
+                    fill(0.0, 0.0, 0.0, 60.0),
+                    fill(137.5, 45.0, 40.0, 60.0),
+                    fill(315.0, 90.0, 100.0, 100.0),
+                ] {
+                    let chain = chain_with(Some(&light), &busy(), None, Some(4), &planes, (w, h));
+                    let cpu = cpu_c10_threads(&chain, &img, &planes, threads);
+                    let device = device_c10(dev, &chain, &img, &planes, None);
+                    let (worst, beyond) = worst_logc4(&device, &cpu);
+                    eprintln!(
+                        "Fill {name} {w} x {h} on {threads} threads {light:?}: C10 device against CPU {worst:.2e} (gate {LOGC4_GATE:.0e}), beyond {beyond:.1e}"
+                    );
+                    assert!(worst < LOGC4_GATE, "{name} {w} x {h} {light:?}: {worst}");
+                    assert!(beyond < 1e-3, "{name} {w} x {h} {light:?}: {beyond}");
+                    overall = overall.max(worst);
+                }
+            }
+        }
+    }
+    eprintln!("Fill picture: the worst difference in LogC4 over everything is {overall:.2e}");
+}
+
+#[test]
+fn the_cpu_chain_is_the_same_bits_on_any_thread_count_with_a_fill_node() {
+    let (w, h) = (97usize, 73usize);
+    let planes = scene_planes_vis(AnalyticScene::Groove, w, h, 1);
+    let img = chains::camera_image(w, h, 0x31);
+    let chain = chain_with(
+        Some(&fill(0.0, 0.0, 20.0, 60.0)),
+        &busy(),
+        None,
+        Some(4),
+        &planes,
+        (w, h),
+    );
+    let one = cpu_c10_threads(&chain, &img, &planes, 1);
+    for t in [3, 4] {
+        assert_bit_equal(
+            "the CPU chain on more threads",
+            &cpu_c10_threads(&chain, &img, &planes, t),
+            &one,
+        );
     }
 }

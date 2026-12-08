@@ -1236,6 +1236,8 @@ struct RelightPlan {
     plane: u32,
     /// The surface planes among the raster planes.
     rows: SurfaceRows,
+    /// The raster row of Fill's `v`, when the node has one.
+    vis: Option<u32>,
     light: LightKernel,
 }
 
@@ -1282,6 +1284,7 @@ impl NodePlan {
                 pass: 0,
                 plane: relight_base + relights.len() as u32,
                 rows: SurfaceRows { nx, ny, rho, sky },
+                vis: r.vis.map(|row| row as u32),
                 light,
             });
         }
@@ -2155,6 +2158,7 @@ impl PreparedChain {
                     light: p.light,
                     window: (width, rows),
                     plane: p.plane,
+                    vis: p.vis,
                 },
                 scratch,
             )?;

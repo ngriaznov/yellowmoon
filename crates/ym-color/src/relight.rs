@@ -271,10 +271,20 @@ pub enum KernelLight {
         /// `w`.
         w: f64,
     },
+    /// A Fill light: the unit vector to the light, the wrap `w = 1 + 2a` (`a` the Spread as a fraction; Fill's law is Directional's
+    /// wrapped Lambert with this wrap) and the Occlusion `o` as a fraction.
+    Fill {
+        /// `Lv`.
+        lv: [f64; 3],
+        /// `w = 1 + 2a`.
+        w: f64,
+        /// `o`.
+        o: f64,
+    },
 }
 
 impl LightMap {
-    /// The light's numbers for a kernel, or the light's type name (`"Point"`, `"Spot"`, `"Fill"`) when no kernel has it yet.
+    /// The light's numbers for a kernel, or the light's type name (`"Point"`, `"Spot"`) when no kernel has it yet.
     ///
     /// # Errors
     ///
@@ -284,7 +294,11 @@ impl LightMap {
             Kind::Directional { lv, w } => Ok(KernelLight::Directional { lv, w }),
             Kind::Point { .. } => Err("Point"),
             Kind::Spot { .. } => Err("Spot"),
-            Kind::Fill { .. } => Err("Fill"),
+            Kind::Fill { lv, a, o } => Ok(KernelLight::Fill {
+                lv,
+                w: 1.0 + 2.0 * a,
+                o,
+            }),
         }
     }
 
