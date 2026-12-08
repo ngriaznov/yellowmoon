@@ -41,5 +41,5 @@ The Before view, hover states of the handles, a handle with keyboard focus on th
 1. **Two neighbouring tabs in one colour.** Relight and Light are both in the Light tab's colour (`docs/36` §2.8), and the names are nearly the same. `09b` shows it. Alternatives: Relight in its own colour, or a different name for the first tab ("Source", "Light source").
 2. **Is the one line enough?** "Strength and colour are in the Light and Colour tabs." as a note, or the same words with Light and Colour as two links that open the tabs.
 3. **The 98 % clip** (finding 12): keep, or take the top rank to 99.8 % and test it on RL-02's photographs.
-4. **The pool recipe and the Reach default** (finding 12).
+4. **The pool recipe and the Reach default** (finding 13).
 5. **Whether a new node should light the whole photo or only a person** when a People row is easy to add: the drawings show both (`01`, `04`).
