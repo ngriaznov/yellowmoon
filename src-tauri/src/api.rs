@@ -44,8 +44,9 @@ use crate::wire::{
     PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo,
-    ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
+    SourceRecognition, SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode,
+    UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect, VisionState,
+    WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -118,6 +119,9 @@ pub struct AppConfig {
     /// The scene model (`docs/35` section 6.2): `None` in the app, which finds it in the data folder
     /// (`ym_core::pipeline::SceneModel::probe`); the tests give a fake one so that no weights are needed.
     pub scene: Option<Arc<ym_core::pipeline::SceneModel>>,
+    /// The surface model (`docs/36` section 3.2): `None` in the app, which finds it in the data folder
+    /// (`models/normal`, `ym_core::pipeline::SurfaceEngine::probe`); the tests give a fake one so that no weights are needed.
+    pub surface: Option<Arc<ym_core::pipeline::SurfaceEngine>>,
     /// Where the memory-pressure poll reads the level (`docs/26` H-14): the app gives this computer's
     /// (`ym_core::memory::system_pressure_source`, the macOS `sysctl`; always normal elsewhere); the tests give none (no poll
     /// thread) or a source of their own.
@@ -169,6 +173,7 @@ impl AppConfig {
             vision: Some(ym_apple::system_vision()),
             depth: None,
             scene: None,
+            surface: None,
             pressure: Some(ym_core::memory::system_pressure_source()),
         })
     }
@@ -368,6 +373,7 @@ impl AppApi {
         options.render.vision = config.vision.clone().map(ym_core::vision::VisionMasks::new);
         options.render.depth_model = config.depth.clone();
         options.render.scene_model = config.scene.clone();
+        options.render.surface_model = config.surface.clone();
         if let Some(threads) = config.decode_threads {
             options.decode_threads = threads;
         }
@@ -456,6 +462,37 @@ impl AppApi {
                         emitter.emit(AppEvent::DepthState(DepthState {
                             photo_id: PhotoId(id.0),
                             failed,
+                        }));
+                        shared.estimates_changed(id);
+                    }
+                }));
+        }
+        {
+            // The worker that makes the surface of the photo being looked at (`docs/36` section 3.7): while it runs the viewport is
+            // busy and finding (the Relight nodes' heads say "Finding surfaces…"); when it ends the photo is drawn again with the
+            // light, and the page learns whether the surface failed (`surface_state`).
+            let emitter = Arc::clone(&emitter);
+            let shared = Arc::clone(&shared);
+            core.renderer
+                .set_surface_listener(Arc::new(move |id, phase| match phase {
+                    ym_core::pipeline::SurfacePhase::Started => {
+                        shared.masks_finding(true);
+                        emitter.emit(AppEvent::SurfaceState(SurfaceState {
+                            photo_id: PhotoId(id.0),
+                            phase: SurfacePhase::Finding,
+                            message: None,
+                        }));
+                    }
+                    ym_core::pipeline::SurfacePhase::Finished { failed } => {
+                        shared.masks_finding(false);
+                        emitter.emit(AppEvent::SurfaceState(SurfaceState {
+                            photo_id: PhotoId(id.0),
+                            phase: if failed.is_some() {
+                                SurfacePhase::Failed
+                            } else {
+                                SurfacePhase::Ready
+                            },
+                            message: failed,
                         }));
                         shared.estimates_changed(id);
                     }
@@ -1446,6 +1483,20 @@ impl AppApi {
     pub fn retry_depth(&self, photo: PhotoId) -> Result<(), AppError> {
         self.core
             .retry_depth(core_id(photo))
+            .map_err(AppError::from)
+    }
+
+    /// `retry_surface(photo_id)` (`docs/36` section 3.7, "Try again"): starts the surface of a photo again after it failed. It
+    /// returns at once: the worker runs in the background, the viewport is busy and finding meanwhile, and `surface_state` says how
+    /// it ended. Nothing is changed in the photo's settings. Nothing happens for a photo whose surface did not fail, one that is
+    /// not the photo being looked at and a copy of Yellowmoon with no surface model.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] with the scope of the photo's errors for a photo that is unknown or not developed yet.
+    pub fn retry_surface(&self, photo: PhotoId) -> Result<(), AppError> {
+        self.core
+            .retry_surface(core_id(photo))
             .map_err(AppError::from)
     }
 
@@ -2558,6 +2609,7 @@ impl AppApi {
             version: ym_core::version::app_version().to_owned(),
             pipeline_version: ym_core::version::PIPELINE_VERSION.to_owned(),
             os: std::env::consts::OS.to_owned(),
+            surface_model: self.core.renderer.surface_available(),
         }
     }
 

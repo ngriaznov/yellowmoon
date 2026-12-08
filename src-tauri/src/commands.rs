@@ -518,6 +518,14 @@ pub async fn focus_plane(
     run(&state, move |api| api.focus_plane(photo_id)).await
 }
 
+/// `retry_surface(photo_id)` (`docs/36` section 3.7, "Try again"): starts the surface of a photo again after it failed. It
+/// returns at once; `surface_state` says how the worker ended. It changes no settings.
+#[tauri::command]
+#[specta::specta]
+pub async fn retry_surface(state: State<'_, AppState>, photo_id: PhotoId) -> Result<(), AppError> {
+    run(&state, move |api| api.retry_surface(photo_id)).await
+}
+
 /// `retry_depth(photo_id)` (`docs/23` section 4.8, "Try again"): starts the depth map of a photo again after it failed. It
 /// returns at once; `depth_state` says how the worker ended. It changes no settings.
 #[tauri::command]
@@ -1284,6 +1292,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             sample_depth,
             focus_plane,
             retry_depth,
+            retry_surface,
             face_state,
             face_crop,
             reference_choose_file,
@@ -1367,6 +1376,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             wire::ObjectState,
             wire::VisionState,
             wire::DepthState,
+            wire::SurfaceState,
             wire::FaceState,
             wire::GradeProgress,
             wire::GradeRoundEvent,
@@ -1413,6 +1423,7 @@ mod tests {
                 sample_depth,
                 focus_plane,
                 retry_depth,
+                retry_surface,
                 face_state,
                 export_busy,
                 node_thumbnails,

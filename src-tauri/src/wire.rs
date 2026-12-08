@@ -4353,6 +4353,34 @@ pub struct DepthState {
     pub failed: Option<String>,
 }
 
+/// Where the surface of a photo is (`docs/36` section 3.7): `finding` while the worker makes it, `ready`, or `failed` with the
+/// plain sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfacePhase {
+    /// The worker is making the surface.
+    Finding,
+    /// The surface is made.
+    Ready,
+    /// Making it failed.
+    Failed,
+}
+
+/// `surface_state { photo_id, phase, message }` (addition): the core's surface worker for a photo started (`finding`) or ended
+/// (`ready`, or `failed` with the sentence "The surface can't be made: ..."; `docs/36` section 3.7). While the worker runs the
+/// viewport is `viewport_busy { busy: true, finding: true }`; when it ends the photo is drawn again with the light, and the head of
+/// each Relight node of the photo says "Finding surfaces..." or "Can't be made". "Try again" is `retry_surface`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "surface_state")]
+pub struct SurfaceState {
+    /// The photo.
+    pub photo_id: PhotoId,
+    /// Where the surface is.
+    pub phase: SurfacePhase,
+    /// The plain sentence of the failure (`failed`); null otherwise.
+    pub message: Option<String>,
+}
+
 /// One face of a photo as the Face Refinement node's panel lists it (`docs/27` section 10, S-11b): its number (1 for the leftmost,
 /// up to 32) and its box in the oriented photo frame, the picture as it is shown (crop and turn applied), as shares of the frame's
 /// width and height.
@@ -4973,6 +5001,9 @@ pub struct AppInfo {
     /// The operating system, as Rust names it (`std::env::consts::OS`): "macos", "windows" or
     /// "linux". Preferences words a few sentences differently on Windows (`docs/22` section 12.3).
     pub os: String,
+    /// Whether this copy of Yellowmoon has the surface model (`docs/36` section 3.7). Without it Add node's Relight item is off
+    /// ("Relight needs the surface model. Reinstall the app.").
+    pub surface_model: bool,
 }
 
 /// What `open_dialog` offers.

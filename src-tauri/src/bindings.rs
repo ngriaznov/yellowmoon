@@ -90,6 +90,7 @@ mod tests {
             "object_state",
             "vision_state",
             "depth_state",
+            "surface_state",
             "face_state",
             "grade_progress",
             "grade_round",

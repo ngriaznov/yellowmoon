@@ -164,6 +164,24 @@ impl Harness {
             None,
             true,
             None,
+            None,
+        )
+    }
+
+    /// An app whose Relight nodes get their surface from `engine` (`docs/36` section 3.2: a `SurfaceEngine::fake`); the other
+    /// harnesses find the surface model in the data folder, which holds none in the repository.
+    pub(crate) fn with_surface(engine: Arc<ym_core::pipeline::SurfaceEngine>) -> Self {
+        Self::build_with_gpu(
+            WatchConfig::default(),
+            ProviderAdvisors::default(),
+            None,
+            None,
+            None,
+            FrameStore::new(),
+            None,
+            false,
+            None,
+            Some(engine),
         )
     }
 
@@ -211,6 +229,7 @@ impl Harness {
             pressure,
             false,
             None,
+            None,
         )
     }
 
@@ -225,6 +244,7 @@ impl Harness {
         pressure: Option<ym_core::memory::PressureSource>,
         gpu: bool,
         scene: Option<Arc<ym_core::pipeline::SceneModel>>,
+        surface: Option<Arc<ym_core::pipeline::SurfaceEngine>>,
     ) -> Self {
         let photos = tempfile::tempdir().expect("photos");
         let app_root = tempfile::tempdir().expect("app root");
@@ -253,6 +273,7 @@ impl Harness {
             vision,
             depth,
             scene,
+            surface,
             pressure,
         };
         // Only the folders of the test: `CliLink::new` also names the real `/usr/local/bin` and
