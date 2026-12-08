@@ -184,6 +184,7 @@ def manifest(full: bool = True) -> dict:
     entries.extend(lens_blur_entries(entries))
     entries.extend(mask_intersect_entries(entries))
     entries.extend(agent_grade_entries(entries))
+    entries.extend(relight_entries(entries))
     return {"entries": entries}
 
 
@@ -408,6 +409,41 @@ def mask_intersect_entries(entries: list[dict]) -> list[dict]:
     entry["group"] = "node-mask-intersect"
     entry["settings"] = {"nodes": {"items": [node], "links": links}}
     return [entry]
+
+
+# The golden entries with a Directional Relight node on (RL-08, docs/36 section 15): the same ARW file as the entry of ``UNIFORM_BASE``
+# under settings that add one Relight node after Main (Directional at azimuth 300, elevation 40, Softness 25, an exposure trim of
+# +1 EV), with the surface an analytic scene (``YELLOWMOON_TEST_SURFACE``, the weights are not needed): a hemisphere and a plane.
+# New entries, so no existing hash moves; `expected.json` pins their pictures from the pipeline version that has the device route.
+RELIGHT_SCENES = (("hemisphere", "Hemisphere"), ("plane", "Plane"))
+
+
+def relight_entries(entries: list[dict]) -> list[dict]:
+    """The golden entries with a Directional Relight node on, one per analytic surface. No sidecar (a node moves the picture
+    from the scene's truth on purpose). ``env`` names the surface for the renderer."""
+    base = next(e for e in entries if e["id"] == f"synthetic/{UNIFORM_BASE}__lossless-l")
+    links = [
+        {"from": {"node": "input", "port": "picture"}, "to": {"node": 1, "port": "picture"}},
+        {"from": {"node": 1, "port": "picture"}, "to": {"node": 2, "port": "picture"}},
+        {"from": {"node": 2, "port": "picture"}, "to": {"node": "output", "port": "picture"}},
+    ]
+    out = []
+    for key, name in RELIGHT_SCENES:
+        node = {
+            "id": 2,
+            "kind": "relight",
+            "name": name,
+            "pos": [1, 0],
+            "trim": {"exposure_ev": 1.0},
+            "light": {"type": "directional", "softness": 25, "directional": {"azimuth_deg": 300, "elevation_deg": 40}},
+        }
+        entry = {k: v for k, v in base.items() if k != "sidecar"}
+        entry["id"] = f"synthetic/node-relight-{key}__{UNIFORM_BASE}__lossless-l"
+        entry["group"] = "node-relight"
+        entry["env"] = {"YELLOWMOON_TEST_SURFACE": key}
+        entry["settings"] = {"nodes": {"items": [node], "links": links}}
+        out.append(entry)
+    return out
 
 
 # The golden entry with a Reference Grade container (AG-04, docs/35 section 3.1): the same ARW file as the entry of ``UNIFORM_BASE``

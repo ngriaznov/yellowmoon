@@ -410,6 +410,18 @@
       "height": 832,
       "pipeline_version": "0.14.0"
     },
+    "synthetic/node-relight-hemisphere__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
+      "pixels_sha256": "eeb930e694cc242dc21f8066b6fa441edc8576e6f715f42ae5a5540bfad330fe",
+      "width": 1248,
+      "height": 832,
+      "pipeline_version": "0.18.1"
+    },
+    "synthetic/node-relight-plane__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
+      "pixels_sha256": "42fc05199e3047383099aa586e21d5dbc1f67a262733bee1dc42a73aeb662738",
+      "width": 1248,
+      "height": 832,
+      "pipeline_version": "0.18.1"
+    },
     "synthetic/node-uniform-graded__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "e8e0671e6d5ea0321461ba19f339db3443556925e1c9ac22e13a4a018f398411",
       "width": 1248,
@@ -644,6 +656,13 @@
       "note": "new pictures",
       "changed": 0,
       "added": 1,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.18.1",
+      "note": "new pictures",
+      "changed": 0,
+      "added": 2,
       "max_delta_e_2000": 0.0
     }
   ]

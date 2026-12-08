@@ -17,6 +17,7 @@
 //! Intelligence can look at photos the app's setting would otherwise let Apple's model change the Auto values, and
 //! the golden pictures are Yellowmoon's own Auto, the same on every machine.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -334,7 +335,15 @@ impl YmBinary {
         out_dir: &Path,
         work: &Path,
     ) -> Result<Rendered> {
-        self.render_on(Device::Cpu, input, settings, output, out_dir, work)
+        self.render_on(
+            Device::Cpu,
+            input,
+            settings,
+            &BTreeMap::new(),
+            output,
+            out_dir,
+            work,
+        )
     }
 
     /// [`render`](Self::render) on the CPU reference or, strictly, on the graphics device.
@@ -348,6 +357,7 @@ impl YmBinary {
         device: Device,
         input: &Path,
         settings: &Value,
+        env: &BTreeMap<String, String>,
         output: Output,
         out_dir: &Path,
         work: &Path,
@@ -375,6 +385,7 @@ impl YmBinary {
             .env("YELLOWMOON_HOME", &home)
             .env("YELLOWMOON_GPU", device.env())
             .stdin(Stdio::null());
+        cmd.envs(env);
         if let Some(data) = &self.data {
             cmd.env("YELLOWMOON_DATA", data);
         }

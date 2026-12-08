@@ -792,6 +792,7 @@ fn run_device_check(a: DeviceCheckArgs) -> Result<ExitCode> {
                 file: f.to_string_lossy().into_owned(),
                 sidecar: None,
                 settings: serde_json::json!({}),
+                env: Default::default(),
                 variant: None,
                 light: None,
                 body: None,
