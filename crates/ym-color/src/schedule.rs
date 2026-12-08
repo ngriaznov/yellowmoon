@@ -75,6 +75,11 @@ pub enum StepKind {
     /// A Blur node that does something (`docs/33` section 3.8): spatial, like a Film node, with a reach from its settings. It
     /// reads the picture it takes in and its mask over the area it makes grown by that reach.
     Blur,
+    /// A Relight node that does something (`docs/36` section 7): a corrector's colour step whose mask plane is the key
+    /// `kappa = m L`. It is per pixel in the picture (reach 0) and reads the surface planes, which the raster pass makes
+    /// over the area it is asked for grown by their halo (the guided filter's, `reach_px` here), so it declares itself as a
+    /// step that makes planes, like a raster mask row.
+    Relight,
     /// A Parallel mixer: per pixel, reads the pictures of its inputs and its base.
     Parallel,
     /// A Layer mixer: per pixel, reads the pictures of its inputs and the keys of the nodes that feed them.
@@ -88,11 +93,12 @@ pub enum StepKind {
 impl StepKind {
     /// Every step kind. A `match`-checked list: [`StepKind::declared`] does not compile when a kind is missing, and the
     /// unit test below checks this list against it.
-    pub const ALL: [StepKind; 8] = [
+    pub const ALL: [StepKind; 9] = [
         StepKind::Corrector,
         StepKind::ColorUniform,
         StepKind::Film,
         StepKind::Blur,
+        StepKind::Relight,
         StepKind::Parallel,
         StepKind::Layer,
         StepKind::Splitter,
@@ -120,6 +126,19 @@ impl StepKind {
                 reads: Reads {
                     pictures: true,
                     ..Reads::default()
+                },
+            },
+            // Per pixel in the picture; the surface planes it reads are made from the photo (the resample and the guide) and
+            // refined by the guided filter, whose halo is its reach (`docs/36` sections 4.6 and 7).
+            Self::Relight => Declared {
+                footprint: Footprint::Spatial {
+                    reach_px,
+                    produces: Produces::Plane,
+                },
+                reads: Reads {
+                    source: true,
+                    planes: true,
+                    pictures: true,
                 },
             },
             Self::Film | Self::Blur => Declared {

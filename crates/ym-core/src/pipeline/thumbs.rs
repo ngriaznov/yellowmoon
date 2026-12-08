@@ -61,6 +61,7 @@ use super::frame::{
 use super::geometry::Affine;
 use super::graph::{ComputeDevice, Job, RenderOptions, Renderer, face_source};
 use super::object::{OBJECT_PICTURE_PX, object_source};
+use super::surface::{normalise_median, surface_source};
 use super::viewport::{MaskView, ViewportState};
 use crate::apple_auto::{AdvisorPicture, PICTURE_LONG_EDGE_PX};
 use crate::reference::{ReferenceError, ReferencePicture, SCENE_LONG_EDGE_PX};
@@ -704,6 +705,28 @@ impl Renderer {
         picture
     }
 
+    /// The picture the surface network reads (`docs/36` section 3.2, [`surface_source`]): the photo frame, the Input's colour with its
+    /// exposure at 0 EV, the Neutral look, at [`OBJECT_PICTURE_PX`] on the long edge, sRGB, 8 bits, scaled so that its median luma is
+    /// mid-grey. Made on the CPU reference path by the renderer of its own that has no device, so the surface and the exports made
+    /// from it are the same bytes on every machine. Never shared with the Object, Vision or Depth workers' picture: it is made
+    /// from another source.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError`] for unusable data or a cancelled job.
+    pub(crate) fn surface_picture_made(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+    ) -> Result<AdvisorPicture, RenderError> {
+        let reference = self.object_reference()?;
+        let picture = reference.whole_picture(&surface_source(src), OBJECT_PICTURE_PX, cancel);
+        reference.forget(src.id);
+        let mut picture = picture?;
+        normalise_median(&mut picture.rgb);
+        Ok(picture)
+    }
+
     /// [`Renderer::object_picture_made`], kept: `hash` names the picture (the FNV-1a of [`Renderer::object_key`], which equal
     /// pictures share) and the latest one is kept, so a photo with Object rows and Subject or People rows makes it once for
     /// its two workers (the second waits for the first and takes its picture), and an export takes the viewer's.
@@ -1088,8 +1111,9 @@ impl Renderer {
             self.object_leave(old);
             // So does the worker of the Subject and People masks.
             self.vision_leave(old);
-            // And the depth worker.
+            // And the depth worker, and the surface worker.
             self.depth_leave(old);
+            self.surface_leave(old);
             // And the face worker.
             self.faces_leave(old);
             // And the scene worker.

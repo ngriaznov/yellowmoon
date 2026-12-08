@@ -44,7 +44,9 @@ use std::sync::Arc;
 
 use super::dng_inverse::DngDisplayInverse;
 use super::mix::{self, JoinParams, Source};
-use super::node::{FilmStep, MainStages, NodeParams, NodeSet, PreparedNode, key_blend};
+use super::node::{
+    FilmStep, MainStages, NodeParams, NodeSet, PreparedNode, RelightStep, key_blend,
+};
 use super::transform::PreparedDisplay;
 use super::trim::Trim;
 use super::{DisplayError, OutputTarget};
@@ -63,6 +65,7 @@ use crate::plan::{
     JoinKind, JoinStep, KeyRef, PLAN_INPUTS, PLAN_KEYS, PLAN_REGISTERS, PictureOut, PictureRef,
     PlanResult, Step,
 };
+use crate::relight_surface::{decode_rho, normal_of};
 use crate::tone::{PreparedTone, ToneParams};
 use crate::warp::WarpParams;
 
@@ -171,6 +174,12 @@ pub struct ChainParams {
     /// Combiner needs no entry, and a mixer with none is a Parallel or Layer at its defaults (not bypassed, Normal,
     /// opacity 0 - set it). Empty for a photo without a mixer, which then runs exactly as it did.
     pub joins: BTreeMap<u32, JoinParams>,
+    /// The Relight nodes of the plan (`docs/36`), by id. Each has its [`NodeParams`] in [`NodeSet::others`] (its trims, grade,
+    /// colour warp, curves and masks); the chain works the light map out at the pixel from the surface planes at the rows the
+    /// step names, and the node's own steps go through the key `m L`. A node that is not here (not built, bypassed, at its
+    /// identity, or its surface not made yet) passes its picture through. Empty for a photo without a Relight node, which
+    /// then runs exactly as it did.
+    pub relights: BTreeMap<u32, RelightStep>,
 }
 
 impl ChainParams {
@@ -215,6 +224,7 @@ impl ChainParams {
             rasters: RasterSet::default(),
             films: BTreeMap::new(),
             joins: BTreeMap::new(),
+            relights: BTreeMap::new(),
         }
     }
 }
@@ -318,6 +328,8 @@ pub struct ColorChain {
     films: BTreeMap<u32, FilmStep>,
     /// The mixers the plan runs.
     joins: BTreeMap<u32, JoinParams>,
+    /// The Relight nodes the plan runs that do something, each with its light ready to read at pixels.
+    relights: BTreeMap<u32, RelightStep>,
     /// How many buffers a pixel's plan uses (zero for a plan of one pass).
     buffers: usize,
     look: LookStage,
@@ -425,6 +437,17 @@ impl ColorChain {
                 Ok((*step, node))
             })
             .collect::<Result<Vec<_>, DisplayError>>()?;
+        // A Relight node that does something: the plan runs it and its corrector steps are not all at their identity.
+        let relights = params
+            .relights
+            .iter()
+            .filter(|(id, _)| {
+                steps
+                    .iter()
+                    .any(|(st, node)| st.node == **id && !node.skips())
+            })
+            .map(|(id, r)| (*id, r.clone()))
+            .collect();
         Ok(Self {
             params: params.clone(),
             matrix: params.matrix,
@@ -442,6 +465,7 @@ impl ColorChain {
                 .filter(|(id, _)| plan.steps().any(|s| s.node == **id))
                 .map(|(id, j)| (*id, *j))
                 .collect(),
+            relights,
             buffers: plan.buffers.len(),
             look,
             display: PreparedDisplay::new(params.output),
@@ -636,7 +660,18 @@ impl ColorChain {
             } else {
                 None
             };
-            let (out, m, graded) = if let Some(film) = self.films.get(&step.node) {
+            let (out, m, graded) = if let Some(relight) = self.relights.get(&step.node) {
+                // A Relight node (`docs/36` section 4.1): the corrector's own steps through the key `kappa = m L`. The light
+                // map is worked out only where the mask is above 0 and only when something reads the result.
+                let made = node.apply(v_in, linear, stages).0;
+                let m = node.mask(key, v_in, linear, at);
+                let kappa = if m == 0.0 {
+                    0.0
+                } else {
+                    crate::relight::key(m, Self::relight_light(relight, at))
+                };
+                (key_blend(v_in, LogC4(made), kappa).0, m, made)
+            } else if let Some(film) = self.films.get(&step.node) {
                 let need_mask = node.masks().blends(key.is_some()) || step.key_out.is_some();
                 Self::run_film(*film, node, v_in, linear, (key, need_mask), at, step.node)
             } else {
@@ -814,6 +849,32 @@ impl ColorChain {
         }
     }
 
+    /// The light map `L` of a Relight node at a pixel (`docs/36` section 4.2), from the surface planes the render made: the codes
+    /// are read back from the planes' values (`code / 65535`, exactly), the normal and the place are the oracle's
+    /// ([`crate::relight_surface`]) and the pixel's place is its photo-frame position in long edges from the frame's centre.
+    /// A pixel with no planes (outside the photo, or a render with none) has no light.
+    fn relight_light(step: &RelightStep, at: PixelAt<'_>) -> f64 {
+        let Some(spot) = at else { return 0.0 };
+        let Some(raster) = spot.raster else {
+            return 0.0;
+        };
+        let code = |row: usize| -> u16 {
+            (raster.planes.value(row, raster.x, raster.y) * crate::mask_raster::PLANE_ONE).round()
+                as u16
+        };
+        let [r_nx, r_ny, r_rho, r_sky] = step.rows;
+        let n = normal_of(code(r_nx), code(r_ny));
+        let rho = decode_rho(code(r_rho));
+        let sky = f64::from(code(r_sky)) / crate::mask_raster::PLANE_ONE;
+        let vis = step
+            .vis
+            .map(|row| f64::from(code(row)) / crate::mask_raster::PLANE_ONE);
+        let a = (spot.pos[0] - 0.5) * spot.frame.aspect[0];
+        let b = (spot.pos[1] - 0.5) * spot.frame.aspect[1];
+        let p = [rho * a, rho * b, -rho * step.f_tilde];
+        step.map.at(n, p, sky, vis)
+    }
+
     /// A Film node on one pixel (`docs/24` section 2.6): `out = in + m (film - in)` in LogC4, with `film` the
     /// picture the render made for the node at this pixel and `m` the node's mask times its Strength. Returns the
     /// picture, `m` (the key output; it does not depend on Bypass) and the graded value (the film picture before the
@@ -902,6 +963,9 @@ impl ColorChain {
                 .declared(0),
                 (None, Some(reach)) if is_blur => StepKind::Blur.declared(reach),
                 (None, Some(reach)) => StepKind::Film.declared(reach),
+                (None, None) if self.relights.contains_key(&step.node) => {
+                    StepKind::Relight.declared(raster_reach)
+                }
                 (None, None) if node.is_uniform() => StepKind::ColorUniform.declared(0),
                 (None, None) => StepKind::Corrector.declared(0),
             });
@@ -981,6 +1045,13 @@ impl ColorChain {
         self.films.values().any(|f| f.blur && !f.bypass)
     }
 
+    /// Whether the plan runs a Relight node that does something (`docs/36` section 7): the chain reads its surface planes (raster
+    /// rows) and works the light map out per pixel. The device refuses such a plan until its kernel exists (RL-08).
+    #[must_use]
+    pub fn has_relight(&self) -> bool {
+        !self.relights.is_empty()
+    }
+
     fn stages(&self, camera_rgb: Vec3, at: PixelAt<'_>) -> Staged {
         let c6 = self.c1_to_c6(camera_rgb);
         let c7 = self.tone.apply_rgb(c6);
@@ -1016,7 +1087,9 @@ impl ColorChain {
     /// render then needs the photo-frame position of every pixel ([`Frame::with_photo`](super::Frame::with_photo)).
     #[must_use]
     pub fn uses_photo_position(&self) -> bool {
-        self.has_films() || self.steps.iter().any(|(_, n)| n.masks().needs_position())
+        self.has_films()
+            || self.has_relight()
+            || self.steps.iter().any(|(_, n)| n.masks().needs_position())
     }
 
     /// Whether any mask row of the plan's nodes reads a raster plane that exists: the render then makes the planes of
@@ -1025,7 +1098,8 @@ impl ColorChain {
     pub fn uses_rasters(&self) -> bool {
         // A raster row with no plane (a Background row before its map exists, an Object row with no point) is
         // in the nodes but not in the set: it selects nothing, and a chain with only such rows has no planes to make.
-        !self.params.rasters.is_empty() && self.steps.iter().any(|(_, n)| n.masks().needs_rasters())
+        !self.params.rasters.is_empty()
+            && (self.has_relight() || self.steps.iter().any(|(_, n)| n.masks().needs_rasters()))
     }
 
     /// Whether the render makes planes of any kind before the colour pass: raster rows.

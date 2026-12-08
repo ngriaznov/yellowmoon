@@ -35,7 +35,7 @@ use ym_color::consts::Vec3;
 use ym_color::curve::{Curve, CurveSet};
 use ym_color::display::{
     BeforePoint, ChainParams, ColorChain, FilmStep, JoinParams, LookSetting, MainNode, NodeParams,
-    NodeSet, OutputTarget, Trim, UniformStep,
+    NodeSet, OutputTarget, RelightStep, Trim, UniformStep,
 };
 use ym_color::grade::{ColorBalance, GradeParams};
 use ym_color::look::LookTransform;
@@ -807,6 +807,82 @@ pub fn uses_depth(s: &DevelopSettings, stop: Stop) -> bool {
     })
 }
 
+/// The Relight nodes of the plan that ends at `stop` that do something (`docs/36` section 4.4: not bypassed, and the trim or the
+/// grade not at its identity), in the plan's order. The node a mask view ends at is not one: the view stops at its `m`, which
+/// needs no light. The render then needs the photo's surface.
+#[must_use]
+pub fn live_relight_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
+    // The container nodes are inlined first: a plan is made of the nodes inside them (`docs/35` section 3.1).
+    let s = &*s.inlined();
+    let Ok(plan) = node_plan(&s.nodes, stop) else {
+        return Vec::new();
+    };
+    plan.node_ids()
+        .into_iter()
+        .filter(|&id| stop != Stop::Mask(id))
+        .filter(|&id| s.nodes.relight(id).is_some_and(|r| !r.is_inert()))
+        .collect()
+}
+
+/// Whether the plan that ends at `stop` has a Relight node that does something: the render then needs the photo's surface
+/// ([`ObjectPlanes::surface`]), made once per photo by the surface worker.
+#[must_use]
+pub fn uses_surface(s: &DevelopSettings, stop: Stop) -> bool {
+    !live_relight_nodes(s, stop).is_empty()
+}
+
+/// Whether the photo wants its surface made in the background (`docs/36` section 3.7): it has a Relight node that is not
+/// bypassed anywhere in its graph, in a node the Output needs or not, whose trim or grade is not at its identity; or, with
+/// `shown`, any Relight node that is not bypassed. `shown` is for RL-17's Show surface map and Show light, which need the surface
+/// of a node that does nothing yet. The core starts the surface worker for the photo being looked at when this is true, and the
+/// node's head says "Finding surfaces…" while it runs.
+#[must_use]
+pub fn surface_wanted(s: &DevelopSettings, shown: bool) -> bool {
+    let s = &*s.inlined();
+    s.nodes.numbered().into_iter().any(|(id, kind)| {
+        kind == NodeKind::Relight
+            && s.nodes
+                .relight(id)
+                .is_some_and(|r| !r.bypass && (shown || !r.is_inert()))
+    })
+}
+
+/// The oracle's light of a Relight node's `light` group (`docs/36` section 2.2): Softness is the group's, shared by Directional,
+/// Point and Spot.
+fn light_of(l: &crate::settings::RelightLight) -> ym_color::relight::Light {
+    use crate::settings::LightType;
+    use ym_color::relight::{Directional, Fill, Light, Point, Spot};
+    match l.light_type {
+        LightType::Directional => Light::Directional(Directional {
+            azimuth_deg: l.directional.azimuth_deg,
+            elevation_deg: l.directional.elevation_deg,
+            softness: l.softness,
+        }),
+        LightType::Point => Light::Point(Point {
+            position: l.point.position,
+            height: l.point.height,
+            reach: l.point.reach,
+            softness: l.softness,
+        }),
+        LightType::Spot => Light::Spot(Spot {
+            position: l.spot.position,
+            target: l.spot.target,
+            height: l.spot.height,
+            reach: l.spot.reach,
+            beam_deg: l.spot.beam_deg,
+            beam_edge: l.spot.beam_edge,
+            softness: l.softness,
+        }),
+        LightType::Fill => Light::Fill(Fill {
+            azimuth_deg: l.fill.azimuth_deg,
+            elevation_deg: l.fill.elevation_deg,
+            spread: l.fill.spread,
+            occlusion: l.fill.occlusion,
+            radius: l.fill.radius,
+        }),
+    }
+}
+
 /// The Face Refinement nodes of the plan that ends at `stop` that do something (not bypassed, and some tool of some face above
 /// 0, [`FaceRefinementNode::is_inert`](crate::settings::FaceRefinementNode::is_inert)), in the plan's order. The render then
 /// needs the photo's faces.
@@ -922,11 +998,33 @@ pub fn unmakeable_mask_with(s: &DevelopSettings, support: MaskSupport) -> Option
             planes += usize::from(makes_raster(&row.shape));
         }
     }
+    planes += relight_plane_count(s);
     (planes > MAX_RASTER_PLANES).then(|| {
         format!(
             "This photo has more than {MAX_RASTER_PLANES} masks that are drawn or found. Remove some of them."
         )
     })
+}
+
+/// How many raster planes the Relight nodes of the Output's plan take (`docs/36` sections 3.6 and 15): the surface's `nx`, `ny`,
+/// `rho` and sky once for all the nodes, and one visibility plane `v` for each distinct Radius a Fill with Occlusion above 0 asks
+/// for. At most 5 for a node that is alone, and the planes are shared, so the count grows by 1 for each Radius.
+fn relight_plane_count(s: &DevelopSettings) -> usize {
+    let live = live_relight_nodes(s, Stop::Output);
+    if live.is_empty() {
+        return 0;
+    }
+    let mut radii: Vec<u64> = live
+        .iter()
+        .filter_map(|&id| s.nodes.relight(id))
+        .filter(|r| {
+            r.light.light_type == crate::settings::LightType::Fill && r.light.fill.occlusion > 0.0
+        })
+        .map(|r| r.light.fill.radius.to_bits())
+        .collect();
+    radii.sort_unstable();
+    radii.dedup();
+    4 + radii.len()
 }
 
 /// The Object rows with the eye on of the nodes of the plan that ends at `stop` (the Output, or a node's mask for the mask
@@ -1282,6 +1380,7 @@ type NodeParts = (
     RasterSet,
     std::collections::BTreeMap<u32, FilmStep>,
     std::collections::BTreeMap<u32, JoinParams>,
+    std::collections::BTreeMap<u32, RelightStep>,
 );
 
 /// The nodes of a photo for the chain: the plan to `stop` (the Output, or a node's mask for the mask view),
@@ -1305,6 +1404,8 @@ fn node_set(
     }
     let mut others = std::collections::BTreeMap::new();
     let mut films = std::collections::BTreeMap::new();
+    // The Relight nodes that light the photo: it has their surface, and they do something (`docs/36` section 4.4).
+    let mut relights: Vec<(u32, &crate::settings::RelightNode)> = Vec::new();
     for id in plan.node_ids() {
         if id == plan::MAIN_NODE {
             continue;
@@ -1396,16 +1497,31 @@ fn node_set(
                 );
             }
             Some(NodeKind::Relight) => {
-                // Until RL-07 the node renders as the identity (`docs/36` section 7): the corrector machinery runs it bypassed,
-                // so its picture is its input's, and its key output is still the mask of its Mask tab.
+                let Some(r) = s.nodes.relight(id) else {
+                    continue;
+                };
+                // A node that does something and has its surface is a corrector's colour step through the key `m L` (`docs/36`
+                // section 4.1; the light map is the chain's, `RelightStep`). Otherwise (bypassed, at its identity, the surface not
+                // made yet, no model, or the node's own mask view, which ends at its `m`) the corrector machinery runs it bypassed:
+                // its picture is its input's, and its key output is still the mask of its Mask tab.
+                let live = !r.is_inert()
+                    && stop != Stop::Mask(id)
+                    && objects.is_some_and(|o| o.surface().is_some());
                 others.insert(
                     id,
                     NodeParams {
-                        bypass: true,
+                        bypass: !live,
+                        trim: trim_of(&r.trim),
+                        grade: grade_params_of(&r.grade, None),
+                        warp: ColorWarp::to_color(&r.grade.color_warp),
+                        curves: curves_of(&r.grade.curve)?,
                         masks: masks.remove(&id).unwrap_or_default(),
-                        ..NodeParams::default()
+                        uniform: None,
                     },
                 );
+                if live {
+                    relights.push((id, r));
+                }
             }
             Some(NodeKind::Blur) => {
                 let Some(b) = s.nodes.blur(id) else {
@@ -1470,6 +1586,7 @@ fn node_set(
         .remove(&plan::MAIN_NODE)
         .unwrap_or_else(|| node_masks(&s.main().masks));
     let joins = join_params(&s.nodes, &plan);
+    let relight_steps = relight_steps(&relights, objects, &mut rasters, &mut others);
     Ok((
         NodeSet {
             plan,
@@ -1483,7 +1600,73 @@ fn node_set(
         rasters,
         films,
         joins,
+        relight_steps,
     ))
+}
+
+/// The raster rows of the surface planes, once for all the Relight nodes of the plan, and one `v` row for each Radius a Fill with
+/// Occlusion above 0 asks for, after the masks' rows (`docs/36` sections 3.6 and 4.7); and each node's [`RelightStep`]. The
+/// places of Point's and Spot's handles are read from the surface on its grid, so a tile cannot change them. When the planes would
+/// not fit among the rows the render holds ([`MAX_RASTER_PLANES`]) the nodes pass their picture through (the export is refused
+/// before it gets here, [`unmakeable_mask_with`]).
+fn relight_steps(
+    relights: &[(u32, &crate::settings::RelightNode)],
+    objects: Option<&Arc<ObjectPlanes>>,
+    rasters: &mut RasterSet,
+    others: &mut std::collections::BTreeMap<u32, NodeParams>,
+) -> std::collections::BTreeMap<u32, RelightStep> {
+    use ym_color::relight::Light;
+    let mut steps = std::collections::BTreeMap::new();
+    let Some(surface) = objects
+        .and_then(|o| o.surface())
+        .filter(|_| !relights.is_empty())
+    else {
+        return steps;
+    };
+    let lights: Vec<(u32, Light)> = relights
+        .iter()
+        .map(|(id, r)| (*id, light_of(&r.light)))
+        .collect();
+    let mut radii: Vec<u64> = lights
+        .iter()
+        .filter_map(|(_, l)| match l {
+            Light::Fill(f) if f.occlusion > 0.0 => Some(f.radius.to_bits()),
+            _ => None,
+        })
+        .collect();
+    radii.sort_unstable();
+    radii.dedup();
+    if rasters.rows.len() + 4 + radii.len() > MAX_RASTER_PLANES {
+        for (id, _) in &lights {
+            if let Some(n) = others.get_mut(id) {
+                n.bypass = true;
+            }
+        }
+        return steps;
+    }
+    let base = rasters.rows.len();
+    rasters.rows.extend(surface.rows().iter().cloned());
+    let mut vis_rows = std::collections::BTreeMap::new();
+    for bits in radii {
+        rasters.rows.push(surface.visibility(f64::from_bits(bits)));
+        vis_rows.insert(bits, rasters.rows.len() - 1);
+    }
+    for (id, light) in lights {
+        let vis = match &light {
+            Light::Fill(f) if f.occlusion > 0.0 => vis_rows.get(&f.radius.to_bits()).copied(),
+            _ => None,
+        };
+        steps.insert(
+            id,
+            RelightStep {
+                map: surface.light_map(&light),
+                f_tilde: surface.planes.f_tilde,
+                rows: [base, base + 1, base + 2, base + 3],
+                vis,
+            },
+        );
+    }
+    steps
 }
 
 /// What the grade group is made for.
@@ -1653,6 +1836,14 @@ fn nodes_key(
                 r.grade.curve,
                 node_masks(&r.masks),
             );
+            // What the node lights: the surface it was given (none while it is not made, so the identity has its own key).
+            if let Some(surface) = objects.and_then(|o| o.surface()) {
+                let _ = write!(
+                    k,
+                    "surface{:016x};",
+                    ym_color::relight_surface::fnv1a(surface.key())
+                );
+            }
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a
             // type's values are kept when another is chosen, but only the chosen type's make the picture; the key still
@@ -1883,8 +2074,9 @@ pub fn grade_plan_to(
     params.grade = grade_params(s, &src.estimates);
     params.warp = warp_params(s);
     params.curves = curve_set(s)?;
-    let (nodes, rasters, films, joins) = node_set(s, stop, req.background, req.objects)?;
+    let (nodes, rasters, films, joins, relights) = node_set(s, stop, req.background, req.objects)?;
     params.nodes = nodes;
+    params.relights = relights;
     params.rasters = rasters;
     params.films = films;
     params.joins = joins;
@@ -1942,7 +2134,8 @@ mod schedule_tests {
     }
 
     fn chain_of(s: &DevelopSettings) -> ColorChain {
-        let (nodes, rasters, films, joins) = node_set(s, Stop::Output, None, None).expect("nodes");
+        let (nodes, rasters, films, joins, _) =
+            node_set(s, Stop::Output, None, None).expect("nodes");
         let mut params = ChainParams::new(ym_color::consts::linalg::IDENTITY, ToneParams::IDENTITY);
         params.nodes = nodes;
         params.rasters = rasters;

@@ -731,10 +731,14 @@ impl Job<'_> {
         let vision = self.vision_planes_for(settings, stop)?;
         let depth = self.depth_for(settings, stop)?;
         let faces = self.faces_for(settings, stop)?;
-        if vision.is_empty() && depth.is_none() && faces.is_none() {
+        let surface = self.surface_for(settings, stop)?;
+        if vision.is_empty() && depth.is_none() && faces.is_none() && surface.is_none() {
             return Ok(objects);
         }
         let mut merged = objects.map(|o| (*o).clone()).unwrap_or_default();
+        if let Some(surface) = surface {
+            merged.insert_surface(surface);
+        }
         if let Some(faces) = faces {
             merged.insert_faces(faces);
         }

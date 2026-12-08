@@ -317,6 +317,10 @@ impl NodeGraph {
             let mut n = n.clone();
             n.pos = pos;
             self.blurs.insert(plan, n);
+        } else if let Some(n) = inner.relight(id) {
+            let mut n = n.clone();
+            n.pos = pos;
+            self.relights.insert(plan, n);
         } else if let Some(n) = inner.mixer(id) {
             let mut n = n.clone();
             *n.pos_mut() = pos;
