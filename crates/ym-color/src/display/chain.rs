@@ -1046,10 +1046,17 @@ impl ColorChain {
     }
 
     /// Whether the plan runs a Relight node that does something (`docs/36` section 7): the chain reads its surface planes (raster
-    /// rows) and works the light map out per pixel. The device refuses such a plan until its kernel exists (RL-08).
+    /// rows) and works the light map out per pixel. The device runs the light types it has a kernel for
+    /// (`ym_gpu::kernels::relight`) and refuses the others.
     #[must_use]
     pub fn has_relight(&self) -> bool {
         !self.relights.is_empty()
+    }
+
+    /// The Relight nodes of the plan that do something, by node id: the light and the raster rows of its surface planes.
+    #[must_use]
+    pub fn relight_steps(&self) -> &BTreeMap<u32, RelightStep> {
+        &self.relights
     }
 
     fn stages(&self, camera_rgb: Vec3, at: PixelAt<'_>) -> Staged {
