@@ -93,6 +93,9 @@ enum Depth {
     /// The deterministic fake face finder (S-11b): `FaceModel::fake_default()` for the app, `YELLOWMOON_TEST_FACES=fake` for the
     /// binary.
     FakeFaces,
+    /// The analytic surface of a Relight node (`docs/36` section 9): `SurfaceModel::fake(Hemisphere)` for the app,
+    /// `YELLOWMOON_TEST_SURFACE=hemisphere` for the binary. No weights are needed, so the legs run in CI.
+    Surface,
 }
 
 /// The app's side: a core over its own app folder with one photo open.
@@ -186,6 +189,14 @@ impl App {
             (depth == Depth::Fake).then(ym_core::pipeline::DepthModel::fake_default);
         options.render.face_model =
             (depth == Depth::FakeFaces).then(ym_core::pipeline::FaceModel::fake_default);
+        options.render.surface_model = (depth == Depth::Surface).then(|| {
+            ym_core::pipeline::SurfaceEngine::fake(
+                <dyn ym_color::relight_surface::SurfaceModel>::fake(
+                    ym_color::relight_scene::AnalyticScene::Hemisphere,
+                    ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
+                ),
+            )
+        });
         match auto {
             Auto::None => {}
             Auto::AppleFake => {
@@ -1070,6 +1081,9 @@ fn graph_leg_full(
     if depth == Depth::FakeFaces {
         env_pairs.push(common::FAKE_FACES);
     }
+    if depth == Depth::Surface {
+        env_pairs.push(common::FAKE_SURFACE);
+    }
     let env: &[(&str, &str)] = &env_pairs;
     let default_graph = app.export(
         ExportOptions {
@@ -1100,7 +1114,7 @@ fn graph_leg_full(
         .replace_settings(app.photo, settings)
         .expect("replace");
     check(&app);
-    for (name, options, flags) in [
+    let mut cases = vec![
         ("jpeg", ExportOptions::default(), vec!["--format", "jpeg"]),
         (
             "tiff16",
@@ -1119,7 +1133,20 @@ fn graph_leg_full(
             },
             vec!["--format", "dng"],
         ),
-    ] {
+    ];
+    if depth == Depth::Surface {
+        // The Relight node is checked in the four formats of `docs/36` section 9.
+        cases.push((
+            "png16",
+            ExportOptions {
+                format: FormatKind::Png,
+                bit_depth: BitDepth::Sixteen,
+                ..ExportOptions::default()
+            },
+            vec!["--format", "png", "--bits", "16"],
+        ));
+    }
+    for (name, options, flags) in cases {
         let from_app = app.export(options, &sb.root().join(format!("app-{name}")));
         let mut args = flags;
         args.extend(["--settings", file.to_str().expect("utf-8")]);
@@ -2860,4 +2887,101 @@ fn an_album_is_the_same_files_through_the_app_path_and_the_binary() {
         bytes(&from_cli[0]),
         "the photo that was not edited is as it was"
     );
+}
+
+/// A graph with Main and one Relight node after it: `light` is the node's `light` group, `trim` its Exposure trim, and `masks`
+/// the rows (a Radial row needs no depth map).
+fn relight_doc(name: &str, trim: serde_json::Value, light: serde_json::Value) -> serde_json::Value {
+    let picture = |from: serde_json::Value, to: serde_json::Value| {
+        serde_json::json!({
+            "from": { "node": from, "port": "picture" },
+            "to": { "node": to, "port": "picture" }
+        })
+    };
+    serde_json::json!({ "nodes": {
+        "items": [
+            { "id": 2, "kind": "relight", "name": name, "bypass": false, "pos": [3, 0],
+              "trim": trim, "light": light,
+              "masks": { "invert": false, "items": [
+                  { "kind": "radial", "mode": "add", "invert": false, "enabled": true, "opacity": 1, "feather": 0.3 } ] } }
+        ],
+        "links": [
+            picture("input".into(), 1.into()),
+            picture(1.into(), 2.into()),
+            picture(2.into(), "output".into())
+        ]
+    } })
+}
+
+/// The example of `docs/36` section 6.1 (a Point light, with a Radial row in place of the Depth row) and `docs/10`'s.
+fn relight_point_doc() -> serde_json::Value {
+    relight_doc(
+        "Relight",
+        serde_json::json!({ "exposure_ev": 1.5, "temperature": 40, "tint": 0 }),
+        serde_json::json!({ "type": "point", "softness": 20,
+            "directional": { "azimuth_deg": 315, "elevation_deg": 45 },
+            "point": { "position": [0.30, 0.45], "height": 5, "reach": 15 },
+            "spot": { "position": [0.3, 0.3], "target": [0.6, 0.6], "height": 25, "reach": 60, "beam_deg": 50, "beam_edge": 40 },
+            "fill": { "azimuth_deg": 0, "elevation_deg": 0, "spread": 0, "occlusion": 60, "radius": 20 } }),
+    )
+}
+
+/// The same node with a Spot (`docs/10`'s Spot example).
+fn relight_spot_doc() -> serde_json::Value {
+    relight_doc(
+        "Spot",
+        serde_json::json!({ "exposure_ev": 1.5, "temperature": 0, "tint": 0 }),
+        serde_json::json!({ "type": "spot", "softness": 30,
+            "spot": { "position": [0.25, 0.2], "target": [0.6, 0.6], "height": 25, "reach": 60, "beam_deg": 50, "beam_edge": 40 } }),
+    )
+}
+
+/// The same node with a Directional light.
+fn relight_directional_doc() -> serde_json::Value {
+    relight_doc(
+        "Directional",
+        serde_json::json!({ "exposure_ev": 1.0, "temperature": 0, "tint": 0 }),
+        serde_json::json!({ "type": "directional", "softness": 40,
+            "directional": { "azimuth_deg": 270, "elevation_deg": 35 } }),
+    )
+}
+
+/// The same node with a Fill.
+fn relight_fill_doc() -> serde_json::Value {
+    relight_doc(
+        "Fill",
+        serde_json::json!({ "exposure_ev": 1.0, "temperature": 0, "tint": 0 }),
+        serde_json::json!({ "type": "fill",
+            "fill": { "azimuth_deg": 0, "elevation_deg": 0, "spread": 40, "occlusion": 60, "radius": 20 } }),
+    )
+}
+
+/// The Relight node (`docs/36` section 9, RL-12), the CPU leg, with the analytic surface on both sides: the example of section 6.1
+/// and one with a Spot, a Directional and a Fill, through the app's path and through the binary in JPEG, 16-bit TIFF, 16-bit PNG and
+/// DNG: the same bytes, and a picture that is not the default graph's nor the node's absence. The app and the binary each make their own
+/// surface from the CPU reference picture; the analytic double answers the same on both. Runs on every platform, without weights.
+#[test]
+fn a_relight_node_is_the_same_files_through_the_app_path_and_the_binary() {
+    for (what, doc) in [
+        ("relight point", relight_point_doc()),
+        ("relight spot", relight_spot_doc()),
+        ("relight directional", relight_directional_doc()),
+        ("relight fill", relight_fill_doc()),
+    ] {
+        graph_leg_full(what, doc, 1, false, None, true, Depth::Surface, |_| {});
+    }
+}
+
+/// The device leg of the Relight node: both sides have the device, and all four types run on it (RL-08 to RL-10, RL-27 with RL-22's
+/// occlusion; Fill's Occlusion is above 0 here, so `v` is in the comparison). The binary's report names no node.
+#[test]
+fn a_relight_node_is_the_same_files_through_the_app_path_and_the_binary_on_the_device() {
+    for (what, doc) in [
+        ("relight point", relight_point_doc()),
+        ("relight spot", relight_spot_doc()),
+        ("relight directional", relight_directional_doc()),
+        ("relight fill", relight_fill_doc()),
+    ] {
+        graph_leg_full(what, doc, 1, true, None, true, Depth::Surface, |_| {});
+    }
 }
