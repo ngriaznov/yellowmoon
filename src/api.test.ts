@@ -139,6 +139,7 @@ const calls: Row[] = [
   ["useGradeRound", () => tauriApi.useGradeRound(1, 2, 3), "use_grade_round", { photoId: 1, nodeId: 2, round: 3 }],
   ["gradeConsentSet", () => tauriApi.gradeConsentSet("agy", true), "grade_consent_set", { provider: "agy", agreed: true }],
   ["retryDepth", () => tauriApi.retryDepth(1), "retry_depth", { photoId: 1 }, true],
+  ["retrySurface", () => tauriApi.retrySurface(1), "retry_surface", { photoId: 1 }, true],
   ["lensList", () => tauriApi.lensList(), "lens_list", undefined],
   ["looksList", () => tauriApi.looksList(), "looks_list", undefined],
   ["lookThumbnail", () => tauriApi.lookThumbnail(3, "builtin:signature"), "look_thumbnail", { photoId: 3, lookId: "builtin:signature" }],
@@ -190,7 +191,7 @@ describe("tauriApi commands", () => {
   });
 
   it("covers every method of the mock, so the two can't drift apart", () => {
-    const mockOnly = ["options", "configure", "reset", "flush", "failNext", "cancelNextDialog", "fixtureUrl", "viewport", "menuState", "system", "queueChoice", "addSource", "removeSource", "simulateDownload", "emitEvent", "setAppleAuto", "setProviders", "savedPresets", "addDamagedPreset", "savedAlbums", "retrySurface"];
+    const mockOnly = ["options", "configure", "reset", "flush", "failNext", "cancelNextDialog", "fixtureUrl", "viewport", "menuState", "system", "queueChoice", "addSource", "removeSource", "simulateDownload", "emitEvent", "setAppleAuto", "setProviders", "savedPresets", "addDamagedPreset", "savedAlbums"];
     const mock = createMockApi();
     const contract = Object.keys(mock).filter((k) => !mockOnly.includes(k)).sort();
     expect(Object.keys(tauriApi).sort()).toEqual(contract);

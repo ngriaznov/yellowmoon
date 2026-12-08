@@ -5025,8 +5025,121 @@ fn app_info_and_the_looks_folder() {
     assert_eq!(info.version, ym_core::version::app_version());
     assert_eq!(info.pipeline_version, ym_core::version::PIPELINE_VERSION);
     assert_eq!(info.os, std::env::consts::OS);
+    // The surface model: whatever the data folder holds (`models/normal`) is what `app_info` says.
+    let found = ym_core::pipeline::SurfaceEngine::from_env().is_some()
+        || ym_core::pipeline::SurfaceEngine::probe(
+            &ym_core::data_dir::find_data_dir().expect("the data folder"),
+        )
+        .is_some();
+    assert_eq!(info.surface_model, found);
     let folder = h.api.looks_folder().expect("looks folder");
     assert!(folder.is_dir() && folder.starts_with(h.app_root.path()));
+}
+
+/// A surface model that can be made to fail, over an analytic scene.
+struct SwitchSurface {
+    inner: Arc<dyn ym_color::relight_surface::SurfaceModel>,
+    broken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ym_color::relight_surface::SurfaceModel for SwitchSurface {
+    fn weights_id(&self) -> String {
+        "switch".to_owned()
+    }
+
+    fn run(
+        &self,
+        picture: &ym_color::relight_surface::SurfacePicture<'_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<ym_color::relight_surface::ModelOutput, ym_color::relight_surface::SurfaceError>
+    {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(ym_color::relight_surface::SurfaceError::Model(
+                "the model stopped before it finished".to_owned(),
+            ));
+        }
+        self.inner.run(picture, cancelled)
+    }
+}
+
+/// The whole path through the shell with an analytic surface: a Relight node on the photo being looked at starts the core's worker;
+/// `surface_state` says `finding` and then `failed` with the sentence, the viewport is busy and finding meanwhile, `retry_surface`
+/// starts it again (a second failure, then `ready` once the model works), changes no settings, and does nothing for a photo whose
+/// surface is made. `app_info` says the model is there.
+#[test]
+fn a_relight_node_starts_the_surface_worker_surface_state_comes_as_an_event_and_retry_surface_starts_it_again()
+ {
+    use crate::events::AppEvent;
+    use crate::wire::SurfacePhase;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use ym_color::relight_scene::AnalyticScene;
+    use ym_color::relight_surface::SurfaceModel;
+    let broken = Arc::new(AtomicBool::new(true));
+    let engine = ym_core::pipeline::SurfaceEngine::fake(Arc::new(SwitchSurface {
+        inner: <dyn SurfaceModel>::fake(AnalyticScene::Hemisphere, 64),
+        broken: Arc::clone(&broken),
+    }));
+    let h = Harness::with_surface(engine);
+    assert!(h.api.app_info().surface_model);
+    h.open(1);
+    let id = h.develop().photos[0].id;
+    h.rect(300.0, 200.0);
+    h.api.set_current(id).expect("current");
+    h.frame_of_size(300, 200);
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let patch: SettingsPatch = serde_json::from_value(json!({
+        "nodes": { "2": { "kind": "relight", "trim": { "exposure_ev": 1.0 } } },
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ]
+    }))
+    .expect("patch");
+    h.api.update_settings(id, &patch).expect("a Relight node");
+    let states = || -> Vec<(PhotoId, SurfacePhase, Option<String>)> {
+        h.events
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                AppEvent::SurfaceState(s) => Some((s.photo_id, s.phase, s.message)),
+                _ => None,
+            })
+            .collect()
+    };
+    let sentence = "The surface can't be made: the model stopped before it finished.";
+    wait_until("the failure", || {
+        states().iter().any(|s| s.1 == SurfacePhase::Failed)
+    });
+    let first = states();
+    assert_eq!(first[0], (id, SurfacePhase::Finding, None));
+    assert_eq!(
+        first.last().expect("an event"),
+        &(id, SurfacePhase::Failed, Some(sentence.to_owned()))
+    );
+    let busy = crate::testing::busy_events(&h.events);
+    assert!(
+        busy.iter().any(|b| b.busy && b.finding),
+        "no busy-and-finding event in {busy:?}"
+    );
+    // The model works now: Try again says finding, then ready.
+    broken.store(false, Ordering::SeqCst);
+    let before = states().len();
+    h.api.retry_surface(id).expect("retry");
+    wait_until("the surface", || {
+        states()[before..]
+            .iter()
+            .any(|s| s.1 == SurfacePhase::Ready)
+    });
+    let after = states();
+    assert_eq!(after[before].1, SurfacePhase::Finding);
+    assert_eq!(after.last().expect("an event").2, None);
+    // A surface that is made is left alone.
+    let count = after.len();
+    h.api.retry_surface(id).expect("retry when ready");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(states().len(), count);
+    // An unknown photo is an error of the photo's scope.
+    assert!(h.api.retry_surface(PhotoId(u32::MAX)).is_err());
 }
 
 // --- The mirror types lose nothing ------------------------------------------------------------

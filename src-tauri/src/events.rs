@@ -40,8 +40,8 @@ use crate::wire::{
     AlbumChanged, AppError, AutoStatusChanged, DepthState, DownloadFound, ErrorEvent, ExportBusy,
     ExportProgress, FaceState, GradeEnded, GradeProgress, GradeRoundEvent, LooksChanged,
     LooksImportProgress, MemoryNotice, NodeThumbnailsReady, ObjectState, OpenProgress, PhotoId,
-    PhotoProgress, PresetsChanged, RenderStats, SettingsChanged, ThumbnailReady, ViewportBusy,
-    ViewportFrame, VisionState,
+    PhotoProgress, PresetsChanged, RenderStats, SettingsChanged, SurfaceState, ThumbnailReady,
+    ViewportBusy, ViewportFrame, VisionState,
 };
 
 /// The least time between two `render_stats` events, between two `viewport_busy` events, and between
@@ -97,6 +97,8 @@ pub enum AppEvent {
     VisionState(VisionState),
     /// `depth_state` (addition): the depth worker ended its work for a photo, and whether the map failed.
     DepthState(DepthState),
+    /// `surface_state` (addition): the surface worker started or ended its work for a photo (`docs/36` section 3.7).
+    SurfaceState(SurfaceState),
     /// `face_state` (addition): the face worker started or ended its work for a photo, and where the faces are.
     FaceState(FaceState),
     /// `memory_notice` (addition, `docs/26` H-14): the computer is short of memory (the sentence), or is not any more (none).
@@ -131,6 +133,7 @@ impl AppEvent {
             Self::ObjectState(_) => "object_state",
             Self::VisionState(_) => "vision_state",
             Self::DepthState(_) => "depth_state",
+            Self::SurfaceState(_) => "surface_state",
             Self::FaceState(_) => "face_state",
             Self::MemoryNotice(_) => "memory_notice",
         }
@@ -199,6 +202,7 @@ fn send<R: Runtime>(app: &tauri::AppHandle<R>, event: AppEvent) {
         AppEvent::ObjectState(e) => e.emit(app),
         AppEvent::VisionState(e) => e.emit(app),
         AppEvent::DepthState(e) => e.emit(app),
+        AppEvent::SurfaceState(e) => e.emit(app),
         AppEvent::FaceState(e) => e.emit(app),
         AppEvent::MemoryNotice(e) => e.emit(app),
     };

@@ -284,6 +284,25 @@ fn doctor_json_has_the_same_parts() {
             }));
         }
     }
+    // The surface model's file (Relight; a checkout has it only after `tools/fetch/normal.sh`) sits between MediaPipe's and SAM 2's,
+    // with its line of `normal/SHA256SUMS`, and the report's `surface_model` says whether it is ready.
+    let normal = "moge_2_vits_normal.f16.safetensors";
+    let surface_there = data_dir().join("models/normal").join(normal).is_file();
+    if surface_there {
+        weights.push(serde_json::json!({
+            "file": format!("normal/{normal}"),
+            "sha256": sha256_of("normal"),
+        }));
+    }
+    assert_eq!(
+        v["surface_model"]["available"], surface_there,
+        "{}",
+        v["surface_model"]
+    );
+    assert_eq!(
+        v["surface_model"]["weights"]["state"],
+        if surface_there { "ready" } else { "missing" }
+    );
     if data_dir()
         .join("models/sam2/sam2.1_hiera_small.f16.safetensors")
         .is_file()
@@ -609,6 +628,8 @@ fn doctor_json_shape_snapshot_on_a_machine_with_no_adapter() {
     for file in ["segmenter", "skin_network"] {
         v["scene_model"][file]["sha256"] = serde_json::json!("0");
     }
+    // The surface model's file has a hash where it is and none where it is not.
+    v["surface_model"]["weights"]["sha256"] = serde_json::json!("0");
     insta::assert_json_snapshot!("doctor_json_shape_no_adapter", shape(&v));
 }
 
