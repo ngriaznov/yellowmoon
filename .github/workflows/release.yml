@@ -204,6 +204,39 @@ jobs:
         if: steps.check_tag.outputs.exists == 'false'
         run: tools/fetch/eomt.sh
 
+      # The MoGe-2 ViT-S normal weights (about 70 MB; the surface model of the Relight node, RL-B1) are a release asset of ours
+      # (models-moge-2-vits-normal-1, made by the `normal` job of models.yml), fetched into data/models/normal/, which tauri.conf.json
+      # bundles with the rest of data/models, and checked against data/models/normal/SHA256SUMS (tools/fetch/normal.sh). The pin is
+      # committed, because the conversion is deterministic. Until the release exists the step says so and the build goes on without
+      # the weights (the check below then does not require them), as for the MediaPipe networks.
+      - name: Cache the MoGe-2 ViT-S normal weights
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: actions/cache@v4
+        with:
+          path: data/models/normal/moge_2_vits_normal.f16.safetensors
+          key: normal-weights-${{ hashFiles('data/models/normal/SHA256SUMS') }}
+
+      - name: Fetch the MoGe-2 ViT-S normal weights
+        id: normal
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=data/models/normal/moge_2_vits_normal.f16.safetensors
+          if gh release view models-moge-2-vits-normal-1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            mkdir -p data/models/normal
+            # The GitHub CLI goes through the API (the plain download can be refused on a busy runner); the fetch script checks the SHA-256 next.
+            if [ ! -s "$f" ] && ! gh release download models-moge-2-vits-normal-1 --repo "$GITHUB_REPOSITORY" --pattern moge_2_vits_normal.f16.safetensors --dir data/models/normal --clobber; then
+              rm -f "$f"
+              echo "::warning title=GitHub CLI download failed::moge_2_vits_normal.f16.safetensors was not downloaded with the GitHub CLI; the fetch script will try the plain download."
+            fi
+            tools/fetch/normal.sh
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=MoGe-2 weights not bundled::The release models-moge-2-vits-normal-1 does not exist yet. Run the models workflow's normal job (a push to a branch models/normal-..., or Actions > models > Run workflow with the job normal); until then this build has no surface model for the Relight node."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # The Depth Anything V2-Small weights (about 50 MB; the Depth mask, D-02) are a release asset of ours
       # (models-depth-anything-v2-small-1, made by the `depth` job of models.yml), fetched into data/models/depth/ and checked
       # against data/models/depth/SHA256SUMS (tools/fetch/depth.sh). Until that file holds a real SHA-256 (it holds the placeholder
@@ -315,6 +348,7 @@ jobs:
           args="--require-weights --require-eomt"
           [ "${{ steps.depth.outputs.pinned }}" = true ] || args="$args --depth-pending"
           [ "${{ steps.mediapipe.outputs.published }}" = true ] && args="$args --require-mediapipe"
+          [ "${{ steps.normal.outputs.published }}" = true ] && args="$args --require-normal"
           python3 tools/licences/check_bundle.py $args
 
       - name: Release notes (the version's section of CHANGELOG.md)
@@ -415,6 +449,11 @@ jobs:
           if [ "${{ steps.depth.outputs.pinned }}" = true ]; then
             test -s "$APP/Contents/Resources/data/models/depth/depth_anything_v2_vits.f16.safetensors"
             (cd "$APP/Contents/Resources/data/models/depth" && shasum -a 256 -c SHA256SUMS)
+          fi
+          # The MoGe-2 ViT-S normal weights too (RL-B1), once their release exists (see the Fetch step).
+          if [ "${{ steps.normal.outputs.published }}" = true ]; then
+            test -s "$APP/Contents/Resources/data/models/normal/moge_2_vits_normal.f16.safetensors"
+            (cd "$APP/Contents/Resources/data/models/normal" && shasum -a 256 -c SHA256SUMS)
           fi
           # The MediaPipe face networks too, once their release exists (see the Fetch step).
           if [ "${{ steps.mediapipe.outputs.published }}" = true ]; then

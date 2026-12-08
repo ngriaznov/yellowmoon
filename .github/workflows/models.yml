@@ -6,6 +6,7 @@
 #   depth      Depth Anything V2-Small (D-02, D-03)                 release `models-depth-anything-v2-small-1`
 #   mediapipe  Google's BlazeFace, Face Mesh V2, Selfie Multiclass  release `models-mediapipe-faces-1` (S-08, docs/27)
 #   eomt       EoMT small, COCO panoptic (RG-03, docs/34 4b.1)      release `models-eomt-small-1`
+#   normal     MoGe-2 ViT-S normal (RL-B1, docs/36 3.3)             release `models-moge-2-vits-normal-1`
 #
 # How to run one (the job that runs follows the branch name, so the four never start each other):
 #   * push a branch named models/depth-<anything> to run ONLY the depth job, for example
@@ -14,14 +15,18 @@
 #         git push origin skin-retouch:models/mediapipe-faces-1
 #   * push a branch named models/eomt-<anything> to run ONLY the eomt job, for example
 #         git push origin rg-03-segmenter:models/eomt-small-1
+#   * push a branch named models/normal-<anything> to run ONLY the normal job, for example
+#         git push origin rl-b1-normal:models/normal-moge-2-vits-1
 #   * push any other branch named models/<anything> to run ONLY the sam2 job (as before), for example
 #         git push origin nodes:models/sam2.1-small-1
 #   * or start it by hand (Actions > models > Run workflow, on a branch) and pick the job: `sam2` (the default), `depth`,
-#     `mediapipe`, `eomt`, `both` (sam2 and depth) or `all` (sam2, depth and mediapipe; `eomt` is never started by `all`: publishing
-#     a release is a choice of the owner, made by naming it).
+#     `mediapipe`, `eomt`, `normal`, `both` (sam2 and depth) or `all` (sam2, depth and mediapipe; `eomt` and `normal` are never
+#     started by `all`: publishing a release is a choice of the owner, made by naming it).
 # The eomt job needs no copying: the conversion is deterministic and the hash is already committed in data/models/eomt/SHA256SUMS; the
 # job fails, and publishes nothing, if the bytes it makes differ (as mediapipe's does). The release `models-eomt-small-1` is published (2026-11-25) and its file matches
 # that hash; ci.yml, build.yml and release.yml fetch it.
+# The normal job compares the weights with the hash committed in data/models/normal/SHA256SUMS (as eomt does) and, like depth, prints
+# the line of the fixtures asset, which is floats: copy it into tools/fetch/normal.sha256 (a second run on another CPU model can differ).
 # The run's summary prints the two lines of the job's SHA256SUMS asset. Copy them into data/models/<name>/SHA256SUMS (the
 # weights) and tools/fetch/<name>.sha256 (the fixtures), <name> being sam2 or depth; from then on tools/fetch/<name>.sh
 # downloads and checks the weights for the builds (release.yml, build.yml). The mediapipe job needs no copying: the conversion
@@ -48,9 +53,9 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Which job to run: sam2, depth, mediapipe, eomt, both (sam2 and depth) or all (sam2, depth, mediapipe)"
+        description: "Which job to run: sam2, depth, mediapipe, eomt, normal, both (sam2 and depth) or all (sam2, depth, mediapipe)"
         type: choice
-        options: [sam2, depth, mediapipe, eomt, both, all]
+        options: [sam2, depth, mediapipe, eomt, normal, both, all]
         default: sam2
 
 permissions:
@@ -58,8 +63,8 @@ permissions:
 
 jobs:
   sam2:
-    # Every models/** branch except models/depth-*, models/mediapipe-* and models/eomt-*, and a manual run for `sam2`, `both` or `all`.
-    if: ${{ (github.event_name == 'push' && !startsWith(github.ref_name, 'models/depth-') && !startsWith(github.ref_name, 'models/mediapipe-') && !startsWith(github.ref_name, 'models/eomt-')) || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sam2' || inputs.job == 'both' || inputs.job == 'all')) }}
+    # Every models/** branch except models/depth-*, models/mediapipe-*, models/eomt-* and models/normal-*, and a manual run for `sam2`, `both` or `all`.
+    if: ${{ (github.event_name == 'push' && !startsWith(github.ref_name, 'models/depth-') && !startsWith(github.ref_name, 'models/mediapipe-') && !startsWith(github.ref_name, 'models/eomt-') && !startsWith(github.ref_name, 'models/normal-')) || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sam2' || inputs.job == 'both' || inputs.job == 'all')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     concurrency:
@@ -580,6 +585,193 @@ jobs:
           path: |
             build/eomt/export_report.json
             build/eomt/fixture/parity.json
+            dist/SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 30
+
+  normal:
+    # Branches models/normal-* only, and a manual run for `normal` (never for `all`).
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref_name, 'models/normal-')) || (github.event_name == 'workflow_dispatch' && inputs.job == 'normal') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    concurrency:
+      group: models-normal
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: models-moge-2-vits-normal-1
+      WEIGHTS: moge_2_vits_normal.f16.safetensors
+      FIXTURES: normal-oracle-fixtures-1.tar.zst
+      # The pinned revision of huggingface.co/Ruicheng/moge-2-vits-normal (MIT); the same value, with the hashes of its files, is in
+      # training/normal/export.py.
+      CKPT_REVISION: 26b477f41595707c5db6770294c0d1721e8ed4ed
+      # github.com/microsoft/MoGe (MIT; DINOv2 modules Apache-2.0): the last commit before MoGe-3 (2025-11-02). The same value is in
+      # training/normal/export.py. utils3d is pinned in training/normal/requirements.txt.
+      MOGE_COMMIT: 07444410f1e33f402353b99d6ccd26bd31e469e8
+      TORCH: "2.15.0+cpu"
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: bash   # with pipefail, so that a failing tar in "tar | zstd" fails the step
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            training/normal/requirements.txt
+            .github/workflows/models.yml
+
+      - name: Install the pinned packages (CPU torch, then the pinned libraries, then the authors' code at its pinned commit)
+        run: |
+          python -m pip install --upgrade pip==24.3.1
+          # The CPU build of torch (a plain `pip install torch` pulls the CUDA build); the `+cpu` versions exist on this index only.
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==${TORCH}"
+          python -m pip install -r training/normal/requirements.txt
+          # The upstream code is not a package: a checkout at the pinned commit outside the workspace, put on sys.path by the scripts.
+          git clone --quiet https://github.com/microsoft/MoGe.git "$RUNNER_TEMP/moge-src"
+          git -C "$RUNNER_TEMP/moge-src" checkout --quiet "${MOGE_COMMIT}"
+          test "$(git -C "$RUNNER_TEMP/moge-src" rev-parse HEAD)" = "${MOGE_COMMIT}"
+          echo "MOGE_SRC=$RUNNER_TEMP/moge-src" >> "$GITHUB_ENV"
+          python -m pip freeze | tee "$RUNNER_TEMP/pip-freeze.txt"
+
+      - name: Cache the checkpoint (141 MB) and the photos
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/normal/cache
+            build/normal/photos
+          key: normal-inputs-${{ env.CKPT_REVISION }}-${{ hashFiles('training/normal/oracle_photos.json') }}
+          restore-keys: |
+            normal-inputs-${{ env.CKPT_REVISION }}-
+
+      - name: Test the scripts (no checkpoint needed)
+        run: python -m unittest training.normal.test_normal
+
+      - name: Convert the weights (export.py)
+        run: python -m training.normal.export --upstream "$MOGE_SRC" --out build/normal
+
+      # The hash is committed (the conversion is deterministic); a different byte means a different converter, library or checkpoint,
+      # and that is a decision for the owner, not something to publish quietly.
+      - name: Compare with the committed pin
+        run: |
+          mkdir -p dist
+          cp "build/normal/${WEIGHTS}" "dist/${WEIGHTS}"
+          (cd dist && sha256sum "${WEIGHTS}" > weights.sum && cat weights.sum && ls -l)
+          if ! diff -u data/models/normal/SHA256SUMS dist/weights.sum; then
+            echo "::error title=Hash differs::The converted file does not match data/models/normal/SHA256SUMS (the difference is above). Nothing is published. If the change is meant, copy the new line into that file and use a new RELEASE_TAG."
+            exit 1
+          fi
+
+      # The small parity fixture is committed (about 0.9 MB). Make it again from the weights just made and check that the pictures are the
+      # same pixels as the committed ones and that the authors' outputs agree to 1e-3 (the floats can round differently on another CPU
+      # model; the Rust gate compares with stated bounds).
+      - name: Parity fixture (parity_fixture.py), the authors' code on three small pictures
+        run: |
+          python -m training.normal.parity_fixture --upstream "$MOGE_SRC" --weights "build/normal/${WEIGHTS}" --pictures crates/ym-ml/tests/data/eomt --out build/normal/parity
+          python - <<'PY'
+          import zipfile, io
+          from pathlib import Path
+          from PIL import Image
+          import numpy as np
+          new, old = Path("build/normal/parity"), Path("crates/ym-ml/tests/data/normal")
+          bad = []
+          for name in ("meadow", "street", "shore"):
+              a, b = np.asarray(Image.open(new / f"{name}.png")), np.asarray(Image.open(old / f"{name}.png"))
+              if a.shape != b.shape or (a != b).any():
+                  bad.append(f"{name}.png differs")
+              za, zb = np.load(new / f"{name}.npz"), np.load(old / f"{name}.npz")
+              if sorted(za.files) != sorted(zb.files):
+                  bad.append(f"{name}.npz has other arrays")
+                  continue
+              for key in za.files:
+                  x, y = za[key].astype(np.float64), zb[key].astype(np.float64)
+                  err = float(np.abs(x - y).max()) / max(1.0, float(np.abs(y).max()))
+                  if x.shape != y.shape or err > 1e-3:
+                      bad.append(f"{name}.npz {key}: relative difference {err:.2e}")
+          print("\n".join(bad) or "the fixture equals the committed one (pictures exactly, outputs within 1e-3)")
+          raise SystemExit(1 if bad else 0)
+          PY
+
+      - name: Oracle fixtures (oracle.py), the authors' code on 20 public photos
+        run: |
+          python -m training.normal.oracle \
+            --upstream "$MOGE_SRC" \
+            --weights "build/normal/${WEIGHTS}" \
+            --checkpoint build/normal/cache/model.pt \
+            --photos build/normal/photos \
+            --out build/normal/fixtures
+
+      - name: Pack the fixtures and write SHA256SUMS
+        run: |
+          command -v zstd >/dev/null || sudo apt-get install -y zstd
+          mkdir -p dist
+          # A fixed order, owner and time, so that the archive's bytes depend on the fixtures only.
+          tar --sort=name --mtime='UTC 2026-12-08' --owner=0 --group=0 --numeric-owner --format=gnu \
+            -C build/normal/fixtures -cf - . | zstd -19 -T0 -q -o "dist/${FIXTURES}"
+          (cd dist && sha256sum "${WEIGHTS}" "${FIXTURES}" > SHA256SUMS && cat SHA256SUMS && ls -l)
+          {
+            echo "### MoGe-2 ViT-S normal assets"
+            echo
+            echo "The weights' hash equals \`data/models/normal/SHA256SUMS\`. Copy the fixtures' line into \`tools/fetch/normal.sha256\`:"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "f16 weights against the original f32 checkpoint, and the token counts (mean angle of the normals against 3600 tokens), from the fixtures:"
+            echo
+            echo '```'
+            python - <<'PY'
+          import json
+          report = json.load(open("build/normal/fixtures/report.json"))
+          print("worst f16 cost:", report["worst"])
+          for name, p in sorted(report["photos"].items()):
+              low = p["tokens"]["1200"]
+              print(f"{name:20} mask {low['mask_fraction']:.2f}  fov_x {low['fov_x_deg']:5.1f}  1200 vs 3600 {low['vs_default_tokens']['mean_deg']:5.2f} deg  f16 {low['f16_vs_f32']['normal']['mean_deg']:.3f} deg")
+          PY
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the release (a prerelease, never latest, never overwritten)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/existing"
+            gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP/existing" --clobber
+            if diff -u "$RUNNER_TEMP/existing/SHA256SUMS" dist/SHA256SUMS; then
+              echo "Release $RELEASE_TAG exists with the same hashes; nothing to upload." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error title=Release exists::$RELEASE_TAG is already published with different hashes (above). Assets are never overwritten: if the new ones are meant, use a new tag."
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --prerelease --latest=false \
+              --title "MoGe-2 ViT-S normal weights and oracle fixtures (1)" \
+              --notes "Model assets for the build and the tests, not an app release. \`${WEIGHTS}\` is the MoGe-2 ViT-S normal checkpoint (Ruicheng/moge-2-vits-normal, MIT, https://github.com/microsoft/MoGe; DINOv2 modules, Apache-2.0) converted to f16 safetensors; see \`data/models/normal/MODEL_CARD.md\`. \`${FIXTURES}\` holds the oracle fixtures for the runtime's tests. Made by the \`models\` workflow from commit ${GITHUB_SHA}. Fetched by \`tools/fetch/normal.sh\`; the app never downloads anything." \
+              "dist/${WEIGHTS}" "dist/${FIXTURES}" "dist/SHA256SUMS"
+          fi
+          # The in-app updater reads the latest release; this one must not be it.
+          gh release view "$RELEASE_TAG" --json isPrerelease,tagName --jq '"\(.tagName) prerelease=\(.isPrerelease)"'
+          test "$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)" = true
+          latest="$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ "$latest" = "$RELEASE_TAG" ]; then
+            echo "::error title=Latest release::$RELEASE_TAG is the latest release; the updater would read it."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: normal-reports
+          path: |
+            build/normal/export_report.json
+            build/normal/fixtures/report.json
+            build/normal/fixtures/manifest.json
             dist/SHA256SUMS
           if-no-files-found: ignore
           retention-days: 30

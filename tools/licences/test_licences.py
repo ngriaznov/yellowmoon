@@ -46,6 +46,7 @@ BSD_NOTICE = (
     "Copyright (c) Meta Platforms, Inc. and affiliates. https://github.com/facebookresearch/sam2\n"
     "Depth Anything V2-Small by Lihe Yang et al. https://github.com/DepthAnything/Depth-Anything-V2\n"
     "EoMT small by the Mobile Perception Systems Lab at TU/e https://github.com/tue-mps/eomt, DINOv2 https://github.com/facebookresearch/dinov2\n"
+    "MoGe-2 ViT-S normal, Copyright (c) Microsoft Corporation https://github.com/microsoft/MoGe\n"
     "Copyright 2021 The MediaPipe Authors https://github.com/google-ai-edge/mediapipe\n"
     "spektrafilm by Andrea Volpato https://github.com/andreavolpato/spektrafilm data/film/spektrafilm/LICENSE\n"
     "International Commission on Illumination (CIE) data/film/cie/LICENSE and a table computed from it data/film/upsampling/LICENSE\n"
@@ -254,6 +255,7 @@ class Config(unittest.TestCase):
 SAM2_WEIGHTS = "sam2.1_hiera_small.f16.safetensors"
 DEPTH_WEIGHTS = "depth_anything_v2_vits.f16.safetensors"
 EOMT_WEIGHTS = "eomt_coco_panoptic_small.f16.safetensors"
+NORMAL_WEIGHTS = "moge_2_vits_normal.f16.safetensors"
 MEDIAPIPE_FILES = ("blaze_face_full_range.f16.safetensors", "face_mesh_v2.f16.safetensors", "selfie_multiclass_256.f32.safetensors")
 #: A depth folder whose weights are fetched and match their pin (for the tests that are about SAM's weights).
 DEPTH_READY = {"depth_sums": f"{hashlib.sha256(b'depth').hexdigest()}  {DEPTH_WEIGHTS}\n", "depth_weights": b"depth"}
@@ -284,6 +286,10 @@ class Bundle(unittest.TestCase):
         eomt_ignore: str | None = "*.safetensors\n",
         eomt_sums: str | None = None,
         eomt_weights: bytes | None = None,
+        normal_card: str | None = "MIT; DINOv2, Apache-2.0, https://github.com/facebookresearch/dinov2; https://github.com/microsoft/MoGe\n",
+        normal_ignore: str | None = "*.safetensors\n",
+        normal_sums: str | None = None,
+        normal_weights: bytes | None = None,
     ) -> None:
         (root / "src-tauri").mkdir(parents=True, exist_ok=True)
         resources = (
@@ -336,6 +342,18 @@ class Bundle(unittest.TestCase):
             (eomt / "SHA256SUMS").write_text(eomt_sums)
         if eomt_weights is not None:
             (eomt / EOMT_WEIGHTS).write_bytes(eomt_weights)
+        normal = root / "data" / "models" / "normal"
+        normal.mkdir(parents=True, exist_ok=True)
+        if normal_card is not None:
+            (normal / "MODEL_CARD.md").write_text(normal_card)
+        if normal_ignore is not None:
+            (normal / ".gitignore").write_text(normal_ignore)
+        if normal_sums is None:
+            normal_sums = f"{hashlib.sha256(b'normal').hexdigest()}  {NORMAL_WEIGHTS}\n"
+        if normal_sums:
+            (normal / "SHA256SUMS").write_text(normal_sums)
+        if normal_weights is not None:
+            (normal / NORMAL_WEIGHTS).write_bytes(normal_weights)
         mediapipe = root / "data" / "models" / "mediapipe"
         mediapipe.mkdir(parents=True, exist_ok=True)
         if mediapipe_card is not None:
@@ -571,6 +589,40 @@ class Bundle(unittest.TestCase):
             self.tree(root, eomt_weights=b"eomt")
             self.assertEqual(check_bundle.problems(root, require_eomt=True), [])
             self.assertEqual(check_bundle.main(["--require-eomt", str(root)]), 0)
+
+    def test_the_normal_notice_item_and_model_folder_are_checked(self):
+        for phrase in ("Microsoft Corporation", "github.com/microsoft/MoGe"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.tree(Path(tmp), notice=BSD_NOTICE.replace(phrase, "x"))
+                problems = check_bundle.problems(Path(tmp))
+            self.assertTrue(any(phrase in p for p in problems), (phrase, problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.tree(Path(tmp), normal_card=None, normal_ignore=None, normal_sums="")
+            problems = check_bundle.problems(Path(tmp))
+        for needle in ("data/models/normal/MODEL_CARD.md", "data/models/normal/.gitignore", f"data/models/normal/SHA256SUMS has no line for {NORMAL_WEIGHTS}"):
+            self.assertTrue(any(needle in p for p in problems), (needle, problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.tree(Path(tmp), normal_card="A model.\n", normal_ignore="*.part\n")
+            problems = check_bundle.problems(Path(tmp))
+        for needle in ("Apache-2.0", "github.com/microsoft/MoGe", "MIT", "github.com/facebookresearch/dinov2"):
+            self.assertTrue(any("normal/MODEL_CARD.md" in p and needle in p for p in problems), (needle, problems))
+        self.assertTrue(any("normal/.gitignore" in p for p in problems), problems)
+
+    def test_the_normal_weights_are_required_only_with_the_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            self.assertEqual(check_bundle.problems(root), [])
+            missing = check_bundle.problems(root, require_normal=True)
+            self.assertEqual(sum("is missing" in p and "tools/fetch/normal.sh" in p for p in missing), 1, missing)
+            self.assertEqual(check_bundle.main(["--require-normal", str(root)]), 1)
+            self.tree(root, normal_weights=b"damaged")
+            wrong = check_bundle.problems(root, require_normal=True)
+            self.assertEqual(len(wrong), 1, wrong)
+            self.assertIn("does not have the SHA-256", wrong[0])
+            self.tree(root, normal_weights=b"normal")
+            self.assertEqual(check_bundle.problems(root, require_normal=True), [])
+            self.assertEqual(check_bundle.main(["--require-normal", str(root)]), 0)
 
     def test_the_film_notice_items_must_be_in_the_notice(self):
         for phrase in ("Andrea Volpato", "github.com/andreavolpato/spektrafilm", "data/film/spektrafilm/LICENSE"):
