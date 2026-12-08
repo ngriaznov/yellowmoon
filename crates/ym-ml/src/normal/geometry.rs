@@ -362,12 +362,18 @@ mod tests {
         }
         // Shrinking by two: the first output's triangle (support 2, centre 1) takes samples 0 to 2 with weights 0.75, 0.75 and
         // 0.25, renormalised by 1.75: 0.75 / 1.75 of the middle sample.
-        let line: Vec<f32> = [0.0f32, 1.0, 0.0, 1.0].iter().flat_map(|&v| [v; 3]).collect();
+        let line: Vec<f32> = [0.0f32, 1.0, 0.0, 1.0]
+            .iter()
+            .flat_map(|&v| [v; 3])
+            .collect();
         let half = resize_antialiased(&line, 4, 1, 2, 1);
         assert!((half[0] - 0.75 / 1.75).abs() < 1e-6, "{half:?}");
         // Upsizing is plain bilinear.
         let up = resize_antialiased(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2, 1, 4, 1);
-        assert!((up[3] - 0.25).abs() < 1e-6 && (up[6] - 0.75).abs() < 1e-6, "{up:?}");
+        assert!(
+            (up[3] - 0.25).abs() < 1e-6 && (up[6] - 0.75).abs() < 1e-6,
+            "{up:?}"
+        );
     }
 
     #[test]

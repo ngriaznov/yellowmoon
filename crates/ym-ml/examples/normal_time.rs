@@ -9,9 +9,10 @@ use ym_ml::normal::NormalNet;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let tokens: Vec<usize> = args
-        .first()
-        .map_or_else(|| vec![3600, 2500, 1800, 1200], |s| s.split(',').filter_map(|t| t.parse().ok()).collect());
+    let tokens: Vec<usize> = args.first().map_or_else(
+        || vec![3600, 2500, 1800, 1200],
+        |s| s.split(',').filter_map(|t| t.parse().ok()).collect(),
+    );
     let runs: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3);
     let w: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(512);
     let h: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(341);
@@ -20,7 +21,8 @@ fn main() {
     let rgb: Vec<f32> = (0..w * h * 3)
         .map(|i| {
             let (x, y) = ((i / 3) % w, (i / 3) / w);
-            ((x as f32 / w as f32) * 0.6 + (y as f32 / h as f32) * 0.3 + 0.1 * ((i % 3) as f32)).clamp(0.0, 1.0)
+            ((x as f32 / w as f32) * 0.6 + (y as f32 / h as f32) * 0.3 + 0.1 * ((i % 3) as f32))
+                .clamp(0.0, 1.0)
         })
         .collect();
     println!("threads {}", rayon::current_num_threads());

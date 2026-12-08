@@ -73,7 +73,7 @@ pub use geometry::{FocalShift, solve_focal_shift, token_grid};
 pub const WEIGHTS_FILE: &str = "moge_2_vits_normal.f16.safetensors";
 /// The token count a surface is made at (`docs/36` section 11, decision 59): the picture is resized to about this many
 /// 14 x 14 patches.
-pub const DEFAULT_TOKENS: usize = 1800;
+pub const DEFAULT_TOKENS: usize = 2500;
 /// The authors' range of token counts.
 pub const TOKENS_RANGE: (usize, usize) = (1200, 3600);
 /// The smallest side of a picture, in pixels.
@@ -327,7 +327,15 @@ impl NormalNet {
         tokens: usize,
         cancel: &dyn Fn() -> bool,
     ) -> Result<NormalMaps> {
-        self.run(rgb, width, height, tokens, cancel, None, &mut Timings::default())
+        self.run(
+            rgb,
+            width,
+            height,
+            tokens,
+            cancel,
+            None,
+            &mut Timings::default(),
+        )
     }
 
     /// [`NormalNet::infer`] that also returns the time of each part.
@@ -403,7 +411,9 @@ impl NormalNet {
             )));
         }
         if rgb.iter().any(|v| !v.is_finite()) {
-            return Err(MlError::Input("the picture holds a value that is not finite".into()));
+            return Err(MlError::Input(
+                "the picture holds a value that is not finite".into(),
+            ));
         }
         let (bh, bw) = token_grid(width, height, tokens);
         if bh == 0 || bw == 0 {
@@ -439,7 +449,7 @@ impl NormalNet {
         let mask = self.mask.forward(&neck, cancel)?;
         drop(neck);
         lap(&mut timings.heads);
-        if let Some(t) = trace.as_deref_mut() {
+        if let Some(t) = trace {
             t.heads = vec![points.clone(), normal.clone(), mask.clone()];
         }
         let (gw, gh) = (16 * bw, 16 * bh);
@@ -458,9 +468,7 @@ impl NormalNet {
         let normals: Vec<[f32; 3]> = normal
             .chunks_exact(3)
             .map(|v| {
-                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-                    .sqrt()
-                    .max(1e-12);
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
                 [v[0] / len, v[1] / len, v[2] / len]
             })
             .collect();

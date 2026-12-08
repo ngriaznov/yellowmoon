@@ -221,7 +221,13 @@ impl Encoder {
             .collect::<Result<Vec<_>>>()?;
         let norm = Norm::load(w, &format!("{p}.norm"))?;
         let projections = (0..TAPS.len())
-            .map(|i| w.conv1x1(&format!("encoder.output_projections.{i}"), EMBED_DIM, EMBED_DIM))
+            .map(|i| {
+                w.conv1x1(
+                    &format!("encoder.output_projections.{i}"),
+                    EMBED_DIM,
+                    EMBED_DIM,
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             patch,
@@ -315,7 +321,14 @@ impl Encoder {
                     t.class_token = normed[..c].to_vec();
                 }
                 let mut projected = vec![0.0f32; n * c];
-                gemm_par(&normed[c..], n, &self.projections[tap], Act::None, None, &mut projected);
+                gemm_par(
+                    &normed[c..],
+                    n,
+                    &self.projections[tap],
+                    Act::None,
+                    None,
+                    &mut projected,
+                );
                 if tap == 0 {
                     features = projected;
                 } else {

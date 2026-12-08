@@ -101,7 +101,11 @@ fn read_npz(path: &Path) -> HashMap<String, Npy> {
     let mut at = u32_at(&bytes, eocd + 16);
     let mut out = HashMap::new();
     for _ in 0..count {
-        assert_eq!(bytes[at..at + 4], [0x50, 0x4b, 0x01, 0x02], "zip central header");
+        assert_eq!(
+            bytes[at..at + 4],
+            [0x50, 0x4b, 0x01, 0x02],
+            "zip central header"
+        );
         let (method, size) = (u16_at(&bytes, at + 10), u32_at(&bytes, at + 20));
         let (nlen, elen, clen) = (
             u16_at(&bytes, at + 28),
@@ -208,9 +212,8 @@ struct Reference<'a> {
 fn compare(ours: &NormalMaps, want: &Reference<'_>) -> Gate {
     let n = ours.width * ours.height;
     let (focal, shift) = (f64::from(want.scalars[0]), f64::from(want.scalars[1]));
-    let valid_ref = |i: usize| {
-        want.mask_prob[i] > 0.5 && f64::from(want.points_raw[i * 3 + 2]) + shift > 0.0
-    };
+    let valid_ref =
+        |i: usize| want.mask_prob[i] > 0.5 && f64::from(want.points_raw[i * 3 + 2]) + shift > 0.0;
     let mut angles = Vec::new();
     for i in 0..n {
         if !valid_ref(i) {
@@ -268,12 +271,31 @@ fn compare(ours: &NormalMaps, want: &Reference<'_>) -> Gate {
 fn check(name: &str, g: &Gate) {
     println!(
         "{name}: normal mean {:.4} deg, p99 {:.4}, max {:.3}; focal {:.2e} rel; shift {:.2e}; rho p99 {:.2e}, max {:.2e}; mask IoU {:.6}",
-        g.mean_deg, g.p99_deg, g.max_deg, g.focal_rel, g.shift_abs, g.rho_p99_rel, g.rho_max_rel, g.mask_iou
+        g.mean_deg,
+        g.p99_deg,
+        g.max_deg,
+        g.focal_rel,
+        g.shift_abs,
+        g.rho_p99_rel,
+        g.rho_max_rel,
+        g.mask_iou
     );
-    assert!(g.mean_deg <= NORMAL_MEAN_DEG, "{name}: mean angle {}", g.mean_deg);
-    assert!(g.p99_deg <= NORMAL_P99_DEG, "{name}: p99 angle {}", g.p99_deg);
+    assert!(
+        g.mean_deg <= NORMAL_MEAN_DEG,
+        "{name}: mean angle {}",
+        g.mean_deg
+    );
+    assert!(
+        g.p99_deg <= NORMAL_P99_DEG,
+        "{name}: p99 angle {}",
+        g.p99_deg
+    );
     assert!(g.focal_rel <= FOCAL_REL, "{name}: focal {}", g.focal_rel);
-    assert!(g.rho_p99_rel <= RHO_REL, "{name}: rho p99 {}", g.rho_p99_rel);
+    assert!(
+        g.rho_p99_rel <= RHO_REL,
+        "{name}: rho p99 {}",
+        g.rho_p99_rel
+    );
     assert!(g.mask_iou >= MASK_IOU, "{name}: mask IoU {}", g.mask_iou);
 }
 
@@ -359,10 +381,16 @@ fn the_oracle_photos_pass_the_surface_network_gates() {
     let Some(net) = model() else { return };
     let Some(files) = oracle_files() else { return };
     let filter = token_filter();
-    let mut worst = Gate::default();
-    worst.mask_iou = 1.0;
+    let mut worst = Gate {
+        mask_iou: 1.0,
+        ..Gate::default()
+    };
     for file in files {
-        let id = file.file_stem().expect("stem").to_string_lossy().into_owned();
+        let id = file
+            .file_stem()
+            .expect("stem")
+            .to_string_lossy()
+            .into_owned();
         let z = read_npz(&file);
         let pic = &z["picture"];
         let (h, w) = (pic.shape[0], pic.shape[1]);
@@ -401,7 +429,11 @@ fn the_traced_photos_match_stage_by_stage() {
     let Some(files) = oracle_files() else { return };
     let mut any = false;
     for file in files {
-        let id = file.file_stem().expect("stem").to_string_lossy().into_owned();
+        let id = file
+            .file_stem()
+            .expect("stem")
+            .to_string_lossy()
+            .into_owned();
         let z = read_npz(&file);
         if !z.contains_key("trace_input14") {
             continue;
@@ -415,22 +447,205 @@ fn the_traced_photos_match_stage_by_stage() {
             println!("{id} {what}: relative RMS {r:.2e}");
             assert!(r <= bound, "{id} {what}: {r}");
         };
-        report("input", &trace.input, &nchw_to_hwc(&z["trace_input14"]), 1e-5);
-        report("embedded", &trace.encoder.embedded, &z["trace_embedded"].data, 2e-5);
+        report(
+            "input",
+            &trace.input,
+            &nchw_to_hwc(&z["trace_input14"]),
+            1e-5,
+        );
+        report(
+            "embedded",
+            &trace.encoder.embedded,
+            &z["trace_embedded"].data,
+            2e-5,
+        );
         for (k, tap) in trace.encoder.taps.iter().enumerate() {
-            report(&format!("tap_{k}"), tap, &z[&format!("trace_tap_{k}")].data, 1e-3);
+            report(
+                &format!("tap_{k}"),
+                tap,
+                &z[&format!("trace_tap_{k}")].data,
+                1e-3,
+            );
         }
-        report("class token", &trace.encoder.class_token, &z["trace_cls_token"].data, 1e-3);
-        report("features", &trace.features, &nchw_to_hwc(&z["trace_features"]), 1e-3);
+        report(
+            "class token",
+            &trace.encoder.class_token,
+            &z["trace_cls_token"].data,
+            1e-3,
+        );
+        report(
+            "features",
+            &trace.features,
+            &nchw_to_hwc(&z["trace_features"]),
+            1e-3,
+        );
         for (k, neck) in trace.neck.iter().enumerate() {
-            report(&format!("neck_{k}"), neck, &nchw_to_hwc(&z[&format!("trace_neck_{k}")]), 1e-3);
+            report(
+                &format!("neck_{k}"),
+                neck,
+                &nchw_to_hwc(&z[&format!("trace_neck_{k}")]),
+                1e-4,
+            );
         }
-        for (k, name) in ["points_head", "normal_head", "mask_head"].iter().enumerate() {
-            report(name, &trace.heads[k], &nchw_to_hwc(&z[&format!("trace_{name}")]), 1e-3);
+        for (k, name) in ["points_head", "normal_head", "mask_head"]
+            .iter()
+            .enumerate()
+        {
+            report(
+                name,
+                &trace.heads[k],
+                &nchw_to_hwc(&z[&format!("trace_{name}")]),
+                1e-3,
+            );
         }
     }
     if !any {
         println!("SKIPPED: the fixtures hold no stage traces");
+    }
+}
+
+/// The cost of a lower token count: the angle between our normals at 2500, 1800 and 1200 tokens and the oracle's at 3600
+/// (reported, not gated; `docs/36` decision 59). Runs on the first `YM_NORMAL_TABLE_PHOTOS` (default 5) photos.
+#[test]
+fn the_angle_of_lower_token_counts_to_the_default_is_reported() {
+    let Some(net) = model() else { return };
+    let Some(files) = oracle_files() else { return };
+    let limit: usize = std::env::var("YM_NORMAL_TABLE_PHOTOS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
+    let mut sums: HashMap<usize, (f64, f64, usize)> = HashMap::new();
+    for file in files.into_iter().take(limit) {
+        let z = read_npz(&file);
+        let Some(full) = z.get("t3600_normal") else {
+            continue;
+        };
+        let pic = &z["picture"];
+        let (h, w) = (pic.shape[0], pic.shape[1]);
+        let mask = &z["t3600_mask_prob"].data;
+        let shift = f64::from(z["t3600_scalars"].data[1]);
+        let pts = &z["t3600_points_raw"].data;
+        for t in [2500usize, 1800, 1200] {
+            let maps = net.infer(&pic.data, w, h, t, &|| false).expect("runs");
+            let mut angles = Vec::new();
+            for i in 0..w * h {
+                if mask[i] > 0.5 && f64::from(pts[i * 3 + 2]) + shift > 0.0 {
+                    let a = maps.normals[i];
+                    let b = &full.data[i * 3..i * 3 + 3];
+                    let d = (f64::from(a[0]) * f64::from(b[0])
+                        + f64::from(a[1]) * f64::from(b[1])
+                        + f64::from(a[2]) * f64::from(b[2]))
+                    .clamp(-1.0, 1.0);
+                    angles.push(d.acos().to_degrees());
+                }
+            }
+            angles.sort_by(f64::total_cmp);
+            let mean = angles.iter().sum::<f64>() / angles.len().max(1) as f64;
+            let p99 = percentile(&angles, 0.99);
+            println!(
+                "{} t{t} against t3600: mean {mean:.2} deg, p99 {p99:.1}",
+                file.file_stem().expect("stem").to_string_lossy()
+            );
+            let e = sums.entry(t).or_default();
+            *e = (e.0 + mean, e.1 + p99, e.2 + 1);
+        }
+    }
+    for (t, (m, p, n)) in &sums {
+        println!(
+            "t{t}: mean of means {:.2} deg, mean p99 {:.1} over {n} photos",
+            m / *n as f64,
+            p / *n as f64
+        );
+    }
+}
+
+fn ranks(v: &[f64]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
+    let mut r = vec![0.0; v.len()];
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i;
+        while j + 1 < order.len() && v[order[j + 1]] == v[order[i]] {
+            j += 1;
+        }
+        for &k in &order[i..=j] {
+            r[k] = (i + j) as f64 / 2.0;
+        }
+        i = j + 1;
+    }
+    r
+}
+
+fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        sab += (x - ma) * (y - mb);
+        saa += (x - ma).powi(2);
+        sbb += (y - mb).powi(2);
+    }
+    sab / (saa * sbb).sqrt().max(1e-300)
+}
+
+/// Ordering against the depth map (reported; `docs/36` section 3.2): the Spearman correlation of our depth with Depth Anything
+/// V2-Small's map (which is inverse depth, so a strong negative number is agreement) over the pixels the mask keeps.
+#[test]
+fn the_ordering_against_the_depth_map_is_reported() {
+    let Some(net) = model() else { return };
+    let depth_dir = repo().join("data/models/depth");
+    if !depth_dir.join(ym_ml::depth::WEIGHTS_FILE).exists() {
+        skip("no Depth Anything weights (tools/fetch/depth.sh)");
+        return;
+    }
+    let depth = ym_ml::depth::DepthAnything::load(&depth_dir).expect("depth weights");
+    let Some(files) = oracle_files() else { return };
+    let limit: usize = std::env::var("YM_NORMAL_TABLE_PHOTOS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
+    let mut all = Vec::new();
+    for file in files.into_iter().take(limit) {
+        let z = read_npz(&file);
+        let pic = &z["picture"];
+        let (h, w) = (pic.shape[0], pic.shape[1]);
+        let maps = net
+            .infer(&pic.data, w, h, net.tokens(), &|| false)
+            .expect("runs");
+        let prepared = ym_ml::depth::prepare_input(&pic.data, w, h).expect("prepared");
+        let dm = depth
+            .infer(&prepared.data, prepared.width, prepared.height)
+            .expect("depth");
+        let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+        for y in (0..h).step_by(3) {
+            for x in (0..w).step_by(3) {
+                let i = y * w + x;
+                if maps.is_valid(i) {
+                    ours.push(maps.depth(i));
+                    let (dx, dy) = (x * dm.width / w, y * dm.height / h);
+                    theirs.push(f64::from(dm.data[dy * dm.width + dx]));
+                }
+            }
+        }
+        if ours.len() < 100 {
+            println!("{}: too few valid pixels", file.display());
+            continue;
+        }
+        let rho = pearson(&ranks(&ours), &ranks(&theirs));
+        println!(
+            "{}: Spearman of our depth against Depth Anything's map {rho:.3} over {} pixels",
+            file.file_stem().expect("stem").to_string_lossy(),
+            ours.len()
+        );
+        all.push(rho);
+    }
+    if !all.is_empty() {
+        println!("mean {:.3}", all.iter().sum::<f64>() / all.len() as f64);
+        assert!(
+            all.iter().all(|r| *r < -0.3),
+            "the two maps disagree on order: {all:?}"
+        );
     }
 }
 
@@ -459,7 +674,8 @@ fn the_same_bits_on_one_two_and_eight_threads_and_on_a_repeat() {
         .map(|i| {
             let (x, y) = ((i / 3) % w, (i / 3) / w);
             let base = (x as f32 / w as f32) * 0.6 + (y as f32 / h as f32) * 0.3;
-            (base + 0.1 * ((i % 3) as f32) + 0.05 * (((x * 7 + y * 13) % 11) as f32 / 11.0)).clamp(0.0, 1.0)
+            (base + 0.1 * ((i % 3) as f32) + 0.05 * (((x * 7 + y * 13) % 11) as f32 / 11.0))
+                .clamp(0.0, 1.0)
         })
         .collect();
     let run = |threads: usize| {
@@ -474,7 +690,10 @@ fn the_same_bits_on_one_two_and_eight_threads_and_on_a_repeat() {
         assert_eq!(bits(&run(threads)), first, "{threads} threads");
     }
     assert_eq!(bits(&run(1)), first, "a repeat");
-    println!("the same bits on 1, 2, 3 and 8 threads and on a repeat ({} values)", first.len());
+    println!(
+        "the same bits on 1, 2, 3 and 8 threads and on a repeat ({} values)",
+        first.len()
+    );
 }
 
 #[test]

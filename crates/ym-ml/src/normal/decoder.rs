@@ -83,7 +83,14 @@ impl Resampler {
                     .enumerate()
                     .for_each(|(y, row)| {
                         let dst = &mut row[cout..cout + big.w * cout];
-                        conv.row(&big.data[y * rl_in..], big.w + 2, big.w, Act::None, None, dst);
+                        conv.row(
+                            &big.data[y * rl_in..],
+                            big.w + 2,
+                            big.w,
+                            Act::None,
+                            None,
+                            dst,
+                        );
                         post(y, dst);
                     });
                 out.replicate_borders();
@@ -171,6 +178,7 @@ pub(crate) struct Neck {
 }
 
 impl Neck {
+    #[allow(clippy::needless_range_loop)]
     pub(crate) fn load(t: &mut Weights) -> Result<Self> {
         let w0 = t.take("neck.input_blocks.0.weight", &[384, 386, 1, 1])?;
         let b0 = t.take("neck.input_blocks.0.bias", &[384])?;
@@ -201,6 +209,7 @@ impl Neck {
 
     /// The neck's five outputs for the encoder's `features` (`[bh * bw][384]`) of a `bh` x `bw` token grid and a picture of
     /// the given aspect ratio.
+    #[allow(clippy::needless_range_loop)]
     pub(crate) fn forward(
         &self,
         features: &[f32],
@@ -210,12 +219,7 @@ impl Neck {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<Map>> {
         let (sx, sy) = uv_spans(aspect);
-        let uv = |level: usize| {
-            (
-                linspace_uv(bw << level, sx),
-                linspace_uv(bh << level, sy),
-            )
-        };
+        let uv = |level: usize| (linspace_uv(bw << level, sx), linspace_uv(bh << level, sy));
         // Level 0: the features and the UV, one product per token.
         let (us, vs) = uv(0);
         let mut x = Map::zeros(bh, bw, 384);
@@ -310,11 +314,7 @@ impl Head {
     }
 
     /// The head's output on the last level: `[16 bh][16 bw][channels]`.
-    pub(crate) fn forward(
-        &self,
-        neck: &[Map],
-        cancel: &dyn Fn() -> bool,
-    ) -> Result<Vec<f32>> {
+    pub(crate) fn forward(&self, neck: &[Map], cancel: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         // Level 0: `input_block_0(neck_0)`, no residual block.
         let mut x = self.inputs[0].forward(&neck[0], Act::None, None);
         x.replicate_borders();
@@ -336,7 +336,9 @@ impl Head {
         }
         // The last step, fused with the skip and the output convolution: only the three (or one) channels are kept.
         let Resampler::Bilinear { conv } = &self.resamplers[3] else {
-            return Err(MlError::Unsupported("the last resampler is not bilinear".into()));
+            return Err(MlError::Unsupported(
+                "the last resampler is not bilinear".into(),
+            ));
         };
         let (oh, ow, c32) = (2 * x.h, 2 * x.w, conv.cout());
         let oc = self.channels;

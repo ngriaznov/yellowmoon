@@ -69,12 +69,7 @@ impl Layout {
 
 /// One register tile: `R` rows against one panel. The chain of every element is the bias, then the inputs in order.
 #[inline(always)]
-fn micro<const R: usize>(
-    a: &[f32],
-    lay: &Layout,
-    panel: &[f32],
-    bias: &[f32],
-) -> [[f32; NR]; R] {
+fn micro<const R: usize>(a: &[f32], lay: &Layout, panel: &[f32], bias: &[f32]) -> [[f32; NR]; R] {
     let mut acc = [[0.0f32; NR]; R];
     for row in &mut acc {
         row.copy_from_slice(&bias[..NR]);
@@ -288,6 +283,7 @@ pub(crate) fn gemm_par(
 /// `n ln 2 + r`, a degree-5 polynomial of `r`, then the scale `2^n` put into the exponent), written with `mul_add` so that it
 /// vectorises and gives the same bits everywhere. Below `-87.3` the result is a tiny number, not a denormal.
 #[inline(always)]
+#[allow(clippy::excessive_precision)]
 pub(crate) fn exp_nonpositive(x: f32) -> f32 {
     const LOG2E: f32 = std::f32::consts::LOG2_E;
     // ln 2 split so that n * LN2_HI is exact for the |n| <= 126 reached here.
@@ -320,6 +316,7 @@ const SUM_LANES: usize = 16;
 
 /// `s = exp(s * scale - max)` in place (the scores are scaled first) and the denominator: the sum of the exponentials in
 /// [`SUM_LANES`] interleaved `f32` partial sums, added in lane order in `f64`.
+#[inline(always)]
 pub(crate) fn exp_shifted_sum(s: &mut [f32], scale: f32) -> f64 {
     let mut max = f32::NEG_INFINITY;
     for v in s.iter() {
@@ -377,14 +374,7 @@ pub(crate) struct HeadKv {
 
 impl HeadKv {
     /// Packs `nk` keys and values of `hd` values each; row `j` of `k` starts at `j * ldk` (the same for `v`).
-    pub(crate) fn pack(
-        k: &[f32],
-        ldk: usize,
-        v: &[f32],
-        ldv: usize,
-        nk: usize,
-        hd: usize,
-    ) -> Self {
+    pub(crate) fn pack(k: &[f32], ldk: usize, v: &[f32], ldv: usize, nk: usize, hd: usize) -> Self {
         let mut kt = Packed::zeros(hd, nk);
         for j in 0..nk {
             let (panel, lane) = (j / NR, j % NR);

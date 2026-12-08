@@ -80,7 +80,9 @@ impl Map {
 
     /// The picture as `[h][w][c]` values.
     pub(crate) fn to_plain(&self) -> Vec<f32> {
-        (0..self.h).flat_map(|y| self.row(y).iter().copied()).collect()
+        (0..self.h)
+            .flat_map(|y| self.row(y).iter().copied())
+            .collect()
     }
 }
 
@@ -334,7 +336,14 @@ mod tests {
     }
 
     /// The definition in `f64`: a 3 x 3 convolution with replicate padding.
-    fn naive_conv3(x: &[f32], h: usize, w: usize, cin: usize, wt: &[f32], bias: &[f32]) -> Vec<f64> {
+    fn naive_conv3(
+        x: &[f32],
+        h: usize,
+        w: usize,
+        cin: usize,
+        wt: &[f32],
+        bias: &[f32],
+    ) -> Vec<f64> {
         let cout = bias.len();
         let mut out = vec![0.0f64; h * w * cout];
         for y in 0..h {
