@@ -1,6 +1,6 @@
 //! Analytic surfaces for the Relight node's tests (`docs/36-relight.md` section 9): a plane, a hemisphere, a ramp, a step, a
 //! groove and a head, each with its **true normals and places**, and the surface model that answers them
-//! ([`SurfaceModel::fake`], `YELLOWMOON_TEST_SURFACE`), as `DepthModel::fake` does for depth. The golden pictures pin our maths
+//! (`SurfaceModel::fake`, `YELLOWMOON_TEST_SURFACE`), as `DepthModel::fake` does for depth. The golden pictures pin our maths
 //! with them, not a network.
 //!
 //! A scene is a pinhole camera of focal length [`SCENE_F_TILDE`] long edges looking along +z (the model's axes: x right, y down,

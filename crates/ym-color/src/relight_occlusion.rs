@@ -200,7 +200,8 @@ impl Row {
     }
 }
 
-/// Whether the 256-bit lanes may be used (tests turn it off to compare the two paths).
+/// Whether the 256-bit lanes may be used (tests turn it off to compare the two paths). Only x86_64 has a wide path.
+#[cfg(target_arch = "x86_64")]
 static WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// [`horizon_body`] compiled for AVX2 lanes. AVX2 here has no fused multiply-add (`fma` is not enabled), so every add, multiply, divide
@@ -515,7 +516,8 @@ pub fn visibility_pattern(
     }
 }
 
-#[cfg(test)]
+// The module's one test compares the wide path with the plain loop, so it exists only where the wide path does.
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use crate::relight_scene::{AnalyticScene, FakeSurface};

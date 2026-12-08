@@ -157,7 +157,7 @@ pub struct SurfacePicture<'a> {
 }
 
 /// A surface model: MoGe-2 in the product (`ym_ml::normal`, RL-B2) and an analytic stand-in in tests
-/// ([`SurfaceModel::fake`], [`crate::relight_scene`]).
+/// (`SurfaceModel::fake`, [`crate::relight_scene`]).
 pub trait SurfaceModel: Send + Sync {
     /// Names the weights in the surface's key (their SHA-256, or the fake's name).
     fn weights_id(&self) -> String;
