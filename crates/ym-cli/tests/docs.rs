@@ -330,8 +330,8 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
     let blocks = json_blocks(&doc[start..end]);
     assert_eq!(
         blocks.len(),
-        15,
-        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject), the Relight example of docs/36 and its two examples (a People row and a Depth row) and the Mask Intersect example of this section"
+        16,
+        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject), the Relight example of docs/36 and its three examples (a People row, a Depth row and a Spot) and the Mask Intersect example of this section"
     );
 
     // The complete small file: read over the default graph, checked, and written back unchanged.
@@ -621,8 +621,27 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
         assert_eq!(node.light.softness, softness);
         assert_eq!(node.trim.exposure_ev, 1.0, "the Exposure starts at +1.0");
     }
+    // The Spot example (RL-12): the Spot's group as written, a Radial row, the Exposure of 1.5, read with nothing clamped and written
+    // back unchanged. `parity.rs` and `parity_gpu.rs` render this node through the app's path and through the binary.
+    let value: Value = serde_json::from_str(&blocks[14]).expect("the Spot example is JSON");
+    let (settings, clamped) =
+        DevelopSettings::from_value(value, &LookId::neutral()).expect("the Spot example reads");
+    assert!(clamped.is_empty(), "{clamped:?}");
+    let node = settings.nodes.relight(2).expect("node 2");
+    assert_eq!(node.light.light_type, ym_core::settings::LightType::Spot);
+    assert_eq!(node.light.softness, 30.0);
+    assert_eq!(node.light.spot.position, [0.25, 0.2]);
+    assert_eq!(node.light.spot.target, [0.6, 0.6]);
+    assert_eq!(node.trim.exposure_ev, 1.5);
+    assert!(matches!(
+        node.masks.items[0].shape,
+        ym_core::settings::MaskShape::Radial(_)
+    ));
+    let written = serde_json::to_value(&settings).expect("writes");
+    let (again, _) = DevelopSettings::from_value(written, &LookId::neutral()).expect("reads again");
+    assert_eq!(again, settings, "written back unchanged");
     // The Mask Intersect example (MI-07): a document the core reads, whose node intersects, written back with the field once.
-    let value: Value = serde_json::from_str(&blocks[14]).expect("the Intersect example is JSON");
+    let value: Value = serde_json::from_str(&blocks[15]).expect("the Intersect example is JSON");
     let (settings, clamped) =
         DevelopSettings::from_value(value, &LookId::neutral()).expect("the example reads");
     assert!(clamped.is_empty(), "{clamped:?}");
@@ -680,6 +699,7 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
         ("relight", &blocks[11]),
         ("relight-people", &blocks[12]),
         ("relight-depth", &blocks[13]),
+        ("relight-spot", &blocks[14]),
     ] {
         let file = sb.root().join(format!("{label}.json"));
         std::fs::write(&file, text).expect("write");

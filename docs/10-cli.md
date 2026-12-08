@@ -475,6 +475,25 @@ Nothing is saved per photo: the settings live with the photo for this run, and e
   ] } }
 ```
 
+**Shine a spot on a corner.** A Spot light from the upper left, aimed at the middle of the right half, with a Radial row that keeps it to a round part of the picture (a Radial row needs no depth map, so the file works on every computer):
+
+```json
+{ "nodes": {
+  "items": [
+    { "id": 2, "kind": "relight", "name": "Spot", "pos": [1, 0],
+      "trim": { "exposure_ev": 1.5, "temperature": 0, "tint": 0 },
+      "light": { "type": "spot", "softness": 30,
+        "spot": { "position": [0.25, 0.2], "target": [0.6, 0.6], "height": 25, "reach": 60, "beam_deg": 50, "beam_edge": 40 } },
+      "masks": { "invert": false, "items": [
+        { "kind": "radial", "mode": "add", "invert": false, "enabled": true, "opacity": 1, "feather": 0.3 } ] } }
+  ],
+  "links": [
+    { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+    { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+    { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } }
+  ] } }
+```
+
 **Masks that intersect (from 0.2.4, Mask Intersect, `docs/23` §3.3 and §4.2).** A node's `masks` has `"combine"`, `"add"` (the default: the rows add up and a Subtract row cuts out) or `"intersect"` (only where every mask overlaps: the rows multiply, a row at Opacity 0 narrows nothing, a Subtract row cuts out, an Object row with no point empties the mask). It is one switch for the node, on every node that has masks, and `ym` writes it (in the `ym:Settings` of an export too) only at `"intersect"`: a file without it reads as `"add"`. Any other value is refused for that file with "The settings file can't be used: The masks of node 3 combine as “add” or “intersect”, not “merge”." An older `ym` that meets the field says "The settings can't be read: unknown field `combine`, expected `invert` or `items`", so a file that uses it needs this version (the pipeline version is 0.15.0). An example, a node whose two Radial rows must overlap:
 
 ```json

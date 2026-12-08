@@ -718,13 +718,21 @@ impl Renderer {
         &self,
         src: &PhotoSource,
         cancel: &CancelToken,
-    ) -> Result<AdvisorPicture, RenderError> {
+    ) -> Result<(AdvisorPicture, (usize, usize)), RenderError> {
         let reference = self.object_reference()?;
-        let picture = reference.whole_picture(&surface_source(src), OBJECT_PICTURE_PX, cancel);
+        let stripped = surface_source(src);
+        let picture = reference.whole_picture(&stripped, OBJECT_PICTURE_PX, cancel);
+        // The photo frame's size at full resolution: the face prior's size floor is in its pixels (`docs/36` section 3.4).
+        let full = picture.as_ref().ok().and_then(|_| {
+            Job::new(reference, &stripped, cancel)
+                .and_then(|mut job| job.final_size())
+                .ok()
+        });
         reference.forget(src.id);
         let mut picture = picture?;
+        let full = full.unwrap_or((picture.width, picture.height));
         normalise_median(&mut picture.rgb);
-        Ok(picture)
+        Ok((picture, full))
     }
 
     /// [`Renderer::object_picture_made`], kept: `hash` names the picture (the FNV-1a of [`Renderer::object_key`], which equal

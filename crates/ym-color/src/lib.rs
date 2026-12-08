@@ -40,6 +40,7 @@ pub mod measure;
 pub mod plan;
 pub mod reduce;
 pub mod relight;
+pub mod relight_face;
 pub mod relight_occlusion;
 pub mod relight_scene;
 pub mod relight_surface;

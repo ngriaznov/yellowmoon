@@ -257,7 +257,7 @@ impl SurfaceEngine {
     }
 }
 
-/// "The surface can't be made: <the text>." (`docs/36` section 3.7).
+/// "The surface can't be made: `<the text>`." (`docs/36` section 3.7).
 #[must_use]
 pub fn failed_sentence(text: &str) -> String {
     format!("The surface can't be made: {}.", text.trim_end_matches('.'))

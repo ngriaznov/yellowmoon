@@ -446,7 +446,7 @@ pub fn visibility_pattern(
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
-            rho[y * stride + x] = if view.sky_at(i) > 0.5 {
+            rho[y * stride + x] = if view.is_sky(i) {
                 f64::NAN
             } else {
                 decode_rho(view.rho[i])

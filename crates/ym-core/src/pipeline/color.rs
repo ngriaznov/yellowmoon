@@ -825,7 +825,7 @@ pub fn live_relight_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
 }
 
 /// Whether the plan that ends at `stop` has a Relight node that does something: the render then needs the photo's surface
-/// ([`ObjectPlanes::surface`]), made once per photo by the surface worker.
+/// (`ObjectPlanes::surface`), made once per photo by the surface worker.
 #[must_use]
 pub fn uses_surface(s: &DevelopSettings, stop: Stop) -> bool {
     !live_relight_nodes(s, stop).is_empty()

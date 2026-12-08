@@ -135,6 +135,9 @@ impl PixelSource for DisplayView<'_> {
 pub struct FaceAnalysis {
     /// The 478 landmarks in continuous image coordinates.
     pub geometry: FaceGeometry,
+    /// The landmarks' depth, one value for each of them, in the scale of the picture's pixels, **negative toward the camera**
+    /// (the landmarker's own `z`).
+    pub depth_px: Vec<f32>,
     /// The segmenter's face-skin probability on its crop.
     pub skin: SkinClass,
     /// The face-presence score of the landmarker's last pass, `0..1`.
@@ -339,8 +342,10 @@ impl MediaPipeFaces {
         ) else {
             return Ok(None);
         };
+        let depth_px = found.points_px.iter().map(|p| p[2]).collect();
         Ok(Some(FaceAnalysis {
             geometry,
+            depth_px,
             skin: SkinClass {
                 center_px: [roi.center_px[0] + half, roi.center_px[1] + half],
                 side_px: roi.side_px,
@@ -381,6 +386,19 @@ impl FaceParser for MediaPipeParser {
 pub struct MediaPipeMesh(Arc<MediaPipeFaces>);
 
 impl FaceMesh for MediaPipeMesh {
+    fn mesh_3d(&self, image: &LinearAwg4Image, face: &Face) -> Result<Option<Vec<[f64; 3]>>> {
+        let Some(a) = self.0.analyse(image, face)? else {
+            return Ok(None);
+        };
+        let xy = a.geometry.points();
+        Ok(Some(
+            xy.iter()
+                .zip(&a.depth_px)
+                .map(|(p, z)| [p[0], p[1], -f64::from(*z)])
+                .collect(),
+        ))
+    }
+
     fn render(
         &self,
         image: &LinearAwg4Image,
