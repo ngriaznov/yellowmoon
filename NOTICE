@@ -327,3 +327,47 @@ UNDISCLOSED.
     runs them is ours (crates/ym-ml). The authors' training data (COCO panoptic
     2017, annotations CC BY 4.0; images under Flickr's terms) are not part of
     this product. The model card is data/models/eomt/MODEL_CARD.md.
+
+16. MoGe-2 ViT-S normal weights (data/models/normal/)
+    The Relight node finds which way each part of a photograph faces, and
+    where it is, with MoGe-2 (the ViT-S "normal" checkpoint,
+    Ruicheng/moge-2-vits-normal): Copyright (c) Microsoft Corporation.
+    Source: https://github.com/microsoft/MoGe (R. Wang et al., "MoGe-2:
+    Accurate Monocular Geometry with Metric Scale and Sharp Details",
+    arXiv:2507.02546). The code and weights are distributed under the MIT
+    licence:
+
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+    The network's encoder is DINOv2 ViT-S/14 (Meta Platforms, Inc. and
+    affiliates), whose modules in the authors' code are licensed under the
+    Apache License, Version 2.0, the text of which is in LICENSE
+    (https://www.apache.org/licenses/LICENSE-2.0). Source:
+    https://github.com/facebookresearch/dinov2; paper: M. Oquab et al.,
+    "DINOv2: Learning Robust Visual Features without Supervision",
+    arXiv:2304.07193.
+    The weights in this product are the authors' checkpoint, converted to f16
+    safetensors. They are not trained or fine-tuned further; the program that
+    runs them is ours (crates/ym-ml). The authors' training data (24 datasets
+    that the authors describe as publicly available for academic use) are not
+    part of this product. The model card is data/models/normal/MODEL_CARD.md.
