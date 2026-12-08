@@ -29,5 +29,7 @@ synthetic/node-blur-zoom__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l
 synthetic/node-agent-grade__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Reference Grade container: Warm, then Edge, Strength 70
 synthetic/node-relight-hemisphere__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Relight: Directional (azimuth 300, elevation 40, Softness 25, +1 EV) on an analytic hemisphere (docs/36 section 15)
 synthetic/node-relight-plane__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # the same light on an analytic plane
+synthetic/node-relight-point__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Relight: Point (Height 20, Reach 45, Softness 20, +1 EV) on the analytic hemisphere (docs/36 section 15)
+synthetic/node-relight-spot__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Relight: Spot (60 degree beam, Beam edge 40, Height 20, Reach 70) on the analytic hemisphere
 synthetic/node-relight-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Relight: Fill (from the top, Spread 30, Occlusion 0, +1 EV) on an analytic hemisphere (docs/36 section 15)
 synthetic/node-relight-fill-occluded__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l   # Fill with Occlusion 60, Radius 20 on an analytic groove (the visibility plane)

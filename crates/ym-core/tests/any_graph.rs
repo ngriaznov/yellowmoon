@@ -343,20 +343,11 @@ impl Graph {
             .is_empty()
     }
 
-    /// Whether a live Relight node of the graph has a type the device does not run yet (Directional runs since RL-08; Point, Spot
-    /// and Fill follow with RL-09, RL-10 and RL-27): the plan is refused and the frame is the CPU's.
+    /// Whether a live Relight node of the graph has a type the device does not run yet: none now (Directional runs since RL-08, Point and
+    /// Spot since RL-09 and RL-10, Fill since RL-27), so no graph is kept on the CPU for it. Kept as the one place a future type would
+    /// be listed.
     fn relight_refused(&self) -> bool {
-        let live =
-            ym_core::pipeline::live_relight_nodes(&self.settings, ym_color::plan::Stop::Output);
-        self.json["nodes"]["items"].as_array().is_some_and(|items| {
-            items.iter().any(|n| {
-                n["kind"] == "relight"
-                    && n["id"]
-                        .as_u64()
-                        .is_some_and(|id| live.contains(&(id as u32)))
-                    && n["light"]["type"] != "directional"
-            })
-        })
+        false
     }
 
     /// Whether the graph has a Colour Uniform node that is not bypassed and does something (a target and an amount): the

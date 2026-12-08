@@ -134,7 +134,7 @@ use super::copy::encode_copy_into;
 use super::film::FilmImage;
 use super::film_stack::FilmPictures;
 use super::mask_raster::RasterPlanes;
-use super::relight::{LightKernel, LightPass, SurfaceRows, encode_light_plane};
+use super::relight::{LightKernel, LightPass, Places, SurfaceRows, encode_light_plane};
 use super::shader::{KernelId, table};
 use super::util::{OutKind, PixelData, STORAGE_IN, STORAGE_OUT, even, image_bytes, sample_bytes};
 use super::util::{storage_buffer, unpack};
@@ -1065,7 +1065,7 @@ impl ChainTables {
         // no pictures for its live nodes is refused by `film_images_for`; either way the CPU makes the frame.
         //
         // A live Relight node: its light map is made before the colour pass by `kernels::relight`, which has a branch for the types
-        // that have landed; `NodePlan::new` refuses a node of another type by name ("a Point Relight node is not on the device
+        // that have landed; `NodePlan::new` refuses a node of another type by name ("a Fill Relight node is not on the device
         // yet", Blur's precedent), so the device never draws a light the CPU draws another way and the CPU makes the frame.
         let space = chain.space();
         let look_kind = classify_look(params);
@@ -1226,6 +1226,14 @@ struct NodePlan {
     curves: Arc<PooledBuffer>,
 }
 
+/// The colour pass's source for the light-map pass of a band: the buffer, `ChainU::src` and, when the image has the position planes,
+/// the photo's aspect.
+struct LightImage<'a> {
+    buffer: &'a PooledBuffer,
+    src: [u32; 4],
+    aspect: Option<[f32; 2]>,
+}
+
 /// A live Relight node of the plan: the plane of `pbuf` its light map goes to, the pass that reads it and what makes it.
 #[derive(Clone, Copy, Debug)]
 struct RelightPlan {
@@ -1239,6 +1247,8 @@ struct RelightPlan {
     /// The raster row of Fill's `v`, when the node has one.
     vis: Option<u32>,
     light: LightKernel,
+    /// The focal length `f~` (Point and Spot place the surface point with it).
+    f_tilde: f32,
 }
 
 impl NodePlan {
@@ -1286,6 +1296,7 @@ impl NodePlan {
                 rows: SurfaceRows { nx, ny, rho, sky },
                 vis: r.vis.map(|row| row as u32),
                 light,
+                f_tilde: r.f_tilde as f32,
             });
         }
         let mut plane_of = Vec::with_capacity(plan.buffers.len());
@@ -2095,11 +2106,18 @@ impl PreparedChain {
             let span = self.passes_for(base.mode[0]);
             let last = *span.end();
             self.copy_films(passes, &film_images, &scratch, (out_band.width, rows, r0))?;
+            // The band's source: where its window is in the image and, when the image carries them, the pixels' places in the photo.
+            let image = LightImage {
+                buffer: src,
+                src: base.src,
+                aspect: (base.sp[3] != 0).then_some([base.photo[0], base.photo[1]]),
+            };
             self.encode_light_maps(
                 passes,
                 &scratch,
                 (out_band.width, rows),
                 (base.rst, base.mode[0], base.stopn[0]),
+                &image,
                 last,
             )?;
             for p in span {
@@ -2140,6 +2158,7 @@ impl PreparedChain {
         scratch: &Arc<PooledBuffer>,
         (width, rows): (usize, usize),
         (rst, stop, stop_record): ([u32; 4], u32, u32),
+        image: &LightImage<'_>,
         last: usize,
     ) -> Result<(), GpuError> {
         for p in self.relights.iter() {
@@ -2156,6 +2175,12 @@ impl PreparedChain {
                     rst,
                     rows: p.rows,
                     light: p.light,
+                    image: image.buffer,
+                    places: image.aspect.map(|aspect| Places {
+                        src: image.src,
+                        aspect,
+                        f_tilde: p.f_tilde,
+                    }),
                     window: (width, rows),
                     plane: p.plane,
                     vis: p.vis,

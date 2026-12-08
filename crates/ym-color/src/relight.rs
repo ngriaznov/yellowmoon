@@ -271,6 +271,30 @@ pub enum KernelLight {
         /// `w`.
         w: f64,
     },
+    /// A Point light: the light's place, the wrap and the window's reach.
+    Point {
+        /// `P_l`, the light's place in the planes' unit.
+        pl: [f64; 3],
+        /// `w`.
+        w: f64,
+        /// `R`, the window's reach in long edges.
+        big_r: f64,
+    },
+    /// A Spot light: a Point's numbers and the cone.
+    Spot {
+        /// `P_l`.
+        pl: [f64; 3],
+        /// `w`.
+        w: f64,
+        /// `R`.
+        big_r: f64,
+        /// `A`, the unit axis from `P_l` toward the target.
+        axis: [f64; 3],
+        /// `cos` of the outer angle.
+        cos_outer: f64,
+        /// `cos` of the inner angle.
+        cos_inner: f64,
+    },
     /// A Fill light: the unit vector to the light, the wrap `w = 1 + 2a` (`a` the Spread as a fraction; Fill's law is Directional's
     /// wrapped Lambert with this wrap) and the Occlusion `o` as a fraction.
     Fill {
@@ -284,7 +308,7 @@ pub enum KernelLight {
 }
 
 impl LightMap {
-    /// The light's numbers for a kernel, or the light's type name (`"Point"`, `"Spot"`) when no kernel has it yet.
+    /// The light's numbers for a kernel, or the light's type name when no kernel has it yet (none now: every type has one).
     ///
     /// # Errors
     ///
@@ -292,8 +316,22 @@ impl LightMap {
     pub fn kernel_light(&self) -> Result<KernelLight, &'static str> {
         match self.kind {
             Kind::Directional { lv, w } => Ok(KernelLight::Directional { lv, w }),
-            Kind::Point { .. } => Err("Point"),
-            Kind::Spot { .. } => Err("Spot"),
+            Kind::Point { pl, w, big_r } => Ok(KernelLight::Point { pl, w, big_r }),
+            Kind::Spot {
+                pl,
+                w,
+                big_r,
+                axis,
+                cos_outer,
+                cos_inner,
+            } => Ok(KernelLight::Spot {
+                pl,
+                w,
+                big_r,
+                axis,
+                cos_outer,
+                cos_inner,
+            }),
             Kind::Fill { lv, a, o } => Ok(KernelLight::Fill {
                 lv,
                 w: 1.0 + 2.0 * a,

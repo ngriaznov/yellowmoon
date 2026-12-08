@@ -224,16 +224,16 @@ mod tests {
         let default_set = select(&m, SetChoice::Synthetic, &[]);
         assert_eq!(
             default_set.len(),
-            76,
-            "the default synthetic set has 61 files, 4 entries with a Colour Uniform node on (one with a grade), 2 with a Soft Blur node on, 1 each with a Motion, Lens and Zoom Blur node on, 1 with Mask Intersect, 1 with a Reference Grade container, 2 with a Directional Relight node on, and 2 with a Fill Relight node on"
+            78,
+            "the default synthetic set has 61 files, 4 entries with a Colour Uniform node on (one with a grade), 2 with a Soft Blur node on, 1 each with a Motion, Lens and Zoom Blur node on, 1 with Mask Intersect, 1 with a Reference Grade container, 2 with a Directional Relight node on, 1 each with a Point and a Spot Relight node on, and 2 with a Fill Relight node on"
         );
-        // Only the fifteen node entries have settings; the 61 files of the plain set are the default graph.
+        // Only the seventeen node entries have settings; the 61 files of the plain set are the default graph.
         let with_settings: Vec<&str> = default_set
             .iter()
             .filter(|e| !e.settings.as_object().is_some_and(|o| o.is_empty()))
             .map(|e| e.id.as_str())
             .collect();
-        assert_eq!(with_settings.len(), 15, "{with_settings:?}");
+        assert_eq!(with_settings.len(), 17, "{with_settings:?}");
         assert!(
             with_settings
                 .iter()
@@ -243,12 +243,12 @@ mod tests {
                     || id.starts_with("synthetic/node-agent-grade")
                     || id.starts_with("synthetic/node-relight-"))
         );
-        // The node entries read the file of one plain entry, so `synthetic.sh` writes nothing new: fifteen entries, one file.
+        // The node entries read the file of one plain entry, so `synthetic.sh` writes nothing new: seventeen entries, one file.
         for id in &with_settings {
             let e = default_set.iter().find(|e| e.id == *id).unwrap();
             assert_eq!(
                 default_set.iter().filter(|o| o.file == e.file).count(),
-                16,
+                18,
                 "{id}"
             );
         }

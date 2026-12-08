@@ -185,6 +185,7 @@ def manifest(full: bool = True) -> dict:
     entries.extend(mask_intersect_entries(entries))
     entries.extend(agent_grade_entries(entries))
     entries.extend(relight_entries(entries))
+    entries.extend(relight_placed_entries(entries))
     return {"entries": entries}
 
 
@@ -441,6 +442,40 @@ def relight_entries(entries: list[dict]) -> list[dict]:
         entry["id"] = f"synthetic/node-relight-{key}__{UNIFORM_BASE}__lossless-l"
         entry["group"] = "node-relight"
         entry["env"] = {"YELLOWMOON_TEST_SURFACE": key}
+        entry["settings"] = {"nodes": {"items": [node], "links": links}}
+        out.append(entry)
+    return out
+
+
+# The golden entries with a Point and a Spot Relight node on (RL-09 and RL-10, docs/36 section 15): the same file and the same analytic
+# hemisphere as the Directional entry, a light that stands in front of the hemisphere's left shoulder (Point: Height 20, Reach 45,
+# Softness 20; Spot: the same place aimed at the hemisphere's top, a 60 degree beam with Beam edge 40), +1 EV. New entries, so no existing
+# hash moves.
+RELIGHT_PLACED = (
+    ("point", "Point", {"type": "point", "softness": 20,
+                         "point": {"position": [0.36, 0.42], "height": 20, "reach": 45}}),
+    ("spot", "Spot", {"type": "spot", "softness": 20,
+                       "spot": {"position": [0.36, 0.42], "target": [0.5, 0.3], "height": 20, "reach": 70,
+                                "beam_deg": 60, "beam_edge": 40}}),
+)
+
+
+def relight_placed_entries(entries: list[dict]) -> list[dict]:
+    """The golden entries with a Point and a Spot Relight node on, on the analytic hemisphere. No sidecar (a node moves the picture
+    from the scene's truth on purpose). ``env`` names the surface for the renderer."""
+    base = next(e for e in entries if e["id"] == f"synthetic/{UNIFORM_BASE}__lossless-l")
+    links = [
+        {"from": {"node": "input", "port": "picture"}, "to": {"node": 1, "port": "picture"}},
+        {"from": {"node": 1, "port": "picture"}, "to": {"node": 2, "port": "picture"}},
+        {"from": {"node": 2, "port": "picture"}, "to": {"node": "output", "port": "picture"}},
+    ]
+    out = []
+    for key, name, light in RELIGHT_PLACED:
+        node = {"id": 2, "kind": "relight", "name": name, "pos": [1, 0], "trim": {"exposure_ev": 1.0}, "light": light}
+        entry = {k: v for k, v in base.items() if k != "sidecar"}
+        entry["id"] = f"synthetic/node-relight-{key}__{UNIFORM_BASE}__lossless-l"
+        entry["group"] = "node-relight"
+        entry["env"] = {"YELLOWMOON_TEST_SURFACE": "hemisphere"}
         entry["settings"] = {"nodes": {"items": [node], "links": links}}
         out.append(entry)
     return out

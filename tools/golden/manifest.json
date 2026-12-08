@@ -3603,6 +3603,176 @@
       "env": {
         "YELLOWMOON_TEST_SURFACE": "groove"
       }
+    },
+    {
+      "id": "synthetic/node-relight-point__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-relight",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "relight",
+              "name": "Point",
+              "pos": [
+                1,
+                0
+              ],
+              "trim": {
+                "exposure_ev": 1.0
+              },
+              "light": {
+                "type": "point",
+                "softness": 20,
+                "point": {
+                  "position": [
+                    0.36,
+                    0.42
+                  ],
+                  "height": 20,
+                  "reach": 45
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": "",
+      "env": {
+        "YELLOWMOON_TEST_SURFACE": "hemisphere"
+      }
+    },
+    {
+      "id": "synthetic/node-relight-spot__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-relight",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "relight",
+              "name": "Spot",
+              "pos": [
+                1,
+                0
+              ],
+              "trim": {
+                "exposure_ev": 1.0
+              },
+              "light": {
+                "type": "spot",
+                "softness": 20,
+                "spot": {
+                  "position": [
+                    0.36,
+                    0.42
+                  ],
+                  "target": [
+                    0.5,
+                    0.3
+                  ],
+                  "height": 20,
+                  "reach": 70,
+                  "beam_deg": 60,
+                  "beam_edge": 40
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": "",
+      "env": {
+        "YELLOWMOON_TEST_SURFACE": "hemisphere"
+      }
     }
   ]
 }
