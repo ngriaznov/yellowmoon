@@ -152,6 +152,8 @@ impl Run<'_> {
                 None => "off",
                 Some(MaskStyle::Overlay) => "overlay",
                 Some(MaskStyle::MaskOnly) => "mask_only",
+                Some(MaskStyle::SurfaceMap) => "surface_map",
+                Some(MaskStyle::Light) => "light",
             },
             if slider { "slider" } else { "pan" }
         );

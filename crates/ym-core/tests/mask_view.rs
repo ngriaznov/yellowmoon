@@ -449,7 +449,12 @@ fn the_mask_view_is_never_in_the_before_view_the_readout_or_an_export() {
     let image = r
         .final_size(&src, &CancelToken::new())
         .expect("the final size");
-    for style in [MaskStyle::Overlay, MaskStyle::MaskOnly] {
+    for style in [
+        MaskStyle::Overlay,
+        MaskStyle::MaskOnly,
+        MaskStyle::SurfaceMap,
+        MaskStyle::Light,
+    ] {
         // Before: the Before view, with or without a mask view, is the same frame.
         let mut with_mask = view(Some(style), 1);
         with_mask.before = true;

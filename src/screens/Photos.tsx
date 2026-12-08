@@ -1,24 +1,74 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Aurora } from "@/components/glass/aurora";
-import { ChevronDownIcon, CropIcon, SquareSplitHorizontalIcon } from "lucide-react";
-import type { ColorSpace, NodeId, PhotoSummary, RenderStats, ResolvedSettings, ViewportMode } from "../api/types";
-import { Button, FIRST_NODE_TAB, Filmstrip, filmstripCaption, NODE_FOR_SIMPLE_TAB, NODE_TABS, NodesGlyph, panelKindOf, simpleTabOf, TAB_IDS, TabBar, tabPanelProps, TitleBlock, useLatest, useStableCallback, useTabShortcuts, useWindowDrop } from "../components";
+import {
+  ChevronDownIcon,
+  CropIcon,
+  SquareSplitHorizontalIcon,
+} from "lucide-react";
+import type {
+  ColorSpace,
+  NodeId,
+  PhotoSummary,
+  RenderStats,
+  ResolvedSettings,
+  ViewportMode,
+} from "../api/types";
+import {
+  Button,
+  FIRST_NODE_TAB,
+  Filmstrip,
+  filmstripCaption,
+  NODE_FOR_SIMPLE_TAB,
+  NODE_TABS,
+  NodesGlyph,
+  panelKindOf,
+  simpleTabOf,
+  TAB_IDS,
+  TabBar,
+  tabPanelProps,
+  TitleBlock,
+  useLatest,
+  useStableCallback,
+  useTabShortcuts,
+  useWindowDrop,
+} from "../components";
 import { exportModel } from "../export/model";
 import { cellLabel, summarise } from "../export/run";
 import type { FilmstripPhoto, PanelKind, TabId } from "../components";
 import { perfCount } from "../perf";
-import { useAppState, useCurrentPhoto, useCurrentSettings, useStore } from "../state/context";
+import {
+  useAppState,
+  useCurrentPhoto,
+  useCurrentSettings,
+  useStore,
+} from "../state/context";
 import { maskRowKinds } from "../state/maskRows";
 import { REFERENCE_TEXT } from "../state/reference";
 import { lookLabeller, looksInDisplayOrder } from "../state/looks";
 import { folderSubline, folderTitle, isReady, photoName } from "../state/photo";
 import { cardStates, MASK_KIND_NAME } from "../state/graphOps";
 import { isGrading } from "../state/gradeState";
-import { containerOf, firstInnerNode, heldBy, innerId, innerPictureKey, innerSettings } from "../state/scope";
+import {
+  containerOf,
+  firstInnerNode,
+  heldBy,
+  innerId,
+  innerPictureKey,
+  innerSettings,
+} from "../state/scope";
 import { scopedStore } from "../state/scopedStore";
 import { withLive } from "../state/gradePanel";
-import { hiddenByPhoto, hiddenFromSimpleView, INPUT_ID, isCardItem, MAIN_ID, masksOf, nodeOf, OUTPUT_ID } from "../state/settingsGraph";
+import {
+  hiddenByPhoto,
+  hiddenFromSimpleView,
+  INPUT_ID,
+  isCardItem,
+  MAIN_ID,
+  masksOf,
+  nodeOf,
+  OUTPUT_ID,
+} from "../state/settingsGraph";
 import type { AppStore } from "../state/store";
 import type { Shortcut } from "../state/shortcuts";
 import { rememberFocus, restoreFocus } from "../state/focusMemory";
@@ -26,7 +76,14 @@ import { announceFacts, announcementFor } from "../state/announce";
 import type { Announced } from "../state/announce";
 import { useAnnouncer } from "../state/useAnnouncer";
 import { useShortcuts } from "../state/useShortcuts";
-import { fitZoomExact, fitZoomOf, showsWhole, ZOOMS, zoomKey, zoomStep } from "../state/zoom";
+import {
+  fitZoomExact,
+  fitZoomOf,
+  showsWhole,
+  ZOOMS,
+  zoomKey,
+  zoomStep,
+} from "../state/zoom";
 import { CropPanel } from "./crop/CropPanel";
 import { useCropSession } from "./crop/useCropSession";
 import { ExportPanel } from "./export/ExportPanel";
@@ -55,7 +112,11 @@ import { LightTab } from "./tools/LightTab";
 import { LookTab } from "./tools/LookTab";
 import { RawTab } from "./tools/RawTab";
 
-const SPACE_LABELS: Record<ColorSpace, string> = { srgb: "sRGB", display_p3: "Display P3", rec2020: "Rec.2020" };
+const SPACE_LABELS: Record<ColorSpace, string> = {
+  srgb: "sRGB",
+  display_p3: "Display P3",
+  rec2020: "Rec.2020",
+};
 
 /** "Neural · 42 ms · Display P3": the demosaic path, the last render time and the output space. */
 export function statusText(stats: RenderStats): string {
@@ -75,28 +136,58 @@ const PhotoStrip = memo(Filmstrip);
  * beside the status text instead (windows 1440 px and wider; narrower ones keep the caption, there is no room); `?count=header` turns
  * it on in the dev page so that both can be looked at.
  */
-const COUNT_IN_HEADER = import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("count") === "header";
+const COUNT_IN_HEADER =
+  import.meta.env.DEV &&
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("count") === "header";
 
 /** Variant (a): the count as a second piece of the header's status text, in the same type. */
-function HeaderCount({ photos, currentId, mode }: { photos: readonly FilmstripPhoto[]; currentId: number | string | null; mode: "browse" | "export" }) {
-  return <span className="ym-status ym-status--count">{filmstripCaption(photos, currentId, mode)}</span>;
+function HeaderCount({
+  photos,
+  currentId,
+  mode,
+}: {
+  photos: readonly FilmstripPhoto[];
+  currentId: number | string | null;
+  mode: "browse" | "export";
+}) {
+  return (
+    <span className="ym-status ym-status--count">
+      {filmstripCaption(photos, currentId, mode)}
+    </span>
+  );
 }
 
 /** The header's status text. It reads `render_stats` itself, so a frame drawn by the viewport redraws this span and not the screen. */
 function StatusText({ forExport = false }: { forExport?: boolean }) {
-  const text = useAppState((s) => (s.stats ? (forExport ? exportStatusText(s.stats) : statusText(s.stats)) : null));
+  const text = useAppState((s) =>
+    s.stats
+      ? forExport
+        ? exportStatusText(s.stats)
+        : statusText(s.stats)
+      : null,
+  );
   return text === null ? null : <span className="ym-status">{text}</span>;
 }
 
 /** What the zoom button says and which entry of its menu is the current one, from the zoom, the core's Fit figure and an estimate of it. */
-function zoomView(zoom: ViewportMode, stats: RenderStats | null, estimate: number | null): { label: string; key: string } {
+function zoomView(
+  zoom: ViewportMode,
+  stats: RenderStats | null,
+  estimate: number | null,
+): { label: string; key: string } {
   // The Fit zoom, not rounded: a fixed zoom no larger than it is Fit to the core (50 % where Fit is 62 %). The core's own figure
   // (`render_stats.fit_percent`, which counts the lens crop, the straighten angle and the crop) once it has drawn a frame, else the
   // estimate from the photo and the cell, which is all the mock has.
   const fit = fitZoomOf(stats, estimate);
   const whole = showsWhole(zoom, fit);
   const fitPercent = fit === null ? null : Math.round(fit);
-  const label = whole || zoom.kind === "fit" ? (fitPercent === null ? "Fit" : `Fit ${fitPercent}%`) : `${Math.round(zoom.value)}%`;
+  const label =
+    whole || zoom.kind === "fit"
+      ? fitPercent === null
+        ? "Fit"
+        : `Fit ${fitPercent}%`
+      : `${Math.round(zoom.value)}%`;
   return { label, key: zoomKey(whole ? { kind: "fit" } : zoom) };
 }
 
@@ -111,8 +202,23 @@ interface ZoomMenuProps {
 }
 
 /** The header's zoom button and menu. It reads the zoom and `render_stats` itself: a wheel zoom or a frame redraws this button only. */
-const ZoomMenu = memo(function ZoomMenu({ store, photo, orientation, crop, cell }: ZoomMenuProps) {
-  const estimate = cell && photo ? fitZoomExact(cell, photo, orientation === undefined ? null : { orientation, crop: crop ?? null }) : null;
+const ZoomMenu = memo(function ZoomMenu({
+  store,
+  photo,
+  orientation,
+  crop,
+  cell,
+}: ZoomMenuProps) {
+  const estimate =
+    cell && photo
+      ? fitZoomExact(
+          cell,
+          photo,
+          orientation === undefined
+            ? null
+            : { orientation, crop: crop ?? null },
+        )
+      : null;
   const label = useAppState((s) => zoomView(s.zoom, s.stats, estimate).label);
   const key = useAppState((s) => zoomView(s.zoom, s.stats, estimate).key);
   return (
@@ -125,7 +231,13 @@ const ZoomMenu = memo(function ZoomMenu({ store, photo, orientation, crop, cell 
         if (z) void store.setZoom(z.mode);
       }}
       trigger={({ ref, ...props }) => (
-        <Button variant="header" className="ym-fit" ref={ref} title="Zoom (Z toggles Fit and 100%, F full screen)" {...props}>
+        <Button
+          variant="header"
+          className="ym-fit"
+          ref={ref}
+          title="Zoom (Z toggles Fit and 100%, F full screen)"
+          {...props}
+        >
           {label}
           <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
         </Button>
@@ -139,12 +251,21 @@ const ZoomMenu = memo(function ZoomMenu({ store, photo, orientation, crop, cell 
  * photos that are open (⌘O does the same; ⇧⌘O or a drop adds a folder). It is off while a dialog or an open is under way, so a second
  * click cannot ask twice.
  */
-const AddPhotosButton = memo(function AddPhotosButton({ store }: { store: AppStore }) {
+const AddPhotosButton = memo(function AddPhotosButton({
+  store,
+}: {
+  store: AppStore;
+}) {
   const opening = useAppState((s) => s.opening);
   const reading = useAppState((s) => s.openProgress !== null);
   if (reading) return <OpenReading variant="header" />;
   return (
-    <Button variant="header" disabled={opening} onClick={() => void store.openDialog("files")} title="Add photos (⌘O)">
+    <Button
+      variant="header"
+      disabled={opening}
+      onClick={() => void store.openDialog("files")}
+      title="Add photos (⌘O)"
+    >
       Add photos
     </Button>
   );
@@ -155,18 +276,33 @@ const AddPhotosButton = memo(function AddPhotosButton({ store }: { store: AppSto
  * panel: the header has no room for them at its narrowest (`docs/11` §Copy and paste settings). Copy needs a photo that is developed;
  * Paste needs something copied as well, and its title names the photo the settings came from.
  */
-const CopyPasteButtons = memo(function CopyPasteButtons({ store, canCopy }: { store: AppStore; canCopy: boolean }) {
+const CopyPasteButtons = memo(function CopyPasteButtons({
+  store,
+  canCopy,
+}: {
+  store: AppStore;
+  canCopy: boolean;
+}) {
   const source = useAppState((s) => s.copied?.source ?? null);
   return (
     <>
-      <Button variant="header" disabled={!canCopy} onClick={() => void store.copySettings()} title="Copy the settings of this photo (⇧⌘C)">
+      <Button
+        variant="header"
+        disabled={!canCopy}
+        onClick={() => void store.copySettings()}
+        title="Copy the settings of this photo (⇧⌘C)"
+      >
         Copy settings
       </Button>
       <Button
         variant="header"
         disabled={!canCopy || source === null}
         onClick={() => void store.pasteSettings("this")}
-        title={source === null ? "Copy the settings of a photo first (⇧⌘C)" : `Paste the settings of ${source} (⇧⌘V)`}
+        title={
+          source === null
+            ? "Copy the settings of a photo first (⇧⌘C)"
+            : `Paste the settings of ${source} (⇧⌘V)`
+        }
       >
         Paste
       </Button>
@@ -193,20 +329,59 @@ interface HeaderActionsProps {
  * Before, Crop, Nodes, Add photos and the zoom menu. They are data and two stable callbacks, so a tick of a slider drag, which gives the
  * screen new settings, does not draw them (U-02).
  */
-const HeaderActions = memo(function HeaderActions({ store, photo, orientation, crop, cell, before, cropping, canCrop, nodesOn, onCrop, onNodes }: HeaderActionsProps) {
+const HeaderActions = memo(function HeaderActions({
+  store,
+  photo,
+  orientation,
+  crop,
+  cell,
+  before,
+  cropping,
+  canCrop,
+  nodesOn,
+  onCrop,
+  onNodes,
+}: HeaderActionsProps) {
   return (
     <>
-      <Button variant="header" pressed={before} onClick={() => void store.toggleBefore()} title="Before and after (\)" icon={<SquareSplitHorizontalIcon aria-hidden="true" />}>
+      <Button
+        variant="header"
+        pressed={before}
+        onClick={() => void store.toggleBefore()}
+        title="Before and after (\)"
+        icon={<SquareSplitHorizontalIcon aria-hidden="true" />}
+      >
         <span className="ym-header-label">Before</span>
       </Button>
-      <Button variant="header" pressed={cropping} disabled={!canCrop} onClick={onCrop} title="Crop (C)" icon={<CropIcon aria-hidden="true" />}>
+      <Button
+        variant="header"
+        pressed={cropping}
+        disabled={!canCrop}
+        onClick={onCrop}
+        title="Crop (C)"
+        icon={<CropIcon aria-hidden="true" />}
+      >
         <span className="ym-header-label">Crop</span>
       </Button>
-      <Button variant="header" pressed={nodesOn} disabled={cropping} onClick={onNodes} title="Nodes (N)" data-focus-home="nodes" icon={<NodesGlyph />}>
+      <Button
+        variant="header"
+        pressed={nodesOn}
+        disabled={cropping}
+        onClick={onNodes}
+        title="Nodes (N)"
+        data-focus-home="nodes"
+        icon={<NodesGlyph />}
+      >
         <span className="ym-header-label">Nodes</span>
       </Button>
       <AddPhotosButton store={store} />
-      <ZoomMenu store={store} photo={photo} orientation={orientation} crop={crop} cell={cell} />
+      <ZoomMenu
+        store={store}
+        photo={photo}
+        orientation={orientation}
+        crop={crop}
+        cell={cell}
+      />
     </>
   );
 });
@@ -224,11 +399,29 @@ function ExportCellContainer({ store }: { store: AppStore }) {
     const nPicked = s.session?.picked.length ?? 0;
     return nPicked > 1 ? `Export ${nPicked}` : "Export";
   });
-  const progress = useAppState((s) => (s.panel !== "export" && s.exportRun?.phase === "running" ? summarise(s.exportRun).percent : undefined));
-  return <ExportCell label={label} current={exporting} progress={progress} onClick={() => (store.getState().panel === "export" ? store.closeExport() : store.openExport())} />;
+  const progress = useAppState((s) =>
+    s.panel !== "export" && s.exportRun?.phase === "running"
+      ? summarise(s.exportRun).percent
+      : undefined,
+  );
+  return (
+    <ExportCell
+      label={label}
+      current={exporting}
+      progress={progress}
+      onClick={() =>
+        store.getState().panel === "export"
+          ? store.closeExport()
+          : store.openExport()
+      }
+    />
+  );
 }
 
-interface GraphHostProps extends Omit<GraphAreaProps, "expanded" | "onToggleExpanded" | "hidden"> {
+interface GraphHostProps extends Omit<
+  GraphAreaProps,
+  "expanded" | "onToggleExpanded" | "hidden"
+> {
   /** The node view is on. Off, the graph stays built and hidden. */
   active: boolean;
   /** The divider's place and Expand (`useNodeLayout`), as values and stable functions: the host is drawn again only when one of them changes. */
@@ -248,7 +441,10 @@ function sameProps<P extends object>(a: P, b: P): boolean {
   const x = a as Record<string, unknown>;
   const y = b as Record<string, unknown>;
   const keys = Object.keys(x);
-  return keys.length === Object.keys(y).length && keys.every((key) => Object.is(x[key], y[key]));
+  return (
+    keys.length === Object.keys(y).length &&
+    keys.every((key) => Object.is(x[key], y[key]))
+  );
 }
 
 /**
@@ -258,13 +454,44 @@ function sameProps<P extends object>(a: P, b: P): boolean {
  * the graph's view of them (`useGraphView`), the same object through a drag of the panel's sliders. Both sit in one landmark, "Node graph area".
  */
 const GraphHost = memo(
-  function GraphHost({ active, editor, area, min, max, expanded, onResize, onNudge, onResetDivider, onToggleExpanded, ...graph }: GraphHostProps) {
+  function GraphHost({
+    active,
+    editor,
+    area,
+    min,
+    max,
+    expanded,
+    onResize,
+    onNudge,
+    onResetDivider,
+    onToggleExpanded,
+    ...graph
+  }: GraphHostProps) {
     return (
       // The wrapper is the landmark the divider needs (axe `region`: every element belongs to one): it is `display: contents`, so the divider
       // and the graph stay grid items of the screen, and it is hidden with them (`.ym-node-view[hidden]` stays `display: none`).
-      <div role="region" aria-label="Node graph area" className="ym-node-view" hidden={!active || undefined}>
-        <Divider editor={editor} area={area} min={min} max={max} onResize={onResize} onNudge={onNudge} onReset={onResetDivider} hidden={!active} />
-        <GraphArea {...graph} expanded={expanded} onToggleExpanded={onToggleExpanded} hidden={!active} />
+      <div
+        role="region"
+        aria-label="Node graph area"
+        className="ym-node-view"
+        hidden={!active || undefined}
+      >
+        <Divider
+          editor={editor}
+          area={area}
+          min={min}
+          max={max}
+          onResize={onResize}
+          onNudge={onNudge}
+          onReset={onResetDivider}
+          hidden={!active}
+        />
+        <GraphArea
+          {...graph}
+          expanded={expanded}
+          onToggleExpanded={onToggleExpanded}
+          hidden={!active}
+        />
       </div>
     );
   },
@@ -291,16 +518,27 @@ export function Photos() {
   const realRs = useCurrentSettings();
   // While a grade runs the screen shows the agent's latest round (`docs/35` §4.3): the settings with the live round folded in. The store's own are untouched.
   const gradePanels = useAppState((s) => s.gradePanels);
-  const rs = useMemo(() => withLive(realRs, photo?.id ?? null, gradePanels), [realRs, photo?.id, gradePanels]);
+  const rs = useMemo(
+    () => withLive(realRs, photo?.id ?? null, gradePanels),
+    [realRs, photo?.id, gradePanels],
+  );
 
   // What changes often is read where it is shown, not here: the zoom and `render_stats` by the zoom button and the status text, the
   // export run by the Export cell. A frame drawn by the viewport or a tile finished by an export does not redraw this screen.
   const panel = useAppState((s) => s.panel);
   // What only the Export panel needs is not subscribed to while it is closed: the settings of every photo change with each slider move.
-  const exportScope = useAppState((s) => (s.panel === "export" ? s.exportScope : null));
-  const exportOptions = useAppState((s) => (s.panel === "export" ? s.exportOptions : null));
-  const settings = useAppState((s) => (s.panel === "export" ? s.settings : null));
-  const preferences = useAppState((s) => (s.panel === "export" ? s.preferences : null));
+  const exportScope = useAppState((s) =>
+    s.panel === "export" ? s.exportScope : null,
+  );
+  const exportOptions = useAppState((s) =>
+    s.panel === "export" ? s.exportOptions : null,
+  );
+  const settings = useAppState((s) =>
+    s.panel === "export" ? s.settings : null,
+  );
+  const preferences = useAppState((s) =>
+    s.panel === "export" ? s.preferences : null,
+  );
   const overlay = useAppState((s) => s.overlay);
   const [tab, setTab] = useState<TabId>("look");
   // The tabs that were opened: they stay mounted (hidden) so that coming back to one is a change of `hidden`, not a build.
@@ -319,18 +557,29 @@ export function Photos() {
   // The Reference Grade the node view is inside, or null in the photo's graph (`docs/35` §4). It is the window's: nothing is kept.
   const [scope, setScope] = useState<number | null>(null);
   // The tab each kind of node shows in the node view; nodes of one kind share it (`docs/23` §7.5 *Tab memory*).
-  const [nodeTabs, setNodeTabs] = useState<Record<PanelKind, TabId>>(FIRST_NODE_TAB);
+  const [nodeTabs, setNodeTabs] =
+    useState<Record<PanelKind, TabId>>(FIRST_NODE_TAB);
   // Pick white (Colour › White balance, or W) or Pick colour (Colour › Colour warp): one crosshair layer over the photo, so the two are
   // exclusive. `asked` is what was asked for, and on which node (a node change ends a pick: `docs/23` §8); `picking` (below, once the crop,
   // the tab and the node are known) is what is on.
-  const [asked, setAsked] = useState<{ mode: PickMode; node: NodeId } | null>(null);
+  const [asked, setAsked] = useState<{ mode: PickMode; node: NodeId } | null>(
+    null,
+  );
   // Files dropped anywhere on the window are added to the session, as on Start (`docs/11` §Photos); a dialog takes the drop away.
-  const { dragging } = useWindowDrop({ onDrop: (paths) => void store.openPaths(paths), enabled: overlay === null });
-  const [cell, setCell] = useState<{ width: number; height: number; scale: number } | null>(null);
+  const { dragging } = useWindowDrop({
+    onDrop: (paths) => void store.openPaths(paths),
+    enabled: overlay === null,
+  });
+  const [cell, setCell] = useState<{
+    width: number;
+    height: number;
+    scale: number;
+  } | null>(null);
   const crop = useCropSession(store, photo, rs);
   // The tabs are kept while the tool panel is the panel; when Crop, the Export panel or the node view replaces it they go with it, and the next
   // time only the tab on show is built (not all that were ever opened at once).
-  if (!crop.session && panel === "tools" && view === "simple") visited.current.add(tab);
+  if (!crop.session && panel === "tools" && view === "simple")
+    visited.current.add(tab);
   else visited.current.clear();
 
   const ordered = useMemo(() => looksInDisplayOrder(looks ?? []), [looks]);
@@ -350,10 +599,19 @@ export function Photos() {
   // Inside a Reference Grade the graph, the panel and the keys work on the inner graph as the view has it (`state/scope.ts`).
   const container = containerOf(rs?.settings, scope);
   const inside = scope !== null && container !== undefined;
-  const viewRs = useMemo(() => (rs && container ? innerSettings(rs, container) : rs), [rs, container]);
+  const viewRs = useMemo(
+    () => (rs && container ? innerSettings(rs, container) : rs),
+    [rs, container],
+  );
   const graphSettings = viewRs?.settings ?? null;
-  const selectedItem = graphSettings ? nodeOf(graphSettings, selectedNode) : undefined;
-  const onNode = selectedItem ? selectedNode : inside && container ? firstInnerNode(container) : MAIN_ID;
+  const selectedItem = graphSettings
+    ? nodeOf(graphSettings, selectedNode)
+    : undefined;
+  const onNode = selectedItem
+    ? selectedNode
+    : inside && container
+      ? firstInnerNode(container)
+      : MAIN_ID;
   // The run of the container the view is inside: while it grades, the inside is read only (`docs/35` §4.3).
   const gradeRuns = useAppState((s) => s.gradeRuns);
   // Claude Code or Antigravity grades now (`AutoStatus.effective`): the Reference Grade entry of Add node is on (`docs/35` §2.5).
@@ -362,16 +620,30 @@ export function Photos() {
     if (view === "nodes") void store.refreshAutoCached();
   }, [view, store]);
   const surfaceModelMissing = !useAppState((s) => s.surfaceModel);
-  const agentAvailable = useAppState((s) => s.auto?.effective === "claude" || s.auto?.effective === "agy");
+  const agentAvailable = useAppState(
+    (s) => s.auto?.effective === "claude" || s.auto?.effective === "agy",
+  );
   const runsOfPhoto = photo ? gradeRuns[photo.id] : undefined;
-  const runOf = useCallback((id: NodeId) => (typeof id === "number" ? runsOfPhoto?.[id] : undefined), [runsOfPhoto]);
-  const readOnly = inside && isGrading(scope === null ? undefined : runsOfPhoto?.[scope]);
+  const runOf = useCallback(
+    (id: NodeId) => (typeof id === "number" ? runsOfPhoto?.[id] : undefined),
+    [runsOfPhoto],
+  );
+  const readOnly =
+    inside && isGrading(scope === null ? undefined : runsOfPhoto?.[scope]);
   const readOnlyNow = useLatest(readOnly);
 
   // A Film node has the corrector's panel until its own tabs are built (F-09, `docs/24` §4.1).
-  const onKind: PanelKind = selectedItem ? panelKindOf(selectedItem.kind) : "corrector";
+  const onKind: PanelKind = selectedItem
+    ? panelKindOf(selectedItem.kind)
+    : "corrector";
   // A corrector and a Film node both have masks (`docs/24` section 4.3).
-  const hasMasks = onKind === "corrector" || onKind === "film" || onKind === "face_refinement" || onKind === "color_uniform" || onKind === "blur" || onKind === "relight";
+  const hasMasks =
+    onKind === "corrector" ||
+    onKind === "film" ||
+    onKind === "face_refinement" ||
+    onKind === "color_uniform" ||
+    onKind === "blur" ||
+    onKind === "relight";
   const nodeTab = nodeTabs[onKind];
   const nodeTabList = NODE_TABS[onKind];
   const onNodeNow = useLatest(onNode);
@@ -380,30 +652,84 @@ export function Photos() {
   // panels replace it), and only on the node it was asked on. It is read from the tab and the node, not switched off at each way of
   // leaving, so a click on a tab, ⌘1 to ⌘7, the Look tab's links, a click on another card and the panels all end it in the same render that
   // hides the tab: the layer is gone at once and takes no click. Leaving the screen (Start, the wizard) unmounts this one, and with it the mode.
-  const colourShown = panel === "tools" && (view === "nodes" ? nodeTab : tab) === "color" && !cropping;
+  const colourShown =
+    panel === "tools" &&
+    (view === "nodes" ? nodeTab : tab) === "color" &&
+    !cropping;
   // The Mask tab's pick (Pick colour of a Colour range, `docs/23` §7.6) belongs to the Mask tab of the node view and to the Colour range row
   // that is selected: it ends with the tab, the node or the photo, as the others do, and with the row.
   const maskRow = useAppState((s) => s.maskRow);
   const maskRows = isCardItem(selectedItem) ? selectedItem.masks.items : [];
-  const rowIndex = maskRow !== null && maskRow < maskRows.length ? maskRow : null;
+  const rowIndex =
+    maskRow !== null && maskRow < maskRows.length ? maskRow : null;
   const selectedMask = rowIndex === null ? undefined : maskRows[rowIndex];
-  const rangeShown = panel === "tools" && view === "nodes" && nodeTab === "mask" && hasMasks && !cropping && selectedMask?.kind === "color_range" && selectedMask.enabled;
+  const rangeShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab === "mask" &&
+    hasMasks &&
+    !cropping &&
+    selectedMask?.kind === "color_range" &&
+    selectedMask.enabled;
   // Pick depth (`docs/23` §7.6) is the same for the selected Depth row.
-  const depthShown = panel === "tools" && view === "nodes" && nodeTab === "mask" && hasMasks && !cropping && selectedMask?.kind === "depth" && selectedMask.enabled;
+  const depthShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab === "mask" &&
+    hasMasks &&
+    !cropping &&
+    selectedMask?.kind === "depth" &&
+    selectedMask.enabled;
   // Pick colour of a Colour Uniform node's target (`docs/32` §2.1) belongs to the Compress tab of that node.
-  const uniformShown = panel === "tools" && view === "nodes" && nodeTab === "compress" && selectedItem?.kind === "color_uniform" && !cropping;
+  const uniformShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab === "compress" &&
+    selectedItem?.kind === "color_uniform" &&
+    !cropping;
   // Pick centre of a Zoom blur (`docs/33` §2.2) belongs to the Blur tab of a Blur node whose type is Zoom.
-  const centreShown = panel === "tools" && view === "nodes" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && !cropping;
+  const centreShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab !== "mask" &&
+    selectedItem?.kind === "blur" &&
+    selectedItem.type === "zoom" &&
+    !cropping;
+  // Pick position and Pick target of a Point or Spot light (`docs/36` §2.4) belong to the Relight tab of a Relight node of that type (a target is a Spot's).
+  const lightShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab === "relight" &&
+    selectedItem?.kind === "relight" &&
+    (selectedItem.light.type === "point" || selectedItem.light.type === "spot") &&
+    !cropping;
   const picking: PickMode | null =
     asked !== null &&
     asked.node === onNode &&
-    (asked.mode === "range" ? rangeShown : asked.mode === "depth" ? depthShown : asked.mode === "uniform" ? uniformShown : asked.mode === "centre" ? centreShown : colourShown)
+    (asked.mode === "range"
+      ? rangeShown
+      : asked.mode === "depth"
+        ? depthShown
+        : asked.mode === "uniform"
+          ? uniformShown
+          : asked.mode === "centre"
+            ? centreShown
+            : asked.mode === "position"
+              ? lightShown
+              : asked.mode === "target"
+                ? lightShown && selectedItem?.kind === "relight" && selectedItem.light.type === "spot"
+                : colourShown)
       ? asked.mode
       : null;
   /** Starts a pick on the selected node, or ends it (null). */
-  const setPicking = useCallback((mode: PickMode | null, node?: NodeId): void => {
-    setAsked(mode === null ? null : { mode, node: node ?? onNodeNow.current });
-  }, [onNodeNow]);
+  const setPicking = useCallback(
+    (mode: PickMode | null, node?: NodeId): void => {
+      setAsked(
+        mode === null ? null : { mode, node: node ?? onNodeNow.current },
+      );
+    },
+    [onNodeNow],
+  );
   // What was asked for is forgotten with it, so coming back to Colour finds the mode off. A photo that changes, by whatever road (the
   // filmstrip, the arrows, Delete, an undo of a removal), ends it too, if it is not ended already.
   useEffect(() => {
@@ -434,31 +760,51 @@ export function Photos() {
     const direction = nodesFocus.current;
     nodesFocus.current = null;
     if (direction === "out") {
-      restoreFocus("nodes", () => document.querySelector<HTMLElement>('[data-focus-home="nodes"]'));
+      restoreFocus("nodes", () =>
+        document.querySelector<HTMLElement>('[data-focus-home="nodes"]'),
+      );
       return;
     }
-    if (direction === "in") document.querySelector<HTMLElement>(".ym-graph__bar button")?.focus({ preventScroll: true });
+    if (direction === "in")
+      document
+        .querySelector<HTMLElement>(".ym-graph__bar button")
+        ?.focus({ preventScroll: true });
   }, [view]);
   // The Export panel gives the focus back when it closes (Esc, Done, ← Back to photos, the header's Export cell, a tab shortcut): to the control
   // that had it when ⌘E or the cell opened the panel (`AppStore.openExport`), else to the header's Export button.
   const wasExporting = useRef(false);
   useEffect(() => {
-    if (wasExporting.current && panel !== "export") restoreFocus("export", () => document.querySelector<HTMLElement>('[data-focus-home="export"]'));
+    if (wasExporting.current && panel !== "export")
+      restoreFocus("export", () =>
+        document.querySelector<HTMLElement>('[data-focus-home="export"]'),
+      );
     wasExporting.current = panel === "export";
   }, [panel]);
   // The graph is built the first time the node view opens and stays built (hidden) when it closes, for the photo it was built for: another photo
   // builds it again on the next opening (xyflow fits the view to a canvas that has a size).
   const graphFor = useRef<number | string | null | undefined>(undefined);
   if (nodesOn) graphFor.current = photo?.id ?? null;
-  const showGraph = nodesOn || (graphFor.current !== undefined && graphFor.current === (photo?.id ?? null));
+  const showGraph =
+    nodesOn ||
+    (graphFor.current !== undefined &&
+      graphFor.current === (photo?.id ?? null));
   // Show mask (`docs/23` §5.8): the core draws the mask of the corrector the node view has selected. It is on only while the node view is (not
   // in the simple view or full screen), not while Crop or Export shows, and only on a corrector: the Input and the Output have no mask. The
   // view's on and style are the store's and come back with the node; the core is told when any of them changes, and for a new photo.
   const maskOn = useAppState((s) => s.maskView.on);
-  const viewMaskNode = nodesOn && !cropping && panel !== "export" && graphSettings !== null && hasMasks && typeof onNode === "number" ? onNode : null;
+  const viewMaskNode =
+    nodesOn &&
+    !cropping &&
+    panel !== "export" &&
+    graphSettings !== null &&
+    hasMasks &&
+    typeof onNode === "number"
+      ? onNode
+      : null;
   // The core is told the container and the inner id (`MaskView.inner`, `docs/35` §3.3), not the view's number.
   const maskNode = viewMaskNode === null ? null : (scope ?? viewMaskNode);
-  const maskInner = viewMaskNode !== null && scope !== null ? innerId(viewMaskNode) : null;
+  const maskInner =
+    viewMaskNode !== null && scope !== null ? innerId(viewMaskNode) : null;
   const photoOnScreen = photo?.id ?? null;
   useEffect(() => {
     store.setMaskNode(maskNode, maskInner);
@@ -476,31 +822,62 @@ export function Photos() {
   const hiddenNodes = useAppState((s) => hiddenByPhoto(s.settings));
   // A Colour Uniform node that was just added opens on its Compress tab with Pick colour on (`docs/32` §4).
   // A Blur node that was just added opens on its Blur tab (`docs/33` §4).
-  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur" | "relight" | "agent_grade"): void => {
-    if (kind === "agent_grade") {
-      // A new Reference Grade opens on its Grade tab, asking for a reference (`docs/35` §2.5).
-      setNodeTabs((was) => ({ ...was, agent_grade: "grade" }));
-      return;
-    }
-    if (kind === "relight") {
-      // A new Relight node opens on its Relight tab (`docs/36` §2.8).
-      setNodeTabs((was) => ({ ...was, relight: "relight" }));
-      return;
-    }
-    if (kind === "blur") {
-      setNodeTabs((was) => ({ ...was, blur: "blur" }));
-      return;
-    }
-    setNodeTabs((was) => ({ ...was, color_uniform: "compress" }));
-    setAsked({ mode: "uniform", node: id });
-  }, []);
+  const onAdded = useCallback(
+    (
+      id: NodeId,
+      kind: "color_uniform" | "blur" | "relight" | "agent_grade",
+    ): void => {
+      if (kind === "agent_grade") {
+        // A new Reference Grade opens on its Grade tab, asking for a reference (`docs/35` §2.5).
+        setNodeTabs((was) => ({ ...was, agent_grade: "grade" }));
+        return;
+      }
+      if (kind === "relight") {
+        // A new Relight node opens on its Relight tab (`docs/36` §2.8).
+        setNodeTabs((was) => ({ ...was, relight: "relight" }));
+        return;
+      }
+      if (kind === "blur") {
+        setNodeTabs((was) => ({ ...was, blur: "blur" }));
+        return;
+      }
+      setNodeTabs((was) => ({ ...was, color_uniform: "compress" }));
+      setAsked({ mode: "uniform", node: id });
+    },
+    [],
+  );
   // Inside a Reference Grade the panel and the graph's operations talk to the scoped store: it wraps what they send as a patch of the
   // container and reads the inner graph back (`state/scopedStore.ts`).
   const scoped = useMemo(
-    () => (scope === null ? store : scopedStore(store, scope, () => containerOf(withLive(store.currentSettings(), store.currentPhoto()?.id ?? null, store.getState().gradePanels)?.settings, scope), () => readOnlyNow.current)),
+    () =>
+      scope === null
+        ? store
+        : scopedStore(
+            store,
+            scope,
+            () =>
+              containerOf(
+                withLive(
+                  store.currentSettings(),
+                  store.currentPhoto()?.id ?? null,
+                  store.getState().gradePanels,
+                )?.settings,
+                scope,
+              ),
+            () => readOnlyNow.current,
+          ),
     [store, scope, readOnlyNow],
   );
-  const graph = useNodeGraph({ store: scoped, settings: graphSettings, photoId: photo?.id ?? null, selected: onNode, select: setSelectedNode, onAdded, scope, readOnly });
+  const graph = useNodeGraph({
+    store: scoped,
+    settings: graphSettings,
+    photoId: photo?.id ?? null,
+    selected: onNode,
+    select: setSelectedNode,
+    onAdded,
+    scope,
+    readOnly,
+  });
   const rsNow = useLatest(rs);
   const scopeNow = useLatest(scope);
   // The focus goes to a card once the graph is drawn again for the other graph: the selected card inside, the container when leaving.
@@ -511,14 +888,19 @@ export function Photos() {
    */
   const enter = useCallback(
     (id: NodeId, inner?: number): void => {
-      const target = containerOf(rsNow.current?.settings, typeof id === "number" ? id : null);
+      const target = containerOf(
+        rsNow.current?.settings,
+        typeof id === "number" ? id : null,
+      );
       if (!target || typeof id !== "number") return;
       setPicking(null);
       setScope(id);
       const first = inner !== undefined ? inner + 1 : firstInnerNode(target);
       setSelectedNode(first);
       cardFocus.current = first;
-      announcer.say(`Inside ${target.name}, ${heldBy(target)} ${heldBy(target) === 1 ? "node" : "nodes"}.`);
+      announcer.say(
+        `Inside ${target.name}, ${heldBy(target)} ${heldBy(target) === 1 ? "node" : "nodes"}.`,
+      );
     },
     [rsNow, setPicking, announcer],
   );
@@ -540,7 +922,13 @@ export function Photos() {
     const target = cardFocus.current;
     if (target === null) return;
     cardFocus.current = null;
-    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-node-card="${String(target)}"]`)?.focus({ preventScroll: true })));
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(`[data-node-card="${String(target)}"]`)
+          ?.focus({ preventScroll: true }),
+      ),
+    );
   }, [scope]);
   /** More › Ungroup nodes: the container's nodes become ordinary nodes of the photo's graph, one undo step (`docs/35` §4.5). */
   const ungroup = useCallback(
@@ -558,13 +946,22 @@ export function Photos() {
   const graphView = useGraphView(graphSettings);
   // A card shows the picture after its node (`docs/23` §5.7), which the store asks the core for while the node view is on (when a change
   // has landed, never during a drag). Until a node's first picture arrives its card shows the photo's thumbnail, the filmstrip's.
-  useEffect(() => (nodesOn ? store.watchNodeThumbnails() : undefined), [store, nodesOn]);
-  const nodePictures = useAppState((s) => (photo ? s.nodeThumbnails[photo.id] : undefined));
+  useEffect(
+    () => (nodesOn ? store.watchNodeThumbnails() : undefined),
+    [store, nodesOn],
+  );
+  const nodePictures = useAppState((s) =>
+    photo ? s.nodeThumbnails[photo.id] : undefined,
+  );
   const photoThumbnail = photo ? thumbnails[photo.id] : undefined;
   // Inside a Reference Grade a card shows the picture the core made for that inner node (kept under `innerPictureKey`).
   const thumbnailOf = useCallback(
     (id: NodeId): string | undefined =>
-      (typeof id === "number" ? nodePictures?.[scope === null ? id : innerPictureKey(scope, innerId(id))] : undefined) ?? photoThumbnail,
+      (typeof id === "number"
+        ? nodePictures?.[
+            scope === null ? id : innerPictureKey(scope, innerId(id))
+          ]
+        : undefined) ?? photoThumbnail,
     [nodePictures, photoThumbnail, scope],
   );
 
@@ -572,7 +969,11 @@ export function Photos() {
   const included = useMemo(
     () =>
       panel === "export" && settings && exportScope && exportOptions
-        ? exportModel({ session, settings, looks, preferences }, exportScope, exportOptions).included
+        ? exportModel(
+            { session, settings, looks, preferences },
+            exportScope,
+            exportOptions,
+          ).included
         : null,
     [panel, session, settings, looks, preferences, exportScope, exportOptions],
   );
@@ -585,7 +986,12 @@ export function Photos() {
           id: p.id,
           name: photoName(p.file_name),
           src: thumbnails[p.id],
-          status: p.status.kind === "ready" ? "ready" : p.status.kind === "skipped" ? "failed" : "developing",
+          status:
+            p.status.kind === "ready"
+              ? "ready"
+              : p.status.kind === "skipped"
+                ? "failed"
+                : "developing",
           picked: p.picked,
           included: included?.has(p.id) ?? false,
           nodes: nodes ? nodesGlyphText(nodes) : undefined,
@@ -598,7 +1004,12 @@ export function Photos() {
   // The photo being graded is off ("This photo"), and so is one still developing or that could not be opened ("Developing"), each with its tooltip.
   const choosing = useAppState((s) => s.choosing);
   const chooserOn =
-    choosing !== null && panel === "tools" && nodesOn && !cropping && choosing.photo === photo?.id && choosing.node === onNode;
+    choosing !== null &&
+    panel === "tools" &&
+    nodesOn &&
+    !cropping &&
+    choosing.photo === photo?.id &&
+    choosing.node === onNode;
   useEffect(() => {
     if (choosing !== null && !chooserOn) store.stopChoosingReference();
   }, [store, choosing, chooserOn]);
@@ -608,13 +1019,25 @@ export function Photos() {
         ? {
             photos: strip.map((p) =>
               p.id === photo?.id
-                ? { ...p, off: REFERENCE_TEXT.samePhoto, badge: REFERENCE_TEXT.chooserThisPhoto }
+                ? {
+                    ...p,
+                    off: REFERENCE_TEXT.samePhoto,
+                    badge: REFERENCE_TEXT.chooserThisPhoto,
+                  }
                 : p.status !== "ready"
-                  ? { ...p, off: REFERENCE_TEXT.notReady, badge: p.status === "developing" ? REFERENCE_TEXT.chooserDeveloping : undefined }
+                  ? {
+                      ...p,
+                      off: REFERENCE_TEXT.notReady,
+                      badge:
+                        p.status === "developing"
+                          ? REFERENCE_TEXT.chooserDeveloping
+                          : undefined,
+                    }
                   : p,
             ),
             currentId: photo?.id ?? null,
-            onChoose: (id: number | string) => void store.chooseReferencePhoto(id as number),
+            onChoose: (id: number | string) =>
+              void store.chooseReferencePhoto(id as number),
           }
         : undefined,
     [chooserOn, strip, photo?.id, store],
@@ -623,7 +1046,10 @@ export function Photos() {
   /** Leaving a photo ends a crop in progress without keeping it. */
   const cropSession = useLatest(crop.session);
   // The filmstrip's windowed range: the shell makes again a thumbnail it let go of while the photo was out of sight (`docs/26` H-11).
-  const onStripInView = useCallback((ids: number[]) => store.thumbnailsInView(ids), [store]);
+  const onStripInView = useCallback(
+    (ids: number[]) => store.thumbnailsInView(ids),
+    [store],
+  );
   const select = useCallback(
     (id: number | string) => {
       cropSession.current?.cancel();
@@ -632,7 +1058,10 @@ export function Photos() {
     },
     [store, cropSession],
   );
-  const togglePickOf = useCallback((id: number | string) => void store.togglePick(Number(id)), [store]);
+  const togglePickOf = useCallback(
+    (id: number | string) => void store.togglePick(Number(id)),
+    [store],
+  );
   /**
    * Remove from filmstrip (the thumbnail's menu, Delete): a crop or a pick in progress ends first, as when another photo is chosen,
    * so nothing is left of a mode on a photo that is gone.
@@ -668,7 +1097,13 @@ export function Photos() {
     setPicking(null);
     if (view === "simple") {
       const target = NODE_FOR_SIMPLE_TAB[simpleTabOf(tab)];
-      setSelectedNode(target.kind === "input" ? INPUT_ID : target.kind === "output" ? OUTPUT_ID : MAIN_ID);
+      setSelectedNode(
+        target.kind === "input"
+          ? INPUT_ID
+          : target.kind === "output"
+            ? OUTPUT_ID
+            : MAIN_ID,
+      );
       setNodeTabs((was) => ({ ...was, [target.kind]: target.tab }));
     }
     moveFocusWith(view === "simple" ? "in" : "out");
@@ -680,7 +1115,8 @@ export function Photos() {
     moveFocusWith("in");
     setSelectedNode(MAIN_ID);
     const target = NODE_FOR_SIMPLE_TAB[simpleTabOf(tab)];
-    if (target.kind === "corrector") setNodeTabs((was) => ({ ...was, corrector: target.tab }));
+    if (target.kind === "corrector")
+      setNodeTabs((was) => ({ ...was, corrector: target.tab }));
     setView("nodes");
   };
 
@@ -706,7 +1142,10 @@ export function Photos() {
   );
 
   // The zoom and the Fit zoom are read when the key is pressed, not at each render: this screen does not follow them.
-  const zoomBy = (delta: number): Promise<void> => store.setZoom(zoomStep(store.getState().zoom, delta, store.fitPercentExact()));
+  const zoomBy = (delta: number): Promise<void> =>
+    store.setZoom(
+      zoomStep(store.getState().zoom, delta, store.fitPercentExact()),
+    );
   const toggleZoom = (): Promise<void> => store.toggleZoom();
 
   const startCrop = (): void => {
@@ -716,9 +1155,18 @@ export function Photos() {
     crop.start();
   };
   // Pick white, from the White balance card's toggle. It turns Pick colour off, and ends itself after one click.
-  const setPickingWhite = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "white", node: onNodeNow.current } : was?.mode === "white" ? null : was));
-  }, [onNodeNow]);
+  const setPickingWhite = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "white", node: onNodeNow.current }
+          : was?.mode === "white"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // W: opens the Colour tab and starts Pick white; W again ends it. Leaving the Export panel for the tab is what ⌘4 does. In the node view
   // the Input is where the photo's white is set: W selects it first and opens its Colour tab (`docs/23` §8).
   const togglePickWhite = (): void => {
@@ -740,27 +1188,87 @@ export function Photos() {
     }
   };
   // Pick colour, from the Colour warp card's toggle. It turns Pick white off, and stays on for several clicks until Esc or the toggle.
-  const setPickingColor = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "color", node: onNodeNow.current } : was?.mode === "color" ? null : was));
-  }, [onNodeNow]);
+  const setPickingColor = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "color", node: onNodeNow.current }
+          : was?.mode === "color"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // Pick colour of a Colour range, from its card's toggle (or when the row is added). Exclusive with the other two; stays on for several clicks.
-  const setPickingRange = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "range", node: onNodeNow.current } : was?.mode === "range" ? null : was));
-  }, [onNodeNow]);
+  const setPickingRange = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "range", node: onNodeNow.current }
+          : was?.mode === "range"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // Pick colour of a Colour Uniform node's target, from its Target card's toggle (or when the node is added). Exclusive with the others; ends with each pick that sets the target.
-  const setPickingUniform = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "uniform", node: onNodeNow.current } : was?.mode === "uniform" ? null : was));
-  }, [onNodeNow]);
+  const setPickingUniform = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "uniform", node: onNodeNow.current }
+          : was?.mode === "uniform"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // Pick depth of a Depth row, from its card's toggle (or when the row is added). Exclusive with the picks above; stays on for several clicks.
-  const setPickingDepth = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "depth", node: onNodeNow.current } : was?.mode === "depth" ? null : was));
-  }, [onNodeNow]);
+  const setPickingDepth = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "depth", node: onNodeNow.current }
+          : was?.mode === "depth"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // Pick centre of a Zoom blur, from its Centre line's toggle. Exclusive with the others; it ends with one click that lands on the photo, with Esc and with the toggle.
-  const setPickingCentre = useCallback((on: boolean): void => {
-    setAsked((was) => (on ? { mode: "centre", node: onNodeNow.current } : was?.mode === "centre" ? null : was));
-  }, [onNodeNow]);
+  const setPickingCentre = useCallback(
+    (on: boolean): void => {
+      setAsked((was) =>
+        on
+          ? { mode: "centre", node: onNodeNow.current }
+          : was?.mode === "centre"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
+  // Pick position and Pick target of a light, from the toggles of the Relight tab. Exclusive with the others and with each other; each ends with one click that
+  // lands on the photo, with Esc and with the toggle.
+  const setPickingLight = useCallback(
+    (mode: "position" | "target" | null): void => {
+      setAsked((was) =>
+        mode !== null
+          ? { mode, node: onNodeNow.current }
+          : was?.mode === "position" || was?.mode === "target"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // A click with Pick colour on reads the chroma at the input of the selected node's warp and puts the pin in that node (`docs/23` §7.5).
-  const pickedNode = view === "nodes" && typeof onNode === "number" ? onNode : MAIN_ID;
+  const pickedNode =
+    view === "nodes" && typeof onNode === "number" ? onNode : MAIN_ID;
   const onPicked = useCallback(
     (point: { x: number; y: number }): void => {
       // Inside a Reference Grade the picks that name a node go through the scoped store, which names the container and the inner node to the core
@@ -771,23 +1279,39 @@ export function Photos() {
       }
       if (picking === "centre") {
         // One `zoom.center` patch; a click on the paper around the photo sets nothing and the pick stays on.
-        if (typeof onNode === "number") void scoped.pickCentre(point.x, point.y, onNode).then((set) => set && setPicking(null));
+        if (typeof onNode === "number")
+          void scoped
+            .pickCentre(point.x, point.y, onNode)
+            .then((set) => set && setPicking(null));
+        return;
+      }
+      if (picking === "position" || picking === "target") {
+        // One patch of the light's point; a click on the paper around the photo sets nothing and the pick stays on.
+        if (typeof onNode === "number")
+          void scoped
+            .pickLight(point.x, point.y, onNode, picking)
+            .then((set) => set && setPicking(null));
         return;
       }
       if (picking === "uniform") {
         // The first pick of the node is one patch with the target, the amounts and the Colour range row (`docs/32` §2.3). A pick that sets the target
         // turns Pick colour off, so the button shows unpressed (the owner, 2026-11-21); a click on the paper sets nothing and the pick stays on.
-        if (typeof onNode === "number") void scoped.pickUniform(point.x, point.y, onNode).then((set) => set && setPicking(null));
+        if (typeof onNode === "number")
+          void scoped
+            .pickUniform(point.x, point.y, onNode)
+            .then((set) => set && setPicking(null));
         return;
       }
       if (picking === "range") {
         // The chroma at the node, set as the centre of the selected Colour range row (`docs/23` §7.6).
-        if (rowIndex !== null && typeof onNode === "number") void scoped.pickRange(point.x, point.y, onNode, rowIndex);
+        if (rowIndex !== null && typeof onNode === "number")
+          void scoped.pickRange(point.x, point.y, onNode, rowIndex);
         return;
       }
       if (picking === "depth") {
         // The band around the depth under the click, set on the selected Depth row (`docs/23` §4.8).
-        if (rowIndex !== null && typeof onNode === "number") void scoped.pickDepth(point.x, point.y, onNode, rowIndex);
+        if (rowIndex !== null && typeof onNode === "number")
+          void scoped.pickDepth(point.x, point.y, onNode, rowIndex);
         return;
       }
       setPicking(null);
@@ -799,7 +1323,13 @@ export function Photos() {
   // while Crop or Export shows (the graph is read only), none while a pick is on (PhotoView), none for a row that is off or a kind with no handles.
   const maskHandles = useMemo(
     () =>
-      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && hasHandles(selectedMask)
+      nodesOn &&
+      !cropping &&
+      panel !== "export" &&
+      hasMasks &&
+      typeof onNode === "number" &&
+      rowIndex !== null &&
+      hasHandles(selectedMask)
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
     [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
@@ -808,8 +1338,53 @@ export function Photos() {
   // that sets it too (also in full screen, where the pick stays on). Crop, Export and Before hide it, as they hide the handles.
   const zoomCentre = useMemo(
     () =>
-      (nodesOn || picking === "centre") && !cropping && panel !== "export" && nodeTab !== "mask" && selectedItem?.kind === "blur" && selectedItem.type === "zoom" && typeof onNode === "number"
-        ? { node: onNode, center: selectedItem.zoom.center, picking: picking === "centre", onPick: onPicked }
+      (nodesOn || picking === "centre") &&
+      !cropping &&
+      panel !== "export" &&
+      nodeTab !== "mask" &&
+      selectedItem?.kind === "blur" &&
+      selectedItem.type === "zoom" &&
+      typeof onNode === "number"
+        ? {
+            node: onNode,
+            center: selectedItem.zoom.center,
+            picking: picking === "centre",
+            onPick: onPicked,
+          }
+        : null,
+    [
+      nodesOn,
+      cropping,
+      panel,
+      nodeTab,
+      selectedItem,
+      onNode,
+      picking,
+      onPicked,
+    ],
+  );
+  // The light's handles on the photo (`docs/36` §2.4): the source of the selected Point or Spot node, with its Reach ring, and a Spot's target and beam, while its
+  // Relight tab is open (in full screen too, where a pick stays on). Crop, Export and Before hide them.
+  const relightHandles = useMemo(
+    () =>
+      (nodesOn || picking === "position" || picking === "target") &&
+      !cropping &&
+      panel !== "export" &&
+      nodeTab === "relight" &&
+      selectedItem?.kind === "relight" &&
+      (selectedItem.light.type === "point" || selectedItem.light.type === "spot") &&
+      typeof onNode === "number"
+        ? {
+            node: onNode,
+            type: selectedItem.light.type,
+            position: selectedItem.light[selectedItem.light.type].position,
+            target: selectedItem.light.spot.target,
+            height: selectedItem.light[selectedItem.light.type].height,
+            reach: selectedItem.light[selectedItem.light.type].reach,
+            beam_deg: selectedItem.light.spot.beam_deg,
+            picking: picking === "position" || picking === "target" ? picking : null,
+            onPick: onPicked,
+          }
         : null,
     [nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
   );
@@ -818,21 +1393,52 @@ export function Photos() {
   // layer, the crop frame or the brush, never two).
   const brushAsked = useAppState((s) => s.brushTool);
   // A Face Refinement node's Face tab (`docs/27` S-11c): the same Brush tool paints the node's protection, and with the tool off the faces are drawn on the photo.
-  const faceTab = nodesOn && !cropping && panel !== "export" && selectedItem?.kind === "face_refinement" && nodeTab === "face" && typeof onNode === "number";
+  const faceTab =
+    nodesOn &&
+    !cropping &&
+    panel !== "export" &&
+    selectedItem?.kind === "face_refinement" &&
+    nodeTab === "face" &&
+    typeof onNode === "number";
   const faceState = useAppState((s) => (photo ? s.faces[photo.id] : undefined));
   const brush = useMemo(
     () =>
       brushAsked && faceTab && typeof onNode === "number"
         ? { node: onNode, index: -1, protect: true }
-        : brushAsked && nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "brush" && selectedMask.enabled
+        : brushAsked &&
+            nodesOn &&
+            !cropping &&
+            panel !== "export" &&
+            hasMasks &&
+            typeof onNode === "number" &&
+            rowIndex !== null &&
+            selectedMask?.kind === "brush" &&
+            selectedMask.enabled
           ? { node: onNode, index: rowIndex }
           : null,
-    [brushAsked, faceTab, nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
+    [
+      brushAsked,
+      faceTab,
+      nodesOn,
+      cropping,
+      panel,
+      onKind,
+      onNode,
+      rowIndex,
+      selectedMask,
+    ],
   );
   const faces = useMemo(
     () =>
-      faceTab && !brushAsked && selectedItem?.kind === "face_refinement" && faceState?.phase === "ready" && faceState.faces.length > 0
-        ? { faces: faceState.faces, all: selectedItem.same_for_all && faceState.faces.length > 1 }
+      faceTab &&
+      !brushAsked &&
+      selectedItem?.kind === "face_refinement" &&
+      faceState?.phase === "ready" &&
+      faceState.faces.length > 0
+        ? {
+            faces: faceState.faces,
+            all: selectedItem.same_for_all && faceState.faces.length > 1,
+          }
         : null,
     [faceTab, brushAsked, selectedItem, faceState],
   );
@@ -841,59 +1447,134 @@ export function Photos() {
   const objectAsked = useAppState((s) => s.objectTool);
   const object = useMemo(
     () =>
-      nodesOn && !cropping && panel !== "export" && hasMasks && typeof onNode === "number" && rowIndex !== null && selectedMask?.kind === "object" && selectedMask.enabled
+      nodesOn &&
+      !cropping &&
+      panel !== "export" &&
+      hasMasks &&
+      typeof onNode === "number" &&
+      rowIndex !== null &&
+      selectedMask?.kind === "object" &&
+      selectedMask.enabled
         ? { node: onNode, index: rowIndex, row: selectedMask }
         : null,
     [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
   // The look chip says "MASK · LINEAR" while the selected node has a selected mask row (`docs/23` §7.1).
   const showingDepth = useAppState((s) => s.showDepth !== null);
-  const maskChip = nodesOn && !cropping && panel !== "export" && showingDepth && selectedMask?.kind === "depth" ? "DEPTH" : nodesOn && !cropping && panel !== "export" && selectedMask ? `MASK · ${(MASK_KIND_NAME[selectedMask.kind] ?? selectedMask.kind).toUpperCase()}` : undefined;
-  const onRect = useCallback((rect: { x: number; y: number; width: number; height: number; scale: number }): void => {
-    setCell((was) => (was && was.width === rect.width && was.height === rect.height && was.scale === rect.scale ? was : { width: rect.width, height: rect.height, scale: rect.scale }));
-    // The aurora behind the glass panes must leave the photo's rectangle clear: with the native viewport the photo is a layer behind
-    // the transparent page, and anything the page paints there would cover it (`.ym-aurora` masks this rectangle out).
-    const root = document.documentElement.style;
-    root.setProperty("--cell-x", `${rect.x}px`);
-    root.setProperty("--cell-y", `${rect.y}px`);
-    root.setProperty("--cell-w", `${rect.width}px`);
-    root.setProperty("--cell-h", `${rect.height}px`);
-  }, []);
+  const relightView = useAppState((s) => s.relightView);
+  const maskChip =
+    nodesOn && !cropping && panel !== "export" && relightView !== null
+      ? relightView === "light"
+        ? "LIGHT"
+        : "SURFACE MAP"
+      : nodesOn &&
+          !cropping &&
+          panel !== "export" &&
+          showingDepth &&
+          selectedMask?.kind === "depth"
+        ? "DEPTH"
+        : nodesOn && !cropping && panel !== "export" && selectedMask
+          ? `MASK · ${(MASK_KIND_NAME[selectedMask.kind] ?? selectedMask.kind).toUpperCase()}`
+          : undefined;
+  const onRect = useCallback(
+    (rect: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      scale: number;
+    }): void => {
+      setCell((was) =>
+        was &&
+        was.width === rect.width &&
+        was.height === rect.height &&
+        was.scale === rect.scale
+          ? was
+          : { width: rect.width, height: rect.height, scale: rect.scale },
+      );
+      // The aurora behind the glass panes must leave the photo's rectangle clear: with the native viewport the photo is a layer behind
+      // the transparent page, and anything the page paints there would cover it (`.ym-aurora` masks this rectangle out).
+      const root = document.documentElement.style;
+      root.setProperty("--cell-x", `${rect.x}px`);
+      root.setProperty("--cell-y", `${rect.y}px`);
+      root.setProperty("--cell-w", `${rect.width}px`);
+      root.setProperty("--cell-h", `${rect.height}px`);
+    },
+    [],
+  );
   useEffect(
     () => () => {
-      for (const name of ["--cell-x", "--cell-y", "--cell-w", "--cell-h"]) document.documentElement.style.removeProperty(name);
+      for (const name of ["--cell-x", "--cell-y", "--cell-w", "--cell-h"])
+        document.documentElement.style.removeProperty(name);
     },
     [],
   );
 
   // What a shortcut did is said in the live region (`docs/28` A-08). The sentence is made after the action has settled, from the store as it
   // then is; a key held down says its last sentence once, at the end.
-  const tell = (action: Announced, held: boolean, pending: Promise<unknown> | void, on: boolean | (() => boolean) = true): void => {
+  const tell = (
+    action: Announced,
+    held: boolean,
+    pending: Promise<unknown> | void,
+    on: boolean | (() => boolean) = true,
+  ): void => {
     void Promise.resolve(pending).then(() => {
       const state = store.getState();
-      announcer.say(announcementFor(action, announceFacts(state, store.fitPercentExact(), typeof on === "function" ? on() : on)), held);
+      announcer.say(
+        announcementFor(
+          action,
+          announceFacts(
+            state,
+            store.fitPercentExact(),
+            typeof on === "function" ? on() : on,
+          ),
+        ),
+        held,
+      );
     });
   };
   // The I key of the zoomed photo says the pixel at the middle of the view in the same region (`docs/28` A-10).
   const onReadPixel = useCallback(
-    (pixel: string | null) => announcer.say(announcementFor("read-pixel", { ...announceFacts(store.getState(), store.fitPercentExact()), pixel })),
+    (pixel: string | null) =>
+      announcer.say(
+        announcementFor("read-pixel", {
+          ...announceFacts(store.getState(), store.fitPercentExact()),
+          pixel,
+        }),
+      ),
     [store, announcer],
   );
   // "Place points" (`docs/28` A-11): the Object row's points from the keyboard, on the crosshair layer of Pick white. Return in the Masks card starts it
   // (`store.objectPlacing`); it is on while the selected Object row is on the photo, with no pick and no Before view, and Esc ends it.
   const placingAsked = useAppState((s) => s.objectPlacing);
-  const placingOn = placingAsked && object !== null && picking === null && !before;
+  const placingOn =
+    placingAsked && object !== null && picking === null && !before;
   const objectNow = useLatest(object);
   const photoNow = useLatest(photo);
   /** The points the Object row has now, and the sentence that says so. */
   const sayPoints = useCallback(
-    (action: "point-added" | "point-removed" | "points-placed", positive = true): void => {
+    (
+      action: "point-added" | "point-removed" | "points-placed",
+      positive = true,
+    ): void => {
       const target = objectNow.current;
       const id = photoNow.current?.id;
-      const item = id === undefined || !target ? undefined : nodeOf(scoped.getState().settings[id]?.settings ?? ({} as never), target.node);
+      const item =
+        id === undefined || !target
+          ? undefined
+          : nodeOf(
+              scoped.getState().settings[id]?.settings ?? ({} as never),
+              target.node,
+            );
       const row = masksOf(item)?.items[target?.index ?? -1];
       const points = row?.kind === "object" ? row.points.length : 0;
-      announcer.say(announcementFor(action, { ...announceFacts(store.getState(), store.fitPercentExact()), points, positive }));
+      announcer.say(
+        announcementFor(action, {
+          ...announceFacts(store.getState(), store.fitPercentExact()),
+          points,
+          positive,
+        }),
+      );
     },
     [store, scoped, announcer, objectNow, photoNow],
   );
@@ -902,21 +1583,35 @@ export function Photos() {
       placingOn
         ? {
             // The click's road: a place in the cell, mapped by the core, the point's sign from the tool (Add point, or Remove point for ⇧Return).
-            onPlace: (point: { x: number; y: number }, negative: boolean): void => {
+            onPlace: (
+              point: { x: number; y: number },
+              negative: boolean,
+            ): void => {
               const target = objectNow.current;
               const id = photoNow.current?.id ?? null;
               if (!target || id === null) return;
-              void scoped.clickObject(target.node, target.index, negative ? "remove" : "add", false, [point.x, point.y], id).then((found) => {
-                if (found) sayPoints("point-added", !negative);
-              });
+              void scoped
+                .clickObject(
+                  target.node,
+                  target.index,
+                  negative ? "remove" : "add",
+                  false,
+                  [point.x, point.y],
+                  id,
+                )
+                .then((found) => {
+                  if (found) sayPoints("point-added", !negative);
+                });
             },
             onBack: (): void => {
               const target = objectNow.current;
               const id = photoNow.current?.id ?? null;
               if (!target || id === null) return;
-              void scoped.removeLastObjectPoint(target.node, target.index, id).then((left) => {
-                if (left !== null) sayPoints("point-removed");
-              });
+              void scoped
+                .removeLastObjectPoint(target.node, target.index, id)
+                .then((left) => {
+                  if (left !== null) sayPoints("point-removed");
+                });
             },
           }
         : null,
@@ -940,165 +1635,197 @@ export function Photos() {
     wasFull.current = fullScreen.on;
   }, [fullScreen.on, announcer]);
   const onShortcut = (shortcut: Shortcut, held = false, key = ""): boolean => {
-      switch (shortcut.action) {
-        case "open-files":
-          void store.openDialog("files");
-          return true;
-        case "open-folder":
-          void store.openDialog("folder");
-          return true;
-        case "export":
-          fullScreen.leave();
-          store.openExport();
-          return true;
-        case "close-session":
-          void store.requestCloseSession();
-          return true;
-        case "undo": {
-          const can = store.getState().canUndo;
-          tell("undo", held, store.undo(), can);
-          return true;
-        }
-        case "redo": {
-          const can = store.getState().canRedo;
-          tell("redo", held, store.redo(), can);
-          return true;
-        }
-        case "previous-photo":
-          if (!crop.session) tell("previous-photo", held, stepPhoto(-1));
-          return true;
-        case "next-photo":
-          if (!crop.session) tell("next-photo", held, stepPhoto(1));
-          return true;
-        case "toggle-pick":
-          tell("toggle-pick", held, store.togglePick());
-          return true;
-        case "remove-photo":
-          // The Export panel works on the photos as they are; Back to photos, then remove. The node view has no filmstrip: its Delete is
-          // the graph's (`delete-node`), never a photo's.
-          if (panel === "export" || view === "nodes") return false;
-          void store.removeCurrentPhoto();
-          return true;
-        // The graph's keys (`docs/23` §7.7): Delete (the selected link, else the selected node), B, and ⌥← and ⌥→. Not while the graph is
-        // read only (Crop, Export).
-        case "delete-node":
-        case "bypass-node":
-        case "move-node-earlier":
-        case "move-node-later":
-          if (view !== "nodes" || cropping || panel === "export") return false;
-          // Inside a Reference Grade, Backspace with nothing to delete (a link is not selected, and the In or the Out is) leaves it (`docs/35` §4.4).
-          if (shortcut.action === "delete-node" && key === "Backspace" && scope !== null && graph.selectedLink === null && (onNode === INPUT_ID || onNode === OUTPUT_ID)) {
-            leave();
-            return true;
-          }
-          if (shortcut.action === "delete-node") graph.deleteSelection();
-          else if (shortcut.action === "bypass-node") {
-            // Said only where the graph can bypass the node (not the Input, the Output or a glyph's splitter and combiner).
-            const kind = selectedItem?.kind;
-            if (selectedItem && kind !== "input" && kind !== "output" && kind !== "splitter" && kind !== "combiner") tell("bypass-node", held, undefined, !selectedItem.bypass);
-            graph.toggleBypass();
-          }
-          else if (shortcut.action === "move-node-earlier") graph.moveEarlier();
-          else graph.moveLater();
-          return true;
-        // Show or hide the mask of the selected corrector (`docs/23` §7.7): not on the Input or the Output, and not while the graph is read only.
-        case "mask-view":
-          if (view !== "nodes" || cropping || panel === "export" || maskNode === null) return false;
-          store.toggleMaskView();
-          tell("mask-view", held, undefined, () => store.getState().maskView.on);
-          return true;
-        case "pick-all":
-          tell("pick-all", held, store.pickAll());
-          return true;
-        case "pick-look": {
-          const look = ordered[(shortcut.look ?? 0) - 1];
-          if (look) {
-            const chosen = store.chooseLook(look.id);
-            // Said only if the photo has the look afterwards (a look that is missing, or a photo that is not developed, takes none).
-            void chosen.then(() => {
-              if (store.currentSettings()?.values.output.look === look.id) tell("pick-look", held, undefined);
-            });
-          }
-          return true;
-        }
-        case "before":
-          tell("before", held, store.toggleBefore());
-          return true;
-        case "toggle-zoom":
-          tell("toggle-zoom", held, toggleZoom());
-          return true;
-        case "zoom-in":
-          tell("zoom-in", held, zoomBy(1));
-          return true;
-        case "zoom-out":
-          tell("zoom-out", held, zoomBy(-1));
-          return true;
-        // Crop and Pick white need the panel (the Colour tab with the result) and the header: full screen ends first.
-        case "crop":
-          fullScreen.leave();
-          if (!cropping) {
-            startCrop();
-            tell("crop", held, undefined);
-          }
-          return true;
-        case "auto-crop":
-          if (!crop.session) return false;
-          if (!crop.session.autoLocked) tell("auto-crop", held, undefined, !crop.session.draft.auto);
-          crop.session.toggleAuto();
-          return true;
-        case "pick-white":
-          fullScreen.leave();
-          togglePickWhite();
-          return true;
-        // The node view needs the header and the panel, as Crop does: full screen ends first. Not from the Export panel (the graph is
-        // read only there) or while cropping.
-        case "nodes":
-          if (cropping || panel === "export") return false;
-          fullScreen.leave();
-          tell("nodes", held, undefined, view === "simple");
-          toggleNodes();
-          return true;
-        case "full-screen":
-          // Not from the Export panel or Crop, which are the panel.
-          if (cropping || panel === "export") return false;
-          fullScreen.toggle();
-          return true;
-        case "copy-settings":
-          void store.copySettings();
-          return true;
-        case "paste-settings":
-          void store.pasteSettings("this");
-          return true;
-        case "paste-settings-picked":
-          void store.pasteSettings("picked");
-          return true;
-        case "escape":
-          // A fit that runs is cancelled first (`docs/34` §9.2: "Cancel (Esc)"), then the strip's chooser ends.
-          if (store.stopChoosingReference()) return true;
-          if (picking) setPicking(null);
-          else if (placing) {
-            // The layer is going: the focus goes back to the Object row it was started from.
-            store.setObjectPlacing(false);
-            sayPoints("points-placed");
-            requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-mask-rows] li[data-selected] .ym-mask-row__select")?.focus());
-          } else if (brush && !before) store.setBrushTool(false);
-          else if (object && objectAsked && !before) store.setObjectTool(false);
-          else if (store.getState().maskEye !== null || store.getState().showDepth !== null || store.getState().skinAreas !== null) store.setMaskEye(null);
-          else if (crop.session) crop.session.cancel();
-          else if (panel === "export") store.closeExport();
-          else if (view === "nodes" && graph.escape()) return true;
-          // Esc leaves a Reference Grade when nothing else holds it: no menu, drag or text box reaches here (`docs/35` §4.4).
-          else if (view === "nodes" && scope !== null) leave();
-          else if (fullScreen.on) fullScreen.leave();
-          else return false;
-          return true;
-        case "confirm":
-          if (crop.session) tell("confirm", held, undefined);
-          crop.session?.done();
-          return true;
-        default:
-          return false;
+    switch (shortcut.action) {
+      case "open-files":
+        void store.openDialog("files");
+        return true;
+      case "open-folder":
+        void store.openDialog("folder");
+        return true;
+      case "export":
+        fullScreen.leave();
+        store.openExport();
+        return true;
+      case "close-session":
+        void store.requestCloseSession();
+        return true;
+      case "undo": {
+        const can = store.getState().canUndo;
+        tell("undo", held, store.undo(), can);
+        return true;
       }
+      case "redo": {
+        const can = store.getState().canRedo;
+        tell("redo", held, store.redo(), can);
+        return true;
+      }
+      case "previous-photo":
+        if (!crop.session) tell("previous-photo", held, stepPhoto(-1));
+        return true;
+      case "next-photo":
+        if (!crop.session) tell("next-photo", held, stepPhoto(1));
+        return true;
+      case "toggle-pick":
+        tell("toggle-pick", held, store.togglePick());
+        return true;
+      case "remove-photo":
+        // The Export panel works on the photos as they are; Back to photos, then remove. The node view has no filmstrip: its Delete is
+        // the graph's (`delete-node`), never a photo's.
+        if (panel === "export" || view === "nodes") return false;
+        void store.removeCurrentPhoto();
+        return true;
+      // The graph's keys (`docs/23` §7.7): Delete (the selected link, else the selected node), B, and ⌥← and ⌥→. Not while the graph is
+      // read only (Crop, Export).
+      case "delete-node":
+      case "bypass-node":
+      case "move-node-earlier":
+      case "move-node-later":
+        if (view !== "nodes" || cropping || panel === "export") return false;
+        // Inside a Reference Grade, Backspace with nothing to delete (a link is not selected, and the In or the Out is) leaves it (`docs/35` §4.4).
+        if (
+          shortcut.action === "delete-node" &&
+          key === "Backspace" &&
+          scope !== null &&
+          graph.selectedLink === null &&
+          (onNode === INPUT_ID || onNode === OUTPUT_ID)
+        ) {
+          leave();
+          return true;
+        }
+        if (shortcut.action === "delete-node") graph.deleteSelection();
+        else if (shortcut.action === "bypass-node") {
+          // Said only where the graph can bypass the node (not the Input, the Output or a glyph's splitter and combiner).
+          const kind = selectedItem?.kind;
+          if (
+            selectedItem &&
+            kind !== "input" &&
+            kind !== "output" &&
+            kind !== "splitter" &&
+            kind !== "combiner"
+          )
+            tell("bypass-node", held, undefined, !selectedItem.bypass);
+          graph.toggleBypass();
+        } else if (shortcut.action === "move-node-earlier") graph.moveEarlier();
+        else graph.moveLater();
+        return true;
+      // Show or hide the mask of the selected corrector (`docs/23` §7.7): not on the Input or the Output, and not while the graph is read only.
+      case "mask-view":
+        if (
+          view !== "nodes" ||
+          cropping ||
+          panel === "export" ||
+          maskNode === null
+        )
+          return false;
+        store.toggleMaskView();
+        tell("mask-view", held, undefined, () => store.getState().maskView.on);
+        return true;
+      case "pick-all":
+        tell("pick-all", held, store.pickAll());
+        return true;
+      case "pick-look": {
+        const look = ordered[(shortcut.look ?? 0) - 1];
+        if (look) {
+          const chosen = store.chooseLook(look.id);
+          // Said only if the photo has the look afterwards (a look that is missing, or a photo that is not developed, takes none).
+          void chosen.then(() => {
+            if (store.currentSettings()?.values.output.look === look.id)
+              tell("pick-look", held, undefined);
+          });
+        }
+        return true;
+      }
+      case "before":
+        tell("before", held, store.toggleBefore());
+        return true;
+      case "toggle-zoom":
+        tell("toggle-zoom", held, toggleZoom());
+        return true;
+      case "zoom-in":
+        tell("zoom-in", held, zoomBy(1));
+        return true;
+      case "zoom-out":
+        tell("zoom-out", held, zoomBy(-1));
+        return true;
+      // Crop and Pick white need the panel (the Colour tab with the result) and the header: full screen ends first.
+      case "crop":
+        fullScreen.leave();
+        if (!cropping) {
+          startCrop();
+          tell("crop", held, undefined);
+        }
+        return true;
+      case "auto-crop":
+        if (!crop.session) return false;
+        if (!crop.session.autoLocked)
+          tell("auto-crop", held, undefined, !crop.session.draft.auto);
+        crop.session.toggleAuto();
+        return true;
+      case "pick-white":
+        fullScreen.leave();
+        togglePickWhite();
+        return true;
+      // The node view needs the header and the panel, as Crop does: full screen ends first. Not from the Export panel (the graph is
+      // read only there) or while cropping.
+      case "nodes":
+        if (cropping || panel === "export") return false;
+        fullScreen.leave();
+        tell("nodes", held, undefined, view === "simple");
+        toggleNodes();
+        return true;
+      case "full-screen":
+        // Not from the Export panel or Crop, which are the panel.
+        if (cropping || panel === "export") return false;
+        fullScreen.toggle();
+        return true;
+      case "copy-settings":
+        void store.copySettings();
+        return true;
+      case "paste-settings":
+        void store.pasteSettings("this");
+        return true;
+      case "paste-settings-picked":
+        void store.pasteSettings("picked");
+        return true;
+      case "escape":
+        // A fit that runs is cancelled first (`docs/34` §9.2: "Cancel (Esc)"), then the strip's chooser ends.
+        if (store.stopChoosingReference()) return true;
+        if (picking) setPicking(null);
+        else if (placing) {
+          // The layer is going: the focus goes back to the Object row it was started from.
+          store.setObjectPlacing(false);
+          sayPoints("points-placed");
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLElement>(
+                "[data-mask-rows] li[data-selected] .ym-mask-row__select",
+              )
+              ?.focus(),
+          );
+        } else if (brush && !before) store.setBrushTool(false);
+        else if (object && objectAsked && !before) store.setObjectTool(false);
+        else if (
+          store.getState().maskEye !== null ||
+          store.getState().showDepth !== null ||
+          store.getState().skinAreas !== null ||
+          store.getState().relightView !== null
+        )
+          store.setMaskEye(null);
+        else if (crop.session) crop.session.cancel();
+        else if (panel === "export") store.closeExport();
+        else if (view === "nodes" && graph.escape()) return true;
+        // Esc leaves a Reference Grade when nothing else holds it: no menu, drag or text box reaches here (`docs/35` §4.4).
+        else if (view === "nodes" && scope !== null) leave();
+        else if (fullScreen.on) fullScreen.leave();
+        else return false;
+        return true;
+      case "confirm":
+        if (crop.session) tell("confirm", held, undefined);
+        crop.session?.done();
+        return true;
+      default:
+        return false;
+    }
   };
   // The menu items of single keys (View › Nodes, the Photo menu, Looks › Apply Look 1 to 9; `docs/11` §Menus) do what the key does, with
   // the same guards, and work with "Single-key shortcuts" off: the switch is in the matcher, not here. They are not menu shortcuts: the keys type.
@@ -1116,16 +1843,34 @@ export function Photos() {
     {
       // The number keys pick looks on the Look tab, which in the node view is the Output's.
       tab: panel === "tools" ? (view === "nodes" ? nodeTab : tab) : undefined,
-      mode: cropping ? "crop" : picking === "white" ? "pick-white" : picking === "color" || picking === "range" || picking === "depth" || picking === "uniform" || placing ? "pick-color" : null,
+      mode: cropping
+        ? "crop"
+        : picking === "white"
+          ? "pick-white"
+          : picking === "color" ||
+              picking === "range" ||
+              picking === "depth" ||
+              picking === "uniform" ||
+              placing
+            ? "pick-color"
+            : null,
       nodeView: view === "nodes",
     },
     overlay === null,
   );
 
   // What the simple view cannot show of this photo (`docs/23` §6); the node view's panel is the node's, so it has no notice.
-  const hidden = view === "simple" && photo && rs && isReady(photo) ? hiddenFromSimpleView(rs.settings) : null;
+  const hidden =
+    view === "simple" && photo && rs && isReady(photo)
+      ? hiddenFromSimpleView(rs.settings)
+      : null;
 
-  const copyPaste = <CopyPasteButtons store={store} canCopy={rs !== null && photo !== null && isReady(photo)} />;
+  const copyPaste = (
+    <CopyPasteButtons
+      store={store}
+      canCopy={rs !== null && photo !== null && isReady(photo)}
+    />
+  );
   let panelNode;
   if (crop.session) {
     panelNode = <CropPanel session={crop.session} />;
@@ -1138,10 +1883,22 @@ export function Photos() {
         store={scoped}
         photo={photo}
         rs={viewRs}
-        scope={inside && container ? { number: cardStates(rs?.settings ?? ({ nodes: { items: [], links: [] } } as never)).get(scope as number)?.number ?? 0 } : null}
+        scope={
+          inside && container
+            ? {
+                number:
+                  cardStates(
+                    rs?.settings ??
+                      ({ nodes: { items: [], links: [] } } as never),
+                  ).get(scope as number)?.number ?? 0,
+              }
+            : null
+        }
         readOnly={readOnly}
         onShowNodes={enter}
-        onCancelGrade={() => typeof onNode === "number" && void store.cancelGrade(scope ?? onNode)}
+        onCancelGrade={() =>
+          typeof onNode === "number" && void store.cancelGrade(scope ?? onNode)
+        }
         onUngroup={ungroup}
         node={onNode}
         tab={nodeTab}
@@ -1159,58 +1916,77 @@ export function Photos() {
         onPickUniform={setPickingUniform}
         pickingCentre={picking === "centre"}
         onPickCentre={setPickingCentre}
+        pickingLight={picking === "position" || picking === "target" ? picking : null}
+        onPickLight={setPickingLight}
         foot={copyPaste}
         hidden={fullScreen.on}
       />
     );
   } else {
     panelNode = (
-      <aside aria-label="Tools" className="ym-tools" hidden={fullScreen.on || undefined}>
+      <aside
+        aria-label="Tools"
+        className="ym-tools"
+        hidden={fullScreen.on || undefined}
+      >
         <TabBar value={tab} onChange={setTab} />
         {hidden ? <NodesNotice hidden={hidden} onOpen={openNodes} /> : null}
         <div className="ym-tools__scroll" {...tabPanelProps(tab)}>
           {photo && rs && isReady(photo) ? (
             // A tab that was opened once stays mounted and hidden (`TabPane`): switching back mounts nothing. A tab that was never opened is not built.
-            TAB_IDS.filter((id) => id === tab || visited.current.has(id)).map((id) => (
-              <TabPane key={id} id={id} active={id === tab}>
-                <TitleBlock tab={id} />
-                {id === "look" ? (
-                  <LookTab store={store} photo={photo} rs={rs} onOpenTab={setTab} />
-                ) : id === "lens" ? (
-                  <LensTab store={store} photo={photo} rs={rs} />
-                ) : id === "light" ? (
-                  <LightTab store={store} photo={photo} rs={rs} />
-                ) : id === "color" ? (
-                  <ColorTab
-                    store={store}
-                    photo={photo}
-                    rs={rs}
-                    pickingWhite={picking === "white"}
-                    onPickWhite={setPickingWhite}
-                    pickingColor={picking === "color"}
-                    onPickColor={setPickingColor}
-                  />
-                ) : id === "detail" ? (
-                  <DetailTab store={store} photo={photo} rs={rs} />
-                ) : id === "curve" ? (
-                  <CurveTab store={store} photo={photo} rs={rs} />
-                ) : (
-                  <RawTab store={store} photo={photo} rs={rs} />
-                )}
-              </TabPane>
-            ))
+            TAB_IDS.filter((id) => id === tab || visited.current.has(id)).map(
+              (id) => (
+                <TabPane key={id} id={id} active={id === tab}>
+                  <TitleBlock tab={id} />
+                  {id === "look" ? (
+                    <LookTab
+                      store={store}
+                      photo={photo}
+                      rs={rs}
+                      onOpenTab={setTab}
+                    />
+                  ) : id === "lens" ? (
+                    <LensTab store={store} photo={photo} rs={rs} />
+                  ) : id === "light" ? (
+                    <LightTab store={store} photo={photo} rs={rs} />
+                  ) : id === "color" ? (
+                    <ColorTab
+                      store={store}
+                      photo={photo}
+                      rs={rs}
+                      pickingWhite={picking === "white"}
+                      onPickWhite={setPickingWhite}
+                      pickingColor={picking === "color"}
+                      onPickColor={setPickingColor}
+                    />
+                  ) : id === "detail" ? (
+                    <DetailTab store={store} photo={photo} rs={rs} />
+                  ) : id === "curve" ? (
+                    <CurveTab store={store} photo={photo} rs={rs} />
+                  ) : (
+                    <RawTab store={store} photo={photo} rs={rs} />
+                  )}
+                </TabPane>
+              ),
+            )
           ) : (
             <>
               <TitleBlock tab={tab} />
               {photo && !isReady(photo) ? (
                 <p className="ym-tools__notice">
-                  {photo.status.kind === "skipped" ? "There is nothing to adjust: this file can't be opened." : "This photo can be adjusted when it is developed."}
+                  {photo.status.kind === "skipped"
+                    ? "There is nothing to adjust: this file can't be opened."
+                    : "This photo can be adjusted when it is developed."}
                 </p>
               ) : null}
             </>
           )}
         </div>
-        <div className="ym-tools__foot" role="group" aria-label="Copy and paste settings">
+        <div
+          className="ym-tools__foot"
+          role="group"
+          aria-label="Copy and paste settings"
+        >
           {copyPaste}
         </div>
       </aside>
@@ -1219,15 +1995,28 @@ export function Photos() {
 
   const exporting = panel === "export";
   // What the graph says of the container it is inside: its name, its number (for the chips) and what it holds (for the region's name).
-  const scopeNumber = inside && rs ? (cardStates(rs.settings).get(scope as number)?.number ?? 0) : 0;
+  const scopeNumber =
+    inside && rs
+      ? (cardStates(rs.settings).get(scope as number)?.number ?? 0)
+      : 0;
   const scopeInfo = useMemo(
-    () => (inside && container && scope !== null ? { id: scope, name: container.name, number: scopeNumber, count: `${heldBy(container)} ${heldBy(container) === 1 ? "node" : "nodes"}` } : null),
+    () =>
+      inside && container && scope !== null
+        ? {
+            id: scope,
+            name: container.name,
+            number: scopeNumber,
+            count: `${heldBy(container)} ${heldBy(container) === 1 ? "node" : "nodes"}`,
+          }
+        : null,
     [inside, container, scope, scopeNumber],
   );
   const onPreviousPhoto = useStableCallback(() => stepPhoto(-1));
   const onNextPhoto = useStableCallback(() => stepPhoto(1));
   const onToggleMask = useStableCallback(() => store.toggleMaskView());
-  const onCropButton = useStableCallback(() => (cropping ? crop.session?.cancel() : startCrop()));
+  const onCropButton = useStableCallback(() =>
+    cropping ? crop.session?.cancel() : startCrop(),
+  );
   const onNodesButton = useStableCallback(toggleNodes);
 
   return (
@@ -1239,7 +2028,14 @@ export function Photos() {
       data-dragging={dragging || undefined}
       data-fullscreen={fullScreen.on || undefined}
       data-nodes={nodesOn || undefined}
-      style={nodesOn ? ({ "--editor-h": `${nodeLayout.editor}px`, "--viewer-h": `${nodeLayout.viewer}px` } as CSSProperties) : undefined}
+      style={
+        nodesOn
+          ? ({
+              "--editor-h": `${nodeLayout.editor}px`,
+              "--viewer-h": `${nodeLayout.viewer}px`,
+            } as CSSProperties)
+          : undefined
+      }
     >
       <Aurora className="ym-aurora" animate={false} />
       <Header
@@ -1257,7 +2053,11 @@ export function Photos() {
             {COUNT_IN_HEADER ? (
               <span className="ym-status-group">
                 <StatusText forExport />
-                <HeaderCount photos={strip} currentId={photo?.id ?? null} mode="export" />
+                <HeaderCount
+                  photos={strip}
+                  currentId={photo?.id ?? null}
+                  mode="export"
+                />
               </span>
             ) : (
               <StatusText forExport />
@@ -1278,7 +2078,9 @@ export function Photos() {
               onCrop={onCropButton}
               onNodes={onNodesButton}
             />
-            {picking === "color" || picking === "range" || picking === "uniform" ? (
+            {picking === "color" ||
+            picking === "range" ||
+            picking === "uniform" ? (
               // Pick white's hint is a pill on the photo (`PickWhiteHint`); Pick colour's stays in the header (the Colour range's too).
               <span className="ym-status" data-hint="true" role="status">
                 Click a colour in the photo.
@@ -1286,7 +2088,11 @@ export function Photos() {
             ) : COUNT_IN_HEADER ? (
               <span className="ym-status-group">
                 <StatusText />
-                <HeaderCount photos={strip} currentId={photo?.id ?? null} mode="browse" />
+                <HeaderCount
+                  photos={strip}
+                  currentId={photo?.id ?? null}
+                  mode="browse"
+                />
               </span>
             ) : (
               <StatusText />
@@ -1309,6 +2115,7 @@ export function Photos() {
           onRect={onRect}
           maskHandles={maskHandles}
           zoomCentre={zoomCentre}
+          relightHandles={relightHandles}
           brush={brush}
           faces={faces}
           object={object}
@@ -1331,7 +2138,11 @@ export function Photos() {
           onNudge={nodeLayout.nudge}
           onResetDivider={nodeLayout.reset}
           onToggleExpanded={nodeLayout.toggleExpanded}
-          position={session && session.current_index !== null ? session.current_index + 1 : null}
+          position={
+            session && session.current_index !== null
+              ? session.current_index + 1
+              : null
+          }
           count={photos.length}
           onPrevious={onPreviousPhoto}
           onNext={onNextPhoto}

@@ -4195,6 +4195,10 @@ pub enum MaskStyle {
     Overlay,
     /// The mask as grey: the code value after C13 is `m`.
     MaskOnly,
+    /// Show surface map (`docs/36` section 2.5): with `node` naming a Relight node, the refined surface as colour, `rgb = (n + 1) / 2`.
+    SurfaceMap,
+    /// Show light (`docs/36` section 2.5): with `node` naming a Relight node, its key `m L` as grey, a Fill's occlusion included.
+    Light,
 }
 
 /// The mask view of the viewport (`viewport_set_mode`'s second argument): a corrector's mask shown in the

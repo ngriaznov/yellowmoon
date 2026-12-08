@@ -28,7 +28,11 @@
  * returns to a fresh app.
  */
 import type { Api, Unsubscribe } from "./api";
-import { APPLE_TABLE, MOCK_DEFAULT_INSTRUCTIONS, MOCK_INSTRUCTIONS_MAX_CHARS } from "./api/appleAutoMock";
+import {
+  APPLE_TABLE,
+  MOCK_DEFAULT_INSTRUCTIONS,
+  MOCK_INSTRUCTIONS_MAX_CHARS,
+} from "./api/appleAutoMock";
 import {
   consentRefusal,
   MOCK_AGY_INFO,
@@ -142,24 +146,78 @@ import type {
   ViewportRect,
   WatchStatus,
 } from "./api/types";
-import { expandNameTemplate, FILE_EXTENSION, sanitizeStem, slugify } from "./export/template";
+import {
+  expandNameTemplate,
+  FILE_EXTENSION,
+  sanitizeStem,
+  slugify,
+} from "./export/template";
 import { version as APP_VERSION } from "../package.json";
 import { fixtureUrl } from "./fixtures";
 import { clampPins } from "./components/warpMath";
-import { adjustForNode, adjustScene, developScene, nodeScene, previewSvg, signalScene } from "./fixtures/grade";
+import {
+  adjustForNode,
+  adjustScene,
+  developScene,
+  nodeScene,
+  previewSvg,
+  signalScene,
+} from "./fixtures/grade";
 import type { Adjustment, NodeLook } from "./fixtures/grade";
-import { hexTone, sceneThroughUniforms, uniformGradedScene } from "./fixtures/uniform";
-import { filmScene, mockFilmCatalogue, MOCK_FILM_STOCKS, sceneThroughFilms } from "./fixtures/film";
-import { hasMixers, outputFeeder, sceneAfter, sceneAt } from "./fixtures/mixers";
+import {
+  hexTone,
+  sceneThroughUniforms,
+  uniformGradedScene,
+} from "./fixtures/uniform";
+import {
+  filmScene,
+  mockFilmCatalogue,
+  MOCK_FILM_STOCKS,
+  sceneThroughFilms,
+} from "./fixtures/film";
+import {
+  hasMixers,
+  outputFeeder,
+  sceneAfter,
+  sceneAt,
+} from "./fixtures/mixers";
 import { hexChroma, sceneScatter } from "./fixtures/warp";
 import { sceneHistogram } from "./fixtures/histogram";
 import { scenePng, hexToRgb } from "./fixtures/png";
 import { layerAt, SCENES, type Scene } from "./fixtures/scenes";
-import { canvasOf, fitInCell, fitInside, imageAspectOf } from "./screens/crop/cropMath";
-import { copiedPatch, pastedOnto, refusalOfPatch, validateGraph } from "./fixtures/graph";
-import { hasBackgroundRow, hasObjectRow, maskViewSvg, masksOfView, MOCK_DEPTH, pickDepthFar, SCENES_WITH_PEOPLE, skinAreasSvg, visionFoundIn, visionRowKinds } from "./fixtures/maskView";
+import {
+  canvasOf,
+  fitInCell,
+  fitInside,
+  imageAspectOf,
+} from "./screens/crop/cropMath";
+import {
+  copiedPatch,
+  pastedOnto,
+  refusalOfPatch,
+  validateGraph,
+} from "./fixtures/graph";
+import {
+  hasBackgroundRow,
+  hasObjectRow,
+  maskViewSvg,
+  masksOfView,
+  MOCK_DEPTH,
+  pickDepthFar,
+  SCENES_WITH_PEOPLE,
+  skinAreasSvg,
+  visionFoundIn,
+  visionRowKinds,
+} from "./fixtures/maskView";
 import { diffSettings } from "./state/history";
-import { changedGroups, MOCK_PRESET_RECIPES, patchFor, presetFromPhoto, presetFromRecipe, presetMatches } from "./fixtures/presets";
+import {
+  changedGroups,
+  MOCK_PRESET_RECIPES,
+  patchFor,
+  presetFromPhoto,
+  presetFromRecipe,
+  presetMatches,
+} from "./fixtures/presets";
 import type { StoredPreset } from "./fixtures/presets";
 import { cardStates, linkInto } from "./state/graphOps";
 import { containerOf } from "./state/scope";
@@ -186,9 +244,25 @@ import {
   ungroupContainer,
   withoutLook,
 } from "./state/settingsGraph";
-import type { AgentGradeItem, BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem, RelightItem } from "./state/settingsGraph";
+import type {
+  AgentGradeItem,
+  BlurItem,
+  CardItem,
+  ColorUniformItem,
+  CorrectorItem,
+  FaceRefinementItem,
+  FilmItem,
+  InputItem,
+  MixerItem,
+  RelightItem,
+} from "./state/settingsGraph";
 import { bytesToUrl } from "./state/photo";
-import { MOCK_REFERENCE_TEXT, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
+import {
+  MOCK_REFERENCE_TEXT,
+  referenceFileOutcome,
+  referenceLabelOf,
+  referencePicture,
+} from "./fixtures/reference";
 
 // ---------------------------------------------------------------------------
 // Fixture constants
@@ -224,13 +298,16 @@ export const DEPTH_MS = 500;
 /** The flat scene whose focus point the mock puts at the exact centre of the frame. */
 export const FOCUS_AT_CENTRE_SCENE = "DSC04212";
 /** The sentence the mock's depth worker fails with (`?mockDepth=fail`): the core's "The Depth mask can't be made: <the model's text>." */
-export const DEPTH_FAILED = "The Depth mask can't be made: the model stopped before it finished.";
+export const DEPTH_FAILED =
+  "The Depth mask can't be made: the model stopped before it finished.";
 /** How long the mock takes to find the faces of a photo in the background (divided by `speed`): long enough for "Finding faces…" to show. */
 export const FACES_MS = 400;
 /** The sentence the mock's face worker fails with (`?mockFaces=fail`): the core's "Faces can't be found: <the model's text>." */
-export const FACES_FAILED = "Faces can't be found: the model stopped before it finished.";
+export const FACES_FAILED =
+  "Faces can't be found: the model stopped before it finished.";
 /** The sentence of `models_missing` (`?mockFaces=missing`): the core's `NO_FACE_MODEL_SENTENCE`. */
-export const FACES_MODELS_MISSING = "Face Refinement needs the face models, and this copy of Yellowmoon has none. Reinstall the app.";
+export const FACES_MODELS_MISSING =
+  "Face Refinement needs the face models, and this copy of Yellowmoon has none. Reinstall the app.";
 /** The faces the mock finds in every photo (`?mockFaces=ok`): two, numbered from left to right, as shares of the photo's frame. */
 export const MOCK_FACES: readonly FaceBox[] = [
   { number: 1, x: 0.16, y: 0.22, width: 0.2, height: 0.32 },
@@ -262,7 +339,8 @@ export function mockFaceBoxes(count: number): FaceBox[] {
 const FACE_COUNTS = { one: 1, five: 5, twelve: 12 } as const;
 /** What the mock's `?mockFaces=` finds: the two of {@link MOCK_FACES}, none, or one, five or twelve laid out by {@link mockFaceBoxes}. */
 function facesFor(kind: NonNullable<MockOptions["faces"]>): FaceBox[] {
-  if (kind === "one" || kind === "five" || kind === "twelve") return mockFaceBoxes(FACE_COUNTS[kind]);
+  if (kind === "one" || kind === "five" || kind === "twelve")
+    return mockFaceBoxes(FACE_COUNTS[kind]);
   return kind === "none" ? [] : MOCK_FACES.map((f) => ({ ...f }));
 }
 
@@ -270,7 +348,13 @@ function facesFor(kind: NonNullable<MockOptions["faces"]>): FaceBox[] {
 export const FOUND_MS = 412;
 
 // The mock has no zoom of its own to report: the screen estimates it (`fit_percent: null`).
-const RENDER_STATS: RenderStats = { ms: 42, path: "neural", space: "display_p3", zoom_percent: null, fit_percent: null };
+const RENDER_STATS: RenderStats = {
+  ms: 42,
+  path: "neural",
+  space: "display_p3",
+  zoom_percent: null,
+  fit_percent: null,
+};
 
 /** What "Auto" resolves to for every photo in the mock, with Apple Auto off (Default Auto, "the rule"). */
 export const MOCK_ESTIMATES: AutoEstimates = {
@@ -311,9 +395,20 @@ export const MOCK_ESTIMATES: AutoEstimates = {
 export { APPLE_TABLE, MOCK_DEFAULT_INSTRUCTIONS, MOCK_INSTRUCTIONS_MAX_CHARS };
 export { MOCK_AGY_INFO, MOCK_APPLE_INFO, MOCK_CLAUDE_INFO, mockInstructionsId };
 
-export type MockAppleAuto = "none" | "unavailable" | "pending" | "answered" | "failed";
+export type MockAppleAuto =
+  | "none"
+  | "unavailable"
+  | "pending"
+  | "answered"
+  | "failed";
 
-const APPLE_AUTO_MODES: readonly MockAppleAuto[] = ["none", "unavailable", "pending", "answered", "failed"];
+const APPLE_AUTO_MODES: readonly MockAppleAuto[] = [
+  "none",
+  "unavailable",
+  "pending",
+  "answered",
+  "failed",
+];
 
 /**
  * The answer every photo gets while the mock's provider answers: a little brighter and warmer, darker highlights, deeper blacks,
@@ -339,7 +434,10 @@ export const MOCK_APPLE_ANSWER: AppleAutoAnswer = {
 };
 
 /** The wheel's point of a colour at a strength (`docs/19` section 5), `[0, 0]` for none or a colour without a strength. */
-function colorPoint(direction: ColorBalancePoint | undefined, strength: number | null): ColorBalancePoint {
+function colorPoint(
+  direction: ColorBalancePoint | undefined,
+  strength: number | null,
+): ColorBalancePoint {
   if (!direction || strength === null) return [0, 0];
   const r = APPLE_TABLE.strength_radius[strength] ?? 0;
   return [r * direction[0], r * direction[1]];
@@ -355,7 +453,11 @@ export function providersOfMode(mode: MockAppleAuto): MockProviders {
  * Where a photo stands with the mock's Auto: the activity (who acts, `Activity::decide`) played in the given mode, with the
  * default instructions or the person's own (the core's `Activity::photo_state`).
  */
-export function mockAppleState(mode: MockAppleAuto, activity: MockActivity, ownInstructions = ""): AppleAuto {
+export function mockAppleState(
+  mode: MockAppleAuto,
+  activity: MockActivity,
+  ownInstructions = "",
+): AppleAuto {
   return mockPhotoState(activity, mode, MOCK_APPLE_ANSWER, ownInstructions);
 }
 
@@ -364,19 +466,34 @@ export function mockAppleState(mode: MockAppleAuto, activity: MockActivity, ownI
  * (`docs/19` section 5: the exposure added to the rule's, the white made warmer along the locus and read to 50 K, the tint added to
  * the scene's, the sliders and the wheels from the table; a step left empty sets nothing).
  */
-export function mockEstimates(apple: AppleAuto, provider: AutoProvider = "yellowmoon"): AutoEstimates {
+export function mockEstimates(
+  apple: AppleAuto,
+  provider: AutoProvider = "yellowmoon",
+): AutoEstimates {
   if (apple.state !== "answered") return { ...MOCK_ESTIMATES, apple, provider };
   const { steps } = apple.answer;
-  const at = (table: Record<number, number>, step: number | null): number => (step === null ? 0 : (table[step] ?? 0));
-  const mired = 1e6 / MOCK_ESTIMATES.input.kelvin - at(APPLE_TABLE.warmer_mired, steps.white);
+  const at = (table: Record<number, number>, step: number | null): number =>
+    step === null ? 0 : (table[step] ?? 0);
+  const mired =
+    1e6 / MOCK_ESTIMATES.input.kelvin -
+    at(APPLE_TABLE.warmer_mired, steps.white);
   const answeredBy = apple.info.provider;
   return {
     ...MOCK_ESTIMATES,
     input: {
       ...MOCK_ESTIMATES.input,
-      exposure_ev: Math.round((MOCK_ESTIMATES.input.exposure_ev + at(APPLE_TABLE.exposure_ev, steps.exposure)) * 100) / 100,
+      exposure_ev:
+        Math.round(
+          (MOCK_ESTIMATES.input.exposure_ev +
+            at(APPLE_TABLE.exposure_ev, steps.exposure)) *
+            100,
+        ) / 100,
       kelvin: Math.round(1e6 / mired / 50) * 50,
-      tint: clamp(MOCK_ESTIMATES.input.tint + at(APPLE_TABLE.tint, steps.tint), -50, 50),
+      tint: clamp(
+        MOCK_ESTIMATES.input.tint + at(APPLE_TABLE.tint, steps.tint),
+        -50,
+        50,
+      ),
     },
     main: {
       contrast: at(APPLE_TABLE.percent, steps.contrast),
@@ -385,11 +502,15 @@ export function mockEstimates(apple: AppleAuto, provider: AutoProvider = "yellow
       shadows: at(APPLE_TABLE.percent, steps.shadows),
       black: at(APPLE_TABLE.percent, steps.blacks),
       balance_shadows: colorPoint(
-        steps.shadow_color === null ? undefined : APPLE_TABLE.shadow_directions[steps.shadow_color],
+        steps.shadow_color === null
+          ? undefined
+          : APPLE_TABLE.shadow_directions[steps.shadow_color],
         steps.shadow_color === "none" ? 0 : steps.shadow_color_strength,
       ),
       balance_highlights: colorPoint(
-        steps.highlight_color === null ? undefined : APPLE_TABLE.highlight_directions[steps.highlight_color],
+        steps.highlight_color === null
+          ? undefined
+          : APPLE_TABLE.highlight_directions[steps.highlight_color],
         steps.highlight_color === "none" ? 0 : steps.highlight_color_strength,
       ),
     },
@@ -403,7 +524,9 @@ export function mockEstimates(apple: AppleAuto, provider: AutoProvider = "yellow
 const NEUTRAL: LookId = "builtin:neutral";
 
 /** What a light preset resolves to while White balance is Auto (kelvin and tint). */
-export const LIGHT_PRESETS: Readonly<Record<Exclude<LightSource, "auto">, { kelvin: number; tint: number }>> = {
+export const LIGHT_PRESETS: Readonly<
+  Record<Exclude<LightSource, "auto">, { kelvin: number; tint: number }>
+> = {
   day: { kelvin: 5500, tint: 0 },
   shade: { kelvin: 7500, tint: 4 },
   tungsten: { kelvin: 3200, tint: 0 },
@@ -439,7 +562,11 @@ const IMPORTED_LOOKS: ReadonlyArray<Pick<Look, "id" | "name">> = [
  * mock plays the core, so it has to say the same. Built-in group: built in; user group: Your LUTs; ARRI group: by input, with
  * an `.aml` of LogC3 to Rec.709 being the ALF2 library.
  */
-export function libraryOf(group: LookGroup, input: LookInput, format: LookFormat | null): LookLibrary {
+export function libraryOf(
+  group: LookGroup,
+  input: LookInput,
+  format: LookFormat | null,
+): LookLibrary {
   if (group.kind === "built_in") return "built_in";
   if (group.kind === "user") return "user";
   if (input === "logc4") return "arri_logc4";
@@ -450,13 +577,40 @@ export function libraryOf(group: LookGroup, input: LookInput, format: LookFormat
 const ARRI_FILM: LookGroup = { kind: "arri", no: 3000, name: "Film" };
 
 /** An imported look as the core lists it: group, input, kind of file and table size, with the library worked out from them. */
-function importedLook(id: LookId, name: string, group: LookGroup, input: LookInput, format: LookFormat, lutSize: number): Look {
-  return { id, name, group, input, library: libraryOf(group, input, format), format, lut_size: lutSize, is_default: false, missing: false };
+function importedLook(
+  id: LookId,
+  name: string,
+  group: LookGroup,
+  input: LookInput,
+  format: LookFormat,
+  lutSize: number,
+): Look {
+  return {
+    id,
+    name,
+    group,
+    input,
+    library: libraryOf(group, input, format),
+    format,
+    lut_size: lutSize,
+    is_default: false,
+    missing: false,
+  };
 }
 
 /** A built-in look: no file, so no kind of file and no table size. */
 function builtInLook(id: LookId, name: string): Look {
-  return { id, name, group: { kind: "built_in" }, input: "logc4", library: "built_in", format: null, lut_size: null, is_default: false, missing: false };
+  return {
+    id,
+    name,
+    group: { kind: "built_in" },
+    input: "logc4",
+    library: "built_in",
+    format: null,
+    lut_size: null,
+    is_default: false,
+    missing: false,
+  };
 }
 
 /**
@@ -465,20 +619,88 @@ function builtInLook(id: LookId, name: string): Look {
  * a title ARRI uses too.
  */
 function sectionLooks(): Look[] {
-  const titles = ["Film warm", "Film cool", "Bleach bypass", "Teal and orange", "Soft print"];
-  const logc3 = titles.map((t) => importedLook(`arri:3000:${slugify(t)}-logc3`, t, ARRI_FILM, "logc3_ei800", "cube", 33));
-  const rec709 = titles.slice(0, 4).map((t) => importedLook(`arri:3000:${slugify(t)}-logc3-rec709`, t, ARRI_FILM, "logc3_to_rec709", "cube", 33));
+  const titles = [
+    "Film warm",
+    "Film cool",
+    "Bleach bypass",
+    "Teal and orange",
+    "Soft print",
+  ];
+  const logc3 = titles.map((t) =>
+    importedLook(
+      `arri:3000:${slugify(t)}-logc3`,
+      t,
+      ARRI_FILM,
+      "logc3_ei800",
+      "cube",
+      33,
+    ),
+  );
+  const rec709 = titles
+    .slice(0, 4)
+    .map((t) =>
+      importedLook(
+        `arri:3000:${slugify(t)}-logc3-rec709`,
+        t,
+        ARRI_FILM,
+        "logc3_to_rec709",
+        "cube",
+        33,
+      ),
+    );
   const alf2 = ["Film warm", "Soft print"].flatMap((t) =>
     ["Low", "Medium", "High"].map((strength) =>
-      importedLook(`arri:3000:${slugify(t)}-${strength.toLowerCase()}`, `${t} · ${strength}`, ARRI_FILM, "logc3_to_rec709", "aml", 33),
+      importedLook(
+        `arri:3000:${slugify(t)}-${strength.toLowerCase()}`,
+        `${t} · ${strength}`,
+        ARRI_FILM,
+        "logc3_to_rec709",
+        "aml",
+        33,
+      ),
     ),
   );
   const own: Look[] = [
-    importedLook("user:warm-film", "Warm Film", { kind: "user" }, "logc4", "cube", 33),
-    importedLook("user:film-cool", "Film cool", { kind: "user" }, "logc4", "cube", 65),
-    importedLook("user:warm-pull", "Warm Pull", { kind: "user" }, "logc4", "alf4", 33),
-    importedLook("user:custom-look", "Custom Look", { kind: "user" }, "logc4", "alf4c", 33),
-    importedLook("user:night", "Night", { kind: "user" }, "logc3_to_rec709", "aml", 33),
+    importedLook(
+      "user:warm-film",
+      "Warm Film",
+      { kind: "user" },
+      "logc4",
+      "cube",
+      33,
+    ),
+    importedLook(
+      "user:film-cool",
+      "Film cool",
+      { kind: "user" },
+      "logc4",
+      "cube",
+      65,
+    ),
+    importedLook(
+      "user:warm-pull",
+      "Warm Pull",
+      { kind: "user" },
+      "logc4",
+      "alf4",
+      33,
+    ),
+    importedLook(
+      "user:custom-look",
+      "Custom Look",
+      { kind: "user" },
+      "logc4",
+      "alf4c",
+      33,
+    ),
+    importedLook(
+      "user:night",
+      "Night",
+      { kind: "user" },
+      "logc3_to_rec709",
+      "aml",
+      33,
+    ),
   ];
   return [...logc3, ...rec709, ...alf2, ...own];
 }
@@ -495,7 +717,12 @@ export interface MockOptions {
    * Code" for as long as it needs), `outcome` is how it ends (`done` after three rounds, `error` after two with the rate limit, `rounds` the sixth round,
    * `minutes` the twentieth minute) and `small` makes the answering model a small one.
    */
-  grade?: { ms?: number; hold?: number; outcome?: "done" | "error" | "rounds" | "minutes"; small?: boolean };
+  grade?: {
+    ms?: number;
+    hold?: number;
+    outcome?: "done" | "error" | "rounds" | "minutes";
+    small?: boolean;
+  };
   /**
    * Speed of simulated work. 1 matches the mockups (about 4 s to develop 12 photos);
    * 10 is ten times faster; `Infinity` runs every timer at 0 ms. Default 1.
@@ -544,7 +771,12 @@ export interface MockOptions {
   /** Settings the photos open with, keyed by file name ("DSC04204.ARW" or "DSC04204"). */
   initialSettings?: Record<string, SettingsPatch>;
   /** Changes to a photo's summary (a different camera, a reduced decode), keyed like `initialSettings`. */
-  photoOverrides?: Record<string, Partial<Omit<PhotoSummary, "camera">> & { camera?: Partial<PhotoSummary["camera"]> }>;
+  photoOverrides?: Record<
+    string,
+    Partial<Omit<PhotoSummary, "camera">> & {
+      camera?: Partial<PhotoSummary["camera"]>;
+    }
+  >;
   /**
    * Zips that "land in Downloads" one after the other, 2.5 s apart, once the wizard starts watching
    * (`looks_watch_downloads(true)`). File names as in `SYNTHETIC_SOURCES`. Default none: tests call `simulateDownload`.
@@ -766,25 +998,76 @@ export interface MockSystemLog {
 /** The settings of a photo nobody has touched: the default graph, Auto wherever there is Auto, the given look at 100 % (`docs/23` section 3.1). */
 export { defaultSettings };
 
-const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
 
 /** Auto, in a patch. */
 const AUTO = { kind: "auto" } as const;
 
 /** The ids of the seven lenses, in list order (`LensKind`, `docs/21` §1). */
-export const LENS_KINDS: readonly LensKind[] = ["default", "classic", "vintage", "petzval", "triplet", "sonnar", "detuned"];
+export const LENS_KINDS: readonly LensKind[] = [
+  "default",
+  "classic",
+  "vintage",
+  "petzval",
+  "triplet",
+  "sonnar",
+  "detuned",
+];
 
 /**
  * What `lens_list` answers in the browser build (`docs/21` §1 and §10): the seven lenses as `data/lenses/` (version 1) describes them,
  * with their names, lines, starting amounts and the designs they were computed from.
  */
 export const MOCK_LENSES: readonly LensInfo[] = [
-  ["default", "Default", "Clean and modern: even sharpness, faint glow.", 0, 0, "US 2,532,751 (J. G. Baker, Perkin-Elmer), Example 3"],
-  ["classic", "Classic", "Warm and gentle: soft glow, amber flares, smooth falloff.", 35, 30, "US 2,019,985 (H. W. Lee, Kapella Ltd)"],
-  ["vintage", "Vintage", "Glows wide open, lower contrast, soft edges, a little swirl.", 45, 40, "US 1,786,916 (W. Merte, Carl Zeiss), Fig. 2"],
-  ["petzval", "Petzval", "Very sharp centre, strong swirl, fast falloff.", 30, 70, "US 2,500,046 (W. Schade, Eastman Kodak)"],
-  ["triplet", "Triplet", "Soft corners, busy flares, a crisp centre.", 50, 35, "US 568,052 (H. D. Taylor), Series I"],
-  ["sonnar", "Sonnar", "Smooth and glowing, with gentle edges.", 40, 35, "US 2,084,309 (L. Bertele, Zeiss Ikon)"],
+  [
+    "default",
+    "Default",
+    "Clean and modern: even sharpness, faint glow.",
+    0,
+    0,
+    "US 2,532,751 (J. G. Baker, Perkin-Elmer), Example 3",
+  ],
+  [
+    "classic",
+    "Classic",
+    "Warm and gentle: soft glow, amber flares, smooth falloff.",
+    35,
+    30,
+    "US 2,019,985 (H. W. Lee, Kapella Ltd)",
+  ],
+  [
+    "vintage",
+    "Vintage",
+    "Glows wide open, lower contrast, soft edges, a little swirl.",
+    45,
+    40,
+    "US 1,786,916 (W. Merte, Carl Zeiss), Fig. 2",
+  ],
+  [
+    "petzval",
+    "Petzval",
+    "Very sharp centre, strong swirl, fast falloff.",
+    30,
+    70,
+    "US 2,500,046 (W. Schade, Eastman Kodak)",
+  ],
+  [
+    "triplet",
+    "Triplet",
+    "Soft corners, busy flares, a crisp centre.",
+    50,
+    35,
+    "US 568,052 (H. D. Taylor), Series I",
+  ],
+  [
+    "sonnar",
+    "Sonnar",
+    "Smooth and glowing, with gentle edges.",
+    40,
+    35,
+    "US 2,084,309 (L. Bertele, Zeiss Ikon)",
+  ],
   [
     "detuned",
     "Detuned",
@@ -807,10 +1090,20 @@ export const MOCK_LENSES: readonly LensInfo[] = [
  * The `lens` setting as the core reads it (`docs/21` §2): a missing part keeps its default, an unknown lens reads as Default, and the
  * three amounts are clamped to 0…100.
  */
-export function lensSettings(value: Partial<LensSettings> | undefined): LensSettings {
-  const kind = LENS_KINDS.includes(value?.kind as LensKind) ? (value?.kind as LensKind) : "default";
-  const amount = (v: number | undefined): number => clamp(Number.isFinite(v) ? (v as number) : 0, 0, 100);
-  return { kind, flares: amount(value?.flares), edges: amount(value?.edges), anamorphic: amount(value?.anamorphic) };
+export function lensSettings(
+  value: Partial<LensSettings> | undefined,
+): LensSettings {
+  const kind = LENS_KINDS.includes(value?.kind as LensKind)
+    ? (value?.kind as LensKind)
+    : "default";
+  const amount = (v: number | undefined): number =>
+    clamp(Number.isFinite(v) ? (v as number) : 0, 0, 100);
+  return {
+    kind,
+    flares: amount(value?.flares),
+    edges: amount(value?.edges),
+    anamorphic: amount(value?.anamorphic),
+  };
 }
 
 /** Pulls a colour-balance point into the unit disc. */
@@ -823,31 +1116,49 @@ function unitDisc([a, b]: [number, number]): [number, number] {
  * `contrast`, `highlights`, `shadows`, `black` or `saturation` as the core reads it (`docs/19` section 5): the `AutoOr` form, or a
  * plain number from an older document, which is Manual with that value except 0, which is Auto; a manual value is clamped to −100…100.
  */
-export function percentSetting(value: PercentSetting | number | undefined): PercentSetting {
+export function percentSetting(
+  value: PercentSetting | number | undefined,
+): PercentSetting {
   if (value === undefined || value === 0) return { kind: "auto" };
-  if (typeof value === "number") return { kind: "manual", value: clamp(value, -100, 100) };
-  return value.kind === "manual" ? { kind: "manual", value: clamp(value.value, -100, 100) } : { kind: "auto" };
+  if (typeof value === "number")
+    return { kind: "manual", value: clamp(value, -100, 100) };
+  return value.kind === "manual"
+    ? { kind: "manual", value: clamp(value.value, -100, 100) }
+    : { kind: "auto" };
 }
 
 /**
  * The shadows or highlights wheel as the core reads it (`docs/19` section 5): the `AutoOr` form, or a plain point from an older
  * document, which is Manual at that point except `[0, 0]`, which is Auto; a manual point is pulled into the unit disc.
  */
-export function balanceSetting(value: BalanceSetting | ColorBalancePoint | undefined): BalanceSetting {
+export function balanceSetting(
+  value: BalanceSetting | ColorBalancePoint | undefined,
+): BalanceSetting {
   if (value === undefined) return { kind: "auto" };
-  if (Array.isArray(value)) return value[0] === 0 && value[1] === 0 ? { kind: "auto" } : { kind: "manual", point: unitDisc(value) };
-  return value.kind === "manual" ? { kind: "manual", point: unitDisc(value.point) } : { kind: "auto" };
+  if (Array.isArray(value))
+    return value[0] === 0 && value[1] === 0
+      ? { kind: "auto" }
+      : { kind: "manual", point: unitDisc(value) };
+  return value.kind === "manual"
+    ? { kind: "manual", point: unitDisc(value.point) }
+    : { kind: "auto" };
 }
 
 /** The exposure, white balance, sharpening and noise reduction of the Input in the ranges of `docs/01` §DevelopSettings. */
 function clampInput(s: InputItem): InputItem {
   const out: InputItem = {
     ...s,
-    rolloff: { highlights: clamp(s.rolloff.highlights, 0, 1), low_light: clamp(s.rolloff.low_light, 0, 1) },
+    rolloff: {
+      highlights: clamp(s.rolloff.highlights, 0, 1),
+      low_light: clamp(s.rolloff.low_light, 0, 1),
+    },
     // Settings from before the lens have none: they read as the default lens.
     lens: lensSettings(s.lens),
-    orientation: (((Math.round(s.orientation / 90) * 90) % 360 + 360) % 360) as Orientation,
-    white_pick: s.white_pick ? [clamp(s.white_pick[0], 0, 1), clamp(s.white_pick[1], 0, 1)] : null,
+    orientation: ((((Math.round(s.orientation / 90) * 90) % 360) + 360) %
+      360) as Orientation,
+    white_pick: s.white_pick
+      ? [clamp(s.white_pick[0], 0, 1), clamp(s.white_pick[1], 0, 1)]
+      : null,
     crop: s.crop
       ? {
           ...s.crop,
@@ -855,13 +1166,22 @@ function clampInput(s: InputItem): InputItem {
           rect: {
             x: clamp(s.crop.rect.x, 0, 1),
             y: clamp(s.crop.rect.y, 0, 1),
-            width: clamp(s.crop.rect.width, 0.01, 1 - clamp(s.crop.rect.x, 0, 1)),
-            height: clamp(s.crop.rect.height, 0.01, 1 - clamp(s.crop.rect.y, 0, 1)),
+            width: clamp(
+              s.crop.rect.width,
+              0.01,
+              1 - clamp(s.crop.rect.x, 0, 1),
+            ),
+            height: clamp(
+              s.crop.rect.height,
+              0.01,
+              1 - clamp(s.crop.rect.y, 0, 1),
+            ),
           },
         }
       : null,
   };
-  if (s.exposure.kind === "manual") out.exposure = { kind: "manual", ev: clamp(s.exposure.ev, -4, 4) };
+  if (s.exposure.kind === "manual")
+    out.exposure = { kind: "manual", ev: clamp(s.exposure.ev, -4, 4) };
   if (s.white_balance.kind === "manual") {
     out.white_balance = {
       kind: "manual",
@@ -892,11 +1212,15 @@ function clampGrade(g: NodeGrade, isMain: boolean): NodeGrade {
   const pct = (v: number) => clamp(v, -100, 100);
   const read = (value: PercentSetting): PercentSetting => {
     const setting = percentSetting(value);
-    return !isMain && setting.kind === "auto" ? { kind: "manual", value: 0 } : setting;
+    return !isMain && setting.kind === "auto"
+      ? { kind: "manual", value: 0 }
+      : setting;
   };
   const wheel = (value: BalanceSetting): BalanceSetting => {
     const setting = balanceSetting(value);
-    return !isMain && setting.kind === "auto" ? { kind: "manual", point: [0, 0] } : setting;
+    return !isMain && setting.kind === "auto"
+      ? { kind: "manual", point: [0, 0] }
+      : setting;
   };
   return {
     ...g,
@@ -907,7 +1231,11 @@ function clampGrade(g: NodeGrade, isMain: boolean): NodeGrade {
     white: pct(g.white),
     black: read(g.black),
     saturation: read(g.saturation),
-    color_balance: { shadows: wheel(g.color_balance.shadows), midtones: unitDisc(g.color_balance.midtones), highlights: wheel(g.color_balance.highlights) },
+    color_balance: {
+      shadows: wheel(g.color_balance.shadows),
+      midtones: unitDisc(g.color_balance.midtones),
+      highlights: wheel(g.color_balance.highlights),
+    },
     // The core's rule (`WarpPin::clamped`): the first sixteen pins, every value in its range. Settings from before the warp have none.
     color_warp: { pins: clampPins(g.color_warp?.pins ?? []) },
   };
@@ -940,10 +1268,21 @@ function clampFilm(s: FilmItem): FilmItem {
       ...s.print,
       // A slide has no paper, whatever the settings hold (`docs/24` section 3.9).
       exposure_ev: clamp(s.print.exposure_ev, -3, 3),
-      lights: { c: half(s.print.lights.c), m: half(s.print.lights.m), y: half(s.print.lights.y) },
+      lights: {
+        c: half(s.print.lights.c),
+        m: half(s.print.lights.m),
+        y: half(s.print.lights.y),
+      },
     },
-    halation: { amount: clamp(s.halation.amount, 0, 300), size: clamp(s.halation.size, 50, 200) },
-    grain: { ...s.grain, amount: clamp(s.grain.amount, 0, 200), size: clamp(s.grain.size, 50, 200) },
+    halation: {
+      amount: clamp(s.halation.amount, 0, 300),
+      size: clamp(s.halation.size, 50, 200),
+    },
+    grain: {
+      ...s.grain,
+      amount: clamp(s.grain.amount, 0, 200),
+      size: clamp(s.grain.size, 50, 200),
+    },
     strength: clamp(s.strength, 0, 100),
   };
 }
@@ -968,7 +1307,12 @@ function clampFaceRefinement(s: FaceRefinementItem): FaceRefinementItem {
     name: name === "" ? "Face Refinement" : name,
     all: face(s.all),
     faces: s.faces.map(face),
-    protect: { ...s.protect, feather: clamp(s.protect.feather, 0, 1), grow: clamp(s.protect.grow, -1, 1), refine: clamp(s.protect.refine, 0, 1) },
+    protect: {
+      ...s.protect,
+      feather: clamp(s.protect.feather, 0, 1),
+      grow: clamp(s.protect.grow, -1, 1),
+      refine: clamp(s.protect.refine, 0, 1),
+    },
   };
 }
 
@@ -982,10 +1326,29 @@ function clampColorUniform(s: ColorUniformItem): ColorUniformItem {
   return {
     ...s,
     name: name === "" ? "Uniform" : name,
-    target: t === null ? null : { hue_deg: ((t.hue_deg % 360) + 360) % 360 || 0, saturation: clamp(t.saturation, 2, 50), lightness_ev: clamp(t.lightness_ev, -4, 8) },
-    compress: { hue: clamp(s.compress.hue, 0, 100), saturation: clamp(s.compress.saturation, 0, 100), lightness: clamp(s.compress.lightness, 0, 100) },
+    target:
+      t === null
+        ? null
+        : {
+            hue_deg: ((t.hue_deg % 360) + 360) % 360 || 0,
+            saturation: clamp(t.saturation, 2, 50),
+            lightness_ev: clamp(t.lightness_ev, -4, 8),
+          },
+    compress: {
+      hue: clamp(s.compress.hue, 0, 100),
+      saturation: clamp(s.compress.saturation, 0, 100),
+      lightness: clamp(s.compress.lightness, 0, 100),
+    },
     // The corrector's trim and grade (`docs/32` §12a.3): clamped as a corrector's other than Main (no Auto).
-    ...(s.trim ? { trim: { exposure_ev: clamp(s.trim.exposure_ev, -4, 4), temperature: clamp(s.trim.temperature, -100, 100), tint: clamp(s.trim.tint, -100, 100) } } : {}),
+    ...(s.trim
+      ? {
+          trim: {
+            exposure_ev: clamp(s.trim.exposure_ev, -4, 4),
+            temperature: clamp(s.trim.temperature, -100, 100),
+            tint: clamp(s.trim.tint, -100, 100),
+          },
+        }
+      : {}),
     ...(s.grade ? { grade: clampGrade(s.grade, false) } : {}),
   };
 }
@@ -996,15 +1359,27 @@ function clampColorUniform(s: ColorUniformItem): ColorUniformItem {
  */
 function clampBlur(s: BlurItem): BlurItem {
   const name = s.name.trim().slice(0, 32);
-  const wrap = (v: number, period: number): number => ((v % period) + period) % period || 0;
+  const wrap = (v: number, period: number): number =>
+    ((v % period) + period) % period || 0;
   const blades = s.lens.blades === 0 ? 0 : clamp(s.lens.blades, 3, 12);
   return {
     ...s,
     name: name === "" ? "Blur" : name,
     soft: { radius: clamp(s.soft.radius, 0, 100) },
-    lens: { radius: clamp(s.lens.radius, 0, 100), blades, rotation_deg: wrap(s.lens.rotation_deg, 360), highlights: clamp(s.lens.highlights, 0, 100) },
-    motion: { length: clamp(s.motion.length, 0, 100), angle_deg: wrap(s.motion.angle_deg, 180) },
-    zoom: { amount: clamp(s.zoom.amount, 0, 100), center: [clamp(s.zoom.center[0], 0, 1), clamp(s.zoom.center[1], 0, 1)] },
+    lens: {
+      radius: clamp(s.lens.radius, 0, 100),
+      blades,
+      rotation_deg: wrap(s.lens.rotation_deg, 360),
+      highlights: clamp(s.lens.highlights, 0, 100),
+    },
+    motion: {
+      length: clamp(s.motion.length, 0, 100),
+      angle_deg: wrap(s.motion.angle_deg, 180),
+    },
+    zoom: {
+      amount: clamp(s.zoom.amount, 0, 100),
+      center: [clamp(s.zoom.center[0], 0, 1), clamp(s.zoom.center[1], 0, 1)],
+    },
   };
 }
 
@@ -1018,18 +1393,32 @@ function clampRelight(s: RelightItem): RelightItem {
   const wrap = (v: number): number => ((v % 360) + 360) % 360 || 0;
   const amount = (v: number): number => clamp(v, 0, 100);
   const elevation = (v: number): number => clamp(v, 0, 90);
-  const unit = (p: [number, number]): [number, number] => [clamp(p[0], 0, 1), clamp(p[1], 0, 1)];
+  const unit = (p: [number, number]): [number, number] => [
+    clamp(p[0], 0, 1),
+    clamp(p[1], 0, 1),
+  ];
   const l = s.light;
   return {
     ...s,
     name: name === "" ? "Relight" : name,
-    trim: { exposure_ev: clamp(s.trim.exposure_ev, -4, 4), temperature: clamp(s.trim.temperature, -100, 100), tint: clamp(s.trim.tint, -100, 100) },
+    trim: {
+      exposure_ev: clamp(s.trim.exposure_ev, -4, 4),
+      temperature: clamp(s.trim.temperature, -100, 100),
+      tint: clamp(s.trim.tint, -100, 100),
+    },
     ...(s.grade ? { grade: clampGrade(s.grade, false) } : {}),
     light: {
       type: l.type,
       softness: amount(l.softness),
-      directional: { azimuth_deg: wrap(l.directional.azimuth_deg), elevation_deg: elevation(l.directional.elevation_deg) },
-      point: { position: unit(l.point.position), height: amount(l.point.height), reach: amount(l.point.reach) },
+      directional: {
+        azimuth_deg: wrap(l.directional.azimuth_deg),
+        elevation_deg: elevation(l.directional.elevation_deg),
+      },
+      point: {
+        position: unit(l.point.position),
+        height: amount(l.point.height),
+        reach: amount(l.point.reach),
+      },
       spot: {
         position: unit(l.spot.position),
         target: unit(l.spot.target),
@@ -1038,7 +1427,13 @@ function clampRelight(s: RelightItem): RelightItem {
         beam_deg: clamp(l.spot.beam_deg, 10, 120),
         beam_edge: amount(l.spot.beam_edge),
       },
-      fill: { azimuth_deg: wrap(l.fill.azimuth_deg), elevation_deg: elevation(l.fill.elevation_deg), spread: amount(l.fill.spread), occlusion: amount(l.fill.occlusion), radius: amount(l.fill.radius) },
+      fill: {
+        azimuth_deg: wrap(l.fill.azimuth_deg),
+        elevation_deg: elevation(l.fill.elevation_deg),
+        spread: amount(l.fill.spread),
+        occlusion: amount(l.fill.occlusion),
+        radius: amount(l.fill.radius),
+      },
     },
   };
 }
@@ -1046,10 +1441,22 @@ function clampRelight(s: RelightItem): RelightItem {
 /** A node of `docs/25` in its ranges: the name trimmed and cut (an empty one reads as the kind's name), a Layer's opacity 0 to 1. */
 /** The notes the mock's agent writes for its inner nodes, by the node's place (`design/agent-grade/`: the drawing's names). */
 const MOCK_INNER = [
-  { name: "Global look", note: "Warm the frame and lower its key to the reference's." },
-  { name: "Sky", note: "Pull the sky toward the reference's teal and keep its clouds." },
-  { name: "Foliage", note: "Mute the greens and turn them a little yellow, as in the reference." },
-  { name: "People", note: "Keep the face warm and a little lighter than the frame." },
+  {
+    name: "Global look",
+    note: "Warm the frame and lower its key to the reference's.",
+  },
+  {
+    name: "Sky",
+    note: "Pull the sky toward the reference's teal and keep its clouds.",
+  },
+  {
+    name: "Foliage",
+    note: "Mute the greens and turn them a little yellow, as in the reference.",
+  },
+  {
+    name: "People",
+    note: "Keep the face warm and a little lighter than the frame.",
+  },
   { name: "Grain", note: "Add a fine grain, as the reference has." },
 ] as const;
 
@@ -1057,25 +1464,53 @@ const MOCK_INNER = [
  * The container as one patch for the mock's round `count - 1` (`docs/35` §11): `count` inner correctors in a line, each with the agent's note, and the nodes
  * of the container's present graph that the round does not have removed. What the core's `grade_round` event and `grade_ended` carry, as a patch.
  */
-function containerPatch(settings: DevelopSettings, container: number, count: number, summary: string): SettingsPatch {
+function containerPatch(
+  settings: DevelopSettings,
+  container: number,
+  count: number,
+  summary: string,
+): SettingsPatch {
   const held = Math.min(count, MOCK_INNER.length);
   const nodes: Record<string, unknown> = {};
   for (let i = 1; i <= held; i++) {
     const inner = MOCK_INNER[i - 1];
-    nodes[String(i)] = { kind: "corrector", name: inner?.name ?? `Node ${i}`, note: inner?.note, pos: [i - 1, 0] };
+    nodes[String(i)] = {
+      kind: "corrector",
+      name: inner?.name ?? `Node ${i}`,
+      note: inner?.note,
+      pos: [i - 1, 0],
+    };
   }
-  const link = (from: number | "input", to: number | "output") => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
+  const link = (from: number | "input", to: number | "output") => ({
+    from: { node: from, port: "picture" },
+    to: { node: to, port: "picture" },
+  });
   const links = [link("input", 1)];
   for (let i = 1; i < held; i++) links.push(link(i, i + 1));
   links.push(link(held, "output"));
-  const present = (nodeOf(settings, container) as AgentGradeItem | undefined)?.graph?.items ?? [];
-  const remove = present.map((item) => item.id).filter((id): id is number => typeof id === "number" && id > held);
-  return { nodes: { [String(container)]: { summary, graph: { nodes, links, ...(remove.length > 0 ? { remove } : {}) } } } } as unknown as SettingsPatch;
+  const present =
+    (nodeOf(settings, container) as AgentGradeItem | undefined)?.graph?.items ??
+    [];
+  const remove = present
+    .map((item) => item.id)
+    .filter((id): id is number => typeof id === "number" && id > held);
+  return {
+    nodes: {
+      [String(container)]: {
+        summary,
+        graph: { nodes, links, ...(remove.length > 0 ? { remove } : {}) },
+      },
+    },
+  } as unknown as SettingsPatch;
 }
 
 function clampAgentGrade(s: AgentGradeItem): AgentGradeItem {
   const name = s.name.trim().slice(0, 32);
-  const out: AgentGradeItem = { ...s, name: name === "" ? AGENT_GRADE_NAME : name, strength: clamp(s.strength, 0, 1) };
+  const out: AgentGradeItem = {
+    ...s,
+    name: name === "" ? AGENT_GRADE_NAME : name,
+    strength: clamp(s.strength, 0, 1),
+  };
   if (out.note !== undefined) out.note = out.note.slice(0, 240);
   if (out.summary !== undefined) out.summary = out.summary.slice(0, 240);
   return out;
@@ -1084,14 +1519,21 @@ function clampAgentGrade(s: AgentGradeItem): AgentGradeItem {
 function clampMixer(s: MixerItem): MixerItem {
   const name = s.name.trim().slice(0, 32);
   const named = { ...s, name: name === "" ? MIXER_NAMES[s.kind] : name };
-  return named.kind === "layer" ? { ...named, opacity: clamp(named.opacity, 0, 1) } : named;
+  return named.kind === "layer"
+    ? { ...named, opacity: clamp(named.opacity, 0, 1) }
+    : named;
 }
 
 /** Clamps every value to the ranges of `docs/01` §DevelopSettings, node by node, as the core does. */
 export function clampSettings(s: DevelopSettings): DevelopSettings {
   const items = s.nodes.items.map((item): NodeItem => {
     if (item.kind === "input") return clampInput(item);
-    if (item.kind === "output") return { ...item, look_intensity: clamp(item.look_intensity, 0, 100), output_sharpening: clamp(item.output_sharpening, 0, 200) };
+    if (item.kind === "output")
+      return {
+        ...item,
+        look_intensity: clamp(item.look_intensity, 0, 100),
+        output_sharpening: clamp(item.output_sharpening, 0, 200),
+      };
     if (item.kind === "film") return clampFilm(item);
     if (item.kind === "face_refinement") return clampFaceRefinement(item);
     if (item.kind === "corrector") return clampCorrector(item);
@@ -1105,14 +1547,29 @@ export function clampSettings(s: DevelopSettings): DevelopSettings {
 }
 
 /** What a percent setting resolves to: the manual value, or the photo's Auto value. */
-const percent = (setting: PercentSetting, auto: number): number => (setting.kind === "manual" ? setting.value : auto);
+const percent = (setting: PercentSetting, auto: number): number =>
+  setting.kind === "manual" ? setting.value : auto;
 /** What a wheel resolves to: the manual point, or the photo's Auto point. */
-const wheelPoint = (setting: BalanceSetting, auto: ColorBalancePoint): ColorBalancePoint =>
+const wheelPoint = (
+  setting: BalanceSetting,
+  auto: ColorBalancePoint,
+): ColorBalancePoint =>
   setting.kind === "manual" ? setting.point : [auto[0], auto[1]];
 
 /** A corrector's grade with every `Auto` resolved against Main's estimates (none for a corrector other than Main: it has no Auto). */
-function gradeValues(grade: NodeGrade, estimates: MainEstimates | null): GradeValues {
-  const est = estimates ?? { contrast: 0, saturation: 0, highlights: 0, shadows: 0, black: 0, balance_shadows: [0, 0], balance_highlights: [0, 0] };
+function gradeValues(
+  grade: NodeGrade,
+  estimates: MainEstimates | null,
+): GradeValues {
+  const est = estimates ?? {
+    contrast: 0,
+    saturation: 0,
+    highlights: 0,
+    shadows: 0,
+    black: 0,
+    balance_shadows: [0, 0],
+    balance_highlights: [0, 0],
+  };
   return {
     contrast: percent(grade.contrast, est.contrast),
     brightness: grade.brightness,
@@ -1123,7 +1580,10 @@ function gradeValues(grade: NodeGrade, estimates: MainEstimates | null): GradeVa
     color_balance: {
       shadows: wheelPoint(grade.color_balance.shadows, est.balance_shadows),
       midtones: grade.color_balance.midtones,
-      highlights: wheelPoint(grade.color_balance.highlights, est.balance_highlights),
+      highlights: wheelPoint(
+        grade.color_balance.highlights,
+        est.balance_highlights,
+      ),
     },
     saturation: percent(grade.saturation, est.saturation),
     color_warp: grade.color_warp,
@@ -1131,7 +1591,10 @@ function gradeValues(grade: NodeGrade, estimates: MainEstimates | null): GradeVa
   };
 }
 
-function resolvedCorrector(item: CorrectorItem, estimates: MainEstimates | null): ResolvedCorrector {
+function resolvedCorrector(
+  item: CorrectorItem,
+  estimates: MainEstimates | null,
+): ResolvedCorrector {
   return {
     id: item.id as number,
     name: item.name,
@@ -1144,24 +1607,43 @@ function resolvedCorrector(item: CorrectorItem, estimates: MainEstimates | null)
 }
 
 /** Resolves every `Auto` against the estimates and reports which fields are still automatic, node by node (`docs/23` section 3.9). */
-export function resolveSettings(photoId: PhotoId, settings: DevelopSettings, estimates: AutoEstimates): ResolvedSettings {
+export function resolveSettings(
+  photoId: PhotoId,
+  settings: DevelopSettings,
+  estimates: AutoEstimates,
+): ResolvedSettings {
   const input = inputOf(settings);
   const main = mainOf(settings);
   const output = outputOf(settings);
   const { exposure, white_balance, sharpen, noise_reduction } = input;
   // A light preset stands in for the estimated light while White balance is Auto.
-  const preset = input.light_source === "auto" ? null : LIGHT_PRESETS[input.light_source];
+  const preset =
+    input.light_source === "auto" ? null : LIGHT_PRESETS[input.light_source];
   const values: ResolvedValues = {
     input: {
       pos: input.pos,
-      exposure_ev: exposure.kind === "manual" ? exposure.ev : estimates.input.exposure_ev,
+      exposure_ev:
+        exposure.kind === "manual" ? exposure.ev : estimates.input.exposure_ev,
       light_source: input.light_source,
-      kelvin: white_balance.kind === "manual" ? white_balance.kelvin : (preset?.kelvin ?? estimates.input.kelvin),
-      tint: white_balance.kind === "manual" ? white_balance.tint : (preset?.tint ?? estimates.input.tint),
-      sharpen: sharpen.kind === "manual" ? { amount: sharpen.amount, radius_px: sharpen.radius_px } : { ...estimates.input.sharpen },
+      kelvin:
+        white_balance.kind === "manual"
+          ? white_balance.kelvin
+          : (preset?.kelvin ?? estimates.input.kelvin),
+      tint:
+        white_balance.kind === "manual"
+          ? white_balance.tint
+          : (preset?.tint ?? estimates.input.tint),
+      sharpen:
+        sharpen.kind === "manual"
+          ? { amount: sharpen.amount, radius_px: sharpen.radius_px }
+          : { ...estimates.input.sharpen },
       noise_reduction:
         noise_reduction.kind === "manual"
-          ? { luminance: noise_reduction.luminance, color: noise_reduction.color, detail: noise_reduction.detail }
+          ? {
+              luminance: noise_reduction.luminance,
+              color: noise_reduction.color,
+              detail: noise_reduction.detail,
+            }
           : { ...estimates.input.noise_reduction },
       lens: input.lens,
       decode: input.decode,
@@ -1177,14 +1659,40 @@ export function resolveSettings(photoId: PhotoId, settings: DevelopSettings, est
         .map((item) => resolvedCorrector(item, null)),
       // A Colour Uniform node's trim and grade are read by the corrector's tabs (`docs/32` §12a.2); it has no Auto.
       ...settings.nodes.items
-        .filter((item): item is ColorUniformItem => item.kind === "color_uniform")
-        .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const, trim: item.trim ?? { exposure_ev: 0, temperature: 0, tint: 0 }, grade: item.grade ?? neutralGrade() }, null)),
+        .filter(
+          (item): item is ColorUniformItem => item.kind === "color_uniform",
+        )
+        .map((item) =>
+          resolvedCorrector(
+            {
+              ...item,
+              kind: "corrector" as const,
+              trim: item.trim ?? { exposure_ev: 0, temperature: 0, tint: 0 },
+              grade: item.grade ?? neutralGrade(),
+            },
+            null,
+          ),
+        ),
       // A Relight node's trim and grade are read the same way (`docs/36` §2.8); it has no Auto.
       ...settings.nodes.items
         .filter((item): item is RelightItem => item.kind === "relight")
-        .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const, grade: item.grade ?? neutralGrade() }, null)),
+        .map((item) =>
+          resolvedCorrector(
+            {
+              ...item,
+              kind: "corrector" as const,
+              grade: item.grade ?? neutralGrade(),
+            },
+            null,
+          ),
+        ),
     ],
-    output: { pos: output.pos, look: output.look, look_intensity: output.look_intensity, output_sharpening: output.output_sharpening },
+    output: {
+      pos: output.pos,
+      look: output.look,
+      look_intensity: output.look_intensity,
+      output_sharpening: output.output_sharpening,
+    },
   };
   const grade = main.grade;
   return {
@@ -1229,10 +1737,13 @@ export { expandNameTemplate };
 
 /** Size estimate with the arithmetic of the export mockup, in megabytes per photo. */
 function megabytesPerPhoto(o: ExportOptions): number {
-  const scale = o.format === "dng" || o.size.kind === "full" ? 1 : (o.size.px / 8640) ** 2;
+  const scale =
+    o.format === "dng" || o.size.kind === "full" ? 1 : (o.size.px / 8640) ** 2;
   const base = {
     jpeg: 6 + (o.jpeg_quality - 50) * 0.45,
-    tiff: (o.bit_depth === 16 ? 298 : 149) * (o.tiff_compression === "none" ? 1 : 0.68),
+    tiff:
+      (o.bit_depth === 16 ? 298 : 149) *
+      (o.tiff_compression === "none" ? 1 : 0.68),
     png: o.bit_depth === 16 ? 210 : 105,
     dng: 300,
   }[o.format];
@@ -1244,15 +1755,26 @@ function megabytesPerPhoto(o: ExportOptions): number {
  * redder one a warmer light, and green or magenta in the pixel shows as tint. Deterministic and
  * only a stand-in for `docs/02` C1.
  */
-export function whiteFromPick(scene: Scene, point: [number, number]): { kelvin: number; tint: number } {
-  const [r, g, b] = hexToRgb(scene[layerAt(scene, clamp(point[0], 0, 1), clamp(point[1], 0, 1))]);
+export function whiteFromPick(
+  scene: Scene,
+  point: [number, number],
+): { kelvin: number; tint: number } {
+  const [r, g, b] = hexToRgb(
+    scene[layerAt(scene, clamp(point[0], 0, 1), clamp(point[1], 0, 1))],
+  );
   const warmth = Math.log((r + 1) / (b + 1));
-  const kelvin = clamp(Math.round((MOCK_ESTIMATES.input.kelvin * Math.exp(-warmth * 0.9)) / 50) * 50, 2000, 11000);
+  const kelvin = clamp(
+    Math.round((MOCK_ESTIMATES.input.kelvin * Math.exp(-warmth * 0.9)) / 50) *
+      50,
+    2000,
+    11000,
+  );
   const tint = clamp(Math.round(((g - (r + b) / 2) / 255) * -60), -50, 50);
   return { kelvin, tint };
 }
 
-const clone = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T));
+const clone = <T>(value: T): T =>
+  value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
 
 function defaultExportOptions(): ExportOptions {
   return {
@@ -1268,7 +1790,12 @@ function defaultExportOptions(): ExportOptions {
   };
 }
 
-function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" | "consent" | "gradeConsent"> = DEFAULT_OPTIONS): Preferences {
+function defaultPreferences(
+  options: Pick<
+    Required<MockOptions>,
+    "autoProvider" | "consent" | "gradeConsent"
+  > = DEFAULT_OPTIONS,
+): Preferences {
   return {
     default_look: NEUTRAL,
     export_defaults: defaultExportOptions(),
@@ -1290,20 +1817,36 @@ function defaultPreferences(options: Pick<Required<MockOptions>, "autoProvider" 
  * read as nothing, without a word, as the core reads `preferences.json`.
  */
 function withoutRetired(stored: Preferences): Preferences {
-  const { apple_auto: retired, display_rendering: retiredDisplay, ...rest } = stored as Omit<Preferences, "grade_consent"> &
-    Partial<Pick<Preferences, "grade_consent">> & { apple_auto?: boolean; display_rendering?: unknown };
+  const {
+    apple_auto: retired,
+    display_rendering: retiredDisplay,
+    ...rest
+  } = stored as Omit<Preferences, "grade_consent"> &
+    Partial<Pick<Preferences, "grade_consent">> & {
+      apple_auto?: boolean;
+      display_rendering?: unknown;
+    };
   void retired;
   void retiredDisplay;
   // A page that kept a file from before Reference Grade's consent has none: both false, as the core reads it.
-  return { ...rest, grade_consent: rest.grade_consent ?? { claude: false, agy: false } };
+  return {
+    ...rest,
+    grade_consent: rest.grade_consent ?? { claude: false, agy: false },
+  };
 }
 
 /** Whether the photo's graph has a Depth row with the eye on: the mock then "makes" the photo's depth map in the background. */
 const hasDepthRow = (settings: DevelopSettings): boolean =>
-  settings.nodes.items.some((node) => masksOf(node)?.items.some((row) => row.kind === "depth" && row.enabled) === true);
+  settings.nodes.items.some(
+    (node) =>
+      masksOf(node)?.items.some(
+        (row) => row.kind === "depth" && row.enabled,
+      ) === true,
+  );
 
 /** Whether the photo's graph has a Face Refinement node: the mock then "finds" the photo's faces in the background. */
-const hasFaceNode = (settings: DevelopSettings): boolean => settings.nodes.items.some((node) => node.kind === "face_refinement");
+const hasFaceNode = (settings: DevelopSettings): boolean =>
+  settings.nodes.items.some((node) => node.kind === "face_refinement");
 
 /** The depth positions the mock's depth map gives the flat scenes' areas (`docs/algorithms/06` §5.8: 0 is the nearest part of the photo): the near ground, the far hill and the sky. */
 const DEPTH_RANKS = MOCK_DEPTH;
@@ -1311,7 +1854,11 @@ const DEPTH_RANKS = MOCK_DEPTH;
 /** The depth position of the point `(x, y)` of a flat scene: the near ground is near, the far hill far and the sky and the sun farthest. */
 function depthRankIn(scene: Scene, x: number, y: number): number {
   const layer = layerAt(scene, x, y);
-  return layer === "near" ? DEPTH_RANKS.near : layer === "far" ? DEPTH_RANKS.far : DEPTH_RANKS.sky;
+  return layer === "near"
+    ? DEPTH_RANKS.near
+    : layer === "far"
+      ? DEPTH_RANKS.far
+      : DEPTH_RANKS.sky;
 }
 
 /** Pick depth's far limit for a depth position (`docs/algorithms/06` §5.8, step 4): the depth plus 0.1, at most 1, not rounded. */
@@ -1320,14 +1867,28 @@ function pickDepthLimit(z: number): DepthFar {
 }
 
 /** Every kind of mask, in the order of the Add mask menu. */
-export const ALL_MASK_KINDS: readonly MaskKind[] = ["object", "subject", "people", "background", "depth", "linear", "radial", "brush", "color_range", "brightness_range"];
+export const ALL_MASK_KINDS: readonly MaskKind[] = [
+  "object",
+  "subject",
+  "people",
+  "background",
+  "depth",
+  "linear",
+  "radial",
+  "brush",
+  "color_range",
+  "brightness_range",
+];
 /** The kinds the core can make: Object (where the SAM weights are), Subject and People (where this Mac supports them), Background, the shapes, Brush and the ranges: every kind. */
 export const BUILT_MASK_KINDS: readonly MaskKind[] = ALL_MASK_KINDS;
 
 /** The kinds a `?mockMasks=` value names: `all`, `noai`, `nomac`, `nodepth`, `built`, or a comma list of kinds; null for anything else. */
-export function parseMockMasks(value: string | null): readonly MaskKind[] | null {
+export function parseMockMasks(
+  value: string | null,
+): readonly MaskKind[] | null {
   if (value === null) return null;
-  const without = (...left: MaskKind[]): MaskKind[] => ALL_MASK_KINDS.filter((k) => !left.includes(k));
+  const without = (...left: MaskKind[]): MaskKind[] =>
+    ALL_MASK_KINDS.filter((k) => !left.includes(k));
   switch (value.trim()) {
     case "all":
       return ALL_MASK_KINDS;
@@ -1343,7 +1904,12 @@ export function parseMockMasks(value: string | null): readonly MaskKind[] | null
       return BUILT_MASK_KINDS;
     default: {
       const named = value.split(",").map((k) => k.trim());
-      return named.length > 0 && named.every((k): k is MaskKind => (ALL_MASK_KINDS as readonly string[]).includes(k)) ? ALL_MASK_KINDS.filter((k) => named.includes(k)) : null;
+      return named.length > 0 &&
+        named.every((k): k is MaskKind =>
+          (ALL_MASK_KINDS as readonly string[]).includes(k),
+        )
+        ? ALL_MASK_KINDS.filter((k) => named.includes(k))
+        : null;
     }
   }
 }
@@ -1388,7 +1954,11 @@ const DEFAULT_OPTIONS: Required<MockOptions> = {
   depth: "ok",
   surfaceModel: true,
   faces: "ok",
-  displayOptions: { reduce_transparency: false, reduce_motion: false, increase_contrast: false },
+  displayOptions: {
+    reduce_transparency: false,
+    reduce_motion: false,
+    increase_contrast: false,
+  },
   presets: 0,
   damagedPresets: false,
   albums: [],
@@ -1400,7 +1970,8 @@ function withDefaults(...layers: MockOptions[]): Required<MockOptions> {
   const out: Required<MockOptions> = { ...DEFAULT_OPTIONS };
   for (const layer of layers) {
     for (const key of Object.keys(layer) as Array<keyof MockOptions>) {
-      if (layer[key] !== undefined) (out as unknown as Record<string, unknown>)[key] = layer[key];
+      if (layer[key] !== undefined)
+        (out as unknown as Record<string, unknown>)[key] = layer[key];
     }
   }
   if (!(out.speed > 0)) out.speed = 1;
@@ -1422,40 +1993,68 @@ function withDefaults(...layers: MockOptions[]): Required<MockOptions> {
  * `mockSpeed`, with `viewport_busy` around them: the photo cell says "Rendering on the CPU"; `MockOptions.cpu`) and `mockMasks=all|noai|nomac|built`
  * or a list of kinds (the kinds of mask `mask_kinds` says this machine can make; `MockOptions.maskKinds`), and `mockDisplay=reduce-transparency,reduce-motion,increase-contrast` (any of the three: what `display_options` answers, `MockOptions.displayOptions`).
  */
-export function optionsFromLocation(search: string | undefined = typeof location === "undefined" ? undefined : location.search): MockOptions {
+export function optionsFromLocation(
+  search: string | undefined = typeof location === "undefined"
+    ? undefined
+    : location.search,
+): MockOptions {
   if (search === undefined) return {};
   const params = new URLSearchParams(search);
   const out: MockOptions = {};
   const speed = params.get("mockSpeed");
   if (speed !== null) {
-    const value = speed === "Infinity" ? Number.POSITIVE_INFINITY : Number(speed);
+    const value =
+      speed === "Infinity" ? Number.POSITIVE_INFINITY : Number(speed);
     if (value > 0) out.speed = value;
   }
   const list = (name: string): string[] | undefined =>
-    params.has(name) ? (params.get(name) ?? "").split(",").map((x) => x.trim()).filter(Boolean) : undefined;
+    params.has(name)
+      ? (params.get(name) ?? "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : undefined;
   const skipped = list("mockSkipped");
   if (skipped) {
     out.skipped = Object.fromEntries(
       skipped.map((entry) => {
         const at = entry.indexOf(":");
-        return at < 0 ? [entry, "This file is from a camera mode we can't read yet."] : [entry.slice(0, at), entry.slice(at + 1)];
+        return at < 0
+          ? [entry, "This file is from a camera mode we can't read yet."]
+          : [entry.slice(0, at), entry.slice(at + 1)];
       }),
     );
   }
   const picked = list("mockPicked");
-  if (picked) out.picked = picked.map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  if (picked)
+    out.picked = picked
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n >= 0);
   const current = params.get("mockCurrent");
-  if (current !== null && Number.isInteger(Number(current))) out.current = Number(current);
+  if (current !== null && Number.isInteger(Number(current)))
+    out.current = Number(current);
   const folder = params.get("mockFolder");
   if (folder !== null && folder.trim() !== "") out.folderName = folder;
   const unreadable = params.get("mockUnreadable");
-  if (unreadable !== null && unreadable.trim() !== "") out.unreadable = unreadable;
+  if (unreadable !== null && unreadable.trim() !== "")
+    out.unreadable = unreadable;
   const slowOpen = params.get("mockSlowOpen");
-  if (slowOpen !== null && Number.isInteger(Number(slowOpen)) && Number(slowOpen) >= 1) out.slowOpen = Number(slowOpen);
+  if (
+    slowOpen !== null &&
+    Number.isInteger(Number(slowOpen)) &&
+    Number(slowOpen) >= 1
+  )
+    out.slowOpen = Number(slowOpen);
   const thumbnailBudget = params.get("mockThumbnailBudget");
-  if (thumbnailBudget !== null && Number.isInteger(Number(thumbnailBudget)) && Number(thumbnailBudget) >= 1) out.thumbnailBudget = Number(thumbnailBudget);
+  if (
+    thumbnailBudget !== null &&
+    Number.isInteger(Number(thumbnailBudget)) &&
+    Number(thumbnailBudget) >= 1
+  )
+    out.thumbnailBudget = Number(thumbnailBudget);
   const count = params.get("mockPhotos");
-  if (count !== null && Number.isInteger(Number(count)) && Number(count) >= 1) out.photoCount = Number(count);
+  if (count !== null && Number.isInteger(Number(count)) && Number(count) >= 1)
+    out.photoCount = Number(count);
   if (params.get("mockLooks") === "0") out.looksImported = false;
   if (params.get("mockLibraries") === "all") out.allLibraries = true;
   if (params.get("mockLenses") === "0") out.lensesMissing = true;
@@ -1473,28 +2072,44 @@ export function optionsFromLocation(search: string | undefined = typeof location
     out.exportFailures = Object.fromEntries(
       failing.map((entry) => {
         const at = entry.indexOf(":");
-        return at < 0 ? [entry, "The disk is full. Free some space, then export again."] : [entry.slice(0, at), entry.slice(at + 1)];
+        return at < 0
+          ? [entry, "The disk is full. Free some space, then export again."]
+          : [entry.slice(0, at), entry.slice(at + 1)];
       }),
     );
   }
   const vanish = list("mockVanish");
   if (vanish) out.vanish = vanish.map((name) => name.replace(/\.arw$/i, ""));
   const freeBytes = params.get("mockFreeBytes");
-  if (freeBytes !== null && Number(freeBytes) >= 0) out.freeBytes = Number(freeBytes);
+  if (freeBytes !== null && Number(freeBytes) >= 0)
+    out.freeBytes = Number(freeBytes);
   const exportHold = params.get("mockExportHold");
-  if (exportHold !== null && Number(exportHold) >= 0) out.exportHoldAt = Number(exportHold);
+  if (exportHold !== null && Number(exportHold) >= 0)
+    out.exportHoldAt = Number(exportHold);
   const importHold = params.get("mockImportHold");
-  if (importHold !== null && Number(importHold) >= 0) out.importHoldAt = Number(importHold);
+  if (importHold !== null && Number(importHold) >= 0)
+    out.importHoldAt = Number(importHold);
   if (params.get("mockPersist") === "1") out.persistPreferences = true;
   const viewportBackend = params.get("mockViewport");
-  if (viewportBackend === "native" || viewportBackend === "fallback") out.viewport = viewportBackend;
+  if (viewportBackend === "native" || viewportBackend === "fallback")
+    out.viewport = viewportBackend;
   if (params.get("mockCpu") === "1") out.cpu = true;
   const appleAuto = params.get("mockAppleAuto");
-  if (appleAuto !== null && (APPLE_AUTO_MODES as readonly string[]).includes(appleAuto)) out.appleAuto = appleAuto as MockAppleAuto;
+  if (
+    appleAuto !== null &&
+    (APPLE_AUTO_MODES as readonly string[]).includes(appleAuto)
+  )
+    out.appleAuto = appleAuto as MockAppleAuto;
   const providers = parseMockProviders(params.get("mockProviders"));
   if (providers) out.providers = providers;
   const autoProvider = params.get("mockAutoProvider");
-  if (autoProvider === "yellowmoon" || autoProvider === "apple" || autoProvider === "claude" || autoProvider === "agy") out.autoProvider = autoProvider;
+  if (
+    autoProvider === "yellowmoon" ||
+    autoProvider === "apple" ||
+    autoProvider === "claude" ||
+    autoProvider === "agy"
+  )
+    out.autoProvider = autoProvider;
   const consent = parseMockConsent(params.get("mockConsent"));
   if (consent) out.consent = consent;
   const gradeConsent = parseMockConsent(params.get("mockGradeConsent"));
@@ -1510,23 +2125,49 @@ export function optionsFromLocation(search: string | undefined = typeof location
     const parts = grade.split(",");
     const number = (name: string): number | undefined => {
       const part = parts.find((p) => p.startsWith(`${name}:`));
-      return part !== undefined && Number.isFinite(Number(part.slice(name.length + 1))) ? Number(part.slice(name.length + 1)) : undefined;
+      return part !== undefined &&
+        Number.isFinite(Number(part.slice(name.length + 1)))
+        ? Number(part.slice(name.length + 1))
+        : undefined;
     };
-    const outcome = (["error", "rounds", "minutes"] as const).find((o) => parts.includes(o));
-    out.grade = { ms: number("ms"), hold: number("hold"), outcome: outcome ?? "done", small: parts.includes("small") };
+    const outcome = (["error", "rounds", "minutes"] as const).find((o) =>
+      parts.includes(o),
+    );
+    out.grade = {
+      ms: number("ms"),
+      hold: number("hold"),
+      outcome: outcome ?? "done",
+      small: parts.includes("small"),
+    };
   }
   const depth = params.get("mockDepth");
-  if (depth === "ok" || depth === "fail" || depth === "fail-always") out.depth = depth;
+  if (depth === "ok" || depth === "fail" || depth === "fail-always")
+    out.depth = depth;
   const presets = params.get("mockPresets");
-  if (presets !== null && Number.isInteger(Number(presets)) && Number(presets) >= 0) out.presets = Math.min(Number(presets), MOCK_PRESET_RECIPES.length);
+  if (
+    presets !== null &&
+    Number.isInteger(Number(presets)) &&
+    Number(presets) >= 0
+  )
+    out.presets = Math.min(Number(presets), MOCK_PRESET_RECIPES.length);
   if (params.get("mockPresetsDamaged") === "1") out.damagedPresets = true;
   const albums = list("mockAlbum");
   if (albums) out.albums = albums;
   const albumMissing = list("mockAlbumMissing");
-  if (albumMissing) out.albumMissing = albumMissing.map((name) => name.replace(/\.arw$/i, ""));
+  if (albumMissing)
+    out.albumMissing = albumMissing.map((name) => name.replace(/\.arw$/i, ""));
   if (params.get("mockSurface") === "missing") out.surfaceModel = false;
   const faces = params.get("mockFaces");
-  if (faces === "ok" || faces === "none" || faces === "fail" || faces === "missing" || faces === "one" || faces === "five" || faces === "twelve") out.faces = faces;
+  if (
+    faces === "ok" ||
+    faces === "none" ||
+    faces === "fail" ||
+    faces === "missing" ||
+    faces === "one" ||
+    faces === "five" ||
+    faces === "twelve"
+  )
+    out.faces = faces;
   const display = list("mockDisplay");
   if (display) {
     out.displayOptions = {
@@ -1592,10 +2233,13 @@ export const PACKAGE_FACTS: Readonly<Record<PackageId, PackageFact>> = {
 };
 
 /** The words the core uses for a source that holds only ARRI's display LUTs (`ym-looks`, `explain.rs`). */
-export const DISPLAY_ONLY_REASON = "This package has only display renderings. Yellowmoon uses its own rendering, so there is nothing to import.";
+export const DISPLAY_ONLY_REASON =
+  "This package has only display renderings. Yellowmoon uses its own rendering, so there is nothing to import.";
 
 /** The zip file name of each package, for tests and the Playwright flows. */
-export const PACKAGE_ZIPS = Object.fromEntries(Object.entries(PACKAGE_FACTS).map(([id, f]) => [id, f.zip])) as Record<PackageId, string>;
+export const PACKAGE_ZIPS = Object.fromEntries(
+  Object.entries(PACKAGE_FACTS).map(([id, f]) => [id, f.zip]),
+) as Record<PackageId, string>;
 
 /**
  * ARRI's two look-file downloads as the mock "downloads" them: the same looks as a 3D-LUT package, as camera look files. They
@@ -1635,11 +2279,21 @@ export const FAILURE_ZIPS = {
 /** The source fixtures every mock starts with, keyed by lower-case file name. */
 function defaultSources(): Map<string, SourceFixture> {
   const map = new Map<string, SourceFixture>();
-  for (const [id, f] of Object.entries(PACKAGE_FACTS) as Array<[PackageId, PackageFact]>) {
+  for (const [id, f] of Object.entries(PACKAGE_FACTS) as Array<
+    [PackageId, PackageFact]
+  >) {
     map.set(f.zip.toLowerCase(), {
       source: "zip",
       size_bytes: f.megabytes * 1_000_000,
-      recognition: { kind: "package", package_id: id, title: f.title, what: f.what, contents: f.contents, file_count: f.fileCount, note: null },
+      recognition: {
+        kind: "package",
+        package_id: id,
+        title: f.title,
+        what: f.what,
+        contents: f.contents,
+        file_count: f.fileCount,
+        note: null,
+      },
     });
   }
   // ARRI's display LUT packages are recognised and not offered: Yellowmoon uses its own display rendering.
@@ -1650,7 +2304,11 @@ function defaultSources(): Map<string, SourceFixture> {
     map.set(name.toLowerCase(), {
       source: "zip",
       size_bytes: mb * 1_000_000,
-      recognition: { kind: "unusable", package_id: null, reason: DISPLAY_ONLY_REASON },
+      recognition: {
+        kind: "unusable",
+        package_id: null,
+        reason: DISPLAY_ONLY_REASON,
+      },
     });
   }
   // The same package unpacked into a folder.
@@ -1694,11 +2352,19 @@ function defaultSources(): Map<string, SourceFixture> {
       note: null,
     },
   });
-  const ownNote = "Imported as your own looks, with the input read from each file.";
+  const ownNote =
+    "Imported as your own looks, with the input read from each file.";
   map.set(FAILURE_ZIPS.ownAlf4.toLowerCase(), {
     source: "file",
     size_bytes: 217_246,
-    recognition: { kind: "look_files", what: "ARRI Look Files · LogC4", contents: "1 .alf4 · 33-point", file_count: 1, input: "logc4", note: ownNote },
+    recognition: {
+      kind: "look_files",
+      what: "ARRI Look Files · LogC4",
+      contents: "1 .alf4 · 33-point",
+      file_count: 1,
+      input: "logc4",
+      note: ownNote,
+    },
   });
   map.set(FAILURE_ZIPS.ownAlf4c.toLowerCase(), {
     source: "file",
@@ -1715,7 +2381,14 @@ function defaultSources(): Map<string, SourceFixture> {
   map.set(FAILURE_ZIPS.ownLookFolder.toLowerCase(), {
     source: "folder",
     size_bytes: null,
-    recognition: { kind: "look_files", what: "ARRI Look Files · LogC4", contents: "3 .alf4 · 33-point", file_count: 3, input: "logc4", note: ownNote },
+    recognition: {
+      kind: "look_files",
+      what: "ARRI Look Files · LogC4",
+      contents: "3 .alf4 · 33-point",
+      file_count: 3,
+      input: "logc4",
+      note: ownNote,
+    },
   });
   map.set(FAILURE_ZIPS.damagedLookFile.toLowerCase(), {
     source: "file",
@@ -1723,7 +2396,8 @@ function defaultSources(): Map<string, SourceFixture> {
     recognition: {
       kind: "unusable",
       package_id: null,
-      reason: "Damaged_Look.alf4 cannot be used. Its checksum does not match, so the file is damaged. Download it again.",
+      reason:
+        "Damaged_Look.alf4 cannot be used. Its checksum does not match, so the file is damaged. Download it again.",
     },
   });
   map.set(FAILURE_ZIPS.otherCamera.toLowerCase(), {
@@ -1743,7 +2417,8 @@ function defaultSources(): Map<string, SourceFixture> {
     recognition: {
       kind: "unusable",
       package_id: null,
-      reason: "This zip has no .cube, .alf4, .alf4c or .aml files, so there is nothing to import. Choose a look file or a LUT, or a folder or zip that holds them.",
+      reason:
+        "This zip has no .cube, .alf4, .alf4c or .aml files, so there is nothing to import. Choose a look file or a LUT, or a folder or zip that holds them.",
     },
   });
   map.set(FAILURE_ZIPS.incomplete.toLowerCase(), {
@@ -1771,9 +2446,27 @@ function defaultSources(): Map<string, SourceFixture> {
 }
 
 /** The look names the mockup's Look tab and wizard show, in order. */
-const NAMED_LOOKS = ["Film warm", "Film cool", "Bleach bypass", "Teal and orange", "Soft print", "Night blue", "Monochrome"];
+const NAMED_LOOKS = [
+  "Film warm",
+  "Film cool",
+  "Bleach bypass",
+  "Teal and orange",
+  "Soft print",
+  "Night blue",
+  "Monochrome",
+];
 /** Names for the rest of a package's 87 looks. */
-const LOOK_FAMILIES = ["Print", "Fade", "Noir", "Dusk", "Dawn", "Bloom", "Haze", "Ember", "Frost"];
+const LOOK_FAMILIES = [
+  "Print",
+  "Fade",
+  "Noir",
+  "Dusk",
+  "Dawn",
+  "Bloom",
+  "Haze",
+  "Ember",
+  "Frost",
+];
 
 /**
  * The looks a package adds: the mockup's seven, then generated ones up to the package's count. A LogC3 package has its own ids and
@@ -1781,20 +2474,46 @@ const LOOK_FAMILIES = ["Print", "Fade", "Noir", "Dusk", "Dawn", "Bloom", "Haze",
  */
 function packageLooks(id: PackageId): Look[] {
   const fact = PACKAGE_FACTS[id];
-  const suffix = id === "look_library_logc4" ? "" : id === "look_library_logc3" ? "-logc3" : "-logc3-rec709";
+  const suffix =
+    id === "look_library_logc4"
+      ? ""
+      : id === "look_library_logc3"
+        ? "-logc3"
+        : "-logc3-rec709";
   const lutSize = id === "look_library_logc4" ? 65 : 33;
   const names = [...NAMED_LOOKS];
-  for (let i = 0; names.length < fact.fileCount; i++) names.push(`${LOOK_FAMILIES[i % LOOK_FAMILIES.length]} ${Math.floor(i / LOOK_FAMILIES.length) + 1}`);
-  return names.map((name) => importedLook(`arri:3000:${slugify(name)}${suffix}`, name, ARRI_FILM, fact.input, "cube", lutSize));
+  for (let i = 0; names.length < fact.fileCount; i++)
+    names.push(
+      `${LOOK_FAMILIES[i % LOOK_FAMILIES.length]} ${Math.floor(i / LOOK_FAMILIES.length) + 1}`,
+    );
+  return names.map((name) =>
+    importedLook(
+      `arri:3000:${slugify(name)}${suffix}`,
+      name,
+      ARRI_FILM,
+      fact.input,
+      "cube",
+      lutSize,
+    ),
+  );
 }
 
 /** "Warm_Film.cube" gives "Warm Film". */
-const cubeName = (fileName: string): string => fileName.replace(/\.(cube|zip|alf4c?|aml)$/i, "").replace(/[_-]+/g, " ").trim();
+const cubeName = (fileName: string): string =>
+  fileName
+    .replace(/\.(cube|zip|alf4c?|aml)$/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
 
-const MISSING_SOURCE = "That file is not there any more. Download it again, or choose it again.";
+const MISSING_SOURCE =
+  "That file is not there any more. Download it again, or choose it again.";
 
 /** The last part of a path. */
-const fileNameOf = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
+const fileNameOf = (path: string): string =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop() ?? path;
 
 // ---------------------------------------------------------------------------
 // The mock
@@ -1804,9 +2523,15 @@ const fileNameOf = (path: string): string => path.replace(/[\\/]+$/, "").split(/
  * The mock's Auto crop (`docs/20-auto-crop.md` §10): a photo whose file name has "keep" in it is level and keeps the largest frame of the
  * aspect; any other is levelled by 1.4° and cropped to 90 % of that frame, a little to the left of the centre.
  */
-export function mockCropSuggestion(summary: PhotoSummary, aspect: CropAspect, orientation: Orientation): CropSuggestion {
+export function mockCropSuggestion(
+  summary: PhotoSummary,
+  aspect: CropAspect,
+  orientation: Orientation,
+): CropSuggestion {
   const turned = orientation === 90 || orientation === 270;
-  const canvas = turned ? summary.height_px / summary.width_px : summary.width_px / summary.height_px;
+  const canvas = turned
+    ? summary.height_px / summary.width_px
+    : summary.width_px / summary.height_px;
   const landscape = canvas >= 1;
   const ratio =
     aspect === "square"
@@ -1844,12 +2569,22 @@ export function mockCropSuggestion(summary: PhotoSummary, aspect: CropAspect, or
     );
   // Scores are the frames' overlap with the crop model's crop (`docs/20` §7).
   const whole = { rect: centred(w, h, 0), score: 1 };
-  if (keep) return { straighten: "level", angle_deg: 0, frames: [whole], keep: true, subject: "picture" };
+  if (keep)
+    return {
+      straighten: "level",
+      angle_deg: 0,
+      frames: [whole],
+      keep: true,
+      subject: "picture",
+    };
   return {
     straighten: "rotate",
     angle_deg: angle,
     frames: [
-      { rect: centred(0.9 * whole.rect.width, 0.9 * whole.rect.height, -0.03), score: 0.93 },
+      {
+        rect: centred(0.9 * whole.rect.width, 0.9 * whole.rect.height, -0.03),
+        score: 0.93,
+      },
       { ...whole, score: 0.78 },
     ],
     keep: false,
@@ -1918,12 +2653,20 @@ interface StoredState {
 function withLibraryFields(look: Look): Look {
   const stored = look as Partial<Look> & Pick<Look, "group" | "input">;
   const format = stored.format ?? "cube";
-  return { ...look, library: stored.library ?? libraryOf(look.group, look.input, format), format, lut_size: stored.lut_size ?? 33 };
+  return {
+    ...look,
+    library: stored.library ?? libraryOf(look.group, look.input, format),
+    format,
+    lut_size: stored.lut_size ?? 33,
+  };
 }
 
 function readStored(): StoredState | null {
   try {
-    const text = typeof localStorage === "undefined" ? null : localStorage.getItem(PREFERENCES_KEY);
+    const text =
+      typeof localStorage === "undefined"
+        ? null
+        : localStorage.getItem(PREFERENCES_KEY);
     return text ? (JSON.parse(text) as StoredState) : null;
   } catch {
     return null;
@@ -1968,7 +2711,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * made from (the Input's adjustments, the path of nodes to it and the look), so that a node whose key did not change is not sent
    * again (`node_thumbnails_ready` has only the thumbnails that changed).
    */
-  const nodeThumbs = new Map<PhotoId, Map<number, { key: string; url: string }>>();
+  const nodeThumbs = new Map<
+    PhotoId,
+    Map<number, { key: string; url: string }>
+  >();
   const nodeThumbTimers = new Map<PhotoId, ReturnType<typeof setTimeout>>();
   const exportRuns = new Map<ExportJobId, ExportRun>();
   let nextJobId = 1;
@@ -1980,7 +2726,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   let looks: Look[] = [];
   let importedPackages: PackageId[] = [];
   let userLooks: Look[] = [];
-    let sources = defaultSources();
+  let sources = defaultSources();
   let watching = false;
   let downloadTimers: Array<ReturnType<typeof setTimeout>> = [];
   const importRuns = new Set<ImportRun>();
@@ -1992,11 +2738,31 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     import: Array<string[] | null>;
     exported: Array<string | null>;
     reference: Array<string | null>;
-  } = { folder: [], files: [], open: [], save: [], import: [], exported: [], reference: [] };
+  } = {
+    folder: [],
+    files: [],
+    open: [],
+    save: [],
+    import: [],
+    exported: [],
+    reference: [],
+  };
   let menuState: MenuState | null = null;
-  const system: MockSystemLog = { opened: [], revealed: [], trashed: [], restarts: 0 };
+  const system: MockSystemLog = {
+    opened: [],
+    revealed: [],
+    trashed: [],
+    restarts: 0,
+  };
   let cliLink: string | null = null;
-  const viewport: MockViewportState = { rect: null, mode: { kind: "fit" }, before: false, maskView: null, inputs: [], offset: { x: 0, y: 0 } };
+  const viewport: MockViewportState = {
+    rect: null,
+    mode: { kind: "fit" },
+    before: false,
+    maskView: null,
+    inputs: [],
+    offset: { x: 0, y: 0 },
+  };
   /** The fallback viewport's frame counter, and whether it has a picture on show. */
   let frameSeq = 0;
   let frameShown = false;
@@ -2018,22 +2784,39 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   const depthFailures = new Map<PhotoId, string>();
   /** The photos whose depth map has failed once already (`?mockDepth=fail` fails each photo once). */
   const depthFailedOnce = new Set<PhotoId>();
-  const depthFailure = (id: PhotoId): string | null => depthFailures.get(id) ?? null;
+  const depthFailure = (id: PhotoId): string | null =>
+    depthFailures.get(id) ?? null;
   /** What the mock's face worker has said for each photo (`face_state`), and the photos it is finding faces for. */
   const faceStates = new Map<PhotoId, FaceState>();
   const faceTimers = new Map<PhotoId, ReturnType<typeof setTimeout>>();
   /** The photos whose faces have failed once already (`?mockFaces=fail` fails each photo once). */
   const facesFailedOnce = new Set<PhotoId>();
   const faceStateOf = (id: PhotoId): FaceState => {
-    if (options.faces === "missing") return { photo_id: id, phase: "models_missing", faces: [], message: FACES_MODELS_MISSING };
-    return faceStates.get(id) ?? { photo_id: id, phase: "finding", faces: [], message: null };
+    if (options.faces === "missing")
+      return {
+        photo_id: id,
+        phase: "models_missing",
+        faces: [],
+        message: FACES_MODELS_MISSING,
+      };
+    return (
+      faceStates.get(id) ?? {
+        photo_id: id,
+        phase: "finding",
+        faces: [],
+        message: null,
+      }
+    );
   };
   /** The reference the mock holds for each node (`photo:node`), as the core holds it for the session: a label, the notes and a picture. */
   const references = new Map<string, ReferenceInfo>();
   /** The photos whose Object features the mock has "made" (`object_state` says "preparing" for a moment, once for each photo). */
   const objectReady = new Set<PhotoId>();
   /** The encoder of the photos that are getting ready: when it ends, and what waits for it (`mask_find`). */
-  const objectEncoders = new Map<PhotoId, { timer: ReturnType<typeof setTimeout>; waiting: Array<() => void> }>();
+  const objectEncoders = new Map<
+    PhotoId,
+    { timer: ReturnType<typeof setTimeout>; waiting: Array<() => void> }
+  >();
 
   // --- Events ---------------------------------------------------------------
 
@@ -2051,7 +2834,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   /** Events sent from inside a command arrive after the command's own result, like the bridge. */
-  function emitSoon<E extends ApiEventName>(event: E, payload: ApiEvents[E]): void {
+  function emitSoon<E extends ApiEventName>(
+    event: E,
+    payload: ApiEvents[E],
+  ): void {
     queueMicrotask(() => emit(event, payload));
   }
 
@@ -2060,7 +2846,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** The photo cell as the page reported it; a cell with no size (a test with no layout) is taken to be 1200 × 800 at 2×. */
   function cellRect(): ViewportRect {
     const rect = viewport.rect;
-    return rect && rect.width > 0 && rect.height > 0 ? rect : { x: 0, y: 0, width: 1200, height: 800, scale: 2 };
+    return rect && rect.width > 0 && rect.height > 0
+      ? rect
+      : { x: 0, y: 0, width: 1200, height: 800, scale: 2 };
   }
 
   /**
@@ -2069,11 +2857,17 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * the photo turned by `orientation` (clockwise) and cut to its crop, fitted in the cell: a point of the picture goes through the crop
    * (a rectangle of the turned photo), then back through the turn. Straightening is not modelled.
    */
-  function photoPointAt(rec: PhotoRecord, x: number, y: number): [number, number] | null {
+  function photoPointAt(
+    rec: PhotoRecord,
+    x: number,
+    y: number,
+  ): [number, number] | null {
     const rect = cellRect();
     const { orientation, crop } = inputOf(rec.settings);
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
-    const aspect = imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) * crossed;
+    const aspect =
+      imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
+      crossed;
     const picture = fitInCell(rect.width / rect.height, aspect);
     const u = (x / rect.width - picture.x) / picture.width;
     const v = (y / rect.height - picture.y) / picture.height;
@@ -2099,10 +2893,17 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * drawn in the cell, as a share of the cell across and down; it may be outside the picture, and the cell. The inverse of `photoPointAt`
    * (the mock's picture is the photo turned and cut to its crop, fitted in the cell; it does not zoom or straighten).
    */
-  function photoFrameInCell(rec: PhotoRecord, x: number, y: number, cell: { width: number; height: number }): [number, number] {
+  function photoFrameInCell(
+    rec: PhotoRecord,
+    x: number,
+    y: number,
+    cell: { width: number; height: number },
+  ): [number, number] {
     const { orientation, crop } = inputOf(rec.settings);
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
-    const aspect = imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) * crossed;
+    const aspect =
+      imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
+      crossed;
     const picture = fitInCell(cell.width / cell.height, aspect);
     // The point of the turned photo: a quarter turn clockwise takes (x, y) to (1 − y, x), so undo it for the way there.
     let cx = x;
@@ -2133,11 +2934,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const view = viewport.maskView;
     if (!view || viewport.before) return "";
     const node = nodeOf(rec.settings, view.node);
-    const skin = node?.kind === "face_refinement" && typeof view.face === "number" ? view.face : null;
-    if (!node || (node.kind !== "corrector" && skin === null)) return "";
+    const skin =
+      node?.kind === "face_refinement" && typeof view.face === "number"
+        ? view.face
+        : null;
+    if (
+      !node ||
+      (node.kind !== "corrector" && node.kind !== "relight" && skin === null)
+    )
+      return "";
     const { orientation, crop } = inputOf(rec.settings);
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
-    const aspect = imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) * crossed;
+    const aspect =
+      imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
+      crossed;
     const fit = fitInCell(width / height, aspect);
     const at = (x: number, y: number): [number, number] => {
       const [u, v] = photoFrameInCell(rec, x, y, { width, height });
@@ -2145,36 +2955,92 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     };
     const [o, ex, ey] = [at(0, 0), at(1, 0), at(0, 1)];
     const [w, h] = [rec.summary.width_px, rec.summary.height_px];
-    const frame = { width: w, height: h, matrix: [(ex[0] - o[0]) / w, (ex[1] - o[1]) / w, (ey[0] - o[0]) / h, (ey[1] - o[1]) / h, o[0], o[1]] as [number, number, number, number, number, number] };
+    const frame = {
+      width: w,
+      height: h,
+      matrix: [
+        (ex[0] - o[0]) / w,
+        (ex[1] - o[1]) / w,
+        (ey[0] - o[0]) / h,
+        (ey[1] - o[1]) / h,
+        o[0],
+        o[1],
+      ] as [number, number, number, number, number, number],
+    };
     // Vision's masks are in the picture once the background worker has made them, for the kinds this machine can make (the rows select nothing before).
     const scene = visionFoundIn(rec.scene.name);
     const ready = visionReady.get(rec.summary.id);
     const found = {
-      subject: scene.subject && options.maskKinds.includes("subject") && (ready?.has("subject") ?? false),
-      people: scene.people && options.maskKinds.includes("people") && (ready?.has("people") ?? false),
+      subject:
+        scene.subject &&
+        options.maskKinds.includes("subject") &&
+        (ready?.has("subject") ?? false),
+      people:
+        scene.people &&
+        options.maskKinds.includes("people") &&
+        (ready?.has("people") ?? false),
     };
-    const depth = { on: view.depth === true, ready: depthReady.has(rec.summary.id) && depthFailure(rec.summary.id) === null };
+    const depth = {
+      on: view.depth === true,
+      ready:
+        depthReady.has(rec.summary.id) && depthFailure(rec.summary.id) === null,
+    };
     if (skin !== null) {
-      const face = faceStateOf(rec.summary.id).faces.find((f) => f.number === skin);
+      const face = faceStateOf(rec.summary.id).faces.find(
+        (f) => f.number === skin,
+      );
       return face ? skinAreasSvg(face, frame) : "";
     }
-    if (node.kind !== "corrector") return "";
-    return maskViewSvg(view.style, masksOfView(node.masks, view.row), { x: fit.x * width, y: fit.y * height, width: fit.width * width, height: fit.height * height }, frame, found, depth);
+    if (node.kind !== "corrector" && node.kind !== "relight") return "";
+    // A Relight node's Show surface map and Show light (`docs/36` §2.5): the mock's surface is always made, and its light is a gradient from the node's azimuth.
+    const relight =
+      node.kind === "relight"
+        ? { azimuth_deg: node.light.directional.azimuth_deg }
+        : undefined;
+    return maskViewSvg(
+      view.style,
+      masksOfView(node.masks, view.row),
+      {
+        x: fit.x * width,
+        y: fit.y * height,
+        width: fit.width * width,
+        height: fit.height * height,
+      },
+      frame,
+      found,
+      depth,
+      relight,
+    );
   }
 
   /** The picture of the cell the fallback viewport would send: the developed scene letterboxed on paper, as many pixels as the cell has. */
-  function frameImage(rec: PhotoRecord): { url: string; width: number; height: number } {
+  function frameImage(rec: PhotoRecord): {
+    url: string;
+    width: number;
+    height: number;
+  } {
     const rect = cellRect();
     const width = Math.round(rect.width * rect.scale);
     const height = Math.round(rect.height * rect.scale);
-    const { values } = resolveSettings(rec.summary.id, rec.settings, estimates());
+    const { values } = resolveSettings(
+      rec.summary.id,
+      rec.settings,
+      estimates(),
+    );
     const picture = previewSvg(developed(rec), {
       orientation: values.input.orientation,
       angle_deg: values.input.crop?.angle_deg ?? 0,
       crop: values.input.crop?.rect ?? null,
-    }).replace(/^<svg ([^>]*?) width="[^"]*" height="[^"]*"/, '<svg $1 width="100%" height="100%"');
+    }).replace(
+      /^<svg ([^>]*?) width="[^"]*" height="[^"]*"/,
+      '<svg $1 width="100%" height="100%"',
+    );
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#FFFFFF"/>${picture}${maskLayer(rec, width, height)}</svg>`;
-    return { url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width, height };
+    return {
+      url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+      width,
+      height,
+    };
   }
 
   /**
@@ -2183,7 +3049,13 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    */
   function prepareObject(rec: PhotoRecord): void {
     const id = rec.summary.id;
-    if (!options.maskKinds.includes("object") || !hasObjectRow(rec.settings) || objectReady.has(id) || objectEncoders.has(id)) return;
+    if (
+      !options.maskKinds.includes("object") ||
+      !hasObjectRow(rec.settings) ||
+      objectReady.has(id) ||
+      objectEncoders.has(id)
+    )
+      return;
     emitSoon("object_state", { photo_id: id, preparing: true });
     const entry = {
       waiting: [] as Array<() => void>,
@@ -2204,7 +3076,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    */
   function prepareVision(rec: PhotoRecord): void {
     const id = rec.summary.id;
-    const wanted = visionRowKinds(rec.settings).filter((k) => options.maskKinds.includes(k));
+    const wanted = visionRowKinds(rec.settings).filter((k) =>
+      options.maskKinds.includes(k),
+    );
     const ready = visionReady.get(id) ?? new Set<string>();
     const missing = wanted.filter((k) => !ready.has(k));
     if (missing.length === 0 || visionTimers.has(id)) return;
@@ -2216,9 +3090,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const made = visionReady.get(id) ?? new Set<string>();
         for (const kind of missing) made.add(kind);
         visionReady.set(id, made);
-        emit("viewport_busy", { busy: false, cpu: options.cpu, finding: false });
+        emit("viewport_busy", {
+          busy: false,
+          cpu: options.cpu,
+          finding: false,
+        });
         const found = visionFoundIn(rec.scene.name);
-        emit("vision_state", { photo_id: id, nothing_found: visionRowKinds(rec.settings).filter((k) => made.has(k) && !found[k]) });
+        emit("vision_state", {
+          photo_id: id,
+          nothing_found: visionRowKinds(rec.settings).filter(
+            (k) => made.has(k) && !found[k],
+          ),
+        });
         sendFrame();
       }, VISION_MS / options.speed),
     );
@@ -2231,20 +3114,36 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    */
   function prepareDepth(rec: PhotoRecord): void {
     const id = rec.summary.id;
-    if (!options.maskKinds.includes("depth") || !hasDepthRow(rec.settings) || depthReady.has(id) || depthTimers.has(id) || depthFailures.has(id)) return;
+    if (
+      !options.maskKinds.includes("depth") ||
+      !hasDepthRow(rec.settings) ||
+      depthReady.has(id) ||
+      depthTimers.has(id) ||
+      depthFailures.has(id)
+    )
+      return;
     emitSoon("viewport_busy", { busy: true, cpu: options.cpu, finding: true });
     depthTimers.set(
       id,
       setTimeout(() => {
         depthTimers.delete(id);
-        const fails = options.depth === "fail-always" || (options.depth === "fail" && !depthFailedOnce.has(id));
+        const fails =
+          options.depth === "fail-always" ||
+          (options.depth === "fail" && !depthFailedOnce.has(id));
         if (fails) {
           depthFailedOnce.add(id);
           depthFailures.set(id, DEPTH_FAILED);
         } else depthReady.add(id);
         for (const wake of depthWaiting.get(id)?.splice(0) ?? []) wake();
-        emit("viewport_busy", { busy: false, cpu: options.cpu, finding: false });
-        emit("depth_state", { photo_id: id, failed: fails ? DEPTH_FAILED : null });
+        emit("viewport_busy", {
+          busy: false,
+          cpu: options.cpu,
+          finding: false,
+        });
+        emit("depth_state", {
+          photo_id: id,
+          failed: fails ? DEPTH_FAILED : null,
+        });
         sendFrame();
       }, DEPTH_MS / options.speed),
     );
@@ -2257,9 +3156,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    */
   function prepareFaces(rec: PhotoRecord): void {
     const id = rec.summary.id;
-    if (options.faces === "missing" || !hasFaceNode(rec.settings) || faceStates.has(id) || faceTimers.has(id)) return;
+    if (
+      options.faces === "missing" ||
+      !hasFaceNode(rec.settings) ||
+      faceStates.has(id) ||
+      faceTimers.has(id)
+    )
+      return;
     emitSoon("viewport_busy", { busy: true, cpu: options.cpu, finding: true });
-    emit("face_state", { photo_id: id, phase: "finding", faces: [], message: null });
+    emit("face_state", {
+      photo_id: id,
+      phase: "finding",
+      faces: [],
+      message: null,
+    });
     faceTimers.set(
       id,
       setTimeout(() => {
@@ -2268,13 +3178,27 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         let state: FaceState;
         if (fails) {
           facesFailedOnce.add(id);
-          state = { photo_id: id, phase: "failed", faces: [], message: FACES_FAILED };
+          state = {
+            photo_id: id,
+            phase: "failed",
+            faces: [],
+            message: FACES_FAILED,
+          };
         } else {
-          state = { photo_id: id, phase: "ready", faces: facesFor(options.faces ?? "ok"), message: null };
+          state = {
+            photo_id: id,
+            phase: "ready",
+            faces: facesFor(options.faces ?? "ok"),
+            message: null,
+          };
         }
         // A failure is kept too: nothing asks again until the picture changes.
         faceStates.set(id, state);
-        emit("viewport_busy", { busy: false, cpu: options.cpu, finding: false });
+        emit("viewport_busy", {
+          busy: false,
+          cpu: options.cpu,
+          finding: false,
+        });
         emit("face_state", state);
         sendFrame();
       }, FACES_MS / options.speed),
@@ -2284,13 +3208,17 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** Resolves when the photo's depth map is made (at once when it is not being made). */
   function depthDone(id: PhotoId): Promise<void> {
     if (!depthTimers.has(id)) return Promise.resolve();
-    return new Promise((resolve) => depthWaiting.set(id, [...(depthWaiting.get(id) ?? []), resolve]));
+    return new Promise((resolve) =>
+      depthWaiting.set(id, [...(depthWaiting.get(id) ?? []), resolve]),
+    );
   }
 
   /** Resolves when the photo's encoder is done (at once when it is not running). */
   function encoderDone(id: PhotoId): Promise<void> {
     const entry = objectEncoders.get(id);
-    return entry ? new Promise((resolve) => entry.waiting.push(resolve)) : Promise.resolve();
+    return entry
+      ? new Promise((resolve) => entry.waiting.push(resolve))
+      : Promise.resolve();
   }
 
   /**
@@ -2311,7 +3239,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (finding) blurMaps.add(id);
     if (!options.cpu && !finding) return;
     const cpu = options.cpu;
-    if (cpuFrameTimer === null) emitSoon("viewport_busy", { busy: true, cpu, finding });
+    if (cpuFrameTimer === null)
+      emitSoon("viewport_busy", { busy: true, cpu, finding });
     else {
       clearTimeout(cpuFrameTimer);
       if (finding) emitSoon("viewport_busy", { busy: true, cpu, finding });
@@ -2336,12 +3265,24 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (!rec || rec.phase < 3 || rec.skipReason || viewport.rect === null) {
       if (!frameShown) return;
       frameShown = false;
-      emitSoon("viewport_frame", { seq: ++frameSeq, width: 0, height: 0, sharp: true, url: "" });
+      emitSoon("viewport_frame", {
+        seq: ++frameSeq,
+        width: 0,
+        height: 0,
+        sharp: true,
+        url: "",
+      });
       return;
     }
     frameShown = true;
     const frame = frameImage(rec);
-    emitSoon("viewport_frame", { seq: ++frameSeq, width: frame.width, height: frame.height, sharp: true, url: frame.url });
+    emitSoon("viewport_frame", {
+      seq: ++frameSeq,
+      width: frame.width,
+      height: frame.height,
+      sharp: true,
+      url: frame.url,
+    });
   }
 
   // --- Looks and preferences ---------------------------------------------------
@@ -2357,10 +3298,25 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       }
     };
     if (options.looksImported) add(importedLooks());
-    if (options.allLibraries) add(sectionLooks().map((l) => ({ ...l, missing: options.missingLooks.includes(lookSlug(l.id)) })));
-    for (const id of importedPackages) add(packageLooks(id).map((l) => ({ ...l, missing: options.missingLooks.includes(lookSlug(l.id)) })));
+    if (options.allLibraries)
+      add(
+        sectionLooks().map((l) => ({
+          ...l,
+          missing: options.missingLooks.includes(lookSlug(l.id)),
+        })),
+      );
+    for (const id of importedPackages)
+      add(
+        packageLooks(id).map((l) => ({
+          ...l,
+          missing: options.missingLooks.includes(lookSlug(l.id)),
+        })),
+      );
     add(userLooks);
-    return list.map((l) => ({ ...l, is_default: l.id === preferences.default_look }));
+    return list.map((l) => ({
+      ...l,
+      is_default: l.id === preferences.default_look,
+    }));
   }
 
   /** Library after something was imported or removed: rebuilt, keeping the default look when it still exists. */
@@ -2373,7 +3329,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   function importedLooks(): Look[] {
-    return IMPORTED_LOOKS.map((l) => ({ ...importedLook(l.id, l.name, ARRI_FILM, "logc4", "cube", 65), missing: options.missingLooks.includes(lookSlug(l.id)) }));
+    return IMPORTED_LOOKS.map((l) => ({
+      ...importedLook(l.id, l.name, ARRI_FILM, "logc4", "cube", 65),
+      missing: options.missingLooks.includes(lookSlug(l.id)),
+    }));
   }
 
   /** Writes what a real install would keep: the preferences and the imported looks. */
@@ -2391,19 +3350,32 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** Who grades now (`Activity::decide`): the saved choice, when it is there, available and agreed to. */
   function activity(): MockActivity {
-    return mockActivity(providers(), preferences.auto_provider, preferences.auto_consent);
+    return mockActivity(
+      providers(),
+      preferences.auto_provider,
+      preferences.auto_consent,
+    );
   }
 
   /** Where every photo stands: the same for all of them in the mock. */
   function appleState(): AppleAuto {
-    return mockAppleState(options.appleAuto, activity(), preferences.apple_auto_instructions);
+    return mockAppleState(
+      options.appleAuto,
+      activity(),
+      preferences.apple_auto_instructions,
+    );
   }
 
   /** What Auto resolves to now: the same for every photo, with the answer of the provider that grades while it has one. */
   function estimates(): AutoEstimates {
     const activityNow = activity();
     // The provider the photo's state belongs to: the one that acts, or the chosen one it was asked about; Yellowmoon's own while off.
-    const provider = activityNow.kind === "active" ? activityNow.provider : activityNow.kind === "unavailable" ? preferences.auto_provider : "yellowmoon";
+    const provider =
+      activityNow.kind === "active"
+        ? activityNow.provider
+        : activityNow.kind === "unavailable"
+          ? preferences.auto_provider
+          : "yellowmoon";
     return mockEstimates(appleState(), provider);
   }
 
@@ -2448,7 +3420,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   function syncDefaultLook(): void {
-    looks = looks.map((l) => ({ ...l, is_default: l.id === preferences.default_look }));
+    looks = looks.map((l) => ({
+      ...l,
+      is_default: l.id === preferences.default_look,
+    }));
   }
 
   function findLook(id: LookId): Look | undefined {
@@ -2459,11 +3434,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   function snapshot(): SessionState {
     if (photos.length === 0) {
-      return { folder_name: null, photos: [], current_index: null, picked: [], default_export_folder: null };
+      return {
+        folder_name: null,
+        photos: [],
+        current_index: null,
+        picked: [],
+        default_export_folder: null,
+      };
     }
     return {
       folder_name: options.folderName,
-      photos: photos.map((p) => ({ ...p.summary, apple_pending: applePending(p) })),
+      photos: photos.map((p) => ({
+        ...p.summary,
+        apple_pending: applePending(p),
+      })),
       current_index: current,
       picked: photos.filter((p) => p.summary.picked).map((p) => p.summary.id),
       default_export_folder: `${folderPath()} export`,
@@ -2485,10 +3469,19 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * A photo of the fixture folder: the scene for its place in the folder, under `name` when the file has one of its own. Past the
    * twelve fixtures the scenes repeat under new names, so every file name is its own.
    */
-  function makePhoto(index: number, id: PhotoId, name?: string, picked = false): PhotoRecord {
+  function makePhoto(
+    index: number,
+    id: PhotoId,
+    name?: string,
+    picked = false,
+  ): PhotoRecord {
     const fixture = SCENES[index % SCENES.length] as Scene;
     const scene: Scene =
-      name !== undefined ? { ...fixture, name } : index < SCENES.length ? fixture : { ...fixture, name: `DSC${String(4201 + index).padStart(5, "0")}` };
+      name !== undefined
+        ? { ...fixture, name }
+        : index < SCENES.length
+          ? fixture
+          : { ...fixture, name: `DSC${String(4201 + index).padStart(5, "0")}` };
     const summary: PhotoSummary = {
       id,
       file_name: `${scene.name}.ARW`,
@@ -2504,7 +3497,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       iso: 400,
       shutter_s: 1 / 125,
       aperture_f: 2.8,
-      captured_at: new Date(FIRST_CAPTURE + index * CAPTURE_STEP_MS).toISOString().slice(0, 19),
+      captured_at: new Date(FIRST_CAPTURE + index * CAPTURE_STEP_MS)
+        .toISOString()
+        .slice(0, 19),
       width_px: 8640,
       height_px: 5760,
       status: { kind: "waiting" },
@@ -2512,13 +3507,24 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       reduced: false,
       apple_pending: false,
     };
-    const initial: SettingsPatch = options.initialSettings[`${scene.name}.ARW`] ?? options.initialSettings[scene.name] ?? {};
-    const override = options.photoOverrides[`${scene.name}.ARW`] ?? options.photoOverrides[scene.name];
-    if (override) Object.assign(summary, { ...override, camera: { ...summary.camera, ...override.camera } });
+    const initial: SettingsPatch =
+      options.initialSettings[`${scene.name}.ARW`] ??
+      options.initialSettings[scene.name] ??
+      {};
+    const override =
+      options.photoOverrides[`${scene.name}.ARW`] ??
+      options.photoOverrides[scene.name];
+    if (override)
+      Object.assign(summary, {
+        ...override,
+        camera: { ...summary.camera, ...override.camera },
+      });
     return {
       scene,
       summary,
-      settings: clampSettings(applyPatch(defaultSettings(preferences.default_look), initial)),
+      settings: clampSettings(
+        applyPatch(defaultSettings(preferences.default_look), initial),
+      ),
       phase: 0,
       skipReason: skipReasonFor(scene),
     };
@@ -2526,7 +3532,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   function openFixtureSession(): void {
     const pickedSet = new Set(options.picked);
-    photos = Array.from({ length: Math.max(1, Math.floor(options.photoCount)) }, (_, index) => makePhoto(index, index + 1, undefined, pickedSet.has(index)));
+    photos = Array.from(
+      { length: Math.max(1, Math.floor(options.photoCount)) },
+      (_, index) =>
+        makePhoto(index, index + 1, undefined, pickedSet.has(index)),
+    );
     current = clamp(options.current, 0, photos.length - 1);
     highestId = photos.length;
     removal = null;
@@ -2536,8 +3546,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** The file names of the folder the session came from, as the folder itself would list them. */
   function folderFileNames(): string[] {
-    return Array.from({ length: Math.max(1, Math.floor(options.photoCount)) }, (_, index) =>
-      index < SCENES.length ? (SCENES[index] as Scene).name : `DSC${String(4201 + index).padStart(5, "0")}`,
+    return Array.from(
+      { length: Math.max(1, Math.floor(options.photoCount)) },
+      (_, index) =>
+        index < SCENES.length
+          ? (SCENES[index] as Scene).name
+          : `DSC${String(4201 + index).padStart(5, "0")}`,
     );
   }
 
@@ -2563,7 +3577,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     }
     fresh.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
     const before = photos.length;
-    for (const name of fresh) photos.push(makePhoto(photos.length, ++highestId, name));
+    for (const name of fresh)
+      photos.push(makePhoto(photos.length, ++highestId, name));
     if (fresh.length > 0) {
       albumEdited();
       // Only the new photos are left to develop; the others keep what they have.
@@ -2578,7 +3593,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * so it becomes skipped, with an event, as the core does (`Session::raw_image`, `docs/26` P1-4). True when it did.
    */
   function vanishIfGone(rec: PhotoRecord): boolean {
-    if (rec.phase < 3 || rec.skipReason || !options.vanish.includes(rec.scene.name)) return false;
+    if (
+      rec.phase < 3 ||
+      rec.skipReason ||
+      !options.vanish.includes(rec.scene.name)
+    )
+      return false;
     rec.skipReason = FILE_GONE_MESSAGE;
     setStatus(rec, { kind: "skipped", reason: FILE_GONE_MESSAGE });
     progress(rec, "decode", true, FILE_GONE_MESSAGE);
@@ -2589,7 +3609,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     rec.summary.status = status;
   }
 
-  function progress(rec: PhotoRecord, stage: PhotoStage, done: boolean, error: string | null = null): void {
+  function progress(
+    rec: PhotoRecord,
+    stage: PhotoStage,
+    done: boolean,
+    error: string | null = null,
+  ): void {
     emit("photo_progress", { id: rec.summary.id, stage, done, error });
   }
 
@@ -2623,7 +3648,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** How a photo differs from Automatic (its exposure and white balance), with or without its colour warp. */
   function adjustmentOf(rec: PhotoRecord, warp: boolean): Adjustment {
     // Against the rule's values, so Apple Auto's answer shows in the picture as the change it is.
-    const { values } = resolveSettings(rec.summary.id, rec.settings, estimates());
+    const { values } = resolveSettings(
+      rec.summary.id,
+      rec.settings,
+      estimates(),
+    );
     return {
       ev: values.input.exposure_ev,
       autoEv: MOCK_ESTIMATES.input.exposure_ev,
@@ -2636,8 +3665,16 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   /** The photo as it is developed now: adjusted by what differs from Automatic, moved by its colour warp, then through its look. */
-  function developed(rec: PhotoRecord, lookId: LookId = outputOf(rec.settings).look, intensity = outputOf(rec.settings).look_intensity): Scene {
-    return developScene(throughFilms(rec), { slug: lookSlug(lookId), intensity }, adjustmentOf(rec, true));
+  function developed(
+    rec: PhotoRecord,
+    lookId: LookId = outputOf(rec.settings).look,
+    intensity = outputOf(rec.settings).look_intensity,
+  ): Scene {
+    return developScene(
+      throughFilms(rec),
+      { slug: lookSlug(lookId), intensity },
+      adjustmentOf(rec, true),
+    );
   }
 
   /** What a Film node does in the mock: its stock's flat-shape grading at its Strength. */
@@ -2664,20 +3701,39 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** What a node that is not Main does to a scene in the mock: a Film node, a Colour Uniform node, a Face Refinement node, a Blur node or a Relight node (nothing: the mock draws no blur and no light yet) or a corrector. */
   function lookOf(item: CardItem): NodeLook | null {
-    return item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item.kind === "face_refinement" || item.kind === "blur" || item.kind === "relight" ? null : item;
+    return item.kind === "film"
+      ? filmLook(item)
+      : item.kind === "color_uniform"
+        ? uniformLook(item)
+        : item.kind === "face_refinement" ||
+            item.kind === "blur" ||
+            item.kind === "relight"
+          ? null
+          : item;
   }
 
   /** The photo's scene through every live Film node (the mock draws their stocks flat). */
-  function throughFilms(rec: PhotoRecord, settings: DevelopSettings = rec.settings): Scene {
+  function throughFilms(
+    rec: PhotoRecord,
+    settings: DevelopSettings = rec.settings,
+  ): Scene {
     // A graph with a mixer the Output needs is drawn by walking it (`fixtures/mixers.ts`): Main's own grade is the frame's adjustment, the other
     // correctors and the Film nodes grade the scene where they are.
     if (hasMixers(settings)) {
-      return sceneAt(settings, rec.scene, outputFeeder(settings), (item, scene) => {
-        const look = item.id === MAIN_ID ? null : lookOf(item);
-        return look ? adjustForNode(scene, look) : scene;
-      });
+      return sceneAt(
+        settings,
+        rec.scene,
+        outputFeeder(settings),
+        (item, scene) => {
+          const look = item.id === MAIN_ID ? null : lookOf(item);
+          return look ? adjustForNode(scene, look) : scene;
+        },
+      );
     }
-    return sceneThroughUniforms(sceneThroughFilms(rec.scene, settings), settings);
+    return sceneThroughUniforms(
+      sceneThroughFilms(rec.scene, settings),
+      settings,
+    );
   }
 
   /** The photo's colours where the colour warp takes them: adjusted, not yet warped, not yet through the look (`docs/02` C9b). */
@@ -2696,7 +3752,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     thumbnailUrls.set(id, url);
     lostThumbnails.delete(id);
     // `?mockThumbnailBudget`: the photos used least recently (the map is in order of use) lose theirs, this one never.
-    while (options.thumbnailBudget > 0 && thumbnailUrls.size > options.thumbnailBudget) {
+    while (
+      options.thumbnailBudget > 0 &&
+      thumbnailUrls.size > options.thumbnailBudget
+    ) {
       const oldest = thumbnailUrls.keys().next().value;
       if (oldest === undefined || oldest === id) break;
       thumbnailUrls.delete(oldest);
@@ -2730,10 +3789,26 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     while (typeof at === "number" && !seen.has(at)) {
       seen.add(at);
       const item = nodeOf(settings, at);
-      if (!item || (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "color_uniform" && item.kind !== "blur" && item.kind !== "relight")) break;
+      if (
+        !item ||
+        (item.kind !== "corrector" &&
+          item.kind !== "film" &&
+          item.kind !== "color_uniform" &&
+          item.kind !== "blur" &&
+          item.kind !== "relight")
+      )
+        break;
       // A Blur or a Relight node is passed through: the mock draws neither, and the nodes before it still count.
-      if (item.kind !== "blur" && item.kind !== "relight") chain.unshift(item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item);
-      at = linkInto(settings.nodes.links, { node: at, port: "picture" })?.from.node;
+      if (item.kind !== "blur" && item.kind !== "relight")
+        chain.unshift(
+          item.kind === "film"
+            ? filmLook(item)
+            : item.kind === "color_uniform"
+              ? uniformLook(item)
+              : item,
+        );
+      at = linkInto(settings.nodes.links, { node: at, port: "picture" })?.from
+        .node;
     }
     return chain;
   }
@@ -2744,13 +3819,26 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * core's words.
    */
   /** The node `inner` of the Reference Grade container `at`, or the core's sentence for a path that names nothing (`PhotoSource::plan_node`). */
-  function innerNode(rec: PhotoRecord, at: NodeId | undefined, inner: number): NodeItem {
-    const item = typeof at === "number" ? containerOf(rec.settings, at)?.graph?.items.find((i) => i.id === inner) : undefined;
+  function innerNode(
+    rec: PhotoRecord,
+    at: NodeId | undefined,
+    inner: number,
+  ): NodeItem {
+    const item =
+      typeof at === "number"
+        ? containerOf(rec.settings, at)?.graph?.items.find(
+            (i) => i.id === inner,
+          )
+        : undefined;
     if (!item) fail("render", "That node is not inside this Reference Grade.");
     return item as NodeItem;
   }
 
-  function signalNode(rec: PhotoRecord, at: NodeId | undefined, inner?: number): number | null {
+  function signalNode(
+    rec: PhotoRecord,
+    at: NodeId | undefined,
+    inner?: number,
+  ): number | null {
     // A node inside a Reference Grade (`docs/35` §3.3, AG-05b) is read as the core reads one: by its path, and a path that names nothing is refused. The mock
     // renders no inner picture (decision 33), so the signal is the photo's own at Main.
     if (inner !== undefined) {
@@ -2758,9 +3846,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       return null;
     }
     if (at === undefined || at === "input" || at === MAIN_ID) return null;
-    if (at === "output") fail("render", "The output has no picture to read here.");
+    if (at === "output")
+      fail("render", "The output has no picture to read here.");
     const kind = nodeOf(rec.settings, at)?.kind;
-    if (kind !== "corrector" && kind !== "color_uniform" && kind !== "parallel" && kind !== "layer" && kind !== "splitter" && kind !== "combiner") fail("render", `This photo has no node ${at}.`);
+    if (
+      kind !== "corrector" &&
+      kind !== "color_uniform" &&
+      kind !== "parallel" &&
+      kind !== "layer" &&
+      kind !== "splitter" &&
+      kind !== "combiner"
+    )
+      fail("render", `This photo has no node ${at}.`);
     return at;
   }
 
@@ -2768,10 +3865,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
    * The scene a panel reads at a numbered node `node` (never Main): at a corrector as `signalScene` says; at a mixer, a Splitter or a
    * Combiner the picture after the node, whatever the tap (for a Splitter its input picture, `docs/25` §5.7).
    */
-  function signalSceneAt(rec: PhotoRecord, node: number, stage: "curve" | "warp" | "input"): Scene {
+  function signalSceneAt(
+    rec: PhotoRecord,
+    node: number,
+    stage: "curve" | "warp" | "input",
+  ): Scene {
     const adjustment = adjustmentOf(rec, false);
     const nodeKind = nodeOf(rec.settings, node)?.kind;
-    if (nodeKind === "corrector" || nodeKind === "color_uniform") return signalScene(rec.scene, adjustment, pictureChain(rec.settings, node), stage);
+    if (nodeKind === "corrector" || nodeKind === "color_uniform")
+      return signalScene(
+        rec.scene,
+        adjustment,
+        pictureChain(rec.settings, node),
+        stage,
+      );
     const input = adjustScene(rec.scene, { ...adjustment, warp: undefined });
     const scene = sceneAfter(rec.settings, input, node, (item, scene) => {
       const look = lookOf(item);
@@ -2791,8 +3898,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const { settings } = rec;
     const input = adjustmentOf(rec, false);
     const output = outputOf(settings);
-    const look = { slug: lookSlug(output.look), intensity: output.look_intensity };
-    const told = nodeThumbs.get(id) ?? new Map<number, { key: string; url: string }>();
+    const look = {
+      slug: lookSlug(output.look),
+      intensity: output.look_intensity,
+    };
+    const told =
+      nodeThumbs.get(id) ?? new Map<number, { key: string; url: string }>();
     const changed: NodeThumbnail[] = [];
     const nodes = cardStates(settings);
     const mixed = settings.nodes.items.some(isGlyphItem);
@@ -2801,15 +3912,30 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       if (isGlyphItem(nodeOf(settings, node))) continue;
       const chain = pictureChain(settings, node);
       const key = mixed
-        ? JSON.stringify([input, look, node, settings.nodes.items.map((item) => ({ ...item, pos: null })), settings.nodes.links])
-        : JSON.stringify([input, look, chain.map((n) => [n.bypass, n.trim, n.grade, n.key])]);
+        ? JSON.stringify([
+            input,
+            look,
+            node,
+            settings.nodes.items.map((item) => ({ ...item, pos: null })),
+            settings.nodes.links,
+          ])
+        : JSON.stringify([
+            input,
+            look,
+            chain.map((n) => [n.bypass, n.trim, n.grade, n.key]),
+          ]);
       if (told.get(node)?.key === key) continue;
       const scene = mixed
         ? developScene(
-            sceneAt(settings, adjustScene(rec.scene, { ...input, warp: undefined }), { node, port: "picture" }, (item, s) => {
-              const look = lookOf(item);
-              return look ? adjustForNode(s, look) : s;
-            }),
+            sceneAt(
+              settings,
+              adjustScene(rec.scene, { ...input, warp: undefined }),
+              { node, port: "picture" },
+              (item, s) => {
+                const look = lookOf(item);
+                return look ? adjustForNode(s, look) : s;
+              },
+            ),
             look,
             null,
           )
@@ -2819,9 +3945,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       changed.push({ node, url });
     }
     // A node that was taken out has no picture any more.
-    for (const node of [...told.keys()]) if (!nodes.has(node)) told.delete(node);
+    for (const node of [...told.keys()])
+      if (!nodes.has(node)) told.delete(node);
     nodeThumbs.set(id, told);
-    if (changed.length > 0) emit("node_thumbnails_ready", { photo_id: id, thumbnails: changed });
+    if (changed.length > 0)
+      emit("node_thumbnails_ready", { photo_id: id, thumbnails: changed });
   }
 
   /** Forgets what the page was told about the node thumbnails of these photos (they left the filmstrip, or the session closed). */
@@ -2851,7 +3979,14 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   function applyDevelopProgress(): void {
     photos.forEach((rec, i) => {
-      const target = developProgress >= i + 1 ? 3 : developProgress >= i + DECODE_SHARE ? 2 : developProgress >= i ? 1 : 0;
+      const target =
+        developProgress >= i + 1
+          ? 3
+          : developProgress >= i + DECODE_SHARE
+            ? 2
+            : developProgress >= i
+              ? 1
+              : 0;
       while (rec.phase < target) enterPhase(rec, (rec.phase + 1) as 1 | 2 | 3);
     });
   }
@@ -2894,7 +4029,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (!here) return null;
     if (!doomed.has(here.summary.id)) return here.summary.id;
     const stays = (rec: PhotoRecord): boolean => !doomed.has(rec.summary.id);
-    return (photos.slice(current + 1).find(stays) ?? photos.slice(0, current).reverse().find(stays))?.summary.id ?? null;
+    return (
+      (
+        photos.slice(current + 1).find(stays) ??
+        photos.slice(0, current).reverse().find(stays)
+      )?.summary.id ?? null
+    );
   }
 
   /** The viewport shows the photo now current from the start: Fit, the camera view off. */
@@ -2910,8 +4050,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** `remove_photos`: the photos leave the filmstrip, their settings go with them, and the last removal is kept for Undo. */
   function removeNow(ids: readonly PhotoId[]): SessionChange {
     const doomed = new Set(ids);
-    const taken = photos.map((rec, place) => ({ rec, place })).filter(({ rec }) => doomed.has(rec.summary.id));
-    if (taken.length === 0) return { photo_ids: [], already_open: 0, session: snapshot() };
+    const taken = photos
+      .map((rec, place) => ({ rec, place }))
+      .filter(({ rec }) => doomed.has(rec.summary.id));
+    if (taken.length === 0)
+      return { photo_ids: [], already_open: 0, session: snapshot() };
     albumEdited();
     const left = new Set(taken.map(({ rec }) => rec.summary.id));
     const wasCurrent = photos[current]?.summary.id ?? null;
@@ -2926,7 +4069,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       lostThumbnails.delete(id);
     }
     forgetNodeThumbnails(left);
-    current = Math.max(0, photos.findIndex((rec) => rec.summary.id === successor));
+    current = Math.max(
+      0,
+      photos.findIndex((rec) => rec.summary.id === successor),
+    );
     if (photos.length === 0) {
       stopDevelopment();
       developProgress = 0;
@@ -2935,7 +4081,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       resumeDevelopment();
       if (successor !== wasCurrent) showCurrent();
     }
-    return { photo_ids: taken.map(({ rec }) => rec.summary.id), already_open: 0, session: snapshot() };
+    return {
+      photo_ids: taken.map(({ rec }) => rec.summary.id),
+      already_open: 0,
+      session: snapshot(),
+    };
   }
 
   /** `restore_photos`: the photos of the last removal come back where they were, the one on screen on screen again. */
@@ -2966,12 +4116,22 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const ids = restored.map((rec) => rec.summary.id);
     if (restored.length > 0) albumEdited();
     // The photo on screen stays, unless the removal had taken it away and the person has not moved since.
-    current = Math.max(0, photos.findIndex((rec) => rec.summary.id === here));
-    const back = last.wasCurrent !== null && ids.includes(last.wasCurrent) && here === last.successor ? last.wasCurrent : null;
-    if (back !== null) current = photos.findIndex((rec) => rec.summary.id === back);
+    current = Math.max(
+      0,
+      photos.findIndex((rec) => rec.summary.id === here),
+    );
+    const back =
+      last.wasCurrent !== null &&
+      ids.includes(last.wasCurrent) &&
+      here === last.successor
+        ? last.wasCurrent
+        : null;
+    if (back !== null)
+      current = photos.findIndex((rec) => rec.summary.id === back);
     if (photos.length > 0 && restored.length > 0) {
       resumeDevelopment();
-      for (const rec of restored) if (rec.phase === 3 && !rec.skipReason) emitThumbnail(rec);
+      for (const rec of restored)
+        if (rec.phase === 3 && !rec.skipReason) emitThumbnail(rec);
       if (wasEmpty || photos[current]?.summary.id !== here) showCurrent();
     }
     return { photo_ids: ids, already_open: alreadyOpen, session: snapshot() };
@@ -2987,7 +4147,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** A path whose last segment has no dot is taken for a folder. */
   function isFolderPath(path: string): boolean {
-    const last = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+    const last =
+      path
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop() ?? "";
     return last.length > 0 && !last.includes(".");
   }
 
@@ -2998,12 +4162,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   /** The open that is reading files now (`?mockSlowOpen`): `stop` ends it at once. */
-  let openRun: { timer: ReturnType<typeof setInterval>; stop: (cancelled: boolean) => void } | null = null;
+  let openRun: {
+    timer: ReturnType<typeof setInterval>;
+    stop: (cancelled: boolean) => void;
+  } | null = null;
 
   /** `?mockSlowOpen`: reads the files 50 at a time and reports `open_progress`, until the end or `cancelOpen`. Instant without the option. */
   function readSlowly(paths: string[]): Promise<OpenReading> {
     const total = options.slowOpen;
-    const reads = total > 0 && !options.unreadable && paths.some((p) => isArwPath(p) || isFolderPath(p));
+    const reads =
+      total > 0 &&
+      !options.unreadable &&
+      paths.some((p) => isArwPath(p) || isFolderPath(p));
     if (!reads) return Promise.resolve({ done: 0, cancelled: false });
     return new Promise((resolve) => {
       let done = 0;
@@ -3025,23 +4195,45 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** The answer of an open once its files are read: all of them, or the ones read before `cancelOpen` (none when it came first). */
   function openAfterReading(paths: string[], read: OpenReading): SessionState {
     if (!read.cancelled) return openPathsNow(paths);
-    if (read.done === 0) return { ...snapshot(), opened: { added: 0, already_open: 0, cancelled: true } };
+    if (read.done === 0)
+      return {
+        ...snapshot(),
+        opened: { added: 0, already_open: 0, cancelled: true },
+      };
     const state = openPathsNow(paths);
-    return { ...state, opened: { added: 0, already_open: 0, ...state.opened, cancelled: true } };
+    return {
+      ...state,
+      opened: { added: 0, already_open: 0, ...state.opened, cancelled: true },
+    };
   }
 
   function openPathsNow(paths: string[]): SessionState {
     const albumPaths = paths.filter(isAlbumPath);
     if (albumPaths.length > 1) fail("open", "Open one album at a time.");
     if (albumPaths.length === 1) {
-      if (paths.some((path) => !isAlbumPath(path) && (isArwPath(path) || isFolderPath(path)))) {
-        fail("open", "Open an album on its own, or open photos. Yellowmoon can't open both in one go.");
+      if (
+        paths.some(
+          (path) =>
+            !isAlbumPath(path) && (isArwPath(path) || isFolderPath(path)),
+        )
+      ) {
+        fail(
+          "open",
+          "Open an album on its own, or open photos. Yellowmoon can't open both in one go.",
+        );
       }
       return openAlbumNow(albumPaths[0] as string);
     }
     // The core's sentence for a folder it could not list, when no file came with it (`docs/26` H-02).
-    if (options.unreadable && !paths.some(isArwPath) && paths.some(isFolderPath)) {
-      fail("open", `${UNREADABLE_PREFIX}${options.unreadable}. Check that it is still there and that you may open it, then try again.`);
+    if (
+      options.unreadable &&
+      !paths.some(isArwPath) &&
+      paths.some(isFolderPath)
+    ) {
+      fail(
+        "open",
+        `${UNREADABLE_PREFIX}${options.unreadable}. Check that it is still there and that you may open it, then try again.`,
+      );
     }
     const hasPhotos = paths.some((p) => isArwPath(p) || isFolderPath(p));
     // Non-ARW files are ignored. Any ARW file or folder opens the whole fixture folder when nothing is open; in an open session
@@ -3069,7 +4261,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   /** Like `run`, for a command that finishes later (a simulated import). */
-  async function runAsync<T>(command: keyof Api, fn: () => Promise<T>): Promise<T> {
+  async function runAsync<T>(
+    command: keyof Api,
+    fn: () => Promise<T>,
+  ): Promise<T> {
     await Promise.resolve();
     const failure = failures.get(command);
     if (failure) {
@@ -3099,7 +4294,13 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (refusal) fail("render", refusal);
     let next = applyPatch(rec.settings, patch);
     const pick = patch.nodes?.[INPUT_ID]?.white_pick;
-    if (pick) next = applyPatch(next, inputPatch({ white_balance: { kind: "manual", ...whiteFromPick(rec.scene, pick) } }));
+    if (pick)
+      next = applyPatch(
+        next,
+        inputPatch({
+          white_balance: { kind: "manual", ...whiteFromPick(rec.scene, pick) },
+        }),
+      );
     const settings = clampSettings(next);
     const invalid = validateGraph(settings);
     if (invalid) fail("render", invalid);
@@ -3142,7 +4343,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     }
   }
 
-  function exportFiles(job: ExportJob): { files: string[]; skips: boolean[]; errors: Array<string | null>; stopAt: number | null } {
+  function exportFiles(job: ExportJob): {
+    files: string[];
+    skips: boolean[];
+    errors: Array<string | null>;
+    stopAt: number | null;
+  } {
     const recs = targets(job.scope);
     const ext = FILE_EXTENSION[job.options.format];
     const existing = new Set(options.existingExports);
@@ -3151,7 +4357,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const skips: boolean[] = [];
     const errors: Array<string | null> = [];
     let stopAt: number | null = null;
-    const folder = (job.options.destination ?? `${folderPath()} export`).split("/").filter(Boolean).pop() ?? "The folder";
+    const folder =
+      (job.options.destination ?? `${folderPath()} export`)
+        .split("/")
+        .filter(Boolean)
+        .pop() ?? "The folder";
     recs.forEach((rec, i) => {
       let name = `${sanitizeStem(
         expandNameTemplate(job.options.name_template, {
@@ -3165,14 +4375,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       let skip = false;
       if (taken.has(name)) {
         if (job.options.if_exists === "skip") skip = true;
-        else if (job.options.if_exists === "keep_both") name = numbered(name, taken);
+        else if (job.options.if_exists === "keep_both")
+          name = numbered(name, taken);
       }
       taken.add(name);
       files.push(name);
       skips.push(skip);
       // A file that is gone when its turn comes fails that photo only, and the export goes on.
-      const failure = options.exportFailures[rec.scene.name] ?? (vanishIfGone(rec) ? FILE_GONE_MESSAGE : null);
-      const sentence = failure === null ? null : destinationSentence(failure, folder);
+      const failure =
+        options.exportFailures[rec.scene.name] ??
+        (vanishIfGone(rec) ? FILE_GONE_MESSAGE : null);
+      const sentence =
+        failure === null ? null : destinationSentence(failure, folder);
       if (sentence !== null && stopAt === null) stopAt = i;
       errors.push(sentence ?? failure);
     });
@@ -3181,14 +4395,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** A DNG of the job is close to, not the same as, the picture: a photo has a look with its own display rendering (at an intensity above 0). */
   function dngApproximate(job: ExportJob): boolean {
-    return targets(job.scope).some((rec) => outputOf(rec.settings).look_intensity > 0 && findLook(outputOf(rec.settings).look)?.input === "logc3_to_rec709");
+    return targets(job.scope).some(
+      (rec) =>
+        outputOf(rec.settings).look_intensity > 0 &&
+        findLook(outputOf(rec.settings).look)?.input === "logc3_to_rec709",
+    );
   }
 
   /** Photos of a job with adjustments beyond their look: what a command line can't carry. */
   function adjustedPhotos(job: ExportJob): number {
-    const plain = (s: DevelopSettings): string => JSON.stringify(withoutLook(s));
+    const plain = (s: DevelopSettings): string =>
+      JSON.stringify(withoutLook(s));
     const base = plain(defaultSettings());
-    return targets(job.scope).filter((rec) => plain(rec.settings) !== base).length;
+    return targets(job.scope).filter((rec) => plain(rec.settings) !== base)
+      .length;
   }
 
   function emitExportProgress(run: ExportRun): void {
@@ -3203,7 +4423,16 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       const skipped = !error && run.skips[i] === true;
       if (error && run.stopAt === i) {
         // A failure of the destination ends the job: this is its last event, and the files after it are not tried.
-        emit("export_progress", { job_id: run.id, file: run.files[i] ?? "", done: i + 1, total, file_percent: null, error, skipped: false, stopped: true });
+        emit("export_progress", {
+          job_id: run.id,
+          file: run.files[i] ?? "",
+          done: i + 1,
+          total,
+          file_percent: null,
+          error,
+          skipped: false,
+          stopped: true,
+        });
         run.progress = total;
         run.reported = total;
         stopExport(run);
@@ -3211,7 +4440,16 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return;
       }
       if (error || skipped) {
-        emit("export_progress", { job_id: run.id, file: run.files[i] ?? "", done: i + 1, total, file_percent: 100, error, skipped, stopped: false });
+        emit("export_progress", {
+          job_id: run.id,
+          file: run.files[i] ?? "",
+          done: i + 1,
+          total,
+          file_percent: 100,
+          error,
+          skipped,
+          stopped: false,
+        });
       }
     }
     emit("export_progress", {
@@ -3229,7 +4467,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** Whether any export still has files to write. */
   function exportsBusy(): boolean {
-    return [...exportRuns.values()].some((run) => run.progress < run.files.length);
+    return [...exportRuns.values()].some(
+      (run) => run.progress < run.files.length,
+    );
   }
 
   /** Sends `export_busy` when the queue goes busy or quiet, as the core does. */
@@ -3249,19 +4489,31 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const o = job.options;
     const recs = targets(job.scope);
     const first = recs[0];
-    const look = lookSlug(first ? outputOf(first.settings).look : preferences.default_look);
+    const look = lookSlug(
+      first ? outputOf(first.settings).look : preferences.default_look,
+    );
     const flags = [`--look ${look}`, `--format ${o.format}`];
     if (o.format === "jpeg") flags.push(`--quality ${o.jpeg_quality}`);
-    if (o.format === "tiff" || o.format === "png") flags.push(`--bits ${o.bit_depth}`);
+    if (o.format === "tiff" || o.format === "png")
+      flags.push(`--bits ${o.bit_depth}`);
     // ZIP is the default (docs/09), so the command only names another compression.
-    if (o.format === "tiff" && o.tiff_compression !== "zip") flags.push(`--compression ${o.tiff_compression}`);
-    if (o.format !== "dng") flags.push(`--colour-space ${o.color_space === "display_p3" ? "p3" : o.color_space}`);
-    if (o.format !== "dng" && o.size.kind === "long_edge") flags.push(`--long-edge ${o.size.px}`);
-    if (o.name_template !== "{name}_{look}") flags.push(`--name "${o.name_template}"`);
+    if (o.format === "tiff" && o.tiff_compression !== "zip")
+      flags.push(`--compression ${o.tiff_compression}`);
+    if (o.format !== "dng")
+      flags.push(
+        `--colour-space ${o.color_space === "display_p3" ? "p3" : o.color_space}`,
+      );
+    if (o.format !== "dng" && o.size.kind === "long_edge")
+      flags.push(`--long-edge ${o.size.px}`);
+    if (o.name_template !== "{name}_{look}")
+      flags.push(`--name "${o.name_template}"`);
     if (o.if_exists === "skip") flags.push("--skip-existing");
     if (o.if_exists === "replace") flags.push("--overwrite");
     flags.push(`--out "${o.destination ?? `${folderPath()} export`}"`);
-    const inputs = job.scope === "all" ? folderPath() : recs.map((r) => r.summary.file_name).join(" ");
+    const inputs =
+      job.scope === "all"
+        ? folderPath()
+        : recs.map((r) => r.summary.file_name).join(" ");
     return `ym render ${inputs} \\\n  ${flags.join(" \\\n  ")}`;
   }
 
@@ -3274,12 +4526,22 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       return {
         path,
         name,
-        source: /\.zip$/i.test(name) ? "zip" : /\.(cube|alf4c?|aml)$/i.test(name) ? "file" : "folder",
+        source: /\.zip$/i.test(name)
+          ? "zip"
+          : /\.(cube|alf4c?|aml)$/i.test(name)
+            ? "file"
+            : "folder",
         size_bytes: null,
         recognition: { kind: "missing", reason: MISSING_SOURCE },
       };
     }
-    return { path, name, source: fixture.source, size_bytes: fixture.size_bytes, recognition: clone(fixture.recognition) };
+    return {
+      path,
+      name,
+      source: fixture.source,
+      size_bytes: fixture.size_bytes,
+      recognition: clone(fixture.recognition),
+    };
   }
 
   /** The simulated copy of `total` files, about three seconds at speed 1 (the mockup's import). */
@@ -3294,7 +4556,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         resolve,
         complete: () => {
           importRun.done = total;
-          emit("looks_import_progress", { path, done: total, total, file: `${total}.cube` });
+          emit("looks_import_progress", {
+            path,
+            done: total,
+            total,
+            file: `${total}.cube`,
+          });
           finish();
         },
       };
@@ -3306,18 +4573,29 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       };
       importRuns.add(importRun);
       importRun.timer = setInterval(() => {
-        importRun.done = Math.min(total, options.importHoldAt, importRun.done + step);
-        emit("looks_import_progress", { path, done: importRun.done, total, file: `${importRun.done}.cube` });
+        importRun.done = Math.min(
+          total,
+          options.importHoldAt,
+          importRun.done + step,
+        );
+        emit("looks_import_progress", {
+          path,
+          done: importRun.done,
+          total,
+          file: `${importRun.done}.cube`,
+        });
         if (importRun.done >= total) finish();
         // Held: the copy waits where it is until `flush()`.
-        else if (importRun.done >= options.importHoldAt && importRun.timer !== null) {
+        else if (
+          importRun.done >= options.importHoldAt &&
+          importRun.timer !== null
+        ) {
           clearInterval(importRun.timer);
           importRun.timer = null;
         }
       }, 100 / options.speed);
     });
   }
-
 
   // --- Presets and albums (`docs/30`, `docs/31`) ----------------------------------------------
 
@@ -3330,7 +4608,13 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   const albums = new Map<string, MockAlbum>();
 
   interface MockAlbum {
-    photos: Array<{ index: number; name: string; settings: DevelopSettings; picked: boolean; absolute: string }>;
+    photos: Array<{
+      index: number;
+      name: string;
+      settings: DevelopSettings;
+      picked: boolean;
+      absolute: string;
+    }>;
     current: number;
   }
 
@@ -3342,8 +4626,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** A short stand-in for the first 12 hex digits of the file's SHA-256: it changes when the preset is written again. */
   function revisionOf(preset: StoredPreset): string {
     let h = 2166136261;
-    for (const c of `${preset.version}|${JSON.stringify(preset)}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
-    return `${h.toString(16).padStart(8, "0")}${preset.version.toString(16).padStart(4, "0")}`.slice(0, 12);
+    for (const c of `${preset.version}|${JSON.stringify(preset)}`)
+      h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+    return `${h.toString(16).padStart(8, "0")}${preset.version.toString(16).padStart(4, "0")}`.slice(
+      0,
+      12,
+    );
   }
 
   function lookUsableFor(preset: StoredPreset): boolean {
@@ -3358,7 +4646,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       groups: [...preset.groups],
       look: preset.look ? { ...preset.look } : null,
       look_missing: !lookUsableFor(preset),
-      matches: rec !== null && rec.phase === 3 && !rec.skipReason && presetMatches(preset, rec.settings, lookUsableFor(preset)),
+      matches:
+        rec !== null &&
+        rec.phase === 3 &&
+        !rec.skipReason &&
+        presetMatches(preset, rec.settings, lookUsableFor(preset)),
       revision: revisionOf(preset),
     };
   }
@@ -3366,19 +4658,32 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   function checkPresetName(name: string): string {
     const trimmed = name.trim();
     if (trimmed === "") fail("presets", "Give the preset a name.");
-    if ([...trimmed].length > 64) fail("presets", "Use 64 characters or fewer.");
+    if ([...trimmed].length > 64)
+      fail("presets", "Use 64 characters or fewer.");
     return trimmed;
   }
 
   function presetNamed(name: string): StoredPreset {
     const found = presets.get(presetKey(name));
-    if (!found) fail("presets", `There is no preset called ${name}. It may have been removed.`);
+    if (!found)
+      fail(
+        "presets",
+        `There is no preset called ${name}. It may have been removed.`,
+      );
     return found;
   }
 
   function resetPresetsAndAlbums(): void {
     presets = new Map();
-    damagedPresets = options.damagedPresets ? [{ file: "Old.ympreset", reason: "This preset was made by a newer version of Yellowmoon. Update to use it." }] : [];
+    damagedPresets = options.damagedPresets
+      ? [
+          {
+            file: "Old.ympreset",
+            reason:
+              "This preset was made by a newer version of Yellowmoon. Update to use it.",
+          },
+        ]
+      : [];
     for (const recipe of MOCK_PRESET_RECIPES.slice(0, options.presets)) {
       const preset = presetFromRecipe(recipe, lookNameOf);
       presets.set(presetKey(preset.name), preset);
@@ -3388,11 +4693,23 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     for (const name of options.albums) {
       albums.set(`~/Pictures/${name}/${name}.ymalbum`, {
         // `?mockPhotos=N` makes the album N photos long as well (the twelve repeating, named as the folder's are), for a strip that scrolls.
-        photos: Array.from({ length: Math.max(1, Math.floor(options.photoCount)) }, (_, index) => {
-          const scene = SCENES[index % SCENES.length] as Scene;
-          const photoName = index < SCENES.length ? scene.name : `DSC${String(4201 + index).padStart(5, "0")}`;
-          return { index, name: photoName, settings: defaultSettings(NEUTRAL), picked: index === 2 || index === 3 || index === 4, absolute: `~/Pictures/${name}/${photoName}.ARW` };
-        }),
+        photos: Array.from(
+          { length: Math.max(1, Math.floor(options.photoCount)) },
+          (_, index) => {
+            const scene = SCENES[index % SCENES.length] as Scene;
+            const photoName =
+              index < SCENES.length
+                ? scene.name
+                : `DSC${String(4201 + index).padStart(5, "0")}`;
+            return {
+              index,
+              name: photoName,
+              settings: defaultSettings(NEUTRAL),
+              picked: index === 2 || index === 3 || index === 4,
+              absolute: `~/Pictures/${name}/${photoName}.ARW`,
+            };
+          },
+        ),
         current: 3,
       });
     }
@@ -3405,14 +4722,23 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     emitSoon("album_changed", null);
   }
 
-  const albumNameOf = (path: string): string => fileNameOf(path).replace(/\.ymalbum$/i, "");
+  const albumNameOf = (path: string): string =>
+    fileNameOf(path).replace(/\.ymalbum$/i, "");
 
   /** `album_open`: the session is replaced by the album's photos, in order, with their settings and picks; photos it cannot find are failed photos. */
   function openAlbumNow(path: string): SessionState {
     // A browser drop gives a file's name and no folder: the album of that name is the one.
-    const key = albums.has(path) ? path : [...albums.keys()].find((k) => fileNameOf(k).toLowerCase() === fileNameOf(path).toLowerCase());
+    const key = albums.has(path)
+      ? path
+      : [...albums.keys()].find(
+          (k) => fileNameOf(k).toLowerCase() === fileNameOf(path).toLowerCase(),
+        );
     const stored = key === undefined ? undefined : albums.get(key);
-    if (key === undefined || !stored) fail("album", "Yellowmoon couldn't read this file. Check that it is still there, then try again.");
+    if (key === undefined || !stored)
+      fail(
+        "album",
+        "Yellowmoon couldn't read this file. Check that it is still there, then try again.",
+      );
     stopDevelopment();
     for (const timer of thumbTimers.values()) clearTimeout(timer);
     thumbTimers.clear();
@@ -3423,7 +4749,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     photos = stored.photos.map((entry, i) => {
       const rec = makePhoto(entry.index, ++highestId, entry.name, entry.picked);
       rec.settings = clampSettings(clone(entry.settings));
-      if (options.albumMissing.includes(entry.name)) rec.skipReason = `Not found: ${entry.absolute}`;
+      if (options.albumMissing.includes(entry.name))
+        rec.skipReason = `Not found: ${entry.absolute}`;
       void i;
       return rec;
     });
@@ -3439,16 +4766,23 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   /** `album_save`: writes the strip to the album's file, asking where first for Save As and for a session that has no file yet. */
   function saveAlbumNow(asNew: boolean): AlbumSaved | null {
-    if (photos.length === 0) fail("album", "There are no photos to save. Open some photos first.");
+    if (photos.length === 0)
+      fail("album", "There are no photos to save. Open some photos first.");
     let path = album?.path ?? null;
     if (asNew || path === null) {
-      const answer = choices.save.length > 0 ? choices.save.shift() : `${folderPath()}/${options.folderName}.ymalbum`;
+      const answer =
+        choices.save.length > 0
+          ? choices.save.shift()
+          : `${folderPath()}/${options.folderName}.ymalbum`;
       if (answer === undefined || answer === null) return null;
       path = answer.endsWith(".ymalbum") ? answer : `${answer}.ymalbum`;
     }
     albums.set(path, {
       photos: photos.map((rec) => ({
-        index: Math.max(0, SCENES.findIndex((scene) => scene.name === rec.scene.name)),
+        index: Math.max(
+          0,
+          SCENES.findIndex((scene) => scene.name === rec.scene.name),
+        ),
         name: rec.scene.name,
         settings: clone(rec.settings),
         picked: rec.summary.picked,
@@ -3465,13 +4799,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   function presetTile(rec: PhotoRecord, preset: StoredPreset): string {
     const { patch } = patchFor(preset, rec.settings, lookUsableFor(preset));
     const next = clampSettings(applyPatch(rec.settings, patch));
-    return bytesToUrl(Array.from(scenePng(developed({ ...rec, settings: next }))));
+    return bytesToUrl(
+      Array.from(scenePng(developed({ ...rec, settings: next }))),
+    );
   }
 
   function developedPhoto(id: PhotoId): PhotoRecord {
     const rec = photo(id);
-    if (rec.skipReason) fail("open", "This file can't be opened, so there are no settings to save.");
-    if (rec.phase < 3) fail("open", "That photo is still developing. Try again in a moment.");
+    if (rec.skipReason)
+      fail(
+        "open",
+        "This file can't be opened, so there are no settings to save.",
+      );
+    if (rec.phase < 3)
+      fail("open", "That photo is still developing. Try again in a moment.");
     return rec;
   }
 
@@ -3479,14 +4820,23 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const file = fileNameOf(path);
     const name = file.replace(/\.ympreset$/i, "");
     if (!/\.ympreset$/i.test(file) || /bad/i.test(name)) {
-      out.refused.push({ file, reason: "This file isn't a Yellowmoon preset." });
+      out.refused.push({
+        file,
+        reason: "This file isn't a Yellowmoon preset.",
+      });
       return;
     }
     if (/newer|old/i.test(name)) {
-      out.refused.push({ file, reason: "This preset was made by a newer version of Yellowmoon. Update to use it." });
+      out.refused.push({
+        file,
+        reason:
+          "This preset was made by a newer version of Yellowmoon. Update to use it.",
+      });
       return;
     }
-    const recipe = MOCK_PRESET_RECIPES[name.length % MOCK_PRESET_RECIPES.length] as (typeof MOCK_PRESET_RECIPES)[number];
+    const recipe = MOCK_PRESET_RECIPES[
+      name.length % MOCK_PRESET_RECIPES.length
+    ] as (typeof MOCK_PRESET_RECIPES)[number];
     const made = { ...presetFromRecipe({ ...recipe, name }, lookNameOf), name };
     const had = presets.get(presetKey(name));
     if (had && !replace) {
@@ -3544,9 +4894,16 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     removal = null;
     developProgress = 0;
     const stored = options.persistPreferences ? readStored() : null;
-    preferences = stored ? { ...defaultPreferences(options), ...withoutRetired(stored.preferences) } : defaultPreferences(options);
+    preferences = stored
+      ? {
+          ...defaultPreferences(options),
+          ...withoutRetired(stored.preferences),
+        }
+      : defaultPreferences(options);
     // A package id this version does not know (the display LUT packages an earlier mock kept) is ignored, as the core ignores a library's display LUTs.
-    importedPackages = (stored?.importedPackages ?? []).filter((id): id is PackageId => id in PACKAGE_FACTS);
+    importedPackages = (stored?.importedPackages ?? []).filter(
+      (id): id is PackageId => id in PACKAGE_FACTS,
+    );
     userLooks = (stored?.userLooks ?? []).map(withLibraryFields);
     cliLink = stored?.cliLink ?? null;
     sources = defaultSources();
@@ -3636,7 +4993,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return run("openDialog", () => null);
       }
       const queued = choices.open.shift();
-      const paths = queued ?? (kind === "folder" ? [folderPath()] : SCENES.map((s) => `${folderPath()}/${s.name}.ARW`));
+      const paths =
+        queued ??
+        (kind === "folder"
+          ? [folderPath()]
+          : SCENES.map((s) => `${folderPath()}/${s.name}.ARW`));
       const read = await readSlowly(paths);
       return run("openDialog", () => openAfterReading(paths, read));
     },
@@ -3666,20 +5027,21 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         viewport.mode = { kind: "fit" };
         viewport.offset = { x: 0, y: 0 };
         viewport.before = false;
-    viewport.maskView = null;
+        viewport.maskView = null;
         sendFrame();
       }),
     setCurrent: (photoId) =>
       run("setCurrent", () => {
         const index = photos.findIndex((p) => p.summary.id === photoId);
-        if (index < 0) fail("app", "That photo is no longer open. Open it again.");
+        if (index < 0)
+          fail("app", "That photo is no longer open. Open it again.");
         current = index;
         const shown = photos[index];
         if (shown) vanishIfGone(shown);
         viewport.mode = { kind: "fit" };
         viewport.offset = { x: 0, y: 0 };
         viewport.before = false;
-    viewport.maskView = null;
+        viewport.maskView = null;
         emitSoon("render_stats", RENDER_STATS);
         sendFrame();
       }),
@@ -3692,7 +5054,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     restorePhotos: () => run("restorePhotos", restoreNow),
 
     getSettings: (photoId) =>
-      run("getSettings", () => resolveSettings(photoId, photo(photoId).settings, estimates())),
+      run("getSettings", () =>
+        resolveSettings(photoId, photo(photoId).settings, estimates()),
+      ),
     updateSettings: (photoId, patch: SettingsPatch) =>
       run("updateSettings", () => {
         const rec = photo(photoId);
@@ -3706,10 +5070,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     applyLook: (scope, lookId, intensity) =>
       run("applyLook", () => {
         const look = findLook(lookId);
-        if (!look || look.missing) fail("looks", "That look isn't in the library any more. Import it again.");
+        if (!look || look.missing)
+          fail(
+            "looks",
+            "That look isn't in the library any more. Import it again.",
+          );
         albumEdited();
         for (const rec of targets(scope)) {
-          rec.settings = applyPatch(rec.settings, outputPatch({ look: lookId, look_intensity: clamp(intensity, 0, 100) }));
+          rec.settings = applyPatch(
+            rec.settings,
+            outputPatch({
+              look: lookId,
+              look_intensity: clamp(intensity, 0, 100),
+            }),
+          );
           scheduleThumbnail(rec);
         }
         emitSoon("render_stats", RENDER_STATS);
@@ -3722,7 +5096,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         // saturation too while Apple Auto acts on the photo (pending, answered or failed: the Automatic card shows their rows), and
         // otherwise they stay as they are (`docs/19` sections 5 and 10).
         const apple = estimates().apple.state;
-        const appleActs = apple === "pending" || apple === "answered" || apple === "failed";
+        const appleActs =
+          apple === "pending" || apple === "answered" || apple === "failed";
         const input = inputPatch({
           exposure: AUTO,
           light_source: "auto",
@@ -3740,7 +5115,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
               color_balance: { shadows: AUTO, highlights: AUTO },
             })
           : {};
-        rec.settings = clampSettings(applyPatch(rec.settings, foldPatches(input, main)));
+        rec.settings = clampSettings(
+          applyPatch(rec.settings, foldPatches(input, main)),
+        );
         albumEdited();
         emitSoon("render_stats", RENDER_STATS);
         scheduleThumbnail(rec);
@@ -3750,17 +5127,36 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     copySettings: (photoId) =>
       run("copySettings", () => {
         const rec = photo(photoId);
-        if (rec.skipReason) fail("open", "This file can't be opened, so there are no settings to copy.");
-        if (rec.phase < 3) fail("open", "That photo is still developing. Try again in a moment.");
+        if (rec.skipReason)
+          fail(
+            "open",
+            "This file can't be opened, so there are no settings to copy.",
+          );
+        if (rec.phase < 3)
+          fail(
+            "open",
+            "That photo is still developing. Try again in a moment.",
+          );
         return copiedPatch(resolveSettings(photoId, rec.settings, estimates()));
       }),
     ungroupNodes: (photoId, node) =>
       run("ungroupNodes", (): UngroupPlan => {
         const rec = photo(photoId);
-        if (rec.skipReason) fail("open", "This file can't be opened, so there is nothing to ungroup.");
-        if (rec.phase < 3) fail("open", "That photo is still developing. Try again in a moment.");
+        if (rec.skipReason)
+          fail(
+            "open",
+            "This file can't be opened, so there is nothing to ungroup.",
+          );
+        if (rec.phase < 3)
+          fail(
+            "open",
+            "That photo is still developing. Try again in a moment.",
+          );
         try {
-          const { settings: _after, ...plan } = ungroupContainer(rec.settings, node);
+          const { settings: _after, ...plan } = ungroupContainer(
+            rec.settings,
+            node,
+          );
           return plan;
         } catch (e) {
           return fail("render", e instanceof Error ? e.message : String(e));
@@ -3771,7 +5167,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const wanted = patch.nodes?.[OUTPUT_ID]?.look;
         if (wanted !== undefined) {
           const look = findLook(wanted);
-          if (!look || look.missing) fail("looks", "That look isn't in the library any more. Import it again.");
+          if (!look || look.missing)
+            fail(
+              "looks",
+              "That look isn't in the library any more. Import it again.",
+            );
         }
         const report: PasteReport = { pasted: [], skipped: [] };
         for (const id of new Set(photoIds)) {
@@ -3784,7 +5184,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           // target's graph (`pastedOnto`).
           const next = patched(rec, pastedOnto(rec.settings, patch));
           const step = diffSettings(rec.settings, next);
-          report.pasted.push({ id, before: step?.before ?? {}, after: step?.after ?? {} });
+          report.pasted.push({
+            id,
+            before: step?.before ?? {},
+            after: step?.after ?? {},
+          });
           if (step) {
             rec.settings = next;
             albumEdited();
@@ -3805,12 +5209,19 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("histogram", (): HistogramData => {
         const rec = photo(photoId);
         const node = signalNode(rec, at, inner);
-        if (node !== null) return sceneHistogram(signalSceneAt(rec, node, "curve"));
+        if (node !== null)
+          return sceneHistogram(signalSceneAt(rec, node, "curve"));
         const { values } = resolveSettings(photoId, rec.settings, estimates());
         // Exposure moves the plot along the tonal scale. Before does not: the core's histogram is always that of the
         // finished picture (docs/02). At the Input it is the Input's picture, which Main's grade does not touch.
-        const shift = (values.input.exposure_ev - MOCK_ESTIMATES.input.exposure_ev) * 0.06;
-        return sceneHistogram(at === "input" ? adjustScene(rec.scene, { ...adjustmentOf(rec, false) }) : developed(rec), shift);
+        const shift =
+          (values.input.exposure_ev - MOCK_ESTIMATES.input.exposure_ev) * 0.06;
+        return sceneHistogram(
+          at === "input"
+            ? adjustScene(rec.scene, { ...adjustmentOf(rec, false) })
+            : developed(rec),
+          shift,
+        );
       }),
 
     chromaScatter: (photoId, at, inner) =>
@@ -3819,20 +5230,30 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const node = signalNode(rec, at, inner);
         // The photo's colours at the warp's input, seeded by the photo so the dots are the same on every run. At another corrector they
         // are the colours after the nodes before it and its own trims and grade (`docs/01`).
-        const scene = node === null ? warpInput(rec) : signalSceneAt(rec, node, "warp");
+        const scene =
+          node === null ? warpInput(rec) : signalSceneAt(rec, node, "warp");
         return { points: sceneScatter(scene, 7919 * photoId + 17) };
       }),
 
     suggestCrop: (photoId, aspect, orientation) =>
       runAsync("suggestCrop", async (): Promise<CropSuggestion> => {
         const rec = photo(photoId);
-        if (rec.phase < 3) fail("open", "This photo is still being developed. Try again in a moment.");
+        if (rec.phase < 3)
+          fail(
+            "open",
+            "This photo is still being developed. Try again in a moment.",
+          );
         // The core renders and analyses the photo's picture first: answer after a moment.
-        await new Promise((resolve) => setTimeout(resolve, 150 / options.speed));
+        await new Promise((resolve) =>
+          setTimeout(resolve, 150 / options.speed),
+        );
         return mockCropSuggestion(rec.summary, aspect, orientation);
       }),
 
-    viewportInfo: () => run("viewportInfo", (): ViewportInfo | null => (options.viewport === null ? null : { backend: options.viewport })),
+    viewportInfo: () =>
+      run("viewportInfo", (): ViewportInfo | null =>
+        options.viewport === null ? null : { backend: options.viewport },
+      ),
     viewportSetRect: (rect) =>
       run("viewportSetRect", () => {
         viewport.rect = rect;
@@ -3847,9 +5268,15 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         // The core draws a frame for every zoom and pan (the mock's own picture does not move).
         if (event.kind !== "pick_white") renderOnCpu();
         if (event.kind === "pan" && viewport.mode.kind !== "fit") {
-          viewport.offset = { x: viewport.offset.x + event.dx, y: viewport.offset.y + event.dy };
+          viewport.offset = {
+            x: viewport.offset.x + event.dx,
+            y: viewport.offset.y + event.dy,
+          };
         } else if (event.kind === "toggle_zoom") {
-          viewport.mode = viewport.mode.kind === "fit" ? { kind: "percent", value: 100 } : { kind: "fit" };
+          viewport.mode =
+            viewport.mode.kind === "fit"
+              ? { kind: "percent", value: 100 }
+              : { kind: "fit" };
           if (viewport.mode.kind === "fit") viewport.offset = { x: 0, y: 0 };
         } else if (event.kind === "pick_white" && rec) {
           // The core finds the spot of the photo under the click (straightening, turns and lens crop included) and sets the pick; a click
@@ -3859,7 +5286,14 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
             rec.settings = clampSettings(
               applyPatch(
                 rec.settings,
-                inputPatch({ white_pick: point, light_source: "auto", white_balance: { kind: "manual", ...whiteFromPick(rec.scene, point) } }),
+                inputPatch({
+                  white_pick: point,
+                  light_source: "auto",
+                  white_balance: {
+                    kind: "manual",
+                    ...whiteFromPick(rec.scene, point),
+                  },
+                }),
               ),
             );
             emitSoon("settings_changed", { photo_id: rec.summary.id });
@@ -3888,7 +5322,11 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         // On the paper around a letterboxed picture there is nothing to read.
         const point = photoPointAt(rec, x, y);
         if (!point) fail("viewport", "That point is outside the photo.");
-        const layer = layerAt(rec.scene, clamp(point[0], 0, 1), clamp(point[1], 0, 1));
+        const layer = layerAt(
+          rec.scene,
+          clamp(point[0], 0, 1),
+          clamp(point[1], 0, 1),
+        );
         const [r, g, b] = hexToRgb(rec.scene[layer]);
         return { r, g, b };
       }),
@@ -3904,8 +5342,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         // The warp's input is after the node's trim and grade; the node's input (`tap` "node_input", a Colour range's Pick colour) is the
         // picture it reads, which Main and the Input take from the photo as adjusted at the Input.
         const stage = tap === "node_input" ? "input" : "warp";
-        const scene = node === null ? warpInput(rec) : signalSceneAt(rec, node, stage);
-        const hex = scene[layerAt(scene, clamp(point[0], 0, 1), clamp(point[1], 0, 1))];
+        const scene =
+          node === null ? warpInput(rec) : signalSceneAt(rec, node, stage);
+        const hex =
+          scene[layerAt(scene, clamp(point[0], 0, 1), clamp(point[1], 0, 1))];
         const [a, b] = hexChroma(hex);
         // `tone` is the mean of the three LogC4 codes of the same colour (`docs/32` §3.11); `radius_px` makes the core read a square mean, and a flat
         // shape's mean is its colour, so the mock reads one point whatever the radius.
@@ -3929,50 +5369,107 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       runAsync("maskFind", async (): Promise<MaskFindResult> => {
         const rec = photo(photoId);
         // The path first, as the core resolves it before it looks for the model.
-        const item = inner === undefined ? nodeOf(rec.settings, node) : innerNode(rec, node, inner);
-        if (!options.maskKinds.includes("object")) fail("mask", "This copy of Yellowmoon has no Object model. Reinstall the app.");
+        const item =
+          inner === undefined
+            ? nodeOf(rec.settings, node)
+            : innerNode(rec, node, inner);
+        if (!options.maskKinds.includes("object"))
+          fail(
+            "mask",
+            "This copy of Yellowmoon has no Object model. Reinstall the app.",
+          );
         const row = masksOf(item)?.items[mask];
-        if (row?.kind !== "object") fail("mask", "That mask is not an Object mask. Select an Object mask and try again.");
-        if (prompt.kind === "point" && row.points.length >= 256) fail("mask", "An Object mask can have up to 256 points.");
+        if (row?.kind !== "object")
+          fail(
+            "mask",
+            "That mask is not an Object mask. Select an Object mask and try again.",
+          );
+        if (prompt.kind === "point" && row.points.length >= 256)
+          fail("mask", "An Object mask can have up to 256 points.");
         // The click waits for the encoder if it is still running, then takes a moment of its own.
         await encoderDone(photoId);
         objectReady.add(photoId);
-        await new Promise((resolve) => setTimeout(resolve, FIND_MS / options.speed));
-        const round = (v: number): number => Math.round(clamp(v, 0, 1) * 10000) / 10000;
+        await new Promise((resolve) =>
+          setTimeout(resolve, FIND_MS / options.speed),
+        );
+        const round = (v: number): number =>
+          Math.round(clamp(v, 0, 1) * 10000) / 10000;
         // The scene's mountain is the far hill; a negative point only takes a part away from what the row has.
-        const onHill = (x: number, y: number): boolean => layerAt(rec.scene, clamp(x, 0, 1), clamp(y, 0, 1)) === "far";
+        const onHill = (x: number, y: number): boolean =>
+          layerAt(rec.scene, clamp(x, 0, 1), clamp(y, 0, 1)) === "far";
         if (options.maskFind === "none") return { kind: "nothing" };
         if (prompt.kind === "point") {
-          const found = prompt.positive ? onHill(prompt.x, prompt.y) : row.points.length > 0 || row.box !== null;
+          const found = prompt.positive
+            ? onHill(prompt.x, prompt.y)
+            : row.points.length > 0 || row.box !== null;
           if (!found) return { kind: "nothing" };
-          return { kind: "found", points: [...row.points, [round(prompt.x), round(prompt.y), prompt.positive]], box: row.box, took_ms: FOUND_MS };
+          return {
+            kind: "found",
+            points: [
+              ...row.points,
+              [round(prompt.x), round(prompt.y), prompt.positive],
+            ],
+            box: row.box,
+            took_ms: FOUND_MS,
+          };
         }
-        const box: [number, number, number, number] = [round(Math.min(prompt.x0, prompt.x1)), round(Math.min(prompt.y0, prompt.y1)), round(Math.max(prompt.x0, prompt.x1)), round(Math.max(prompt.y0, prompt.y1))];
-        if (!onHill((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)) return { kind: "nothing" };
-        return { kind: "found", points: row.points.map((p) => [...p]), box, took_ms: FOUND_MS };
+        const box: [number, number, number, number] = [
+          round(Math.min(prompt.x0, prompt.x1)),
+          round(Math.min(prompt.y0, prompt.y1)),
+          round(Math.max(prompt.x0, prompt.x1)),
+          round(Math.max(prompt.y0, prompt.y1)),
+        ];
+        if (!onHill((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
+          return { kind: "nothing" };
+        return {
+          kind: "found",
+          points: row.points.map((p) => [...p]),
+          box,
+          took_ms: FOUND_MS,
+        };
       }),
 
     sampleDepth: (photoId, x, y) =>
       runAsync("sampleDepth", async (): Promise<DepthFar | null> => {
-        if (!options.maskKinds.includes("depth")) fail("mask", "This copy of Yellowmoon has no Depth model. Reinstall the app.");
-        if (!Number.isFinite(x) || !Number.isFinite(y)) fail("mask", "That click is not on the photo. Click the photo again.");
+        if (!options.maskKinds.includes("depth"))
+          fail(
+            "mask",
+            "This copy of Yellowmoon has no Depth model. Reinstall the app.",
+          );
+        if (!Number.isFinite(x) || !Number.isFinite(y))
+          fail(
+            "mask",
+            "That click is not on the photo. Click the photo again.",
+          );
         const rec = photo(photoId);
         // The click waits for the depth map if it is still being made, then reads the ranks of the scene's areas.
         await depthDone(photoId);
         if (depthFailures.has(photoId)) return null;
         depthReady.add(photoId);
-        return pickDepthLimit(depthRankIn(rec.scene, clamp(x, 0, 1), clamp(y, 0, 1)));
+        return pickDepthLimit(
+          depthRankIn(rec.scene, clamp(x, 0, 1), clamp(y, 0, 1)),
+        );
       }),
     focusPlane: (photoId) =>
       run("focusPlane", (): FocusPlaneResult => {
-        if (!options.maskKinds.includes("depth")) fail("mask", "This copy of Yellowmoon has no Depth model. Reinstall the app.");
+        if (!options.maskKinds.includes("depth"))
+          fail(
+            "mask",
+            "This copy of Yellowmoon has no Depth model. Reinstall the app.",
+          );
         const rec = photo(photoId);
         // Some scenes have a focus point on the near ground (the scenes with a person), the others none (an older body).
-        if (!SCENES_WITH_PEOPLE.has(rec.scene.name)) return { far: null, exact_centre: false, reason: "no_focus_point" };
-        if (depthFailures.has(photoId)) return { far: null, exact_centre: false, reason: "map_failed" };
+        if (!SCENES_WITH_PEOPLE.has(rec.scene.name))
+          return { far: null, exact_centre: false, reason: "no_focus_point" };
+        if (depthFailures.has(photoId))
+          return { far: null, exact_centre: false, reason: "map_failed" };
         const picked = pickDepthLimit(DEPTH_RANKS.near);
         // One scene's focus point is exactly the frame's centre, the value Sony writes when it does not know (the card says to check the result).
-        return { far: picked.far, exact_centre: rec.scene.name === FOCUS_AT_CENTRE_SCENE, reason: null };
+        return {
+          far: picked.far,
+          exact_centre: rec.scene.name === FOCUS_AT_CENTRE_SCENE,
+          reason: null,
+        };
       }),
 
     retryDepth: (photoId) =>
@@ -3987,8 +5484,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     retrySurface: (photoId) =>
       run("retrySurface", (): void => {
         photo(photoId);
-        emitSoon("surface_state", { photo_id: photoId, phase: "finding", message: null });
-        setTimeout(() => emit("surface_state", { photo_id: photoId, phase: "ready", message: null }), DEPTH_MS / options.speed);
+        emitSoon("surface_state", {
+          photo_id: photoId,
+          phase: "finding",
+          message: null,
+        });
+        setTimeout(
+          () =>
+            emit("surface_state", {
+              photo_id: photoId,
+              phase: "ready",
+              message: null,
+            }),
+          DEPTH_MS / options.speed,
+        );
       }),
 
     faceState: (photoId) =>
@@ -4002,9 +5511,13 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("faceCrop", (): string => {
         photo(photoId);
         const state = faceStateOf(photoId);
-        if (state.phase !== "ready") fail("render", "The faces are not found yet. Try again in a moment.");
+        if (state.phase !== "ready")
+          fail("render", "The faces are not found yet. Try again in a moment.");
         if (!state.faces.some((f) => f.number === number)) {
-          fail("render", `This photo has no face ${number}. It has ${state.faces.length}.`);
+          fail(
+            "render",
+            `This photo has no face ${number}. It has ${state.faces.length}.`,
+          );
         }
         const svg =
           `<svg xmlns="http://www.w3.org/2000/svg" width="104" height="104" viewBox="0 0 104 104">` +
@@ -4016,8 +5529,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     referenceChooseFile: (photoId, nodeId) =>
       run("referenceChooseFile", (): ReferenceInfo | null => {
         const rec = photo(photoId);
-        if (!nodeOf(rec.settings, nodeId)) fail("render", `Node ${nodeId} is not in this photo.`);
-        const path = choices.reference.length > 0 ? choices.reference.shift() : "~/Pictures/harbour-dusk.jpg";
+        if (!nodeOf(rec.settings, nodeId))
+          fail("render", `Node ${nodeId} is not in this photo.`);
+        const path =
+          choices.reference.length > 0
+            ? choices.reference.shift()
+            : "~/Pictures/harbour-dusk.jpg";
         if (path === null || path === undefined) return null;
         const outcome = referenceFileOutcome(path);
         if ("error" in outcome) fail("render", outcome.error);
@@ -4036,11 +5553,21 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     referenceChoosePhoto: (photoId, nodeId, otherId, label) =>
       run("referenceChoosePhoto", (): ReferenceInfo => {
         const rec = photo(photoId);
-        if (!nodeOf(rec.settings, nodeId)) fail("render", `Node ${nodeId} is not in this photo.`);
+        if (!nodeOf(rec.settings, nodeId))
+          fail("render", `Node ${nodeId} is not in this photo.`);
         if (otherId === photoId) fail("render", MOCK_REFERENCE_TEXT.samePhoto);
         const other = photo(otherId);
-        if (other.phase < 3 || other.skipReason) fail("render", MOCK_REFERENCE_TEXT.notReady);
-        const info: ReferenceInfo = { photo_id: photoId, node_id: nodeId, label, source: "photo", notes: [], grey: false, thumbnail: referencePicture(other.scene.name) };
+        if (other.phase < 3 || other.skipReason)
+          fail("render", MOCK_REFERENCE_TEXT.notReady);
+        const info: ReferenceInfo = {
+          photo_id: photoId,
+          node_id: nodeId,
+          label,
+          source: "photo",
+          notes: [],
+          grey: false,
+          thumbnail: referencePicture(other.scene.name),
+        };
         references.set(`${photoId}:${nodeId}`, info);
         return info;
       }),
@@ -4055,15 +5582,25 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("startGrade", () => {
         const rec = photo(photoId);
         const key = `${photoId}:${nodeId}`;
-        if (nodeOf(rec.settings, nodeId)?.kind !== "agent_grade") fail("render", `Node ${nodeId} is not a Reference Grade.`);
-        if (!references.has(key)) fail("render", "Choose a reference picture first.");
-        if (provider !== "claude" && provider !== "agy") fail("render", "Choose Claude Code or Antigravity to grade with.");
-        if (!preferences.grade_consent[provider]) fail("render", consentRefusal(provider));
-        if (graders.has(key)) fail("render", "This node is already being graded.");
+        if (nodeOf(rec.settings, nodeId)?.kind !== "agent_grade")
+          fail("render", `Node ${nodeId} is not a Reference Grade.`);
+        if (!references.has(key))
+          fail("render", "Choose a reference picture first.");
+        if (provider !== "claude" && provider !== "agy")
+          fail("render", "Choose Claude Code or Antigravity to grade with.");
+        if (!preferences.grade_consent[provider])
+          fail("render", consentRefusal(provider));
+        if (graders.has(key))
+          fail("render", "This node is already being graded.");
         const tool = provider === "claude" ? "Claude Code" : "Antigravity";
         const plan = options.grade ?? {};
         const outcome = plan.outcome ?? "done";
-        const last = outcome === "rounds" ? 6 : outcome === "error" || outcome === "minutes" ? 2 : 3;
+        const last =
+          outcome === "rounds"
+            ? 6
+            : outcome === "error" || outcome === "minutes"
+              ? 2
+              : 3;
         const ms = plan.ms ?? 0;
         void startOver; // the mock's rounds replace the whole inner graph, so a fresh start and a restart look alike
         const entries: GradeRoundInfo[] = [];
@@ -4071,7 +5608,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const summaries = new Map<number, string>();
         graders.set(key, { cancelled: false });
         gradeRoundsByNode.set(key, entries);
-        const small = plan.small === true ? `${tool} answered with a small model. Grades are much better with Sonnet or Opus; change the model in ${tool}.` : null;
+        const small =
+          plan.small === true
+            ? `${tool} answered with a small model. Grades are much better with Sonnet or Opus; change the model in ${tool}.`
+            : null;
         const sentences = [
           "Read the look: a warm, low-key frame with a cool sky.",
           "The sky is cooler and the shadows are lifted.",
@@ -4081,12 +5621,25 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           "Matched the frame's tone first; colour comes next.",
           "A last pass on the greens.",
         ];
-        const flagged = (round: number): boolean => round === 2 && outcome === "rounds";
-        const wait = (then: () => void, delay = ms): void => void setTimeout(then, delay);
-        const sayNow = (round: number): string | null => (round === 0 ? null : (entries[entries.length - 1]?.sentence ?? null));
-        const progress = (round: number, stage: "preparing" | "asking" | "rendering" | "measuring"): void => {
+        const flagged = (round: number): boolean =>
+          round === 2 && outcome === "rounds";
+        const wait = (then: () => void, delay = ms): void =>
+          void setTimeout(then, delay);
+        const sayNow = (round: number): string | null =>
+          round === 0 ? null : (entries[entries.length - 1]?.sentence ?? null);
+        const progress = (
+          round: number,
+          stage: "preparing" | "asking" | "rendering" | "measuring",
+        ): void => {
           const head = round === 0 ? "Reading the look" : `Round ${round} of 6`;
-          const label = stage === "preparing" ? "Preparing" : stage === "asking" ? `Asking ${tool}` : stage === "rendering" ? "Rendering" : "Measuring";
+          const label =
+            stage === "preparing"
+              ? "Preparing"
+              : stage === "asking"
+                ? `Asking ${tool}`
+                : stage === "rendering"
+                  ? "Rendering"
+                  : "Measuring";
           emit("grade_progress", {
             photo_id: photoId,
             node_id: nodeId,
@@ -4098,7 +5651,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
             notice: small !== null && entries.length > 0 ? small : null,
           });
         };
-        const end = (kind: "done" | "stopped" | "error", message: string): void => {
+        const end = (
+          kind: "done" | "stopped" | "error",
+          message: string,
+        ): void => {
           graders.delete(key);
           const kept = entries.length > 0 ? entries[entries.length - 1] : null;
           if (kept) entries.forEach((e) => (e.in_use = e === kept));
@@ -4119,18 +5675,36 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           if (!state) return;
           if (state.cancelled) {
             const at = entries[entries.length - 1];
-            end("stopped", at === undefined ? "Cancelled. Nothing was changed." : at.round === 0 ? "Cancelled. Your grade is at the structure pass." : `Cancelled. Your grade is at round ${at.round}.`);
+            end(
+              "stopped",
+              at === undefined
+                ? "Cancelled. Nothing was changed."
+                : at.round === 0
+                  ? "Cancelled. Your grade is at the structure pass."
+                  : `Cancelled. Your grade is at round ${at.round}.`,
+            );
             return;
           }
           if (round > last) {
-            if (outcome === "error") end("error", `${tool} reported a rate limit. Your grade is back to round ${entries[entries.length - 1]?.round ?? 0}.`);
-            else if (outcome === "rounds") end("stopped", "Stopped after 6 rounds");
-            else if (outcome === "minutes") end("stopped", "Stopped after 30 minutes");
-            else end("done", `Graded in ${last} round${Number(last) === 1 ? "" : "s"}`);
+            if (outcome === "error")
+              end(
+                "error",
+                `${tool} reported a rate limit. Your grade is back to round ${entries[entries.length - 1]?.round ?? 0}.`,
+              );
+            else if (outcome === "rounds")
+              end("stopped", "Stopped after 6 rounds");
+            else if (outcome === "minutes")
+              end("stopped", "Stopped after 30 minutes");
+            else
+              end(
+                "done",
+                `Graded in ${last} round${Number(last) === 1 ? "" : "s"}`,
+              );
             return;
           }
           progress(round, "asking");
-          const held = (): boolean => plan.hold === round && options.grade?.hold === round;
+          const held = (): boolean =>
+            plan.hold === round && options.grade?.hold === round;
           const answer = (): void => {
             if (graders.get(key)?.cancelled) return step(round);
             if (held()) return wait(answer, 40);
@@ -4141,20 +5715,37 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
               wait(() => {
                 if (graders.get(key)?.cancelled) return step(round);
                 const sentence = sentences[round] ?? "";
-                const look = "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
+                const look =
+                  "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
                 const entry: GradeRoundInfo = {
                   round,
                   sentence,
-                  summary: round === 0 ? "No tables yet" : flagged(round) ? `${10 + round} of 16 rows in tolerance; 1 flag` : `${10 + round * 2} of 16 rows in tolerance; no flags`,
+                  summary:
+                    round === 0
+                      ? "No tables yet"
+                      : flagged(round)
+                        ? `${10 + round} of 16 rows in tolerance; 1 flag`
+                        : `${10 + round * 2} of 16 rows in tolerance; no flags`,
                   flagged: flagged(round),
                   thumbnail: referencePicture(rec.scene.name),
                   in_use: false,
                 };
-                const patch = containerPatch(rec.settings, nodeId, round + 1, look);
+                const patch = containerPatch(
+                  rec.settings,
+                  nodeId,
+                  round + 1,
+                  look,
+                );
                 entries.push(entry);
                 patches.set(round, patch);
                 summaries.set(round, look);
-                emit("grade_round", { photo_id: photoId, node_id: nodeId, entry: { ...entry }, patch, summary: look });
+                emit("grade_round", {
+                  photo_id: photoId,
+                  node_id: nodeId,
+                  entry: { ...entry },
+                  patch,
+                  summary: look,
+                });
                 wait(() => step(round + 1), 0);
               });
             });
@@ -4171,31 +5762,58 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         state.cancelled = true;
         return true;
       }),
-    gradeRounds: (photoId, nodeId) => run("gradeRounds", (): GradeRoundInfo[] => (gradeRoundsByNode.get(`${photoId}:${nodeId}`) ?? []).map((e) => ({ ...e }))),
+    gradeRounds: (photoId, nodeId) =>
+      run("gradeRounds", (): GradeRoundInfo[] =>
+        (gradeRoundsByNode.get(`${photoId}:${nodeId}`) ?? []).map((e) => ({
+          ...e,
+        })),
+      ),
     useGradeRound: (photoId, nodeId, round) =>
       run("useGradeRound", (): UsedGradeRound => {
         const entries = gradeRoundsByNode.get(`${photoId}:${nodeId}`) ?? [];
         const entry = entries.find((e) => e.round === round);
         if (!entry) fail("render", `This grade has no round ${round}.`);
         entries.forEach((e) => (e.in_use = e === entry));
-        const look = "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
-        return { round, summary: look, patch: containerPatch(photo(photoId).settings, nodeId, round + 1, look) };
+        const look =
+          "A warm, low-key look with crushed blacks and muted greens; faces kept warm.";
+        return {
+          round,
+          summary: look,
+          patch: containerPatch(
+            photo(photoId).settings,
+            nodeId,
+            round + 1,
+            look,
+          ),
+        };
       }),
     gradeConsentSet: (provider, agreed) =>
       run("gradeConsentSet", () => {
-        if (provider !== "claude" && provider !== "agy") fail("preferences", "Only Claude Code and Antigravity need a yes.");
-        preferences = { ...preferences, grade_consent: { ...preferences.grade_consent, [provider]: agreed } };
+        if (provider !== "claude" && provider !== "agy")
+          fail("preferences", "Only Claude Code and Antigravity need a yes.");
+        preferences = {
+          ...preferences,
+          grade_consent: { ...preferences.grade_consent, [provider]: agreed },
+        };
         return preferences;
       }),
 
-    lensList: () => run("lensList", () => (options.lensesMissing ? [] : MOCK_LENSES.map((lens) => ({ ...lens })))),
+    lensList: () =>
+      run("lensList", () =>
+        options.lensesMissing ? [] : MOCK_LENSES.map((lens) => ({ ...lens })),
+      ),
     looksList: () => run("looksList", () => looks),
     lookThumbnail: (photoId, lookId) =>
       run("lookThumbnail", (): string => {
         const rec = photo(photoId);
         const look = findLook(lookId);
-        if (!look) fail("looks", "That look isn't in the library any more. Import it again.");
-        if (look.missing) fail("looks", "File missing or changed. Import again.");
+        if (!look)
+          fail(
+            "looks",
+            "That look isn't in the library any more. Import it again.",
+          );
+        if (look.missing)
+          fail("looks", "File missing or changed. Import again.");
         // The shell answers with an address (`ym-frame://…/look-<photo>-<n>.png`); here a `blob:` URL stands for it, new for every request.
         return bytesToUrl(Array.from(scenePng(developed(rec, lookId, 100))));
       }),
@@ -4203,16 +5821,36 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     filmTile: (photoId, node, stock, inner) =>
       run("filmTile", (): string => {
         const rec = photo(photoId);
-        const held = inner === undefined ? nodeOf(rec.settings, node) : innerNode(rec, node, inner);
-        if (held?.kind !== "film") fail("render", `This photo has no Film node ${node}.`);
-        if (!MOCK_FILM_STOCKS.some((s) => s.id === stock)) fail("render", `Unknown film stock "${stock}". Run "ym film list" to see the stocks.`);
+        const held =
+          inner === undefined
+            ? nodeOf(rec.settings, node)
+            : innerNode(rec, node, inner);
+        if (held?.kind !== "film")
+          fail("render", `This photo has no Film node ${node}.`);
+        if (!MOCK_FILM_STOCKS.some((s) => s.id === stock))
+          fail(
+            "render",
+            `Unknown film stock "${stock}". Run "ym film list" to see the stocks.`,
+          );
         // The photo as it is now with this node's stock replaced, through the Output's look (an address, as the shell answers).
         const settings = applyPatch(
           rec.settings,
-          inner === undefined ? { nodes: { [String(node)]: { film: { stock } } } } : { nodes: { [String(node)]: { graph: { nodes: { [String(inner)]: { film: { stock } } } } } } },
+          inner === undefined
+            ? { nodes: { [String(node)]: { film: { stock } } } }
+            : {
+                nodes: {
+                  [String(node)]: {
+                    graph: { nodes: { [String(inner)]: { film: { stock } } } },
+                  },
+                },
+              },
         );
         const output = outputOf(settings);
-        const scene = developScene(throughFilms(rec, settings), { slug: lookSlug(output.look), intensity: output.look_intensity }, adjustmentOf(rec, true));
+        const scene = developScene(
+          throughFilms(rec, settings),
+          { slug: lookSlug(output.look), intensity: output.look_intensity },
+          adjustmentOf(rec, true),
+        );
         return bytesToUrl(Array.from(scenePng(scene)));
       }),
     nodeThumbnails: (photoId) =>
@@ -4232,20 +5870,35 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       runAsync("looksImport", async (): Promise<LooksImportResult> => {
         const found = recognise(path);
         const r = found.recognition;
-        if (r.kind === "missing" || r.kind === "unusable") fail("looks", r.kind === "missing" ? MISSING_SOURCE : r.reason);
+        if (r.kind === "missing" || r.kind === "unusable")
+          fail("looks", r.kind === "missing" ? MISSING_SOURCE : r.reason);
         if (r.kind === "needs_answer" && !input) {
-          fail("looks", "Say what the LUT expects as input: LogC4, LogC3, or LogC3 with Rec.709 baked in.");
+          fail(
+            "looks",
+            "Say what the LUT expects as input: LogC4, LogC3, or LogC3 with Rec.709 baked in.",
+          );
         }
-        await copyFiles(path, r.kind === "package" ? r.file_count : r.file_count);
+        await copyFiles(
+          path,
+          r.kind === "package" ? r.file_count : r.file_count,
+        );
         const before = new Set(looks.map((l) => l.id));
         if (r.kind === "package") {
-          if (!importedPackages.includes(r.package_id)) importedPackages = [...importedPackages, r.package_id];
+          if (!importedPackages.includes(r.package_id))
+            importedPackages = [...importedPackages, r.package_id];
         } else {
           const base = cubeName(found.name);
           const slug = slugify(base);
           // The kind of file is the extension (a folder of look files is taken for `.alf4` files); a `.cube` has the size the question was asked with.
-          const extension = /\.(cube|alf4c?|aml)$/i.exec(found.name)?.[1]?.toLowerCase();
-          const format: LookFormat = extension === "alf4" || extension === "alf4c" || extension === "aml" ? extension : r.kind === "look_files" ? "alf4" : "cube";
+          const extension = /\.(cube|alf4c?|aml)$/i
+            .exec(found.name)?.[1]
+            ?.toLowerCase();
+          const format: LookFormat =
+            extension === "alf4" || extension === "alf4c" || extension === "aml"
+              ? extension
+              : r.kind === "look_files"
+                ? "alf4"
+                : "cube";
           const lutSize = r.kind === "needs_answer" ? (r.lut_size ?? 33) : 33;
           const made: Look[] = Array.from({ length: r.file_count }, (_, i) =>
             importedLook(
@@ -4258,7 +5911,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
               lutSize,
             ),
           );
-          userLooks = [...userLooks.filter((l) => !made.some((m) => m.id === l.id)), ...made];
+          userLooks = [
+            ...userLooks.filter((l) => !made.some((m) => m.id === l.id)),
+            ...made,
+          ];
         }
         rebuildLooks();
         persist();
@@ -4285,14 +5941,23 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         }
         watching = true;
         options.downloads.forEach((name, i) => {
-          downloadTimers.push(setTimeout(() => api.simulateDownload(name), (2500 * (i + 1)) / options.speed));
+          downloadTimers.push(
+            setTimeout(
+              () => api.simulateDownload(name),
+              (2500 * (i + 1)) / options.speed,
+            ),
+          );
         });
         return { watching: true, problem: null };
       }),
     looksSetDefault: (id) =>
       run("looksSetDefault", () => {
         const look = findLook(id);
-        if (!look || look.missing) fail("looks", "That look isn't in the library any more. Import it again.");
+        if (!look || look.missing)
+          fail(
+            "looks",
+            "That look isn't in the library any more. Import it again.",
+          );
         preferences = { ...preferences, default_look: id };
         syncDefaultLook();
         emitSoon("looks_changed", null);
@@ -4301,10 +5966,17 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("looksRemove", () => {
         const look = findLook(id);
         if (!look) return;
-        if (look.group.kind === "built_in") fail("looks", "Built-in looks can't be removed.");
+        if (look.group.kind === "built_in")
+          fail("looks", "Built-in looks can't be removed.");
         looks = looks.filter((l) => l.id !== id);
-        if (preferences.default_look === id) preferences = { ...preferences, default_look: NEUTRAL };
-        for (const rec of photos) if (outputOf(rec.settings).look === id) rec.settings = applyPatch(rec.settings, outputPatch({ look: NEUTRAL }));
+        if (preferences.default_look === id)
+          preferences = { ...preferences, default_look: NEUTRAL };
+        for (const rec of photos)
+          if (outputOf(rec.settings).look === id)
+            rec.settings = applyPatch(
+              rec.settings,
+              outputPatch({ look: NEUTRAL }),
+            );
         syncDefaultLook();
         emitSoon("looks_changed", null);
       }),
@@ -4312,13 +5984,20 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     exportEstimate: (job) =>
       run("exportEstimate", (): ExportEstimate => {
         const count = targets(job.scope).length;
-        const bytes = Math.round(megabytesPerPhoto(job.options) * count * 1_000_000);
+        const bytes = Math.round(
+          megabytesPerPhoto(job.options) * count * 1_000_000,
+        );
         return {
           bytes,
           free_bytes: options.freeBytes,
-          folder: (job.options.destination ?? `${folderPath()} export`).split("/").filter(Boolean).pop() ?? null,
+          folder:
+            (job.options.destination ?? `${folderPath()} export`)
+              .split("/")
+              .filter(Boolean)
+              .pop() ?? null,
           low_space: options.freeBytes < 1.35 * bytes,
-          seconds: Math.round(count * ((EXPORT_TICK_MS / EXPORT_STEP) / 1000) * 10) / 10,
+          seconds:
+            Math.round(count * (EXPORT_TICK_MS / EXPORT_STEP / 1000) * 10) / 10,
           adjusted_photos: adjustedPhotos(job),
           dng_approximate: dngApproximate(job),
         };
@@ -4327,7 +6006,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("exportStart", () => {
         const planned = exportFiles(job);
         if (planned.files.length === 0) {
-          fail("export", "No photos are picked. Pick some photos, or choose All, then export again.");
+          fail(
+            "export",
+            "No photos are picked. Pick some photos, or choose All, then export again.",
+          );
         }
         const exportRun: ExportRun = {
           id: nextJobId++,
@@ -4345,10 +6027,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           if (exportRun.timer !== null) emitExportProgress(exportRun);
         });
         exportRun.timer = setInterval(() => {
-          exportRun.progress = Math.min(exportRun.files.length, options.exportHoldAt, exportRun.progress + EXPORT_STEP);
+          exportRun.progress = Math.min(
+            exportRun.files.length,
+            options.exportHoldAt,
+            exportRun.progress + EXPORT_STEP,
+          );
           emitExportProgress(exportRun);
           // Finished, or held where a screenshot wants it: `flush()` carries a held run on.
-          if (exportRun.progress >= exportRun.files.length || exportRun.progress >= options.exportHoldAt) stopExport(exportRun);
+          if (
+            exportRun.progress >= exportRun.files.length ||
+            exportRun.progress >= options.exportHoldAt
+          )
+            stopExport(exportRun);
         }, EXPORT_TICK_MS / options.speed);
         return exportRun.id;
       }),
@@ -4365,18 +6055,30 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     restartApp: () =>
       run("restartApp", () => {
         // The shell's guard: no restart while an export is queued or running. (The mock has no process to replace.)
-        if (exportsBusy()) fail("export", "An export is still running. Restart after it finishes.");
+        if (exportsBusy())
+          fail(
+            "export",
+            "An export is still running. Restart after it finishes.",
+          );
         system.restarts += 1;
       }),
-    thumbnails: () => run("thumbnails", () => [...thumbnailUrls].map(([id, url]) => ({ id, url }))),
-    thumbnailsInView: (ids) => run("thumbnailsInView", () => thumbnailsInView(ids)),
+    thumbnails: () =>
+      run("thumbnails", () =>
+        [...thumbnailUrls].map(([id, url]) => ({ id, url })),
+      ),
+    thumbnailsInView: (ids) =>
+      run("thumbnailsInView", () => thumbnailsInView(ids)),
 
     preferencesGet: () => run("preferencesGet", () => preferences),
     preferencesSet: (patch: PreferencesPatch) =>
       run("preferencesSet", () => {
         if (patch.default_look !== undefined) {
           const look = findLook(patch.default_look);
-          if (!look || look.missing) fail("preferences", "That look isn't in the library. Pick another default look.");
+          if (!look || look.missing)
+            fail(
+              "preferences",
+              "That look isn't in the library. Pick another default look.",
+            );
         }
         if (patch.apple_auto_instructions !== undefined) {
           const n = [...patch.apple_auto_instructions].length;
@@ -4389,18 +6091,26 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         }
         // The consent is one patch with the choice: a program is never chosen without the person's yes (`docs/22` section 10.2).
         const consent: AutoConsent = patch.auto_consent
-          ? { claude: patch.auto_consent.claude === true, agy: patch.auto_consent.agy === true }
+          ? {
+              claude: patch.auto_consent.claude === true,
+              agy: patch.auto_consent.agy === true,
+            }
           : preferences.auto_consent;
-        if ((patch.auto_provider === "claude" || patch.auto_provider === "agy") && !consent[patch.auto_provider]) {
+        if (
+          (patch.auto_provider === "claude" || patch.auto_provider === "agy") &&
+          !consent[patch.auto_provider]
+        ) {
           fail("preferences", consentRefusal(patch.auto_provider));
         }
         const next = { ...preferences } as Record<string, unknown>;
-        for (const [key, value] of Object.entries(patch)) if (value !== undefined) next[key] = value;
+        for (const [key, value] of Object.entries(patch))
+          if (value !== undefined) next[key] = value;
         next.auto_consent = consent;
         // Saved as "" when they are empty or the default (the core's `own_instructions`).
         if (patch.apple_auto_instructions !== undefined) {
           const own = patch.apple_auto_instructions;
-          next.apple_auto_instructions = own.trim() === "" || own === MOCK_DEFAULT_INSTRUCTIONS ? "" : own;
+          next.apple_auto_instructions =
+            own.trim() === "" || own === MOCK_DEFAULT_INSTRUCTIONS ? "" : own;
         }
         // Auto follows its preference at once: Default Auto, every photo back to the rule; a provider, its answers (kept) come back.
         changingEstimates(() => {
@@ -4419,11 +6129,24 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         persist();
         return { path: cliLink };
       }),
-    cliLinkStatus: () => run("cliLinkStatus", (): CliLinkStatus => ({ installed: cliLink !== null, path: cliLink })),
+    cliLinkStatus: () =>
+      run(
+        "cliLinkStatus",
+        (): CliLinkStatus => ({ installed: cliLink !== null, path: cliLink }),
+      ),
     autoStatus: () => run("autoStatus", autoStatus),
     // The mock probes nothing, so the cached read is the same answer; the store's tests tell the two calls apart by spying on them.
     autoStatusCached: () => run("autoStatusCached", autoStatus),
-    appInfo: () => run("appInfo", (): AppInfo => ({ version: APP_VERSION, pipeline_version: "1.0.0", os: options.os, surface_model: options.surfaceModel })),
+    appInfo: () =>
+      run(
+        "appInfo",
+        (): AppInfo => ({
+          version: APP_VERSION,
+          pipeline_version: "1.0.0",
+          os: options.os,
+          surface_model: options.surfaceModel,
+        }),
+      ),
     get savedPresets() {
       return [...presets.values()];
     },
@@ -4431,41 +6154,83 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       damagedPresets.push({ file, reason });
     },
     get savedAlbums() {
-      return new Map([...albums].map(([path, a]) => [path, { photos: a.photos.length }]));
+      return new Map(
+        [...albums].map(([path, a]) => [path, { photos: a.photos.length }]),
+      );
     },
 
     presetsList: (photoId) =>
       run("presetsList", (): PresetList => {
-        const rec = photoId === null ? null : (photos.find((p) => p.summary.id === photoId) ?? null);
-        const entries = [...presets.values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-        return { presets: entries.map((p) => entryOf(p, rec)), damaged: damagedPresets, folder: PRESETS_FOLDER };
+        const rec =
+          photoId === null
+            ? null
+            : (photos.find((p) => p.summary.id === photoId) ?? null);
+        const entries = [...presets.values()].sort((a, b) =>
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+        );
+        return {
+          presets: entries.map((p) => entryOf(p, rec)),
+          damaged: damagedPresets,
+          folder: PRESETS_FOLDER,
+        };
       }),
     presetInspect: (source: PresetSource) =>
       run("presetInspect", (): PresetInspect => {
         if (source.kind === "file") {
           const older = /older/i.test(source.path);
-          return { changed: older ? ["look"] : ["look", "light", "color"], older_export: older, look: lookNameOf(NEUTRAL) ?? null };
+          return {
+            changed: older ? ["look"] : ["look", "light", "color"],
+            older_export: older,
+            look: lookNameOf(NEUTRAL) ?? null,
+          };
         }
         const rec = developedPhoto(source.photo_id);
-        const resolved = resolveSettings(rec.summary.id, rec.settings, estimates());
+        const resolved = resolveSettings(
+          rec.summary.id,
+          rec.settings,
+          estimates(),
+        );
         const id = outputOf(rec.settings).look;
-        return { changed: changedGroups(resolved, defaultSettings(preferences.default_look)), older_export: false, look: lookNameOf(id) ?? null };
+        return {
+          changed: changedGroups(
+            resolved,
+            defaultSettings(preferences.default_look),
+          ),
+          older_export: false,
+          look: lookNameOf(id) ?? null,
+        };
       }),
     presetSave: (name, groups: PresetGroup[], source: PresetSource, replace) =>
       run("presetSave", (): PresetEntry => {
         const trimmed = checkPresetName(name);
         if (groups.length === 0) fail("presets", "Tick at least one group.");
         const had = presets.get(presetKey(trimmed));
-        if (had && !replace) fail("presets", `A preset called ${had.name} already exists.`);
+        if (had && !replace)
+          fail("presets", `A preset called ${had.name} already exists.`);
         let made: StoredPreset;
         let rec: PhotoRecord | null = null;
         if (source.kind === "photo") {
           rec = developedPhoto(source.photo_id);
-          const resolved = resolveSettings(rec.summary.id, rec.settings, estimates());
-          made = presetFromPhoto(trimmed, resolved, groups, lookNameOf(outputOf(rec.settings).look), (had?.version ?? 0) + 1);
+          const resolved = resolveSettings(
+            rec.summary.id,
+            rec.settings,
+            estimates(),
+          );
+          made = presetFromPhoto(
+            trimmed,
+            resolved,
+            groups,
+            lookNameOf(outputOf(rec.settings).look),
+            (had?.version ?? 0) + 1,
+          );
         } else {
-          const recipe = MOCK_PRESET_RECIPES[0] as (typeof MOCK_PRESET_RECIPES)[number];
-          made = { ...presetFromRecipe({ ...recipe, groups }, lookNameOf), name: trimmed, version: (had?.version ?? 0) + 1 };
+          const recipe =
+            MOCK_PRESET_RECIPES[0] as (typeof MOCK_PRESET_RECIPES)[number];
+          made = {
+            ...presetFromRecipe({ ...recipe, groups }, lookNameOf),
+            name: trimmed,
+            version: (had?.version ?? 0) + 1,
+          };
         }
         presets.set(presetKey(trimmed), made);
         emitSoon("presets_changed", null);
@@ -4475,8 +6240,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("presetUpdate", (): PresetEntry => {
         const had = presetNamed(name);
         const rec = developedPhoto(photoId);
-        const resolved = resolveSettings(rec.summary.id, rec.settings, estimates());
-        const made = presetFromPhoto(had.name, resolved, had.groups, lookNameOf(outputOf(rec.settings).look), had.version + 1);
+        const resolved = resolveSettings(
+          rec.summary.id,
+          rec.settings,
+          estimates(),
+        );
+        const made = presetFromPhoto(
+          had.name,
+          resolved,
+          had.groups,
+          lookNameOf(outputOf(rec.settings).look),
+          had.version + 1,
+        );
         presets.set(presetKey(had.name), made);
         emitSoon("presets_changed", null);
         return entryOf(made, rec);
@@ -4486,7 +6261,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const had = presetNamed(name);
         const trimmed = checkPresetName(newName);
         const clash = presets.get(presetKey(trimmed));
-        if (clash && clash !== had) fail("presets", `A preset called ${clash.name} already exists.`);
+        if (clash && clash !== had)
+          fail("presets", `A preset called ${clash.name} already exists.`);
         presets.delete(presetKey(had.name));
         const made = { ...had, name: trimmed, version: had.version + 1 };
         presets.set(presetKey(trimmed), made);
@@ -4497,16 +6273,28 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("presetApply", (): PresetApplyReport => {
         const preset = presetNamed(name);
         const usable = lookUsableFor(preset);
-        const report: PresetApplyReport = { pasted: [], skipped: [], missing_look: usable ? null : (preset.look?.name ?? ""), notice: null };
+        const report: PresetApplyReport = {
+          pasted: [],
+          skipped: [],
+          missing_look: usable ? null : (preset.look?.name ?? ""),
+          notice: null,
+        };
         for (const id of new Set(photoIds)) {
           const rec = photos.find((p) => p.summary.id === id);
           if (!rec || rec.skipReason || rec.phase < 3) {
             report.skipped.push(id);
             continue;
           }
-          const next = patched(rec, patchFor(preset, rec.settings, usable).patch);
+          const next = patched(
+            rec,
+            patchFor(preset, rec.settings, usable).patch,
+          );
           const step = diffSettings(rec.settings, next);
-          report.pasted.push({ id, before: step?.before ?? {}, after: step?.after ?? {} });
+          report.pasted.push({
+            id,
+            before: step?.before ?? {},
+            after: step?.after ?? {},
+          });
           if (step) {
             rec.settings = next;
             albumEdited();
@@ -4534,30 +6322,53 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     presetExport: (name) =>
       run("presetExport", (): PresetExported | null => {
         const had = presetNamed(name);
-        const answer = choices.save.length > 0 ? choices.save.shift() : `~/Documents/${had.name}.ympreset`;
-        return answer === undefined || answer === null ? null : { path: answer };
+        const answer =
+          choices.save.length > 0
+            ? choices.save.shift()
+            : `~/Documents/${had.name}.ympreset`;
+        return answer === undefined || answer === null
+          ? null
+          : { path: answer };
       }),
     presetsImportDialog: () =>
       run("presetsImportDialog", (): ImportResult | null => {
         const paths = choices.import.length > 0 ? choices.import.shift() : null;
         if (!paths) return null;
-        const out: ImportResult = { added: [], replaced: [], exists: [], refused: [] };
+        const out: ImportResult = {
+          added: [],
+          replaced: [],
+          exists: [],
+          refused: [],
+        };
         for (const path of paths) importOne(path, false, out);
         if (out.added.length > 0) emitSoon("presets_changed", null);
         return out;
       }),
     presetsImport: (paths, replace) =>
       run("presetsImport", (): ImportResult => {
-        const out: ImportResult = { added: [], replaced: [], exists: [], refused: [] };
+        const out: ImportResult = {
+          added: [],
+          replaced: [],
+          exists: [],
+          refused: [],
+        };
         for (const path of paths) importOne(path, replace, out);
-        if (out.added.length + out.replaced.length > 0) emitSoon("presets_changed", null);
+        if (out.added.length + out.replaced.length > 0)
+          emitSoon("presets_changed", null);
         return out;
       }),
     presetReveal: (name) =>
       run("presetReveal", () => {
-        system.revealed.push(`${PRESETS_FOLDER}/${presetNamed(name).name}.ympreset`);
+        system.revealed.push(
+          `${PRESETS_FOLDER}/${presetNamed(name).name}.ympreset`,
+        );
       }),
-    presetChooseExport: () => run("presetChooseExport", () => (choices.exported.length > 0 ? (choices.exported.shift() ?? null) : `${folderPath()} export/DSC04204.jpg`)),
+    presetChooseExport: () =>
+      run("presetChooseExport", () =>
+        choices.exported.length > 0
+          ? (choices.exported.shift() ?? null)
+          : `${folderPath()} export/DSC04204.jpg`,
+      ),
     presetThumbnail: (photoId, name) =>
       run("presetThumbnail", (): string => {
         const preset = presetNamed(name);
@@ -4565,18 +6376,27 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       }),
     albumOpen: (path) => run("albumOpen", () => openAlbumNow(path)),
     albumSave: (asNew) => run("albumSave", () => saveAlbumNow(asNew)),
-    albumState: () => run("albumState", (): AlbumState | null => (album ? { ...album } : null)),
+    albumState: () =>
+      run("albumState", (): AlbumState | null => (album ? { ...album } : null)),
 
-    displayOptions: () => run("displayOptions", (): DisplayOptions => ({ ...options.displayOptions })),
+    displayOptions: () =>
+      run(
+        "displayOptions",
+        (): DisplayOptions => ({ ...options.displayOptions }),
+      ),
 
     chooseFolder: (start) =>
       run("chooseFolder", () => {
         void start;
-        return choices.folder.length > 0 ? (choices.folder.shift() ?? null) : "~/Pictures/Chosen export";
+        return choices.folder.length > 0
+          ? (choices.folder.shift() ?? null)
+          : "~/Pictures/Chosen export";
       }),
     chooseLookFiles: () =>
       run("chooseLookFiles", () =>
-        choices.files.length > 0 ? (choices.files.shift() ?? null) : [`~/Downloads/${PACKAGE_FACTS.look_library_logc4.zip}`],
+        choices.files.length > 0
+          ? (choices.files.shift() ?? null)
+          : [`~/Downloads/${PACKAGE_FACTS.look_library_logc4.zip}`],
       ),
     openUrl: (url) =>
       run("openUrl", () => {
@@ -4595,12 +6415,25 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     get system() {
       return system;
     },
-    queueChoice(kind: "folder" | "files" | "open" | "save" | "import" | "exported" | "reference", answer: string | string[] | null) {
+    queueChoice(
+      kind:
+        | "folder"
+        | "files"
+        | "open"
+        | "save"
+        | "import"
+        | "exported"
+        | "reference",
+      answer: string | string[] | null,
+    ) {
       if (kind === "folder") choices.folder.push(answer as string | null);
       else if (kind === "save") choices.save.push(answer as string | null);
-      else if (kind === "import") choices.import.push(answer as string[] | null);
-      else if (kind === "exported") choices.exported.push(answer as string | null);
-      else if (kind === "reference") choices.reference.push(answer as string | null);
+      else if (kind === "import")
+        choices.import.push(answer as string[] | null);
+      else if (kind === "exported")
+        choices.exported.push(answer as string | null);
+      else if (kind === "reference")
+        choices.reference.push(answer as string | null);
       else if (kind === "open") choices.open.push(answer as string[]);
       else choices.files.push(answer as string[] | null);
     },
@@ -4628,7 +6461,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     simulateDownload(fileName) {
       if (!watching) return false;
       const fixture = sources.get(fileName.toLowerCase());
-      const hint = fixture?.recognition.kind === "package" ? fixture.recognition.package_id : null;
+      const hint =
+        fixture?.recognition.kind === "package"
+          ? fixture.recognition.package_id
+          : null;
       const found: DownloadFound = {
         path: `~/Downloads/${fileName}`,
         file_name: fileName,
@@ -4639,7 +6475,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       return true;
     },
 
-    on<E extends ApiEventName>(event: E, handler: (payload: ApiEvents[E]) => void): Unsubscribe {
+    on<E extends ApiEventName>(
+      event: E,
+      handler: (payload: ApiEvents[E]) => void,
+    ): Unsubscribe {
       let set = listeners.get(event);
       if (!set) {
         set = new Set();

@@ -97,6 +97,7 @@ import type {
   RenderStats,
   ResolvedCorrector,
   ResolvedInput,
+  NodePatch,
   ResolvedOutput,
   ResolvedSettings,
   SessionChange,
@@ -113,16 +114,36 @@ import type {
   ViewportRect,
 } from "../api/types";
 import { filterArwPaths } from "../components/useWindowDrop";
-import { clampToDisc, movingPin, WARP_COORD_LIMIT, WARP_MAX_PINS } from "../components/warpMath";
-import { BRUSH_FULL, brushPointCount, DEFAULT_BRUSH, MAX_BRUSH_POINTS } from "./brushStrokes";
+import {
+  clampToDisc,
+  movingPin,
+  WARP_COORD_LIMIT,
+  WARP_MAX_PINS,
+} from "../components/warpMath";
+import {
+  BRUSH_FULL,
+  brushPointCount,
+  DEFAULT_BRUSH,
+  MAX_BRUSH_POINTS,
+} from "./brushStrokes";
 import type { BrushSettings } from "./brushStrokes";
 import { COLOR_RANGE_REACH } from "./maskRows";
 import { pickUniform as uniformPick } from "./graphOps";
 import { UNIFORM_PICK_RADIUS_PX } from "../components/uniformMath";
-import { clickPrompt, DEFAULT_OBJECT_MODE, foundText, FOUND_PILL_MS, NOTHING_FOUND } from "./objectMask";
+import {
+  clickPrompt,
+  DEFAULT_OBJECT_MODE,
+  foundText,
+  FOUND_PILL_MS,
+  NOTHING_FOUND,
+} from "./objectMask";
 import type { ObjectMode } from "./objectMask";
 import { isTauri } from "../env";
-import { defaultExportOptions, defaultScope, sameOptions } from "../export/options";
+import {
+  defaultExportOptions,
+  defaultScope,
+  sameOptions,
+} from "../export/options";
 import { applyProgress, startRun } from "../export/run";
 import { templateProblem } from "../export/template";
 import type { ExportRun } from "../export/run";
@@ -132,7 +153,16 @@ import type { ReferenceCard } from "./reference";
 import type { HistoryEntry } from "./history";
 import { perfCount } from "../perf";
 import { stampTick } from "../perfTimeline";
-import { isReady, mergeSession, photoName, releaseUrl, removedNotice, restoredNotice, withoutPhotos, withRestoredPhotos } from "./photo";
+import {
+  isReady,
+  mergeSession,
+  photoName,
+  releaseUrl,
+  removedNotice,
+  restoredNotice,
+  withoutPhotos,
+  withRestoredPhotos,
+} from "./photo";
 import { RequestLimiter } from "./requestLimiter";
 import { TileCache } from "./tileCache";
 import {
@@ -155,9 +185,23 @@ import {
 } from "./presets";
 import { gestureHeld, onGestureEnd } from "./gestureHold";
 import type { GradeRun, GradeRuns } from "./gradeState";
-import { EMPTY_PANEL, ended as panelEnded, panelKey, progressed, roundDone, started, withRounds } from "./gradePanel";
+import {
+  EMPTY_PANEL,
+  ended as panelEnded,
+  panelKey,
+  progressed,
+  roundDone,
+  started,
+  withRounds,
+} from "./gradePanel";
 import type { GradePanelState } from "./gradePanel";
-import { containerOf, innerId, innerPictureKey, innerView, wrapInner } from "./scope";
+import {
+  containerOf,
+  innerId,
+  innerPictureKey,
+  innerView,
+  wrapInner,
+} from "./scope";
 import { share } from "./share";
 import {
   applyMasks,
@@ -182,7 +226,12 @@ import {
 } from "./settingsGraph";
 import { watchDisplayOptions } from "../displayOptions";
 import { rememberFocus } from "./focusMemory";
-import type { CorrectorItem, InputItem, OutputItem, RelightItem } from "./settingsGraph";
+import type {
+  CorrectorItem,
+  InputItem,
+  OutputItem,
+  RelightItem,
+} from "./settingsGraph";
 import { ViewportInputQueue } from "./viewportInputQueue";
 import type { StreamInput } from "./viewportInputQueue";
 import { fitZoomExact, fitZoomOf, showsWhole, zoomAfter } from "./zoom";
@@ -197,16 +246,34 @@ export type Panel = "tools" | "export";
 export type NoticeAction = "undo-removal";
 
 /** A dialog laid over the screen: Preferences (⌘,), About, the question before closing a session during an export, the `.cube` import. */
-export type Overlay = "preferences" | "about" | "confirm-close" | "import-cube" | "preset" | "album-question";
+export type Overlay =
+  | "preferences"
+  | "about"
+  | "confirm-close"
+  | "import-cube"
+  | "preset"
+  | "album-question";
 
 /**
  * The dialog of `Overlay` "preset" (`docs/30` section 9.3, 9.4): the Save dialog (for a photo, or for an exported photo's file), the
  * Rename dialog, the Update question, and the question for each name an import found (`Replace Warm evening?`).
  */
 export type PresetDialog =
-  | { kind: "save"; source: PresetSource; photoId: PhotoId | null; changed: PresetGroup[]; olderExport: boolean }
+  | {
+      kind: "save";
+      source: PresetSource;
+      photoId: PhotoId | null;
+      changed: PresetGroup[];
+      olderExport: boolean;
+    }
   | { kind: "rename"; name: string }
-  | { kind: "update"; name: string; photoId: PhotoId; photo: string; groups: PresetGroup[] }
+  | {
+      kind: "update";
+      name: string;
+      photoId: PhotoId;
+      photo: string;
+      groups: PresetGroup[];
+    }
   | { kind: "replace-import"; queue: ImportExists[] };
 
 /** What the album question (`docs/31` section 6) goes on to when it is answered: closing the session, or opening another album. */
@@ -243,7 +310,17 @@ export const ALREADY_OPEN_NOTICE = "These photos are already open.";
 
 /** Whether two mask views are the same one (a node and a style, or none). */
 function sameMaskView(a: MaskView | null, b: MaskView | null): boolean {
-  return a === b || (a !== null && b !== null && a.node === b.node && a.style === b.style && (a.row ?? null) === (b.row ?? null) && (a.depth ?? false) === (b.depth ?? false) && (a.face ?? null) === (b.face ?? null) && (a.inner ?? null) === (b.inner ?? null));
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.node === b.node &&
+      a.style === b.style &&
+      (a.row ?? null) === (b.row ?? null) &&
+      (a.depth ?? false) === (b.depth ?? false) &&
+      (a.face ?? null) === (b.face ?? null) &&
+      (a.inner ?? null) === (b.inner ?? null))
+  );
 }
 
 /** How long an open reads before Start and Photos say how far it has got (`openProgress`). */
@@ -269,10 +346,18 @@ export function openedNotice(opened: OpenSummary): string {
  * photos." for more, and how many were left out when a photo was still developing or could not be opened. `pasted` counts the photos
  * that now have the settings, whether or not anything changed in them.
  */
-export function pastedNotice(source: string, pasted: number, skipped: number): string {
+export function pastedNotice(
+  source: string,
+  pasted: number,
+  skipped: number,
+): string {
   const left = (n: number): string => `${n} ${n === 1 ? "photo" : "photos"}`;
-  if (pasted === 0) return `Nothing was pasted: ${left(skipped)} ${skipped === 1 ? "isn't" : "aren't"} developed.`;
-  const done = pasted === 1 ? `Pasted the settings of ${source}.` : `Pasted the settings of ${source} to ${pasted} photos.`;
+  if (pasted === 0)
+    return `Nothing was pasted: ${left(skipped)} ${skipped === 1 ? "isn't" : "aren't"} developed.`;
+  const done =
+    pasted === 1
+      ? `Pasted the settings of ${source}.`
+      : `Pasted the settings of ${source} to ${pasted} photos.`;
   if (skipped === 0) return done;
   return `${done} ${left(skipped)} ${skipped === 1 ? "was" : "were"} skipped because ${skipped === 1 ? "it isn't" : "they aren't"} developed.`;
 }
@@ -298,12 +383,18 @@ export interface CopiedSettings {
 export type NodeSurface = Omit<SurfaceState, "photo_id">;
 
 /** What is known of the surface of a Relight node: the page's own word ("Try again" was pressed), else the photo's `surface_state`, else nothing. */
-export function surfaceOf(state: Pick<AppState, "surfaces" | "surfaceOfPhoto">, photoId: PhotoId, node: number): NodeSurface | undefined {
+export function surfaceOf(
+  state: Pick<AppState, "surfaces" | "surfaceOfPhoto">,
+  photoId: PhotoId,
+  node: number,
+): NodeSurface | undefined {
   return state.surfaces[photoId]?.[node] ?? state.surfaceOfPhoto[photoId];
 }
 
 /** Everything the screens draw. Replaced, never changed in place. */
 /** Show mask: on or off, and how it looks when it is on. The style starts as Overlay. */
+export type RelightView = Extract<MaskStyle, "surface_map" | "light">;
+
 export interface MaskViewState {
   on: boolean;
   style: MaskStyle;
@@ -369,6 +460,12 @@ export interface AppState {
    * Esc) and when the Face tab goes away. The core draws the skin areas tinted over the photo, whatever the style says.
    */
   skinAreas: number | null;
+  /**
+   * The Relight node's **Show surface map** or **Show light** (`docs/36` §2.5, RL-17), whichever is on, or null. View state like the eye and Show depth: not saved, not
+   * undone, not copied, exclusive with Show mask, the row eyes, Show depth and Show skin areas, and it ends where they do (another node, the photo, Before, Esc) and when
+   * the Relight tab goes away. The core draws it as a style of the mask view.
+   */
+  relightView: RelightView | null;
   /** The mask view the core was last told to draw: what {@link AppState.maskView} comes to for the node on show (the browser build's fixture draws it). */
   maskShown: MaskView | null;
   /** "Apply to" on the Look card. */
@@ -404,7 +501,12 @@ export interface AppState {
    * The last pick of a Colour Uniform node that was too grey for a hue and was held at Saturation 2 (`docs/32` §2.1): the photo, the node
    * and the target it was held at. The Target card shows its note while the node still has exactly this target, so the note is gone at the next change.
    */
-  uniformGrey: { photo: PhotoId; node: number; within: number | null; target: TargetValue } | null;
+  uniformGrey: {
+    photo: PhotoId;
+    node: number;
+    within: number | null;
+    target: TargetValue;
+  } | null;
   /**
    * What the page knows of each node's reference, for the session (`docs/35` §9): the reference the core holds (its label, notes and
    * small picture) and the last error. Keyed by `cardKey` (photo and node). Never saved, never in the settings; the next session starts with none.
@@ -586,6 +688,7 @@ export function initialState(): AppState {
     maskEye: null,
     showDepth: null,
     skinAreas: null,
+    relightView: null,
     maskShown: null,
     applyScope: "this",
     collapsedLookLibraries: [],
@@ -650,26 +753,71 @@ export function initialState(): AppState {
 }
 
 /** Fields of the Input whose resolved value is the stored value, so a patch can be shown at once (the others wait for the core's reply). */
-const DIRECT_INPUT: ReadonlySet<string> = new Set(["pos", "light_source", "lens", "rolloff", "decode", "crop", "orientation", "white_pick"]);
+const DIRECT_INPUT: ReadonlySet<string> = new Set([
+  "pos",
+  "light_source",
+  "lens",
+  "rolloff",
+  "decode",
+  "crop",
+  "orientation",
+  "white_pick",
+]);
 
 /** The same for the Output: all of its fields. */
-const DIRECT_OUTPUT: ReadonlySet<string> = new Set(["pos", "look", "look_intensity", "output_sharpening"]);
+const DIRECT_OUTPUT: ReadonlySet<string> = new Set([
+  "pos",
+  "look",
+  "look_intensity",
+  "output_sharpening",
+]);
 
 /** The same for Main's own fields (its grade and its masks are below). */
-const DIRECT_MAIN: ReadonlySet<string> = new Set(["pos", "name", "bypass", "trim"]);
+const DIRECT_MAIN: ReadonlySet<string> = new Set([
+  "pos",
+  "name",
+  "bypass",
+  "trim",
+]);
 
 /** The grade fields of Main whose resolved value is the stored value. */
-const DIRECT_GRADE: ReadonlySet<string> = new Set(["brightness", "white", "color_warp", "curve"]);
+const DIRECT_GRADE: ReadonlySet<string> = new Set([
+  "brightness",
+  "white",
+  "color_warp",
+  "curve",
+]);
 
 /** The settings that are Auto or a value from −100 to 100 (`docs/19` section 5), each resolved against the estimate of the same name. */
-type PercentField = "contrast" | "saturation" | "highlights" | "shadows" | "black";
-const PERCENT_KEYS: ReadonlySet<string> = new Set(["contrast", "saturation", "highlights", "shadows", "black"]);
+type PercentField =
+  | "contrast"
+  | "saturation"
+  | "highlights"
+  | "shadows"
+  | "black";
+const PERCENT_KEYS: ReadonlySet<string> = new Set([
+  "contrast",
+  "saturation",
+  "highlights",
+  "shadows",
+  "black",
+]);
 
 /** Fields of a node patch that are partial objects: they merge into the field they name, as the core merges them. */
-const PARTS: ReadonlySet<string> = new Set(["lens", "rolloff", "decode", "trim"]);
+const PARTS: ReadonlySet<string> = new Set([
+  "lens",
+  "rolloff",
+  "decode",
+  "trim",
+]);
 
 /** Puts the fields of `patch` that are in `direct` into the node's stored and resolved fields. */
-function directFields(stored: object, resolved: object, patch: object, direct: ReadonlySet<string>): { stored: object; resolved: object } {
+function directFields(
+  stored: object,
+  resolved: object,
+  patch: object,
+  direct: ReadonlySet<string>,
+): { stored: object; resolved: object } {
   const s: Record<string, unknown> = { ...stored };
   const r: Record<string, unknown> = { ...resolved };
   for (const [key, value] of Object.entries(patch)) {
@@ -690,63 +838,168 @@ function directFields(stored: object, resolved: object, patch: object, direct: R
  * reduction (their Auto resolves in the core), and a patch that adds or removes a node or gives links. Another corrector's place, name, bypass, trim and grade are direct, as Main's are (the node view's cards and panel): it has no
  * Auto, so nothing in its grade waits for the core.
  */
-export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): ResolvedSettings {
+export function applyDirect(
+  rs: ResolvedSettings,
+  patch: SettingsPatch,
+): ResolvedSettings {
   let settings = rs.settings;
   let values = rs.values;
   let auto = rs.auto;
   const change = (id: NodeId, edit: (item: NodeItem) => NodeItem): void => {
-    settings = { nodes: { ...settings.nodes, items: settings.nodes.items.map((item) => (item.id === id ? edit(item) : item)) } };
+    settings = {
+      nodes: {
+        ...settings.nodes,
+        items: settings.nodes.items.map((item) =>
+          item.id === id ? edit(item) : item,
+        ),
+      },
+    };
   };
   for (const [key, node] of Object.entries(patch.nodes ?? {})) {
     const id = nodeIdOfKey(key);
     if (id === INPUT_ID) {
-      const { stored, resolved } = directFields(inputOf(settings), values.input, node, DIRECT_INPUT);
+      const { stored, resolved } = directFields(
+        inputOf(settings),
+        values.input,
+        node,
+        DIRECT_INPUT,
+      );
       change(id, () => stored as InputItem);
       values = { ...values, input: resolved as ResolvedInput };
-      if (node.light_source !== undefined) auto = { ...auto, input: { ...auto.input, light_source: node.light_source === "auto" } };
+      if (node.light_source !== undefined)
+        auto = {
+          ...auto,
+          input: { ...auto.input, light_source: node.light_source === "auto" },
+        };
     } else if (id === OUTPUT_ID) {
-      const { stored, resolved } = directFields(outputOf(settings), values.output, node, DIRECT_OUTPUT);
+      const { stored, resolved } = directFields(
+        outputOf(settings),
+        values.output,
+        node,
+        DIRECT_OUTPUT,
+      );
       change(id, () => stored as OutputItem);
       values = { ...values, output: resolved as ResolvedOutput };
     } else if (id === MAIN_ID) {
-      const direct = directFields(mainOf(settings), values.main, node, DIRECT_MAIN);
-      const { stored, resolved } = withMasks(direct.stored as CorrectorItem, direct.resolved as ResolvedCorrector, node.masks);
+      const direct = directFields(
+        mainOf(settings),
+        values.main,
+        node,
+        DIRECT_MAIN,
+      );
+      const { stored, resolved } = withMasks(
+        direct.stored as CorrectorItem,
+        direct.resolved as ResolvedCorrector,
+        node.masks,
+      );
       const grade = node.grade;
-      const next = grade ? directGrade(stored as CorrectorItem, resolved as ResolvedCorrector, grade, rs.estimates.main, auto.main) : null;
+      const next = grade
+        ? directGrade(
+            stored as CorrectorItem,
+            resolved as ResolvedCorrector,
+            grade,
+            rs.estimates.main,
+            auto.main,
+          )
+        : null;
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
-      values = { ...values, main: (next?.resolved ?? resolved) as ResolvedCorrector };
+      values = {
+        ...values,
+        main: (next?.resolved ?? resolved) as ResolvedCorrector,
+      };
       if (next) auto = { ...auto, main: next.auto };
-    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "corrector") {
+    } else if (
+      typeof id === "number" &&
+      nodeOf(settings, id)?.kind === "corrector"
+    ) {
       // Another corrector (the node view's cards and panel): the fields that need no resolving, so that a card dropped where it was
       // moved, a name typed, a bypass pressed and a slider of its panel show at once. Its grade is plain numbers, with no Auto to
       // resolve (`docs/23` §3.2: Auto in a corrector other than Main is a manual 0), so it is direct too, and so are its masks (a row
       // patch is a partial of the row). A node added or removed waits for the core's reply.
       const have = values.nodes.find((n) => n.id === id);
-      const direct = directFields(nodeOf(settings, id) as CorrectorItem, have ?? {}, node, DIRECT_MAIN);
-      const { stored, resolved } = withMasks(direct.stored as CorrectorItem, direct.resolved as ResolvedCorrector, node.masks);
-      const next = node.grade && have ? directGrade(stored as CorrectorItem, resolved as ResolvedCorrector, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
+      const direct = directFields(
+        nodeOf(settings, id) as CorrectorItem,
+        have ?? {},
+        node,
+        DIRECT_MAIN,
+      );
+      const { stored, resolved } = withMasks(
+        direct.stored as CorrectorItem,
+        direct.resolved as ResolvedCorrector,
+        node.masks,
+      );
+      const next =
+        node.grade && have
+          ? directGrade(
+              stored as CorrectorItem,
+              resolved as ResolvedCorrector,
+              withoutAuto(node.grade),
+              NO_ESTIMATES,
+              NO_FLAGS,
+            )
+          : null;
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
-      if (have) values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? ((next?.resolved ?? resolved) as ResolvedCorrector) : n)) };
-    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "relight") {
+      if (have)
+        values = {
+          ...values,
+          nodes: values.nodes.map((n) =>
+            n.id === id
+              ? ((next?.resolved ?? resolved) as ResolvedCorrector)
+              : n,
+          ),
+        };
+    } else if (
+      typeof id === "number" &&
+      nodeOf(settings, id)?.kind === "relight"
+    ) {
       // A Relight node (`docs/36` §6.3): the light, the trims, the grade and the masks are plain numbers, so the page folds the patch in at once; a Relight node has no Auto.
       settings = applyPatch(settings, { nodes: { [key]: node } });
       const have = values.nodes.find((n) => n.id === id);
       const item = nodeOf(settings, id) as RelightItem;
       if (have) {
-        const direct = directFields({}, have, node, DIRECT_MAIN).resolved as ResolvedCorrector;
-        const kept = node.masks ? { ...direct, masks: applyMasks(have.masks, node.masks) } : direct;
-        const next = node.grade ? directGrade({ ...item, grade: item.grade ?? neutralGrade() } as unknown as CorrectorItem, kept, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
-        values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? (next?.resolved ?? kept) : n)) };
+        const direct = directFields({}, have, node, DIRECT_MAIN)
+          .resolved as ResolvedCorrector;
+        const kept = node.masks
+          ? { ...direct, masks: applyMasks(have.masks, node.masks) }
+          : direct;
+        const next = node.grade
+          ? directGrade(
+              {
+                ...item,
+                grade: item.grade ?? neutralGrade(),
+              } as unknown as CorrectorItem,
+              kept,
+              withoutAuto(node.grade),
+              NO_ESTIMATES,
+              NO_FLAGS,
+            )
+          : null;
+        values = {
+          ...values,
+          nodes: values.nodes.map((n) =>
+            n.id === id ? (next?.resolved ?? kept) : n,
+          ),
+        };
       }
-    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "agent_grade") {
+    } else if (
+      typeof id === "number" &&
+      nodeOf(settings, id)?.kind === "agent_grade"
+    ) {
       // A Reference Grade (`docs/35` §11): its strength, summary, note, name, place and bypass, and the patch of its inner graph, are folded in at once.
       settings = applyPatch(settings, { nodes: { [key]: node } });
-    } else if (typeof id === "number" && (nodeOf(settings, id)?.kind === "film" || nodeOf(settings, id)?.kind === "face_refinement" || nodeOf(settings, id)?.kind === "blur")) {
+    } else if (
+      typeof id === "number" &&
+      (nodeOf(settings, id)?.kind === "film" ||
+        nodeOf(settings, id)?.kind === "face_refinement" ||
+        nodeOf(settings, id)?.kind === "blur")
+    ) {
       // A Film node (`docs/24`), a Face Refinement node (`docs/27`) or a Blur node (`docs/33`): its fields are plain numbers and ids, so the page folds the patch in at once, as the core will.
       settings = applyPatch(settings, { nodes: { [key]: node } });
     }
   }
-  return settings === rs.settings && values === rs.values && auto === rs.auto ? rs : { ...rs, settings, values, auto };
+  return settings === rs.settings && values === rs.values && auto === rs.auto
+    ? rs
+    : { ...rs, settings, values, auto };
 }
 
 /**
@@ -754,23 +1007,55 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
  * partial of the row's own fields, so the mirror shows it at once, as it shows a slider (the core's reply, held to the field's range,
  * replaces it). Nothing changes without a masks part.
  */
-function withMasks(stored: CorrectorItem, resolved: ResolvedCorrector, masks: MasksPatch | undefined): { stored: object; resolved: object } {
+function withMasks(
+  stored: CorrectorItem,
+  resolved: ResolvedCorrector,
+  masks: MasksPatch | undefined,
+): { stored: object; resolved: object } {
   if (!masks) return { stored, resolved };
-  return { stored: { ...stored, masks: applyMasks(stored.masks, masks) }, resolved: { ...resolved, masks: applyMasks(resolved.masks, masks) } };
+  return {
+    stored: { ...stored, masks: applyMasks(stored.masks, masks) },
+    resolved: { ...resolved, masks: applyMasks(resolved.masks, masks) },
+  };
 }
 
 /** What Auto resolves to in a corrector other than Main: nothing, a manual 0 (`docs/23` §3.2). */
-const NO_ESTIMATES: MainEstimates = { contrast: 0, saturation: 0, highlights: 0, shadows: 0, black: 0, balance_shadows: [0, 0], balance_highlights: [0, 0] };
-const NO_FLAGS: MainAutoFlags = { contrast: false, highlights: false, shadows: false, black: false, balance_shadows: false, balance_highlights: false, saturation: false };
+const NO_ESTIMATES: MainEstimates = {
+  contrast: 0,
+  saturation: 0,
+  highlights: 0,
+  shadows: 0,
+  black: 0,
+  balance_shadows: [0, 0],
+  balance_highlights: [0, 0],
+};
+const NO_FLAGS: MainAutoFlags = {
+  contrast: false,
+  highlights: false,
+  shadows: false,
+  black: false,
+  balance_shadows: false,
+  balance_highlights: false,
+  saturation: false,
+};
 
 /** A grade patch for a corrector other than Main, as the core reads it: every Auto is a manual 0 (and an Auto wheel a manual point at the centre). */
 function withoutAuto(patch: GradePatch): GradePatch {
   const out: Record<string, unknown> = { ...patch };
-  for (const key of PERCENT_KEYS) if ((out[key] as PercentSetting | undefined)?.kind === "auto") out[key] = { kind: "manual", value: 0 };
+  for (const key of PERCENT_KEYS)
+    if ((out[key] as PercentSetting | undefined)?.kind === "auto")
+      out[key] = { kind: "manual", value: 0 };
   const balance = patch.color_balance;
   if (balance) {
-    const wheel = (w: BalanceSetting | undefined): BalanceSetting | undefined => (w?.kind === "auto" ? { kind: "manual", point: [0, 0] } : w);
-    out.color_balance = { ...balance, ...(balance.shadows ? { shadows: wheel(balance.shadows) } : {}), ...(balance.highlights ? { highlights: wheel(balance.highlights) } : {}) };
+    const wheel = (
+      w: BalanceSetting | undefined,
+    ): BalanceSetting | undefined =>
+      w?.kind === "auto" ? { kind: "manual", point: [0, 0] } : w;
+    out.color_balance = {
+      ...balance,
+      ...(balance.shadows ? { shadows: wheel(balance.shadows) } : {}),
+      ...(balance.highlights ? { highlights: wheel(balance.highlights) } : {}),
+    };
   }
   return out as GradePatch;
 }
@@ -792,20 +1077,34 @@ function directGrade(
       const field = key as PercentField;
       const setting = value as PercentSetting;
       grade[field] = setting;
-      values[field] = setting.kind === "manual" ? setting.value : estimates[field];
+      values[field] =
+        setting.kind === "manual" ? setting.value : estimates[field];
       auto = { ...auto, [field]: setting.kind === "auto" };
     } else if (key === "color_balance") {
-      const cb = { ...stored.grade.color_balance, ...(value as Partial<ColorBalance>) };
-      const point = (w: BalanceSetting, est: ColorBalancePoint): ColorBalancePoint => (w.kind === "manual" ? w.point : est);
+      const cb = {
+        ...stored.grade.color_balance,
+        ...(value as Partial<ColorBalance>),
+      };
+      const point = (
+        w: BalanceSetting,
+        est: ColorBalancePoint,
+      ): ColorBalancePoint => (w.kind === "manual" ? w.point : est);
       grade.color_balance = cb;
       values.color_balance = {
         shadows: point(cb.shadows, estimates.balance_shadows),
         midtones: cb.midtones,
         highlights: point(cb.highlights, estimates.balance_highlights),
       };
-      auto = { ...auto, balance_shadows: cb.shadows.kind === "auto", balance_highlights: cb.highlights.kind === "auto" };
+      auto = {
+        ...auto,
+        balance_shadows: cb.shadows.kind === "auto",
+        balance_highlights: cb.highlights.kind === "auto",
+      };
     } else if (DIRECT_GRADE.has(key)) {
-      const part = key === "curve" ? { ...stored.grade.curve, ...(value as Partial<Curves>) } : value;
+      const part =
+        key === "curve"
+          ? { ...stored.grade.curve, ...(value as Partial<Curves>) }
+          : value;
       grade[key] = part;
       values[key] = part;
     }
@@ -923,13 +1222,25 @@ export class AppStore {
   private readonly presetTiles = new TileCache(LOOK_THUMBNAIL_CONCURRENCY);
   /** The newest `presets_list` asked for: an older answer is dropped. */
   private presetsAsked = 0;
-  private readonly lookThumbs = new Map<PhotoId, { key: string; urls: Map<LookId, LookThumb> }>();
+  private readonly lookThumbs = new Map<
+    PhotoId,
+    { key: string; urls: Map<LookId, LookThumb> }
+  >();
   /** Holds the look tiles' requests to {@link LOOK_THUMBNAIL_CONCURRENCY} at a time; what waits is dropped when its photo or settings change. */
-  private readonly thumbLimiter = new RequestLimiter<{ photoId: PhotoId; key: string }>(LOOK_THUMBNAIL_CONCURRENCY);
+  private readonly thumbLimiter = new RequestLimiter<{
+    photoId: PhotoId;
+    key: string;
+  }>(LOOK_THUMBNAIL_CONCURRENCY);
   /** The Film node's stock tiles (`docs/24` section 4.4): by photo, the Film node and the settings up to it, each stock's picture. In memory only. */
-  private readonly filmTiles = new Map<PhotoId, { key: string; urls: Map<string, LookThumb> }>();
+  private readonly filmTiles = new Map<
+    PhotoId,
+    { key: string; urls: Map<string, LookThumb> }
+  >();
   /** One stock tile at a time, in the order they are asked for (the list's order): the core makes each at the thumbnails' priority. */
-  private readonly filmTileLimiter = new RequestLimiter<{ photoId: PhotoId; key: string }>(1);
+  private readonly filmTileLimiter = new RequestLimiter<{
+    photoId: PhotoId;
+    key: string;
+  }>(1);
   /** The Film node's list of stocks and papers, read once. */
   private filmCatalogueRead: Promise<FilmCatalogue> | null = null;
   private rect: ViewportRect | null = null;
@@ -938,7 +1249,10 @@ export class AppStore {
   /** With `maskNode` a Reference Grade: the inner id of the node inside it whose mask is shown (`docs/35` §3.3). */
   private maskInner: number | null = null;
   /** The mask view the core was last told about, with the photo it was told on (a new photo starts without one in the core). */
-  private maskSent: { photo: PhotoId | null; view: MaskView | null } | null = { photo: null, view: null };
+  private maskSent: { photo: PhotoId | null; view: MaskView | null } | null = {
+    photo: null,
+    view: null,
+  };
   /** `mask_kinds` has been asked for (or answered): the Add mask menu's list is read once. */
   private maskKindsAsked = false;
   /**
@@ -947,11 +1261,15 @@ export class AppStore {
    */
   private readonly viewportQueue = new ViewportInputQueue({
     schedule: (callback) => {
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
+      if (typeof requestAnimationFrame === "function")
+        requestAnimationFrame(callback);
       else setTimeout(callback, 16);
     },
     send: (event) => this.api.viewportInput(event),
-    mirrorZoom: (factor) => this.set({ zoom: zoomAfter(this.state.zoom, factor, this.fitPercentExact()) }),
+    mirrorZoom: (factor) =>
+      this.set({
+        zoom: zoomAfter(this.state.zoom, factor, this.fitPercentExact()),
+      }),
     onError: (error) => this.fail(error),
   });
   private histogramBusy = false;
@@ -984,7 +1302,8 @@ export class AppStore {
   private readonly earlyExport: ExportProgress[] = [];
   private starting = false;
   /** Runs a menu item that needs the webview (`menu_action`); set by `App`, which knows the screens. */
-  menuHandler: ((action: MenuAction, preset?: string | null) => void) | null = null;
+  menuHandler: ((action: MenuAction, preset?: string | null) => void) | null =
+    null;
   /**
    * The menu items that are a single key's action (Nodes, the Photo menu, Apply Look 1 to 9): the Photos screen, which owns what the
    * keys do, sets it while it is on screen. It runs the key's own handler, with the same guards (not in Crop or the Export panel where
@@ -1030,8 +1349,15 @@ export class AppStore {
   private set(patch: Partial<AppState>): void {
     // The consent question (`docs/22` section 12.3) belongs to Preferences: whatever dialog takes its place (About from the native menu, the
     // close question, the .cube import, or no dialog at all) drops it, so the next ⌘, never opens Preferences with it already showing.
-    const dropsConsent = patch.overlay !== undefined && patch.overlay !== "preferences" && patch.consentFor === undefined;
-    this.state = { ...this.state, ...patch, ...(dropsConsent ? { consentFor: null } : {}) };
+    const dropsConsent =
+      patch.overlay !== undefined &&
+      patch.overlay !== "preferences" &&
+      patch.consentFor === undefined;
+    this.state = {
+      ...this.state,
+      ...patch,
+      ...(dropsConsent ? { consentFor: null } : {}),
+    };
     this.notify();
   }
 
@@ -1049,12 +1375,18 @@ export class AppStore {
    */
   private syncMenu(): void {
     const { session, copied, overlay } = this.state;
-    const current = session && session.current_index !== null ? session.photos[session.current_index] : undefined;
+    const current =
+      session && session.current_index !== null
+        ? session.photos[session.current_index]
+        : undefined;
     const ready = current !== undefined && isReady(current) && overlay === null;
     const next: MenuState = {
       copy_settings: ready,
       paste_settings: ready && copied !== null,
-      paste_settings_to_picked: overlay === null && copied !== null && (session?.picked.length ?? 0) > 0,
+      paste_settings_to_picked:
+        overlay === null &&
+        copied !== null &&
+        (session?.picked.length ?? 0) > 0,
       // Presets need a developed current photo and no dialog (so the Save dialog's Name field cannot open a second one); File › Save needs a photo.
       save_preset: ready,
       apply_preset: ready,
@@ -1062,7 +1394,12 @@ export class AppStore {
       save_as: overlay === null && (session?.photos.length ?? 0) > 0,
     };
     const was = this.menuState;
-    if ((Object.keys(next) as Array<keyof MenuState>).every((key) => next[key] === was[key])) return;
+    if (
+      (Object.keys(next) as Array<keyof MenuState>).every(
+        (key) => next[key] === was[key],
+      )
+    )
+      return;
     this.menuState = next;
     void this.api.setMenuState(next).catch(() => {
       // The menu keeps its items as they were; the keys and the buttons work without it.
@@ -1104,7 +1441,9 @@ export class AppStore {
       api.on("thumbnail_ready", (e) => this.onThumbnail(e)),
       api.on("node_thumbnails_ready", (e) => this.onNodeThumbnails(e)),
       api.on("render_stats", (stats) => {
-        this.later((s) => (s.stats && share(s.stats, stats) === s.stats ? s : { ...s, stats }));
+        this.later((s) =>
+          s.stats && share(s.stats, stats) === s.stats ? s : { ...s, stats },
+        );
         this.scheduleHistogram();
         this.scheduleChromaScatter();
       }),
@@ -1123,15 +1462,25 @@ export class AppStore {
       // The Reference Grade (`docs/35` §5): the badge follows the progress; the end carries one patch, one undo step.
       api.on("grade_progress", (e) => {
         this.setGradePanel(e.photo_id, e.node_id, (p) => progressed(p, e));
-        this.setGradeRun(e.photo_id, e.node_id, { kind: "grading", round: Math.max(1, e.round), of: e.of, stage: e.line });
+        this.setGradeRun(e.photo_id, e.node_id, {
+          kind: "grading",
+          round: Math.max(1, e.round),
+          of: e.of,
+          stage: e.line,
+        });
       }),
       // A round shows read-only inside while the grade runs; it is never applied (§4.3).
-      api.on("grade_round", (e) => this.setGradePanel(e.photo_id, e.node_id, (p) => roundDone(p, e))),
+      api.on("grade_round", (e) =>
+        this.setGradePanel(e.photo_id, e.node_id, (p) => roundDone(p, e)),
+      ),
       api.on("grade_ended", (e) => void this.onGradeEnded(e)),
       api.on("export_progress", (e) => this.onExportProgress(e)),
       api.on("menu_action", (e) => this.menuHandler?.(e.action, e.preset)),
       api.on("viewport_frame", (frame) => this.onFrame(frame)),
-      api.on("settings_changed", (e) => void this.onSettingsChanged(e.photo_id)),
+      api.on(
+        "settings_changed",
+        (e) => void this.onSettingsChanged(e.photo_id),
+      ),
       api.on("export_busy", (e) => this.set({ exportBusy: e.busy })),
       api.on("viewport_busy", (e) => this.onViewportBusy(e)),
       api.on("object_state", (e) => this.onObjectState(e)),
@@ -1172,7 +1521,8 @@ export class AppStore {
   private async refreshSurfaceModel(): Promise<void> {
     try {
       const info = await this.api.appInfo();
-      if (info.surface_model !== this.state.surfaceModel) this.set({ surfaceModel: info.surface_model });
+      if (info.surface_model !== this.state.surfaceModel)
+        this.set({ surfaceModel: info.surface_model });
     } catch {
       // Relight stays offered; the core refuses what it can't do.
     }
@@ -1284,14 +1634,21 @@ export class AppStore {
     // lists that draw them compare equal and do not draw them again.
     const photos = session.photos.slice();
     photos[index] = { ...photos[index]!, status };
-    if (status.kind === "ready" && photos[session.current_index ?? -1]?.id === id) {
+    if (
+      status.kind === "ready" &&
+      photos[session.current_index ?? -1]?.id === id
+    ) {
       queueMicrotask(() => void this.ensureSettings(id));
     }
     return { ...s, session: { ...session, photos } };
   }
 
   /** The state with one photo's `apple_pending` changed. A photo not in the session yet is left alone: its summary will say. */
-  private withApplePending(s: AppState, id: PhotoId, pending: boolean): AppState {
+  private withApplePending(
+    s: AppState,
+    id: PhotoId,
+    pending: boolean,
+  ): AppState {
     const session = s.session;
     const index = session ? session.photos.findIndex((p) => p.id === id) : -1;
     const photo = session?.photos[index];
@@ -1324,7 +1681,10 @@ export class AppStore {
       let changed = false;
       for (const t of e.thumbnails) {
         // The picture of a node inside a container is kept under its own key (`innerPictureKey`), never under the container's.
-        const key = t.inner === null || t.inner === undefined ? t.node : innerPictureKey(t.node, t.inner);
+        const key =
+          t.inner === null || t.inner === undefined
+            ? t.node
+            : innerPictureKey(t.node, t.inner);
         const old = next[key];
         if (old === t.url) continue;
         // The shell's addresses are not ours to free; the mock's `blob:` ones are.
@@ -1332,7 +1692,9 @@ export class AppStore {
         next[key] = t.url;
         changed = true;
       }
-      return changed ? { ...s, nodeThumbnails: { ...s.nodeThumbnails, [e.photo_id]: next } } : s;
+      return changed
+        ? { ...s, nodeThumbnails: { ...s.nodeThumbnails, [e.photo_id]: next } }
+        : s;
     });
   }
 
@@ -1342,15 +1704,28 @@ export class AppStore {
       if (e.patch) await this.update(e.patch, true, e.photo_id);
     } finally {
       this.setGradePanel(e.photo_id, e.node_id, (p) => panelEnded(p, e));
-      this.setGradeRun(e.photo_id, e.node_id, e.end === "done" ? null : { kind: e.end });
+      this.setGradeRun(
+        e.photo_id,
+        e.node_id,
+        e.end === "done" ? null : { kind: e.end },
+      );
       void this.refreshGradeRounds(e.photo_id, e.node_id);
     }
   }
 
   /** Changes one container's panel state: what `change` returns replaces it. */
-  private setGradePanel(photo: PhotoId, node: number, change: (panel: GradePanelState) => GradePanelState): void {
+  private setGradePanel(
+    photo: PhotoId,
+    node: number,
+    change: (panel: GradePanelState) => GradePanelState,
+  ): void {
     const key = panelKey(photo, node);
-    this.set({ gradePanels: { ...this.state.gradePanels, [key]: change(this.state.gradePanels[key] ?? EMPTY_PANEL) } });
+    this.set({
+      gradePanels: {
+        ...this.state.gradePanels,
+        [key]: change(this.state.gradePanels[key] ?? EMPTY_PANEL),
+      },
+    });
   }
 
   /** The panel state of a container of a photo (`EMPTY_PANEL` when it has none). */
@@ -1373,17 +1748,29 @@ export class AppStore {
    * core says why a grade cannot start in a sentence ("Choose a reference picture first."), which the Grade tab shows; the badge and the read only
    * inside follow `grade_progress`. Resolves whether it started.
    */
-  async startGrade(node: number, provider: AutoProvider, startOver = false): Promise<boolean> {
+  async startGrade(
+    node: number,
+    provider: AutoProvider,
+    startOver = false,
+  ): Promise<boolean> {
     const photo = this.currentId();
     if (photo === null) return false;
     this.setGradePanel(photo, node, (p) => started(p, provider));
     try {
       await this.api.startGrade(photo, node, provider, startOver);
       // The first event may be a moment away: the card says so at once, as a step would.
-      this.setGradeRun(photo, node, { kind: "grading", round: 1, of: 6, stage: "Preparing" });
+      this.setGradeRun(photo, node, {
+        kind: "grading",
+        round: 1,
+        of: 6,
+        stage: "Preparing",
+      });
       return true;
     } catch (error) {
-      const refusal = typeof error === "object" && error !== null && "message" in error ? String((error as { message: unknown }).message) : String(error);
+      const refusal =
+        typeof error === "object" && error !== null && "message" in error
+          ? String((error as { message: unknown }).message)
+          : String(error);
       this.setGradePanel(photo, node, (p) => ({ ...p, refusal }));
       return false;
     }
@@ -1414,9 +1801,14 @@ export class AppStore {
   }
 
   /** The person's answer to "Grade with Claude Code?" (`docs/35` §7.5): recorded by the core; the preferences follow its answer. */
-  async answerGradeConsent(provider: AutoProvider, agreed: boolean): Promise<boolean> {
+  async answerGradeConsent(
+    provider: AutoProvider,
+    agreed: boolean,
+  ): Promise<boolean> {
     try {
-      this.set({ preferences: await this.api.gradeConsentSet(provider, agreed) });
+      this.set({
+        preferences: await this.api.gradeConsentSet(provider, agreed),
+      });
       return true;
     } catch (error) {
       this.fail(error);
@@ -1430,7 +1822,12 @@ export class AppStore {
    */
   setGradeRun(photo: PhotoId, node: number, run: GradeRun | null): void {
     const had = this.state.gradeRuns[photo] ?? {};
-    if (run === null ? had[node] === undefined : JSON.stringify(had[node]) === JSON.stringify(run)) return;
+    if (
+      run === null
+        ? had[node] === undefined
+        : JSON.stringify(had[node]) === JSON.stringify(run)
+    )
+      return;
     const next: Record<number, GradeRun> = { ...had };
     if (run === null) delete next[node];
     else next[node] = run;
@@ -1460,7 +1857,12 @@ export class AppStore {
    * request. The pictures of nodes the photo no longer has are let go first.
    */
   private wantNodeThumbnails(id: PhotoId | null): void {
-    if (id === null || this.nodeThumbWatchers === 0 || this.nodeThumbAsked.has(id)) return;
+    if (
+      id === null ||
+      this.nodeThumbWatchers === 0 ||
+      this.nodeThumbAsked.has(id)
+    )
+      return;
     this.nodeThumbAsked.add(id);
     queueMicrotask(() => {
       this.nodeThumbAsked.delete(id);
@@ -1476,13 +1878,18 @@ export class AppStore {
   }
 
   /** Lets go of the pictures of the nodes a photo no longer has (a node that is added again later gets its own). */
-  private forgetGoneNodeThumbnails(id: PhotoId, settings: DevelopSettings): void {
+  private forgetGoneNodeThumbnails(
+    id: PhotoId,
+    settings: DevelopSettings,
+  ): void {
     const kept = this.state.nodeThumbnails[id];
     if (!kept) return;
     const present = new Set(cardsOf(settings).map((n) => n.id as number));
     for (const item of settings.nodes.items) {
       if (item.kind !== "agent_grade") continue;
-      for (const inner of item.graph?.items ?? []) if (typeof inner.id === "number") present.add(innerPictureKey(item.id as number, inner.id));
+      for (const inner of item.graph?.items ?? [])
+        if (typeof inner.id === "number")
+          present.add(innerPictureKey(item.id as number, inner.id));
       present.add(item.id as number);
     }
     const gone = Object.keys(kept)
@@ -1498,7 +1905,9 @@ export class AppStore {
   }
 
   /** Lets go of the node thumbnails of these photos (the shell's addresses are not ours to free; the mock's `blob:` ones are). */
-  private releaseNodeThumbnails(ids: Iterable<PhotoId>): Record<PhotoId, Readonly<Record<number, string>>> {
+  private releaseNodeThumbnails(
+    ids: Iterable<PhotoId>,
+  ): Record<PhotoId, Readonly<Record<number, string>>> {
     const next = { ...this.state.nodeThumbnails };
     for (const id of ids) {
       for (const url of Object.values(next[id] ?? {})) releaseUrl(url);
@@ -1517,7 +1926,15 @@ export class AppStore {
       if (known.length === 0) return;
       this.later((s) => {
         const fresh = known.filter((t) => !s.thumbnails[t.id]);
-        return fresh.length === 0 ? s : { ...s, thumbnails: { ...s.thumbnails, ...Object.fromEntries(fresh.map((t) => [t.id, t.url])) } };
+        return fresh.length === 0
+          ? s
+          : {
+              ...s,
+              thumbnails: {
+                ...s.thumbnails,
+                ...Object.fromEntries(fresh.map((t) => [t.id, t.url])),
+              },
+            };
       });
     } catch {
       // The filmstrip waits for the next thumbnail the core announces.
@@ -1547,7 +1964,9 @@ export class AppStore {
   private async askThumbnailsInView(ids: PhotoId[]): Promise<void> {
     const sent = this.state.thumbnails;
     try {
-      const held = new Map((await this.api.thumbnailsInView(ids)).map((t) => [t.id, t.url]));
+      const held = new Map(
+        (await this.api.thumbnailsInView(ids)).map((t) => [t.id, t.url]),
+      );
       this.later((s) => {
         let next: Record<PhotoId, string> | null = null;
         for (const id of ids) {
@@ -1577,23 +1996,38 @@ export class AppStore {
   /** `viewport_busy`: kept as the core said it (a repeat changes nothing). */
   private onViewportBusy(e: ViewportBusy): void {
     const now = this.state.viewportBusy;
-    if (now.busy === e.busy && now.cpu === e.cpu && now.finding === e.finding) return;
-    this.set({ viewportBusy: { busy: e.busy, cpu: e.cpu, finding: e.finding } });
+    if (now.busy === e.busy && now.cpu === e.cpu && now.finding === e.finding)
+      return;
+    this.set({
+      viewportBusy: { busy: e.busy, cpu: e.cpu, finding: e.finding },
+    });
   }
 
   /** `object_state`: SAM's encoder started or stopped working for a photo. When it stops the core draws the photo again, and the nodes' thumbnails follow. */
   private onObjectState(e: ObjectState): void {
     const was = this.state.objectPreparing.includes(e.photo_id);
     if (was === e.preparing) return;
-    this.set({ objectPreparing: e.preparing ? [...this.state.objectPreparing, e.photo_id] : this.state.objectPreparing.filter((id) => id !== e.photo_id) });
+    this.set({
+      objectPreparing: e.preparing
+        ? [...this.state.objectPreparing, e.photo_id]
+        : this.state.objectPreparing.filter((id) => id !== e.photo_id),
+    });
     if (!e.preparing) this.wantNodeThumbnails(e.photo_id);
   }
 
   /** `vision_state`: the Subject and People worker ended its work for a photo. The rows whose request found nothing say so; the core draws the photo again and the nodes' thumbnails follow. */
   private onVisionState(e: VisionState): void {
     const was = this.state.visionNothing[e.photo_id] ?? [];
-    const same = was.length === e.nothing_found.length && was.every((k, i) => k === e.nothing_found[i]);
-    if (!same) this.set({ visionNothing: { ...this.state.visionNothing, [e.photo_id]: e.nothing_found } });
+    const same =
+      was.length === e.nothing_found.length &&
+      was.every((k, i) => k === e.nothing_found[i]);
+    if (!same)
+      this.set({
+        visionNothing: {
+          ...this.state.visionNothing,
+          [e.photo_id]: e.nothing_found,
+        },
+      });
     this.wantNodeThumbnails(e.photo_id);
   }
 
@@ -1626,7 +2060,13 @@ export class AppStore {
     try {
       const state = await this.api.faceState(photoId);
       const had = this.state.faces[photoId];
-      if (!had || had.phase === "finding" || had.phase !== state.phase || had.faces.length !== state.faces.length) this.set({ faces: { ...this.state.faces, [photoId]: state } });
+      if (
+        !had ||
+        had.phase === "finding" ||
+        had.phase !== state.phase ||
+        had.faces.length !== state.faces.length
+      )
+        this.set({ faces: { ...this.state.faces, [photoId]: state } });
     } catch (error) {
       this.fail(error);
     }
@@ -1640,7 +2080,10 @@ export class AppStore {
     const mine: NodeSurface = { phase: e.phase, message: e.message };
     const next = { ...this.state.surfaces };
     delete next[e.photo_id];
-    this.set({ surfaceOfPhoto: { ...this.state.surfaceOfPhoto, [e.photo_id]: mine }, surfaces: next });
+    this.set({
+      surfaceOfPhoto: { ...this.state.surfaceOfPhoto, [e.photo_id]: mine },
+      surfaces: next,
+    });
     if (e.phase !== "finding") this.wantNodeThumbnails(e.photo_id);
   }
 
@@ -1676,13 +2119,22 @@ export class AppStore {
     // another thread): an older one never replaces a newer one, and never brings back a picture that was taken away.
     if (this.newestFrame !== null && frame.seq < this.newestFrame) return;
     this.newestFrame = frame.seq;
-    const none = frame.url === "" || frame.width < MIN_FRAME_PX || frame.height < MIN_FRAME_PX;
+    const none =
+      frame.url === "" ||
+      frame.width < MIN_FRAME_PX ||
+      frame.height < MIN_FRAME_PX;
     this.set({ viewportFrame: none ? null : frame });
   }
 
   /** The core changed a photo's settings or estimates by itself (an Apple Auto answer, a burst's exposure): ask for them again. */
   private async onSettingsChanged(id: PhotoId): Promise<void> {
-    if (this.picks.has(id) || this.pasting.has(id) || this.leaving.has(id) || !this.state.settings[id]) return;
+    if (
+      this.picks.has(id) ||
+      this.pasting.has(id) ||
+      this.leaving.has(id) ||
+      !this.state.settings[id]
+    )
+      return;
     await this.refreshSettings(id);
   }
 
@@ -1690,7 +2142,8 @@ export class AppStore {
 
   private adoptSession(session: SessionState, restoring = false): void {
     let next: AppState = { ...this.state, session };
-    for (const [id, status] of this.pendingStatus) next = this.withStatus(next, id, status);
+    for (const [id, status] of this.pendingStatus)
+      next = this.withStatus(next, id, status);
     this.pendingStatus.clear();
     const photos = next.session?.photos ?? [];
     if (restoring && photos.some(isReady)) next = { ...next, screen: "photos" };
@@ -1718,12 +2171,17 @@ export class AppStore {
     // rest of the drop is handled as before.
     const presetPaths = given.filter(isPresetPath);
     const albumPaths = given.filter(isAlbumPath);
-    const paths = given.filter((path) => !isPresetPath(path) && !isAlbumPath(path));
-    if (presetPaths.length > 0) await this.importPresets(presetPaths, addingToPhotos);
+    const paths = given.filter(
+      (path) => !isPresetPath(path) && !isAlbumPath(path),
+    );
+    if (presetPaths.length > 0)
+      await this.importPresets(presetPaths, addingToPhotos);
     if (albumPaths.length > 0) {
       const photos = isTauri() ? paths : filterArwPaths(paths).accepted;
-      if (albumPaths.length > 1) this.sayDropProblem(TWO_ALBUMS, addingToPhotos);
-      else if (photos.length > 0) this.sayDropProblem(ALBUM_AND_PHOTOS, addingToPhotos);
+      if (albumPaths.length > 1)
+        this.sayDropProblem(TWO_ALBUMS, addingToPhotos);
+      else if (photos.length > 0)
+        this.sayDropProblem(ALBUM_AND_PHOTOS, addingToPhotos);
       else await this.openAlbum(albumPaths[0] as string);
       return;
     }
@@ -1740,7 +2198,12 @@ export class AppStore {
       this.sayOpened(session, addingToPhotos);
     } catch (error) {
       const failure = toAppError(error);
-      if (failure.scope === "open" && (failure.message === NO_ARW_NOTICE || isUnreadableMessage(failure.message))) this.sayDropProblem(failure.message, addingToPhotos);
+      if (
+        failure.scope === "open" &&
+        (failure.message === NO_ARW_NOTICE ||
+          isUnreadableMessage(failure.message))
+      )
+        this.sayDropProblem(failure.message, addingToPhotos);
       else this.fail(failure);
     } finally {
       this.endOpening();
@@ -1759,7 +2222,8 @@ export class AppStore {
       }
     } catch (error) {
       const failure = toAppError(error);
-      if (failure.scope === "open" && isUnreadableMessage(failure.message)) this.sayDropProblem(failure.message, addingToPhotos);
+      if (failure.scope === "open" && isUnreadableMessage(failure.message))
+        this.sayDropProblem(failure.message, addingToPhotos);
       else this.fail(failure);
     } finally {
       this.endOpening();
@@ -1776,7 +2240,8 @@ export class AppStore {
     }
     this.openProgressTimer ??= setTimeout(() => {
       this.openProgressTimer = null;
-      if (this.state.opening && this.openProgressLatest !== null) this.set({ openProgress: this.openProgressLatest });
+      if (this.state.opening && this.openProgressLatest !== null)
+        this.set({ openProgress: this.openProgressLatest });
     }, OPEN_PROGRESS_DELAY_MS);
   }
 
@@ -1801,7 +2266,8 @@ export class AppStore {
   private sayOpened(session: SessionState, onPhotos: boolean): void {
     const opened = session.opened;
     if (!opened) return;
-    if (opened.cancelled) this.sayDropProblem(stoppedNotice(opened.added), onPhotos);
+    if (opened.cancelled)
+      this.sayDropProblem(stoppedNotice(opened.added), onPhotos);
     else if (onPhotos) this.showNotice(openedNotice(opened));
   }
 
@@ -1820,7 +2286,8 @@ export class AppStore {
   /** The last removal can no longer be taken back (a new session has begun): its histories and the notice that offered Undo go. */
   private forgetRemoval(): void {
     this.removal = null;
-    if (this.state.noticeAction !== null) this.set({ notice: null, noticeAction: null });
+    if (this.state.noticeAction !== null)
+      this.set({ notice: null, noticeAction: null });
   }
 
   /** True while Photos is on screen: files opened now are added to the session, and Photos says what was added. */
@@ -1835,7 +2302,8 @@ export class AppStore {
 
   /** What was wrong with a drop or a dialog's choice ("No ARW files…", "Yellowmoon can't read the folder …"), where the person is looking. */
   private sayDropProblem(message: string, onPhotos: boolean): void {
-    if (onPhotos) this.set({ dropNotice: null, notice: message, noticeAction: null });
+    if (onPhotos)
+      this.set({ dropNotice: null, notice: message, noticeAction: null });
     else this.set({ dropNotice: message });
   }
 
@@ -1872,7 +2340,8 @@ export class AppStore {
    */
   private endSessionView(): void {
     for (const url of Object.values(this.state.thumbnails)) releaseUrl(url);
-    for (const urls of Object.values(this.state.nodeThumbnails)) for (const url of Object.values(urls)) releaseUrl(url);
+    for (const urls of Object.values(this.state.nodeThumbnails))
+      for (const url of Object.values(urls)) releaseUrl(url);
     this.nodeThumbAsked.clear();
     this.releaseLookThumbs();
     this.presetTiles.clear();
@@ -1890,7 +2359,13 @@ export class AppStore {
       applyScope: this.state.applyScope,
       presetScope: this.state.presetScope,
       presetsShowAll: this.state.presetsShowAll,
-      presets: this.state.presets && { ...this.state.presets, presets: this.state.presets.presets.map((p) => ({ ...p, matches: false })) },
+      presets: this.state.presets && {
+        ...this.state.presets,
+        presets: this.state.presets.presets.map((p) => ({
+          ...p,
+          matches: false,
+        })),
+      },
       maskView: this.state.maskView,
       collapsedLookLibraries: this.state.collapsedLookLibraries,
       stats: null,
@@ -1901,8 +2376,10 @@ export class AppStore {
       os: this.state.os,
       exportOptions: this.state.exportOptions,
       // A run still writing files outlives the session; a finished one has been seen.
-      exportRun: this.state.exportRun?.phase === "running" ? this.state.exportRun : null,
-      overlay: this.state.overlay === "confirm-close" ? null : this.state.overlay,
+      exportRun:
+        this.state.exportRun?.phase === "running" ? this.state.exportRun : null,
+      overlay:
+        this.state.overlay === "confirm-close" ? null : this.state.overlay,
       cubeImport: this.state.cubeImport,
       notice: this.state.notice,
       noticeAction: this.state.noticeAction,
@@ -1939,7 +2416,11 @@ export class AppStore {
     // A new photo opens at Fit with the camera view off, in the core and here. The zoom figures of the last frame (`render_stats`)
     // belong to the photo that is left: a portrait after a landscape has another Fit zoom, so they are dropped until the first
     // frame of the new photo reports its own (the status text stays, and the screen estimates the Fit zoom meanwhile).
-    const stats = this.state.stats && { ...this.state.stats, zoom_percent: null, fit_percent: null };
+    const stats = this.state.stats && {
+      ...this.state.stats,
+      zoom_percent: null,
+      fit_percent: null,
+    };
     // Wheel and drag input that has not been sent was meant for the photo that is left, and so were the tiles not yet asked for.
     this.viewportQueue.clear();
     this.thumbLimiter.supersede((t) => t.photoId !== id);
@@ -1955,7 +2436,8 @@ export class AppStore {
       maskEye: null,
       showDepth: null,
       skinAreas: null,
-        brushTool: false,
+      relightView: null,
+      brushTool: false,
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
@@ -2001,9 +2483,19 @@ export class AppStore {
     }
   }
 
-  private withPicked(session: SessionState, id: PhotoId, picked: boolean): SessionState {
-    const photos = session.photos.map((p) => (p.id === id ? { ...p, picked } : p));
-    return { ...session, photos, picked: photos.filter((p) => p.picked).map((p) => p.id) };
+  private withPicked(
+    session: SessionState,
+    id: PhotoId,
+    picked: boolean,
+  ): SessionState {
+    const photos = session.photos.map((p) =>
+      p.id === id ? { ...p, picked } : p,
+    );
+    return {
+      ...session,
+      photos,
+      picked: photos.filter((p) => p.picked).map((p) => p.id),
+    };
   }
 
   /** P or ⌘-click: picks the photo, or unpicks it. */
@@ -2015,13 +2507,19 @@ export class AppStore {
   /** ⌘A: picks every photo that is ready. */
   async pickAll(): Promise<void> {
     const photos = this.state.session?.photos ?? [];
-    await Promise.all(photos.filter((p) => isReady(p) && !p.picked).map((p) => this.setPicked(p.id, true)));
+    await Promise.all(
+      photos
+        .filter((p) => isReady(p) && !p.picked)
+        .map((p) => this.setPicked(p.id, true)),
+    );
   }
 
   /** Edit › Clear Picks. */
   async clearPicks(): Promise<void> {
     const photos = this.state.session?.photos ?? [];
-    await Promise.all(photos.filter((p) => p.picked).map((p) => this.setPicked(p.id, false)));
+    await Promise.all(
+      photos.filter((p) => p.picked).map((p) => this.setPicked(p.id, false)),
+    );
   }
 
   // --- Removing photos ----------------------------------------------------------------------
@@ -2048,7 +2546,8 @@ export class AppStore {
       for (const id of wanted) this.leaving.delete(id);
     }
     // A removal the core refused leaves the photos here, and news of theirs that was passed over meanwhile: read their settings again.
-    for (const id of wanted) if (this.state.settings[id]) void this.refreshSettings(id);
+    for (const id of wanted)
+      if (this.state.settings[id]) void this.refreshSettings(id);
   }
 
   /** The body of {@link removePhotos}, for the photos that are in the session. */
@@ -2056,13 +2555,20 @@ export class AppStore {
     const asked = new Set(wanted);
     // Patches and the first read of the settings still on their way to these photos land first: none may reach a photo that has left
     // (it would come back as an error from the core, and as a message on screen).
-    await Promise.all(wanted.map((id) => Promise.all([this.whenIdle(id), this.settingsRequests.get(id)])));
+    await Promise.all(
+      wanted.map((id) =>
+        Promise.all([this.whenIdle(id), this.settingsRequests.get(id)]),
+      ),
+    );
     const before = this.state.session;
     if (!before) return;
-    const names = before.photos.filter((p) => asked.has(p.id)).map((p) => photoName(p.file_name));
+    const names = before.photos
+      .filter((p) => asked.has(p.id))
+      .map((p) => photoName(p.file_name));
     const wasCurrent = this.currentId();
     // Wheel and drag input that has not been sent was meant for the photo that leaves.
-    if (wasCurrent !== null && asked.has(wasCurrent)) this.viewportQueue.clear();
+    if (wasCurrent !== null && asked.has(wasCurrent))
+      this.viewportQueue.clear();
     let change: SessionChange;
     try {
       change = await this.api.removePhotos(wanted);
@@ -2099,17 +2605,30 @@ export class AppStore {
     this.removal = { histories, depth: this.undoDepth() };
 
     // The photo on screen stays unless it left; then it is the shell's choice, the next photo or the previous one.
-    const shell = change.session.current_index === null ? null : (change.session.photos[change.session.current_index]?.id ?? null);
+    const shell =
+      change.session.current_index === null
+        ? null
+        : (change.session.photos[change.session.current_index]?.id ?? null);
     const stays = wasCurrent !== null && !gone.has(wasCurrent);
     const current = stays ? wasCurrent : shell;
     const next = withoutPhotos(session, gone, current);
-    const notice = { notice: removedNotice(names), noticeAction: "undo-removal" as const };
+    const notice = {
+      notice: removedNotice(names),
+      noticeAction: "undo-removal" as const,
+    };
     if (next.photos.length === 0) {
       this.endSessionView();
       this.set(notice);
       return;
     }
-    this.set({ session: next, thumbnails, nodeThumbnails, settings, ...notice, ...(stays ? {} : this.currentChanged()) });
+    this.set({
+      session: next,
+      thumbnails,
+      nodeThumbnails,
+      settings,
+      ...notice,
+      ...(stays ? {} : this.currentChanged()),
+    });
     this.syncHistoryFlags();
     const shown = next.photos[next.current_index ?? 0];
     if (!stays && shown && isReady(shown)) {
@@ -2126,7 +2645,11 @@ export class AppStore {
 
   /** "Remove picked photos" in the filmstrip's menu. */
   removePickedPhotos(): Promise<void> {
-    return this.removePhotos((this.state.session?.photos ?? []).filter((p) => p.picked).map((p) => p.id));
+    return this.removePhotos(
+      (this.state.session?.photos ?? [])
+        .filter((p) => p.picked)
+        .map((p) => p.id),
+    );
   }
 
   /**
@@ -2152,9 +2675,15 @@ export class AppStore {
       this.syncHistoryFlags();
       return;
     }
-    for (const [id, history] of pending.histories) if (back.has(id)) this.histories.set(id, history);
-    const names = change.session.photos.filter((p) => back.has(p.id)).map((p) => photoName(p.file_name));
-    const notice = { notice: restoredNotice(names, change.already_open), noticeAction: null };
+    for (const [id, history] of pending.histories)
+      if (back.has(id)) this.histories.set(id, history);
+    const names = change.session.photos
+      .filter((p) => back.has(p.id))
+      .map((p) => photoName(p.file_name));
+    const notice = {
+      notice: restoredNotice(names, change.already_open),
+      noticeAction: null,
+    };
     const old = this.state.session;
     if (!old) {
       // The last photo had been removed: the session starts again from what the core has.
@@ -2164,7 +2693,10 @@ export class AppStore {
     }
     // The photo on screen stays, unless the core put the person back on the photo the removal had taken away.
     const wasCurrent = this.currentId();
-    const shell = change.session.current_index === null ? null : (change.session.photos[change.session.current_index]?.id ?? null);
+    const shell =
+      change.session.current_index === null
+        ? null
+        : (change.session.photos[change.session.current_index]?.id ?? null);
     const current = shell !== null && back.has(shell) ? shell : wasCurrent;
     const session = withRestoredPhotos(old, change.session, back, current);
     const moved = current !== wasCurrent;
@@ -2197,13 +2729,18 @@ export class AppStore {
       maskEye: null,
       showDepth: null,
       skinAreas: null,
-        brushTool: false,
+      relightView: null,
+      brushTool: false,
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
       zoom: { kind: "fit" },
       before: false,
-      stats: this.state.stats && { ...this.state.stats, zoom_percent: null, fit_percent: null },
+      stats: this.state.stats && {
+        ...this.state.stats,
+        zoom_percent: null,
+        fit_percent: null,
+      },
     };
   }
 
@@ -2214,12 +2751,14 @@ export class AppStore {
     for (const id of ids) {
       const tiles = this.filmTiles.get(id);
       if (tiles) {
-        for (const thumb of tiles.urls.values()) void thumb.promise.then(releaseUrl, () => {});
+        for (const thumb of tiles.urls.values())
+          void thumb.promise.then(releaseUrl, () => {});
         this.filmTiles.delete(id);
       }
       const entry = this.lookThumbs.get(id);
       if (!entry) continue;
-      for (const thumb of entry.urls.values()) void thumb.promise.then(releaseUrl, () => {});
+      for (const thumb of entry.urls.values())
+        void thumb.promise.then(releaseUrl, () => {});
       this.lookThumbs.delete(id);
     }
   }
@@ -2240,7 +2779,11 @@ export class AppStore {
 
   go(screen: Screen): void {
     if (screen === this.state.screen) return;
-    this.set({ screen, returnTo: screen === "import-looks" ? this.state.screen : this.state.returnTo });
+    this.set({
+      screen,
+      returnTo:
+        screen === "import-looks" ? this.state.screen : this.state.returnTo,
+    });
   }
 
   /** Back from a detour (the import wizard) to where it started. */
@@ -2256,7 +2799,11 @@ export class AppStore {
   /** Folds a section of the Look tab away, or opens it again. Remembered until the app quits, never saved. */
   toggleLookLibrary(library: LookLibrary): void {
     const collapsed = this.state.collapsedLookLibraries;
-    this.set({ collapsedLookLibraries: collapsed.includes(library) ? collapsed.filter((l) => l !== library) : [...collapsed, library] });
+    this.set({
+      collapsedLookLibraries: collapsed.includes(library)
+        ? collapsed.filter((l) => l !== library)
+        : [...collapsed, library],
+    });
   }
 
   // --- Preferences and dialogs ----------------------------------------------------------------
@@ -2265,8 +2812,13 @@ export class AppStore {
   async refreshPreferences(): Promise<void> {
     try {
       const preferences = await this.api.preferencesGet();
-      const untouched = sameOptions(this.state.exportOptions, defaultExportOptions()) || this.state.preferences === null;
-      this.set({ preferences, ...(untouched ? { exportOptions: preferences.export_defaults } : {}) });
+      const untouched =
+        sameOptions(this.state.exportOptions, defaultExportOptions()) ||
+        this.state.preferences === null;
+      this.set({
+        preferences,
+        ...(untouched ? { exportOptions: preferences.export_defaults } : {}),
+      });
     } catch (error) {
       this.fail(error);
     }
@@ -2285,7 +2837,11 @@ export class AppStore {
       // The provider acts, or stops, with the choice and the consent, and every photo is asked again with new instructions; the photos' own
       // news comes as `settings_changed`. The cached read: typing instructions saves a preference every few seconds, and none of those
       // may make a program check its sign-in (`docs/22` D7).
-      if (patch.auto_provider !== undefined || patch.auto_consent !== undefined || patch.apple_auto_instructions !== undefined) {
+      if (
+        patch.auto_provider !== undefined ||
+        patch.auto_consent !== undefined ||
+        patch.apple_auto_instructions !== undefined
+      ) {
         void this.refreshAutoCached();
       }
     } catch (error) {
@@ -2335,7 +2891,10 @@ export class AppStore {
    * ({@link AppStore.answerConsent}).
    */
   async chooseProvider(provider: AutoProvider): Promise<void> {
-    if ((provider === "claude" || provider === "agy") && this.state.preferences?.auto_consent[provider] !== true) {
+    if (
+      (provider === "claude" || provider === "agy") &&
+      this.state.preferences?.auto_consent[provider] !== true
+    ) {
       this.set({ consentFor: provider });
       return;
     }
@@ -2351,8 +2910,14 @@ export class AppStore {
     if (provider === null) return;
     this.set({ consentFor: null });
     if (!agree) return;
-    const saved = this.state.preferences?.auto_consent ?? { claude: false, agy: false };
-    await this.setPreferences({ auto_provider: provider, auto_consent: { ...saved, [provider]: true } });
+    const saved = this.state.preferences?.auto_consent ?? {
+      claude: false,
+      agy: false,
+    };
+    await this.setPreferences({
+      auto_provider: provider,
+      auto_consent: { ...saved, [provider]: true },
+    });
   }
 
   async refreshCliLink(): Promise<void> {
@@ -2450,11 +3015,18 @@ export class AppStore {
     }
     if (!paths || paths.length === 0) return;
     try {
-      const found = await Promise.all(paths.map((path) => this.api.looksRecognise(path)));
-      const items = found.map((f): CubeItem => ({
-        found: f,
-        answer: f.recognition.kind === "needs_answer" ? (f.recognition.suggestion ?? null) : null,
-      }));
+      const found = await Promise.all(
+        paths.map((path) => this.api.looksRecognise(path)),
+      );
+      const items = found.map(
+        (f): CubeItem => ({
+          found: f,
+          answer:
+            f.recognition.kind === "needs_answer"
+              ? (f.recognition.suggestion ?? null)
+              : null,
+        }),
+      );
       this.set({ cubeImport: { items, busy: false }, overlay: "import-cube" });
     } catch (error) {
       this.fail(error);
@@ -2464,7 +3036,14 @@ export class AppStore {
   answerCube(path: string, input: LookInput): void {
     const dialog = this.state.cubeImport;
     if (!dialog) return;
-    this.set({ cubeImport: { ...dialog, items: dialog.items.map((i) => (i.found.path === path ? { ...i, answer: input } : i)) } });
+    this.set({
+      cubeImport: {
+        ...dialog,
+        items: dialog.items.map((i) =>
+          i.found.path === path ? { ...i, answer: input } : i,
+        ),
+      },
+    });
   }
 
   /** Imports what the dialog lists and can import; says what happened. */
@@ -2472,7 +3051,10 @@ export class AppStore {
     const dialog = this.state.cubeImport;
     if (!dialog || dialog.busy) return;
     const todo = dialog.items.filter(
-      (i) => i.found.recognition.kind === "package" || i.found.recognition.kind === "look_files" || (i.found.recognition.kind === "needs_answer" && i.answer),
+      (i) =>
+        i.found.recognition.kind === "package" ||
+        i.found.recognition.kind === "look_files" ||
+        (i.found.recognition.kind === "needs_answer" && i.answer),
     );
     if (todo.length === 0) return;
     this.set({ cubeImport: { ...dialog, busy: true } });
@@ -2480,7 +3062,10 @@ export class AppStore {
     let failed = false;
     for (const item of todo) {
       try {
-        const result = await this.api.looksImport(item.found.path, item.answer ?? undefined);
+        const result = await this.api.looksImport(
+          item.found.path,
+          item.answer ?? undefined,
+        );
         added += result.added.length;
       } catch (error) {
         failed = true;
@@ -2489,7 +3074,12 @@ export class AppStore {
     }
     this.set({ overlay: null, cubeImport: null });
     await this.refreshLooks();
-    if (!failed) this.showNotice(added === 0 ? "Those LUTs were already imported." : `${added} ${added === 1 ? "LUT" : "LUTs"} added to Your LUTs.`);
+    if (!failed)
+      this.showNotice(
+        added === 0
+          ? "Those LUTs were already imported."
+          : `${added} ${added === 1 ? "LUT" : "LUTs"} added to Your LUTs.`,
+      );
   }
 
   // --- Export -----------------------------------------------------------------------------------
@@ -2513,7 +3103,9 @@ export class AppStore {
     const fresh = this.state.exportRun === null;
     this.set({
       panel: "export",
-      ...(fresh ? { exportScope: defaultScope(this.state.session), exportStopped: null } : {}),
+      ...(fresh
+        ? { exportScope: defaultScope(this.state.session), exportStopped: null }
+        : {}),
     });
   }
 
@@ -2534,7 +3126,11 @@ export class AppStore {
     this.set({ exportOptions: options, exportStopped: null });
     // A template that can't be used is not remembered, and nothing is sent when nothing changed.
     const saved = this.state.preferences?.export_defaults;
-    if (final && templateProblem(options.name_template) === null && !(saved && sameOptions(saved, options))) {
+    if (
+      final &&
+      templateProblem(options.name_template) === null &&
+      !(saved && sameOptions(saved, options))
+    ) {
       void this.setPreferences({ export_defaults: options });
     }
   }
@@ -2548,7 +3144,10 @@ export class AppStore {
    * Queues the job. `names` are the file names the panel expects, for the waiting rows; `destination` is the folder
    * they go to. Resolves true when the core accepted it.
    */
-  async startExport(names: readonly string[], destination: string): Promise<boolean> {
+  async startExport(
+    names: readonly string[],
+    destination: string,
+  ): Promise<boolean> {
     if (this.exportRunning()) return false;
     this.starting = true;
     this.earlyExport.length = 0;
@@ -2596,7 +3195,10 @@ export class AppStore {
     }
     this.set({
       exportRun: null,
-      exportStopped: saved > 0 ? `Export stopped. ${saved} ${saved === 1 ? "photo was" : "photos were"} saved.` : "Export stopped. Nothing was saved.",
+      exportStopped:
+        saved > 0
+          ? `Export stopped. ${saved} ${saved === 1 ? "photo was" : "photos were"} saved.`
+          : "Export stopped. Nothing was saved.",
     });
   }
 
@@ -2628,7 +3230,17 @@ export class AppStore {
   async setBefore(before: boolean): Promise<void> {
     if (before === this.state.before) return;
     // The Before view has no mask (`docs/23` §5.8): a row's eye ends there.
-    this.set(before && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null) ? { before, maskEye: null, showDepth: null, skinAreas: null } : { before });
+    this.set(
+      before && this.anyEyeOn()
+        ? {
+            before,
+            maskEye: null,
+            showDepth: null,
+            skinAreas: null,
+            relightView: null,
+          }
+        : { before },
+    );
     if (before) this.syncMaskView();
     try {
       await this.api.setBefore(before);
@@ -2657,15 +3269,36 @@ export class AppStore {
       return;
     }
     if (change.style !== undefined && change.on === undefined) next.on = true;
-    if (next.on === this.state.maskView.on && next.style === this.state.maskView.style && eye === null && (!next.on || (this.state.showDepth === null && this.state.skinAreas === null))) return;
+    if (
+      next.on === this.state.maskView.on &&
+      next.style === this.state.maskView.style &&
+      eye === null &&
+      (!next.on ||
+        (this.state.showDepth === null &&
+          this.state.skinAreas === null &&
+          this.state.relightView === null))
+    )
+      return;
     // Show mask on ends the eye: one mask at a time.
-    this.set(next.on && (eye !== null || this.state.showDepth !== null || this.state.skinAreas !== null) ? { maskView: next, maskEye: null, showDepth: null, skinAreas: null } : { maskView: next });
+    this.set(
+      next.on && this.anyEyeOn()
+        ? {
+            maskView: next,
+            maskEye: null,
+            showDepth: null,
+            skinAreas: null,
+            relightView: null,
+          }
+        : { maskView: next },
+    );
     this.syncMaskView();
   }
 
   /** M and the toolbar toggle: the view on or off, with the style it last had. With a row's eye on it turns the eye off and Show mask on. */
   toggleMaskView(): void {
-    this.setMaskView({ on: this.state.maskEye !== null ? true : !this.state.maskView.on });
+    this.setMaskView({
+      on: this.state.maskEye !== null ? true : !this.state.maskView.on,
+    });
   }
 
   /**
@@ -2677,8 +3310,25 @@ export class AppStore {
   setMaskEye(row: number | null): void {
     if (row !== null && this.maskNode === null) return;
     // Whatever ends the eye ends Show depth with it (they are one view at a time), and an eye on ends Show depth.
-    if (row === this.state.maskEye && (row !== null || (this.state.showDepth === null && this.state.skinAreas === null))) return;
-    this.set(row === null ? { maskEye: null, showDepth: null, skinAreas: null } : { maskEye: row, showDepth: null, skinAreas: null, maskView: { ...this.state.maskView, on: false } });
+    if (
+      row === this.state.maskEye &&
+      (row !== null ||
+        (this.state.showDepth === null &&
+          this.state.skinAreas === null &&
+          this.state.relightView === null))
+    )
+      return;
+    this.set(
+      row === null
+        ? { maskEye: null, showDepth: null, skinAreas: null, relightView: null }
+        : {
+            maskEye: row,
+            showDepth: null,
+            skinAreas: null,
+            relightView: null,
+            maskView: { ...this.state.maskView, on: false },
+          },
+    );
     this.syncMaskView();
   }
 
@@ -2690,7 +3340,17 @@ export class AppStore {
   setShowDepth(row: number | null): void {
     if (row !== null && this.maskNode === null) return;
     if (row === this.state.showDepth) return;
-    this.set(row === null ? { showDepth: null } : { showDepth: row, maskEye: null, skinAreas: null, maskView: { ...this.state.maskView, on: false } });
+    this.set(
+      row === null
+        ? { showDepth: null }
+        : {
+            showDepth: row,
+            maskEye: null,
+            skinAreas: null,
+            relightView: null,
+            maskView: { ...this.state.maskView, on: false },
+          },
+    );
     this.syncMaskView();
   }
 
@@ -2702,8 +3362,50 @@ export class AppStore {
   setSkinAreas(face: number | null): void {
     if (face !== null && this.maskNode === null) return;
     if (face === this.state.skinAreas) return;
-    this.set(face === null ? { skinAreas: null } : { skinAreas: face, maskEye: null, showDepth: null, maskView: { ...this.state.maskView, on: false } });
+    this.set(
+      face === null
+        ? { skinAreas: null }
+        : {
+            skinAreas: face,
+            maskEye: null,
+            showDepth: null,
+            relightView: null,
+            maskView: { ...this.state.maskView, on: false },
+          },
+    );
     this.syncMaskView();
+  }
+
+  /**
+   * Show surface map and Show light (`docs/36` §2.5, RL-17): shows the surface the Relight node on show is lit through, as colour, or its key `m · L`, as grey, or ends the
+   * view (`null`). View state like the eye, no patch and no undo step, and exclusive with Show mask, the row eyes, Show depth and Show skin areas; choosing the other of
+   * the two switches to it. It ends where the eye does (another node, the photo, Before, Esc) and when the Relight tab goes away. Ignored while there is no node on show.
+   */
+  setRelightView(view: RelightView | null): void {
+    if (view !== null && this.maskNode === null) return;
+    if (view === this.state.relightView) return;
+    this.set(
+      view === null
+        ? { relightView: null }
+        : {
+            relightView: view,
+            maskEye: null,
+            showDepth: null,
+            skinAreas: null,
+            maskView: { ...this.state.maskView, on: false },
+          },
+    );
+    this.syncMaskView();
+  }
+
+  /** Whether a row's eye, Show depth, Show skin areas or a Relight view is on: the views that Show mask, the Before view and a change of node end. */
+  private anyEyeOn(): boolean {
+    return (
+      this.state.maskEye !== null ||
+      this.state.showDepth !== null ||
+      this.state.skinAreas !== null ||
+      this.state.relightView !== null
+    );
   }
 
   /**
@@ -2713,7 +3415,13 @@ export class AppStore {
    */
   setMaskNode(node: number | null, inner: number | null = null): void {
     // A row's eye is for one node: another node, or none, ends it.
-    if ((node !== this.maskNode || inner !== this.maskInner) && (this.state.maskEye !== null || this.state.showDepth !== null || this.state.skinAreas !== null)) this.set({ maskEye: null, showDepth: null, skinAreas: null });
+    if ((node !== this.maskNode || inner !== this.maskInner) && this.anyEyeOn())
+      this.set({
+        maskEye: null,
+        showDepth: null,
+        skinAreas: null,
+        relightView: null,
+      });
     this.maskNode = node;
     this.maskInner = node === null ? null : inner;
     this.syncMaskView();
@@ -2731,21 +3439,34 @@ export class AppStore {
     const inner = this.maskInner;
     let wanted: MaskView | null = null;
     if (node !== null && photo !== null) {
-      if (this.state.skinAreas !== null) wanted = { node, style: "overlay", face: this.state.skinAreas };
-      else if (this.state.showDepth !== null) wanted = { node, style: "mask_only", row: this.state.showDepth, depth: true };
+      if (this.state.skinAreas !== null)
+        wanted = { node, style: "overlay", face: this.state.skinAreas };
+      else if (this.state.relightView !== null)
+        wanted = { node, style: this.state.relightView };
+      else if (this.state.showDepth !== null)
+        wanted = {
+          node,
+          style: "mask_only",
+          row: this.state.showDepth,
+          depth: true,
+        };
       else if (eye !== null) wanted = { node, style, row: eye };
       else if (on) wanted = { node, style };
       if (wanted && inner !== null) wanted = { ...wanted, inner };
     }
-    if (!sameMaskView(this.state.maskShown, wanted)) this.set({ maskShown: wanted });
+    if (!sameMaskView(this.state.maskShown, wanted))
+      this.set({ maskShown: wanted });
     const sent = this.maskSent;
-    const has = sent === null ? undefined : sent.photo === photo ? sent.view : null;
+    const has =
+      sent === null ? undefined : sent.photo === photo ? sent.view : null;
     if (has !== undefined && sameMaskView(has, wanted)) return;
     this.maskSent = { photo, view: wanted };
-    void this.api.viewportSetMode(this.state.zoom, wanted).catch((error: unknown) => {
-      this.maskSent = null;
-      this.fail(error);
-    });
+    void this.api
+      .viewportSetMode(this.state.zoom, wanted)
+      .catch((error: unknown) => {
+        this.maskSent = null;
+        this.fail(error);
+      });
   }
 
   async setZoom(mode: ViewportMode): Promise<void> {
@@ -2831,7 +3552,14 @@ export class AppStore {
    */
   fitPercentExact(): number | null {
     const photo = this.currentPhoto();
-    const estimate = this.rect && photo ? fitZoomExact(this.rect, photo, this.currentSettings()?.values.input ?? null) : null;
+    const estimate =
+      this.rect && photo
+        ? fitZoomExact(
+            this.rect,
+            photo,
+            this.currentSettings()?.values.input ?? null,
+          )
+        : null;
     return fitZoomOf(this.state.stats, estimate);
   }
 
@@ -2847,7 +3575,9 @@ export class AppStore {
   private toggledZoom(): ViewportMode {
     const hundred: ViewportMode = { kind: "percent", value: 100 };
     if (!this.showsWholePhoto()) return { kind: "fit" };
-    return showsWhole(hundred, this.fitPercentExact()) ? { kind: "fit" } : hundred;
+    return showsWhole(hundred, this.fitPercentExact())
+      ? { kind: "fit" }
+      : hundred;
   }
 
   /** Z: Fit and 100 % in turn. */
@@ -2896,14 +3626,21 @@ export class AppStore {
   /** The same for a point given as a share of the cell (0–1 across and down), such as its middle. */
   samplePixelAt(u: number, v: number): Promise<PixelSample | null> {
     const rect = this.rect;
-    return this.samplePixel(rect ? u * rect.width : u, rect ? v * rect.height : v);
+    return this.samplePixel(
+      rect ? u * rect.width : u,
+      rect ? v * rect.height : v,
+    );
   }
 
   /**
    * Auto crop (`docs/20-auto-crop.md` §1, §3): the core's proposal for a photo at the crop draft's aspect and orientation, or null when
    * it can't make one. The Crop panel says so in its own note, so a failure does not go to the error bar.
    */
-  async suggestCrop(photoId: PhotoId, aspect: CropAspect, orientation: Orientation): Promise<CropSuggestion | null> {
+  async suggestCrop(
+    photoId: PhotoId,
+    aspect: CropAspect,
+    orientation: Orientation,
+  ): Promise<CropSuggestion | null> {
     try {
       return await this.api.suggestCrop(photoId, aspect, orientation);
     } catch {
@@ -2918,7 +3655,12 @@ export class AppStore {
    * selection goes, so the card says why). In the node view `node` is the corrector whose Colour tab is shown: the chroma is read at the
    * input of its warp (`sample_chroma`'s `at`) and the pin goes into its pins.
    */
-  async pickColor(x: number, y: number, node: number = MAIN_ID, within: number | null = null): Promise<void> {
+  async pickColor(
+    x: number,
+    y: number,
+    node: number = MAIN_ID,
+    within: number | null = null,
+  ): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     // Wheel and drag input still on its way lands first: the click names a spot of the picture as that input left it.
@@ -2927,7 +3669,19 @@ export class AppStore {
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = within !== null ? await this.api.sampleChroma(x, y, within, undefined, undefined, innerId(node)) : node === MAIN_ID ? await this.api.sampleChroma(x, y) : await this.api.sampleChroma(x, y, node);
+      sample =
+        within !== null
+          ? await this.api.sampleChroma(
+              x,
+              y,
+              within,
+              undefined,
+              undefined,
+              innerId(node),
+            )
+          : node === MAIN_ID
+            ? await this.api.sampleChroma(x, y)
+            : await this.api.sampleChroma(x, y, node);
     } catch (error) {
       this.fail(error);
       return;
@@ -2939,9 +3693,18 @@ export class AppStore {
       this.selectWarpPin(null);
       return;
     }
-    const next = [...pins, movingPin(clampToDisc([sample.a, sample.b], WARP_COORD_LIMIT))];
+    const next = [
+      ...pins,
+      movingPin(clampToDisc([sample.a, sample.b], WARP_COORD_LIMIT)),
+    ];
     this.selectWarpPin(next.length - 1);
-    await this.update(this.scoped(patchOf(node, { grade: { color_warp: { pins: next } } }), within), true);
+    await this.update(
+      this.scoped(
+        patchOf(node, { grade: { color_warp: { pins: next } } }),
+        within,
+      ),
+      true,
+    );
   }
 
   /**
@@ -2951,27 +3714,70 @@ export class AppStore {
    * around the photo changes nothing, nor does a node that is gone, or a core that does not answer a tone. Resolves with whether the target was set: the screen
    * turns Pick colour off then (the owner, 2026-11-21: off after each pick).
    */
-  async pickUniform(x: number, y: number, node: number, within: number | null = null): Promise<boolean> {
+  async pickUniform(
+    x: number,
+    y: number,
+    node: number,
+    within: number | null = null,
+  ): Promise<boolean> {
     const id = this.currentId();
     if (id === null) return false;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = within !== null ? await this.api.sampleChroma(x, y, within, "node_input", UNIFORM_PICK_RADIUS_PX, innerId(node)) : await this.api.sampleChroma(x, y, node, "node_input", UNIFORM_PICK_RADIUS_PX);
+      sample =
+        within !== null
+          ? await this.api.sampleChroma(
+              x,
+              y,
+              within,
+              "node_input",
+              UNIFORM_PICK_RADIUS_PX,
+              innerId(node),
+            )
+          : await this.api.sampleChroma(
+              x,
+              y,
+              node,
+              "node_input",
+              UNIFORM_PICK_RADIUS_PX,
+            );
     } catch (error) {
       this.fail(error);
       return false;
     }
     const settings = this.settingsFor(id, within);
-    if (!sample || sample.tone === undefined || !settings || this.currentId() !== id) return false;
-    const picked = uniformPick(settings, node, { a: sample.a, b: sample.b, tone: sample.tone });
+    if (
+      !sample ||
+      sample.tone === undefined ||
+      !settings ||
+      this.currentId() !== id
+    )
+      return false;
+    const picked = uniformPick(settings, node, {
+      a: sample.a,
+      b: sample.b,
+      tone: sample.tone,
+    });
     if (!picked) return false;
-    const held = (picked.patch.nodes?.[String(node)] as { target?: TargetValue } | undefined)?.target;
-    this.set({ uniformGrey: picked.tooGrey && held ? { photo: id, node, within, target: held } : null });
+    const held = (
+      picked.patch.nodes?.[String(node)] as { target?: TargetValue } | undefined
+    )?.target;
+    this.set({
+      uniformGrey:
+        picked.tooGrey && held
+          ? { photo: id, node, within, target: held }
+          : null,
+    });
     await this.update(this.scoped(picked.patch, within), true, id);
     // The row the first pick added is the selected one, so the Mask tab shows its card (`design/colour-uniform/03b-mask-tab.jpg`).
-    if (picked.first && (picked.patch.nodes?.[String(node)] as { masks?: unknown } | undefined)?.masks) this.selectMaskRow(0);
+    if (
+      picked.first &&
+      (picked.patch.nodes?.[String(node)] as { masks?: unknown } | undefined)
+        ?.masks
+    )
+      this.selectMaskRow(0);
     return true;
   }
 
@@ -2980,7 +3786,10 @@ export class AppStore {
    * inner graph as the view has it, with its ids shifted up by one (`state/scope.ts`), so that a tool addresses an inner node by the id the panel has and
    * `innerId` turns it into the core's path at the one place that asks. `undefined` for a photo with no settings yet and a container that is gone.
    */
-  private settingsFor(id: PhotoId, within: number | null): DevelopSettings | undefined {
+  private settingsFor(
+    id: PhotoId,
+    within: number | null,
+  ): DevelopSettings | undefined {
     const rs = this.state.settings[id];
     if (!rs || within === null) return rs?.settings;
     const container = containerOf(rs.settings, within);
@@ -3004,14 +3813,30 @@ export class AppStore {
    * middle). One undo step. A click on the paper around the photo changes nothing, and nor does a row that is no longer a Colour
    * range (taken away, or moved, while the reading was on its way).
    */
-  async pickRange(x: number, y: number, node: number, row: number, within: number | null = null): Promise<void> {
+  async pickRange(
+    x: number,
+    y: number,
+    node: number,
+    row: number,
+    within: number | null = null,
+  ): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
     await this.whenIdle(id);
     let sample: ChromaSample | null;
     try {
-      sample = within !== null ? await this.api.sampleChroma(x, y, within, "node_input", undefined, innerId(node)) : await this.api.sampleChroma(x, y, node, "node_input");
+      sample =
+        within !== null
+          ? await this.api.sampleChroma(
+              x,
+              y,
+              within,
+              "node_input",
+              undefined,
+              innerId(node),
+            )
+          : await this.api.sampleChroma(x, y, node, "node_input");
     } catch (error) {
       this.fail(error);
       return;
@@ -3022,7 +3847,13 @@ export class AppStore {
     const target = isCardItem(item) ? item.masks.items[row] : undefined;
     if (target?.kind !== "color_range") return;
     const center = clampToDisc([sample.a, sample.b], COLOR_RANGE_REACH);
-    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { center } } } }), within), true);
+    await this.update(
+      this.scoped(
+        patchOf(node, { masks: { edit: { [String(row)]: { center } } } }),
+        within,
+      ),
+      true,
+    );
   }
 
   /**
@@ -3030,7 +3861,18 @@ export class AppStore {
    * was selected, and so does selecting a row again: the caller that wants the tool turns it on afterwards ({@link Store.setBrushTool}).
    */
   selectMaskRow(index: number | null): void {
-    if (index !== this.state.maskRow || this.state.brushTool || this.state.objectTool || this.state.objectPlacing) this.set({ maskRow: index, brushTool: false, objectTool: false, objectPlacing: false });
+    if (
+      index !== this.state.maskRow ||
+      this.state.brushTool ||
+      this.state.objectTool ||
+      this.state.objectPlacing
+    )
+      this.set({
+        maskRow: index,
+        brushTool: false,
+        objectTool: false,
+        objectPlacing: false,
+      });
   }
 
   /** Turns the Object tool of the selected row on or off (`docs/23` §7.6). */
@@ -3054,7 +3896,13 @@ export class AppStore {
    * (`sample_depth`, waiting for the depth map if it is still being made) and the number is written as a `masks.edit` row patch: one undo step. A
    * refusal goes to the error bar; no map to read (it failed) changes nothing. Nothing is written for a row that is not a Depth row any more.
    */
-  async pickDepth(x: number, y: number, node: number, row: number, within: number | null = null): Promise<void> {
+  async pickDepth(
+    x: number,
+    y: number,
+    node: number,
+    row: number,
+    within: number | null = null,
+  ): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
@@ -3069,8 +3917,22 @@ export class AppStore {
       this.fail(error);
       return;
     }
-    if (!picked || this.currentId() !== id || this.depthRowAt(id, node, row, within) === undefined) return;
-    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { far: picked.far } } } }), within), true, id);
+    if (
+      !picked ||
+      this.currentId() !== id ||
+      this.depthRowAt(id, node, row, within) === undefined
+    )
+      return;
+    await this.update(
+      this.scoped(
+        patchOf(node, {
+          masks: { edit: { [String(row)]: { far: picked.far } } },
+        }),
+        within,
+      ),
+      true,
+      id,
+    );
   }
 
   /**
@@ -3079,7 +3941,12 @@ export class AppStore {
    * core's) and written as one `zoom.center` patch, held to the frame and to four decimals: one undo step. A click on the paper around the photo changes
    * nothing, nor does a node that is gone or is not a Blur node. Answers whether a centre was written (the pick ends only then).
    */
-  async pickCentre(x: number, y: number, node: number, within: number | null = null): Promise<boolean> {
+  async pickCentre(
+    x: number,
+    y: number,
+    node: number,
+    within: number | null = null,
+  ): Promise<boolean> {
     const id = this.currentId();
     if (id === null) return false;
     if (this.viewportQueue.busy) await this.viewportQueue.flush();
@@ -3089,13 +3956,68 @@ export class AppStore {
     if (!at || this.currentId() !== id) return false;
     const settings = this.settingsFor(id, within);
     if (!settings || nodeOf(settings, node)?.kind !== "blur") return false;
-    const hold = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
-    await this.update(this.scoped(patchOf(node, { zoom: { center: [hold(at[0]), hold(at[1])] } }), within), true, id);
+    const hold = (v: number): number =>
+      Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
+    await this.update(
+      this.scoped(
+        patchOf(node, { zoom: { center: [hold(at[0]), hold(at[1])] } }),
+        within,
+      ),
+      true,
+      id,
+    );
+    return true;
+  }
+
+  /**
+   * Pick position and Pick target of a Point or Spot light (`docs/36` §2.2, RL-16): a click at `(x, y)` of the cell (CSS pixels from its corner) is mapped to the
+   * photo frame by the core (`viewport_map_points`, as `pickCentre`) and written as one patch of the light's own point (`light.point.position`, `light.spot.position`
+   * or `light.spot.target`), held to the frame and to four decimals: one undo step. A click on the paper around the photo changes nothing, nor does a node that is
+   * gone, is not a Relight node, or whose type has no such point (Pick target is a Spot's). Answers whether a point was written (the pick ends only then).
+   */
+  async pickLight(
+    x: number,
+    y: number,
+    node: number,
+    which: "position" | "target",
+    within: number | null = null,
+  ): Promise<boolean> {
+    const id = this.currentId();
+    if (id === null) return false;
+    if (this.viewportQueue.busy) await this.viewportQueue.flush();
+    await this.whenIdle(id);
+    const mapped = await this.mapPoints([[x, y]], "cell");
+    const at = mapped?.[0];
+    if (!at || this.currentId() !== id) return false;
+    const settings = this.settingsFor(id, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
+    if (item?.kind !== "relight") return false;
+    const type = item.light.type;
+    if (type !== "spot" && !(type === "point" && which === "position"))
+      return false;
+    const hold = (v: number): number =>
+      Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
+    const point: [number, number] = [hold(at[0]), hold(at[1])];
+    await this.update(
+      this.scoped(
+        patchOf(node, {
+          light: { [type]: which === "position" ? { position: point } : { target: point } },
+        } as NodePatch),
+        within,
+      ),
+      true,
+      id,
+    );
     return true;
   }
 
   /** The Depth row `row` of `node` of a photo, as the page has it. */
-  private depthRowAt(id: PhotoId, node: number, row: number, within: number | null = null): Extract<MaskItem, { kind: "depth" }> | undefined {
+  private depthRowAt(
+    id: PhotoId,
+    node: number,
+    row: number,
+    within: number | null = null,
+  ): Extract<MaskItem, { kind: "depth" }> | undefined {
     const settings = this.settingsFor(id, within);
     const item = settings ? nodeOf(settings, node) : undefined;
     const target = isCardItem(item) ? item.masks.items[row] : undefined;
@@ -3108,7 +4030,11 @@ export class AppStore {
    * the camera's point is exactly the frame's centre the limit is made and the card says to check it (`focusCentre`). A depth map that could not be made changes
    * nothing: its failure is the row's own (`depth_state`).
    */
-  async focusPlane(node: number, row: number, within: number | null = null): Promise<void> {
+  async focusPlane(
+    node: number,
+    row: number,
+    within: number | null = null,
+  ): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     let answer: FocusPlaneResult;
@@ -3122,9 +4048,21 @@ export class AppStore {
       this.set({ noFocusPoint: { ...this.state.noFocusPoint, [id]: true } });
       return;
     }
-    if (answer.far === null || this.currentId() !== id || this.depthRowAt(id, node, row, within) === undefined) return;
+    if (
+      answer.far === null ||
+      this.currentId() !== id ||
+      this.depthRowAt(id, node, row, within) === undefined
+    )
+      return;
     const { far } = answer;
-    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { far } } } }), within), true, id);
+    await this.update(
+      this.scoped(
+        patchOf(node, { masks: { edit: { [String(row)]: { far } } } }),
+        within,
+      ),
+      true,
+      id,
+    );
     const next = { ...this.state.focusCentre };
     if (answer.exact_centre) next[id] = far;
     else delete next[id];
@@ -3137,7 +4075,10 @@ export class AppStore {
     this.focusAsked.add(photo);
     void this.api.focusPlane(photo).then(
       (answer) => {
-        if (answer.reason === "no_focus_point") this.set({ noFocusPoint: { ...this.state.noFocusPoint, [photo]: true } });
+        if (answer.reason === "no_focus_point")
+          this.set({
+            noFocusPoint: { ...this.state.noFocusPoint, [photo]: true },
+          });
       },
       () => this.focusAsked.delete(photo),
     );
@@ -3175,7 +4116,13 @@ export class AppStore {
    * object, or draw a box." A refusal of the core (no Object model, 256 points) goes to the error bar with its own sentence. The row says "Finding…" while
    * the core works. Resolves with whether a mask was found.
    */
-  findObject(node: number, row: number, prompt: MaskFindPrompt, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
+  findObject(
+    node: number,
+    row: number,
+    prompt: MaskFindPrompt,
+    photoId: PhotoId | null = this.currentId(),
+    within: number | null = null,
+  ): Promise<boolean> {
     if (photoId === null) return Promise.resolve(false);
     const id = photoId;
     const run = async (): Promise<boolean> => {
@@ -3185,12 +4132,28 @@ export class AppStore {
       if (target?.kind !== "object") return false;
       this.set({ objectFinding: id });
       try {
-        const found = within === null ? await this.api.maskFind(id, node, row, prompt) : await this.api.maskFind(id, within, row, prompt, innerId(node));
+        const found =
+          within === null
+            ? await this.api.maskFind(id, node, row, prompt)
+            : await this.api.maskFind(id, within, row, prompt, innerId(node));
         if (found.kind === "nothing") {
           this.set({ error: { scope: "mask", message: NOTHING_FOUND } });
           return false;
         }
-        await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { points: found.points, box: found.box } } } }), within), true, id);
+        await this.update(
+          this.scoped(
+            patchOf(node, {
+              masks: {
+                edit: {
+                  [String(row)]: { points: found.points, box: found.box },
+                },
+              },
+            }),
+            within,
+          ),
+          true,
+          id,
+        );
         this.showPill(foundText(found.took_ms));
         return true;
       } catch (error) {
@@ -3210,7 +4173,15 @@ export class AppStore {
    * pixels. The core maps it to the photo frame (`viewport_map_points`, null on the paper: nothing is asked), {@link clickPrompt} gives the point's sign
    * for the tool and ⌥, and {@link Store.findObject} asks. The one road of both, so the same place gives the same `points`. Resolves with whether a mask was found.
    */
-  async clickObject(node: number, row: number, tool: ObjectMode, alt: boolean, at: [number, number], photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
+  async clickObject(
+    node: number,
+    row: number,
+    tool: ObjectMode,
+    alt: boolean,
+    at: [number, number],
+    photoId: PhotoId | null = this.currentId(),
+    within: number | null = null,
+  ): Promise<boolean> {
     const mapped = await this.mapPoints([at], "cell");
     const place = mapped?.[0];
     const prompt = place ? clickPrompt(tool, alt, place[0], place[1]) : null;
@@ -3221,14 +4192,26 @@ export class AppStore {
    * Takes the last point out of an Object row (`docs/28` A-11, Backspace of "Place points"): one `masks.edit` row patch of `points`, one undo step. The box
    * stays. Resolves with how many points the row has now, or null when there was none to take (or the row is not an Object row).
    */
-  async removeLastObjectPoint(node: number, row: number, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<number | null> {
+  async removeLastObjectPoint(
+    node: number,
+    row: number,
+    photoId: PhotoId | null = this.currentId(),
+    within: number | null = null,
+  ): Promise<number | null> {
     if (photoId === null) return null;
     const settings = this.settingsFor(photoId, within);
     const item = settings ? nodeOf(settings, node) : undefined;
     const target = masksOf(item)?.items[row];
     if (target?.kind !== "object" || target.points.length === 0) return null;
     const points = target.points.slice(0, -1);
-    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { points } } } }), within), true, photoId);
+    await this.update(
+      this.scoped(
+        patchOf(node, { masks: { edit: { [String(row)]: { points } } } }),
+        within,
+      ),
+      true,
+      photoId,
+    );
     return points.length;
   }
 
@@ -3252,7 +4235,12 @@ export class AppStore {
   /** Sets the brush the next strokes are drawn with (size, hardness, paint or erase). The strokes already drawn keep theirs. */
   setBrush(change: Partial<BrushSettings>): void {
     const next = { ...this.state.brush, ...change };
-    if (next.size !== this.state.brush.size || next.hardness !== this.state.brush.hardness || next.erase !== this.state.brush.erase) this.set({ brush: next });
+    if (
+      next.size !== this.state.brush.size ||
+      next.hardness !== this.state.brush.hardness ||
+      next.erase !== this.state.brush.erase
+    )
+      this.set({ brush: next });
   }
 
   /**
@@ -3261,7 +4249,13 @@ export class AppStore {
    * moved while the stroke was being mapped) takes nothing. A stroke that would take the row over 100,000 points is refused with the core's
    * sentence in the error bar, before anything is sent, and changes nothing. Resolves with whether the stroke was sent.
    */
-  async addStroke(node: number, row: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
+  async addStroke(
+    node: number,
+    row: number,
+    stroke: BrushStroke,
+    photoId: PhotoId | null = this.currentId(),
+    within: number | null = null,
+  ): Promise<boolean> {
     if (photoId === null) return false;
     const settings = this.settingsFor(photoId, within);
     const item = settings ? nodeOf(settings, node) : undefined;
@@ -3271,7 +4265,16 @@ export class AppStore {
       this.fail({ scope: "render", message: BRUSH_FULL });
       return false;
     }
-    await this.update(this.scoped(patchOf(node, { masks: { edit: { [String(row)]: { strokes_append: [stroke] } } } }), within), true, photoId);
+    await this.update(
+      this.scoped(
+        patchOf(node, {
+          masks: { edit: { [String(row)]: { strokes_append: [stroke] } } },
+        }),
+        within,
+      ),
+      true,
+      photoId,
+    );
     return true;
   }
 
@@ -3280,17 +4283,30 @@ export class AppStore {
    * step. A stroke that would take the plane over 100,000 points is refused with the core's sentence in the error bar and changes nothing. Resolves with whether
    * the stroke was sent.
    */
-  async addProtectStroke(node: number, stroke: BrushStroke, photoId: PhotoId | null = this.currentId(), within: number | null = null): Promise<boolean> {
+  async addProtectStroke(
+    node: number,
+    stroke: BrushStroke,
+    photoId: PhotoId | null = this.currentId(),
+    within: number | null = null,
+  ): Promise<boolean> {
     if (photoId === null) return false;
     const settings = this.settingsFor(photoId, within);
     const item = settings ? nodeOf(settings, node) : undefined;
-    if (item?.kind !== "face_refinement" || stroke.points.length === 0) return false;
+    if (item?.kind !== "face_refinement" || stroke.points.length === 0)
+      return false;
     const have = item.protect.strokes.reduce((n, s) => n + s.points.length, 0);
     if (have + stroke.points.length > MAX_BRUSH_POINTS) {
       this.fail({ scope: "render", message: BRUSH_FULL });
       return false;
     }
-    await this.update(this.scoped(patchOf(node, { protect: { strokes_append: [stroke] } }), within), true, photoId);
+    await this.update(
+      this.scoped(
+        patchOf(node, { protect: { strokes_append: [stroke] } }),
+        within,
+      ),
+      true,
+      photoId,
+    );
     return true;
   }
 
@@ -3312,7 +4328,10 @@ export class AppStore {
    * photo. The page never converts: the core knows the straightening, the turn, the crop, the lens's bend and the view's zoom and pan. `null`
    * when the core could not answer (the handles are then left as they were, with no error: the next frame asks again).
    */
-  async mapPoints(points: Array<[number, number]>, from: MapFrom): Promise<Array<[number, number] | null> | null> {
+  async mapPoints(
+    points: Array<[number, number]>,
+    from: MapFrom,
+  ): Promise<Array<[number, number] | null> | null> {
     try {
       return await this.api.viewportMapPoints(points, from);
     } catch {
@@ -3422,7 +4441,8 @@ export class AppStore {
     // sees the same field (U-02).
     const had = this.state.settings[id];
     const rs = had ? share(had, next) : next;
-    if (rs !== had) this.set({ settings: { ...this.state.settings, [id]: rs } });
+    if (rs !== had)
+      this.set({ settings: { ...this.state.settings, [id]: rs } });
     // The node thumbnails follow every change that has landed: this asks, and the ask waits while a drag or a patch is still out.
     this.wantNodeThumbnails(id);
   }
@@ -3437,7 +4457,11 @@ export class AppStore {
    * later (a drag, one patch per frame) must name the photo it began on, so that moving to another photo before the frame or the release
    * cannot send it there: the controls pass the `photo_id` of the settings they were drawn from.
    */
-  update(patch: SettingsPatch, final = true, photoId: PhotoId | null = this.currentId()): Promise<void> {
+  update(
+    patch: SettingsPatch,
+    final = true,
+    photoId: PhotoId | null = this.currentId(),
+  ): Promise<void> {
     const id = photoId;
     if (id === null) return Promise.resolve();
     const rs = this.state.settings[id];
@@ -3450,7 +4474,13 @@ export class AppStore {
     const record = final ? { base: gesture.base } : null;
     if (final) this.gestures.delete(id);
     // A node that goes takes the view of its mask with it, before the patch is sent: the core would have a view of a node it no longer has.
-    if (patch.remove?.length && id === this.currentId() && this.maskNode !== null && patch.remove.includes(this.maskNode)) this.setMaskNode(null);
+    if (
+      patch.remove?.length &&
+      id === this.currentId() &&
+      this.maskNode !== null &&
+      patch.remove.includes(this.maskNode)
+    )
+      this.setMaskNode(null);
     this.setSettings(id, applyDirect(rs, patch));
     return this.enqueue(id, patch, record);
   }
@@ -3464,7 +4494,11 @@ export class AppStore {
     return sender;
   }
 
-  private enqueue(id: PhotoId, patch: SettingsPatch, record: Queued["record"]): Promise<void> {
+  private enqueue(
+    id: PhotoId,
+    patch: SettingsPatch,
+    record: Queued["record"],
+  ): Promise<void> {
     this.wrote(id);
     const sender = this.senderFor(id);
     return new Promise<void>((resolve) => {
@@ -3495,11 +4529,13 @@ export class AppStore {
             if (entry) this.historyOf(id).push(entry);
           }
           // A newer patch is waiting: its reply will carry everything, so this one is skipped.
-          if (sender.queue.length === 0 && this.state.settings[id]) this.setSettings(id, reply);
+          if (sender.queue.length === 0 && this.state.settings[id])
+            this.setSettings(id, reply);
           tick.replied();
         } catch (error) {
           tick.replied(false);
-          for (const waiting of sender.queue.splice(0)) for (const done of waiting.done) done();
+          for (const waiting of sender.queue.splice(0))
+            for (const done of waiting.done) done();
           this.fail(error);
           await this.resyncSettings(id);
         } finally {
@@ -3522,7 +4558,8 @@ export class AppStore {
   /** Resolves when every patch for a photo has been answered. */
   private whenIdle(id: PhotoId): Promise<void> {
     const sender = this.senders.get(id);
-    if (!sender || (!sender.busy && sender.queue.length === 0)) return Promise.resolve();
+    if (!sender || (!sender.busy && sender.queue.length === 0))
+      return Promise.resolve();
     return new Promise((resolve) => sender.idle.push(resolve));
   }
 
@@ -3603,11 +4640,21 @@ export class AppStore {
     // The photos the paste is for are the ones the person has now, picked or on screen: fixed before anything is waited for.
     const { session, copied } = this.state;
     const current = this.currentPhoto();
-    const chosen = scope === "this" ? (current ? [current] : []) : session.photos.filter((p) => p.picked);
-    const own = scope === "picked" ? await this.pickedWhiteSource(copied) : null;
+    const chosen =
+      scope === "this"
+        ? current
+          ? [current]
+          : []
+        : session.photos.filter((p) => p.picked);
+    const own =
+      scope === "picked" ? await this.pickedWhiteSource(copied) : null;
     if (!this.state.session) return;
     if (chosen.length === 0) {
-      this.showNotice(scope === "this" ? "There is no photo to paste onto." : "No photos are picked.");
+      this.showNotice(
+        scope === "this"
+          ? "There is no photo to paste onto."
+          : "No photos are picked.",
+      );
       return;
     }
     const wanted = own === null ? chosen : chosen.filter((p) => p.id !== own);
@@ -3644,8 +4691,13 @@ export class AppStore {
    * What a paste (or a preset applied through the same path) did to photos, taken into the page: each changed photo's undo step, the
    * gestures that were open on it, the settings the mirror knew (dropped, and read again for the photo on screen).
    */
-  private async landReport(report: { pasted: PastedPhoto[] }, current: PhotoSummary | null): Promise<void> {
-    const changed = report.pasted.filter((p) => !isEmptyPatch(p.before) || !isEmptyPatch(p.after));
+  private async landReport(
+    report: { pasted: PastedPhoto[] },
+    current: PhotoSummary | null,
+  ): Promise<void> {
+    const changed = report.pasted.filter(
+      (p) => !isEmptyPatch(p.before) || !isEmptyPatch(p.after),
+    );
     for (const step of changed) {
       this.historyOf(step.id).push({ before: step.before, after: step.after });
       // A crop or a slider drag that was open on the photo when the paste landed records its own step when it ends, from the settings it
@@ -3662,10 +4714,16 @@ export class AppStore {
     const stale = new Set(changed.map((p) => p.id));
     if (stale.size > 0) {
       const kept: Record<PhotoId, ResolvedSettings> = {};
-      for (const [key, value] of Object.entries(this.state.settings)) if (!stale.has(Number(key)) || shown.has(Number(key))) kept[Number(key)] = value;
+      for (const [key, value] of Object.entries(this.state.settings))
+        if (!stale.has(Number(key)) || shown.has(Number(key)))
+          kept[Number(key)] = value;
       this.set({ settings: kept });
     }
-    await Promise.all([...shown].filter((id) => stale.has(id)).map((id) => this.resyncSettings(id)));
+    await Promise.all(
+      [...shown]
+        .filter((id) => stale.has(id))
+        .map((id) => this.resyncSettings(id)),
+    );
     this.syncHistoryFlags();
   }
 
@@ -3675,15 +4733,25 @@ export class AppStore {
    * white balance both Auto). Pasting there would swap its Auto for a manual white that renders a little differently and mark it edited.
    * Otherwise null: a source whose white was not picked, or that was changed since, takes the paste like any photo.
    */
-  private async pickedWhiteSource(copied: CopiedSettings): Promise<PhotoId | null> {
+  private async pickedWhiteSource(
+    copied: CopiedSettings,
+  ): Promise<PhotoId | null> {
     const id = copied.sourceId;
-    if (id === null || copied.patch.nodes?.[INPUT_ID]?.white_balance?.kind !== "manual") return null;
+    if (
+      id === null ||
+      copied.patch.nodes?.[INPUT_ID]?.white_balance?.kind !== "manual"
+    )
+      return null;
     const photo = this.state.session?.photos.find((p) => p.id === id);
     if (!photo || !isReady(photo)) return null;
     await this.ensureSettings(id);
     const settings = this.state.settings[id]?.settings;
     const input = settings && inputOf(settings);
-    const pickedWhite = input !== undefined && input.white_pick !== null && input.light_source === "auto" && input.white_balance.kind === "auto";
+    const pickedWhite =
+      input !== undefined &&
+      input.white_pick !== null &&
+      input.light_source === "auto" &&
+      input.white_balance.kind === "auto";
     return pickedWhite ? id : null;
   }
 
@@ -3721,21 +4789,45 @@ export class AppStore {
    * has answered changes nothing, and the calls reach the core in the order of the clicks ({@link applyAfter}). The core's Paste path does
    * the work: one undo step per photo, the patches of the report go to each photo's history.
    */
-  async applyPreset(name: string, scope: ApplyScope = this.state.presetScope): Promise<void> {
+  async applyPreset(
+    name: string,
+    scope: ApplyScope = this.state.presetScope,
+  ): Promise<void> {
     const { session } = this.state;
     if (!session) return;
     const current = this.currentPhoto();
-    const chosen = scope === "this" ? (current ? [current] : []) : scope === "picked" ? session.photos.filter((p) => p.picked) : session.photos;
+    const chosen =
+      scope === "this"
+        ? current
+          ? [current]
+          : []
+        : scope === "picked"
+          ? session.photos.filter((p) => p.picked)
+          : session.photos;
     if (chosen.length === 0) {
-      this.showNotice(scope === "picked" ? NO_PICKED_NOTICE : "There is no photo to apply it to.");
+      this.showNotice(
+        scope === "picked"
+          ? NO_PICKED_NOTICE
+          : "There is no photo to apply it to.",
+      );
       return;
     }
     const ids = chosen.filter(isReady).map((p) => p.id);
     const left = chosen.length - ids.length;
-    const only = chosen.length === 1 ? photoName((chosen[0] as PhotoSummary).file_name) : null;
-    const ready = Promise.all(ids.map((id) => this.whenIdle(id))).then(() => undefined);
+    const only =
+      chosen.length === 1
+        ? photoName((chosen[0] as PhotoSummary).file_name)
+        : null;
+    const ready = Promise.all(ids.map((id) => this.whenIdle(id))).then(
+      () => undefined,
+    );
     await this.applyAfter(ready, async () => {
-      let report: PresetApplyReportLike = { pasted: [], skipped: [], missing_look: null, notice: null };
+      let report: PresetApplyReportLike = {
+        pasted: [],
+        skipped: [],
+        missing_look: null,
+        notice: null,
+      };
       if (ids.length > 0) {
         for (const id of ids) this.pasting.add(id);
         try {
@@ -3752,7 +4844,13 @@ export class AppStore {
         }
       }
       await this.landReport(report, current);
-      const applied = appliedNotice(name, report.pasted.length, left + report.skipped.length, only, report.missing_look);
+      const applied = appliedNotice(
+        name,
+        report.pasted.length,
+        left + report.skipped.length,
+        only,
+        report.missing_look,
+      );
       this.showNotice(report.notice ? `${applied} ${report.notice}` : applied);
       void this.refreshPresets();
     });
@@ -3780,11 +4878,23 @@ export class AppStore {
     }
   }
 
-  private async openSaveDialog(source: PresetSource, photoId: PhotoId | null): Promise<void> {
+  private async openSaveDialog(
+    source: PresetSource,
+    photoId: PhotoId | null,
+  ): Promise<void> {
     try {
       const inspect = await this.api.presetInspect(source);
       if (this.state.overlay !== null) return;
-      this.set({ overlay: "preset", presetDialog: { kind: "save", source, photoId, changed: inspect.changed, olderExport: inspect.older_export } });
+      this.set({
+        overlay: "preset",
+        presetDialog: {
+          kind: "save",
+          source,
+          photoId,
+          changed: inspect.changed,
+          olderExport: inspect.older_export,
+        },
+      });
     } catch (error) {
       this.fail(error);
     }
@@ -3794,7 +4904,12 @@ export class AppStore {
    * Saves the preset the dialog describes. `replace` after the question "Replace Warm evening?". Closes the dialog and says it in the
    * notice bar; a refusal of the core is shown in the error bar and leaves the dialog open. Returns whether it was saved.
    */
-  async savePreset(name: string, groups: PresetGroup[], source: PresetSource, replace: boolean): Promise<boolean> {
+  async savePreset(
+    name: string,
+    groups: PresetGroup[],
+    source: PresetSource,
+    replace: boolean,
+  ): Promise<boolean> {
     const trimmed = name.trim();
     if (nameProblem(trimmed) !== null || groups.length === 0) return false;
     try {
@@ -3820,7 +4935,8 @@ export class AppStore {
     const trimmed = newName.trim();
     const problem = nameProblem(trimmed);
     if (problem !== null) return problem;
-    if (nameExists(this.state.presets?.presets ?? [], trimmed, name)) return renameClash(trimmed);
+    if (nameExists(this.state.presets?.presets ?? [], trimmed, name))
+      return renameClash(trimmed);
     try {
       await this.api.presetRename(name, trimmed);
     } catch (error) {
@@ -3839,12 +4955,26 @@ export class AppStore {
   openUpdatePreset(name: string): void {
     const photo = this.currentPhoto();
     const entry = this.state.presets?.presets.find((p) => p.name === name);
-    if (!photo || !isReady(photo) || !entry || this.state.overlay !== null) return;
-    this.set({ overlay: "preset", presetDialog: { kind: "update", name, photoId: photo.id, photo: photoName(photo.file_name), groups: entry.groups } });
+    if (!photo || !isReady(photo) || !entry || this.state.overlay !== null)
+      return;
+    this.set({
+      overlay: "preset",
+      presetDialog: {
+        kind: "update",
+        name,
+        photoId: photo.id,
+        photo: photoName(photo.file_name),
+        groups: entry.groups,
+      },
+    });
   }
 
   /** Update, after the question: the photo's values again for the preset's own groups. */
-  async updatePreset(name: string, photoId: PhotoId, photo: string): Promise<void> {
+  async updatePreset(
+    name: string,
+    photoId: PhotoId,
+    photo: string,
+  ): Promise<void> {
     this.closeOverlay();
     try {
       await this.whenIdle(photoId);
@@ -3921,8 +5051,13 @@ export class AppStore {
   /** What an import came to: the notice, and the question for each name that exists. */
   private landImport(result: ImportResult, onPhotos: boolean): void {
     const notice = importNotice(result);
-    if (notice !== null) this.sayDropProblem(notice, onPhotos || this.state.screen === "photos");
-    if (result.exists.length > 0 && this.state.overlay === null) this.set({ overlay: "preset", presetDialog: { kind: "replace-import", queue: result.exists } });
+    if (notice !== null)
+      this.sayDropProblem(notice, onPhotos || this.state.screen === "photos");
+    if (result.exists.length > 0 && this.state.overlay === null)
+      this.set({
+        overlay: "preset",
+        presetDialog: { kind: "replace-import", queue: result.exists },
+      });
     void this.refreshPresets();
   }
 
@@ -3932,7 +5067,11 @@ export class AppStore {
     if (dialog?.kind !== "replace-import") return;
     const [first, ...rest] = dialog.queue;
     if (!first) return;
-    this.set(rest.length > 0 ? { presetDialog: { kind: "replace-import", queue: rest } } : { overlay: null, presetDialog: null });
+    this.set(
+      rest.length > 0
+        ? { presetDialog: { kind: "replace-import", queue: rest } }
+        : { overlay: null, presetDialog: null },
+    );
     if (!replace) return;
     try {
       const result = await this.api.presetsImport([first.path], true);
@@ -3945,12 +5084,28 @@ export class AppStore {
   }
 
   /** The thumbnail of a preset tile (`docs/30` section 9.6): the look tiles' machinery; `revision` and `key` say what it was made from. */
-  presetThumbnail(photoId: PhotoId, name: string, revision: string, key: string): Promise<string> {
-    return this.presetTiles.request(photoId, `${name}\u0000${revision}`, key, () => this.api.presetThumbnail(photoId, name));
+  presetThumbnail(
+    photoId: PhotoId,
+    name: string,
+    revision: string,
+    key: string,
+  ): Promise<string> {
+    return this.presetTiles.request(
+      photoId,
+      `${name}\u0000${revision}`,
+      key,
+      () => this.api.presetThumbnail(photoId, name),
+    );
   }
 
   /** The address of a preset tile stopped answering: forgotten, so the next ask makes a new picture. */
-  forgetPresetThumbnail(photoId: PhotoId, name: string, revision: string, key: string, url: string): void {
+  forgetPresetThumbnail(
+    photoId: PhotoId,
+    name: string,
+    revision: string,
+    key: string,
+    url: string,
+  ): void {
     this.presetTiles.forget(photoId, `${name}\u0000${revision}`, key, url);
   }
 
@@ -3963,7 +5118,15 @@ export class AppStore {
       const session = this.state.session;
       if (!session) return;
       const had = session.album ?? null;
-      if (had === album || (had && album && had.name === album.name && had.path === album.path && had.edited === album.edited)) return;
+      if (
+        had === album ||
+        (had &&
+          album &&
+          had.name === album.name &&
+          had.path === album.path &&
+          had.edited === album.edited)
+      )
+        return;
       this.set({ session: { ...session, album } });
     } catch (error) {
       this.fail(error);
@@ -3998,7 +5161,10 @@ export class AppStore {
   /** Opens an album, replacing the session; asks "Save changes to the album …?" first when the open one has unsaved changes. */
   async openAlbum(path: string): Promise<void> {
     if (this.state.session?.album?.edited) {
-      this.set({ overlay: "album-question", albumQuestion: { kind: "open", path } });
+      this.set({
+        overlay: "album-question",
+        albumQuestion: { kind: "open", path },
+      });
       return;
     }
     await this.openAlbumNow(path);
@@ -4014,13 +5180,15 @@ export class AppStore {
       this.forgetRemoval();
       this.adoptSession(session, true);
       await this.refreshThumbnails();
-      if (this.state.screen !== "photos" && session.photos.some(isReady)) this.set({ screen: "photos" });
+      if (this.state.screen !== "photos" && session.photos.some(isReady))
+        this.set({ screen: "photos" });
       // What the album held that is not kept: a Reference Grade node of the test versions, removed when it was read (`docs/35` §12).
       if (session.opened?.notice) this.showNotice(session.opened.notice);
       void this.refreshPresets();
     } catch (error) {
       const failure = toAppError(error);
-      if (failure.scope === "album") this.sayDropProblem(failure.message, onPhotos);
+      if (failure.scope === "album")
+        this.sayDropProblem(failure.message, onPhotos);
       else this.fail(failure);
     } finally {
       this.endOpening();
@@ -4028,7 +5196,9 @@ export class AppStore {
   }
 
   /** The answer to the album question: Save (and go on, unless the save did not happen), Don't Save (go on) or Cancel (stay). */
-  async answerAlbumQuestion(answer: "save" | "discard" | "cancel"): Promise<void> {
+  async answerAlbumQuestion(
+    answer: "save" | "discard" | "cancel",
+  ): Promise<void> {
     const next = this.state.albumQuestion;
     this.closeOverlay();
     if (answer === "cancel" || !next) return;
@@ -4052,28 +5222,57 @@ export class AppStore {
    * another photo, or pick again there, before the core has answered; this pick still goes to the photo it was made on, and its copy
    * to the others reaches the core before the copy of any pick made after it ({@link applyAfter}).
    */
-  async chooseLook(lookId: LookId, intensity?: number, photoId: PhotoId | null = this.currentId()): Promise<void> {
+  async chooseLook(
+    lookId: LookId,
+    intensity?: number,
+    photoId: PhotoId | null = this.currentId(),
+  ): Promise<void> {
     if (photoId === null) return;
     const rs = this.state.settings[photoId];
     const look = this.state.looks?.find((l) => l.id === lookId);
     if (!rs || !look || look.missing) return;
     const level = intensity ?? rs.values.output.look_intensity;
-    await this.changeLook(photoId, this.state.applyScope, outputPatch({ look: lookId, look_intensity: level }), true, lookId, level);
+    await this.changeLook(
+      photoId,
+      this.state.applyScope,
+      outputPatch({ look: lookId, look_intensity: level }),
+      true,
+      lookId,
+      level,
+    );
   }
 
   /**
    * Sets the look strength of a photo (the one on screen unless `photoId` names another); the other photos of the scope get it, with
    * the look the photo has, when the drag ends. A drag names the photo it began on, as {@link update} asks of every control.
    */
-  async setLookIntensity(level: number, final: boolean, photoId: PhotoId | null = this.currentId()): Promise<void> {
+  async setLookIntensity(
+    level: number,
+    final: boolean,
+    photoId: PhotoId | null = this.currentId(),
+  ): Promise<void> {
     if (photoId === null) return;
     const rs = this.state.settings[photoId];
     if (!rs) return;
-    await this.changeLook(photoId, this.state.applyScope, outputPatch({ look_intensity: level }), final, rs.values.output.look, level);
+    await this.changeLook(
+      photoId,
+      this.state.applyScope,
+      outputPatch({ look_intensity: level }),
+      final,
+      rs.values.output.look,
+      level,
+    );
   }
 
   /** The patch of one photo's look, then (at the end of a gesture) the copy to the photos of the scope. */
-  private async changeLook(id: PhotoId, scope: ApplyScope, patch: SettingsPatch, final: boolean, lookId: LookId, level: number): Promise<void> {
+  private async changeLook(
+    id: PhotoId,
+    scope: ApplyScope,
+    patch: SettingsPatch,
+    final: boolean,
+    lookId: LookId,
+    level: number,
+  ): Promise<void> {
     const failed = this.failures;
     const sent = this.update(patch, final, id);
     if (!final || scope === "this") {
@@ -4082,7 +5281,8 @@ export class AppStore {
     }
     await this.applyAfter(sent, async () => {
       // If the photo could not take the look, the others must not get it either.
-      if (this.failures === failed) await this.copyLook(id, scope, lookId, level);
+      if (this.failures === failed)
+        await this.copyLook(id, scope, lookId, level);
     });
   }
 
@@ -4092,7 +5292,10 @@ export class AppStore {
    * as they come: left alone, a pick on photo 1 that is slow would have its copy land after the copy of a pick made on photo 2
    * afterwards, and leave every photo with the older look. The copies go in the order of the picks.
    */
-  private async applyAfter(own: Promise<void>, copy: () => Promise<void>): Promise<void> {
+  private async applyAfter(
+    own: Promise<void>,
+    copy: () => Promise<void>,
+  ): Promise<void> {
     const before = this.applyTail;
     const turn = (async () => {
       await own;
@@ -4109,7 +5312,12 @@ export class AppStore {
    * mirror holds for them is dropped, and asked for again when they are shown. The photo on screen now (the person may have moved
    * since the pick) is asked for at once, so it is never left showing the look it had.
    */
-  private async copyLook(source: PhotoId, scope: ApplyScope, lookId: LookId, level: number): Promise<void> {
+  private async copyLook(
+    source: PhotoId,
+    scope: ApplyScope,
+    lookId: LookId,
+    level: number,
+  ): Promise<void> {
     if (scope === "this") return;
     try {
       await this.api.applyLook(scope, lookId, level);
@@ -4129,7 +5337,9 @@ export class AppStore {
     this.bulkEpoch += 1;
     const shown = this.currentPhoto();
     const kept: Record<PhotoId, ResolvedSettings> = {};
-    for (const [key, value] of Object.entries(this.state.settings)) if (Number(key) === keep || Number(key) === shown?.id) kept[Number(key)] = value;
+    for (const [key, value] of Object.entries(this.state.settings))
+      if (Number(key) === keep || Number(key) === shown?.id)
+        kept[Number(key)] = value;
     this.set({ settings: kept });
     if (!shown || shown.id === keep || !isReady(shown)) return;
     if (kept[shown.id]) await this.resyncSettings(shown.id);
@@ -4158,12 +5368,18 @@ export class AppStore {
    * its photo's settings change (a new `key`) or the person moves to another photo is dropped and rejects with
    * `Superseded` (`isSuperseded`): that is not a failure, and whoever still wants the picture asks again.
    */
-  lookThumbnail(photoId: PhotoId, lookId: LookId, key: string): Promise<string> {
+  lookThumbnail(
+    photoId: PhotoId,
+    lookId: LookId,
+    key: string,
+  ): Promise<string> {
     let entry = this.lookThumbs.get(photoId);
     if (!entry || entry.key !== key) {
       if (entry) {
         this.releaseLater([...entry.urls.values()]);
-        this.thumbLimiter.supersede((t) => t.photoId === photoId && t.key !== key);
+        this.thumbLimiter.supersede(
+          (t) => t.photoId === photoId && t.key !== key,
+        );
       }
       entry = { key, urls: new Map() };
       this.lookThumbs.set(photoId, entry);
@@ -4171,7 +5387,9 @@ export class AppStore {
     const cache = entry.urls;
     let thumb = cache.get(lookId);
     if (!thumb) {
-      const request = this.thumbLimiter.run({ photoId, key }, () => this.api.lookThumbnail(photoId, lookId));
+      const request = this.thumbLimiter.run({ photoId, key }, () =>
+        this.api.lookThumbnail(photoId, lookId),
+      );
       const made: LookThumb = { promise: request, url: null };
       thumb = made;
       cache.set(lookId, made);
@@ -4194,7 +5412,12 @@ export class AppStore {
    * {@link lookThumbnail} for it asks for a new picture. Does nothing when the address held now is a
    * different one (another tile of the same look has asked again already).
    */
-  forgetLookThumbnail(photoId: PhotoId, lookId: LookId, key: string, url: string): void {
+  forgetLookThumbnail(
+    photoId: PhotoId,
+    lookId: LookId,
+    key: string,
+    url: string,
+  ): void {
     const entry = this.lookThumbs.get(photoId);
     if (entry?.key !== key) return;
     const thumb = entry.urls.get(lookId);
@@ -4232,13 +5455,21 @@ export class AppStore {
    * are asked for; what waits is dropped when the photo's settings change or the person moves to another photo
    * (`Superseded`, as for {@link lookThumbnail}).
    */
-  filmTile(photoId: PhotoId, node: number, stock: string, key: string, within: number | null = null): Promise<string> {
+  filmTile(
+    photoId: PhotoId,
+    node: number,
+    stock: string,
+    key: string,
+    within: number | null = null,
+  ): Promise<string> {
     const picture = `${within === null ? node : `${within}.${innerId(node)}`} ${key}`;
     let entry = this.filmTiles.get(photoId);
     if (!entry || entry.key !== picture) {
       if (entry) {
         this.releaseLater([...entry.urls.values()]);
-        this.filmTileLimiter.supersede((t) => t.photoId === photoId && t.key !== picture);
+        this.filmTileLimiter.supersede(
+          (t) => t.photoId === photoId && t.key !== picture,
+        );
       }
       entry = { key: picture, urls: new Map() };
       this.filmTiles.set(photoId, entry);
@@ -4246,7 +5477,11 @@ export class AppStore {
     const cache = entry.urls;
     let tile = cache.get(stock);
     if (!tile) {
-      const request = this.filmTileLimiter.run({ photoId, key: picture }, () => (within === null ? this.api.filmTile(photoId, node, stock) : this.api.filmTile(photoId, within, stock, innerId(node))));
+      const request = this.filmTileLimiter.run({ photoId, key: picture }, () =>
+        within === null
+          ? this.api.filmTile(photoId, node, stock)
+          : this.api.filmTile(photoId, within, stock, innerId(node)),
+      );
       const made: LookThumb = { promise: request, url: null };
       tile = made;
       cache.set(stock, made);
@@ -4263,9 +5498,20 @@ export class AppStore {
   }
 
   /** Drops the address of a stock tile whose picture did not load (the shell keeps a bounded amount of tiles); the next {@link filmTile} asks again. */
-  forgetFilmTile(photoId: PhotoId, node: number, stock: string, key: string, url: string, within: number | null = null): void {
+  forgetFilmTile(
+    photoId: PhotoId,
+    node: number,
+    stock: string,
+    key: string,
+    url: string,
+    within: number | null = null,
+  ): void {
     const entry = this.filmTiles.get(photoId);
-    if (entry?.key !== `${within === null ? node : `${within}.${innerId(node)}`} ${key}`) return;
+    if (
+      entry?.key !==
+      `${within === null ? node : `${within}.${innerId(node)}`} ${key}`
+    )
+      return;
     const tile = entry.urls.get(stock);
     if (tile?.url !== url) return;
     entry.urls.delete(stock);
@@ -4275,9 +5521,13 @@ export class AppStore {
   private releaseLookThumbs(): void {
     this.thumbLimiter.supersede(() => true);
     this.filmTileLimiter.supersede(() => true);
-    for (const entry of this.filmTiles.values()) for (const tile of entry.urls.values()) void tile.promise.then(releaseUrl, () => {});
+    for (const entry of this.filmTiles.values())
+      for (const tile of entry.urls.values())
+        void tile.promise.then(releaseUrl, () => {});
     this.filmTiles.clear();
-    for (const entry of this.lookThumbs.values()) for (const thumb of entry.urls.values()) void thumb.promise.then(releaseUrl, () => {});
+    for (const entry of this.lookThumbs.values())
+      for (const thumb of entry.urls.values())
+        void thumb.promise.then(releaseUrl, () => {});
     this.lookThumbs.clear();
   }
 
@@ -4300,9 +5550,14 @@ export class AppStore {
         // The simple view names no node (Main's); the node view names the selected one (`docs/01`).
         const at = this.histogramAt;
         const within = this.histogramWithin;
-        const data = await (within !== null && typeof at === "number" ? this.api.histogram(asked, within, innerId(at)) : at === undefined ? this.api.histogram(asked) : this.api.histogram(asked, at));
+        const data = await (within !== null && typeof at === "number"
+          ? this.api.histogram(asked, within, innerId(at))
+          : at === undefined
+            ? this.api.histogram(asked)
+            : this.api.histogram(asked, at));
         // An answer for a node the panel has left is not shown; the request for the new one is already waiting.
-        if (this.histogramAt !== at || this.histogramWithin !== within) this.histogramAgain = true;
+        if (this.histogramAt !== at || this.histogramWithin !== within)
+          this.histogramAgain = true;
         else if (this.currentId() === asked) this.set({ histogram: data });
       } while (this.histogramAgain);
     } catch {
@@ -4321,7 +5576,9 @@ export class AppStore {
    * the function this returns and watches again, which asks at once for the new node. With `within` (the id of a Reference Grade container, AG-05b), `at` is a
    * node of its inner graph as the view has it (`state/scope.ts`) and the signal is that of the inner node, at the picture that comes into it.
    */
-  watchHistogram(options: { readout?: boolean; at?: NodeId; within?: number | null } = {}): () => void {
+  watchHistogram(
+    options: { readout?: boolean; at?: NodeId; within?: number | null } = {},
+  ): () => void {
     const readout = options.readout === true;
     this.histogramWatchers += 1;
     this.histogramAt = options.at;
@@ -4344,7 +5601,12 @@ export class AppStore {
 
   /** A frame was drawn: asks for the histogram once the throttle allows, if anybody watches it. */
   private scheduleHistogram(): void {
-    if (this.histogramWatchers === 0 || this.histogramTimer !== null || gestureHeld()) return;
+    if (
+      this.histogramWatchers === 0 ||
+      this.histogramTimer !== null ||
+      gestureHeld()
+    )
+      return;
     this.histogramTimer = setTimeout(() => {
       this.histogramTimer = null;
       if (this.histogramWatchers === 0 || gestureHeld()) return;
@@ -4367,7 +5629,16 @@ export class AppStore {
         if (asked === null) break;
         const pixel = await this.samplePixelAt(0.5, 0.5);
         const same = this.state.middleReadout;
-        if (pixel && this.currentId() === asked && !(same && same.r === pixel.r && same.g === pixel.g && same.b === pixel.b)) {
+        if (
+          pixel &&
+          this.currentId() === asked &&
+          !(
+            same &&
+            same.r === pixel.r &&
+            same.g === pixel.g &&
+            same.b === pixel.b
+          )
+        ) {
           this.set({ middleReadout: pixel });
         }
       } while (this.readoutAgain);
@@ -4393,8 +5664,13 @@ export class AppStore {
         if (asked === null) break;
         const at = this.scatterAt;
         const within = this.scatterWithin;
-        const data = await (within !== null && typeof at === "number" ? this.api.chromaScatter(asked, within, innerId(at)) : at === undefined ? this.api.chromaScatter(asked) : this.api.chromaScatter(asked, at));
-        if (this.scatterAt !== at || this.scatterWithin !== within) this.scatterAgain = true;
+        const data = await (within !== null && typeof at === "number"
+          ? this.api.chromaScatter(asked, within, innerId(at))
+          : at === undefined
+            ? this.api.chromaScatter(asked)
+            : this.api.chromaScatter(asked, at));
+        if (this.scatterAt !== at || this.scatterWithin !== within)
+          this.scatterAgain = true;
         else if (this.currentId() === asked) this.set({ chromaScatter: data });
       } while (this.scatterAgain);
     } catch {
@@ -4410,7 +5686,9 @@ export class AppStore {
    * as the histogram is (`watchHistogram`). Nothing is asked for while nobody watches. `at` is the node whose warp it is (`docs/01`);
    * left out, Main's.
    */
-  watchChromaScatter(options: { at?: NodeId; within?: number | null } = {}): () => void {
+  watchChromaScatter(
+    options: { at?: NodeId; within?: number | null } = {},
+  ): () => void {
     this.scatterWatchers += 1;
     this.scatterAt = options.at;
     this.scatterWithin = options.within ?? null;
@@ -4429,10 +5707,16 @@ export class AppStore {
 
   /** A frame was drawn: asks for the scatter once the throttle allows, if anybody watches it. */
   private scheduleChromaScatter(): void {
-    if (this.scatterWatchers === 0 || this.scatterTimer !== null || gestureHeld()) return;
+    if (
+      this.scatterWatchers === 0 ||
+      this.scatterTimer !== null ||
+      gestureHeld()
+    )
+      return;
     this.scatterTimer = setTimeout(() => {
       this.scatterTimer = null;
-      if (this.scatterWatchers > 0 && !gestureHeld()) void this.requestChromaScatter();
+      if (this.scatterWatchers > 0 && !gestureHeld())
+        void this.requestChromaScatter();
     }, HISTOGRAM_THROTTLE_MS);
   }
 
@@ -4446,7 +5730,11 @@ export class AppStore {
   // --- References (`docs/35` §9, kept from `docs/34` §9.2 and §9.5) --------------------------------
 
   /** Changes one node's card: what `change` returns replaces it. A card that is empty again is dropped. */
-  private setCard(photo: PhotoId, node: number, change: (card: ReferenceCard) => ReferenceCard): void {
+  private setCard(
+    photo: PhotoId,
+    node: number,
+    change: (card: ReferenceCard) => ReferenceCard,
+  ): void {
     const key = cardKey(photo, node);
     const next = change(this.state.references[key] ?? EMPTY_CARD);
     this.set({ references: { ...this.state.references, [key]: next } });
@@ -4460,13 +5748,20 @@ export class AppStore {
 
   /** The sentence an error of a reference command carries (the card shows it as a notice, with no code). */
   private referenceError(error: unknown): string {
-    return typeof error === "object" && error !== null && "message" in error && typeof (error as { message: unknown }).message === "string"
+    return typeof error === "object" &&
+      error !== null &&
+      "message" in error &&
+      typeof (error as { message: unknown }).message === "string"
       ? (error as { message: string }).message
       : REFERENCE_TEXT.failed;
   }
 
   /** The reference the core holds for the node, as the card shows it, with the last error cleared. */
-  private referenceChosen(photo: PhotoId, node: number, info: ReferenceInfo): void {
+  private referenceChosen(
+    photo: PhotoId,
+    node: number,
+    info: ReferenceInfo,
+  ): void {
     this.setCard(photo, node, (card) => ({ ...card, info, error: null }));
   }
 
@@ -4481,7 +5776,10 @@ export class AppStore {
       const info = await this.api.referenceChooseFile(photo, node);
       if (info) this.referenceChosen(photo, node, info);
     } catch (error) {
-      this.setCard(photo, node, (card) => ({ ...card, error: this.referenceError(error) }));
+      this.setCard(photo, node, (card) => ({
+        ...card,
+        error: this.referenceError(error),
+      }));
     }
   }
 
@@ -4512,10 +5810,18 @@ export class AppStore {
     const place = photos.findIndex((p) => p.id === other);
     const label = `Photo ${place + 1} of ${photos.length}`;
     try {
-      const info = await this.api.referenceChoosePhoto(photo, node, other, label);
+      const info = await this.api.referenceChoosePhoto(
+        photo,
+        node,
+        other,
+        label,
+      );
       this.referenceChosen(photo, node, info);
     } catch (error) {
-      this.setCard(photo, node, (card) => ({ ...card, error: this.referenceError(error) }));
+      this.setCard(photo, node, (card) => ({
+        ...card,
+        error: this.referenceError(error),
+      }));
     }
   }
 
@@ -4525,7 +5831,11 @@ export class AppStore {
     if (photo === null) return;
     try {
       await this.api.clearReference(photo, node);
-      this.setCard(photo, node, (card) => ({ ...card, info: null, error: null }));
+      this.setCard(photo, node, (card) => ({
+        ...card,
+        info: null,
+        error: null,
+      }));
     } catch (error) {
       this.fail(error);
     }
@@ -4558,7 +5868,8 @@ export class AppStore {
     // A removal that is the latest thing done can be undone too (⌘Z restores the photos).
     const canUndo = (history?.canUndo ?? false) || this.removalIsLatest();
     const canRedo = history?.canRedo ?? false;
-    if (canUndo !== this.state.canUndo || canRedo !== this.state.canRedo) this.set({ canUndo, canRedo });
+    if (canUndo !== this.state.canUndo || canRedo !== this.state.canRedo)
+      this.set({ canUndo, canRedo });
   }
 
   /**
@@ -4578,7 +5889,10 @@ export class AppStore {
     await this.stepHistory((h) => h.redo(), "after");
   }
 
-  private async stepHistory(take: (h: PhotoHistory) => HistoryEntry | null, side: "before" | "after"): Promise<void> {
+  private async stepHistory(
+    take: (h: PhotoHistory) => HistoryEntry | null,
+    side: "before" | "after",
+  ): Promise<void> {
     const id = this.currentId();
     if (id === null) return;
     // Let a drag that is still in flight land first, so its step is on the stack.

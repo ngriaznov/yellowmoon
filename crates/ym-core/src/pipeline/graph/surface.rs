@@ -739,7 +739,13 @@ impl Job<'_> {
         settings: &DevelopSettings,
         stop: ym_color::plan::Stop,
     ) -> Result<Option<Arc<SurfaceEntry>>, RenderError> {
-        if !uses_surface(settings, stop) {
+        // The Before view runs no node: it asks for no surface, and the worker is never started with its source.
+        if self.src.before_view {
+            return Ok(None);
+        }
+        let shown = matches!(stop, ym_color::plan::Stop::Mask(id)
+            if self.relight_view().is_some_and(|(node, _)| node == id));
+        if !shown && !uses_surface(settings, stop) {
             return Ok(None);
         }
         let Some(model) = self.opts.surface_model.clone().filter(|m| m.available()) else {

@@ -213,13 +213,16 @@ export interface NodeTabProps extends TabProps {
   /** Pick centre of a Zoom blur is on, and turns it on or off. */
   pickingCentre?: boolean;
   onPickCentre?: (on: boolean) => void;
+  /** Which of Pick position and Pick target of a Point or Spot light is on, and turns one on or off (null). */
+  pickingLight?: "position" | "target" | null;
+  onPickLight?: (mode: "position" | "target" | null) => void;
   onPickDepth?: (on: boolean) => void;
   /** What a row of a mixer's Inputs card does (`docs/25` §5.5). */
   graph?: NodeGraphActions;
 }
 
 /** The cards of one tab of one node: the Input's (`node` `"input"`), the Output's (`"output"`) or a corrector's. */
-export function NodeTab({ store, photo, rs, node, tab, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, graph }: NodeTabProps) {
+export function NodeTab({ store, photo, rs, node, tab, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, pickingLight = null, onPickLight, graph }: NodeTabProps) {
   if (node === "input") {
     switch (tab) {
       case "lens":
@@ -285,7 +288,7 @@ export function NodeTab({ store, photo, rs, node, tab, pickingWhite, onPickWhite
       case "curve":
         return <CorrectorCurveTab store={store} photo={photo} rs={rs} node={node} />;
       default:
-        return <RelightTab store={store} rs={rs} node={node} item={item} />;
+        return <RelightTab store={store} rs={rs} node={node} item={item} pickingLight={pickingLight} onPickLight={onPickLight} />;
     }
   }
   if (item?.kind === "blur") {

@@ -121,7 +121,7 @@ use super::schedule::{
     tiles_of,
 };
 use super::thumbs::{Tap, signal_source};
-use super::viewport::{MapFrom, MaskStyle, ViewportState};
+use super::viewport::{MapFrom, ViewportState};
 use super::{FrameZoom, RenderError};
 use crate::settings::NodeId;
 
@@ -3331,9 +3331,7 @@ pub(crate) fn render_view(mut job: Job<'_>, spec: &ViewSpec) -> Result<RenderedF
     // beside it for the tint, which goes on the sharpened frame (an unsharpened photo takes the sharpened road
     // with a stage that does nothing, so that the tint has the same place on every view).
     job.prepare_mask_view(spec.target)?;
-    let mask_only = job
-        .mask_view()
-        .is_some_and(|v| v.style == MaskStyle::MaskOnly);
+    let mask_only = job.mask_view().is_some_and(|v| v.style.is_mask_only());
     let grade = match job.mask_grade().filter(|_| mask_only) {
         Some(mask) => mask,
         None => job.grade(spec.target, true)?,
@@ -3592,7 +3590,7 @@ impl Renderer {
             match mask_view {
                 None => "none",
                 Some(v) if v.row.is_some() => "row",
-                Some(v) if v.style == MaskStyle::MaskOnly => "mask_only",
+                Some(v) if v.style.is_mask_only() => "mask_only",
                 Some(_) => "overlay",
             },
             zoom,

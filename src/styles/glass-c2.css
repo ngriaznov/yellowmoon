@@ -1768,6 +1768,61 @@ span.ym-filmstrip__thumb {
   pointer-events: auto;
   cursor: crosshair;
 }
+/* The light's handles on the photo (RelightHandles, docs/36 section 2.4): the source (a small sun) with its dashed Reach ring, a Spot's target (a cross), the line
+   between them and the outline of the beam at the target. They share the mask handles' layer; with Pick position or Pick target on, the catch takes the click. */
+.ym-light-handles__reach,
+.ym-light-handles__cone {
+  fill: none;
+  stroke: #fff;
+  stroke-opacity: 0.55;
+  stroke-width: 1.6px;
+  stroke-dasharray: 8 7;
+}
+.ym-light-handles__cone {
+  stroke-dasharray: none;
+  stroke-opacity: 0.4;
+}
+.ym-light-handles__axis {
+  stroke: #fff;
+  stroke-opacity: 0.45;
+  stroke-width: 1.4px;
+  stroke-dasharray: 3 5;
+}
+.ym-light-handle {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: move;
+}
+.ym-light-handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.ym-light-handle svg {
+  width: 16px;
+  height: 16px;
+}
+.ym-light-handle:focus-visible {
+  outline: var(--ym-focus-width, 3px) solid var(--focus);
+  outline-offset: 3px;
+}
+.ym-light-handles[data-dragging="true"] .ym-light-handle {
+  cursor: grabbing;
+}
 .ym-mask-handle[data-kind="rotate"] svg {
   width: 14px;
   height: 14px;

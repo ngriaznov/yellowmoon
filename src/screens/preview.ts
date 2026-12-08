@@ -4,17 +4,30 @@
  * grades its thumbnails (`fixtures/grade.ts`), so a change in a control is visible. Photos that
  * aren't one of the twelve fixtures have no picture.
  */
-import type { FaceBox, MaskKind, MaskView, PhotoSummary, ResolvedSettings } from "../api/types";
+import type {
+  FaceBox,
+  MaskKind,
+  MaskView,
+  PhotoSummary,
+  ResolvedSettings,
+} from "../api/types";
 import { sceneThroughFilms } from "../fixtures/film";
 import { developScene, flatScene, previewDataUrl } from "../fixtures/grade";
 import type { PreviewOptions } from "../fixtures/grade";
-import { maskViewSvg, masksOfView, skinAreasSvg, turnMatrix, visionFoundIn } from "../fixtures/maskView";
+import {
+  maskViewSvg,
+  masksOfView,
+  skinAreasSvg,
+  turnMatrix,
+  visionFoundIn,
+} from "../fixtures/maskView";
 import { isCardItem, nodeOf } from "../state/settingsGraph";
 import { SCENES, SVG_HEIGHT, SVG_WIDTH } from "../fixtures/scenes";
 import { photoName } from "../state/photo";
 
 /** The last part of a look id: "arri:3000:film-warm" gives "film-warm". */
-export const lookSlugOf = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
+export const lookSlugOf = (id: string): string =>
+  id.slice(id.lastIndexOf(":") + 1);
 
 /**
  * What the page knows about Subject and People, for the browser build's picture (the core draws the real masks in the app, `docs/23` §4.5): the kinds this
@@ -43,38 +56,70 @@ export function previewUrl(
 ): string | undefined {
   const scene = SCENES.find((s) => s.name === photoName(photo.file_name));
   if (!scene) return undefined;
-  const node = mask && rs && !before ? nodeOf(rs.settings, mask.node) : undefined;
+  const node =
+    mask && rs && !before ? nodeOf(rs.settings, mask.node) : undefined;
   // The shapes live in the photo frame: the picture draws the photo turned and cropped, so they are carried by the same turn (the crop is the box).
   const turn = rs?.values.input.orientation ?? 0;
   const inScene = visionFoundIn(scene.name);
   const found = {
-    subject: inScene.subject && (vision.kinds?.includes("subject") ?? true) && !vision.finding,
-    people: inScene.people && (vision.kinds?.includes("people") ?? true) && !vision.finding,
+    subject:
+      inScene.subject &&
+      (vision.kinds?.includes("subject") ?? true) &&
+      !vision.finding,
+    people:
+      inScene.people &&
+      (vision.kinds?.includes("people") ?? true) &&
+      !vision.finding,
   };
   const over: PreviewOptions["over"] =
     mask && isCardItem(node)
       ? (box) =>
           typeof mask.face === "number"
             ? vision.face
-              ? skinAreasSvg(vision.face, { width: SVG_WIDTH, height: SVG_HEIGHT, matrix: turnMatrix(turn, SVG_WIDTH, SVG_HEIGHT) })
+              ? skinAreasSvg(vision.face, {
+                  width: SVG_WIDTH,
+                  height: SVG_HEIGHT,
+                  matrix: turnMatrix(turn, SVG_WIDTH, SVG_HEIGHT),
+                })
               : ""
             : maskViewSvg(
-            mask.style,
-            masksOfView(node.masks, mask.row),
-            box,
-            { width: SVG_WIDTH, height: SVG_HEIGHT, matrix: turnMatrix(turn, SVG_WIDTH, SVG_HEIGHT) },
-            found,
-            { on: mask.depth === true, ready: (vision.kinds?.includes("depth") ?? true) && !vision.finding },
-          )
+                mask.style,
+                masksOfView(node.masks, mask.row),
+                box,
+                {
+                  width: SVG_WIDTH,
+                  height: SVG_HEIGHT,
+                  matrix: turnMatrix(turn, SVG_WIDTH, SVG_HEIGHT),
+                },
+                found,
+                {
+                  on: mask.depth === true,
+                  ready:
+                    (vision.kinds?.includes("depth") ?? true) &&
+                    !vision.finding,
+                },
+                node.kind === "relight"
+                  ? { azimuth_deg: node.light.directional.azimuth_deg }
+                  : undefined,
+              )
       : undefined;
   const geometry: PreviewOptions = rs
-    ? { orientation: rs.values.input.orientation, angle_deg: rs.values.input.crop?.angle_deg ?? 0, crop: rs.values.input.crop?.rect ?? null, over }
+    ? {
+        orientation: rs.values.input.orientation,
+        angle_deg: rs.values.input.crop?.angle_deg ?? 0,
+        crop: rs.values.input.crop?.rect ?? null,
+        over,
+      }
     : {};
-  if (!rs || before) return previewDataUrl(before ? flatScene(scene) : scene, geometry);
+  if (!rs || before)
+    return previewDataUrl(before ? flatScene(scene) : scene, geometry);
   const { values, estimates } = rs;
   const graded = developScene(
     sceneThroughFilms(scene, rs.settings),
-    { slug: lookSlugOf(values.output.look), intensity: values.output.look_intensity },
+    {
+      slug: lookSlugOf(values.output.look),
+      intensity: values.output.look_intensity,
+    },
     {
       ev: values.input.exposure_ev,
       autoEv: estimates.input.exposure_ev,

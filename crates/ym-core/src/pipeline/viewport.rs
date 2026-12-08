@@ -100,6 +100,26 @@ pub enum MaskStyle {
     Overlay,
     /// The mask as grey: the code value after C13 is `m`.
     MaskOnly,
+    /// Show surface map (`docs/36` section 2.5): with `node` naming a Relight node, the refined surface as colour, `rgb = (n + 1) / 2`.
+    /// The light map is not made. A node that is not a Relight node shows its mask as `MaskOnly` does.
+    SurfaceMap,
+    /// Show light (`docs/36` section 2.5): with `node` naming a Relight node, its key `m L` as grey, a Fill's occlusion included.
+    /// A node that is not a Relight node shows its mask as `MaskOnly` does.
+    Light,
+}
+
+impl MaskStyle {
+    /// Whether the frame is the chain compiled to the node's mask alone (every style but Overlay): unsharpened, no photo under it.
+    #[must_use]
+    pub fn is_mask_only(self) -> bool {
+        !matches!(self, Self::Overlay)
+    }
+
+    /// Whether this is one of the two views of a Relight node (RL-17): Show surface map or Show light.
+    #[must_use]
+    pub fn is_relight_view(self) -> bool {
+        matches!(self, Self::SurfaceMap | Self::Light)
+    }
 }
 
 /// The mask view of the viewport: a corrector's mask shown in the frame instead of, or over, the photo

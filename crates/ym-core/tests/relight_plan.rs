@@ -603,3 +603,355 @@ fn the_real_network_makes_a_surface() {
         .expect("a surface");
     assert!(planes.width > 0 && planes.valid > 0 && planes.f_tilde > 0.0);
 }
+
+// ---- RL-17: Show surface map and Show light ----------------------------------------------------------------------------
+
+/// A mask view of node 2 in the cell.
+fn view_of(style: ym_core::pipeline::MaskStyle) -> ViewportState {
+    let mut st = picture_view();
+    st.mask_view = Some(ym_core::pipeline::MaskView {
+        node: 2,
+        style,
+        row: None,
+        depth: false,
+        face: None,
+        inner: None,
+    });
+    st
+}
+
+fn frame_of(r: &Renderer, src: &PhotoSource, st: &ViewportState) -> RenderedFrame {
+    r.viewport_frame(src, st, &FrameOptions::default(), &CancelToken::new())
+        .expect("frame")
+}
+
+/// Draws the view as a viewer does (which asks the worker for the surface), waits for the worker to end, and draws it again.
+fn settled_view(r: &Renderer, src: &PhotoSource, st: &ViewportState) -> RenderedFrame {
+    let _ = frame_of(r, src, st);
+    wait_until("the surface worker", 60, || {
+        !r.surface_worker_alive(src.id) && r.surface_ready(src)
+    });
+    frame_of(r, src, st)
+}
+
+/// The place of a pixel of the 240 px cell in long edges from the photo's centre (the photo is 640 x 420 and fits the cell's width).
+fn place(x: usize, y: usize) -> (f64, f64) {
+    (
+        (x as f64 + 0.5 - CELL / 2.0) / CELL,
+        (y as f64 + 0.5 - CELL / 2.0) / CELL,
+    )
+}
+
+/// The pixels of the cell that are the photo (not the letterbox), at least two pixels inside its edge.
+fn photo_pixels() -> impl Iterator<Item = (usize, usize)> {
+    let half = CELL * 420.0 / 640.0 / 2.0;
+    let (lo, hi) = (CELL / 2.0 - half + 2.0, CELL / 2.0 + half - 2.0);
+    (0..CELL as usize)
+        .flat_map(|y| (0..CELL as usize).map(move |x| (x, y)))
+        .filter(move |&(x, y)| {
+            (y as f64) >= lo && (y as f64) < hi && x >= 2 && x < CELL as usize - 2
+        })
+}
+
+fn rgb_at(f: &RenderedFrame, x: usize, y: usize) -> [f64; 3] {
+    let i = 4 * (y * f.width + x);
+    [0, 1, 2].map(|c| f64::from(f.rgba[i + c]) / 255.0)
+}
+
+/// Show surface map of a hemisphere is its analytic surface, `rgb = (n + 1) / 2`: the frame, over the pixels well inside the hemisphere
+/// and over the wall, is within the quantisation of the codes and the guided refinement of the planes. It makes no light map, and it is
+/// a view of a node at its identity.
+#[test]
+fn show_surface_map_of_a_hemisphere_is_the_analytic_surface() {
+    use ym_core::pipeline::MaskStyle;
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 0.0)));
+    let st = view_of(MaskStyle::SurfaceMap);
+    let f = settled_view(&r, &src, &st);
+    let (mut sum, mut worst, mut count) = (0.0f64, 0.0f64, 0usize);
+    let (mut sum_in, mut count_in) = (0.0f64, 0usize);
+    for (x, y) in photo_pixels() {
+        let (a, b) = place(x, y);
+        let hit = AnalyticScene::Hemisphere.hit(a, b).expect("a wall");
+        let want = hit.normal.map(|v| (v + 1.0) / 2.0);
+        let got = rgb_at(&f, x, y);
+        let err = (0..3).map(|c| (got[c] - want[c]).abs()).fold(0.0, f64::max);
+        sum += err;
+        count += 1;
+        if a * a + b * b < 0.08 * 0.08 {
+            sum_in += err;
+            count_in += 1;
+        }
+        worst = worst.max(err);
+    }
+    let (mean, mean_in) = (sum / count as f64, sum_in / count_in as f64);
+    eprintln!(
+        "RL-17 surface map of a hemisphere: mean error {mean:.4} over {count} pixels, {mean_in:.4} in the middle ({count_in}), worst {worst:.3}"
+    );
+    assert!(
+        mean < 0.012,
+        "the surface map is not the analytic one: mean error {mean}"
+    );
+    assert!(
+        mean_in < 0.005,
+        "the middle of the hemisphere is not the analytic surface: {mean_in}"
+    );
+    // The middle of the hemisphere faces the camera: (0.5, 0.5, 1).
+    let mid = rgb_at(&f, CELL as usize / 2, CELL as usize / 2);
+    assert!(
+        (mid[0] - 0.5).abs() < 0.02 && (mid[1] - 0.5).abs() < 0.02 && mid[2] > 0.97,
+        "{mid:?}"
+    );
+    // It made the surface once, and no light map.
+    assert_eq!(s.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        r.surface_light_maps(d.id),
+        0,
+        "Show surface map made a light map"
+    );
+}
+
+/// The node's key as the oracle gives it on the analytic hemisphere: `m` (the frame of Show mask) times `L` at the true normal.
+fn expected_key(mask: &RenderedFrame, light: &ym_color::relight::Light, x: usize, y: usize) -> f64 {
+    let (a, b) = place(x, y);
+    let hit = AnalyticScene::Hemisphere.hit(a, b).expect("a wall");
+    let map = ym_color::relight::LightMap::from_handles(light, [0.0; 3], [0.0; 3]);
+    let m = rgb_at(mask, x, y)[0];
+    (m * map.at(hit.normal, [0.0; 3], 0.0, None)).clamp(0.0, 1.0)
+}
+
+/// A Relight node with a Radial row, so that `m` is not 1 everywhere.
+fn masked(ty: &str, ev: f64) -> Value {
+    let mut node = relight(ty, ev);
+    node["masks"] = json!({ "invert": false, "items": [
+        { "kind": "radial", "center": [0.5, 0.5], "radii": [0.3, 0.25], "feather": 0.5 } ] });
+    node
+}
+
+/// Show light is `m` times the oracle's `L`; Show mask is `m` alone and does not run the light map; both are views of a node whose
+/// trim and grade are at their identity.
+#[test]
+fn show_light_is_m_times_l_and_show_mask_is_m_alone() {
+    use ym_color::relight::{Directional, Light};
+    use ym_core::pipeline::MaskStyle;
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    // Exposure 0: the node does nothing to the picture, and the view still shows its light.
+    let src = d
+        .source()
+        .with_settings(graph_with(masked("directional", 0.0)));
+    let mask_frame = frame_of(&r, &src, &view_of(MaskStyle::MaskOnly));
+    assert_eq!(r.surface_workers(d.id), 0, "Show mask asked for a surface");
+    let light = settled_view(&r, &src, &view_of(MaskStyle::Light));
+    assert_eq!(
+        r.surface_light_maps(d.id),
+        1,
+        "one light map for the one light"
+    );
+    let oracle = Light::Directional(Directional {
+        azimuth_deg: 300.0,
+        elevation_deg: 40.0,
+        softness: 25.0,
+    });
+    let (mut sum, mut worst, mut n, mut lit) = (0.0f64, 0.0f64, 0usize, 0usize);
+    for (x, y) in photo_pixels() {
+        let want = expected_key(&mask_frame, &oracle, x, y);
+        let got = rgb_at(&light, x, y);
+        // Grey: the same value in every channel.
+        assert!((got[0] - got[1]).abs() < 1e-9 && (got[1] - got[2]).abs() < 1e-9);
+        let err = (got[0] - want).abs();
+        sum += err;
+        worst = worst.max(err);
+        n += 1;
+        lit += usize::from(got[0] > 0.2);
+    }
+    let mean = sum / n as f64;
+    eprintln!(
+        "RL-17 Show light against m x L of the oracle: mean {mean:.4}, worst {worst:.3} over {n} pixels ({lit} lit)"
+    );
+    assert!(mean < 0.012, "Show light is not m x L: mean error {mean}");
+    assert!(lit > 500, "the light was not seen");
+    // It is not Show mask: the mask alone is white where the light is dark.
+    assert_ne!(light.rgba, mask_frame.rgba);
+    let centre = rgb_at(&mask_frame, CELL as usize / 2, CELL as usize / 2)[0];
+    assert!(centre > 0.95, "the Radial's middle is not 1: {centre}");
+}
+
+/// A Fill's occlusion is in Show light: the key is darker where the wall meets the hemisphere, and the same everywhere Occlusion is 0.
+#[test]
+fn show_light_includes_a_fills_occlusion() {
+    use ym_core::pipeline::MaskStyle;
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    let with = |o: f64| {
+        let mut node = relight("fill", 0.0);
+        node["light"]["fill"]["occlusion"] = json!(o);
+        d.source().with_settings(graph_with(node))
+    };
+    let (open, shut) = (with(0.0), with(100.0));
+    let st = view_of(MaskStyle::Light);
+    let a = settled_view(&r, &open, &st);
+    let b = settled_view(&r, &shut, &st);
+    let (mut darker, mut lighter) = (0usize, 0usize);
+    for (x, y) in photo_pixels() {
+        let (va, vb) = (rgb_at(&a, x, y)[0], rgb_at(&b, x, y)[0]);
+        darker += usize::from(vb + 1.5 / 255.0 < va);
+        lighter += usize::from(vb > va + 1.5 / 255.0);
+    }
+    eprintln!("RL-17 Fill occlusion in Show light: {darker} pixels darker, {lighter} lighter");
+    assert!(
+        darker > 200,
+        "occlusion changed nothing in Show light: {darker}"
+    );
+    assert_eq!(lighter, 0, "occlusion made the key lighter");
+}
+
+/// No surface yet, no model, a bypassed node and a node that is not a Relight node: what each view shows.
+#[test]
+fn the_views_leave_the_photo_until_there_is_a_surface_and_a_relight_node() {
+    use ym_core::pipeline::MaskStyle;
+    let d = photo();
+    let styles = [MaskStyle::SurfaceMap, MaskStyle::Light];
+    // No model: the photo, as without a view.
+    let none = renderer(None);
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 1.0)));
+    let plain_frame = frame_of(&none, &src, &picture_view()).rgba;
+    for style in styles {
+        assert_eq!(
+            frame_of(&none, &src, &view_of(style)).rgba,
+            plain_frame,
+            "{style:?} with no model"
+        );
+    }
+    // A bypassed node: the photo.
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    let mut node = relight("directional", 1.0);
+    node["bypass"] = json!(true);
+    let off = d.source().with_settings(graph_with(node));
+    let off_frame = frame_of(&r, &off, &picture_view()).rgba;
+    for style in styles {
+        assert_eq!(
+            frame_of(&r, &off, &view_of(style)).rgba,
+            off_frame,
+            "{style:?} of a bypassed node"
+        );
+    }
+    assert_eq!(
+        r.surface_workers(d.id),
+        0,
+        "a bypassed node started the worker"
+    );
+    // A surface that is not made yet: the photo (the first frame), and the worker is asked for it.
+    let r = renderer(Some(s.engine.clone()));
+    let inert = d
+        .source()
+        .with_settings(graph_with(relight("directional", 0.0)));
+    let plain_frame = frame_of(&r, &inert, &picture_view()).rgba;
+    for style in styles {
+        let first = frame_of(&r, &inert, &view_of(style));
+        if r.surface_ready(&inert) {
+            continue;
+        }
+        assert_eq!(first.rgba, plain_frame, "{style:?} before the surface");
+    }
+    wait_until("the worker", 60, || {
+        !r.surface_worker_alive(inert.id) && r.surface_ready(&inert)
+    });
+    assert_eq!(r.surface_workers(d.id), 1);
+    for style in styles {
+        assert_ne!(
+            frame_of(&r, &inert, &view_of(style)).rgba,
+            plain_frame,
+            "{style:?} with a surface"
+        );
+    }
+    // A corrector is not a Relight node: its views are Show mask.
+    let doc = json!({ "id": 2, "kind": "corrector", "pos": [1.0, 0.0], "trim": { "exposure_ev": 1.0 },
+        "masks": { "invert": false, "items": [ { "kind": "radial", "center": [0.5, 0.5], "radii": [0.3, 0.25] } ] } });
+    let corrector = d.source().with_settings(graph_with(doc));
+    let mask_only = frame_of(&r, &corrector, &view_of(MaskStyle::MaskOnly)).rgba;
+    for style in styles {
+        assert_eq!(
+            frame_of(&r, &corrector, &view_of(style)).rgba,
+            mask_only,
+            "{style:?} of a corrector"
+        );
+    }
+}
+
+/// The views are the viewport's: not in the Before view, the readout, an export, a thumbnail or the frames that follow.
+#[test]
+fn the_views_are_never_in_the_before_view_the_readout_an_export_or_a_thumbnail() {
+    use ym_core::pipeline::MaskStyle;
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    let src = d
+        .source()
+        .with_settings(graph_with(masked("directional", 1.0)));
+    let export = |r: &Renderer| full_bits(r, &src).expect("export");
+    let before_export = export(&r);
+    let plain_frame = settled(&r, &src).rgba;
+    let thumb = r
+        .thumbnail_png(&src, &CancelToken::new())
+        .expect("thumbnail");
+    let nodes: Vec<_> = r
+        .node_thumbnails(&src, &CancelToken::new())
+        .expect("node thumbnails")
+        .into_iter()
+        .map(|t| t.png)
+        .collect();
+    for style in [MaskStyle::SurfaceMap, MaskStyle::Light] {
+        let shown = settled_view(&r, &src, &view_of(style));
+        assert_ne!(shown.rgba, plain_frame, "{style:?} drew the photo");
+        // The Before view is the Before view.
+        let mut with = view_of(style);
+        with.before = true;
+        let mut without = picture_view();
+        without.before = true;
+        assert_eq!(
+            frame_of(&r, &src, &with).rgba,
+            frame_of(&r, &src, &without).rgba,
+            "{style:?}: Before"
+        );
+        // The readout reads the photo.
+        for css in [(120.0, 120.0), (60.0, 100.0)] {
+            let a = r
+                .sample_pixel(&src, &view_of(style), css, &CancelToken::new())
+                .expect("reading");
+            let b = r
+                .sample_pixel(&src, &picture_view(), css, &CancelToken::new())
+                .expect("reading");
+            assert_eq!(a, b, "{style:?}: readout at {css:?}");
+        }
+        // The next frames of the photo are the photo (the frame cache keeps the views apart).
+        assert_eq!(
+            frame_of(&r, &src, &picture_view()).rgba,
+            plain_frame,
+            "{style:?}: the frame after"
+        );
+    }
+    assert_eq!(export(&r), before_export, "the export changed");
+    assert_eq!(
+        r.thumbnail_png(&src, &CancelToken::new())
+            .expect("thumbnail"),
+        thumb,
+        "the thumbnail changed"
+    );
+    let after: Vec<_> = r
+        .node_thumbnails(&src, &CancelToken::new())
+        .expect("node thumbnails")
+        .into_iter()
+        .map(|t| t.png)
+        .collect();
+    assert_eq!(after, nodes, "the node thumbnails changed");
+}

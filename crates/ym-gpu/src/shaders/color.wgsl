@@ -104,6 +104,7 @@ struct ChainU {
 //   R_ZONE_AMT shadows, highlights, black, white (each / 100);  R_ZONE_CTR their centres (LogC4 codes)
 //   A Colour Uniform step (N_UNIFORM) keeps its target in the mixers' rows, which a node of that kind never uses, so its grade rows are its own: R_UNI_T (= R_JOIN + J_IN) c1, c2, cos, sin of the target; R_UNI_K (= R_JOIN + J_IN + 1) tone, hue, saturation, lightness amounts; R_UNI_R (= R_JOIN + J_AL) x: the target's chroma
 //   A Relight step (N_RELIGHT) keeps the plane of `pbuf` that holds its light map L in the z lane of its R_JOIN + J_HEAD row (a corrector's is 0 there); the key is m L
+//   The views of a Relight node (RL-17): N_RELIGHT_KEY makes the node's key output kappa (Show light); N_SURFACE (Show surface map) keeps the raster planes of nx and ny in the z and w lanes of the J_HEAD row and writes (n + 1) / 2 at the mask stop
 //   R_BAL0 (a, b) shadows, (a, b) midtones;  R_BAL1 (a, b) highlights;  R_BAL_CTR zone centres
 //   R_WARP_N (u32) C9b: x moving pins (0: the stage is skipped), y locked pins, z flow steps
 //   R_WARP_MV WARP_MOVE_ROWS rows, three a moving pin (c9b_warp);  R_WARP_LK WARP_LOCK_ROWS rows, one a locked pin (c9b_warp)
@@ -1140,6 +1141,25 @@ fn join_layer(ni: u32, c7: vec3<f32>, c8: vec3<f32>, regs: ptr<function, array<v
     return join_enc(acc);
 }
 
+// Show surface map (docs/36 section 2.5): rgb = (n + 1) / 2 of the refined surface planes, the normal rebuilt from the two codes as
+// `ym_color::relight_surface::normal_of` does (integer arithmetic for 1 - x^2 - y^2, exact in u32; a pair outside the unit circle is scaled back).
+fn surface_view(row_x: u32, row_y: u32, rpix: u32) -> vec3<f32> {
+    let wx = rasters[row_x * CU.rst.x + (rpix >> 1u)];
+    let wy = rasters[row_y * CU.rst.x + (rpix >> 1u)];
+    let sh = (rpix & 1u) * 16u;
+    let a = max(i32((wx >> sh) & 0xffffu) - 32768, -32767);
+    let b = max(i32((wy >> sh) & 0xffffu) - 32768, -32767);
+    let n2 = u32(a * a) + u32(b * b);
+    var n: vec3<f32>;
+    if (n2 > 1073676289u) {
+        let r = sqrt(f32(n2));
+        n = vec3<f32>(f32(a) / r, f32(b) / r, 0.0);
+    } else {
+        n = vec3<f32>(f32(a) / 32767.0, f32(b) / 32767.0, sqrt(f32(1073676289u - n2)) / 32767.0);
+    }
+    return clamp((n + vec3<f32>(1.0)) * 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // A Relight node's key kappa = m L (ym_color::relight::key): held to 0 to 1, a value that is not a number is 0.
 fn relight_key(m: f32, l: f32) -> f32 {
     let k = m * l;
@@ -1285,7 +1305,8 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
             }
             m_known = true;
             kappa = 0.0;
-            if (m != 0.0) {
+            // The Show surface map view (N_SURFACE) has no light map: its J_HEAD lanes z and w name the raster planes of nx and ny.
+            if (m != 0.0 && (ctl & N_SURFACE) == 0u) {
                 kappa = relight_key(m, pbuf[gr.z * n + pix]);
             }
         }
@@ -1364,6 +1385,10 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
             pbuf[(gr.y + 1u) * n + pix] = graded.y;
             pbuf[(gr.y + 2u) * n + pix] = graded.z;
         }
+        // Show light (N_RELIGHT_KEY): the plan's mask result is the key kappa = m L.
+        if ((ctl & N_RELIGHT_KEY) != 0u) {
+            m = kappa;
+        }
         if (outs.z != NODE_NONE) {
             slots[outs.z] = m;
         }
@@ -1373,6 +1398,10 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
         if (ni == CU.stopn.x) {
             // Stop 11: the picture after this node goes through the Output; stop 12: its mask m, as grey code values.
             if (CU.mode.x == 12u) {
+                // Show surface map (N_SURFACE): the surface's colour (n + 1) / 2 in place of the grey.
+                if ((ctl & N_SURFACE) != 0u) {
+                    return NodesOut(surface_view(gr.z, gr.w, rpix), true);
+                }
                 return NodesOut(vec3<f32>(m), true);
             }
             return NodesOut(out_v, false);

@@ -45,6 +45,7 @@ Press Tab to move forward and Shift-Tab to move back. The control that has the f
 | Move around a zoomed photo | Tab to the photo, then arrow keys (5 % of the view; Shift 25 %); Home centres it |
 | Read one pixel of a zoomed photo | I, with the photo focused: it says "R 127 G 166 B 199." |
 | Place points for an Object mask | Return on the Object row, arrows to move the crosshair, Return for a point, Shift-Return to take a part away, Backspace to remove the last point, Esc to finish |
+| The light ball of a Relight node (Directional and Fill) | Left and right arrows change the direction, up and down the height; Shift for 10 degrees; Home puts the light straight on |
 | Colour wheels, curve points and Colour warp pins | Arrow keys move them; Delete takes a point or pin away; Return on a curve adds a point |
 | The node view | Arrow keys move between cards, Return selects, B bypasses, Delete removes, ⌥← and ⌥→ reorder; the More menu links nodes |
 | Resize the node graph | Tab to the divider, then ↑ and ↓ (Shift for bigger steps) |

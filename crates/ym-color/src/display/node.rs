@@ -91,6 +91,18 @@ pub struct RelightStep {
     pub rows: [usize; 4],
     /// The raster row of `v` (a Fill with Occlusion above 0).
     pub vis: Option<usize>,
+    /// The view of the plan that ends at this node's mask (RL-17), `None` for an ordinary step.
+    pub show: Option<RelightShow>,
+}
+
+/// What the plan that ends at a Relight node's mask shows instead of the node's `m` (`docs/36` section 2.5). The plan then runs the
+/// node whatever its trims and grade are, because the view is of the light, not of the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RelightShow {
+    /// Show light: the node's key `kappa = m L` as grey, a Fill's occlusion included.
+    Light,
+    /// Show surface map: the refined surface as colour, `rgb = (n + 1) / 2`. The light map is not made.
+    SurfaceMap,
 }
 
 /// What Main has beyond the grade, warp and curves that [`ChainParams`](super::ChainParams) holds.

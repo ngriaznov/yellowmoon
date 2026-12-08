@@ -2348,6 +2348,17 @@ impl<'a> Job<'a> {
         self.mask.as_ref().map(|(v, _)| *v)
     }
 
+    /// Show surface map or Show light (RL-17): the Relight node the request shows and which of the two. `None` for every other request.
+    pub(crate) fn relight_view(&self) -> Option<(u32, ym_color::display::RelightShow)> {
+        use ym_color::display::RelightShow;
+        let (view, _) = self.mask.as_ref()?;
+        match view.style {
+            MaskStyle::SurfaceMap => Some((view.node, RelightShow::SurfaceMap)),
+            MaskStyle::Light => Some((view.node, RelightShow::Light)),
+            MaskStyle::Overlay | MaskStyle::MaskOnly => None,
+        }
+    }
+
     /// The grade plan that ends at the mask view's node (the plan compiled to its mask, which holds the node
     /// and what it needs, live or dead), once [`Job::prepare_mask_view`] has made it.
     pub fn mask_grade(&self) -> Option<Arc<GradePlan>> {
@@ -2449,6 +2460,44 @@ impl<'a> Job<'a> {
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).
         if src.settings.nodes.masks_of(view.node).is_none() {
             self.mask = None;
+            return Ok(());
+        }
+        // Show surface map and Show light (RL-17) are views of a Relight node; on any other node they are Show mask. A node that is
+        // bypassed leaves the photo, and so does a surface that is not made yet (the head says "Finding surfaces…", and the frame
+        // is asked again when it is). The plan is the one that ends at the node's mask, which runs the node for the view
+        // (`ObjectPlanes::relight_view_of`); Show surface map does not make the light map.
+        let view = match (
+            view.style.is_relight_view(),
+            src.settings.nodes.relight(view.node),
+        ) {
+            (true, None) => MaskView {
+                style: MaskStyle::MaskOnly,
+                ..view
+            },
+            _ => view,
+        };
+        if view.style.is_relight_view() {
+            let bypassed = src
+                .settings
+                .nodes
+                .relight(view.node)
+                .is_some_and(|r| r.bypass);
+            let view = MaskView {
+                row: None,
+                depth: false,
+                ..view
+            };
+            self.mask = Some((view, None));
+            if bypassed
+                || self
+                    .surface_for(&src.settings, PlanStop::Mask(view.node))?
+                    .is_none()
+            {
+                self.mask = None;
+                return Ok(());
+            }
+            let plan = self.grade_to_in(src, target, true, PlanStop::Mask(view.node))?;
+            self.mask = Some((view, Some(plan)));
             return Ok(());
         }
         // A row view reads the photo as if the node had that row alone (`color::only_row`); a row the node does not have

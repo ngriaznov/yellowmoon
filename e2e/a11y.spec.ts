@@ -794,6 +794,30 @@ test.describe("the node panel", () => {
     }
   });
 
+  test("a Relight node: the head, the Type control, each type's controls, the light ball, the picks and the View toggles are named", async ({ browser }) => {
+    const cases: Array<[string, string[], string[]]> = [
+      ["120-relight-directional", ['radiogroup "Light type"', 'radio "Directional"', 'slider "Light direction"', 'slider "Azimuth"', 'slider "Elevation"', 'slider "Softness"', 'button "Show surface map"', 'button "Show light"'], ['button "Pick position"', 'button "Light position']],
+      ["121-relight-point", ['button "Pick position"', 'slider "Height"', 'slider "Reach"', 'button "Light position. The arrow keys move it."'], ['slider "Light direction"', 'button "Pick target"', 'button "Light target']],
+      ["122-relight-spot", ['button "Pick position"', 'button "Pick target"', 'slider "Beam angle"', 'slider "Beam edge"', 'button "Light position. The arrow keys move it."', 'button "Light target. The arrow keys move it."'], ['slider "Light direction"']],
+      ["123-relight-fill", ['slider "Light direction"', 'slider "Spread"', 'slider "Occlusion"', 'slider "Radius"'], ['slider "Softness"', 'button "Pick position"']],
+      ["124-relight-point-pick", ['button "Pick position" [pressed]', "Click the photo or drag the handle."], ['button "Pick target"']],
+      ["125-relight-finding", ["Finding surfaces…"], ['button "Try again"']],
+      ["126-relight-failed", ["Can't be made", 'button "Try again"'], []],
+    ];
+    for (const [state, present, absent] of cases) {
+      const { page, context } = await openState(browser, state);
+      try {
+        const snapshot = await expectNamed(page, state);
+        expect(snapshot, state).toMatch(/- heading "Relight" \[level=2\]/);
+        expect(snapshot, state).toMatch(/- group "Node":/);
+        for (const text of present) expect(snapshot, `${state}: ${text}`).toContain(text);
+        for (const text of absent) expect(snapshot, `${state}: no ${text}`).not.toContain(text);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   test("the Mask tab's rows are named like the cards: kind, 'mask' and what they say, and each row's controls are named", async ({ page }) => {
     await graded(page, "Light");
     await page.locator('[data-node-card="2"]').click();

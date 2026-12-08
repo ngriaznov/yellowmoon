@@ -113,7 +113,9 @@ use ym_color::consts::Vec3;
 use ym_color::consts::linalg::{self, Mat3};
 use ym_color::curve::{CurveSet, TABLE_SIZE};
 use ym_color::display::cine::CineRendering;
-use ym_color::display::{BeforePoint, BlendMode, ChainParams, ColorChain, OutputTarget};
+use ym_color::display::{
+    BeforePoint, BlendMode, ChainParams, ColorChain, OutputTarget, RelightShow,
+};
 use ym_color::encode::{OutputSpace, dither_threshold};
 use ym_color::gamut::matrices;
 use ym_color::grade::{
@@ -299,6 +301,12 @@ pub(crate) const NODE_UNIFORM: u32 = 8192;
 /// node's mask and `L` its light map, which the light-map pass ([`super::relight`]) wrote to the plane of `pbuf` that the record's
 /// [`J_HEAD`] row names in `z`. Set only for a live step (one that does something); the node's key output stays `m`.
 pub(crate) const NODE_RELIGHT: u32 = 32768;
+/// The Relight step is the Show light view (`N_RELIGHT_KEY`, `docs/36` section 2.5, RL-17): the node's key output, which the plan's mask
+/// result and the mask view read, is `kappa = m L` and not `m`. Set only on the step the plan stops at.
+pub(crate) const NODE_RELIGHT_KEY: u32 = 65536;
+/// The Relight step is the Show surface map view (`N_SURFACE`, RL-17): the plan's mask stop writes `rgb = (n + 1) / 2` of the surface
+/// planes named by the record's [`J_HEAD`] row (`z`: the raster plane of `nx`, `w` that of `ny`), and the light map is not made.
+pub(crate) const NODE_SURFACE: u32 = 131072;
 /// The mask row is subtracted (`MF_SUBTRACT`, in `MaskOpU::head.y`).
 pub(crate) const MASK_SUBTRACT: u32 = 1;
 /// The mask row is inverted (`MF_INVERT`).
@@ -1249,6 +1257,8 @@ struct RelightPlan {
     light: LightKernel,
     /// The focal length `f~` (Point and Spot place the surface point with it).
     f_tilde: f32,
+    /// The view of the plan's mask stop (RL-17), `None` for an ordinary step.
+    show: Option<RelightShow>,
 }
 
 impl NodePlan {
@@ -1297,6 +1307,7 @@ impl NodePlan {
                 vis: r.vis.map(|row| row as u32),
                 light,
                 f_tilde: r.f_tilde as f32,
+                show: r.show,
             });
         }
         let mut plane_of = Vec::with_capacity(plan.buffers.len());
@@ -1448,10 +1459,21 @@ impl NodePlan {
             }
             // A Relight node that does something: the key is `m` times the plane the light-map pass wrote (`N_RELIGHT`).
             if let Some(p) = relight
-                && bits & NODE_SKIP == 0
+                && (bits & NODE_SKIP == 0 || p.show.is_some())
             {
                 bits |= NODE_RELIGHT;
                 r.join[J_HEAD as usize][2] = p.plane;
+                // The views (RL-17): Show light writes `kappa` as the key output; Show surface map writes the surface's colour at the
+                // mask stop and names the planes it reads.
+                match p.show {
+                    Some(RelightShow::Light) => bits |= NODE_RELIGHT_KEY,
+                    Some(RelightShow::SurfaceMap) => {
+                        bits |= NODE_SURFACE;
+                        r.join[J_HEAD as usize][2] = p.rows.nx;
+                        r.join[J_HEAD as usize][3] = p.rows.ny;
+                    }
+                    None => {}
+                }
             }
             // A Film node: its picture is read from the plan buffer, its Strength is in the gain's first lane.
             if let Some(film) = params.films.get(&step.node) {
@@ -2164,7 +2186,13 @@ impl PreparedChain {
         for p in self.relights.iter() {
             let record = self.steps.iter().find(|s| s.node == p.node);
             let mask_view = stop == 12 && record.is_some_and(|s| s.record == stop_record);
-            if p.pass > last || mask_view {
+            // Show mask does not run the light map; Show light does (it is its picture), Show surface map does not (RL-17).
+            let skipped = match p.show {
+                None => mask_view,
+                Some(RelightShow::Light) => false,
+                Some(RelightShow::SurfaceMap) => true,
+            };
+            if p.pass > last || skipped {
                 continue;
             }
             let rasters = self.rasters.as_ref().map_or(&*self.no_rasters, |r| &*r.buf);
@@ -2850,6 +2878,8 @@ mod tests {
             NODE_BLUR,
             NODE_UNIFORM,
             NODE_RELIGHT,
+            NODE_RELIGHT_KEY,
+            NODE_SURFACE,
         ];
         assert!(flags.iter().all(|b| b.is_power_of_two()));
         let all = flags.iter().fold(0u32, |a, b| {

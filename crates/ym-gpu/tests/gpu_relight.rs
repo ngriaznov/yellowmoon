@@ -19,6 +19,8 @@
 //! | the `L` plane of Spot lights (the same, Beam angles 10 to 120, Beam edge 0 to 100, targets in and out of the frame) | as Point |
 //! | a Point or Spot light with a source that has no position planes | `L` exactly 0 (the CPU's frame with no photo map) |
 //! | the picture after a Point or Spot node (C10, LogC4), windows of 97, 160 and 256 px, with and without a raster mask | at most [`LOGC4_GATE`] (2e-4) from the CPU chain |
+//! | Show surface map (RL-17) of the analytic scenes: the mask stop's colour `(n + 1) / 2` | the CPU chain within [`VIEW_TRUTH`] (1e-4) of the scene's true normals; the device at most [`L_BOUND`] (1e-5) from the CPU chain; the same whatever the light is |
+//! | Show light (RL-17) of Directional, Fill (with occlusion), Point and Spot lights, with a raster mask, a node at its identity | the CPU chain is `m L` of the twin to [`VIEW_TRUTH`]; the device at most [`L_BOUND`] from the CPU chain |
 //!
 //! The device is the lavapipe software Vulkan adapter in CI (`WGPU_BACKEND=vulkan`, `YM_REQUIRE_GPU=1`); the Metal runners run the same
 //! file (`mac-gpu.yml`).
@@ -33,7 +35,7 @@ use common::exact::assert_bit_equal;
 use common::{Rng, gpus};
 use ym_color::display::{
     ChainParams, ColorChain, Frame, Layout, MainNode, NodeParams, NodeSet, OutputTarget,
-    RelightStep, Trim,
+    RelightShow, RelightStep, Trim, View,
 };
 use ym_color::grade::GradeParams;
 use ym_color::mask::{MaskKind, MaskRow, NodeMasks, PhotoFrame, PhotoMap};
@@ -47,7 +49,7 @@ use ym_gpu::cpu::RgbImage;
 use ym_gpu::cpu::relight::{PlacedPlanes, light_plane, light_plane_placed, light_plane_vis};
 use ym_gpu::image::GpuImage;
 use ym_gpu::kernels::PixelData;
-use ym_gpu::kernels::color::{ColorOutput, PreparedChain, Stop};
+use ym_gpu::kernels::color::{ColorOutput, NodeStop, PreparedChain, Stop};
 use ym_gpu::kernels::mask_raster::RasterPlanes;
 use ym_gpu::kernels::relight::{
     LightKernel, SurfaceRows, light_plane_host, light_plane_host_at, light_plane_host_vis,
@@ -358,6 +360,7 @@ fn chain_of_map_vis(
                 f_tilde,
                 rows: [0, 1, 2, 3],
                 vis,
+                show: None,
             },
         );
     }
@@ -1590,4 +1593,338 @@ fn the_cost_of_fill_at_1280_x_853() {
             times * 1e3
         );
     }
+}
+
+// ---- Show surface map and Show light (RL-17) -----------------------------------------------------------------
+
+/// The CPU chain's view against the scene's own normals, in code values `[0, 1]`: the codes hold a normal to a part in 32767.
+const VIEW_TRUTH: f64 = 1e-4;
+
+/// Main and node 2, the plan ending at node 2's mask, node 2 a Relight node at its identity (no trims, no grade) that shows `show`.
+/// The planes are the raster rows 0 to 3, a mask row (when given) reads `mask_plane` and `vis` is the row of `v`.
+fn chain_shown(
+    map: LightMap,
+    f_tilde: f64,
+    show: RelightShow,
+    (mask_plane, vis): (Option<usize>, Option<usize>),
+    planes: &[Vec<u16>],
+    (w, h): (usize, usize),
+) -> ColorChain {
+    let plan = compile(
+        &PlanGraph {
+            nodes: vec![
+                plan_node(MAIN_NODE, PictureSource::Input),
+                plan_node(2, PictureSource::Node(MAIN_NODE)),
+            ],
+            output: PictureSource::Node(2),
+        },
+        PlanStop::Mask(2),
+    )
+    .expect("plan");
+    let mut node = NodeParams::default();
+    if let Some(plane) = mask_plane {
+        node.masks = NodeMasks {
+            rows: vec![MaskRow::new(MaskKind::Raster { plane })],
+            invert: false,
+            intersect: false,
+        };
+    }
+    let mut p: ChainParams = chains::base(OutputTarget::Srgb);
+    p.nodes = NodeSet {
+        plan,
+        main: MainNode::default(),
+        others: BTreeMap::from([(2, node)]),
+    };
+    let surface = SurfacePlanes {
+        key: 1,
+        width: w,
+        height: h,
+        nx: planes[0].clone(),
+        ny: planes[1].clone(),
+        rho: planes[2].clone(),
+        sky: planes[3].clone(),
+        f_tilde,
+        median_depth: 1.0,
+        valid: w,
+    };
+    p.rasters = surface.raster_set(planes.get(4).map(|v| (7u64, v.as_slice())));
+    p.relights.insert(
+        2,
+        RelightStep {
+            map: Arc::new(map),
+            f_tilde,
+            rows: [0, 1, 2, 3],
+            vis,
+            show: Some(show),
+        },
+    );
+    ColorChain::new(&p).expect("chain")
+}
+
+/// The CPU chain's view (three planes of code values) over the image with the planes bound.
+fn cpu_view(chain: &ColorChain, img: &RgbImage, planes: &[Vec<u16>]) -> Vec<f32> {
+    let (w, h) = (img.width, img.height);
+    let cpu_planes = CpuPlanes {
+        width: w,
+        height: h,
+        planes: planes.to_vec(),
+    };
+    let map = Grid { w, h };
+    let photo = PhotoFrame::new(w as f64, h as f64, 1.0 / w.max(h) as f64);
+    let frame = Frame::planar(w, h, &img.data)
+        .expect("frame")
+        .with_photo(&map, photo)
+        .with_rasters(&cpu_planes);
+    let mut out = vec![0.0f32; 3 * w * h];
+    chain
+        .render_encoded_f32(View::Final, &frame, Layout::Planar, &mut out, 1)
+        .expect("render");
+    out
+}
+
+/// The device's view over the same image, with the pixels' places the sampler writes (a Point or Spot light reads them).
+fn device_view(
+    dev: &common::TestGpu,
+    chain: &ColorChain,
+    img: &RgbImage,
+    planes: &[Vec<u16>],
+) -> Vec<f32> {
+    let (chain, img, codes) = (chain.clone(), img.clone(), planes.to_vec());
+    dev.gpu
+        .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+            let (w, h) = (img.width, img.height);
+            let n = w * h;
+            let win = Win { x0: 0, y0: 0, w, h };
+            let mut data = img.data.clone();
+            data.extend(vec![0.0f32; n]);
+            data.extend(positions((w, h), win));
+            let src = GpuImage::upload(
+                ctx,
+                "relight view source",
+                w,
+                h,
+                6,
+                &data,
+                ym_gpu::cpu::Placement::whole(w, h),
+            )?;
+            let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+            let frame = PhotoFrame::new(w as f64, h as f64, 1.0 / w.max(h) as f64);
+            let prepared = PreparedChain::new(ctx, &chain)?
+                .with_rasters(raster)
+                .with_photo_frame(frame)
+                .with_node_stop(NodeStop::Mask(2))?;
+            let dst = GpuImage::alloc(
+                ctx,
+                "relight view out",
+                w,
+                h,
+                4,
+                ym_gpu::cpu::Placement::whole(w, h),
+            )?;
+            let mut passes = PassList::new(ctx, "relight view");
+            prepared.encode_stage(
+                &mut passes,
+                &src,
+                ym_gpu::cpu::tiling::Rect::whole(w, h),
+                Stop::C13,
+                &dst,
+                (0, 0),
+            )?;
+            let read = dst.encode_read(&mut passes)?;
+            let _src = passes.keep(src.buf);
+            let done = passes.submit()?.finish()?;
+            let all = dst.take(&done, read)?;
+            Ok(all[..3 * n].to_vec())
+        })
+        .expect("GPU render")
+}
+
+fn worst_abs(a: &[f32], b: &[f32]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).abs())
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn show_surface_map_is_the_scenes_surface_on_the_cpu_and_the_device() {
+    let (mut truth_worst, mut parity_worst) = (0.0f64, 0.0f64);
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            continue;
+        }
+        for size in SIZES {
+            let (w, h) = (size, size * 3 / 4 + 1);
+            let img = chains::camera_image(w, h, 0x5151 + size as u64);
+            for scene in [
+                AnalyticScene::Hemisphere,
+                AnalyticScene::Plane,
+                AnalyticScene::Ramp,
+                AnalyticScene::Groove,
+            ] {
+                // The scene's own planes, with no sky laid over them.
+                let out = FakeSurface::new(scene, w.max(h), 3.7).output(w, h);
+                let p = SurfacePlanes::from_model(&out, None, 1).expect("planes");
+                let planes = vec![p.nx.clone(), p.ny.clone(), p.rho.clone(), p.sky.clone()];
+                let mut first: Option<Vec<f32>> = None;
+                for light in [
+                    directional(315.0, 45.0, 20.0),
+                    directional(90.0, 10.0, 100.0),
+                ] {
+                    let chain = chain_shown(
+                        map_of(&light),
+                        3.7,
+                        RelightShow::SurfaceMap,
+                        (None, None),
+                        &planes,
+                        (w, h),
+                    );
+                    let cpu = cpu_view(&chain, &img, &planes);
+                    // The light is not read: the picture is the same for every light.
+                    match &first {
+                        None => first = Some(cpu.clone()),
+                        Some(f) => assert_bit_equal("the surface map and the light", f, &cpu),
+                    }
+                    // The scene's true normals, as colour.
+                    let n = w * h;
+                    let u = w.max(h) as f64;
+                    let mut truth = 0.0f64;
+                    for y in 0..h {
+                        for x in 0..w {
+                            let a = (x as f64 + 0.5 - w as f64 / 2.0) / u;
+                            let b = (y as f64 + 0.5 - h as f64 / 2.0) / u;
+                            let hit = scene.hit(a, b).expect("a surface");
+                            for c in 0..3 {
+                                let want = (hit.normal[c] + 1.0) / 2.0;
+                                truth = truth.max((f64::from(cpu[c * n + y * w + x]) - want).abs());
+                            }
+                        }
+                    }
+                    let device = device_view(dev, &chain, &img, &planes);
+                    let parity = worst_abs(&device, &cpu);
+                    eprintln!(
+                        "{scene:?} {w} x {h}: Show surface map, CPU against the scene {truth:.2e} (gate {VIEW_TRUTH:.0e}), device against CPU {parity:.2e} (gate {L_BOUND:.0e})"
+                    );
+                    assert!(truth < VIEW_TRUTH, "{scene:?} {w} x {h}: {truth}");
+                    assert!(parity < L_BOUND, "{scene:?} {w} x {h}: {parity}");
+                    truth_worst = truth_worst.max(truth);
+                    parity_worst = parity_worst.max(parity);
+                }
+            }
+        }
+    }
+    eprintln!(
+        "Show surface map: worst against the scene {truth_worst:.2e}, device against CPU {parity_worst:.2e}"
+    );
+}
+
+/// Show light is `m L`: the CPU chain's picture is the twin's `L` times the mask plane, held to 0 to 1, and the device is the CPU's
+/// within the bound; Point and Spot are compared device against CPU (their `L` needs the pixels' places).
+#[test]
+fn show_light_is_m_times_l_on_the_cpu_and_the_device() {
+    let (mut truth_worst, mut parity_worst) = (0.0f64, 0.0f64);
+    for dev in gpus() {
+        if dev.mode.is_f16() {
+            continue;
+        }
+        for size in SIZES {
+            let (w, h) = (size, size * 3 / 4 + 1);
+            let img = chains::camera_image(w, h, 0x6161 + size as u64);
+            let n = w * h;
+            let mask = mask_plane(w, h);
+            for scene in [AnalyticScene::Hemisphere, AnalyticScene::Groove] {
+                // The four planes, the mask (row 4) and `v` (row 5, Radius 20) for a Fill with occlusion.
+                let mut planes = scene_planes(scene, w, h);
+                planes.push(mask.clone());
+                let out = FakeSurface::new(scene, w.max(h), 3.7).output(w, h);
+                let sp = SurfacePlanes::from_model(&out, None, 1).expect("planes");
+                planes.push(visibility(&sp.view(), 20.0, 1).codes());
+                let lights = [
+                    directional(315.0, 45.0, 20.0),
+                    directional(90.0, 10.0, 0.0),
+                    fill(137.5, 45.0, 40.0, 60.0),
+                    fill(315.0, 90.0, 100.0, 100.0),
+                    fill(0.0, 0.0, 0.0, 0.0),
+                ];
+                for light in lights {
+                    let is_fill = matches!(light, Light::Fill(_));
+                    let chain = chain_shown(
+                        map_of(&light),
+                        3.7,
+                        RelightShow::Light,
+                        (Some(4), is_fill.then_some(5)),
+                        &planes,
+                        (w, h),
+                    );
+                    let cpu = cpu_view(&chain, &img, &planes);
+                    let twin = light_plane_vis(
+                        &map_of(&light),
+                        &planes[0],
+                        &planes[1],
+                        &planes[3],
+                        is_fill.then(|| planes[5].as_slice()),
+                    );
+                    let mut truth = 0.0f64;
+                    for i in 0..n {
+                        let m = f64::from(mask[i]) / 65535.0;
+                        let want = (m * twin[i]).clamp(0.0, 1.0);
+                        for c in 0..3 {
+                            truth = truth.max((f64::from(cpu[c * n + i]) - want).abs());
+                        }
+                    }
+                    let device = device_view(dev, &chain, &img, &planes);
+                    let parity = worst_abs(&device, &cpu);
+                    eprintln!(
+                        "{scene:?} {w} x {h} {light:?}: Show light, CPU against m L of the twin {truth:.2e} (gate {VIEW_TRUTH:.0e}), device against CPU {parity:.2e} (gate {L_BOUND:.0e})"
+                    );
+                    assert!(truth < VIEW_TRUTH, "{scene:?} {w} x {h} {light:?}: {truth}");
+                    assert!(parity < L_BOUND, "{scene:?} {w} x {h} {light:?}: {parity}");
+                    assert!(
+                        cpu.iter().any(|v| *v > 0.1),
+                        "{light:?}: Show light is dark"
+                    );
+                    truth_worst = truth_worst.max(truth);
+                    parity_worst = parity_worst.max(parity);
+                }
+            }
+            // Point and Spot read the pixels' places: the device against the CPU.
+            let surface = scene_surface(AnalyticScene::Hemisphere, w, h);
+            let mut planes = vec![
+                surface.nx.clone(),
+                surface.ny.clone(),
+                surface.rho.clone(),
+                surface.sky.clone(),
+            ];
+            planes.push(mask);
+            let view = view_of(&surface);
+            for light in [
+                point([0.45, 0.4], 25.0, 60.0, 20.0),
+                spot([0.3, 0.3], [0.6, 0.6], 25.0, 60.0, 50.0, 40.0, 20.0),
+            ] {
+                let chain = chain_shown(
+                    LightMap::new(&light, &view),
+                    surface.f_tilde,
+                    RelightShow::Light,
+                    (Some(4), None),
+                    &planes,
+                    (w, h),
+                );
+                let cpu = cpu_view(&chain, &img, &planes);
+                let device = device_view(dev, &chain, &img, &planes);
+                let parity = worst_abs(&device, &cpu);
+                eprintln!(
+                    "{w} x {h} {light:?}: Show light, device against CPU {parity:.2e} (gate {L_BOUND:.0e})"
+                );
+                assert!(parity < L_BOUND, "{w} x {h} {light:?}: {parity}");
+                assert!(
+                    cpu.iter().any(|v| *v > 0.05),
+                    "{light:?}: Show light is dark"
+                );
+                parity_worst = parity_worst.max(parity);
+            }
+        }
+    }
+    eprintln!(
+        "Show light: worst against the twin {truth_worst:.2e}, device against CPU {parity_worst:.2e}"
+    );
 }
