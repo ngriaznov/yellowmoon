@@ -28,6 +28,7 @@ fn entry_of(path: &std::path::Path) -> Entry {
         body: None,
         cfa: None,
         bits: None,
+        env: Default::default(),
     }
 }
 
