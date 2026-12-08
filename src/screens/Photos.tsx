@@ -695,6 +695,14 @@ export function Photos() {
     selectedItem?.kind === "blur" &&
     selectedItem.type === "zoom" &&
     !cropping;
+  // Pick position and Pick target of a Point or Spot light (`docs/36` §2.4) belong to the Relight tab of a Relight node of that type (a target is a Spot's).
+  const lightShown =
+    panel === "tools" &&
+    view === "nodes" &&
+    nodeTab === "relight" &&
+    selectedItem?.kind === "relight" &&
+    (selectedItem.light.type === "point" || selectedItem.light.type === "spot") &&
+    !cropping;
   const picking: PickMode | null =
     asked !== null &&
     asked.node === onNode &&
@@ -706,7 +714,11 @@ export function Photos() {
           ? uniformShown
           : asked.mode === "centre"
             ? centreShown
-            : colourShown)
+            : asked.mode === "position"
+              ? lightShown
+              : asked.mode === "target"
+                ? lightShown && selectedItem?.kind === "relight" && selectedItem.light.type === "spot"
+                : colourShown)
       ? asked.mode
       : null;
   /** Starts a pick on the selected node, or ends it (null). */
@@ -1240,6 +1252,20 @@ export function Photos() {
     },
     [onNodeNow],
   );
+  // Pick position and Pick target of a light, from the toggles of the Relight tab. Exclusive with the others and with each other; each ends with one click that
+  // lands on the photo, with Esc and with the toggle.
+  const setPickingLight = useCallback(
+    (mode: "position" | "target" | null): void => {
+      setAsked((was) =>
+        mode !== null
+          ? { mode, node: onNodeNow.current }
+          : was?.mode === "position" || was?.mode === "target"
+            ? null
+            : was,
+      );
+    },
+    [onNodeNow],
+  );
   // A click with Pick colour on reads the chroma at the input of the selected node's warp and puts the pin in that node (`docs/23` §7.5).
   const pickedNode =
     view === "nodes" && typeof onNode === "number" ? onNode : MAIN_ID;
@@ -1256,6 +1282,14 @@ export function Photos() {
         if (typeof onNode === "number")
           void scoped
             .pickCentre(point.x, point.y, onNode)
+            .then((set) => set && setPicking(null));
+        return;
+      }
+      if (picking === "position" || picking === "target") {
+        // One patch of the light's point; a click on the paper around the photo sets nothing and the pick stays on.
+        if (typeof onNode === "number")
+          void scoped
+            .pickLight(point.x, point.y, onNode, picking)
             .then((set) => set && setPicking(null));
         return;
       }
@@ -1328,6 +1362,31 @@ export function Photos() {
       picking,
       onPicked,
     ],
+  );
+  // The light's handles on the photo (`docs/36` §2.4): the source of the selected Point or Spot node, with its Reach ring, and a Spot's target and beam, while its
+  // Relight tab is open (in full screen too, where a pick stays on). Crop, Export and Before hide them.
+  const relightHandles = useMemo(
+    () =>
+      (nodesOn || picking === "position" || picking === "target") &&
+      !cropping &&
+      panel !== "export" &&
+      nodeTab === "relight" &&
+      selectedItem?.kind === "relight" &&
+      (selectedItem.light.type === "point" || selectedItem.light.type === "spot") &&
+      typeof onNode === "number"
+        ? {
+            node: onNode,
+            type: selectedItem.light.type,
+            position: selectedItem.light[selectedItem.light.type].position,
+            target: selectedItem.light.spot.target,
+            height: selectedItem.light[selectedItem.light.type].height,
+            reach: selectedItem.light[selectedItem.light.type].reach,
+            beam_deg: selectedItem.light.spot.beam_deg,
+            picking: picking === "position" || picking === "target" ? picking : null,
+            onPick: onPicked,
+          }
+        : null,
+    [nodesOn, cropping, panel, nodeTab, selectedItem, onNode, picking, onPicked],
   );
   // The Brush tool (`docs/23` §7.6): on for the selected Brush row while the store says so (adding a Brush row, a click on it or on Paint or Erase starts it;
   // another row, another node or photo and Esc end it), in the node view with the row on. Crop, Export, Before and a pick hide it (PhotoView draws the pick
@@ -1857,6 +1916,8 @@ export function Photos() {
         onPickUniform={setPickingUniform}
         pickingCentre={picking === "centre"}
         onPickCentre={setPickingCentre}
+        pickingLight={picking === "position" || picking === "target" ? picking : null}
+        onPickLight={setPickingLight}
         foot={copyPaste}
         hidden={fullScreen.on}
       />
@@ -2054,6 +2115,7 @@ export function Photos() {
           onRect={onRect}
           maskHandles={maskHandles}
           zoomCentre={zoomCentre}
+          relightHandles={relightHandles}
           brush={brush}
           faces={faces}
           object={object}

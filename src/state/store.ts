@@ -97,6 +97,7 @@ import type {
   RenderStats,
   ResolvedCorrector,
   ResolvedInput,
+  NodePatch,
   ResolvedOutput,
   ResolvedSettings,
   SessionChange,
@@ -3960,6 +3961,48 @@ export class AppStore {
     await this.update(
       this.scoped(
         patchOf(node, { zoom: { center: [hold(at[0]), hold(at[1])] } }),
+        within,
+      ),
+      true,
+      id,
+    );
+    return true;
+  }
+
+  /**
+   * Pick position and Pick target of a Point or Spot light (`docs/36` §2.2, RL-16): a click at `(x, y)` of the cell (CSS pixels from its corner) is mapped to the
+   * photo frame by the core (`viewport_map_points`, as `pickCentre`) and written as one patch of the light's own point (`light.point.position`, `light.spot.position`
+   * or `light.spot.target`), held to the frame and to four decimals: one undo step. A click on the paper around the photo changes nothing, nor does a node that is
+   * gone, is not a Relight node, or whose type has no such point (Pick target is a Spot's). Answers whether a point was written (the pick ends only then).
+   */
+  async pickLight(
+    x: number,
+    y: number,
+    node: number,
+    which: "position" | "target",
+    within: number | null = null,
+  ): Promise<boolean> {
+    const id = this.currentId();
+    if (id === null) return false;
+    if (this.viewportQueue.busy) await this.viewportQueue.flush();
+    await this.whenIdle(id);
+    const mapped = await this.mapPoints([[x, y]], "cell");
+    const at = mapped?.[0];
+    if (!at || this.currentId() !== id) return false;
+    const settings = this.settingsFor(id, within);
+    const item = settings ? nodeOf(settings, node) : undefined;
+    if (item?.kind !== "relight") return false;
+    const type = item.light.type;
+    if (type !== "spot" && !(type === "point" && which === "position"))
+      return false;
+    const hold = (v: number): number =>
+      Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
+    const point: [number, number] = [hold(at[0]), hold(at[1])];
+    await this.update(
+      this.scoped(
+        patchOf(node, {
+          light: { [type]: which === "position" ? { position: point } : { target: point } },
+        } as NodePatch),
         within,
       ),
       true,

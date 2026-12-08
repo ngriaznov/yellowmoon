@@ -18,6 +18,8 @@ import type { BrushTarget } from "./nodes/BrushLayer";
 import { MaskHandles } from "./nodes/MaskHandles";
 import { ZoomCentre } from "./nodes/ZoomCentre";
 import type { ZoomCentreTarget } from "./nodes/ZoomCentre";
+import { RelightHandles } from "./nodes/RelightHandles";
+import type { RelightHandlesTarget } from "./nodes/RelightHandles";
 import { ObjectLayer } from "./nodes/ObjectLayer";
 import type { ObjectTarget } from "./nodes/ObjectLayer";
 import { ObjectPill } from "./nodes/ObjectPill";
@@ -51,6 +53,8 @@ export interface PhotoViewProps {
   maskHandles?: MaskHandlesTarget | null;
   /** The Zoom centre of the selected Blur node (BL-14): its handle with the rays, and with `picking` the click that sets it. Hidden, like the handles, while Crop shows and in the Before view. */
   zoomCentre?: ZoomCentreTarget | null;
+  /** The handles of the selected Point or Spot light (RL-16): the source with its Reach ring, a Spot's target and beam; with `picking` the click that sets a point. Hidden like the Zoom centre. */
+  relightHandles?: RelightHandlesTarget | null;
   /** The Brush tool for the selected Brush row (`docs/23` §7.6): a layer over the cell with the cursor circle, where a drag paints. Hidden, like the handles, while Crop or a pick shows and in the Before view. */
   brush?: BrushTarget | null;
   /**
@@ -96,7 +100,7 @@ function notReadyNote(photo: PhotoSummary): { title: string; text: string } | nu
  *
  * The screen draws it again only when what it shows changes (`memo`): a `render_stats` tick or a zoom step elsewhere does not.
  */
-export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, before, picking, onPicked, crop, onRect, compactCaption = false, maskHandles = null, zoomCentre = null, brush = null, faces = null, object = null, objectTool = false, placing = null, maskChip, onReadPixel }: PhotoViewProps) {
+export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, before, picking, onPicked, crop, onRect, compactCaption = false, maskHandles = null, zoomCentre = null, relightHandles = null, brush = null, faces = null, object = null, objectTool = false, placing = null, maskChip, onReadPixel }: PhotoViewProps) {
   const backend = useAppState((s) => s.viewportBackend);
   const sentFrame = useAppState((s) => s.viewportFrame);
   // Only the pick layer needs to know whether the picture is letterboxed; the zoom changes on every wheel step and is not read otherwise.
@@ -296,6 +300,8 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
         </div>
       ) : crop ? (
         <CropOverlay session={crop} />
+      ) : picking === "position" || picking === "target" ? (
+        relightHandles && photo && rs && !before && cellSize.width > 0 ? <RelightHandles store={store} photo={photo} rs={rs} cell={cellSize} {...relightHandles} /> : null
       ) : picking === "centre" ? (
         zoomCentre && photo && rs && !before && cellSize.width > 0 ? <ZoomCentre store={store} photo={photo} rs={rs} cell={cellSize} {...zoomCentre} /> : null
       ) : picking ? (
@@ -313,6 +319,8 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
         <ObjectLayer store={store} photo={photo} rs={rs} cell={cellSize} tool={objectTool} {...object} />
       ) : zoomCentre && photo && rs && !before && cellSize.width > 0 ? (
         <ZoomCentre store={store} photo={photo} rs={rs} cell={cellSize} {...zoomCentre} />
+      ) : relightHandles && photo && rs && !before && cellSize.width > 0 ? (
+        <RelightHandles store={store} photo={photo} rs={rs} cell={cellSize} {...relightHandles} />
       ) : maskHandles && photo && rs && !before && cellSize.width > 0 ? (
         <MaskHandles store={store} photo={photo} rs={rs} cell={cellSize} {...maskHandles} />
       ) : null}

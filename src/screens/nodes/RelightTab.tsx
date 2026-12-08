@@ -32,6 +32,9 @@ export interface RelightTabProps {
   rs: ResolvedSettings;
   node: number;
   item: RelightItem;
+  /** Which of Pick position and Pick target is on, and how to turn one on or off (null). */
+  pickingLight?: "position" | "target" | null;
+  onPickLight?: (mode: "position" | "target" | null) => void;
 }
 
 /**
@@ -41,7 +44,7 @@ export interface RelightTabProps {
  * and **Show light** (`docs/36` §2.5, RL-17): two toggles side by side, views like Show depth (no patch, no undo step), exclusive with Show mask, the row eyes and Show depth;
  * they end with the tab.
  */
-export function RelightTab({ store, rs, node, item }: RelightTabProps) {
+export function RelightTab({ store, rs, node, item, pickingLight = null, onPickLight }: RelightTabProps) {
   const send: RelightControlProps["send"] = (partial, final = true) =>
     void store.update(patchOf(node, partial), final, rs.photo_id);
   const surface = useAppState((s) => surfaceOf(s, rs.photo_id, node));
@@ -53,7 +56,7 @@ export function RelightTab({ store, rs, node, item }: RelightTabProps) {
       disabled: !RELIGHT_TYPE_READY[value] && value !== type,
     }),
   );
-  const controls = { item, send };
+  const controls = { item, send, picking: pickingLight, onPick: onPickLight };
   const view = useAppState((s) => s.relightView);
   // The views belong to the tab: they end when it goes (another tab, another node, the photo).
   useEffect(
