@@ -33,9 +33,7 @@ pub fn light_plane_vis(
     vis: Option<&[u16]>,
 ) -> Vec<f64> {
     assert!(
-        nx.len() == ny.len()
-            && nx.len() == sky.len()
-            && vis.is_none_or(|v| v.len() == nx.len()),
+        nx.len() == ny.len() && nx.len() == sky.len() && vis.is_none_or(|v| v.len() == nx.len()),
         "the planes of a light map are of one size"
     );
     nx.iter()

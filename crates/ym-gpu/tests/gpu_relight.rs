@@ -37,8 +37,8 @@ use ym_color::mask::{MaskKind, MaskRow, NodeMasks, PhotoFrame, PhotoMap};
 use ym_color::mask_raster::CpuPlanes;
 use ym_color::plan::{MAIN_NODE, PictureSource, PlanGraph, PlanNode, Stop as PlanStop, compile};
 use ym_color::relight::{Directional, Fill, Light, LightMap, Point, Spot};
-use ym_color::relight_scene::{AnalyticScene, FakeSurface};
 use ym_color::relight_occlusion::visibility;
+use ym_color::relight_scene::{AnalyticScene, FakeSurface};
 use ym_color::relight_surface::SurfacePlanes;
 use ym_gpu::cpu::RgbImage;
 use ym_gpu::cpu::relight::{light_plane, light_plane_vis};
@@ -701,11 +701,7 @@ fn scene_planes_vis(scene: AnalyticScene, w: usize, h: usize, threads: usize) ->
 fn random_planes_vis(w: usize, h: usize, seed: u64) -> Vec<Vec<u16>> {
     let mut planes = random_planes(w, h, seed);
     let mut rng = Rng(seed ^ 0xface);
-    planes.push(
-        (0..w * h)
-            .map(|_| (rng.next_u64() >> 48) as u16)
-            .collect(),
-    );
+    planes.push((0..w * h).map(|_| (rng.next_u64() >> 48) as u16).collect());
     planes
 }
 
@@ -818,7 +814,9 @@ fn v_does_not_move_with_the_light_and_directional_ignores_it() {
             .gpu
             .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
                 let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
-                let l = |light: Light, vis: Option<u32>| -> Result<Vec<f32>, ym_gpu::device::GpuError> {
+                let l = |light: Light,
+                         vis: Option<u32>|
+                 -> Result<Vec<f32>, ym_gpu::device::GpuError> {
                     let k = LightKernel::of(&map_of(&light)).expect("kernel");
                     light_plane_host_vis(ctx, &raster, ROWS, vis, &k)
                 };
@@ -847,8 +845,16 @@ fn v_does_not_move_with_the_light_and_directional_ignores_it() {
                 continue;
             }
             let v = f64::from(planes[4][i]) / 65535.0;
-            assert!((f64::from(a[i]) - v).abs() < 2e-5, "pixel {i}: {} vs {v}", a[i]);
-            assert!((f64::from(b[i]) - v).abs() < 2e-5, "pixel {i}: {} vs {v}", b[i]);
+            assert!(
+                (f64::from(a[i]) - v).abs() < 2e-5,
+                "pixel {i}: {} vs {v}",
+                a[i]
+            );
+            assert!(
+                (f64::from(b[i]) - v).abs() < 2e-5,
+                "pixel {i}: {} vs {v}",
+                b[i]
+            );
             checked += 1;
         }
         assert!(checked > w * h / 2, "{checked} pixels had light");
@@ -917,6 +923,58 @@ fn the_cpu_chain_is_the_same_bits_on_any_thread_count_with_a_fill_node() {
             "the CPU chain on more threads",
             &cpu_c10_threads(&chain, &img, &planes, t),
             &one,
+        );
+    }
+}
+
+/// The cost of `docs/36` section 10 (run with `--ignored --nocapture`): the visibility plane `v` on four threads and the Fill kernel on
+/// the device, at 1280 x 853, best of five. On lavapipe the kernel runs on the CPU's own cores, so its time says the kernel is cheap
+/// next to the plane, not what a graphics card takes.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn the_cost_of_fill_at_1280_x_853() {
+    use std::time::Instant;
+    let (w, h) = (1280usize, 853usize);
+    let out = FakeSurface::new(AnalyticScene::Head, w, 3.7).output(w, h);
+    let p = SurfacePlanes::from_model(&out, None, 1).expect("planes");
+    let best = |f: &mut dyn FnMut()| {
+        (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    for threads in [1, 4] {
+        let t = best(&mut || {
+            let v = visibility(&p.view(), 20.0, threads);
+            assert_eq!(v.v.len(), w * h);
+        });
+        eprintln!("v at {w} x {h}, Radius 20, {threads} thread(s): {t:.3} s");
+    }
+    let mut planes = vec![p.nx.clone(), p.ny.clone(), p.rho.clone(), p.sky.clone()];
+    planes.push(visibility(&p.view(), 20.0, 4).codes());
+    for dev in gpus() {
+        let codes = planes.clone();
+        let times = dev
+            .gpu
+            .run(JobSpec::new(Priority::Viewport), move |ctx, _| {
+                let raster = RasterPlanes::from_codes(ctx, w, h, &codes)?;
+                let k = LightKernel::of(&map_of(&fill(0.0, 0.0, 0.0, 60.0))).expect("kernel");
+                let mut best = f64::MAX;
+                for _ in 0..5 {
+                    let t = Instant::now();
+                    light_plane_host_vis(ctx, &raster, ROWS, Some(4), &k)?;
+                    best = best.min(t.elapsed().as_secs_f64());
+                }
+                Ok(best)
+            })
+            .expect("GPU light map");
+        eprintln!(
+            "{:?} Fill kernel with readback at {w} x {h}: {:.1} ms",
+            dev.mode,
+            times * 1e3
         );
     }
 }

@@ -3443,6 +3443,166 @@
       "env": {
         "YELLOWMOON_TEST_SURFACE": "plane"
       }
+    },
+    {
+      "id": "synthetic/node-relight-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-relight",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "relight",
+              "name": "Fill",
+              "pos": [
+                1,
+                0
+              ],
+              "trim": {
+                "exposure_ev": 1.0
+              },
+              "light": {
+                "type": "fill",
+                "fill": {
+                  "azimuth_deg": 0,
+                  "elevation_deg": 0,
+                  "spread": 30,
+                  "occlusion": 0,
+                  "radius": 20
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": "",
+      "env": {
+        "YELLOWMOON_TEST_SURFACE": "hemisphere"
+      }
+    },
+    {
+      "id": "synthetic/node-relight-fill-occluded__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-relight",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "relight",
+              "name": "Fill occluded",
+              "pos": [
+                1,
+                0
+              ],
+              "trim": {
+                "exposure_ev": 1.0
+              },
+              "light": {
+                "type": "fill",
+                "fill": {
+                  "azimuth_deg": 0,
+                  "elevation_deg": 0,
+                  "spread": 30,
+                  "occlusion": 60,
+                  "radius": 20
+                }
+              }
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": "",
+      "env": {
+        "YELLOWMOON_TEST_SURFACE": "groove"
+      }
     }
   ]
 }

@@ -410,6 +410,18 @@
       "height": 832,
       "pipeline_version": "0.14.0"
     },
+    "synthetic/node-relight-fill-occluded__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
+      "pixels_sha256": "98638a2467c1f71954c54a1db5a0121194f934893ab2340b323f6c04adc1f81d",
+      "width": 1248,
+      "height": 832,
+      "pipeline_version": "0.18.1"
+    },
+    "synthetic/node-relight-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
+      "pixels_sha256": "6c20f0a03d330464fd19b97da7305722aca41e929041acf9eeacfea37e234bf1",
+      "width": 1248,
+      "height": 832,
+      "pipeline_version": "0.18.1"
+    },
     "synthetic/node-relight-hemisphere__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "eeb930e694cc242dc21f8066b6fa441edc8576e6f715f42ae5a5540bfad330fe",
       "width": 1248,
@@ -661,6 +673,13 @@
     {
       "pipeline_version": "0.18.1",
       "note": "new pictures",
+      "changed": 0,
+      "added": 2,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.18.1",
+      "note": "RL-27, RL-22: new entries for Fill and Fill with occlusion (no existing picture changes)",
       "changed": 0,
       "added": 2,
       "max_delta_e_2000": 0.0
