@@ -32,14 +32,17 @@ use std::time::Instant;
 
 use ym_color::mask_raster::RasterRow;
 use ym_color::relight::{Light, LightMap};
+use ym_color::relight_face::face_raster;
 use ym_color::relight_occlusion;
 use ym_color::relight_surface::{SurfacePlanes, fnv1a, surface_key_text, visibility_key_text};
 use ym_gpu::queue::CancelToken;
+use ym_retouch::face_topology::TRIANGLES;
 
 use super::object::PREPARE_DEBOUNCE;
 use super::{Job, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, uses_surface};
+use crate::pipeline::faces::{FACES_FORMAT_VERSION, FACES_RULES_VERSION};
 use crate::pipeline::surface::{SurfaceEngine, SurfacePhase, failed_sentence, surface_source};
 use crate::session::PhotoId;
 use crate::settings::{DevelopSettings, NO_SURFACE_MODEL_SENTENCE};
@@ -71,6 +74,9 @@ pub struct SurfaceEntry {
     pub(crate) planes: Arc<SurfacePlanes>,
     /// Milliseconds the picture and the network took (for the log and the tests).
     pub(crate) ms: f64,
+    /// The faces the prior found in the picture (`docs/36` section 3.4); `None` when it did not run (no face models, or they
+    /// failed): the surface is then the model's alone.
+    pub(crate) faces: Option<usize>,
     /// The raster rows of `nx`, `ny`, `rho` and the sky, made the first time the render asks.
     rows: OnceLock<Vec<RasterRow>>,
     /// The raster rows of the visibility planes made so far, by the Radius's bits.
@@ -168,6 +174,8 @@ struct SlotState {
     networks: u64,
     /// How many workers were started for the photo.
     workers: u64,
+    /// How many times the face prior ran for the photo (once for each surface made while the face models were there).
+    face_runs: u64,
 }
 
 /// What a photo's graph keeps for its Relight nodes.
@@ -217,6 +225,16 @@ impl SurfaceSlot {
     /// How many workers were started for the photo.
     pub(crate) fn workers(&self) -> u64 {
         lock(&self.state).workers
+    }
+
+    /// How many times the face prior ran for the photo.
+    pub(crate) fn face_runs(&self) -> u64 {
+        lock(&self.state).face_runs
+    }
+
+    /// How many faces the photo's latest surface found.
+    pub(crate) fn faces_found(&self) -> Option<usize> {
+        lock(&self.state).ready.as_ref().and_then(|e| e.faces)
     }
 
     /// How many visibility planes were made for the photo.
@@ -313,6 +331,19 @@ impl Renderer {
         self.existing_graph(id).map_or(0, |g| g.surface.workers())
     }
 
+    /// How many times the face prior ran for the photo since its graph was made: once for each surface, so a drag of a light, a trim
+    /// or a Radius makes none (`docs/36` section 3.7).
+    #[must_use]
+    pub fn surface_face_runs(&self, id: PhotoId) -> u64 {
+        self.existing_graph(id).map_or(0, |g| g.surface.face_runs())
+    }
+
+    /// How many faces the prior found for the photo's latest surface, `None` when it did not run (no face models).
+    #[must_use]
+    pub fn surface_faces_found(&self, id: PhotoId) -> Option<usize> {
+        self.existing_graph(id)?.surface.faces_found()
+    }
+
     /// How many visibility planes `v` were made for the photo since its graph was made (a test's count that a change of the
     /// Radius makes one and a drag of a light makes none).
     #[must_use]
@@ -361,7 +392,14 @@ impl Renderer {
             .ok_or_else(|| RenderError::Surface(NO_SURFACE_MODEL_SENTENCE.to_owned()))?;
         // The picture's key is the one Object reads, of the source with its exposure stripped (stripping twice changes nothing).
         let picture_key = self.object_key(&surface_source(src))?;
-        let text = surface_key_text(&picture_key, None, model.weights_id());
+        // The faces' part: the face models the prior reads and the rules of the faces' selection; none when they are missing.
+        let faces_key = self.face_model().map(|m| {
+            format!(
+                "{}|f{FACES_FORMAT_VERSION}|r{FACES_RULES_VERSION}",
+                m.weights_id()
+            )
+        });
+        let text = surface_key_text(&picture_key, faces_key.as_deref(), model.weights_id());
         Ok(SurfaceKey {
             hash: fnv1a(&text),
             text,
@@ -380,14 +418,37 @@ impl Renderer {
         also: &(dyn Fn() -> bool + Sync),
     ) -> Result<SurfaceEntry, RenderError> {
         let started = Instant::now();
-        let picture = self.surface_picture_made(src, cancel)?;
+        let (picture, full) = self.surface_picture_made(src, cancel)?;
         let picture_ms = started.elapsed().as_secs_f64() * 1000.0;
         let stopped = || cancel.is_cancelled() || also();
         let out = model.run(&picture.rgb, picture.width, picture.height, &stopped)?;
         if cancel.is_cancelled() {
             return Err(RenderError::Cancelled);
         }
-        let planes = SurfacePlanes::from_model(&out, None, key.hash)
+        // The face prior (`docs/36` section 3.4): the faces of the same picture, found once with the surface. No face models, or a
+        // failure of theirs, is no prior and no error.
+        let (faces, found) = match self.face_model() {
+            None => (None, None),
+            Some(fm) => match fm.prior_faces(&picture.rgb, picture.width, picture.height, full) {
+                Ok(list) => (
+                    face_raster(
+                        (out.width, out.height),
+                        (picture.width, picture.height),
+                        &TRIANGLES,
+                        &list,
+                    ),
+                    Some(list.len()),
+                ),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the face prior could not be made; the surface is the model's alone");
+                    (None, None)
+                }
+            },
+        };
+        if cancel.is_cancelled() {
+            return Err(RenderError::Cancelled);
+        }
+        let planes = SurfacePlanes::from_model(&out, faces.as_ref(), key.hash)
             .map_err(|e| RenderError::Surface(failed_sentence(&e.to_string())))?;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         tracing::debug!(
@@ -399,6 +460,7 @@ impl Renderer {
             key: key.text.clone(),
             planes: Arc::new(planes),
             ms,
+            faces: found,
             rows: OnceLock::new(),
             visibility: Mutex::new(BTreeMap::new()),
             light_maps: Mutex::new(BTreeMap::new()),
@@ -468,6 +530,7 @@ impl Renderer {
                     st.ready = Some(Arc::clone(&entry));
                     st.failed = None;
                     st.networks += 1;
+                    st.face_runs += u64::from(entry.faces.is_some());
                     slot.cv.notify_all();
                     return Ok(entry);
                 }

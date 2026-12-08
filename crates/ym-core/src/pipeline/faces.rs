@@ -19,9 +19,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use ym_color::relight_face::{FaceInput, SoftMask};
 use ym_ml::mediapipe::blazeface::{BlazeFace, DetectedFace, FaceFinder, FinderParams, Rgb8};
 use ym_retouch::mediapipe::MediaPipeFaces;
-use ym_retouch::{ClassicalBeautyMarks, ClassicalProposer, Face, Models, Rect};
+use ym_retouch::{ClassicalBeautyMarks, ClassicalProposer, Face, FacePart, Models, Rect};
 
 use super::RenderError;
 use super::object::ObjectModel;
@@ -560,10 +561,103 @@ impl FaceModel {
         }
     }
 
+    /// The faces for the Relight node's surface prior (`docs/36` section 3.4): the finder on the picture (`width x height`, `[y][x][rgb]`,
+    /// 8 bits, sRGB), the size floor and the numbering of `select_faces` (`full` is the photo frame's size at full resolution), and for
+    /// each face kept its mesh in three dimensions and the soft masks of its skin, eyes and mouth, in the picture's pixels. Empty when no
+    /// face is found. The meshes and parts are the Face Refinement node's own (`ym_retouch`), so a face is found the same way.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Mask`] when the weights cannot be read or a network fails; the caller goes on without the prior.
+    pub fn prior_faces(
+        &self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        full: (usize, usize),
+    ) -> Result<Vec<FaceInput>, RenderError> {
+        let failed =
+            |e: ym_retouch::RetouchError| RenderError::Mask(format!("Faces can't be found: {e}."));
+        let found = self.find(rgb, width, height, full.0.max(full.1))?;
+        let numbered = select_faces(
+            &found,
+            (width as u32, height as u32),
+            (full.0 as u32, full.1 as u32),
+            self.min_face_px,
+        );
+        if numbered.is_empty() {
+            return Ok(Vec::new());
+        }
+        let image = awg4_of(rgb, width, height).map_err(failed)?;
+        let models = self.models()?;
+        let soft = |m: Option<ym_retouch::BoundedMask>| {
+            m.map(|m| SoftMask {
+                x0: i64::from(m.region.x_px),
+                y0: i64::from(m.region.y_px),
+                width: m.mask.width_px as usize,
+                height: m.mask.height_px as usize,
+                data: m.mask.data,
+            })
+        };
+        self.run(|| {
+            numbered
+                .iter()
+                .map(|(_, face)| {
+                    let Some(vertices) = models.mesh.mesh_3d(&image, face).map_err(failed)? else {
+                        return Ok(None);
+                    };
+                    let part = |p: FacePart| {
+                        models
+                            .parser
+                            .part_mask(&image, face, p)
+                            .map(soft)
+                            .map_err(failed)
+                    };
+                    Ok(Some(FaceInput {
+                        vertices,
+                        skin: part(FacePart::SkinWithoutEars)?,
+                        eyes: part(FacePart::Eyes)?,
+                        mouth: part(FacePart::MouthInterior)?,
+                    }))
+                })
+                .filter_map(Result::transpose)
+                .collect()
+        })
+    }
+
     /// Runs `f` on the model's threads (for the masks and maps of the analysis).
     pub(crate) fn on_threads<T: Send>(&self, f: impl FnOnce() -> T + Send) -> T {
         self.run(f)
     }
+}
+
+/// A picture of 8-bit sRGB samples as the linear AWG4 image the face networks' wrapper takes (the sRGB curve undone, then the
+/// Rec. 709 to AWG4 matrix, which share a white point). The same bytes in, the same image out.
+fn awg4_of(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+) -> ym_retouch::Result<ym_retouch::LinearAwg4Image> {
+    let g = ym_color::gamut::matrices();
+    let m = ym_color::consts::linalg::mul(&g.xyz_to_awg4, &g.rec709_to_xyz);
+    let lin: Vec<f64> = (0..=255u32)
+        .map(|c| {
+            let v = f64::from(c) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
+        .collect();
+    let data = rgb
+        .chunks_exact(3)
+        .map(|p| {
+            let l = [0, 1, 2].map(|k| lin[usize::from(p[k])]);
+            [0, 1, 2].map(|r| (m[r][0] * l[0] + m[r][1] * l[1] + m[r][2] * l[2]) as f32)
+        })
+        .collect();
+    ym_retouch::LinearAwg4Image::new(width as u32, height as u32, data)
 }
 
 /// The numbered faces of a photo from what the finder found (`docs/27` decision 9): drop the faces under `min_face_px`
