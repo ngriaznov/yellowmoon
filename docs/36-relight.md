@@ -443,7 +443,7 @@ Every type's group is present in a stored node, so switching type keeps the valu
 
 - **No new flag.** A graph with the node goes through `--settings`; **the example of §6.1 with a Radial row** is `docs/10`'s example file and the docs test reads and validates it (`crates/ym-cli/tests/docs.rs`).
 - **The help.** The closing paragraph of `ym render --help` names the kind ("… Blur nodes, Relight nodes, mixers …"; `docs/10` quotes it word for word and the snapshot changes with it).
-- **Examples in `docs/10`:** "Add light from the left to a portrait" (Relight with a People row; Mac) and "Light a wall with a lamp" (Point with a Depth row).
+- **Examples in `docs/10`:** "Add light from the left to a portrait" (Relight with a People row; Mac), "Light a wall with a lamp" (Point with a Depth row) and "Shine a spot on a corner" (Spot with a Radial row, RL-12); with the §6.1 example they are the four files `crates/ym-cli/tests/docs.rs` reads and writes back.
 - **`ym` waits for the surface** (it needs the MoGe weights next to it; they ship). A file that breaks a rule is a usage error (exit 2) with the rule's sentence after "The settings file can't be used:". `ym render --json` and `ym info --json` print the node as the document holds it. The surface model's absence is the `error.kind` of §3.7.
 - **Version.** `ym --version`, `ym doctor` and `ym info` print the new pipeline version from RL-21 (§8).
 
