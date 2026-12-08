@@ -352,6 +352,7 @@ impl YmBinary {
     ///
     /// As [`render`](Self::render); on [`Device::Gpu`] also when no device opens (exit 4) or the device fails on
     /// the photo (`error.kind` `gpu`).
+    #[allow(clippy::too_many_arguments)] // one render: the device, the file, its settings and environment, the output and two folders
     pub fn render_on(
         &self,
         device: Device,
