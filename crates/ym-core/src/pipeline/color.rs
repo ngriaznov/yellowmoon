@@ -1120,7 +1120,8 @@ pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
                 | NodeKind::Film
                 | NodeKind::FaceRefinement
                 | NodeKind::ColorUniform
-                | NodeKind::Blur => {}
+                | NodeKind::Blur
+                | NodeKind::Relight => {}
                 NodeKind::Parallel
                 | NodeKind::Layer
                 | NodeKind::Splitter
@@ -1167,6 +1168,7 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
             Some(NodeKind::FaceRefinement) => g.face_refinement(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::ColorUniform) => g.color_uniform(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::Blur) => g.blur(n).is_some_and(|f| !f.bypass),
+            Some(NodeKind::Relight) => g.relight(n).is_some_and(|f| !f.bypass),
             _ => false,
         },
         PictureSource::Input | PictureSource::Split(..) => false,
@@ -1187,6 +1189,7 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
                 | NodeKind::FaceRefinement
                 | NodeKind::ColorUniform
                 | NodeKind::Blur
+                | NodeKind::Relight
                 | NodeKind::Input
                 | NodeKind::Output
                 | NodeKind::AgentGrade => {
@@ -1389,6 +1392,18 @@ fn node_set(
                         curves: curves_of(&u.grade.curve)?,
                         masks: masks.remove(&id).unwrap_or_default(),
                         uniform: Some(uniform_step_of(u)),
+                    },
+                );
+            }
+            Some(NodeKind::Relight) => {
+                // Until RL-07 the node renders as the identity (`docs/36` section 7): the corrector machinery runs it bypassed,
+                // so its picture is its input's, and its key output is still the mask of its Mask tab.
+                others.insert(
+                    id,
+                    NodeParams {
+                        bypass: true,
+                        masks: masks.remove(&id).unwrap_or_default(),
+                        ..NodeParams::default()
                     },
                 );
             }
@@ -1622,6 +1637,21 @@ fn nodes_key(
                 grade_params_of(&u.grade, None),
                 Warp::new(&u.grade.color_warp.to_color()),
                 u.grade.curve,
+            );
+        } else if let Some(r) = s.nodes.relight(id) {
+            // A Relight node, by everything that makes its picture (not its name or place): Bypass, the whole `light` group
+            // (a type's values are kept when another is chosen, and the key names them all; `Debug` of a number is exact), the
+            // corrector steps (the trims, the grade, the colour warp and the curves, as a corrector's own key) and its masks.
+            let _ = write!(
+                k,
+                "relight{id}:{}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?};",
+                r.bypass,
+                r.light,
+                trim_of(&r.trim),
+                grade_params_of(&r.grade, None),
+                Warp::new(&r.grade.color_warp.to_color()),
+                r.grade.curve,
+                node_masks(&r.masks),
             );
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a

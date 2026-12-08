@@ -18,6 +18,7 @@ use super::graph::{
 };
 use super::masks::{BrushMask, BrushStroke, MasksPatch};
 use super::mixers::{BlendMode, MixerNode};
+use super::relight::{LightType, RelightNode};
 use super::uniform::{ColorUniformNode, TargetValue};
 use super::{
     AutoOr, AutoSeeds, ColorBalancePatch, ColorWarp, ContrastSetting, Crop, CurvesPatch,
@@ -317,6 +318,240 @@ pub struct BlurZoomPatch {
     pub center: Option<[f64; 2]>,
 }
 
+/// A Relight node's `directional` group to change: a partial object, each part read over what the node has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightDirectionalPatch {
+    /// New Azimuth, in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth_deg: Option<f64>,
+    /// New Elevation, 0 to 90 degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevation_deg: Option<f64>,
+}
+
+/// A Relight node's `point` group to change. Pick position and a drag of the handle are one patch of `position`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightPointPatch {
+    /// New position, `[x, y]` in the photo frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 2]>,
+    /// New Height, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// New Reach, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<f64>,
+}
+
+/// A Relight node's `spot` group to change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightSpotPatch {
+    /// New position, `[x, y]` in the photo frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 2]>,
+    /// New target, `[x, y]` in the photo frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<[f64; 2]>,
+    /// New Height, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// New Reach, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<f64>,
+    /// New Beam angle, 10 to 120 degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beam_deg: Option<f64>,
+    /// New Beam edge, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beam_edge: Option<f64>,
+}
+
+/// A Relight node's `fill` group to change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightFillPatch {
+    /// New Azimuth, in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth_deg: Option<f64>,
+    /// New Elevation, 0 to 90 degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevation_deg: Option<f64>,
+    /// New Spread, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<f64>,
+    /// New Occlusion, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion: Option<f64>,
+    /// New Radius, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+}
+
+/// A Relight node's `light` group to change: a partial group over what the node has (`docs/36` section 6.3). A drag of a slider
+/// is one of these per frame; a pick or a drag of a handle is one patch of a position or a target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightPatch {
+    /// The new type.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub light_type: Option<LightType>,
+    /// New Softness, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness: Option<f64>,
+    /// Directional's values to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directional: Option<LightDirectionalPatch>,
+    /// Point's values to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<LightPointPatch>,
+    /// Spot's values to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot: Option<LightSpotPatch>,
+    /// Fill's values to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<LightFillPatch>,
+}
+
+impl LightPatch {
+    /// Whether the patch changes nothing: no part, or only empty groups.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.light_type.is_none()
+            && self.softness.is_none()
+            && self
+                .directional
+                .is_none_or(|g| g == LightDirectionalPatch::default())
+            && self.point.is_none_or(|g| g == LightPointPatch::default())
+            && self.spot.is_none_or(|g| g == LightSpotPatch::default())
+            && self.fill.is_none_or(|g| g == LightFillPatch::default())
+    }
+
+    /// Takes over the parts `other` sets, group by group and value by value.
+    fn absorb(&mut self, other: Self) {
+        if other.light_type.is_some() {
+            self.light_type = other.light_type;
+        }
+        if other.softness.is_some() {
+            self.softness = other.softness;
+        }
+        macro_rules! merge {
+            ($group:ident, $ty:ident { $($f:ident),* }) => {
+                if let Some(o) = other.$group {
+                    let mine = self.$group.get_or_insert_with($ty::default);
+                    $(if o.$f.is_some() { mine.$f = o.$f; })*
+                }
+            };
+        }
+        merge!(
+            directional,
+            LightDirectionalPatch {
+                azimuth_deg,
+                elevation_deg
+            }
+        );
+        merge!(
+            point,
+            LightPointPatch {
+                position,
+                height,
+                reach
+            }
+        );
+        merge!(
+            spot,
+            LightSpotPatch {
+                position,
+                target,
+                height,
+                reach,
+                beam_deg,
+                beam_edge
+            }
+        );
+        merge!(
+            fill,
+            LightFillPatch {
+                azimuth_deg,
+                elevation_deg,
+                spread,
+                occlusion,
+                radius
+            }
+        );
+    }
+
+    /// Every value of `light`, so that the patch sets the whole group.
+    #[must_use]
+    pub fn whole(l: &super::relight::RelightLight) -> Self {
+        Self {
+            light_type: Some(l.light_type),
+            softness: Some(l.softness),
+            directional: Some(LightDirectionalPatch {
+                azimuth_deg: Some(l.directional.azimuth_deg),
+                elevation_deg: Some(l.directional.elevation_deg),
+            }),
+            point: Some(LightPointPatch {
+                position: Some(l.point.position),
+                height: Some(l.point.height),
+                reach: Some(l.point.reach),
+            }),
+            spot: Some(LightSpotPatch {
+                position: Some(l.spot.position),
+                target: Some(l.spot.target),
+                height: Some(l.spot.height),
+                reach: Some(l.spot.reach),
+                beam_deg: Some(l.spot.beam_deg),
+                beam_edge: Some(l.spot.beam_edge),
+            }),
+            fill: Some(LightFillPatch {
+                azimuth_deg: Some(l.fill.azimuth_deg),
+                elevation_deg: Some(l.fill.elevation_deg),
+                spread: Some(l.fill.spread),
+                occlusion: Some(l.fill.occlusion),
+                radius: Some(l.fill.radius),
+            }),
+        }
+    }
+
+    /// Applies the parts the patch sets to `l`.
+    fn apply(&self, l: &mut super::relight::RelightLight) {
+        if let Some(v) = self.light_type {
+            l.light_type = v;
+        }
+        if let Some(v) = self.softness {
+            l.softness = v;
+        }
+        macro_rules! set {
+            ($dst:expr, $src:expr, $($f:ident),*) => { $(if let Some(v) = $src.$f { $dst.$f = v; })* };
+        }
+        if let Some(g) = &self.directional {
+            set!(l.directional, g, azimuth_deg, elevation_deg);
+        }
+        if let Some(g) = &self.point {
+            set!(l.point, g, position, height, reach);
+        }
+        if let Some(g) = &self.spot {
+            set!(
+                l.spot, g, position, target, height, reach, beam_deg, beam_edge
+            );
+        }
+        if let Some(g) = &self.fill {
+            set!(
+                l.fill,
+                g,
+                azimuth_deg,
+                elevation_deg,
+                spread,
+                occlusion,
+                radius
+            );
+        }
+    }
+}
+
 /// A Face Refinement node's `all` to change: the amounts every face takes while "Same for all faces" is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -605,6 +840,11 @@ pub struct NodePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub respect_mask_edges: Option<bool>,
 
+    // A Relight node (`docs/36` section 6.3); `name`, `bypass`, `trim`, `grade` and `masks` above are its too.
+    /// The light to change: a partial group over what the node has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightPatch>,
+
     // A Layer (`docs/25` section 2.1); `name` and `bypass` above are the four mixer kinds' too.
     /// New blend mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -709,7 +949,7 @@ impl NodePatch {
             strength => "strength", same_for_all => "same_for_all", all => "all", faces => "faces",
             protect => "protect", target => "target", compress => "compress", mode => "mode",
             opacity => "opacity", blur_type => "type", soft => "soft", motion => "motion",
-            zoom => "zoom", respect_mask_edges => "respect_mask_edges", note => "note",
+            zoom => "zoom", respect_mask_edges => "respect_mask_edges", light => "light", note => "note",
             summary => "summary", graph => "graph",
         );
         v
@@ -755,6 +995,7 @@ impl NodePatch {
             SettingsField::Motion => self.motion.is_some(),
             SettingsField::Zoom => self.zoom.is_some(),
             SettingsField::RespectMaskEdges => self.respect_mask_edges.is_some(),
+            SettingsField::Light => self.light.is_some(),
             SettingsField::Mode => self.mode.is_some(),
             SettingsField::Opacity => self.opacity.is_some(),
             SettingsField::Note => self.note.is_some(),
@@ -845,6 +1086,9 @@ impl NodePatch {
         {
             p.zoom = None;
         }
+        if p.light.as_ref().is_some_and(LightPatch::is_empty) {
+            p.light = None;
+        }
         if p.graph.as_ref().is_some_and(|g| g.is_empty()) {
             p.graph = None;
         }
@@ -902,6 +1146,12 @@ impl NodePatch {
             summary,
             graph,
         );
+        if let Some(l) = other.light {
+            match &mut self.light {
+                Some(mine) => mine.absorb(l),
+                None => self.light = Some(l),
+            }
+        }
         if let Some(g) = other.grade {
             match &mut self.grade {
                 Some(mine) => mine.absorb(g),
@@ -1257,6 +1507,46 @@ impl NodePatch {
         for f in SettingsField::ALL {
             if f.belongs_to(NodeKind::Blur)
                 && let Some(one) = Self::of_blur_field(n, f)
+            {
+                p.absorb(one);
+            }
+        }
+        p
+    }
+
+    /// The patch that carries one field of a Relight node.
+    fn of_relight_field(n: &RelightNode, field: SettingsField) -> Option<Self> {
+        let mut p = Self::default();
+        match field {
+            SettingsField::Name => p.name = Some(n.name.clone()),
+            SettingsField::Bypass => p.bypass = Some(n.bypass),
+            SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
+            SettingsField::Masks => {
+                p.masks = Some(MasksPatch {
+                    invert: Some(n.masks.invert),
+                    combine: Some(n.masks.combine),
+                    items: Some(n.masks.items.clone()),
+                    edit: None,
+                });
+            }
+            SettingsField::Light => p.light = Some(LightPatch::whole(&n.light)),
+            _ => return Self::of_graded_field(&n.trim, &n.grade, field),
+        }
+        Some(p)
+    }
+
+    /// A patch that holds every field of a Relight node, with its `kind`, so that it adds the node when the photo does not
+    /// have it.
+    #[must_use]
+    pub fn whole_relight(n: &RelightNode) -> Self {
+        let mut p = Self {
+            kind: Some(NodeKind::Relight),
+            ..Self::default()
+        };
+        for f in SettingsField::ALL {
+            if f.belongs_to(NodeKind::Relight)
+                && let Some(one) = Self::of_relight_field(n, f)
             {
                 p.absorb(one);
             }
@@ -1764,6 +2054,25 @@ impl NodePatch {
         Ok(())
     }
 
+    fn apply_relight(&self, next: &mut RelightNode, id: u32) -> Result<(), SettingsError> {
+        if let Some(v) = &self.name {
+            next.name.clone_from(v);
+        }
+        if let Some(v) = self.bypass {
+            next.bypass = v;
+        }
+        if let Some(l) = &self.light {
+            l.apply(&mut next.light);
+        }
+        self.apply_graded(&mut next.trim, &mut next.grade);
+        // Auto belongs to Main (`docs/23` section 3.2): in this node's grade it reads as a manual 0.
+        next.grade.make_manual();
+        if let Some(m) = &self.masks {
+            m.apply(&mut next.masks, &NodeId::Corrector(id).to_string())?;
+        }
+        Ok(())
+    }
+
     fn apply_agent_grade(&self, next: &mut AgentGradeNode) -> Result<(), SettingsError> {
         if let Some(v) = &self.name {
             next.name.clone_from(v);
@@ -1998,6 +2307,19 @@ impl DevelopSettings {
                     _ => true,
                 }
             }
+            NodeId::Corrector(n) if a.relights.contains_key(&n) || b.relights.contains_key(&n) => {
+                let (Some(a), Some(b)) = (a.relight(n), b.relight(n)) else {
+                    return true;
+                };
+                match field {
+                    SettingsField::Name => a.name == b.name,
+                    SettingsField::Bypass => a.bypass == b.bypass,
+                    SettingsField::Pos => a.pos == b.pos,
+                    SettingsField::Masks => a.masks == b.masks,
+                    SettingsField::Light => light_same(&a.light, &b.light),
+                    _ => graded_same(&a.trim, &a.grade, &b.trim, &b.grade, field),
+                }
+            }
             NodeId::Corrector(n) if a.uniforms.contains_key(&n) || b.uniforms.contains_key(&n) => {
                 let (Some(a), Some(b)) = (a.color_uniform(n), b.color_uniform(n)) else {
                     return true;
@@ -2055,6 +2377,31 @@ impl DevelopSettings {
             }
         }
     }
+}
+
+/// Whether two `light` groups are the same, number by number as bits (so -0.0 and 0.0 are two values and a NaN cannot be equal
+/// to anything).
+fn light_same(a: &super::relight::RelightLight, b: &super::relight::RelightLight) -> bool {
+    let same = |x: f64, y: f64| x.to_bits() == y.to_bits();
+    let pair = |x: [f64; 2], y: [f64; 2]| same(x[0], y[0]) && same(x[1], y[1]);
+    a.light_type == b.light_type
+        && same(a.softness, b.softness)
+        && same(a.directional.azimuth_deg, b.directional.azimuth_deg)
+        && same(a.directional.elevation_deg, b.directional.elevation_deg)
+        && pair(a.point.position, b.point.position)
+        && same(a.point.height, b.point.height)
+        && same(a.point.reach, b.point.reach)
+        && pair(a.spot.position, b.spot.position)
+        && pair(a.spot.target, b.spot.target)
+        && same(a.spot.height, b.spot.height)
+        && same(a.spot.reach, b.spot.reach)
+        && same(a.spot.beam_deg, b.spot.beam_deg)
+        && same(a.spot.beam_edge, b.spot.beam_edge)
+        && same(a.fill.azimuth_deg, b.fill.azimuth_deg)
+        && same(a.fill.elevation_deg, b.fill.elevation_deg)
+        && same(a.fill.spread, b.fill.spread)
+        && same(a.fill.occlusion, b.fill.occlusion)
+        && same(a.fill.radius, b.fill.radius)
 }
 
 /// Whether a trim or grade field is the same in two nodes (a corrector's or a Colour Uniform node's); any other field is
@@ -2264,6 +2611,7 @@ impl NodeGraph {
             .or_else(|| self.faces.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.uniforms.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.blurs.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.relights.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.agent_grades.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.mixers.get(&id).map(MixerNode::note))
     }
@@ -2285,6 +2633,9 @@ impl NodeGraph {
         if self.blurs.contains_key(&id) {
             return self.blurs.get_mut(&id).map(|n| &mut n.note);
         }
+        if self.relights.contains_key(&id) {
+            return self.relights.get_mut(&id).map(|n| &mut n.note);
+        }
         if self.agent_grades.contains_key(&id) {
             return self.agent_grades.get_mut(&id).map(|n| &mut n.note);
         }
@@ -2299,6 +2650,7 @@ impl NodeGraph {
             | self.faces.remove(&id).is_some()
             | self.uniforms.remove(&id).is_some()
             | self.blurs.remove(&id).is_some()
+            | self.relights.remove(&id).is_some()
             | self.agent_grades.remove(&id).is_some()
             | self.mixers.remove(&id).is_some()
     }
@@ -2331,6 +2683,14 @@ impl NodeGraph {
                 BlurNode {
                     pos,
                     ..BlurNode::default()
+                },
+            );
+        } else if kind == NodeKind::Relight {
+            self.relights.insert(
+                id,
+                RelightNode {
+                    pos,
+                    ..RelightNode::default()
                 },
             );
         } else if kind == NodeKind::AgentGrade {
@@ -2386,6 +2746,11 @@ impl NodeGraph {
             np.apply_blur(b, id)?;
             if let Some(p) = np.pos {
                 b.pos = p;
+            }
+        } else if let Some(r) = self.relight_mut(id) {
+            np.apply_relight(r, id)?;
+            if let Some(p) = np.pos {
+                r.pos = p;
             }
         } else if let Some(f) = self.agent_grade_mut(id) {
             np.apply_agent_grade(f)?;
@@ -2680,6 +3045,7 @@ impl SettingsPatch {
                     inner.color_uniform(id).map(NodePatch::whole_color_uniform)
                 }
                 NodeKind::Blur => inner.blur(id).map(NodePatch::whole_blur),
+                NodeKind::Relight => inner.relight(id).map(NodePatch::whole_relight),
                 NodeKind::AgentGrade => inner.agent_grade(id).map(NodePatch::whole_agent_grade),
                 NodeKind::Parallel | NodeKind::Layer | NodeKind::Splitter | NodeKind::Combiner => {
                     inner.mixer(id).map(NodePatch::whole_mixer)
@@ -2758,6 +3124,10 @@ impl SettingsPatch {
                     .nodes
                     .blur(n)
                     .and_then(|f| NodePatch::of_blur_field(f, *field)),
+                NodeId::Corrector(n) if from.nodes.relights.contains_key(&n) => from
+                    .nodes
+                    .relight(n)
+                    .and_then(|f| NodePatch::of_relight_field(f, *field)),
                 NodeId::Corrector(n) if from.nodes.films.contains_key(&n) => from
                     .nodes
                     .film(n)
@@ -2799,6 +3169,8 @@ impl SettingsPatch {
                     patch.nodes.insert(id, NodePatch::whole_color_uniform(f));
                 } else if let Some(f) = to.nodes.blur(n) {
                     patch.nodes.insert(id, NodePatch::whole_blur(f));
+                } else if let Some(f) = to.nodes.relight(n) {
+                    patch.nodes.insert(id, NodePatch::whole_relight(f));
                 } else if let Some(f) = to.nodes.agent_grade(n) {
                     patch.nodes.insert(id, NodePatch::whole_agent_grade(f));
                 } else if let Some(m) = to.nodes.mixer(n) {
@@ -2963,6 +3335,15 @@ impl SettingsPatch {
                 .nodes
                 .insert(NodeId::Corrector(*id), NodePatch::whole_blur(&f));
         }
+        for (id, f) in &g.relights {
+            let mut f = f.clone();
+            for row in &mut f.masks.items {
+                *row = row.emptied();
+            }
+            patch
+                .nodes
+                .insert(NodeId::Corrector(*id), NodePatch::whole_relight(&f));
+        }
         for (id, f) in &g.agent_grades {
             // A container travels whole; the clicks of its Object rows stay behind like any other node's.
             let mut f = f.clone();
@@ -3027,6 +3408,9 @@ fn defaults_for(node: NodeId, default_look: &LookId, kind: NodeKind) -> DevelopS
             }
             NodeKind::Blur => {
                 d.nodes.blurs.insert(n, BlurNode::default());
+            }
+            NodeKind::Relight => {
+                d.nodes.relights.insert(n, RelightNode::default());
             }
             NodeKind::AgentGrade => {
                 d.nodes.agent_grades.insert(n, AgentGradeNode::default());

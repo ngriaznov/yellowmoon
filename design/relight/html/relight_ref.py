@@ -34,8 +34,9 @@ def logc4_decode(y):
 
 # ---------------------------------------------------------------------------------------------------------------- the light (docs/36 4.2)
 # Defaults of docs/36 section 2.2. "pos" and "target" are shares of the frame; Height, Reach and the lengths are in long edges at the median distance.
-DEFAULT_LIGHT = dict(type="directional", az=315.0, el=45.0, softness=20.0, pos=(0.30, 0.30), height=25.0, reach=15.0, target=(0.60, 0.60), beam=50.0, beam_edge=40.0,
+DEFAULT_LIGHT = dict(type="directional", az=315.0, el=45.0, softness=20.0, pos=(0.30, 0.30), height=5.0, reach=15.0, target=(0.60, 0.60), beam=50.0, beam_edge=40.0,
                      fill_az=0.0, fill_el=0.0, spread=0.0, occlusion=60.0, radius=20.0)
+SPOT_DEFAULTS = dict(height=25.0, reach=60.0)   # a Spot's own defaults (docs/36 section 12 item 59): a beam must reach its target; Point's are Height 5 and Reach 15
 F_TILDE = 1.4   # the focal length in long edges used by the sketch's scenes (a 50 mm lens on a 36 mm long edge is 1.39)
 
 

@@ -386,6 +386,11 @@ pub fn mask_unavailable_with(support: MaskSupport) -> Vec<(MaskKind, MaskUnavail
 pub const NO_OBJECT_MODEL_SENTENCE: &str =
     "This copy of Yellowmoon has no Object model. Reinstall the app.";
 
+/// The sentence for a Relight node on a copy of Yellowmoon that has no surface model (`docs/36` section 3.7, the `surface_model`
+/// error): what went wrong and what to do.
+pub const NO_SURFACE_MODEL_SENTENCE: &str =
+    "This copy of Yellowmoon has no Surface model. Reinstall the app.";
+
 /// The sentence for a Depth row on a copy of Yellowmoon that has no depth model (`docs/23` section 3.10a, the `mask`
 /// error): what went wrong and what to do.
 pub const NO_DEPTH_MODEL_SENTENCE: &str =

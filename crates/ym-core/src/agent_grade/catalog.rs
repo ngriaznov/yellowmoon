@@ -443,7 +443,10 @@ fn pruned(schema: &Value, a: &Availability) -> Result<Value, CatalogueError> {
         .and_then(|n| n.pointer_mut("/properties/items/items/oneOf"))
         .and_then(Value::as_array_mut)
         .ok_or(CatalogueError::Schema("nodes.items options"))?;
-    nodes.retain(|o| kind_of(&snapshot, o).is_none_or(|k| a.has_node_kind(&k)));
+    nodes.retain(|o| {
+        kind_of(&snapshot, o)
+            .is_none_or(|k| a.has_node_kind(&k) && !NOT_OFFERED.contains(&k.as_str()))
+    });
     let masks = defs
         .get_mut("mask")
         .and_then(|m| m.get_mut("oneOf"))
@@ -452,6 +455,11 @@ fn pruned(schema: &Value, a: &Availability) -> Result<Value, CatalogueError> {
     masks.retain(|o| kind_of(&snapshot, o).is_none_or(|k| a.has_mask_kind(&k)));
     Ok(s)
 }
+
+/// The node kinds the schema has and the agent is not given (`docs/36` section 6.6, the owner, 2026-12-08: "Not until we develop the
+/// node"): Relight changes how a face is lit, which the agent must not do until the owner has seen the node on real photos
+/// (RL-H3). Taking it out is one line, here.
+const NOT_OFFERED: [&str; 1] = ["relight"];
 
 fn film_default(defs: &Defs, field: &str) -> Option<String> {
     defs.get("film_node")?

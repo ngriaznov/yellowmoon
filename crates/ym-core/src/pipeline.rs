@@ -129,6 +129,10 @@ pub enum RenderError {
     /// rendered without it.
     #[error("{0}")]
     Mask(String),
+    /// A Relight node of the photo needs the surface model and this copy of Yellowmoon has none (`docs/36` section 3.7): the
+    /// photo is not rendered or exported as if the node did nothing.
+    #[error("{0}")]
+    Surface(String),
     /// The render would not fit in the memory budget.
     #[error(
         "There is not enough memory to render this photo at full size. Close other apps or export a smaller size."

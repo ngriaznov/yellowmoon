@@ -505,7 +505,7 @@ fn the_traced_photos_match_stage_by_stage() {
 }
 
 /// The cost of a lower token count: the angle between our normals at 2500, 1800 and 1200 tokens and the oracle's at 3600
-/// (reported, not gated; `docs/36` decision 59). Runs on the first `YM_NORMAL_TABLE_PHOTOS` (default 5) photos.
+/// (reported, not gated; `docs/36` decision 61). Runs on the first `YM_NORMAL_TABLE_PHOTOS` (default 5) photos.
 #[test]
 fn the_angle_of_lower_token_counts_to_the_default_is_reported() {
     let Some(net) = model() else { return };

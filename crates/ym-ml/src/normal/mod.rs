@@ -71,7 +71,7 @@ pub use geometry::{FocalShift, solve_focal_shift, token_grid};
 
 /// The weights file in the model folder (`data/models/normal/`).
 pub const WEIGHTS_FILE: &str = "moge_2_vits_normal.f16.safetensors";
-/// The token count a surface is made at (`docs/36` section 11, decision 59): the picture is resized to about this many
+/// The token count a surface is made at (`docs/36` section 12, decision 61): the picture is resized to about this many
 /// 14 x 14 patches.
 pub const DEFAULT_TOKENS: usize = 2500;
 /// The authors' range of token counts.

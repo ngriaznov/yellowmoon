@@ -68,6 +68,8 @@ function article(kind: NodeKind): string {
       return "a Colour Uniform node";
     case "blur":
       return "a Blur node";
+    case "relight":
+      return "a Relight node";
     case "agent_grade":
       return "a Reference Grade node";
     case "parallel":
@@ -109,6 +111,7 @@ const FIELDS: Readonly<Record<NodeKind, ReadonlySet<string>>> = {
   face_refinement: new Set(["kind", "pos", "name", "note", "bypass", "same_for_all", "all", "faces", "protect", "masks"]),
   color_uniform: new Set(["kind", "pos", "name", "note", "bypass", "target", "compress", "trim", "grade", "masks"]),
   blur: new Set(["kind", "pos", "name", "note", "bypass", "type", "soft", "lens", "motion", "zoom", "respect_mask_edges", "masks"]),
+  relight: new Set(["kind", "pos", "name", "note", "bypass", "trim", "grade", "light", "masks"]),
   agent_grade: new Set(["kind", "pos", "name", "note", "bypass", "strength", "summary", "graph"]),
   parallel: new Set(["kind", "pos", "name", "note", "bypass"]),
   layer: new Set(["kind", "pos", "name", "note", "bypass", "mode", "opacity"]),
@@ -117,7 +120,7 @@ const FIELDS: Readonly<Record<NodeKind, ReadonlySet<string>>> = {
 };
 
 /** The kinds a patch may give a new numbered node (`docs/23` section 3.7, `docs/25` section 2.5). */
-const NUMBERED_KINDS: ReadonlySet<NodeKind> = new Set(["corrector", "film", "face_refinement", "color_uniform", "blur", "agent_grade", "parallel", "layer", "splitter", "combiner"]);
+const NUMBERED_KINDS: ReadonlySet<NodeKind> = new Set(["corrector", "film", "face_refinement", "color_uniform", "blur", "relight", "agent_grade", "parallel", "layer", "splitter", "combiner"]);
 
 /** The parts of the Input's `lens` and of a Blur node's `lens` group (`docs/33` section 5.3). */
 const INPUT_LENS_PARTS: ReadonlySet<string> = new Set(["kind", "flares", "edges", "anamorphic"]);
@@ -174,6 +177,7 @@ export function portsOf(kind: NodeKind): [readonly Port[], readonly Port[]] {
     case "face_refinement":
     case "color_uniform":
     case "blur":
+    case "relight":
     case "agent_grade":
       return [["picture", "key"], ["picture", "key"]];
     case "parallel":
@@ -221,7 +225,7 @@ function filmProblem(item: NodeItem): string | null {
 }
 
 function maskProblem(item: NodeItem): string | null {
-  if (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "face_refinement" && item.kind !== "color_uniform" && item.kind !== "blur") return null;
+  if (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "face_refinement" && item.kind !== "color_uniform" && item.kind !== "blur" && item.kind !== "relight") return null;
   if (item.masks.items.length > MAX_MASKS) return GRAPH_TEXT.tooManyMasks;
   const combine: unknown = item.masks.combine;
   if (combine !== undefined && combine !== "add" && combine !== "intersect") return GRAPH_TEXT.maskCombine(item.id, combine);
@@ -302,7 +306,7 @@ export function copiedPatch(rs: ResolvedSettings): SettingsPatch {
   for (const item of rs.settings.nodes.items) {
     const patch = nodeAsPatch(item) as Record<string, unknown>;
     if (item.kind === "input") for (const field of COPY_LEAVES_OUT) delete patch[field];
-    if (item.kind === "corrector" || item.kind === "film" || item.kind === "face_refinement" || item.kind === "color_uniform" || item.kind === "blur") {
+    if (item.kind === "corrector" || item.kind === "film" || item.kind === "face_refinement" || item.kind === "color_uniform" || item.kind === "blur" || item.kind === "relight") {
       patch.masks = {
         invert: item.masks.invert,
         ...(item.masks.combine === "intersect" ? { combine: item.masks.combine } : {}),

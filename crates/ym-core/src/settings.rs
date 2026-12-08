@@ -83,6 +83,7 @@ mod inline;
 mod masks;
 mod mixers;
 mod patch;
+mod relight;
 mod ungroup;
 mod uniform;
 
@@ -104,18 +105,19 @@ pub use film::{
 };
 pub use graph::{
     CorrectorNode, DEFAULT_BLUR_NAME, DEFAULT_FACE_REFINEMENT_NAME, DEFAULT_NAME,
-    DEFAULT_UNIFORM_NAME, GraphError, INPUT_POS, InputNode, MAIN_ID, MAIN_NAME, MAX_CORRECTORS,
-    MAX_NAME_CHARS, NodeGrade, NodeGraph, NodeId, NodeKind, NodeLink, NodePos, NodeRef, NodeTrim,
-    OUTPUT_POS, OutputNode, POS_RANGE, Port, PortType, REMOVED_REFERENCE_GRADE_NOTICE,
-    TRIM_EXPOSURE_RANGE_EV, TRIM_RANGE, has_removed_reference_grade, ports_in, ports_out,
+    DEFAULT_RELIGHT_NAME, DEFAULT_UNIFORM_NAME, GraphError, INPUT_POS, InputNode, MAIN_ID,
+    MAIN_NAME, MAX_CORRECTORS, MAX_NAME_CHARS, NodeGrade, NodeGraph, NodeId, NodeKind, NodeLink,
+    NodePos, NodeRef, NodeTrim, OUTPUT_POS, OutputNode, POS_RANGE, Port, PortType,
+    REMOVED_REFERENCE_GRADE_NOTICE, TRIM_EXPOSURE_RANGE_EV, TRIM_RANGE,
+    has_removed_reference_grade, ports_in, ports_out,
 };
 pub use masks::{
     BackgroundMask, BrightnessRangeMask, BrushMask, BrushStroke, ColorRangeMask,
     DEPTH_ROW_NO_MODEL_SENTENCE, DepthMask, FindMask, LinearMask, MASK_KINDS, MAX_BRUSH_POINTS,
     MAX_MASKS_PER_NODE, MAX_OBJECT_POINTS, MaskCombine, MaskItem, MaskKind, MaskMode, MaskRowPatch,
     MaskSettings, MaskShape, MaskSupport, MaskUnavailable, MasksPatch, NO_DEPTH_MODEL_SENTENCE,
-    NO_OBJECT_MODEL_SENTENCE, ObjectMask, RadialMask, mask_kinds, mask_kinds_with,
-    mask_unavailable, mask_unavailable_with, unmakeable_mask_sentence,
+    NO_OBJECT_MODEL_SENTENCE, NO_SURFACE_MODEL_SENTENCE, ObjectMask, RadialMask, mask_kinds,
+    mask_kinds_with, mask_unavailable, mask_unavailable_with, unmakeable_mask_sentence,
     unmakeable_mask_sentence_with, unsupported_row_sentence,
 };
 pub use mixers::{
@@ -125,8 +127,14 @@ pub use mixers::{
 };
 pub use patch::{
     BlurMotionPatch, BlurSoftPatch, BlurZoomPatch, COPY_LEAVES_OUT, FaceSettingsPatch,
-    FilmStockPatch, GradePatch, GrainPatch, HalationPatch, LightsPatch, NodePatch, PatchReport,
-    PrintPatch, ProtectPatch, SettingsPatch, TrimPatch, UniformAmountsPatch,
+    FilmStockPatch, GradePatch, GrainPatch, HalationPatch, LightDirectionalPatch, LightFillPatch,
+    LightPatch, LightPointPatch, LightSpotPatch, LightsPatch, NodePatch, PatchReport, PrintPatch,
+    ProtectPatch, SettingsPatch, TrimPatch, UniformAmountsPatch,
+};
+pub use relight::{
+    LightDirectional, LightFill, LightPoint, LightSpot, LightType, RELIGHT_AMOUNT_RANGE,
+    RELIGHT_BEAM_RANGE_DEG, RELIGHT_DEFAULT_EXPOSURE_EV, RELIGHT_ELEVATION_RANGE_DEG,
+    RELIGHT_POINT_RANGE, RelightLight, RelightNode, relight_default_trim,
 };
 pub use ungroup::Ungrouped;
 pub use uniform::{
@@ -418,6 +426,8 @@ pub enum SettingsField {
     Zoom,
     /// A Blur node's `respect_mask_edges`.
     RespectMaskEdges,
+    /// A Relight node's `light` group (its type, Softness and each type's values).
+    Light,
     /// A Layer's blend `mode`.
     Mode,
     /// A Layer's `opacity`.
@@ -433,7 +443,7 @@ pub enum SettingsField {
 impl SettingsField {
     /// Every field, in the order of the settings table (the Output's and the Input's, then the grade's,
     /// then the corrector's own).
-    pub const ALL: [SettingsField; 51] = [
+    pub const ALL: [SettingsField; 52] = [
         SettingsField::Look,
         SettingsField::LookIntensity,
         SettingsField::Exposure,
@@ -480,6 +490,7 @@ impl SettingsField {
         SettingsField::Motion,
         SettingsField::Zoom,
         SettingsField::RespectMaskEdges,
+        SettingsField::Light,
         SettingsField::Mode,
         SettingsField::Opacity,
         SettingsField::Note,
@@ -537,6 +548,7 @@ impl SettingsField {
             Self::Motion => "motion",
             Self::Zoom => "zoom",
             Self::RespectMaskEdges => "respect_mask_edges",
+            Self::Light => "light",
             Self::Mode => "mode",
             Self::Opacity => "opacity",
             Self::Note => "note",
@@ -662,6 +674,19 @@ impl SettingsField {
                     | Self::RespectMaskEdges
                     | Self::Note
             ),
+            NodeKind::Relight => {
+                self.is_grade()
+                    || matches!(
+                        self,
+                        Self::Name
+                            | Self::Bypass
+                            | Self::Pos
+                            | Self::Masks
+                            | Self::Light
+                            | Self::Trim
+                            | Self::Note
+                    )
+            }
             NodeKind::Parallel => {
                 matches!(self, Self::Name | Self::Bypass | Self::Pos | Self::Note)
             }
@@ -722,6 +747,7 @@ impl SettingsField {
             | Self::Motion
             | Self::Zoom
             | Self::RespectMaskEdges
+            | Self::Light
             | Self::Mode
             | Self::Opacity
             | Self::Graph
@@ -2606,6 +2632,7 @@ mod tests {
             F::Motion,
             F::Zoom,
             F::RespectMaskEdges,
+            F::Light,
         ] {
             assert_eq!(f.group(), Some(StageGroup::Grade), "{f:?}");
         }
@@ -2628,6 +2655,6 @@ mod tests {
             assert_eq!(back, f);
         }
         assert_eq!(F::BlurLens.name(), F::Lens.name());
-        assert_eq!(SettingsField::ALL.len(), 51);
+        assert_eq!(SettingsField::ALL.len(), 52);
     }
 }

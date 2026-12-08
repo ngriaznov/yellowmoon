@@ -3054,6 +3054,10 @@ export type NodeItem =
 {
 	kind: "blur",
 } & BlurNode | 
+/**  A Relight node. */
+{
+	kind: "relight",
+} & RelightNode | 
 /**  A Reference Grade container. */
 {
 	kind: "agent_grade",
@@ -3091,6 +3095,8 @@ export type NodeKind =
 "color_uniform" | 
 /**  A Blur node (`docs/33`). */
 "blur" | 
+/**  A Relight node (`docs/36`). */
+"relight" | 
 /**  A Reference Grade container (`docs/35`). */
 "agent_grade" | 
 /**  A Parallel mixer (`docs/25`). */
@@ -3197,6 +3203,8 @@ export type NodePatch = {
 	zoom?: BlurZoomPatch | null,
 	/**  A Blur node's Respect mask edges, on or off. */
 	respect_mask_edges?: boolean | null,
+	/**  A Relight node's light to change. */
+	light?: RelightLightPatch | null,
 	/**  A Layer's new blend mode. */
 	mode?: BlendMode | null,
 	/**  A Layer's new opacity, 0 to 1. */
@@ -3932,6 +3940,173 @@ export type ReferenceKind =
 "file" | 
 /**  Another photo of the session, rendered through its own settings. */
 "photo";
+
+/**  A Relight node's Directional values. */
+export type RelightDirectional = {
+	/**  Degrees, [0, 360) as the core stores it. */
+	azimuth_deg: number,
+	/**  Degrees, 0 to 90. */
+	elevation_deg: number,
+};
+
+/**  A Relight node's `directional` group to change. Serialising leaves absent fields out (see [`NodePatch`]). */
+export type RelightDirectionalPatch = {
+	/**  New Azimuth, degrees. */
+	azimuth_deg?: number | null,
+	/**  New Elevation, degrees. */
+	elevation_deg?: number | null,
+};
+
+/**  A Relight node's Fill values. */
+export type RelightFill = {
+	/**  Degrees, [0, 360) as the core stores it. */
+	azimuth_deg: number,
+	/**  Degrees, 0 to 90. */
+	elevation_deg: number,
+	/**  Spread, 0 to 100. */
+	spread: number,
+	/**  Occlusion, 0 to 100. */
+	occlusion: number,
+	/**  Radius, 0 to 100. */
+	radius: number,
+};
+
+/**  A Relight node's `fill` group to change. Serialising leaves absent fields out (see [`NodePatch`]). */
+export type RelightFillPatch = {
+	/**  New Azimuth, degrees. */
+	azimuth_deg?: number | null,
+	/**  New Elevation, degrees. */
+	elevation_deg?: number | null,
+	/**  New Spread, 0 to 100. */
+	spread?: number | null,
+	/**  New Occlusion, 0 to 100. */
+	occlusion?: number | null,
+	/**  New Radius, 0 to 100. */
+	radius?: number | null,
+};
+
+/**  A Relight node's `light` group: the type, the softness and every type's values (every type's values are kept). */
+export type RelightLight = {
+	/**  The chosen type. */
+	type: RelightType,
+	/**  Softness, 0 to 100. */
+	softness: number,
+	/**  Directional's values. */
+	directional: RelightDirectional,
+	/**  Point's values. */
+	point: RelightPoint,
+	/**  Spot's values. */
+	spot: RelightSpot,
+	/**  Fill's values. */
+	fill: RelightFill,
+};
+
+/**  A Relight node's `light` group to change: a part of a group keeps the rest of it. Serialising leaves absent fields out. */
+export type RelightLightPatch = {
+	/**  The new type. */
+	type?: RelightType | null,
+	/**  New Softness, 0 to 100. */
+	softness?: number | null,
+	/**  Directional values to change. */
+	directional?: RelightDirectionalPatch | null,
+	/**  Point values to change. */
+	point?: RelightPointPatch | null,
+	/**  Spot values to change. */
+	spot?: RelightSpotPatch | null,
+	/**  Fill values to change. */
+	fill?: RelightFillPatch | null,
+};
+
+/**
+ *  A Relight node: one light cast on the surface the photo shows, with the masks as weights (`docs/36`). Its Exposure trim
+ *  starts at +1.0. Serialising leaves `grade` out at the neutral grade, as the core writes the document.
+ */
+export type RelightNode = {
+	/**  2 to 2147483647 (every numbered node shares the numbers). */
+	id: "input" | "output" | number,
+	/**  The card's name, 1 to 32 characters. */
+	name: string,
+	/**  A bypassed node passes its picture through. */
+	bypass: boolean,
+	/**  The card's place on the canvas, in grid units. */
+	pos: [number, number],
+	/**  A corrector's trims, run after the light; the Exposure starts at +1.0. */
+	trim: NodeTrim,
+	/**  A corrector's grade, run after the trims; left out when it is the neutral grade. */
+	grade?: NodeGrade | null,
+	/**  The light. */
+	light: RelightLight,
+	/**  The masks: the node's whole selection. */
+	masks: MaskSettings,
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none. */
+	note?: string,
+};
+
+/**  A Relight node's Point values. */
+export type RelightPoint = {
+	/**  Where the bulb is, `[x, y]` in the photo frame, 0 to 1 each way. */
+	position: [number, number],
+	/**  Height above the surface, 0 to 100. */
+	height: number,
+	/**  How far the light reaches, 0 to 100. */
+	reach: number,
+};
+
+/**  A Relight node's `point` group to change; Pick position sends `position` alone. Serialising leaves absent fields out. */
+export type RelightPointPatch = {
+	/**  New position, `[x, y]` in the photo frame. */
+	position?: [number, number] | null,
+	/**  New Height, 0 to 100. */
+	height?: number | null,
+	/**  New Reach, 0 to 100. */
+	reach?: number | null,
+};
+
+/**  A Relight node's Spot values. */
+export type RelightSpot = {
+	/**  Where the lamp is, `[x, y]` in the photo frame. */
+	position: [number, number],
+	/**  What the lamp points at, `[x, y]` in the photo frame. */
+	target: [number, number],
+	/**  Height above the surface, 0 to 100. */
+	height: number,
+	/**  How far the light reaches, 0 to 100. */
+	reach: number,
+	/**  The beam's width in degrees. */
+	beam_deg: number,
+	/**  How soft the beam's edge is, 0 to 100. */
+	beam_edge: number,
+};
+
+/**
+ *  A Relight node's `spot` group to change; Pick position and Pick target each send their own point. Serialising leaves
+ *  absent fields out.
+ */
+export type RelightSpotPatch = {
+	/**  New position, `[x, y]` in the photo frame. */
+	position?: [number, number] | null,
+	/**  New target, `[x, y]` in the photo frame. */
+	target?: [number, number] | null,
+	/**  New Height, 0 to 100. */
+	height?: number | null,
+	/**  New Reach, 0 to 100. */
+	reach?: number | null,
+	/**  New Beam, degrees. */
+	beam_deg?: number | null,
+	/**  New Beam edge, 0 to 100. */
+	beam_edge?: number | null,
+};
+
+/**  The light a Relight node casts (`docs/36` section 2.1). */
+export type RelightType = 
+/**  A distant light from a direction. */
+"directional" | 
+/**  A bulb above the picture. */
+"point" | 
+/**  A lamp aimed at a target. */
+"spot" | 
+/**  A soft light with occlusion. */
+"fill";
 
 /**  Demosaic path of the last render. */
 export type RenderPath = 
