@@ -113,3 +113,5 @@ Columns: **Data or oracle** replaces the test shoot. **Script** is the fetch or 
 - Blind A/B sessions with raters (M2-H5, M4-H1), and the visual reviews at gates (M1-H5).
 - Downloading the tier 3 files by hand from the Photography Life and Imaging Resource pages.
 - Setting the updater signing secrets (`docs/release-signing.md`).
+
+RL-19 (2026-12-08) used the MIT Multi-Illumination test split through `tools/fetch/multi-illumination.sh` for the sanity check of `docs/36` §9.1 (30 scenes, 720 pairs); nothing from it was kept or committed.
