@@ -45,7 +45,7 @@ use std::sync::Arc;
 use super::dng_inverse::DngDisplayInverse;
 use super::mix::{self, JoinParams, Source};
 use super::node::{
-    FilmStep, MainStages, NodeParams, NodeSet, PreparedNode, RelightStep, key_blend,
+    FilmStep, MainStages, NodeParams, NodeSet, PreparedNode, RelightShow, RelightStep, key_blend,
 };
 use super::transform::PreparedDisplay;
 use super::trim::Trim;
@@ -437,14 +437,15 @@ impl ColorChain {
                 Ok((*step, node))
             })
             .collect::<Result<Vec<_>, DisplayError>>()?;
-        // A Relight node that does something: the plan runs it and its corrector steps are not all at their identity.
+        // A Relight node that does something: the plan runs it and its corrector steps are not all at their identity. A node whose
+        // light or surface map is the view (`RelightStep::show`) runs whatever its steps are: the view is of the light.
         let relights = params
             .relights
             .iter()
-            .filter(|(id, _)| {
+            .filter(|(id, r)| {
                 steps
                     .iter()
-                    .any(|(st, node)| st.node == **id && !node.skips())
+                    .any(|(st, node)| st.node == **id && (!node.skips() || r.show.is_some()))
             })
             .map(|(id, r)| (*id, r.clone()))
             .collect();
@@ -670,7 +671,13 @@ impl ColorChain {
                 } else {
                     crate::relight::key(m, Self::relight_light(relight, at))
                 };
-                (key_blend(v_in, LogC4(made), kappa).0, m, made)
+                // Show light (`RelightShow::Light`): the key output is `kappa`, which the plan's mask result reads.
+                let key_out = if relight.show == Some(RelightShow::Light) {
+                    kappa
+                } else {
+                    m
+                };
+                (key_blend(v_in, LogC4(made), kappa).0, key_out, made)
             } else if let Some(film) = self.films.get(&step.node) {
                 let need_mask = node.masks().blends(key.is_some()) || step.key_out.is_some();
                 Self::run_film(*film, node, v_in, linear, (key, need_mask), at, step.node)
@@ -1187,8 +1194,29 @@ impl ColorChain {
         if !self.shows_mask() {
             return [1.0; 3];
         }
+        if let Some(step) = self
+            .relights
+            .values()
+            .find(|r| r.show == Some(RelightShow::SurfaceMap))
+        {
+            return Self::surface_map_at(step, at);
+        }
         let m = unit(self.last_logc4_unlooked(camera_rgb, at).0[0]);
         [m; 3]
+    }
+
+    /// Show surface map (`docs/36` section 2.5) at a pixel: `rgb = (n + 1) / 2` of the refined surface the render made, as code values.
+    /// A pixel with no planes (outside the photo) is black. The light map is not made.
+    fn surface_map_at(step: &RelightStep, at: PixelAt<'_>) -> Vec3 {
+        let Some(raster) = at.and_then(|spot| spot.raster) else {
+            return [0.0; 3];
+        };
+        let code = |row: usize| -> u16 {
+            (raster.planes.value(row, raster.x, raster.y) * crate::mask_raster::PLANE_ONE).round()
+                as u16
+        };
+        let n = normal_of(code(step.rows[0]), code(step.rows[1]));
+        n.map(|v| ((v + 1.0) / 2.0).clamp(0.0, 1.0))
     }
 
     /// The plan's value on a pixel without the look: what the mask view reads.

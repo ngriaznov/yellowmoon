@@ -68,7 +68,8 @@ pub use dng_inverse::DNG_SCENE_LIMIT;
 pub use frame::{Frame, Layout};
 pub use mix::{BlendMode, JoinParams};
 pub use node::{
-    CorrectorStep, FilmStep, MainNode, NodeParams, NodeSet, RelightStep, UniformStep, key_blend,
+    CorrectorStep, FilmStep, MainNode, NodeParams, NodeSet, RelightShow, RelightStep, UniformStep,
+    key_blend,
 };
 pub use trim::Trim;
 

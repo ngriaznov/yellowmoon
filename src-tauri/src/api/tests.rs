@@ -1557,6 +1557,40 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
         })
     );
 
+    // Show surface map and Show light (RL-17) are two more styles of the same view and travel the same way.
+    for (wire, core) in [
+        (MaskStyle::SurfaceMap, CoreStyle::SurfaceMap),
+        (MaskStyle::Light, CoreStyle::Light),
+    ] {
+        let n = h.api.viewport().frames_presented();
+        h.api
+            .viewport_set_mode(
+                &ViewportMode::Percent { value: Num(100.0) },
+                Some(&MaskView {
+                    inner: None,
+                    node: 1,
+                    style: wire,
+                    row: None,
+                    depth: false,
+                    face: None,
+                }),
+            )
+            .expect("relight view");
+        h.frame_after(n);
+        assert!(h.api.viewport().wait_idle(WAIT));
+        assert_eq!(
+            h.api.viewport().snapshot_synced().1.mask_view,
+            Some(CoreView {
+                inner: None,
+                node: 1,
+                style: core,
+                row: None,
+                depth: false,
+                face: None,
+            })
+        );
+    }
+
     // None is no mask view.
     let n = h.api.viewport().frames_presented();
     h.api

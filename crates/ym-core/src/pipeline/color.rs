@@ -1504,8 +1504,11 @@ fn node_set(
                 // section 4.1; the light map is the chain's, `RelightStep`). Otherwise (bypassed, at its identity, the surface not
                 // made yet, no model, or the node's own mask view, which ends at its `m`) the corrector machinery runs it bypassed:
                 // its picture is its input's, and its key output is still the mask of its Mask tab.
-                let live = !r.is_inert()
-                    && stop != Stop::Mask(id)
+                //
+                // Show surface map and Show light (RL-17) are the plan that ends at the node's mask with the view named in the
+                // request's planes: the node runs then whatever its trims and grade are, as a view of the light.
+                let shows = stop == Stop::Mask(id) && !r.bypass && show_of(objects, id).is_some();
+                let live = (shows || (!r.is_inert() && stop != Stop::Mask(id)))
                     && objects.is_some_and(|o| o.surface().is_some());
                 others.insert(
                     id,
@@ -1586,7 +1589,7 @@ fn node_set(
         .remove(&plan::MAIN_NODE)
         .unwrap_or_else(|| node_masks(&s.main().masks));
     let joins = join_params(&s.nodes, &plan);
-    let relight_steps = relight_steps(&relights, objects, &mut rasters, &mut others);
+    let relight_steps = relight_steps(&relights, (objects, stop), &mut rasters, &mut others);
     Ok((
         NodeSet {
             plan,
@@ -1604,6 +1607,11 @@ fn node_set(
     ))
 }
 
+/// What the request shows of the Relight node `id` (Show surface map or Show light, RL-17), when the planes say it is that node's view.
+fn show_of(objects: Option<&Arc<ObjectPlanes>>, id: u32) -> Option<ym_color::display::RelightShow> {
+    objects.and_then(|o| o.relight_view_of(id))
+}
+
 /// The raster rows of the surface planes, once for all the Relight nodes of the plan, and one `v` row for each Radius a Fill with
 /// Occlusion above 0 asks for, after the masks' rows (`docs/36` sections 3.6 and 4.7); and each node's [`RelightStep`]. The
 /// places of Point's and Spot's handles are read from the surface on its grid, so a tile cannot change them. When the planes would
@@ -1611,7 +1619,7 @@ fn node_set(
 /// before it gets here, [`unmakeable_mask_with`]).
 fn relight_steps(
     relights: &[(u32, &crate::settings::RelightNode)],
-    objects: Option<&Arc<ObjectPlanes>>,
+    (objects, stop): (Option<&Arc<ObjectPlanes>>, Stop),
     rasters: &mut RasterSet,
     others: &mut std::collections::BTreeMap<u32, NodeParams>,
 ) -> std::collections::BTreeMap<u32, RelightStep> {
@@ -1656,13 +1664,23 @@ fn relight_steps(
             Light::Fill(f) if f.occlusion > 0.0 => vis_rows.get(&f.radius.to_bits()).copied(),
             _ => None,
         };
+        let show = show_of(objects, id).filter(|_| stop == Stop::Mask(id));
+        // Show surface map makes no light map (RL-17): the step holds a map that no pixel reads, and the counter stays put.
+        let map = if show == Some(ym_color::display::RelightShow::SurfaceMap) {
+            Arc::new(ym_color::relight::LightMap::from_handles(
+                &light, [0.0; 3], [0.0; 3],
+            ))
+        } else {
+            surface.light_map(&light)
+        };
         steps.insert(
             id,
             RelightStep {
-                map: surface.light_map(&light),
+                map,
                 f_tilde: surface.planes.f_tilde,
                 rows: [base, base + 1, base + 2, base + 3],
                 vis,
+                show,
             },
         );
     }
@@ -1843,6 +1861,12 @@ fn nodes_key(
                     "surface{:016x};",
                     ym_color::relight_surface::fnv1a(surface.key())
                 );
+            }
+            // The view of a mask stop (Show surface map, Show light) makes another plan of the same node.
+            if stop == Stop::Mask(id)
+                && let Some(show) = show_of(objects, id)
+            {
+                let _ = write!(k, "show{show:?};");
             }
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a

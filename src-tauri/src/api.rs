@@ -40,8 +40,8 @@ use crate::wire::{
     FocusPlaneResult, FocusReason, GradeEndKind, GradeEnded, GradeProgress, GradeRoundEvent,
     GradeRoundInfo, GradeStage, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
     LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
-    MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary, Orientation,
-    PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
+    MaskStyle, MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary,
+    Orientation, PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
     SourceRecognition, SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode,
@@ -1220,6 +1220,12 @@ impl AppApi {
         mode: &ViewportMode,
         mask_view: Option<&MaskView>,
     ) -> Result<(), AppError> {
+        // Show surface map and Show light (RL-17) need the surface of a Relight node that may do nothing yet: the worker starts for it.
+        if mask_view.is_some_and(|v| matches!(v.style, MaskStyle::SurfaceMap | MaskStyle::Light))
+            && let Some(photo) = self.core.session.current()
+        {
+            self.core.prepare_surface_shown(photo, true);
+        }
         self.viewport.set_mode(mode, mask_view)
     }
 

@@ -738,6 +738,10 @@ impl Job<'_> {
         let mut merged = objects.map(|o| (*o).clone()).unwrap_or_default();
         if let Some(surface) = surface {
             merged.insert_surface(surface);
+            // Show surface map or Show light (RL-17): the plan that ends at the node's mask runs the node for the view.
+            if let Some((node, show)) = self.relight_view() {
+                merged.insert_relight_view(node, show);
+            }
         }
         if let Some(faces) = faces {
             merged.insert_faces(faces);

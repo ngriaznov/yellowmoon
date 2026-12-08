@@ -358,6 +358,7 @@ fn chain_of_map_vis(
                 f_tilde,
                 rows: [0, 1, 2, 3],
                 vis,
+                show: None,
             },
         );
     }
