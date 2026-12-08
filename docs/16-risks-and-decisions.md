@@ -182,19 +182,20 @@ The owner's requests: "Can we in next release also add blur node? It should tole
 | `PIPELINE_VERSION` | **The next minor step, 0.14.0** (above Colour Uniform's 0.13.0 and the raw-constants refresh's 0.13.1); no existing graph changes by a bit |
 | Open | The owner's look on real photos on a Mac (BL-H2) and the speed check on a Mac (M0-H4) |
 
-### Relight (owner, 2026-12-07; planned, RL-H1 not answered)
+### Relight (owner, 2026-12-07; answers 2026-12-08; planned, not built)
 
-The owner's request: "Let's stash it [a volumetric fog node, parked: `research/fog-node-2026-12-07.md`] and plan Relight node, similar to Resolve relight." Milestone RL (`docs/15`), specified in `docs/36-relight.md`. **Nothing below is decided by the owner yet**; the rows are the spec's recommendations, and the owner's answers (`docs/36` §11) replace them.
+The owner's request: "Let's stash it [a volumetric fog node, parked: `research/fog-node-2026-12-07.md`] and plan Relight node, similar to Resolve relight." Milestone RL (`docs/15`), specified in `docs/36-relight.md`. The owner answered the fifteen questions of `docs/36` §11 on 2026-12-08; the rows below are those answers and what follows from them.
 
-| Topic | Recommendation (not yet decided) |
+| Topic | Decision |
 |---|---|
-| Name and shape | **One node, Relight** (identifier `relight`), one light per node, with a Type control: **Directional, Point, Spot**; more lights are more nodes |
-| Law | In linear AWG4, `out = X · 2^(m · s · L · c · h)`: Strength in EV (negative is "shade"), a wrapped-Lambert light map, the light's colour at luma 1, a roll-off for clipped highlights; the node applies its own Strength and colour (Resolve writes a light matte and the person grades through it) |
-| Surfaces | **Derived from the shipped depth map first** (no new weights, quality unmeasured), Face Mesh on faces; a local bench against MoGe-2 ViT-S normal decides whether to ship a model. A model is the owner's decision of the Depth Anything V2-Small kind (its weights licence over training sets with their own terms); our own head would cost an estimated 2 to 8 USD of Modal time, any spend needing the owner's permission (hard limit 30 USD) |
-| Not in the first release | Shadows (occlusion, then contact shadows), specular, Flatten shading, Face mask rows, the light map as a key output |
-| Agent Grade | **Excluded from the agent's kinds in the first release** (`docs/35` §1.3, `docs/36` §6.6) |
-| `PIPELINE_VERSION` | **The next minor step, 0.19.0** (now 0.18.1); no existing graph changes by a bit |
-| Open | The owner's answers (RL-H1), the bench (RL-02), the look on real photos on a Mac (RL-H3) |
+| Name and shape | **One node, Relight** (identifier `relight`), one light per node, with a Type control: **Directional, Point, Spot** (each its own task); more lights are more nodes |
+| Law (the owner: "Resolve way") | The node works out a light map `L`; **its key is `m · L` and the node's own grade, the corrector's controls, goes through it** (`out = in + κ · (grade(in) − in)` in LogC4, the corrector's blend). The Exposure trim is the light's strength in stops (negative is "shade"), the Temperature and Tint trims are its colour; no Strength control. A new node starts at Exposure +1.0 EV with a Directional light from the upper left; Exposure 0 with the rest at identity is the exact identity. Our reading of "Resolve way" is in `docs/36` §11 |
+| Surfaces (the owner: "Not training a depth map, bench and then decide") | **Source A** (derived from the shipped depth map, Face Mesh on faces, no new weights) is benched locally against **source B** (MoGe-2 ViT-S normal; an MIT card over training sets "publicly available for academic use", the same kind of decision as Depth Anything V2-Small's) and **the owner then decides**. **Our own head (option C) is dropped**: no training, no Modal spend |
+| Not in the first release | Shadows (occlusion, then contact shadows), specular, Flatten shading, Face mask rows; the sky is not lit |
+| Key output | Stays `m`; the light map as a key output for other nodes is a later task (RL-26) |
+| Agent Grade | **Not until the node is built** (the owner); the kind is excluded from the agent's kinds (`docs/35` §1.3, `docs/36` §6.6) and the owner decides after RL-H3 |
+| `PIPELINE_VERSION` and release | The next minor step **when the node is built**, and **the release number is asked of the owner then** (RL-21); no existing graph changes by a bit |
+| Open | The choice of A or B (RL-02), the mock-ups (RL-H2), the look on real photos (RL-H3), the release number |
 
 ### Presets (owner, 2026-11-16)
 

@@ -43,7 +43,7 @@ Reference Grade is a node that matches the photo to a reference picture the way 
 
 ### 1.3 Not in this version
 
-Showing the inner nodes inline in the photo's graph (an "expand in place" frame; §4.8). Containers inside containers. Masks on the container itself. A relight node (the agent must not reshape light on people; it waits for that node). **The Relight node is specified** (`docs/36`, milestone RL, 2026-12-07) and the recommendation there is that the agent still does not get it in its first release: the kind is added to the exclusions of §2.2 when it is built (`docs/36` §6.6, RL-18), until the owner has seen it on real photos. Grading several photos at once. A memory of the person's corrections across photos (rule 4). Apple Intelligence as the grader (one picture, 30 s, fixed fields; `docs/19`).
+Showing the inner nodes inline in the photo's graph (an "expand in place" frame; §4.8). Containers inside containers. Masks on the container itself. A relight node (the agent must not reshape light on people; it waits for that node). **The Relight node is specified** (`docs/36`, milestone RL, 2026-12-07) and **the owner's answer (2026-12-08) is "Not until we develop the node"**: the agent does not get it now; the kind is added to the exclusions of §2.2 when it is built (`docs/36` §6.6, RL-18), and the owner decides once the node is built and seen on real photos (RL-H3). Grading several photos at once. A memory of the person's corrections across photos (rule 4). Apple Intelligence as the grader (one picture, 30 s, fixed fields; `docs/19`).
 
 ## 2. The node: a container
 
