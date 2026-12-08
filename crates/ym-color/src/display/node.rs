@@ -122,6 +122,72 @@ pub(super) struct MainStages {
     pub c11: LogC4,
 }
 
+/// The mask blend of a node (`docs/algorithms/06` section 1.1): `in + m (made - in)`, exactly `made` at `m = 1` and exactly
+/// `input` at `m = 0`. The chain blends with it, and so does a Relight node with its key `kappa` for `m` (`docs/36` section 4.1).
+#[must_use]
+pub fn key_blend(input: LogC4, made: LogC4, m: f64) -> LogC4 {
+    if m == 1.0 {
+        made
+    } else if m == 0.0 {
+        input
+    } else {
+        LogC4([
+            input.0[0] + m * (made.0[0] - input.0[0]),
+            input.0[1] + m * (made.0[1] - input.0[1]),
+            input.0[2] + m * (made.0[2] - input.0[2]),
+        ])
+    }
+}
+
+/// A corrector's own steps (the trims, C9, C9b and C11) ready to run on a pixel, for a caller that supplies the key itself:
+/// a Relight node's grade is this step and its key is `kappa = m L` (`docs/36` section 4.1). It is the chain's `PreparedNode`
+/// without the mask rows, so what it makes is the chain's bits.
+#[derive(Debug, Clone)]
+pub struct CorrectorStep {
+    node: PreparedNode,
+}
+
+impl CorrectorStep {
+    /// The step of a corrector's parameters. The mask rows, the Colour Uniform step and `bypass` are the node's own business:
+    /// the rows are not read, and a bypassed node is a step at its identity.
+    #[must_use]
+    pub fn new(n: &NodeParams) -> Self {
+        Self {
+            node: PreparedNode::new(
+                n.bypass,
+                &n.trim,
+                &n.grade,
+                &n.warp,
+                &n.curves,
+                n.uniform.as_ref(),
+                &NodeMasks::default(),
+            ),
+        }
+    }
+
+    /// Whether the step leaves its input as it is: bypassed, or every step at its identity.
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        self.node.skips()
+    }
+
+    /// What the node makes of `v_in` before any blend (`linear` is the picture as linear AWG4 when it is known exactly).
+    #[must_use]
+    pub fn graded(&self, v_in: LogC4, linear: Option<Vec3>) -> LogC4 {
+        self.node.apply(v_in, linear, None)
+    }
+
+    /// The step through a key: `v + kappa (G(v) - v)`, with the exact branches. A step at its identity and a key of exactly 0 give
+    /// `v_in` without running anything; a key of exactly 1 gives `G(v)`.
+    #[must_use]
+    pub fn through_key(&self, v_in: LogC4, linear: Option<Vec3>, kappa: f64) -> LogC4 {
+        if self.node.skips() || kappa == 0.0 {
+            return v_in;
+        }
+        key_blend(v_in, self.graded(v_in, linear), kappa)
+    }
+}
+
 /// A node ready to run: the gain, and the grade, warp and curves that are not the identity, and the mask
 /// rows.
 #[derive(Debug, Clone)]

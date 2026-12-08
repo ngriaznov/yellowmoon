@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 use super::dng_inverse::DngDisplayInverse;
 use super::mix::{self, JoinParams, Source};
-use super::node::{FilmStep, MainStages, NodeParams, NodeSet, PreparedNode};
+use super::node::{FilmStep, MainStages, NodeParams, NodeSet, PreparedNode, key_blend};
 use super::transform::PreparedDisplay;
 use super::trim::Trim;
 use super::{DisplayError, OutputTarget};
@@ -648,16 +648,10 @@ impl ColorChain {
                 } else {
                     1.0
                 };
-                let out = if !blends || node.skips() || m == 1.0 {
+                let out = if !blends || node.skips() {
                     made
-                } else if m == 0.0 {
-                    v_in.0
                 } else {
-                    [
-                        v_in.0[0] + m * (made[0] - v_in.0[0]),
-                        v_in.0[1] + m * (made[1] - v_in.0[1]),
-                        v_in.0[2] + m * (made[2] - v_in.0[2]),
-                    ]
+                    key_blend(v_in, LogC4(made), m).0
                 };
                 (out, m, made)
             };

@@ -39,6 +39,7 @@ pub mod mask_raster;
 pub mod measure;
 pub mod plan;
 pub mod reduce;
+pub mod relight;
 pub mod relight_scene;
 pub mod relight_surface;
 pub mod schedule;
