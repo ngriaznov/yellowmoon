@@ -1100,7 +1100,10 @@ mod tests {
         .expect("sums");
         let ready = surface_report(dir.path());
         assert_eq!(ready.state, WeightsState::Ready);
-        assert_eq!(surface_text(&ready), format!("ready · sha256 {}", short(&sha)));
+        assert_eq!(
+            surface_text(&ready),
+            format!("ready · sha256 {}", short(&sha))
+        );
         assert_eq!(surface_value(&ready)["available"], true);
         // A file that is not the one listed.
         std::fs::write(&file, b"other weights").expect("write");

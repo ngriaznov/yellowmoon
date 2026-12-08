@@ -159,6 +159,14 @@ expression: shape(&v)
       "state": "string"
     }
   },
+  "surface_model": {
+    "available": "bool",
+    "weights": {
+      "file": "string",
+      "sha256": "string",
+      "state": "string"
+    }
+  },
   "system": {
     "arch": "string",
     "os": "string"

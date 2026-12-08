@@ -628,6 +628,8 @@ fn doctor_json_shape_snapshot_on_a_machine_with_no_adapter() {
     for file in ["segmenter", "skin_network"] {
         v["scene_model"][file]["sha256"] = serde_json::json!("0");
     }
+    // The surface model's file has a hash where it is and none where it is not.
+    v["surface_model"]["weights"]["sha256"] = serde_json::json!("0");
     insta::assert_json_snapshot!("doctor_json_shape_no_adapter", shape(&v));
 }
 
