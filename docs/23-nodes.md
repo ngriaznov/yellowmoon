@@ -25,7 +25,7 @@ The maths is in `docs/algorithms/06-masks.md` (the node's order, the two trims, 
 
 **Added in 0.2.4 (specified, CG-01; the owner, 2026-11-22): Light, Colour and Curve on the Colour Uniform node.** "On color uniform node add a standard light/color/curve tabs so I can control the final view or the colour uniform result." The node gains a corrector's `trim` and `grade` (written only when they differ from the defaults) and its Light, Colour and Curve tabs; the pull runs first and the corrector's steps on its result, under one blend (section 1.3). The spec is `docs/32` §12a; the tasks are milestone CG of `docs/15`; `PIPELINE_VERSION` takes the next minor step.
 
-**Planned (specified, RL-01; not built; the owner, 2026-12-07, answers 2026-12-08): the Relight node** (`relight`, milestone RL of `docs/15`): a corrector with a light: one virtual light per node, Directional, Point, Spot or Fill (a soft sky-like light, with occlusion), worked out from surfaces and places estimated by MoGe-2 ViT-S normal, made by the node's own worker and not from the depth map of section 4.8 (with Face Mesh on faces). **The node's key is its masks times the light map, and the node's own grade, a corrector's `trim` and `grade`, goes through that key** (the Exposure trim is the light's strength, a negative one darkens; the Temperature and Tint trims are its colour); its key output stays `m`. It is a numbered node like a corrector, with a `light` group and the tabs Relight, Light, Colour, Curve and Mask. The spec is `docs/36-relight.md`; nothing in this file changes until the node is built.
+**Added in 0.2.9 beta (built, milestone RL; the owner, 2026-12-07, answers 2026-12-08): the Relight node** (`relight`, `PIPELINE_VERSION` 0.19.0): a corrector with a light: one virtual light per node, Directional, Point, Spot or Fill (a soft sky-like light, with occlusion), worked out from surfaces and places estimated by MoGe-2 ViT-S normal, made by the node's own worker and not from the depth map of section 4.8 (with Face Mesh on faces). **The node's key is its masks times the light map, and the node's own grade, a corrector's `trim` and `grade`, goes through that key** (the Exposure trim is the light's strength, a negative one darkens; the Temperature and Tint trims are its colour); its key output stays `m`. It is a numbered node like a corrector, with a `light` group and the tabs Relight, Light, Colour, Curve and Mask. The surface is made once for each photo and never saved. There are no cast shadows and no specular, the sky is not lit, and Agent Grade does not use the node. The spec is `docs/36-relight.md` (§15 is the record of how it was built).
 
 ### 1.2 The three zones
 
@@ -211,7 +211,7 @@ A graph with a **key link**, a node that only makes a mask for another (a dead p
 
 ### 3.2 The nodes
 
-Every item has `id`, `kind` and `pos`. **`id`** is `"input"`, `"output"` or an integer 1 to 2³¹ − 1 (Main is 1); it is stable within the photo and is used by links, selection, thumbnails and undo. A number on a card is not the id: it is the node's place in the flow (section 7.2). New ids are one more than the largest the page has used in the session, so an id is not reused after a delete. **`kind`** is `input`, `output`, `corrector` or `film`, and with milestone X `parallel`, `layer`, `splitter` or `combiner` (`docs/25-mixers.md` §2.1) `color_uniform` (`docs/32-color-uniform.md` §5) and `blur` (`docs/33-blur.md` §5) (the id `"input"` is always kind `input`, and so on; every numbered kind shares the numbers); any other kind is refused (section 3.5), except the numeric `reference_grade` of the 0.2.5 test versions, which is removed when a document is read (`docs/35` §12). **`pos`** is `[x, y]`, finite numbers in −1000 to 1000, in grid units: the card's place on the canvas (one unit is 214 px across and 150 px down at 100 % zoom). A document may leave it out: the core then places the nodes in a row by their number, the Input first and the Output last, at y = 0 (the default graph is −1, 0 and 1). It is always written, it travels with copy and paste and with undo like the rest, and it lives in memory only.
+Every item has `id`, `kind` and `pos`. **`id`** is `"input"`, `"output"` or an integer 1 to 2³¹ − 1 (Main is 1); it is stable within the photo and is used by links, selection, thumbnails and undo. A number on a card is not the id: it is the node's place in the flow (section 7.2). New ids are one more than the largest the page has used in the session, so an id is not reused after a delete. **`kind`** is `input`, `output`, `corrector` or `film`, and with milestone X `parallel`, `layer`, `splitter` or `combiner` (`docs/25-mixers.md` §2.1) `color_uniform` (`docs/32-color-uniform.md` §5) `blur` (`docs/33-blur.md` §5) and `relight` (`docs/36-relight.md` §6.1) (the id `"input"` is always kind `input`, and so on; every numbered kind shares the numbers); any other kind is refused (section 3.5), except the numeric `reference_grade` of the 0.2.5 test versions, which is removed when a document is read (`docs/35` §12). **`pos`** is `[x, y]`, finite numbers in −1000 to 1000, in grid units: the card's place on the canvas (one unit is 214 px across and 150 px down at 100 % zoom). A document may leave it out: the core then places the nodes in a row by their number, the Input first and the Output last, at y = 0 (the default graph is −1, 0 and 1). It is always written, it travels with copy and paste and with undo like the rest, and it lives in memory only.
 
 A node has only the fields of its kind below; another field is an unknown field and is refused.
 
@@ -270,6 +270,8 @@ A stock or paper that is not in `data/film/` (or of the wrong kind) is refused w
 
 **Colour Uniform** (`kind` `color_uniform`; `docs/32` §5 has the whole format). A numbered node like a corrector (`picture` and `key` ports, masks, Bypass, `name` default `"Uniform"`), with its own fields `target` and `compress` and, since 0.2.4 (CG-02, `docs/32` §12a), a corrector's **`trim` and `grade`** under the same names and types (a Colour Uniform node is not Main, so Auto reads as a manual 0). `trim` and `grade` are **written only when they differ from their defaults** (as `masks.combine` is, section 3.3), so a node that uses neither is written as before and older builds still read it; an older build refuses a document that has one with "A Colour Uniform node has no field called “grade”." Left out, they read as the defaults. They carry through patches, copy, presets, albums and undo as a corrector's do.
 
+**Relight** (`kind` `relight`; `docs/36` §6.1 has the whole format). A numbered node like a corrector (`picture` and `key` ports, masks, Bypass, `name` default `"Relight"`), with a corrector's `trim` and `grade` and a `light` group: `type` (`"directional"`, `"point"`, `"spot"` or `"fill"`), `softness` and one group of values for each type. **`trim` is always written, and its Exposure defaults to +1.0** (the light's strength; a missing `trim` reads +1.0, and `"exposure_ev": 0` is a node that adds no light); `grade` is written only when it differs from its defaults, and Auto in it reads as a manual 0. There is no field for the surface: it is made from the photo, once, and is in no file. An older build refuses a file with the kind.
+
 **Auto belongs to the photo's Main.** Auto (the Automatic card, Apple Auto, Claude Code, Antigravity, `docs/19`, `docs/22`) grades the photo's Input and Main and writes nothing else. So:
 
 - In **Main** (id 1) a grade field may be Auto, and a missing one is Auto; this is what the default graph has, and what Re-run puts back.
@@ -324,6 +326,7 @@ The numbers are what the sliders show divided or scaled as `docs/algorithms/06` 
 | a Face Refinement node (`"face_refinement"`, `docs/27`) | `picture`, `key` | `picture`, `key` |
 | a Colour Uniform node (`"color_uniform"`, `docs/32`) | `picture`, `key` | `picture`, `key` |
 | a Blur node (`"blur"`, `docs/33`) | `picture`, `key` | `picture`, `key` |
+| a Relight node (`"relight"`, `docs/36`) | `picture`, `key` | `picture`, `key` (the key out is the node's masks `m`, not the light) |
 | Output (`"output"`) | `picture` | none |
 
 A `picture` carries the LogC4 picture as the node before made it. A `key` carries a mask. **A node's key output carries its final mask `m`** (after its Invert; it does not depend on its Bypass). **A node's key input feeds its mask as one more region term**: an implicit first row, added like a mask, with the linked node's `m` as its value (`docs/algorithms/06` section 3). A link names its two ends: `{ "from": { "node": <id | "input">, "port": … }, "to": { "node": <id | "output">, "port": … } }`.
@@ -683,7 +686,7 @@ Every node structure renders on the device when one is attached; no graph is ref
 
 **Footprint.** Each step declares one (`ym_color::schedule`):
 
-- *per pixel*, or *spatial* with a reach in output pixels at the render's scale (a Film node's halo, a **Blur node's reach** (`ym_color::blur::reach_px`, `docs/33` §3.8), the raster planes' receptive field `H`);
+- *per pixel*, or *spatial* with a reach in output pixels at the render's scale (a Film node's halo, a **Blur node's reach** (`ym_color::blur::reach_px`, `docs/33` §3.8), a **Relight node's** (the halo of the surface planes it reads, `docs/36` §7: its step is a plane producer, and a tile with its halo equals the whole frame bit for bit), the raster planes' receptive field `H`);
 - what it makes: a picture at the node's output (Film) or a mask plane (the raster rows; all planes are one shared value);
 - what it reads: the camera picture, the planes, the earlier pictures;
 - its result must not depend on the window it is made in (tile invariance); a step that cannot say so is not allowed.
@@ -816,6 +819,7 @@ A glass menu that opens upward from the button over the photo:
 | **Face Refinement** | "Refines each face: skin, under-eyes and teeth." | enabled (S-11c; `docs/27`); adds one node after the selected one, like Film |
 | **Colour Uniform** | "Pulls colours toward one colour." | enabled (CU-09; `docs/32` §4); adds one node after the selected one, like Film, selects it and turns Pick colour on |
 | **Blur** | "Soft, lens, motion or zoom blur." | enabled (BL-12; `docs/33` §4); adds one node after the selected one, like Film, and selects it |
+| **Relight** | "Directional, point, spot or fill light." | enabled (RL-15; `docs/36` §5); adds one node after the selected one, like Blur, with the Exposure trim at +1.0 EV, selects it and opens its Relight tab. Off at 64 nodes, and off with "Relight needs the surface model. Reinstall the app." where the surface model is missing |
 | *(separator)* | | |
 | **Parallel** | "Grade branches side by side." | enabled from X-06 (`docs/25-mixers.md` §5.1) |
 | **Layer** | "Blend one branch over another." | enabled from X-06 |
@@ -832,6 +836,7 @@ The panel edits the selected node. A compact head (52 px) has no 40 px title: a 
 | Corrector | "Corrector · whole photo" (no masks), "Corrector · 1 mask" and "Corrector · 2 masks" (the row text says which), "Corrector · Linear" (one mask: its kind), "Corrector · bypassed", "Corrector · not connected" | Bypass ("Bypass this node (B)"), Reset ("Reset this node"), More ("More") |
 | Colour Uniform | "Colour Uniform", "Bypassed", "Not connected" (short; the mask text is not repeated) | Bypass, Reset ("Reset this node"), More, as a corrector's (`docs/32` §4) |
 | Blur | the type: "Soft", "Lens", "Motion", "Zoom", or "Bypassed", "Not connected" | Bypass, Reset ("Reset this node"), More, as a corrector's (`docs/33` §2.6) |
+| Relight | the type: "Directional", "Point", "Spot", "Fill", or "Finding surfaces…", "Can't be made", "Bypassed", "Not connected" | Bypass, Reset ("Reset this node", which puts the Exposure trim back to +1.0 EV), More, as a corrector's (`docs/36` §2.8) |
 | Face Refinement | the faces the core found, not the mask text: "5 faces", "1 face", "No faces found", "Finding faces" (and "Can't find faces" and "Face models missing" for a failure and a copy with no models) | Bypass, Reset ("Reset this node"), More, as a corrector's. The name is shown whole ("Face Refinement"): the line after it is what is cut |
 | Input | "Turns the camera's data into the scene." | Reset ("Reset input") |
 | Output | "Cine rendering, look and export" | Reset ("Reset output") |
@@ -844,6 +849,7 @@ The tabs follow the head (46 px), each underlined in its tab colour (`docs/11`);
 | Corrector | **Light · Colour · Curve · Mask** |
 | Colour Uniform | **Compress · Light · Colour · Curve · Mask** (Compress in the Colour tab's green; Light, Colour and Curve are a corrector's, the same components; the Mask tab is a corrector's; `docs/32` §12a.2) |
 | Blur | **Blur · Mask** (Blur in the Detail tab's colour; the Mask tab is a corrector's) |
+| Relight | **Relight · Light · Colour · Curve · Mask** (⌘1 to ⌘5; Relight in the Light tab's colour; Light, Colour and Curve are a corrector's, the same components, on the node's trim and grade; the Mask tab is a corrector's) |
 | Face Refinement | **Face · Mask** (Face in the Look tab's yellow, as a Film node's first tab; the Mask tab is a corrector's) |
 | Output | **Look · Detail** |
 
@@ -869,6 +875,8 @@ What each tab holds. Where a tab matches today's, its cards are today's.
 | Colour Uniform › Mask | the Masks card, the selected mask's card, the View card (a corrector's) |
 | Blur › Blur | **Blur** (the Type control, then the chosen type's controls: Soft Radius; Lens Radius, Shape, Rotation, Highlights; Motion Length, Angle; Zoom Amount and Centre with Pick centre; Reset) · **Mask edges** (Respect mask edges) |
 | Blur › Mask | the Masks card, the selected mask's card, the View card (a corrector's) |
+| Relight › Relight | **Light** (the Type control, the light ball for Directional and Fill, the type's controls, Reset light) · **View** (Show surface map, Show light; neither is in an export, the Before view or a thumbnail) |
+| Relight › Light, Colour, Curve, Mask | a corrector's cards on the node's trim and grade (Exposure is the light's strength); the Mask tab's cards are a corrector's |
 | Face Refinement › Face | **Faces** (round items, "N found", Same for all faces) · **Face N** / **All faces** / **Face** (the eye "Show skin areas", Reset; Blemish, Dark circles, Even skin, Texture) · **Skin grading** (Contrast, Shadow desaturation, Shine removal; tagged "Face N" or "All faces") · **Teeth** (Whitening; Copy to other faces) · **Protect** (Paint · Erase, Size, Clear). While the faces are not known the tab shows "Finding faces…"; with none, "No faces found in this photo."; after a failure the core's sentence. Section 15, S-11c |
 | Output › Look | **Look**: Intensity, Apply to (This photo · Picked · N · All · N), search, the libraries (today's Look card, one look per photo) |
 | Output › Detail | **Sharpening** with the **Output** row only; its head reads "Output · cine rendering, look and export" |
