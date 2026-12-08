@@ -480,3 +480,80 @@ fn a_machine_without_people_and_subject_is_told_to_use_object_rows_and_not_told_
     assert!(!c.text.contains("A Subject row finds"));
     assert!(!c.text.contains("\"kind\":\"subject\""));
 }
+
+#[test]
+fn the_catalogue_does_not_offer_relight() {
+    // On a machine that can make everything, the agent is still not given the node (`docs/36` section 6.6).
+    let c = catalogue_for(&everything()).expect("the catalogue");
+    assert!(!c.node_kinds.iter().any(|k| k == "relight"));
+    assert!(!c.examples.iter().any(|e| e.name.contains("relight")));
+    let low = c.text.to_ascii_lowercase();
+    assert!(!low.contains("relight"), "the catalogue names Relight");
+    // Nor any of the fields only Relight has.
+    for only_relight in ["surface", "softness_px", "fill", "occlusion"] {
+        let hit = low
+            .lines()
+            .find(|l| l.starts_with("- `") && l.contains(&format!("`{only_relight}`")));
+        assert!(hit.is_none(), "a Relight field appears: {hit:?}");
+    }
+    // The schema still has the kind: the exclusion is the catalogue's, and one line unlocks it.
+    assert!(
+        schema()["$defs"]["relight_node"].is_object(),
+        "the schema has Relight"
+    );
+}
+
+#[test]
+fn a_graph_the_agent_proposes_with_relight_is_still_a_graph_the_core_reads() {
+    // The core reads Relight inside a container (a person may add it by hand); the refusal is the service's, so that
+    // a person's own work is never refused. `ym-agents` tests that sentence.
+    let inner = json!({
+        "items": [ { "id": "input" }, { "id": 1, "kind": "relight" }, { "id": "output" } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": "output", "port": "picture" } }
+        ] });
+    assert!(read(photo_with(&inner)).is_ok());
+    assert!(ym_core::agent_grade::is_not_offered("relight"));
+    assert!(!ym_core::agent_grade::is_not_offered("corrector"));
+}
+
+#[test]
+fn the_relight_descriptions_are_product_text_the_day_the_node_is_offered() {
+    // Rename the kind so the exclusion no longer matches: this is the text the agent would read after the owner's yes.
+    let mut s = schema();
+    for def in ["relight_node", "inner_relight_node"] {
+        if s["$defs"][def]["properties"]["kind"]["const"] == "relight" {
+            s["$defs"][def]["properties"]["kind"]["const"] = json!("relit");
+        }
+    }
+    let c = generate(&s, "", &everything()).expect("the catalogue");
+    assert!(
+        c.node_kinds.iter().any(|k| k == "relit"),
+        "the renamed kind is not listed"
+    );
+    for bad in [
+        "docs/",
+        "BL-0",
+        "S-11",
+        "RL-",
+        "ARRI",
+        "ALEXA",
+        "Alexa",
+        "Arri",
+        "research/",
+        "tools/",
+    ] {
+        assert!(!c.text.contains(bad), "the Relight text says {bad:?}");
+    }
+    for must in ["stops", "A Relight node: adds one light to the photo"] {
+        assert!(c.text.contains(must), "the Relight text lacks {must:?}");
+    }
+    // Every description of the Relight types in the schema is a full sentence, none empty.
+    for (name, def) in s["$defs"].as_object().expect("defs") {
+        if name.contains("relight") {
+            let d = def["description"].as_str().unwrap_or("");
+            assert!(d.len() > 20, "{name} has no plain description");
+        }
+    }
+}

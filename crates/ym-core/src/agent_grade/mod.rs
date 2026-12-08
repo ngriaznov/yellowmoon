@@ -15,7 +15,7 @@ pub mod tables;
 
 pub use catalog::{
     Availability, Catalogue, CatalogueError, Example, SETTINGS_SCHEMA, catalogue_for, compact,
-    generate,
+    generate, is_not_offered,
 };
 pub use tables::{ControlEffect, Effect, Effects, HueMap, Lab, Tables, TablesError, version_older};
 
