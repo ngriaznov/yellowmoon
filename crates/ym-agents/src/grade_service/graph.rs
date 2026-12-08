@@ -2,7 +2,7 @@
 //! (`docs/35` sections 5.4, 5.8 and 11), and the person's edits between two graphs in words.
 
 use serde_json::{Map, Value, json};
-use ym_core::agent_grade::Availability;
+use ym_core::agent_grade::{Availability, is_not_offered};
 use ym_core::settings::{DevelopSettings, SettingsPatch};
 
 /// The longest note of a node and the longest summary of a container, in characters (`docs/35` section 2.1).
@@ -114,6 +114,14 @@ pub(super) fn unavailable(graph: &Value, available: &Availability) -> Vec<String
             continue;
         };
         if let Some(kind) = item.get("kind").and_then(Value::as_str)
+            && is_not_offered(kind)
+        {
+            // A kind the agent is not given on any machine (Relight, `docs/36` section 6.6).
+            out.push(format!(
+                "Node {id} is a {} node, and a Reference Grade does not use one.",
+                title(kind)
+            ));
+        } else if let Some(kind) = item.get("kind").and_then(Value::as_str)
             && !available.has_node_kind(kind)
         {
             let label = title(kind);
@@ -377,5 +385,18 @@ mod tests {
             vec!["Node 3 has a Subject mask, and this computer cannot make one.".to_owned()]
         );
         assert!(unavailable(&graph, &Availability::everything()).is_empty());
+    }
+
+    #[test]
+    fn a_relight_node_is_refused_on_every_machine() {
+        let graph = json!({ "items": [
+            { "id": "input" },
+            { "id": 3, "kind": "relight" },
+            { "id": "output" } ], "links": [] });
+        let said =
+            vec!["Node 3 is a Relight node, and a Reference Grade does not use one.".to_owned()];
+        assert_eq!(unavailable(&graph, &Availability::everything()), said);
+        let bare = Availability::everything().without_node_kind("relight");
+        assert_eq!(unavailable(&graph, &bare), said);
     }
 }
