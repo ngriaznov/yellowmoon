@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the pages of design/relight/html/pages/ (task RL-03). Same method as design/blur/html/build.py: the app's captured DOM and CSS (design/nodes/html/pages/,
+"""Builds the pages of design/relight/html/pages/ (tasks RL-03 and RL-03b). Same method as design/blur/html/build.py: the app's captured DOM and CSS (design/nodes/html/pages/,
 imported through the Colour Uniform, skin and mixers builders), the graph and the panel rebuilt from the app's own classes. It adds the Relight node (kind `relight`,
 docs/36). The pictures are the synthetic scenes of relight_demo.py with the maths of docs/36 section 4 applied by relight_ref.py. Run: python3 build.py (needs bs4). Not product code.
 """
@@ -23,6 +23,8 @@ svg = M.svg
 AS = "../assets/"
 AS_DIR = os.path.join(HERE, "assets")
 N = json.load(open(os.path.join(AS_DIR, "numbers.json")))
+_PH = os.path.join(AS_DIR, "panel-heights.json")   # written by measure.mjs from the pages as they render at 1440 x 900 (0 on the first build)
+PH = json.load(open(_PH)) if os.path.exists(_PH) else {}
 
 RL_ICON = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'
 M.ICON["relight"] = RL_ICON
@@ -31,21 +33,24 @@ LAYERS = '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3
 BULB = '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>'
 INFO = C.INFO
 
-TYPES = ["Directional", "Point", "Spot"]
+TYPES = ["Directional", "Point", "Spot", "Fill"]
 PERSON = '<circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/>'
 DEPTH_ICON = '<line x1="4" x2="4" y1="20" y2="14"/><line x1="9" x2="9" y1="20" y2="8"/><line x1="14" x2="14" y1="20" y2="11"/><line x1="19" x2="19" y1="20" y2="4"/>'
 
-TYPE_LINE = {"Directional": "The same light from one direction across the photo.", "Point": "A light at a point. It fades with distance.", "Spot": "A beam from one point to another."}
+TYPE_LINE = {"Directional": "The same light from one direction across the photo.", "Point": "A light at a point. It fades with distance.", "Spot": "A beam from one point to another.",
+             "Fill": "Soft light from a whole side, like daylight from the sky or a window."}
 STRENGTH_LINE = "Strength and colour are in the Light and Colour tabs."
 TIPS = {
     "Azimuth": "Which way the light comes from, round the picture. 0° is the top.",
     "Elevation": "How high the light is. 0° skims the picture, 90° comes from the camera.",
     "Softness": "How softly the light wraps round surfaces.",
-    "Relief": "How strongly the picture's depth shapes the light.",
-    "Height": "How far the light is in front of the picture.",
+    "Height": "How far the light is in front of the surface.",
     "Reach": "How far the light reaches before it fades out.",
     "Beam angle": "How wide the beam opens.",
     "Edge softness": "How soft the edge of the beam is.",
+    "Spread": "How far the light reaches round to surfaces that face away.",
+    "Occlusion": "How much darker crevices and the space under things get.",
+    "Radius": "How far a crevice looks for things above it.",
     "Pick position": "Click the photo to place the light. Esc stops.",
     "Pick target": "Click the photo to aim the beam. Esc stops.",
     "Show surface map": "Show which way each part of the photo faces.",
@@ -100,15 +105,25 @@ def ball_html(az, el, temp=0, focus=False, shot=None):
     )
 
 
-def light_card(kind="Directional", az=315, el=45, temp=0, height=25, reach=60, beam=50, edge=40, pick=None, pos_moved=False, tgt_moved=False, changed=False, focus=False, error=None):
+def light_card(kind="Directional", az=315, el=45, temp=0, softness=20, height=25, reach=60, beam=50, edge=40, spread=0, occ=60, radius=20, pick=None, pos_moved=False, tgt_moved=False,
+               changed=False, focus=False, error=None):
+    """The Light card of docs/36 section 2.2: the Type control, the type's own controls (Softness a row of its own for Directional, Point and Spot; Spread, Occlusion and
+    Radius for Fill), the type's line and the line that points to the Light and Colour tabs. There is no Surface card and no Relief."""
     rows = ""
-    if kind == "Directional":
-        txt = (
-            f'<div class="rl-ballrow__text"><b>From {direction_word(az)}</b>Drag the dot, or use the sliders. <kbd>←</kbd> <kbd>→</kbd> move it 1°, with Shift 10°.</div>'
-        )
-        rows += f'<div class="rl-ballrow">{ball_html(az, el, temp, focus)}{txt}</div>'
-        rows += C.srow("Azimuth", az, 0, 359, 315, f"{az}°")
-        rows += C.srow("Elevation", el, 0, 90, 45, f"{el}°")
+    if kind in ("Directional", "Fill"):
+        shot = None if kind == "Directional" else f"ballf-{int(az)}-{int(el)}-{int(spread)}.png"
+        what = f"From {direction_word(az)}"
+        txt = f'<div class="rl-ballrow__text"><b>{what}</b>Drag the dot, or use the sliders. <kbd>←</kbd> <kbd>→</kbd> move it 1°, with Shift 10°.</div>'
+        rows += f'<div class="rl-ballrow">{ball_html(az, el, temp, focus, shot)}{txt}</div>'
+        d_az, d_el = (315, 45) if kind == "Directional" else (0, 0)
+        rows += C.srow("Azimuth", az, 0, 359, d_az, f"{az}°")
+        rows += C.srow("Elevation", el, 0, 90, d_el, f"{el}°")
+        if kind == "Directional":
+            rows += C.srow("Softness", softness, 0, 100, 20, f"{softness}")
+        else:
+            rows += C.srow("Spread", spread, 0, 100, 0, f"{spread}")
+            rows += C.srow("Occlusion", occ, 0, 100, 60, f"{occ}")
+            rows += C.srow("Radius", radius, 0, 100, 20, f"{radius}", disabled=(occ == 0))
     else:
         t1 = "Click the photo or drag the handle." if pick == "pos" else ("Moved from the start." if pos_moved else "Upper left of the photo.")
         rows += f'<div class="rl-pick">{clone_toggle("Pick position", CROSS, pick == "pos", "rl-pick-on")}<p>{t1}</p>{S.link_button("Reset") if pos_moved else ""}</div>'
@@ -120,21 +135,16 @@ def light_card(kind="Directional", az=315, el=45, temp=0, height=25, reach=60, b
         if kind == "Spot":
             rows += C.srow("Beam angle", beam, 10, 120, 50, f"{beam}°")
             rows += C.srow("Edge softness", edge, 0, 100, 40, f"{edge}")
+        rows += C.srow("Softness", softness, 0, 100, 20, f"{softness}")
     err = ""
     if error:
-        err = f'<div class="sk-note" role="note" style="margin-top:10px">{svg(INFO, 16)}<p>{error}</p></div>'
+        err = f'<div class="sk-note" role="note" style="margin-top:10px">{svg(INFO, 16)}<p>{error} {S.link_button("Try again")}</p></div>'
     note = f'<p class="ym-row-note" style="margin:8px 0 0">{TYPE_LINE[kind]}</p><p class="rl-strength">{STRENGTH_LINE}</p>{err}'
     reset = S.link_button("Reset") if changed else ""
     return (
         f'<section class="ym-card" data-last="false">{C.head_of("Light", None, "", reset)}<div class="rl-seg">{segmented(TYPES, TYPES.index(kind), "Light type")}</div>'
         f'<div class="sk-rows">{rows}</div>{note}</section>'
     )
-
-
-def surface_card(softness=20, relief=50, disabled=False):
-    d = " data-disabled" if disabled else ""
-    rows = C.srow("Softness", softness, 0, 100, 20, f"{softness}") + C.srow("Relief", relief, 0, 100, 50, f"{relief}")
-    return f'<section class="ym-card" data-last="false">{C.head_of("Surface", None, "", S.link_button("Reset") if (softness, relief) != (20, 50) else "")}<div class="sk-rows"{d}>{rows}</div></section>'
 
 
 def view_card(surface=False, light=False):
@@ -144,8 +154,7 @@ def view_card(surface=False, light=False):
 
 
 def relight_cards(kind="Directional", surface=False, light=False, **kw):
-    sk = kw.pop("surf", {})
-    return light_card(kind, **kw) + surface_card(**sk) + view_card(surface, light)
+    return light_card(kind, **kw) + view_card(surface, light)
 
 
 # the corrector's Light and Colour tabs on this node: its trims, built from the app's own row (docs/36 2.3)
@@ -337,13 +346,13 @@ def overlay_svg(inner):
 # ---------------------------------------------------------------------------------------------------------------- pages
 def page01():
     node_page("01.html", "Relight node, Directional", "head-p1.jpg", relight_cards("Directional", az=315, el=45), line="Directional", masked=False,
-              extra=callout(600, 600, "<b>A new node.</b> Directional from the upper left at +1.0 EV, on the whole photo (no mask yet). The face and the shoulder are lit by the way they face; the light ball shows the light and its dot moves it. Strength and colour are in the Light and Colour tabs.", 370))
+              extra=callout(600, 600, "<b>A new node.</b> Directional from the upper left at +1.0 EV, on the whole photo (no mask yet). The face and the shoulder are lit by the way they face; the light ball shows the light and its dot moves it. Four types in one row, and Softness is a row of the Light card: there is no Surface card. Strength and colour are in the Light and Colour tabs.", 370))
 
 
 def page02():
     ring = _ring(1170, 430, N["point_ring_radius_px"]) + source_handle(1170, 430)
     node_page("02.html", "Relight node, Point", "head-point.jpg", relight_cards("Point", height=5, reach=25, pick=None, pos_moved=True, changed=True), line="Point", masked=False, overlay=overlay_svg(ring),
-              extra=callout(600, 600, "<b>Point, Height 5, Reach 25.</b> The handle is the light; the dashed ring is where its reach ends on the wall (Exposure trim +1.5 EV, Temperature +40). Height is a slider because a handle cannot move in depth on a flat photo.", 370))
+              extra=callout(600, 600, f"<b>Point, Height 5, Reach 25.</b> The handle is the light; the dashed ring is where its reach ends on the wall ({N['point_ring_radius_px'] / 15:.0f} % of the long edge from the handle; Exposure trim +1.5 EV, Temperature +40). Height counts from the wall under the handle. It is a slider because a handle cannot move in depth on a flat photo. Even this recipe lights {N['point_h5_r25_share_of_frame_with_L_over_0.05'] * 100:.0f} % of the frame: a wide pool.", 370))
 
 
 def page03():
@@ -355,6 +364,67 @@ def page03():
               extra=callout(600, 600, "<b>Spot, Beam angle 45°, Edge softness 40.</b> Source (sun), target (cross), the line between them and the cone's outline on the ground: solid where the beam is full, dotted where it starts to fade. Exposure trim +2.0 EV.", 370))
 
 
+def page03b():
+    node_page("03b.html", "Relight node, Fill", "head-fill-o60.jpg", relight_cards("Fill", az=0, el=0, spread=0, occ=60, radius=20, changed=True), before="head-base.jpg", line="Fill", masked=True,
+              extra=callout(600, 600, "<b>Fill, from above.</b> Soft light from the top, like the sky, on a People row, Exposure trim +1.0 EV. The tops of the head, the brows and the shoulders open up; what faces down gets little. Occlusion 60 takes a little more from the eye sockets, under the nose and chin and the creases at the arms. There is no handle on the photo: Fill has no place, only a side. The side-by-side with Occlusion 0 is on page 03c. The Relight tab is " + f"{PH.get('Fill', {}).get('content', 0)} of {PH.get('Fill', {}).get('client', 0)}" + " px high with Fill chosen.", 370))
+
+
+def big(src, title, line):
+    return f'<figure class="rl-tile rl-big"><img src="{AS}{src}" alt="{title}"><figcaption><b>{title}</b>{line}</figcaption></figure>'
+
+
+def page03c():
+    n = N
+    rows = [("Forehead (open)", "forehead"), ("Cheek", "cheek"), ("Eye socket", "left_eye_socket"), ("Under the nose", "under_nose"), ("Under the chin", "under_chin"),
+            ("Crease at the arm", "arm_body_crease"), ("Top of the shoulder (open)", "shoulder_top")]
+    tr = "".join(
+        f'<tr><td>{lab}</td><td class="n">{n[f"fill_{k}_v"]:.2f}</td><td class="n">{n[f"fill_{k}_L_o0"]:.2f}</td><td class="n">{n[f"fill_{k}_L_o60"]:.2f}</td><td class="n">{n[f"fill_{k}_L_o100"]:.2f}</td>'
+        f'<td class="n">{n[f"fill_{k}_stops_o0"]:+.2f} → {n[f"fill_{k}_stops_o60"]:+.2f}</td></tr>' for lab, k in rows
+    )
+    table = (
+        '<b>What the key is, at seven places on the head and shoulders</b><table><tr><th>Place</th><th>Sees</th><th>L, Occ 0</th><th>Occ 60</th><th>Occ 100</th><th>Stops at +1 EV</th></tr>'
+        f'{tr}</table>"Sees" is the visibility <code>v</code>: the share of the sky the surface can see (1 is all of it). L is Fill\'s light map; the key is <code>m · L</code>, and the stops are the picture\'s own, through the Exposure trim. '
+        f'On the person the strongest change from Occlusion 0 to 60 is {abs(n["fill_o60_vs_o0_stops_min_on_person"]):.2f} of a stop.'
+    )
+    street = (
+        f'<b>The street</b><br>The ground sees {n["street_ground_v"]:.2f} of the sky, so Occlusion 60 changes its light from {n["street_ground_L_o0"]:.2f} to {n["street_ground_L_o60"]:.2f}: almost nothing, as it should be in the open. '
+        f'The recessed windows and the foot of the facades are the dark parts of <code>v</code> (the lowest value on a surface is {n["street_vis_min"]:.2f}, and one pixel in twenty is below {n["street_vis_p5"]:.2f}). '
+        'The sky is not a surface and gets no light.'
+    )
+    inner = (
+        SHEET_HEAD + '<h1 class="mx-sheet__title">Relight · Fill, and what Occlusion adds</h1>'
+        '<p class="mx-sheet__sub">Fill from above (Azimuth 0°, Elevation 0°), Spread 0, Radius 20, Exposure trim +1.0 EV, through a People row. <b>Only Occlusion differs</b> between the pictures. The visibility is the horizon search of '
+        '<code>docs/36</code> §4.7 (12 slices, 8 steps a side, no noise) run by <code>relight_ref.py</code> on the scene\'s own heights, softened as a network\'s are; then the law of §4.2 and the node\'s grade through the key. Synthetic scene, nobody\'s likeness.</p>'
+        '<section><h2>Occlusion 0 and Occlusion 60, the same Fill</h2><div class="rl-pair">'
+        + big("head-fill-o0-big.jpg", "Occlusion 0", "The plain hemisphere law: every surface that faces the same way gets the same light, whatever is round it.")
+        + big("head-fill-o60-big.jpg", "Occlusion 60 (the default)", "The same light with less of it in the eye sockets, under the nose and the chin, at the neck and where the arms meet the body.")
+        + '</div></section>'
+        '<section><h2>Closer: the face, the chin and the arm</h2><div class="rl-grid">'
+        + tile("fill-crop-face-o0.jpg", "Eye sockets and nose, Occlusion 0", "Both sockets are as bright as the cheek beside them.")
+        + tile("fill-crop-chin-o0.jpg", "Chin and neck, Occlusion 0", "The neck under the jaw is as bright as the neck below it.")
+        + tile("fill-crop-arm-o0.jpg", "Arm and body, Occlusion 0", "The body beside the arm is as bright as the body in the open.")
+        + tile("fill-crop-face-o60.jpg", "Occlusion 60", f"The sockets keep {n['fill_left_eye_socket_L_o60'] / n['fill_left_eye_socket_L_o0'] * 100:.0f} % of the light; under the nose {n['fill_under_nose_L_o60'] / n['fill_under_nose_L_o0'] * 100:.0f} %.")
+        + tile("fill-crop-chin-o60.jpg", "Occlusion 60", f"Under the chin it keeps {n['fill_under_chin_L_o60'] / n['fill_under_chin_L_o0'] * 100:.0f} %, and the collar gets a little darker.")
+        + tile("fill-crop-arm-o60.jpg", "Occlusion 60", f"The crease keeps {n['fill_arm_body_crease_L_o60'] / n['fill_arm_body_crease_L_o0'] * 100:.0f} %; the open shoulder and the forehead keep all of it.")
+        + '</div></section>'
+        '<section><h2>Show light, and what makes the difference</h2><div class="rl-grid">'
+        + tile("head-fill-light-o60-crop.jpg", "Show light, Occlusion 60", "The key <code>m · L</code>: white where the grade is full. The occlusion is part of it: the sockets, the nose, the chin and the arms are darker grey.")
+        + tile("head-fill-vis-crop.jpg", "The visibility plane v", "How much sky each point sees. White sees all of it. Made once per photo and Radius, not when the light moves.")
+        + tile("head-fill-diff-crop.jpg", "What Occlusion 60 takes away", "Amplified: white is a quarter of a stop. On the real picture the biggest change is about " + f"{abs(n['fill_o60_vs_o0_stops_min_on_person']):.2f}" + " of a stop.")
+        + '</div></section>'
+        '<section><h2>Numbers</h2><div class="rl-grid"><div class="rl-card" style="grid-column: span 3; height:auto">' + table + '</div></div></section>'
+        '<section><h2>The street under Fill</h2><div class="rl-grid">'
+        + tile("street-base.jpg", "Before", "A low sun from the upper right; the right wall is in shade.")
+        + tile("street-fill-o60.jpg", "Fill from above, Occlusion 60, +1.0 EV", "The ground and the awning\'s top catch the light; the walls, which face across, get half of it; the sky gets none.")
+        + tile("street-fill-light-o60.jpg", "Show light", "The key. The windows and the foot of each wall are darker grey; the sky is black.")
+        + tile("street-fill-vis.jpg", "The visibility plane v", "The windows are recessed and the foot of a wall sees less of the sky.")
+        + tile("street-fill-diff.jpg", "What Occlusion 60 takes away", "Amplified: white is a quarter of a stop.")
+        + f'<div class="rl-card">{street}</div>'
+        '</div></section></div>'
+    )
+    write("03c.html", page("Fill and occlusion", inner))
+
+
 def page04():
     node_page("04.html", "The Mask tab", "head-p1-people.jpg", mask_tab(0), line="Directional", active="mask",
               extra=callout(600, 600, "<b>A corrector's Mask tab.</b> A People row keeps the light on the person; a Depth row, subtracted, cuts the far wall out of it. The light is shaped by the surfaces and cut by the masks: the node's grade goes through both.", 370))
@@ -362,7 +432,7 @@ def page04():
 
 def page05():
     node_page("05.html", "Show surface map", "head-surface.jpg", relight_cards("Directional", surface=True), line="Directional", masked=False, chip="Surface map", mask_on=False,
-              extra=callout(600, 600, "<b>Show surface map.</b> Red faces right, green faces down, blue faces the camera: a face reads as a sphere of colours. This is the surface the light is shaped by, after refining it to the photo. The flat patch on the forehead is the nearest 2 % of the picture, which the robust normalisation clips (see the notes).", 370))
+              extra=callout(600, 600, "<b>Show surface map.</b> Red faces right, green faces down, blue faces the camera: a face reads as a sphere of colours. This is the surface the light is shaped by, after refining it to the photo. It is a stand-in for MoGe-2's normal map (the shapes' own normals, softened as a network's are), so the forehead is no longer flat. The sockets, the nose and the arms are real parts of the shape.", 370))
 
 
 def page06():
@@ -377,7 +447,7 @@ def add_menu(highlight="Relight"):
         ("Face Refinement", "face_refinement", "Refines each face: skin, under-eyes and teeth."),
         ("Colour Uniform", "color_uniform", "Pulls colours toward one colour."),
         ("Blur", "blur", "Soft, lens, motion or zoom blur."),
-        ("Relight", "relight", "Directional, point or spot light."),
+        ("Relight", "relight", "Directional, point, spot or fill light."),
         None,
         ("Parallel", "parallel", "Grade branches side by side."),
         ("Layer", "layer", "Blend one branch over another."),
@@ -418,7 +488,7 @@ def page07():
     aside06 = M.BODY06[M.BODY06.find("<aside"): M.BODY06.find("</aside>") + 8].replace('src="../assets/', 'src="' + S.A).replace("Mountain", "Warmth").replace("Corrector · 2 masks", "Corrector · whole photo")
     tail = '<div aria-live="polite" class="sr-only"></div></div></div>'
     inner = pre + M.editor(g.render(h=327), M.BAR06, False, add_open=True, mask_off=False) + aside06 + tail + add_menu()
-    inner += callout(600, 600, "<b>One new item, after Blur.</b> Adds a Relight node after the selected one and selects it. A new node lights at once: Directional, Azimuth 315°, Elevation 45°, Exposure trim +1.0 EV (docs/36 §2.7). Off at 64 nodes, with the usual tooltip.", 380)
+    inner += callout(600, 600, "<b>One new item, after Blur.</b> Adds a Relight node after the selected one and selects it. A new node lights at once: Directional, Azimuth 315°, Elevation 45°, Exposure trim +1.0 EV (docs/36 §2.7). The line names all four types. Off at 64 nodes, with the usual tooltip.", 380)
     write("07.html", page("Add node menu", inner))
 
 
@@ -522,7 +592,7 @@ def page10():
         body += "".join(tile(s, t, c) for s, t, c in tiles)
     inner = (
         SHEET_HEAD + '<h1 class="mx-sheet__title">Relight · where the depth-derived surface goes wrong</h1>'
-        '<p class="mx-sheet__sub">Drawn on purpose, as the failure gallery of <code>docs/36</code> §9.2 will be on real photographs. The surface here is made from a depth map with the faults of a network\'s (soft by about 7 pixels, blind to anything thin), then the light is the same Directional fill at +1.0 EV. The head\'s depth-derived normals are '
+        '<p class="mx-sheet__sub"><b>History.</b> Drawn on the first plan\'s depth-derived surface (<code>docs/36</code> §3.8), before the owner chose MoGe-2 (2026-12-08); kept because a soft surface fails in these three places whatever makes it. MoGe-2\'s own faults are RL-19\'s to find. Drawn on purpose, as the failure gallery of <code>docs/36</code> §9.2 will be on real photographs. The surface here is made from a depth map with the faults of a network\'s (soft by about 7 pixels, blind to anything thin), then the light is the same Directional fill at +1.0 EV. The head\'s depth-derived normals are '
         f'{n["fail_head_mean_angular_error_deg"]:.1f}° from the true ones on average (against {n["head_mean_angular_error_deg"]:.1f}° with a clean depth map). Nobody\'s likeness; no photograph.</p>'
         f'<section><div class="rl-grid">{body}</div></section></div>'
     )
@@ -551,11 +621,14 @@ def states_page():
         ("A new node", "Directional", relight_cards("Directional", az=315, el=45), "Directional, 315°, 45°; the Exposure trim is +1.0 EV in the Light tab. It lights at once"),
         ("Point, picking the position", "Point", relight_cards("Point", pick="pos", height=25, reach=60), "Pick position is on: click the photo or drag the handle; Esc ends it"),
         ("Spot", "Spot", relight_cards("Spot", pos_moved=True, tgt_moved=False, height=25, reach=90), "Pick position and Pick target, each with its own line and Reset"),
-        ("Finding surfaces…", "Finding surfaces…", relight_cards("Directional", az=315, el=45, surf={}), "The head says so; the light shows once the surface exists, and until then the node is the identity. The controls stay usable"),
-        ("Can't be made", "Can't be made", relight_cards("Directional", error="The surface can't be made: the depth model did not finish. Try again from the Depth card."), "The head says so; the photo shows the input; the Light card says why"),
+        ("Finding surfaces…", "Finding surfaces…", relight_cards("Directional", az=315, el=45), "The head says so; the light shows once the surface exists, and until then the node is the identity. The controls stay usable"),
+        ("Can't be made", "Can't be made", relight_cards("Directional", error="The surface can't be made: the surface model did not finish."), "The head says so; the photo shows the input; the Light card says why, with a Try again link (the Surface card that held it is gone)"),
         ("Bypassed", "Bypassed", relight_cards("Directional"), "The head's Bypass is on; the node passes its picture through"),
         ("Show surface map on", "Directional", relight_cards("Directional", surface=True), "The toggle is lit; the photo shows the map with a SURFACE MAP chip. Turns off Show light, Show mask and Show depth"),
         ("Show light on", "Directional", relight_cards("Directional", light=True), "The same, for the key; the chip says LIGHT"),
+        ("Fill", "Fill", relight_cards("Fill", az=0, el=0, spread=0, occ=60, radius=20, changed=True), "Four segments in one row. The ball starts with the dot on the top rim (0°, 0°). Spread, Occlusion and Radius in place of Softness"),
+        ("Fill, Occlusion 0", "Fill", relight_cards("Fill", az=0, el=0, spread=0, occ=0, radius=20, changed=True), "Occlusion 0 is the plain hemisphere law, so Radius does nothing and its row is dimmed"),
+        ("Fill, Spread 100", "Fill", relight_cards("Fill", az=0, el=0, spread=100, occ=60, radius=20, changed=True), "The ball shows the far side lit: a surface that faces away keeps half of the light"),
     ]
     pcells = [sheet_card(cap, tabbed_panel(line, "relight", ch, "light") if line != "Bypassed" else head(line, True) + tabs5("relight") + f'<div class="ym-tools__scroll" data-tab="light" style="overflow:visible;height:auto">{ch}</div>', note) for cap, line, ch, note in panels]
     balls = (
@@ -566,15 +639,19 @@ def states_page():
         + ball_fig("ball-200-70-0.png", "200° · 70°, Softness 60", "From above and a little left of the bottom: a wide, soft wrap")
         + ball_fig("ball-315-45-40.png", "315° · 45°, Temperature +40", "The ball is tinted by the colour trim")
         + ball_fig("ball-315-45-0.png", "Keyboard focus", "A yellow ring; arrows move the dot 1°, Shift 10°", focus=True)
+        + ball_fig("ballf-0-0-0.png", "Fill · 0° · 0°", "The default: the dot starts on the top rim; lit by Fill's law, the far side is dark", az=0, el=0)
+        + ball_fig("ballf-0-0-100.png", "Fill · 0° · 0°, Spread 100", "The far side keeps half of the light, so the ball is lit all round", az=0, el=0)
+        + ball_fig("ballf-0-0-30.png", "Fill · 0° · 0°, Spread 30", "A little light reaches round to the far side", az=0, el=0)
+        + ball_fig("ballf-270-30-0.png", "Fill · 270° · 30°", "Daylight from a window on the left", az=270, el=30)
     )
-    tips = [("Add node › Relight", "Directional, point or spot light."), ("Add node › Relight, at 64 nodes", "A photo can have up to 64 nodes."),
-            ("Add node › Relight, no depth model", "Relight needs the depth model. Reinstall the app."), ("Light type", "Light type")]
+    tips = [("Add node › Relight", "Directional, point, spot or fill light."), ("Add node › Relight, at 64 nodes", "A photo can have up to 64 nodes."),
+            ("Add node › Relight, no surface model", "Relight needs the surface model. Reinstall the app."), ("Light type", "Light type")]
     tips += [(k, v) for k, v in TIPS.items()]
     tips += [("Light › Reset", "Sets the type and the light's settings back to the defaults. The trims and the masks stay."),
              ("Pick position › Reset", "Puts the light back where a new node has it."), ("Pick target › Reset", "Puts the target back where a new node has it."),
-             ("The Light card's line", STRENGTH_LINE), ("Directional, under the card", TYPE_LINE["Directional"]), ("Point, under the card", TYPE_LINE["Point"]), ("Spot, under the card", TYPE_LINE["Spot"]),
+             ("The Light card's line", STRENGTH_LINE), ("Directional, under the card", TYPE_LINE["Directional"]), ("Point, under the card", TYPE_LINE["Point"]), ("Spot, under the card", TYPE_LINE["Spot"]), ("Fill, under the card", TYPE_LINE["Fill"]),
              ("Head, while the surface is made", "Finding surfaces…"), ("Head, when it cannot be made", "Can't be made"),
-             ("The Light card, when it cannot be made", "The surface can't be made: the depth model did not finish. Try again from the Depth card."),
+             ("The Light card, when it cannot be made", "The surface can't be made: the surface model did not finish."), ("The Light card, Try again", "Try again"),
              ("The simple view's notice", "This photo has 2 nodes. These controls change the input, the output and node 1, Main.")]
     tip_html = "".join(f'<div class="mx-tiprow"><span>{a}</span>{M.tip(b)}</div>' for a, b in tips)
     inner = (
@@ -589,4 +666,4 @@ def states_page():
 
 
 if __name__ == "__main__":
-    page01(); page02(); page03(); page04(); page05(); page06(); page07(); page08(); page09(); page09b(); page10(); states_page()
+    page01(); page02(); page03(); page03b(); page03c(); page04(); page05(); page06(); page07(); page08(); page09(); page09b(); page10(); states_page()

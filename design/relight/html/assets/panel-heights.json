@@ -1,0 +1,178 @@
+{
+ "Directional": {
+  "client": 678,
+  "scroll": 678,
+  "content": 551,
+  "seg_width": 351,
+  "seg": [
+   {
+    "label": "Directional",
+    "text_px": 59.4,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 27.3
+   },
+   {
+    "label": "Point",
+    "text_px": 28.1,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 58.7
+   },
+   {
+    "label": "Spot",
+    "text_px": 26,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 60.7
+   },
+   {
+    "label": "Fill",
+    "text_px": 14.9,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 71.9
+   }
+  ],
+  "cards": [
+   439,
+   112
+  ]
+ },
+ "Point": {
+  "client": 678,
+  "scroll": 678,
+  "content": 455,
+  "seg_width": 351,
+  "seg": [
+   {
+    "label": "Directional",
+    "text_px": 58.5,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 28.2
+   },
+   {
+    "label": "Point",
+    "text_px": 28.5,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 58.3
+   },
+   {
+    "label": "Spot",
+    "text_px": 26,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 60.7
+   },
+   {
+    "label": "Fill",
+    "text_px": 14.9,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 71.9
+   }
+  ],
+  "cards": [
+   343,
+   112
+  ]
+ },
+ "Spot": {
+  "client": 678,
+  "scroll": 678,
+  "content": 569,
+  "seg_width": 351,
+  "seg": [
+   {
+    "label": "Directional",
+    "text_px": 58.5,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 28.2
+   },
+   {
+    "label": "Point",
+    "text_px": 28.1,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 58.7
+   },
+   {
+    "label": "Spot",
+    "text_px": 26.2,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 60.6
+   },
+   {
+    "label": "Fill",
+    "text_px": 14.9,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 71.9
+   }
+  ],
+  "cards": [
+   457,
+   112
+  ]
+ },
+ "Fill": {
+  "client": 678,
+  "scroll": 678,
+  "content": 638,
+  "seg_width": 351,
+  "seg": [
+   {
+    "label": "Directional",
+    "text_px": 58.5,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 28.2
+   },
+   {
+    "label": "Point",
+    "text_px": 28.1,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 58.7
+   },
+   {
+    "label": "Spot",
+    "text_px": 26,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 60.7
+   },
+   {
+    "label": "Fill",
+    "text_px": 15.3,
+    "item_px": 86.8,
+    "pad_each_side_px": 8,
+    "clipped": false,
+    "free_px": 71.5
+   }
+  ],
+  "cards": [
+   526,
+   112
+  ]
+ }
+}

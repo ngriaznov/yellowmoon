@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the synthetic scenes of design/relight/ and writes every picture of html/assets/ (task RL-03). NOT PRODUCT CODE; design tooling only (AGENTS.md rule 6).
+"""Draws the synthetic scenes of design/relight/ and writes every picture of html/assets/ (tasks RL-03 and RL-03b). NOT PRODUCT CODE; design tooling only (AGENTS.md rule 6).
 
 Two scenes, both made of simple shapes with KNOWN surfaces (the normals and the height are the shapes' own, analytic) and rendered in linear light with a base lighting:
   A. a stylised head and shoulders against a wall with a lamp (an ellipsoid head, nose, brow, cheeks, chin, ears, plain hair, neck and shoulders; nobody's likeness);
@@ -155,11 +155,13 @@ def build_head(glasses=False, wisps=False, lamp=True, fine=True):
     sh = [
         Rect(-1.0, 2.0, -1.0, 2.0, 0.0, wall, "wall"),
         Ell((hx, 0.665, 0.09), (0.25, 0.16, 0.09), shirt, "body"),
-        Ell((hx, 0.43, 0.10), (0.05, 0.085, 0.05), skin, "neck"),
+        Ell((hx, 0.445, 0.03), (0.05, 0.085, 0.04), skin, "neck"),             # set back, so the jaw overhangs it
+        Ell((hx - 0.205, 0.64, 0.17), (0.052, 0.13, 0.06), shirt, "uarm"),       # the two upper arms stand proud of the body: a crease on each side
+        Ell((hx + 0.205, 0.64, 0.17), (0.052, 0.13, 0.06), shirt, "uarm"),
         Ell((hx, hy, 0.13), (0.095, 0.125, 0.10), skin, "head"),
         Ell((hx - 0.097, 0.285, 0.10), (0.012, 0.03, 0.02), skin, "ear"),
         Ell((hx + 0.097, 0.285, 0.10), (0.012, 0.03, 0.02), skin, "ear"),
-        Ell((hx, 0.285, 0.215), (0.016, 0.034, 0.03), skin, "nose"),
+        Ell((hx, 0.288, 0.222), (0.018, 0.034, 0.044), skin, "nose"),          # a nose that stands out of the face
         Ell((hx - 0.045, 0.300, 0.208), (0.032, 0.026, 0.014), skin, "cheek"),
         Ell((hx + 0.045, 0.300, 0.208), (0.032, 0.026, 0.014), skin, "cheek"),
         Ell((hx, 0.235, 0.205), (0.07, 0.012, 0.03), skin, "brow"),
@@ -179,6 +181,14 @@ def build_head(glasses=False, wisps=False, lamp=True, fine=True):
     for s, w in zip(sh, ws):
         tags.setdefault(s.tag, np.zeros_like(z))
         tags[s.tag] = tags[s.tag] + w
+    # the eye sockets: a soft dent in the skin either side of the nose (height and slope, analytic), so the face has concave parts as a face does
+    skin_w = np.clip(tags["head"] + tags["hair"] + tags["cheek"], 0, 1)
+    for sx in (-1, 1):
+        qx, qy = (X - (hx + sx * 0.036)) / 0.030, (Y - 0.262) / 0.020
+        g = 0.016 * np.exp(-(qx**2 + qy**2)) * skin_w
+        z = z - g
+        gx = gx + g * 2.0 * qx / 0.030
+        gy = gy + g * 2.0 * qy / 0.020
     albedo = sum(w[..., None] * s.alb for s, w in zip(sh, ws))
     # glass in the frame: the rim ellipsoids are rings; the inside is the lens, at the face's level, with a faint tint (no height of its own)
     # the wall's plaster, the hairline, the face's features are painted (albedo only)
@@ -222,7 +232,7 @@ def build_head(glasses=False, wisps=False, lamp=True, fine=True):
         e = em[..., None] * (4.5 + 3.0 * nz[..., None]) * glow
         bloom = gaussian_filter(e, (22, 22, 0)) * 0.55 + gaussian_filter(e, (80, 80, 0)) * 0.55
         lin = lin * (1 - em[..., None]) + e + bloom
-    person = np.clip(sum(tags[k] for k in ("body", "neck", "head", "ear", "nose", "cheek", "brow", "chin", "hair") if k in tags), 0, 1)
+    person = np.clip(sum(tags[k] for k in ("body", "uarm", "neck", "head", "ear", "nose", "cheek", "brow", "chin", "hair") if k in tags), 0, 1)
     if glasses:
         # a window reflected in each lens: a bright diagonal streak, painted over the lens (the depth map does not see it)
         for sx in (-1, 1):
@@ -366,19 +376,52 @@ def build_street(fine=True):
 
 
 # ---------------------------------------------------------------------------------------------------------------- the node on a scene
-def estimate_surface(scene, relief=50.0, depth_height=None, sky=None, grid=2):
-    h = scene["z"] if depth_height is None else depth_height
-    return R.surface(h, luma(scene["lin"]), relief=relief, sky=sky, grid=grid)
+SIGMA_NET = 2.0   # the softness of the stand-in for MoGe-2's output, in pixels of the 1500 px picture
 
 
-def relit(scene, n, dn, light, ev, temp=0.0, tint=0.0, m=None, sky=None):
-    lm = R.light_map(n, dn, light, sky=sky)
+def moge_planes(scene, radius=None, sigma=SIGMA_NET, grid=2):
+    """A STAND-IN for MoGe-2's output made refined planes (docs/36 sections 3.2 and 3.6): the shapes' own normals and places, softened as a network's are (Gaussian `sigma`),
+    on the network's grid (`grid` times smaller than the picture), then taken to the picture by the raster pass and the guided filter on the picture's luma (Refine edges 0.5:
+    r = 0.4 % of the long edge, eps 3.2e-4). With `radius` the visibility plane v of section 4.7 is made on the grid too (a Fill with Occlusion above 0). Returns a dict of planes."""
+    n_true, z, sky = scene["n"], scene["z"], scene["sky"]
+    valid = np.ones((H, W), bool) if sky is None else ~sky
+    ns = np.stack([gaussian_filter(n_true[..., c], sigma) for c in range(3)], -1)
+    ns /= np.linalg.norm(ns, axis=-1, keepdims=True)
+    zs = gaussian_filter(z, sigma)
+    ng, zg, vg = ns[::grid, ::grid], zs[::grid, ::grid], valid[::grid, ::grid]
+    pg, rho_g, _ = R.points_from_depth(zg, valid=vg)
+    guide = R.logc4_encode(luma(scene["lin"]))
+    r = max(2, int(round(0.004 * max(H, W))))
+    eps = 3.2e-4
+
+    def refine(plane_g, lo=None, hi=None):
+        full = R.guided(R.zoom_to(plane_g, (H, W)), guide, r, eps)
+        return full if lo is None else np.clip(full, lo, hi)
+
+    nx, ny = refine(ng[..., 0]), refine(ng[..., 1])
+    k = np.maximum(1.0, np.hypot(nx, ny))
+    nx, ny = nx / k, ny / k
+    nz = np.sqrt(np.maximum(0.0, 1.0 - nx * nx - ny * ny))
+    n = np.stack([nx, ny, nz], -1)
+    rho = refine(np.where(vg, rho_g, 1.0), 0.05, 20.0)
+    skyp = refine((~vg).astype(float), 0.0, 1.0)
+    n = np.where((skyp > 0.5)[..., None], np.array([0.0, 0.0, 1.0]), n)
+    out = dict(n=n, rho=rho, p=R.planes_to_points(rho), sky=skyp if sky is not None else None, grid=(ng, pg, vg, rho_g))
+    if radius is not None:
+        v_g = R.fill_visibility(pg, ng, vg, radius, rho=rho_g)
+        out["vis"] = refine(v_g, 0.0, 1.0)
+        out["vis_grid"] = v_g
+    return out
+
+
+def relit(scene, pl, light, ev, temp=0.0, tint=0.0, m=None):
+    lm = R.light_map(pl["n"], light, p=pl["p"], sky=pl["sky"], vis=pl.get("vis"))
     key = lm if m is None else lm * m
     return R.apply_node(scene["lin"], key, ev=ev, temp=temp, tint=tint), lm, key
 
 
-def ball(az, el, soft=20.0, temp=0.0, tint=0.0, size=256):
-    """The light ball: a shaded sphere lit by the node's own maths (wrapped Lambert), tinted by the trims. RGBA, transparent outside."""
+def ball(az, el, soft=20.0, temp=0.0, tint=0.0, size=256, spread=None):
+    """The light ball: a shaded sphere lit by the node's own maths (wrapped Lambert; Fill's law when `spread` is given), tinted by the trims. RGBA, transparent outside."""
     s = size
     yy, xx = np.mgrid[0:s, 0:s]
     px = (xx + 0.5 - s / 2) / (s / 2 - 3)
@@ -387,34 +430,29 @@ def ball(az, el, soft=20.0, temp=0.0, tint=0.0, size=256):
     inside = r2 < 1.0
     nz = np.sqrt(np.maximum(1 - r2, 0.0))
     n = np.stack([px, py, nz], -1)
-    lm = R.wrapped_lambert(n, R.light_vector(az, el), soft)
+    if spread is None:
+        lm = R.wrapped_lambert(n, R.light_vector(az, el), soft)
+    else:
+        lm = R.fill_law(n, R.light_vector(az, el), spread)
     gain = R.trim_gain(temp, tint)
     rad = (0.012 + 0.50 * lm[..., None]) * gain
     rgb = display(rad)
     edge = np.clip((1.0 - np.sqrt(r2)) * (s / 2 - 3) + 0.5, 0, 1)
     a = np.where(inside, 1.0, edge * (r2 < 1.1))
     out = np.concatenate([rgb, a[..., None]], -1)
-    Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(A, f"ball-{int(az)}-{int(el)}-{int(temp)}.png"))
+    name = f"ball-{int(az)}-{int(el)}-{int(temp)}.png" if spread is None else f"ballf-{int(az)}-{int(el)}-{int(spread)}.png"
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(A, name))
 
 
-def cone_overlay(dn, n, light, name):
+def cone_overlay(pl, light, name):
     """The outline of a Spot's cone at the surface: the outer cone (where K = 0) and the inner cone (where K = 1), dashed, as a transparent PNG."""
     s = {**R.DEFAULT_LIGHT, **light}
-    h, w = dn.shape
-    u = float(max(h, w))
-    hp = s["relief"] / 100.0 * 0.5
-    ys, xs = np.mgrid[0:h, 0:w]
-    p = np.stack([(xs + 0.5) / u, (ys + 0.5) / u, hp * dn], -1)
-    pl = np.array([s["pos"][0] * w / u, s["pos"][1] * h / u, hp + s["height"] / 100.0])
-    d = pl - p
-    lv = d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-9)
-    tx, ty = int(s["target"][0] * w), int(s["target"][1] * h)
-    pt = np.array([(tx + 0.5) / u, (ty + 0.5) / u, hp * dn[ty, tx]])
-    a = (pt - pl) / np.linalg.norm(pt - pl)
-    cosang = np.sum(-lv * a, -1)
+    _, _, _, cosang = R.point_geometry(pl["p"], s, pl["sky"])
+    tx, ty = int(s["target"][0] * W), int(s["target"][1] * H)
     th_o = math.radians(s["beam"] / 2)
     th_i = th_o * (1 - s["edge"] / 100)
-    img = np.zeros((h, w, 4))
+    ys, xs = np.mgrid[0:H, 0:W]
+    img = np.zeros((H, W, 4))
     ang = np.arctan2(ys - ty, xs - tx)
     for th, alpha, dash in ((th_o, 1.0, 36), (th_i, 0.55, 72)):
         m = cosang >= math.cos(th)
@@ -428,8 +466,12 @@ def cone_overlay(dn, n, light, name):
 
 
 def crop(name_in, x0, y0, w, h, scale=2, name_out=None):
-    im = Image.open(os.path.join(A, name_in)).crop((x0, y0, x0 + w, y0 + h)).resize((w * scale, h * scale), Image.LANCZOS)
+    im = Image.open(os.path.join(A, name_in)).crop((x0, y0, x0 + w, y0 + h)).resize((int(w * scale), int(h * scale)), Image.LANCZOS)
     im.save(os.path.join(A, name_out), quality=92)
+
+
+def disc(cx_px, cy_px, r_px=6):
+    return (XS - cx_px) ** 2 + (YS - cy_px) ** 2 < r_px**2
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
@@ -437,22 +479,22 @@ def main():
     # ---- A. the head
     sa = build_head()
     save("head-base.jpg", sa["lin"])
-    la = luma(sa["lin"])
-    n_est, dn_est = estimate_surface(sa)
-    NUM["head_mean_angular_error_deg"] = round(ang_err(n_est, sa["n"], (sa["z"] > 0.02)), 2)
-    save_normals("head-surface.jpg", n_est)
+    pa = moge_planes(sa, radius=20.0)
+    NUM["head_mean_angular_error_deg"] = round(ang_err(pa["n"], sa["n"], (sa["z"] > 0.02)), 2)
+    save_normals("head-surface.jpg", pa["n"])
     save_normals("head-surface-true.jpg", sa["n"])
     person = gaussian_filter(sa["person"], 1.0)
-    fill = dict(type="directional", az=315.0, el=45.0, softness=20.0, relief=50.0)
-    p1, lm_a, key_none = relit(sa, n_est, dn_est, fill, +1.0)
-    m1, _, _ = relit(sa, n_est, dn_est, fill, -1.0)
-    p1p, _, key_p = relit(sa, n_est, dn_est, fill, +1.0, m=person)
-    m1p, _, _ = relit(sa, n_est, dn_est, fill, -1.0, m=person)
-    w0, _, _ = relit(sa, n_est, dn_est, fill, 0.0, temp=40.0, m=person)
-    wb, _, _ = relit(sa, n_est, dn_est, fill, 1.0, temp=40.0, m=person)
+    fill = dict(type="directional", az=315.0, el=45.0, softness=20.0)
+    p1, lm_a, key_none = relit(sa, pa, fill, +1.0)
+    m1, _, _ = relit(sa, pa, fill, -1.0)
+    p1p, _, key_p = relit(sa, pa, fill, +1.0, m=person)
+    m1p, _, _ = relit(sa, pa, fill, -1.0, m=person)
+    w0, _, _ = relit(sa, pa, fill, 0.0, temp=40.0, m=person)
+    wb, _, _ = relit(sa, pa, fill, 1.0, temp=40.0, m=person)
     save("head-warm-only.jpg", w0)
     save("head-warm-both.jpg", wb)
-    NUM["warm_only_luma_ratio_on_cheek"] = round(float(luma(w0)[((np.hypot((X - 0.355) / 0.03, (Y - 0.30) / 0.03) < 1) & (sa["tags"]["cheek"] > 0.5))].mean() / luma(sa["lin"])[((np.hypot((X - 0.355) / 0.03, (Y - 0.30) / 0.03) < 1) & (sa["tags"]["cheek"] > 0.5))].mean()), 3)
+    cheek = (np.hypot((X - 0.355) / 0.03, (Y - 0.30) / 0.03) < 1) & (sa["tags"]["cheek"] > 0.5)
+    NUM["warm_only_luma_ratio_on_cheek"] = round(float(luma(w0)[cheek].mean() / luma(sa["lin"])[cheek].mean()), 3)
     save("head-p1.jpg", p1)
     save("head-m1.jpg", m1)
     save("head-p1-people.jpg", p1p)
@@ -460,78 +502,135 @@ def main():
     save_grey("head-light.jpg", key_p)
     save_grey("head-light-nomask.jpg", lm_a)
     save_grey("head-light-m1.jpg", lm_a)
-    # numbers on the left cheek, in linear light (the lit cheek of the fill)
-    cheek = (np.hypot((X - 0.355) / 0.03, (Y - 0.30) / 0.03) < 1) & (sa["tags"]["cheek"] > 0.5)
     NUM["left_cheek_linear_base"] = round(float(luma(sa["lin"])[cheek].mean()), 4)
     NUM["left_cheek_linear_plus1"] = round(float(luma(p1p)[cheek].mean()), 4)
     NUM["left_cheek_linear_minus1"] = round(float(luma(m1p)[cheek].mean()), 4)
     NUM["left_cheek_key_mean"] = round(float(key_p[cheek].mean()), 3)
-    # the warm Point light near the lamp
-    point = dict(type="point", pos=(0.78, 0.43), height=5.0, reach=25.0, softness=20.0, relief=50.0)
-    pt, lm_pt, _ = relit(sa, n_est, dn_est, point, +1.5, temp=40.0)
+
+    # the warm Point light near the lamp: the recipe of docs/36 1.3 (Height 5, Reach 25), Height from the surface under the handle (section 4.2)
+    point = dict(type="point", pos=(0.78, 0.43), height=5.0, reach=25.0, softness=20.0)
+    pt, lm_pt, _ = relit(sa, pa, point, +1.5, temp=40.0)
     save("head-point.jpg", pt)
     save_grey("head-point-light.jpg", lm_pt)
-    # the recipe of docs/36 1.3 as written (Height 10, Reach 40): a wash, not a pool
-    rec = dict(type="point", pos=(0.78, 0.43), height=10.0, reach=40.0, softness=20.0, relief=50.0)
-    pr, lm_rec, _ = relit(sa, n_est, dn_est, rec, +1.5, temp=40.0)
-    save("head-point-recipe.jpg", pr)
-    NUM["point_recipe_share_of_frame_with_L_over_0.05"] = round(float((lm_rec > 0.05).mean()), 2)
-    NUM["point_pool_share_of_frame_with_L_over_0.05"] = round(float((lm_pt > 0.05).mean()), 2)
-    # Point's reach ring on the wall, in pixels (the radius at which L reaches 0 on the surface at the light's own place)
-    big_r = max(0.02, 25 / 100 * 2)
-    hp = 0.25
-    px_, py_ = int(0.78 * W), int(0.43 * H)
-    dz = hp + 0.05 - hp * dn_est[py_, px_]
-    NUM["point_ring_radius_px"] = round(math.sqrt(max(big_r**2 - dz**2, 0)) * U)
-    NUM["point_ring_radius_px_recipe"] = round(math.sqrt(max((0.8) ** 2 - (hp + 0.10 - hp * dn_est[py_, px_]) ** 2, 0)) * U)
-    # the light ball, and a few for the states sheet
-    ball(315, 45, 20, 0)
-    ball(315, 45, 20, 40)
-    ball(90, 20, 20, 0)
-    ball(200, 70, 60, 0)
-    ball(0, 90, 20, 0)
-    ball(270, 8, 0, 0)
+    ppx, ppy = int(0.78 * W), int(0.43 * H)
+    rho_h = float(pa["rho"][ppy, ppx])
+    for hgt, rch in ((5, 10), (5, 15), (5, 25), (5, 40), (5, 60), (10, 40), (25, 60)):
+        _, lm_t, _ = relit(sa, pa, dict(point, height=float(hgt), reach=float(rch)), +1.5, temp=40.0)
+        NUM[f"point_h{hgt}_r{rch}_share_of_frame_with_L_over_0.05"] = round(float((lm_t > 0.05).mean()), 2)
+        NUM[f"point_h{hgt}_r{rch}_peak_L"] = round(float(lm_t.max()), 2)
+    NUM["point_ring_radius_px"] = round(math.sqrt(max((25 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
+    NUM["point_ring_radius_px_r60"] = round(math.sqrt(max((60 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
+    save("head-point-recipe.jpg", relit(sa, pa, dict(point, height=10.0, reach=40.0), +1.5, temp=40.0)[0])
+
+    # the light balls
+    ball(315, 45, 20, 0); ball(315, 45, 20, 40); ball(90, 20, 20, 0); ball(200, 70, 60, 0); ball(0, 90, 20, 0); ball(270, 8, 0, 0)
+    ball(0, 0, spread=0); ball(0, 0, spread=100); ball(270, 30, spread=0); ball(0, 0, spread=30)
+
+    # ---- Fill on the head: from above (az 0, el 0), Spread 0, Radius 20, Exposure +1 EV through a People row; Occlusion 0 against 60
+    fl0 = dict(type="fill", fill_az=0.0, fill_el=0.0, spread=0.0, occlusion=0.0, radius=20.0)
+    fl60 = dict(fl0, occlusion=60.0)
+    f0, L0, k0 = relit(sa, pa, fl0, +1.0, m=person)
+    f60, L60, k60 = relit(sa, pa, fl60, +1.0, m=person)
+    save("head-fill-o0.jpg", f0)
+    save("head-fill-o60.jpg", f60)
+    fl100 = dict(fl0, occlusion=100.0)
+    f100, L100, k100 = relit(sa, pa, fl100, +1.0, m=person)
+    save("head-fill-o100.jpg", f100)
+    save_grey("head-fill-light-o0.jpg", k0)
+    save_grey("head-fill-light-o60.jpg", k60)
+    save_grey("head-fill-vis.jpg", pa["vis"])
+    f60all, _, _ = relit(sa, pa, fl60, +1.0)   # the same Fill with no People row, for the first picture of a new Fill node
+    save("head-fill-o60-nomask.jpg", f60all)
+    NUM["fill_vis_min"] = round(float(pa["vis"].min()), 3)
+    NUM["fill_vis_mean_on_person"] = round(float((pa["vis"] * person).sum() / person.sum()), 3)
+    spots = {  # (x, y) in pixels of the 1500 x 1000 picture
+        "forehead": (600, 300), "cheek": (667, 450), "left_eye_socket": (546, 393), "right_eye_socket": (654, 393), "under_nose": (600, 490),
+        "under_chin": (600, 600), "shoulder_top": (550, 800), "arm_body_crease": (815, 930), "wall": (1200, 600),
+    }
+    for nm, (x_, y_) in spots.items():
+        d_ = disc(x_, y_, 6) & (person > 0.5 if nm != "wall" else True)
+        if not d_.any():
+            d_ = disc(x_, y_, 6)
+        NUM[f"fill_{nm}_v"] = round(float(pa["vis"][d_].mean()), 3)
+        NUM[f"fill_{nm}_L_o0"] = round(float(L0[d_].mean()), 3)
+        NUM[f"fill_{nm}_L_o60"] = round(float(L60[d_].mean()), 3)
+        NUM[f"fill_{nm}_stops_o0"] = round(float(np.log2(luma(f0)[d_].mean() / luma(sa["lin"])[d_].mean())), 3)
+        NUM[f"fill_{nm}_stops_o60"] = round(float(np.log2(luma(f60)[d_].mean() / luma(sa["lin"])[d_].mean())), 3)
+    # Fill with Spread 100 and with Occlusion 100 for the notes
+    for nm, (x_, y_) in spots.items():
+        NUM[f"fill_{nm}_L_o100"] = round(float(L100[disc(x_, y_, 6)].mean()), 3)
+    NUM["fill_under_nose_L_spread100_o0"] = round(float(R.light_map(pa["n"], dict(fl0, spread=100.0))[disc(600, 490, 6)].mean()), 3)
+    d_stops = np.log2(np.maximum(luma(f60), 1e-6) / np.maximum(luma(f0), 1e-6))
+    NUM["fill_o60_vs_o0_stops_min_on_person"] = round(float(d_stops[person > 0.5].min()), 3)
+    NUM["fill_o60_vs_o0_stops_p1_on_person"] = round(float(np.percentile(d_stops[person > 0.5], 1)), 3)
+    save_grey("head-fill-diff.jpg", np.clip(-d_stops / 0.25, 0, 1))   # what Occlusion 60 takes away, in stops: white is a quarter of a stop
+    crop("head-fill-o0.jpg", 420, 300, 360, 240, 1.22, "fill-crop-face-o0.jpg")
+    crop("head-fill-o60.jpg", 420, 300, 360, 240, 1.22, "fill-crop-face-o60.jpg")
+    crop("head-fill-o0.jpg", 420, 470, 360, 240, 1.22, "fill-crop-chin-o0.jpg")
+    crop("head-fill-o60.jpg", 420, 470, 360, 240, 1.22, "fill-crop-chin-o60.jpg")
+    crop("head-fill-o0.jpg", 700, 760, 360, 240, 1.22, "fill-crop-arm-o0.jpg")
+    crop("head-fill-o60.jpg", 700, 760, 360, 240, 1.22, "fill-crop-arm-o60.jpg")
+
+    for nm, src in (("head-fill-o0-big.jpg", "head-fill-o0.jpg"), ("head-fill-o60-big.jpg", "head-fill-o60.jpg")):
+        crop(src, 100, 200, 1000, 769, 0.676, nm)
+    for nm, src in (("head-fill-light-o60-crop.jpg", "head-fill-light-o60.jpg"), ("head-fill-vis-crop.jpg", "head-fill-vis.jpg"), ("head-fill-diff-crop.jpg", "head-fill-diff.jpg")):
+        crop(src, 270, 190, 660, 440, 2.0 / 3.0, nm)
 
     # ---- B. the street
     sb = build_street()
     save("street-base.jpg", sb["lin"])
     skyb = sb["sky"]
-    n_b, dn_b = estimate_surface(sb, sky=skyb)
-    NUM["street_mean_angular_error_deg"] = round(ang_err(n_b, sb["n"], ~skyb & (sb["z"] > 0.0)), 2)
-    save_normals("street-surface.jpg", n_b, sky=skyb)
+    pb = moge_planes(sb, radius=20.0)
+    NUM["street_mean_angular_error_deg"] = round(ang_err(pb["n"], sb["n"], ~skyb & (sb["z"] > 0.0)), 2)
+    save_normals("street-surface.jpg", pb["n"], sky=skyb)
     save_normals("street-surface-true.jpg", sb["n"], sky=skyb)
-    spot = dict(type="spot", pos=(0.20, 0.12), target=(0.66, 0.80), height=25.0, reach=90.0, beam=45.0, edge=40.0, softness=20.0, relief=50.0)
-    sp, lm_sp, _ = relit(sb, n_b, dn_b, spot, +2.0, sky=skyb)
+    spot = dict(type="spot", pos=(0.20, 0.12), target=(0.66, 0.80), height=25.0, reach=90.0, beam=45.0, edge=40.0, softness=20.0)
+    sp, lm_sp, _ = relit(sb, pb, spot, +2.0)
     save("street-spot.jpg", sp)
     save_grey("street-spot-light.jpg", lm_sp)
-    cone_overlay(dn_b, n_b, spot, "street-spot-cone.png")
+    cone_overlay(pb, spot, "street-spot-cone.png")
     NUM["spot_sky_key_max"] = float(lm_sp[skyb].max())
+    NUM["spot_share_of_frame_with_L_over_0.05"] = round(float((lm_sp > 0.05).mean()), 2)
+    # Fill on the street: the ground and the awning's top lit, the doorways dark; no People row (a street has none), the sky gets no light
+    s0, SL0, _ = relit(sb, pb, fl0, +1.0)
+    s60, SL60, _ = relit(sb, pb, fl60, +1.0)
+    save("street-fill-o0.jpg", s0)
+    save("street-fill-o60.jpg", s60)
+    save_grey("street-fill-diff.jpg", np.clip(-np.log2(np.maximum(luma(s60), 1e-6) / np.maximum(luma(s0), 1e-6)) / 0.25, 0, 1))
+    save_grey("street-fill-light-o60.jpg", SL60)
+    save_grey("street-fill-vis.jpg", pb["vis"])
+    ground = (~skyb) & (sb["z"] > 0.0) & (YS > 0.55 * H) & (XS > 0.45 * W) & (XS < 0.55 * W)
+    NUM["street_ground_v"] = round(float(pb["vis"][ground].mean()), 3)
+    NUM["street_ground_L_o0"] = round(float(SL0[ground].mean()), 3)
+    NUM["street_ground_L_o60"] = round(float(SL60[ground].mean()), 3)
+    sv = pb["vis"][~skyb]
+    NUM["street_vis_min"] = round(float(sv.min()), 3)
+    NUM["street_vis_p5"] = round(float(np.percentile(sv, 5)), 3)
 
-    # ---- the failure sheet: a depth map with the faults of a network's (coarse, soft, blind to thin things), through the same maths
+    # ---- the failure sheet (page 10): the first plan's depth-derived surface, a depth map with the faults of a network's (coarse, soft, blind to thin things)
     sg = build_head(glasses=True, wisps=True)
     sg_nofine = build_head(glasses=True, wisps=True, fine=False)
     save("fail-head-base.jpg", sg["lin"])
     z_blind = gaussian_filter(sg_nofine["z"], 7.0)
     n_f, dn_f = R.surface(z_blind, luma(sg["lin"]), relief=50.0, grid=2)
-    pf, lm_f, _ = relit(sg, n_f, dn_f, fill, +1.0)
+    lmf = R.light_map(n_f, fill)
+    pf = R.apply_node(sg["lin"], lmf, ev=1.0)
     save("fail-head-p1.jpg", pf)
     save_normals("fail-head-surface.jpg", n_f)
     ok_n, ok_dn = R.surface(sg["z"], luma(sg["lin"]), relief=50.0, grid=2)
-    pok, _, _ = relit(sg, ok_n, ok_dn, fill, +1.0)
-    save("fail-head-p1-truth.jpg", pok)
+    save("fail-head-p1-truth.jpg", R.apply_node(sg["lin"], R.light_map(ok_n, fill), ev=1.0))
     NUM["fail_head_mean_angular_error_deg"] = round(ang_err(n_f, sg["n"], sg["z"] > 0.02), 2)
-    # street, sky: the depth (and the sky group) as the network would give them: blurred, so the sky's edge is soft
     zb = gaussian_filter(np.where(skyb, 0.0, sb["z"]), 7.0)
     sky_est = zb <= 0.006
     n_s, dn_s = R.surface(zb, luma(sb["lin"]), relief=50.0, sky=sky_est, grid=2)
-    ps, lm_s, _ = relit(sb, n_s, dn_s, dict(type="directional", az=290.0, el=40.0, softness=20.0, relief=50.0), +1.0, sky=sky_est)
+    lms = R.light_map(n_s, dict(type="directional", az=290.0, el=40.0, softness=20.0), sky=sky_est.astype(float))
+    ps = R.apply_node(sb["lin"], lms, ev=1.0)
     save("fail-street-p1.jpg", ps)
     save_normals("fail-street-surface.jpg", n_s, sky=sky_est)
     save("fail-street-base.jpg", sb["lin"])
     d_sky = (np.abs(luma(ps) - luma(sb["lin"])) / np.maximum(luma(sb["lin"]), 1e-3))
     NUM["fail_sky_pixels_changed_over_5pct"] = int(((d_sky > 0.05) & skyb).sum())
     NUM["fail_sky_share_changed"] = round(float(((d_sky > 0.05) & skyb).sum() / skyb.sum()), 4)
-    # crops (3:2): the hair edge, the glasses, the sky and roofline
     names = ["fail-head-base", "fail-head-p1", "fail-head-surface", "fail-street-base", "fail-street-p1", "fail-street-surface"]
     for nm in names[:3]:
         crop(nm + ".jpg", 345, 90, 330, 220, 2, nm + "-hair.jpg")

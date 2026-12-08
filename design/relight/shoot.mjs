@@ -8,10 +8,10 @@ let chromium;
 try { ({ chromium } = require("playwright")); } catch { ({ chromium } = require(path.join(process.env.NODE_PATH ?? "", "playwright"))); }
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shots = {
-  "01": "01-directional", "02": "02-point", "03": "03-spot", "04": "04-mask-tab", "05": "05-show-surface-map", "06": "06-show-light", "07": "07-add-node-menu", "08": "08-simple-view",
+  "01": "01-directional", "02": "02-point", "03": "03-spot", "03b": "03b-fill", "03c": "03c-fill-occlusion", "04": "04-mask-tab", "05": "05-show-surface-map", "06": "06-show-light", "07": "07-add-node-menu", "08": "08-simple-view",
   "09": "09-plus-and-minus", "09b": "09b-light-and-colour-tabs", "10": "10-failures", states: "states",
 };
-const sheets = new Set(["09", "09b", "10", "states"]);
+const sheets = new Set(["03c", "09", "09b", "10", "states"]);
 const only = process.argv.slice(2);
 const browser = await chromium.launch();
 for (const [id, out] of Object.entries(shots)) {

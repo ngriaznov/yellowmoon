@@ -44,3 +44,7 @@
 .rl-balls figcaption small { display: block; font-weight: 400; color: var(--glass-label-secondary); }
 .rl-panels3 { display: flex; gap: 24px; align-items: flex-start; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+
+/* RL-03b: the Fill pages */
+.rl-pair { display: grid; grid-template-columns: repeat(2, 676px); gap: 22px; }
+.rl-big img { width: 676px; height: 520px; }
