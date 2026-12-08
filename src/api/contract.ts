@@ -122,6 +122,13 @@ export type Both = AllTrue<{
   blurMotion: Same<T.BlurMotion, B.BlurMotion>;
   blurZoom: Same<T.BlurZoom, B.BlurZoom>;
   blurNode: Same<T.BlurNode, B.BlurNode>;
+  relightType: Same<T.RelightType, B.RelightType>;
+  relightDirectional: Same<T.RelightDirectional, B.RelightDirectional>;
+  relightPoint: Same<T.RelightPoint, B.RelightPoint>;
+  relightSpot: Same<T.RelightSpot, B.RelightSpot>;
+  relightFill: Same<T.RelightFill, B.RelightFill>;
+  relightLight: Same<T.RelightLight, B.RelightLight>;
+  relightNode: Same<T.RelightNode, B.RelightNode>;
   colorWarpPin: Same<T.ColorWarpPin, B.ColorWarpPin>;
   lensKind: Same<T.LensKind, B.LensKind>;
   lensSettings: Same<T.LensSettings, B.LensSettings>;

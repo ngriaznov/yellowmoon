@@ -845,6 +845,8 @@ pub enum NodeKind {
     ColorUniform,
     /// A Blur node (`docs/33`).
     Blur,
+    /// A Relight node (`docs/36`).
+    Relight,
     /// A Reference Grade container (`docs/35`).
     AgentGrade,
     /// A Parallel mixer (`docs/25`).
@@ -1579,6 +1581,137 @@ pub struct BlurNode {
     pub note: String,
 }
 
+/// The light a Relight node casts (`docs/36` section 2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RelightType {
+    /// A distant light from a direction.
+    Directional,
+    /// A bulb above the picture.
+    Point,
+    /// A lamp aimed at a target.
+    Spot,
+    /// A soft light with occlusion.
+    Fill,
+}
+
+/// A Relight node's Directional values.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct RelightDirectional {
+    /// Degrees, [0, 360) as the core stores it.
+    pub azimuth_deg: Num,
+    /// Degrees, 0 to 90.
+    pub elevation_deg: Num,
+}
+
+/// A Relight node's Point values.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct RelightPoint {
+    /// Where the bulb is, `[x, y]` in the photo frame, 0 to 1 each way.
+    pub position: [Num; 2],
+    /// Height above the surface, 0 to 100.
+    pub height: Num,
+    /// How far the light reaches, 0 to 100.
+    pub reach: Num,
+}
+
+/// A Relight node's Spot values.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct RelightSpot {
+    /// Where the lamp is, `[x, y]` in the photo frame.
+    pub position: [Num; 2],
+    /// What the lamp points at, `[x, y]` in the photo frame.
+    pub target: [Num; 2],
+    /// Height above the surface, 0 to 100.
+    pub height: Num,
+    /// How far the light reaches, 0 to 100.
+    pub reach: Num,
+    /// The beam's width in degrees.
+    pub beam_deg: Num,
+    /// How soft the beam's edge is, 0 to 100.
+    pub beam_edge: Num,
+}
+
+/// A Relight node's Fill values.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct RelightFill {
+    /// Degrees, [0, 360) as the core stores it.
+    pub azimuth_deg: Num,
+    /// Degrees, 0 to 90.
+    pub elevation_deg: Num,
+    /// Spread, 0 to 100.
+    pub spread: Num,
+    /// Occlusion, 0 to 100.
+    pub occlusion: Num,
+    /// Radius, 0 to 100.
+    pub radius: Num,
+}
+
+/// A Relight node's `light` group: the type, the softness and every type's values (every type's values are kept).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct RelightLight {
+    /// The chosen type.
+    #[serde(rename = "type")]
+    pub light_type: RelightType,
+    /// Softness, 0 to 100.
+    pub softness: Num,
+    /// Directional's values.
+    pub directional: RelightDirectional,
+    /// Point's values.
+    pub point: RelightPoint,
+    /// Spot's values.
+    pub spot: RelightSpot,
+    /// Fill's values.
+    pub fill: RelightFill,
+}
+
+/// A Relight node: one light cast on the surface the photo shows, with the masks as weights (`docs/36`). Its Exposure trim
+/// starts at +1.0. Serialising leaves `grade` out at the neutral grade, as the core writes the document.
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+pub struct RelightNode {
+    /// 2 to 2147483647 (every numbered node shares the numbers).
+    pub id: NodeId,
+    /// The card's name, 1 to 32 characters.
+    pub name: String,
+    /// A bypassed node passes its picture through.
+    pub bypass: bool,
+    /// The card's place on the canvas, in grid units.
+    pub pos: [Num; 2],
+    /// A corrector's trims, run after the light; the Exposure starts at +1.0.
+    pub trim: NodeTrim,
+    /// A corrector's grade, run after the trims; left out when it is the neutral grade.
+    #[serde(default)]
+    pub grade: Option<NodeGrade>,
+    /// The light.
+    pub light: RelightLight,
+    /// The masks: the node's whole selection.
+    pub masks: MaskSettings,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none.
+    #[serde(default)]
+    pub note: String,
+}
+
+impl Serialize for RelightNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("id", &self.id)?;
+        map.serialize_entry("name", &self.name)?;
+        map.serialize_entry("bypass", &self.bypass)?;
+        map.serialize_entry("pos", &self.pos)?;
+        map.serialize_entry("trim", &self.trim)?;
+        if let Some(grade) = &self.grade {
+            map.serialize_entry("grade", grade)?;
+        }
+        map.serialize_entry("light", &self.light)?;
+        map.serialize_entry("masks", &self.masks)?;
+        if !self.note.is_empty() {
+            map.serialize_entry("note", &self.note)?;
+        }
+        map.end()
+    }
+}
+
 /// How a Layer blends an input over the ones below it (`docs/25` section 3.3), in linear light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -1768,6 +1901,8 @@ pub enum NodeItem {
     ColorUniform(ColorUniformNode),
     /// A Blur node.
     Blur(BlurNode),
+    /// A Relight node.
+    Relight(RelightNode),
     /// A Reference Grade container.
     AgentGrade(AgentGradeNode),
     /// A Parallel mixer.
@@ -2120,6 +2255,129 @@ pub struct BlurZoomPatch {
     pub center: Option<[Num; 2]>,
 }
 
+/// A Relight node's `directional` group to change. Serialising leaves absent fields out (see [`NodePatch`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RelightDirectionalPatch {
+    /// New Azimuth, degrees.
+    #[serde(default)]
+    pub azimuth_deg: Option<Num>,
+    /// New Elevation, degrees.
+    #[serde(default)]
+    pub elevation_deg: Option<Num>,
+}
+
+/// A Relight node's `point` group to change; Pick position sends `position` alone. Serialising leaves absent fields out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RelightPointPatch {
+    /// New position, `[x, y]` in the photo frame.
+    #[serde(default)]
+    pub position: Option<[Num; 2]>,
+    /// New Height, 0 to 100.
+    #[serde(default)]
+    pub height: Option<Num>,
+    /// New Reach, 0 to 100.
+    #[serde(default)]
+    pub reach: Option<Num>,
+}
+
+/// A Relight node's `spot` group to change; Pick position and Pick target each send their own point. Serialising leaves
+/// absent fields out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RelightSpotPatch {
+    /// New position, `[x, y]` in the photo frame.
+    #[serde(default)]
+    pub position: Option<[Num; 2]>,
+    /// New target, `[x, y]` in the photo frame.
+    #[serde(default)]
+    pub target: Option<[Num; 2]>,
+    /// New Height, 0 to 100.
+    #[serde(default)]
+    pub height: Option<Num>,
+    /// New Reach, 0 to 100.
+    #[serde(default)]
+    pub reach: Option<Num>,
+    /// New Beam, degrees.
+    #[serde(default)]
+    pub beam_deg: Option<Num>,
+    /// New Beam edge, 0 to 100.
+    #[serde(default)]
+    pub beam_edge: Option<Num>,
+}
+
+/// A Relight node's `fill` group to change. Serialising leaves absent fields out (see [`NodePatch`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RelightFillPatch {
+    /// New Azimuth, degrees.
+    #[serde(default)]
+    pub azimuth_deg: Option<Num>,
+    /// New Elevation, degrees.
+    #[serde(default)]
+    pub elevation_deg: Option<Num>,
+    /// New Spread, 0 to 100.
+    #[serde(default)]
+    pub spread: Option<Num>,
+    /// New Occlusion, 0 to 100.
+    #[serde(default)]
+    pub occlusion: Option<Num>,
+    /// New Radius, 0 to 100.
+    #[serde(default)]
+    pub radius: Option<Num>,
+}
+
+/// A Relight node's `light` group to change: a part of a group keeps the rest of it. Serialising leaves absent fields out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RelightLightPatch {
+    /// The new type.
+    #[serde(default, rename = "type")]
+    pub light_type: Option<RelightType>,
+    /// New Softness, 0 to 100.
+    #[serde(default)]
+    pub softness: Option<Num>,
+    /// Directional values to change.
+    #[serde(default)]
+    pub directional: Option<RelightDirectionalPatch>,
+    /// Point values to change.
+    #[serde(default)]
+    pub point: Option<RelightPointPatch>,
+    /// Spot values to change.
+    #[serde(default)]
+    pub spot: Option<RelightSpotPatch>,
+    /// Fill values to change.
+    #[serde(default)]
+    pub fill: Option<RelightFillPatch>,
+}
+
+impl Serialize for RelightLightPatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(v) = &self.light_type {
+            map.serialize_entry("type", v)?;
+        }
+        if let Some(v) = &self.softness {
+            map.serialize_entry("softness", v)?;
+        }
+        if let Some(v) = &self.directional {
+            map.serialize_entry("directional", v)?;
+        }
+        if let Some(v) = &self.point {
+            map.serialize_entry("point", v)?;
+        }
+        if let Some(v) = &self.spot {
+            map.serialize_entry("spot", v)?;
+        }
+        if let Some(v) = &self.fill {
+            map.serialize_entry("fill", v)?;
+        }
+        map.end()
+    }
+}
+
 /// A Face Refinement node's `all` to change. Serialising leaves absent fields out (see [`NodePatch`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
@@ -2264,6 +2522,25 @@ serialize_present!(UniformAmountsPatch, hue, saturation, lightness);
 serialize_present!(BlurSoftPatch, radius);
 serialize_present!(BlurMotionPatch, length, angle_deg);
 serialize_present!(BlurZoomPatch, amount, center);
+serialize_present!(RelightDirectionalPatch, azimuth_deg, elevation_deg);
+serialize_present!(RelightPointPatch, position, height, reach);
+serialize_present!(
+    RelightSpotPatch,
+    position,
+    target,
+    height,
+    reach,
+    beam_deg,
+    beam_edge
+);
+serialize_present!(
+    RelightFillPatch,
+    azimuth_deg,
+    elevation_deg,
+    spread,
+    occlusion,
+    radius
+);
 serialize_present!(PrintPatch, paper, exposure_ev, lights);
 serialize_present!(HalationPatch, amount, size);
 serialize_present!(GrainPatch, amount, size, seed);
@@ -2587,6 +2864,9 @@ pub struct NodePatch {
     /// A Blur node's Respect mask edges, on or off.
     #[serde(default)]
     pub respect_mask_edges: Option<bool>,
+    /// A Relight node's light to change.
+    #[serde(default)]
+    pub light: Option<RelightLightPatch>,
     /// A Layer's new blend mode.
     #[serde(default)]
     pub mode: Option<BlendMode>,
@@ -2652,6 +2932,7 @@ impl Serialize for NodePatch {
             soft,
             motion,
             zoom,
+            light,
             respect_mask_edges,
             note,
             summary,

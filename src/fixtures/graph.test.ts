@@ -13,6 +13,7 @@ import {
   newCorrector,
   newFaceRefinement,
   newMixer,
+  newRelight,
   nodeOf,
   outputPatch,
 } from "../state/settingsGraph";
@@ -527,6 +528,85 @@ describe("the Blur node (docs/33 section 5, BL-02)", () => {
     const copy = copiedPatch(rs);
     expect(copy.nodes?.["2"]).toMatchObject({ kind: "blur", type: "soft", respect_mask_edges: true });
     const many: DevelopSettings = { nodes: { items: [...defaultSettings().nodes.items, ...Array.from({ length: MAX_NODES }, (_, i) => newBlur(i + 2, [i, 0]))], links: defaultLinks() } };
+    expect(validateGraph(many)).toBe(GRAPH_TEXT.tooManyNodes);
+  });
+});
+
+describe("the Relight node (docs/36 section 6, RL-04)", () => {
+  const withNode = (): DevelopSettings => {
+    const base = defaultSettings();
+    return {
+      nodes: {
+        items: [...base.nodes.items.slice(0, 2), newRelight(2, [1, 0]), ...base.nodes.items.slice(2)],
+        links: [picture("input", 1), picture(1, 2), picture(2, "output")],
+      },
+    };
+  };
+
+  it("starts as a Directional light from the upper left with the Exposure at +1.0, and has the ports of a corrector", () => {
+    const n = newRelight(2, [1, 0]);
+    expect(n).toMatchObject({ kind: "relight", name: "Relight", bypass: false, trim: { exposure_ev: 1, temperature: 0, tint: 0 } });
+    expect(n.light).toMatchObject({ type: "directional", softness: 20, directional: { azimuth_deg: 315, elevation_deg: 45 } });
+    expect(n.light.point).toEqual({ position: [0.3, 0.3], height: 5, reach: 15 });
+    expect(n.light.spot).toEqual({ position: [0.3, 0.3], target: [0.6, 0.6], height: 25, reach: 60, beam_deg: 50, beam_edge: 40 });
+    expect(n.light.fill).toEqual({ azimuth_deg: 0, elevation_deg: 0, spread: 0, occlusion: 60, radius: 20 });
+    expect(portsOf("relight")).toEqual(portsOf("corrector"));
+    expect(validateGraph(withNode())).toBeNull();
+  });
+
+  it("refuses a field of another kind with the kind's name and accepts its own", () => {
+    const s = withNode();
+    expect(refusalOfPatch(s, { nodes: { "2": { trim: { temperature: 5 }, grade: { contrast: { kind: "manual", value: 3 } }, light: { type: "spot", spot: { target: [0.2, 0.3] } } } } })).toBeNull();
+    expect(refusalOfPatch(s, { nodes: { "2": { soft: { radius: 5 } } } })).toBe("A Relight node has no field called “soft”.");
+    expect(refusalOfPatch(s, { nodes: { "2": { kind: "blur" } } })).toBe("Node 2 is a Relight node, not a Blur node.");
+    expect(refusalOfPatch(s, { nodes: { "1": { light: {} } } })).toBe("A corrector has no field called “light”.");
+  });
+
+  it("adds the node with a patch and merges the light group by group, keeping every type's values", () => {
+    let s = applyPatch(defaultSettings(), { nodes: { "2": { kind: "relight", light: { type: "point", point: { position: [0.7, 0.2] } } } } });
+    expect(nodeOf(s, 2)).toMatchObject({ kind: "relight", trim: { exposure_ev: 1 }, light: { type: "point", point: { position: [0.7, 0.2], height: 5, reach: 15 } } });
+    // A pick is one patch: the position alone, the rest of the group stays.
+    s = applyPatch(s, { nodes: { "2": { light: { type: "spot" } } } });
+    s = applyPatch(s, { nodes: { "2": { light: { spot: { position: [0.8, 0.2] }, softness: 55 } } } });
+    expect(nodeOf(s, 2)).toMatchObject({ light: { type: "spot", softness: 55, point: { position: [0.7, 0.2] }, spot: { position: [0.8, 0.2], target: [0.6, 0.6], reach: 60 } } });
+    s = applyPatch(s, { nodes: { "2": { trim: { temperature: 25 } } } });
+    expect(nodeOf(s, 2)).toMatchObject({ trim: { exposure_ev: 1, temperature: 25 } });
+  });
+
+  it("is held to its ranges as the core holds it", () => {
+    const wild = applyPatch(withNode(), {
+      nodes: {
+        "2": {
+          name: "  ",
+          trim: { exposure_ev: 9 },
+          light: {
+            softness: 140,
+            directional: { azimuth_deg: -45, elevation_deg: 120 },
+            point: { position: [1.5, -0.25], height: 300 },
+            spot: { beam_deg: 5, target: [2, 2] },
+            fill: { azimuth_deg: 725, radius: -3 },
+          },
+        },
+      },
+    });
+    expect(nodeOf(clampSettings(wild), 2)).toMatchObject({
+      name: "Relight",
+      trim: { exposure_ev: 4 },
+      light: {
+        softness: 100,
+        directional: { azimuth_deg: 315, elevation_deg: 90 },
+        point: { position: [1, 0], height: 100 },
+        spot: { beam_deg: 10, target: [1, 1] },
+        fill: { azimuth_deg: 5, radius: 0 },
+      },
+    });
+  });
+
+  it("copies the node whole and counts it toward the 64 nodes", () => {
+    const rs = resolveSettings(1, withNode(), MOCK_ESTIMATES);
+    const copy = copiedPatch(rs);
+    expect(copy.nodes?.["2"]).toMatchObject({ kind: "relight", light: { type: "directional" } });
+    const many: DevelopSettings = { nodes: { items: [...defaultSettings().nodes.items, ...Array.from({ length: MAX_NODES }, (_, i) => newRelight(i + 2, [i, 0]))], links: defaultLinks() } };
     expect(validateGraph(many)).toBe(GRAPH_TEXT.tooManyNodes);
   });
 });

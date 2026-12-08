@@ -380,6 +380,7 @@ export type NodeKind =
   | "face_refinement"
   | "color_uniform"
   | "blur"
+  | "relight"
   | "agent_grade"
   | "parallel"
   | "layer"
@@ -797,6 +798,101 @@ export interface BlurNode {
   note?: string;
 }
 
+/** The light a Relight node casts (`docs/36` section 2.1). */
+export type RelightType = "directional" | "point" | "spot" | "fill";
+
+/** A Relight node's Directional values. */
+export interface RelightDirectional {
+  /** Degrees, [0, 360) as the core stores it. */
+  azimuth_deg: number;
+  /** Degrees, 0 to 90. */
+  elevation_deg: number;
+}
+
+/** A Relight node's Point values. */
+export interface RelightPoint {
+  /** Where the bulb is, `[x, y]` in the photo frame, 0 to 1 each way (so it follows crop and rotation). */
+  position: [number, number];
+  /** Height above the surface, 0 to 100. */
+  height: number;
+  /** How far the light reaches, 0 to 100. */
+  reach: number;
+}
+
+/** A Relight node's Spot values. */
+export interface RelightSpot {
+  /** Where the lamp is, `[x, y]` in the photo frame. */
+  position: [number, number];
+  /** What the lamp points at, `[x, y]` in the photo frame. */
+  target: [number, number];
+  /** Height above the surface, 0 to 100. */
+  height: number;
+  /** How far the light reaches, 0 to 100. */
+  reach: number;
+  /** The beam's width, degrees. */
+  beam_deg: number;
+  /** How soft the beam's edge is, 0 to 100. */
+  beam_edge: number;
+}
+
+/** A Relight node's Fill values. */
+export interface RelightFill {
+  /** Degrees, [0, 360) as the core stores it. */
+  azimuth_deg: number;
+  /** Degrees, 0 to 90. */
+  elevation_deg: number;
+  /** Spread, 0 to 100. */
+  spread: number;
+  /** Occlusion, 0 to 100. */
+  occlusion: number;
+  /** Radius, 0 to 100. */
+  radius: number;
+}
+
+/** A Relight node's `light` group: the type, the softness and every type's values (switching the type finds each where it was). */
+export interface RelightLight {
+  /** The chosen type. */
+  type: RelightType;
+  /** Softness, 0 to 100. */
+  softness: number;
+  directional: RelightDirectional;
+  point: RelightPoint;
+  spot: RelightSpot;
+  fill: RelightFill;
+}
+
+/** A Relight node's `light` group in a patch: a part of a group keeps the rest of it. Pick position and Pick target send one point each. */
+export interface RelightLightPatch {
+  type?: RelightType;
+  softness?: number;
+  directional?: Partial<RelightDirectional>;
+  point?: Partial<RelightPoint>;
+  spot?: Partial<RelightSpot>;
+  fill?: Partial<RelightFill>;
+}
+
+/**
+ * A Relight node: one light cast on the surface the photo shows, with the masks as weights (`docs/36`). Its trim and grade are a
+ * corrector's, but the Exposure trim starts at +1.0 here.
+ */
+export interface RelightNode {
+  /** 2 to 2³¹ − 1; every numbered node shares the numbers. */
+  id: NodeId;
+  /** The card's name, 1 to 32 characters ("Relight"). */
+  name: string;
+  /** A bypassed node passes its picture through. */
+  bypass: boolean;
+  pos: NodePos;
+  /** A corrector's trims, run after the light; the Exposure starts at +1.0. */
+  trim: NodeTrim;
+  /** A corrector's grade, run after the trims; the core leaves it out at the neutral grade, and a left-out one reads so. */
+  grade?: NodeGrade | null;
+  light: RelightLight;
+  masks: MaskSettings;
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing. Left out when there is none. */
+  note?: string;
+}
+
 /** How a Layer blends an input over the ones below it (`docs/25` section 3.3), computed in linear light. */
 export type BlendMode =
   | "normal"
@@ -900,6 +996,7 @@ export type NodeItem =
   | ({ kind: "face_refinement" } & FaceRefinementNode)
   | ({ kind: "color_uniform" } & ColorUniformNode)
   | ({ kind: "blur" } & BlurNode)
+  | ({ kind: "relight" } & RelightNode)
   | ({ kind: "agent_grade" } & AgentGradeNode)
   | ({ kind: "parallel" } & ParallelNode)
   | ({ kind: "layer" } & LayerNode)
@@ -1054,6 +1151,8 @@ export interface NodePatch {
   zoom?: Partial<BlurZoom>;
   /** A Blur node's Respect mask edges. */
   respect_mask_edges?: boolean;
+  /** A Relight node's light; only the parts to change. */
+  light?: RelightLightPatch;
   /** A Layer's blend mode. */
   mode?: BlendMode;
   /** A Layer's opacity, 0 to 1. */

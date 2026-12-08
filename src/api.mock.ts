@@ -186,7 +186,7 @@ import {
   ungroupContainer,
   withoutLook,
 } from "./state/settingsGraph";
-import type { AgentGradeItem, BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem } from "./state/settingsGraph";
+import type { AgentGradeItem, BlurItem, CardItem, ColorUniformItem, CorrectorItem, FaceRefinementItem, FilmItem, InputItem, MixerItem, RelightItem } from "./state/settingsGraph";
 import { bytesToUrl } from "./state/photo";
 import { MOCK_REFERENCE_TEXT, referenceFileOutcome, referenceLabelOf, referencePicture } from "./fixtures/reference";
 
@@ -1003,6 +1003,41 @@ function clampBlur(s: BlurItem): BlurItem {
   };
 }
 
+/**
+ * A Relight node in its ranges (`docs/36` section 6.2): the name trimmed and cut, the trim and grade as a corrector's other than Main (no
+ * Auto), every amount held to 0 to 100, the elevations to 0 to 90, the beam to 10 to 120, the points to 0 to 1, the azimuths read modulo 360
+ * (not reported).
+ */
+function clampRelight(s: RelightItem): RelightItem {
+  const name = s.name.trim().slice(0, 32);
+  const wrap = (v: number): number => ((v % 360) + 360) % 360 || 0;
+  const amount = (v: number): number => clamp(v, 0, 100);
+  const elevation = (v: number): number => clamp(v, 0, 90);
+  const unit = (p: [number, number]): [number, number] => [clamp(p[0], 0, 1), clamp(p[1], 0, 1)];
+  const l = s.light;
+  return {
+    ...s,
+    name: name === "" ? "Relight" : name,
+    trim: { exposure_ev: clamp(s.trim.exposure_ev, -4, 4), temperature: clamp(s.trim.temperature, -100, 100), tint: clamp(s.trim.tint, -100, 100) },
+    ...(s.grade ? { grade: clampGrade(s.grade, false) } : {}),
+    light: {
+      type: l.type,
+      softness: amount(l.softness),
+      directional: { azimuth_deg: wrap(l.directional.azimuth_deg), elevation_deg: elevation(l.directional.elevation_deg) },
+      point: { position: unit(l.point.position), height: amount(l.point.height), reach: amount(l.point.reach) },
+      spot: {
+        position: unit(l.spot.position),
+        target: unit(l.spot.target),
+        height: amount(l.spot.height),
+        reach: amount(l.spot.reach),
+        beam_deg: clamp(l.spot.beam_deg, 10, 120),
+        beam_edge: amount(l.spot.beam_edge),
+      },
+      fill: { azimuth_deg: wrap(l.fill.azimuth_deg), elevation_deg: elevation(l.fill.elevation_deg), spread: amount(l.fill.spread), occlusion: amount(l.fill.occlusion), radius: amount(l.fill.radius) },
+    },
+  };
+}
+
 /** A node of `docs/25` in its ranges: the name trimmed and cut (an empty one reads as the kind's name), a Layer's opacity 0 to 1. */
 /** The notes the mock's agent writes for its inner nodes, by the node's place (`design/agent-grade/`: the drawing's names). */
 const MOCK_INNER = [
@@ -1057,6 +1092,7 @@ export function clampSettings(s: DevelopSettings): DevelopSettings {
     if (item.kind === "corrector") return clampCorrector(item);
     if (item.kind === "color_uniform") return clampColorUniform(item);
     if (item.kind === "blur") return clampBlur(item);
+    if (item.kind === "relight") return clampRelight(item);
     if (item.kind === "agent_grade") return clampAgentGrade(item);
     return clampMixer(item);
   });
@@ -2615,9 +2651,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     };
   }
 
-  /** What a node that is not Main does to a scene in the mock: a Film node, a Colour Uniform node, a Face Refinement node or a Blur node (nothing: the mock draws no blur) or a corrector. */
+  /** What a node that is not Main does to a scene in the mock: a Film node, a Colour Uniform node, a Face Refinement node, a Blur node or a Relight node (nothing: the mock draws no blur and no light yet) or a corrector. */
   function lookOf(item: CardItem): NodeLook | null {
-    return item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item.kind === "face_refinement" || item.kind === "blur" ? null : item;
+    return item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item.kind === "face_refinement" || item.kind === "blur" || item.kind === "relight" ? null : item;
   }
 
   /** The photo's scene through every live Film node (the mock draws their stocks flat). */
@@ -2683,9 +2719,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     while (typeof at === "number" && !seen.has(at)) {
       seen.add(at);
       const item = nodeOf(settings, at);
-      if (!item || (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "color_uniform" && item.kind !== "blur")) break;
-      // A Blur node is passed through: the mock draws no blur, and the nodes before it still count.
-      if (item.kind !== "blur") chain.unshift(item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item);
+      if (!item || (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "color_uniform" && item.kind !== "blur" && item.kind !== "relight")) break;
+      // A Blur or a Relight node is passed through: the mock draws neither, and the nodes before it still count.
+      if (item.kind !== "blur" && item.kind !== "relight") chain.unshift(item.kind === "film" ? filmLook(item) : item.kind === "color_uniform" ? uniformLook(item) : item);
       at = linkInto(settings.nodes.links, { node: at, port: "picture" })?.from.node;
     }
     return chain;

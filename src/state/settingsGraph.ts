@@ -55,8 +55,10 @@ export type FaceRefinementItem = Extract<NodeItem, { kind: "face_refinement" }>;
 export type ColorUniformItem = Extract<NodeItem, { kind: "color_uniform" }>;
 /** A Blur node as an item of the graph (`docs/33`). */
 export type BlurItem = Extract<NodeItem, { kind: "blur" }>;
-/** A node that has a card in the node view and a number: a corrector (Main included), a Film node, a Face Refinement node, a Colour Uniform node, or a Blur node. */
-export type CardItem = CorrectorItem | FilmItem | FaceRefinementItem | ColorUniformItem | BlurItem;
+/** A Relight node as an item of the graph (`docs/36`). */
+export type RelightItem = Extract<NodeItem, { kind: "relight" }>;
+/** A node that has a card in the node view and a number: a corrector (Main included), a Film node, a Face Refinement node, a Colour Uniform node, a Blur node, or a Relight node. */
+export type CardItem = CorrectorItem | FilmItem | FaceRefinementItem | ColorUniformItem | BlurItem | RelightItem;
 /** A Reference Grade container as an item of the graph (`docs/35`). */
 export type AgentGradeItem = Extract<NodeItem, { kind: "agent_grade" }>;
 /** A node of `docs/25` as an item of the graph: a Parallel, a Layer, a Splitter or a Combiner. It has a glyph card and no number. */
@@ -125,7 +127,8 @@ export const isCardItem = (item: NodeItem | undefined): item is CardItem =>
   item?.kind === "film" ||
   item?.kind === "face_refinement" ||
   item?.kind === "color_uniform" ||
-  item?.kind === "blur";
+  item?.kind === "blur" ||
+  item?.kind === "relight";
 
 /**
  * The mask rows of a node, whatever its kind: every node that has a card has them (the same kinds as {@link isCardItem}, as the core's `masks_of`).
@@ -168,7 +171,7 @@ export function mainGradeOf(settings: DevelopSettings): NodeGrade {
 export function gradeOf(settings: DevelopSettings, id: number): NodeGrade {
   const node = nodeOf(settings, id);
   // A Colour Uniform node has the corrector's grade too (`docs/32` §12a.3); the core leaves it out at the neutral grade.
-  if (node?.kind === "color_uniform") return node.grade ?? neutralGrade();
+  if (node?.kind === "color_uniform" || node?.kind === "relight") return node.grade ?? neutralGrade();
   return node?.kind === "corrector" ? node.grade : mainOf(settings).grade;
 }
 
@@ -268,6 +271,8 @@ export type FaceRefinementPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "s
 export type ColorUniformPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "target" | "compress" | "trim" | "grade" | "masks">;
 /** The fields of a Blur node a patch may set (`docs/33` section 5.3). */
 export type BlurPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "type" | "soft" | "lens" | "motion" | "zoom" | "respect_mask_edges" | "masks">;
+/** The fields of a Relight node a patch may set (`docs/36` section 6). */
+export type RelightPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "trim" | "grade" | "light" | "masks">;
 /** The fields of a Film node a patch may set. */
 export type FilmPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "film" | "print" | "halation" | "grain" | "strength" | "masks">;
 
@@ -510,6 +515,30 @@ export function newBlur(id: number, pos: NodePos, name = BLUR_NAME): BlurItem {
   };
 }
 
+/** The name a new Relight node has (`docs/36` section 4). */
+export const RELIGHT_NAME = "Relight";
+
+/** A new Relight node (`docs/36` sections 2.2 and 6.1): a Directional light from the top left, Exposure +1.0, every type's values at their defaults, no masks. */
+export function newRelight(id: number, pos: NodePos, name = RELIGHT_NAME): RelightItem {
+  return {
+    kind: "relight",
+    id,
+    name,
+    bypass: false,
+    pos,
+    trim: { exposure_ev: 1, temperature: 0, tint: 0 },
+    light: {
+      type: "directional",
+      softness: 20,
+      directional: { azimuth_deg: 315, elevation_deg: 45 },
+      point: { position: [0.3, 0.3], height: 5, reach: 15 },
+      spot: { position: [0.3, 0.3], target: [0.6, 0.6], height: 25, reach: 60, beam_deg: 50, beam_edge: 40 },
+      fill: { azimuth_deg: 0, elevation_deg: 0, spread: 0, occlusion: 60, radius: 20 },
+    },
+    masks: { invert: false, items: [] },
+  };
+}
+
 /** The name a new Face Refinement node has. */
 export const FACE_REFINEMENT_NAME = "Face Refinement";
 
@@ -717,7 +746,7 @@ function applyGrade(grade: NodeGrade, patch: GradePatch): NodeGrade {
 
 /** A node with a node patch applied: whole fields replace, `rolloff`, `decode`, `lens`, `trim`, `grade` and `masks` merge their parts. */
 function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
-  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, graph, ...fields } = patch;
+  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, light, graph, ...fields } = patch;
   const next: Record<string, unknown> = { ...item };
   for (const [key, value] of Object.entries(fields)) if (value !== undefined) next[key] = value;
   if (item.kind === "input") {
@@ -758,6 +787,23 @@ function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
     if (grade) next.grade = applyGrade(item.grade ?? neutralGrade(), grade);
     if (masks) next.masks = applyMasks(item.masks, masks);
   }
+  if (item.kind === "relight") {
+    // `light` merges the parts it names, group by group, as the core does (`docs/36` section 6.2); the trim and grade are a corrector's, and a node that is not Main reads Auto as a manual 0.
+    if (light) {
+      const { directional, point, spot, fill, ...own } = light;
+      next.light = {
+        ...item.light,
+        ...own,
+        ...(directional ? { directional: { ...item.light.directional, ...directional } } : {}),
+        ...(point ? { point: { ...item.light.point, ...point } } : {}),
+        ...(spot ? { spot: { ...item.light.spot, ...spot } } : {}),
+        ...(fill ? { fill: { ...item.light.fill, ...fill } } : {}),
+      };
+    }
+    if (trim) next.trim = { ...item.trim, ...trim };
+    if (grade) next.grade = applyGrade(item.grade ?? neutralGrade(), grade);
+    if (masks) next.masks = applyMasks(item.masks, masks);
+  }
   if (item.kind === "agent_grade") {
     // The inner graph is patched by a patch of its own; empty text and the default graph are left out, as the core writes them.
     if (graph) {
@@ -787,6 +833,7 @@ function addedNode(id: NodeId, patch: NodePatch, correctors: number): NodeItem {
   if (patch.kind === "film") return applyNode(newFilm(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "face_refinement") return applyNode(newFaceRefinement(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "blur") return applyNode(newBlur(typeof id === "number" ? id : MAIN_ID, pos), patch);
+  if (patch.kind === "relight") return applyNode(newRelight(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "agent_grade") return applyNode(newAgentGrade(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "color_uniform") return applyNode(newColorUniform(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "parallel" || patch.kind === "layer" || patch.kind === "splitter" || patch.kind === "combiner") {

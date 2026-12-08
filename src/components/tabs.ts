@@ -98,6 +98,8 @@ export const NODE_TABS: Readonly<Record<PanelKind, readonly TabId[]>> = {
   face_refinement: ["face", "mask"],
   color_uniform: ["compress", "light", "color", "curve", "mask"],
   blur: ["blur", "mask"],
+  // The Relight panel is RL-15: until then a Relight node shows the corrector's tabs for its trim and grade.
+  relight: ["light", "color", "curve", "mask"],
   agent_grade: ["grade", "rounds", "nodes"],
   output: ["look", "detail"],
   parallel: ["inputs"],
@@ -119,6 +121,7 @@ export const FIRST_NODE_TAB: Readonly<Record<PanelKind, TabId>> = {
   face_refinement: "face",
   color_uniform: "compress",
   blur: "blur",
+  relight: "light",
   agent_grade: "grade",
 };
 
