@@ -14,7 +14,7 @@
   --tab-ink: var(--brand-ink);
 }
 [data-tab="look"] { --tab: var(--tab-look); --tab-ink: var(--tab-look-ink); }
-[data-tab="light"] { --tab: var(--tab-light); --tab-ink: var(--tab-light-ink); }
+[data-tab="light"], [data-tab="relight"] { --tab: var(--tab-light); --tab-ink: var(--tab-light-ink); }
 [data-tab="color"], [data-tab="compress"] { --tab: var(--tab-colour); --tab-ink: var(--tab-colour-ink); }
 [data-tab="detail"], [data-tab="blur"] { --tab: var(--tab-detail); --tab-ink: var(--tab-detail-ink); }
 [data-tab="curve"] { --tab: var(--tab-curve); --tab-ink: var(--tab-curve-ink); }
@@ -467,3 +467,26 @@ p.ym-blur__line { margin: 6px 0 4px; }
 .ym-blur__edges { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0 8px; }
 .ym-blur__edges-text { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .ym-blur__edges-name { font-size: 0.8125rem; font-weight: 800; opacity: 1; }
+
+/* ---- Relight (docs/36 §2; design/relight) ---------------------------------------------------- */
+.ym-relight__type { padding: 4px 0 10px; }
+.ym-relight__line { font-size: 0.75rem; opacity: 0.7; }
+p.ym-relight__line { margin: 6px 0 4px; }
+.ym-relight-tip { display: block; }
+.ym-relight-tip--inline { display: inline-block; flex: none; }
+.ym-relight__ballrow { display: flex; align-items: center; gap: 16px; padding: 4px 0 12px; }
+.ym-relight__ballnote { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
+.ym-relight__ballname { font-size: 0.9375rem; font-weight: 800; }
+.ym-relight__ball { position: relative; flex: none; border-radius: 50%; touch-action: none; cursor: grab; outline: none; }
+.ym-relight__ball:active { cursor: grabbing; }
+.ym-relight__ball:focus-visible { box-shadow: 0 0 0 3px var(--ring); }
+.ym-relight__ball[data-disabled] { opacity: 0.5; cursor: default; }
+.ym-relight__sphere { position: absolute; inset: 0; border-radius: 50%; }
+.ym-relight__rim { position: absolute; inset: 8px; border-radius: 50%; border: 1px dashed rgb(255 255 255 / 0.22); pointer-events: none; }
+.ym-relight__centre { position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%; background: rgb(255 255 255 / 0.4); pointer-events: none; }
+.ym-relight__puck { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; border: 2px solid #fff; background: var(--tab-look, #ffc61a); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55); pointer-events: none; }
+.ym-relight__pick { display: flex; align-items: center; gap: 12px; padding: 6px 0 4px; }
+.ym-relight__pick-line { flex: 1; min-width: 0; }
+.ym-relight__what { margin: 8px 0 6px; }
+.ym-relight__note { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; }
+.ym-relight__note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }

@@ -28,6 +28,7 @@ import { FaceTab } from "./FaceTab";
 import { FilmCard, GrainTab, HalationTab, PrintTab } from "./FilmTabs";
 import { MaskTab } from "./MaskTab";
 import { BlurTab } from "./BlurTab";
+import { RelightTab } from "./RelightTab";
 import { UniformTab } from "./UniformTab";
 import { ChannelsTab, LayerBlendTab, ParallelInputsTab } from "./MixerTabs";
 import type { NodeGraphActions } from "./useNodeGraph";
@@ -81,6 +82,8 @@ export function CorrectorLightTab({ store, photo, rs, node }: CorrectorTabProps)
   const main = node === MAIN_ID;
   const values = resolvedCorrector(rs.values, node);
   if (!values) return null;
+  // The Exposure trim of a Relight node starts at +1.0 EV, and Reset puts it back there (`docs/36` §2.7, §2.8).
+  const start = nodeOf(rs.settings, node)?.kind === "relight" ? 1 : 0;
   return (
     <>
       <LightHistogram store={store} photo={photo} at={main ? undefined : node} />
@@ -91,7 +94,7 @@ export function CorrectorLightTab({ store, photo, rs, node }: CorrectorTabProps)
             size="card"
             onClick={() =>
               void store.update(
-                patchOf(node, { trim: { exposure_ev: 0 }, grade: { contrast: main ? AUTO : { kind: "manual", value: 0 }, brightness: 0 } }),
+                patchOf(node, { trim: { exposure_ev: start }, grade: { contrast: main ? AUTO : { kind: "manual", value: 0 }, brightness: 0 } }),
                 true,
                 rs.photo_id,
               )
@@ -105,7 +108,7 @@ export function CorrectorLightTab({ store, photo, rs, node }: CorrectorTabProps)
           min={-4}
           max={4}
           step={0.01}
-          defaultValue={0}
+          defaultValue={start}
           format={formats.ev}
           onChange={(exposure_ev, final) => void store.update(patchOf(node, { trim: { exposure_ev } }), final, rs.photo_id)}
         />
@@ -268,6 +271,21 @@ export function NodeTab({ store, photo, rs, node, tab, pickingWhite, onPickWhite
         return <CorrectorCurveTab store={store} photo={photo} rs={rs} node={node} />;
       default:
         return <UniformTab store={store} rs={rs} node={node} item={item} picking={pickingUniform} onPick={onPickUniform ?? (() => undefined)} />;
+    }
+  }
+  if (item?.kind === "relight" && typeof node === "number") {
+    // Relight is the node's own; Light, Colour and Curve are a corrector's tabs on this node's trim and grade, and Mask is a corrector's (`docs/36` §2.8).
+    switch (tab) {
+      case "mask":
+        return <MaskTab store={store} rs={rs} node={node} pickingRange={pickingRange} onPickRange={onPickRange} pickingDepth={pickingDepth} onPickDepth={onPickDepth} />;
+      case "light":
+        return <CorrectorLightTab store={store} photo={photo} rs={rs} node={node} />;
+      case "color":
+        return <CorrectorColourTab store={store} photo={photo} rs={rs} node={node} pickingColor={pickingColor} onPickColor={onPickColor} />;
+      case "curve":
+        return <CorrectorCurveTab store={store} photo={photo} rs={rs} node={node} />;
+      default:
+        return <RelightTab store={store} rs={rs} node={node} item={item} />;
     }
   }
   if (item?.kind === "blur") {

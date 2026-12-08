@@ -5,7 +5,7 @@ import type { TabId } from "../../components";
 import { Spinner } from "@/components/glass/spinner";
 import { Button } from "../../components";
 import { useAppState } from "../../state/context";
-import { cardStates } from "../../state/graphOps";
+import { cardStates, relightLine } from "../../state/graphOps";
 import { GRADING_TEXT } from "../../state/gradeState";
 import { isReady } from "../../state/photo";
 import { nodeOf } from "../../state/settingsGraph";
@@ -74,6 +74,8 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
   const faces = useFaces(store, photo?.id ?? null, item?.kind === "face_refinement");
   // Esc in a Reference Grade's panel, or in the panel of a node inside it while it grades, cancels the grade (`docs/35` §5.6); the screen does not leave the node view on it.
   const running = useAppState((s) => (photo && typeof node === "number" ? s.gradeRuns[photo.id]?.[node]?.kind === "grading" : false));
+  // A Relight node's head says what its surface is doing (`docs/36` §2.8).
+  const surface = useAppState((s) => (photo && typeof node === "number" ? s.surfaces[photo.id]?.[node] : undefined));
   if (!photo || !rs || !item || !isReady(photo)) {
     return (
       <aside aria-label="Tools" className="ym-tools" data-node-panel hidden={hidden || undefined}>
@@ -138,7 +140,7 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
         noting={graph.noting === node}
         onStartNote={() => graph.startNote(node)}
         onNote={(text) => graph.finishNote(node, text)}
-        line={item.kind === "face_refinement" ? facesLine(faces) : undefined}
+        line={item.kind === "face_refinement" ? facesLine(faces) : item.kind === "relight" ? relightLine(item.bypass, cardStates(settings).get(item.id as number)?.live === false, item.light.type, surface?.phase) : undefined}
         more={more}
       />
       {readOnly ? (
