@@ -337,11 +337,26 @@ impl Graph {
         })
     }
 
-    /// Whether the graph has a Relight node that does something and that the Output reads (`live_relight_nodes`): the device
-    /// refuses the plan until RL-08 gives it a kernel, and the frames and exports are the CPU's.
+    /// Whether the graph has a Relight node that does something and that the Output reads (`live_relight_nodes`).
     fn relight_live(&self) -> bool {
         !ym_core::pipeline::live_relight_nodes(&self.settings, ym_color::plan::Stop::Output)
             .is_empty()
+    }
+
+    /// Whether a live Relight node of the graph has a type the device does not run yet (Directional runs since RL-08; Point, Spot
+    /// and Fill follow with RL-09, RL-10 and RL-27): the plan is refused and the frame is the CPU's.
+    fn relight_refused(&self) -> bool {
+        let live =
+            ym_core::pipeline::live_relight_nodes(&self.settings, ym_color::plan::Stop::Output);
+        self.json["nodes"]["items"].as_array().is_some_and(|items| {
+            items.iter().any(|n| {
+                n["kind"] == "relight"
+                    && n["id"]
+                        .as_u64()
+                        .is_some_and(|id| live.contains(&(id as u32)))
+                    && n["light"]["type"] != "directional"
+            })
+        })
     }
 
     /// Whether the graph has a Colour Uniform node that is not bypassed and does something (a target and an amount): the
@@ -1219,11 +1234,12 @@ fn graphs() -> Vec<Graph> {
 }
 
 /// The graphs the device makes: `graphs()` without the plans the device refuses (a live Blur node of a type with no device kernel
-/// yet; a Soft node runs on the device since BL-06, so these sweeps hold it).
+/// yet; a Soft node runs on the device since BL-06, so these sweeps hold it; a live Relight node of a type with no kernel yet,
+/// Directional runs since RL-08).
 fn device_graphs() -> Vec<Graph> {
     graphs()
         .into_iter()
-        .filter(|g| !g.blur_refused() && !g.relight_live())
+        .filter(|g| !g.blur_refused() && !g.relight_refused())
         .collect()
 }
 
@@ -3450,7 +3466,7 @@ fn blur_graphs_are_refused_by_the_device_or_run_on_it_and_match_the_cpu() {
     let cpu = renderer(None, 256);
     let live: Vec<Graph> = blur_graphs()
         .into_iter()
-        .filter(|g| g.blur_live() && !g.relight_live())
+        .filter(|g| g.blur_live() && !g.relight_refused())
         .collect();
     assert!(!live.is_empty());
     let mut problems: Vec<String> = Vec::new();
