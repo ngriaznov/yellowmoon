@@ -301,6 +301,7 @@ fn run_gate(adobe: &Adobe, a: GateArgs) -> Result<ExitCode> {
             body: None,
             cfa: None,
             bits: None,
+            env: Default::default(),
         })
         .collect();
     let all: Vec<&golden::manifest::Entry> = if ad_hoc.is_empty() {

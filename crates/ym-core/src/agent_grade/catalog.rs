@@ -444,8 +444,7 @@ fn pruned(schema: &Value, a: &Availability) -> Result<Value, CatalogueError> {
         .and_then(Value::as_array_mut)
         .ok_or(CatalogueError::Schema("nodes.items options"))?;
     nodes.retain(|o| {
-        kind_of(&snapshot, o)
-            .is_none_or(|k| a.has_node_kind(&k) && !NOT_OFFERED.contains(&k.as_str()))
+        kind_of(&snapshot, o).is_none_or(|k| a.has_node_kind(&k) && !is_not_offered(&k))
     });
     let masks = defs
         .get_mut("mask")
@@ -460,6 +459,13 @@ fn pruned(schema: &Value, a: &Availability) -> Result<Value, CatalogueError> {
 /// node"): Relight changes how a face is lit, which the agent must not do until the owner has seen the node on real photos
 /// (RL-H3). Taking it out is one line, here.
 const NOT_OFFERED: [&str; 1] = ["relight"];
+
+/// Whether the agent is not given a node kind whatever the machine can make (its wire name, `relight`). The catalogue leaves the
+/// kind out and the service refuses an answer that has it (`docs/36` section 6.6).
+#[must_use]
+pub fn is_not_offered(kind: &str) -> bool {
+    NOT_OFFERED.contains(&kind)
+}
 
 fn film_default(defs: &Defs, field: &str) -> Option<String> {
     defs.get("film_node")?

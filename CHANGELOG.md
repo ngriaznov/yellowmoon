@@ -9,6 +9,24 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- **A Relight node.** **Add node › Relight** adds one light to your photo, or takes light away, and lights each part of the photo by the way it faces: a face turned toward the light is lit, the far side of a nose is not. The pipeline version is 0.19.0 (0.2.8 had 0.18.1): a photo without a Relight node comes out with the same pixels as before, and settings files, presets and albums are read and written as before.
+  - **Four kinds of light.** **Directional** comes from a direction (a ball shows it; drag the ball, or use the arrow keys). **Point** comes from a place in the picture. **Spot** is a beam, with its own place, target, angle and soft edge. **Fill** is a soft light from a whole side, like daylight from a window or the sky; **Occlusion** keeps corners and creases darker, and **Radius** says how far it looks.
+  - **The light map, made from the photo's surfaces.** The first time you add a light, Yellowmoon works out which way each part of the photo faces and how far away it is, with a small model that comes with the app (MoGe-2 ViT-S normal, MIT licence). The panel says "Finding surfaces…" while it works, and "Can't be made" with **Try again** if it cannot. This is made once for each photo, in the background, and it is never saved: not in a preset, an album or a settings file.
+  - **The Light, Colour and Curve tabs grade through the light.** **Exposure** is the strength of the light (a new node starts at +1.0 EV, and a negative value darkens), **Temperature** and **Tint** are its colour, and the Colour and Curve tabs change only the parts the light reaches. The Mask tab limits where it can fall, as on a corrector.
+  - **Handles and Pick position.** Drag a Point or a Spot on the photo, or press **Pick position** (or **Pick target** for a Spot) and click where it should be. **Esc** ends a pick.
+  - **Show surface map and Show light.** The first shows which way each part of the photo faces; the second shows where the light lands, with Fill's occlusion in. Neither is in an export.
+- The node also works with `ym` (`"kind": "relight"` in a settings file, see `docs/10`), and `ym` and the app write the same files.
+
+### Known limits
+
+- No cast shadows and no highlights from shiny surfaces: a light makes a surface brighter or darker by the way it faces, and an object does not shade the ground behind it. Fill's Occlusion darkens corners and creases only.
+- The sky is not lit.
+- Auto and Reference Grade do not use the Relight node yet.
+- The surface is an estimate from one photo. Hair, glasses, glass, mirrors and thin things can be wrong, and the light then follows the mistake.
+- Finding the surfaces takes several seconds the first time you add a light to a photo. The speed of the node on a Mac has not been measured yet.
+
 ### Fixed
 
 - **Updated the JSON library (`serde_json` 1.0.157) for two security advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650).** One is about reading a raw JSON value from a map, which Yellowmoon does not do; the other is about a stack overflow on deeply nested input. Nothing changes in how Yellowmoon works.
