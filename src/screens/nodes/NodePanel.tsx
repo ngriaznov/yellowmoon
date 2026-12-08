@@ -46,6 +46,9 @@ export interface NodePanelProps {
   /** Pick centre of a Zoom blur (`docs/33` §2.2) is on, and turns it on or off. */
   pickingCentre?: boolean;
   onPickCentre?: (on: boolean) => void;
+  /** Which of Pick position and Pick target of a Point or Spot light is on (`docs/36` §2.4), and turns one on or off (null). */
+  pickingLight?: "position" | "target" | null;
+  onPickLight?: (mode: "position" | "target" | null) => void;
   /** The row at the foot: Copy settings and Paste, which act on the whole photo here too. */
   foot: ReactNode;
   /** Full screen: the panel is not shown. */
@@ -68,7 +71,7 @@ export interface NodePanelProps {
  * · Curve · Mask, the Output Look · Detail), the cards of the tab (`NodeTab`) and the foot row. There is no title block, no Automatic
  * card and no Tone card here, and no notice of what the simple view cannot show. Every control writes the selected node.
  */
-export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth = false, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, foot, hidden, scope = null, readOnly = false, onCancelGrade, onShowNodes, onUngroup }: NodePanelProps) {
+export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWhite, onPickWhite, pickingColor, onPickColor, pickingRange, onPickRange, pickingDepth = false, onPickDepth, pickingUniform = false, onPickUniform, pickingCentre = false, onPickCentre, pickingLight = null, onPickLight, foot, hidden, scope = null, readOnly = false, onCancelGrade, onShowNodes, onUngroup }: NodePanelProps) {
   const item = rs ? nodeOf(rs.settings, node) : undefined;
   // A Face Refinement node's head says how many faces there are (`face_state`); the panel asks the core when it opens.
   const faces = useFaces(store, photo?.id ?? null, item?.kind === "face_refinement");
@@ -188,6 +191,8 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
           onPickUniform={onPickUniform}
           pickingCentre={pickingCentre}
           onPickCentre={onPickCentre}
+          pickingLight={pickingLight}
+          onPickLight={onPickLight}
           graph={graph}
         />
         )}

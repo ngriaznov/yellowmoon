@@ -267,12 +267,12 @@ describe("the Relight tab", () => {
     ).toBeNull();
   });
 
-  it("has Point's rows with Pick position off until the handles arrive, Height 5, Reach 15 and Softness", async () => {
+  it("has Point's rows with Pick position (off to start), Height 5, Reach 15 and Softness", async () => {
     await setup(WITH_RELIGHT({ light: { type: "point" } }));
     const light = card("Light");
     expect(
       within(light).getByRole("button", { name: "Pick position" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toHaveAttribute("aria-pressed", "false");
     expect(
       within(light).getByText(RELIGHT_TEXT.positionStart),
     ).toBeInTheDocument();
@@ -290,10 +290,10 @@ describe("the Relight tab", () => {
     const light = card("Light");
     expect(
       within(light).getByRole("button", { name: "Pick position" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toHaveAttribute("aria-pressed", "false");
     expect(
       within(light).getByRole("button", { name: "Pick target" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toHaveAttribute("aria-pressed", "false");
     expect(
       within(light).getByText(RELIGHT_TEXT.targetStart),
     ).toBeInTheDocument();
@@ -624,5 +624,212 @@ describe("the View card (docs/36 §15)", () => {
     await h!.user.keyboard("{Escape}");
     await waitFor(() => expect(lastView(sent)).toBeNull());
     expect(h!.store.getState().relightView).toBeNull();
+  });
+});
+
+describe("the light's handles on the photo (RL-16)", () => {
+  /** The photo cell, 600 x 400, and the mock told so: its own mapping answers for it. */
+  async function placeCell(): Promise<void> {
+    const cell = document.querySelector<HTMLElement>("[data-viewport]")!;
+    mockRect(cell, { left: 0, top: 0, width: 600, height: 400 });
+    await h!.api.viewportSetRect({ x: 0, y: 0, width: 600, height: 400, scale: 1 });
+    await act(async () => {
+      fireEvent(window, new Event("resize"));
+    });
+  }
+  const layer = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>("[data-light-handles]");
+  const source = (): HTMLElement =>
+    screen.getByRole("button", { name: /^Light position/ });
+  const aim = (): HTMLElement =>
+    screen.getByRole("button", { name: /^Light target/ });
+  const pickButton = (name: string): HTMLElement =>
+    within(card("Light")).getByRole("button", { name });
+  const catcher = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>("[data-light-catch]");
+
+  it("shows the source with its Reach ring for a Point, and no target; a Spot adds the target, the line and the beam's outline; Directional and Fill have none", async () => {
+    await setup(WITH_RELIGHT({ light: { type: "point", point: { position: [0.25, 0.5], reach: 15 } } }));
+    await placeCell();
+    await waitFor(() => expect(layer()).not.toBeNull());
+    await waitFor(() => expect(parseFloat(source().style.left)).toBeCloseTo(150, 3));
+    expect(parseFloat(source().style.top)).toBeCloseTo(200, 3);
+    expect(screen.queryByRole("button", { name: /^Light target/ })).toBeNull();
+    // Reach 15 is 0.3 long edges, and a long edge of this photo is 600 px.
+    await waitFor(() => expect(layer()!.querySelector("[data-light-reach]")).not.toBeNull());
+    expect(parseFloat(layer()!.querySelector("[data-light-reach]")!.getAttribute("r")!)).toBeCloseTo(180, 3);
+    expect(layer()!.querySelector("[data-light-cone]")).toBeNull();
+    await h!.user.click(within(card("Light")).getByRole("radio", { name: "Spot" }));
+    await waitFor(() => expect(aim()).toBeInTheDocument());
+    await waitFor(() => expect(layer()!.querySelector("[data-light-cone]")).not.toBeNull());
+    expect(layer()!.querySelector("line")).not.toBeNull();
+    // The Spot's own values: position (0.3, 0.3), target (0.6, 0.6), Height 25, beam 50°; Reach 60 is 1.2 long edges.
+    await waitFor(() => expect(parseFloat(source().style.left)).toBeCloseTo(180, 3));
+    expect(parseFloat(aim().style.left)).toBeCloseTo(360, 3);
+    expect(parseFloat(aim().style.top)).toBeCloseTo(240, 3);
+    const lateral = Math.hypot(180, 120) / 600;
+    const cone = Math.hypot(lateral, 0.25) * Math.tan((25 * Math.PI) / 180) * 600;
+    expect(parseFloat(layer()!.querySelector("[data-light-cone]")!.getAttribute("r")!)).toBeCloseTo(cone, 2);
+    await h!.user.click(within(card("Light")).getByRole("radio", { name: "Fill" }));
+    await waitFor(() => expect(layer()).toBeNull());
+    await h!.user.click(within(card("Light")).getByRole("radio", { name: "Directional" }));
+    expect(layer()).toBeNull();
+  });
+
+  it("is on the Relight tab only", async () => {
+    await setup(WITH_RELIGHT({ light: { type: "point" } }));
+    await placeCell();
+    await waitFor(() => expect(layer()).not.toBeNull());
+    await h!.user.click(within(tools()).getByRole("tab", { name: /^Mask/ }));
+    await waitFor(() => expect(layer()).toBeNull());
+    await h!.user.click(within(tools()).getByRole("tab", { name: /^Relight/ }));
+    await waitFor(() => expect(layer()).not.toBeNull());
+  });
+
+  it("a drag of the source writes the position where the pointer is, a patch per move, and is one undo step", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "point" } }));
+    await placeCell();
+    await waitFor(() => expect(source()).toBeInTheDocument());
+    spy.mockClear();
+    fireEvent.pointerDown(source(), { clientX: 180, clientY: 120, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 360, clientY: 240, pointerId: 1 });
+    await waitFor(() => expect(node().light.point.position).toEqual([0.6, 0.6]));
+    fireEvent.pointerMove(window, { clientX: 420, clientY: 300, pointerId: 1 });
+    await waitFor(() => expect(node().light.point.position).toEqual([0.7, 0.75]));
+    fireEvent.pointerUp(window, { clientX: 420, clientY: 300, pointerId: 1 });
+    await waitFor(() => expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { point: { position: [0.7, 0.75] } } }));
+    await waitFor(() => expect(h!.store.getState().canUndo).toBe(true));
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().light.point.position).toEqual([0.3, 0.3]));
+    expect(h!.store.getState().canUndo).toBe(false);
+  });
+
+  it("a drag of the target writes the target and leaves the position", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "spot" } }));
+    await placeCell();
+    await waitFor(() => expect(aim()).toBeInTheDocument());
+    spy.mockClear();
+    fireEvent.pointerDown(aim(), { clientX: 360, clientY: 240, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 450, clientY: 100, pointerId: 1 });
+    await waitFor(() => expect(node().light.spot.target).toEqual([0.75, 0.25]));
+    fireEvent.pointerUp(window, { clientX: 450, clientY: 100, pointerId: 1 });
+    await waitFor(() => expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { spot: { target: [0.75, 0.25] } } }));
+    expect(node().light.spot.position).toEqual([0.3, 0.3]);
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().light.spot.target).toEqual([0.6, 0.6]));
+  });
+
+  it("the arrow keys nudge the focused handle 1 px, Shift 10 px, each one undo step", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "spot" } }));
+    await placeCell();
+    await waitFor(() => expect(aim()).toBeInTheDocument());
+    act(() => source().focus());
+    spy.mockClear();
+    await h!.user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(node().light.spot.position).toEqual([0.3017, 0.3]));
+    await h!.user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await waitFor(() => expect(node().light.spot.position).toEqual([0.3017, 0.325]));
+    expect(patches(spy)).toHaveLength(2);
+    act(() => aim().focus());
+    await h!.user.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(node().light.spot.target).toEqual([0.5983, 0.6]));
+    expect(node().light.spot.position).toEqual([0.3017, 0.325]);
+  });
+
+  it("Pick position is a toggle: on, a click on the photo sets the position as one patch and ends the pick; one undo and Reset put it back", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "point" } }));
+    await placeCell();
+    await h!.user.click(pickButton("Pick position"));
+    expect(pickButton("Pick position")).toHaveAttribute("aria-pressed", "true");
+    expect(within(card("Light")).getByText(RELIGHT_TEXT.picking)).toBeInTheDocument();
+    const catch_ = await waitFor(() => {
+      expect(catcher()).not.toBeNull();
+      return catcher()!;
+    });
+    mockRect(catch_.parentElement!, { left: 0, top: 0, width: 600, height: 400 });
+    spy.mockClear();
+    fireEvent.click(catch_, { clientX: 450, clientY: 100 });
+    await waitFor(() => expect(node().light.point.position).toEqual([0.75, 0.25]));
+    expect(patches(spy)).toHaveLength(1);
+    expect(patches(spy)[0]!.nodes!["2"]).toEqual({ light: { point: { position: [0.75, 0.25] } } });
+    await waitFor(() => expect(pickButton("Pick position")).toHaveAttribute("aria-pressed", "false"));
+    expect(catcher()).toBeNull();
+    expect(within(card("Light")).getByText(RELIGHT_TEXT.moved)).toBeInTheDocument();
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().light.point.position).toEqual([0.3, 0.3]));
+    // Reset sets the default as one patch.
+    act(() => void h!.store.update({ nodes: { "2": { light: { point: { position: [0.9, 0.9] } } } } } as SettingsPatch, true));
+    await waitFor(() => expect(node().light.point.position).toEqual([0.9, 0.9]));
+    spy.mockClear();
+    await h!.user.click(within(card("Light")).getByRole("button", { name: RELIGHT_TEXT.resetPosition }));
+    await waitFor(() => expect(node().light.point.position).toEqual([0.3, 0.3]));
+    expect(patches(spy)).toHaveLength(1);
+  });
+
+  it("Pick target sets a Spot's target, and the two picks exclude each other", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "spot" } }));
+    await placeCell();
+    await h!.user.click(pickButton("Pick position"));
+    await h!.user.click(pickButton("Pick target"));
+    expect(pickButton("Pick position")).toHaveAttribute("aria-pressed", "false");
+    expect(pickButton("Pick target")).toHaveAttribute("aria-pressed", "true");
+    const catch_ = await waitFor(() => {
+      expect(catcher()).not.toBeNull();
+      return catcher()!;
+    });
+    mockRect(catch_.parentElement!, { left: 0, top: 0, width: 600, height: 400 });
+    spy.mockClear();
+    fireEvent.click(catch_, { clientX: 150, clientY: 300 });
+    await waitFor(() => expect(node().light.spot.target).toEqual([0.25, 0.75]));
+    expect(patches(spy)).toHaveLength(1);
+    expect(patches(spy)[0]!.nodes!["2"]).toEqual({ light: { spot: { target: [0.25, 0.75] } } });
+    expect(node().light.spot.position).toEqual([0.3, 0.3]);
+    await waitFor(() => expect(pickButton("Pick target")).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("Esc ends a pick and changes nothing; so do the toggle and a change of type", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "spot" } }));
+    await placeCell();
+    spy.mockClear();
+    await h!.user.click(pickButton("Pick position"));
+    await waitFor(() => expect(catcher()).not.toBeNull());
+    await h!.user.keyboard("{Escape}");
+    await waitFor(() => expect(pickButton("Pick position")).toHaveAttribute("aria-pressed", "false"));
+    expect(catcher()).toBeNull();
+    await h!.user.click(pickButton("Pick target"));
+    await h!.user.click(pickButton("Pick target"));
+    expect(pickButton("Pick target")).toHaveAttribute("aria-pressed", "false");
+    await h!.user.click(pickButton("Pick target"));
+    await h!.user.click(within(card("Light")).getByRole("radio", { name: "Point" }));
+    await waitFor(() => expect(catcher()).toBeNull());
+    expect(patches(spy).filter((p) => (p.nodes?.["2"] as { light?: { spot?: unknown; point?: unknown } } | undefined)?.light?.spot)).toHaveLength(0);
+    expect(node().light.spot.target).toEqual([0.6, 0.6]);
+  });
+
+  it("a click on the paper around the photo sets nothing and the pick stays on", async () => {
+    await setup(WITH_RELIGHT({ light: { type: "point" } }));
+    const cell = document.querySelector<HTMLElement>("[data-viewport]")!;
+    mockRect(cell, { left: 0, top: 0, width: 300, height: 400 });
+    await h!.api.viewportSetRect({ x: 0, y: 0, width: 300, height: 400, scale: 1 });
+    await act(async () => {
+      fireEvent(window, new Event("resize"));
+    });
+    await h!.user.click(pickButton("Pick position"));
+    const catch_ = await waitFor(() => {
+      expect(catcher()).not.toBeNull();
+      return catcher()!;
+    });
+    mockRect(catch_.parentElement!, { left: 0, top: 0, width: 300, height: 400 });
+    fireEvent.click(catch_, { clientX: 150, clientY: 5 });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(node().light.point.position).toEqual([0.3, 0.3]);
+    expect(pickButton("Pick position")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Spot's Pick target is not on for a Point", async () => {
+    await setup(WITH_RELIGHT({ light: { type: "point" } }));
+    expect(within(card("Light")).queryByRole("button", { name: "Pick target" })).toBeNull();
   });
 });

@@ -31,10 +31,9 @@ export const RELIGHT_TEXT = {
   ballHint:
     "Drag the dot, or use the sliders. Arrow keys move it 1°, with Shift 10°.",
   ballTip: "Drag the dot to move the light. Arrow keys move it 1°, Shift 10°.",
-  pickPositionTip:
-    "Click the photo to place the light. This arrives with the handles on the photo.",
-  pickTargetTip:
-    "Click the photo to aim the beam. This arrives with the handles on the photo.",
+  pickPositionTip: "Click the photo to place the light. Esc ends the pick.",
+  pickTargetTip: "Click the photo to aim the beam. Esc ends the pick.",
+  picking: "Click the photo or drag the handle.",
   positionStart: "Upper left of the photo.",
   targetStart: "Lower right of the photo.",
   moved: "Moved from the start.",
@@ -65,6 +64,10 @@ export interface RelightControlProps {
   item: RelightItem;
   /** Writes a partial of the node as one patch. `final` is false while a slider or the ball is dragged. */
   send: (partial: NodePatch, final?: boolean) => void;
+  /** Which of Pick position and Pick target is on (`docs/36` §2.4). */
+  picking?: "position" | "target" | null;
+  /** Turns a pick on, or off (null). */
+  onPick?: (mode: "position" | "target" | null) => void;
 }
 
 /** A control with its one-line tooltip. */

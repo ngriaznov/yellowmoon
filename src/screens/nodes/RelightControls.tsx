@@ -59,22 +59,22 @@ export function DirectionalControls(props: RelightControlProps) {
 }
 
 /**
- * A Pick toggle with its line and its Reset. **The pick on the photo is RL-16's**: until it lands the toggle is off, with a tooltip that says so, and the line
- * and the Reset work (Reset puts the point back as one patch).
+ * A Pick toggle with its line and its Reset (`docs/36` §2.4, RL-16). On, a click on the photo sets the point as one patch and ends the pick (the page keeps the
+ * mode, as Pick centre of a Zoom blur; Esc and the toggle end it); Reset puts the point back as one patch.
  */
-function PickRow({ name, line, tip, moved, reset, resetLabel }: { name: string; line: string; tip: string; moved: boolean; reset: () => void; resetLabel: string }) {
+function PickRow({ name, line, tip, moved, reset, resetLabel, on, onToggle }: { name: string; line: string; tip: string; moved: boolean; reset: () => void; resetLabel: string; on: boolean; onToggle: () => void }) {
   return (
     <div className="ym-relight__pick" role="group" aria-label={name.replace("Pick ", "")}>
       <OptionalTooltip text={tip} side="top">
         <TooltipTrigger asChild>
           <span className="ym-relight-tip ym-relight-tip--inline">
-            <Button variant="header" size="sm" icon={<CrosshairIcon aria-hidden="true" />} disabled>
+            <Button variant="header" size="sm" pressed={on} icon={<CrosshairIcon aria-hidden="true" />} onClick={onToggle}>
               {name}
             </Button>
           </span>
         </TooltipTrigger>
       </OptionalTooltip>
-      <span className="ym-relight__line ym-relight__pick-line">{line}</span>
+      <span className="ym-relight__line ym-relight__pick-line">{on ? RELIGHT_TEXT.picking : line}</span>
       {moved ? <ResetLink aria-label={resetLabel} onClick={reset} /> : null}
     </div>
   );
@@ -84,7 +84,7 @@ const sameTo = (a: readonly [number, number], b: readonly [number, number]): boo
 
 /** Point: Pick position, Height, Reach and Softness. */
 export function PointControls(props: RelightControlProps) {
-  const { item, send } = props;
+  const { item, send, picking = null, onPick } = props;
   const own = item.light.point;
   const moved = !sameTo(own.position, DEFAULTS.point.position);
   return (
@@ -95,6 +95,8 @@ export function PointControls(props: RelightControlProps) {
         tip={RELIGHT_TEXT.pickPositionTip}
         moved={moved}
         resetLabel={RELIGHT_TEXT.resetPosition}
+        on={picking === "position"}
+        onToggle={() => onPick?.(picking === "position" ? null : "position")}
         reset={() => send({ light: { point: { position: DEFAULTS.point.position } } })}
       />
       <Tip text={RELIGHT_TEXT.heightTip}>
@@ -110,7 +112,7 @@ export function PointControls(props: RelightControlProps) {
 
 /** Spot: Pick position, Pick target, Height, Reach, Beam angle, Beam edge and Softness. */
 export function SpotControls(props: RelightControlProps) {
-  const { item, send } = props;
+  const { item, send, picking = null, onPick } = props;
   const own = item.light.spot;
   const start = DEFAULTS.spot;
   const positionMoved = !sameTo(own.position, start.position);
@@ -123,6 +125,8 @@ export function SpotControls(props: RelightControlProps) {
         tip={RELIGHT_TEXT.pickPositionTip}
         moved={positionMoved}
         resetLabel={RELIGHT_TEXT.resetPosition}
+        on={picking === "position"}
+        onToggle={() => onPick?.(picking === "position" ? null : "position")}
         reset={() => send({ light: { spot: { position: start.position } } })}
       />
       <PickRow
@@ -131,6 +135,8 @@ export function SpotControls(props: RelightControlProps) {
         tip={RELIGHT_TEXT.pickTargetTip}
         moved={targetMoved}
         resetLabel={RELIGHT_TEXT.resetTarget}
+        on={picking === "target"}
+        onToggle={() => onPick?.(picking === "target" ? null : "target")}
         reset={() => send({ light: { spot: { target: start.target } } })}
       />
       <Tip text={RELIGHT_TEXT.heightTip}>
