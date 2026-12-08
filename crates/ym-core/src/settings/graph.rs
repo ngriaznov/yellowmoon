@@ -33,6 +33,10 @@ use super::film::{
 use super::inline::InlineMap;
 use super::masks::MaskSettings;
 use super::mixers::{MIXER_INPUTS, MixerNode, OPACITY_RANGE};
+use super::relight::{
+    RELIGHT_AMOUNT_RANGE, RELIGHT_BEAM_RANGE_DEG, RELIGHT_ELEVATION_RANGE_DEG, RELIGHT_POINT_RANGE,
+    RelightNode,
+};
 use super::uniform::{
     ColorUniformNode, TARGET_LIGHTNESS_RANGE_EV, TARGET_SATURATION_RANGE, UNIFORM_AMOUNT_RANGE,
     wrap_hue_deg,
@@ -70,6 +74,8 @@ pub const DEFAULT_FACE_REFINEMENT_NAME: &str = "Face Refinement";
 pub const DEFAULT_UNIFORM_NAME: &str = "Uniform";
 /// The name a new Blur node has (four letters, so the card does not cut it).
 pub const DEFAULT_BLUR_NAME: &str = "Blur";
+/// The name a new Relight node has (seven letters, so the card does not cut it).
+pub const DEFAULT_RELIGHT_NAME: &str = "Relight";
 
 // ---------------------------------------------------------------------------------------------
 // Rules
@@ -335,6 +341,8 @@ pub enum NodeKind {
     ColorUniform,
     /// A Blur node (`docs/33`).
     Blur,
+    /// A Relight node (`docs/36`).
+    Relight,
     /// A Parallel mixer (`docs/25`).
     Parallel,
     /// A Layer mixer (`docs/25`).
@@ -350,7 +358,7 @@ pub enum NodeKind {
 impl NodeKind {
     /// Every kind. The scheduler's footprint list (`pipeline::schedule::step_kind`) is an exhaustive `match` over the same
     /// kinds, and the random-graph test draws from this list (`docs/23` section 5.12).
-    pub const ALL: [NodeKind; 12] = [
+    pub const ALL: [NodeKind; 13] = [
         NodeKind::Input,
         NodeKind::Output,
         NodeKind::Corrector,
@@ -358,6 +366,7 @@ impl NodeKind {
         NodeKind::FaceRefinement,
         NodeKind::ColorUniform,
         NodeKind::Blur,
+        NodeKind::Relight,
         NodeKind::Parallel,
         NodeKind::Layer,
         NodeKind::Splitter,
@@ -377,6 +386,7 @@ impl NodeKind {
             Self::FaceRefinement => "a face refinement node",
             Self::ColorUniform => "a Colour Uniform node",
             Self::Blur => "a Blur node",
+            Self::Relight => "a Relight node",
             Self::Parallel => "a parallel mixer",
             Self::Layer => "a layer mixer",
             Self::Splitter => "a splitter",
@@ -396,6 +406,7 @@ impl NodeKind {
             Self::FaceRefinement => "A face refinement node",
             Self::ColorUniform => "A Colour Uniform node",
             Self::Blur => "A Blur node",
+            Self::Relight => "A Relight node",
             Self::Parallel => "A parallel mixer",
             Self::Layer => "A layer mixer",
             Self::Splitter => "A splitter",
@@ -415,6 +426,7 @@ impl NodeKind {
             Self::FaceRefinement => "face_refinement",
             Self::ColorUniform => "color_uniform",
             Self::Blur => "blur",
+            Self::Relight => "relight",
             Self::Parallel => "parallel",
             Self::Layer => "layer",
             Self::Splitter => "splitter",
@@ -435,6 +447,7 @@ impl NodeKind {
             | Self::FaceRefinement
             | Self::ColorUniform
             | Self::Blur
+            | Self::Relight
             | Self::AgentGrade => false,
         }
     }
@@ -445,7 +458,12 @@ impl NodeKind {
     pub fn is_numbered_extra(self) -> bool {
         matches!(
             self,
-            Self::Film | Self::FaceRefinement | Self::ColorUniform | Self::Blur | Self::AgentGrade
+            Self::Film
+                | Self::FaceRefinement
+                | Self::ColorUniform
+                | Self::Blur
+                | Self::Relight
+                | Self::AgentGrade
         ) || self.is_mixer_family()
     }
 
@@ -469,6 +487,7 @@ impl NodeKind {
             "face_refinement" => Ok(Self::FaceRefinement),
             "color_uniform" => Ok(Self::ColorUniform),
             "blur" => Ok(Self::Blur),
+            "relight" => Ok(Self::Relight),
             "parallel" => Ok(Self::Parallel),
             "layer" => Ok(Self::Layer),
             "splitter" => Ok(Self::Splitter),
@@ -685,6 +704,7 @@ pub fn ports_out(kind: NodeKind) -> &'static [Port] {
         | NodeKind::FaceRefinement
         | NodeKind::ColorUniform
         | NodeKind::Blur
+        | NodeKind::Relight
         | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Splitter => &[Port::Red, Port::Green, Port::Blue],
         NodeKind::Output => &[],
@@ -701,6 +721,7 @@ pub fn ports_in(kind: NodeKind) -> &'static [Port] {
         | NodeKind::FaceRefinement
         | NodeKind::ColorUniform
         | NodeKind::Blur
+        | NodeKind::Relight
         | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Output | NodeKind::Splitter => &[Port::Picture],
         NodeKind::Parallel | NodeKind::Layer => mixer_inputs(),
@@ -992,6 +1013,8 @@ pub struct NodeGraph {
     /// The Blur nodes by id (`docs/33`). They share the number space of the correctors, the Film nodes, the Face Refinement
     /// nodes and the Colour Uniform nodes.
     pub blurs: BTreeMap<u32, BlurNode>,
+    /// The Relight nodes by id (`docs/36`). They share the number space of every other numbered node.
+    pub relights: BTreeMap<u32, RelightNode>,
     /// The nodes of `docs/25` (Parallel, Layer, Splitter, Combiner) by id. They share the number space of the
     /// correctors and the Film nodes, and count toward the 64.
     pub mixers: BTreeMap<u32, MixerNode>,
@@ -1022,6 +1045,7 @@ impl NodeGraph {
             faces: BTreeMap::new(),
             uniforms: BTreeMap::new(),
             blurs: BTreeMap::new(),
+            relights: BTreeMap::new(),
             mixers: BTreeMap::new(),
             agent_grades: BTreeMap::new(),
             output: OutputNode::with_look(look),
@@ -1153,6 +1177,17 @@ impl NodeGraph {
         self.blurs.get_mut(&id)
     }
 
+    /// The Relight node with this id.
+    #[must_use]
+    pub fn relight(&self, id: u32) -> Option<&RelightNode> {
+        self.relights.get(&id)
+    }
+
+    /// The Relight node with this id, to change.
+    pub fn relight_mut(&mut self, id: u32) -> Option<&mut RelightNode> {
+        self.relights.get_mut(&id)
+    }
+
     /// The Reference Grade container with this id.
     #[must_use]
     pub fn agent_grade(&self, id: u32) -> Option<&AgentGradeNode> {
@@ -1185,6 +1220,7 @@ impl NodeGraph {
             .or_else(|| self.faces.get(&id).map(|f| &f.masks))
             .or_else(|| self.uniforms.get(&id).map(|f| &f.masks))
             .or_else(|| self.blurs.get(&id).map(|f| &f.masks))
+            .or_else(|| self.relights.get(&id).map(|f| &f.masks))
     }
 
     /// The mask rows of a numbered node, to change.
@@ -1204,6 +1240,9 @@ impl NodeGraph {
         if self.blurs.contains_key(&id) {
             return self.blurs.get_mut(&id).map(|f| &mut f.masks);
         }
+        if self.relights.contains_key(&id) {
+            return self.relights.get_mut(&id).map(|f| &mut f.masks);
+        }
         self.faces.get_mut(&id).map(|f| &mut f.masks)
     }
 
@@ -1215,6 +1254,7 @@ impl NodeGraph {
             .chain(self.faces.iter().map(|(id, f)| (*id, &f.masks)))
             .chain(self.uniforms.iter().map(|(id, f)| (*id, &f.masks)))
             .chain(self.blurs.iter().map(|(id, f)| (*id, &f.masks)))
+            .chain(self.relights.iter().map(|(id, f)| (*id, &f.masks)))
     }
 
     /// The number of numbered nodes: the correctors (Main included), the Film nodes, the Face Refinement nodes and the
@@ -1226,6 +1266,7 @@ impl NodeGraph {
             + self.faces.len()
             + self.uniforms.len()
             + self.blurs.len()
+            + self.relights.len()
             + self.mixers.len()
             + self.agent_grades.len()
     }
@@ -1240,6 +1281,7 @@ impl NodeGraph {
             .chain(self.faces.keys().map(|id| (*id, NodeKind::FaceRefinement)))
             .chain(self.uniforms.keys().map(|id| (*id, NodeKind::ColorUniform)))
             .chain(self.blurs.keys().map(|id| (*id, NodeKind::Blur)))
+            .chain(self.relights.keys().map(|id| (*id, NodeKind::Relight)))
             .chain(self.mixers.iter().map(|(id, m)| (*id, m.kind())))
             .chain(
                 self.agent_grades
@@ -1261,6 +1303,7 @@ impl NodeGraph {
             NodeId::Corrector(n) if self.faces.contains_key(&n) => Some(NodeKind::FaceRefinement),
             NodeId::Corrector(n) if self.uniforms.contains_key(&n) => Some(NodeKind::ColorUniform),
             NodeId::Corrector(n) if self.blurs.contains_key(&n) => Some(NodeKind::Blur),
+            NodeId::Corrector(n) if self.relights.contains_key(&n) => Some(NodeKind::Relight),
             NodeId::Corrector(n) if self.mixers.contains_key(&n) => {
                 self.mixers.get(&n).map(MixerNode::kind)
             }
@@ -1319,6 +1362,7 @@ impl NodeGraph {
                 .or_else(|| self.face_refinement(n).map(|f| f.pos))
                 .or_else(|| self.color_uniform(n).map(|f| f.pos))
                 .or_else(|| self.blur(n).map(|f| f.pos))
+                .or_else(|| self.relight(n).map(|f| f.pos))
                 .or_else(|| self.agent_grade(n).map(|f| f.pos))
                 .or_else(|| self.mixer(n).map(MixerNode::pos)),
         }
@@ -1343,6 +1387,9 @@ impl NodeGraph {
         }
         if self.blurs.contains_key(&id) {
             return self.blurs.get_mut(&id).map(|f| &mut f.pos);
+        }
+        if self.relights.contains_key(&id) {
+            return self.relights.get_mut(&id).map(|f| &mut f.pos);
         }
         if self.agent_grades.contains_key(&id) {
             return self.agent_grades.get_mut(&id).map(|f| &mut f.pos);
@@ -1575,6 +1622,11 @@ impl Serialize for NodeGraph {
                         items.push(item(node, kind, f)?);
                     }
                 }
+                NodeKind::Relight => {
+                    if let Some(f) = self.relight(id) {
+                        items.push(item(node, kind, f)?);
+                    }
+                }
                 NodeKind::Corrector => {
                     if let Some(c) = self.corrector(id) {
                         items.push(item(node, kind, c)?);
@@ -1668,6 +1720,7 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "masks",
             "note",
         ],
+        NodeKind::Relight => &["name", "bypass", "trim", "grade", "light", "masks", "note"],
         NodeKind::Parallel => &["name", "bypass", "note"],
         NodeKind::Layer => &["name", "bypass", "mode", "opacity", "note"],
         NodeKind::Splitter | NodeKind::Combiner => &["name", "note"],
@@ -1780,6 +1833,7 @@ impl NodeGraph {
                         | NodeKind::FaceRefinement
                         | NodeKind::ColorUniform
                         | NodeKind::Blur
+                        | NodeKind::Relight
                         | NodeKind::Parallel
                         | NodeKind::Layer
                         | NodeKind::Splitter
@@ -1893,6 +1947,14 @@ impl NodeGraph {
                     }
                     graph.blurs.insert(n, node);
                 }
+                NodeId::Corrector(n) if kind == NodeKind::Relight => {
+                    let named = map.contains_key("name");
+                    let mut node: RelightNode = read_node(map)?;
+                    if !named {
+                        node.name = DEFAULT_RELIGHT_NAME.to_owned();
+                    }
+                    graph.relights.insert(n, node);
+                }
                 NodeId::Corrector(n) if kind == NodeKind::ColorUniform => {
                     let named = map.contains_key("name");
                     let mut node: ColorUniformNode = read_node(map)?;
@@ -1943,6 +2005,7 @@ impl NodeGraph {
             || !graph.faces.is_empty()
             || !graph.uniforms.is_empty()
             || !graph.blurs.is_empty()
+            || !graph.relights.is_empty()
             || !graph.agent_grades.is_empty()
             || !graph.mixers.is_empty())
             && !placed.contains(&NodeId::Output)
@@ -2013,7 +2076,7 @@ fn is_field_of_some_kind(key: &str) -> bool {
 
 /// Field names no kind has but a person may well write: the Colour Uniform node has no `range` (its masks are its
 /// selection, `docs/32` section 2.3), and the refusal says so in the plain unknown-field sentence.
-const RETIRED_FIELDS: [&str; 1] = ["range"];
+const RETIRED_FIELDS: [&str; 4] = ["range", "strength_ev", "color", "relief"];
 
 /// Reads the fields of one node (everything but `id` and `kind`) over its defaults.
 fn read_node<T: serde::de::DeserializeOwned>(map: Map<String, Value>) -> Result<T, SettingsError> {
@@ -2555,6 +2618,124 @@ impl BlurNode {
     }
 }
 
+impl RelightNode {
+    fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
+        let node = NodeId::Corrector(id);
+        let trimmed: String = self.name.trim().chars().take(MAX_NAME_CHARS).collect();
+        let trimmed = trimmed.trim().to_owned();
+        self.name = if trimmed.is_empty() {
+            DEFAULT_RELIGHT_NAME.to_owned()
+        } else {
+            trimmed
+        };
+        clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
+        // Auto belongs to Main (`docs/23` section 3.2): in this node's grade it is a manual 0, silently.
+        self.grade.make_manual();
+        self.trim.sanitise(s, node, prefix)?;
+        self.grade.sanitise(s, node, prefix)?;
+        // The light: every number is clamped and reported under `light`; an azimuth is any finite number, read modulo 360 and
+        // never reported (`docs/36` section 6.2).
+        let l = &mut self.light;
+        let p = format!("{prefix}.light");
+        let mut changed = false;
+        let mut amount =
+            |path: String, v: &mut f64, range: (f64, f64)| -> Result<(), SettingsError> {
+                let (x, c) = clamp_to(&path, *v, range)?;
+                *v = x;
+                changed |= c;
+                Ok(())
+            };
+        amount(
+            format!("{p}.softness"),
+            &mut l.softness,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.directional.elevation_deg"),
+            &mut l.directional.elevation_deg,
+            RELIGHT_ELEVATION_RANGE_DEG,
+        )?;
+        for (group, position) in [
+            ("point", &mut l.point.position),
+            ("spot", &mut l.spot.position),
+        ] {
+            for (i, v) in position.iter_mut().enumerate() {
+                amount(format!("{p}.{group}.position[{i}]"), v, RELIGHT_POINT_RANGE)?;
+            }
+        }
+        for (i, v) in l.spot.target.iter_mut().enumerate() {
+            amount(format!("{p}.spot.target[{i}]"), v, RELIGHT_POINT_RANGE)?;
+        }
+        amount(
+            format!("{p}.point.height"),
+            &mut l.point.height,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.point.reach"),
+            &mut l.point.reach,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.spot.height"),
+            &mut l.spot.height,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.spot.reach"),
+            &mut l.spot.reach,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.spot.beam_deg"),
+            &mut l.spot.beam_deg,
+            RELIGHT_BEAM_RANGE_DEG,
+        )?;
+        amount(
+            format!("{p}.spot.beam_edge"),
+            &mut l.spot.beam_edge,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.fill.elevation_deg"),
+            &mut l.fill.elevation_deg,
+            RELIGHT_ELEVATION_RANGE_DEG,
+        )?;
+        amount(
+            format!("{p}.fill.spread"),
+            &mut l.fill.spread,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.fill.occlusion"),
+            &mut l.fill.occlusion,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        amount(
+            format!("{p}.fill.radius"),
+            &mut l.fill.radius,
+            RELIGHT_AMOUNT_RANGE,
+        )?;
+        for (path, v) in [
+            (
+                format!("{p}.directional.azimuth_deg"),
+                &mut l.directional.azimuth_deg,
+            ),
+            (format!("{p}.fill.azimuth_deg"), &mut l.fill.azimuth_deg),
+        ] {
+            if !v.is_finite() {
+                return Err(SettingsError::NotFinite(path));
+            }
+            *v = wrap_deg(*v, 360.0);
+        }
+        s.note(node, SettingsField::Light, changed);
+        let changed = self.masks.sanitise(&format!("{prefix}.masks"))?;
+        s.note(node, SettingsField::Masks, changed);
+        Ok(())
+    }
+}
+
 impl MixerNode {
     fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
         let node = NodeId::Corrector(id);
@@ -2637,6 +2818,7 @@ impl NodeGraph {
                 + usize::from(self.faces.contains_key(id))
                 + usize::from(self.uniforms.contains_key(id))
                 + usize::from(self.blurs.contains_key(id))
+                + usize::from(self.relights.contains_key(id))
                 + usize::from(self.mixers.contains_key(id))
                 + usize::from(self.agent_grades.contains_key(id))
         };
@@ -2646,6 +2828,7 @@ impl NodeGraph {
             .chain(self.faces.keys())
             .chain(self.uniforms.keys())
             .chain(self.blurs.keys())
+            .chain(self.relights.keys())
             .chain(self.mixers.keys())
             .chain(self.agent_grades.keys())
             .find(|id| (!self.inner && **id == MAIN_ID) || owners(id) > 1)
@@ -2668,6 +2851,8 @@ impl NodeGraph {
             } else if let Some(f) = self.color_uniform_mut(id) {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.blur_mut(id) {
+                f.sanitise(s, id, &prefix)?;
+            } else if let Some(f) = self.relight_mut(id) {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.agent_grade_mut(id) {
                 f.sanitise(s, id, &prefix)?;

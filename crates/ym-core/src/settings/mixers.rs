@@ -211,6 +211,7 @@ impl MixerNode {
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
             | NodeKind::Blur
+            | NodeKind::Relight
             | NodeKind::AgentGrade => None,
         }
     }
@@ -346,6 +347,7 @@ impl MixerNode {
             | NodeKind::FaceRefinement
             | NodeKind::ColorUniform
             | NodeKind::Blur
+            | NodeKind::Relight
             | NodeKind::AgentGrade => {
                 return Ok(None);
             }
