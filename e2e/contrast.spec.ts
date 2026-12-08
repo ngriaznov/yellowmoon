@@ -69,6 +69,8 @@ const STATE_NAMES = [
   "78-mixers-parallel-inputs", "19-pixel-readout", "18-before-on", "85-presets-card", "86-dialog-save-preset", "87-dialog-replace-preset", "88-album-edited",
   "89-dialog-album-question", "90-uniform-compress", "91-uniform-pick-empty", "92-uniform-mask-tab",
   "93-blur-soft", "94-blur-lens", "95-blur-motion", "96-blur-zoom", "97-blur-zoom-pick",
+  "120-relight-directional", "121-relight-point", "122-relight-spot", "123-relight-fill",
+  "124-relight-point-pick", "125-relight-finding", "126-relight-failed",
   "103-agent-closed", "104-agent-inside", "105-agent-inside-grading",
   "106-agent-grade-empty", "107-agent-grading", "108-agent-grade-done", "109-agent-grade-error", "110-agent-rounds", "111-agent-nodes",
   // Not the two Add node menus (113, 114): the menu lines of every item there are the tertiary grey at 3.2 to 4.3 : 1, the Add node menu of AG-10 among them; the

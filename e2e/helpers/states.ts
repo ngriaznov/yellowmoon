@@ -414,6 +414,50 @@ export async function blurView(page: Page, opts: { type?: "soft" | "lens" | "mot
   await page.waitForTimeout(500);
 }
 
+/**
+ * The node view of the mockup's photo with a Relight node (2) after Main, selected, on its Relight tab (`docs/36` §2.8, `design/relight/`): of the light `type` (a partial `light`
+ * group of the node's settings sets the rest), with Pick position or Pick target on (`picking`), and with the surface in the state of `surface`: the mock's own (ready), or "finding" or
+ * "failed" said by the core (`surface_state`).
+ */
+export async function relightView(
+  page: Page,
+  opts: { light?: Record<string, unknown>; more?: Record<string, unknown>; picking?: "position" | "target"; surface?: "finding" | "failed"; tab?: "Relight" | "Light" | "Colour" | "Curve" | "Mask"; query?: Record<string, string | number> } = {},
+): Promise<void> {
+  const { light = {}, more = {}, picking, surface, tab = "Relight", query = {} } = opts;
+  const link = (from: number | "input", to: number | "output") => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
+  await openApp(page, { ...MOCKUP, ...query });
+  await configureMock(page, {
+    initialSettings: {
+      DSC04204: {
+        nodes: { "1": { grade: MOCKUP_GRADE }, "2": { kind: "relight", name: "Relight", pos: [1, 0], light, ...more } },
+        links: [link("input", 1), link(1, 2), link(2, "output")],
+      },
+    } as never,
+  });
+  await openPhotos(page);
+  await showUpdateReady(page);
+  await page.getByRole("tab", { name: "Light", exact: true }).click();
+  await page.getByRole("button", { name: "Nodes", exact: true }).click();
+  await page.getByRole("button", { name: /^Node 2, Relight/ }).click();
+  await expect(page.getByRole("button", { name: /^Node 2, Relight/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("tab", { name: "Relight", exact: true })).toHaveAttribute("aria-selected", "true");
+  if (surface) {
+    // The core's word for the photo (`surface_state`); DSC04204 is photo 4 on the mock.
+    await page.evaluate(
+      (phase) =>
+        window.__yellowmoon!.mockApi.emitEvent("surface_state", {
+          photo_id: 4,
+          phase,
+          message: phase === "failed" ? "The surface can't be made: the surface model did not finish." : null,
+        } as never),
+      surface,
+    );
+  }
+  if (tab !== "Relight") await page.getByRole("tab", { name: tab, exact: true }).click();
+  if (picking) await page.getByRole("complementary", { name: "Tools" }).getByRole("button", { name: picking === "position" ? "Pick position" : "Pick target" }).click();
+  await page.waitForTimeout(500);
+}
+
 export const STATES: readonly PageState[] = [
   ["01-start-empty", (p) => start(p)],
   [
@@ -1228,6 +1272,14 @@ export const STATES: readonly PageState[] = [
   ["95-blur-motion", (p) => blurView(p, { type: "motion" })],
   ["96-blur-zoom", (p) => blurView(p, { type: "zoom", more: { zoom: { amount: 40, center: [0.35, 0.4] } } })],
   ["97-blur-zoom-pick", (p) => blurView(p, { type: "zoom", picking: true })],
+  // The Relight node (docs/36, design/relight): the Relight tab of each type, Point's and Spot's picks, the head while the surface is made and when it can't be.
+  ["120-relight-directional", (p) => relightView(p)],
+  ["121-relight-point", (p) => relightView(p, { light: { type: "point", point: { position: [0.62, 0.4], reach: 25 } } })],
+  ["122-relight-spot", (p) => relightView(p, { light: { type: "spot", spot: { position: [0.25, 0.3], target: [0.6, 0.6] } } })],
+  ["123-relight-fill", (p) => relightView(p, { light: { type: "fill" } })],
+  ["124-relight-point-pick", (p) => relightView(p, { light: { type: "point" }, picking: "position" })],
+  ["125-relight-finding", (p) => relightView(p, { surface: "finding" })],
+  ["126-relight-failed", (p) => relightView(p, { surface: "failed" })],
   // The Reference Grade container (docs/35, AG-05): its closed card selected with the Nodes card in the panel, the view inside it with the
   // breadcrumb and the first inner node selected, and the same while a grade runs (the inside read only, the badge "Grading · 3 of 6").
   ["103-agent-closed", async (p) => (await containerView(p), await showUpdateReady(p))],
