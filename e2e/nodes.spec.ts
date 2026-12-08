@@ -385,7 +385,7 @@ test.describe("the toolbar and the photo switcher", () => {
     await expect(page.locator(".ym-graph__canvas")).toHaveAttribute("data-selected-node", "1");
   });
 
-  test("the Add node menu opens upward over the photo, with Corrector, Film, Face Refinement, Colour Uniform and Blur, Reference Grade (off without a program), then the three mixer items", async ({ page }) => {
+  test("the Add node menu opens upward over the photo, with Corrector, Film, Face Refinement, Colour Uniform, Blur and Relight, Reference Grade (off without a program), then the three mixer items", async ({ page }) => {
     await photos(page);
     await nodesButton(page).click();
     const button = page.getByRole("button", { name: "Add node" });
@@ -396,7 +396,7 @@ test.describe("the toolbar and the photo switcher", () => {
     await expect(menu).toBeVisible();
     const m = await box(menu);
     expect(m.y + m.height).toBeLessThanOrEqual(b.y + 1);
-    await expect(menu.getByRole("menuitem")).toHaveCount(9);
+    await expect(menu.getByRole("menuitem")).toHaveCount(10);
     await expect(menu.getByRole("menuitem").first()).toContainText("Corrector");
     await expect(menu.getByRole("menuitem").first()).toContainText("Grades all or part of the photo.");
     await expect(menu.getByRole("menuitem").nth(1)).toContainText("Film");
@@ -410,9 +410,12 @@ test.describe("the toolbar and the photo switcher", () => {
     await expect(menu.getByRole("menuitem").nth(4)).toContainText("Blur");
     await expect(menu.getByRole("menuitem").nth(4)).toContainText("Soft, lens, motion or zoom blur.");
     await expect(menu.getByRole("menuitem").nth(4)).not.toHaveAttribute("aria-disabled", "true");
-    // Reference Grade follows Blur (AG-10): listed, and off on the mock's default, where Auto uses no program (`docs/35` §2.5).
-    await expect(menu.getByRole("menuitem").nth(5)).toContainText("Reference Grade");
-    await expect(menu.getByRole("menuitem").nth(5)).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByRole("menuitem").nth(5)).toContainText("Relight");
+    await expect(menu.getByRole("menuitem").nth(5)).toContainText("Directional, point, spot or fill light.");
+    await expect(menu.getByRole("menuitem").nth(5)).not.toHaveAttribute("aria-disabled", "true");
+    // Reference Grade follows Relight (AG-10): listed, and off on the mock's default, where Auto uses no program (`docs/35` §2.5).
+    await expect(menu.getByRole("menuitem").nth(6)).toContainText("Reference Grade");
+    await expect(menu.getByRole("menuitem").nth(6)).toHaveAttribute("aria-disabled", "true");
     for (const [name, line] of [
       ["Parallel", "Grade branches side by side."],
       ["Layer", "Blend one branch over another."],

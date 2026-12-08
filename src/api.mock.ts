@@ -1174,6 +1174,10 @@ export function resolveSettings(photoId: PhotoId, settings: DevelopSettings, est
       ...settings.nodes.items
         .filter((item): item is ColorUniformItem => item.kind === "color_uniform")
         .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const, trim: item.trim ?? { exposure_ev: 0, temperature: 0, tint: 0 }, grade: item.grade ?? neutralGrade() }, null)),
+      // A Relight node's trim and grade are read the same way (`docs/36` §2.8); it has no Auto.
+      ...settings.nodes.items
+        .filter((item): item is RelightItem => item.kind === "relight")
+        .map((item) => resolvedCorrector({ ...item, kind: "corrector" as const, grade: item.grade ?? neutralGrade() }, null)),
     ],
     output: { pos: output.pos, look: output.look, look_intensity: output.look_intensity, output_sharpening: output.output_sharpening },
   };
@@ -3970,6 +3974,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         // Only a map that failed starts again; the worker runs as it did (the viewport is busy and finding, then `depth_state` says how it ended).
         if (!depthFailures.delete(photoId)) return;
         prepareDepth(rec);
+      }),
+
+    // The mock's stand-in for `retry_surface` (RL-07 adds the real command): the mock draws no light, so there is nothing to make again.
+    retrySurface: (photoId) =>
+      run("retrySurface", (): void => {
+        photo(photoId);
       }),
 
     faceState: (photoId) =>

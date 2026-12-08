@@ -2444,6 +2444,22 @@ impl ResolvedSettings {
                             masks: u.masks.clone(),
                         }),
                 )
+                // A Relight node's trim and grade are read by the same tabs (`docs/36` section 2.8); it has no Auto.
+                .chain(
+                    settings
+                        .nodes
+                        .relights
+                        .iter()
+                        .map(|(id, r)| ResolvedCorrector {
+                            id: *id,
+                            name: r.name.clone(),
+                            bypass: r.bypass,
+                            pos: r.pos,
+                            trim: r.trim,
+                            grade: GradeValues::of(&r.grade, &none),
+                            masks: r.masks.clone(),
+                        }),
+                )
                 .collect(),
             output: ResolvedOutput {
                 pos: settings.output().pos,

@@ -253,6 +253,11 @@ export interface Api {
    */
   retryDepth(photoId: PhotoId): Promise<void>;
   /**
+   * "Try again" of a Relight node whose surface failed (`docs/36` §3.7): makes the surface again. **Not a shell command yet** (RL-07 adds `retry_surface`): the
+   * real api leaves it out and the mock answers it; the store marks the surface as being found either way.
+   */
+  retrySurface?(photoId: PhotoId, node: number): Promise<void>;
+  /**
    * `face_state` (`docs/27` §10, S-11b): where the faces of a photo are, for the panel of a Face Refinement node: `finding`, `ready` with the numbered faces and
    * their boxes in the oriented photo frame (none is a valid answer), `failed` with the sentence, or `models_missing`. It changes nothing and starts nothing
    * (the core finds the faces in the background when a photo with the node is the one looked at); `face_state` events say when it changes.

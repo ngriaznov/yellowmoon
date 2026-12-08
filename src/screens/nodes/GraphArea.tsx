@@ -91,6 +91,7 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           onAddFaceRefinement={settings ? graph.addFaceRefinement : undefined}
           onAddColorUniform={settings ? graph.addColorUniform : undefined}
           onAddBlur={settings ? graph.addBlur : undefined}
+          onAddRelight={settings ? graph.addRelight : undefined}
           onAddAgentGrade={settings ? graph.addAgentGrade : undefined}
           agentAvailable={agentAvailable}
           onAddParallel={settings ? graph.addParallel : undefined}

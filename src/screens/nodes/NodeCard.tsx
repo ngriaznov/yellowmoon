@@ -1,5 +1,5 @@
 import type { NodeProps } from "@xyflow/react";
-import { FoldHorizontalIcon, ScanFaceIcon } from "lucide-react";
+import { FoldHorizontalIcon, ScanFaceIcon, SunIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import type { NodeId } from "../../api/types";
@@ -81,7 +81,7 @@ function SlashGlyph() {
 }
 
 /** A glyph of the footer with the tooltip that names it. */
-function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "reference" | "stack"; className?: string; children: React.ReactNode }) {
+function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "relight" | "reference" | "stack"; className?: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -238,6 +238,11 @@ export function NodeCard({ data }: NodeProps) {
                 {node.kind === "blur" ? (
                   <Tip text="Blur" glyph="blur" className="ym-gnode__face">
                     <BlurGlyph />
+                  </Tip>
+                ) : null}
+                {node.kind === "relight" ? (
+                  <Tip text="Relight" glyph="relight" className="ym-gnode__face">
+                    <SunIcon aria-hidden="true" width={13} height={13} />
                   </Tip>
                 ) : null}
                 {glyphs.ai ? (

@@ -179,7 +179,7 @@ describe("the tabs of the node view (docs/23 §7.5)", () => {
     expect(NODE_TABS.output).toEqual(["look", "detail"]);
     // A Reference Grade has Grade, Rounds and Nodes (`docs/35` §8).
     expect(NODE_TABS.agent_grade).toEqual(["grade", "rounds", "nodes"]);
-    expect(Object.values(FIRST_NODE_TAB)).toEqual(["raw", "light", "film", "look", "inputs", "blend", "channels", "channels", "face", "compress", "blur", "light", "grade"]);
+    expect(Object.values(FIRST_NODE_TAB)).toEqual(["raw", "light", "film", "look", "inputs", "blend", "channels", "channels", "face", "compress", "blur", "relight", "grade"]);
     // The nodes of `docs/25` have one tab each (§5.5): Inputs, Blend and Channels twice.
     expect([NODE_TABS.parallel, NODE_TABS.layer, NODE_TABS.splitter, NODE_TABS.combiner]).toEqual([["inputs"], ["blend"], ["channels"], ["channels"]]);
     expect(tabInfo("blend").label).toBe("Blend");
@@ -191,6 +191,9 @@ describe("the tabs of the node view (docs/23 §7.5)", () => {
     // A Colour Uniform node has its Compress tab, then the Mask tab (`docs/32` §2.6); Compress takes the Colour tab's green and is not one of the simple view's.
     expect(NODE_TABS.color_uniform).toEqual(["compress", "light", "color", "curve", "mask"]);
     expect(tabInfo("compress").label).toBe("Compress");
+    expect(NODE_TABS.relight).toEqual(["relight", "light", "color", "curve", "mask"]);
+    expect(tabInfo("relight").label).toBe("Relight");
+    expect(simpleTabOf("relight")).toBe("light");
     expect(simpleTabOf("compress")).toBe("light");
     // The simple view's seven stay seven: Mask is the node view's.
     expect(TAB_IDS).toHaveLength(7);

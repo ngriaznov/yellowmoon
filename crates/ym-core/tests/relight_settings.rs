@@ -1387,3 +1387,26 @@ fn a_missing_surface_model_has_its_own_error_kind_and_the_plain_sentence() {
     assert_eq!(e.kind(), "surface_model");
     assert_eq!(e.to_string(), NO_SURFACE_MODEL_SENTENCE);
 }
+
+#[test]
+fn the_resolved_values_hold_the_nodes_trim_and_grade_for_the_correctors_tabs() {
+    // The Light, Colour and Curve tabs of a Relight node read its trim and grade from `values.nodes`, as a Colour Uniform node's are read.
+    let mut s = base();
+    s.apply_patch(
+        &patch_of(json!({ "nodes": { "2": { "name": "Lamp", "trim": { "exposure_ev": 1.5, "temperature": 40 },
+                                           "grade": { "brightness": 12.0 } } } })),
+        None,
+    )
+    .unwrap();
+    let resolved = resolved_of(&s);
+    let own = resolved
+        .values
+        .nodes
+        .iter()
+        .find(|n| n.id == 2)
+        .expect("the Relight node is in the resolved values");
+    assert_eq!(own.name, "Lamp");
+    assert_eq!(own.trim.exposure_ev, 1.5);
+    assert_eq!(own.trim.temperature, 40.0);
+    assert_eq!(own.grade.brightness, 12.0);
+}

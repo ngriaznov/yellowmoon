@@ -370,7 +370,7 @@ export function Photos() {
   // A Film node has the corrector's panel until its own tabs are built (F-09, `docs/24` §4.1).
   const onKind: PanelKind = selectedItem ? panelKindOf(selectedItem.kind) : "corrector";
   // A corrector and a Film node both have masks (`docs/24` section 4.3).
-  const hasMasks = onKind === "corrector" || onKind === "film" || onKind === "face_refinement" || onKind === "color_uniform" || onKind === "blur";
+  const hasMasks = onKind === "corrector" || onKind === "film" || onKind === "face_refinement" || onKind === "color_uniform" || onKind === "blur" || onKind === "relight";
   const nodeTab = nodeTabs[onKind];
   const nodeTabList = NODE_TABS[onKind];
   const onNodeNow = useLatest(onNode);
@@ -475,10 +475,15 @@ export function Photos() {
   const hiddenNodes = useAppState((s) => hiddenByPhoto(s.settings));
   // A Colour Uniform node that was just added opens on its Compress tab with Pick colour on (`docs/32` §4).
   // A Blur node that was just added opens on its Blur tab (`docs/33` §4).
-  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur" | "agent_grade"): void => {
+  const onAdded = useCallback((id: NodeId, kind: "color_uniform" | "blur" | "relight" | "agent_grade"): void => {
     if (kind === "agent_grade") {
       // A new Reference Grade opens on its Grade tab, asking for a reference (`docs/35` §2.5).
       setNodeTabs((was) => ({ ...was, agent_grade: "grade" }));
+      return;
+    }
+    if (kind === "relight") {
+      // A new Relight node opens on its Relight tab (`docs/36` §2.8).
+      setNodeTabs((was) => ({ ...was, relight: "relight" }));
       return;
     }
     if (kind === "blur") {

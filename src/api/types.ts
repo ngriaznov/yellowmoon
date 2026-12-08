@@ -1961,6 +1961,16 @@ export interface FaceState {
   message: string | null;
 }
 
+/**
+ * Where the surface of a photo is, for a Relight node's head and Light card (`docs/36` §3.7): `finding` while the worker makes it, `ready`, or `failed` with
+ * the plain sentence. **Not a wire type yet**: the core's `surface_state` arrives with RL-07; until then the page keeps it itself (`Store.setSurface`).
+ */
+export interface SurfaceState {
+  phase: "finding" | "ready" | "failed";
+  /** The sentence of a failure ("The surface can't be made: the surface model did not finish."), else null. */
+  message: string | null;
+}
+
 /** Where a held reference came from (`docs/35` §9): an image file the person chose, or another photo of the strip. */
 export type ReferenceKind = "file" | "photo";
 
