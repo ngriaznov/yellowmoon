@@ -37,6 +37,15 @@ pub trait FaceParser: Send + Sync {
 
 /// A dense face mesh with two tables.
 pub trait FaceMesh: Send + Sync {
+    /// The face's mesh in three dimensions, for the surface prior of the Relight node (`docs/36` section 3.4): the vertices in
+    /// the picture's pixels (`x` right, `y` down, as the landmarks are) and `z` in the same scale, **positive toward the camera**
+    /// (the landmarker's own `z` is negative toward it; implementations flip it). At least [`crate::face_topology::VERTICES`]
+    /// points, in the canonical order. `Ok(None)` when no face is found in the box, and for a mesh that has no depth (the
+    /// default).
+    fn mesh_3d(&self, _image: &LinearAwg4Image, _face: &Face) -> Result<Option<Vec<[f64; 3]>>> {
+        Ok(None)
+    }
+
     /// Rasterises the face mesh into an 8-bit mask of one of its tables, in full image coordinates.
     /// `image` is the full-resolution image the mesh is fitted to (an implementation that runs a network needs the picture;
     /// the analytic mock ignores it), `size_px` its size (width, height).

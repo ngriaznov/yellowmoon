@@ -34,7 +34,16 @@ use crate::mask_raster::{
 /// The version of the rules that make the planes from a model's output: the median's rank, the codes, the sky and invalid
 /// rules, the conversion of the axes and the face blend. It is part of the surface's key (`docs/36` section 3.7); a change of
 /// any of them moves it (and `PIPELINE_VERSION` by a patch step, section 8).
-pub const SURFACE_RULES_VERSION: u32 = 1;
+///
+/// * 1: the planes of RL-05 (no face prior).
+/// * 2: the face prior of RL-11 (`docs/36` section 3.4): the mesh normals blended into skin by [`FACE_BLEND_WEIGHT`], and the
+///   eyes' and mouth's reduction carried in the sky plane.
+pub const SURFACE_RULES_VERSION: u32 = 2;
+
+/// Where the sky plane counts as sky for the geometry (the visibility pass, a handle's place): above this. A plane value is
+/// 0 on a surface, 1 on the sky and the pixels the model cannot place, and `1 - EYE_MOUTH_LIGHT_SHARE` at most on the eyes and the
+/// inside of a mouth, which the light map reads as the factor `1 - sky` (`docs/36` section 3.4): those are surfaces still.
+pub const SKY_SOLID: f64 = 0.9;
 
 /// The centre of a signed code: exactly 0 for a normal's component and exactly 1 for `rho`.
 pub const CODE_ZERO: u16 = 32768;
@@ -187,6 +196,9 @@ pub struct FaceRaster {
     pub normal: Vec<[f32; 3]>,
     /// The soft SkinWithoutEars mask in 0 to 1, row-major.
     pub skin: Vec<f32>,
+    /// The soft mask of the eyes and the inside of the mouth in 0 to 1, row-major (`docs/36` section 3.4 step 3): the light there
+    /// is scaled by [`eyes_mouth_scale`], carried in the sky plane.
+    pub part: Vec<f32>,
 }
 
 /// The factor eyes and the inside of a mouth scale the light by: `1 - (1 - EYE_MOUTH_LIGHT_SHARE) part`, with `part` the
@@ -321,6 +333,13 @@ impl PlaneView<'_> {
         f64::from(self.sky[i]) / PLANE_ONE
     }
 
+    /// Whether pixel `i` is sky for the geometry: the plane is above [`SKY_SOLID`]. A pixel the face prior only dims (an eye, the
+    /// inside of a mouth) is a surface.
+    #[must_use]
+    pub fn is_sky(&self, i: usize) -> bool {
+        self.sky_at(i) > SKY_SOLID
+    }
+
     /// The visibility at pixel `i` (1 where there is no plane).
     #[must_use]
     pub fn visibility_at(&self, i: usize) -> f64 {
@@ -341,7 +360,7 @@ impl PlaneView<'_> {
     pub fn handle(&self, share: [f64; 2]) -> [f64; 3] {
         let pick = |s: f64, n: usize| ((s.clamp(0.0, 1.0) * n as f64).floor() as usize).min(n - 1);
         let (x, y) = (pick(share[0], self.width), pick(share[1], self.height));
-        if self.sky_at(y * self.width + x) > 0.5 {
+        if self.is_sky(y * self.width + x) {
             let (a, b) = self.frame.place(x as f64, y as f64);
             return [a, b, -self.f_tilde];
         }
@@ -424,7 +443,10 @@ impl SurfacePlanes {
         let (w, h) = (out.width, out.height);
         let n = w * h;
         if let Some(f) = faces
-            && ((f.width, f.height) != (w, h) || f.normal.len() != n || f.skin.len() != n)
+            && ((f.width, f.height) != (w, h)
+                || f.normal.len() != n
+                || f.skin.len() != n
+                || f.part.len() != n)
         {
             return Err(SurfaceError::BadFaces {
                 got: (f.width, f.height),
@@ -473,11 +495,16 @@ impl SurfacePlanes {
                         (x, y) = (x / s, y / s);
                     }
                 }
+                // The eyes and the inside of a mouth keep `eyes_mouth_scale(part)` of the light: the light map reads `1 - sky`, so
+                // the plane holds the rest. 0 where there is no face prior or no part, so no face is the model's bits.
+                let sky = faces.map_or(0, |f| {
+                    quantise(1.0 - eyes_mouth_scale(f64::from(f.part[i])))
+                });
                 [
                     encode_signed(x),
                     encode_signed(y),
                     encode_rho(f64::from(out.points[i][2]) / median),
-                    0,
+                    sky,
                 ]
             })
             .collect();

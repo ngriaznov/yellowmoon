@@ -259,7 +259,42 @@ impl TeethSegmenter for FailingTeeth {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MockMesh;
 
+/// How far the mock face's nose stands off the plane of its edge, as a share of the face's width ([`mock_mesh_3d`]).
+pub const MOCK_RELIEF: f64 = 0.5;
+
+/// The mock face as a mesh in three dimensions: the canonical vertices' texture coordinates placed on the face rectangle and
+/// lifted onto a half ellipsoid of height [`MOCK_RELIEF`] times the rectangle's width, `z` positive toward the camera. The
+/// surface is analytic, so a test knows its normals: `z = c sqrt(1 - s^2 - t^2)` with `(s, t)` the offsets from the centre in
+/// semi-axes. The 10 vertices after the 468 (the irises) are put at the centre.
+pub fn mock_mesh_3d(rect: &Rect) -> Vec<[f64; 3]> {
+    let (x, y, w, h) = (
+        f64::from(rect.x_px),
+        f64::from(rect.y_px),
+        f64::from(rect.width_px),
+        f64::from(rect.height_px),
+    );
+    let c = MOCK_RELIEF * w;
+    let mut out: Vec<[f64; 3]> = crate::face_topology::UV
+        .iter()
+        .map(|uv| {
+            let (u, v) = (f64::from(uv[0]), f64::from(uv[1]));
+            let (s, t) = ((u - 0.5) / 0.5, (v - 0.5) / 0.5);
+            let z = c * (1.0 - s * s - t * t).max(0.0).sqrt();
+            [x + u * w, y + v * h, z]
+        })
+        .collect();
+    out.extend(std::iter::repeat_n(
+        [x + 0.5 * w, y + 0.5 * h, c],
+        crate::face_parts::LANDMARK_COUNT.saturating_sub(out.len()),
+    ));
+    out
+}
+
 impl FaceMesh for MockMesh {
+    fn mesh_3d(&self, _image: &LinearAwg4Image, face: &Face) -> Result<Option<Vec<[f64; 3]>>> {
+        Ok(Some(mock_mesh_3d(&face.rect)))
+    }
+
     fn render(
         &self,
         _image: &LinearAwg4Image,

@@ -329,6 +329,7 @@ fn output_that_cannot_be_read_is_refused_with_its_text() {
         height: 3,
         normal: vec![[0.0; 3]; 9],
         skin: vec![0.0; 9],
+        part: vec![0.0; 9],
     };
     assert!(matches!(
         SurfacePlanes::from_model(&ok, Some(&faces), 1),
@@ -346,6 +347,7 @@ fn the_face_prior_blends_toward_the_mesh_by_half_the_skin_and_weight_zero_leaves
         height: h,
         normal: vec![[1.0, 0.0, 0.0]; w * h],
         skin: vec![1.0; w * h],
+        part: vec![0.0; w * h],
     };
     for y in 0..h {
         for x in 0..w / 2 {
@@ -376,6 +378,70 @@ fn the_face_prior_blends_toward_the_mesh_by_half_the_skin_and_weight_zero_leaves
     faces.skin.fill(0.0);
     let zero = SurfacePlanes::from_model(&out, Some(&faces), 1).unwrap();
     assert_eq!(zero, plain);
+}
+
+#[test]
+fn eyes_and_mouth_keep_a_fifth_of_the_light_through_the_sky_plane_and_the_normals_stay() {
+    let (w, h) = (24, 16);
+    let out = FakeSurface::new(AnalyticScene::Plane, 24, 1.0).output(w, h);
+    let plain = SurfacePlanes::from_model(&out, None, 1).unwrap();
+    let mut faces = FaceRaster {
+        width: w,
+        height: h,
+        normal: vec![[0.0; 3]; w * h],
+        skin: vec![0.0; w * h],
+        part: vec![0.0; w * h],
+    };
+    // An eye of share 1, a soft edge of 0.5, and the rest 0.
+    faces.part[4 * w + 4] = 1.0;
+    faces.part[4 * w + 5] = 0.5;
+    let p = SurfacePlanes::from_model(&out, Some(&faces), 1).unwrap();
+    let v = p.view();
+    // The light map multiplies by `1 - sky`: the share the light keeps is 0.2 and 0.6.
+    assert!(((1.0 - v.sky_at(4 * w + 4)) - 0.2).abs() < 1e-4);
+    assert!(((1.0 - v.sky_at(4 * w + 5)) - 0.6).abs() < 1e-4);
+    // It is a surface still: not sky for the geometry, and its normal and place are the model's.
+    assert!(!v.is_sky(4 * w + 4));
+    assert_eq!(
+        (p.nx[4 * w + 4], p.ny[4 * w + 4]),
+        (plain.nx[4 * w + 4], plain.ny[4 * w + 4])
+    );
+    assert_eq!(p.rho, plain.rho);
+    // Everywhere else the planes are the model's, bit for bit.
+    for i in 0..w * h {
+        if i != 4 * w + 4 && i != 4 * w + 5 {
+            assert_eq!(p.sky[i], plain.sky[i]);
+        }
+    }
+    // Weight 0 of the blend (no skin) keeps the reduction and leaves the normals.
+    assert_eq!((&p.nx, &p.ny), (&plain.nx, &plain.ny));
+    // A real sky stays sky whatever the part says.
+    let mut sky = out.clone();
+    sky.mask[10 * w + 10] = 0.0;
+    faces.part[10 * w + 10] = 1.0;
+    let q = SurfacePlanes::from_model(&sky, Some(&faces), 1).unwrap();
+    assert_eq!(q.sky[10 * w + 10], 65535);
+    assert!(q.view().is_sky(10 * w + 10));
+}
+
+#[test]
+fn a_face_raster_that_covers_nothing_is_the_models_planes_bit_for_bit() {
+    let (w, h) = (24, 16);
+    for scene in [AnalyticScene::Head, AnalyticScene::Plane] {
+        let out = FakeSurface::new(scene, 24, 1.0).output(w, h);
+        let plain = SurfacePlanes::from_model(&out, None, 1).unwrap();
+        let none = FaceRaster {
+            width: w,
+            height: h,
+            normal: vec![[0.0; 3]; w * h],
+            skin: vec![0.0; w * h],
+            part: vec![0.0; w * h],
+        };
+        assert_eq!(
+            SurfacePlanes::from_model(&out, Some(&none), 1).unwrap(),
+            plain
+        );
+    }
 }
 
 #[test]
