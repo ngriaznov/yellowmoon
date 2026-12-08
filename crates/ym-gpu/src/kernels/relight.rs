@@ -12,9 +12,11 @@
 //! (RL-09) and Spot (RL-10) add the surface point's place `P = rho (a, b, -f~)` and the light's place `P_l`: `Lv = (P_l - P) / r`, the
 //! window `F(r) = (1 - (r / R)^2)^2` and, for Spot, the cone. The places `(a, b)` come from the colour pass's source image (its
 //! planes 4 and 5, the sampler's pixel places in the photo frame: binding 3), `rho` from the surface planes, `P_l` from the surface
-//! on its grid (done by whoever made the [`LightMap`], so a tile cannot change it). Fill is RL-27's branch: [`LightKernel::of`] gives
-//! the name of a type with no branch yet and the colour chain refuses a plan with such a node ([`super::color::ChainTables::prepare`]),
-//! so the device never draws a light the CPU would draw another way.
+//! on its grid (done by whoever made the [`LightMap`], so a tile cannot change it). Fill (RL-27) is the Directional expression with
+//! `w = 1 + 2a` (`a` the Spread), times `1 - o + o v` with its visibility plane `v` (RL-22: a raster row, `LightPass::vis`) when
+//! Occlusion `o` is above 0. Every type has a branch now; [`LightKernel::of`] would give the name of one that had none, and the colour
+//! chain would refuse a plan with such a node ([`super::color::ChainTables::prepare`]), so the device never draws a light the CPU
+//! would draw another way.
 //!
 //! **CPU twin.** [`crate::cpu::relight::light_plane`] makes the same plane from the same u16 codes in f64 with the oracle
 //! ([`ym_color::relight::LightMap::at`]); `tests/gpu_relight.rs` holds the kernel to it within 1e-5 and the picture after the
@@ -34,6 +36,7 @@ use crate::stream::PassList;
 const K_DIRECTIONAL: u32 = 0;
 const K_POINT: u32 = 1;
 const K_SPOT: u32 = 2;
+const K_FILL: u32 = 3;
 
 /// "No plane" in the uniform (the colour kernel's `NODE_NONE`).
 const NO_PLANE: u32 = u32::MAX;
@@ -49,7 +52,7 @@ struct RelightU {
     rst: [u32; 4],
     /// The planes of `nx`, `ny`, `rho` and the sky.
     rows: [u32; 4],
-    /// x: the plane of the visibility `v` ([`NO_PLANE`]: none; Fill reads it), y, z, w: 0.
+    /// x: the raster plane of the visibility `v` ([`NO_PLANE`]: none; Fill reads it), y: Fill's Occlusion as f32 bits, z, w: 0.
     vis: [u32; 4],
     /// Directional: the unit vector to the light and the wrap `w` (Point and Spot: `w` is the same wrap).
     lv: [f32; 4],
@@ -77,6 +80,8 @@ pub struct LightKernel {
     ax: [f32; 4],
     /// Spot: `1 - cos` of the inner angle.
     inner: f32,
+    /// Fill's Occlusion as a fraction (0 for the other types).
+    o: f32,
 }
 
 impl LightKernel {
@@ -84,13 +89,20 @@ impl LightKernel {
     ///
     /// # Errors
     ///
-    /// The type's name (`"Fill"`) when the kernel has no branch for it yet.
+    /// The type's name when the kernel has no branch for it yet (none now: every type has one).
     pub fn of(map: &LightMap) -> Result<Self, &'static str> {
         match map.kernel_light()? {
             KernelLight::Directional { lv, w } => Ok(Self {
                 kind: K_DIRECTIONAL,
                 lv: lv.map(|v| v as f32),
                 w: w as f32,
+                ..Self::NONE
+            }),
+            KernelLight::Fill { lv, w, o } => Ok(Self {
+                kind: K_FILL,
+                lv: lv.map(|v| v as f32),
+                w: w as f32,
+                o: o as f32,
                 ..Self::NONE
             }),
             KernelLight::Point { pl, w, big_r } => Ok(Self {
@@ -130,6 +142,7 @@ impl LightKernel {
         pt: [0.0; 4],
         ax: [0.0; 4],
         inner: 0.0,
+        o: 0.0,
     };
 }
 
@@ -177,6 +190,8 @@ pub(crate) struct LightPass<'a> {
     pub window: (usize, usize),
     /// The plane of the plan buffer that takes `L`.
     pub plane: u32,
+    /// The raster row of Fill's visibility `v` (a Fill with Occlusion above 0), when the chain has one.
+    pub vis: Option<u32>,
 }
 
 /// Records the pass: `L` of every pixel of the window into plane `plane` of `dst`, a plan buffer whose planes are `window.0 *
@@ -196,7 +211,7 @@ pub(crate) fn encode_light_plane(
         dims: [w as u32, h as u32, pass.plane, pass.light.kind],
         rst: pass.rst,
         rows: [pass.rows.nx, pass.rows.ny, pass.rows.rho, pass.rows.sky],
-        vis: [NO_PLANE, 0, 0, 0],
+        vis: [pass.vis.unwrap_or(NO_PLANE), pass.light.o.to_bits(), 0, 0],
         lv: [
             pass.light.lv[0],
             pass.light.lv[1],
@@ -243,6 +258,21 @@ pub fn light_plane_host(
     light_plane_host_at(ctx, planes, rows, light, None)
 }
 
+/// [`light_plane_host`] for a Fill with Occlusion: `vis` is the raster row of `v` among `planes`.
+///
+/// # Errors
+///
+/// As [`light_plane_host`].
+pub fn light_plane_host_vis(
+    ctx: &GpuContext,
+    planes: &RasterPlanes,
+    rows: SurfaceRows,
+    vis: Option<u32>,
+    light: &LightKernel,
+) -> Result<Vec<f32>, GpuError> {
+    light_plane_host_all(ctx, planes, rows, light, None, vis)
+}
+
 /// [`light_plane_host`] for a Point or Spot light: `placed` is the source image (a [`GpuImage`](crate::image::GpuImage) of six planes
 /// whose planes 4 and 5 are the pixels' places in the photo frame, as the sampler writes them) with the photo's aspect and the focal
 /// length `f~`. Without it the light is 0, as on a frame with no photo map.
@@ -256,6 +286,17 @@ pub fn light_plane_host_at(
     rows: SurfaceRows,
     light: &LightKernel,
     placed: Option<(&crate::image::GpuImage, [f32; 2], f32)>,
+) -> Result<Vec<f32>, GpuError> {
+    light_plane_host_all(ctx, planes, rows, light, placed, None)
+}
+
+fn light_plane_host_all(
+    ctx: &GpuContext,
+    planes: &RasterPlanes,
+    rows: SurfaceRows,
+    light: &LightKernel,
+    placed: Option<(&crate::image::GpuImage, [f32; 2], f32)>,
+    vis: Option<u32>,
 ) -> Result<Vec<f32>, GpuError> {
     if let Some((image, _, _)) = placed
         && (image.planes != 6 || image.width != planes.width || image.height != planes.height)
@@ -296,6 +337,7 @@ pub fn light_plane_host_at(
         }),
         window: (w, h),
         plane: 0,
+        vis,
     };
     encode_light_plane(&mut passes, &pass, &out)?;
     let read = passes.read(&out, 0, n as u64 * 4)?;

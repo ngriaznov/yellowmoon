@@ -295,10 +295,20 @@ pub enum KernelLight {
         /// `cos` of the inner angle.
         cos_inner: f64,
     },
+    /// A Fill light: the unit vector to the light, the wrap `w = 1 + 2a` (`a` the Spread as a fraction; Fill's law is Directional's
+    /// wrapped Lambert with this wrap) and the Occlusion `o` as a fraction.
+    Fill {
+        /// `Lv`.
+        lv: [f64; 3],
+        /// `w = 1 + 2a`.
+        w: f64,
+        /// `o`.
+        o: f64,
+    },
 }
 
 impl LightMap {
-    /// The light's numbers for a kernel, or the light's type name (`"Fill"`) when no kernel has it yet.
+    /// The light's numbers for a kernel, or the light's type name when no kernel has it yet (none now: every type has one).
     ///
     /// # Errors
     ///
@@ -322,7 +332,11 @@ impl LightMap {
                 cos_outer,
                 cos_inner,
             }),
-            Kind::Fill { .. } => Err("Fill"),
+            Kind::Fill { lv, a, o } => Ok(KernelLight::Fill {
+                lv,
+                w: 1.0 + 2.0 * a,
+                o,
+            }),
         }
     }
 

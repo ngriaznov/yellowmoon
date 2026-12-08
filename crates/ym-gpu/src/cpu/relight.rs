@@ -17,19 +17,36 @@ use ym_color::relight_surface::normal_of;
 /// When the three planes are not of one length: a mistake of the caller.
 #[must_use]
 pub fn light_plane(map: &LightMap, nx: &[u16], ny: &[u16], sky: &[u16]) -> Vec<f64> {
+    light_plane_vis(map, nx, ny, sky, None)
+}
+
+/// [`light_plane`] with the codes of the visibility plane `v` (a Fill with Occlusion above 0 reads them; the other lights do not).
+///
+/// # Panics
+///
+/// When the planes are not of one length: a mistake of the caller.
+#[must_use]
+pub fn light_plane_vis(
+    map: &LightMap,
+    nx: &[u16],
+    ny: &[u16],
+    sky: &[u16],
+    vis: Option<&[u16]>,
+) -> Vec<f64> {
     assert!(
-        nx.len() == ny.len() && nx.len() == sky.len(),
+        nx.len() == ny.len() && nx.len() == sky.len() && vis.is_none_or(|v| v.len() == nx.len()),
         "the planes of a light map are of one size"
     );
     nx.iter()
         .zip(ny)
         .zip(sky)
-        .map(|((&x, &y), &s)| {
+        .enumerate()
+        .map(|(i, ((&x, &y), &s))| {
             map.at(
                 normal_of(x, y),
                 [0.0; 3],
                 f64::from(s) / ym_color::mask_raster::PLANE_ONE,
-                None,
+                vis.map(|v| f64::from(v[i]) / ym_color::mask_raster::PLANE_ONE),
             )
         })
         .collect()

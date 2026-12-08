@@ -214,6 +214,25 @@ describe("the Relight tab", () => {
     expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { spot: { beam_edge: 70 } } });
   });
 
+  it("writes Fill's Spread, Occlusion, Radius and direction as partial patches of the fill group", async () => {
+    const spy = await setup(WITH_RELIGHT({ light: { type: "fill" } }));
+    spy.mockClear();
+    await type("Spread", "40");
+    await waitFor(() => expect(node().light.fill.spread).toBe(40));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { fill: { spread: 40 } } });
+    await type("Occlusion", "80");
+    await waitFor(() => expect(node().light.fill.occlusion).toBe(80));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { fill: { occlusion: 80 } } });
+    await type("Radius", "35");
+    await waitFor(() => expect(node().light.fill.radius).toBe(35));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { fill: { radius: 35 } } });
+    await type("Elevation", "50");
+    await waitFor(() => expect(node().light.fill.elevation_deg).toBe(50));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ light: { fill: { elevation_deg: 50 } } });
+    // Directional's own direction is untouched.
+    expect(node().light.directional.azimuth_deg).toBe(315);
+  });
+
   it("dims Radius while Occlusion is 0", async () => {
     await setup(WITH_RELIGHT({ light: { type: "fill", fill: { occlusion: 0 } } }));
     await waitFor(() => expect(within(card("Light")).getByRole("slider", { name: "Radius" })).toHaveAttribute("data-disabled"));
