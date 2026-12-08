@@ -246,7 +246,7 @@ fn the_cli_documentation_and_the_help_agree() {
     );
     assert!(
         paragraph.contains(
-            "other nodes (correctors, Colour Uniform nodes, Blur nodes, mixers, splitters and combiners, Face Refinement nodes, and Film nodes whose stocks `ym film list` shows)"
+            "other nodes (correctors, Colour Uniform nodes, Blur nodes, Relight nodes, mixers, splitters and combiners, Face Refinement nodes, and Film nodes whose stocks `ym film list` shows)"
         ),
         "the paragraph names the mixers, splitters and combiners (docs/25 section 6)"
     );
@@ -330,8 +330,8 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
     let blocks = json_blocks(&doc[start..end]);
     assert_eq!(
         blocks.len(),
-        12,
-        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject) and the Mask Intersect example of this section"
+        15,
+        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject), the Relight example of docs/36 and its two examples (a People row and a Depth row) and the Mask Intersect example of this section"
     );
 
     // The complete small file: read over the default graph, checked, and written back unchanged.
@@ -585,8 +585,44 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
     let written = serde_json::to_value(&settings).expect("writes");
     let (again, _) = DevelopSettings::from_value(written, &LookId::neutral()).expect("reads again");
     assert_eq!(again, settings, "written back unchanged");
+    // The Relight example (`docs/36` section 6.1, RL-04): the whole node and a Radial row, read, checked and written back unchanged;
+    // the two examples after it are a Directional node with a People row and a Point node with a Depth row.
+    let value: Value = serde_json::from_str(&blocks[11]).expect("the Relight example is JSON");
+    let (settings, clamped) =
+        DevelopSettings::from_value(value, &LookId::neutral()).expect("the Relight example reads");
+    assert!(clamped.is_empty(), "{clamped:?}");
+    assert_eq!(
+        settings
+            .nodes
+            .kind_of(ym_core::settings::NodeId::Corrector(2)),
+        Some(ym_core::settings::NodeKind::Relight)
+    );
+    let node = settings.nodes.relight(2).expect("node 2");
+    assert_eq!(node.light.light_type, ym_core::settings::LightType::Point);
+    assert_eq!(node.light.point.position, [0.30, 0.45]);
+    assert_eq!((node.trim.exposure_ev, node.trim.temperature), (1.5, 40.0));
+    assert!(matches!(
+        node.masks.items[0].shape,
+        ym_core::settings::MaskShape::Radial(_)
+    ));
+    let written = serde_json::to_value(&settings).expect("writes");
+    let (again, _) = DevelopSettings::from_value(written, &LookId::neutral()).expect("reads again");
+    assert_eq!(again, settings, "written back unchanged");
+    for (n, light_type, softness) in [
+        (12, ym_core::settings::LightType::Directional, 40.0),
+        (13, ym_core::settings::LightType::Point, 30.0),
+    ] {
+        let value: Value = serde_json::from_str(&blocks[n]).expect("JSON");
+        let (settings, clamped) =
+            DevelopSettings::from_value(value, &LookId::neutral()).expect("reads");
+        assert!(clamped.is_empty(), "{clamped:?}");
+        let node = settings.nodes.relight(2).expect("node 2");
+        assert_eq!(node.light.light_type, light_type);
+        assert_eq!(node.light.softness, softness);
+        assert_eq!(node.trim.exposure_ev, 1.0, "the Exposure starts at +1.0");
+    }
     // The Mask Intersect example (MI-07): a document the core reads, whose node intersects, written back with the field once.
-    let value: Value = serde_json::from_str(&blocks[11]).expect("the Intersect example is JSON");
+    let value: Value = serde_json::from_str(&blocks[14]).expect("the Intersect example is JSON");
     let (settings, clamped) =
         DevelopSettings::from_value(value, &LookId::neutral()).expect("the example reads");
     assert!(clamped.is_empty(), "{clamped:?}");
@@ -641,6 +677,9 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
         ("blur", &blocks[8]),
         ("blur-depth", &blocks[9]),
         ("blur-subject", &blocks[10]),
+        ("relight", &blocks[11]),
+        ("relight-people", &blocks[12]),
+        ("relight-depth", &blocks[13]),
     ] {
         let file = sb.root().join(format!("{label}.json"));
         std::fs::write(&file, text).expect("write");

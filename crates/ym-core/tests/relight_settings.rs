@@ -265,7 +265,6 @@ fn a_missing_or_partial_trim_reads_exposure_plus_one_and_the_trim_is_always_writ
         vec![json!({ "id": 2, "kind": "corrector", "trim": { "temperature": 5 } })],
         line(&[1, 2]),
     ))
-    .map(|(s, c)| (s, c))
     .unwrap();
     assert_eq!(s.nodes.corrector(2).unwrap().trim.exposure_ev, 0.0);
 }
@@ -1373,4 +1372,18 @@ fn a_node_of_the_kind_is_read_inside_a_container_and_is_not_main() {
         e.to_string().contains("kind"),
         "a node with an id the default graph does not have must give its kind: {e}"
     );
+}
+
+#[test]
+fn a_missing_surface_model_has_its_own_error_kind_and_the_plain_sentence() {
+    use ym_core::export::ExportError;
+    use ym_core::pipeline::RenderError;
+    use ym_core::settings::NO_SURFACE_MODEL_SENTENCE;
+    assert_eq!(
+        NO_SURFACE_MODEL_SENTENCE,
+        "This copy of Yellowmoon has no Surface model. Reinstall the app."
+    );
+    let e = ExportError::Render(RenderError::Surface(NO_SURFACE_MODEL_SENTENCE.to_owned()));
+    assert_eq!(e.kind(), "surface_model");
+    assert_eq!(e.to_string(), NO_SURFACE_MODEL_SENTENCE);
 }
