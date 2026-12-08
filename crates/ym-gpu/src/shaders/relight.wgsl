@@ -51,11 +51,39 @@ fn surface_normal(nx: u32, ny: u32) -> vec3<f32> {
     let a = max(i32(nx) - 32768, -32767);
     let b = max(i32(ny) - 32768, -32767);
     let n2 = u32(a * a) + u32(b * b);
+    if (n2 == 0u) {
+        // Square to the camera: exactly (0, 0, 1) on any device (the root of 32767^2 in f32 is a half spacing from 32767, and a fast
+        // square root or a reciprocal product may land on either side).
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
     if (n2 > CODE_ONE) {
         let r = sqrt(f32(n2));
         return vec3<f32>(f32(a) / r, f32(b) / r, 0.0);
     }
     return vec3<f32>(f32(a) / 32767.0, f32(b) / 32767.0, sqrt(f32(CODE_ONE - n2)) / 32767.0);
+}
+
+// A u16 code's share of the full range, `code / 65535`, exact at both ends on any device (K8): a quotient taken as a reciprocal
+// product is not exactly 1 at 65535, and `1 - share` is then not exactly 0 (docs/17 section 13). The ends are chosen on the integer.
+fn code_share(code: u32) -> f32 {
+    if (code >= 65535u) {
+        return 1.0;
+    }
+    if (code == 0u) {
+        return 0.0;
+    }
+    return f32(code) / 65535.0;
+}
+
+// The share of the light that is kept where the sky code is `code`: `1 - code / 65535`, exactly 1 at code 0 and exactly 0 at 65535.
+fn sky_kept(code: u32) -> f32 {
+    if (code >= 65535u) {
+        return 0.0;
+    }
+    if (code == 0u) {
+        return 1.0;
+    }
+    return f32(65535u - code) / 65535.0;
 }
 
 // The wrapped Lambert term `D = max(0, (N . Lv + w) / (1 + w))`, held to at most 1 (`ym_color::relight::wrapped_lambert`).
@@ -133,7 +161,7 @@ fn relight_main(gid: vec3<u32>) {
     }
     if (have) {
         let normal = surface_normal(surface_code(RL.rows.x, rpix), surface_code(RL.rows.y, rpix));
-        let sky = f32(surface_code(RL.rows.w, rpix)) / 65535.0;
+        let kept = sky_kept(surface_code(RL.rows.w, rpix));
         var place = vec3<f32>(0.0);
         if (placed) {
             let s = (gid.y + RL.src.w) * RL.src.x + gid.x + RL.src.z;
@@ -144,13 +172,13 @@ fn relight_main(gid: vec3<u32>) {
         // Fill's occlusion (RL-22): L <- L (1 - o + o v), v the raster plane's code / 65535. Occlusion 0, or no plane, is the law alone.
         let o = bitcast<f32>(RL.vis.y);
         if (RL.dims.w == K_FILL && RL.vis.x < RL.rst.w && o > 0.0) {
-            let v = f32(surface_code(RL.vis.x, rpix)) / 65535.0;
+            let v = code_share(surface_code(RL.vis.x, rpix));
             l = l * (1.0 - o + o * v);
         }
         if (is_nan_f(l)) {
             l = 0.0;
         } else {
-            l = clamp(l * (1.0 - sky), 0.0, 1.0);
+            l = clamp(l * kept, 0.0, 1.0);
         }
     }
     pbuf[RL.dims.z * n + pix] = l;
