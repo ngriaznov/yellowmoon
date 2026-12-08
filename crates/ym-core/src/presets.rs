@@ -417,6 +417,12 @@ fn group_patch(settings: &DevelopSettings, groups: &[PresetGroup]) -> SettingsPa
                 crate::settings::NodePatch::whole_blur(b),
             );
         }
+        for (id, r) in &g.relights {
+            patch.nodes.insert(
+                NodeId::Corrector(*id),
+                crate::settings::NodePatch::whole_relight(r),
+            );
+        }
         for (id, m) in &g.mixers {
             patch.nodes.insert(
                 NodeId::Corrector(*id),
@@ -447,6 +453,7 @@ fn empty_graph_rows_for_preset(g: &mut crate::settings::NodeGraph) {
         .chain(g.films.values_mut().map(|f| &mut f.masks))
         .chain(g.uniforms.values_mut().map(|u| &mut u.masks))
         .chain(g.blurs.values_mut().map(|b| &mut b.masks))
+        .chain(g.relights.values_mut().map(|r| &mut r.masks))
         .chain(g.faces.values_mut().map(|f| &mut f.masks));
     for m in masks {
         for row in &mut m.items {

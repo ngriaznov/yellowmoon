@@ -1490,6 +1490,85 @@ fn an_album_with_a_reference_grade_container_round_trips_and_an_older_build_refu
     assert_eq!(e.scope(), "album");
 }
 
+/// RL-13 (`docs/36` section 6.4): a Relight node is in the file as `"kind": "relight"` inside the photo's settings, with its light, trim,
+/// grade and masks and with no change to the album's own version; reading and writing the text again changes nothing, another computer
+/// has the same settings, no file holds a surface map of any kind, and a build that does not know the kind refuses the album with the
+/// album's sentence.
+#[test]
+fn an_album_with_a_relight_node_round_trips_holds_no_surface_and_an_older_build_refuses_it() {
+    let (a, path) = ten_photos();
+    let ids = a.core.session.photo_ids();
+    let doc = json!({ "nodes": {
+        "items": [ { "id": 2, "kind": "relight", "name": "Lamp", "pos": [1, 0],
+            "trim": { "exposure_ev": 1.5, "temperature": 20 },
+            "grade": { "saturation": { "kind": "manual", "value": 12 } },
+            "light": { "type": "spot", "softness": 35,
+                "spot": { "position": [0.8, 0.2], "target": [0.4, 0.7], "height": 30, "reach": 70, "beam_deg": 60, "beam_edge": 25 } },
+            "masks": { "invert": false, "items": [
+                { "kind": "people", "mode": "add", "invert": false, "enabled": true, "opacity": 1, "feather": 0.04 },
+                { "kind": "radial", "mode": "add", "invert": false, "enabled": true, "opacity": 1, "feather": 0.3 } ] } } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
+    let (s, _) = DevelopSettings::from_value(doc, &LookId::neutral()).expect("a Relight node");
+    a.set(ids[3], s.clone());
+    a.core.album_save(&path).expect("saved");
+    let text = std::fs::read_to_string(&path).expect("the file");
+    for word in ["surface", "normals", "point_map"] {
+        assert!(!text.contains(word), "the album holds no {word}");
+    }
+    let good = read_json(&path);
+    assert_eq!(good["yellowmoon_album"], json!(1), "the version stays 1");
+    let items = good["photos"][3]["settings"]["nodes"]["items"]
+        .as_array()
+        .expect("items");
+    let node = items
+        .iter()
+        .find(|i| i["kind"] == "relight")
+        .expect("the node is in the file");
+    assert_eq!(node["name"], json!("Lamp"));
+    assert_eq!(node["trim"]["exposure_ev"], json!(1.5));
+    assert_eq!(node["light"]["type"], json!("spot"));
+    assert_eq!(node["light"]["spot"]["target"], json!([0.4, 0.7]));
+    // Reading and writing the text again changes nothing.
+    let album = Album::from_json(&good.to_string()).expect("reads");
+    assert_eq!(album.photos[3].settings, s);
+    assert_eq!(
+        read_json_text(&album.to_json().expect("writes")),
+        good,
+        "the same document"
+    );
+    // Another computer has the same photo settings.
+    let b = rig();
+    b.core
+        .album_open(&path, OpenOptions::default())
+        .expect("opens");
+    assert!(
+        b.stored().iter().any(|t| t.1 == s),
+        "the Relight photo came back as it was"
+    );
+    // An older build does not know the kind.
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = good.clone();
+    for item in old["photos"][3]["settings"]["nodes"]["items"]
+        .as_array_mut()
+        .unwrap()
+    {
+        if item["kind"] == "relight" {
+            item["kind"] = json!("a_kind_from_a_later_build");
+        }
+    }
+    let file = dir.path().join("older.ymalbum");
+    std::fs::write(&file, old.to_string()).unwrap();
+    let e = a
+        .core
+        .album_open(&file, OpenOptions::default())
+        .expect_err("refused");
+    assert_eq!(e.to_string(), TOO_NEW_SENTENCE);
+    assert_eq!(e.scope(), "album");
+}
+
 /// AG-03 (`docs/35` section 12): a Reference Grade node of the 0.2.5 test versions in a photo's settings is removed when the album is
 /// read: its picture link is bridged, so the photo is the one the album would hold without it, and the open says so. The album still
 /// opens (it is not a newer version's), and saving it writes the document without the node.
