@@ -73,6 +73,12 @@ impl App {
 
     /// [`App::open`] over the data folder `data`.
     fn open_with(files: &[&Path], data: PathBuf) -> Option<Self> {
+        Self::open_with_surface(files, data, false)
+    }
+
+    /// [`App::open_with`], with `surface` giving the core the analytic surface of a Relight node (the hemisphere, what
+    /// `YELLOWMOON_TEST_SURFACE=hemisphere` gives the binary), so that no weights are needed.
+    fn open_with_surface(files: &[&Path], data: PathBuf, surface: bool) -> Option<Self> {
         let slot = ym_apple::gpu_opener(GpuPolicy::On, MemoryBudget::detect()).open();
         if !slot_has_device(&slot) {
             return None;
@@ -81,6 +87,14 @@ impl App {
         let mut options = CoreOptions::new(data, home.path().to_path_buf());
         // What the CLI does: no thumbnail renders competing with the export.
         options.thumbnails = false;
+        options.render.surface_model = surface.then(|| {
+            ym_core::pipeline::SurfaceEngine::fake(
+                <dyn ym_color::relight_surface::SurfaceModel>::fake(
+                    ym_color::relight_scene::AnalyticScene::Hemisphere,
+                    ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
+                ),
+            )
+        });
         let core = Core::open(options).expect("core");
         core.attach_gpu(&slot);
         let paths: Vec<PathBuf> = files.iter().map(|p| p.to_path_buf()).collect();
@@ -981,4 +995,183 @@ fn lens_parity(sb: &Sandbox, data: &Path, name: &str, arw: &Path) -> Option<u64>
         "{name}: the binary fell back to the CPU: {text}"
     );
     Some(dispatches)
+}
+
+/// A Relight node (`docs/36` section 9, RL-12) on a photo of six export tiles, with the analytic surface on both sides: the app (its
+/// core has the device) and the binary (`YELLOWMOON_GPU=on`) write the same bytes in a JPEG, a 16-bit TIFF, a 16-bit PNG and a DNG, which
+/// are not the files of the same graph without the node. The binary's report names no node when the device ran the type.
+#[test]
+fn a_relight_directional_node_is_byte_identical_through_the_app_path_and_the_binary_on_the_device()
+{
+    relight_device_case(
+        "directional",
+        serde_json::json!({ "type": "directional", "softness": 40,
+            "directional": { "azimuth_deg": 270, "elevation_deg": 35 } }),
+        true,
+    );
+}
+
+/// The example of `docs/36` section 6.1 (a Point light).
+#[test]
+fn a_relight_point_node_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    relight_device_case(
+        "point",
+        serde_json::json!({ "type": "point", "softness": 20,
+            "point": { "position": [0.30, 0.45], "height": 5, "reach": 15 } }),
+        true,
+    );
+}
+
+/// The same with a Spot.
+#[test]
+fn a_relight_spot_node_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    relight_device_case(
+        "spot",
+        serde_json::json!({ "type": "spot", "softness": 30,
+            "spot": { "position": [0.25, 0.2], "target": [0.6, 0.6], "height": 25, "reach": 60, "beam_deg": 50, "beam_edge": 40 } }),
+        true,
+    );
+}
+
+/// Fill (RL-27 and RL-22), Occlusion above 0 so that the visibility plane `v` is part of the comparison: the device runs it.
+#[test]
+fn a_relight_fill_node_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    relight_device_case(
+        "fill",
+        serde_json::json!({ "type": "fill",
+            "fill": { "azimuth_deg": 0, "elevation_deg": 0, "spread": 40, "occlusion": 60, "radius": 20 } }),
+        true,
+    );
+}
+
+/// `on_device` says whether the type runs on the device (the report names no node) or is refused (the report names a Relight node and
+/// the CPU makes the frames); every type runs there now.
+fn relight_device_case(type_name: &str, light: serde_json::Value, on_device: bool) {
+    let _serial = serial();
+    let sb = Sandbox::new();
+    let arw = sb.arw_sized("relight.ARW", 2100, 1100, 9);
+    let Some(app) = App::open_with_surface(&[&arw], data_dir(), true) else {
+        return;
+    };
+    let doc = |node: bool| {
+        let items = if node {
+            serde_json::json!([{ "id": 2, "kind": "relight", "pos": [3, 0],
+                "trim": { "exposure_ev": 1.5, "temperature": 40, "tint": 0 }, "light": light,
+                "masks": { "invert": false, "items": [
+                    { "kind": "radial", "mode": "add", "invert": false, "feather": 0.3 } ] } }])
+        } else {
+            serde_json::json!([{ "id": 2, "kind": "corrector", "pos": [3, 0] }])
+        };
+        serde_json::json!({ "nodes": { "items": items, "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } }
+        ] } })
+    };
+    let settings_of = |doc: serde_json::Value| {
+        DevelopSettings::from_value(doc, &app.core.looks.effective_default())
+            .expect("settings")
+            .0
+    };
+    let file = sb.root().join("relight.json");
+    std::fs::write(&file, doc(true).to_string()).expect("write");
+    let tiff = || ExportOptions {
+        format: FormatKind::Tiff,
+        bit_depth: BitDepth::Sixteen,
+        ..ExportOptions::default()
+    };
+    app.core
+        .session
+        .replace_settings(app.photo, settings_of(doc(false)))
+        .expect("replace");
+    let without = app.export(tiff(), &sb.root().join("app-without"));
+    app.core
+        .session
+        .replace_settings(app.photo, settings_of(doc(true)))
+        .expect("replace");
+    let cli = |args: &[&str], dir: &Path| {
+        let out = sb
+            .ym_data(&data_dir())
+            .env("YELLOWMOON_GPU", "on")
+            .env(common::FAKE_SURFACE.0, common::FAKE_SURFACE.1)
+            .args(["render", "--apple-auto", "off"])
+            .arg(&arw)
+            .args(args)
+            .args(["--settings", file.to_str().expect("utf-8")])
+            .arg("--out")
+            .arg(dir)
+            .assert()
+            .success();
+        String::from_utf8_lossy(&out.get_output().stdout)
+            .lines()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>()
+    };
+    for (name, options, flags) in [
+        ("jpeg", ExportOptions::default(), vec!["--format", "jpeg"]),
+        ("tiff16", tiff(), vec!["--format", "tiff", "--bits", "16"]),
+        (
+            "png16",
+            ExportOptions {
+                format: FormatKind::Png,
+                bit_depth: BitDepth::Sixteen,
+                ..ExportOptions::default()
+            },
+            vec!["--format", "png", "--bits", "16"],
+        ),
+        (
+            "dng",
+            ExportOptions {
+                format: FormatKind::Dng,
+                ..ExportOptions::default()
+            },
+            vec!["--format", "dng"],
+        ),
+    ] {
+        let from_app = app.export(options, &sb.root().join(format!("app-{name}")));
+        let from_cli = cli(&flags, &sb.root().join(format!("cli-{name}")));
+        assert_same_files(
+            &from_app,
+            &from_cli,
+            &format!("a {type_name} Relight node, {name}"),
+        );
+        if name == "tiff16" {
+            assert!(
+                bytes(&from_app[0]) != bytes(&without[0]),
+                "{type_name}: the node changed no pixel"
+            );
+        }
+    }
+    // The report: a type the device runs names no node; a refused one names the Relight node, and the CPU made the frame.
+    let out = sb
+        .ym_data(&data_dir())
+        .env("YELLOWMOON_GPU", "on")
+        .env(common::FAKE_SURFACE.0, common::FAKE_SURFACE.1)
+        .args([
+            "render",
+            "--json",
+            "--format",
+            "jpeg",
+            "--apple-auto",
+            "off",
+        ])
+        .arg(&arw)
+        .args(["--settings", file.to_str().expect("utf-8")])
+        .arg("--out")
+        .arg(sb.root().join("cli-json"))
+        .assert()
+        .success();
+    let line = String::from_utf8_lossy(&out.get_output().stdout).into_owned();
+    let v: serde_json::Value = serde_json::from_str(line.trim_end()).expect("JSON");
+    let notes: Vec<String> = v["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .filter_map(|n| n.as_str().map(str::to_lowercase))
+        .collect();
+    let names_node = notes.iter().any(|n| n.contains("node"));
+    assert_eq!(
+        names_node, !on_device,
+        "{type_name}: the report's notes are {notes:?}"
+    );
 }

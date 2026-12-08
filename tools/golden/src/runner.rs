@@ -283,6 +283,7 @@ fn render_picture_on(
         device,
         &input,
         &entry.settings,
+        &entry.env,
         output,
         &scratch.path().join("out"),
         scratch.path(),

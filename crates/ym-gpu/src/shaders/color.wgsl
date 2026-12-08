@@ -103,6 +103,7 @@ struct ChainU {
 //   R_GRADE0 x: contrast slope k at grey, y: brightness, z: saturation factor (< 1 blend, > 1 boost F); w: 0
 //   R_ZONE_AMT shadows, highlights, black, white (each / 100);  R_ZONE_CTR their centres (LogC4 codes)
 //   A Colour Uniform step (N_UNIFORM) keeps its target in the mixers' rows, which a node of that kind never uses, so its grade rows are its own: R_UNI_T (= R_JOIN + J_IN) c1, c2, cos, sin of the target; R_UNI_K (= R_JOIN + J_IN + 1) tone, hue, saturation, lightness amounts; R_UNI_R (= R_JOIN + J_AL) x: the target's chroma
+//   A Relight step (N_RELIGHT) keeps the plane of `pbuf` that holds its light map L in the z lane of its R_JOIN + J_HEAD row (a corrector's is 0 there); the key is m L
 //   R_BAL0 (a, b) shadows, (a, b) midtones;  R_BAL1 (a, b) highlights;  R_BAL_CTR zone centres
 //   R_WARP_N (u32) C9b: x moving pins (0: the stage is skipped), y locked pins, z flow steps
 //   R_WARP_MV WARP_MOVE_ROWS rows, three a moving pin (c9b_warp);  R_WARP_LK WARP_LOCK_ROWS rows, one a locked pin (c9b_warp)
@@ -1139,6 +1140,15 @@ fn join_layer(ni: u32, c7: vec3<f32>, c8: vec3<f32>, regs: ptr<function, array<v
     return join_enc(acc);
 }
 
+// A Relight node's key kappa = m L (ym_color::relight::key): held to 0 to 1, a value that is not a number is 0.
+fn relight_key(m: f32, l: f32) -> f32 {
+    let k = m * l;
+    if (is_nan_f(k)) {
+        return 0.0;
+    }
+    return clamp(k, 0.0, 1.0);
+}
+
 // The steps of this pass in registers and key slots, then the plan's result (the value the Output reads). `c7` and `c8` are
 // the Input's picture, `pix` the pixel's place in the window (the planes of `pbuf` are window-sized), `pos` its place in the
 // photo frame (for the mask shapes).
@@ -1263,7 +1273,27 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
             m = node_mask(ni, v_in, c7, from_input, pos, rpix, key_in, has_key);
             m_known = true;
         }
-        if (!film && !(m_known && m == 0.0)) {
+        // A Relight node (docs/36 section 4.1) blends by the key kappa = m L, `L` the plane the light-map pass wrote in the plan buffer
+        // (the record's J_HEAD row, z), as the CPU's `key` and `key_blend`: the picture's own steps are the corrector's, run
+        // where kappa is above 0 (or where a Layer above reads the graded value). m stays the node's key output.
+        let relit = (ctl & N_RELIGHT) != 0u;
+        var kappa = 1.0;
+        if (relit) {
+            m = 1.0;
+            if (blends || key_written) {
+                m = node_mask(ni, v_in, c7, from_input, pos, rpix, key_in, has_key);
+            }
+            m_known = true;
+            kappa = 0.0;
+            if (m != 0.0) {
+                kappa = relight_key(m, pbuf[gr.z * n + pix]);
+            }
+        }
+        var need_apply = !film && !(m_known && m == 0.0);
+        if (relit) {
+            need_apply = kappa != 0.0 || gr.x != NODE_NONE || gr.y != NODE_NONE;
+        }
+        if (need_apply) {
             nv = node_apply(ni, v_in, c7, from_input, stage);
         }
         if (stage != 0u) {
@@ -1304,6 +1334,12 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
                         out_v = v_in + t * (made - v_in);
                     }
                 }
+            }
+        } else if (relit) {
+            if (kappa == 0.0) {
+                out_v = v_in;
+            } else if (kappa != 1.0) {
+                out_v = v_in + kappa * (nv - v_in);
             }
         } else if (blends && !skipped) {
             if (m == 0.0) {

@@ -750,6 +750,10 @@ class Recipes(unittest.TestCase):
                 # the golden entry with Mask Intersect on (docs/23 section 4.2, MI-05): one corrector whose masks intersect
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["corrector"])
                 self.assertEqual(e["settings"]["nodes"]["items"][0]["masks"]["combine"], "intersect")
+            elif e.get("group") == "node-relight":
+                # the golden entries with a Directional Relight node on (docs/36 section 15, RL-08): an analytic surface each
+                self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["relight"])
+                self.assertIn("YELLOWMOON_TEST_SURFACE", e["env"])
             elif e.get("group") == "node-agent-grade":
                 # the golden entry with a Reference Grade container (docs/35 section 3.1, AG-04)
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["agent_grade"])

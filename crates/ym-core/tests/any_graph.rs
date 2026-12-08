@@ -337,11 +337,17 @@ impl Graph {
         })
     }
 
-    /// Whether the graph has a Relight node that does something and that the Output reads (`live_relight_nodes`): the device
-    /// refuses the plan until RL-08 gives it a kernel, and the frames and exports are the CPU's.
+    /// Whether the graph has a Relight node that does something and that the Output reads (`live_relight_nodes`).
     fn relight_live(&self) -> bool {
         !ym_core::pipeline::live_relight_nodes(&self.settings, ym_color::plan::Stop::Output)
             .is_empty()
+    }
+
+    /// Whether a live Relight node of the graph has a type the device does not run yet: none now (Directional runs since RL-08, Point and
+    /// Spot since RL-09 and RL-10, Fill since RL-27), so no graph is kept on the CPU for it. Kept as the one place a future type would
+    /// be listed.
+    fn relight_refused(&self) -> bool {
+        false
     }
 
     /// Whether the graph has a Colour Uniform node that is not bypassed and does something (a target and an amount): the
@@ -1219,11 +1225,12 @@ fn graphs() -> Vec<Graph> {
 }
 
 /// The graphs the device makes: `graphs()` without the plans the device refuses (a live Blur node of a type with no device kernel
-/// yet; a Soft node runs on the device since BL-06, so these sweeps hold it).
+/// yet; a Soft node runs on the device since BL-06, so these sweeps hold it; a live Relight node of a type with no kernel yet,
+/// Directional runs since RL-08).
 fn device_graphs() -> Vec<Graph> {
     graphs()
         .into_iter()
-        .filter(|g| !g.blur_refused() && !g.relight_live())
+        .filter(|g| !g.blur_refused() && !g.relight_refused())
         .collect()
 }
 
@@ -3450,7 +3457,7 @@ fn blur_graphs_are_refused_by_the_device_or_run_on_it_and_match_the_cpu() {
     let cpu = renderer(None, 256);
     let live: Vec<Graph> = blur_graphs()
         .into_iter()
-        .filter(|g| g.blur_live() && !g.relight_live())
+        .filter(|g| g.blur_live() && !g.relight_refused())
         .collect();
     assert!(!live.is_empty());
     let mut problems: Vec<String> = Vec::new();

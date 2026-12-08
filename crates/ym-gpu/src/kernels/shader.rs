@@ -26,8 +26,8 @@ use super::color::{
     J_AL, J_BASE, J_HEAD, J_IN, J_SPLIT, JOIN_COMBINER, JOIN_LAYER, JOIN_PARALLEL, JOIN_ROWS,
     JOIN_SPLITTER, MASK_INVERT, MASK_ROW_VEC4, MASK_SUBTRACT, NODE_BLEND, NODE_BLUR, NODE_CURVES,
     NODE_FACE, NODE_FILM, NODE_FILM_LIVE, NODE_GRADE, NODE_INVERT, NODE_JOIN, NODE_LUMA, NODE_MAIN,
-    NODE_NONE, NODE_SKIP, NODE_TRIM, NODE_UNIFORM, NODE_WARP, R_WARP_LK, REC_ROWS, REF_INDEX,
-    REF_INPUT, REF_KEY, REF_PICTURE, REF_REGISTER, REF_SHIFT, REF_SLOT, WARP_LOCK_ROWS,
+    NODE_NONE, NODE_RELIGHT, NODE_SKIP, NODE_TRIM, NODE_UNIFORM, NODE_WARP, R_WARP_LK, REC_ROWS,
+    REF_INDEX, REF_INPUT, REF_KEY, REF_PICTURE, REF_REGISTER, REF_SHIFT, REF_SLOT, WARP_LOCK_ROWS,
     WARP_MOVE_ROWS, blend_code, record_rows,
 };
 use crate::cpu::demosaic::adaptive_ratio::Tuning as ArTuning;
@@ -144,6 +144,9 @@ pub enum KernelId {
     /// The raster masks' pass: the resample of a row's plane to the output grid, Grow, Feather, the guided
     /// filter of Refine edges and the u16 planes the colour pass reads (one entry point, an op in the uniform).
     MaskRaster,
+    /// The Relight node's light map (`docs/36` section 4.2): `L` from the surface planes into the colour pass's plan buffer,
+    /// the light type chosen by the uniform.
+    Relight,
     /// The Blur node (`docs/33`), pass 1: decode to linear, the weight and the weighted planes `omega X` and `omega`.
     BlurPrep,
     /// The Blur node: one level of the pyramid of the weighted planes (2 x 2 box means at absolute alignment).
@@ -305,7 +308,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 109] = [
+    pub const ALL: [KernelId; 110] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -357,6 +360,7 @@ impl KernelId {
         KernelId::LevelDraft,
         KernelId::Tint,
         KernelId::MaskRaster,
+        KernelId::Relight,
         KernelId::Face,
         // The Blur node's shared passes (docs/33 section 6).
         KernelId::BlurPrep,
@@ -475,6 +479,7 @@ impl KernelId {
             KernelId::BlurZoom => "blur_zoom",
             KernelId::BlurMotion => "blur_motion",
             KernelId::MaskRaster => "mask_raster",
+            KernelId::Relight => "relight",
             KernelId::Face => "face",
             KernelId::Prep => "prep",
             KernelId::PrepMask => "prep_mask",
@@ -579,6 +584,7 @@ impl KernelId {
             | KernelId::LevelDraft
             | KernelId::Tint
             | KernelId::MaskRaster
+            | KernelId::Relight
             | KernelId::Face
             | KernelId::BlurPrep
             | KernelId::BlurPyramid
@@ -788,6 +794,7 @@ impl KernelId {
             | KernelId::BlurMotion => super::blur_stack::body(self),
             KernelId::BlurZoom => super::blur_zoom::body(),
             KernelId::MaskRaster => include_str!("../shaders/mask_raster.wgsl").to_string(),
+            KernelId::Relight => super::relight::body(),
             KernelId::Face => super::face::body(),
             KernelId::Probe => placeholder_body(self),
         }
@@ -983,6 +990,7 @@ fn constants() -> String {
         ("N_FACE", NODE_FACE),
         ("N_BLUR", NODE_BLUR),
         ("N_UNIFORM", NODE_UNIFORM),
+        ("N_RELIGHT", NODE_RELIGHT),
         ("N_JOIN", NODE_JOIN),
         ("JK_PARALLEL", JOIN_PARALLEL),
         ("JK_LAYER", JOIN_LAYER),

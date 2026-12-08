@@ -388,6 +388,10 @@ pub const NO_VISION: (&str, &str) = ("YELLOWMOON_TEST_VISION", "none");
 /// The environment variable and value that give `ym` the fake depth model (`ym_core::pipeline::DepthModel::TEST_ENV`).
 pub const FAKE_DEPTH: (&str, &str) = ("YELLOWMOON_TEST_DEPTH", "fake");
 
+/// The environment variable and value that give `ym` the analytic surface of a Relight node (`ym_color::relight_scene`): the
+/// hemisphere on the default grid, the scene the app's side of a parity leg is given in process.
+pub const FAKE_SURFACE: (&str, &str) = ("YELLOWMOON_TEST_SURFACE", "hemisphere");
+
 /// The environment variable and value that give `ym` the fake face finder (`ym_core::pipeline::FaceModel::TEST_ENV`).
 pub const FAKE_FACES: (&str, &str) = ("YELLOWMOON_TEST_FACES", "fake");
 

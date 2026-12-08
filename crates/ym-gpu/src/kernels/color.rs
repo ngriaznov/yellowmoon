@@ -134,6 +134,7 @@ use super::copy::encode_copy_into;
 use super::film::FilmImage;
 use super::film_stack::FilmPictures;
 use super::mask_raster::RasterPlanes;
+use super::relight::{LightKernel, LightPass, Places, SurfaceRows, encode_light_plane};
 use super::shader::{KernelId, table};
 use super::util::{OutKind, PixelData, STORAGE_IN, STORAGE_OUT, even, image_bytes, sample_bytes};
 use super::util::{storage_buffer, unpack};
@@ -294,6 +295,10 @@ pub(crate) const NODE_BLUR: u32 = 16384;
 /// has none of them) the kernel pulls the colour toward the target held in the record's grade rows ([`R_UNI_T`], [`R_UNI_K`],
 /// [`R_UNI_R`]). Set only for a live step: a node at its identity is [`NODE_SKIP`].
 pub(crate) const NODE_UNIFORM: u32 = 8192;
+/// The step is a Relight node's (`N_RELIGHT`, `docs/36` section 4.1): a corrector's steps blended by the key `kappa = m L`, `m` the
+/// node's mask and `L` its light map, which the light-map pass ([`super::relight`]) wrote to the plane of `pbuf` that the record's
+/// [`J_HEAD`] row names in `z`. Set only for a live step (one that does something); the node's key output stays `m`.
+pub(crate) const NODE_RELIGHT: u32 = 32768;
 /// The mask row is subtracted (`MF_SUBTRACT`, in `MaskOpU::head.y`).
 pub(crate) const MASK_SUBTRACT: u32 = 1;
 /// The mask row is inverted (`MF_INVERT`).
@@ -1059,14 +1064,9 @@ impl ChainTables {
         // refuses a type that has no kernel yet (BL-05: "a Soft Blur node is not on the device yet"), and a chain that was given
         // no pictures for its live nodes is refused by `film_images_for`; either way the CPU makes the frame.
         //
-        // A live Relight node has no light-map kernel yet (RL-08, `docs/36` section 7): the colour kernel would run its
-        // corrector steps with the node's mask alone and draw another picture than the CPU's. The device refuses the plan and
-        // the CPU makes the frame, with this as its reason (`RenderReport::cpu_reason`), so the two never differ silently.
-        if chain.has_relight() {
-            return Err(GpuError::InvalidInput(
-                "a Relight node is not on the device yet".to_owned(),
-            ));
-        }
+        // A live Relight node: its light map is made before the colour pass by `kernels::relight`, which has a branch for the types
+        // that have landed; `NodePlan::new` refuses a node of another type by name ("a Fill Relight node is not on the device
+        // yet", Blur's precedent), so the device never draws a light the CPU draws another way and the CPU makes the frame.
         let space = chain.space();
         let look_kind = classify_look(params);
         // C1 to C6 (the fused matrix) and C7.
@@ -1175,6 +1175,7 @@ impl ChainTables {
             result: plan.result,
             planes: plan.planes,
             films: plan.films,
+            relights: plan.relights,
             film_pictures: None,
             node_stop: None,
             photo: None,
@@ -1213,13 +1214,41 @@ struct NodePlan {
     passes: Arc<Vec<PassSpan>>,
     steps: Arc<Vec<StepAt>>,
     result: u32,
-    /// The planes of `pbuf` a pixel needs: six for each live Film node (first), then the sum over the plan's buffers
-    /// (three for a picture, one for a key).
+    /// The planes of `pbuf` a pixel needs: six for each live Film node (first), one for each live Relight node, then the sum
+    /// over the plan's buffers (three for a picture, one for a key).
     planes: u32,
     /// The live Film nodes of the plan, in plan order: the picture of the `k`-th is at planes `6k..6k+3` of `pbuf`, its
     /// exact display colours (the shadow) at `6k+3..6k+6`.
     films: Arc<Vec<u32>>,
+    /// The live Relight nodes of the plan, in plan order: each one's `L` plane is the plane `6 F + k` of `pbuf` (`F` the live
+    /// Film nodes, `k` its place here).
+    relights: Arc<Vec<RelightPlan>>,
     curves: Arc<PooledBuffer>,
+}
+
+/// The colour pass's source for the light-map pass of a band: the buffer, `ChainU::src` and, when the image has the position planes,
+/// the photo's aspect.
+struct LightImage<'a> {
+    buffer: &'a PooledBuffer,
+    src: [u32; 4],
+    aspect: Option<[f32; 2]>,
+}
+
+/// A live Relight node of the plan: the plane of `pbuf` its light map goes to, the pass that reads it and what makes it.
+#[derive(Clone, Copy, Debug)]
+struct RelightPlan {
+    node: u32,
+    /// The pass of the plan the node's step is in (the light map is made before it).
+    pass: usize,
+    /// The plane of `pbuf` that takes `L`.
+    plane: u32,
+    /// The surface planes among the raster planes.
+    rows: SurfaceRows,
+    /// The raster row of Fill's `v`, when the node has one.
+    vis: Option<u32>,
+    light: LightKernel,
+    /// The focal length `f~` (Point and Spot place the surface point with it).
+    f_tilde: f32,
 }
 
 impl NodePlan {
@@ -1248,8 +1277,30 @@ impl NodePlan {
             })
             .map(|s| s.node)
             .collect();
+        // The Relight nodes that do something keep their light map `L` in the planes after the Film pictures (the light-map pass
+        // writes it before the colour pass, `kernels::relight`); a type with no kernel yet is refused by name.
+        let mut relights: Vec<RelightPlan> = Vec::new();
+        let relight_base = FILM_PLANES * films.len() as u32;
+        for step in plan.steps() {
+            let Some(r) = chain.relight_steps().get(&step.node) else {
+                continue;
+            };
+            let light = LightKernel::of(&r.map).map_err(|name| {
+                GpuError::InvalidInput(format!("a {name} Relight node is not on the device yet"))
+            })?;
+            let [nx, ny, rho, sky] = r.rows.map(|row| row as u32);
+            relights.push(RelightPlan {
+                node: step.node,
+                pass: 0,
+                plane: relight_base + relights.len() as u32,
+                rows: SurfaceRows { nx, ny, rho, sky },
+                vis: r.vis.map(|row| row as u32),
+                light,
+                f_tilde: r.f_tilde as f32,
+            });
+        }
         let mut plane_of = Vec::with_capacity(plan.buffers.len());
-        let mut planes = FILM_PLANES * films.len() as u32;
+        let mut planes = relight_base + relights.len() as u32;
         for kind in &plan.buffers {
             plane_of.push(planes);
             planes += match kind {
@@ -1351,6 +1402,7 @@ impl NodePlan {
             let (g_reg, g_plane) = none_out(step.graded_out);
             r.join[J_HEAD as usize] = [g_reg, g_plane, 0, 0];
             let mut bits = 0u32;
+            let relight = relights.iter().find(|p| p.node == step.node);
             if step.node == MAIN_NODE {
                 bits |= NODE_MAIN;
             }
@@ -1393,6 +1445,13 @@ impl NodePlan {
                     bits |= NODE_UNIFORM;
                     uniform_record(&mut r, &t, &a);
                 }
+            }
+            // A Relight node that does something: the key is `m` times the plane the light-map pass wrote (`N_RELIGHT`).
+            if let Some(p) = relight
+                && bits & NODE_SKIP == 0
+            {
+                bits |= NODE_RELIGHT;
+                r.join[J_HEAD as usize][2] = p.plane;
             }
             // A Film node: its picture is read from the plan buffer, its Strength is in the gain's first lane.
             if let Some(film) = params.films.get(&step.node) {
@@ -1461,6 +1520,12 @@ impl NodePlan {
             }
             first += count;
         }
+        for p in &mut relights {
+            p.pass = steps
+                .iter()
+                .find(|s: &&StepAt| s.node == p.node)
+                .map_or(0, |s| s.pass);
+        }
         if passes.is_empty() {
             // The Output reads the Input itself: one pass of no steps.
             passes.push(PassSpan { first: 0, count: 0 });
@@ -1488,6 +1553,7 @@ impl NodePlan {
             result,
             planes,
             films: Arc::new(films),
+            relights: Arc::new(relights),
             curves,
         })
     }
@@ -1593,6 +1659,9 @@ pub struct PreparedChain {
     planes: u32,
     /// The live Film nodes of the plan, in plan order (their pictures and shadows are the first planes of the pass buffers).
     films: Arc<Vec<u32>>,
+    /// The live Relight nodes of the plan, in plan order: the plane of the pass buffers that takes each one's light map, and what
+    /// makes it ([`PreparedChain::encode_light_maps`]).
+    relights: Arc<Vec<RelightPlan>>,
     /// The pictures the Film nodes made, and the absolute pixel of the window's (0, 0) in the photo's extent
     /// ([`PreparedChain::with_film`]).
     film_pictures: Option<(Arc<FilmPictures>, (i64, i64))>,
@@ -2037,6 +2106,20 @@ impl PreparedChain {
             let span = self.passes_for(base.mode[0]);
             let last = *span.end();
             self.copy_films(passes, &film_images, &scratch, (out_band.width, rows, r0))?;
+            // The band's source: where its window is in the image and, when the image carries them, the pixels' places in the photo.
+            let image = LightImage {
+                buffer: src,
+                src: base.src,
+                aspect: (base.sp[3] != 0).then_some([base.photo[0], base.photo[1]]),
+            };
+            self.encode_light_maps(
+                passes,
+                &scratch,
+                (out_band.width, rows),
+                (base.rst, base.mode[0], base.stopn[0]),
+                &image,
+                last,
+            )?;
             for p in span {
                 let mut u = base;
                 let pass = self.passes[p];
@@ -2062,6 +2145,50 @@ impl PreparedChain {
             }
         }
         Ok(kind)
+    }
+
+    /// Makes the light map `L` of every live Relight node whose step runs, over the band (`width` x `rows`), into its plane of the
+    /// plan buffer (`docs/36` section 7): one dispatch of `relight.wgsl` for each node, before the colour pass reads the planes.
+    /// `stop` is the dispatch's kernel stop code and `stop_record` the record it ends at; a node whose pass is after `last`, or
+    /// whose mask view is the stop (Show mask does not run the light map), is not made. A chain with no raster planes makes an
+    /// `L` of zeros (the CPU's "no planes, no light").
+    fn encode_light_maps(
+        &self,
+        passes: &mut PassList<'_>,
+        scratch: &Arc<PooledBuffer>,
+        (width, rows): (usize, usize),
+        (rst, stop, stop_record): ([u32; 4], u32, u32),
+        image: &LightImage<'_>,
+        last: usize,
+    ) -> Result<(), GpuError> {
+        for p in self.relights.iter() {
+            let record = self.steps.iter().find(|s| s.node == p.node);
+            let mask_view = stop == 12 && record.is_some_and(|s| s.record == stop_record);
+            if p.pass > last || mask_view {
+                continue;
+            }
+            let rasters = self.rasters.as_ref().map_or(&*self.no_rasters, |r| &*r.buf);
+            encode_light_plane(
+                passes,
+                &LightPass {
+                    rasters,
+                    rst,
+                    rows: p.rows,
+                    light: p.light,
+                    image: image.buffer,
+                    places: image.aspect.map(|aspect| Places {
+                        src: image.src,
+                        aspect,
+                        f_tilde: p.f_tilde,
+                    }),
+                    window: (width, rows),
+                    plane: p.plane,
+                    vis: p.vis,
+                },
+                scratch,
+            )?;
+        }
+        Ok(())
     }
 
     /// The pictures of the live Film nodes, in plan order, each with the place of the window's first pixel in it; `None`
@@ -2722,6 +2849,7 @@ mod tests {
             NODE_FACE,
             NODE_BLUR,
             NODE_UNIFORM,
+            NODE_RELIGHT,
         ];
         assert!(flags.iter().all(|b| b.is_power_of_two()));
         let all = flags.iter().fold(0u32, |a, b| {

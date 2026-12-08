@@ -668,6 +668,7 @@ mod tests {
             file: format!("{id}.ARW"),
             sidecar: Some("scenes/a.json".into()),
             settings: json!({}),
+            env: Default::default(),
             variant: Some(variant.into()),
             light: None,
             body: None,

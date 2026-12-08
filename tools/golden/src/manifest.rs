@@ -33,6 +33,10 @@ pub struct Entry {
     /// The `ym:Settings` document for this file; `{}` (the default) is everything Auto.
     #[serde(default = "no_settings")]
     pub settings: Value,
+    /// Environment variables the render runs with, on top of its own (`YELLOWMOON_TEST_SURFACE` for a Relight entry: the analytic
+    /// surface that stands in for the weights, `docs/36` section 15).
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
     /// The ARW variant of a generated file (`lossless-l`, `craw`, ...).
     #[serde(default)]
     pub variant: Option<String>,
@@ -158,6 +162,7 @@ mod tests {
             file: format!("{id}.ARW"),
             sidecar: None,
             settings: no_settings(),
+            env: Default::default(),
             variant: None,
             light: None,
             body: None,
@@ -219,30 +224,31 @@ mod tests {
         let default_set = select(&m, SetChoice::Synthetic, &[]);
         assert_eq!(
             default_set.len(),
-            72,
-            "the default synthetic set has 61 files, 4 entries with a Colour Uniform node on (one with a grade), 2 with a Soft Blur node on, 1 each with a Motion, Lens and Zoom Blur node on, 1 with Mask Intersect, and 1 with a Reference Grade container"
+            78,
+            "the default synthetic set has 61 files, 4 entries with a Colour Uniform node on (one with a grade), 2 with a Soft Blur node on, 1 each with a Motion, Lens and Zoom Blur node on, 1 with Mask Intersect, 1 with a Reference Grade container, 2 with a Directional Relight node on, 1 each with a Point and a Spot Relight node on, and 2 with a Fill Relight node on"
         );
-        // Only the eleven node entries have settings; the 61 files of the plain set are the default graph.
+        // Only the seventeen node entries have settings; the 61 files of the plain set are the default graph.
         let with_settings: Vec<&str> = default_set
             .iter()
             .filter(|e| !e.settings.as_object().is_some_and(|o| o.is_empty()))
             .map(|e| e.id.as_str())
             .collect();
-        assert_eq!(with_settings.len(), 11, "{with_settings:?}");
+        assert_eq!(with_settings.len(), 17, "{with_settings:?}");
         assert!(
             with_settings
                 .iter()
                 .all(|id| id.starts_with("synthetic/node-uniform-")
                     || id.starts_with("synthetic/node-blur-")
                     || id.starts_with("synthetic/node-mask-intersect")
-                    || id.starts_with("synthetic/node-agent-grade"))
+                    || id.starts_with("synthetic/node-agent-grade")
+                    || id.starts_with("synthetic/node-relight-"))
         );
-        // The node entries read the file of one plain entry, so `synthetic.sh` writes nothing new: eleven entries, one file.
+        // The node entries read the file of one plain entry, so `synthetic.sh` writes nothing new: seventeen entries, one file.
         for id in &with_settings {
             let e = default_set.iter().find(|e| e.id == *id).unwrap();
             assert_eq!(
                 default_set.iter().filter(|o| o.file == e.file).count(),
-                12,
+                18,
                 "{id}"
             );
         }
