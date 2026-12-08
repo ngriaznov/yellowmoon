@@ -402,7 +402,7 @@ The `light` group:
 | `spot` | `{ position, target, height, reach, beam_deg, beam_edge }` | `{ [0.3, 0.3], [0.6, 0.6], 25, 60, 50, 40 }` | `position`, `target` as above; `height`, `reach`, `beam_edge` 0 to 100; `beam_deg` 10 to 120 |
 | `fill` | `{ azimuth_deg, elevation_deg, spread, occlusion, radius }` | `{ 0, 0, 0, 60, 20 }` | `azimuth_deg` as Directional's (read modulo 360, not reported); `elevation_deg` 0 to 90; `spread`, `occlusion`, `radius` 0 to 100 |
 
-Every type's group is present in a stored node, so switching type keeps the values; a partial group is read over the defaults. The numbers are in the units the panel shows, so a file written by hand reads like the panel (the core converts to long edges once, §2.2). A field `relief` of the first plan is an unknown field (§12 item 41). *Names are provisional until RL-04; the unit suffixes follow the conventions of `AGENTS.md`.*
+Every type's group is present in a stored node, so switching type keeps the values; a partial group is read over the defaults. The numbers are in the units the panel shows, so a file written by hand reads like the panel (the core converts to long edges once, §2.2). A field `relief` of the first plan is an unknown field (§12 item 41). *The names are settled by RL-04 (`crates/ym-core/src/settings/relight.rs`); the unit suffixes follow the conventions of `AGENTS.md`.*
 
 ```json
 { "id": 5, "kind": "relight", "name": "Relight", "bypass": false, "pos": [3, 0],
@@ -657,6 +657,7 @@ The simplest readings where the request was silent. The owner's answers go in §
 | 57 | **A new node has no mask and lights the whole photo; the light's law decides where it lands** (§2.7) | the owner, RL-H2; reading (j) |
 | 58 | **Try again for a failed surface is a link in the Light card's note** (§3.7) | the owner, RL-H2: "Ok" |
 | 59 | **Defaults of Point and Spot differ: Point Height 5 and Reach 15; Spot Height 25 and Reach 60; both Position (0.30, 0.30); Spot's Target (0.60, 0.60)** (§2.2, §6.1, §11) *(decided by us, not the owner; the owner can veto)* | the owner's Reach 15 was an answer about Point's pool; at Height 25 a Point light peaks at `L` 0.09, and a Spot whose throw is 0.40 long edges lights nothing at `R` 0.3. With the new values a new Point gives `L` 0.92 to 0.94 under its handle and a new Spot 0.52 to 0.55 at its target (3:2 and 4:3 frames); §6.1's first Spot position (0.3, 0.2) is made (0.3, 0.3) to agree with §2.2 |
+| 60 | **RL-04 defines the `surface_model` error kind and its sentence; RL-07 raises it.** `RenderError::Surface` and `ExportError::kind` `surface_model`, the sentence "This copy of Yellowmoon has no Surface model. Reinstall the app." (`NO_SURFACE_MODEL_SENTENCE`). Until the surface worker exists (RL-07) there is nothing that can find the model missing, so a Relight node renders as the identity and exports, as §6 says | the node has no worker before RL-07, and refusing every export of a photo with the node now would make the identity render unreachable |
 
 ## 13. Mock-ups
 
