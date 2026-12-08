@@ -32,7 +32,7 @@ use anyhow::{Context, Result, ensure};
 use golden::dngread::read_linear_raw;
 use golden::image::{DeltaStats, Rgb16, read_png16, stats_of};
 use golden::manifest::Entry;
-use golden::ymrun::{Output, YmBinary};
+use golden::ymrun::{Device, Output, YmBinary};
 use rayon::prelude::*;
 use serde::Serialize;
 use ym_color::consts::linalg;
@@ -327,24 +327,30 @@ pub fn check_file(opts: &GateOptions, entry: &Entry) -> Result<FileResult> {
     let scratch = tempfile::tempdir().context("creating a scratch folder")?;
     let work = |name: &str| scratch.path().join(name);
 
-    let dng = opts.ym.render(
+    let dng = opts.ym.render_on(
+        Device::Cpu,
         &input,
         &entry.settings,
+        &entry.env,
         Output::Dng,
         &work("dng"),
         &work("w1"),
     )?;
-    let jpeg = opts.ym.render(
+    let jpeg = opts.ym.render_on(
+        Device::Cpu,
         &input,
         &entry.settings,
+        &entry.env,
         Output::Jpeg,
         &work("jpg"),
         &work("w2"),
     )?;
     let png = if opts.with_png {
-        Some(opts.ym.render(
+        Some(opts.ym.render_on(
+            Device::Cpu,
             &input,
             &entry.settings,
+            &entry.env,
             Output::Png16Unsharpened,
             &work("png"),
             &work("w3"),
