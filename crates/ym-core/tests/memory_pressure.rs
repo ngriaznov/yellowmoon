@@ -48,6 +48,17 @@ impl Hand {
 
 /// A fake depth model whose weights load and unload by `hand`; `entered` is told when a run starts and `gate` (when given)
 /// holds the run until the test sends on it.
+/// The models a warning acted on, without the Surface model: a copy of the data folder that has its weights registers it too, and
+/// these tests are about the models they register themselves.
+fn models_but_surface(report: &ym_core::memory::TrimReport) -> Vec<(&'static str, Unload)> {
+    report
+        .models
+        .iter()
+        .filter(|(name, _)| *name != "Surface")
+        .cloned()
+        .collect()
+}
+
 fn depth_model(
     hand: &Hand,
     entered: Option<mpsc::Sender<()>>,
@@ -195,7 +206,10 @@ fn warning_drops_exactly_what_the_spec_lists_and_the_photo_on_screen_keeps_its_c
     assert!(core.renderer.ledger().used() < used_before);
     // The model is unloaded (idle by nobody's clock: a warning does not wait).
     assert!(!model.loaded());
-    assert_eq!(report.models, vec![("Depth", Unload::Unloaded)]);
+    assert_eq!(
+        models_but_surface(&report),
+        vec![("Depth", Unload::Unloaded)]
+    );
     // Warning leaves the device and the background work alone.
     assert_eq!(report.gpu_bytes, 0);
     assert!(!core.background_gate().is_paused());
@@ -231,7 +245,7 @@ fn a_model_that_is_running_keeps_its_weights_and_goes_when_the_inference_ends() 
 
     // A warning while it runs: the weights stay, the unload is remembered.
     let report = core.trim_caches(PressureLevel::Warning);
-    assert_eq!(report.models, vec![("Depth", Unload::InUse)]);
+    assert_eq!(models_but_surface(&report), vec![("Depth", Unload::InUse)]);
     assert!(model.loaded(), "an inference is using the weights");
     assert_eq!(model.unloads(), 0);
     // A sweep does not take them either.
@@ -312,7 +326,7 @@ fn a_model_registered_with_the_core_joins_the_warning_and_the_sweep() {
     r.core.register_unloadable(as_dyn);
     let report = r.core.trim_caches(PressureLevel::Warning);
     assert_eq!(
-        report.models,
+        models_but_surface(&report),
         vec![("Counting", Unload::Unloaded)],
         "once, not twice"
     );

@@ -70,7 +70,6 @@ pub use color::{
     uses_depth, uses_surface,
 };
 pub use depth::{DEPTH_FORMAT_VERSION, DepthModel, DepthPhase, FakeDepth, FocusPlane, FocusReason};
-pub use surface::{SurfaceEngine, SurfacePhase};
 pub use faces::{
     FACE_ANALYSIS_LONG_EDGE_PX, FACES_FORMAT_VERSION, FACES_RULES_VERSION, FaceBox, FaceEvent,
     FaceModel, FacePhase, FaceState, FakeFace, FakeFaces, MIN_FACE_FULL_PX, NO_FACE_MODEL_SENTENCE,
@@ -104,6 +103,7 @@ pub use scene::{
     FakeScene, NO_SCENE_MODEL_SENTENCE, NO_SKIN_MODEL_SENTENCE, SCENE_FORMAT_VERSION, SceneModel,
     ScenePhase, WeightsReport, WeightsState, weights_reports,
 };
+pub use surface::{SurfaceEngine, SurfacePhase};
 pub use thumbs::{
     AdvisorPictures, ChromaScatter, HistogramData, NODE_THUMBNAIL_PX, NodeThumbnail,
     PhotoThumbnails, SnapshotError, settings_ending_at,

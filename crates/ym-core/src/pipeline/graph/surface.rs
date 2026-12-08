@@ -264,7 +264,10 @@ impl Renderer {
     /// The surface model this renderer has, when its weights are there and have not been found damaged.
     #[must_use]
     pub fn surface_model(&self) -> Option<Arc<SurfaceEngine>> {
-        self.options().surface_model.clone().filter(|m| m.available())
+        self.options()
+            .surface_model
+            .clone()
+            .filter(|m| m.available())
     }
 
     /// Whether this renderer can make surfaces (Relight is offered).
@@ -702,7 +705,10 @@ impl Job<'_> {
                 &model,
                 self.src,
                 &key,
-                (&self.g.surface.visibility_runs, &self.g.surface.light_map_runs),
+                (
+                    &self.g.surface.visibility_runs,
+                    &self.g.surface.light_map_runs,
+                ),
                 cancel,
                 &|| false,
             )?);
@@ -724,8 +730,7 @@ impl Renderer {
     /// identity needs no model.
     #[must_use]
     pub fn unmakeable_surface(&self, settings: &DevelopSettings) -> Option<String> {
-        (self.surface_model().is_none()
-            && uses_surface(settings, ym_color::plan::Stop::Output))
-        .then(|| NO_SURFACE_MODEL_SENTENCE.to_owned())
+        (self.surface_model().is_none() && uses_surface(settings, ym_color::plan::Stop::Output))
+            .then(|| NO_SURFACE_MODEL_SENTENCE.to_owned())
     }
 }

@@ -1017,7 +1017,9 @@ fn relight_plane_count(s: &DevelopSettings) -> usize {
     let mut radii: Vec<u64> = live
         .iter()
         .filter_map(|&id| s.nodes.relight(id))
-        .filter(|r| r.light.light_type == crate::settings::LightType::Fill && r.light.fill.occlusion > 0.0)
+        .filter(|r| {
+            r.light.light_type == crate::settings::LightType::Fill && r.light.fill.occlusion > 0.0
+        })
         .map(|r| r.light.fill.radius.to_bits())
         .collect();
     radii.sort_unstable();
@@ -1615,10 +1617,16 @@ fn relight_steps(
 ) -> std::collections::BTreeMap<u32, RelightStep> {
     use ym_color::relight::Light;
     let mut steps = std::collections::BTreeMap::new();
-    let Some(surface) = objects.and_then(|o| o.surface()).filter(|_| !relights.is_empty()) else {
+    let Some(surface) = objects
+        .and_then(|o| o.surface())
+        .filter(|_| !relights.is_empty())
+    else {
         return steps;
     };
-    let lights: Vec<(u32, Light)> = relights.iter().map(|(id, r)| (*id, light_of(&r.light))).collect();
+    let lights: Vec<(u32, Light)> = relights
+        .iter()
+        .map(|(id, r)| (*id, light_of(&r.light)))
+        .collect();
     let mut radii: Vec<u64> = lights
         .iter()
         .filter_map(|(_, l)| match l {
@@ -1830,7 +1838,11 @@ fn nodes_key(
             );
             // What the node lights: the surface it was given (none while it is not made, so the identity has its own key).
             if let Some(surface) = objects.and_then(|o| o.surface()) {
-                let _ = write!(k, "surface{:016x};", ym_color::relight_surface::fnv1a(surface.key()));
+                let _ = write!(
+                    k,
+                    "surface{:016x};",
+                    ym_color::relight_surface::fnv1a(surface.key())
+                );
             }
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a
@@ -2062,8 +2074,7 @@ pub fn grade_plan_to(
     params.grade = grade_params(s, &src.estimates);
     params.warp = warp_params(s);
     params.curves = curve_set(s)?;
-    let (nodes, rasters, films, joins, relights) =
-        node_set(s, stop, req.background, req.objects)?;
+    let (nodes, rasters, films, joins, relights) = node_set(s, stop, req.background, req.objects)?;
     params.nodes = nodes;
     params.relights = relights;
     params.rasters = rasters;

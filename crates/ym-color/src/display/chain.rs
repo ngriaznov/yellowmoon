@@ -61,11 +61,11 @@ use crate::logc::LogC4;
 use crate::look::{LookTransform, blend_display_linear, intensity_fraction};
 use crate::mask::{PixelAt, PreparedMasks};
 use crate::mask_raster::RasterSet;
-use crate::relight_surface::{decode_rho, normal_of};
 use crate::plan::{
     JoinKind, JoinStep, KeyRef, PLAN_INPUTS, PLAN_KEYS, PLAN_REGISTERS, PictureOut, PictureRef,
     PlanResult, Step,
 };
+use crate::relight_surface::{decode_rho, normal_of};
 use crate::tone::{PreparedTone, ToneParams};
 use crate::warp::WarpParams;
 

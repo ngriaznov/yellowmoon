@@ -19,7 +19,9 @@ use ym_core::pipeline::{
     RenderOptions, RenderedFrame, Renderer, SurfaceEngine, SurfacePhase, ViewportRect,
     ViewportState,
 };
-use ym_core::settings::{DevelopSettings, ExposureSetting, NO_SURFACE_MODEL_SENTENCE, WhiteBalanceSetting};
+use ym_core::settings::{
+    DevelopSettings, ExposureSetting, NO_SURFACE_MODEL_SENTENCE, WhiteBalanceSetting,
+};
 use ym_gpu::queue::CancelToken;
 
 const MODEL: &str = "ILCE-7RM4";
@@ -96,15 +98,25 @@ fn options(engine: Option<Arc<SurfaceEngine>>, tile: usize, threads: usize) -> R
 fn renderer(engine: Option<Arc<SurfaceEngine>>) -> Renderer {
     Renderer::new(
         Arc::new(NeutralOnly),
-        options(engine, RenderOptions::default().full_tile_px, RenderOptions::default().threads),
+        options(
+            engine,
+            RenderOptions::default().full_tile_px,
+            RenderOptions::default().threads,
+        ),
     )
     .expect("render thread")
 }
 
 fn photo() -> Developed {
-    let scene = Scene::new(640, 420, light("sony-ilce-7rm4", 4800.0), Layout::Patchwork, 0.5)
-        .noise(2e-4, 2e-6)
-        .seed(5);
+    let scene = Scene::new(
+        640,
+        420,
+        light("sony-ilce-7rm4", 4800.0),
+        Layout::Patchwork,
+        0.5,
+    )
+    .noise(2e-4, 2e-6)
+    .seed(5);
     Developed::new(&scene, MODEL)
 }
 
@@ -150,7 +162,10 @@ fn plain() -> DevelopSettings {
         .0
 }
 
-fn edit_node(src: &PhotoSource, f: impl FnOnce(&mut ym_core::settings::RelightNode)) -> PhotoSource {
+fn edit_node(
+    src: &PhotoSource,
+    f: impl FnOnce(&mut ym_core::settings::RelightNode),
+) -> PhotoSource {
     let mut s = src.settings.clone();
     f(s.nodes.relight_mut(2).expect("node 2"));
     src.with_settings(s)
@@ -174,8 +189,13 @@ fn picture_view() -> ViewportState {
 }
 
 fn frame(r: &Renderer, src: &PhotoSource) -> RenderedFrame {
-    r.viewport_frame(src, &picture_view(), &FrameOptions::default(), &CancelToken::new())
-        .expect("frame")
+    r.viewport_frame(
+        src,
+        &picture_view(),
+        &FrameOptions::default(),
+        &CancelToken::new(),
+    )
+    .expect("frame")
 }
 
 fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
@@ -203,12 +223,18 @@ fn settled(r: &Renderer, src: &PhotoSource) -> RenderedFrame {
 fn each_light_type_lights_the_photo_and_the_identity_is_exact() {
     let d = photo();
     let s = spy(AnalyticScene::Hemisphere, 96);
-    let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine.clone()), 256, 2)).expect("render thread");
+    let r = Renderer::new(
+        Arc::new(NeutralOnly),
+        options(Some(s.engine.clone()), 256, 2),
+    )
+    .expect("render thread");
     let base = full_bits(&r, &d.source().with_settings(plain())).expect("plain");
     for ty in ["directional", "point", "spot", "fill"] {
-        let lit = full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 1.0)))).expect("lit");
+        let lit =
+            full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 1.0)))).expect("lit");
         assert_ne!(lit, base, "{ty}: the light changed nothing");
-        let none = full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 0.0)))).expect("identity");
+        let none = full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 0.0))))
+            .expect("identity");
         assert_eq!(none, base, "{ty}: Exposure 0 is not the identity");
         let mut node = relight(ty, 1.0);
         node["bypass"] = json!(true);
@@ -216,7 +242,10 @@ fn each_light_type_lights_the_photo_and_the_identity_is_exact() {
         assert_eq!(off, base, "{ty}: a bypassed node changed the picture");
     }
     // The surface was made for the lit renders only, once (an export keeps nothing, so each export makes its own).
-    assert!(s.runs.load(Ordering::SeqCst) >= 4, "the exports made no surface");
+    assert!(
+        s.runs.load(Ordering::SeqCst) >= 4,
+        "the exports made no surface"
+    );
 }
 
 /// The tile seams of the planes: the same bits at 97, 160 and 256 px tiles (and 1, 3 and 4 threads), on a hemisphere and on a step,
@@ -231,8 +260,11 @@ fn the_planes_have_no_seams_at_any_tile_size() {
             let mut first: Option<Vec<u32>> = None;
             for &(tile, threads) in &configs {
                 let s = spy(scene, 96);
-                let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine), tile, threads))
-                    .expect("render thread");
+                let r = Renderer::new(
+                    Arc::new(NeutralOnly),
+                    options(Some(s.engine), tile, threads),
+                )
+                .expect("render thread");
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
                     .build()
@@ -255,7 +287,8 @@ fn the_planes_have_no_seams_at_any_tile_size() {
 fn a_repeat_is_the_same_bits() {
     let d = photo();
     let s = spy(AnalyticScene::Hemisphere, 96);
-    let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine), 160, 3)).expect("render thread");
+    let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine), 160, 3))
+        .expect("render thread");
     let src = d.source().with_settings(graph_with(relight("fill", 1.0)));
     assert!(full_bits(&r, &src).expect("a") == full_bits(&r, &src).expect("b"));
 }
@@ -267,7 +300,9 @@ fn a_repeat_is_the_same_bits() {
 fn without_the_model_the_node_is_the_identity_in_a_view_and_an_export_is_refused() {
     let d = photo();
     let r = renderer(None);
-    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 1.0)));
     let plain_src = d.source().with_settings(plain());
     assert_eq!(frame(&r, &src).rgba, frame(&r, &plain_src).rgba);
     assert_eq!(
@@ -275,7 +310,9 @@ fn without_the_model_the_node_is_the_identity_in_a_view_and_an_export_is_refused
         Some(NO_SURFACE_MODEL_SENTENCE)
     );
     // A node that does nothing needs no model.
-    let inert = d.source().with_settings(graph_with(relight("directional", 0.0)));
+    let inert = d
+        .source()
+        .with_settings(graph_with(relight("directional", 0.0)));
     assert_eq!(r.unmakeable_surface(&inert.settings), None);
     assert!(!r.surface_worker_alive(src.id));
 }
@@ -294,20 +331,41 @@ fn analysis_is_made_once_and_the_light_is_cheap() {
     r.set_surface_listener(Arc::new(move |_, phase| sink.lock().unwrap().push(phase)));
     let id = d.id;
     r.navigate(id);
-    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 1.0)));
     let plain_src = d.source().with_settings(plain());
 
     // Until the surface exists the node is the identity, and the head says so.
     let before = frame(&r, &src);
-    assert_eq!(before.rgba, frame(&r, &plain_src).rgba, "the node is not the identity before its surface");
-    wait_until("the worker", 60, || !r.surface_worker_alive(id) && r.surface_ready(&src));
+    assert_eq!(
+        before.rgba,
+        frame(&r, &plain_src).rgba,
+        "the node is not the identity before its surface"
+    );
+    wait_until("the worker", 60, || {
+        !r.surface_worker_alive(id) && r.surface_ready(&src)
+    });
     let lit = frame(&r, &src);
-    assert_ne!(lit.rgba, before.rgba, "the node changed nothing once the surface was there");
+    assert_ne!(
+        lit.rgba, before.rgba,
+        "the node changed nothing once the surface was there"
+    );
     assert_eq!(
         heard.lock().unwrap().as_slice(),
-        [SurfacePhase::Started, SurfacePhase::Finished { failed: None }]
+        [
+            SurfacePhase::Started,
+            SurfacePhase::Finished { failed: None }
+        ]
     );
-    assert_eq!((s.runs.load(Ordering::SeqCst), r.surface_networks(id), r.surface_workers(id)), (1, 1, 1));
+    assert_eq!(
+        (
+            s.runs.load(Ordering::SeqCst),
+            r.surface_networks(id),
+            r.surface_workers(id)
+        ),
+        (1, 1, 1)
+    );
     assert_eq!(r.depth_networks(id), 0, "a Relight node made a depth map");
     let maps = r.surface_light_maps(id);
     assert_eq!(maps, 1);
@@ -331,9 +389,16 @@ fn analysis_is_made_once_and_the_light_is_cheap() {
     }
     cur = edit_node(&cur, |n| n.trim.tint = 20.0);
     let _ = frame(&r, &cur);
-    cur = edit_node(&cur, |n| n.grade.contrast = ym_core::settings::AutoOr::Manual(25.0));
+    cur = edit_node(&cur, |n| {
+        n.grade.contrast =
+            ym_core::settings::AutoOr::Manual(ym_core::settings::PercentValue { value: 25.0 })
+    });
     let _ = frame(&r, &cur);
-    assert_eq!(r.surface_light_maps(id), maps, "a trim or the grade made a light map");
+    assert_eq!(
+        r.surface_light_maps(id),
+        maps,
+        "a trim or the grade made a light map"
+    );
     // Softness and Spread are the light's own values: a light map each, still no surface.
     for sf in [10.0, 30.0] {
         cur = edit_node(&cur, |n| n.light.softness = sf);
@@ -350,7 +415,12 @@ fn analysis_is_made_once_and_the_light_is_cheap() {
         let _ = frame(&r, &cur);
     }
     assert_eq!(
-        (s.runs.load(Ordering::SeqCst), r.surface_networks(id), r.surface_workers(id), r.depth_networks(id)),
+        (
+            s.runs.load(Ordering::SeqCst),
+            r.surface_networks(id),
+            r.surface_workers(id),
+            r.depth_networks(id)
+        ),
         (1, 1, 1, 0),
         "a light, a trim or the grade made a new surface or a depth map"
     );
@@ -363,12 +433,20 @@ fn analysis_is_made_once_and_the_light_is_cheap() {
     }
     std::thread::sleep(Duration::from_millis(400));
     wait_until("the worker", 60, || !r.surface_worker_alive(id));
-    assert_eq!(s.runs.load(Ordering::SeqCst), 1, "the Input's exposure made a new surface");
+    assert_eq!(
+        s.runs.load(Ordering::SeqCst),
+        1,
+        "the Input's exposure made a new surface"
+    );
     let mut st = cur.settings.clone();
     st.input_mut().white_balance = WhiteBalanceSetting::manual_kelvin(3600.0, 0.0);
     let warm = cur.with_settings(st);
     let _ = settled(&r, &warm);
-    assert_eq!(s.runs.load(Ordering::SeqCst), 2, "Kelvin did not make a new surface");
+    assert_eq!(
+        s.runs.load(Ordering::SeqCst),
+        2,
+        "Kelvin did not make a new surface"
+    );
     // Every picture the network saw was made at 0 EV and brought to mid-grey, whatever the exposure said.
     let seen = s.pictures.lock().unwrap();
     assert_eq!(seen.len(), 2);
@@ -390,7 +468,11 @@ fn a_radius_change_makes_a_visibility_plane_and_no_network() {
         cur = edit_node(&cur, |n| n.light.fill.radius = radius);
         let _ = frame(&r, &cur);
     }
-    assert_eq!(r.surface_visibility_runs(d.id), 4, "a Radius change did not make one plane each");
+    assert_eq!(
+        r.surface_visibility_runs(d.id),
+        4,
+        "a Radius change did not make one plane each"
+    );
     for occ in [20.0, 80.0] {
         cur = edit_node(&cur, |n| n.light.fill.occlusion = occ);
         let _ = frame(&r, &cur);
@@ -398,7 +480,10 @@ fn a_radius_change_makes_a_visibility_plane_and_no_network() {
     cur = edit_node(&cur, |n| n.trim.exposure_ev = 0.5);
     let _ = frame(&r, &cur);
     assert_eq!(r.surface_visibility_runs(d.id), 4);
-    assert_eq!((s.runs.load(Ordering::SeqCst), r.surface_networks(d.id)), (1, 1));
+    assert_eq!(
+        (s.runs.load(Ordering::SeqCst), r.surface_networks(d.id)),
+        (1, 1)
+    );
 }
 
 /// A photo with a Relight node and a Depth row makes one depth map and one surface, never one shared map.
@@ -427,7 +512,10 @@ fn a_photo_with_a_relight_node_and_a_depth_row_makes_one_of_each() {
     let src = d.source().with_settings(settings);
     let _ = frame(&r, &src);
     wait_until("both workers", 60, || {
-        !r.surface_worker_alive(d.id) && !r.depth_worker_alive(d.id) && r.surface_ready(&src) && r.depth_ready(&src)
+        !r.surface_worker_alive(d.id)
+            && !r.depth_worker_alive(d.id)
+            && r.surface_ready(&src)
+            && r.depth_ready(&src)
     });
     let _ = frame(&r, &src);
     assert_eq!((r.surface_networks(d.id), r.depth_networks(d.id)), (1, 1));
@@ -445,14 +533,20 @@ fn a_surface_that_fails_is_kept_as_a_failure_until_it_is_retried() {
     let sink = Arc::clone(&heard);
     r.set_surface_listener(Arc::new(move |_, phase| sink.lock().unwrap().push(phase)));
     r.navigate(d.id);
-    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 1.0)));
     let _ = frame(&r, &src);
-    wait_until("the failure", 60, || !r.surface_worker_alive(d.id) && r.surface_failure(&src).is_some());
+    wait_until("the failure", 60, || {
+        !r.surface_worker_alive(d.id) && r.surface_failure(&src).is_some()
+    });
     let sentence = "The surface can't be made: the network fell over.";
     assert_eq!(r.surface_failure(&src).as_deref(), Some(sentence));
     assert_eq!(
         heard.lock().unwrap().last(),
-        Some(&SurfacePhase::Finished { failed: Some(sentence.to_owned()) })
+        Some(&SurfacePhase::Finished {
+            failed: Some(sentence.to_owned())
+        })
     );
     // Nothing asks again by itself.
     let _ = frame(&r, &src);
@@ -461,7 +555,9 @@ fn a_surface_that_fails_is_kept_as_a_failure_until_it_is_retried() {
     // "Try again".
     *s.fail.lock().unwrap() = None;
     r.surface_retry(&src);
-    wait_until("the surface", 60, || !r.surface_worker_alive(d.id) && r.surface_ready(&src));
+    wait_until("the surface", 60, || {
+        !r.surface_worker_alive(d.id) && r.surface_ready(&src)
+    });
     assert_eq!(r.surface_failure(&src), None);
     assert_eq!(s.runs.load(Ordering::SeqCst), 2);
 }
@@ -473,7 +569,9 @@ fn a_node_at_its_identity_starts_no_worker() {
     let s = spy(AnalyticScene::Hemisphere, 96);
     let r = renderer(Some(s.engine.clone()));
     r.navigate(d.id);
-    let src = d.source().with_settings(graph_with(relight("directional", 0.0)));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 0.0)));
     let _ = frame(&r, &src);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(r.surface_workers(d.id), 0);
@@ -484,4 +582,24 @@ fn a_node_at_its_identity_starts_no_worker() {
     let off = d.source().with_settings(graph_with(node));
     assert!(!ym_core::pipeline::surface_wanted(&off.settings, true));
     assert_eq!(s.runs.load(Ordering::SeqCst), 0);
+}
+
+/// With the real weights (`data/models/normal`): the network makes a surface of the synthetic photo, whose planes are the grid's.
+/// Run by hand: `cargo test -p ym-core --test relight_plan -- --ignored`.
+#[test]
+#[ignore = "needs the MoGe-2 weights and takes seconds"]
+fn the_real_network_makes_a_surface() {
+    let Some(engine) = SurfaceEngine::probe(&data_root()) else {
+        eprintln!("no weights in data/models/normal: skipped");
+        return;
+    };
+    let d = photo();
+    let r = renderer(Some(engine));
+    let src = d
+        .source()
+        .with_settings(graph_with(relight("directional", 1.0)));
+    let planes = r
+        .surface_planes(&src, &CancelToken::new())
+        .expect("a surface");
+    assert!(planes.width > 0 && planes.valid > 0 && planes.f_tilde > 0.0);
 }

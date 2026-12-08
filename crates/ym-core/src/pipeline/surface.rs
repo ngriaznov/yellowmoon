@@ -195,7 +195,9 @@ impl SurfaceEngine {
         });
         match loaded {
             Ok(net) => Ok(net),
-            Err(SlotError::Damaged) => Err(RenderError::Surface(NO_SURFACE_MODEL_SENTENCE.to_owned())),
+            Err(SlotError::Damaged) => {
+                Err(RenderError::Surface(NO_SURFACE_MODEL_SENTENCE.to_owned()))
+            }
             Err(SlotError::Load(e)) => {
                 tracing::error!(error = %e, "the Surface model could not be loaded");
                 Err(RenderError::Surface(NO_SURFACE_MODEL_SENTENCE.to_owned()))
@@ -309,7 +311,9 @@ const MAX_GAIN: f64 = 64.0;
 /// exact lower median (rank `(n - 1) / 2`) of the pixels' Rec. 709 luma, so it does not depend on the order the pixels are read in. A picture whose median is 0 is left as it is.
 pub fn normalise_median(rgb: &mut [u8]) {
     let luma_of = |p: &[u8]| {
-        0.2126 * srgb_to_linear(p[0]) + 0.7152 * srgb_to_linear(p[1]) + 0.0722 * srgb_to_linear(p[2])
+        0.2126 * srgb_to_linear(p[0])
+            + 0.7152 * srgb_to_linear(p[1])
+            + 0.0722 * srgb_to_linear(p[2])
     };
     let mut lumas: Vec<f64> = rgb.chunks_exact(3).map(luma_of).collect();
     if lumas.is_empty() {
