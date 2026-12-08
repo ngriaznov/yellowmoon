@@ -47,7 +47,7 @@ TIPS = {
     "Height": "How far the light is in front of the surface.",
     "Reach": "How far the light reaches before it fades out.",
     "Beam angle": "How wide the beam opens.",
-    "Edge softness": "How soft the edge of the beam is.",
+    "Beam edge": "How soft the edge of the beam is. 0 is a hard edge.",
     "Spread": "How far the light reaches round to surfaces that face away.",
     "Occlusion": "How much darker crevices and the space under things get.",
     "Radius": "How far a crevice looks for things above it.",
@@ -105,7 +105,7 @@ def ball_html(az, el, temp=0, focus=False, shot=None):
     )
 
 
-def light_card(kind="Directional", az=315, el=45, temp=0, softness=20, height=25, reach=60, beam=50, edge=40, spread=0, occ=60, radius=20, pick=None, pos_moved=False, tgt_moved=False,
+def light_card(kind="Directional", az=315, el=45, temp=0, softness=20, height=25, reach=15, beam=50, beam_edge=40, spread=0, occ=60, radius=20, pick=None, pos_moved=False, tgt_moved=False,
                changed=False, focus=False, error=None):
     """The Light card of docs/36 section 2.2: the Type control, the type's own controls (Softness a row of its own for Directional, Point and Spot; Spread, Occlusion and
     Radius for Fill), the type's line and the line that points to the Light and Colour tabs. There is no Surface card and no Relief."""
@@ -131,10 +131,10 @@ def light_card(kind="Directional", az=315, el=45, temp=0, softness=20, height=25
             t2 = "Click the photo or drag the handle." if pick == "tgt" else ("Moved from the start." if tgt_moved else "Lower right of the photo.")
             rows += f'<div class="rl-pick">{clone_toggle("Pick target", CROSS, pick == "tgt", "rl-pick-on")}<p>{t2}</p>{S.link_button("Reset") if tgt_moved else ""}</div>'
         rows += C.srow("Height", height, 0, 100, 25, f"{height}")
-        rows += C.srow("Reach", reach, 0, 100, 60, f"{reach}")
+        rows += C.srow("Reach", reach, 0, 100, 15, f"{reach}")
         if kind == "Spot":
             rows += C.srow("Beam angle", beam, 10, 120, 50, f"{beam}°")
-            rows += C.srow("Edge softness", edge, 0, 100, 40, f"{edge}")
+            rows += C.srow("Beam edge", beam_edge, 0, 100, 40, f"{beam_edge}")
         rows += C.srow("Softness", softness, 0, 100, 20, f"{softness}")
     err = ""
     if error:
@@ -351,17 +351,17 @@ def page01():
 
 def page02():
     ring = _ring(1170, 430, N["point_ring_radius_px"]) + source_handle(1170, 430)
-    node_page("02.html", "Relight node, Point", "head-point.jpg", relight_cards("Point", height=5, reach=25, pick=None, pos_moved=True, changed=True), line="Point", masked=False, overlay=overlay_svg(ring),
-              extra=callout(600, 600, f"<b>Point, Height 5, Reach 25.</b> The handle is the light; the dashed ring is where its reach ends on the wall ({N['point_ring_radius_px'] / 15:.0f} % of the long edge from the handle; Exposure trim +1.5 EV, Temperature +40). Height counts from the wall under the handle. It is a slider because a handle cannot move in depth on a flat photo. Even this recipe lights {N['point_h5_r25_share_of_frame_with_L_over_0.05'] * 100:.0f} % of the frame: a wide pool.", 370))
+    node_page("02.html", "Relight node, Point", "head-point.jpg", relight_cards("Point", height=5, reach=15, pick=None, pos_moved=True, changed=True), line="Point", masked=False, overlay=overlay_svg(ring),
+              extra=callout(600, 600, f"<b>Point, Height 5, Reach 15 (the default).</b> The handle is the light; the dashed ring is where its reach ends on the wall ({N['point_ring_radius_px'] / 15:.0f} % of the long edge from the handle; Exposure trim +1.5 EV, Temperature +40). Height counts from the wall under the handle. It is a slider because a handle cannot move in depth on a flat photo. At the default Reach the light reaches {N['point_h5_r15_share_of_frame_with_L_over_0.05'] * 100:.0f} % of the frame: a pool.", 370))
 
 
 def page03():
     cone = '<image href="../assets/street-spot-cone.png" x="0" y="0" width="1500" height="1000"/>'
     line = '<path d="M300 120L990 800" stroke="#000" stroke-opacity=".4" stroke-width="6" stroke-dasharray="12 12"/><path d="M300 120L990 800" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-dasharray="12 12"/>'
     ov = overlay_svg(cone + line + source_handle(300, 120) + target_handle(990, 800))
-    node_page("03.html", "Relight node, Spot", "street-spot.jpg", relight_cards("Spot", height=25, reach=90, beam=45, edge=40, pos_moved=True, tgt_moved=True, changed=True), before="street-base.jpg", line="Spot", masked=False,
+    node_page("03.html", "Relight node, Spot", "street-spot.jpg", relight_cards("Spot", height=25, reach=90, beam=45, beam_edge=40, pos_moved=True, tgt_moved=True, changed=True), before="street-base.jpg", line="Spot", masked=False,
               overlay=ov, pname="Street",
-              extra=callout(600, 600, "<b>Spot, Beam angle 45°, Edge softness 40.</b> Source (sun), target (cross), the line between them and the cone's outline on the ground: solid where the beam is full, dotted where it starts to fade. Exposure trim +2.0 EV.", 370))
+              extra=callout(600, 600, "<b>Spot, Beam angle 45°, Beam edge 40.</b> Source (sun), target (cross), the line between them and the cone's outline on the ground: solid where the beam is full, dotted where it starts to fade. Exposure trim +2.0 EV.", 370))
 
 
 def page03b():
@@ -619,7 +619,7 @@ def states_page():
     ]
     panels = [
         ("A new node", "Directional", relight_cards("Directional", az=315, el=45), "Directional, 315°, 45°; the Exposure trim is +1.0 EV in the Light tab. It lights at once"),
-        ("Point, picking the position", "Point", relight_cards("Point", pick="pos", height=25, reach=60), "Pick position is on: click the photo or drag the handle; Esc ends it"),
+        ("Point, picking the position", "Point", relight_cards("Point", pick="pos", height=25, reach=15), "Pick position is on: click the photo or drag the handle; Esc ends it"),
         ("Spot", "Spot", relight_cards("Spot", pos_moved=True, tgt_moved=False, height=25, reach=90), "Pick position and Pick target, each with its own line and Reset"),
         ("Finding surfaces…", "Finding surfaces…", relight_cards("Directional", az=315, el=45), "The head says so; the light shows once the surface exists, and until then the node is the identity. The controls stay usable"),
         ("Can't be made", "Can't be made", relight_cards("Directional", error="The surface can't be made: the surface model did not finish."), "The head says so; the photo shows the input; the Light card says why, with a Try again link (the Surface card that held it is gone)"),

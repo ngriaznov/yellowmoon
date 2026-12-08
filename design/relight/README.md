@@ -10,7 +10,7 @@ Mockups for the Relight node (node kind `relight`; the spec is `docs/36-relight.
 | `02-point.jpg` | Point: the source handle and its Reach ring on the photo, Pick position, Height and Reach; a warm pool near the lamp |
 | `03b-fill.jpg` | **New.** Fill: the Type control with Fill chosen, the ball with its dot on the top rim, Azimuth, Elevation, Spread 0, Occlusion 60, Radius 20; the head under a +1 EV Fill from above |
 | `03c-fill-occlusion.jpg` | **New.** Sheet: Occlusion 0 and 60 side by side, crops of the face, chin and arm, Show light, the visibility plane, the difference, numbers, and the street under Fill |
-| `03-spot.jpg` | Spot: source, target, the line and the cone's outline on the street; Beam angle and Edge softness |
+| `03-spot.jpg` | Spot: source, target, the line and the cone's outline on the street; Beam angle and Beam edge |
 | `04-mask-tab.jpg` | The Mask tab with a People row and a Depth row (subtracted) |
 | `05-show-surface-map.jpg` | Show surface map: the surface as colours `(n + 1) / 2` |
 | `06-show-light.jpg` | Show light: the key `m · L` as grey, with the People row on |

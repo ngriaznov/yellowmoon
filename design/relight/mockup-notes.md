@@ -1,6 +1,6 @@
 # Relight mockups: notes (RL-03 and RL-03b, 2026-12-08)
 
-What the drawings decided where `docs/36` left room, and what the sketch found. **RL-03b redrew every page for the plan as the owner changed it on 2026-12-08** (MoGe-2 surfaces, no Relief and no Surface card, Softness in the Light card, a fourth type Fill with Occlusion); findings 12 to 14 below were found on the first plan and are marked as such, the new ones are 19 onward. The questions for the owner (RL-H2) are at the end. Numbers come from `html/assets/numbers.txt`, written by `relight_demo.py`.
+What the drawings decided where `docs/36` left room, and what the sketch found. **RL-03b redrew every page for the plan as the owner changed it on 2026-12-08** (MoGe-2 surfaces, no Relief and no Surface card, Softness in the Light card, a fourth type Fill with Occlusion); findings 12 to 14 below were found on the first plan and are marked as such, the new ones are 19 onward. The questions for the owner (RL-H2) are at the end, with the answers of 2026-12-08. Numbers come from `html/assets/numbers.txt`, written by `relight_demo.py`.
 
 ## Decisions the drawings take
 
@@ -35,7 +35,7 @@ What the drawings decided where `docs/36` left room, and what the sketch found. 
 21. **The head has more relief than before.** A nose that stands 0.044 long edges out of the face, soft eye sockets either side of it, a neck set back so the jaw overhangs it, and two upper arms standing proud of the body. Without them there was nothing for the occlusion to find: the first head was nearly convex. All pages were redrawn on this head, page 10 included. Sizes are plausible for a real face (a socket 0.016 deep and 0.06 wide).
 22. **Point and Spot use the spec's geometry** (§4.2): the light sits `Height` in front of the surface under the handle, on the camera's ray. The Light card has Softness as its last row.
 23. **Fill's page is two pictures.** One 1440 × 900 screen cannot hold the app and a side-by-side, so `03b-fill.jpg` is the app screen (Fill chosen, Occlusion 60, the light ball with its dot on the top rim) and `03c-fill-occlusion.jpg` is the sheet: Occlusion 0, 60 and (in the crops) the numbers, Show light, the visibility plane, the difference, and the street. `docs/36` §13 lists them as one page.
-24. **The Point recipe at Height 5, Reach 25 is still a wide pool.** Share of the frame with `L` above 0.05 (head scene, light at the lamp): Reach 10 3 %, 15 19 %, **25 55 %**, 40 77 %, **60 (the default) 93 %**. The ring at Reach 25 is 811 px on a 1500 px picture, and at the default 60 it is 1954 px, wider than the frame. The old recipe (Height 10, Reach 40) gives 80 %. A pool needs Reach near 10 to 15.
+24. **The Point recipe at Height 5, Reach 25 was still a wide pool; the default Reach is now 15 (owner, RL-H2).** Share of the frame with `L` above 0.05 (head scene, light at the lamp): Reach 10 3 %, 15 19 %, **25 55 %**, 40 77 %, **60 (the default) 93 %**. The ring at Reach 25 is 811 px on a 1500 px picture, and at the default 60 it is 1954 px, wider than the frame. The old recipe (Height 10, Reach 40) gives 80 %. A pool needs Reach near 10 to 15; **Reach 15 is the default now, 19 % of the frame, ring 482 px**, and `02` shows it.
 25. **Fill reads soft, and the occlusion is subtle at +1 EV.** From above with Spread 0, a surface facing the camera gets half the light, the top of the head and shoulders nearly all of it, and what faces down none, so Fill lifts the whole front by about half a stop (forehead +0.59, cheek +0.53, shoulder top +0.83 stops). Occlusion 60 then takes the key down where the sky is blocked. Measured by the sketch (visibility `v`; fill `L` at Occlusion 0, 60 and 100; stops at +1 EV, 0 then 60):
     - **Under the nose:** v 0.92; L 0.28 → 0.27 → 0.26; +0.29 → +0.28 stops. Small: the underside of the nose already faces down, so the law gives it little.
     - **Eye sockets:** v 0.86; L 0.46 → 0.42 → 0.39; +0.51 → +0.47.
@@ -55,14 +55,16 @@ Synthetic, no photograph, nobody's likeness. **A**: a head and shoulders (ellips
 
 The Before view, hover states of the handles, a handle with keyboard focus on the photo, the Add node item when the depth model is missing (its copy is in `states.jpg`), the Colour warp card below the Colour tab (`09b` says "The Colour warp card follows."), and a real photograph. The handles and the ball are Mac-checked in WKWebView (M0-H4).
 
-## Questions for the owner (RL-H2)
+## Questions for the owner (RL-H2): answered 2026-12-08
 
-1. **Two neighbouring tabs in one colour.** Relight and Light are both in the Light tab's colour (`docs/36` §2.8), and the names are nearly the same. `09b` shows it. Alternatives: Relight in its own colour, or a different name for the first tab ("Source", "Light source"). Still open.
-2. **Is the one line enough?** "Strength and colour are in the Light and Colour tabs." as a note, or the same words with Light and Colour as two links that open the tabs. Still open.
-3. ~~The 98 % clip~~ Answered by the plan: MoGe-2's normals do not come from a normalised height, and page 05 has no flat forehead.
-4. **The pool recipe and the Reach default** (finding 24). Even Height 5, Reach 25 lights 55 % of the frame, and the default Reach 60 lights 93 %. Suggest recipe Reach 10 to 15 and a default near 20. Open.
-5. **Whether a new node should light the whole photo or only a person** (`01` against `04`). Open.
-6. **Is Fill's occlusion visible enough at the defaults?** At +1 EV the largest change is 0.18 of a stop (finding 25). Options: keep and tune on real photographs (RL-H3), or default Occlusion higher. Open.
-7. **Try again after a failed surface.** `docs/36` §3.7 gives Try again to the Surface card, which no longer exists; the drawing puts a Try again link in the Light card's note. Confirm, or name another place.
-8. **Spot has two softnesses.** Spot shows Edge softness (the cone) and, last, Softness (the wrap), side by side on `03`. Two rows with nearly the same name may confuse; a plainer name for one of them ("Wrap" for Softness?) is the remedy. Open.
-9. **Radius dimmed at Occlusion 0** (finding 26): confirm.
+1. **Two neighbouring tabs in one colour** (Relight and Light). **"Keep."** Nothing changes.
+2. **Is the one line enough?** Not answered. The drawings' choice stands: one tinted line, not two links.
+3. ~~The 98 % clip~~ Answered by the plan: MoGe-2's normals do not come from a normalised height.
+4. **The pool recipe and the Reach default** (finding 24). **"Yes", lower it.** The default Reach is **15** for Point and Spot. Measured on the synthetic head scene, handle at the lamp, Height 5: 19 % of the frame has `L` above 0.05 at Reach 15 (3 % at 10, 55 % at 25, 77 % at 40, 93 % at the old default 60). `02` is redrawn at the default.
+5. **Whole photo or only a person** (`01` against `04`). **"Whole photo, depending on orientation, depth, edges, etc."** A new node has no mask; the light's law decides where it lands (`docs/36` §2.7).
+6. **Is Fill's occlusion visible enough?** **"Yes for now."** Occlusion 60 and Radius 20 stay; RL-22 checks the strength on public portrait raws and reports it.
+7. **Try again after a failed surface.** **"Ok."** It is a link in the Light card's note (`docs/36` §3.7).
+8. **Spot has two softnesses.** The owner did not know and left it to us. **Decided by us:** Spot's "Edge softness" is "Beam edge" (0 a hard beam, 100 the softest); "Softness" (the wrap) keeps its name. `03` and `states` are redrawn.
+9. **Radius dimmed at Occlusion 0** (finding 26). Not answered; the drawing's choice stands.
+
+**Still open, raised by the redraw.** At Reach 15 and the default Height 25 a Point light's peak `L` is only 0.10 (Height 10: 0.79, Height 5: 0.95), because the light sits 0.25 long edges in front of the surface and `R` is 0.3. A Spot at Reach 15 on the street scene (about 0.8 long edges to its target) lights nothing; page `03` sets Reach 90 by hand. Remedy to choose: a lower default Height (5 to 10), or leave it. Numbers: `html/assets/numbers.txt`.

@@ -450,7 +450,7 @@ def cone_overlay(pl, light, name):
     _, _, _, cosang = R.point_geometry(pl["p"], s, pl["sky"])
     tx, ty = int(s["target"][0] * W), int(s["target"][1] * H)
     th_o = math.radians(s["beam"] / 2)
-    th_i = th_o * (1 - s["edge"] / 100)
+    th_i = th_o * (1 - s["beam_edge"] / 100)
     ys, xs = np.mgrid[0:H, 0:W]
     img = np.zeros((H, W, 4))
     ang = np.arctan2(ys - ty, xs - tx)
@@ -507,18 +507,19 @@ def main():
     NUM["left_cheek_linear_minus1"] = round(float(luma(m1p)[cheek].mean()), 4)
     NUM["left_cheek_key_mean"] = round(float(key_p[cheek].mean()), 3)
 
-    # the warm Point light near the lamp: the recipe of docs/36 1.3 (Height 5, Reach 25), Height from the surface under the handle (section 4.2)
-    point = dict(type="point", pos=(0.78, 0.43), height=5.0, reach=25.0, softness=20.0)
+    # the warm Point light near the lamp: the recipe of docs/36 1.3 (Height 5, Reach 15, the default Reach), Height from the surface under the handle (section 4.2)
+    point = dict(type="point", pos=(0.78, 0.43), height=5.0, reach=15.0, softness=20.0)
     pt, lm_pt, _ = relit(sa, pa, point, +1.5, temp=40.0)
     save("head-point.jpg", pt)
     save_grey("head-point-light.jpg", lm_pt)
     ppx, ppy = int(0.78 * W), int(0.43 * H)
     rho_h = float(pa["rho"][ppy, ppx])
-    for hgt, rch in ((5, 10), (5, 15), (5, 25), (5, 40), (5, 60), (10, 40), (25, 60)):
+    for hgt, rch in ((5, 10), (5, 15), (5, 25), (5, 40), (5, 60), (10, 15), (10, 40), (25, 15), (25, 60)):
         _, lm_t, _ = relit(sa, pa, dict(point, height=float(hgt), reach=float(rch)), +1.5, temp=40.0)
         NUM[f"point_h{hgt}_r{rch}_share_of_frame_with_L_over_0.05"] = round(float((lm_t > 0.05).mean()), 2)
         NUM[f"point_h{hgt}_r{rch}_peak_L"] = round(float(lm_t.max()), 2)
-    NUM["point_ring_radius_px"] = round(math.sqrt(max((25 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
+    NUM["point_ring_radius_px"] = round(math.sqrt(max((15 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
+    NUM["point_ring_radius_px_r25"] = round(math.sqrt(max((25 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
     NUM["point_ring_radius_px_r60"] = round(math.sqrt(max((60 / 100 * 2) ** 2 - (5 / 100) ** 2, 0)) / rho_h * U)
     save("head-point-recipe.jpg", relit(sa, pa, dict(point, height=10.0, reach=40.0), +1.5, temp=40.0)[0])
 
@@ -584,13 +585,16 @@ def main():
     NUM["street_mean_angular_error_deg"] = round(ang_err(pb["n"], sb["n"], ~skyb & (sb["z"] > 0.0)), 2)
     save_normals("street-surface.jpg", pb["n"], sky=skyb)
     save_normals("street-surface-true.jpg", sb["n"], sky=skyb)
-    spot = dict(type="spot", pos=(0.20, 0.12), target=(0.66, 0.80), height=25.0, reach=90.0, beam=45.0, edge=40.0, softness=20.0)
+    spot = dict(type="spot", pos=(0.20, 0.12), target=(0.66, 0.80), height=25.0, reach=90.0, beam=45.0, beam_edge=40.0, softness=20.0)
     sp, lm_sp, _ = relit(sb, pb, spot, +2.0)
     save("street-spot.jpg", sp)
     save_grey("street-spot-light.jpg", lm_sp)
     cone_overlay(pb, spot, "street-spot-cone.png")
     NUM["spot_sky_key_max"] = float(lm_sp[skyb].max())
     NUM["spot_share_of_frame_with_L_over_0.05"] = round(float((lm_sp > 0.05).mean()), 2)
+    _, lm_sp15, _ = relit(sb, pb, dict(spot, reach=15.0), +2.0)   # the new default Reach on the same beam
+    NUM["spot_reach15_share_of_frame_with_L_over_0.05"] = round(float((lm_sp15 > 0.05).mean()), 2)
+    NUM["spot_reach15_L_at_target"] = round(float(lm_sp15[int(0.80 * lm_sp15.shape[0]), int(0.66 * lm_sp15.shape[1])]), 3)
     # Fill on the street: the ground and the awning's top lit, the doorways dark; no People row (a street has none), the sky gets no light
     s0, SL0, _ = relit(sb, pb, fl0, +1.0)
     s60, SL60, _ = relit(sb, pb, fl60, +1.0)

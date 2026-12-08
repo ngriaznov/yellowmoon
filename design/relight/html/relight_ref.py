@@ -34,7 +34,7 @@ def logc4_decode(y):
 
 # ---------------------------------------------------------------------------------------------------------------- the light (docs/36 4.2)
 # Defaults of docs/36 section 2.2. "pos" and "target" are shares of the frame; Height, Reach and the lengths are in long edges at the median distance.
-DEFAULT_LIGHT = dict(type="directional", az=315.0, el=45.0, softness=20.0, pos=(0.30, 0.30), height=25.0, reach=60.0, target=(0.60, 0.60), beam=50.0, edge=40.0,
+DEFAULT_LIGHT = dict(type="directional", az=315.0, el=45.0, softness=20.0, pos=(0.30, 0.30), height=25.0, reach=15.0, target=(0.60, 0.60), beam=50.0, beam_edge=40.0,
                      fill_az=0.0, fill_el=0.0, spread=0.0, occlusion=60.0, radius=20.0)
 F_TILDE = 1.4   # the focal length in long edges used by the sketch's scenes (a 50 mm lens on a 36 mm long edge is 1.39)
 
@@ -132,7 +132,7 @@ def light_map(n, light, p=None, sky=None, vis=None):
         lm = wrapped_lambert(n, lv, s["softness"]) * f
         if t == "spot":
             th_o = math.radians(s["beam"] / 2.0)
-            th_i = th_o * (1.0 - s["edge"] / 100.0)
+            th_i = th_o * (1.0 - s["beam_edge"] / 100.0)
             c_o, c_i = math.cos(th_o), math.cos(max(th_i, 0.0))
             if c_i - c_o < 1e-6:
                 c_i = c_o + 1e-6   # a hair's breadth: the edge is never a step
@@ -343,8 +343,12 @@ def _checks():
     pl = light_map(n, dict(type="point", pos=(0.5, 0.5), height=20.0, reach=60.0, softness=0.0), p=p_flat)
     py, px = np.unravel_index(np.argmax(pl), pl.shape)
     line("Point light over a plane peaks under the light", abs(px - 16) <= 1 and abs(py - 12) <= 1 and pl.max() <= 1.0 + 1e-12, f"peak {pl.max():.3f} at ({px},{py})")
+    # the default Reach is 15 (owner, RL-H2, 2026-12-08): R = 0.3 long edges, so a Point light is a pool, not a wash
+    assert DEFAULT_LIGHT["reach"] == 15.0
+    pd = light_map(n, dict(type="point", pos=(0.5, 0.5), height=20.0, softness=0.0), p=p_flat)
+    line("Point at the default Reach 15 is a pool: lit over less than a third of a flat plane, and nothing beyond R", float((pd > 0.05).mean()) < 1 / 3 and float(pd.min()) == 0.0, f"{(pd > 0.05).mean() * 100:.0f} % of the plane lit")
     # the cone: 1 on the axis, 0 outside
-    sp = light_map(n, dict(type="spot", pos=(0.5, 0.2), target=(0.5, 0.8), height=30.0, reach=80.0, beam=40.0, edge=40.0, softness=0.0), p=p_flat)
+    sp = light_map(n, dict(type="spot", pos=(0.5, 0.2), target=(0.5, 0.8), height=30.0, reach=80.0, beam=40.0, beam_edge=40.0, softness=0.0), p=p_flat)
     line("Spot: lit on the axis, dark outside the cone", sp[int(0.8 * 24), 16] > 0.0 and sp[int(0.8 * 24), 0] == 0.0, f"axis {sp[int(0.8 * 24), 16]:.3f}, outside {sp[int(0.8 * 24), 0]:.3f}")
     # no NaN on black, huge, negative and subnormal codes
     odd = np.array([[[0.0, 0.0, 0.0], [1e30, 1e30, 1e30], [-5.0, -1e-3, 0.0], [5e-324, 1e-310, 1e-300]]])
