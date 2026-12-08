@@ -72,7 +72,14 @@ fn a_relight_node_of_each_type_reads_back_from_the_xmp_of_every_format() {
             let out = sb
                 .ym()
                 .env(common::FAKE_SURFACE.0, common::FAKE_SURFACE.1)
-                .args(["render", "--cpu", "--auto-provider", "yellowmoon", "--format", format])
+                .args([
+                    "render",
+                    "--cpu",
+                    "--auto-provider",
+                    "yellowmoon",
+                    "--format",
+                    format,
+                ])
                 .args(&extra)
                 .args(["--settings"])
                 .arg(&file)

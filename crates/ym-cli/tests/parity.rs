@@ -190,10 +190,12 @@ impl App {
         options.render.face_model =
             (depth == Depth::FakeFaces).then(ym_core::pipeline::FaceModel::fake_default);
         options.render.surface_model = (depth == Depth::Surface).then(|| {
-            ym_core::pipeline::SurfaceEngine::fake(<dyn ym_color::relight_surface::SurfaceModel>::fake(
-                ym_color::relight_scene::AnalyticScene::Hemisphere,
-                ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
-            ))
+            ym_core::pipeline::SurfaceEngine::fake(
+                <dyn ym_color::relight_surface::SurfaceModel>::fake(
+                    ym_color::relight_scene::AnalyticScene::Hemisphere,
+                    ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
+                ),
+            )
         });
         match auto {
             Auto::None => {}

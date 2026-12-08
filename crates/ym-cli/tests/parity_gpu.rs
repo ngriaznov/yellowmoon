@@ -88,10 +88,12 @@ impl App {
         // What the CLI does: no thumbnail renders competing with the export.
         options.thumbnails = false;
         options.render.surface_model = surface.then(|| {
-            ym_core::pipeline::SurfaceEngine::fake(<dyn ym_color::relight_surface::SurfaceModel>::fake(
-                ym_color::relight_scene::AnalyticScene::Hemisphere,
-                ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
-            ))
+            ym_core::pipeline::SurfaceEngine::fake(
+                <dyn ym_color::relight_surface::SurfaceModel>::fake(
+                    ym_color::relight_scene::AnalyticScene::Hemisphere,
+                    ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
+                ),
+            )
         });
         let core = Core::open(options).expect("core");
         core.attach_gpu(&slot);
@@ -1145,7 +1147,14 @@ fn relight_device_case(type_name: &str, light: serde_json::Value, on_device: boo
         .ym_data(&data_dir())
         .env("YELLOWMOON_GPU", "on")
         .env(common::FAKE_SURFACE.0, common::FAKE_SURFACE.1)
-        .args(["render", "--json", "--format", "jpeg", "--apple-auto", "off"])
+        .args([
+            "render",
+            "--json",
+            "--format",
+            "jpeg",
+            "--apple-auto",
+            "off",
+        ])
         .arg(&arw)
         .args(["--settings", file.to_str().expect("utf-8")])
         .arg("--out")
