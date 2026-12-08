@@ -1,0 +1,262 @@
+{
+  "long_edge_px": 64,
+  "num_tokens": 48,
+  "pictures": {
+    "meadow": {
+      "arrays": {
+        "cls_token": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384
+          ]
+        },
+        "embedded": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            49,
+            384
+          ]
+        },
+        "features": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384,
+            6,
+            8
+          ]
+        },
+        "mask_prob": {
+          "dtype": "f32",
+          "shape": [
+            43,
+            64
+          ]
+        },
+        "normal": {
+          "dtype": "f32",
+          "shape": [
+            43,
+            64,
+            3
+          ]
+        },
+        "picture": {
+          "dtype": "f32",
+          "shape": [
+            43,
+            64,
+            3
+          ]
+        },
+        "points_raw": {
+          "dtype": "f32",
+          "shape": [
+            43,
+            64,
+            3
+          ]
+        },
+        "scalars": {
+          "dtype": "f32",
+          "shape": [
+            8
+          ]
+        }
+      },
+      "base_hw": [
+        6,
+        8
+      ],
+      "npz_sha256": "137cda428be96912312159b7dafab87565df032f6465e49bd7681fb87a35335f",
+      "scalars": [
+        1.9030890464782715,
+        0.14856106042861938,
+        1.1463706493377686,
+        1.706226110458374,
+        6.7585835456848145,
+        6.0,
+        8.0,
+        48.0
+      ],
+      "size_wh": [
+        64,
+        43
+      ]
+    },
+    "shore": {
+      "arrays": {
+        "cls_token": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384
+          ]
+        },
+        "embedded": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            50,
+            384
+          ]
+        },
+        "features": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384,
+            7,
+            7
+          ]
+        },
+        "mask_prob": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            64
+          ]
+        },
+        "normal": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            64,
+            3
+          ]
+        },
+        "picture": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            64,
+            3
+          ]
+        },
+        "points_raw": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            64,
+            3
+          ]
+        },
+        "scalars": {
+          "dtype": "f32",
+          "shape": [
+            8
+          ]
+        }
+      },
+      "base_hw": [
+        7,
+        7
+      ],
+      "npz_sha256": "a3db6595b3937c16f2f2c7b34931602b950f588f3c43980c3d1f99ddddf5a740",
+      "scalars": [
+        1.4398936033248901,
+        -0.053797826170921326,
+        1.0181585550308228,
+        1.0181585550308228,
+        1.9727247953414917,
+        7.0,
+        7.0,
+        48.0
+      ],
+      "size_wh": [
+        64,
+        64
+      ]
+    },
+    "street": {
+      "arrays": {
+        "cls_token": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384
+          ]
+        },
+        "embedded": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            49,
+            384
+          ]
+        },
+        "features": {
+          "dtype": "f32",
+          "shape": [
+            1,
+            384,
+            8,
+            6
+          ]
+        },
+        "mask_prob": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            43
+          ]
+        },
+        "normal": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            43,
+            3
+          ]
+        },
+        "picture": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            43,
+            3
+          ]
+        },
+        "points_raw": {
+          "dtype": "f32",
+          "shape": [
+            64,
+            43,
+            3
+          ]
+        },
+        "scalars": {
+          "dtype": "f32",
+          "shape": [
+            8
+          ]
+        }
+      },
+      "base_hw": [
+        8,
+        6
+      ],
+      "npz_sha256": "cf4a60b447273f2dd9d1e855d9df314397c25974b266038f37fc5039b976af05",
+      "scalars": [
+        3.1689624786376953,
+        0.5505329966545105,
+        2.8411529064178467,
+        1.9088995456695557,
+        15.076204299926758,
+        8.0,
+        6.0,
+        48.0
+      ],
+      "size_wh": [
+        43,
+        64
+      ]
+    }
+  },
+  "torch": "2.15.0+cpu",
+  "upstream_commit": "07444410f1e33f402353b99d6ccd26bd31e469e8",
+  "utils3d_commit": "3fab839f0be9931dac7c8488eb0e1600c236e183",
+  "weights_sha256": "a171cc9b3c5629c99df7168e52f0166124c63a83d3042507f460569f6f281152"
+}
