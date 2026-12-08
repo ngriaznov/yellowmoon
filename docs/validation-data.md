@@ -34,6 +34,14 @@ The white scales of the stand-in bodies (`docs/03`, *White scale of stand-in bod
 - **Class:** CI cache would be allowed for CC BY-SA files (`docs/test-photo-sources.md`, tier 2), but nothing here is a gate or runs in CI: the fit is run by hand (`python3 -m training.white_scale.fit --check`) and its tests skip without the files. The files are never committed, shipped or redistributed; the scales take only the numbers the camera wrote (`docs/14` rule 8).
 - **Reach:** `discuss.pixls.us` and its file store (`pixls-discuss.s3.dualstack.us-east-1.amazonaws.com`) answered from the sandbox on 2026-10-24; two files were downloaded and matched their SHA-256.
 
+### The MIT Multi-Illumination set (Relight bench, RL-02)
+
+The test split of the Multi-Illumination dataset (Murmann, Gharbi, Aittala and Durand, ICCV 2019): 30 real interiors, each lit by a flash in 25 directions, JPEG at mip level 2 (1500 x 1000), 215 MB (`tools/fetch/multi-illumination.sh` into `testdata/multi-illumination/`, SHA-256 pinned, from `data.csail.mit.edu`; the host answered from the sandbox on 2026-12-08). It checks the shading law of the Relight node and the sources of its surfaces (`docs/36` sections 3.3 and 9.1, `crates/ym-core/examples/relight_bench.rs`).
+
+- **Licence, two statements that differ.** The dataset page (`projects.csail.mit.edu/illumination`) says "All data licensed under CC-BY" (a link to CC BY 4.0). MIT's DSpace record of the paper lists CC BY-NC-SA. Both are recorded here; the bench is evaluation only, writes numbers and local pictures, and nothing from the set is committed, shipped or used for training, so the stricter reading is also met. The derived albedo and shading labels (MID Intrinsics) are non-commercial research data and are not fetched or used.
+- **Class:** CI cache would be allowed for CC BY, but nothing runs this in CI; LOCAL.
+- **Not a face set:** indoors, no usable faces (the bench's face finder fired once in 30 scenes).
+
 ## What the build sandbox can reach
 
 Reachability is probed with `curl` from the container the coding agents work in; re-probe before relying on a row, because the proxy policy changes. GitHub Actions runners and ordinary developer machines are assumed to have open internet, so every script below is meant to run there; the scripts fail with a clear message and exit code 4 when a host refuses (`tools/fetch/README.md`).
