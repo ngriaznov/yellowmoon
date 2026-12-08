@@ -188,14 +188,15 @@ The owner's request: "Let's stash it [a volumetric fog node, parked: `research/f
 
 | Topic | Decision |
 |---|---|
-| Name and shape | **One node, Relight** (identifier `relight`), one light per node, with a Type control: **Directional, Point, Spot** (each its own task); more lights are more nodes |
+| Name and shape | **One node, Relight** (identifier `relight`), one light per node, with a Type control: **Directional, Point, Spot, Fill** (each its own task; Fill added 2026-12-08, named by the owner: "Fill sounds great"); more lights are more nodes |
 | Law (the owner: "Resolve way") | The node works out a light map `L`; **its key is `m · L` and the node's own grade, the corrector's controls, goes through it** (`out = in + κ · (grade(in) − in)` in LogC4, the corrector's blend). The Exposure trim is the light's strength in stops (negative is "shade"), the Temperature and Tint trims are its colour; no Strength control. A new node starts at Exposure +1.0 EV with a Directional light from the upper left; Exposure 0 with the rest at identity is the exact identity. Our reading of "Resolve way" is in `docs/36` §11 |
-| Surfaces (the owner: "Not training a depth map, bench and then decide") | **Source A** (derived from the shipped depth map, Face Mesh on faces, no new weights) is benched locally against **source B** (MoGe-2 ViT-S normal; an MIT card over training sets "publicly available for academic use", the same kind of decision as Depth Anything V2-Small's) and **the owner then decides**. **Our own head (option C) is dropped**: no training, no Modal spend |
-| Not in the first release | Shadows (occlusion, then contact shadows), specular, Flatten shading, Face mask rows; the sky is not lit |
+| Surfaces (the owner: "Not training a depth map, bench and then decide"; **chosen 2026-12-08**) | **Source B: MoGe-2 ViT-S normal** ("I want B, but also I want fill light, like daylight light type of something like that"), **with the licence decision**: MIT by the card (code MIT, DINOv2 modules Apache-2.0) over training sets the authors call "publicly available for academic use"; the owner accepts the weights on the same grounds as Depth Anything V2-Small. MoGe's point map gives the places of Point and Spot (a long edge at the median distance; no Relief); the surface has its own worker; source A (depth-derived) was benched and is history, not a fallback; our own head is dropped; no model is trained. The bench's limits are in `docs/36` §9.1 |
+| Fill and occlusion (the owner, 2026-12-08: "1. Occupation for this release 2. Fill sounds great") | A fourth type, **Fill**: soft light from a whole side, a hemisphere law with Spread, default from above. **Occlusion is in the first release, for Fill only** (read as occlusion; the owner's word was autocorrected): a visibility plane made on the surface grid on the CPU; contact shadows stay later (RL-23) |
+| Not in the first release | Cast shadows (contact shadows, RL-23), specular, Flatten shading, Face mask rows; the sky is not lit. Occlusion for Fill is in |
 | Key output | Stays `m`; the light map as a key output for other nodes is a later task (RL-26) |
 | Agent Grade | **Not until the node is built** (the owner); the kind is excluded from the agent's kinds (`docs/35` §1.3, `docs/36` §6.6) and the owner decides after RL-H3 |
 | `PIPELINE_VERSION` and release | The next minor step **when the node is built**, and **the release number is asked of the owner then** (RL-21); no existing graph changes by a bit |
-| Open | The choice of A or B (RL-02), the mock-ups (RL-H2), the look on real photos (RL-H3), the release number |
+| Open | The mock-ups with the Fill page (RL-H2), the look on real photos (RL-H3), the release number (RL-21). Answered: A or B (B), RL-H1b (occlusion in, the name Fill) |
 
 ### Presets (owner, 2026-11-16)
 
