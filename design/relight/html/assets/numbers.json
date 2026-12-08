@@ -1,0 +1,17 @@
+{
+ "head_mean_angular_error_deg": 7.01,
+ "warm_only_luma_ratio_on_cheek": 1.038,
+ "left_cheek_linear_base": 0.1091,
+ "left_cheek_linear_plus1": 0.1844,
+ "left_cheek_linear_minus1": 0.0667,
+ "left_cheek_key_mean": 0.733,
+ "point_recipe_share_of_frame_with_L_over_0.05": 0.74,
+ "point_pool_share_of_frame_with_L_over_0.05": 0.45,
+ "point_ring_radius_px": 703,
+ "point_ring_radius_px_recipe": 1152,
+ "street_mean_angular_error_deg": 10.73,
+ "spot_sky_key_max": 0.0,
+ "fail_head_mean_angular_error_deg": 9.79,
+ "fail_sky_pixels_changed_over_5pct": 18539,
+ "fail_sky_share_changed": 0.0804
+}
