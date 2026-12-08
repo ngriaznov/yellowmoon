@@ -201,6 +201,11 @@ export const commands = {
 	 */
 	retryDepth: (photoId: PhotoId) => __TAURI_INVOKE<null>("retry_depth", { photoId }),
 	/**
+	 *  `retry_surface(photo_id)` (`docs/36` section 3.7, "Try again"): starts the surface of a photo again after it failed. It
+	 *  returns at once; `surface_state` says how the worker ended. It changes no settings.
+	 */
+	retrySurface: (photoId: PhotoId) => __TAURI_INVOKE<null>("retry_surface", { photoId }),
+	/**
 	 *  `face_state(photo_id)` (`docs/27` section 10, S-11b): where the faces of the photo are, for the panel of a Face Refinement node:
 	 *  `finding`, `ready` with the numbered faces and their boxes (none is a valid answer), `failed` with the sentence, or
 	 *  `models_missing`. It changes nothing and starts nothing; `face_state` events say when it changes.
@@ -483,6 +488,7 @@ export const events = {
 	presetsChanged: makeEvent<PresetsChanged>("presets_changed"),
 	renderStats: makeEvent<RenderStats>("render_stats"),
 	settingsChanged: makeEvent<SettingsChanged>("settings_changed"),
+	surfaceState: makeEvent<SurfaceState>("surface_state"),
 	thumbnailReady: makeEvent<ThumbnailReady>("thumbnail_ready"),
 	updateState: makeEvent<UpdateState>("update_state"),
 	viewportBusy: makeEvent<ViewportBusy>("viewport_busy"),
@@ -560,6 +566,11 @@ export type AppInfo = {
 	 *  "linux". Preferences words a few sentences differently on Windows (`docs/22` section 12.3).
 	 */
 	os: string,
+	/**
+	 *  Whether this copy of Yellowmoon has the surface model (`docs/36` section 3.7). Without it Add node's Relight item is off
+	 *  ("Relight needs the surface model. Reinstall the app.").
+	 */
+	surface_model: boolean,
 };
 
 /**  Where a photo stands with Apple Auto (the core's `AppleAuto`), tagged by `state`. */
@@ -4404,6 +4415,33 @@ export type SubjectSource =
 "camera" | 
 /**  The picture alone. */
 "picture";
+
+/**
+ *  Where the surface of a photo is (`docs/36` section 3.7): `finding` while the worker makes it, `ready`, or `failed` with the
+ *  plain sentence.
+ */
+export type SurfacePhase = 
+/**  The worker is making the surface. */
+"finding" | 
+/**  The surface is made. */
+"ready" | 
+/**  Making it failed. */
+"failed";
+
+/**
+ *  `surface_state { photo_id, phase, message }` (addition): the core's surface worker for a photo started (`finding`) or ended
+ *  (`ready`, or `failed` with the sentence "The surface can't be made: ..."; `docs/36` section 3.7). While the worker runs the
+ *  viewport is `viewport_busy { busy: true, finding: true }`; when it ends the photo is drawn again with the light, and the head of
+ *  each Relight node of the photo says "Finding surfaces..." or "Can't be made". "Try again" is `retry_surface`.
+ */
+export type SurfaceState = {
+	/**  The photo. */
+	photo_id: PhotoId,
+	/**  Where the surface is. */
+	phase: SurfacePhase,
+	/**  The plain sentence of the failure (`failed`); null otherwise. */
+	message: string | null,
+};
 
 /**  A Colour Uniform node's target colour, in the units the panel shows (`docs/32` section 5.1). */
 export type TargetValue = {

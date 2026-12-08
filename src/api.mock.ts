@@ -629,6 +629,11 @@ export interface MockOptions {
    */
   depth?: "ok" | "fail" | "fail-always";
   /**
+   * Whether this mock copy has the surface model (`?mockSurface=missing` turns it off, `docs/36` §3.7): `app_info` says so, and the page turns Add node's Relight item
+   * off. The mock draws no light, so its surface is always made; `retry_surface` answers with `surface_state` `finding` and then `ready`.
+   */
+  surfaceModel?: boolean;
+  /**
    * What the mock's face worker finds (`?mockFaces=`, `docs/27` S-11b): `ok` (the default) finds two faces ({@link MOCK_FACES}); `none` finds none (`ready`
    * with no face); `fail` fails the first time for each photo with {@link FACES_FAILED}; `missing` is a copy with no face models (`models_missing`, nothing runs).
    * `one`, `five` and `twelve` find that many faces ({@link mockFaceBoxes}), for the screens that depend on the number.
@@ -1381,6 +1386,7 @@ const DEFAULT_OPTIONS: Required<MockOptions> = {
   maskKinds: BUILT_MASK_KINDS,
   maskFind: "scene",
   depth: "ok",
+  surfaceModel: true,
   faces: "ok",
   displayOptions: { reduce_transparency: false, reduce_motion: false, increase_contrast: false },
   presets: 0,
@@ -1518,6 +1524,7 @@ export function optionsFromLocation(search: string | undefined = typeof location
   if (albums) out.albums = albums;
   const albumMissing = list("mockAlbumMissing");
   if (albumMissing) out.albumMissing = albumMissing.map((name) => name.replace(/\.arw$/i, ""));
+  if (params.get("mockSurface") === "missing") out.surfaceModel = false;
   const faces = params.get("mockFaces");
   if (faces === "ok" || faces === "none" || faces === "fail" || faces === "missing" || faces === "one" || faces === "five" || faces === "twelve") out.faces = faces;
   const display = list("mockDisplay");
@@ -3976,10 +3983,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         prepareDepth(rec);
       }),
 
-    // The mock's stand-in for `retry_surface` (RL-07 adds the real command): the mock draws no light, so there is nothing to make again.
+    // The mock draws no light, so its surface is always made: the worker says `finding`, then `ready`.
     retrySurface: (photoId) =>
       run("retrySurface", (): void => {
         photo(photoId);
+        emitSoon("surface_state", { photo_id: photoId, phase: "finding", message: null });
+        setTimeout(() => emit("surface_state", { photo_id: photoId, phase: "ready", message: null }), DEPTH_MS / options.speed);
       }),
 
     faceState: (photoId) =>
@@ -4414,7 +4423,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     autoStatus: () => run("autoStatus", autoStatus),
     // The mock probes nothing, so the cached read is the same answer; the store's tests tell the two calls apart by spying on them.
     autoStatusCached: () => run("autoStatusCached", autoStatus),
-    appInfo: () => run("appInfo", (): AppInfo => ({ version: APP_VERSION, pipeline_version: "1.0.0", os: options.os })),
+    appInfo: () => run("appInfo", (): AppInfo => ({ version: APP_VERSION, pipeline_version: "1.0.0", os: options.os, surface_model: options.surfaceModel })),
     get savedPresets() {
       return [...presets.values()];
     },

@@ -294,6 +294,14 @@ export interface CopiedSettings {
   patch: SettingsPatch;
 }
 
+/** Where a Relight node's surface is: the photo's `surface_state` without the photo (`docs/36` §3.7). */
+export type NodeSurface = Omit<SurfaceState, "photo_id">;
+
+/** What is known of the surface of a Relight node: the page's own word ("Try again" was pressed), else the photo's `surface_state`, else nothing. */
+export function surfaceOf(state: Pick<AppState, "surfaces" | "surfaceOfPhoto">, photoId: PhotoId, node: number): NodeSurface | undefined {
+  return state.surfaces[photoId]?.[node] ?? state.surfaceOfPhoto[photoId];
+}
+
 /** Everything the screens draw. Replaced, never changed in place. */
 /** Show mask: on or off, and how it looks when it is on. The style starts as Overlay. */
 export interface MaskViewState {
@@ -458,10 +466,17 @@ export interface AppState {
    */
   faces: Readonly<Record<number, FaceState>>;
   /**
-   * Where the surface of each photo is, by photo and by Relight node (`docs/36` §3.7): the node's head says "Finding surfaces…" or "Can't be made" and its Light card
-   * says why. No entry means the core has said nothing. The core's event is RL-07's; until it lands only {@link Store.setSurface} and Try again write it.
+   * Where the surface of each photo is, by photo (`surface_state`, `docs/36` §3.7): the head of each of the photo's Relight nodes says "Finding surfaces…" or "Can't be
+   * made" and its Light card says why. No entry means the core has said nothing. Read it with {@link surfaceOf}.
    */
-  surfaces: Readonly<Record<number, Readonly<Record<number, SurfaceState>>>>;
+  surfaceOfPhoto: Readonly<Record<number, NodeSurface>>;
+  /**
+   * What the page knows of one Relight node's surface ahead of the core, by photo and by node: "Try again" marks its node as finding at once. A `surface_state` for the
+   * photo replaces it. Read it with {@link surfaceOf}.
+   */
+  surfaces: Readonly<Record<number, Readonly<Record<number, NodeSurface>>>>;
+  /** Whether this copy of Yellowmoon has the surface model (`app_info`, `docs/36` §3.7). Until the core says it is not, Relight is offered. */
+  surfaceModel: boolean;
   /** The face the Face tab is on, counted from 1 (window state: not saved, not undone). A number past the faces found reads as the last one. */
   faceSelected: number;
   /** The photos whose file has no focus point (`focus_plane`'s `no_focus_point`): Focus plane is off for them, with the reason. */
@@ -597,7 +612,9 @@ export function initialState(): AppState {
     visionNothing: {},
     depthFailed: {},
     faces: {},
+    surfaceOfPhoto: {},
     surfaces: {},
+    surfaceModel: true,
     faceSelected: 1,
     noFocusPoint: {},
     focusCentre: {},
@@ -1120,6 +1137,7 @@ export class AppStore {
       api.on("object_state", (e) => this.onObjectState(e)),
       api.on("vision_state", (e) => this.onVisionState(e)),
       api.on("depth_state", (e) => this.onDepthState(e)),
+      api.on("surface_state", (e) => this.onSurfaceState(e)),
       api.on("face_state", (e) => this.onFaceState(e)),
       // The core says it once per stay at the critical level; Dismiss hides it until the core says it again.
       api.on("memory_notice", (e) => this.set({ memoryNotice: e.message })),
@@ -1146,7 +1164,18 @@ export class AppStore {
       this.refreshPreferences(),
       this.refreshViewportInfo(),
       this.refreshExportBusy(),
+      this.refreshSurfaceModel(),
     ]);
+  }
+
+  /** Asks whether this copy has the surface model. A core that can't say leaves Relight offered. */
+  private async refreshSurfaceModel(): Promise<void> {
+    try {
+      const info = await this.api.appInfo();
+      if (info.surface_model !== this.state.surfaceModel) this.set({ surfaceModel: info.surface_model });
+    } catch {
+      // Relight stays offered; the core refuses what it can't do.
+    }
   }
 
   /** Asks which viewport backend draws the photo. A core that can't say leaves the screen drawing its own picture. */
@@ -1603,8 +1632,20 @@ export class AppStore {
     }
   }
 
-  /** Keeps what is known of a Relight node's surface (`docs/36` §3.7); `null` forgets it. */
-  setSurface(photoId: PhotoId, node: number, state: SurfaceState | null): void {
+  /**
+   * `surface_state`: the surface worker started or ended its work for a photo. What the page knew of its nodes ahead of the core is dropped; the core's word is the
+   * photo's. The core draws the photo again when it ends, and the nodes' thumbnails follow.
+   */
+  private onSurfaceState(e: SurfaceState): void {
+    const mine: NodeSurface = { phase: e.phase, message: e.message };
+    const next = { ...this.state.surfaces };
+    delete next[e.photo_id];
+    this.set({ surfaceOfPhoto: { ...this.state.surfaceOfPhoto, [e.photo_id]: mine }, surfaces: next });
+    if (e.phase !== "finding") this.wantNodeThumbnails(e.photo_id);
+  }
+
+  /** Keeps what is known of a Relight node's surface ahead of the core (`docs/36` §3.7); `null` forgets it. */
+  setSurface(photoId: PhotoId, node: number, state: NodeSurface | null): void {
     const mine = { ...(this.state.surfaces[photoId] ?? {}) };
     if (state === null) delete mine[node];
     else mine[node] = state;
@@ -1613,12 +1654,12 @@ export class AppStore {
 
   /**
    * "Try again" in a Relight node's Light card: the surface is being made again, so the head says "Finding surfaces…" at once, and the core is asked
-   * (`retry_surface`, RL-07; the real api has no such command yet and the mock answers it).
+   * (`retry_surface`); `surface_state` then says how the worker ended.
    */
   async retrySurface(photoId: PhotoId, node: number): Promise<void> {
     this.setSurface(photoId, node, { phase: "finding", message: null });
     try {
-      await this.api.retrySurface?.(photoId, node);
+      await this.api.retrySurface(photoId);
     } catch (error) {
       this.fail(error);
     }

@@ -6,7 +6,7 @@ import type { RelightType, ResolvedSettings } from "../../api/types";
 import { RELIGHT_TYPE_NAME } from "../../state/graphOps";
 import { nodeOf, newRelight, patchOf } from "../../state/settingsGraph";
 import type { RelightItem } from "../../state/settingsGraph";
-import type { AppStore } from "../../state/store";
+import { surfaceOf, type AppStore } from "../../state/store";
 import { useAppState } from "../../state/context";
 import { DirectionalControls, FillControls, PointControls, SpotControls } from "./RelightControls";
 import { RELIGHT_TEXT, RELIGHT_TYPE_READY } from "./relightParts";
@@ -34,7 +34,7 @@ export interface RelightTabProps {
  */
 export function RelightTab({ store, rs, node, item }: RelightTabProps) {
   const send: RelightControlProps["send"] = (partial, final = true) => void store.update(patchOf(node, partial), final, rs.photo_id);
-  const surface = useAppState((s) => s.surfaces[rs.photo_id]?.[node]);
+  const surface = useAppState((s) => surfaceOf(s, rs.photo_id, node));
   const type = item.light.type;
   const options: ReadonlyArray<SegmentedOption<RelightType>> = TYPES.map((value) => ({ value, label: RELIGHT_TYPE_NAME[value], disabled: !RELIGHT_TYPE_READY[value] && value !== type }));
   const controls = { item, send };

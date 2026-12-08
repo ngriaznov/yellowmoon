@@ -9,7 +9,7 @@ import { cardStates, relightLine } from "../../state/graphOps";
 import { GRADING_TEXT } from "../../state/gradeState";
 import { isReady } from "../../state/photo";
 import { nodeOf } from "../../state/settingsGraph";
-import type { AppStore } from "../../state/store";
+import { surfaceOf, type AppStore } from "../../state/store";
 import { facesLine } from "./faceModel";
 import { AgentGradeBody } from "./AgentGradeBody";
 import { NodeHead } from "./NodeHead";
@@ -75,7 +75,7 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
   // Esc in a Reference Grade's panel, or in the panel of a node inside it while it grades, cancels the grade (`docs/35` §5.6); the screen does not leave the node view on it.
   const running = useAppState((s) => (photo && typeof node === "number" ? s.gradeRuns[photo.id]?.[node]?.kind === "grading" : false));
   // A Relight node's head says what its surface is doing (`docs/36` §2.8).
-  const surface = useAppState((s) => (photo && typeof node === "number" ? s.surfaces[photo.id]?.[node] : undefined));
+  const surface = useAppState((s) => (photo && typeof node === "number" ? surfaceOf(s, photo.id, node) : undefined));
   if (!photo || !rs || !item || !isReady(photo)) {
     return (
       <aside aria-label="Tools" className="ym-tools" data-node-panel hidden={hidden || undefined}>

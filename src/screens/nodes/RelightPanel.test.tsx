@@ -4,6 +4,7 @@
  */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockOptions } from "../../api.mock";
 import type { NodeLink, SettingsPatch } from "../../api/types";
 import { nodeOf } from "../../state/settingsGraph";
 import type { RelightItem } from "../../state/settingsGraph";
@@ -32,8 +33,8 @@ const WITH_RELIGHT = (more: Record<string, unknown> = {}): SettingsPatch => ({
   links: [picture("input", 1), picture(1, 2), picture(2, "output")],
 });
 
-async function setup(settings: SettingsPatch = WITH_RELIGHT()): Promise<UpdateSpy> {
-  h = renderApp({ current: 3, picked: [2, 3, 4], initialSettings: { DSC04204: settings } });
+async function setup(settings: SettingsPatch = WITH_RELIGHT(), more: MockOptions = {}): Promise<UpdateSpy> {
+  h = renderApp({ current: 3, picked: [2, 3, 4], initialSettings: { DSC04204: settings }, ...more });
   await openPhotos(h);
   await openTab(h, "Light");
   await h.user.keyboard("n");
@@ -86,9 +87,52 @@ describe("the Relight node's head and tabs", () => {
     act(() => h!.store.setSurface(photo, 2, { phase: "failed", message: "The surface can't be made: the surface model did not finish." }));
     await waitFor(() => expect(headLine()).toBe("Can't be made"));
     expect(within(card("Light")).getByText(/The surface can't be made/)).toBeInTheDocument();
+    // The core is asked once, for the photo; the page says Finding surfaces… at once.
+    const retry = vi.spyOn(h!.api, "retrySurface").mockResolvedValue(undefined);
     await h!.user.click(within(card("Light")).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(headLine()).toBe("Finding surfaces…"));
+    expect(retry).toHaveBeenCalledExactlyOnceWith(photo);
     expect(within(card("Light")).queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("follows the core's surface_state: finding, can't be made with the sentence and Try again, and ready", async () => {
+    await setup();
+    const photo = h!.store.currentPhoto()!.id;
+    const say = (phase: "finding" | "ready" | "failed", message: string | null = null): void => act(() => h!.api.emitEvent("surface_state", { photo_id: photo, phase, message }));
+    say("finding");
+    await waitFor(() => expect(headLine()).toBe("Finding surfaces…"));
+    say("failed", "The surface can't be made: the model stopped before it finished.");
+    await waitFor(() => expect(headLine()).toBe("Can't be made"));
+    expect(within(card("Light")).getByText(/the model stopped before it finished/)).toBeInTheDocument();
+    // Try again marks the node at once; the core's next word is the photo's.
+    vi.spyOn(h!.api, "retrySurface").mockResolvedValue(undefined);
+    await h!.user.click(within(card("Light")).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(headLine()).toBe("Finding surfaces…"));
+    say("failed", "The surface can't be made: the model stopped before it finished.");
+    await waitFor(() => expect(headLine()).toBe("Can't be made"));
+    say("ready");
+    await waitFor(() => expect(headLine()).toBe("Directional"));
+    expect(within(card("Light")).queryByRole("button", { name: "Try again" })).toBeNull();
+    // Another photo's surface is not this node's.
+    act(() => h!.api.emitEvent("surface_state", { photo_id: photo + 1, phase: "failed", message: "x" }));
+    expect(headLine()).toBe("Directional");
+  });
+
+  it("offers Relight in Add node, and turns it off with the sentence when the copy has no surface model", async () => {
+    const open = async (): Promise<HTMLElement> => {
+      await h!.user.click(screen.getByRole("button", { name: "Add node" }));
+      return screen.findByRole("menu", { name: "Add node" });
+    };
+    await setup();
+    const there = within(await open()).getByRole("menuitem", { name: /^Relight/ });
+    expect(there).not.toHaveAttribute("aria-disabled", "true");
+    h!.unmount();
+    await setup(WITH_RELIGHT(), { surfaceModel: false });
+    await waitFor(() => expect(h!.store.getState().surfaceModel).toBe(false));
+    const menu = await open();
+    const item = within(menu).getByRole("menuitem", { name: /^Relight/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("Relight needs the surface model. Reinstall the app.");
   });
 });
 

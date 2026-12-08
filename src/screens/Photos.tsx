@@ -361,6 +361,7 @@ export function Photos() {
     // The cached read starts no program (`docs/22` D7); `auto_status_changed` keeps it right after.
     if (view === "nodes") void store.refreshAutoCached();
   }, [view, store]);
+  const surfaceModelMissing = !useAppState((s) => s.surfaceModel);
   const agentAvailable = useAppState((s) => s.auto?.effective === "claude" || s.auto?.effective === "agy");
   const runsOfPhoto = photo ? gradeRuns[photo.id] : undefined;
   const runOf = useCallback((id: NodeId) => (typeof id === "number" ? runsOfPhoto?.[id] : undefined), [runsOfPhoto]);
@@ -1347,6 +1348,7 @@ export function Photos() {
           onLeave={leave}
           runOf={runOf}
           agentAvailable={agentAvailable}
+          surfaceModelMissing={surfaceModelMissing}
           readOnly={readOnly}
           onOpen={enter}
         />

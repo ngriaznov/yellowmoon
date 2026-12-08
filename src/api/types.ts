@@ -1961,12 +1961,17 @@ export interface FaceState {
   message: string | null;
 }
 
+/** Where a photo's surface is (`surface_state`, `docs/36` §3.7): being made, made, or not made. */
+export type SurfacePhase = "finding" | "ready" | "failed";
+
 /**
- * Where the surface of a photo is, for a Relight node's head and Light card (`docs/36` §3.7): `finding` while the worker makes it, `ready`, or `failed` with
- * the plain sentence. **Not a wire type yet**: the core's `surface_state` arrives with RL-07; until then the page keeps it itself (`Store.setSurface`).
+ * `surface_state` (addition): the core's surface worker for a photo started (`finding`) or ended (`ready`, or `failed` with the plain sentence), for the head and
+ * Light card of the photo's Relight nodes (`docs/36` §3.7). While it runs the viewport is `viewport_busy.finding`; when it ends the photo is drawn again with the
+ * light. "Try again" is `retry_surface`.
  */
 export interface SurfaceState {
-  phase: "finding" | "ready" | "failed";
+  photo_id: PhotoId;
+  phase: SurfacePhase;
   /** The sentence of a failure ("The surface can't be made: the surface model did not finish."), else null. */
   message: string | null;
 }
@@ -2529,6 +2534,8 @@ export interface AppInfo {
   pipeline_version: string;
   /** The operating system the app runs on, as Rust names it (`std::env::consts::OS`): "macos", "windows" or "linux" (`docs/22` section 12.3). */
   os: string;
+  /** Whether this copy of Yellowmoon has the surface model (`docs/36` §3.7): without it Add node's Relight item is off. */
+  surface_model: boolean;
 }
 
 /** `cli_link_status`: whether "Install Command-Line Tool…" has been done (addition, Preferences). */
@@ -2658,6 +2665,8 @@ export interface ApiEvents {
   vision_state: VisionState;
   /** The depth worker ended its work for a photo, and whether the map failed (`docs/23` §7.6: a failed row says "Can't be made"). */
   depth_state: DepthState;
+  /** The surface worker started or ended its work for a photo, and whether the surface failed (`docs/36` §3.7: a Relight node's head says "Finding surfaces…" or "Can't be made"). */
+  surface_state: SurfaceState;
   /** The face worker started or ended its work for a photo, and where the faces are (`docs/27` S-11b: the Face Refinement node says "Finding faces…"). */
   face_state: FaceState;
   /** A step of a running Reference Grade (`docs/35` §5.1): the stage, the round and the sentence for the panel. */

@@ -253,10 +253,10 @@ export interface Api {
    */
   retryDepth(photoId: PhotoId): Promise<void>;
   /**
-   * "Try again" of a Relight node whose surface failed (`docs/36` §3.7): makes the surface again. **Not a shell command yet** (RL-07 adds `retry_surface`): the
-   * real api leaves it out and the mock answers it; the store marks the surface as being found either way.
+   * `retry_surface` (`docs/36` §3.7, "Try again"): starts the surface of a photo again after it failed. Returns at once: the viewport is busy and finding while
+   * the worker runs, and `surface_state` says how it ended. It changes no settings. Nothing happens for a photo whose surface did not fail.
    */
-  retrySurface?(photoId: PhotoId, node: number): Promise<void>;
+  retrySurface(photoId: PhotoId): Promise<void>;
   /**
    * `face_state` (`docs/27` §10, S-11b): where the faces of a photo are, for the panel of a Face Refinement node: `finding`, `ready` with the numbered faces and
    * their boxes in the oriented photo frame (none is a valid answer), `failed` with the sentence, or `models_missing`. It changes nothing and starts nothing
@@ -558,6 +558,7 @@ export const tauriApi: Api = {
   sampleDepth: (photoId, x, y) => commands.sampleDepth(photoId, x, y),
   focusPlane: (photoId) => commands.focusPlane(photoId),
   retryDepth: (photoId) => unit(commands.retryDepth(photoId)),
+  retrySurface: (photoId) => unit(commands.retrySurface(photoId)),
   faceState: (photoId) => commands.faceState(photoId),
   faceCrop: (photoId, number) => commands.faceCrop(photoId, number),
   referenceChooseFile: (photoId, nodeId) => commands.referenceChooseFile(photoId, nodeId),

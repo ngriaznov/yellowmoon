@@ -382,3 +382,28 @@ describe("Depth (docs/23 §4.8 and §9, D-04)", () => {
     expect(optionsFromLocation("?mockDepth=nonsense").depth).toBeUndefined();
   });
 });
+
+describe("the mock's surface (docs/36 section 3.7)", () => {
+  const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("says in app_info whether the surface model is there (?mockSurface=missing turns it off)", async () => {
+    expect((await createMockApi().appInfo()).surface_model).toBe(true);
+    expect((await createMockApi({ surfaceModel: false }).appInfo()).surface_model).toBe(false);
+    expect(optionsFromLocation("?mockSurface=missing").surfaceModel).toBe(false);
+    expect(optionsFromLocation("").surfaceModel).toBeUndefined();
+  });
+
+  it("retry_surface says finding and then ready as surface_state, and refuses a photo it does not know", async () => {
+    const a = await open();
+    const states: Array<{ photo_id: number; phase: string; message: string | null }> = [];
+    a.on("surface_state", (e) => states.push(e));
+    const id = (await a.sessionState()).photos[3]!.id;
+    await a.retrySurface(id);
+    await tick();
+    expect(states).toEqual([
+      { photo_id: id, phase: "finding", message: null },
+      { photo_id: id, phase: "ready", message: null },
+    ]);
+    await expect(a.retrySurface(9999)).rejects.toBeTruthy();
+  });
+});

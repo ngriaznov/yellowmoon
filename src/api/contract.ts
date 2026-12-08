@@ -64,6 +64,7 @@ export type FromCore = AllTrue<{
   objectState: Assignable<B.ObjectState, T.ObjectState>;
   visionState: Assignable<B.VisionState, T.VisionState>;
   depthState: Assignable<B.DepthState, T.DepthState>;
+  surfaceState: Assignable<B.SurfaceState, T.SurfaceState>;
   faceBox: Assignable<B.FaceBox, T.FaceBox>;
   faceState: Assignable<B.FaceState, T.FaceState>;
   referenceInfo: Assignable<B.ReferenceInfo, T.ReferenceInfo>;
@@ -139,6 +140,7 @@ export type Both = AllTrue<{
   maskKind: Same<T.MaskKind, B.MaskKind>;
   focusReason: Same<T.FocusReason, B.FocusReason>;
   facePhase: Same<T.FacePhase, B.FacePhase>;
+  surfacePhase: Same<T.SurfacePhase, B.SurfacePhase>;
   referenceKind: Same<T.ReferenceKind, B.ReferenceKind>;
   gradeStage: Same<T.GradeStage, B.GradeStage>;
   gradeEndKind: Same<T.GradeEndKind, B.GradeEndKind>;
