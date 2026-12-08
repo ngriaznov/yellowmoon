@@ -214,7 +214,7 @@ pub fn cone_cosines(beam_deg: f64, beam_edge: f64) -> (f64, f64) {
 
 // ---- the light map -----------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Directional {
         lv: [f64; 3],
@@ -241,7 +241,7 @@ enum Kind {
 }
 
 /// A light ready to be read at pixels: its direction or its place, worked out once.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightMap {
     kind: Kind,
 }

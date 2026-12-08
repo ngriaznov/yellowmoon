@@ -1201,6 +1201,11 @@ fn export_photo_unguarded(
     if let Some(sentence) = ctx.renderer.unmakeable_mask(&photo.source.settings) {
         return Err(ExportError::Render(RenderError::Mask(sentence)));
     }
+    // Nor does a Relight node: without the surface model the photo is refused, never exported as if the node did nothing
+    // (`error.kind` `surface_model`, `docs/36` section 3.7).
+    if let Some(sentence) = ctx.renderer.unmakeable_surface(&photo.source.settings) {
+        return Err(ExportError::Render(RenderError::Surface(sentence)));
+    }
     let is_dng = options.format == FormatKind::Dng;
     let look_sha256 = looks.look_sha256(photo.look());
     // Checked again once the pixels are rendered (which takes seconds to minutes).

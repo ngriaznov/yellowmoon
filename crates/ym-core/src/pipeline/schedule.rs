@@ -34,9 +34,8 @@ pub fn step_kind(kind: NodeKind) -> Option<StepKind> {
         // A spatial step of its own, on the Film node's route, with a reach from its settings (`ym_color::blur::reach_px`,
         // `docs/33` sections 3.8 and 6).
         NodeKind::Blur => Some(StepKind::Blur),
-        // Until RL-07 the node is a corrector step at its identity (`pipeline::color::node_set` runs it bypassed); RL-07 gives it
-        // a step kind of its own (`docs/36` section 7).
-        NodeKind::Relight => Some(StepKind::Corrector),
+        // A corrector's colour step through the key `m L`, with the surface planes' reach (`docs/36` section 7).
+        NodeKind::Relight => Some(StepKind::Relight),
         NodeKind::Parallel => Some(StepKind::Parallel),
         NodeKind::Layer => Some(StepKind::Layer),
         NodeKind::Splitter => Some(StepKind::Splitter),

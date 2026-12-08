@@ -1058,6 +1058,15 @@ impl ChainTables {
         // A live Blur node is a Film-like step: its picture is made before the colour pass by `kernels::blur_stack`, which
         // refuses a type that has no kernel yet (BL-05: "a Soft Blur node is not on the device yet"), and a chain that was given
         // no pictures for its live nodes is refused by `film_images_for`; either way the CPU makes the frame.
+        //
+        // A live Relight node has no light-map kernel yet (RL-08, `docs/36` section 7): the colour kernel would run its
+        // corrector steps with the node's mask alone and draw another picture than the CPU's. The device refuses the plan and
+        // the CPU makes the frame, with this as its reason (`RenderReport::cpu_reason`), so the two never differ silently.
+        if chain.has_relight() {
+            return Err(GpuError::InvalidInput(
+                "a Relight node is not on the device yet".to_owned(),
+            ));
+        }
         let space = chain.space();
         let look_kind = classify_look(params);
         // C1 to C6 (the fused matrix) and C7.

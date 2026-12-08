@@ -250,6 +250,9 @@ pub struct ObjectPlanes {
     /// The photo's faces for the Face Refinement nodes of the plan (`docs/27` decision 13): `None` for a plan with no live
     /// node, a computer with no face model, and a viewer whose photo has none yet (the node then passes its picture through).
     faces: Option<Arc<super::graph::FaceEntry>>,
+    /// The photo's surface for the Relight nodes of the plan (`docs/36` section 3.7): `None` for a plan with no live node, a
+    /// computer with no surface model, and a viewer whose photo has none yet (the node is then the identity).
+    surface: Option<Arc<super::graph::SurfaceEntry>>,
 }
 
 impl ObjectPlanes {
@@ -266,6 +269,16 @@ impl ObjectPlanes {
     /// The photo's faces for the Face Refinement nodes.
     pub(crate) fn faces(&self) -> Option<&Arc<super::graph::FaceEntry>> {
         self.faces.as_ref()
+    }
+
+    /// Adds the photo's surface, which the Relight nodes light.
+    pub(crate) fn insert_surface(&mut self, surface: Arc<super::graph::SurfaceEntry>) {
+        self.surface = Some(surface);
+    }
+
+    /// The photo's surface for the Relight nodes.
+    pub(crate) fn surface(&self) -> Option<&Arc<super::graph::SurfaceEntry>> {
+        self.surface.as_ref()
     }
 
     /// Adds the photo's depth map, which the Depth rows cut their band from.

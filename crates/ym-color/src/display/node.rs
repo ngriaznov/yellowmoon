@@ -77,6 +77,22 @@ pub struct FilmStep {
     pub blur: bool,
 }
 
+/// A Relight node in the plan (`docs/36` section 7): the corrector's own steps (its [`NodeParams`] in
+/// [`NodeSet::others`], with its masks) go through the key `kappa = m L`, where `L` is the light map the chain works out
+/// at the pixel from the surface planes the render made ([`RasterPlanes::value`](crate::mask::RasterPlanes)).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelightStep {
+    /// The light ready to be read at pixels: its direction, or its place and its cone. The places of Point's and Spot's handles are
+    /// read from the surface on its grid by whoever built it, so a tile cannot change them.
+    pub map: std::sync::Arc<crate::relight::LightMap>,
+    /// The focal length in long edges (`f~`).
+    pub f_tilde: f64,
+    /// The raster rows of `nx`, `ny`, `rho` and the sky among the chain's rows.
+    pub rows: [usize; 4],
+    /// The raster row of `v` (a Fill with Occlusion above 0).
+    pub vis: Option<usize>,
+}
+
 /// What Main has beyond the grade, warp and curves that [`ChainParams`](super::ChainParams) holds.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MainNode {

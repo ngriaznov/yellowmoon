@@ -58,6 +58,7 @@ pub mod raw;
 pub mod resident;
 pub mod scene;
 pub mod schedule;
+pub mod surface;
 pub mod teeth;
 pub mod thumbs;
 pub mod viewport;
@@ -65,9 +66,11 @@ pub mod vision;
 
 pub use color::{
     LookProblem, LookProvider, NeutralOnly, PhotoSource, ResolvedLook, has_depth_row,
-    has_object_row, unmakeable_mask, unmakeable_mask_with, uses_depth,
+    has_object_row, live_relight_nodes, surface_wanted, unmakeable_mask, unmakeable_mask_with,
+    uses_depth, uses_surface,
 };
 pub use depth::{DEPTH_FORMAT_VERSION, DepthModel, DepthPhase, FakeDepth, FocusPlane, FocusReason};
+pub use surface::{SurfaceEngine, SurfacePhase};
 pub use faces::{
     FACE_ANALYSIS_LONG_EDGE_PX, FACES_FORMAT_VERSION, FACES_RULES_VERSION, FaceBox, FaceEvent,
     FaceModel, FacePhase, FaceState, FakeFace, FakeFaces, MIN_FACE_FULL_PX, NO_FACE_MODEL_SENTENCE,
@@ -91,7 +94,7 @@ pub use graph::{
     ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,
     StageCounters, StageRuns, StageTimings, ViewLimits,
 };
-pub use graph::{DepthKey, FaceTimings, FacesKey, ReferenceScene, SceneKey};
+pub use graph::{DepthKey, FaceTimings, FacesKey, ReferenceScene, SceneKey, SurfaceKey};
 pub use object::{
     MaskFound, NOTHING_FOUND_SENTENCE, NothingFound, ObjectModel, ObjectPhase, ObjectPlanes,
     ObjectPrompt,

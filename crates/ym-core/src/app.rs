@@ -323,6 +323,12 @@ impl Core {
                     crate::pipeline::DepthModel::probe(&options.data_root)
                 };
         }
+        // MoGe-2 ViT-S normal for the Relight node: found here too (its weights load when a node first needs them). The test hook
+        // `YELLOWMOON_TEST_SURFACE=<scene>` puts an analytic surface in its place, for `ym` and the app alike.
+        if render.surface_model.is_none() {
+            render.surface_model = crate::pipeline::SurfaceEngine::from_env()
+                .or_else(|| crate::pipeline::SurfaceEngine::probe(&options.data_root));
+        }
         // The scene model of Reference Grade (EoMT small, with MediaPipe's Selfie Multiclass for skin): found here too (its weights
         // load when a node's element grade first needs them). The test hook `YELLOWMOON_TEST_SCENE=fake` puts a fake scene in
         // its place, for `ym` and the app alike.
@@ -418,6 +424,9 @@ impl Core {
             memory.register(Arc::clone(model) as Arc<dyn Unloadable>);
         }
         if let Some(model) = &models.depth_model {
+            memory.register(Arc::clone(model) as Arc<dyn Unloadable>);
+        }
+        if let Some(model) = &models.surface_model {
             memory.register(Arc::clone(model) as Arc<dyn Unloadable>);
         }
         if let Some(model) = &models.scene_model {
@@ -839,7 +848,48 @@ impl Core {
         self.prepare_object(id);
         self.prepare_vision(id);
         self.prepare_depth(id);
+        self.prepare_surface(id);
         self.prepare_faces(id);
+    }
+
+    /// Asks for the surface of the photo in the background when it is the photo being looked at and has a Relight node that does
+    /// something ([`Renderer::surface_prepare`]; `docs/36` section 3.7). Returns at once; the picture and the network run on the
+    /// worker, which waits 150 ms so that a drag of the Input's colour makes one surface. Nothing happens for a photo that is not
+    /// current, one without such a node, and a copy of Yellowmoon with no surface model.
+    pub fn prepare_surface(&self, id: PhotoId) {
+        self.prepare_surface_shown(id, false);
+    }
+
+    /// [`Core::prepare_surface`] for a photo whose Show surface map or Show light is on (RL-17): `shown` asks for the surface of a
+    /// Relight node that does nothing yet too.
+    pub fn prepare_surface_shown(&self, id: PhotoId, shown: bool) {
+        if self.session.current() != Some(id) || !self.renderer.surface_available() {
+            return;
+        }
+        let Ok(view) = self.session.view(id) else {
+            return;
+        };
+        if !crate::pipeline::surface_wanted(&view.settings, shown) {
+            return;
+        }
+        if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
+            self.renderer.surface_prepare(&src);
+        }
+    }
+
+    /// `retry_surface(photo_id)` (`docs/36` section 3.7, "Try again"): starts the surface of a photo again after it failed. Returns at
+    /// once; the worker's end is told to the listener ([`crate::pipeline::SurfacePhase`]). Nothing happens for a photo whose surface
+    /// did not fail, one that is not the photo being looked at, and a copy of Yellowmoon with no surface model.
+    ///
+    /// # Errors
+    ///
+    /// [`CoreError::Session`] for a photo that is unknown or not developed yet.
+    pub fn retry_surface(&self, id: PhotoId) -> Result<(), CoreError> {
+        let src = crate::pipeline::PhotoSource::from_session(&self.session, id)?;
+        if self.session.current() == Some(id) {
+            self.renderer.surface_retry(&src);
+        }
+        Ok(())
     }
 
     /// Asks for the faces of the photo in the background when it is the photo being looked at and has a Face Refinement node

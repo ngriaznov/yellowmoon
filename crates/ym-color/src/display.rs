@@ -67,7 +67,9 @@ pub use chain::{BeforePoint, ChainParams, ColorChain, LookSetting, PlanState, St
 pub use dng_inverse::DNG_SCENE_LIMIT;
 pub use frame::{Frame, Layout};
 pub use mix::{BlendMode, JoinParams};
-pub use node::{CorrectorStep, FilmStep, MainNode, NodeParams, NodeSet, UniformStep, key_blend};
+pub use node::{
+    CorrectorStep, FilmStep, MainNode, NodeParams, NodeSet, RelightStep, UniformStep, key_blend,
+};
 pub use trim::Trim;
 
 use crate::encode::OutputSpace;

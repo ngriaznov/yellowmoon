@@ -81,9 +81,12 @@ mod lens;
 mod lens_device;
 mod object;
 mod scene;
+mod surface;
 mod vision;
 
 pub use depth::DepthKey;
+pub use surface::SurfaceKey;
+pub(crate) use surface::SurfaceEntry;
 #[cfg(test)]
 pub(crate) use faces::FoundFace;
 pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
@@ -230,6 +233,12 @@ pub struct RenderOptions {
     /// a kind this machine can make and a Depth row gets its mask; without it (`None`: the weights are missing, or the
     /// renderer was made without a core) a Depth row selects nothing in a view and fails an export with the `mask` error.
     pub depth_model: Option<Arc<crate::pipeline::depth::DepthModel>>,
+    /// MoGe-2 ViT-S normal, the surface model of the Relight node (`data/models/normal`, `docs/36` section 3.2), found by
+    /// [`crate::app::Core::open`] (it reads nothing until a Relight node needs it), or an analytic stand-in in the tests
+    /// ([`crate::pipeline::SurfaceEngine::fake`]). With it a Relight node lights the photo; without it (`None`: the weights are
+    /// missing, or the renderer was made without a core) the node is the identity in a view and an export is refused with the
+    /// `surface_model` error.
+    pub surface_model: Option<Arc<crate::pipeline::surface::SurfaceEngine>>,
     /// The scene model of Reference Grade: EoMT small and MediaPipe's Selfie Multiclass (`data/models/eomt`, `data/models/mediapipe`,
     /// `docs/34` section 4b), found by [`crate::app::Core::open`] (it reads nothing until a node's element grade needs it), or a
     /// fake in the tests ([`crate::pipeline::SceneModel::fake`]). With it a Reference Grade node's element grades get their masks;
@@ -388,6 +397,7 @@ impl Default for RenderOptions {
             bokeh_model: None,
             object_model: None,
             depth_model: None,
+            surface_model: None,
             scene_model: None,
             face_model: None,
             vision: None,
@@ -741,6 +751,8 @@ pub struct PhotoGraph {
     vision: vision::VisionSlot,
     /// The photo's depth map and the worker's state (`depth::DepthSlot`).
     depth: depth::DepthSlot,
+    /// The photo's surface and the worker's state (`surface::SurfaceSlot`).
+    surface: surface::SurfaceSlot,
     /// The photo's scene and the worker's state (`scene::SceneSlot`).
     scene: scene::SceneSlot,
     /// The photo's faces with their masks and blemish maps, and the worker's state (`faces::FaceSlot`).
@@ -790,6 +802,7 @@ impl PhotoGraph {
             object: object::ObjectSlot::default(),
             vision: vision::VisionSlot::default(),
             depth: depth::DepthSlot::default(),
+            surface: surface::SurfaceSlot::default(),
             scene: scene::SceneSlot::default(),
             faces: faces::FaceSlot::default(),
             pins: AtomicU32::new(0),
@@ -856,6 +869,7 @@ impl PhotoGraph {
             + self.object.bytes()
             + self.vision.bytes()
             + self.depth.bytes()
+            + self.surface.bytes()
             + self.scene.bytes()
             + self.faces.bytes()
             + st.lens_groups.as_ref().map_or(0, ByteLru::used)
@@ -1136,6 +1150,8 @@ struct Inner {
     vision_listener: Mutex<Option<vision::VisionListener>>,
     /// Who hears when the depth worker starts or ends its work for a photo (`Renderer::set_depth_listener`).
     depth_listener: Mutex<Option<depth::DepthListener>>,
+    /// Who hears when the surface worker starts or ends its work for a photo (`Renderer::set_surface_listener`).
+    surface_listener: Mutex<Option<surface::SurfaceListener>>,
     /// Who hears when the face worker starts or ends its work for a photo (`Renderer::set_faces_listener`).
     faces_listener: Mutex<Option<faces::FacesListener>>,
     /// Who hears when the scene worker starts or ends its work for a photo (`Renderer::set_scene_listener`).
@@ -1253,6 +1269,7 @@ impl Renderer {
                 object_pictures_made: AtomicU64::new(0),
                 vision_listener: Mutex::new(None),
                 depth_listener: Mutex::new(None),
+                surface_listener: Mutex::new(None),
                 faces_listener: Mutex::new(None),
                 scene_listener: Mutex::new(None),
             }),
@@ -1585,6 +1602,7 @@ impl Renderer {
                 && self.vision_working(id))
             || (crate::pipeline::color::has_depth_row(settings) && self.depth_working(id))
             || (crate::pipeline::color::has_face_node(settings) && self.faces_working(id))
+            || (crate::pipeline::color::surface_wanted(settings, false) && self.surface_working(id))
     }
 
     /// The graph of a photo, made on first use. The least recently used graphs beyond
@@ -2203,6 +2221,8 @@ pub(crate) struct Job<'a> {
     vision: vision::JobVision,
     /// What this request found out about the photo's Depth rows (`depth::JobDepth`).
     depth: depth::JobDepth,
+    /// What this request found out about the photo's Relight nodes (`surface::JobSurface`).
+    surface: surface::JobSurface,
     /// What this request found out about the photo's Face Refinement nodes (`faces::JobFaces`).
     faces: faces::JobFaces,
 }
@@ -2289,6 +2309,7 @@ impl<'a> Job<'a> {
             object: object::JobObjects::default(),
             vision: vision::JobVision::default(),
             depth: depth::JobDepth::default(),
+            surface: surface::JobSurface::default(),
             faces: faces::JobFaces::default(),
         }
     }

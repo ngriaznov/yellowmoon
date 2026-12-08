@@ -1,0 +1,487 @@
+//! The Relight node in the render graph (`docs/36-relight.md` sections 3.6, 3.7, 4.4 to 4.6, 5 and 7, task RL-07): the surface
+//! worker and its cache, the raster pass for the planes, and the CPU run of the light through the corrector's step.
+//!
+//! These tests run on **analytic surfaces** (`SurfaceEngine::fake`, the scenes of `ym_color::relight_scene`), so they need no
+//! weights and no network: the real network is checked in `crates/ym-ml/tests/normal.rs`.
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::*;
+use serde_json::{Value, json};
+use ym_color::display::OutputTarget;
+use ym_color::relight_scene::AnalyticScene;
+use ym_color::relight_surface::{ModelOutput, SurfaceError, SurfaceModel, SurfacePicture};
+use ym_core::pipeline::{
+    DepthModel, FrameOptions, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderError,
+    RenderOptions, RenderedFrame, Renderer, SurfaceEngine, SurfacePhase, ViewportRect,
+    ViewportState,
+};
+use ym_core::settings::{DevelopSettings, ExposureSetting, NO_SURFACE_MODEL_SENTENCE, WhiteBalanceSetting};
+use ym_gpu::queue::CancelToken;
+
+const MODEL: &str = "ILCE-7RM4";
+const CELL: f64 = 240.0;
+
+// ---- fakes ---------------------------------------------------------------------------------------------------------
+
+/// An analytic surface that counts its runs and keeps the pictures it was given.
+struct Counting {
+    inner: Arc<dyn SurfaceModel>,
+    runs: Arc<AtomicUsize>,
+    pictures: Arc<Mutex<Vec<Vec<u8>>>>,
+    name: String,
+    fail: Arc<Mutex<Option<String>>>,
+}
+
+impl SurfaceModel for Counting {
+    fn weights_id(&self) -> String {
+        self.name.clone()
+    }
+
+    fn run(
+        &self,
+        picture: &SurfacePicture<'_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<ModelOutput, SurfaceError> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        self.pictures.lock().unwrap().push(picture.rgb.to_vec());
+        if let Some(why) = self.fail.lock().unwrap().clone() {
+            return Err(SurfaceError::Model(why));
+        }
+        self.inner.run(picture, cancelled)
+    }
+}
+
+struct Spy {
+    engine: Arc<SurfaceEngine>,
+    runs: Arc<AtomicUsize>,
+    pictures: Arc<Mutex<Vec<Vec<u8>>>>,
+    fail: Arc<Mutex<Option<String>>>,
+}
+
+fn spy(scene: AnalyticScene, long_px: usize) -> Spy {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let pictures = Arc::new(Mutex::new(Vec::new()));
+    let fail = Arc::new(Mutex::new(None));
+    let engine = SurfaceEngine::fake(Arc::new(Counting {
+        inner: <dyn SurfaceModel>::fake(scene, long_px),
+        runs: Arc::clone(&runs),
+        pictures: Arc::clone(&pictures),
+        name: format!("spy:{scene:?}:{long_px}"),
+        fail: Arc::clone(&fail),
+    }));
+    Spy {
+        engine,
+        runs,
+        pictures,
+        fail,
+    }
+}
+
+fn options(engine: Option<Arc<SurfaceEngine>>, tile: usize, threads: usize) -> RenderOptions {
+    RenderOptions {
+        surface_model: engine,
+        depth_model: Some(DepthModel::fake_default()),
+        data_root: Some(data_root()),
+        full_tile_px: tile,
+        threads,
+        gpu: None,
+        ..RenderOptions::default()
+    }
+}
+
+fn renderer(engine: Option<Arc<SurfaceEngine>>) -> Renderer {
+    Renderer::new(
+        Arc::new(NeutralOnly),
+        options(engine, RenderOptions::default().full_tile_px, RenderOptions::default().threads),
+    )
+    .expect("render thread")
+}
+
+fn photo() -> Developed {
+    let scene = Scene::new(640, 420, light("sony-ilce-7rm4", 4800.0), Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    Developed::new(&scene, MODEL)
+}
+
+// ---- documents ------------------------------------------------------------------------------------------------------
+
+/// The four light types with their values.
+fn light_of(ty: &str) -> Value {
+    json!({ "type": ty, "softness": 25,
+        "directional": { "azimuth_deg": 300, "elevation_deg": 40 },
+        "point": { "position": [0.45, 0.4], "height": 10, "reach": 45 },
+        "spot": { "position": [0.2, 0.2], "target": [0.55, 0.55], "height": 20, "reach": 80, "beam_deg": 70, "beam_edge": 40 },
+        "fill": { "azimuth_deg": 20, "elevation_deg": 10, "spread": 20, "occlusion": 60, "radius": 30 } })
+}
+
+/// Input, Main, node 2 (a Relight node with this `light` and `trim`, and these masks), Output.
+fn graph_with(node: Value) -> DevelopSettings {
+    let doc = json!({ "nodes": { "items": [ { "id": 1 }, node ], "links": [
+        { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+        { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+        { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } },
+    ] } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0
+}
+
+fn relight(ty: &str, exposure_ev: f64) -> Value {
+    json!({ "id": 2, "kind": "relight", "pos": [1.0, 0.0],
+        "trim": { "exposure_ev": exposure_ev }, "light": light_of(ty) })
+}
+
+fn plain() -> DevelopSettings {
+    let doc = json!({ "nodes": { "items": [ { "id": 1 } ], "links": [
+        { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+        { "from": { "node": 1, "port": "picture" }, "to": { "node": "output", "port": "picture" } },
+    ] } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0
+}
+
+fn edit_node(src: &PhotoSource, f: impl FnOnce(&mut ym_core::settings::RelightNode)) -> PhotoSource {
+    let mut s = src.settings.clone();
+    f(s.nodes.relight_mut(2).expect("node 2"));
+    src.with_settings(s)
+}
+
+// ---- rendering ------------------------------------------------------------------------------------------------------
+
+fn full_bits(r: &Renderer, src: &PhotoSource) -> Result<Vec<u32>, RenderError> {
+    r.render_full(
+        src,
+        &FullRequest {
+            target: FullTarget::DisplayLinear(OutputTarget::Srgb),
+        },
+        &CancelToken::new(),
+    )
+    .map(|f| f.rgb.iter().map(|v| v.to_bits()).collect())
+}
+
+fn picture_view() -> ViewportState {
+    ViewportState::new(ViewportRect::cell(CELL, CELL, 1.0))
+}
+
+fn frame(r: &Renderer, src: &PhotoSource) -> RenderedFrame {
+    r.viewport_frame(src, &picture_view(), &FrameOptions::default(), &CancelToken::new())
+        .expect("frame")
+}
+
+fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Draws the photo as a viewer does (which asks the worker for the surface), then waits for the worker to end.
+fn settled(r: &Renderer, src: &PhotoSource) -> RenderedFrame {
+    let _ = frame(r, src);
+    wait_until("the surface worker", 60, || {
+        !r.surface_worker_alive(src.id) && r.surface_ready(src)
+    });
+    frame(r, src)
+}
+
+// ---- the node lights the photo ---------------------------------------------------------------------------------------
+
+/// Each light type changes the picture (a node at Exposure +1), a node at Exposure 0 with every other control at its identity is
+/// the photo as it was (the same bits as a graph with no node), and a bypassed node is too.
+#[test]
+fn each_light_type_lights_the_photo_and_the_identity_is_exact() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine.clone()), 256, 2)).expect("render thread");
+    let base = full_bits(&r, &d.source().with_settings(plain())).expect("plain");
+    for ty in ["directional", "point", "spot", "fill"] {
+        let lit = full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 1.0)))).expect("lit");
+        assert_ne!(lit, base, "{ty}: the light changed nothing");
+        let none = full_bits(&r, &d.source().with_settings(graph_with(relight(ty, 0.0)))).expect("identity");
+        assert_eq!(none, base, "{ty}: Exposure 0 is not the identity");
+        let mut node = relight(ty, 1.0);
+        node["bypass"] = json!(true);
+        let off = full_bits(&r, &d.source().with_settings(graph_with(node))).expect("bypassed");
+        assert_eq!(off, base, "{ty}: a bypassed node changed the picture");
+    }
+    // The surface was made for the lit renders only, once (an export keeps nothing, so each export makes its own).
+    assert!(s.runs.load(Ordering::SeqCst) >= 4, "the exports made no surface");
+}
+
+/// The tile seams of the planes: the same bits at 97, 160 and 256 px tiles (and 1, 3 and 4 threads), on a hemisphere and on a step,
+/// for every type of light (the Fill with Occlusion reads `v`).
+#[test]
+fn the_planes_have_no_seams_at_any_tile_size() {
+    let d = photo();
+    for scene in [AnalyticScene::Hemisphere, AnalyticScene::Step] {
+        let configs = [(97usize, 1usize), (160, 3), (256, 4)];
+        for ty in ["directional", "point", "spot", "fill"] {
+            let src = d.source().with_settings(graph_with(relight(ty, 1.2)));
+            let mut first: Option<Vec<u32>> = None;
+            for &(tile, threads) in &configs {
+                let s = spy(scene, 96);
+                let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine), tile, threads))
+                    .expect("render thread");
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool");
+                let bits = pool.install(|| full_bits(&r, &src)).expect("render");
+                match &first {
+                    None => first = Some(bits),
+                    Some(f) => assert!(
+                        *f == bits,
+                        "{scene:?} {ty}: tile {tile} on {threads} threads is other bits"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// A repeat of the same render is the same bits.
+#[test]
+fn a_repeat_is_the_same_bits() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = Renderer::new(Arc::new(NeutralOnly), options(Some(s.engine), 160, 3)).expect("render thread");
+    let src = d.source().with_settings(graph_with(relight("fill", 1.0)));
+    assert!(full_bits(&r, &src).expect("a") == full_bits(&r, &src).expect("b"));
+}
+
+// ---- missing model --------------------------------------------------------------------------------------------------
+
+/// A copy with no surface model: the node is the identity in a view, and an export is refused with the `surface` error.
+#[test]
+fn without_the_model_the_node_is_the_identity_in_a_view_and_an_export_is_refused() {
+    let d = photo();
+    let r = renderer(None);
+    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let plain_src = d.source().with_settings(plain());
+    assert_eq!(frame(&r, &src).rgba, frame(&r, &plain_src).rgba);
+    assert_eq!(
+        r.unmakeable_surface(&src.settings).as_deref(),
+        Some(NO_SURFACE_MODEL_SENTENCE)
+    );
+    // A node that does nothing needs no model.
+    let inert = d.source().with_settings(graph_with(relight("directional", 0.0)));
+    assert_eq!(r.unmakeable_surface(&inert.settings), None);
+    assert!(!r.surface_worker_alive(src.id));
+}
+
+// ---- analysis once -------------------------------------------------------------------------------------------------
+
+/// A viewer draws the node as the identity until the surface is ready, and then lit; the listener hears the worker; one surface
+/// serves the node whatever the light, the trims or the grade do.
+#[test]
+fn analysis_is_made_once_and_the_light_is_cheap() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    r.set_surface_listener(Arc::new(move |_, phase| sink.lock().unwrap().push(phase)));
+    let id = d.id;
+    r.navigate(id);
+    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let plain_src = d.source().with_settings(plain());
+
+    // Until the surface exists the node is the identity, and the head says so.
+    let before = frame(&r, &src);
+    assert_eq!(before.rgba, frame(&r, &plain_src).rgba, "the node is not the identity before its surface");
+    wait_until("the worker", 60, || !r.surface_worker_alive(id) && r.surface_ready(&src));
+    let lit = frame(&r, &src);
+    assert_ne!(lit.rgba, before.rgba, "the node changed nothing once the surface was there");
+    assert_eq!(
+        heard.lock().unwrap().as_slice(),
+        [SurfacePhase::Started, SurfacePhase::Finished { failed: None }]
+    );
+    assert_eq!((s.runs.load(Ordering::SeqCst), r.surface_networks(id), r.surface_workers(id)), (1, 1, 1));
+    assert_eq!(r.depth_networks(id), 0, "a Relight node made a depth map");
+    let maps = r.surface_light_maps(id);
+    assert_eq!(maps, 1);
+
+    // A drag of the light's direction: a light map for each value, no surface, no depth map, no visibility plane.
+    let mut cur = src.clone();
+    for az in [310.0, 320.0, 330.0, 340.0, 350.0] {
+        cur = edit_node(&cur, |n| n.light.directional.azimuth_deg = az);
+        let _ = frame(&r, &cur);
+    }
+    assert_eq!(r.surface_light_maps(id), maps + 5);
+    // A drag of the Exposure trim, Temperature, Tint and the grade: none.
+    let maps = r.surface_light_maps(id);
+    for ev in [0.2, 0.4, 0.6, 0.8] {
+        cur = edit_node(&cur, |n| n.trim.exposure_ev = ev);
+        let _ = frame(&r, &cur);
+    }
+    for t in [-30.0, 30.0] {
+        cur = edit_node(&cur, |n| n.trim.temperature = t);
+        let _ = frame(&r, &cur);
+    }
+    cur = edit_node(&cur, |n| n.trim.tint = 20.0);
+    let _ = frame(&r, &cur);
+    cur = edit_node(&cur, |n| n.grade.contrast = ym_core::settings::AutoOr::Manual(25.0));
+    let _ = frame(&r, &cur);
+    assert_eq!(r.surface_light_maps(id), maps, "a trim or the grade made a light map");
+    // Softness and Spread are the light's own values: a light map each, still no surface.
+    for sf in [10.0, 30.0] {
+        cur = edit_node(&cur, |n| n.light.softness = sf);
+        let _ = frame(&r, &cur);
+    }
+    assert_eq!(r.surface_light_maps(id), maps + 2);
+    cur = edit_node(&cur, |n| {
+        n.light.light_type = ym_core::settings::LightType::Fill;
+        n.light.fill.spread = 10.0;
+    });
+    let _ = settled(&r, &cur);
+    for sp in [20.0, 40.0] {
+        cur = edit_node(&cur, |n| n.light.fill.spread = sp);
+        let _ = frame(&r, &cur);
+    }
+    assert_eq!(
+        (s.runs.load(Ordering::SeqCst), r.surface_networks(id), r.surface_workers(id), r.depth_networks(id)),
+        (1, 1, 1, 0),
+        "a light, a trim or the grade made a new surface or a depth map"
+    );
+
+    // The Input's exposure does not make a new surface; Kelvin does.
+    for ev in [-1.0, -0.5, 0.5, 1.0] {
+        let mut st = cur.settings.clone();
+        st.input_mut().exposure = ExposureSetting::manual_ev(ev);
+        let _ = frame(&r, &cur.with_settings(st));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    wait_until("the worker", 60, || !r.surface_worker_alive(id));
+    assert_eq!(s.runs.load(Ordering::SeqCst), 1, "the Input's exposure made a new surface");
+    let mut st = cur.settings.clone();
+    st.input_mut().white_balance = WhiteBalanceSetting::manual_kelvin(3600.0, 0.0);
+    let warm = cur.with_settings(st);
+    let _ = settled(&r, &warm);
+    assert_eq!(s.runs.load(Ordering::SeqCst), 2, "Kelvin did not make a new surface");
+    // Every picture the network saw was made at 0 EV and brought to mid-grey, whatever the exposure said.
+    let seen = s.pictures.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_ne!(seen[0], seen[1], "Kelvin did not change the picture");
+}
+
+/// A Fill with Occlusion reads `v`: a change of the Radius makes a new visibility plane and no network; so does nothing else.
+#[test]
+fn a_radius_change_makes_a_visibility_plane_and_no_network() {
+    let d = photo();
+    let s = spy(AnalyticScene::Groove, 96);
+    let r = renderer(Some(s.engine.clone()));
+    r.navigate(d.id);
+    let src = d.source().with_settings(graph_with(relight("fill", 1.0)));
+    let _ = settled(&r, &src);
+    assert_eq!(r.surface_visibility_runs(d.id), 1);
+    let mut cur = src;
+    for radius in [10.0, 40.0, 70.0] {
+        cur = edit_node(&cur, |n| n.light.fill.radius = radius);
+        let _ = frame(&r, &cur);
+    }
+    assert_eq!(r.surface_visibility_runs(d.id), 4, "a Radius change did not make one plane each");
+    for occ in [20.0, 80.0] {
+        cur = edit_node(&cur, |n| n.light.fill.occlusion = occ);
+        let _ = frame(&r, &cur);
+    }
+    cur = edit_node(&cur, |n| n.trim.exposure_ev = 0.5);
+    let _ = frame(&r, &cur);
+    assert_eq!(r.surface_visibility_runs(d.id), 4);
+    assert_eq!((s.runs.load(Ordering::SeqCst), r.surface_networks(d.id)), (1, 1));
+}
+
+/// A photo with a Relight node and a Depth row makes one depth map and one surface, never one shared map.
+#[test]
+fn a_photo_with_a_relight_node_and_a_depth_row_makes_one_of_each() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    r.navigate(d.id);
+    let doc = json!({ "nodes": { "items": [
+        { "id": 1 },
+        { "id": 2, "kind": "relight", "pos": [1.0, 0.0], "trim": { "exposure_ev": 1.0 }, "light": light_of("directional") },
+        { "id": 3, "kind": "corrector", "pos": [2.0, 0.0], "trim": { "exposure_ev": 0.5 },
+          "masks": { "invert": false, "items": [ { "kind": "depth", "mode": "add" } ] } },
+    ], "links": [
+        { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+        { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+        { "from": { "node": 2, "port": "picture" }, "to": { "node": 3, "port": "picture" } },
+        { "from": { "node": 3, "port": "picture" }, "to": { "node": "output", "port": "picture" } },
+    ] } });
+    let settings = serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0;
+    let src = d.source().with_settings(settings);
+    let _ = frame(&r, &src);
+    wait_until("both workers", 60, || {
+        !r.surface_worker_alive(d.id) && !r.depth_worker_alive(d.id) && r.surface_ready(&src) && r.depth_ready(&src)
+    });
+    let _ = frame(&r, &src);
+    assert_eq!((r.surface_networks(d.id), r.depth_networks(d.id)), (1, 1));
+    assert_eq!(s.runs.load(Ordering::SeqCst), 1);
+}
+
+/// A surface that cannot be made is the head's "Can't be made", kept for its key until "Try again".
+#[test]
+fn a_surface_that_fails_is_kept_as_a_failure_until_it_is_retried() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    *s.fail.lock().unwrap() = Some("the network fell over".to_owned());
+    let r = renderer(Some(s.engine.clone()));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    r.set_surface_listener(Arc::new(move |_, phase| sink.lock().unwrap().push(phase)));
+    r.navigate(d.id);
+    let src = d.source().with_settings(graph_with(relight("directional", 1.0)));
+    let _ = frame(&r, &src);
+    wait_until("the failure", 60, || !r.surface_worker_alive(d.id) && r.surface_failure(&src).is_some());
+    let sentence = "The surface can't be made: the network fell over.";
+    assert_eq!(r.surface_failure(&src).as_deref(), Some(sentence));
+    assert_eq!(
+        heard.lock().unwrap().last(),
+        Some(&SurfacePhase::Finished { failed: Some(sentence.to_owned()) })
+    );
+    // Nothing asks again by itself.
+    let _ = frame(&r, &src);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(s.runs.load(Ordering::SeqCst), 1);
+    // "Try again".
+    *s.fail.lock().unwrap() = None;
+    r.surface_retry(&src);
+    wait_until("the surface", 60, || !r.surface_worker_alive(d.id) && r.surface_ready(&src));
+    assert_eq!(r.surface_failure(&src), None);
+    assert_eq!(s.runs.load(Ordering::SeqCst), 2);
+}
+
+/// A node at its identity starts no worker; the Show views of RL-17 ask for the surface through `surface_wanted`.
+#[test]
+fn a_node_at_its_identity_starts_no_worker() {
+    let d = photo();
+    let s = spy(AnalyticScene::Hemisphere, 96);
+    let r = renderer(Some(s.engine.clone()));
+    r.navigate(d.id);
+    let src = d.source().with_settings(graph_with(relight("directional", 0.0)));
+    let _ = frame(&r, &src);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(r.surface_workers(d.id), 0);
+    assert!(!ym_core::pipeline::surface_wanted(&src.settings, false));
+    assert!(ym_core::pipeline::surface_wanted(&src.settings, true));
+    let mut node = relight("directional", 1.0);
+    node["bypass"] = json!(true);
+    let off = d.source().with_settings(graph_with(node));
+    assert!(!ym_core::pipeline::surface_wanted(&off.settings, true));
+    assert_eq!(s.runs.load(Ordering::SeqCst), 0);
+}
