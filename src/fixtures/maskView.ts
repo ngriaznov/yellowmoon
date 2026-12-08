@@ -11,7 +11,12 @@
  * for the interface tests and the reference screenshots, not for pictures. Rows add (a row painted over the others in white) or
  * subtract (in black), the row's Invert and the node's Invert swap the two, and a node with no row shows 1: the whole photo.
  */
-import type { DevelopSettings, MaskItem, MaskSettings, MaskStyle } from "../api/types";
+import type {
+  DevelopSettings,
+  MaskItem,
+  MaskSettings,
+  MaskStyle,
+} from "../api/types";
 import { masksOf } from "../state/settingsGraph";
 
 /** The mask accent (`--mask` in `design/tokens.css`). */
@@ -48,7 +53,12 @@ const round = (n: number): string => String(Math.round(n * 100) / 100);
  * Invert draws the plane the other way round. The filters have their region given in the scene's units: a horizontal line has no height, and a
  * filter region of the default kind would be empty.
  */
-function brushShape(row: Extract<MaskItem, { kind: "brush" }>, index: number, ink: string, box: MaskRect): string {
+function brushShape(
+  row: Extract<MaskItem, { kind: "brush" }>,
+  index: number,
+  ink: string,
+  box: MaskRect,
+): string {
   const long = Math.max(box.width, box.height);
   const opacity = Math.max(0, Math.min(1, row.opacity));
   const id = `mvb${index}`;
@@ -58,16 +68,22 @@ function brushShape(row: Extract<MaskItem, { kind: "brush" }>, index: number, in
   const blurs: string[] = [];
   const lines = row.strokes
     .map((stroke, k) => {
-      const places = stroke.points.map(([x, y]) => `${round(box.x + x * box.width)},${round(box.y + y * box.height)}`);
+      const places = stroke.points.map(
+        ([x, y]) =>
+          `${round(box.x + x * box.width)},${round(box.y + y * box.height)}`,
+      );
       const first = places[0];
       if (first === undefined) return "";
       // One point is a dot: the same place twice, which a round cap draws.
-      const points = places.length === 1 ? `${first} ${first}` : places.join(" ");
+      const points =
+        places.length === 1 ? `${first} ${first}` : places.join(" ");
       const width = Math.max(1, stroke.size * long);
       const sigma = (1 - stroke.hardness) * (width / 2) * 0.33;
       let filter = "";
       if (sigma >= 0.2) {
-        blurs.push(`<filter id="${id}s${k}" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`);
+        blurs.push(
+          `<filter id="${id}s${k}" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`,
+        );
         filter = ` filter="url(#${id}s${k})"`;
       }
       return `<polyline points="${points}" fill="none" stroke="${stroke.erase ? clear : paint}" stroke-width="${round(width)}" stroke-linecap="round" stroke-linejoin="round"${filter}/>`;
@@ -76,7 +92,9 @@ function brushShape(row: Extract<MaskItem, { kind: "brush" }>, index: number, in
   const feather = row.feather * 0.02 * long;
   let plane = `<rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="${clear}"/>${lines}`;
   if (feather >= 0.2) {
-    blurs.push(`<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(feather)}"/></filter>`);
+    blurs.push(
+      `<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(feather)}"/></filter>`,
+    );
     plane = `<g filter="url(#${id}f)">${plane}</g>`;
   }
   const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${plane}</mask>`;
@@ -97,7 +115,11 @@ const smooth = (t: number): number => {
  * `w = max(σ, 0.05)`, `λ` the row's `level` and `σ` its `softness`. The core does this on the cells of the photo's blur map; the mock on the three
  * areas of its flat scene.
  */
-export function backgroundValue(p: number, level: number, softness: number): number {
+export function backgroundValue(
+  p: number,
+  level: number,
+  softness: number,
+): number {
   const w = Math.max(softness, BLUR_RAMP_MIN);
   return smooth((p - (1 - level) + 0.5 * w) / w);
 }
@@ -107,16 +129,25 @@ export const MOCK_BLUR = { sky: 0.95, hill: 0.05, near: 0.55 } as const;
 
 /** Whether the photo's graph has an Object row with the eye on: the mock then "makes ready" the photo's features (`object_state`). */
 export const hasObjectRow = (settings: DevelopSettings): boolean =>
-  settings.nodes.items.some((node) => masksOf(node)?.items.some((row) => row.kind === "object" && row.enabled) === true);
+  settings.nodes.items.some(
+    (node) =>
+      masksOf(node)?.items.some(
+        (row) => row.kind === "object" && row.enabled,
+      ) === true,
+  );
 
 /**
  * The Subject and People rows with the eye on in the photo's graph, as the kinds the mock's Vision "works for" (`vision_state`, `viewport_busy.finding`), Subject
  * first and each once; none for a graph with no such row.
  */
-export const visionRowKinds = (settings: DevelopSettings): Array<"subject" | "people"> => {
+export const visionRowKinds = (
+  settings: DevelopSettings,
+): Array<"subject" | "people"> => {
   const kinds = new Set<string>();
   for (const node of settings.nodes.items) {
-    for (const row of masksOf(node)?.items ?? []) if (row.enabled && (row.kind === "subject" || row.kind === "people")) kinds.add(row.kind);
+    for (const row of masksOf(node)?.items ?? [])
+      if (row.enabled && (row.kind === "subject" || row.kind === "people"))
+        kinds.add(row.kind);
   }
   return (["subject", "people"] as const).filter((k) => kinds.has(k));
 };
@@ -128,17 +159,39 @@ export interface VisionFound {
 }
 
 /** The flat scenes that have a person standing on the near ground; Vision finds nothing for People in the others ("Nothing found"). */
-export const SCENES_WITH_PEOPLE: ReadonlySet<string> = new Set(["DSC04202", "DSC04204", "DSC04205", "DSC04207", "DSC04208", "DSC04212"]);
+export const SCENES_WITH_PEOPLE: ReadonlySet<string> = new Set([
+  "DSC04202",
+  "DSC04204",
+  "DSC04205",
+  "DSC04207",
+  "DSC04208",
+  "DSC04212",
+]);
 
 /** What the mock's Vision finds in the scene with this name. */
-export const visionFoundIn = (sceneName: string): VisionFound => ({ subject: true, people: SCENES_WITH_PEOPLE.has(sceneName) });
+export const visionFoundIn = (sceneName: string): VisionFound => ({
+  subject: true,
+  people: SCENES_WITH_PEOPLE.has(sceneName),
+});
 
 /** The person of the flat scenes that have one, in fractions of the picture: a head, and a body that stands on the near ground (`docs/23` §4.5). */
-export const PERSON = { x: 0.3, headY: 0.58, headRadius: 0.035, bodyY: 0.76, bodyRadiusX: 0.055, bodyRadiusY: 0.16 } as const;
+export const PERSON = {
+  x: 0.3,
+  headY: 0.58,
+  headRadius: 0.035,
+  bodyY: 0.76,
+  bodyRadiusX: 0.055,
+  bodyRadiusY: 0.16,
+} as const;
 
 /** Whether the photo's graph has a Background row with the eye on: the mock then "makes" the photo's blur map on its first frame. */
 export const hasBackgroundRow = (settings: DevelopSettings): boolean =>
-  settings.nodes.items.some((node) => masksOf(node)?.items.some((row) => row.kind === "background" && row.enabled) === true);
+  settings.nodes.items.some(
+    (node) =>
+      masksOf(node)?.items.some(
+        (row) => row.kind === "background" && row.enabled,
+      ) === true,
+  );
 
 /**
  * A Background row on the flat scene: the scene's three areas (the sky over the frame, the far hill — the half ellipse of `scenes.ts` — and the near
@@ -146,7 +199,12 @@ export const hasBackgroundRow = (settings: DevelopSettings): boolean =>
  * The map is a little soft (a blur of 0.6 % of the long edge, the map's cells being coarse) and the row's Feather a blur of `feather · 0.02` of it, the
  * core's σ. Grow and Refine edges are not drawn. A row's Invert draws the plane the other way round.
  */
-function backgroundShape(row: Extract<MaskItem, { kind: "background" }>, index: number, ink: string, box: MaskRect): string {
+function backgroundShape(
+  row: Extract<MaskItem, { kind: "background" }>,
+  index: number,
+  ink: string,
+  box: MaskRect,
+): string {
   const long = Math.max(box.width, box.height);
   const opacity = Math.max(0, Math.min(1, row.opacity));
   const id = `mvg${index}`;
@@ -155,11 +213,15 @@ function backgroundShape(row: Extract<MaskItem, { kind: "background" }>, index: 
     const v = Math.round(255 * backgroundValue(p, row.level, row.softness));
     return `rgb(${v},${v},${v})`;
   };
-  const at = (x: number, y: number): [string, string] => [round(box.x + x * box.width), round(box.y + y * box.height)];
+  const at = (x: number, y: number): [string, string] => [
+    round(box.x + x * box.width),
+    round(box.y + y * box.height),
+  ];
   const [x0, y0] = at(0, 0);
   const [nx, ny] = at(0, 0.74);
   const [cx, cy] = at(0.5, 0.82);
-  const rect = (x: string, y: string, h: number, fill: string): string => `<rect x="${x}" y="${y}" width="${round(box.width)}" height="${round(h)}" fill="${fill}"/>`;
+  const rect = (x: string, y: string, h: number, fill: string): string =>
+    `<rect x="${x}" y="${y}" width="${round(box.width)}" height="${round(h)}" fill="${fill}"/>`;
   const map =
     rect(x0, y0, box.height, grey(MOCK_BLUR.sky)) +
     `<ellipse cx="${cx}" cy="${cy}" rx="${round(0.6 * box.width)}" ry="${round(0.42 * box.height)}" fill="${grey(MOCK_BLUR.hill)}"/>` +
@@ -168,11 +230,15 @@ function backgroundShape(row: Extract<MaskItem, { kind: "background" }>, index: 
   const sigma = 0.006 * long + row.feather * 0.02 * long;
   let plane = map;
   if (sigma >= 0.2) {
-    blurs.push(`<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`);
+    blurs.push(
+      `<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`,
+    );
     plane = `<g filter="url(#${id}f)">${map}</g>`;
   }
   if (row.invert) {
-    blurs.push(`<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`);
+    blurs.push(
+      `<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`,
+    );
     plane = `<g filter="url(#${id}i)">${plane}</g>`;
   }
   const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${plane}</mask>`;
@@ -191,13 +257,21 @@ export const OBJECT_HOLE = 0.06;
  * The plane paints the row's ink where it is white, at the row's opacity, softened by the row's Feather like a Brush's. Grow and Refine edges are not drawn.
  * A row's Invert draws the plane the other way round.
  */
-function objectShape(row: Extract<MaskItem, { kind: "object" }>, index: number, ink: string, box: MaskRect): string {
+function objectShape(
+  row: Extract<MaskItem, { kind: "object" }>,
+  index: number,
+  ink: string,
+  box: MaskRect,
+): string {
   if (row.points.length === 0 && !row.box) return "";
   const long = Math.max(box.width, box.height);
   const opacity = Math.max(0, Math.min(1, row.opacity));
   const id = `mvo${index}`;
   const region = `filterUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}"`;
-  const at = (x: number, y: number): [string, string] => [round(box.x + x * box.width), round(box.y + y * box.height)];
+  const at = (x: number, y: number): [string, string] => [
+    round(box.x + x * box.width),
+    round(box.y + y * box.height),
+  ];
   const [hx, hy] = at(HILL.cx, HILL.cy);
   // The near band (the bottom 26 % of the frame) is in front of the hill: black over it, as the scene draws it.
   const [nx, ny] = at(0, 0.74);
@@ -215,7 +289,9 @@ function objectShape(row: Extract<MaskItem, { kind: "object" }>, index: number, 
   const blurs: string[] = [];
   const sigma = row.feather * 0.02 * long;
   if (sigma >= 0.2) {
-    blurs.push(`<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`);
+    blurs.push(
+      `<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`,
+    );
     plane = `<g filter="url(#${id}f)">${plane}</g>`;
   }
   if (row.box) {
@@ -225,7 +301,9 @@ function objectShape(row: Extract<MaskItem, { kind: "object" }>, index: number, 
     plane = `<defs><mask id="${id}b" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${cut}</mask></defs><g mask="url(#${id}b)">${plane}</g>`;
   }
   if (row.invert) {
-    blurs.push(`<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`);
+    blurs.push(
+      `<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`,
+    );
     plane = `<g filter="url(#${id}i)">${plane}</g>`;
   }
   const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${plane}</mask>`;
@@ -238,13 +316,22 @@ function objectShape(row: Extract<MaskItem, { kind: "object" }>, index: number, 
  * (`found` false), selects nothing and paints no ink. The plane paints the row's ink where it is white, at the row's opacity, softened by the row's
  * Feather like a Brush's. Grow and Refine edges are not drawn. A row's Invert draws the plane the other way round.
  */
-function visionShape(row: Extract<MaskItem, { kind: "subject" | "people" }>, index: number, ink: string, box: MaskRect, found: VisionFound): string {
+function visionShape(
+  row: Extract<MaskItem, { kind: "subject" | "people" }>,
+  index: number,
+  ink: string,
+  box: MaskRect,
+  found: VisionFound,
+): string {
   if (!found[row.kind]) return "";
   const long = Math.max(box.width, box.height);
   const opacity = Math.max(0, Math.min(1, row.opacity));
   const id = `mvv${index}`;
   const region = `filterUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}"`;
-  const at = (x: number, y: number): [string, string] => [round(box.x + x * box.width), round(box.y + y * box.height)];
+  const at = (x: number, y: number): [string, string] => [
+    round(box.x + x * box.width),
+    round(box.y + y * box.height),
+  ];
   let instances: string;
   if (row.kind === "subject") {
     const [hx, hy] = at(HILL.cx, HILL.cy);
@@ -263,11 +350,15 @@ function visionShape(row: Extract<MaskItem, { kind: "subject" | "people" }>, ind
   const blurs: string[] = [];
   const sigma = row.feather * 0.02 * long;
   if (sigma >= 0.2) {
-    blurs.push(`<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`);
+    blurs.push(
+      `<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`,
+    );
     plane = `<g filter="url(#${id}f)">${plane}</g>`;
   }
   if (row.invert) {
-    blurs.push(`<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`);
+    blurs.push(
+      `<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`,
+    );
     plane = `<g filter="url(#${id}i)">${plane}</g>`;
   }
   const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${plane}</mask>`;
@@ -286,7 +377,8 @@ export const DEPTH_FAR_MIN = 0.02;
 export const DEPTH_PICK_MARGIN = 0.1;
 
 /** The far limit Pick depth and Focus plane set for a depth position `z` (`docs/algorithms/06` §5.8, step 4): `min(1, z + 0.1)`, not rounded. */
-export const pickDepthFar = (z: number): number => Math.min(1, z + DEPTH_PICK_MARGIN);
+export const pickDepthFar = (z: number): number =>
+  Math.min(1, z + DEPTH_PICK_MARGIN);
 
 /** The Depth row's mask at depth position `z` for the far limit `far` (§5.8, step 2): `clamp(1 − z / far, 0, 1)`, 1 at the nearest and none from `far` on. */
 export function depthValue(z: number, far: number): number {
@@ -300,7 +392,13 @@ export function depthValue(z: number, far: number): number {
  * little soft (a blur of 0.6 % of the long edge) and the row's Feather a blur of `feather · 0.02` of it. Grow and Refine edges are not drawn. A row's Invert draws
  * the plane the other way round. Until the map is made (`ready` false) the row selects nothing.
  */
-function depthShape(row: Extract<MaskItem, { kind: "depth" }>, index: number, ink: string, box: MaskRect, ready: boolean): string {
+function depthShape(
+  row: Extract<MaskItem, { kind: "depth" }>,
+  index: number,
+  ink: string,
+  box: MaskRect,
+  ready: boolean,
+): string {
   if (!ready) return "";
   const long = Math.max(box.width, box.height);
   const opacity = Math.max(0, Math.min(1, row.opacity));
@@ -310,11 +408,15 @@ function depthShape(row: Extract<MaskItem, { kind: "depth" }>, index: number, in
     const v = Math.round(255 * depthValue(z, row.far));
     return `rgb(${v},${v},${v})`;
   };
-  const at = (x: number, y: number): [string, string] => [round(box.x + x * box.width), round(box.y + y * box.height)];
+  const at = (x: number, y: number): [string, string] => [
+    round(box.x + x * box.width),
+    round(box.y + y * box.height),
+  ];
   const [x0, y0] = at(0, 0);
   const [nx, ny] = at(0, 0.74);
   const [cx, cy] = at(HILL.cx, HILL.cy);
-  const rect = (x: string, y: string, h: number, fill: string): string => `<rect x="${x}" y="${y}" width="${round(box.width)}" height="${round(h)}" fill="${fill}"/>`;
+  const rect = (x: string, y: string, h: number, fill: string): string =>
+    `<rect x="${x}" y="${y}" width="${round(box.width)}" height="${round(h)}" fill="${fill}"/>`;
   const map =
     rect(x0, y0, box.height, grey(MOCK_DEPTH.sky)) +
     `<ellipse cx="${cx}" cy="${cy}" rx="${round(HILL.rx * box.width)}" ry="${round(HILL.ry * box.height)}" fill="${grey(MOCK_DEPTH.far)}"/>` +
@@ -323,11 +425,15 @@ function depthShape(row: Extract<MaskItem, { kind: "depth" }>, index: number, in
   const sigma = 0.006 * long + row.feather * 0.02 * long;
   let plane = map;
   if (sigma >= 0.2) {
-    blurs.push(`<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`);
+    blurs.push(
+      `<filter id="${id}f" ${region}><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`,
+    );
     plane = `<g filter="url(#${id}f)">${map}</g>`;
   }
   if (row.invert) {
-    blurs.push(`<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`);
+    blurs.push(
+      `<filter id="${id}i" ${region}><feColorMatrix type="matrix" values="-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0"/></filter>`,
+    );
     plane = `<g filter="url(#${id}i)">${plane}</g>`;
   }
   const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}">${plane}</mask>`;
@@ -339,18 +445,28 @@ function depthShape(row: Extract<MaskItem, { kind: "depth" }>, index: number, in
  * ellipse of `scenes.ts`) and the near band, each at the grey of its depth position, a little soft as a map of coarse cells is. Before the map is made
  * (`ready` false) the view selects nothing and is black, as the core's is.
  */
-export function depthViewSvg(box: MaskRect, photo?: MaskPhoto, ready = true): string {
-  const frame = photo ? { x: 0, y: 0, width: photo.width, height: photo.height } : box;
+export function depthViewSvg(
+  box: MaskRect,
+  photo?: MaskPhoto,
+  ready = true,
+): string {
+  const frame = photo
+    ? { x: 0, y: 0, width: photo.width, height: photo.height }
+    : box;
   const long = Math.max(frame.width, frame.height);
   const grey = (z: number): string => {
     const v = Math.round(255 * (1 - z));
     return `rgb(${v},${v},${v})`;
   };
-  const at = (x: number, y: number): [string, string] => [round(frame.x + x * frame.width), round(frame.y + y * frame.height)];
+  const at = (x: number, y: number): [string, string] => [
+    round(frame.x + x * frame.width),
+    round(frame.y + y * frame.height),
+  ];
   const [x0, y0] = at(0, 0);
   const [nx, ny] = at(0, 0.74);
   const [cx, cy] = at(HILL.cx, HILL.cy);
-  const rect = (x: string, y: string, h: number, fill: string): string => `<rect x="${x}" y="${y}" width="${round(frame.width)}" height="${round(h)}" fill="${fill}"/>`;
+  const rect = (x: string, y: string, h: number, fill: string): string =>
+    `<rect x="${x}" y="${y}" width="${round(frame.width)}" height="${round(h)}" fill="${fill}"/>`;
   const map = ready
     ? rect(x0, y0, frame.height, grey(MOCK_DEPTH.sky)) +
       `<ellipse cx="${cx}" cy="${cy}" rx="${round(HILL.rx * frame.width)}" ry="${round(HILL.ry * frame.height)}" fill="${grey(MOCK_DEPTH.far)}"/>` +
@@ -359,12 +475,21 @@ export function depthViewSvg(box: MaskRect, photo?: MaskPhoto, ready = true): st
   const sigma = 0.006 * long;
   const filter = `<filter id="mvdepthblur" filterUnits="userSpaceOnUse" x="${round(frame.x)}" y="${round(frame.y)}" width="${round(frame.width)}" height="${round(frame.height)}"><feGaussianBlur stdDeviation="${round(sigma)}"/></filter>`;
   const content = `<rect x="${round(frame.x)}" y="${round(frame.y)}" width="${round(frame.width)}" height="${round(frame.height)}" fill="#000"/><g filter="url(#mvdepthblur)">${map}</g>`;
-  const placed = photo ? `<g transform="matrix(${photo.matrix.map(round).join(" ")})">${content}</g>` : content;
+  const placed = photo
+    ? `<g transform="matrix(${photo.matrix.map(round).join(" ")})">${content}</g>`
+    : content;
   return `<g data-mask-view="depth"><defs>${filter}</defs>${placed}</g>`;
 }
 
 /** One row's gradient shape painted with `ink` (a luminance, "#fff" or "#000") at `m` and nothing outside; empty for a kind that selects nothing. */
-function rowShape(row: MaskItem, index: number, ink: string, box: MaskRect, found: VisionFound, depthReady: boolean): string {
+function rowShape(
+  row: MaskItem,
+  index: number,
+  ink: string,
+  box: MaskRect,
+  found: VisionFound,
+  depthReady: boolean,
+): string {
   const long = Math.max(box.width, box.height);
   const id = `mv${index}`;
   const opacity = Math.max(0, Math.min(1, row.opacity));
@@ -372,7 +497,8 @@ function rowShape(row: MaskItem, index: number, ink: string, box: MaskRect, foun
   if (row.kind === "background") return backgroundShape(row, index, ink, box);
   if (row.kind === "depth") return depthShape(row, index, ink, box, depthReady);
   if (row.kind === "object") return objectShape(row, index, ink, box);
-  if (row.kind === "subject" || row.kind === "people") return visionShape(row, index, ink, box, found);
+  if (row.kind === "subject" || row.kind === "people")
+    return visionShape(row, index, ink, box, found);
   if (row.kind === "radial") {
     const [cx, cy] = row.center;
     const [rx, ry] = row.radii;
@@ -383,7 +509,9 @@ function rowShape(row: MaskItem, index: number, ink: string, box: MaskRect, foun
       : `<stop offset="${round(hard)}" stop-color="${ink}" stop-opacity="${opacity}"/><stop offset="1" stop-color="${ink}" stop-opacity="0"/>`;
     const at = `translate(${round(box.x + cx * box.width)} ${round(box.y + cy * box.height)}) rotate(${round(row.angle_deg)}) scale(${round(rx * long)} ${round(ry * long)})`;
     const body = `<circle cx="0" cy="0" r="1" fill="url(#${id})" transform="${at}"/>`;
-    const outside = row.invert ? `<rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="${ink}" fill-opacity="${opacity}"/>` : "";
+    const outside = row.invert
+      ? `<rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="${ink}" fill-opacity="${opacity}"/>`
+      : "";
     return `<defs><radialGradient id="${id}" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse">${stops}</radialGradient></defs>${outside}${body}`;
   }
   if (row.kind === "linear") {
@@ -407,10 +535,16 @@ function rowShape(row: MaskItem, index: number, ink: string, box: MaskRect, foun
  * The luminance mask of a node's rows over `box`: white where `m` is 1, black where it is 0. Rows that are off count as absent; a node
  * with no row at all is 1 everywhere, and its Invert makes it 0.
  */
-function maskContent(masks: MaskSettings, box: MaskRect, found: VisionFound, depthReady: boolean): string {
+function maskContent(
+  masks: MaskSettings,
+  box: MaskRect,
+  found: VisionFound,
+  depthReady: boolean,
+): string {
   const rows = masks.items.filter((row) => row.enabled);
   const flip = masks.invert;
-  const paper = (ink: string): string => `<rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="${ink}"/>`;
+  const paper = (ink: string): string =>
+    `<rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="${ink}"/>`;
   if (rows.length === 0) return paper(flip ? "#000" : "#fff");
   // Intersect (`docs/algorithms/06` §3): the rows multiply. Black painted at an alpha multiplies what is under it by one minus the alpha, so the picture
   // starts white and each row paints black by what it takes away: a Subtract row by `o a` (the row as it is, in black), an Add row by `o (1 − a)`: a black
@@ -418,7 +552,8 @@ function maskContent(masks: MaskSettings, box: MaskRect, found: VisionFound, dep
   if (masks.combine === "intersect") {
     const shapes = rows
       .map((row, i) => {
-        if (row.mode === "subtract") return rowShape(row, i, "#000", box, found, depthReady);
+        if (row.mode === "subtract")
+          return rowShape(row, i, "#000", box, found, depthReady);
         const id = `mvim${i}`;
         const at = `x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}"`;
         const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" ${at}><rect ${at} fill="#fff" fill-opacity="${Math.max(0, Math.min(1, row.opacity))}"/>${rowShape({ ...row, opacity: 1 }, i, "#000", box, found, depthReady)}</mask>`;
@@ -432,7 +567,16 @@ function maskContent(masks: MaskSettings, box: MaskRect, found: VisionFound, dep
   const first = rows[0];
   const base = first?.mode === "subtract" ? "#fff" : "#000";
   const shapes = rows
-    .map((row, i) => rowShape(row, i, row.mode === "subtract" ? "#000" : "#fff", box, found, depthReady))
+    .map((row, i) =>
+      rowShape(
+        row,
+        i,
+        row.mode === "subtract" ? "#000" : "#fff",
+        box,
+        found,
+        depthReady,
+      ),
+    )
     .join("");
   const content = paper(base) + shapes;
   // The node's Invert is the same picture with the two inks exchanged.
@@ -440,17 +584,73 @@ function maskContent(masks: MaskSettings, box: MaskRect, found: VisionFound, dep
 }
 
 /**
+ * Show surface map on the flat scene (`docs/36` §2.5): the surface as colour, `rgb = (n + 1) / 2` (red for a surface facing right, green for facing down, blue for
+ * facing the camera): a wall square to the camera (`#8080ff`) with a hemisphere on it, drawn as three gradients added together. The core draws the photo's own surface;
+ * this is the stand-in for the interface tests and the reference screenshots.
+ */
+export function surfaceMapSvg(box: MaskRect, photo?: MaskPhoto): string {
+  const frame = photo
+    ? { x: 0, y: 0, width: photo.width, height: photo.height }
+    : box;
+  const [cx, cy] = [
+    round(frame.x + frame.width / 2),
+    round(frame.y + frame.height / 2),
+  ];
+  const r = 0.22 * Math.max(frame.width, frame.height);
+  const [x0, x1, y0, y1] = [
+    round(frame.x + frame.width / 2 - r),
+    round(frame.x + frame.width / 2 + r),
+    round(frame.y + frame.height / 2 - r),
+    round(frame.y + frame.height / 2 + r),
+  ];
+  const disc = (fill: string): string =>
+    `<circle cx="${cx}" cy="${cy}" r="${round(r)}" fill="${fill}" style="mix-blend-mode:screen"/>`;
+  const grad = (id: string, colour: string, vertical: boolean): string =>
+    `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${vertical ? 0 : x0}" y1="${vertical ? y0 : 0}" x2="${vertical ? 0 : x1}" y2="${vertical ? y1 : 0}"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="${colour}"/></linearGradient>`;
+  const blue = `<radialGradient id="mvsurfb" gradientUnits="userSpaceOnUse" cx="${cx}" cy="${cy}" r="${round(r)}"><stop offset="0" stop-color="#00f"/><stop offset="1" stop-color="#000080"/></radialGradient>`;
+  const content =
+    `<rect x="${round(frame.x)}" y="${round(frame.y)}" width="${round(frame.width)}" height="${round(frame.height)}" fill="#8080ff"/>` +
+    `<g style="isolation:isolate"><circle cx="${cx}" cy="${cy}" r="${round(r)}" fill="#000"/>${disc("url(#mvsurfr)")}${disc("url(#mvsurfg)")}${disc("url(#mvsurfb)")}</g>`;
+  const place = photo
+    ? `<g transform="matrix(${photo.matrix.map(round).join(" ")})">${content}</g>`
+    : content;
+  return `<g data-mask-view="surface_map"><defs>${grad("mvsurfr", "#f00", false)}${grad("mvsurfg", "#0f0", true)}${blue}</defs>${place}</g>`;
+}
+
+/**
+ * Show light on the flat scene (`docs/36` §2.5): the node's key `m · L` as grey, which the mock draws as the mask alone (`mask_only`) multiplied by a gradient that is
+ * brightest on the side the light comes from (`azimuth_deg`, clockwise from the top of the picture). The core draws the real key.
+ */
+export function lightViewSvg(
+  maskOnly: string,
+  box: MaskRect,
+  azimuth_deg: number,
+): string {
+  const a = (azimuth_deg * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(a), -Math.cos(a)];
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+  const [hx, hy] = [(dx * box.width) / 2, (dy * box.height) / 2];
+  const gradient = `<linearGradient id="mvlight" gradientUnits="userSpaceOnUse" x1="${round(cx + hx)}" y1="${round(cy + hy)}" x2="${round(cx - hx)}" y2="${round(cy - hy)}"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#303030"/></linearGradient>`;
+  return `<g data-mask-view="light">${maskOnly}<defs>${gradient}</defs><rect x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}" fill="url(#mvlight)" style="mix-blend-mode:multiply"/></g>`;
+}
+
+/**
  * The masks a mask view draws (`docs/23` §5.8): the node's own, or, for a row's view, that row alone as it enters the node's fold: on whatever its eye
  * says, added whatever its mode, with its own Invert and Opacity, and no Invert of the node's. A row the node does not have is the node's own view.
  */
-export function masksOfView(masks: MaskSettings, row: number | null | undefined): MaskSettings {
+export function masksOfView(
+  masks: MaskSettings,
+  row: number | null | undefined,
+): MaskSettings {
   const item = row === null || row === undefined ? undefined : masks.items[row];
-  return item ? { invert: false, items: [{ ...item, enabled: true, mode: "add" }] } : masks;
+  return item
+    ? { invert: false, items: [{ ...item, enabled: true, mode: "add" }] }
+    : masks;
 }
 
 /**
  * The SVG that draws a mask view over the picture at `box` (in the frame's pixels): `Overlay` tints the accent where the mask is 1,
- * `Mask only` paints the mask as grey over black. With `depth.on` and a Depth row it is the depth map as grey, white for near (`depthViewSvg`). An empty string for no view.
+ * `Mask only` paints the mask as grey over black, `Show surface map` and `Show light` are a Relight node's two views. With `depth.on` and a Depth row it is the depth map as grey, white for near (`depthViewSvg`). An empty string for no view.
  */
 export function maskViewSvg(
   style: MaskStyle,
@@ -459,9 +659,19 @@ export function maskViewSvg(
   photo?: MaskPhoto,
   found: VisionFound = { subject: true, people: false },
   depth?: { on: boolean; ready: boolean },
+  relight?: { azimuth_deg: number },
 ): string {
+  // A Relight node's two views (`docs/36` §2.5): its surface as colour, or its key as grey.
+  if (style === "surface_map") return surfaceMapSvg(box, photo);
+  if (style === "light")
+    return lightViewSvg(
+      maskViewSvg("mask_only", masks, box, photo, found, depth),
+      box,
+      relight?.azimuth_deg ?? 300,
+    );
   // Show depth (`MaskView.depth`): for a Depth row the picture is the depth map as grey, whatever the style; for any other row the flag means nothing.
-  if (depth?.on && masks.items.length === 1 && masks.items[0]?.kind === "depth") return depthViewSvg(box, photo, depth.ready);
+  if (depth?.on && masks.items.length === 1 && masks.items[0]?.kind === "depth")
+    return depthViewSvg(box, photo, depth.ready);
   // A Depth row selects nothing until the photo's depth map is made (a viewer never waits); without the flag the map is taken as made.
   const depthReady = depth?.ready ?? true;
   // The shapes are in the photo frame: drawn on a rectangle of the photo's own size and carried to the picture by its map (the turn and the crop).
@@ -482,7 +692,11 @@ export function maskViewSvg(
  * The map `matrix(a b c d e f)` from the photo's own pixels to a picture that is the photo turned by `orientation` (degrees clockwise, 0, 90, 180 or 270) on a
  * canvas of `turned` size: what the mock's fixture picture does with the scene (`previewSvg`'s `place`), for the shapes of the photo frame to follow it.
  */
-export function turnMatrix(orientation: number, width: number, height: number): MaskPhoto["matrix"] {
+export function turnMatrix(
+  orientation: number,
+  width: number,
+  height: number,
+): MaskPhoto["matrix"] {
   switch (((orientation % 360) + 360) % 360) {
     case 90:
       return [0, 1, -1, 0, height, 0];
@@ -500,9 +714,21 @@ export function turnMatrix(orientation: number, width: number, height: number): 
  * pink, the two bands under the eyes in blue and the even-skin core as a dashed green outline (`docs/27` S-11b2). Drawn in the photo's own pixels, carried to the
  * picture by its map like the masks of a corrector.
  */
-export function skinAreasSvg(face: { number: number; x: number; y: number; width: number; height: number }, photo: MaskPhoto): string {
-  const at = (x: number, y: number): [number, number] => [(face.x + x * face.width) * photo.width, (face.y + y * face.height) * photo.height];
-  const ellipse = (cx: number, cy: number, rx: number, ry: number, extra: string): string => {
+export function skinAreasSvg(
+  face: { number: number; x: number; y: number; width: number; height: number },
+  photo: MaskPhoto,
+): string {
+  const at = (x: number, y: number): [number, number] => [
+    (face.x + x * face.width) * photo.width,
+    (face.y + y * face.height) * photo.height,
+  ];
+  const ellipse = (
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    extra: string,
+  ): string => {
     const [px, py] = at(cx, cy);
     return `<ellipse cx="${round(px)}" cy="${round(py)}" rx="${round(rx * face.width * photo.width)}" ry="${round(ry * face.height * photo.height)}" ${extra}/>`;
   };
@@ -512,7 +738,13 @@ export function skinAreasSvg(face: { number: number; x: number; y: number; width
     ellipse(0.5, 0.5, 0.5, 0.5, 'fill="#ff6fd2" fill-opacity="0.45"') +
     ellipse(0.3, 0.38, 0.14, 0.05, 'fill="#3d9bff" fill-opacity="0.6"') +
     ellipse(0.7, 0.38, 0.14, 0.05, 'fill="#3d9bff" fill-opacity="0.6"') +
-    ellipse(0.5, 0.52, 0.32, 0.38, `fill="none" stroke="#8ee56b" stroke-width="${round(2 * unit)}" stroke-dasharray="${round(6 * unit)} ${round(4 * unit)}"`) +
+    ellipse(
+      0.5,
+      0.52,
+      0.32,
+      0.38,
+      `fill="none" stroke="#8ee56b" stroke-width="${round(2 * unit)}" stroke-dasharray="${round(6 * unit)} ${round(4 * unit)}"`,
+    ) +
     `</g>`
   );
 }

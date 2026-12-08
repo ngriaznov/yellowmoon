@@ -1840,8 +1840,11 @@ export type ViewportInput =
 /** Fit to the cell, or a fixed zoom (50, 100, 200 %). */
 export type ViewportMode = { kind: "fit" } | { kind: "percent"; value: number };
 
-/** How the mask view shows a node's mask: tinted over the photo as it is, or alone as grey (`docs/23` §5.8). */
-export type MaskStyle = "overlay" | "mask_only";
+/**
+ * How the mask view shows a node's mask: tinted over the photo as it is, or alone as grey (`docs/23` §5.8). A Relight node has two more (`docs/36` §2.5): `surface_map`
+ * (the surface it is lit through, as colour, `rgb = (n + 1) / 2`) and `light` (its key `m · L` as grey, a Fill's occlusion included).
+ */
+export type MaskStyle = "overlay" | "mask_only" | "surface_map" | "light";
 
 /**
  * The mask view of the viewport (`viewport_set_mode`'s second argument): the mask of a corrector shown in the frame by the core, over

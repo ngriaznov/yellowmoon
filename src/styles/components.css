@@ -488,5 +488,6 @@ p.ym-relight__line { margin: 6px 0 4px; }
 .ym-relight__pick { display: flex; align-items: center; gap: 12px; padding: 6px 0 4px; }
 .ym-relight__pick-line { flex: 1; min-width: 0; }
 .ym-relight__what { margin: 8px 0 6px; }
+.ym-relight__views { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 2px 0 4px; }
 .ym-relight__note { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; }
 .ym-relight__note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }

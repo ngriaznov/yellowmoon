@@ -2803,7 +2803,11 @@ export type MaskStyle =
 /**  The mask tinted in the mask accent over the photo as it is. */
 "overlay" | 
 /**  The mask as grey: the code value after C13 is `m`. */
-"mask_only";
+"mask_only" | 
+/**  Show surface map (`docs/36` section 2.5): with `node` naming a Relight node, the refined surface as colour, `rgb = (n + 1) / 2`. */
+"surface_map" | 
+/**  Show light (`docs/36` section 2.5): with `node` naming a Relight node, its key `m L` as grey, a Fill's occlusion included. */
+"light";
 
 /**
  *  The mask view of the viewport (`viewport_set_mode`'s second argument): a corrector's mask shown in the
