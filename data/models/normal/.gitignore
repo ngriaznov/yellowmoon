@@ -1,0 +1,4 @@
+# The MoGe-2 ViT-S normal weights (about 70 MB) are too big for git. tools/fetch/normal.sh downloads them from the release
+# `models-moge-2-vits-normal-1` and checks them against SHA256SUMS; the build bundles them (docs/12). Never commit them.
+*.safetensors
+*.part

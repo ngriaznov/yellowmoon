@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that the app bundle carries the licence texts its notices promise (the part of THIRD-PARTY.md that no generator can do).
 
-    python3 tools/licences/check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [REPO]
+    python3 tools/licences/check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [REPO]
 
 * ``src-tauri/tauri.conf.json`` ``bundle.resources`` lists ``NOTICE``, ``LICENSE`` and the generated ``THIRD-PARTY.md``
   (tools/licences/generate.py; the file is written by ``release.yml`` and by the CI job ``licences``).
@@ -29,6 +29,11 @@
   for the weights, a ``SHA256SUMS`` line (a real hash from the start: the conversion is deterministic), and in ``NOTICE`` item 15. The weights
   file is required only with ``--require-eomt``, which ``build.yml`` and ``release.yml`` pass once the release ``models-eomt-small-1`` exists
   (the ``eomt`` job of ``models.yml`` has run); a build without the flag has no scene segmenter and says so.
+* The MoGe-2 ViT-S normal weights (``data/models/normal/``, RL-B1, ``docs/36`` section 3.3, ``docs/07``, ``docs/14``; Microsoft, MIT, with DINOv2's
+  Apache-2.0 modules): the model card with both licences and the link to the authors' repository, a ``.gitignore`` for the weights, a
+  ``SHA256SUMS`` line (a real hash from the start: the conversion is deterministic), and in ``NOTICE`` item 16. The weights file is required
+  only with ``--require-normal``, which ``build.yml`` and ``release.yml`` pass once the release ``models-moge-2-vits-normal-1`` exists (the
+  ``normal`` job of ``models.yml`` has run); a build without the flag has no surface model and says so.
 * The fixtures of the Film node's oracle (``crates/ym-film/tests/oracle/``, F-06) are checked like the data folders below: they are
   numbers computed from the CC BY-SA profiles, so they need ``LICENSE``, ``ATTRIBUTION.md`` and ``SHA256SUMS`` too.
 * ``bundle.resources`` carries ``data/film`` and ``NOTICE`` has the items for the spektrafilm profiles (Andrea Volpato, CC BY-SA 4.0,
@@ -71,6 +76,10 @@ DEPTH_WEIGHTS = "depth_anything_v2_vits.f16.safetensors"
 EOMT_DIR = Path("data") / "models" / "eomt"
 EOMT_WEIGHTS = "eomt_coco_panoptic_small.f16.safetensors"
 
+#: The MoGe-2 ViT-S normal weights (RL-B1): the folder and the file fetched by tools/fetch/normal.sh.
+NORMAL_DIR = Path("data") / "models" / "normal"
+NORMAL_WEIGHTS = "moge_2_vits_normal.f16.safetensors"
+
 #: The MediaPipe face networks (S-08): the folder and the three files fetched by tools/fetch/mediapipe.sh.
 MEDIAPIPE_DIR = Path("data") / "models" / "mediapipe"
 MEDIAPIPE_WEIGHTS = (
@@ -95,6 +104,8 @@ NOTICE_PHRASES = (
     ("Mobile Perception Systems Lab at TU/e", "the copyright holder of the EoMT small weights (MIT), whose notice the licence requires in every copy"),
     ("github.com/tue-mps/eomt", "the link to the EoMT weights' source (NOTICE item 15)"),
     ("github.com/facebookresearch/dinov2", "the link to the DINOv2 backbone of EoMT (Apache-2.0 section 4)"),
+    ("Microsoft Corporation", "the copyright holder of the MoGe-2 ViT-S normal weights (MIT), whose notice the licence requires in every copy"),
+    ("github.com/microsoft/MoGe", "the link to the MoGe-2 weights' source (NOTICE item 16)"),
     ("MediaPipe Authors", "the copyright holder of the MediaPipe face networks (Apache-2.0), whose notice the licence requires in every copy"),
     ("github.com/google-ai-edge/mediapipe", "the link to the MediaPipe networks' source (Apache-2.0 section 4)"),
     ("Andrea Volpato", "the author of the spektrafilm profiles (CC BY-SA 4.0), who must be named in every copy"),
@@ -227,6 +238,19 @@ def eomt_problems(root: Path, require_weights: bool) -> list[str]:
     return found
 
 
+def normal_problems(root: Path, require_weights: bool) -> list[str]:
+    """The MoGe-2 ViT-S normal weights' folder; the same rules as SAM's, and the model card must carry the authors' MIT licence as well as DINOv2's Apache-2.0."""
+    found = model_problems(root, NORMAL_DIR, NORMAL_WEIGHTS, "github.com/microsoft/MoGe", "tools/fetch/normal.sh", "surface model for the Relight node", require_weights)
+    try:
+        card = (root / NORMAL_DIR / "MODEL_CARD.md").read_text(encoding="utf-8")
+    except OSError:
+        return found  # model_problems has said so
+    for phrase, why in (("MIT", "the licence of the MoGe-2 weights"), ("github.com/facebookresearch/dinov2", "the source of the DINOv2 modules")):
+        if phrase not in card:
+            found.append(f'{NORMAL_DIR}/MODEL_CARD.md does not contain "{phrase}": {why}')
+    return found
+
+
 def mediapipe_problems(root: Path, require_files: bool) -> list[str]:
     """The MediaPipe face networks' folder: what is committed (card, ``.gitignore``, a SHA-256 line per file), and with ``require_files``
     the three fetched files as well. One folder, three files: each is checked like a single model's weights."""
@@ -269,12 +293,17 @@ def film_problems(root: Path) -> list[str]:
 
 
 def problems(
-    root: Path, require_weights: bool = False, depth_pending: bool = False, require_mediapipe: bool = False, require_eomt: bool = False
+    root: Path,
+    require_weights: bool = False,
+    depth_pending: bool = False,
+    require_mediapipe: bool = False,
+    require_eomt: bool = False,
+    require_normal: bool = False,
 ) -> list[str]:
     """Everything that is missing, one sentence each.
 
     With ``depth_pending`` the depth weights are not required even under ``require_weights`` (their pin is still the placeholder).
-    The MediaPipe files are required only with ``require_mediapipe`` and the EoMT weights only with ``require_eomt`` (the releases exist).
+    The MediaPipe files are required only with ``require_mediapipe``, the EoMT weights only with ``require_eomt`` and the MoGe-2 weights only with ``require_normal`` (the releases exist).
     """
     found: list[str] = []
     config = root / "src-tauri" / "tauri.conf.json"
@@ -299,6 +328,7 @@ def problems(
         + sam2_problems(root, require_weights)
         + depth_problems(root, require_weights and not depth_pending)
         + eomt_problems(root, require_eomt)
+        + normal_problems(root, require_normal)
         + mediapipe_problems(root, require_mediapipe)
         + film_problems(root)
     )
@@ -309,13 +339,14 @@ def main(argv: list[str]) -> int:
     depth_pending = "--depth-pending" in argv
     require_mediapipe = "--require-mediapipe" in argv
     require_eomt = "--require-eomt" in argv
+    require_normal = "--require-normal" in argv
     paths = [arg for arg in argv if not arg.startswith("--")]
-    unknown = [arg for arg in argv if arg.startswith("--") and arg not in ("--require-weights", "--depth-pending", "--require-mediapipe", "--require-eomt")]
+    unknown = [arg for arg in argv if arg.startswith("--") and arg not in ("--require-weights", "--depth-pending", "--require-mediapipe", "--require-eomt", "--require-normal")]
     if unknown or (depth_pending and not require_weights):
-        print(f"error: unknown option {unknown[0] if unknown else '--depth-pending without --require-weights'}; usage: check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [REPO]")
+        print(f"error: unknown option {unknown[0] if unknown else '--depth-pending without --require-weights'}; usage: check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [REPO]")
         return 2
     root = Path(paths[0]).resolve() if paths else REPO
-    found = problems(root, require_weights, depth_pending, require_mediapipe, require_eomt)
+    found = problems(root, require_weights, depth_pending, require_mediapipe, require_eomt, require_normal)
     for line in found:
         print(f"error: {line}")
     for line in warnings(root):
@@ -330,7 +361,9 @@ def main(argv: list[str]) -> int:
             weights += "; the MediaPipe networks are in place and match SHA256SUMS"
         if require_eomt:
             weights += "; the EoMT weights are in place and match SHA256SUMS"
-        print(f"bundle check: NOTICE, LICENSE, THIRD-PARTY.md, data/models and data/film are bundled; NOTICE carries the BSD, MIT, Meta, Depth Anything, EoMT, MediaPipe, spektrafilm and CIE notices; the film data folders match their sums{weights}")
+        if require_normal:
+            weights += "; the MoGe-2 weights are in place and match SHA256SUMS"
+        print(f"bundle check: NOTICE, LICENSE, THIRD-PARTY.md, data/models and data/film are bundled; NOTICE carries the BSD, MIT, Meta, Depth Anything, EoMT, MoGe-2, MediaPipe, spektrafilm and CIE notices; the film data folders match their sums{weights}")
     return 1 if found else 0
 
 

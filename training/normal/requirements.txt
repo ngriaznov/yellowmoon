@@ -1,0 +1,17 @@
+# Pinned Python dependencies of training/normal/ (export.py, oracle.py, parity_fixture.py, bench.py; CI only: .github/workflows/models.yml, job
+# `normal`). CPU only. Everything here is for converting weights and writing test fixtures; nothing is a dependency of the app, `ym` or
+# any shipped crate (AGENTS.md rule 6). The licences are in data/models/normal/MODEL_CARD.md.
+#
+# torch comes from the CPU index, in the workflow before this file (a plain `pip install torch` pulls the CUDA build):
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+# The reference implementation is the authors' code, github.com/microsoft/MoGe at the commit pinned in training/normal/export.py
+# (MIT, DINOv2 modules Apache-2.0): a checkout put on sys.path with --upstream, not a package. It needs utils3d at the commit the
+# authors' pyproject.toml pins (MIT, github.com/EasternJournalist/utils3d), installed below from git.
+# These are the versions the conversion and the fixtures were first made with (RL-B1, 2026-12-08, Linux, Python 3.13).
+safetensors==0.8.0
+numpy==2.5.4
+pillow==13.0.0
+scipy==1.18.1              # the authors' focal and shift solve (scipy.optimize.least_squares, Levenberg-Marquardt)
+opencv-python-headless==5.1.0.95
+huggingface_hub==2.6.0     # imported by moge/model/v2.py (hf_hub_download); the files are fetched by export.py from pinned URLs instead
+utils3d @ git+https://github.com/EasternJournalist/utils3d.git@3fab839f0be9931dac7c8488eb0e1600c236e183
