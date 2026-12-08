@@ -955,3 +955,60 @@ fn the_views_are_never_in_the_before_view_the_readout_an_export_or_a_thumbnail()
         .collect();
     assert_eq!(after, nodes, "the node thumbnails changed");
 }
+
+// ---- the depth under a handle (RL-16b) -------------------------------------------------------------------------------
+
+/// `Renderer::surface_depth` answers `rho` under photo-frame points from the cache and starts nothing: none before there is a
+/// surface (and with no model), 1 on a plane at the median, the near wall below and the far wall above 1 on a step, `f~`.
+#[test]
+fn the_surface_depth_reads_the_cache_and_starts_no_run() {
+    let d = photo();
+    let points = [[0.1, 0.5], [0.9, 0.5], [0.5, 0.5]];
+    // No model: no answer.
+    let none = renderer(None);
+    assert_eq!(none.surface_depth(d.id, &points), None);
+    // A model that has not run: no answer, and asking does not start the worker.
+    let s = spy(AnalyticScene::Step, 96);
+    let r = renderer(Some(s.engine.clone()));
+    r.navigate(d.id);
+    assert_eq!(r.surface_depth(d.id, &points), None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(s.runs.load(Ordering::SeqCst), 0, "a query started a run");
+    assert_eq!(r.surface_workers(d.id), 0);
+    // Made by a viewer: the step's walls, the right one nearer.
+    let src = d.source().with_settings(graph_with(relight("point", 1.0)));
+    let _ = settled(&r, &src);
+    let runs = s.runs.load(Ordering::SeqCst);
+    let got = r.surface_depth(d.id, &points).expect("a surface");
+    let (far, near) = (got.rho[0].expect("left"), got.rho[1].expect("right"));
+    assert!(near < far, "near {near} far {far}");
+    assert!((far / near - 1.5).abs() < 1e-3, "ratio {}", far / near);
+    assert!(
+        (near - 1.0).abs() < 1e-3 || (far - 1.0).abs() < 1e-3,
+        "one wall is the median"
+    );
+    assert!(got.f_tilde > 0.0);
+    assert!(
+        (got.aspect - 640.0 / 420.0).abs() < 0.05,
+        "aspect {}",
+        got.aspect
+    );
+    assert_eq!(got.rho.len(), points.len());
+    assert_eq!(
+        s.runs.load(Ordering::SeqCst),
+        runs,
+        "a query made a surface"
+    );
+    // A plane at the median: rho 1.
+    let s = spy(AnalyticScene::Plane, 96);
+    let r = renderer(Some(s.engine.clone()));
+    r.navigate(d.id);
+    let _ = settled(&r, &src);
+    let got = r.surface_depth(d.id, &[[0.3, 0.3]]).expect("a surface");
+    assert!((got.rho[0].expect("surface") - 1.0).abs() < 1e-3);
+    // An unknown photo has none.
+    assert_eq!(
+        r.surface_depth(ym_core::session::PhotoId(9999), &points),
+        None
+    );
+}

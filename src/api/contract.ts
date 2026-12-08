@@ -65,6 +65,7 @@ export type FromCore = AllTrue<{
   visionState: Assignable<B.VisionState, T.VisionState>;
   depthState: Assignable<B.DepthState, T.DepthState>;
   surfaceState: Assignable<B.SurfaceState, T.SurfaceState>;
+  surfaceDepth: Assignable<B.SurfaceDepth, T.SurfaceDepth>;
   faceBox: Assignable<B.FaceBox, T.FaceBox>;
   faceState: Assignable<B.FaceState, T.FaceState>;
   referenceInfo: Assignable<B.ReferenceInfo, T.ReferenceInfo>;

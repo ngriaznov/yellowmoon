@@ -66,6 +66,18 @@ pub struct SurfaceKey {
 }
 
 /// The photo's surface with what it was made from, and the visibility planes made from it.
+/// The answer of [`Renderer::surface_depth`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceDepth {
+    /// The focal length in long edges at the median distance (`f~`, `docs/36` section 3.2), which the page needs to put a
+    /// handle's place in space.
+    pub f_tilde: f64,
+    /// The photo frame's width over its height (the surface grid's), which gives a point's place in long edges.
+    pub aspect: f64,
+    /// `rho` under each point asked, in `1/64` to `64`; `None` for sky or invalid.
+    pub rho: Vec<Option<f64>>,
+}
+
 #[derive(Debug)]
 pub struct SurfaceEntry {
     /// What the surface was made from.
@@ -694,6 +706,23 @@ impl Renderer {
         if let Some(g) = self.existing_graph(id) {
             g.surface.abandon();
         }
+    }
+
+    /// `rho` under photo-frame points for the photo's surface as the cache has it (`docs/36` section 2.4): the Reach ring and the
+    /// beam's outline are drawn at this depth. It reads only the newest surface the photo has, for any picture (as a viewer
+    /// does while the right one is made), and starts nothing: `None` while there is none (no model, not made yet, failed, a
+    /// photo that was never shown).
+    ///
+    /// `points` are shares of the photo's width and height; the answer has one entry for each, `None` for sky or invalid.
+    #[must_use]
+    pub fn surface_depth(&self, id: PhotoId, points: &[[f64; 2]]) -> Option<SurfaceDepth> {
+        let entry = self.existing_graph(id)?.surface.latest()?;
+        let view = entry.planes.view();
+        Some(SurfaceDepth {
+            f_tilde: view.f_tilde,
+            aspect: view.width as f64 / view.height.max(1) as f64,
+            rho: points.iter().map(|p| view.rho_at(*p)).collect(),
+        })
     }
 
     /// The photo's surface for the picture of these settings, made now when the photo has none (waiting for the worker when it

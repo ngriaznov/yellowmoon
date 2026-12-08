@@ -4385,6 +4385,18 @@ pub struct SurfaceState {
     pub message: Option<String>,
 }
 
+/// The answer of `relight_surface_depth` (`docs/36` section 2.4): what the page needs to draw the Reach ring and the beam's outline
+/// at the depth of the surface under a handle. It is the cache's own surface, whatever picture it was made from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct SurfaceDepth {
+    /// The focal length in long edges at the median distance (`f~`), to put a handle's place in space.
+    pub f_tilde: Num,
+    /// The frame's width over its height: a point's place in long edges is `(x - 0.5) * w / long` and `(y - 0.5) * h / long`.
+    pub aspect: Num,
+    /// `rho = Z / Z_med` under each point asked, in 1/64 to 64, in order; null for sky or invalid.
+    pub rho: Vec<Option<Num>>,
+}
+
 /// One face of a photo as the Face Refinement node's panel lists it (`docs/27` section 10, S-11b): its number (1 for the leftmost,
 /// up to 32) and its box in the oriented photo frame, the picture as it is shown (crop and turn applied), as shares of the frame's
 /// width and height.

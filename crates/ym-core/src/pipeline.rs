@@ -93,7 +93,9 @@ pub use graph::{
     ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,
     StageCounters, StageRuns, StageTimings, ViewLimits,
 };
-pub use graph::{DepthKey, FaceTimings, FacesKey, ReferenceScene, SceneKey, SurfaceKey};
+pub use graph::{
+    DepthKey, FaceTimings, FacesKey, ReferenceScene, SceneKey, SurfaceDepth, SurfaceKey,
+};
 pub use object::{
     MaskFound, NOTHING_FOUND_SENTENCE, NothingFound, ObjectModel, ObjectPhase, ObjectPlanes,
     ObjectPrompt,

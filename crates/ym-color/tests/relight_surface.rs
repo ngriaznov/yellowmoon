@@ -551,3 +551,38 @@ fn the_refined_planes_keep_nz_positive_and_unit_length_and_are_the_same_on_any_r
     }
     let _ = (decode_signed(0), normal_of(0, 0));
 }
+
+/// RL-16b: `rho_at` is what the page draws Reach and the beam at: 1 on a plane at the median, the walls' ratio on a step, none on
+/// the sky, and the code's own range at the ends.
+#[test]
+fn rho_at_answers_the_surface_under_a_handle_and_none_for_the_sky() {
+    let (w, h) = (96, 64);
+    let (_, plane) = planes_of(AnalyticScene::Plane, w, h, 3.7);
+    let at = plane.view().rho_at([0.5, 0.5]).expect("a surface");
+    assert!((at - 1.0).abs() < 1e-3, "rho {at} at the median");
+    // A step: the right wall is 1.6 and the left 2.4, the ratio 1.5 as above; the median is one of the two.
+    let (_, step) = planes_of(AnalyticScene::Step, w, h, 3.7);
+    let (far, near) = (
+        step.view().rho_at([0.1, 0.5]).unwrap(),
+        step.view().rho_at([0.9, 0.5]).unwrap(),
+    );
+    assert!(near < far, "near {near} far {far}");
+    assert!((far / near - 1.5).abs() < 1e-3);
+    assert!(
+        [near, far].iter().any(|r| (r - 1.0).abs() < 1e-3),
+        "one wall is the median"
+    );
+    // The rho the page reads is the rho the light reads: the place of the handle is `rho (a, b, -f)`.
+    let p = step.view().handle([0.9, 0.5]);
+    assert!((-p[2] / step.f_tilde - near).abs() < 1e-9);
+    // The sky: none, and a share outside the frame is held to its edge.
+    let (mut out, _) = planes_of(AnalyticScene::Plane, w, h, 3.7);
+    for i in 0..16 * w {
+        out.mask[i] = 0.0;
+    }
+    let skyed = SurfacePlanes::from_model(&out, None, 7).unwrap();
+    assert_eq!(skyed.view().rho_at([0.5, 0.05]), None);
+    assert!(skyed.view().rho_at([0.5, 0.9]).is_some());
+    assert_eq!(skyed.view().rho_at([-3.0, -3.0]), None);
+    assert!(skyed.view().rho_at([9.0, 9.0]).is_some());
+}

@@ -92,7 +92,7 @@ pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;
-pub use surface::SurfaceKey;
+pub use surface::{SurfaceDepth, SurfaceKey};
 
 /// The note of a render whose demosaic method is not the adaptive ratio (the test-only switch of
 /// `RenderOptions::demosaic`): the device runs that one only.

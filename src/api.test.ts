@@ -140,6 +140,7 @@ const calls: Row[] = [
   ["gradeConsentSet", () => tauriApi.gradeConsentSet("agy", true), "grade_consent_set", { provider: "agy", agreed: true }],
   ["retryDepth", () => tauriApi.retryDepth(1), "retry_depth", { photoId: 1 }, true],
   ["retrySurface", () => tauriApi.retrySurface(1), "retry_surface", { photoId: 1 }, true],
+  ["relightSurfaceDepth", () => tauriApi.relightSurfaceDepth(2, [[0.25, 0.5], [0.6, 0.6]]), "relight_surface_depth", { photoId: 2, points: [[0.25, 0.5], [0.6, 0.6]] }],
   ["lensList", () => tauriApi.lensList(), "lens_list", undefined],
   ["looksList", () => tauriApi.looksList(), "looks_list", undefined],
   ["lookThumbnail", () => tauriApi.lookThumbnail(3, "builtin:signature"), "look_thumbnail", { photoId: 3, lookId: "builtin:signature" }],

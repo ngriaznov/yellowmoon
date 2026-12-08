@@ -80,6 +80,7 @@ import type {
   SettingsPatch,
   UngroupPlan,
   SourceRecognition,
+  SurfaceDepth,
   ThumbnailReady,
   ViewportInfo,
   ViewportInput,
@@ -257,6 +258,12 @@ export interface Api {
    * the worker runs, and `surface_state` says how it ended. It changes no settings. Nothing happens for a photo whose surface did not fail.
    */
   retrySurface(photoId: PhotoId): Promise<void>;
+  /**
+   * `relight_surface_depth` (`docs/36` §2.4): `rho` under photo-frame points (shares of the width and height) for the photo's surface, with the focal length and the
+   * frame's aspect, so the page can draw a Point or Spot light's Reach ring and a Spot's beam outline at the depth of the surface under a handle. It reads the surface the
+   * core has and starts none, so it is cheap to ask on a move; `null` while the photo has no surface. A `null` in `rho` is sky or invalid. It changes nothing.
+   */
+  relightSurfaceDepth(photoId: PhotoId, points: Array<[number, number]>): Promise<SurfaceDepth | null>;
   /**
    * `face_state` (`docs/27` §10, S-11b): where the faces of a photo are, for the panel of a Face Refinement node: `finding`, `ready` with the numbered faces and
    * their boxes in the oriented photo frame (none is a valid answer), `failed` with the sentence, or `models_missing`. It changes nothing and starts nothing
@@ -559,6 +566,7 @@ export const tauriApi: Api = {
   focusPlane: (photoId) => commands.focusPlane(photoId),
   retryDepth: (photoId) => unit(commands.retryDepth(photoId)),
   retrySurface: (photoId) => unit(commands.retrySurface(photoId)),
+  relightSurfaceDepth: (photoId, points) => commands.relightSurfaceDepth(photoId, points),
   faceState: (photoId) => commands.faceState(photoId),
   faceCrop: (photoId, number) => commands.faceCrop(photoId, number),
   referenceChooseFile: (photoId, nodeId) => commands.referenceChooseFile(photoId, nodeId),

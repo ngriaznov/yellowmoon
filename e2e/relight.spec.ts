@@ -357,6 +357,32 @@ test.describe("Pick position and the source handle", () => {
     await expect(page.locator("[data-light-handles]")).toHaveCount(0);
   });
 
+  test("the Reach ring is drawn at the depth of the surface under the handle: R / rho on the mock's analytic surface, rho = 2^(1 - 2x)", async ({ page }) => {
+    await relightView(page, { light: { type: "point", point: { position: [0.25, 0.5], reach: 25 } } });
+    const ring = page.locator("[data-light-reach]");
+    const radius = async (): Promise<number> => parseFloat((await ring.getAttribute("r")) ?? "0");
+    // At x 0.25 the surface is 2^0.5 as far as the median, so the ring is the median's drawing over 2^0.5.
+    const rho = (x: number): number => 2 ** (1 - 2 * x);
+    await expect.poll(radius).toBeGreaterThan(0);
+    const first = await radius();
+    // The median's drawing of this ring is `first * rho(0.25)`, whatever the cell's size; moving the handle to the right makes the surface nearer and the ring bigger.
+    const median = first * rho(0.25);
+    await pickPosition(page).click();
+    const cell = await cellBox(page);
+    await page.mouse.click(cell.x + cell.width * 0.8, cell.y + cell.height * 0.5);
+    await expect.poll(async () => (await relightOf(page))?.light.point.position[0]).toBeGreaterThan(0.6);
+    const x = (await relightOf(page))!.light.point.position[0] as number;
+    await expect.poll(async () => Math.abs((await radius()) - median / rho(x)) < 0.01 * median).toBe(true);
+    expect(await radius()).toBeGreaterThan(first * 1.5);
+    // Back to the left edge: the surface is far, and the ring is smaller than at the start.
+    await pickPosition(page).click();
+    await page.mouse.click(cell.x + cell.width * 0.05, cell.y + cell.height * 0.5);
+    await expect.poll(async () => (await relightOf(page))?.light.point.position[0]).toBeLessThan(0.2);
+    const left = (await relightOf(page))!.light.point.position[0] as number;
+    await expect.poll(async () => Math.abs((await radius()) - median / rho(left)) < 0.01 * median).toBe(true);
+    expect(await radius()).toBeLessThan(first);
+  });
+
   test("Pick position on, a click on the photo sets the position as one undo step and ends the pick; Reset position puts it back", async ({ page }) => {
     await relightView(page, point);
     await expect(catcher(page)).toHaveCount(0);

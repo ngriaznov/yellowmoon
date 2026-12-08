@@ -5155,6 +5155,14 @@ fn a_relight_node_starts_the_surface_worker_surface_state_comes_as_an_event_and_
         busy.iter().any(|b| b.busy && b.finding),
         "no busy-and-finding event in {busy:?}"
     );
+    // The surface failed: `relight_surface_depth` has no answer, and asking starts nothing.
+    let spots = [
+        [crate::wire::Num(0.5), crate::wire::Num(0.5)],
+        [crate::wire::Num(0.02), crate::wire::Num(0.5)],
+        [crate::wire::Num(f64::NAN), crate::wire::Num(0.5)],
+    ];
+    assert_eq!(h.api.relight_surface_depth(id, &spots), None);
+    assert_eq!(h.api.relight_surface_depth(PhotoId(u32::MAX), &spots), None);
     // The model works now: Try again says finding, then ready.
     broken.store(false, Ordering::SeqCst);
     let before = states().len();
@@ -5167,6 +5175,23 @@ fn a_relight_node_starts_the_surface_worker_surface_state_comes_as_an_event_and_
     let after = states();
     assert_eq!(after[before].1, SurfacePhase::Finding);
     assert_eq!(after.last().expect("an event").2, None);
+    // The depth under handles (RL-16b): the hemisphere's crown is nearer than the median, its wall at the median, a point that is
+    // not a number has no answer.
+    let got = h
+        .api
+        .relight_surface_depth(id, &spots)
+        .expect("a surface once it is made");
+    assert!(got.f_tilde.0 > 0.0 && got.aspect.0 > 0.0);
+    let rho = got.rho.iter().map(|r| r.map(|n| n.0)).collect::<Vec<_>>();
+    assert!(
+        rho[0].is_some_and(|r| (r - 0.85).abs() < 0.03),
+        "crown {rho:?}"
+    );
+    assert!(
+        rho[1].is_some_and(|r| (r - 1.0).abs() < 0.03),
+        "wall {rho:?}"
+    );
+    assert_eq!(rho[2], None);
     // A surface that is made is left alone.
     let count = after.len();
     h.api.retry_surface(id).expect("retry when ready");

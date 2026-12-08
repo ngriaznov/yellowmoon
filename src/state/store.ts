@@ -79,6 +79,7 @@ import type {
   DepthState,
   GradeEnded,
   FaceState,
+  SurfaceDepth,
   SurfaceState,
   VisionState,
   OpenProgress,
@@ -4334,6 +4335,21 @@ export class AppStore {
   ): Promise<Array<[number, number] | null> | null> {
     try {
       return await this.api.viewportMapPoints(points, from);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * `relight_surface_depth` (`docs/36` §2.4): `rho` under photo-frame points for the photo's surface, for the Reach ring and the beam's outline. `null` while the
+   * core has no surface, and when it could not answer: the page then draws at the median distance, with no error.
+   */
+  async surfaceDepth(
+    photoId: PhotoId,
+    points: Array<[number, number]>,
+  ): Promise<SurfaceDepth | null> {
+    try {
+      return await this.api.relightSurfaceDepth(photoId, points);
     } catch {
       return null;
     }

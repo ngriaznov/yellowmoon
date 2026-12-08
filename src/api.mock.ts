@@ -88,6 +88,7 @@ import type {
   FaceBox,
   FaceState,
   FocusPlaneResult,
+  SurfaceDepth,
   ExportOptions,
   GradeValues,
   HistogramData,
@@ -293,6 +294,20 @@ export const ENCODER_MS = 900;
 export const FIND_MS = 120;
 /** How long the mock's Vision takes to make a photo's Subject and People masks, in the background (divided by `speed`): long enough for "Finding…" to show. */
 export const VISION_MS = 500;
+/** The mock's analytic surface (`relight_surface_depth`, `docs/36` §2.4): the focal length in long edges and the frame's aspect it answers. */
+export const MOCK_SURFACE_F_TILDE = 1.39;
+export const MOCK_SURFACE_ASPECT = 1.5;
+
+/**
+ * `rho` of the mock's analytic surface at a point of the photo frame: a wall that runs away to the left and comes toward the camera on the right, `2^(1 - 2x)`
+ * (2 at the left edge, 1 at the middle, 0.5 at the right edge), and a band of sky at the very top (`null`). Deterministic, so a test can say the ring's size.
+ */
+export function mockSurfaceRho(x: number, y: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (y < 0.03) return null;
+  return 2 ** (1 - 2 * Math.min(1, Math.max(0, x)));
+}
+
 /** How long the mock takes to make a photo's depth map in the background (divided by `speed`): long enough for "Finding…" to show. */
 export const DEPTH_MS = 500;
 /** The flat scene whose focus point the mock puts at the exact centre of the frame. */
@@ -5480,6 +5495,16 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         prepareDepth(rec);
       }),
 
+    relightSurfaceDepth: (photoId, points) =>
+      run("relightSurfaceDepth", (): SurfaceDepth | null => {
+        photo(photoId);
+        if (!options.surfaceModel) return null;
+        return {
+          f_tilde: MOCK_SURFACE_F_TILDE,
+          aspect: MOCK_SURFACE_ASPECT,
+          rho: points.map(([x, y]) => mockSurfaceRho(x, y)),
+        };
+      }),
     // The mock draws no light, so its surface is always made: the worker says `finding`, then `ready`.
     retrySurface: (photoId) =>
       run("retrySurface", (): void => {

@@ -24,8 +24,8 @@ use crate::wire::{
     MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, PhotoId, PixelSample,
     Preferences, PreferencesPatch, PresetApplyReport, PresetEntry, PresetExported, PresetGroup,
     PresetInspect, PresetList, PresetSource, ReferenceInfo, ResolvedSettings, SessionChange,
-    SessionState, SettingsPatch, SourceRecognition, ThumbnailReady, UngroupPlan, UsedGradeRound,
-    ViewportInfo, ViewportInput, ViewportMode, ViewportRect, WatchStatus,
+    SessionState, SettingsPatch, SourceRecognition, SurfaceDepth, ThumbnailReady, UngroupPlan,
+    UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect, WatchStatus,
 };
 
 /// The managed state: the command handlers, or why the application could not start.
@@ -524,6 +524,22 @@ pub async fn focus_plane(
 #[specta::specta]
 pub async fn retry_surface(state: State<'_, AppState>, photo_id: PhotoId) -> Result<(), AppError> {
     run(&state, move |api| api.retry_surface(photo_id)).await
+}
+
+/// `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points for the photo's surface and the
+/// focal length, to draw the Reach ring and the beam's outline at the depth of the surface under a handle. It reads the surface the
+/// cache has and starts none: null while there is none. It changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn relight_surface_depth(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    points: Vec<[Num; 2]>,
+) -> Result<Option<SurfaceDepth>, AppError> {
+    run(&state, move |api| {
+        Ok(api.relight_surface_depth(photo_id, &points))
+    })
+    .await
 }
 
 /// `retry_depth(photo_id)` (`docs/23` section 4.8, "Try again"): starts the depth map of a photo again after it failed. It
@@ -1293,6 +1309,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             focus_plane,
             retry_depth,
             retry_surface,
+            relight_surface_depth,
             face_state,
             face_crop,
             reference_choose_file,
@@ -1424,6 +1441,7 @@ mod tests {
                 focus_plane,
                 retry_depth,
                 retry_surface,
+                relight_surface_depth,
                 face_state,
                 export_busy,
                 node_thumbnails,

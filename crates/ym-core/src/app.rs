@@ -892,6 +892,18 @@ impl Core {
         Ok(())
     }
 
+    /// `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points for the photo's surface,
+    /// for the Reach ring and the beam's outline. It reads what the cache has and starts no surface run: `None` while the photo has
+    /// no surface (and for a photo that is unknown). See [`Renderer::surface_depth`].
+    #[must_use]
+    pub fn surface_depth(
+        &self,
+        id: PhotoId,
+        points: &[[f64; 2]],
+    ) -> Option<crate::pipeline::SurfaceDepth> {
+        self.renderer.surface_depth(id, points)
+    }
+
     /// Asks for the faces of the photo in the background when it is the photo being looked at and has a Face Refinement node
     /// ([`Renderer::faces_prepare`]; `docs/27` decision 9). Returns at once; the picture, the finder and the masks run on the
     /// worker, which waits 150 ms so that a drag of the Input's exposure makes one analysis. Nothing happens for a photo that is

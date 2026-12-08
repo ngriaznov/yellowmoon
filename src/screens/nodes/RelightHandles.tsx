@@ -49,12 +49,60 @@ const hold = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1e4
 /** Reach as a length in long edges of the picture at its median distance: `R = max(0.02, Reach / 100 * 2)` (`docs/36` §4.2). */
 export const reachLength = (reach: number): number => Math.max(0.02, (reach / 100) * 2);
 
+/** `rho` is held to the stored range, as the core's code is (`docs/36` §3.2). */
+export const RHO_LIMIT = 64;
+
+/** `rho`, held to 1/64 to 64; anything that is not a number, and no answer, is 1: the median distance, as the core takes sky (`docs/36` §4.2). */
+export const heldRho = (rho: number | null | undefined): number => (rho === null || rho === undefined || !Number.isFinite(rho) ? 1 : Math.min(RHO_LIMIT, Math.max(1 / RHO_LIMIT, rho)));
+
 /**
- * The radius of the beam's outline at the target, in long edges: the distance from the light to the target (the way across the photo, `lateral`, and the
- * Height in front of the surface) times the tangent of half the opening. A flat surface at the median distance stands in for the surface under the handles
- * (`docs/36` §15, RL-16).
+ * The radius of the Reach ring on the photo, in long edges: a ball of `R` (`reachLength`) in the surface's own length is seen `rho` times smaller when the surface is
+ * `rho` times as far as the median distance, so `R / rho` (`docs/36` §2.4). With no answer `rho` is 1, the old drawing.
+ */
+export const ringLength = (reach: number, rho: number | null | undefined): number => reachLength(reach) / heldRho(rho);
+
+/**
+ * The radius of the beam's outline at the target with no surface answer, in long edges: the distance from the light to the target (the way across the photo,
+ * `lateral`, and the Height in front of the surface) times the tangent of half the opening, for a flat surface at the median distance.
  */
 export const coneRadius = (lateral: number, height: number, beam_deg: number): number => Math.hypot(lateral, height / 100) * Math.tan((beam_deg / 2) * (Math.PI / 180));
+
+/** What `relight_surface_depth` answered (`SurfaceDepth`), for the two handles. */
+export interface HandleDepth {
+  /** The focal length in long edges at the median distance. */
+  f_tilde: number;
+  /** The frame's width over its height. */
+  aspect: number;
+  /** `rho` under the source handle, or null for sky (taken as 1). */
+  source: number | null;
+  /** `rho` under the target handle, or null for sky (taken as 1). */
+  target: number | null;
+}
+
+/** The place of a photo-frame point at `rho`, in long edges of the median distance, as the core's `P = rho (a, b, -f~)` (`docs/36` §4.2). */
+export function placeOf(share: [number, number], rho: number | null | undefined, depth: { f_tilde: number; aspect: number }): [number, number, number] {
+  const wide = depth.aspect >= 1;
+  const r = heldRho(rho);
+  return [r * (share[0] - 0.5) * (wide ? 1 : depth.aspect), r * (share[1] - 0.5) * (wide ? 1 / depth.aspect : 1), -r * depth.f_tilde];
+}
+
+/**
+ * The radius of the beam's outline on the photo, in long edges, from the light's law (`docs/36` §4.2 and §2.4). The light sits on the camera's ray through the
+ * source, `Height / 100` toward the camera from the surface there: `P_l = P_h + (Height / 100) c`, `c = -P_h / |P_h|`. The beam's axis runs from `P_l` to the
+ * surface at the target, `P_t`, so at the target the cone's radius is `d tan(theta_o)` with `d = |P_t - P_l|` and `theta_o` half the Beam angle (the circle across
+ * the axis there). A length at the target's depth is seen `rho_t` times smaller, so the outline's radius on the photo is `d tan(theta_o) / rho_t`. At `rho = 1`
+ * under both handles and the source on the optical axis this is `coneRadius`.
+ */
+export function beamRadius(source: [number, number], target: [number, number], height: number, beam_deg: number, depth: HandleDepth): number {
+  const h = placeOf(source, depth.source, depth);
+  const t = placeOf(target, depth.target, depth);
+  const reach = Math.hypot(h[0], h[1], h[2]);
+  const lift = reach > 0 ? height / 100 / reach : 0;
+  // P_l = P_h + (Height / 100) * (-P_h / |P_h|) = P_h (1 - lift)
+  const l: [number, number, number] = [h[0] * (1 - lift), h[1] * (1 - lift), h[2] * (1 - lift)];
+  const d = Math.hypot(t[0] - l[0], t[1] - l[1], t[2] - l[2]);
+  return (d * Math.tan((beam_deg / 2) * (Math.PI / 180))) / heldRho(depth.target);
+}
 
 /**
  * The handles of a Point or Spot light on the photo (`docs/36` §2.4, RL-16), drawn by the page over the cell as the Zoom centre and the Radial mask's centre are,
@@ -97,6 +145,30 @@ export function RelightHandles({ store, photo, rs, node, type, position, target,
       live = false;
     };
   }, [store, px, py, tx, ty, cell.width, cell.height, frame, zoom, photo.id]);
+
+  // The surface's depth under the two handles (`relight_surface_depth`): the ring and the outline are drawn at it. The core reads what its cache has and starts
+  // nothing, so one question per move is cheap; the answer of a move that has been passed is dropped. No answer (no surface yet, or none at all) draws at the
+  // median distance, `rho` 1: the ring never goes away or jumps to zero. A surface that becomes ready asks again.
+  const surfacePhase = useAppState((s) => s.surfaceOfPhoto[photo.id]?.phase);
+  const [depth, setDepth] = useState<HandleDepth | null>(null);
+  useEffect(() => {
+    let live = true;
+    void store
+      .surfaceDepth(
+        photo.id,
+        [
+          [px, py],
+          [tx, ty],
+        ],
+      )
+      .then((answer) => {
+        if (!live) return;
+        setDepth(answer ? { f_tilde: answer.f_tilde, aspect: answer.aspect, source: answer.rho[0] ?? null, target: answer.rho[1] ?? null } : null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [store, photo.id, px, py, tx, ty, surfacePhase]);
 
   const latest = useRef({ node, photoId: rs.photo_id, type });
   latest.current = { node, photoId: rs.photo_id, type };
@@ -186,9 +258,11 @@ export function RelightHandles({ store, photo, rs, node, type, position, target,
   const source = held?.which === "position" ? held.at : (drawn?.position ?? null);
   const aim = held?.which === "target" ? held.at : (drawn?.target ?? null);
   const long = drawn?.long ?? 0;
-  const ring = long > 0 ? reachLength(reach) * long : 0;
+  const ring = long > 0 ? ringLength(reach, depth?.source) * long : 0;
   const lateral = source && aim && long > 0 ? Math.hypot(aim[0] - source[0], aim[1] - source[1]) / long : 0;
-  const cone = spot && long > 0 ? coneRadius(lateral, height, beam_deg) * long : 0;
+  // With the surface's answer the outline is drawn from the light's own geometry; without it, for a flat surface at the median distance.
+  const coneLength = depth ? beamRadius(position, target, height, beam_deg, depth) : coneRadius(lateral, height, beam_deg);
+  const cone = spot && long > 0 ? coneLength * long : 0;
   return (
     <div
       ref={root}

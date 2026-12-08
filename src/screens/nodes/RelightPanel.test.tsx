@@ -655,9 +655,10 @@ describe("the light's handles on the photo (RL-16)", () => {
     await waitFor(() => expect(parseFloat(source().style.left)).toBeCloseTo(150, 3));
     expect(parseFloat(source().style.top)).toBeCloseTo(200, 3);
     expect(screen.queryByRole("button", { name: /^Light target/ })).toBeNull();
-    // Reach 15 is 0.3 long edges, and a long edge of this photo is 600 px.
+    // Reach 15 is 0.3 long edges, and a long edge of this photo is 600 px. The mock's surface is `rho = 2^(1 - 2x)` (RL-16b): at x 0.25 the surface is
+    // 2^0.5 as far as the median, so the ring is drawn 2^0.5 times smaller.
     await waitFor(() => expect(layer()!.querySelector("[data-light-reach]")).not.toBeNull());
-    expect(parseFloat(layer()!.querySelector("[data-light-reach]")!.getAttribute("r")!)).toBeCloseTo(180, 3);
+    await waitFor(() => expect(parseFloat(layer()!.querySelector("[data-light-reach]")!.getAttribute("r")!)).toBeCloseTo(180 / 2 ** 0.5, 2));
     expect(layer()!.querySelector("[data-light-cone]")).toBeNull();
     await h!.user.click(within(card("Light")).getByRole("radio", { name: "Spot" }));
     await waitFor(() => expect(aim()).toBeInTheDocument());
@@ -667,9 +668,14 @@ describe("the light's handles on the photo (RL-16)", () => {
     await waitFor(() => expect(parseFloat(source().style.left)).toBeCloseTo(180, 3));
     expect(parseFloat(aim().style.left)).toBeCloseTo(360, 3);
     expect(parseFloat(aim().style.top)).toBeCloseTo(240, 3);
-    const lateral = Math.hypot(180, 120) / 600;
-    const cone = Math.hypot(lateral, 0.25) * Math.tan((25 * Math.PI) / 180) * 600;
-    expect(parseFloat(layer()!.querySelector("[data-light-cone]")!.getAttribute("r")!)).toBeCloseTo(cone, 2);
+    // The beam's outline from the light's own geometry at the mock's surface (aspect 1.5, f~ 1.39): the source at rho 2^0.4, the target at 2^-0.2.
+    const place = (x: number, y: number, rho: number): [number, number, number] => [rho * (x - 0.5), (rho * (y - 0.5)) / 1.5, -rho * 1.39];
+    const hp = place(0.3, 0.3, 2 ** 0.4);
+    const tp = place(0.6, 0.6, 2 ** -0.2);
+    const lift = 0.25 / Math.hypot(hp[0], hp[1], hp[2]);
+    const d = Math.hypot(tp[0] - hp[0] * (1 - lift), tp[1] - hp[1] * (1 - lift), tp[2] - hp[2] * (1 - lift));
+    const cone = ((d * Math.tan((25 * Math.PI) / 180)) / 2 ** -0.2) * 600;
+    await waitFor(() => expect(parseFloat(layer()!.querySelector("[data-light-cone]")!.getAttribute("r")!)).toBeCloseTo(cone, 2));
     await h!.user.click(within(card("Light")).getByRole("radio", { name: "Fill" }));
     await waitFor(() => expect(layer()).toBeNull());
     await h!.user.click(within(card("Light")).getByRole("radio", { name: "Directional" }));

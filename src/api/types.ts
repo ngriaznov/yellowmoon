@@ -1979,6 +1979,17 @@ export interface SurfaceState {
   message: string | null;
 }
 
+/**
+ * The answer of `relight_surface_depth` (`docs/36` §2.4): what the page needs to draw a Point or Spot light's Reach ring and a Spot's beam outline at the depth of the
+ * surface under a handle. `rho` is `Z / Z_med` under each point asked, in order, from 1/64 to 64, `null` for sky or invalid pixels (drawn as 1); `f_tilde` is the focal
+ * length in long edges at the median distance and `aspect` the frame's width over its height.
+ */
+export interface SurfaceDepth {
+  f_tilde: number;
+  aspect: number;
+  rho: Array<number | null>;
+}
+
 /** Where a held reference came from (`docs/35` §9): an image file the person chose, or another photo of the strip. */
 export type ReferenceKind = "file" | "photo";
 

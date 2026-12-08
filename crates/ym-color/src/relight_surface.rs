@@ -354,17 +354,32 @@ impl PlaneView<'_> {
         [r * a, r * b, -r * self.f_tilde]
     }
 
+    /// The pixel a handle (a point of the frame, each way 0 to 1) is over.
+    fn handle_pixel(&self, share: [f64; 2]) -> (usize, usize) {
+        let pick = |s: f64, n: usize| ((s.clamp(0.0, 1.0) * n as f64).floor() as usize).min(n - 1);
+        (pick(share[0], self.width), pick(share[1], self.height))
+    }
+
     /// The place a handle (a point of the frame, each way 0 to 1) is at: the surface under it, or the median distance
     /// (`rho = 1`) where that pixel is sky or invalid (`docs/36` section 4.2).
     #[must_use]
     pub fn handle(&self, share: [f64; 2]) -> [f64; 3] {
-        let pick = |s: f64, n: usize| ((s.clamp(0.0, 1.0) * n as f64).floor() as usize).min(n - 1);
-        let (x, y) = (pick(share[0], self.width), pick(share[1], self.height));
+        let (x, y) = self.handle_pixel(share);
         if self.is_sky(y * self.width + x) {
             let (a, b) = self.frame.place(x as f64, y as f64);
             return [a, b, -self.f_tilde];
         }
         self.place(x, y)
+    }
+
+    /// `rho`, the distance of the surface under a handle in units of the median distance (`Z / Z_med`, in `1/64` to `64`), or
+    /// `None` where that pixel is sky or invalid. The page draws Reach and the beam at this depth (`docs/36` section 2.4); the
+    /// light itself reads [`PlaneView::handle`].
+    #[must_use]
+    pub fn rho_at(&self, share: [f64; 2]) -> Option<f64> {
+        let (x, y) = self.handle_pixel(share);
+        let i = y * self.width + x;
+        (!self.is_sky(i)).then(|| decode_rho(self.rho[i]))
     }
 
     /// The planes of a render, as the raster pass left them (`nx`, `ny`, `rho`, the sky and, for a Fill with Occlusion, `v`).

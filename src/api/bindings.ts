@@ -206,6 +206,19 @@ export const commands = {
 	 */
 	retrySurface: (photoId: PhotoId) => __TAURI_INVOKE<null>("retry_surface", { photoId }),
 	/**
+	 *  `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points for the photo's surface and the
+	 *  focal length, to draw the Reach ring and the beam's outline at the depth of the surface under a handle. It reads the surface the
+	 *  cache has and starts none: null while there is none. It changes nothing.
+	 */
+	relightSurfaceDepth: (photoId: PhotoId, points: ([number, number])[]) => __TAURI_INVOKE<{
+	/**  The focal length in long edges at the median distance (`f~`), to put a handle's place in space. */
+	f_tilde: number,
+	/**  The frame's width over its height: a point's place in long edges is `(x - 0.5) * w / long` and `(y - 0.5) * h / long`. */
+	aspect: number,
+	/**  `rho = Z / Z_med` under each point asked, in 1/64 to 64, in order; null for sky or invalid. */
+	rho: (number | null)[],
+} | null>("relight_surface_depth", { photoId, points }),
+	/**
 	 *  `face_state(photo_id)` (`docs/27` section 10, S-11b): where the faces of the photo are, for the panel of a Face Refinement node:
 	 *  `finding`, `ready` with the numbered faces and their boxes (none is a valid answer), `failed` with the sentence, or
 	 *  `models_missing`. It changes nothing and starts nothing; `face_state` events say when it changes.
@@ -4419,6 +4432,19 @@ export type SubjectSource =
 "camera" | 
 /**  The picture alone. */
 "picture";
+
+/**
+ *  The answer of `relight_surface_depth` (`docs/36` section 2.4): what the page needs to draw the Reach ring and the beam's outline
+ *  at the depth of the surface under a handle. It is the cache's own surface, whatever picture it was made from.
+ */
+export type SurfaceDepth = {
+	/**  The focal length in long edges at the median distance (`f~`), to put a handle's place in space. */
+	f_tilde: number,
+	/**  The frame's width over its height: a point's place in long edges is `(x - 0.5) * w / long` and `(y - 0.5) * h / long`. */
+	aspect: number,
+	/**  `rho = Z / Z_med` under each point asked, in 1/64 to 64, in order; null for sky or invalid. */
+	rho: (number | null)[],
+};
 
 /**
  *  Where the surface of a photo is (`docs/36` section 3.7): `finding` while the worker makes it, `ready`, or `failed` with the

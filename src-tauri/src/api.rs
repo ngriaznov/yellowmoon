@@ -44,9 +44,9 @@ use crate::wire::{
     Orientation, PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode,
-    UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect, VisionState,
-    WatchStatus, convert,
+    SourceRecognition, SurfaceDepth, SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan,
+    UngroupedNode, UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
+    VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -1504,6 +1504,40 @@ impl AppApi {
         self.core
             .retry_surface(core_id(photo))
             .map_err(AppError::from)
+    }
+
+    /// `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points (shares of the photo's width
+    /// and height) for the Reach ring and the beam's outline, from the surface the cache has. It starts no surface run and waits
+    /// for nothing: `None` while the photo has no surface (no model, not made yet, failed); a point on sky or invalid pixels, or that
+    /// is not a number, has `None` in its place. Nothing is changed.
+    #[must_use]
+    pub fn relight_surface_depth(
+        &self,
+        photo: PhotoId,
+        points: &[[Num; 2]],
+    ) -> Option<SurfaceDepth> {
+        // A point that is not a number is held to the frame's centre and its answer dropped.
+        let flat: Vec<[f64; 2]> = points
+            .iter()
+            .map(|[x, y]| {
+                if x.0.is_finite() && y.0.is_finite() {
+                    [x.0, y.0]
+                } else {
+                    [0.5, 0.5]
+                }
+            })
+            .collect();
+        let got = self.core.surface_depth(core_id(photo), &flat)?;
+        Some(SurfaceDepth {
+            f_tilde: Num(got.f_tilde),
+            aspect: Num(got.aspect),
+            rho: got
+                .rho
+                .into_iter()
+                .zip(points)
+                .map(|(r, [x, y])| r.filter(|_| x.0.is_finite() && y.0.is_finite()).map(Num))
+                .collect(),
+        })
     }
 
     /// `face_state(photo_id)` (`docs/27` section 10, S-11b): where the faces of the photo are, for the panel of a Face Refinement
