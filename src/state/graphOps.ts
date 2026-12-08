@@ -26,6 +26,8 @@ import {
   newCorrector,
   newFaceRefinement,
   newColorUniform,
+  newRelight,
+  RELIGHT_NAME,
   newFilm,
   defaultFaceSettings,
   FACE_REFINEMENT_NAME,
@@ -443,6 +445,11 @@ export function addColorUniformNode(id: number, pos: NodePos, name = COLOR_UNIFO
   return { [String(id)]: nodeAsPatch(newColorUniform(id, clampPos(pos), name)) };
 }
 
+/** A new Relight node (`docs/36` §2.7): Directional from the upper left, Exposure +1.0 EV, no mask, as a patch that adds it whole. */
+export function addRelightNode(id: number, pos: NodePos, name = RELIGHT_NAME): Record<string, NodePatch> {
+  return { [String(id)]: nodeAsPatch(newRelight(id, clampPos(pos), name)) };
+}
+
 /** A new Blur node (`docs/33` section 2.5): Soft at Radius 20, Respect mask edges on, no masks, as a patch that adds it whole. */
 export function addBlurNode(id: number, pos: NodePos, name = BLUR_NAME): Record<string, NodePatch> {
   return { [String(id)]: nodeAsPatch(newBlur(id, clampPos(pos), name)) };
@@ -465,7 +472,7 @@ export function addFilmNode(id: number, pos: NodePos, name = FILM_DEFAULT_NAME):
  * Output's incoming link. N's `pos` is the node's plus one unit to the right, the nodes downstream of N move one unit right (as far as
  * it takes to leave N its unit: none where a gap is), and N is selected. Refused at 64 nodes.
  */
-export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" | "agent_grade" } = {}): GraphOutcome {
+export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" | "relight" | "agent_grade" } = {}): GraphOutcome {
   if (numberedOf(settings).length >= nodeLimit(settings)) return refuse(tooManyText(settings));
   const links = settings.nodes.links;
   const first = firstNode(settings);
@@ -488,7 +495,9 @@ export function insertAfter(settings: DevelopSettings, selected: NodeId, options
         ? addFaceRefinementNode(id, slot.pos, options.name)
         : options.kind === "color_uniform"
           ? addColorUniformNode(id, slot.pos, options.name)
-          : options.kind === "blur"
+          : options.kind === "relight"
+            ? addRelightNode(id, slot.pos, options.name)
+            : options.kind === "blur"
             ? addBlurNode(id, slot.pos, options.name)
             : options.kind === "agent_grade"
               ? addAgentGradeNode(id, slot.pos, options.name)
@@ -569,6 +578,10 @@ export function resetNode(settings: DevelopSettings, id: NodeId, defaults: { loo
     // The type and every type's values go back to the defaults, Zoom's centre too; the masks, the name, the bypass and the links stay (`docs/33` section 2.6).
     const { type, soft, lens, motion, zoom, respect_mask_edges } = newBlur(0, [0, 0]);
     patch = { type, soft, lens, motion, zoom, respect_mask_edges };
+  } else if (node.kind === "relight") {
+    // The light, the trims (Exposure at +1.0 EV for this kind) and the grade go back; the masks, the name, the bypass and the links stay (`docs/36` §6.3).
+    const fresh = newRelight(0, [0, 0]);
+    patch = { light: fresh.light, trim: fresh.trim, ...(node.grade ? { grade: neutralGrade() } : {}) };
   } else if (node.kind === "agent_grade") {
     // Strength back to 100 %, the summary empty and the inner graph back to Input → Output; the note, the name, the bypass and the
     // links stay (`docs/35` section 16, decision 21). The graph goes back as the inner patch that empties it, so undo puts it back.
@@ -866,6 +879,21 @@ export function maskKindNames(node: Pick<CardItem, "masks">): string[] {
 /** What a Blur node's head says of its type (`docs/33` section 2.6). */
 export const BLUR_TYPE_NAME: Readonly<Record<"soft" | "lens" | "motion" | "zoom", string>> = { soft: "Soft", lens: "Lens", motion: "Motion", zoom: "Zoom" };
 
+/** What a Relight node's head says of its type (`docs/36` §2.8). */
+export const RELIGHT_TYPE_NAME: Readonly<Record<"directional" | "point" | "spot" | "fill", string>> = { directional: "Directional", point: "Point", spot: "Spot", fill: "Fill" };
+
+/**
+ * A Relight node's head line (`docs/36` §2.8): "Bypassed", "Not connected", then what the surface is doing ("Finding surfaces…", "Can't be made"), else the type.
+ * `surface` is what the core has said about the photo's surface (`undefined` before it says anything).
+ */
+export function relightLine(bypass: boolean, dead: boolean, type: "directional" | "point" | "spot" | "fill", surface?: "finding" | "ready" | "failed"): string {
+  if (bypass) return "Bypassed";
+  if (dead) return "Not connected";
+  if (surface === "finding") return "Finding surfaces…";
+  if (surface === "failed") return "Can't be made";
+  return RELIGHT_TYPE_NAME[type];
+}
+
 /**
  * The quiet line of a node's head (`docs/23` §7.5). The Input and the Output say what they do; a corrector says what it acts on, after
  * "Corrector ·": "whole photo" with no mask rows, the kind of the row when it has one ("Linear"), "2 masks" from two rows, and "bypassed" or
@@ -889,6 +917,8 @@ export function headLine(settings: DevelopSettings, id: NodeId, states: Readonly
   if (node.kind === "color_uniform") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : "Colour Uniform";
   // A Blur node's line is its type (`docs/33` section 2.6).
   if (node.kind === "blur") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : BLUR_TYPE_NAME[node.type];
+  // A Relight node's line is its type, or what the surface is doing (`docs/36` §2.8).
+  if (node.kind === "relight") return relightLine(node.bypass, states.get(node.id as number)?.live === false, node.light.type);
   // A Reference Grade's line is what it holds (`docs/35` section 2.4); the states of the grade come with its panel.
   if (node.kind === "agent_grade") {
     const count = countText(node);

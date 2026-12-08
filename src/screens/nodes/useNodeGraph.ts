@@ -22,7 +22,7 @@ import {
   toggleBypass,
 } from "../../state/graphOps";
 import type { GraphOutcome } from "../../state/graphOps";
-import { AGENT_GRADE_NAME, BLUR_NAME, COLOR_UNIFORM_NAME, INPUT_ID, MAIN_ID, nodeOf, OUTPUT_ID } from "../../state/settingsGraph";
+import { AGENT_GRADE_NAME, BLUR_NAME, COLOR_UNIFORM_NAME, INPUT_ID, MAIN_ID, nodeOf, OUTPUT_ID, RELIGHT_NAME } from "../../state/settingsGraph";
 import { GRADING_TEXT } from "../../state/gradeState";
 import type { AppStore } from "../../state/store";
 
@@ -45,6 +45,8 @@ export interface NodeGraphActions {
   /** Add node › Colour Uniform: after the selected node, selected, on its Compress tab with Pick colour on (`docs/32` §4). */
   addColorUniform: () => void;
   addBlur: () => void;
+  /** Add node › Relight: after the selected node, selected, on its Relight tab, lighting the whole photo (`docs/36` §2.7). */
+  addRelight: () => void;
   /** Add node › Reference Grade (`docs/35` §2.5): an empty container after the selected node, opened on its Grade tab. */
   addAgentGrade: () => void;
   /** Add node › Parallel: a Parallel and a corrector beside the selected node, on its input 2 (`docs/25` §5.4). */
@@ -93,7 +95,7 @@ export interface UseNodeGraphOptions {
   selected: NodeId;
   select: (id: NodeId) => void;
   /** A node of this kind was added and is selected (Colour Uniform: the screen opens its Compress tab and turns Pick colour on; Blur: its Blur tab). */
-  onAdded?: (id: NodeId, kind: "color_uniform" | "blur" | "agent_grade") => void;
+  onAdded?: (id: NodeId, kind: "color_uniform" | "blur" | "relight" | "agent_grade") => void;
   /**
    * Inside a Reference Grade: its id. `store` is then the scoped store (`state/scopedStore.ts`) and `settings` the inner graph as the view
    * has it, so every operation here works on the inside and sends the patch of the inner graph; the ids a node has used are kept apart.
@@ -142,7 +144,7 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
 
   /** Sends what an operation answers, or says why it is refused. */
   const apply = useCallback(
-    (outcome: GraphOutcome, added?: "color_uniform" | "blur" | "agent_grade"): void => {
+    (outcome: GraphOutcome, added?: "color_uniform" | "blur" | "relight" | "agent_grade"): void => {
       const { photoId: id } = latest.current;
       if (latest.current.readOnly) {
         refuse(GRADING_TEXT);
@@ -166,7 +168,7 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
   );
   /** Runs an operation on the settings as they are now. */
   const act = useCallback(
-    (make: (settings: DevelopSettings, selected: NodeId) => GraphOutcome, added?: "color_uniform" | "blur" | "agent_grade"): void => {
+    (make: (settings: DevelopSettings, selected: NodeId) => GraphOutcome, added?: "color_uniform" | "blur" | "relight" | "agent_grade"): void => {
       const { settings: current, selected: here } = latest.current;
       if (current) apply(make(current, here), added);
     },
@@ -193,6 +195,7 @@ export function useNodeGraph({ store, settings, photoId, selected, select, onAdd
     addColorUniform: () =>
       act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "color_uniform", name: COLOR_UNIFORM_NAME }), "color_uniform"),
     addBlur: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "blur", name: BLUR_NAME }), "blur"),
+    addRelight: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "relight", name: RELIGHT_NAME }), "relight"),
     addAgentGrade: () => act((s, here) => insertAfter(s, here, { usedMax: usedMax(), kind: "agent_grade", name: AGENT_GRADE_NAME }), "agent_grade"),
     addParallel: () => act((s, here) => insertMixer(s, here, "parallel", { usedMax: usedMax() })),
     addLayer: () => act((s, here) => insertMixer(s, here, "layer", { usedMax: usedMax() })),

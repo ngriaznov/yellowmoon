@@ -79,6 +79,7 @@ import type {
   DepthState,
   GradeEnded,
   FaceState,
+  SurfaceState,
   VisionState,
   OpenProgress,
   OpenSummary,
@@ -165,6 +166,7 @@ import {
   foldPatches,
   INPUT_ID,
   inputOf,
+  neutralGrade,
   gradeOf,
   isCardItem,
   isEmptyPatch,
@@ -180,7 +182,7 @@ import {
 } from "./settingsGraph";
 import { watchDisplayOptions } from "../displayOptions";
 import { rememberFocus } from "./focusMemory";
-import type { CorrectorItem, InputItem, OutputItem } from "./settingsGraph";
+import type { CorrectorItem, InputItem, OutputItem, RelightItem } from "./settingsGraph";
 import { ViewportInputQueue } from "./viewportInputQueue";
 import type { StreamInput } from "./viewportInputQueue";
 import { fitZoomExact, fitZoomOf, showsWhole, zoomAfter } from "./zoom";
@@ -455,6 +457,11 @@ export interface AppState {
    * core has said nothing about has no entry ({@link Store.refreshFaces} asks).
    */
   faces: Readonly<Record<number, FaceState>>;
+  /**
+   * Where the surface of each photo is, by photo and by Relight node (`docs/36` §3.7): the node's head says "Finding surfaces…" or "Can't be made" and its Light card
+   * says why. No entry means the core has said nothing. The core's event is RL-07's; until it lands only {@link Store.setSurface} and Try again write it.
+   */
+  surfaces: Readonly<Record<number, Readonly<Record<number, SurfaceState>>>>;
   /** The face the Face tab is on, counted from 1 (window state: not saved, not undone). A number past the faces found reads as the last one. */
   faceSelected: number;
   /** The photos whose file has no focus point (`focus_plane`'s `no_focus_point`): Focus plane is off for them, with the reason. */
@@ -590,6 +597,7 @@ export function initialState(): AppState {
     visionNothing: {},
     depthFailed: {},
     faces: {},
+    surfaces: {},
     faceSelected: 1,
     noFocusPoint: {},
     focusCentre: {},
@@ -702,6 +710,17 @@ export function applyDirect(rs: ResolvedSettings, patch: SettingsPatch): Resolve
       const next = node.grade && have ? directGrade(stored as CorrectorItem, resolved as ResolvedCorrector, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
       change(id, () => (next?.stored ?? stored) as CorrectorItem);
       if (have) values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? ((next?.resolved ?? resolved) as ResolvedCorrector) : n)) };
+    } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "relight") {
+      // A Relight node (`docs/36` §6.3): the light, the trims, the grade and the masks are plain numbers, so the page folds the patch in at once; a Relight node has no Auto.
+      settings = applyPatch(settings, { nodes: { [key]: node } });
+      const have = values.nodes.find((n) => n.id === id);
+      const item = nodeOf(settings, id) as RelightItem;
+      if (have) {
+        const direct = directFields({}, have, node, DIRECT_MAIN).resolved as ResolvedCorrector;
+        const kept = node.masks ? { ...direct, masks: applyMasks(have.masks, node.masks) } : direct;
+        const next = node.grade ? directGrade({ ...item, grade: item.grade ?? neutralGrade() } as unknown as CorrectorItem, kept, withoutAuto(node.grade), NO_ESTIMATES, NO_FLAGS) : null;
+        values = { ...values, nodes: values.nodes.map((n) => (n.id === id ? (next?.resolved ?? kept) : n)) };
+      }
     } else if (typeof id === "number" && nodeOf(settings, id)?.kind === "agent_grade") {
       // A Reference Grade (`docs/35` §11): its strength, summary, note, name, place and bypass, and the patch of its inner graph, are folded in at once.
       settings = applyPatch(settings, { nodes: { [key]: node } });
@@ -1579,6 +1598,27 @@ export class AppStore {
       const state = await this.api.faceState(photoId);
       const had = this.state.faces[photoId];
       if (!had || had.phase === "finding" || had.phase !== state.phase || had.faces.length !== state.faces.length) this.set({ faces: { ...this.state.faces, [photoId]: state } });
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /** Keeps what is known of a Relight node's surface (`docs/36` §3.7); `null` forgets it. */
+  setSurface(photoId: PhotoId, node: number, state: SurfaceState | null): void {
+    const mine = { ...(this.state.surfaces[photoId] ?? {}) };
+    if (state === null) delete mine[node];
+    else mine[node] = state;
+    this.set({ surfaces: { ...this.state.surfaces, [photoId]: mine } });
+  }
+
+  /**
+   * "Try again" in a Relight node's Light card: the surface is being made again, so the head says "Finding surfaces…" at once, and the core is asked
+   * (`retry_surface`, RL-07; the real api has no such command yet and the mock answers it).
+   */
+  async retrySurface(photoId: PhotoId, node: number): Promise<void> {
+    this.setSurface(photoId, node, { phase: "finding", message: null });
+    try {
+      await this.api.retrySurface?.(photoId, node);
     } catch (error) {
       this.fail(error);
     }
