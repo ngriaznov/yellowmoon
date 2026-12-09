@@ -156,12 +156,24 @@ export async function setValue(page: Page, label: string, text: string): Promise
   await box.press("Enter");
 }
 
-/** Collects console errors and page errors, so a test can assert there were none. */
+/**
+ * React Flow's dev-build notice that its attribution link is hidden. The app hides the link on purpose (`glass-c2.css`; the MIT notice
+ * travels in THIRD-PARTY.md, `docs/14`). The library warns once per page, a second after the first graph mounts, so whether a test sees
+ * it depends on how long the test runs after that.
+ */
+const REACT_FLOW_ATTRIBUTION = /React Flow: It seems like you are hiding the attribution/;
+
+/**
+ * Collects console errors and page errors, so a test can assert there were none. Console warnings are collected too, except React
+ * Flow's dev-only attribution notice (`REACT_FLOW_ATTRIBUTION`); that one is never dropped when it is an error.
+ */
 export function watchErrors(page: Page): string[] {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") problems.push(`${message.type()}: ${message.text()}`);
+    const type = message.type();
+    if (type === "warning" && REACT_FLOW_ATTRIBUTION.test(message.text())) return;
+    if (type === "error" || type === "warning") problems.push(`${type}: ${message.text()}`);
   });
   return problems;
 }

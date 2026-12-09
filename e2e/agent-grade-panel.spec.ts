@@ -10,9 +10,6 @@ import { AGENT_MOCKUP, containerGraph, enterContainer, settingsOf } from "./help
 const PROVIDER = { mockProviders: "claude", mockAutoProvider: "claude", mockConsent: "claude", mockGradeConsent: "claude" } as const;
 const NO_CONSENT = { mockProviders: "claude", mockAutoProvider: "claude", mockConsent: "claude" } as const;
 
-/** React Flow's dev-mode attribution warning is the node view's own (`docs/14`: the notice is in THIRD-PARTY.md). */
-const known = (p: string): boolean => !/React Flow: It seems like you are hiding the attribution/.test(p);
-
 const card = (page: Page) => page.getByRole("button", { name: /^Node 2, Reference Grade/ });
 const panel = (page: Page) => page.getByRole("complementary", { name: "Tools" });
 
@@ -54,7 +51,7 @@ test.describe("Add node", () => {
     await expect(panel(page).getByText("No reference")).toBeVisible();
     await expect(panel(page).getByRole("button", { name: "Grade", exact: true })).toBeDisabled();
     await expect(panel(page).getByText("Choose a picture to match.")).toBeVisible();
-    expect(problems.filter(known)).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
   test("is listed and off without a program, with the sentence", async ({ page }) => {
@@ -98,7 +95,7 @@ test.describe("the consent question", () => {
     // Asked once: the second grade does not ask again.
     await panel(page).getByRole("button", { name: "Grade again" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    expect(problems.filter(known)).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
 
@@ -191,7 +188,7 @@ test.describe("a grade", () => {
     await page.keyboard.press("Escape");
     await expect(panel(page).getByText(/^Cancelled\./)).toBeVisible();
     await expect(panel(page).getByRole("button", { name: "Cancel (Esc)" })).toHaveCount(0);
-    expect(problems.filter(known)).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
   test("Cancel button stops it; Grade again has Start over", async ({ page }) => {
@@ -232,7 +229,7 @@ test.describe("a grade", () => {
     await expect(panel(page).getByText(/rate limit\. Your grade is back to round 2\./)).toBeVisible();
     await expect(page.getByTestId("grade-model-notice")).toContainText("Grades are much better with Sonnet or Opus");
     await expect(card(page)).toContainText("Error");
-    expect(problems.filter(known)).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
 

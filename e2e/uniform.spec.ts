@@ -86,8 +86,7 @@ test.describe("the Add node menu", () => {
     await expect(pickLayer(page)).toBeVisible();
     await expect(card(page, "Target").getByText("No colour yet")).toBeVisible();
     expect((await uniformOf(page))?.target).toBeNull();
-    // React Flow's attribution warning is the node view's own and appears on every page that shows the graph.
-    expect(problems.filter((p) => !p.includes("React Flow"))).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
 

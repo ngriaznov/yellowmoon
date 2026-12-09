@@ -80,8 +80,7 @@ test.describe("the Add node menu", () => {
     expect(node?.type).toBe("soft");
     expect(node?.soft).toEqual({ radius: 20 });
     expect(node?.respect_mask_edges).toBe(true);
-    // React Flow's attribution warning is the node view's own and appears on every page that shows the graph.
-    expect(problems.filter((p) => !p.includes("React Flow"))).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
 

@@ -351,7 +351,6 @@ test.describe("undo, Copy settings and Paste", () => {
     expect(pasted).toBe(0.8);
     await page.keyboard.press("Meta+z");
     await expect(page.locator('[data-node-card="4"]')).toHaveCount(0);
-    // React Flow warns that its attribution is hidden (`docs/14`: the notice travels in THIRD-PARTY.md); nothing else may be said.
-    expect(problems.filter((p) => !/React Flow: It seems like you are hiding the attribution/.test(p))).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
