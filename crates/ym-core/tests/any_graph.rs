@@ -2502,6 +2502,7 @@ fn view_ranges(
     if leaves.is_empty() {
         return (lo, hi, renders);
     }
+    let mut left_other_surface = false;
     for nudged in nudged_documents(doc, leaves) {
         let Some(valid) = serde_json::from_value::<DevelopSettings>(nudged)
             .ok()
@@ -2519,6 +2520,7 @@ fn view_ranges(
             .is_some_and(|(a, b)| a != b);
         if wants_other_surface {
             settle_surface(cpu, &nudged_src, &[("view".to_owned(), st.clone())]);
+            left_other_surface = true;
         }
         let moved = frame(cpu, &nudged_src, st);
         if moved.rgba.len() != base.rgba.len() {
@@ -2529,6 +2531,12 @@ fn view_ranges(
             lo[i] = lo[i].min(*m);
             hi[i] = hi[i].max(*m);
         }
+    }
+    // The nudged picture's surface is now the photo's latest on this renderer, and a viewer never waits: the caller's next frame of
+    // the base source would be drawn from it and would start a worker for the base key. The renderer ends as it began.
+    if left_other_surface {
+        settle_surface(cpu, src, &[("view".to_owned(), st.clone())]);
+        assert_surface_ready(cpu, src, "CPU");
     }
     (lo, hi, renders)
 }
