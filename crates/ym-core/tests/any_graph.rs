@@ -3471,6 +3471,12 @@ fn blur_graphs_are_refused_by_the_device_or_run_on_it_and_match_the_cpu() {
         if has_depth_row(&src.settings) {
             settle_depth(&cpu, &src, &[("fit".to_owned(), st.clone())]);
         }
+        // A Face Refinement node passes its picture through until the face worker has found the faces, and a frame made before
+        // that is another picture on the renderer that was asked first (the device's, whose first frame is slower on a
+        // Mac): both renderers wait for the faces, as the other sweeps do.
+        let fit = [("fit".to_owned(), st.clone())];
+        settle_faces(&device, &src, &fit);
+        settle_faces(&cpu, &src, &fit);
         let got = device
             .viewport_frame(&src, &st, &FrameOptions::default(), &CancelToken::new())
             .expect("frame");
