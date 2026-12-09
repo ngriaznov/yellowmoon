@@ -4,7 +4,7 @@ import { relightView } from "./helpers/states";
 
 // The reference pictures of the Relight node (`design/screenshots-c2/photos-relight-*.png`, RL-20), the states of `design/relight/`: the Relight tab of each type (Point
 // with its handle and Reach ring, Spot with its target and the beam's outline), Show surface map and Show light, the head while the surface is made, and the Add node menu
-// without the surface model. The owner looks at the pictures before they are committed (docs/15, RL-20); until then the pictures are not in the repository.
+// without the surface model. The owner approved the pictures on 2026-12-09 (docs/15, RL-20).
 
 const tools = (page: import("@playwright/test").Page) => page.getByRole("complementary", { name: "Tools" });
 
