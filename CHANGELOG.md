@@ -17,6 +17,10 @@ A second pre-release (a beta) of 0.2.9 for testing. It has everything of 0.2.9-b
 
 - **The Reach ring and a Spot's beam outline are drawn where the light really is.** On the photo, the ring around a Point or Spot and the outline of a Spot's beam now use the distance of the surface under the handle, not the photo's median distance, so they show the true reach and the true beam on a photo with near and far parts.
 
+### Fixed
+
+- **An export no longer falls back to the CPU when a node is used only for its mask.** When a node's picture went nowhere and only its key fed another node's mask, the graphics card refused the export and the CPU made it instead, more slowly. The graphics card now makes it; the picture is the same.
+
 ## [0.2.9-beta.1] - 2026-12-08
 
 A first pre-release (a beta) of 0.2.9 for testing. It adds the **Relight** node, and it has everything of 0.2.8. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.19.0 (0.2.8 had 0.18.1): a photo without a Relight node comes out with the same pixels as in 0.2.8. A settings file, preset or album that has a Relight node needs this version: an older build refuses it.
