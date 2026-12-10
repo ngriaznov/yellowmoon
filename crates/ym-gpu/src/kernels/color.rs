@@ -1277,8 +1277,11 @@ impl NodePlan {
         }
         // The Film nodes that do something keep their pictures in the first planes of the plan buffer (the render makes
         // them before the colour pass, `docs/24` section 3.9c); the buffers that cross from one pass to the next follow.
+        // A film-like node the plan runs only for its key (nobody reads its picture) has no picture: the render does not
+        // make one (`ColorChain::film_nodes`), so it keeps no planes either, and the two sides agree on which nodes run.
         let films: Vec<u32> = plan
             .steps()
+            .filter(|s| s.picture_out.is_some() || s.graded_out.is_some())
             .filter(|s| {
                 params
                     .films

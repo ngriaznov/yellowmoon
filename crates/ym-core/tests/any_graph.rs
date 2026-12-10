@@ -249,6 +249,47 @@ fn settle_faces(r: &Renderer, src: &PhotoSource, states: &[(String, ViewportStat
     }
 }
 
+/// Waits for the Relight surface of the photo (a viewer never waits for it: `docs/36` section 3.7), after the renderer is told the
+/// photo is the one looked at and every view has been asked for once. A photo with no surface renders a live Relight node as the
+/// identity, and a photo that has one renders the light: a frame made before the surface and a frame made after it differ over most
+/// of the picture (73 codes, a quarter of a million values over 1 on seed 37 graph 46). The surface worker waits a debounce
+/// of 150 ms before it makes the surface, so a renderer that is made new for each graph (the device's) has none when a frame is
+/// asked for, whereas one that is kept from graph to graph (the CPU's: the surface is the picture's, not the graph's) holds the
+/// one it made earlier. Every renderer that is compared with another is let finish its surface first.
+///
+/// Returns at once when the plan has no live Relight node. Panics with the failure's sentence when the surface could not be made.
+fn settle_surface(r: &Renderer, src: &PhotoSource, states: &[(String, ViewportState)]) {
+    if !ym_core::pipeline::color::uses_surface(&src.settings, ym_color::plan::Stop::Output) {
+        return;
+    }
+    r.navigate(src.id);
+    for (_, st) in states {
+        let _ = frame(r, src, st);
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while r.surface_worker_alive(src.id) || !r.surface_ready(src) {
+        if let Some(sentence) = r.surface_failure(src) {
+            panic!("the surface was not made: {sentence}");
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "the surface worker did not end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Fails with a plain sentence when a live Relight node would be drawn from a photo that has no surface on this renderer yet: the
+/// compare that follows would measure the timing of the worker, not the renderers. `who` names the renderer.
+fn assert_surface_ready(r: &Renderer, src: &PhotoSource, who: &str) {
+    if ym_core::pipeline::color::uses_surface(&src.settings, ym_color::plan::Stop::Output) {
+        assert!(
+            r.surface_ready(src),
+            "the {who} renderer has no surface for the photo: its Relight node would be drawn as the identity"
+        );
+    }
+}
+
 fn row_json(kind: MaskKind, rng: &mut SplitMix64) -> Value {
     let f =
         |rng: &mut SplitMix64, lo: f64, hi: f64| lo + (hi - lo) * (rng.below(1000) as f64 / 999.0);
@@ -1307,6 +1348,9 @@ fn the_generator_draws_both_combine_rules() {
     assert!(intersect > 2 && add > 2, "{intersect} intersect, {add} add");
 }
 
+/// No generated graph is refused by the device, and its views (and the exports of some) match the CPU's. Every renderer that is
+/// compared is first let finish what a viewer does not wait for: the Depth map, the faces and the Relight surface
+/// ([`settle_depth`], [`settle_faces`], [`settle_surface`]).
 #[test]
 fn no_generated_graph_is_refused_by_the_device() {
     let _serial = SERIAL
@@ -1377,6 +1421,14 @@ fn no_generated_graph_is_refused_by_the_device() {
         settle_depth(&device, &src, &states);
         if g.compare && has_depth_row(&src.settings) {
             settle_depth(&cpu, &src, &states);
+        }
+        // A viewer never waits for the Relight surface either: the device renderer is new for each graph and the CPU's is kept, so
+        // each is let make the surface before the frames are compared.
+        settle_surface(&device, &src, &states);
+        assert_surface_ready(&device, &src, "device");
+        if g.compare {
+            settle_surface(&cpu, &src, &states);
+            assert_surface_ready(&cpu, &src, "CPU");
         }
         if g.face_live {
             // A live Face Refinement node (`docs/27` S-13): the frame is the device's like any other (the node's picture is made by
@@ -1610,6 +1662,64 @@ fn no_generated_graph_is_refused_by_the_device() {
 /// CPU's own export moves by more than the bound at those values when the settings are nudged, so they are exempt and printed.
 const SEED_539_GRAPH_0: &str = r#"{"nodes":{"items":[{"id":1},{"id":2,"kind":"corrector","masks":{"invert":false,"items":[{"far":0.23923923923923926,"feather":0.2912912912912913,"kind":"depth","mode":"add","refine":0.3303303303303303},{"far":0.5027027027027027,"feather":0.4678678678678678,"kind":"depth","mode":"add","refine":0.0970970970970971}]},"pos":[2,0.0],"trim":{"exposure_ev":0.8}},{"id":3,"kind":"corrector","masks":{"invert":false,"items":[{"angle_deg":-27.58758758758759,"center":[0.5,0.5],"feather":0.3,"kind":"linear","mode":"add"}]},"pos":[3,0.0],"trim":{"exposure_ev":0.8}},{"film":{"exposure_ev":0.3},"grain":{"amount":100,"seed":4},"halation":{"amount":200,"size":120},"id":4,"kind":"film","pos":[4,0.0],"strength":85},{"film":{"exposure_ev":0.3},"grain":{"amount":100,"seed":5},"halation":{"amount":200,"size":120},"id":5,"kind":"film","pos":[5,0.0],"strength":85}],"links":[{"from":{"node":"input","port":"picture"},"to":{"node":1,"port":"picture"}},{"from":{"node":1,"port":"picture"},"to":{"node":2,"port":"picture"}},{"from":{"node":2,"port":"picture"},"to":{"node":3,"port":"picture"}},{"from":{"node":3,"port":"picture"},"to":{"node":4,"port":"picture"}},{"from":{"node":4,"port":"picture"},"to":{"node":5,"port":"picture"}},{"from":{"node":5,"port":"picture"},"to":{"node":"output","port":"picture"}},{"from":{"node":4,"port":"key"},"to":{"node":5,"port":"key"}}]}}"#;
 
+/// Seed 418 graph 0 (CI run 48364470333): a Blur node whose picture nobody reads and whose key feeds a bypassed Corrector.
+/// The CPU render makes no picture for it (`ColorChain::film_nodes`), so the device must not count it among the plan's live
+/// Film nodes either, or the tail refuses with "the plan runs a Film node and the tail has no Film passes for it". Fixed
+/// graph, so that every run covers it and not only the rotating seed.
+#[test]
+fn a_film_like_node_run_only_for_its_key_is_exported_on_the_device() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(gpu) = gpu() else { return };
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let nodes = serde_json::json!({"items":[{"id":1},{"id":2,"kind":"blur","lens":{"blades":6,"highlights":4,"radius":20,"rotation_deg":276},"masks":{"combine":"intersect","invert":false,"items":[{"far":0.5443443443443443,"feather":0.19099099099099098,"kind":"depth","mode":"subtract","refine":0.16116116116116116}]},"motion":{"angle_deg":177,"length":32},"pos":[2,0.0],"respect_mask_edges":true,"soft":{"radius":31},"type":"zoom","zoom":{"amount":31,"center":[0.79,0.1]}},{"bypass":true,"id":3,"kind":"relight","light":{"directional":{"azimuth_deg":237,"elevation_deg":79},"fill":{"azimuth_deg":339,"elevation_deg":29,"occlusion":76,"radius":8,"spread":83},"point":{"height":0,"position":[0.56,0.04],"reach":51},"softness":89,"spot":{"beam_deg":70,"beam_edge":15,"height":83,"position":[0.6,0.27],"reach":29,"target":[0.45,0.72]},"type":"fill"},"pos":[3,0.0],"trim":{"exposure_ev":2.4}},{"bypass":true,"id":4,"kind":"corrector","masks":{"invert":false,"items":[{"far":0.6612612612612612,"feather":0.03063063063063063,"kind":"depth","mode":"add","refine":0.914914914914915}]},"pos":[4,0.0],"trim":{"exposure_ev":0.8}}],"links":[{"from":{"node":"input","port":"picture"},"to":{"node":1,"port":"picture"}},{"from":{"node":1,"port":"picture"},"to":{"node":2,"port":"picture"}},{"from":{"node":2,"port":"picture"},"to":{"node":3,"port":"picture"}},{"from":{"node":"input","port":"picture"},"to":{"node":4,"port":"picture"}},{"from":{"node":4,"port":"picture"},"to":{"node":"output","port":"picture"}},{"from":{"node":2,"port":"key"},"to":{"node":4,"port":"key"}}]});
+    let doc = serde_json::json!({ "nodes": nodes });
+    let settings = serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0;
+    for format in [FormatKind::Png, FormatKind::Jpeg] {
+        let home = tempfile::tempdir().expect("dir");
+        let (on, notes, dev) = export(
+            &d,
+            &settings,
+            renderer(Some(Arc::clone(&gpu)), 256),
+            home.path(),
+            format,
+        );
+        assert_eq!(on, ComputeDevice::Gpu, "the {format:?} export; {notes:?}");
+        assert!(
+            !notes.iter().any(|n| n.contains("graphics card")),
+            "{notes:?}"
+        );
+        if format == FormatKind::Png {
+            let (_, _, cpu) = export(
+                &d,
+                &settings,
+                renderer(None, 256),
+                home.path(),
+                FormatKind::Png,
+            );
+            let (a, b) = (decode_png16_bytes(&dev), decode_png16_bytes(&cpu));
+            assert_eq!(a.len(), b.len());
+            let max = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max();
+            say(&format!(
+                "key-only Blur export: max abs error {max:?} of 65535"
+            ));
+            assert!(
+                max.is_some_and(|m| m <= 64),
+                "the device's PNG differs from the CPU's by {max:?} of 65535"
+            );
+        }
+    }
+}
+
 #[test]
 fn seed_539_graph_0_export_is_judged_by_the_unstable_pixel_rule() {
     let _serial = SERIAL
@@ -1693,7 +1803,8 @@ const SWEEP_KIB: [u64; 2] = [1024, 4096];
 /// the device's with no size refusal. A frame that fits the device's memory is cut into bands or tiles by the areas the
 /// scheduler infers, until every binding fits; the CPU is only for a device error. The bands and tiles each view was cut
 /// into are printed (`StageRuns::color_passes`, one per band or tile), and the frames are within the view bound (2 codes, a few values over 1) of
-/// the same view at the default binding.
+/// the same view at the default binding. Every renderer is let make its Depth map, faces and Relight surface first, which a viewer
+/// does not wait for (a Relight node is the identity until its surface is made, and the renderers here are new for each binding).
 #[test]
 fn every_generated_graph_stays_on_the_device_at_any_binding_size() {
     let _serial = SERIAL
@@ -1747,6 +1858,9 @@ fn every_generated_graph_stays_on_the_device_at_any_binding_size() {
         if g.face_live {
             settle_faces(&reference, &src, &states);
         }
+        // Nor does a viewer wait for the Relight surface: a frame drawn before it has the node as the identity.
+        settle_surface(&reference, &src, &states);
+        assert_surface_ready(&reference, &src, "reference");
         let wants: Vec<RenderedFrame> = states
             .iter()
             .map(|(_, st)| frame(&reference, &src, st))
@@ -1758,6 +1872,8 @@ fn every_generated_graph_stays_on_the_device_at_any_binding_size() {
             if g.face_live {
                 settle_faces(&device, &src, &states);
             }
+            settle_surface(&device, &src, &states);
+            assert_surface_ready(&device, &src, "device");
             let mut line = Vec::new();
             for ((what, st), want) in states.iter().zip(&wants) {
                 let at = format!("{name}, binding {kib} KiB: {what}");
@@ -2444,6 +2560,7 @@ fn view_ranges(
     if leaves.is_empty() {
         return (lo, hi, renders);
     }
+    let mut left_other_surface = false;
     for nudged in nudged_documents(doc, leaves) {
         let Some(valid) = serde_json::from_value::<DevelopSettings>(nudged)
             .ok()
@@ -2451,7 +2568,19 @@ fn view_ranges(
         else {
             continue;
         };
-        let moved = frame(cpu, &src.with_settings(valid.0), st);
+        let nudged_src = src.with_settings(valid.0);
+        // A nudge of the Input's colour (Kelvin) makes another picture for the surface, and a viewer never waits for a surface: the
+        // frame would be drawn from the base picture's surface, as the nudged settings' own surface is not made yet.
+        let wants_other_surface = cpu
+            .surface_key(&nudged_src)
+            .ok()
+            .zip(cpu.surface_key(src).ok())
+            .is_some_and(|(a, b)| a != b);
+        if wants_other_surface {
+            settle_surface(cpu, &nudged_src, &[("view".to_owned(), st.clone())]);
+            left_other_surface = true;
+        }
+        let moved = frame(cpu, &nudged_src, st);
         if moved.rgba.len() != base.rgba.len() {
             continue;
         }
@@ -2460,6 +2589,12 @@ fn view_ranges(
             lo[i] = lo[i].min(*m);
             hi[i] = hi[i].max(*m);
         }
+    }
+    // The nudged picture's surface is now the photo's latest on this renderer, and a viewer never waits: the caller's next frame of
+    // the base source would be drawn from it and would start a worker for the base key. The renderer ends as it began.
+    if left_other_surface {
+        settle_surface(cpu, src, &[("view".to_owned(), st.clone())]);
+        assert_surface_ready(cpu, src, "CPU");
     }
     (lo, hi, renders)
 }
@@ -2895,7 +3030,8 @@ fn full_bits(r: &Renderer, src: &PhotoSource, threads: usize) -> Vec<u32> {
 }
 
 /// Random graphs with the four kinds render on the CPU, the same bits whatever the tile size and the thread count, the same
-/// bits again on a repeat, and a view that asks for the mask of a mixer shows the photo.
+/// bits again on a repeat, and a view that asks for the mask of a mixer shows the photo. The Fit frames of two renderers are compared
+/// once each has its Relight surface, which a viewer does not wait for.
 #[test]
 fn graphs_with_joins_are_the_same_bits_whatever_the_tiles_and_the_threads() {
     let _serial = SERIAL
@@ -2933,6 +3069,10 @@ fn graphs_with_joins_are_the_same_bits_whatever_the_tiles_and_the_threads() {
         );
         // The views: the same frame on one and four threads, and Show mask on a mixer is the photo's frame.
         let st = view(false, false, None);
+        // The two renderers are each let make the Relight surface first: a viewer never waits for it.
+        let fit = [("fit".to_owned(), st.clone())];
+        settle_surface(&renderers[0], &src, &fit);
+        settle_surface(&renderers[2], &src, &fit);
         let a = frame(&renderers[0], &src, &st).rgba;
         assert!(
             a == frame(&renderers[2], &src, &st).rgba,
@@ -3131,7 +3271,8 @@ fn a_graded_colour_uniform_node_appears_and_its_settings_are_nudged() {
 }
 
 /// Random graphs with a Colour Uniform node render on the CPU, the same bits whatever the tile size (97, 160, 256 px) and the
-/// thread count (1, 3, 4), the same bits again on a repeat, and the node changes a pixel in some graph.
+/// thread count (1, 3, 4), the same bits again on a repeat, and the node changes a pixel in some graph. The Fit frames of two
+/// renderers are compared once each has its Relight surface, which a viewer does not wait for.
 #[test]
 fn colour_uniform_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
     let _serial = SERIAL
@@ -3168,6 +3309,10 @@ fn colour_uniform_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() 
             "{name}: a repeat is other bits"
         );
         let st = view(false, false, None);
+        // The two renderers are each let make the Relight surface first: a viewer never waits for it.
+        let fit = [("fit".to_owned(), st.clone())];
+        settle_surface(&renderers[0], &src, &fit);
+        settle_surface(&renderers[2], &src, &fit);
         assert!(
             frame(&renderers[0], &src, &st).rgba == frame(&renderers[2], &src, &st).rgba,
             "{name}: the Fit frame depends on the threads"
@@ -3379,7 +3524,8 @@ fn the_generator_draws_the_blur_node_with_each_type_and_some_graph_has_it_live()
 }
 
 /// Random graphs with a Blur node render on the CPU, the same bits whatever the tile size (97, 160, 256 px) and the thread count
-/// (1, 3, 4), the same bits again on a repeat, and the node changes a pixel in some graph.
+/// (1, 3, 4), the same bits again on a repeat, and the node changes a pixel in some graph. The Fit frames of two renderers are
+/// compared once each has its Relight surface, which a viewer does not wait for.
 #[test]
 fn blur_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
     let _serial = SERIAL
@@ -3415,6 +3561,10 @@ fn blur_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
             "{name}: a repeat is other bits"
         );
         let st = view(false, false, None);
+        // The two renderers are each let make the Relight surface first: a viewer never waits for it.
+        let fit = [("fit".to_owned(), st.clone())];
+        settle_surface(&renderers[0], &src, &fit);
+        settle_surface(&renderers[2], &src, &fit);
         assert!(
             frame(&renderers[0], &src, &st).rgba == frame(&renderers[2], &src, &st).rgba,
             "{name}: the Fit frame depends on the threads"
@@ -3442,7 +3592,8 @@ fn blur_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
 /// A plan with a live Blur node of a type with no device kernel yet is refused by the device and made on the CPU, with the reason in
 /// the frame's report; one whose live nodes are all of types that run on the device (Soft, BL-06; Lens, BL-07; Zoom, BL-09) is not refused, has no CPU reason
 /// and is within the CPU renderer's bounds. The PNG export is, either way, within one 10-bit code of the CPU's (the unstable-pixel
-/// rule of `judge_export` applies as for every graph).
+/// rule of `judge_export` applies as for every graph). Both renderers are let make the Depth map, the faces and the Relight surface
+/// before the frames are compared (a viewer waits for none of them; [`settle_surface`]).
 #[test]
 fn blur_graphs_are_refused_by_the_device_or_run_on_it_and_match_the_cpu() {
     let _serial = SERIAL
@@ -3471,6 +3622,19 @@ fn blur_graphs_are_refused_by_the_device_or_run_on_it_and_match_the_cpu() {
         if has_depth_row(&src.settings) {
             settle_depth(&cpu, &src, &[("fit".to_owned(), st.clone())]);
         }
+        // A Face Refinement node passes its picture through until the face worker has found the faces, and a frame made before
+        // that is another picture on the renderer that was asked first (the device's, whose first frame is slower on a
+        // Mac): both renderers wait for the faces, as the other sweeps do. A Relight node is the identity until the surface worker
+        // has made the surface (it waits 150 ms before it starts, which the faces' wait may not last on a fast device), and the
+        // CPU renderer, kept from graph to graph, holds the surface of an earlier graph (the surface is the picture's) while
+        // the device's, new for each graph, has none: seed 37 graph 46 differed by 73 codes on Metal. Both wait for the surface.
+        let fit = [("fit".to_owned(), st.clone())];
+        settle_faces(&device, &src, &fit);
+        settle_faces(&cpu, &src, &fit);
+        settle_surface(&device, &src, &fit);
+        settle_surface(&cpu, &src, &fit);
+        assert_surface_ready(&device, &src, "device");
+        assert_surface_ready(&cpu, &src, "CPU");
         let got = device
             .viewport_frame(&src, &st, &FrameOptions::default(), &CancelToken::new())
             .expect("frame");
@@ -4430,7 +4594,8 @@ fn container_graphs_are_the_flat_graph_whatever_the_tiles_and_the_threads() {
 }
 
 /// The device runs a container graph (the plan is flat, so nothing is refused that the flat graph is not) and its frame is within
-/// the CPU renderer's bounds.
+/// the CPU renderer's bounds. Both renderers have the depth map, the faces and the Relight surface of both forms before a frame is
+/// compared.
 #[test]
 fn container_graphs_run_on_the_device_and_match_the_cpu() {
     let _serial = SERIAL
@@ -4456,6 +4621,8 @@ fn container_graphs_run_on_the_device_and_match_the_cpu() {
             for one in [&flat_src, &src] {
                 settle_depth(r, one, &states);
                 settle_faces(r, one, &states);
+                settle_surface(r, one, &states);
+                assert_surface_ready(r, one, "compared");
             }
         }
         let flat_device = frame(&device, &flat_src, &st);
