@@ -1662,6 +1662,64 @@ fn no_generated_graph_is_refused_by_the_device() {
 /// CPU's own export moves by more than the bound at those values when the settings are nudged, so they are exempt and printed.
 const SEED_539_GRAPH_0: &str = r#"{"nodes":{"items":[{"id":1},{"id":2,"kind":"corrector","masks":{"invert":false,"items":[{"far":0.23923923923923926,"feather":0.2912912912912913,"kind":"depth","mode":"add","refine":0.3303303303303303},{"far":0.5027027027027027,"feather":0.4678678678678678,"kind":"depth","mode":"add","refine":0.0970970970970971}]},"pos":[2,0.0],"trim":{"exposure_ev":0.8}},{"id":3,"kind":"corrector","masks":{"invert":false,"items":[{"angle_deg":-27.58758758758759,"center":[0.5,0.5],"feather":0.3,"kind":"linear","mode":"add"}]},"pos":[3,0.0],"trim":{"exposure_ev":0.8}},{"film":{"exposure_ev":0.3},"grain":{"amount":100,"seed":4},"halation":{"amount":200,"size":120},"id":4,"kind":"film","pos":[4,0.0],"strength":85},{"film":{"exposure_ev":0.3},"grain":{"amount":100,"seed":5},"halation":{"amount":200,"size":120},"id":5,"kind":"film","pos":[5,0.0],"strength":85}],"links":[{"from":{"node":"input","port":"picture"},"to":{"node":1,"port":"picture"}},{"from":{"node":1,"port":"picture"},"to":{"node":2,"port":"picture"}},{"from":{"node":2,"port":"picture"},"to":{"node":3,"port":"picture"}},{"from":{"node":3,"port":"picture"},"to":{"node":4,"port":"picture"}},{"from":{"node":4,"port":"picture"},"to":{"node":5,"port":"picture"}},{"from":{"node":5,"port":"picture"},"to":{"node":"output","port":"picture"}},{"from":{"node":4,"port":"key"},"to":{"node":5,"port":"key"}}]}}"#;
 
+/// Seed 418 graph 0 (CI run 48364470333): a Blur node whose picture nobody reads and whose key feeds a bypassed Corrector.
+/// The CPU render makes no picture for it (`ColorChain::film_nodes`), so the device must not count it among the plan's live
+/// Film nodes either, or the tail refuses with "the plan runs a Film node and the tail has no Film passes for it". Fixed
+/// graph, so that every run covers it and not only the rotating seed.
+#[test]
+fn a_film_like_node_run_only_for_its_key_is_exported_on_the_device() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(gpu) = gpu() else { return };
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let nodes = serde_json::json!({"items":[{"id":1},{"id":2,"kind":"blur","lens":{"blades":6,"highlights":4,"radius":20,"rotation_deg":276},"masks":{"combine":"intersect","invert":false,"items":[{"far":0.5443443443443443,"feather":0.19099099099099098,"kind":"depth","mode":"subtract","refine":0.16116116116116116}]},"motion":{"angle_deg":177,"length":32},"pos":[2,0.0],"respect_mask_edges":true,"soft":{"radius":31},"type":"zoom","zoom":{"amount":31,"center":[0.79,0.1]}},{"bypass":true,"id":3,"kind":"relight","light":{"directional":{"azimuth_deg":237,"elevation_deg":79},"fill":{"azimuth_deg":339,"elevation_deg":29,"occlusion":76,"radius":8,"spread":83},"point":{"height":0,"position":[0.56,0.04],"reach":51},"softness":89,"spot":{"beam_deg":70,"beam_edge":15,"height":83,"position":[0.6,0.27],"reach":29,"target":[0.45,0.72]},"type":"fill"},"pos":[3,0.0],"trim":{"exposure_ev":2.4}},{"bypass":true,"id":4,"kind":"corrector","masks":{"invert":false,"items":[{"far":0.6612612612612612,"feather":0.03063063063063063,"kind":"depth","mode":"add","refine":0.914914914914915}]},"pos":[4,0.0],"trim":{"exposure_ev":0.8}}],"links":[{"from":{"node":"input","port":"picture"},"to":{"node":1,"port":"picture"}},{"from":{"node":1,"port":"picture"},"to":{"node":2,"port":"picture"}},{"from":{"node":2,"port":"picture"},"to":{"node":3,"port":"picture"}},{"from":{"node":"input","port":"picture"},"to":{"node":4,"port":"picture"}},{"from":{"node":4,"port":"picture"},"to":{"node":"output","port":"picture"}},{"from":{"node":2,"port":"key"},"to":{"node":4,"port":"key"}}]});
+    let doc = serde_json::json!({ "nodes": nodes });
+    let settings = serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0;
+    for format in [FormatKind::Png, FormatKind::Jpeg] {
+        let home = tempfile::tempdir().expect("dir");
+        let (on, notes, dev) = export(
+            &d,
+            &settings,
+            renderer(Some(Arc::clone(&gpu)), 256),
+            home.path(),
+            format,
+        );
+        assert_eq!(on, ComputeDevice::Gpu, "the {format:?} export; {notes:?}");
+        assert!(
+            !notes.iter().any(|n| n.contains("graphics card")),
+            "{notes:?}"
+        );
+        if format == FormatKind::Png {
+            let (_, _, cpu) = export(
+                &d,
+                &settings,
+                renderer(None, 256),
+                home.path(),
+                FormatKind::Png,
+            );
+            let (a, b) = (decode_png16_bytes(&dev), decode_png16_bytes(&cpu));
+            assert_eq!(a.len(), b.len());
+            let max = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max();
+            say(&format!(
+                "key-only Blur export: max abs error {max:?} of 65535"
+            ));
+            assert!(
+                max.is_some_and(|m| m <= 64),
+                "the device's PNG differs from the CPU's by {max:?} of 65535"
+            );
+        }
+    }
+}
+
 #[test]
 fn seed_539_graph_0_export_is_judged_by_the_unstable_pixel_rule() {
     let _serial = SERIAL
