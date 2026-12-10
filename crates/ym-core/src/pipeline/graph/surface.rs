@@ -65,7 +65,6 @@ pub struct SurfaceKey {
     hash: u64,
 }
 
-/// The photo's surface with what it was made from, and the visibility planes made from it.
 /// The answer of [`Renderer::surface_depth`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceDepth {
@@ -78,6 +77,7 @@ pub struct SurfaceDepth {
     pub rho: Vec<Option<f64>>,
 }
 
+/// The photo's surface with what it was made from, and the visibility planes made from it.
 #[derive(Debug)]
 pub struct SurfaceEntry {
     /// What the surface was made from.
