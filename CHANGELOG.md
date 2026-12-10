@@ -9,6 +9,42 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-10
+
+The stable release that follows two pre-releases (0.2.9-beta.1 and 0.2.9-beta.2), so the app's updater and Homebrew offer it. If you are updating from 0.2.8, this is everything that is new since then. It adds the **Relight** node. The pipeline version is 0.19.0 (0.2.8 had 0.18.1): a photo without a Relight node comes out with the same pixels as in 0.2.8. A settings file, preset or album that has a Relight node needs this version: an older build refuses it.
+
+### Added
+
+- **A Relight node.** **Add node › Relight** adds one light to your photo, or takes light away, and lights each part of the photo by the way it faces: a face turned toward the light is lit, the far side of a nose is not.
+  - **Four kinds of light.** **Directional** comes from a direction (a ball shows it; drag the ball, or use the arrow keys). **Point** comes from a place in the picture. **Spot** is a beam, with its own place, target, angle and soft edge. **Fill** is a soft light from a whole side, like daylight from a window or the sky; **Occlusion** keeps corners and creases darker, and **Radius** says how far it looks.
+  - **The light map, made from the photo's surfaces.** The first time you add a light, Yellowmoon works out which way each part of the photo faces and how far away it is, with a small model that comes with the app (MoGe-2 ViT-S normal, MIT licence). The panel says "Finding surfaces…" while it works, and "Can't be made" with **Try again** if it cannot. This is made once for each photo, in the background, and it is never saved: not in a preset, an album or a settings file.
+  - **The Light, Colour and Curve tabs grade through the light.** **Exposure** is the strength of the light (a new node starts at +1.0 EV, and a negative value darkens), **Temperature** and **Tint** are its colour, and the Colour and Curve tabs change only the parts the light reaches. The Mask tab limits where it can fall, as on a corrector.
+  - **Handles and Pick position.** Drag a Point or a Spot on the photo, or press **Pick position** (or **Pick target** for a Spot) and click where it should be. **Esc** ends a pick. The ring around a Point or a Spot, and the outline of a Spot's beam, are drawn at the distance of the surface under the handle, so they show the true reach and the true beam on a photo with near and far parts.
+  - **Show surface map and Show light.** The first shows which way each part of the photo faces; the second shows where the light lands, with Fill's occlusion in. Neither is in an export.
+- The node also works with `ym` (`"kind": "relight"` in a settings file, see `docs/10`), and `ym` and the app write the same files.
+
+### Fixed
+
+- **An export no longer falls back to the CPU when a node is used only for its mask.** When a node's picture went nowhere and only its key fed another node's mask, the graphics card refused the export and the CPU made it instead, more slowly. The graphics card now makes it; the picture is the same.
+- **Updated the JSON library (`serde_json` 1.0.157) for two security advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650).** One is about reading a raw JSON value from a map, which Yellowmoon does not do; the other is about a stack overflow on deeply nested input. Nothing changes in how Yellowmoon works.
+
+### Known limits
+
+- No cast shadows and no highlights from shiny surfaces: a light makes a surface brighter or darker by the way it faces, and an object does not shade the ground behind it. Fill's Occlusion darkens corners and creases only.
+- The sky is not lit.
+- Auto and Reference Grade do not use the Relight node yet.
+- The surface is an estimate from one photo. Hair, glasses, glass, mirrors and thin things can be wrong, and the light then follows the mistake.
+- Finding the surfaces takes several seconds the first time you add a light to a photo. The speed of the node on a Mac has not been measured yet.
+- The known limits of 0.2.8 still apply (see its section below).
+
+### Notes for people who tried the betas
+
+- A photo, album, preset or settings file made with 0.2.9-beta.1 or 0.2.9-beta.2 opens unchanged in 0.2.9: the pipeline version (0.19.0) and the file format are the same as in the betas.
+
+### Credits
+
+- The way each part of a photo faces, and how far away it is, is found by **MoGe-2** (its ViT-S normal checkpoint; Copyright (c) Microsoft Corporation), under the MIT licence: [github.com/microsoft/MoGe](https://github.com/microsoft/MoGe). Its encoder is DINOv2 ViT-S/14 (Meta Platforms, Inc. and affiliates; Apache License 2.0). Yellowmoon bundles the weights converted to safetensors and runs them with its own code. The notice is item 16 of `NOTICE`, which ships in the app, and the model card is `data/models/normal/MODEL_CARD.md`.
+
 ## [0.2.9-beta.2] - 2026-12-10
 
 A second pre-release (a beta) of 0.2.9 for testing. It has everything of 0.2.9-beta.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.19.0, the same as 0.2.9-beta.1: the light itself is unchanged and no pixel moves.
