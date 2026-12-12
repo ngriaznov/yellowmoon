@@ -428,17 +428,12 @@ impl FilmRender {
             height: self.frame.h,
         };
         let mut steps = Vec::with_capacity(self.steps.len());
-        // The ids of the nodes the device runs: an Object Removal node is not one of them (the colour kernel refuses a live one, so the
-        // CPU makes the frame: `docs/37` section 15, OR-07b).
-        let on_device: Vec<u32> = self
-            .steps
-            .iter()
-            .filter(|s| !matches!(s.work, StepWork::Removal(_)))
-            .map(|s| s.id)
-            .collect();
+        // The ids of the nodes the device runs: every node of the render's (an Object Removal node's clusters are made by
+        // `ym_gpu::kernels::removal`, OR-13).
+        let on_device: Vec<u32> = self.steps.iter().map(|s| s.id).collect();
         for s in &self.steps {
             let work = match &s.work {
-                StepWork::Removal(_) => continue,
+                StepWork::Removal(removal) => NodeWork::Removal(Arc::new(removal.device_node())),
                 StepWork::Film(film) => NodeWork::Film(Box::new(FilmWork {
                     plan: Arc::new(crate::film::device_plan(film, extent)),
                     scalars: crate::film::device_scalars(film.baked()),

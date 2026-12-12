@@ -42,6 +42,7 @@ use super::film::{
     FRect, FilmColourData, FilmDevice, FilmImage, FilmPlan, FilmScalars, encode_film_tile, halos,
 };
 use super::mask_raster::{PlaneKey, RasterJob, RasterPlanes, encode_raster_planes_over};
+use super::removal::{ClusterData, ClusterIo, DiffuseFn, KeptCluster, make_cluster, place_cluster};
 use crate::cpu::Placement;
 use crate::cpu::tiling::Rect;
 use crate::device::{GpuContext, GpuError};
@@ -131,6 +132,147 @@ pub enum NodeWork {
     Face(Arc<FaceNode>),
     /// A Blur node: the weighted planes, the pyramid, the type's kernel and the blend (`kernels::blur_stack`).
     Blur(Box<BlurWork>),
+    /// An Object Removal node: the fill and the weights of its clusters (`kernels::removal`, `docs/37` section 7, OR-13).
+    Removal(Arc<RemovalNode>),
+}
+
+/// What makes a cluster's static data on the device: the packed cells, distances, offsets, rim samples, tone weights and the two
+/// position planes, made by the caller from the analysis and the render's geometry in `f64` ([`super::removal::gather_plane`],
+/// [`super::removal::carry_plane`]) and kept per device under `key` (the identity of the analyses, their settings and the geometry,
+/// as the raster planes are, `docs/37` section 4.5).
+#[derive(Clone)]
+pub struct ClusterPrep {
+    /// The key the uploaded data is kept under; two preparations with the same key make the same data.
+    pub key: Vec<usize>,
+    /// Whatever the key's numbers point into (analyses), held while the data is kept so that an address is never reused under it.
+    pub keep: Vec<Arc<dyn Any + Send + Sync>>,
+    /// Makes the data (and uploads it).
+    pub build: Arc<dyn Fn(&GpuContext) -> Result<ClusterData, GpuError> + Send + Sync>,
+    /// A thin piece on the diffusion path's base made from the node's input: the closure of [`DiffuseFn`] (`None` for a cluster with
+    /// no such piece).
+    pub diffuse: Option<Arc<DiffuseBox>>,
+    /// How many analysis pixels a render pixel spans along a side (`Geometry::analysis_per_render`).
+    pub per_render: f64,
+}
+
+/// The closure of a [`DiffuseFn`], shareable.
+pub type DiffuseBox = dyn Fn(usize, &ym_color::removal::Picture) -> Option<Vec<f32>> + Send + Sync;
+
+impl std::fmt::Debug for ClusterPrep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClusterPrep")
+            .field("key", &self.key)
+            .field("per_render", &self.per_render)
+            .field("diffuse", &self.diffuse.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// One cluster of an Object Removal node: the pieces whose outputs overlap, made whole once a render.
+#[derive(Debug, Clone)]
+pub struct ClusterSpec {
+    /// Where the cluster has a weight, in absolute pixels of the photo's extent (its output).
+    pub out: Area,
+    /// What it reads of the node's input, in the same pixels (holds `out`).
+    pub read: Area,
+    /// Its static data.
+    pub prep: ClusterPrep,
+    /// The picture the cluster made in this render, once a tile has made it: a later tile of the same render copies it. A fresh slot
+    /// for each render ([`KeptCluster::new`]).
+    pub kept: Arc<KeptCluster>,
+}
+
+/// An Object Removal node over a photo's extent: its clusters.
+#[derive(Debug, Clone)]
+pub struct RemovalNode {
+    /// The clusters, in the order the CPU made them.
+    pub clusters: Vec<ClusterSpec>,
+    /// A plan that ends at the node's key (Show mask): the weights alone are made, from no input, and `F` is 0.
+    pub weights_only: bool,
+}
+
+impl RemovalNode {
+    /// The clusters whose output meets `made`.
+    fn meeting(&self, made: &Area) -> impl Iterator<Item = usize> + '_ {
+        let made = *made;
+        (0..self.clusters.len()).filter(move |&i| !self.clusters[i].out.intersect(&made).is_empty())
+    }
+}
+
+/// A node whose picture is made over whole regions of its input: a Face Refinement node's regions, or an Object Removal node's
+/// clusters (see [`RegionRef`]).
+#[derive(Debug, Clone, Copy)]
+pub enum RegionNode<'a> {
+    /// A Face Refinement node.
+    Face(&'a FaceNode),
+    /// An Object Removal node.
+    Removal(&'a RemovalNode),
+}
+
+impl RegionNode<'_> {
+    /// The number of regions.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Face(f) => f.regions.len(),
+            Self::Removal(r) => r.clusters.len(),
+        }
+    }
+
+    /// Whether the node has no region.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The area of region `i` that the node's input is needed over, whole.
+    #[must_use]
+    pub fn area(&self, i: usize) -> Area {
+        match self {
+            Self::Face(f) => f.regions[i].area,
+            Self::Removal(r) => r.clusters[i].read,
+        }
+    }
+
+    /// The area region `i` has a picture over.
+    #[must_use]
+    pub fn out(&self, i: usize) -> Area {
+        match self {
+            Self::Face(f) => f.regions[i].area,
+            Self::Removal(r) => r.clusters[i].out,
+        }
+    }
+
+    /// Whether a tile of this render made region `i` already (or it needs no input: the weights of a Show mask view).
+    fn kept(&self, i: usize) -> bool {
+        match self {
+            Self::Face(f) => f.regions[i].kept.get().is_some(),
+            Self::Removal(r) => r.weights_only || r.clusters[i].kept.get().is_some(),
+        }
+    }
+
+    /// The regions that meet `made` and that no earlier tile of this render made: the ones a render must hold whole.
+    fn needed_in(&self, made: &Area) -> Vec<usize> {
+        (0..self.len())
+            .filter(|&i| !self.out(i).intersect(made).is_empty() && !self.kept(i))
+            .collect()
+    }
+
+    /// The protection plane's raster row (a Face Refinement node's).
+    fn protect(&self) -> Option<&RasterRow> {
+        match self {
+            Self::Face(f) => f.protect.as_ref(),
+            Self::Removal(_) => None,
+        }
+    }
+
+    /// The reach of the protection plane's edges around a region, in pixels of the extent.
+    fn protect_halo(&self) -> usize {
+        match self {
+            Self::Face(f) => f.protect_halo,
+            Self::Removal(_) => 0,
+        }
+    }
 }
 
 /// One region of a Face Refinement node's picture.
@@ -164,15 +306,6 @@ impl FaceNode {
         let made = *made;
         (0..self.regions.len()).filter(move |&i| !self.regions[i].area.intersect(&made).is_empty())
     }
-
-    /// The regions that meet `made` and that no earlier tile of this render made: the ones a render must hold whole. A region a
-    /// tile made is kept (`FaceRegionSpec::kept`) and copied by the tiles after it, which read nothing of it, so they are not
-    /// grown to hold it (the CPU keeps a region the same way). The tiles of an export run one after the other, each submitted
-    /// before the next is planned, so what is kept when a tile is planned is the same wherever it is asked.
-    fn needed_in(&self, made: &Area) -> impl Iterator<Item = usize> + '_ {
-        self.meeting(made)
-            .filter(|&i| self.regions[i].kept.get().is_none())
-    }
 }
 
 /// One Film or Face Refinement node of a plan, ready to run on the device.
@@ -197,7 +330,7 @@ impl FilmNodeSpec {
     pub fn halo(&self) -> usize {
         match &self.work {
             NodeWork::Film(film) => halos(&film.plan).iter().sum(),
-            NodeWork::Face(_) => 0,
+            NodeWork::Face(_) | NodeWork::Removal(_) => 0,
             NodeWork::Blur(blur) => blur.reach,
         }
     }
@@ -206,6 +339,7 @@ impl FilmNodeSpec {
     fn step_kind(&self) -> StepKind {
         match self.work {
             NodeWork::Blur(_) => StepKind::Blur,
+            NodeWork::Removal(_) => StepKind::Removal,
             NodeWork::Film(_) | NodeWork::Face(_) => StepKind::Film,
         }
     }
@@ -358,11 +492,7 @@ impl FilmStack {
     /// plane's reach is added at the end and widens no demand. `need` itself when the stack has no Face Refinement node.
     #[must_use]
     pub fn widen(&self, need: Area) -> Area {
-        let faces = |s: &FilmNodeSpec| match &s.work {
-            NodeWork::Face(f) => Some(Arc::clone(f)),
-            NodeWork::Film(_) | NodeWork::Blur(_) => None,
-        };
-        if need.is_empty() || !self.steps.iter().any(|s| faces(s).is_some()) {
+        if need.is_empty() || !(0..self.steps.len()).any(|i| self.region_node(i).is_some()) {
             return need;
         }
         let schedule = self.schedule();
@@ -371,16 +501,16 @@ impl FilmStack {
         loop {
             let made = schedule.infer(core, &self.frame).made;
             let mut grew = false;
-            for (i, s) in self.steps.iter().enumerate() {
-                let Some(face) = faces(s) else {
+            for i in 0..self.steps.len() {
+                let Some(node) = self.region_node(i) else {
                     continue;
                 };
-                for ri in face.needed_in(&made[i]) {
+                for ri in node.needed_in(&made[i]) {
                     if joined.contains(&(i, ri)) {
                         continue;
                     }
                     joined.push((i, ri));
-                    let next = union_area(core, face.regions[ri].area);
+                    let next = union_area(core, node.area(ri));
                     grew |= next != core;
                     core = next;
                 }
@@ -391,10 +521,10 @@ impl FilmStack {
         }
         joined
             .iter()
-            .fold(core, |out, &(i, ri)| match faces(&self.steps[i]) {
-                Some(face) => union_area(
+            .fold(core, |out, &(i, ri)| match self.region_node(i) {
+                Some(node) => union_area(
                     out,
-                    face.regions[ri].area.grown(face.protect_halo, &self.frame),
+                    node.area(ri).grown(node.protect_halo(), &self.frame),
                 ),
                 None => out,
             })
@@ -423,9 +553,10 @@ impl FilmStack {
 
     /// The Face Refinement node (or any region node, see [`RegionRef`]) at `index`.
     #[must_use]
-    pub fn region_node(&self, index: usize) -> Option<&FaceNode> {
+    pub fn region_node(&self, index: usize) -> Option<RegionNode<'_>> {
         match &self.steps.get(index)?.work {
-            NodeWork::Face(face) => Some(face),
+            NodeWork::Face(face) => Some(RegionNode::Face(face)),
+            NodeWork::Removal(removal) => Some(RegionNode::Removal(removal)),
             NodeWork::Film(_) | NodeWork::Blur(_) => None,
         }
     }
@@ -440,9 +571,9 @@ impl FilmStack {
     }
 
     /// The reach of a region node's protection plane that its input is read over: 0 without a protection row.
-    fn protect_reach(face: &FaceNode) -> usize {
-        if face.protect.is_some() {
-            face.protect_halo
+    fn protect_reach(node: RegionNode<'_>) -> usize {
+        if node.protect().is_some() {
+            node.protect_halo()
         } else {
             0
         }
@@ -451,7 +582,7 @@ impl FilmStack {
     /// Whether the stack has a region no render has made yet (a render with none makes nothing in a region pass).
     #[must_use]
     pub fn has_regions(&self) -> bool {
-        (0..self.steps.len()).any(|i| self.region_node(i).is_some_and(|f| !f.regions.is_empty()))
+        (0..self.steps.len()).any(|i| self.region_node(i).is_some_and(|f| !f.is_empty()))
     }
 
     /// The regions a tile `need` of the photo meets that no pass of this render has made, in the order they must be made:
@@ -467,8 +598,8 @@ impl FilmStack {
         }
         let made = self.schedule().infer(need, &self.frame).made;
         for (i, made_i) in made.iter().enumerate().take(self.steps.len()) {
-            if let Some(face) = self.region_node(i) {
-                for ri in face.needed_in(made_i) {
+            if let Some(node) = self.region_node(i) {
+                for ri in node.needed_in(made_i) {
                     self.push_region(i, ri, &mut out);
                 }
             }
@@ -483,14 +614,14 @@ impl FilmStack {
         let Some(face) = self.region_node(node) else {
             return;
         };
-        let area = face.regions[region].area;
+        let area = face.area(region);
         if node > 0 {
             let before = self.before(node);
             let demand = area.grown(Self::protect_reach(face), &self.frame);
             let made = before.schedule().infer(demand, &self.frame).made;
             for (j, made_j) in made.iter().enumerate().take(node) {
                 if let Some(earlier) = self.region_node(j) {
-                    for rj in earlier.needed_in(made_j).collect::<Vec<_>>() {
+                    for rj in earlier.needed_in(made_j) {
                         self.push_region(j, rj, out);
                     }
                 }
@@ -533,10 +664,15 @@ impl FilmStack {
     pub fn region_bytes(&self) -> (u64, u64) {
         let (mut kept, mut largest) = (0u64, 0u64);
         for i in 0..self.steps.len() {
-            if let Some(face) = self.region_node(i) {
-                for r in &face.regions {
-                    let px = (r.area.w as u64) * (r.area.h as u64);
-                    kept += 12 * px;
+            if let Some(node) = self.region_node(i) {
+                for ri in 0..node.len() {
+                    let (read, out) = (node.area(ri), node.out(ri));
+                    let px = (read.w as u64) * (read.h as u64);
+                    // A Face region keeps 12 bytes a pixel, a removal cluster its four planes (16) over its output.
+                    kept += match node {
+                        RegionNode::Face(_) => 12 * px,
+                        RegionNode::Removal(_) => 16 * (out.w as u64) * (out.h as u64),
+                    };
                     largest = largest.max(px);
                 }
             }
@@ -604,7 +740,7 @@ impl FilmStack {
             &input,
             (0, 0),
         )?;
-        let protect = match (&face.protect, photo.filter(|_| wide.planes == 6), rasters) {
+        let protect = match (face.protect(), photo.filter(|_| wide.planes == 6), rasters) {
             (Some(row), Some(frame), Some(r)) => Some(protect_planes(
                 passes, &prefix, step, row, wide, wide_area, piece, frame, r,
             )?),
@@ -726,27 +862,42 @@ impl FilmStack {
                 assembly.rows_done, assembly.area.h
             )));
         }
-        let spec = &face.regions[region.region];
-        let protect = match &assembly.protect {
-            Some(planes) => Protect::Raster {
-                planes,
-                plane: 0,
-                origin: (0, 0),
-            },
-            None => Protect::None,
-        };
-        make_region(
-            ctx,
-            passes,
-            &FaceRegion {
-                plan: &spec.plan,
-                tone: &spec.tone,
-                protect,
-            },
-            &assembly.input,
-            (0, 0),
-            Some(&spec.kept),
-        )?;
+        match face {
+            RegionNode::Face(face) => {
+                let spec = &face.regions[region.region];
+                let protect = match &assembly.protect {
+                    Some(planes) => Protect::Raster {
+                        planes,
+                        plane: 0,
+                        origin: (0, 0),
+                    },
+                    None => Protect::None,
+                };
+                make_region(
+                    ctx,
+                    passes,
+                    &FaceRegion {
+                        plan: &spec.plan,
+                        tone: &spec.tone,
+                        protect,
+                    },
+                    &assembly.input,
+                    (0, 0),
+                    Some(&spec.kept),
+                )?;
+            }
+            RegionNode::Removal(removal) => {
+                let spec = &removal.clusters[region.region];
+                make_removal_cluster(
+                    ctx,
+                    passes,
+                    spec,
+                    Some(&assembly.input),
+                    spec.read,
+                    removal.weights_only,
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -823,6 +974,7 @@ impl FilmStack {
                 img: input,
                 rect: frect(a),
                 shadow: None,
+                weight: None,
             };
             let out = match &step.work {
                 NodeWork::Film(film) => {
@@ -851,6 +1003,10 @@ impl FilmStack {
                         (None, ..) => None,
                     };
                     encode_face_node(ctx, passes, face, &input, made[i], protect.as_ref())?
+                }
+                NodeWork::Removal(removal) => {
+                    let _span = crate::perf::span(crate::perf::Stage::FilmPasses);
+                    encode_removal_node(ctx, passes, removal, &input, made[i])?
                 }
                 NodeWork::Blur(blur) => {
                     let _span = crate::perf::span(crate::perf::Stage::FilmPasses);
@@ -1069,6 +1225,159 @@ fn encode_face_node(
     Ok(out)
 }
 
+/// The cluster's static data on `ctx`'s device, uploaded on a miss.
+fn cluster_data(ctx: &GpuContext, prep: &ClusterPrep) -> Result<Arc<ClusterData>, GpuError> {
+    let id = Arc::as_ptr(ctx.counters_shared());
+    let hit = CLUSTERS.with(|cell| {
+        let mut devices = cell.borrow_mut();
+        devices.retain(|(owner, _)| owner.strong_count() > 0);
+        let list = devices.iter_mut().find(|(owner, _)| owner.as_ptr() == id)?;
+        let at = list.1.iter().position(|e| e.key == prep.key)?;
+        let entry = list.1.remove(at);
+        let data = Arc::clone(&entry.data);
+        list.1.push(entry);
+        Some(data)
+    });
+    if let Some(data) = hit {
+        return Ok(data);
+    }
+    let data = Arc::new((prep.build)(ctx)?);
+    CLUSTERS.with(|cell| {
+        let mut devices = cell.borrow_mut();
+        let at = match devices.iter().position(|(owner, _)| owner.as_ptr() == id) {
+            Some(at) => at,
+            None => {
+                devices.push((Arc::downgrade(ctx.counters_shared()), Vec::new()));
+                devices.len() - 1
+            }
+        };
+        let list = &mut devices[at].1;
+        list.push(ClusterEntry {
+            key: prep.key.clone(),
+            _keep: prep.keep.clone(),
+            data: Arc::clone(&data),
+        });
+        // Oldest first out, until the rest fit (the newest is always kept).
+        while list.len() > 1 && list.iter().map(|e| e.data.bytes()).sum::<u64>() > CLUSTER_BYTES {
+            list.remove(0);
+        }
+    });
+    Ok(data)
+}
+
+/// The clusters' static data kept per device, in bytes (oldest dropped first).
+const CLUSTER_BYTES: u64 = 192 << 20;
+
+struct ClusterEntry {
+    key: Vec<usize>,
+    _keep: Vec<Arc<dyn Any + Send + Sync>>,
+    data: Arc<ClusterData>,
+}
+
+thread_local! {
+    /// The clusters' data of the devices whose thread this is, the most recently used last.
+    static CLUSTERS: RefCell<Vec<(Weak<Counters>, Vec<ClusterEntry>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Makes one cluster's picture from `input` (planar, whose first pixel is `input_area`'s first), or from nothing for the weights alone,
+/// and keeps it for the tiles after.
+fn make_removal_cluster(
+    ctx: &GpuContext,
+    passes: &mut PassList<'_>,
+    spec: &ClusterSpec,
+    input: Option<&GpuImage>,
+    input_area: Area,
+    weights_only: bool,
+) -> Result<Arc<super::removal::ClusterPicture>, GpuError> {
+    let data = cluster_data(ctx, &spec.prep)?;
+    let read = (
+        (spec.read.x - input_area.x) as usize,
+        (spec.read.y - input_area.y) as usize,
+        spec.read.w,
+        spec.read.h,
+    );
+    let io = ClusterIo {
+        src: input.filter(|_| !weights_only),
+        read,
+        out_origin: (
+            (spec.out.x - spec.read.x) as i32,
+            (spec.out.y - spec.read.y) as i32,
+        ),
+        per_render: spec.prep.per_render,
+        weights_only,
+    };
+    let diffuse: Option<&DiffuseFn<'_>> = spec.prep.diffuse.as_deref().map(|d| d as &DiffuseFn<'_>);
+    make_cluster(passes, &data, &io, diffuse, Some(&spec.kept))
+}
+
+/// The picture of an Object Removal node over `made`: the fill `F` (three planes) and the weight `W` (a plane of its own), zero where the
+/// node has none, and the clusters of the node that `made` meets (`kernels::removal`), from the node's input `input` (the prefix
+/// chain's LogC4 over the area the node reads). A cluster another tile of this render made is copied; one that is not in what the node
+/// read is left out (only the margin of the area meets it, and no pixel reads its picture).
+fn encode_removal_node(
+    ctx: &GpuContext,
+    passes: &mut PassList<'_>,
+    node: &RemovalNode,
+    input: &FilmImage,
+    made: Area,
+) -> Result<FilmImage, GpuError> {
+    let read = Area {
+        x: i64::from(input.rect.x0),
+        y: i64::from(input.rect.y0),
+        w: input.rect.width() as usize,
+        h: input.rect.height() as usize,
+    };
+    let mut out = FilmImage::alloc(ctx, "removal picture", frect(made))?;
+    let weight = GpuImage::alloc(
+        ctx,
+        "removal weight",
+        made.w,
+        made.h,
+        1,
+        Placement::whole(made.w, made.h),
+    )?;
+    passes.encoder().clear_buffer(&out.img.buf, 0, None);
+    passes.encoder().clear_buffer(&weight.buf, 0, None);
+    for ci in node.meeting(&made) {
+        let spec = &node.clusters[ci];
+        let picture = match spec.kept.get() {
+            Some(picture) => picture,
+            None => {
+                if !node.weights_only && !read.contains(&spec.read) {
+                    tracing::debug!(?spec.read, ?read, "a removal cluster outside what the node read is not made");
+                    continue;
+                }
+                make_removal_cluster(
+                    ctx,
+                    passes,
+                    spec,
+                    Some(&input.img),
+                    read,
+                    node.weights_only,
+                )?
+            }
+        };
+        let o = spec.out.intersect(&made);
+        if o.is_empty() {
+            continue;
+        }
+        place_cluster(
+            passes,
+            &picture,
+            Rect::new(
+                (o.x - spec.out.x) as usize,
+                (o.y - spec.out.y) as usize,
+                o.w,
+                o.h,
+            ),
+            (&out.img, &weight),
+            ((o.x - made.x) as usize, (o.y - made.y) as usize),
+        )?;
+    }
+    out.weight = Some(weight);
+    Ok(out)
+}
+
 fn frect(a: Area) -> FRect {
     FRect {
         x0: a.x as i32,
@@ -1133,6 +1442,10 @@ fn device_tables(ctx: &GpuContext, tables: &FilmTables) -> Result<FilmDevice, Gp
 pub(super) fn release(ctx: &GpuContext) {
     let id = Arc::as_ptr(ctx.counters_shared());
     DEVICES.with(|cell| {
+        cell.borrow_mut()
+            .retain(|(owner, _)| owner.as_ptr() != id && owner.strong_count() > 0);
+    });
+    CLUSTERS.with(|cell| {
         cell.borrow_mut()
             .retain(|(owner, _)| owner.as_ptr() != id && owner.strong_count() > 0);
     });

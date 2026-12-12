@@ -18,6 +18,8 @@
 //    CARRY      the output and the weights back to the render's pixels: a bilinear read, or the mean of `n x n` taps over the footprint
 //               of a render pixel that spans several analysis pixels, and `F = V + (O - I) / W` where the weight is below 1.
 //    NOISE      (tests) the grain's integer sum and unit noise of places.
+//    PLACE      a rectangle of a cluster's result into a tile's picture of the node: `F` into the three planes of the picture (binding 3),
+//               `W` into the plane of its weight (binding 2), a pixel with no weight left alone (the tile's picture is zero there).
 //
 // The grain is made of integers (`rm_hash`): the same steps as `ym_color::removal::grain`, so the integer sum is bit for bit the CPU's;
 // `z` is one f32 scale of it.
@@ -74,6 +76,7 @@ const OP_STATS_C: u32 = 5u;
 const OP_FILL: u32 = 6u;
 const OP_CARRY: u32 = 7u;
 const OP_NOISE: u32 = 8u;
+const OP_PLACE: u32 = 9u;
 
 const BASE_HEAL: u32 = 0u;
 const BASE_FILL: u32 = 1u;
@@ -832,6 +835,31 @@ fn op_noise(gid: vec3<u32>) {
     }
 }
 
+// rm_res (a cluster's result) into the tile's picture: i[2] the rectangle of the result (x, y, w, h), i[3] the result's row stride and plane
+// length, i[4] the picture's row stride, plane length and the rectangle's place in it (x, y), i[5] the weight image's row stride and
+// the same place.
+fn op_place(gid: vec3<u32>) {
+    let w = u32(RM.i[2].z);
+    let h = u32(RM.i[2].w);
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let sx = u32(RM.i[2].x) + gid.x;
+    let sy = u32(RM.i[2].y) + gid.y;
+    let s = sy * u32(RM.i[3].x) + sx;
+    let sp = u32(RM.i[3].y);
+    let wt = rm_res[s + 3u * sp];
+    if (!(wt > 0.0)) {
+        return;
+    }
+    let d = u32(RM.i[4].w + i32(gid.y)) * u32(RM.i[4].x) + u32(RM.i[4].z + i32(gid.x));
+    let dp = u32(RM.i[4].y);
+    rm_out[d] = rm_res[s];
+    rm_out[d + dp] = rm_res[s + sp];
+    rm_out[d + 2u * dp] = rm_res[s + 2u * sp];
+    rm_pic[u32(RM.i[5].w + i32(gid.y)) * u32(RM.i[5].x) + u32(RM.i[5].z + i32(gid.x))] = wt;
+}
+
 fn removal_main(gid: vec3<u32>, local: u32, group: vec3<u32>) {
     switch (RM.op.x) {
         case 0u: { op_resample(gid); }
@@ -847,6 +875,7 @@ fn removal_main(gid: vec3<u32>, local: u32, group: vec3<u32>) {
         case 6u: { op_fill(gid); }
         case 7u: { op_carry(gid); }
         case 8u: { op_noise(gid); }
+        case 9u: { op_place(gid); }
         default: {}
     }
 }

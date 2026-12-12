@@ -353,6 +353,9 @@ pub struct FilmImage {
     /// back to. The colour pass uses it for a pixel whose value reaches C12 unchanged (`docs/24` section 3.9c, F-08d).
     /// `None` for every other image.
     pub shadow: Option<GpuImage>,
+    /// An Object Removal node's weight `W` over `rect` (one plane): the colour pass reads it from a plane of its own, and a pixel
+    /// the picture does not cover has none. `None` for every other image.
+    pub weight: Option<GpuImage>,
 }
 
 impl FilmImage {
@@ -373,6 +376,7 @@ impl FilmImage {
             img,
             rect,
             shadow: None,
+            weight: None,
         })
     }
 
@@ -412,6 +416,7 @@ impl FilmImage {
             img,
             rect,
             shadow: None,
+            weight: None,
         })
     }
 

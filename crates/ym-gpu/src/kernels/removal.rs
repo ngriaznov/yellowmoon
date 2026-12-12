@@ -56,6 +56,7 @@ const OP_STATS_C: u32 = 5;
 const OP_FILL: u32 = 6;
 const OP_CARRY: u32 = 7;
 const OP_NOISE: u32 = 8;
+const OP_PLACE: u32 = 9;
 
 const BASE_HEAL: i32 = 0;
 const BASE_FILL: i32 = 1;
@@ -437,11 +438,81 @@ pub struct ClusterIo<'a> {
     pub weights_only: bool,
 }
 
+/// A cluster's picture over its output area: `F` (three planes) and `W` (a fourth), 0 where the cluster has no weight. Planar f32 like
+/// a [`GpuImage`], held by an [`Arc`] so that a render's tiles can copy from it after the list that made it has gone.
+#[derive(Debug)]
+pub struct ClusterPicture {
+    /// The buffer.
+    pub buf: Arc<PooledBuffer>,
+    /// Width in pixels.
+    pub width: usize,
+    /// Height in pixels.
+    pub height: usize,
+    /// Samples a row of a plane.
+    pub stride: usize,
+    /// Samples a plane.
+    pub plane_len: usize,
+}
+
+impl ClusterPicture {
+    /// Bytes of the buffer's content.
+    #[must_use]
+    pub fn byte_len(&self) -> u64 {
+        4 * self.plane_len as u64 * 4
+    }
+
+    /// The four planes dense, from the bytes of a readback of [`ClusterPicture::byte_len`] bytes.
+    #[must_use]
+    pub fn unpack(&self, bytes: &[u8]) -> Vec<f32> {
+        let all: &[f32] = &bytemuck::pod_collect_to_vec::<u8, f32>(bytes);
+        let mut out = Vec::with_capacity(4 * self.width * self.height);
+        for c in 0..4 {
+            for y in 0..self.height {
+                let at = c * self.plane_len + y * self.stride;
+                out.extend_from_slice(&all[at..at + self.width]);
+            }
+        }
+        out
+    }
+}
+
+/// The picture a render's first tile of a cluster made, kept for the tiles after it (the way a Face Refinement region's is,
+/// [`super::face::KeptRegion`]): a cluster is made whole, once a render, and a tile copies the part it needs. A fresh slot for each
+/// render; a slot is never shared by two renders, whose inputs may differ.
+#[derive(Debug, Default)]
+pub struct KeptCluster {
+    picture: std::sync::Mutex<Option<Arc<ClusterPicture>>>,
+}
+
+impl KeptCluster {
+    /// An empty slot.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// The picture a list that was submitted made, if any.
+    #[must_use]
+    pub fn get(&self) -> Option<Arc<ClusterPicture>> {
+        self.picture
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn keep(&self, picture: Arc<ClusterPicture>) {
+        *self
+            .picture
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(picture);
+    }
+}
+
 /// What a run leaves: the cluster's picture over the render's pixels and the buffers of the passes, for the tests.
 #[derive(Debug)]
 pub struct ClusterRun {
-    /// `F` (three planes) and `W` (a fourth) over the output area, 0 where the cluster has no weight.
-    pub res: GpuImage,
+    /// `F` and `W` over the output area.
+    pub res: Arc<ClusterPicture>,
     /// The output `O` (three planes of the window), the composed weight (a fourth) and the scratch.
     pub work: Arc<PooledBuffer>,
     /// The analysis picture `I` (three planes of the window).
@@ -728,7 +799,101 @@ pub fn encode_cluster(
     u.f[0] = [r as f32, 0.0, 0.0, 0.0];
     let ub = passes.uniform("removal carry", &u)?;
     passes.dispatch(KernelId::Removal, "removal carry", &binds.entries(&ub), groups_2d(ow, oh))?;
+    let GpuImage {
+        buf,
+        width,
+        height,
+        stride,
+        ..
+    } = res;
+    let res = Arc::new(ClusterPicture {
+        buf: passes.keep(buf),
+        width,
+        height,
+        stride,
+        plane_len: stride * height,
+    });
     Ok(ClusterRun { res, work, pic })
+}
+
+/// Makes a cluster's picture and, when `kept` is given, keeps it there once the list has been submitted.
+///
+/// # Errors
+///
+/// As [`encode_cluster`].
+pub fn make_cluster(
+    passes: &mut PassList<'_>,
+    data: &ClusterData,
+    io: &ClusterIo<'_>,
+    diffuse: Option<&DiffuseFn<'_>>,
+    kept: Option<&Arc<KeptCluster>>,
+) -> Result<Arc<ClusterPicture>, GpuError> {
+    let run = encode_cluster(passes, data, io, diffuse)?;
+    if let Some(kept) = kept {
+        let (kept, picture) = (Arc::clone(kept), Arc::clone(&run.res));
+        passes.on_submit(move || kept.keep(picture));
+    }
+    Ok(run.res)
+}
+
+/// Copies the rectangle `rect` of a cluster's picture into a tile's picture of the node, with the rectangle's first pixel at `at`:
+/// `F` into `picture` (three planes) and `W` into `weight` (one plane). A pixel with no weight is not written (the tile's picture
+/// is zero there).
+///
+/// # Errors
+///
+/// [`GpuError::InvalidInput`] for a rectangle outside the cluster's picture or the destination, or a destination of the wrong planes;
+/// the pool's and the passes' errors.
+pub fn place_cluster(
+    passes: &mut PassList<'_>,
+    cluster: &Arc<ClusterPicture>,
+    rect: crate::cpu::tiling::Rect,
+    (picture, weight): (&GpuImage, &GpuImage),
+    at: (usize, usize),
+) -> Result<(), GpuError> {
+    if rect.is_empty()
+        || rect.x1() > cluster.width
+        || rect.y1() > cluster.height
+        || picture.planes != 3
+        || weight.planes != 1
+        || at.0 + rect.w > picture.width
+        || at.1 + rect.h > picture.height
+        || at.0 + rect.w > weight.width
+        || at.1 + rect.h > weight.height
+    {
+        return Err(GpuError::InvalidInput(format!(
+            "removal: the rectangle {rect:?} at {at:?} does not fit the {} x {} cluster and the {} x {} picture",
+            cluster.width, cluster.height, picture.width, picture.height
+        )));
+    }
+    let ctx = passes.context();
+    let stand_in = passes.keep(storage_buffer(ctx, "removal stand-in", &[0u8; 16])?);
+    passes.hold(Arc::clone(&cluster.buf));
+    let mut u = RemovalU::new(OP_PLACE);
+    u.i[2] = [rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32];
+    u.i[3] = [cluster.stride as i32, cluster.plane_len as i32, 0, 0];
+    u.i[4] = [
+        picture.stride as i32,
+        picture.plane_len() as i32,
+        at.0 as i32,
+        at.1 as i32,
+    ];
+    u.i[5] = [weight.stride as i32, 0, at.0 as i32, at.1 as i32];
+    let ub = passes.uniform("removal place", &u)?;
+    passes.dispatch(
+        KernelId::Removal,
+        "removal place",
+        &[
+            (0, ub.binding()),
+            (1, stand_in.binding()),
+            (2, weight.buf.binding()),
+            (3, picture.buf.binding()),
+            (4, stand_in.binding()),
+            (5, stand_in.binding()),
+            (6, cluster.buf.binding()),
+        ],
+        groups_2d(rect.w, rect.h),
+    )
 }
 
 /// What the tests read back of a run.
@@ -769,11 +934,11 @@ pub fn cluster_host(
     let mut passes = PassList::new(ctx, "removal cluster");
     let run = encode_cluster(&mut passes, data, io, diffuse)?;
     let plane = data.aw.len();
-    let res = run.res.encode_read(&mut passes)?;
+    let res = passes.read(&run.res.buf, 0, run.res.byte_len())?;
     let work = passes.read(&run.work, 0, data.scratch_floats as u64 * 4)?;
     let pic = passes.read(&run.pic, 0, 3 * plane as u64 * 4)?;
     let done = passes.submit()?.finish()?;
-    let res_v = run.res.take(&done, res)?;
+    let res_v = run.res.unpack(done.read(res));
     let work_v: Vec<f32> = bytemuck::pod_collect_to_vec(done.read(work));
     let pic_v: Vec<f32> = bytemuck::pod_collect_to_vec(done.read(pic));
     let pieces = data
