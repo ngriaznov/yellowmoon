@@ -1569,6 +1569,86 @@ fn an_album_with_a_relight_node_round_trips_holds_no_surface_and_an_older_build_
     assert_eq!(e.scope(), "album");
 }
 
+/// OR-15 (`docs/37` section 6.4): an Object Removal node is in the file as `"kind": "removal"` inside the photo's settings, with its
+/// removals as stored (spots, strokes and Object clicks) and no change to the album's version; reading and writing the text again
+/// changes nothing, another computer has the same settings, no file holds a field map of any kind, and a build that does not know the
+/// kind refuses the album with the album's sentence.
+#[test]
+fn an_album_with_a_removal_node_round_trips_holds_no_field_and_an_older_build_refuses_it() {
+    let (a, path) = ten_photos();
+    let ids = a.core.session.photo_ids();
+    let doc = json!({ "nodes": {
+        "items": [ { "id": 2, "kind": "removal", "name": "Dust", "pos": [1, 0],
+            "removals": [
+              { "id": 1, "select": { "kind": "spot", "center": [0.31, 0.12], "radius": 0.004 } },
+              { "id": 2, "select": { "kind": "brush", "strokes": [ { "size": 0.012, "points": [[0.10, 0.84], [0.48, 0.80]] } ] },
+                "method": "heal", "source": { "mode": "offset", "offset": [0.0, -0.02] } },
+              { "id": 3, "select": { "kind": "object", "points": [[0.5, 0.5, true]], "box": [0.4, 0.4, 0.6, 0.6] } } ] } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
+    let (s, _) = DevelopSettings::from_value(doc, &LookId::neutral()).expect("a Removal node");
+    a.set(ids[3], s.clone());
+    a.core.album_save(&path).expect("saved");
+    let text = std::fs::read_to_string(&path).expect("the file");
+    for word in ["field", "hole_map", "inpaint", "analysis"] {
+        assert!(!text.contains(word), "the album holds no {word}");
+    }
+    let good = read_json(&path);
+    assert_eq!(good["yellowmoon_album"], json!(1), "the version stays 1");
+    let items = good["photos"][3]["settings"]["nodes"]["items"]
+        .as_array()
+        .expect("items");
+    let node = items
+        .iter()
+        .find(|i| i["kind"] == "removal")
+        .expect("the node is in the file");
+    assert_eq!(
+        node["removals"].as_array().expect("removals").len(),
+        3,
+        "the removals travel"
+    );
+    assert_eq!(
+        node["removals"][2]["select"]["points"],
+        json!([[0.5, 0.5, true]]),
+        "an album keeps the click"
+    );
+    let album = Album::from_json(&good.to_string()).expect("reads");
+    assert_eq!(album.photos[3].settings, s);
+    assert_eq!(
+        read_json_text(&album.to_json().expect("writes")),
+        good,
+        "the same document"
+    );
+    let b = rig();
+    b.core
+        .album_open(&path, OpenOptions::default())
+        .expect("opens");
+    assert!(
+        b.stored().iter().any(|t| t.1 == s),
+        "the Removal photo came back as it was"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = good.clone();
+    for item in old["photos"][3]["settings"]["nodes"]["items"]
+        .as_array_mut()
+        .unwrap()
+    {
+        if item["kind"] == "removal" {
+            item["kind"] = json!("a_kind_from_a_later_build");
+        }
+    }
+    let file = dir.path().join("older.ymalbum");
+    std::fs::write(&file, old.to_string()).unwrap();
+    let e = a
+        .core
+        .album_open(&file, OpenOptions::default())
+        .expect_err("refused");
+    assert_eq!(e.to_string(), TOO_NEW_SENTENCE);
+    assert_eq!(e.scope(), "album");
+}
+
 /// AG-03 (`docs/35` section 12): a Reference Grade node of the 0.2.5 test versions in a photo's settings is removed when the album is
 /// read: its picture link is bridged, so the photo is the one the album would hold without it, and the open says so. The album still
 /// opens (it is not a newer version's), and saving it writes the document without the node.

@@ -661,6 +661,103 @@ fn a_relight_node_travels_with_the_nodes_group() {
     assert_eq!(r.settings(target).nodes.extra, own.nodes.extra);
 }
 
+/// OR-15 (`docs/37` section 6.4, `docs/30` section 3): a preset made from a graph with an Object Removal node holds the node with no
+/// removals (its name, place and links stay, so the graph has the same shape). Applying it to a photo that has its own Removal node at
+/// the same place keeps that photo's removals; on a photo with another node there, the preset's nodes replace it as they replace every
+/// node. Copy settings and Paste keep spots and strokes and empty the Object click. No file holds a field map.
+#[test]
+fn a_removal_node_travels_without_its_removals_and_a_photos_own_removals_stay() {
+    let r = rig(3);
+    let (source, same, other) = (r.ids[0], r.ids[1], r.ids[2]);
+    let doc = json!({ "nodes": {
+        "items": [ { "id": 2, "kind": "removal", "name": "Dust", "pos": [1, 0],
+            "removals": [
+              { "id": 1, "select": { "kind": "spot", "center": [0.31, 0.12], "radius": 0.004 } },
+              { "id": 2, "select": { "kind": "brush", "strokes": [ { "size": 0.012, "points": [[0.10, 0.84], [0.48, 0.80]] } ] },
+                "method": "heal", "source": { "mode": "offset", "offset": [0.0, -0.02] } },
+              { "id": 3, "select": { "kind": "object", "points": [[0.5, 0.5, true]], "box": [0.4, 0.4, 0.6, 0.6] } } ] } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ] } });
+    let (mut s, _) = DevelopSettings::from_value(doc, &r.core.looks.effective_default())
+        .expect("a graph with the node");
+    s.nodes.extra.clear();
+    r.set(source, s.clone());
+    let kept = s.nodes.removal(2).expect("the node").removals.clone();
+    assert_eq!(kept.len(), 3);
+    // The preset holds the node and no removal.
+    r.save("Dust", &[PresetGroup::Nodes], source);
+    let out = tempfile::tempdir().expect("a folder");
+    let dest = out.path().join("Dust.ympreset");
+    r.core.preset_export("Dust", &dest).expect("exported");
+    let file: Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).expect("file")).expect("json");
+    let items = file["settings"]["nodes"]["items"]
+        .as_array()
+        .expect("items");
+    let node = items
+        .iter()
+        .find(|i| i["kind"] == "removal")
+        .expect("the node is in the preset");
+    assert_eq!(node["name"], json!("Dust"));
+    assert_eq!(node["removals"], json!([]), "no removal in a preset");
+    let text = serde_json::to_string(&file).unwrap();
+    for word in ["0.31", "0.84", "field", "inpaint", "hole_map"] {
+        assert!(!text.contains(word), "the preset holds no {word}");
+    }
+    // A photo with its own removals at the same place keeps them.
+    let mut own = s.clone();
+    own.nodes.removals.get_mut(&2).unwrap().removals.truncate(1);
+    own.nodes.removals.get_mut(&2).unwrap().name = "Mine".to_owned();
+    r.set(same, own.clone());
+    r.apply("Dust", &[same]);
+    let after = r.settings(same);
+    let node = after.nodes.removal(2).expect("the node stays");
+    assert_eq!(
+        node.removals,
+        own.nodes.removal(2).unwrap().removals,
+        "its own removals stay"
+    );
+    assert_eq!(
+        node.name, "Dust",
+        "the node's other fields are the preset's"
+    );
+    // A photo with another node elsewhere: the preset's nodes replace it.
+    let mut elsewhere = DevelopSettings::with_look(r.core.looks.effective_default());
+    elsewhere.nodes.extra.insert(9, CorrectorNode::default());
+    r.set(other, elsewhere);
+    r.apply("Dust", &[other]);
+    let after = r.settings(other);
+    assert!(
+        after.nodes.extra.is_empty(),
+        "the preset's nodes replace the photo's own"
+    );
+    assert!(
+        after
+            .nodes
+            .removal(2)
+            .expect("the node arrived")
+            .removals
+            .is_empty()
+    );
+    // Copy settings and Paste keep spots and strokes and empty the Object click.
+    let copied = SettingsPatch::copied_from(&r.resolved(source));
+    let mut pasted = DevelopSettings::with_look(r.core.looks.effective_default());
+    pasted
+        .apply_patch(&copied.pasted_onto(&pasted.clone()), None)
+        .expect("pasted");
+    let got = &pasted.nodes.removal(2).expect("the node").removals;
+    assert_eq!(got.len(), 3);
+    assert_eq!(got[0], kept[0], "the spot");
+    assert_eq!(got[1], kept[1], "the stroke");
+    assert_eq!(
+        got[2],
+        kept[2].emptied(),
+        "the Object removal arrives empty"
+    );
+}
+
 /// S-19: a Face Refinement node's Teeth Desaturation and Gamma travel with the Nodes group, per face.
 #[test]
 fn a_face_refinement_nodes_teeth_controls_travel_with_the_nodes_group() {
