@@ -374,8 +374,8 @@ UNDISCLOSED.
 
 17. Big-LaMa weights (data/models/inpaint/)
     The Object Removal node's Fill method writes the content of a hole with
-    Big-LaMa (the "big-lama" generator of LaMa): Copyright 2021 Samsung
-    Research. Source: https://github.com/advimman/lama (R. Suvorov,
+    Big-LaMa (the "big-lama" generator of LaMa): Copyright 2021
+    Samsung Research. Source: https://github.com/advimman/lama (R. Suvorov,
     E. Logacheva, A. Mashikhin, A. Remizova, A. Ashukha, A. Silvestrov,
     N. Kong, H. Goka, K. Park and V. Lempitsky, "Resolution-robust Large Mask
     Inpainting with Fourier Convolutions", WACV 2022, arXiv:2109.07161). The

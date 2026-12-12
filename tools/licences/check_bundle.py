@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that the app bundle carries the licence texts its notices promise (the part of THIRD-PARTY.md that no generator can do).
 
-    python3 tools/licences/check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [REPO]
+    python3 tools/licences/check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [--require-inpaint] [REPO]
 
 * ``src-tauri/tauri.conf.json`` ``bundle.resources`` lists ``NOTICE``, ``LICENSE`` and the generated ``THIRD-PARTY.md``
   (tools/licences/generate.py; the file is written by ``release.yml`` and by the CI job ``licences``).
@@ -34,6 +34,10 @@
   ``SHA256SUMS`` line (a real hash from the start: the conversion is deterministic), and in ``NOTICE`` item 16. The weights file is required
   only with ``--require-normal``, which ``build.yml`` and ``release.yml`` pass once the release ``models-moge-2-vits-normal-1`` exists (the
   ``normal`` job of ``models.yml`` has run); a build without the flag has no surface model and says so.
+* The Big-LaMa weights (``data/models/inpaint/``, OR-10 and OR-11, ``docs/37`` section 3.6, ``docs/07``, ``docs/14``; Samsung Research, Apache-2.0): the
+  model card with the Apache-2.0 terms and the link to the authors' repository, a ``.gitignore`` for the weights, a ``SHA256SUMS`` line (a real hash
+  from the start: the conversion is deterministic), and in ``NOTICE`` item 17. The weights file is required only with ``--require-inpaint``, which
+  ``build.yml`` and ``release.yml`` pass (the release ``models-big-lama-1`` exists); a build without the flag has no fill model and says so.
 * The fixtures of the Film node's oracle (``crates/ym-film/tests/oracle/``, F-06) are checked like the data folders below: they are
   numbers computed from the CC BY-SA profiles, so they need ``LICENSE``, ``ATTRIBUTION.md`` and ``SHA256SUMS`` too.
 * ``bundle.resources`` carries ``data/film`` and ``NOTICE`` has the items for the spektrafilm profiles (Andrea Volpato, CC BY-SA 4.0,
@@ -61,7 +65,7 @@ REQUIRED_RESOURCES = {
     "LICENSE": "the Apache-2.0 text of Yellowmoon itself",
     "THIRD-PARTY.md": "the licence texts of the Rust crates, JavaScript packages and fonts (NOTICE item 8, About)",
     "data/film": "the film profiles and CIE tables with their CC BY-SA 4.0 licences (docs/24 section 6)",
-    "data/models": "the models, among them the SAM 2.1 small weights that tools/fetch/sam2.sh puts in data/models/sam2/ the depth weights that tools/fetch/depth.sh puts in data/models/depth/, the EoMT small weights that tools/fetch/eomt.sh puts in data/models/eomt/ and the MediaPipe face networks that tools/fetch/mediapipe.sh puts in data/models/mediapipe/ (docs/12)",
+    "data/models": "the models, among them the SAM 2.1 small weights that tools/fetch/sam2.sh puts in data/models/sam2/ the depth weights that tools/fetch/depth.sh puts in data/models/depth/, the EoMT small weights that tools/fetch/eomt.sh puts in data/models/eomt/, the Big-LaMa weights that tools/fetch/inpaint.sh puts in data/models/inpaint/ and the MediaPipe face networks that tools/fetch/mediapipe.sh puts in data/models/mediapipe/ (docs/12)",
 }
 
 #: The SAM 2.1 small weights (N-16): the folder, the file, and the pin a SHA256SUMS line has before the models workflow has run.
@@ -79,6 +83,10 @@ EOMT_WEIGHTS = "eomt_coco_panoptic_small.f16.safetensors"
 #: The MoGe-2 ViT-S normal weights (RL-B1): the folder and the file fetched by tools/fetch/normal.sh.
 NORMAL_DIR = Path("data") / "models" / "normal"
 NORMAL_WEIGHTS = "moge_2_vits_normal.f16.safetensors"
+
+#: The Big-LaMa weights (OR-10, OR-11): the folder and the file fetched by tools/fetch/inpaint.sh.
+INPAINT_DIR = Path("data") / "models" / "inpaint"
+INPAINT_WEIGHTS = "big_lama.f16.safetensors"
 
 #: The MediaPipe face networks (S-08): the folder and the three files fetched by tools/fetch/mediapipe.sh.
 MEDIAPIPE_DIR = Path("data") / "models" / "mediapipe"
@@ -106,6 +114,8 @@ NOTICE_PHRASES = (
     ("github.com/facebookresearch/dinov2", "the link to the DINOv2 backbone of EoMT (Apache-2.0 section 4)"),
     ("Microsoft Corporation", "the copyright holder of the MoGe-2 ViT-S normal weights (MIT), whose notice the licence requires in every copy"),
     ("github.com/microsoft/MoGe", "the link to the MoGe-2 weights' source (NOTICE item 16)"),
+    ("Samsung Research", "the copyright holder of the Big-LaMa weights (Apache-2.0), whose notice the licence requires in every copy"),
+    ("github.com/advimman/lama", "the link to the Big-LaMa weights' source (NOTICE item 17, Apache-2.0 section 4)"),
     ("MediaPipe Authors", "the copyright holder of the MediaPipe face networks (Apache-2.0), whose notice the licence requires in every copy"),
     ("github.com/google-ai-edge/mediapipe", "the link to the MediaPipe networks' source (Apache-2.0 section 4)"),
     ("Andrea Volpato", "the author of the spektrafilm profiles (CC BY-SA 4.0), who must be named in every copy"),
@@ -251,6 +261,11 @@ def normal_problems(root: Path, require_weights: bool) -> list[str]:
     return found
 
 
+def inpaint_problems(root: Path, require_weights: bool) -> list[str]:
+    """The Big-LaMa weights' folder; the same rules as SAM's."""
+    return model_problems(root, INPAINT_DIR, INPAINT_WEIGHTS, "github.com/advimman/lama", "tools/fetch/inpaint.sh", "fill model for Object Removal", require_weights)
+
+
 def mediapipe_problems(root: Path, require_files: bool) -> list[str]:
     """The MediaPipe face networks' folder: what is committed (card, ``.gitignore``, a SHA-256 line per file), and with ``require_files``
     the three fetched files as well. One folder, three files: each is checked like a single model's weights."""
@@ -299,11 +314,12 @@ def problems(
     require_mediapipe: bool = False,
     require_eomt: bool = False,
     require_normal: bool = False,
+    require_inpaint: bool = False,
 ) -> list[str]:
     """Everything that is missing, one sentence each.
 
     With ``depth_pending`` the depth weights are not required even under ``require_weights`` (their pin is still the placeholder).
-    The MediaPipe files are required only with ``require_mediapipe``, the EoMT weights only with ``require_eomt`` and the MoGe-2 weights only with ``require_normal`` (the releases exist).
+    The MediaPipe files are required only with ``require_mediapipe``, the EoMT weights only with ``require_eomt`` the MoGe-2 weights only with ``require_normal`` and the Big-LaMa weights only with ``require_inpaint`` (the releases exist).
     """
     found: list[str] = []
     config = root / "src-tauri" / "tauri.conf.json"
@@ -329,6 +345,7 @@ def problems(
         + depth_problems(root, require_weights and not depth_pending)
         + eomt_problems(root, require_eomt)
         + normal_problems(root, require_normal)
+        + inpaint_problems(root, require_inpaint)
         + mediapipe_problems(root, require_mediapipe)
         + film_problems(root)
     )
@@ -340,13 +357,14 @@ def main(argv: list[str]) -> int:
     require_mediapipe = "--require-mediapipe" in argv
     require_eomt = "--require-eomt" in argv
     require_normal = "--require-normal" in argv
+    require_inpaint = "--require-inpaint" in argv
     paths = [arg for arg in argv if not arg.startswith("--")]
-    unknown = [arg for arg in argv if arg.startswith("--") and arg not in ("--require-weights", "--depth-pending", "--require-mediapipe", "--require-eomt", "--require-normal")]
+    unknown = [arg for arg in argv if arg.startswith("--") and arg not in ("--require-weights", "--depth-pending", "--require-mediapipe", "--require-eomt", "--require-normal", "--require-inpaint")]
     if unknown or (depth_pending and not require_weights):
-        print(f"error: unknown option {unknown[0] if unknown else '--depth-pending without --require-weights'}; usage: check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [REPO]")
+        print(f"error: unknown option {unknown[0] if unknown else '--depth-pending without --require-weights'}; usage: check_bundle.py [--require-weights [--depth-pending]] [--require-mediapipe] [--require-eomt] [--require-normal] [--require-inpaint] [REPO]")
         return 2
     root = Path(paths[0]).resolve() if paths else REPO
-    found = problems(root, require_weights, depth_pending, require_mediapipe, require_eomt, require_normal)
+    found = problems(root, require_weights, depth_pending, require_mediapipe, require_eomt, require_normal, require_inpaint)
     for line in found:
         print(f"error: {line}")
     for line in warnings(root):
@@ -363,7 +381,9 @@ def main(argv: list[str]) -> int:
             weights += "; the EoMT weights are in place and match SHA256SUMS"
         if require_normal:
             weights += "; the MoGe-2 weights are in place and match SHA256SUMS"
-        print(f"bundle check: NOTICE, LICENSE, THIRD-PARTY.md, data/models and data/film are bundled; NOTICE carries the BSD, MIT, Meta, Depth Anything, EoMT, MoGe-2, MediaPipe, spektrafilm and CIE notices; the film data folders match their sums{weights}")
+        if require_inpaint:
+            weights += "; the Big-LaMa weights are in place and match SHA256SUMS"
+        print(f"bundle check: NOTICE, LICENSE, THIRD-PARTY.md, data/models and data/film are bundled; NOTICE carries the BSD, MIT, Meta, Depth Anything, EoMT, MoGe-2, Big-LaMa, MediaPipe, spektrafilm and CIE notices; the film data folders match their sums{weights}")
     return 1 if found else 0
 
 

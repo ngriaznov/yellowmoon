@@ -36,7 +36,7 @@
 //! `training/illum/{features,model}.py` is the reference. The Rust code uses the same formulas in the same order and
 //! agrees with it to 1e-9 on the committed vectors (`tests/illum.rs`); the histograms agree to about 1e-14.
 
-mod fft;
+pub mod fft;
 mod format;
 pub mod histogram;
 
