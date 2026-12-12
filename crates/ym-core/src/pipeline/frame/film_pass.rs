@@ -228,7 +228,11 @@ fn removal_geo(
     let grid = geom
         .grid((plan.out_w, plan.out_h), (frame.w, frame.h))
         .sampler_grid();
-    Ok(RenderGeo::new(grid, (set.frame_px[0], set.frame_px[1]), frame))
+    Ok(RenderGeo::new(
+        grid,
+        (set.frame_px[0], set.frame_px[1]),
+        frame,
+    ))
 }
 
 fn film_error(e: &impl std::fmt::Display) -> RenderError {

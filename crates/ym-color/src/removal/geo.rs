@@ -21,8 +21,8 @@
 //! that overlap compose in the order given, and are carried back as one `(F, W)` pair.
 
 use super::{
-    Base, CELL_BAND, CELL_HOLE, OffsetField, Picture, PieceAnalysis, Render, RemovalMask, Window, reduce,
-    render_piece,
+    Base, CELL_BAND, CELL_HOLE, OffsetField, Picture, PieceAnalysis, RemovalMask, Render, Window,
+    reduce, render_piece,
 };
 
 /// The map between the render's pixels and the analysis's: both place a pixel's centre at its integer coordinates.
@@ -145,12 +145,16 @@ fn try_widen(
     let old = piece.mask.window;
     // The distance to the original `H`, over the box grown by what the widened mask can reach.
     let (x0, y0) = ((old.x - g).max(frame.x), (old.y - g).max(frame.y));
-    let (x1, y1) = ((old.x1() + g).min(frame.x1()), (old.y1() + g).min(frame.y1()));
+    let (x1, y1) = (
+        (old.x1() + g).min(frame.x1()),
+        (old.y1() + g).min(frame.y1()),
+    );
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
     let big = Window::new(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
-    let holes = RemovalMask::from_fn(big, |x, y| u8::from(piece.mask.in_hole(x, y)) * CELL_HOLE).ok()?;
+    let holes =
+        RemovalMask::from_fn(big, |x, y| u8::from(piece.mask.in_hole(x, y)) * CELL_HOLE).ok()?;
     let reach_f = reach as f64;
     let cell_at = |x: i64, y: i64| -> u8 {
         let d = holes

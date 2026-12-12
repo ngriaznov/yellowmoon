@@ -471,12 +471,20 @@ fn an_export_holds_its_analyses_for_its_render_and_frees_them_when_it_ends() {
         .expect("the preflight");
     assert_eq!(r.removal_export_analyses(d.id), 2);
     // The render's own call takes the held set: the same analyses, none made.
-    let again = r.removals_export(&src, &CancelToken::new()).expect("render");
-    assert_eq!(r.removal_export_analyses(d.id), 2, "the render analysed again");
+    let again = r
+        .removals_export(&src, &CancelToken::new())
+        .expect("render");
+    assert_eq!(
+        r.removal_export_analyses(d.id),
+        2,
+        "the render analysed again"
+    );
     assert!(ready(&again, 2, 1) && ready(&again, 2, 2));
     // Other settings are another export: they are made.
     let other = d.source().with_settings(one(vec![spot(1, 0.6, 0.5)]));
-    let _ = r.removals_export(&other, &CancelToken::new()).expect("other");
+    let _ = r
+        .removals_export(&other, &CancelToken::new())
+        .expect("other");
     assert_eq!(r.removal_export_analyses(d.id), 3);
     assert_eq!(
         (r.removal_analyses(d.id), r.removal_workers(d.id)),
@@ -486,7 +494,11 @@ fn an_export_holds_its_analyses_for_its_render_and_frees_them_when_it_ends() {
     // Nothing is kept once the export ends.
     drop(held);
     let _ = r.removals_export(&src, &CancelToken::new()).expect("after");
-    assert_eq!(r.removal_export_analyses(d.id), 5, "the analyses outlived the export");
+    assert_eq!(
+        r.removal_export_analyses(d.id),
+        5,
+        "the analyses outlived the export"
+    );
 }
 
 /// The windows of one pass share the raw group (OR-07c): the pictures are the ones a read of each window by itself gives, bit for bit, and
@@ -498,9 +510,24 @@ fn the_windows_of_a_pass_share_one_raw_group_and_are_the_same_bits() {
     r.navigate(d.id);
     let src = d.source();
     let areas = [
-        ym_color::mask_raster::Area { x: 40, y: 30, w: 120, h: 90 },
-        ym_color::mask_raster::Area { x: 300, y: 200, w: 200, h: 150 },
-        ym_color::mask_raster::Area { x: 0, y: 0, w: 640, h: 420 },
+        ym_color::mask_raster::Area {
+            x: 40,
+            y: 30,
+            w: 120,
+            h: 90,
+        },
+        ym_color::mask_raster::Area {
+            x: 300,
+            y: 200,
+            w: 200,
+            h: 150,
+        },
+        ym_color::mask_raster::Area {
+            x: 0,
+            y: 0,
+            w: 640,
+            h: 420,
+        },
     ];
     let cancel = CancelToken::new();
     let shared = r

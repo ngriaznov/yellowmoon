@@ -92,8 +92,8 @@ pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
 pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use removal::{
-    AnalysedPiece, HOLE_RING_POINTS, HeldRemovals, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
-    RemovalView,
+    AnalysedPiece, HOLE_RING_POINTS, HeldRemovals, RemovalAnalysis, RemovalKey, RemovalSet,
+    RemovalStatus, RemovalView,
 };
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;
@@ -2313,7 +2313,8 @@ impl Job<'_> {
 
     /// Gives the pass the frame and the chain this request made, and counts the chains it made.
     pub(crate) fn share_with_pass(&self, pass: &PassGroup) {
-        pass.builds.fetch_add(self.runs.full_chains, Ordering::Relaxed);
+        pass.builds
+            .fetch_add(self.runs.full_chains, Ordering::Relaxed);
         *lock(&pass.held) = Some(PassHeld {
             frame: self.frame.clone(),
             full: self.transient_full.clone(),

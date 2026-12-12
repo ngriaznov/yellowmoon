@@ -843,11 +843,12 @@ fn area_codes(img: &FullImage, cw: usize, ch: usize) -> Vec<f64> {
 
 fn srgb_code(v: f64) -> f64 {
     let v = v.clamp(0.0, 1.0);
-    255.0 * if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
+    255.0
+        * if v <= 0.003_130_8 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
 }
 
 /// What a reduced view of a photo with one removal measures (`docs/37` section 15, OR-07c): in 8-bit codes (green).
@@ -882,10 +883,19 @@ fn measure_reduced(
         fit_cell(clean, rc, cw as f64, ch as f64),
         fit_cell(with, r, cw as f64, ch as f64),
     );
-    let (rc_codes, rw_codes) = (area_codes(full_clean, cw, ch), area_codes(full_with, cw, ch));
+    let (rc_codes, rw_codes) = (
+        area_codes(full_clean, cw, ch),
+        area_codes(full_with, cw, ch),
+    );
     let (sx, sy) = (cw as f64 / f64::from(W), ch as f64 / f64::from(H));
-    let (x0, x1) = ((region_px.0 as f64 * sx).floor() as i64, (region_px.2 as f64 * sx).ceil() as i64);
-    let (y0, y1) = ((region_px.1 as f64 * sy).floor() as i64, (region_px.3 as f64 * sy).ceil() as i64);
+    let (x0, x1) = (
+        (region_px.0 as f64 * sx).floor() as i64,
+        (region_px.2 as f64 * sx).ceil() as i64,
+    );
+    let (y0, y1) = (
+        (region_px.1 as f64 * sy).floor() as i64,
+        (region_px.3 as f64 * sy).ceil() as i64,
+    );
     let g = |v: &[u8], i: usize| f64::from(v[i * 4 + 1]);
     let mut out = Reduced {
         view_vs_clean: 0.0,
@@ -902,8 +912,9 @@ fn measure_reduced(
             if inside {
                 out.view_vs_clean = out.view_vs_clean.max((g(&vw, i) - g(&vc, i)).abs());
                 out.view_vs_export = out.view_vs_export.max((g(&vw, i) - rw_codes[i]).abs());
-                out.clean_view_vs_export =
-                    out.clean_view_vs_export.max((g(&vc, i) - rc_codes[i]).abs());
+                out.clean_view_vs_export = out
+                    .clean_view_vs_export
+                    .max((g(&vc, i) - rc_codes[i]).abs());
             } else if !near {
                 out.outside = out.outside.max((g(&vw, i) - g(&vp, i)).abs());
             }
@@ -915,8 +926,7 @@ fn measure_reduced(
         .map(|(x, y)| g(&vc, y * cw + x))
         .collect();
     let mean = patch.iter().sum::<f64>() / patch.len() as f64;
-    out.noise =
-        (patch.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / patch.len() as f64).sqrt();
+    out.noise = (patch.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / patch.len() as f64).sqrt();
     out
 }
 
@@ -938,7 +948,10 @@ const REDUCED_CELLS: [(usize, usize); 3] = [(400, 270), (200, 135), (240, 162)];
 ///
 /// At this photo's ground level one 8-bit code is 0.0022 LogC4 codes (0.034 stop: the display curve moves 30 codes a stop there, a stop
 /// being 0.0648 of a LogC4 code), so 3 sigmas + 1 code is about 0.008 LogC4 codes.
-fn reduced_views_have_the_mark_gone(method: &str, analyser: Option<Arc<ym_core::pipeline::RemovalAnalyser>>) {
+fn reduced_views_have_the_mark_gone(
+    method: &str,
+    analyser: Option<Arc<ym_core::pipeline::RemovalAnalyser>>,
+) {
     let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
     let clean_d = photo_with(|_| {});
     let (plain, clean) = (d.source(), clean_d.source());
@@ -969,7 +982,17 @@ fn reduced_views_have_the_mark_gone(method: &str, analyser: Option<Arc<ym_core::
         let k = f64::from(W) / cw as f64;
         let grow = (3.0 * k).ceil() as i64 + 2;
         let region = (m.x - grow, m.y - grow, m.x1() + grow, m.y1() + grow);
-        let x = measure_reduced(&plain, &clean, &with, &r, &rc, &full_clean, &full_with, (cw, ch), region);
+        let x = measure_reduced(
+            &plain,
+            &clean,
+            &with,
+            &r,
+            &rc,
+            &full_clean,
+            &full_with,
+            (cw, ch),
+            region,
+        );
         println!(
             "{method} {cw}x{ch}: vs clean {:.1} (noise {:.2}); vs export {:.1} (clean vs export {:.1}); outside {:.1}",
             x.view_vs_clean, x.noise, x.view_vs_export, x.clean_view_vs_export, x.outside
@@ -989,7 +1012,10 @@ fn reduced_views_have_the_mark_gone(method: &str, analyser: Option<Arc<ym_core::
             x.view_vs_export,
             x.clean_view_vs_export
         );
-        assert_eq!(x.outside, 0.0, "{method} {cw}x{ch}: pixels outside the region changed");
+        assert_eq!(
+            x.outside, 0.0,
+            "{method} {cw}x{ch}: pixels outside the region changed"
+        );
     }
 }
 
@@ -1003,7 +1029,10 @@ fn a_reduced_view_has_a_healed_mark_gone_and_equal_to_the_reduced_export() {
 #[test]
 fn a_reduced_view_has_a_filled_mark_gone_and_equal_to_the_reduced_export() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    if !data.join("models/inpaint/big_lama.f16.safetensors").exists() {
+    if !data
+        .join("models/inpaint/big_lama.f16.safetensors")
+        .exists()
+    {
         assert!(
             std::env::var_os("YM_REQUIRE_INPAINT").is_none_or(|v| v == "0" || v.is_empty()),
             "no Big-LaMa weights in data/models/inpaint"
@@ -1011,5 +1040,8 @@ fn a_reduced_view_has_a_filled_mark_gone_and_equal_to_the_reduced_export() {
         println!("SKIPPED: no Big-LaMa weights in data/models/inpaint (tools/fetch/inpaint.sh)");
         return;
     }
-    reduced_views_have_the_mark_gone("fill", Some(ym_core::pipeline::RemovalAnalyser::built_in_at(&data)));
+    reduced_views_have_the_mark_gone(
+        "fill",
+        Some(ym_core::pipeline::RemovalAnalyser::built_in_at(&data)),
+    );
 }

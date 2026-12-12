@@ -276,11 +276,14 @@ impl RemovalWork {
                 height: set.frame_px[1],
             });
             let widened: Vec<Option<PieceAnalysis>> = {
-                let others = |x: i64, y: i64| pieces.iter().any(|q| q.original().mask.in_filled(x, y));
+                let others =
+                    |x: i64, y: i64| pieces.iter().any(|q| q.original().mask.in_filled(x, y));
                 pieces
                     .iter()
                     .map(|p| {
-                        let wide_edge = p.edge_px.max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
+                        let wide_edge = p
+                            .edge_px
+                            .max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
                         widen_piece(
                             p.original(),
                             reach,

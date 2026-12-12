@@ -152,10 +152,17 @@ fn a_pass_reads_the_raw_group_once_whatever_the_number_of_removals() {
     let r = Renderer::neutral_only().expect("render thread");
     let src = develop(path);
     r.navigate(src.id);
-    let name = path.file_name().expect("name").to_string_lossy().into_owned();
+    let name = path
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
     for n in [1usize, 3, 10] {
         let with = with_spots(&src, n);
-        let (reads0, groups0) = (r.removal_window_reads(src.id), r.removal_group_reads(src.id));
+        let (reads0, groups0) = (
+            r.removal_window_reads(src.id),
+            r.removal_group_reads(src.id),
+        );
         let t = Instant::now();
         let set = r
             .removals_export(&with, &CancelToken::new())
@@ -170,6 +177,9 @@ fn a_pass_reads_the_raw_group_once_whatever_the_number_of_removals() {
             *len as f64 / 1e6
         );
         assert!(set.views.iter().all(|v| v.analysis.is_some()), "{n}");
-        assert_eq!(groups, 1, "{n} removals made {groups} raw groups in one pass");
+        assert_eq!(
+            groups, 1,
+            "{n} removals made {groups} raw groups in one pass"
+        );
     }
 }
