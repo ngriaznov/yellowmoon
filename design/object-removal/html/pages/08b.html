@@ -1,0 +1,43 @@
+<!doctype html>
+<html class="dark" data-theme="dark" lang="en" style="background: rgb(15, 15, 16); color-scheme: dark; --cell-x: 0px; --cell-y: 75px; --cell-w: 1040px; --cell-h: 693.328125px;"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<meta content="dark" name="color-scheme"/>
+<title>Yellowmoon · Show spots thresholds</title>
+<link href="../../../mixers/html/app.css" rel="stylesheet"/>
+<link href="../../../nodes/html/nv.css" rel="stylesheet"/>
+<link href="../../../mixers/html/mixers.css" rel="stylesheet"/>
+<link href="../../../skin/html/skin.css" rel="stylesheet"/>
+<link href="../../../colour-uniform/html/cc.css" rel="stylesheet"/>
+<link href="../or.css" rel="stylesheet"/>
+</head>
+<body><div class="mx-sheet sk-sheet"><h1 class="mx-sheet__title">Object Removal · Show spots, the Threshold, and what it reads</h1><p class="mx-sheet__sub">Show spots (<code>docs/37</code> §2.6): <code>d = Y − G<sub>σ</sub>(Y)</code>, <code>shown = clamp(0.5 + d / (2T), 0, 1)</code>, σ = 0.006 of the long edge (9 px on this 1500 px picture), <code>T = 0.0065 · 2<sup>(50 − slider)/25</sup></code> codes. The sky has six specks of 3 to 5 px radius that take 0.18 to 0.27 stop (12 to 17 %) off the signal, and a wire 3.2 px wide.</p><section><h2>The photo, and Show spots at three Thresholds (what the app shows)</h2><div class="or-grid4"><figure class="or-tile or-small"><img src="../assets/sky-before.jpg" alt="The photo as the node receives it"><figcaption><b>The photo as the node receives it</b>Six specks and a wire. At this size only the wire can be seen.</figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-spots-25.jpg" alt="Threshold 25 · T = 0.0130 codes (0.20 stop)"><figcaption><b>Threshold 25 · T = 0.0130 codes (0.20 stop)</b>Only the strongest marks leave grey; the clouds' edges are quiet.</figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-spots-50.jpg" alt="Threshold 50 (the default) · T = 0.0065 (0.10 stop)"><figcaption><b>Threshold 50 (the default) · T = 0.0065 (0.10 stop)</b>6 of 6 specks read past 0.75 or below 0.25 grey. The wire is a black line.</figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-spots-75.jpg" alt="Threshold 75 · T = 0.0032 (0.05 stop)"><figcaption><b>Threshold 75 · T = 0.0032 (0.05 stop)</b>Everything fainter shows too: the grain and the cloud texture come up with the dust.</figcaption></figure></div></section><section><h2>After the seven removals</h2><div class="or-grid4"><figure class="or-tile or-small"><img src="../assets/sky-after.jpg" alt="The photo after the node"><figcaption><b>The photo after the node</b>Six specks and the wire are gone; nothing outside the holes and their ramps has changed by a bit.</figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-spots-after.jpg" alt="The same formula on the node's output (not a view the app has)"><figcaption><b>The same formula on the node's output (not a view the app has)</b>0 of 6 specks read as marks. <b>The app's Show spots reads the node's input, so it cannot show this.</b></figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-crop-before.jpg" alt="Crop, before"><figcaption><b>Crop, before</b>The speck at the left of the sky, 3 times.</figcaption></figure><figure class="or-tile or-small"><img src="../assets/sky-crop-after.jpg" alt="Crop, after"><figcaption><b>Crop, after</b>Healed from a patch of sky 20 px to the side; mean error in the hole 0.0128 → 0.0006 codes.</figcaption></figure></div><div class="or-note">The finding for the owner (question 1): after the dust is removed, Show spots as drawn in the spec still shows it, because it reads the node's <i>input</i>. A person who turns it on to check the work sees every speck they have just removed. Lightroom's Visualize Spots shows the picture as edited. Recommended: read the node's <i>output</i> with the removals on, and let the eye on a row turn one off to see what it did.</div></section></div>
+<script>
+(async function () {
+  try { await document.fonts.ready; await Promise.all(['400','600','700','800'].map(function (w) { return document.fonts.load(w + ' 14px Figtree'); })); } catch (e) {}
+  function seg() {
+    document.querySelectorAll('[data-slot="segmented-control"]').forEach(function (g) {
+      var on = g.querySelector('[data-state="on"]'); if (!on) return;
+      var th = g.querySelector('[data-slot="segmented-control-thumb"]');
+      g.style.setProperty('--indicator-x', on.offsetLeft + 'px'); g.style.setProperty('--indicator-y', on.offsetTop + 'px');
+      g.style.setProperty('--indicator-w', on.offsetWidth + 'px'); g.style.setProperty('--indicator-h', on.offsetHeight + 'px');
+      g.setAttribute('data-indicator-ready', 'true'); g.style.setProperty('--indicator-opacity', '1');
+    });
+    var tl = document.querySelector('[role="tablist"]');
+    if (tl) {
+      var a = tl.querySelector('[aria-selected="true"]'), r = document.createRange(); r.selectNodeContents(a);
+      var rb = r.getBoundingClientRect(), tb = tl.getBoundingClientRect();
+      tl.style.setProperty('--indicator-x', (rb.left - tb.left) + 'px'); tl.style.setProperty('--indicator-w', rb.width + 'px');
+      tl.style.setProperty('--indicator-opacity', '1'); tl.setAttribute('data-indicator-ready', 'true');
+    }
+  }
+  seg();
+  var sc = document.querySelector('.ym-tools__scroll'); if (sc) sc.scrollTop = 0;
+  var m = document.querySelector('[data-menu-anchor]');
+  if (m) { var t = document.querySelector(m.getAttribute('data-menu-anchor')); if (t) { var b = t.getBoundingClientRect(); if (m.hasAttribute('data-menu-match')) m.style.width = b.width + 'px'; var w = m.getBoundingClientRect();
+    if (m.getAttribute('data-menu-side') === 'tip') { m.style.left = (b.left + b.width / 2 - w.width / 2) + 'px'; m.style.top = (b.bottom + 8) + 'px'; }
+    else if (m.getAttribute('data-menu-side') === 'left') { var pl = document.querySelector('.ym-tools').getBoundingClientRect().left; m.style.left = (pl - 12 - w.width) + 'px'; m.style.top = (b.top - 6) + 'px'; }
+    else { var left = Math.min(b.right - w.width, 1440 - w.width - 8); m.style.left = Math.max(8, left) + 'px'; m.style.top = (b.bottom + 6) + 'px'; } } }
+  document.documentElement.setAttribute('data-ready', '1');
+})();
+</script></body></html>

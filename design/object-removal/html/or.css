@@ -1,0 +1,51 @@
+/* Mockup-only additions for design/object-removal/ (OR-03). The rest is the app's CSS (mixers/html/app.css, nodes/html/nv.css, mixers/html/mixers.css, skin/html/skin.css, colour-uniform/html/cc.css). */
+.or-seg { padding: 2px 0 4px; }
+.or-seg [data-slot="segmented-control"], .or-sub [data-slot="segmented-control"] { width: 100% !important; }
+.or-seg [data-slot="segmented-control-item"], .or-sub [data-slot="segmented-control-item"] { flex: 1 1 0 !important; min-width: 0 !important; }
+.or-sub { padding: 8px 0 0; }
+.or-pill { display: contents; }
+.ym-gnode__mask[data-glyph="removal"] { color: var(--glass-label-secondary); }
+
+/* the Removals card: rows are the mask row's, in the node's tab colour */
+.or-row { min-height: 52px; }
+.or-row[data-selected="true"] { box-shadow: inset 0 0 0 2px var(--tab, var(--tab-detail)); }
+.or-glyph { color: var(--tab, var(--tab-detail)) !important; }
+.or-row .nv-maskrow__name { font-size: 14px; }
+.or-row[data-disabled="true"] { opacity: .55; }
+.or-row[data-disabled="true"] .nv-maskrow__name { text-decoration: line-through; text-decoration-thickness: 1px; }
+.or-bad { color: var(--destructive, #ff6b6b) !important; }
+.or-rows { gap: 6px; }
+
+/* the Selected removal card */
+.or-source { display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; }
+.or-source__lab { font-size: 13px; font-weight: 600; width: 50px; flex: none; }
+.or-source__val { font-size: 13px; color: var(--glass-label-secondary); flex: 1; min-width: 0; white-space: nowrap; }
+.or-err { background: color-mix(in oklch, var(--destructive, #ff6b6b) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--destructive, #ff6b6b) 40%, transparent); }
+.or-err svg { color: var(--destructive, #ff6b6b); }
+.or-err p { color: var(--glass-label); }
+.or-line { color: var(--glass-label); }
+
+/* the View card */
+.or-views { display: flex; gap: 8px; padding: 2px 0 8px; }
+.or-view-on { color: var(--tab-look, #ffc20e); background: color-mix(in oklch, var(--tab-look, #ffc20e) 20%, transparent); }
+
+/* sheets */
+.or-grid3 { display: grid; grid-template-columns: repeat(3, 440px); gap: 22px; }
+.or-grid4 { display: grid; grid-template-columns: repeat(4, 322px); gap: 22px; }
+.or-tile { margin: 0; }
+.or-tile img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--rim), 0 2px 10px rgba(0,0,0,.35); }
+.or-small img { aspect-ratio: 3 / 2; object-fit: cover; }
+.or-tile figcaption { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--glass-label-secondary); }
+.or-tile figcaption b { display: block; color: var(--glass-label); font-size: 14px; margin-bottom: 2px; }
+.or-note { margin-top: 16px; padding: 14px 16px; border-radius: 14px; background: color-mix(in oklch, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--rim); font-size: 13px; line-height: 1.5; color: var(--glass-label-secondary); max-width: 1340px; }
+.or-note b { color: var(--glass-label); }
+.or-note table { border-collapse: collapse; margin: 8px 0; }
+.or-note td, .or-note th { text-align: left; padding: 3px 24px 3px 0; font-weight: 400; }
+.or-note th { color: var(--glass-label); font-weight: 700; }
+.or-note td.n { font-variant-numeric: tabular-nums; color: var(--glass-label); }
+.or-glyphs { display: flex; gap: 26px; flex-wrap: wrap; }
+.or-glyphs figure { margin: 0; width: 210px; }
+.or-glyphs figcaption { margin-top: 6px; font-size: 13px; font-weight: 700; }
+.or-glyphs figcaption small { display: block; font-weight: 400; color: var(--glass-label-secondary); }
+.or-glyphbox { width: 120px; height: 100px; border-radius: 14px; display: grid; place-items: center; color: var(--glass-label); background: color-mix(in oklch, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--rim); }
+code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
