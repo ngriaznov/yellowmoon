@@ -19,6 +19,7 @@ use super::graph::{
 use super::masks::{BrushMask, BrushStroke, MasksPatch};
 use super::mixers::{BlendMode, MixerNode};
 use super::relight::{LightType, RelightNode};
+use super::removal::{RemovalNode, RemovalsPatch};
 use super::uniform::{ColorUniformNode, TargetValue};
 use super::{
     AutoOr, AutoSeeds, ColorBalancePatch, ColorWarp, ContrastSetting, Crop, CurvesPatch,
@@ -845,6 +846,11 @@ pub struct NodePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<LightPatch>,
 
+    // An Object Removal node (`docs/37` section 6.3); `name` and `bypass` above are its too.
+    /// The removals to change: a list patch (add, change by id, remove, reorder, or the whole list).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removals: Option<RemovalsPatch>,
+
     // A Layer (`docs/25` section 2.1); `name` and `bypass` above are the four mixer kinds' too.
     /// New blend mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -949,7 +955,8 @@ impl NodePatch {
             strength => "strength", same_for_all => "same_for_all", all => "all", faces => "faces",
             protect => "protect", target => "target", compress => "compress", mode => "mode",
             opacity => "opacity", blur_type => "type", soft => "soft", motion => "motion",
-            zoom => "zoom", respect_mask_edges => "respect_mask_edges", light => "light", note => "note",
+            zoom => "zoom", respect_mask_edges => "respect_mask_edges", light => "light",
+            removals => "removals", note => "note",
             summary => "summary", graph => "graph",
         );
         v
@@ -996,6 +1003,7 @@ impl NodePatch {
             SettingsField::Zoom => self.zoom.is_some(),
             SettingsField::RespectMaskEdges => self.respect_mask_edges.is_some(),
             SettingsField::Light => self.light.is_some(),
+            SettingsField::Removals => self.removals.is_some(),
             SettingsField::Mode => self.mode.is_some(),
             SettingsField::Opacity => self.opacity.is_some(),
             SettingsField::Note => self.note.is_some(),
@@ -1089,6 +1097,9 @@ impl NodePatch {
         if p.light.as_ref().is_some_and(LightPatch::is_empty) {
             p.light = None;
         }
+        if p.removals.as_ref().is_some_and(RemovalsPatch::is_empty) {
+            p.removals = None;
+        }
         if p.graph.as_ref().is_some_and(|g| g.is_empty()) {
             p.graph = None;
         }
@@ -1146,6 +1157,12 @@ impl NodePatch {
             summary,
             graph,
         );
+        if let Some(r) = other.removals {
+            match &mut self.removals {
+                Some(mine) => mine.absorb(r),
+                None => self.removals = Some(r),
+            }
+        }
         if let Some(l) = other.light {
             match &mut self.light {
                 Some(mine) => mine.absorb(l),
@@ -1547,6 +1564,38 @@ impl NodePatch {
         for f in SettingsField::ALL {
             if f.belongs_to(NodeKind::Relight)
                 && let Some(one) = Self::of_relight_field(n, f)
+            {
+                p.absorb(one);
+            }
+        }
+        p
+    }
+
+    /// The patch that carries one field of an Object Removal node. `removals` is the whole list (`set`).
+    fn of_removal_field(n: &RemovalNode, field: SettingsField) -> Option<Self> {
+        let mut p = Self::default();
+        match field {
+            SettingsField::Name => p.name = Some(n.name.clone()),
+            SettingsField::Bypass => p.bypass = Some(n.bypass),
+            SettingsField::Pos => p.pos = Some(n.pos),
+            SettingsField::Note => p.note = Some(n.note.clone()),
+            SettingsField::Removals => p.removals = Some(RemovalsPatch::whole(&n.removals)),
+            _ => return None,
+        }
+        Some(p)
+    }
+
+    /// A patch that holds every field of an Object Removal node, with its `kind`, so that it adds the node when the photo does
+    /// not have it.
+    #[must_use]
+    pub fn whole_removal(n: &RemovalNode) -> Self {
+        let mut p = Self {
+            kind: Some(NodeKind::Removal),
+            ..Self::default()
+        };
+        for f in SettingsField::ALL {
+            if f.belongs_to(NodeKind::Removal)
+                && let Some(one) = Self::of_removal_field(n, f)
             {
                 p.absorb(one);
             }
@@ -2073,6 +2122,22 @@ impl NodePatch {
         Ok(())
     }
 
+    fn apply_removal(&self, next: &mut RemovalNode) -> Result<(), SettingsError> {
+        if let Some(v) = &self.name {
+            next.name.clone_from(v);
+        }
+        if let Some(v) = self.bypass {
+            next.bypass = v;
+        }
+        if let Some(r) = &self.removals {
+            if let Some(id) = r.unknown_id(&next.removals) {
+                return Err(GraphError::PatchUnknownRemoval(id).into());
+            }
+            r.apply_to(&mut next.removals);
+        }
+        Ok(())
+    }
+
     fn apply_agent_grade(&self, next: &mut AgentGradeNode) -> Result<(), SettingsError> {
         if let Some(v) = &self.name {
             next.name.clone_from(v);
@@ -2318,6 +2383,18 @@ impl DevelopSettings {
                     SettingsField::Masks => a.masks == b.masks,
                     SettingsField::Light => light_same(&a.light, &b.light),
                     _ => graded_same(&a.trim, &a.grade, &b.trim, &b.grade, field),
+                }
+            }
+            NodeId::Corrector(n) if a.removals.contains_key(&n) || b.removals.contains_key(&n) => {
+                let (Some(a), Some(b)) = (a.removal(n), b.removal(n)) else {
+                    return true;
+                };
+                match field {
+                    SettingsField::Name => a.name == b.name,
+                    SettingsField::Bypass => a.bypass == b.bypass,
+                    SettingsField::Pos => a.pos == b.pos,
+                    SettingsField::Removals => a.removals == b.removals,
+                    _ => true,
                 }
             }
             NodeId::Corrector(n) if a.uniforms.contains_key(&n) || b.uniforms.contains_key(&n) => {
@@ -2612,6 +2689,7 @@ impl NodeGraph {
             .or_else(|| self.uniforms.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.blurs.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.relights.get(&id).map(|n| n.note.as_str()))
+            .or_else(|| self.removals.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.agent_grades.get(&id).map(|n| n.note.as_str()))
             .or_else(|| self.mixers.get(&id).map(MixerNode::note))
     }
@@ -2636,6 +2714,9 @@ impl NodeGraph {
         if self.relights.contains_key(&id) {
             return self.relights.get_mut(&id).map(|n| &mut n.note);
         }
+        if self.removals.contains_key(&id) {
+            return self.removals.get_mut(&id).map(|n| &mut n.note);
+        }
         if self.agent_grades.contains_key(&id) {
             return self.agent_grades.get_mut(&id).map(|n| &mut n.note);
         }
@@ -2651,6 +2732,7 @@ impl NodeGraph {
             | self.uniforms.remove(&id).is_some()
             | self.blurs.remove(&id).is_some()
             | self.relights.remove(&id).is_some()
+            | self.removals.remove(&id).is_some()
             | self.agent_grades.remove(&id).is_some()
             | self.mixers.remove(&id).is_some()
     }
@@ -2691,6 +2773,14 @@ impl NodeGraph {
                 RelightNode {
                     pos,
                     ..RelightNode::default()
+                },
+            );
+        } else if kind == NodeKind::Removal {
+            self.removals.insert(
+                id,
+                RemovalNode {
+                    pos,
+                    ..RemovalNode::default()
                 },
             );
         } else if kind == NodeKind::AgentGrade {
@@ -2751,6 +2841,11 @@ impl NodeGraph {
             np.apply_relight(r, id)?;
             if let Some(p) = np.pos {
                 r.pos = p;
+            }
+        } else if let Some(f) = self.removal_mut(id) {
+            np.apply_removal(f)?;
+            if let Some(p) = np.pos {
+                f.pos = p;
             }
         } else if let Some(f) = self.agent_grade_mut(id) {
             np.apply_agent_grade(f)?;
@@ -2859,6 +2954,9 @@ impl NodeGraph {
                 for row in &mut m.items {
                     *row = row.emptied();
                 }
+            }
+            if let Some(r) = self.removals.get_mut(&id) {
+                *r = r.emptied_for_copy();
             }
         }
     }
@@ -3046,6 +3144,7 @@ impl SettingsPatch {
                 }
                 NodeKind::Blur => inner.blur(id).map(NodePatch::whole_blur),
                 NodeKind::Relight => inner.relight(id).map(NodePatch::whole_relight),
+                NodeKind::Removal => inner.removal(id).map(NodePatch::whole_removal),
                 NodeKind::AgentGrade => inner.agent_grade(id).map(NodePatch::whole_agent_grade),
                 NodeKind::Parallel | NodeKind::Layer | NodeKind::Splitter | NodeKind::Combiner => {
                     inner.mixer(id).map(NodePatch::whole_mixer)
@@ -3128,6 +3227,10 @@ impl SettingsPatch {
                     .nodes
                     .relight(n)
                     .and_then(|f| NodePatch::of_relight_field(f, *field)),
+                NodeId::Corrector(n) if from.nodes.removals.contains_key(&n) => from
+                    .nodes
+                    .removal(n)
+                    .and_then(|f| NodePatch::of_removal_field(f, *field)),
                 NodeId::Corrector(n) if from.nodes.films.contains_key(&n) => from
                     .nodes
                     .film(n)
@@ -3171,6 +3274,8 @@ impl SettingsPatch {
                     patch.nodes.insert(id, NodePatch::whole_blur(f));
                 } else if let Some(f) = to.nodes.relight(n) {
                     patch.nodes.insert(id, NodePatch::whole_relight(f));
+                } else if let Some(f) = to.nodes.removal(n) {
+                    patch.nodes.insert(id, NodePatch::whole_removal(f));
                 } else if let Some(f) = to.nodes.agent_grade(n) {
                     patch.nodes.insert(id, NodePatch::whole_agent_grade(f));
                 } else if let Some(m) = to.nodes.mixer(n) {
@@ -3344,6 +3449,14 @@ impl SettingsPatch {
                 .nodes
                 .insert(NodeId::Corrector(*id), NodePatch::whole_relight(&f));
         }
+        for (id, f) in &g.removals {
+            // The removals travel whole (sensor dust sits at the same place in every frame of a shoot); the clicks of an Object
+            // removal stay behind (`docs/37` section 6.3).
+            patch.nodes.insert(
+                NodeId::Corrector(*id),
+                NodePatch::whole_removal(&f.emptied_for_copy()),
+            );
+        }
         for (id, f) in &g.agent_grades {
             // A container travels whole; the clicks of its Object rows stay behind like any other node's.
             let mut f = f.clone();
@@ -3411,6 +3524,9 @@ fn defaults_for(node: NodeId, default_look: &LookId, kind: NodeKind) -> DevelopS
             }
             NodeKind::Relight => {
                 d.nodes.relights.insert(n, RelightNode::default());
+            }
+            NodeKind::Removal => {
+                d.nodes.removals.insert(n, RemovalNode::default());
             }
             NodeKind::AgentGrade => {
                 d.nodes.agent_grades.insert(n, AgentGradeNode::default());

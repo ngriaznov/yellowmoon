@@ -1219,7 +1219,8 @@ pub fn plan_graph(g: &NodeGraph) -> PlanGraph {
                 | NodeKind::FaceRefinement
                 | NodeKind::ColorUniform
                 | NodeKind::Blur
-                | NodeKind::Relight => {}
+                | NodeKind::Relight
+                | NodeKind::Removal => {}
                 NodeKind::Parallel
                 | NodeKind::Layer
                 | NodeKind::Splitter
@@ -1267,6 +1268,7 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
             Some(NodeKind::ColorUniform) => g.color_uniform(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::Blur) => g.blur(n).is_some_and(|f| !f.bypass),
             Some(NodeKind::Relight) => g.relight(n).is_some_and(|f| !f.bypass),
+            Some(NodeKind::Removal) => g.removal(n).is_some_and(|f| !f.bypass),
             _ => false,
         },
         PictureSource::Input | PictureSource::Split(..) => false,
@@ -1288,6 +1290,7 @@ pub fn plan_joins(g: &NodeGraph) -> Vec<PlanJoin> {
                 | NodeKind::ColorUniform
                 | NodeKind::Blur
                 | NodeKind::Relight
+                | NodeKind::Removal
                 | NodeKind::Input
                 | NodeKind::Output
                 | NodeKind::AgentGrade => {
@@ -1525,6 +1528,32 @@ fn node_set(
                 if live {
                     relights.push((id, r));
                 }
+            }
+            Some(NodeKind::Removal) => {
+                if s.nodes.removal(id).is_none() {
+                    continue;
+                }
+                // Until the apply maths lands (OR-07, `docs/37` section 7) the node is the identity: the corrector machinery runs
+                // it bypassed, so its picture is its input's, and its key output is 0, the union of no holes (`docs/37` section
+                // 5). A node has no Mask tab, so the key it takes in is the only mask it has: with none linked, an inverted
+                // empty mask is 0.
+                let keyed = s
+                    .nodes
+                    .links
+                    .iter()
+                    .any(|l| l.to.node == NodeId::Corrector(id) && l.to.port == Port::Key);
+                others.insert(
+                    id,
+                    NodeParams {
+                        bypass: true,
+                        masks: NodeMasks {
+                            rows: Vec::new(),
+                            invert: !keyed,
+                            intersect: false,
+                        },
+                        ..NodeParams::default()
+                    },
+                );
             }
             Some(NodeKind::Blur) => {
                 let Some(b) = s.nodes.blur(id) else {
@@ -1868,6 +1897,10 @@ fn nodes_key(
             {
                 let _ = write!(k, "show{show:?};");
             }
+        } else if let Some(r) = s.nodes.removal(id) {
+            // An Object Removal node, by everything that makes its picture (not its name, place or note): Bypass and the removals
+            // as the node holds them, the eyes included (`Debug` of a number is exact). The picture is the input's until OR-07.
+            let _ = write!(k, "removal{id}:{}:{:?};", r.bypass, r.removals);
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a
             // type's values are kept when another is chosen, but only the chosen type's make the picture; the key still
