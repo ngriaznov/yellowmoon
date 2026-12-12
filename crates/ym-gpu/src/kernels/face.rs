@@ -18,7 +18,7 @@
 //!
 //! The box filter is separable and slides a sum that restarts at every 64th output; the CPU's is the same filter in f64.
 //! Sizes: the largest buffer is the layer scratch, up to twenty planes of the (half-resolution) padded region; a region that
-//! passes the device's binding is refused with a [`GpuError::InvalidInput`] that names the region and the limit ([`check_layer_scratch`]) and
+//! passes the device's binding is refused with a [`GpuError::InvalidInput`] that names the region and the limit (`check_layer_scratch`) and
 //! the photo is made on the CPU, with that sentence as the note.
 
 use std::sync::Arc;
@@ -703,7 +703,7 @@ pub(crate) fn check_layer_scratch(
 ///
 /// [`GpuError::InvalidInput`] for a region `src` does not cover or a protection plane that does not cover the region;
 /// [`GpuError::InvalidInput`] naming the region and the limit when the layer scratch passes the device's binding
-/// ([`check_layer_scratch`]); the pool's and the passes' errors.
+/// (`check_layer_scratch`); the pool's and the passes' errors.
 pub fn retouch_region(
     ctx: &GpuContext,
     passes: &mut PassList<'_>,
