@@ -829,6 +829,33 @@ pub(crate) struct RemovalSlot {
     window_reads: AtomicU64,
     /// How many analyses exports made (they keep none).
     export_analyses: AtomicU64,
+    /// The analyses the exports in flight hold, one entry for each (OR-07c): the preflight's set, handed to the render of the same
+    /// export, and dropped when it ends ([`HeldRemovals`]).
+    held: Mutex<Vec<HeldExport>>,
+    /// The next token of a held export.
+    held_tokens: AtomicU64,
+}
+
+/// What one export in flight holds: the analyses its preflight made, for the settings it will render.
+struct HeldExport {
+    token: u64,
+    signature: String,
+    set: RemovalSet,
+}
+
+/// The analyses of an export, held for the length of the export (`docs/37` section 15, OR-07c): the check before the render makes
+/// them once and the render takes them from here instead of making them again. Dropping it frees them; nothing is kept after the
+/// export, on disk or in memory. See [`Renderer::hold_export_removals`].
+#[must_use = "the analyses are held until this is dropped"]
+pub struct HeldRemovals {
+    graph: Arc<PhotoGraph>,
+    token: u64,
+}
+
+impl Drop for HeldRemovals {
+    fn drop(&mut self) {
+        lock(&self.graph.removal.held).retain(|h| h.token != self.token);
+    }
 }
 
 impl RemovalSlot {
@@ -1773,6 +1800,15 @@ impl Renderer {
             return Ok(RemovalSet::default());
         }
         let graph = self.graph(src.id);
+        // The preflight of the same export has made them: the render takes them (OR-07c).
+        let signature = set.signature();
+        if let Some(held) = lock(&graph.removal.held)
+            .iter()
+            .find(|h| h.signature == signature)
+        {
+            cancel_check(cancel)?;
+            return Ok(held.set.clone());
+        }
         let made = self.removal_pass(&graph, src, &set, false, cancel)?;
         let mut views = Vec::with_capacity(made.len());
         for m in made {
@@ -1798,5 +1834,31 @@ impl Renderer {
             return Err(RenderError::Removal(c.export_sentence(id)));
         }
         Ok(out)
+    }
+
+    /// [`Renderer::removals_export`], and the set it makes held until the returned guard is dropped: the render of the same export
+    /// (any call of `removals_export` for the same photo, settings and picture while the guard lives) takes this set instead of
+    /// analysing again, so an export analyses once. The set is the export's own: a viewer's analyses are never used to make it
+    /// (those with the right key are, as before, the same bytes) and nothing outlives the guard.
+    ///
+    /// # Errors
+    /// As [`Renderer::removals_export`].
+    pub fn hold_export_removals(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+    ) -> Result<HeldRemovals, RenderError> {
+        let set = self.removals_export(src, cancel)?;
+        let graph = self.graph(src.id);
+        let token = graph.removal.held_tokens.fetch_add(1, Ordering::Relaxed);
+        if !set.views.is_empty() {
+            let signature = self.removal_wishes(src)?.signature();
+            lock(&graph.removal.held).push(HeldExport {
+                token,
+                signature,
+                set,
+            });
+        }
+        Ok(HeldRemovals { graph, token })
     }
 }

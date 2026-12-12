@@ -20,11 +20,14 @@
 use std::sync::{Arc, Mutex};
 
 use ym_color::mask_raster::Area;
-use ym_color::removal::geo::{self, Geometry, PieceRun, render_bounds};
+use ym_color::removal::geo::{
+    self, Geometry, PieceRun, reduction_reach_px, render_bounds, widen_piece,
+};
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
+use ym_removal::analysis::rim_band_px;
 use ym_removal::heal::{self, THIN_DIFFUSION_RADIUS_PX};
-use ym_removal::holes::ramp_px;
+use ym_removal::holes::{Frame, ramp_px};
 
 use super::RenderError;
 use crate::pipeline::graph::{RemovalAnalysis, RemovalSet};
@@ -156,10 +159,18 @@ struct PieceRef {
     seed: u32,
     /// The piece's `band_px` (the diffusion's margin).
     band_px: f64,
+    /// At a reduced render: the piece with its hole widened by the reach of the reduction's filter ([`widen_piece`], OR-07c).
+    widened: Option<PieceAnalysis>,
 }
 
 impl PieceRef {
     fn piece(&self) -> &PieceAnalysis {
+        self.widened
+            .as_ref()
+            .unwrap_or(&self.analysis.pieces[self.index].analysis)
+    }
+
+    fn original(&self) -> &PieceAnalysis {
         &self.analysis.pieces[self.index].analysis
     }
 
@@ -251,7 +262,39 @@ impl RemovalWork {
                     edge_px: ramp_px(p.band_px, row.edge),
                     seed,
                     band_px: p.band_px,
+                    widened: None,
                 });
+            }
+        }
+        // A reduced render: each render pixel is the mean of a block of the photo, so the picture the node receives holds the mark
+        // blurred past `H`. The hole is widened by the reach of that blur, so the whole of the mark is inside it (OR-07c).
+        let reach = if std::env::var("YM_NO_WIDEN").is_ok() { 0 } else { reduction_reach_px(geo.analysis_per_render()) };
+        if reach > 0 {
+            let frame_w = Window::new(0, 0, set.frame_px[0], set.frame_px[1]);
+            let radius = rim_band_px(Frame {
+                width: set.frame_px[0],
+                height: set.frame_px[1],
+            });
+            let widened: Vec<Option<PieceAnalysis>> = {
+                let others = |x: i64, y: i64| pieces.iter().any(|q| q.original().mask.in_filled(x, y));
+                pieces
+                    .iter()
+                    .map(|p| {
+                        let wide_edge = p.edge_px.max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
+                        widen_piece(
+                            p.original(),
+                            reach,
+                            p.band_px.max(wide_edge),
+                            frame_w,
+                            radius,
+                            &others,
+                        )
+                    })
+                    .collect()
+            };
+            eprintln!("DBG reach {reach} r {} widened {:?}", geo.analysis_per_render(), widened.iter().map(|w| w.as_ref().map(|w| w.mask.window)).collect::<Vec<_>>());
+            for (p, w) in pieces.iter_mut().zip(widened) {
+                p.widened = w;
             }
         }
         // Each piece's boxes in the render's pixels.

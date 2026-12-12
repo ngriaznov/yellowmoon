@@ -92,7 +92,7 @@ pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
 pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use removal::{
-    AnalysedPiece, HOLE_RING_POINTS, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
+    AnalysedPiece, HOLE_RING_POINTS, HeldRemovals, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
     RemovalView,
 };
 pub use scene::{ReferenceScene, SceneKey};

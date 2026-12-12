@@ -798,3 +798,95 @@ fn the_speck_is_healed_under_a_quarter_turn_a_straightened_crop_and_a_reduced_vi
 fn brightest_after(r: &Renderer, src: &PhotoSource) -> f32 {
     brightest(&display(r, src))
 }
+
+// ---- a reduced view ------------------------------------------------------------------------------------------------------
+
+/// The viewer's frame of `src` in a cell of `w` by `h` pixels (the photo fitted in it).
+fn fit_cell(src: &PhotoSource, r: &Renderer, w: f64, h: f64) -> Vec<u8> {
+    let st = ViewportState::new(ViewportRect::cell(w, h, 1.0));
+    r.viewport_frame(
+        src,
+        &st,
+        &FrameOptions {
+            no_cache: true,
+            ..FrameOptions::default()
+        },
+        &CancelToken::new(),
+    )
+    .expect("frame")
+    .rgba
+}
+
+/// The export's display-linear picture reduced to `cw` by `ch` pixels by area (a box filter over the pixels each covers), in 8-bit
+/// codes (not rounded), the green channel.
+fn area_codes(img: &FullImage, cw: usize, ch: usize) -> Vec<f64> {
+    let (sx, sy) = (f64::from(W) / cw as f64, f64::from(H) / ch as f64);
+    let mut out = Vec::with_capacity(cw * ch);
+    for j in 0..ch {
+        for i in 0..cw {
+            let (x0, x1) = (i as f64 * sx, (i + 1) as f64 * sx);
+            let (y0, y1) = (j as f64 * sy, (j + 1) as f64 * sy);
+            let (mut sum, mut wsum) = (0.0, 0.0);
+            for y in y0.floor() as usize..(y1.ceil() as usize).min(H as usize) {
+                let wy = (y1.min(y as f64 + 1.0) - y0.max(y as f64)).max(0.0);
+                for x in x0.floor() as usize..(x1.ceil() as usize).min(W as usize) {
+                    let wx = (x1.min(x as f64 + 1.0) - x0.max(x as f64)).max(0.0);
+                    sum += wx * wy * f64::from(img.rgb[(y * W as usize + x) * 3 + 1]);
+                    wsum += wx * wy;
+                }
+            }
+            out.push(srgb_code(sum / wsum));
+        }
+    }
+    out
+}
+
+fn srgb_code(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    255.0 * if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[test]
+fn probe_reduced_views() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let clean_d = photo_with(|_| {});
+    let plain = d.source();
+    let clean = clean_d.source();
+    let r1 = renderer(1);
+    r1.navigate(d.id);
+    let rc1 = renderer(1);
+    rc1.navigate(clean_d.id);
+    let with = with_removals(&plain, vec![spot_at(1, 400, 270)]);
+    settle_removals(&r1, &with);
+    let (full_clean, full_with) = (display(&rc1, &clean), display(&r1, &with));
+    for (cw, ch) in [(400usize, 270usize), (200, 135), (240, 162)] {
+        let (vc, vw) = (
+            fit_cell(&clean, &rc1, cw as f64, ch as f64),
+            fit_cell(&with, &r1, cw as f64, ch as f64),
+        );
+        let (rc, rw) = (area_codes(&full_clean, cw, ch), area_codes(&full_with, cw, ch));
+        let (cx, cy) = (400 * cw / W as usize, 270 * ch / H as usize);
+        let (mut w_view, mut w_ref, mut w_base) = (0.0f64, 0.0f64, 0.0f64);
+        let mut line = String::new();
+        for y in cy.saturating_sub(10)..(cy + 11).min(ch) {
+            for x in cx.saturating_sub(10)..(cx + 11).min(cw) {
+                let i = y * cw + x;
+                let g = |v: &Vec<u8>| f64::from(v[i * 4 + 1]);
+                w_view = w_view.max((g(&vw) - g(&vc)).abs());
+                w_ref = w_ref.max((rw[i] - rc[i]).abs());
+                w_base = w_base.max((g(&vc) - rc[i]).abs());
+                if y == cy {
+                    line += &format!("{:.0}/{:.1} ", g(&vw) - g(&vc), rw[i] - rc[i]);
+                }
+            }
+        }
+        let top = |p: &[u8]| p.chunks(4).map(|c| c[1]).max().unwrap_or(0);
+        let vp = fit_cell(&plain, &r1, cw as f64, ch as f64);
+        println!("tops plain {} with {} clean {}", top(&vp), top(&vw), top(&vc));
+        println!("cell {cw}x{ch}: view-with vs view-clean {w_view:.1}; export-with vs export-clean reduced {w_ref:.1}; clean view vs clean reduced {w_base:.1}\n  row: {line}");
+    }
+}
