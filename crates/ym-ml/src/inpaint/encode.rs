@@ -11,8 +11,8 @@
 //! decode, `x = y / (s (1 - y))`, the Rec.709 to AWG4 matrix and the LogC4 encode. The model's output `C` goes back to the
 //! Input's LogC4 codes through `E⁻¹`.
 //!
-//! The scale `s` puts scene-linear 0.18 (middle grey, which LogC4 puts at code 0.2784) at the sRGB code 0.4599, close to
-//! the 0.46 of an ordinary photograph's middle grey.
+//! The scale `s` = 1 / 0.82 keeps scene-linear 0.18 (middle grey, which LogC4 puts at code 0.2784) at 0.18 through the
+//! Reinhard curve, so it lands at the sRGB code 0.4614, the 0.46 of an ordinary photograph's middle grey.
 //!
 //! The constants of LogC4 and of the AWG4 and Rec.709 primaries are `ym-color`'s; nothing is typed again here. The per-pixel
 //! functions work in `f64` and the image functions round their results to `f32` (the network's precision).
@@ -33,8 +33,10 @@ use ym_color::encode::{srgb_decode, srgb_encode};
 use ym_color::gamut::{LinearAwg4, LinearRec709, matrices};
 use ym_color::logc::LogC4;
 
-/// The scale `s` of the Reinhard curve `s x / (1 + s x)`: middle grey 0.18 gives `y = 0.1788` and the sRGB code 0.4599.
-pub const REINHARD_SCALE: f64 = 1.21;
+/// The scale `s` of the Reinhard curve `s x / (1 + s x)`, `1 / (1 - 0.18)`: it solves `s x / (1 + s x) = x` at middle grey
+/// `x = 0.18`, so middle grey keeps its value through the curve (`y = 0.18`, sRGB code 0.4614) and the full-resolution
+/// bench (OR-02b) measured exactly this encoding.
+pub const REINHARD_SCALE: f64 = 1.0 / 0.82;
 
 /// The largest `y` the inverse accepts (see the module documentation).
 const Y_MAX: f64 = 1.0 - 1.0 / 1_048_576.0;
@@ -198,7 +200,7 @@ mod tests {
     fn middle_grey_is_near_0_46_and_the_encoding_is_monotonic_and_bounded() {
         let grey = rec709_to_awg4(LinearRec709([MIDDLE_GRAY; 3])).to_logc4().0;
         let e = encode_pixel(grey);
-        assert!((e[0] - 0.46).abs() < 2e-3, "{e:?}");
+        assert!((e[0] - 0.4614).abs() < 1e-3, "{e:?}");
         assert!((e[0] - e[1]).abs() < 1e-9 && (e[1] - e[2]).abs() < 1e-9);
         let mut last = -1.0;
         for i in 0..=1000 {
