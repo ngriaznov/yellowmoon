@@ -18,6 +18,7 @@ import {
   maskViewSvg,
   masksOfView,
   skinAreasSvg,
+  spotsViewSvg,
   turnMatrix,
   visionFoundIn,
 } from "../fixtures/maskView";
@@ -72,7 +73,12 @@ export function previewUrl(
       !vision.finding,
   };
   const over: PreviewOptions["over"] =
-    mask && isCardItem(node)
+    // Show spots (`docs/37` §2.6): a Removal node's output as a high-pass grey over the whole picture.
+    mask?.style === "spots"
+      ? node?.kind === "removal"
+        ? (box) => spotsViewSvg(box, mask.spots ?? 50)
+        : undefined
+      : mask && isCardItem(node)
       ? (box) =>
           typeof mask.face === "number"
             ? vision.face
