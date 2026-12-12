@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CB_DIV","CR_DIV","KB","KG","KR"],"fn":["blend","from_ycbcr","image_from_rgb","rgb_planes","to_ycbcr"],"type":["Planes"]};

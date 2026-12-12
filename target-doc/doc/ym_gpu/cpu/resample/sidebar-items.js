@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["catmull_rom_weights","resample_lens","sample_catmull_rom"]};

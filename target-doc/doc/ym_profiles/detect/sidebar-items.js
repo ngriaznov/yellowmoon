@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["MatchKind"],"fn":["detect"],"struct":["CameraCopy","CameraMatch"]};

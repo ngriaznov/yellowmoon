@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"mod":["demosaic","dngread","expected","image","manifest","preview","runner","scene","synth","truth","ymrun"]};

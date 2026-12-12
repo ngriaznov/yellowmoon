@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["LOGC4_COLORSPACE","MAX_FILE_BYTES","REC709_COLORSPACE"],"enum":["AlfError","AlfFile","AlfKind"],"fn":["crc32","parse","parse_file"],"mod":["param"],"struct":["Alf4","Alf4c","AlfLook","Aml","LutBlock","Param"]};

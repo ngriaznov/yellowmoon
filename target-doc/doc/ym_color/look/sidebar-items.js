@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CDL_OUTPUT_LIMIT","DISPLAY_GAMMA","MAX_PROFILE_POINTS","MAX_SATURATION_FACTOR","SCHEMA_ID"],"enum":["LookError","LookInput"],"fn":["blend_display_linear","blend_logc4","intensity_fraction","rec709_gamma24_decode"],"struct":["CdlSpec","CurvePoint","HuePoint","LookTransform","LumaPoint","ParametricLook","ParametricLookSpec"]};

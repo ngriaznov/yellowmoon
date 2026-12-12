@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_1D_SIZE","MAX_3D_SIZE","MAX_FILE_BYTES","MAX_TITLE_CHARS","MIN_1D_SIZE","MIN_3D_SIZE"],"enum":["CubeError"],"fn":["parse","parse_bytes","parse_lut"],"struct":["CubeFile"]};

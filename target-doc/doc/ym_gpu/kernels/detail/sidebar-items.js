@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_classical_luma","encode_inject_detail","inject_detail","max_binding_bytes"]};

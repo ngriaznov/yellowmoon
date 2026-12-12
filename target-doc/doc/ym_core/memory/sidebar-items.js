@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MEMORY_NOTICE_SENTENCE","POLL_INTERVAL"],"enum":["PressureLevel"],"fn":["system_pressure_source"],"struct":["PressureSource","PressureStep","TrimReport"]};

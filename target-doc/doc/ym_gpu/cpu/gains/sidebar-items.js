@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["apply_gains","clip_level","g0_from_scene_white","g0_from_wb_levels"]};

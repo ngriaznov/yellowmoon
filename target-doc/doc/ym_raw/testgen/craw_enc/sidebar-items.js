@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["REAL_KNOTS"],"enum":["Rounding"],"struct":["CrawEncoder"]};

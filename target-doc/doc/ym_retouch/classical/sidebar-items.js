@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["brown_ratio","spot_score"],"mod":["constants"],"struct":["ClassicalBeautyMarks","ClassicalProposer"]};

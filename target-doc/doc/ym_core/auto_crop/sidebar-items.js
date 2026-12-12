@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["StraightenKind","SubjectSource"],"fn":["ratio_for","suggestion"],"struct":["CropFrame","CropSuggestion"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["N_CURVE"],"enum":["ProfileType","StockKind"],"fn":["verify_checksums"],"struct":["Names","NamesHeader","Profile","StockName"]};

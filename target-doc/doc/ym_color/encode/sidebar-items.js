@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["OutputSpace"],"fn":["bt1886_eotf","bt1886_inverse","dither_8bit","dither_threshold","encode_8bit_dithered","encode_quantized","max_code","quantize","srgb_decode","srgb_encode"],"mod":["blue_noise"]};

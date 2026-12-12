@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["ProfileError"],"mod":["target"],"struct":["CurvesSource","DecodeSection","Profile","ProfileId","Provenance","ProvenanceCheck","ReferenceLights","SensorMapFit","SensorMapSection","TargetSource"]};

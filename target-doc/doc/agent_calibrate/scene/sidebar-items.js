@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CAMERA_WHITE","COLUMNS","HEIGHT","MARGIN","MODEL","NEUTRAL","PATCH","ROWS","SKIN","WIDTH"],"fn":["mosaic","patches","region","wb","write_arw"],"struct":["Patch"]};

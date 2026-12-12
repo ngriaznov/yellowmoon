@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["FORMAT","PARAMETERS","SIDE_PX","TENSORS","WEIGHTS_FILE"],"mod":["crop","encode"],"struct":["InpaintNet"],"type":["Observer"]};

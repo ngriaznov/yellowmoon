@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_PHYS_AREA","REDUCED_SLAB_ROWS"],"enum":["DeviceWork","RawStage","SigmaWork"],"fn":["split_core","split_core_above"],"struct":["DemosaicWork","FrontPlan","FrontShape","FrontWork","GpuChain","GpuReduced","RawWork","ReducedDenoise","ReducedParams","ReducedRun","StageRange"],"trait":["DeviceRunner"]};

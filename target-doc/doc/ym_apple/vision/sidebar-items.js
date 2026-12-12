@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["PROBE_PX","TEST_VISION_ENV","TEST_VISION_FAKE","TEST_VISION_NONE","VISION_BUILT"],"fn":["mask","probe","system_vision"],"struct":["AppleVision"]};

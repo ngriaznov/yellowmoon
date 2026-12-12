@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["D50","FIT_OFFSET_RANGE_EV"],"enum":["BaselineExposure"],"fn":["color_matrix_1","compose_orientation","forward_matrix_1","srational_matrix"],"struct":["DngProfile","LookTable"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["REINHARD_SCALE"],"fn":["decode_image","decode_pixel","encode_image","encode_pixel","rec709_to_awg4"]};

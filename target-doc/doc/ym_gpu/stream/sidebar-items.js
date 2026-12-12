@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CHUNK_BYTES","INVOCATIONS_PER_GROUP","MAX_GROUPS_PER_DIMENSION","PASS_BUDGET","WORK_BUDGET"],"fn":["read_bytes","read_bytes_in_chunks","upload_bytes","upload_bytes_in_chunks"],"struct":["Completed","CounterSnapshot","Counters","PassList","PassTiming","PassTimings","PassTotal","Pending","ReadId"]};

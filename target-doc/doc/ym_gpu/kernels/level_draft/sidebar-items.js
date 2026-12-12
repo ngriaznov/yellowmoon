@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_level_draft","resample_rgba8"],"struct":["DraftFixed","DraftMap"]};

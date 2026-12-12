@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CACHE_FACES","CROP_MAX_PX","CROP_MIN_PX","PROMPT_STYLE"],"struct":["Decision","EncodedMouth","SamTeeth","SharedTeeth"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Evidence","IssueKind","Outcome","PackageStatus","Severity","SourceKind","Verdict"],"fn":["plural","recognize"],"mod":["names","packages"],"struct":["CubeSummary","FileFacts","Ignored","Issue","LookFileFacts","PackageFinding","Recognition","RecognizedFile","SourceInfo"]};

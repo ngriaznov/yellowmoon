@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["area_average","reduced_size"]};

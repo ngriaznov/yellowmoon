@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["GPU_ENV"],"enum":["CpuReason","GpuOutcome","GpuPolicy","PolicyFlag","PolicySource"],"fn":["is_unified_memory","open_gpu","probe_adapter","warm_up","warm_up_each"],"struct":["GpuOpener","GpuSlot","GpuStages","PolicyChoice","SystemProbe","UnknownPolicy"],"trait":["AdapterProbe","GpuDevice"]};

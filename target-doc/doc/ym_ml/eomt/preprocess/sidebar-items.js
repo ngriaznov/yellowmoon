@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["IMAGE_PX"],"fn":["fit_size","input_tensor"]};

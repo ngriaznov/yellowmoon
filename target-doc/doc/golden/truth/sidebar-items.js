@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["GREY"],"fn":["compare","format_table","group_stats","one_per_scene","pool","scene_result","truth_settings"],"struct":["GroupStats","PatchResult","Pooled","SceneResult"]};

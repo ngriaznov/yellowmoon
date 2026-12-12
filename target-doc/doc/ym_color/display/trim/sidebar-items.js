@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["D65_CCT_K","TRIM_DUV_PER_UNIT","TRIM_EXPOSURE_RANGE_EV","TRIM_MIRED_PER_UNIT","TRIM_RANGE"],"fn":["daylight_xy","trim_white_uv","von_kries"],"struct":["Trim"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["apply","apply_from","quirks_for","quirks_in"],"static":["REGISTRY"],"struct":["NoQuirks"],"trait":["CameraQuirks"]};

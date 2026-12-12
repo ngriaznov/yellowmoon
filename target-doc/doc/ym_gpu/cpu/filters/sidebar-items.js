@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BAND_ROWS"],"fn":["bands","box_mean","extended_rows","gaussian_kernel","pad_mirror","run_mosaic_bands","run_rgb_bands"]};

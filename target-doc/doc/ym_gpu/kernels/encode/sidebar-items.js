@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Encoding"],"fn":["band_bytes","encode_c13","encode_c13_strided","encode_host","max_binding_bytes","row_words"],"struct":["C13","HostBand"]};

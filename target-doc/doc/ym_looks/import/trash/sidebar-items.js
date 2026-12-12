@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["TrashError"],"fn":["move_to_trash"]};

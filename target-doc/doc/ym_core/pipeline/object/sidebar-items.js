@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_POINTS","NOTHING_FOUND_SENTENCE","OBJECT_PICTURE_PX","OBJECT_POINT_DECIMALS"],"enum":["MaskFound","ObjectPhase","ObjectPrompt"],"fn":["asks_for_mask","object_source","plane_of","prompt_key","round_box","round_coordinate","sam_prompt"],"struct":["NothingFound","ObjectModel","ObjectPlanes"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["HAIRS_BREADTH_RAD","MIN_DISTANCE","MIN_REACH"],"enum":["KernelLight","Light"],"fn":["cone_cosines","fill_law","key","light_direction","light_map","light_place","node_pixel","reach_length","smoothstep","window","wrapped_lambert"],"mod":["spec_defaults"],"struct":["Directional","Fill","LightMap","Point","Spot"]};

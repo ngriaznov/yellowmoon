@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["READBACK_TIMEOUT","SOFTWARE_READBACK_TIMEOUT"],"enum":["GpuError","StorageMode","StoragePreference"],"fn":["default_pipeline_cache_dir","gpu_required_by_env","poison_requested_by_env"],"struct":["DeviceHealth","Gpu","GpuConfig","GpuContext","GpuInfo","GpuLimits","WgpuSetup"]};

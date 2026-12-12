@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["controls","effect","measure"],"struct":["Control"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["TablesError"],"fn":["version_older"],"struct":["ControlEffect","Effect","Effects","HueMap","Lab","Tables"]};

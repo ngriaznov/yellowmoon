@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["HUE_FADE","HUE_FULL","TARGET_CHROMA_MAX","TARGET_CHROMA_MIN","TARGET_TONE_MAX","TARGET_TONE_MIN","UNIFORM_NEUTRAL_GUARD"],"fn":["antipode_fade","apply","chroma_of","hue_delta","neutral_guard","tone_of"],"struct":["Amounts","Target"]};

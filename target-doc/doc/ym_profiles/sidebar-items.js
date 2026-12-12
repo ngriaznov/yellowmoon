@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"mod":["color_matrices","detect","profile","registry"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CREDIT_LINE","LAMBDA_START_NM","LAMBDA_STEP_NM","N_LAMBDA"],"fn":["lambda_nm"],"mod":["bake","chain","cie","data","develop","enlarger","error","exposure","grain","math","params","profile","scan","scene","spatial","spectra"],"type":["Spectrum","Vec3"]};

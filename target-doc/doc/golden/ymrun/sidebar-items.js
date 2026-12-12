@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["RENDER_TIMEOUT"],"enum":["Device","Output"],"fn":["adapter_of","find_ym","render_timeout","workspace_root"],"struct":["Adapter","Rendered","YmBinary"]};

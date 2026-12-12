@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["FIRST_EDGE","KNEE","NUM_BINS","TOP_EDGE"],"fn":["edges"],"struct":["BinLayout"]};

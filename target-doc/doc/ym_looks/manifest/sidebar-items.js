@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MANIFEST_FILE","MANIFEST_VERSION","STALE_TEMP_AGE"],"enum":["ManifestError","ManifestGroup"],"fn":["atomic_write","commit_staged","hash_file","is_safe_relative_path","is_sha256_hex","is_temp_name","quarantine","remove_stale_temps","sha256_hex","stage_write","sync_dir"],"struct":["Manifest","ManifestLook","Source"]};

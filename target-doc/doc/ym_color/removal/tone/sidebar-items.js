@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["GRID_MAX","GRID_MIN","GRID_SPACING_PX","RIM_MAX","RIM_MIN","RIM_SPACING_PX"],"fn":["grid_side","mean_value_weights","membrane_weights","point_in_polygon","rim_count","trace_outline"],"struct":["RimSample","ToneGrid"]};

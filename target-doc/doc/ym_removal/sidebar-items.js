@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["REMOVAL_RULES_VERSION"],"mod":["analysis","fill","heal","holes"]};

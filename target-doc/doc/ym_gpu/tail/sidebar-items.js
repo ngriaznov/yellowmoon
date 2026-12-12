@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BAND_PIXELS","RESIZE_CHUNK_PIXELS","SHARPEN_WINDOW_PIXELS","SLAB_BYTES","SLAB_ROWS"],"enum":["BandData","BandFormat"],"fn":["colour_device_tile_to_host","colour_tile_to_host"],"struct":["Band","ExportTail","TailRoute","TailSharpen","TailSpec"]};

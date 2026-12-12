@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["recommended_tile_px","run_raw_to_display"],"struct":["PipelineStats","RawParams","RowBand","RowStreamer"]};

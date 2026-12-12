@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["answer","auth_status","error_result","grade_request","grade_success","main","request","success"],"mod":["fakes"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DUV_SIGN","LOCUS_AXES","LOCUS_INTERPOLATION"],"struct":["CctDuv","DuvScale","Locus","LocusXy"]};

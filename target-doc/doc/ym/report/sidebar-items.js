@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["AppleAutoField"],"fn":["apple_auto_value","auto_advisor_value","auto_text","camera_json","develop_fields","error_value","error_value_with_detail","failure_text","match_word","number","render_error","render_low_space","render_ok","render_stopped","state_reason_info","steps_text"],"struct":["Object"]};

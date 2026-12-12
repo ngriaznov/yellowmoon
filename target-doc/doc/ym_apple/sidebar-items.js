@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BRIDGE_BUILT","NO_BRIDGE_REASON","TEST_ADVISOR_ENV","TEST_ADVISOR_FAKE","TEST_ADVISOR_NONE"],"fn":["system_advisor"],"mod":["metal","vision"],"struct":["AppleAdvisor","NoAdvisor"]};

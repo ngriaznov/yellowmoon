@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_TOKENS","MAX_SIDE_PX","MIN_SIDE_PX","TOKENS_RANGE","WEIGHTS_FILE"],"mod":["geometry"],"struct":["EncoderTrace","NormalMaps","NormalNet","Timings","Trace"]};

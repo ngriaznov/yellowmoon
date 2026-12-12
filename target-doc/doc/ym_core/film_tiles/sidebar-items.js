@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["FILM_DISCLAIMER","FILM_TRADEMARKS"],"fn":["film_catalogue","film_tile_png","spawn_film_tile","tile_settings"],"struct":["FilmCatalogue","FilmPaperInfo","FilmStockInfo"]};

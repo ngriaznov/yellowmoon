@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BM_DCT_KC","BM_DCT_KL","C_PER_SIGMA","DEFAULT_DENOISE","L_PER_SIGMA","NL_BAYES_RGB_L","NL_BAYES_YCC_C","NL_BAYES_YCC_L","RADIUS","TRANSFORM_SCALE"],"enum":["DenoiseMethod"],"fn":["working_noise"],"struct":["FrameDenoise"]};

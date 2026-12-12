@@ -1,4 +1,0 @@
-cargo:rerun-if-changed=build.rs
-cargo:rustc-env=YM_GIT_SHA=23f847e
-cargo:rerun-if-changed=/home/user/yellowmoon/.git/worktrees/wt-or13/HEAD
-cargo:rerun-if-changed=/home/user/yellowmoon/.git/refs/heads/or-13-device

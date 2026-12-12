@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Output"],"fn":["load_couplers","load_enlarger_parts"],"struct":["BandEdge","EnlargerModel","EnlargerParts","FilmParams","GlassEdge"]};

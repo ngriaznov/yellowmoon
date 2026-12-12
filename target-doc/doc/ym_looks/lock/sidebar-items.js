@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_TIMEOUT","LOCK_FILE"],"enum":["LockError"],"struct":["LibraryLock"]};

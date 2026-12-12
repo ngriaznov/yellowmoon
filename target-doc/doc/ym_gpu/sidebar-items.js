@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"mod":["chain","cpu","debug_log","device","image","kernels","perf","pool","queue","stream","tail","tiles"]};

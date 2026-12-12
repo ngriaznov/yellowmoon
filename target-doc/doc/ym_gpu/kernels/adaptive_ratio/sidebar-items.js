@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_PIXEL","MAX_BALANCED_DN"],"enum":["Balance"],"fn":["demosaic","demosaic_planned","demosaic_tiled","encode_demosaic","max_binding_bytes","padded_pixels"],"struct":["PreparedDemosaic"]};

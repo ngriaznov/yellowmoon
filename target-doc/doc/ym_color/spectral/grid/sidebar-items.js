@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["GridError"],"fn":["bracket_by_mired"],"struct":["Grid"],"trait":["GridValue"]};

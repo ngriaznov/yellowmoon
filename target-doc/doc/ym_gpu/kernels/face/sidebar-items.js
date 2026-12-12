@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["TONE_BINS","TONE_SAMPLES"],"enum":["Protect","ToneSource"],"fn":["encode_face_region","face_region_host","make_region","place_region","retouch_region"],"struct":["BlemishStep","FacePlan","FaceRegion","FaceStep","KeptRegion","LowStep","RegionPicture","TeethStep","ToneCurve"],"trait":["MapData"],"type":["PixelRect"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Variant"],"fn":["denoise","denoise_with","measure"],"struct":["Measured","NlBayesParams"]};

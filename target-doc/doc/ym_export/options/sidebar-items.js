@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_JPEG_QUALITY","DEFAULT_NAME_TEMPLATE","LONG_EDGE_STEP_PX","MAX_LONG_EDGE_PX","MIN_LONG_EDGE_PX","UI_MIN_LONG_EDGE_PX"],"enum":["BitDepth","ColorSpace","ExportFormat","FormatKind","IfExists","Size","TiffCompression"],"struct":["ExportOptions","JpegQuality"]};

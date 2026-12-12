@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["ChainError"],"fn":["clip_level","clip_level_scaled"],"struct":["ChainSettings","ChainStages","ClipLevel","ColorEstimates","FusedChain","ProfileTables"]};

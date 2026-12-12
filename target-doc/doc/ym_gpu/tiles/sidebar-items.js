@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DESIGN_BINDING_BYTES","TILE_SIZES"],"fn":["band_of_row","device_binding_bytes","fits_design_binding","tile_size_for_budget"],"struct":["Band","RowCollector","Tile","TilePlan"]};

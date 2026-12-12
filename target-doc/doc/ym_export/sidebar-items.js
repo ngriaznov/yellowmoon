@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"mod":["dng","error","estimate","exif","fault","icc","jpeg","naming","options","pixels","png_writer","request","resize","tiff_writer","xmp"]};

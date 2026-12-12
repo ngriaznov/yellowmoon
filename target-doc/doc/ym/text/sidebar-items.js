@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["bytes_text","data_path","escape_json_controls","is_control","json_line","line_text","lossy","path_text","push_char"]};

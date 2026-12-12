@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["EXTRA_ROWS"],"fn":["decode","decode_stream","encode_stream"]};

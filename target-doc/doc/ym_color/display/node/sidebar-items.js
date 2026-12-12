@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["RelightShow"],"fn":["key_blend"],"struct":["CorrectorStep","FilmStep","MainNode","NodeParams","NodeSet","RelightStep","UniformStep"]};

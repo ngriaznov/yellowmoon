@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MOCK_RELIEF"],"enum":["ProposerMode"],"fn":["eye_centers","mock_mesh_3d","models","mouth_ellipse","paint_mouth"],"mod":["mouth_colors"],"struct":["FailingBeautyMarks","FailingTeeth","MockBeautyMarks","MockMesh","MockParser","MockProposer","MockTeeth","NoMouth","NoParts","NoTeeth"]};

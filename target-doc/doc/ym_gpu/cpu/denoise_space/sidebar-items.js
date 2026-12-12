@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["WORKING_GAIN_EV"],"fn":["decode","decode_image","encode","encode_image","srgb_decode","srgb_encode","srgb_slope"]};

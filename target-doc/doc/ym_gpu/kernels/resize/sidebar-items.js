@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["LANCZOS_A"],"fn":["encode_resize_h","encode_resize_v","lanczos3","max_binding_bytes","resize"],"struct":["PreparedTaps","Taps"]};

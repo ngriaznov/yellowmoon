@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["ARCH_NAME","ARCH_VERSION","DEFAULT_CORE_HALF_PX","MAX_HALO_HALF_PX"],"fn":["bilinear_weights","read_float_tensors","read_header","round_up_tile"],"struct":["CpuJdd","Header"],"type":["FloatTensor"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["accumulate_offsets","apply_offsets","chroma_offsets","reconstruct"],"struct":["ChromaOffsets","OffsetAccumulator"]};

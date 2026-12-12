@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BAKE_POINTS","CELL_PX","GAP_PX"],"fn":["bake","contact_sheet","decode_png","group_text","import","import_failure","input_of","input_word","layout","library_text","list","list_text","open_service","plural","run","set_default","table","verify"],"struct":["BakeProvider","Picture"]};

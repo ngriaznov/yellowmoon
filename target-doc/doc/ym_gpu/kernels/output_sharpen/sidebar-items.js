@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_PIXEL"],"fn":["max_binding_bytes"],"struct":["FusedC13","PreparedSharpen","SharpenTrace"]};

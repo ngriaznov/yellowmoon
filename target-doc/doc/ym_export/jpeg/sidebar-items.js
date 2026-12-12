@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_JPEG_SIDE"],"fn":["write_jpeg","write_jpeg_bands"],"struct":["JpegMetadata"]};

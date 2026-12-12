@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["bilateral_opponent","bilateral_whole"],"struct":["BilateralParams"]};

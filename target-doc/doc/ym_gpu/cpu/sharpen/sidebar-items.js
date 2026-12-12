@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DAMPING_SIGMAS","LUMA_WEIGHTS","RADIUS_MAX_PX","RADIUS_MIN_PX"],"enum":["CaptureSharpen"],"fn":["auto_sharpen","psf_sigma","richardson_lucy","richardson_lucy_whole"],"mod":["diffraction"],"struct":["SharpenParams"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Packing"],"fn":["decode","unpack12"]};

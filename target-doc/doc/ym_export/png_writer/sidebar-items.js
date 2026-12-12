@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["XMP_ITXT_KEYWORD"],"fn":["write_png","write_png_bands"],"struct":["PngMetadata"]};

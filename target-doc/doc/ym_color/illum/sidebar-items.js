@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CLASS_NAMES","PRIOR_SIGMA"],"enum":["IllumError"],"mod":["fft","histogram"],"struct":["DetailedEstimate","IlluminantEstimate","IlluminantModel","RawPreview","ShotInfo"]};

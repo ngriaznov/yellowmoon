@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["SETTINGS_SCHEMA"],"enum":["CatalogueError"],"fn":["catalogue_for","compact","generate","is_not_offered"],"struct":["Availability","Catalogue","Example"]};

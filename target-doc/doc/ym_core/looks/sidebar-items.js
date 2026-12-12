@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["LookGroupInfo","LooksError"],"fn":["neutral"],"struct":["ImportRequest","LookEntry","LookService","LooksImportResult"]};

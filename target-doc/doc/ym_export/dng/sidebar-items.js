@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["ADOBE_NOTICE","OTHER_APPS_NOTE","OWN_DISPLAY_NOTE","PREVIEW_COLOR_SPACE_SRGB","PREVIEW_QUALITY","PROFILE_COPYRIGHT","PROFILE_NAME","THUMBNAIL_LONG_EDGE_PX","UNIQUE_CAMERA_MODEL"],"fn":["white_level","write_dng"],"mod":["fitted","profile","tags"],"struct":["CropRect","DngParams","DngReport"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["NO_SCENE_MODEL_SENTENCE","NO_SKIN_MODEL_SENTENCE","SCENE_FORMAT_VERSION","SCENE_MODEL_MISSING_NOTE","SKIN_MODEL_MISSING_NOTE"],"enum":["ScenePhase","WeightsState"],"fn":["weights_reports"],"struct":["SceneModel","WeightsReport"],"type":["FakeScene"]};

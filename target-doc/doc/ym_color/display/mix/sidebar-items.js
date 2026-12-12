@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["BlendMode"],"fn":["combine","layer","parallel","split"],"struct":["JoinParams","Source"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["NAME_ONE","NEEDS_A_PROGRAM"],"fn":["add_container","after","check_container","chosen_tool","destination_notice","exit_code","json_object","reaches","run","run_checked","same_file","say_end","start_failure","with_container_after_main","word"],"struct":["Printer"]};

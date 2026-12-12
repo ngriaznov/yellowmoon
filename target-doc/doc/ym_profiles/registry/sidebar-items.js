@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["IDENTITY_WHITE_SCALE","PIXEL_PITCH_RANGE_UM","WHITE_SCALE_FILE_AGREEMENT_PERCENT","WHITE_SCALE_RANGE"],"enum":["BodyMatch","PhotoSet","RegistryError","SensorSourceKind","WhiteScaleKind"],"struct":["Body","ProfileStore","Registry","RegistryProfile","RegistrySources","SensorGeometry","WhiteScaleFile","WhiteScaleResidual","WhiteScaleSource"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["SettingsFile"],"fn":["is_file_key","join","percent_setting"],"struct":["LensChoice","LoadedSettings","Overrides"]};

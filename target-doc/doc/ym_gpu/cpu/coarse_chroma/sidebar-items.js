@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CELL_PX","HALO_PX","K_COARSE","WINDOW_RADIUS"],"struct":["CoarseChroma"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["coarsest_rgb","detect","detect_frame","downsample","profile","pyramid_depth","regularize","upsample"],"struct":["Profile","Region"]};

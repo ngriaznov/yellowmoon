@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["ensure_size","jpeg_size","pad_exact"]};

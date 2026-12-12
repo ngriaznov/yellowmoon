@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_CONTROL_POINTS","TABLE_SIZE"],"enum":["CurveError"],"struct":["BakedCurves","Curve","CurveSet","CurveTable","Point"]};

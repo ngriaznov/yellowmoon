@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BLURRED_P","B_DECIDE","B_MIN","CONF_BETA0","FORMAT","FRAME_LONG_PX","MIRRORED_PASS","OUTPUT_STRIDE","PAD_MULTIPLE","R_FLOOR_PX","STRONG_P","VERSION","WEIGHTS_FILE"],"fn":["box_reduce","detection_probability","encode_linear","pad_encoded","reduced_size"],"struct":["BokehMap","BokehNet","MapTimings","PlanarRgbRef","RawOutput"]};

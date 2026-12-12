@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["add_noise","color_patches","edges","fine_text","grid_value","lines_value","mosaic_from_rgb","natural","noise_mosaic","zone_plate"],"struct":["Rng"]};

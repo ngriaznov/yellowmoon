@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["find_dng_validate","problems_in","read_float_tiff","write_dng_image","write_dng_image_exposure","write_dng_image_with","write_test_dng"],"struct":["Adobe","FileRender","Render"]};

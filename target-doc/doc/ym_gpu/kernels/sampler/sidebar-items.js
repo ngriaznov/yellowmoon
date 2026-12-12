@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_sample","encode_sample_at","max_binding_bytes","sample"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["ADAPTIVE_RATIO_HALO","BILINEAR_HALO","DEFAULT_METHOD","LMMSE_HALO","LOG_GUIDED_HALO","MENON_HALO"],"enum":["CaCurveError","DemosaicInputError","Method"],"fn":["bilinear","demosaic","demosaic_whole","demosaic_whole_with","demosaic_with","lmmse","menon"],"mod":["adaptive_ratio","log_guided"],"struct":["CaCurves","DemosaicInputs","RadialCurve"]};

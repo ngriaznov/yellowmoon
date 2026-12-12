@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["A_MIN","DELTA_MAX","HIGH_SIGMAS"],"fn":["fit_map"],"struct":["FitOutput","FitPoint"]};

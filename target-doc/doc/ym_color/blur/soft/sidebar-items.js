@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CELL_SIGMA_MAX","DIRECT_MAX_SIGMA_PX"],"fn":["cell_half","cell_level","cell_range","cell_sigma","cell_weights","gather","gather_rows","reads_px","spline"]};

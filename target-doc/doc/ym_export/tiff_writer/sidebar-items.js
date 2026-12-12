@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["write_tiff","write_tiff_bands"],"struct":["TiffMetadata"]};

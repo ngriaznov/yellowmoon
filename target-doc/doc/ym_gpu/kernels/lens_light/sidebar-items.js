@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_headroom","encode_light","headroom","light","max_binding_bytes"],"struct":["HeadroomImages","LightMapBuffer","LightMapData","LightPass"]};

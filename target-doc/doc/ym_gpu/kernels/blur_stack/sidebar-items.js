@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["device_kernel","encode_blend","encode_blur_picture","encode_prep","encode_pyramid","encode_pyramid_level","encode_upsample","type_name","window_in"],"struct":["BlurWork","Pyramid","PyramidLevel","SumsImage"],"trait":["BlurKernel"]};

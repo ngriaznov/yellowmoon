@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["corners","grid_samples","solve"],"struct":["Sample","SolveReport"]};

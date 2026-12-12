@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_PIXEL","MAX_RADIUS_PX"],"fn":["chroma_guided","encode_guided","max_binding_bytes","radius_px"]};

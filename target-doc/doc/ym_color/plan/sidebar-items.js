@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAIN_NODE","PLAN_INPUTS","PLAN_KEYS","PLAN_REGISTERS"],"enum":["BufferKind","JoinKind","KeyRef","PictureRef","PictureSource","PlanError","PlanResult","Stop"],"fn":["compile","compile_with"],"struct":["Card","JoinInput","JoinStep","KeyOut","Pass","PictureOut","Plan","PlanGraph","PlanJoin","PlanNode","Step"]};

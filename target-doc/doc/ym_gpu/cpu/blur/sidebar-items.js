@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BLEND_EPS"],"fn":["blend","prep","pyramid","pyramid_level","upsample"],"struct":["CellGrid"]};

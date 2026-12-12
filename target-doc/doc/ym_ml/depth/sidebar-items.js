@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["IMAGE_MEAN","IMAGE_STD","LONG_SIDE_CAP_PX","MAX_SIDE_PX","MIN_SIDE_PX","NETWORK_SHORT_SIDE_PX","PATCH","WEIGHTS_FILE"],"fn":["capped_network_size","multiply_adds","network_size","prepare_input","synthetic_weights","tensor_specs"],"struct":["DepthAnything","DepthMap","EncoderTrace","HeadTrace","Prepared","Trace"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["NEGATIVE_CLAMP"],"enum":["RawFilter","SceneKind"],"fn":["add_increment","add_noise","apply_raw_filter","mix64","render_scene"],"struct":["Scene","SceneSpec","SynthRng"]};

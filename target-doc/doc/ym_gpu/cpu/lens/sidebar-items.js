@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["CA_CURVE_STEP_PX"],"fn":["ca_factor","correct_mosaic_ca","distortion_factor","mosaic_ca_halo_px"],"struct":["LensGeometry","LensSwitches","LensTags"]};

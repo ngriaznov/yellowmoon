@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["STRENGTHS"],"fn":["file_name","file_stem","fold_alnum","folder_components","group_of","has_display_rendering","look_code","look_name","parse_group_folder","split_strength","strip_library_prefix","tokens"]};

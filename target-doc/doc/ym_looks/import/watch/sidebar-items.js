@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_POLL_INTERVAL","DEFAULT_STABLE_FOR"],"fn":["list_matching_zips"],"struct":["DownloadsWatcher","FoundZip","Observation","StabilityTracker","WatchConfig","ZipNameMatcher"]};

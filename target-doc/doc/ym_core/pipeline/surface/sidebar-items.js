@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MID_GREY"],"enum":["SurfacePhase"],"fn":["failed_sentence","normalise_median","surface_source"],"struct":["SurfaceEngine"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["ReferenceFailure"],"struct":["HeldReference","ReferenceHold","ReferenceInfo"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_DIMENSION","MAX_PIXELS","MIN_DIMENSION"],"enum":["CfaColor","ChromaSubsampling","DecodeKind","Layout"],"fn":["check_dimensions"],"struct":["CfaPattern","Plane","Rect"]};

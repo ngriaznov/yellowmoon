@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["is_paper","magnify","magnify_with","sample_taps"],"struct":["AxisTap","MagnifyMap"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_ROUNDS","THUMBNAIL_PX"],"enum":["End","GradeEvent","Stage","StartError","StopReason","UseRoundError"],"fn":["runner_for"],"struct":["GradeJob","GradeRequest","GradeResult","GradeService","Limits","Progress","RoundEntry","Thumbnail","UsedRound"],"type":["Sink"]};

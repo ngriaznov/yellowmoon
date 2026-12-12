@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["FIT_MARGIN_PX"],"fn":["canvas_to_oriented","fit_inside","oriented_to_canvas","oriented_to_sensor","quarter_turns_of","sampler_warp","sensor_to_oriented"],"struct":["Affine","Geometry","Grid"]};

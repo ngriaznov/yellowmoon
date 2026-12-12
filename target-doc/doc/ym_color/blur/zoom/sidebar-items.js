@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_TAPS"],"fn":["d_max_px","gather","gather_region","level_of","reach","spacing_px","tap_count","top_level"]};

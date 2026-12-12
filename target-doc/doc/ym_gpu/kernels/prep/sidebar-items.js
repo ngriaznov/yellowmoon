@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_SLAB_SAMPLES","MAX_VIGNETTE_KNOTS"],"enum":["QuantMode"],"fn":["encode_prep","max_binding_bytes","prep"],"struct":["ClipBits","DeviceRaw","PrepOut","PrepParams","VignetteTable"]};

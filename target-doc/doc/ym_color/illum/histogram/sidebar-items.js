@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["HistogramChannel"],"fn":["compute"],"struct":["HistogramSpec","Histograms"]};

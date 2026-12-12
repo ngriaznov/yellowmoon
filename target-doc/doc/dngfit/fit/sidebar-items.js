@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["TONE_GRID"],"fn":["evaluate","evaluate_sets","fit_look","fit_tone","knot_positions","measure_tone","neutral_errors","neutral_target_linear","node_color","round_curve","round_table","solve_look","test_sets"],"struct":["FitConfig","LookFitReport","LookReport","SetResult","Stats","TestSet","ToneReport"]};

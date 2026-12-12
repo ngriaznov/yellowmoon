@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["LINE_MEAN_MAX","LINE_STD_MAX","MAX_BAR_FRACTION","MIN_BAR_FRACTION","MIN_BAR_PX","RINGING_MARGIN_PX","RINGING_MEAN_MAX","STEP_MEAN_CODES"],"enum":["Letterbox"],"fn":["find_bars"],"struct":["Bars"],"trait":["Sample"]};

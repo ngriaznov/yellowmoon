@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["METAL_WORKING_SET_FACTOR"],"enum":["MetalLimit"],"fn":["gpu_budget_bytes","metal_limit","metal_limit_of"],"struct":["FixedMetalDevices","MetalDevice","NoMetalDevices"],"trait":["MetalDevices"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["EMBEDDED_PROFILE_JSON","SCHEMA_VERSION"],"enum":["ProfileFileError"],"struct":["FittedProfile","LookTableFile","ProfileFile"]};

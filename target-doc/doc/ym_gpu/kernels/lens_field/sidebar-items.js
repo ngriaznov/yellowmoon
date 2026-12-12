@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_field","field","field_with_extra","max_binding_bytes"],"struct":["FieldPass","FieldTablesBuffer","FieldTablesData"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["F_NUMBER_MAX","F_NUMBER_MIN","MAX_HALO_PX","REGISTRY","SPEC_LUMA"],"fn":["bessel_j1"],"mod":["eval"],"struct":["DiffractionParams","DiffractionPlan","Tuning"]};

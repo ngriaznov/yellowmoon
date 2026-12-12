@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["ACES_WHITE_XY","AP0","AP1","AWG3","AWG4","CAT02","D65_XY","DISPLAY_P3","LOGC3_EI800","LOGC4","LOGC4_GRAY","LOGC4_STOP","MIDDLE_GRAY","REC2020","REC709","REC709_LUMA_WEIGHTS"],"fn":["cat02_adaptation","xy_to_xyz"],"mod":["linalg"],"struct":["LogC3Constants","LogC4Constants","Primaries"]};

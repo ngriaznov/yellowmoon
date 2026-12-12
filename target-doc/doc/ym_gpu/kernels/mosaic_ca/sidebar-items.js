@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_mosaic_ca","max_binding_bytes","mosaic_ca"],"struct":["CaTable"]};

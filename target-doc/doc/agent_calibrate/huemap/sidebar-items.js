@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["HOP_DEG","NODE_HUES","SEED_HUE","TARGET_SATURATION"],"fn":["chain","cluster","densest","goes_round_once","measure","nodes"]};

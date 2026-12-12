@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_SCREEN_RADIUS","SLICES","STEPS"],"fn":["search_radius","visibility","visibility_pattern"],"struct":["Visibility"]};

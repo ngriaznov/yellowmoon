@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["EXIF_IFD_POINTER","GPS_IFD_POINTER"],"enum":["Value"],"fn":["build_exif_app1_payload","build_exif_blob","write_directory"],"struct":["CaptureTime","Entry","ExifInfo","ExifTables","Gps","OutputFacts","Rational","SRational"]};

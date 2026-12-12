@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["BRIEF","CATALOG_ADDITIONS","EFFECTS_JSON","HUE_MAP_JSON"],"fn":["brief","catalogue_additions","tables_text"],"mod":["catalog","tables"]};

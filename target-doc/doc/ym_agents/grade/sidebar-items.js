@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["AGY_PROMPT_MAX_BYTES","MAX_PICTURES","MAX_STDIN_BYTES","REQUEST_TIMEOUT"],"enum":["GradeError"],"fn":["is_haiku_class"],"struct":["GradeAnswer","GradeCancel","GradePicture","GradeRound","GradeRunner","GradeText"]};

@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["ColorOutput","NodeStop","Stop"],"fn":["max_binding_bytes","release_tables"],"struct":["ChainTables","ColorImage","PreparedChain"]};

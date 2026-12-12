@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["HALO_MAX_PX","HALO_PLAIN_PX","REGISTRY"],"enum":["Error","ShadowMatch"],"fn":["demosaic","demosaic_balanced","demosaic_balanced_whole","demosaic_whole"],"struct":["Derived","Params","Tuning"]};

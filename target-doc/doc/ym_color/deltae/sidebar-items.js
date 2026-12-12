@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["aces_white_xyz","d65_white_xyz","delta_e_2000","delta_e_2000_weighted","delta_e_76","lab_to_xyz","percentile","xyz_to_lab"],"struct":["Summary"]};

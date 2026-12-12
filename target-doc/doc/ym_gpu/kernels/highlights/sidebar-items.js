@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["encode_highlights","encode_superpixels","highlights","max_binding_bytes","reduce_offsets"],"struct":["OffsetReducer","Offsets","Superpixels"]};

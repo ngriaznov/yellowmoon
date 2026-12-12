@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["ELEMENT_COUNT","ELEMENT_EPS","ELEMENT_RADIUS_SHARE"],"fn":["element_halo","element_radius","soft_masks","soft_masks_of_picture"],"struct":["ElementJob","ElementScene"]};

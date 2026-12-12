@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["mean_lab","srgb16_to_lab"]};

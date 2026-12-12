@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["HASH_CONSTANTS","LUT_ENTRIES","N_SUBLAYERS"],"fn":["fmix32","hash32","normal","normal_sum"],"struct":["GrainModel","GrainParams","Layers"]};

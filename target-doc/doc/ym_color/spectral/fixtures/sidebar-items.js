@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"constant":["SAMPLES"],"enum":["FixtureError"],"fn":["default_dir"],"struct":["Fixtures","Light","Reflectances"]};
