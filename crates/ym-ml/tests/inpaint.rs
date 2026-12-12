@@ -119,9 +119,17 @@ fn read_npz(path: &Path) -> HashMap<String, Npy> {
     let mut at = u32_at(&bytes, eocd + 16);
     let mut out = HashMap::new();
     for _ in 0..count {
-        assert_eq!(bytes[at..at + 4], [0x50, 0x4b, 0x01, 0x02], "zip central header");
+        assert_eq!(
+            bytes[at..at + 4],
+            [0x50, 0x4b, 0x01, 0x02],
+            "zip central header"
+        );
         let (method, size) = (u16_at(&bytes, at + 10), u32_at(&bytes, at + 20));
-        let (nlen, elen, clen) = (u16_at(&bytes, at + 28), u16_at(&bytes, at + 30), u16_at(&bytes, at + 32));
+        let (nlen, elen, clen) = (
+            u16_at(&bytes, at + 28),
+            u16_at(&bytes, at + 30),
+            u16_at(&bytes, at + 32),
+        );
         let local = u32_at(&bytes, at + 42);
         let name = String::from_utf8(bytes[at + 46..at + 46 + nlen].to_vec()).expect("utf-8 name");
         assert_eq!(method, 0, "{name} is stored, not compressed");
@@ -135,7 +143,11 @@ fn read_npz(path: &Path) -> HashMap<String, Npy> {
 
 fn parse_npy(b: &[u8]) -> Npy {
     assert_eq!(&b[..6], b"\x93NUMPY", "npy magic");
-    let (hlen, start) = if b[6] == 1 { (u16_at(b, 8), 10) } else { (u32_at(b, 8), 12) };
+    let (hlen, start) = if b[6] == 1 {
+        (u16_at(b, 8), 10)
+    } else {
+        (u32_at(b, 8), 12)
+    };
     let header = std::str::from_utf8(&b[start..start + hlen]).expect("npy header");
     let descr = header
         .split("'descr':")
@@ -187,7 +199,10 @@ fn oracle_files() -> Option<Vec<PathBuf>> {
     files.sort();
     if let Ok(only) = std::env::var("YM_INPAINT_PHOTOS") {
         let wanted: Vec<&str> = only.split(',').collect();
-        files.retain(|p| p.file_stem().is_some_and(|s| wanted.contains(&s.to_string_lossy().as_ref())));
+        files.retain(|p| {
+            p.file_stem()
+                .is_some_and(|s| wanted.contains(&s.to_string_lossy().as_ref()))
+        });
     }
     if files.is_empty() {
         skip(&format!(
@@ -272,13 +287,29 @@ fn the_oracle_photos_match_the_shipped_files_own_reference() {
         println!(
             "{name:12} {seconds:5.1} s  against the shipped file: max {:.2e} mean {:.2e} rms {:.2e} (hole max {:.2e}); \
              against the authors' f32 model: max {:.2e} mean {:.2e}",
-            shipped.max_abs, shipped.mean_abs, shipped.rms, shipped.max_in_hole, authors.max_abs, authors.mean_abs
+            shipped.max_abs,
+            shipped.mean_abs,
+            shipped.rms,
+            shipped.max_in_hole,
+            authors.max_abs,
+            authors.mean_abs
         );
         worst_max = worst_max.max(shipped.max_abs);
         worst_mean = worst_mean.max(shipped.mean_abs);
-        assert!(shipped.max_abs < MAX_ABS, "{name}: max abs {:.3e}", shipped.max_abs);
-        assert!(shipped.mean_abs < MEAN_ABS, "{name}: mean abs {:.3e}", shipped.mean_abs);
-        assert!(out.iter().all(|v| (0.0..=1.0).contains(v)), "{name}: a value outside [0, 1]");
+        assert!(
+            shipped.max_abs < MAX_ABS,
+            "{name}: max abs {:.3e}",
+            shipped.max_abs
+        );
+        assert!(
+            shipped.mean_abs < MEAN_ABS,
+            "{name}: mean abs {:.3e}",
+            shipped.mean_abs
+        );
+        assert!(
+            out.iter().all(|v| (0.0..=1.0).contains(v)),
+            "{name}: a value outside [0, 1]"
+        );
     }
     println!(
         "{} photos: worst max abs {worst_max:.2e} (gate {MAX_ABS:.0e}), worst mean abs {worst_mean:.2e} (gate {MEAN_ABS:.0e})",
@@ -303,9 +334,15 @@ fn the_traced_photo_matches_the_authors_activations_stage_by_stage() {
         let (image, hole) = inputs(&z);
         let mut seen: Vec<(String, [usize; 3], Vec<f32>)> = Vec::new();
         let out = net
-            .infer_observed(&image, &hole, SIDE_PX, &|| false, &mut |name, shape, data| {
-                seen.push((name.to_owned(), shape, data.to_vec()));
-            })
+            .infer_observed(
+                &image,
+                &hole,
+                SIDE_PX,
+                &|| false,
+                &mut |name, shape, data| {
+                    seen.push((name.to_owned(), shape, data.to_vec()));
+                },
+            )
             .expect("runs");
         let again = net.infer(&image, &hole, SIDE_PX, &|| false).expect("runs");
         assert_eq!(
@@ -313,12 +350,21 @@ fn the_traced_photo_matches_the_authors_activations_stage_by_stage() {
             again.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
             "the observer changes nothing"
         );
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let mut stages = 0;
         for (stage, shape, data) in &seen {
             let key = format!("act_{stage}");
+            // The fixture holds block 0's first Fourier unit only; the other units' taps have no reference.
             let Some(want) = z.get(&key) else {
-                panic!("{name}: the fixture has no {key}");
+                assert!(
+                    stage.starts_with("b") && stage.contains("c"),
+                    "{name}: the fixture has no {key}"
+                );
+                continue;
             };
             assert_eq!(
                 want.shape,
@@ -336,7 +382,7 @@ fn the_traced_photo_matches_the_authors_activations_stage_by_stage() {
             assert!(rel < STAGE_REL_RMS, "{key}: relative RMS {rel:.3e}");
             stages += 1;
         }
-        assert_eq!(stages, 12, "the stages observed");
+        assert_eq!(stages, 13, "the stages observed");
     }
     if traced == 0 {
         skip("no traced photo among the fixtures (building.npz)");
@@ -381,7 +427,9 @@ fn smaller_crops_run_and_a_ragged_pool_gives_the_same_bits() {
     let side = 128usize;
     let mut s = 99u64;
     let mut next = || {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (s >> 40) as f32 / (1u64 << 24) as f32
     };
     let image: Vec<f32> = (0..side * side * 3)
@@ -443,7 +491,10 @@ fn a_cancelled_run_stops_and_bad_inputs_are_refused() {
     ));
     for bad in [0usize, 7, 32, 72, 96, 2048] {
         assert!(
-            matches!(net.infer(&image, &hole, bad, &|| false), Err(ym_ml::model::MlError::Shape(_))),
+            matches!(
+                net.infer(&image, &hole, bad, &|| false),
+                Err(ym_ml::model::MlError::Shape(_))
+            ),
             "side {bad}"
         );
     }
@@ -479,8 +530,14 @@ fn the_crop_helpers_and_the_net_make_a_picture_whose_known_pixels_are_the_inputs
 #[test]
 fn a_damaged_or_foreign_file_is_an_error_and_never_a_panic() {
     use ym_ml::model::MlError;
-    assert!(matches!(InpaintNet::from_bytes(b"not a safetensors file", None), Err(MlError::Weights(_))));
-    assert!(matches!(InpaintNet::from_bytes(&[], None), Err(MlError::Weights(_))));
+    assert!(matches!(
+        InpaintNet::from_bytes(b"not a safetensors file", None),
+        Err(MlError::Weights(_))
+    ));
+    assert!(matches!(
+        InpaintNet::from_bytes(&[], None),
+        Err(MlError::Weights(_))
+    ));
     assert!(matches!(
         InpaintNet::from_bytes(b"whatever", Some("00")),
         Err(MlError::Checksum { .. })

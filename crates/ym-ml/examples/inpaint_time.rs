@@ -15,17 +15,26 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let started = Instant::now();
     let net = InpaintNet::load_bundled(&root).expect("the weights (tools/fetch/inpaint.sh)");
-    println!("threads {}, load {:.2} s", rayon::current_num_threads(), started.elapsed().as_secs_f64());
+    println!(
+        "threads {}, load {:.2} s",
+        rayon::current_num_threads(),
+        started.elapsed().as_secs_f64()
+    );
     let rgb: Vec<f32> = (0..side * side * 3)
         .map(|i| {
             let (x, y) = ((i / 3) % side, (i / 3) / side);
-            (0.5 + 0.3 * ((x as f32 / 23.0).sin() * (y as f32 / 31.0).cos()) + 0.05 * ((i % 3) as f32)).clamp(0.0, 1.0)
+            (0.5 + 0.3 * ((x as f32 / 23.0).sin() * (y as f32 / 31.0).cos())
+                + 0.05 * ((i % 3) as f32))
+                .clamp(0.0, 1.0)
         })
         .collect();
     let r = side as f32 / 6.0;
     let hole: Vec<bool> = (0..side * side)
         .map(|p| {
-            let (x, y) = ((p % side) as f32 - side as f32 / 2.0, (p / side) as f32 - side as f32 / 2.0);
+            let (x, y) = (
+                (p % side) as f32 - side as f32 / 2.0,
+                (p / side) as f32 - side as f32 / 2.0,
+            );
             x * x + y * y < r * r
         })
         .collect();

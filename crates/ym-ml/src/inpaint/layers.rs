@@ -56,7 +56,8 @@ impl Map {
         out.par_chunks_mut(pw * c)
             .enumerate()
             .for_each(|(py, row)| {
-                let src = &self.data[reflect(py as isize - p as isize, self.h) * self.w * c..][..self.w * c];
+                let src = &self.data[reflect(py as isize - p as isize, self.h) * self.w * c..]
+                    [..self.w * c];
                 row[p * c..(p + self.w) * c].copy_from_slice(src);
                 for i in 0..p {
                     // Left pad pixel i reads source column p - i, right pad pixel reads w - 2 - i.
@@ -162,7 +163,13 @@ impl Conv {
     ) -> Result<Self> {
         let weight = t.take(&format!("{prefix}.weight"), &[cout, cin, k, k])?;
         let bias = t.take(&format!("{prefix}.bias"), &[cout])?;
-        Ok(Self::from_oihw(&[(&weight, cin)], cout, k, stride, Some(&bias)))
+        Ok(Self::from_oihw(
+            &[(&weight, cin)],
+            cout,
+            k,
+            stride,
+            Some(&bias),
+        ))
     }
 
     /// A convolution whose input channels are several tensors one after the other: `parts` is `(weight, cin)` with each
@@ -214,7 +221,10 @@ impl Conv {
         res: Option<&[f32]>,
     ) -> Map {
         debug_assert_eq!(padded.len(), ph * pw * self.cin);
-        let (oh, ow) = ((ph - self.k) / self.stride + 1, (pw - self.k) / self.stride + 1);
+        let (oh, ow) = (
+            (ph - self.k) / self.stride + 1,
+            (pw - self.k) / self.stride + 1,
+        );
         let cout = self.cout();
         let mut out = Map::zeros(oh, ow, cout);
         let lay = Layout {
@@ -573,7 +583,10 @@ mod tests {
                 }
             }
             for (i, (g, w)) in got.data.iter().zip(&want).enumerate() {
-                assert!((f64::from(*g) - w).abs() < 1e-4, "{h}x{w} value {i}: {g} {w}");
+                assert!(
+                    (f64::from(*g) - w).abs() < 1e-4,
+                    "{h}x{w} value {i}: {g} {w}"
+                );
             }
         }
     }

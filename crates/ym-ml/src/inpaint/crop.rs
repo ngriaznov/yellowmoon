@@ -117,7 +117,12 @@ fn taps(n_in: usize, n_out: usize) -> Vec<(usize, Vec<f64>)> {
 /// # Errors
 ///
 /// [`MlError::Shape`] when `src` is not `n_in * n_in * channels` values or a size is 0.
-pub fn resample_square(src: &[f32], n_in: usize, channels: usize, n_out: usize) -> Result<Vec<f32>> {
+pub fn resample_square(
+    src: &[f32],
+    n_in: usize,
+    channels: usize,
+    n_out: usize,
+) -> Result<Vec<f32>> {
     if n_in == 0 || n_out == 0 || channels == 0 || src.len() != n_in * n_in * channels {
         return Err(MlError::Shape(format!(
             "a {n_in} x {n_in} x {channels} picture needs {} values, got {}",
@@ -201,7 +206,12 @@ pub fn resample_mask(hole: &[bool], n_in: usize, n_out: usize) -> Result<Vec<boo
 /// # Errors
 ///
 /// [`MlError::Shape`] when the three do not describe the same number of pixels.
-pub fn composite(image: &[f32], hole: &[bool], output: &[f32], channels: usize) -> Result<Vec<f32>> {
+pub fn composite(
+    image: &[f32],
+    hole: &[bool],
+    output: &[f32],
+    channels: usize,
+) -> Result<Vec<f32>> {
     if channels == 0 || image.len() != hole.len() * channels || output.len() != image.len() {
         return Err(MlError::Shape(format!(
             "{} pixels of {channels} channels, {} and {} values",
@@ -212,7 +222,8 @@ pub fn composite(image: &[f32], hole: &[bool], output: &[f32], channels: usize) 
     }
     let mut out = image.to_vec();
     for (p, _) in hole.iter().enumerate().filter(|(_, h)| **h) {
-        out[p * channels..(p + 1) * channels].copy_from_slice(&output[p * channels..(p + 1) * channels]);
+        out[p * channels..(p + 1) * channels]
+            .copy_from_slice(&output[p * channels..(p + 1) * channels]);
     }
     Ok(out)
 }
@@ -256,7 +267,8 @@ pub fn composite_into_window(
                 }
                 let (x0, x1, fx) = tx[x];
                 for k in 0..channels {
-                    let at = |yy: usize, xx: usize| f64::from(c[(yy * CROP_PX + xx) * channels + k]);
+                    let at =
+                        |yy: usize, xx: usize| f64::from(c[(yy * CROP_PX + xx) * channels + k]);
                     let top = (1.0 - fx) * at(y0, x0) + fx * at(y0, x1);
                     let bottom = (1.0 - fx) * at(y1, x0) + fx * at(y1, x1);
                     row[x * channels + k] = ((1.0 - fy) * top + fy * bottom) as f32;
@@ -270,7 +282,8 @@ pub fn composite_into_window(
 fn taps_for_samples(side: usize) -> Vec<(usize, usize, f64)> {
     (0..side)
         .map(|p| {
-            let s = ((p as f64 + 0.5) * CROP_PX as f64 / side as f64 - 0.5).clamp(0.0, (CROP_PX - 1) as f64);
+            let s = ((p as f64 + 0.5) * CROP_PX as f64 / side as f64 - 0.5)
+                .clamp(0.0, (CROP_PX - 1) as f64);
             let i0 = (s.floor() as usize).min(CROP_PX - 1);
             let i1 = (i0 + 1).min(CROP_PX - 1);
             (i0, i1, s - i0 as f64)
@@ -310,8 +323,16 @@ mod tests {
 
     #[test]
     fn a_box_that_is_empty_or_outside_the_photo_is_refused() {
-        for b in [[5, 5, 5, 9], [0, 0, 10, 0], [0, 0, 101, 10], [90, 90, 80, 95]] {
-            assert!(matches!(crop_window(100, 100, b), Err(MlError::Input(_))), "{b:?}");
+        for b in [
+            [5, 5, 5, 9],
+            [0, 0, 10, 0],
+            [0, 0, 101, 10],
+            [90, 90, 80, 95],
+        ] {
+            assert!(
+                matches!(crop_window(100, 100, b), Err(MlError::Input(_))),
+                "{b:?}"
+            );
         }
         assert!(crop_window(0, 100, [0, 0, 1, 1]).is_err());
     }
@@ -330,13 +351,21 @@ mod tests {
         assert!((f64::from(out[0]) - a).abs() < 1e-6 && (f64::from(out[1]) - b).abs() < 1e-6);
         // A constant picture stays constant at any ratio, and three channels do not mix.
         for (n_in, n_out) in [(7usize, 3usize), (1000, 512), (5, 5), (3, 8)] {
-            let src: Vec<f32> = (0..n_in * n_in * 3).map(|i| [0.25, 0.5, 0.75][i % 3]).collect();
+            let src: Vec<f32> = (0..n_in * n_in * 3)
+                .map(|i| [0.25, 0.5, 0.75][i % 3])
+                .collect();
             let out = resample_square(&src, n_in, 3, n_out).expect("resamples");
             for (i, v) in out.iter().enumerate() {
-                assert!((v - [0.25, 0.5, 0.75][i % 3]).abs() < 1e-6, "{n_in} -> {n_out}");
+                assert!(
+                    (v - [0.25, 0.5, 0.75][i % 3]).abs() < 1e-6,
+                    "{n_in} -> {n_out}"
+                );
             }
         }
-        assert_eq!(resample_square(&[0.5; 4], 2, 1, 2).expect("same size"), [0.5; 4]);
+        assert_eq!(
+            resample_square(&[0.5; 4], 2, 1, 2).expect("same size"),
+            [0.5; 4]
+        );
         assert!(resample_square(&[0.0; 5], 2, 1, 2).is_err());
     }
 
@@ -358,13 +387,19 @@ mod tests {
         // 3 -> 2: target 0 covers [0, 1.5) (pixels 0 and 1), target 1 covers [1.5, 3) (pixels 1 and 2).
         let mut hole = vec![false; 9];
         hole[0] = true; // pixel (0, 0)
-        assert_eq!(resample_mask(&hole, 3, 2).expect("mask"), [true, false, false, false]);
+        assert_eq!(
+            resample_mask(&hole, 3, 2).expect("mask"),
+            [true, false, false, false]
+        );
         let mut hole = vec![false; 9];
         hole[4] = true; // the middle pixel touches all four targets
         assert_eq!(resample_mask(&hole, 3, 2).expect("mask"), [true; 4]);
         let mut hole = vec![false; 9];
         hole[8] = true;
-        assert_eq!(resample_mask(&hole, 3, 2).expect("mask"), [false, false, false, true]);
+        assert_eq!(
+            resample_mask(&hole, 3, 2).expect("mask"),
+            [false, false, false, true]
+        );
         // Enlarging: a hole pixel of a 2 x 2 mask covers the 2 x 2 targets of a 4 x 4 one.
         let hole = [true, false, false, false];
         let out = resample_mask(&hole, 2, 4).expect("mask");
@@ -417,7 +452,10 @@ mod tests {
         // Pixel 20 of 256 is at crop x = (20.5 * 2) - 0.5 = 40.5: the mean of the crop's pixels 40 and 41.
         let want = (40.0 + 41.0) / 2.0 / CROP_PX as f32;
         assert!((window[(10 * side + 20) * channels] - want).abs() < 1e-6);
-        assert_eq!(window.iter().filter(|v| **v == -1.0).count(), side * side * channels - channels);
+        assert_eq!(
+            window.iter().filter(|v| **v == -1.0).count(),
+            side * side * channels - channels
+        );
         assert!(composite_into_window(&mut window, &hole, 255, &c, channels).is_err());
     }
 }

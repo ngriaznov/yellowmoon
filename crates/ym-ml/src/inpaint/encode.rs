@@ -42,7 +42,11 @@ const Y_MAX: f64 = 1.0 - 1.0 / 1_048_576.0;
 /// Linear Rec.709 to linear AWG4: the exact inverse (in `f64`) of the pipeline's AWG4 to Rec.709 matrix. The matrix of an
 /// invertible colour change always has an inverse; the identity is the (unreachable) fallback.
 static REC709_TO_AWG4: LazyLock<Mat3> = LazyLock::new(|| {
-    linalg::inv(&matrices().awg4_to_rec709).unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    linalg::inv(&matrices().awg4_to_rec709).unwrap_or([
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
 });
 
 /// `E` of one pixel: LogC4 codes to the display codes the network sees, in `[0, 1)`.

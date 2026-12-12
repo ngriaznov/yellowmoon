@@ -200,7 +200,10 @@ fn check_header(header: &std::collections::HashMap<String, String>) -> Result<()
         ("/blocks/units_per_block", json!(2)),
         ("/blocks/unit/kernel", json!(3)),
         ("/blocks/unit/padding_mode", json!("reflect")),
-        ("/blocks/spectral/inverse", json!("irfft2 with the output size (H, W), ortho")),
+        (
+            "/blocks/spectral/inverse",
+            json!("irfft2 with the output size (H, W), ortho"),
+        ),
         ("/head/kernel", json!(7)),
         ("/head/out", json!(3)),
     ] {
@@ -229,7 +232,13 @@ impl Unit {
         let l2l_bias = w.take(&format!("{p}.l2l.bias"), &[LOCAL])?;
         let g2l = w.take(&format!("{p}.g2l.weight"), &[LOCAL, GLOBAL, 3, 3])?;
         Ok(Self {
-            local: Conv::from_oihw(&[(&l2l, LOCAL), (&g2l, GLOBAL)], LOCAL, 3, 1, Some(&l2l_bias)),
+            local: Conv::from_oihw(
+                &[(&l2l, LOCAL), (&g2l, GLOBAL)],
+                LOCAL,
+                3,
+                1,
+                Some(&l2l_bias),
+            ),
             l2g: Conv::load(w, &format!("{p}.l2g"), GLOBAL, LOCAL, 3, 1)?,
             spec_in: Conv1::load(w, &format!("{p}.spec.in"), SPECTRAL, GLOBAL, true)?,
             spec_fu: Conv1::load(w, &format!("{p}.spec.fu"), GLOBAL, GLOBAL, true)?,
@@ -297,12 +306,14 @@ impl Unit {
             .collect();
         // Interleaved: channel 2c is the real part of channel c, channel 2c + 1 its imaginary part.
         let mut spec = vec![0.0f32; positions * GLOBAL];
-        spec.par_chunks_mut(GLOBAL).enumerate().for_each(|(p, row)| {
-            for (c, (re, im)) in spectra.iter().enumerate() {
-                row[2 * c] = re[p];
-                row[2 * c + 1] = im[p];
-            }
-        });
+        spec.par_chunks_mut(GLOBAL)
+            .enumerate()
+            .for_each(|(p, row)| {
+                for (c, (re, im)) in spectra.iter().enumerate() {
+                    row[2 * c] = re[p];
+                    row[2 * c + 1] = im[p];
+                }
+            });
         drop(spectra);
         tap(&format!("{tag}_spectrum"), [n, half, GLOBAL], &spec);
         let fu = self.spec_fu.forward(&spec, positions, Act::Relu, None);
@@ -547,7 +558,7 @@ impl InpaintNet {
         observer: Observer<'_>,
     ) -> Result<Vec<f32>> {
         let n = side / DEPTH;
-        if side % DEPTH != 0 || !n.is_power_of_two() || !(8..=128).contains(&n) {
+        if !side.is_multiple_of(DEPTH) || !n.is_power_of_two() || !(8..=128).contains(&n) {
             return Err(MlError::Shape(format!(
                 "a side of {side} px (the network takes 64, 128, 256, 512 or 1024)"
             )));
@@ -601,9 +612,13 @@ impl InpaintNet {
             .forward(&x.reflect_padded(1), half + 2, half + 2, Act::Relu, None);
         stop()?;
         let quarter = side / 4;
-        let x = self
-            .down2
-            .forward(&x.reflect_padded(1), quarter + 2, quarter + 2, Act::Relu, None);
+        let x = self.down2.forward(
+            &x.reflect_padded(1),
+            quarter + 2,
+            quarter + 2,
+            Act::Relu,
+            None,
+        );
         let mut l = x.channels(0, LOCAL);
         let mut g = x.channels(LOCAL, LOCAL + GLOBAL);
         drop(x);

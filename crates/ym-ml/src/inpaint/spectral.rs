@@ -133,9 +133,7 @@ mod tests {
                 let (mut sr, mut si) = (0.0, 0.0);
                 for y in 0..n {
                     for xx in 0..n {
-                        let ang = -2.0
-                            * std::f64::consts::PI
-                            * ((ky * y + kx * xx) % n) as f64
+                        let ang = -2.0 * std::f64::consts::PI * ((ky * y + kx * xx) % n) as f64
                             / n as f64;
                         sr += x[y * n + xx] * ang.cos();
                         si += x[y * n + xx] * ang.sin();
