@@ -2043,6 +2043,58 @@ export interface FaceState {
   message: string | null;
 }
 
+/** Where one removal's analysis is (`removal_state`, `docs/37` §3.3): being made, made, or not made. */
+export type RemovalPhaseKind = "finding" | "ready" | "failed";
+
+/** Why a removal can't be made, when the page has a word for it (`docs/37` §6.2). Another reason has only its sentence. */
+export type RemovalReasonKind = "no_source" | "too_big" | "nothing_found" | "model_missing";
+
+/** What Auto chose for a removal: its pieces heal, fill, or both. */
+export type RemovalResolvedKind = "heal" | "fill" | "both";
+
+/** One removal's state in a `removal_state` event. */
+export interface RemovalRowState {
+  id: number;
+  phase: RemovalPhaseKind;
+  /** `failed` only: the reason, when the page has a word for it. */
+  reason: RemovalReasonKind | null;
+  /** `failed` only: the core's plain sentence (what went wrong and what to do). */
+  message: string | null;
+  /** `failed` only: whether "Try again" (`retry_removals`) can change it (the picture or a model failed, not the selection). */
+  retry: boolean;
+  resolved: RemovalResolvedKind | null;
+  /** The pieces of the hole, when it has more than one. */
+  pieces: number | null;
+  /** The offset the first Heal piece copies from, `[dx, dy]` in long edges (the unit of `source.offset`); null for a Fill and while there is no analysis. */
+  source: [number, number] | null;
+  /** An Object removal's hole as rings of photo-frame points (shares of the width and height); empty for the other kinds and while there is no analysis. */
+  hole: Array<Array<[number, number]>>;
+}
+
+/** One Object Removal node's removals in a `removal_state` event. */
+export interface RemovalNodeState {
+  node: number;
+  /** The removals that are on and select something. */
+  removals: RemovalRowState[];
+}
+
+/** The head's "Finding… (n of m)": the analyses the running pass has made and has to make. */
+export interface RemovalProgress {
+  done: number;
+  total: number;
+}
+
+/**
+ * `removal_state` (addition): the core's removal worker for a photo started, made an analysis, or ended (`docs/37` §3.3), with where every removal stands, each Heal's
+ * chosen source and each Object's hole outline. `progress` is null when the worker is idle. A node with no removal that is on and selects something is not listed.
+ * While it runs the viewport is `viewport_busy.finding`. "Try again" is `retry_removals`.
+ */
+export interface RemovalState {
+  photo_id: PhotoId;
+  progress: RemovalProgress | null;
+  nodes: RemovalNodeState[];
+}
+
 /** Where a photo's surface is (`surface_state`, `docs/36` §3.7): being made, made, or not made. */
 export type SurfacePhase = "finding" | "ready" | "failed";
 
@@ -2760,6 +2812,8 @@ export interface ApiEvents {
   depth_state: DepthState;
   /** The surface worker started or ended its work for a photo, and whether the surface failed (`docs/36` §3.7: a Relight node's head says "Finding surfaces…" or "Can't be made"). */
   surface_state: SurfaceState;
+  /** The removal worker started, made an analysis or ended its work for a photo, with where each removal stands (`docs/37` §3.3: the Removal node's head says "Finding… (n of m)"). */
+  removal_state: RemovalState;
   /** The face worker started or ended its work for a photo, and where the faces are (`docs/27` S-11b: the Face Refinement node says "Finding faces…"). */
   face_state: FaceState;
   /** A step of a running Reference Grade (`docs/35` §5.1): the stage, the round and the sentence for the panel. */

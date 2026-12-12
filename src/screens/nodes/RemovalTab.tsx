@@ -13,8 +13,8 @@ import {
   DEFAULT_REMOVAL_BRUSH,
   emptySelection,
   hasSource,
+  failedText,
   methodLines,
-  reasonText,
   REMOVAL_TEXT,
   resolvedMethod,
   rowLine,
@@ -96,6 +96,10 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   useEffect(() => {
     store.setRemovalToolOn(true);
   }, [store, node]);
+  // The core makes the analyses by itself after every change; opening the tab asks for them now, and for where they stand (`prepare_removals`, `removal_state`).
+  useEffect(() => {
+    store.prepareRemovals(rs.photo_id);
+  }, [store, rs.photo_id, node]);
   const toolLine = list.length === 0 ? REMOVAL_TEXT.toolLine.none : REMOVAL_TEXT.toolLine[tool];
 
   return (
@@ -235,7 +239,7 @@ interface SelectedProps {
 /** The Selected removal card: Method and its line, the failure sentence, the Source of a Heal, Grow and Edge. */
 function SelectedRemoval({ store, photoId, node, removal, phase, change }: SelectedProps) {
   const lines = methodLines(removal, phase);
-  const failed = removal.enabled && phase?.phase === "failed" && phase.reason ? reasonText(phase.reason) : null;
+  const failed = removal.enabled && phase?.phase === "failed" ? failedText(phase) : null;
   const empty = emptySelection(removal.select);
   const manual = removal.source.mode === "offset";
   const source = hasSource(removal, phase) && !empty;
@@ -257,6 +261,13 @@ function SelectedRemoval({ store, photoId, node, removal, phase, change }: Selec
           <TriangleAlertIcon aria-hidden="true" />
           <ItemContent>{failed}</ItemContent>
         </Item>
+      ) : null}
+      {failed && phase?.retry ? (
+        <div className="ym-mask-pick">
+          <Button variant="header" size="sm" onClick={() => void store.retryRemovals(photoId, node)}>
+            {REMOVAL_TEXT.tryAgain}
+          </Button>
+        </div>
       ) : null}
       {source ? (
         <div className="ym-removal__source">

@@ -165,6 +165,7 @@ impl Harness {
             true,
             None,
             None,
+            None,
         )
     }
 
@@ -182,6 +183,25 @@ impl Harness {
             false,
             None,
             Some(engine),
+            None,
+        )
+    }
+
+    /// An app whose Object Removal nodes get their analyses from `analyser` (`RemovalAnalyser::fake`: a field made by hand, no search);
+    /// the other harnesses have the built-in analyser, which makes none.
+    pub(crate) fn with_removal(analyser: Arc<ym_core::pipeline::RemovalAnalyser>) -> Self {
+        Self::build_with_gpu(
+            WatchConfig::default(),
+            ProviderAdvisors::default(),
+            None,
+            None,
+            None,
+            FrameStore::new(),
+            None,
+            false,
+            None,
+            None,
+            Some(analyser),
         )
     }
 
@@ -230,6 +250,7 @@ impl Harness {
             false,
             None,
             None,
+            None,
         )
     }
 
@@ -245,6 +266,7 @@ impl Harness {
         gpu: bool,
         scene: Option<Arc<ym_core::pipeline::SceneModel>>,
         surface: Option<Arc<ym_core::pipeline::SurfaceEngine>>,
+        removal: Option<Arc<ym_core::pipeline::RemovalAnalyser>>,
     ) -> Self {
         let photos = tempfile::tempdir().expect("photos");
         let app_root = tempfile::tempdir().expect("app root");
@@ -274,6 +296,7 @@ impl Harness {
             depth,
             scene,
             surface,
+            removal,
             pressure,
         };
         // Only the folders of the test: `CliLink::new` also names the real `/usr/local/bin` and

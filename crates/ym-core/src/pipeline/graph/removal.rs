@@ -37,7 +37,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use ym_color::display::OutputTarget;
 use ym_color::mask_raster::{Area, Stroke};
-use ym_color::removal::{CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window};
+use ym_color::removal::{Base, CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window};
 use ym_gpu::cpu::Rect;
 use ym_gpu::queue::CancelToken;
 use ym_removal::REMOVAL_RULES_VERSION;
@@ -107,8 +107,206 @@ pub struct RemovalAnalysis {
     pub id: u32,
     /// The pixels of the hole `H`.
     pub hole_px: u64,
+    /// The removal selects by an Object click (its hole has an outline the page draws, [`RemovalSet::hole_rings`]).
+    pub object: bool,
     /// The pieces, in the order of the hole's list.
     pub pieces: Vec<AnalysedPiece>,
+}
+
+impl RemovalAnalysis {
+    /// The offset the removal's first Heal piece copies from, in **long edges** of the photo frame (`[dx, dy]`, the unit of
+    /// `source.offset`, `docs/37` section 6.1), for the source outline the page draws. A piece's field is read at its first hole pixel
+    /// in reading order; a piece searched in segments has one offset per segment (`docs/37` section 3.4), and **the first segment's
+    /// is the one reported**, since the first piece's first pixel lies in the first segment. `None` for a removal with no Heal piece
+    /// (a Fill has no source).
+    #[must_use]
+    pub fn chosen_offset(&self, frame_px: [usize; 2]) -> Option<[f64; 2]> {
+        let long = frame_px[0].max(frame_px[1]) as f64;
+        if long <= 0.0 {
+            return None;
+        }
+        self.pieces.iter().find_map(|p| {
+            let Base::Heal { offsets } = &p.analysis.base else {
+                return None;
+            };
+            let w = p.analysis.mask.window;
+            (w.y..w.y1())
+                .flat_map(|y| (w.x..w.x1()).map(move |x| (x, y)))
+                .find(|&(x, y)| p.analysis.mask.in_hole(x, y))
+                .map(|(x, y)| {
+                    let o = offsets.get(x, y);
+                    [f64::from(o[0]) / long, f64::from(o[1]) / long]
+                })
+        })
+    }
+
+    /// How many of the pieces heal and how many fill: `(heals, fills)`.
+    #[must_use]
+    pub fn piece_methods(&self) -> (usize, usize) {
+        let heals = self
+            .pieces
+            .iter()
+            .filter(|p| p.resolved == Resolved::Heal)
+            .count();
+        (heals, self.pieces.len() - heals)
+    }
+
+    /// The outline of the hole as rings of photo-frame points (shares of the photo's width and height), every piece's boundary traced
+    /// along pixel edges and simplified to at most [`HOLE_RING_POINTS`] points a ring. Empty for a removal that selects by a Spot or a
+    /// Brush (their outlines come from their settings).
+    #[must_use]
+    pub fn hole_rings(&self, frame_px: [usize; 2]) -> Vec<Vec<[f64; 2]>> {
+        if !self.object || frame_px[0] == 0 || frame_px[1] == 0 {
+            return Vec::new();
+        }
+        let (w, h) = (frame_px[0] as f64, frame_px[1] as f64);
+        let mut rings = Vec::new();
+        for p in &self.pieces {
+            for ring in hole_boundaries(&p.analysis.mask) {
+                let ring = simplify_ring(ring, HOLE_RING_POINTS, frame_px[0].max(frame_px[1]));
+                if ring.len() >= 3 {
+                    rings.push(
+                        ring.into_iter()
+                            .map(|[x, y]| [round5(x as f64 / w), round5(y as f64 / h)])
+                            .collect(),
+                    );
+                }
+            }
+        }
+        rings
+    }
+}
+
+/// The most points a hole's outline ring has once simplified ("a few hundred", `docs/37` section 15).
+pub const HOLE_RING_POINTS: usize = 300;
+
+fn round5(v: f64) -> f64 {
+    (v * 1e5).round() / 1e5
+}
+
+/// The boundaries of a mask's hole `H` as closed rings of pixel-corner points, along the pixel edges. Each ring is the outline of a
+/// piece of `H` or of a hole inside it; the order is fixed (corners are walked in reading order), so the same mask gives the same
+/// rings.
+fn hole_boundaries(mask: &RemovalMask) -> Vec<Vec<[i64; 2]>> {
+    let w = mask.window;
+    // Directed edges with `H` on the right (clockwise on screen): from a corner, the corners it goes to.
+    let mut edges: BTreeMap<[i64; 2], Vec<[i64; 2]>> = BTreeMap::new();
+    for y in w.y..w.y1() {
+        for x in w.x..w.x1() {
+            if !mask.in_hole(x, y) {
+                continue;
+            }
+            if !mask.in_hole(x, y - 1) {
+                edges.entry([x, y]).or_default().push([x + 1, y]);
+            }
+            if !mask.in_hole(x + 1, y) {
+                edges.entry([x + 1, y]).or_default().push([x + 1, y + 1]);
+            }
+            if !mask.in_hole(x, y + 1) {
+                edges.entry([x + 1, y + 1]).or_default().push([x, y + 1]);
+            }
+            if !mask.in_hole(x - 1, y) {
+                edges.entry([x, y + 1]).or_default().push([x, y]);
+            }
+        }
+    }
+    let mut rings = Vec::new();
+    while let Some((&start, _)) = edges.iter().next() {
+        let mut ring = vec![start];
+        let mut at = start;
+        while let Some(next) = edges.get_mut(&at).and_then(|v| v.pop()) {
+            if edges.get(&at).is_some_and(Vec::is_empty) {
+                edges.remove(&at);
+            }
+            if next == start {
+                break;
+            }
+            ring.push(next);
+            at = next;
+        }
+        edges.retain(|_, v| !v.is_empty());
+        rings.push(ring);
+    }
+    rings
+}
+
+/// A closed ring simplified (Douglas and Peucker) with the smallest tolerance, from one pixel up in steps of half again, that leaves at
+/// most `max_points`.
+fn simplify_ring(ring: Vec<[i64; 2]>, max_points: usize, long_px: usize) -> Vec<[i64; 2]> {
+    let n = ring.len();
+    if n <= 3 {
+        return ring;
+    }
+    let pts: Vec<[f64; 2]> = ring.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+    // The point farthest from the first splits the ring into two open runs (ties go to the earlier point).
+    let far = (1..n)
+        .max_by(|&a, &b| {
+            dist_sq(pts[a], pts[0])
+                .total_cmp(&dist_sq(pts[b], pts[0]))
+                .then(b.cmp(&a))
+        })
+        .unwrap_or(1);
+    let at = |i: usize| pts[i % n];
+    let mut eps = 1.0_f64;
+    loop {
+        let mut keep = vec![false; n];
+        keep[0] = true;
+        keep[far] = true;
+        douglas_peucker(&at, 0, far, eps, &mut keep);
+        douglas_peucker(&at, far, n, eps, &mut keep);
+        let count = keep.iter().filter(|k| **k).count();
+        if count <= max_points || eps > long_px as f64 {
+            return ring
+                .iter()
+                .zip(&keep)
+                .filter(|(_, k)| **k)
+                .map(|(p, _)| *p)
+                .collect();
+        }
+        eps *= 1.5;
+    }
+}
+
+fn dist_sq(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+}
+
+/// Marks the points between `lo` and `hi` (indices taken modulo the ring's length) that stay when the polyline from `at(lo)` to
+/// `at(hi)` is simplified to the tolerance `eps`.
+fn douglas_peucker(
+    at: &dyn Fn(usize) -> [f64; 2],
+    lo: usize,
+    hi: usize,
+    eps: f64,
+    keep: &mut [bool],
+) {
+    let n = keep.len();
+    let mut stack = vec![(lo, hi)];
+    while let Some((lo, hi)) = stack.pop() {
+        if hi <= lo + 1 {
+            continue;
+        }
+        let (a, b) = (at(lo), at(hi));
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        let mut best = (0.0_f64, lo);
+        for i in lo + 1..hi {
+            let p = at(i);
+            let d = if len == 0.0 {
+                dist_sq(p, a).sqrt()
+            } else {
+                ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len
+            };
+            if d > best.0 {
+                best = (d, i);
+            }
+        }
+        if best.0 > eps {
+            keep[best.1 % n] = true;
+            stack.push((lo, best.1));
+            stack.push((best.1, hi));
+        }
+    }
 }
 
 /// Where a removal stands (`docs/37` section 3.3).
@@ -148,6 +346,8 @@ pub struct RemovalView {
 pub struct RemovalSet {
     /// The views.
     pub views: Vec<RemovalView>,
+    /// The photo frame's width and height in pixels (`[0, 0]` for a photo with no Removal node).
+    pub frame_px: [usize; 2],
 }
 
 impl RemovalSet {
@@ -169,6 +369,29 @@ impl RemovalSet {
             .filter_map(|v| v.analysis.as_deref())
             .flat_map(|a| a.pieces.iter().map(|p| &p.analysis))
             .collect()
+    }
+
+    /// The analysis of one removal, when it has one (the right one, or the old one a viewer uses meanwhile).
+    #[must_use]
+    pub fn analysis(&self, node: u32, id: u32) -> Option<&RemovalAnalysis> {
+        self.node(node)
+            .find(|v| v.id == id)
+            .and_then(|v| v.analysis.as_deref())
+    }
+
+    /// The offset a removal's first Heal piece copies from, in long edges of the photo frame ([`RemovalAnalysis::chosen_offset`]).
+    #[must_use]
+    pub fn source_offset(&self, node: u32, id: u32) -> Option<[f64; 2]> {
+        self.analysis(node, id)?.chosen_offset(self.frame_px)
+    }
+
+    /// The outline of an Object removal's hole as rings of photo-frame points ([`RemovalAnalysis::hole_rings`]); empty for another
+    /// kind of removal or one with no analysis.
+    #[must_use]
+    pub fn hole_rings(&self, node: u32, id: u32) -> Vec<Vec<[f64; 2]>> {
+        self.analysis(node, id)
+            .map(|a| a.hole_rings(self.frame_px))
+            .unwrap_or_default()
     }
 
     /// The first removal that can't be made (node, id, why), in the plan's order.
@@ -930,6 +1153,7 @@ impl Renderer {
             node: wish.node,
             id: wish.removal.id,
             hole_px: hole.hole_px(),
+            object: matches!(wish.removal.select, RemovalSelect::Object(_)),
             pieces,
         })))
     }
@@ -1020,6 +1244,7 @@ impl Renderer {
                     .get(&at)
                     .filter(|e| e.key.text == w.key.text && e.outcome.is_some())
                     .cloned();
+                let mut analysed = false;
                 let outcome = if limit.is_some() {
                     None
                 } else if let Some(e) = kept {
@@ -1035,6 +1260,7 @@ impl Renderer {
                         st.analyses += 1;
                         st.progress.0 += 1;
                         st.cancelled.remove(&at);
+                        analysed = true;
                     } else {
                         slot.export_analyses.fetch_add(1, Ordering::Relaxed);
                     }
@@ -1050,6 +1276,11 @@ impl Renderer {
                             limit: limit.clone(),
                         }),
                     );
+                }
+                if analysed {
+                    // Told after the entry is in the slot, with no lock held: the listener reads the slot.
+                    let (done, total) = lock(&slot.state).progress;
+                    self.removal_notify(graph.id(), RemovalPhase::Progress { done, total });
                 }
                 out.push(Made {
                     node: n.node,
@@ -1169,9 +1400,13 @@ impl Renderer {
         let graph = self.graph(src.id);
         {
             let mut st = lock(&graph.removal.state);
+            let before = st.entries.len();
             st.entries
                 .retain(|_, e| !matches!(&e.outcome, Some(Outcome::Failed(CantBeMade::Failed(_)))));
-            st.last_sig = None;
+            // Nothing forgotten, nothing to ask again.
+            if st.entries.len() != before {
+                st.last_sig = None;
+            }
         }
         self.removal_prepare_keyed(&graph, src, Arc::new(set));
     }
@@ -1183,9 +1418,9 @@ impl Renderer {
             let pending = set
                 .all()
                 .filter(|w| {
-                    !st.entries
-                        .get(&(w.node, w.removal.id))
-                        .is_some_and(|e| e.key.text == w.key.text && e.outcome.is_some())
+                    !st.entries.get(&(w.node, w.removal.id)).is_some_and(|e| {
+                        e.key.text == w.key.text && (e.outcome.is_some() || e.limit.is_some())
+                    })
                 })
                 .count();
             if (pending == 0 && st.last_sig.as_deref() == Some(sig.as_str()))
@@ -1390,6 +1625,7 @@ fn clip_to_new_hole(old: &RemovalAnalysis, new: &Hole, frame: Frame) -> Option<R
         node: old.node,
         id: old.id,
         hole_px: new.hole_px(),
+        object: old.object,
         pieces,
     })
 }
@@ -1403,12 +1639,30 @@ impl Renderer {
     /// # Errors
     /// [`RenderError`] for estimates that cannot make a picture.
     pub fn removals_viewer(&self, src: &PhotoSource) -> Result<RemovalSet, RenderError> {
+        self.removals_seen(src, true)
+    }
+
+    /// Where the photo's removals stand, for the app's `removal_state` event: [`Renderer::removals_viewer`] **without asking the worker
+    /// for anything** and without the old fixes cut to a new hole (a removal that is being made again has no analysis here, unless
+    /// only the picture changed). It reads the photo's slot and nothing else, so the listener can call it when the worker tells it
+    /// something, and it can't start a worker by it.
+    ///
+    /// # Errors
+    /// [`RenderError`] for estimates that cannot make a picture.
+    pub fn removals_peek(&self, src: &PhotoSource) -> Result<RemovalSet, RenderError> {
+        self.removals_seen(src, false)
+    }
+
+    /// `ask` is the viewer's: ask the worker for the right analyses, and cut an edited removal's old fix to the new hole.
+    fn removals_seen(&self, src: &PhotoSource, ask: bool) -> Result<RemovalSet, RenderError> {
         let set = Arc::new(self.removal_wishes(src)?);
         if set.nodes.is_empty() {
             return Ok(RemovalSet::default());
         }
         let graph = self.graph(src.id);
-        self.removal_prepare_keyed(&graph, src, Arc::clone(&set));
+        if ask {
+            self.removal_prepare_keyed(&graph, src, Arc::clone(&set));
+        }
         let stripped = surface_source(src);
         let cancel = CancelToken::new();
         let reader = Reader {
@@ -1474,11 +1728,17 @@ impl Renderer {
                                 waiting(true, Some(Arc::clone(old)))
                             } else {
                                 // The selection changed: the old fix where the old and the new holes overlap.
-                                let clipped = match self
-                                    .removal_hole(&graph, &set, w, &reader, false, true, &cancel)
-                                {
-                                    Ok(HoleMade::Hole(h)) => clip_to_new_hole(old, &h, set.frame),
-                                    _ => None,
+                                let clipped = if ask {
+                                    match self.removal_hole(
+                                        &graph, &set, w, &reader, false, true, &cancel,
+                                    ) {
+                                        Ok(HoleMade::Hole(h)) => {
+                                            clip_to_new_hole(old, &h, set.frame)
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
                                 };
                                 waiting(true, clipped.map(Arc::new))
                             }
@@ -1489,7 +1749,10 @@ impl Renderer {
             };
             views.push(view);
         }
-        Ok(RemovalSet { views })
+        Ok(RemovalSet {
+            views,
+            frame_px: [set.frame.width, set.frame.height],
+        })
     }
 
     /// The removals of the photo for an **export** (`docs/37` sections 3.3 and 6.2): the analyses the photo has for the right keys,
@@ -1526,7 +1789,10 @@ impl Renderer {
                 stale: false,
             });
         }
-        let out = RemovalSet { views };
+        let out = RemovalSet {
+            views,
+            frame_px: [set.frame.width, set.frame.height],
+        };
         if let Some((_, id, c)) = out.first_failure() {
             return Err(RenderError::Removal(c.export_sentence(id)));
         }

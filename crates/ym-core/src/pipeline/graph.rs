@@ -92,7 +92,8 @@ pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
 pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use removal::{
-    AnalysedPiece, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus, RemovalView,
+    AnalysedPiece, HOLE_RING_POINTS, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
+    RemovalView,
 };
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;

@@ -113,6 +113,7 @@ import type {
   NodeGrade,
   NodeId,
   NodeItem,
+  RemovalRowState,
   NodeThumbnail,
   Orientation,
   PackageId,
@@ -316,6 +317,14 @@ export const FOCUS_AT_CENTRE_SCENE = "DSC04212";
 /** The sentence the mock's depth worker fails with (`?mockDepth=fail`): the core's "The Depth mask can't be made: <the model's text>." */
 export const DEPTH_FAILED =
   "The Depth mask can't be made: the model stopped before it finished.";
+/** How long the mock's removal worker takes to make one removal's analysis (divided by `speed`): long enough for "Finding… (n of m)" to show. */
+export const REMOVAL_MS = 300;
+/** The sentence the mock's removal worker fails with (`?mockRemoval=fail`): a failure of the picture, which "Try again" can change (`retry_removals`). */
+export const REMOVAL_FAILED = "The picture for this removal could not be read. Try again.";
+/** The core's sentence for a hole over the limit (`docs/37` §6.2): the mock fails a Spot at {@link MOCK_REMOVAL_TOO_BIG} with it. */
+export const REMOVAL_TOO_BIG = "This area is too big to remove. Mark a smaller part, or remove it in pieces.";
+/** A Spot of this radius or more (its largest, 0.1 of the long edge) is "too big to remove" in the mock. */
+export const MOCK_REMOVAL_TOO_BIG = 0.1;
 /** How long the mock takes to find the faces of a photo in the background (divided by `speed`): long enough for "Finding faces…" to show. */
 export const FACES_MS = 400;
 /** The sentence the mock's face worker fails with (`?mockFaces=fail`): the core's "Faces can't be found: <the model's text>." */
@@ -876,6 +885,12 @@ export interface MockOptions {
    * sentence "The Depth mask can't be made: the model stopped before it finished.", and makes it when `retry_depth` asks again; `fail-always` fails every time.
    */
   depth?: "ok" | "fail" | "fail-always";
+  /**
+   * What the mock's removal worker does (`?mockRemoval=`, `docs/37` §3.3): `off` (the default) has none, as the page's own tests need (they say what the core says with
+   * `Store.setRemovalPhases` and the like); `ok` makes every analysis and sends `removal_state`; `fail` fails every removal with
+   * {@link REMOVAL_FAILED} until `retry_removals` asks again. A Spot at {@link MOCK_REMOVAL_TOO_BIG} is "too big" whatever this says.
+   */
+  removal?: "off" | "ok" | "fail";
   /**
    * Whether this mock copy has the surface model (`?mockSurface=missing` turns it off, `docs/36` §3.7): `app_info` says so, and the page turns Add node's Relight item
    * off. The mock draws no light, so its surface is always made; `retry_surface` answers with `surface_state` `finding` and then `ready`.
@@ -2006,6 +2021,7 @@ const DEFAULT_OPTIONS: Required<MockOptions> = {
   maskKinds: BUILT_MASK_KINDS,
   maskFind: "scene",
   depth: "ok",
+  removal: "off",
   surfaceModel: true,
   faces: "ok",
   displayOptions: {
@@ -2211,6 +2227,8 @@ export function optionsFromLocation(
   if (albumMissing)
     out.albumMissing = albumMissing.map((name) => name.replace(/\.arw$/i, ""));
   if (params.get("mockSurface") === "missing") out.surfaceModel = false;
+  const removal = params.get("mockRemoval");
+  if (removal === "off" || removal === "ok" || removal === "fail") out.removal = removal;
   const faces = params.get("mockFaces");
   if (
     faces === "ok" ||
@@ -2832,6 +2850,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   /** The photos whose depth map the mock has "made" (`depth_state` says so once for each photo), and the photos it is making it for. */
   const depthReady = new Set<PhotoId>();
   const depthTimers = new Map<PhotoId, ReturnType<typeof setTimeout>>();
+  /** The photos' removal workers (`removal_state`): the wish each last answered (so a change makes one pass) and the timers of the pass that runs. */
+  const removalWish = new Map<PhotoId, string>();
+  const removalTimers = new Map<PhotoId, ReturnType<typeof setTimeout>>();
   /** What waits for a photo's depth map (`sample_depth`). */
   const depthWaiting = new Map<PhotoId, Array<() => void>>();
   /** The sentence of the failure of each photo whose depth map failed (`?mockDepth=fail`), until `retry_depth` asks again. */
@@ -3204,6 +3225,107 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   /**
+   * The core's removal worker for the photo being looked at (`docs/37` §3.3): when the removals that are on and select something change, `removal_state` says
+   * every removal is finding with `progress` `{ done: 0, total }`, then one analysis is made each `REMOVAL_MS / speed` (the state again, with `done` one more),
+   * and the last says `progress: null`. The viewport is busy and `finding` meanwhile. A Spot at {@link MOCK_REMOVAL_TOO_BIG} is too big; `?mockRemoval=fail`
+   * fails every removal with {@link REMOVAL_FAILED} (retryable) until `retry_removals`. A Heal's source is a fixed offset moved on by the variant, an Object's hole
+   * a ring round its points or its box: what the page draws, not what a real search finds.
+   */
+  function prepareRemovals(rec: PhotoRecord, force = false): void {
+    if (options.removal === "off") return;
+    const id = rec.summary.id;
+    type RemovalItem = Extract<NodeItem, { kind: "removal" }>;
+    const nodes = rec.settings.nodes.items
+      .filter((n): n is RemovalItem => n.kind === "removal" && !n.bypass)
+      .map((n) => ({
+        node: n.id as number,
+        removals: n.removals.filter(
+          (r) =>
+            r.enabled &&
+            (r.select.kind === "spot" ||
+              (r.select.kind === "brush" && r.select.strokes.length > 0) ||
+              (r.select.kind === "object" && (r.select.points.length > 0 || r.select.box !== null))),
+        ),
+      }))
+      .filter((n) => n.removals.length > 0);
+    const wish = JSON.stringify(nodes);
+    if (!force && removalWish.get(id) === wish) return;
+    removalWish.set(id, wish);
+    clearTimeout(removalTimers.get(id));
+    removalTimers.delete(id);
+    const all = nodes.flatMap((n) => n.removals.map((r) => ({ node: n.node, removal: r })));
+    const rowOf = (node: number, r: RemovalItem["removals"][number], made: boolean): RemovalRowState => {
+      const thick =
+        r.select.kind === "spot" ? 2 * r.select.radius : r.select.kind === "brush" ? Math.max(0, ...r.select.strokes.map((s) => s.size)) : 1;
+      const resolved = r.method === "heal" ? "heal" : r.method === "fill" ? "fill" : thick <= 0.01 ? "heal" : "fill";
+      const row: RemovalRowState = {
+        id: r.id,
+        phase: "finding",
+        reason: null,
+        message: null,
+        retry: false,
+        resolved: null,
+        pieces: null,
+        source: null,
+        hole: [],
+      };
+      if (!made) return row;
+      if (r.select.kind === "spot" && r.select.radius >= MOCK_REMOVAL_TOO_BIG)
+        return { ...row, phase: "failed", reason: "too_big", message: REMOVAL_TOO_BIG };
+      if (options.removal === "fail") return { ...row, phase: "failed", message: REMOVAL_FAILED, retry: true };
+      row.phase = "ready";
+      row.resolved = resolved;
+      if (resolved !== "fill") {
+        const v = r.variant % 8;
+        row.source = [Math.min(0.3, 0.04 + 0.01 * v), -0.03];
+      }
+      if (r.select.kind === "object") {
+        const [x0, y0, x1, y1] = r.select.box ?? [
+          (r.select.points[0]?.[0] ?? 0.5) - 0.05,
+          (r.select.points[0]?.[1] ?? 0.5) - 0.05,
+          (r.select.points[0]?.[0] ?? 0.5) + 0.05,
+          (r.select.points[0]?.[1] ?? 0.5) + 0.05,
+        ];
+        row.hole = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
+      }
+      void node;
+      return row;
+    };
+    const send = (made: number, running: boolean): void => {
+      emit("removal_state", {
+        photo_id: id,
+        progress: running ? { done: made, total: all.length } : null,
+        nodes: nodes.map((n) => ({
+          node: n.node,
+          removals: n.removals.map((r) => rowOf(n.node, r, all.findIndex((a) => a.node === n.node && a.removal.id === r.id) < made)),
+        })),
+      });
+    };
+    if (all.length === 0) {
+      emitSoon("removal_state", { photo_id: id, progress: null, nodes: [] });
+      return;
+    }
+    emitSoon("viewport_busy", { busy: true, cpu: options.cpu, finding: true });
+    queueMicrotask(() => send(0, true));
+    const step = (made: number): void => {
+      removalTimers.set(
+        id,
+        setTimeout(() => {
+          removalTimers.delete(id);
+          const next = made + 1;
+          send(next, next < all.length);
+          if (next < all.length) step(next);
+          else {
+            emit("viewport_busy", { busy: false, cpu: options.cpu, finding: false });
+            sendFrame();
+          }
+        }, REMOVAL_MS / options.speed),
+      );
+    };
+    step(0);
+  }
+
+  /**
    * The core finds the faces of the photo being looked at in the background as soon as a Face Refinement node exists (`docs/27` decision 9): the viewport is
    * busy and `finding` for `FACES_MS / speed` (a viewer never waits: the node passes its picture through meanwhile) with `face_state` `finding`, then
    * `face_state` says `ready` with the numbered faces (or `failed`) and the photo is drawn again. Once for each photo; nothing for `?mockFaces=missing`.
@@ -3288,6 +3410,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     prepareVision(rec);
     prepareDepth(rec);
     prepareFaces(rec);
+    prepareRemovals(rec);
     const id = rec.summary.id;
     const finding = !blurMaps.has(id) && hasBackgroundRow(rec.settings);
     if (finding) blurMaps.add(id);
@@ -4923,6 +5046,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     for (const timer of depthTimers.values()) clearTimeout(timer);
     depthTimers.clear();
     depthWaiting.clear();
+    removalWish.clear();
+    for (const timer of removalTimers.values()) clearTimeout(timer);
+    removalTimers.clear();
     references.clear();
     objectReady.clear();
     for (const entry of objectEncoders.values()) clearTimeout(entry.timer);
@@ -5428,6 +5554,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           inner === undefined
             ? nodeOf(rec.settings, node)
             : innerNode(rec, node, inner);
+        // On an Object Removal node the core looks the removal up first: an id that is not an Object removal is refused whether or not the model is there.
+        if (item?.kind === "removal" && item.removals.find((r) => r.id === mask)?.select.kind !== "object")
+          fail("mask", "That removal is not an Object removal. Select an Object removal and try again.");
         if (!options.maskKinds.includes("object"))
           fail(
             "mask",
@@ -5570,6 +5699,19 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
             }),
           DEPTH_MS / options.speed,
         );
+      }),
+
+    // The core's removal worker for the photo (`docs/37` §3.3): `prepare_removals` makes the pass now; `retry_removals` forgets a failure of the picture and makes it again.
+    prepareRemovals: (photoId) =>
+      run("prepareRemovals", (): void => {
+        const rec = photo(photoId);
+        if (rec === photos[current]) prepareRemovals(rec);
+      }),
+    retryRemovals: (photoId) =>
+      run("retryRemovals", (): void => {
+        const rec = photo(photoId);
+        if (options.removal === "fail") options.removal = "ok";
+        if (rec === photos[current]) prepareRemovals(rec, true);
       }),
 
     faceState: (photoId) =>

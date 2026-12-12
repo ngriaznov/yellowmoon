@@ -42,7 +42,8 @@ use crate::pipeline::object::{
 };
 use crate::session::PhotoId;
 use crate::settings::{
-    DevelopSettings, MaskKind, MaskShape, NO_OBJECT_MODEL_SENTENCE, ObjectMask, mask_kinds_with,
+    DevelopSettings, MaskKind, MaskShape, NO_OBJECT_MODEL_SENTENCE, ObjectMask, RemovalSelect,
+    mask_kinds_with,
 };
 
 /// How long the background worker waits before it starts the encoder, so that a drag of the Input's exposure (which asks
@@ -61,6 +62,10 @@ const WAIT_STEP: Duration = Duration::from_millis(40);
 /// The sentence for a mask index that is not an Object row of the photo.
 const NOT_AN_OBJECT_ROW: &str =
     "That mask is not an Object mask. Select an Object mask and try again.";
+
+/// The sentence for a removal id that is not an Object removal of the node.
+pub const NOT_AN_OBJECT_REMOVAL: &str =
+    "That removal is not an Object removal. Select an Object removal and try again.";
 
 /// The sentence for a click or a box whose numbers are not numbers.
 const BAD_PROMPT: &str = "That click is not on the photo. Click the photo again.";
@@ -573,6 +578,62 @@ impl Renderer {
                 _ => None,
             })
             .ok_or_else(|| RenderError::Mask(NOT_AN_OBJECT_ROW.to_owned()))?;
+        self.find_with_prompt(&model, src, &row.points, row.box_, prompt, cancel)
+    }
+
+    /// `mask_find` for an Object removal of an Object Removal node (`docs/37` section 15, OR-06b): the same as a mask row's, for the
+    /// removal `id` of `node`, with the removal's own points and box and the prompt added. SAM reads **the picture the analysis reads**
+    /// ([`surface_source`]: the Input's colour at 0 EV), so the plane it keeps is the one the removal's worker finds again and runs no
+    /// decoder for. It changes nothing: the caller applies a found answer as one list patch.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Mask`] with the plain sentence [`NOT_AN_OBJECT_REMOVAL`] for a node that is not an Object Removal node and for
+    /// a removal that is not there or does not select by a click (checked before the model, so it holds on a copy with no model);
+    /// the sentences of [`Renderer::mask_find`] for the rest; [`RenderError::Cancelled`]; the errors of the picture.
+    pub fn removal_mask_find(
+        &self,
+        src: &PhotoSource,
+        node: u32,
+        id: u32,
+        prompt: ObjectPrompt,
+        cancel: &CancelToken,
+    ) -> Result<MaskFound, RenderError> {
+        let object = src
+            .settings
+            .nodes
+            .removal(node)
+            .and_then(|n| n.removal(id))
+            .and_then(|r| match &r.select {
+                RemovalSelect::Object(o) => Some(o),
+                _ => None,
+            })
+            .ok_or_else(|| RenderError::Mask(NOT_AN_OBJECT_REMOVAL.to_owned()))?;
+        let model = self
+            .object_model()
+            .ok_or_else(|| RenderError::Mask(NO_OBJECT_MODEL_SENTENCE.to_owned()))?;
+        let stripped = crate::pipeline::surface::surface_source(src);
+        self.find_with_prompt(
+            &model,
+            &stripped,
+            &object.points,
+            object.box_,
+            prompt,
+            cancel,
+        )
+    }
+
+    /// Adds `prompt` to an Object selection's `points` and `bbox`, runs the decoder on the photo's features for `src`'s picture (made
+    /// when there are none) and answers what the selection would become, or that nothing was found.
+    fn find_with_prompt(
+        &self,
+        model: &Arc<ObjectModel>,
+        src: &PhotoSource,
+        row_points: &[(f64, f64, bool)],
+        row_box: Option<[f64; 4]>,
+        prompt: ObjectPrompt,
+        cancel: &CancelToken,
+    ) -> Result<MaskFound, RenderError> {
         let finite = match prompt {
             ObjectPrompt::Point { x, y, .. } => x.is_finite() && y.is_finite(),
             ObjectPrompt::Box { x0, y0, x1, y1 } => [x0, y0, x1, y1].iter().all(|v| v.is_finite()),
@@ -580,8 +641,8 @@ impl Renderer {
         if !finite {
             return Err(RenderError::Mask(BAD_PROMPT.to_owned()));
         }
-        let mut points = row.points.clone();
-        let mut bbox = row.box_;
+        let mut points = row_points.to_vec();
+        let mut bbox = row_box;
         match prompt {
             ObjectPrompt::Point { x, y, positive } => {
                 if points.len() >= MAX_POINTS {
@@ -597,9 +658,9 @@ impl Renderer {
         }
         let key = self.object_key(src)?;
         let graph = self.graph(src.id);
-        let features = self.ensure_object_features(&graph, &model, src, &key, false, cancel)?;
+        let features = self.ensure_object_features(&graph, model, src, &key, false, cancel)?;
         let started = Instant::now();
-        match decode_plane(&model, &graph, &features, &points, bbox)? {
+        match decode_plane(model, &graph, &features, &points, bbox)? {
             Ok(_) => Ok(MaskFound::Found {
                 points,
                 box_: bbox,

@@ -40,8 +40,8 @@ use crate::wire::{
     AlbumChanged, AppError, AutoStatusChanged, DepthState, DownloadFound, ErrorEvent, ExportBusy,
     ExportProgress, FaceState, GradeEnded, GradeProgress, GradeRoundEvent, LooksChanged,
     LooksImportProgress, MemoryNotice, NodeThumbnailsReady, ObjectState, OpenProgress, PhotoId,
-    PhotoProgress, PresetsChanged, RenderStats, SettingsChanged, SurfaceState, ThumbnailReady,
-    ViewportBusy, ViewportFrame, VisionState,
+    PhotoProgress, PresetsChanged, RemovalState, RenderStats, SettingsChanged, SurfaceState,
+    ThumbnailReady, ViewportBusy, ViewportFrame, VisionState,
 };
 
 /// The least time between two `render_stats` events, between two `viewport_busy` events, and between
@@ -99,6 +99,8 @@ pub enum AppEvent {
     DepthState(DepthState),
     /// `surface_state` (addition): the surface worker started or ended its work for a photo (`docs/36` section 3.7).
     SurfaceState(SurfaceState),
+    /// `removal_state` (addition): the removal worker started, made an analysis or ended its work for a photo (`docs/37` section 3.3).
+    RemovalState(RemovalState),
     /// `face_state` (addition): the face worker started or ended its work for a photo, and where the faces are.
     FaceState(FaceState),
     /// `memory_notice` (addition, `docs/26` H-14): the computer is short of memory (the sentence), or is not any more (none).
@@ -134,6 +136,7 @@ impl AppEvent {
             Self::VisionState(_) => "vision_state",
             Self::DepthState(_) => "depth_state",
             Self::SurfaceState(_) => "surface_state",
+            Self::RemovalState(_) => "removal_state",
             Self::FaceState(_) => "face_state",
             Self::MemoryNotice(_) => "memory_notice",
         }
@@ -203,6 +206,7 @@ fn send<R: Runtime>(app: &tauri::AppHandle<R>, event: AppEvent) {
         AppEvent::VisionState(e) => e.emit(app),
         AppEvent::DepthState(e) => e.emit(app),
         AppEvent::SurfaceState(e) => e.emit(app),
+        AppEvent::RemovalState(e) => e.emit(app),
         AppEvent::FaceState(e) => e.emit(app),
         AppEvent::MemoryNotice(e) => e.emit(app),
     };

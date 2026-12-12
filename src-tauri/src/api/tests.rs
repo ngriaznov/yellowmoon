@@ -5096,6 +5096,211 @@ impl ym_color::relight_surface::SurfaceModel for SwitchSurface {
     }
 }
 
+/// A patch that gives the photo an Object Removal node (2) after Main with these removals (the wire's full form of each).
+fn removal_node_patch(removals: serde_json::Value) -> SettingsPatch {
+    serde_json::from_value(json!({
+        "nodes": { "2": { "kind": "removal", "removals": { "add": removals } } },
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } } ]
+    }))
+    .expect("patch")
+}
+
+fn spot_removal(id: u32, x: f64, radius: f64) -> serde_json::Value {
+    json!({ "id": id, "method": "heal", "source": { "mode": "auto" }, "variant": 0, "edge": 30, "enabled": true,
+        "select": { "kind": "spot", "center": [x, 0.5], "radius": radius, "grow": 0 } })
+}
+
+/// The whole path through the shell with an analytic analyser (`RemovalAnalyser::from_text`, a constant offset): an Object Removal node
+/// on the photo being looked at starts the core's worker; `removal_state` says every removal is finding with the head's progress,
+/// then each analysis as it is made (Ready with the offset it copies from, in long edges, and the resolved method), a hole over the
+/// limit as Failed with the core's sentence, and at the end `progress: null`; the viewport is busy and finding meanwhile.
+/// `prepare_removals` and `retry_removals` change no settings and make no new analysis for removals that are made.
+#[test]
+fn an_object_removal_node_starts_the_worker_and_removal_state_comes_as_events() {
+    use crate::events::AppEvent;
+    use crate::wire::{RemovalPhaseKind, RemovalReasonKind, RemovalResolvedKind, RemovalState};
+    let analyser = ym_core::pipeline::RemovalAnalyser::from_text("const:0,40").expect("a double");
+    let h = Harness::with_removal(analyser);
+    h.open(1);
+    let id = h.develop().photos[0].id;
+    h.rect(300.0, 200.0);
+    h.api.set_current(id).expect("current");
+    h.frame_of_size(300, 200);
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let states = || -> Vec<RemovalState> {
+        h.events
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                AppEvent::RemovalState(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(states().is_empty(), "no state before there is a removal");
+    h.api
+        .update_settings(
+            id,
+            &removal_node_patch(json!([
+                spot_removal(1, 0.3, 0.02),
+                spot_removal(2, 0.7, 0.02),
+                json!({ "id": 3, "method": "heal", "source": { "mode": "auto" }, "variant": 0, "edge": 30, "enabled": true,
+                    "select": { "kind": "brush", "strokes": [{ "size": 0.25, "hardness": 0.5, "erase": false, "points": [[0.2, 0.5], [0.8, 0.5]] }], "grow": 0, "refine": 0 } })
+            ])),
+        )
+        .expect("a Removal node");
+    wait_until("the worker to end", || {
+        states().last().is_some_and(|s| s.progress.is_none())
+    });
+    let all = states();
+    // The first word: everything is finding, and the pass has three analyses to make.
+    let first = &all[0];
+    assert_eq!(first.photo_id, id);
+    assert_eq!(
+        first.progress,
+        Some(crate::wire::RemovalProgress { done: 0, total: 3 })
+    );
+    assert_eq!(first.nodes.len(), 1);
+    assert_eq!(first.nodes[0].node, 2);
+    assert!(
+        first.nodes[0]
+            .removals
+            .iter()
+            .all(|r| r.phase == RemovalPhaseKind::Finding && r.source.is_none())
+    );
+    // Progress only grows, and the last word has none.
+    let dones: Vec<u32> = all
+        .iter()
+        .filter_map(|s| s.progress.map(|p| p.done))
+        .collect();
+    assert!(dones.windows(2).all(|w| w[0] <= w[1]), "{dones:?}");
+    // The two that can be made count; the one over the limit is told Failed with no analysis, and the pass ends with `progress: null`.
+    assert_eq!(dones.last().copied(), Some(2));
+    let last = all.last().expect("an event");
+    assert!(last.progress.is_none());
+    let rows = &last.nodes[0].removals;
+    assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 2, 3]);
+    for r in &rows[..2] {
+        assert_eq!(r.phase, RemovalPhaseKind::Ready, "{r:?}");
+        assert_eq!(r.resolved, Some(RemovalResolvedKind::Heal));
+        assert!(
+            r.hole.is_empty(),
+            "a Spot's outline comes from its settings"
+        );
+        let src = r.source.expect("a Heal has a source");
+        // `const:0,40`: no shift across, 40 px down, in long edges of the photo's long edge (about 192 px).
+        assert_eq!(src[0].0, 0.0);
+        let long = 40.0 / src[1].0;
+        assert!((100.0..=260.0).contains(&long), "{long}");
+        assert!(
+            (long - long.round()).abs() < 1e-6,
+            "an offset of whole pixels: {long}"
+        );
+    }
+    let big = &rows[2];
+    assert_eq!(big.phase, RemovalPhaseKind::Failed);
+    assert_eq!(big.reason, Some(RemovalReasonKind::TooBig));
+    assert_eq!(
+        big.message.as_deref(),
+        Some("This area is too big to remove. Mark a smaller part, or remove it in pieces.")
+    );
+    assert!(!big.retry && big.source.is_none());
+    // The removals the worker had already made were Ready in the words before the last.
+    assert!(
+        all.iter().any(
+            |s| s.nodes[0].removals[0].phase == RemovalPhaseKind::Ready && s.progress.is_some()
+        ),
+        "no word with one analysis made and the pass still running"
+    );
+    let busy = crate::testing::busy_events(&h.events);
+    assert!(busy.iter().any(|b| b.busy && b.finding), "{busy:?}");
+    // Asking again, or retrying, changes no settings and makes nothing for removals that are made.
+    let before = h.api.get_settings(id).expect("settings");
+    let heard = states().len();
+    h.api.prepare_removals(id).expect("prepare");
+    h.api.retry_removals(id).expect("retry");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(h.api.get_settings(id).expect("settings"), before);
+    assert_eq!(
+        states().len(),
+        heard + 1,
+        "one snapshot from prepare, and no new pass"
+    );
+    assert_eq!(
+        states().last(),
+        all.last(),
+        "the snapshot is where the removals stand"
+    );
+    // Taking the removals away: the node is not listed again, and a photo without one is not asked about.
+    h.api
+        .prepare_removals(PhotoId(u32::MAX))
+        .expect("unknown photo");
+}
+
+/// `mask_find` on an Object Removal node (`docs/37` section 15): `mask` is the removal's id. An id that is not an Object removal of the
+/// node (a Spot, an id that is not there) is refused with the scope `mask` and the plain
+/// sentence, before the model is asked for; an Object removal where the weights are there is found with its own points and the click
+/// added, and where they are not the refusal is the missing model. Nothing is changed in the settings.
+#[test]
+fn mask_find_on_a_removal_takes_the_removals_id_and_refuses_what_is_not_an_object_removal() {
+    use crate::wire::{ErrorScope, MaskFindPrompt, MaskFindResult};
+    let h = Harness::new();
+    h.open(1);
+    let id = h.develop().photos[0].id;
+    let object = json!({ "id": 2, "method": "auto", "source": { "mode": "auto" }, "variant": 0, "edge": 30, "enabled": true,
+        "select": { "kind": "object", "points": [[0.4, 0.4, true]], "box": null, "grow": 0.2, "refine": 0.5 } });
+    h.api
+        .update_settings(
+            id,
+            &removal_node_patch(json!([spot_removal(1, 0.3, 0.02), object])),
+        )
+        .expect("a Removal node");
+    let before = h.api.get_settings(id).expect("settings");
+    let click = MaskFindPrompt::Point {
+        x: Num(0.5),
+        y: Num(0.5),
+        positive: true,
+    };
+    let sentence = "That removal is not an Object removal. Select an Object removal and try again.";
+    for (node, removal) in [(2, 1), (2, 7)] {
+        let err = h
+            .api
+            .mask_find(id, node, None, removal, click)
+            .expect_err("not an Object removal");
+        assert_eq!(err.scope, ErrorScope::Mask, "node {node} removal {removal}");
+        assert_eq!(err.message, sentence, "node {node} removal {removal}");
+    }
+    if object_weights() {
+        let found = h
+            .api
+            .mask_find(id, 2, None, 2, click)
+            .expect("an answer for the Object removal");
+        let MaskFindResult::Found { points, box_, .. } = found else {
+            // Nothing found is an answer too, as for a mask row.
+            return;
+        };
+        assert_eq!(
+            points,
+            vec![(Num(0.4), Num(0.4), true), (Num(0.5), Num(0.5), true)]
+        );
+        assert!(box_.is_none());
+    } else {
+        let err = h
+            .api
+            .mask_find(id, 2, None, 2, click)
+            .expect_err("no model");
+        assert_eq!(err.scope, ErrorScope::Mask);
+        assert_eq!(
+            err.message,
+            "This copy of Yellowmoon has no Object model. Reinstall the app."
+        );
+    }
+    assert_eq!(h.api.get_settings(id).expect("settings"), before);
+}
+
 /// The whole path through the shell with an analytic surface: a Relight node on the photo being looked at starts the core's worker;
 /// `surface_state` says `finding` and then `failed` with the sentence, the viewport is busy and finding meanwhile, `retry_surface`
 /// starts it again (a second failure, then `ready` once the model works), changes no settings, and does nothing for a photo whose

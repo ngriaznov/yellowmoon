@@ -85,6 +85,7 @@ import type {
   FaceState,
   SurfaceDepth,
   SurfaceState,
+  RemovalState,
   VisionState,
   OpenProgress,
   OpenSummary,
@@ -241,7 +242,7 @@ import type {
 } from "./settingsGraph";
 import { DEFAULT_REMOVAL_BRUSH, DEFAULT_REMOVAL_SPOTS, DEFAULT_REMOVAL_TOOL, emptySelectionOf, newRemovalRow, nextRemovalId } from "./removalUi";
 import { DEFAULT_SPOT_RADIUS, holdPoint, SOURCE_REACH, SPOT_RADIUS_RANGE } from "./removalGeometry";
-import type { RemovalBrush, RemovalPhase, RemovalSpots, RemovalTool } from "./removalUi";
+import type { RemovalBrush, RemovalPhase, RemovalProgress, RemovalSpots, RemovalTool } from "./removalUi";
 import { ViewportInputQueue } from "./viewportInputQueue";
 import type { StreamInput } from "./viewportInputQueue";
 import { fitZoomExact, fitZoomOf, showsWhole, zoomAfter } from "./zoom";
@@ -567,6 +568,8 @@ export interface AppState {
    * or "Can't be made", the row says what it is doing. No entry means the core has said nothing: the removal is shown as ready.
    */
   removalPhases: Readonly<Record<number, Readonly<Record<number, Readonly<Record<number, RemovalPhase>>>>>>;
+  /** The running pass of each photo's removal worker (`removal_state.progress`), for the head's "Finding… (n of m)"; no entry while the worker is idle. */
+  removalProgress: Readonly<Record<number, RemovalProgress>>;
   /**
    * The tool of the Tools card takes the press on the photo (OR-17): on while the node is selected, Esc turns it off (the outlines and handles stay, and the photo is
    * the person's again), a click on a tool in the Tools card, another node or another photo turn it on. Window state.
@@ -757,6 +760,7 @@ export function initialState(): AppState {
     removalToolOn: true,
     removalSources: {},
     removalHoles: {},
+    removalProgress: {},
     objectPlacing: false,
     objectPreparing: [],
     objectFinding: null,
@@ -1539,6 +1543,7 @@ export class AppStore {
       api.on("vision_state", (e) => this.onVisionState(e)),
       api.on("depth_state", (e) => this.onDepthState(e)),
       api.on("surface_state", (e) => this.onSurfaceState(e)),
+      api.on("removal_state", (e) => this.onRemovalState(e)),
       api.on("face_state", (e) => this.onFaceState(e)),
       // The core says it once per stay at the critical level; Dismiss hides it until the core says it again.
       api.on("memory_notice", (e) => this.set({ memoryNotice: e.message })),
@@ -2137,6 +2142,77 @@ export class AppStore {
       surfaces: next,
     });
     if (e.phase !== "finding") this.wantNodeThumbnails(e.photo_id);
+  }
+
+  /**
+   * `removal_state`: the removal worker started, made an analysis or ended its work for a photo (`docs/37` §3.3). The core's word replaces what the page knew of each node it
+   * lists (the phases, each Heal's chosen source, each Object's hole outline); a node it no longer lists (no removal that is on and selects something) is forgotten. The head's
+   * count follows `progress`.
+   */
+  private onRemovalState(e: RemovalState): void {
+    const photoId = e.photo_id;
+    const listed = new Set(e.nodes.map((n) => n.node));
+    const phases = { ...(this.state.removalPhases[photoId] ?? {}) };
+    const sources = { ...(this.state.removalSources[photoId] ?? {}) };
+    const holes = { ...(this.state.removalHoles[photoId] ?? {}) };
+    for (const node of Object.keys(phases)) if (!listed.has(Number(node))) delete phases[Number(node)];
+    for (const node of Object.keys(sources)) if (!listed.has(Number(node))) delete sources[Number(node)];
+    for (const node of Object.keys(holes)) if (!listed.has(Number(node))) delete holes[Number(node)];
+    for (const n of e.nodes) {
+      const p: Record<number, RemovalPhase> = {};
+      const src: Record<number, readonly [number, number]> = {};
+      const hol: Record<number, ReadonlyArray<ReadonlyArray<readonly [number, number]>>> = {};
+      for (const r of n.removals) {
+        const phase: RemovalPhase = { phase: r.phase };
+        if (r.reason !== null) phase.reason = r.reason;
+        if (r.message !== null) phase.message = r.message;
+        if (r.retry) phase.retry = true;
+        if (r.resolved !== null) phase.resolved = r.resolved;
+        if (r.pieces !== null) phase.pieces = r.pieces;
+        p[r.id] = phase;
+        if (r.source !== null) src[r.id] = r.source;
+        if (r.hole.length > 0) hol[r.id] = r.hole;
+      }
+      phases[n.node] = p;
+      sources[n.node] = src;
+      holes[n.node] = hol;
+    }
+    const progress = { ...this.state.removalProgress };
+    if (e.progress === null) delete progress[photoId];
+    else progress[photoId] = e.progress;
+    this.set({
+      removalPhases: { ...this.state.removalPhases, [photoId]: phases },
+      removalSources: { ...this.state.removalSources, [photoId]: sources },
+      removalHoles: { ...this.state.removalHoles, [photoId]: holes },
+      removalProgress: progress,
+    });
+    if (e.progress === null) this.wantNodeThumbnails(photoId);
+  }
+
+  /** Asks the core to start or refresh the photo's removal analyses (`prepare_removals`); `removal_state` follows, with where each removal stands. Nothing here waits for it. */
+  prepareRemovals(photoId: PhotoId): void {
+    this.api.prepareRemovals(photoId).catch((error: unknown) => this.fail(error));
+  }
+
+  /**
+   * "Try again" on a removal that can't be made for a reason of the picture or a model: the node's failed removals say "Finding…" at once, and the core is asked
+   * (`retry_removals`); `removal_state` then says how the worker goes.
+   */
+  async retryRemovals(photoId: PhotoId, node?: number): Promise<void> {
+    const mine = this.state.removalPhases[photoId] ?? {};
+    const next: Record<number, Readonly<Record<number, RemovalPhase>>> = { ...mine };
+    for (const [n, rows] of Object.entries(mine)) {
+      if (node !== undefined && Number(n) !== node) continue;
+      const again: Record<number, RemovalPhase> = { ...rows };
+      for (const [id, row] of Object.entries(rows)) if (row.phase === "failed" && row.retry) again[Number(id)] = { phase: "finding" };
+      next[Number(n)] = again;
+    }
+    this.set({ removalPhases: { ...this.state.removalPhases, [photoId]: next } });
+    try {
+      await this.api.retryRemovals(photoId);
+    } catch (error) {
+      this.fail(error);
+    }
   }
 
   /** Keeps what is known of a Relight node's surface ahead of the core (`docs/36` §3.7); `null` forgets it. */
