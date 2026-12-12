@@ -1122,6 +1122,8 @@ impl Renderer {
             // And the depth worker, and the surface worker.
             self.depth_leave(old);
             self.surface_leave(old);
+            // And the removal worker.
+            self.removal_leave(old);
             // And the face worker.
             self.faces_leave(old);
             // And the scene worker.

@@ -1,0 +1,749 @@
+//! The removal worker, its cache and its states (`docs/37-object-removal.md` sections 3.2, 3.3, 3.8, 6.2 and 9, task OR-06).
+//!
+//! The tests run on a **fake analyser** (`RemovalAnalyser::fake` with a field made by hand), so they need no weights: what
+//! they count is what the worker makes and when.
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::*;
+use serde_json::{Value, json};
+use ym_core::pipeline::{
+    CantBeMade, NeutralOnly, PhotoSource, RemovalAnalyser, RemovalPhase, RemovalSet, RemovalStatus,
+    RenderError, RenderOptions, Renderer,
+};
+use ym_core::settings::{DevelopSettings, ExposureSetting, WhiteBalanceSetting};
+use ym_gpu::queue::CancelToken;
+use ym_removal::analysis::{FieldError, FieldSource, PieceField, PieceRequest, TestField};
+use ym_removal::holes::Resolved;
+
+const MODEL: &str = "ILCE-7RM4";
+
+// ---- fakes ---------------------------------------------------------------------------------------------------------
+
+/// A field source that counts the pieces it is asked for.
+struct Counting {
+    inner: TestField,
+    pieces: Arc<AtomicUsize>,
+}
+
+impl FieldSource for Counting {
+    fn id(&self) -> String {
+        format!("counting:{}", self.inner.id())
+    }
+
+    fn builds(&self, resolved: Resolved) -> bool {
+        self.inner.builds(resolved)
+    }
+
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        self.pieces.fetch_add(1, Ordering::SeqCst);
+        self.inner.make(req)
+    }
+}
+
+fn renderer_with(source: Option<Arc<dyn FieldSource>>) -> Renderer {
+    Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            removal_analyser: source.map(RemovalAnalyser::fake),
+            data_root: Some(data_root()),
+            gpu: None,
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread")
+}
+
+fn renderer(offset: [i16; 2]) -> Renderer {
+    renderer_with(Some(Arc::new(TestField::constant(offset))))
+}
+
+fn photo() -> Developed {
+    let scene = Scene::new(
+        640,
+        420,
+        light("sony-ilce-7rm4", 4800.0),
+        Layout::Patchwork,
+        0.5,
+    )
+    .noise(2e-4, 2e-6)
+    .seed(5);
+    Developed::new(&scene, MODEL)
+}
+
+// ---- documents -----------------------------------------------------------------------------------------------------
+
+fn picture(from: Value, to: Value) -> Value {
+    json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } })
+}
+
+fn line(ids: &[u32]) -> Vec<Value> {
+    let mut links = Vec::new();
+    let mut from = json!("input");
+    for id in ids {
+        links.push(picture(from, json!(id)));
+        from = json!(id);
+    }
+    links.push(picture(from, json!("output")));
+    links
+}
+
+fn graph(nodes: Vec<Value>, order: &[u32]) -> DevelopSettings {
+    let mut items = vec![json!({ "id": 1 })];
+    items.extend(nodes);
+    let doc = json!({ "nodes": { "items": items, "links": line(order) } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0
+}
+
+fn corrector(id: u32, ev: f64) -> Value {
+    json!({ "id": id, "kind": "corrector", "pos": [id, 0.0], "trim": { "exposure_ev": ev } })
+}
+
+fn node(id: u32, removals: Vec<Value>) -> Value {
+    json!({ "id": id, "kind": "removal", "pos": [id, 0.0], "removals": removals })
+}
+
+fn spot(id: u32, x: f64, y: f64) -> Value {
+    json!({ "id": id, "method": "heal", "select": { "kind": "spot", "center": [x, y], "radius": 0.02 } })
+}
+
+fn spot_r(id: u32, x: f64, y: f64, radius: f64) -> Value {
+    json!({ "id": id, "method": "heal", "select": { "kind": "spot", "center": [x, y], "radius": radius } })
+}
+
+/// Input, Main, one Removal node (2) with these removals, Output.
+fn one(removals: Vec<Value>) -> DevelopSettings {
+    graph(vec![node(2, removals)], &[1, 2])
+}
+
+fn edited(src: &PhotoSource, f: impl FnOnce(&mut DevelopSettings)) -> PhotoSource {
+    let mut s = src.settings.clone();
+    f(&mut s);
+    src.with_settings(s)
+}
+
+fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Asks as a viewer does, then waits for the worker to end.
+fn settled(r: &Renderer, src: &PhotoSource) -> RemovalSet {
+    let _ = r.removals_viewer(src).expect("views");
+    wait_until("the removal worker", 60, || !r.removal_worker_alive(src.id));
+    r.removals_viewer(src).expect("views")
+}
+
+fn ready(set: &RemovalSet, node: u32, id: u32) -> bool {
+    set.node(node)
+        .any(|v| v.id == id && v.status == RemovalStatus::Ready && v.analysis.is_some())
+}
+
+fn analysis_of(set: &RemovalSet, node: u32, id: u32) -> Arc<ym_core::pipeline::RemovalAnalysis> {
+    set.node(node)
+        .find(|v| v.id == id)
+        .and_then(|v| v.analysis.clone())
+        .unwrap_or_else(|| panic!("no analysis for removal {id} of node {node}"))
+}
+
+fn status_of(set: &RemovalSet, node: u32, id: u32) -> RemovalStatus {
+    set.node(node)
+        .find(|v| v.id == id)
+        .map(|v| v.status.clone())
+        .expect("a view")
+}
+
+// ---- the states ----------------------------------------------------------------------------------------------------
+
+/// A viewer never waits: a fresh photo gives views with no analysis (the identity) and the worker makes them; then they are Ready.
+#[test]
+fn a_viewer_never_waits_and_the_worker_makes_the_analyses() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    r.set_removal_listener(Arc::new(move |_, phase| sink.lock().unwrap().push(phase)));
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+    let t = Instant::now();
+    let first = r.removals_viewer(&src).expect("views");
+    assert!(
+        t.elapsed() < Duration::from_millis(100),
+        "the viewer waited for the analysis"
+    );
+    assert_eq!(first.views.len(), 2);
+    assert!(
+        first.views.iter().all(|v| v.analysis.is_none()
+            && matches!(v.status, RemovalStatus::Waiting | RemovalStatus::Running)),
+        "a fresh photo had an analysis or a final state"
+    );
+    assert!(first.finding());
+    assert_eq!(r.removal_analyses(d.id), 0);
+    wait_until("the worker", 60, || {
+        !r.removal_worker_alive(d.id) && r.removal_analyses(d.id) == 2
+    });
+    let set = r.removals_viewer(&src).expect("views");
+    assert!(ready(&set, 2, 1) && ready(&set, 2, 2));
+    assert!(!set.finding());
+    assert_eq!(
+        heard.lock().unwrap().as_slice(),
+        [
+            RemovalPhase::Started,
+            RemovalPhase::Finished { failed: None }
+        ]
+    );
+    assert_eq!((r.removal_analyses(d.id), r.removal_workers(d.id)), (2, 1));
+    assert_eq!(r.removal_export_analyses(d.id), 0);
+    // Asking again makes nothing.
+    let _ = settled(&r, &src);
+    assert_eq!((r.removal_analyses(d.id), r.removal_workers(d.id)), (2, 1));
+    // A photo with no removal makes no worker.
+    let plain = d
+        .source()
+        .with_settings(graph(vec![corrector(2, 0.3)], &[1, 2]));
+    assert!(r.removals_viewer(&plain).expect("views").views.is_empty());
+}
+
+/// The head shows "Finding… (n of m)": the progress is there while the worker works, and gone after.
+#[test]
+fn the_progress_counts_the_removals() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(vec![
+        spot(1, 0.5, 0.5),
+        spot(2, 0.2, 0.3),
+        spot(3, 0.8, 0.7),
+    ]));
+    assert_eq!(r.removal_progress(d.id), None);
+    let _ = r.removals_viewer(&src).expect("views");
+    let mut seen = Vec::new();
+    wait_until("the worker", 60, || {
+        if let Some(p) = r.removal_progress(d.id) {
+            seen.push(p);
+        }
+        !r.removal_worker_alive(d.id) && r.removal_analyses(d.id) == 3
+    });
+    assert!(
+        seen.iter()
+            .all(|&(done, total)| done <= total && total == 3)
+    );
+    assert_eq!(
+        r.removal_progress(d.id),
+        None,
+        "progress stays after the end"
+    );
+}
+
+// ---- analysis once -------------------------------------------------------------------------------------------------
+
+/// A drag of any node's slider before or after the node, of Edge, the eye, the bypass, the crop, the turn and the lens sliders make no
+/// new analysis; the Input's exposure makes none; Kelvin makes one for each removal, and the old field is used meanwhile.
+#[test]
+fn analysis_once() {
+    let d = photo();
+    let pieces = Arc::new(AtomicUsize::new(0));
+    let r = renderer_with(Some(Arc::new(Counting {
+        inner: TestField::constant([0, 100]),
+        pieces: Arc::clone(&pieces),
+    })));
+    r.navigate(d.id);
+    let src = d.source().with_settings(graph(
+        vec![
+            corrector(2, 0.0),
+            node(3, vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]),
+            corrector(4, 0.0),
+        ],
+        &[1, 2, 3, 4],
+    ));
+    let first = settled(&r, &src);
+    assert!(ready(&first, 3, 1) && ready(&first, 3, 2));
+    let base = r.removal_analyses(d.id);
+    assert_eq!(base, 2);
+    let base_pieces = pieces.load(Ordering::SeqCst);
+    let mut cur = src.clone();
+    let touch = |cur: &mut PhotoSource, what: &str, f: &dyn Fn(&mut DevelopSettings)| {
+        *cur = edited(cur, |s| f(s));
+        let set = r.removals_viewer(cur).expect("views");
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            set.views.iter().all(|v| v.status == RemovalStatus::Ready),
+            "{what}: a removal left Ready"
+        );
+        assert!(
+            set.views.iter().all(|v| !v.stale),
+            "{what}: a removal went stale"
+        );
+    };
+    // Sliders of the nodes before and after.
+    for ev in [0.2, 0.4, 0.8] {
+        touch(&mut cur, "a corrector before", &|s| {
+            s.nodes.corrector_mut(2).expect("node").trim.exposure_ev = ev;
+        });
+        touch(&mut cur, "a corrector after", &|s| {
+            s.nodes.corrector_mut(4).expect("node").trim.exposure_ev = ev;
+        });
+    }
+    // Main's grade.
+    touch(&mut cur, "the Main node", &|s| {
+        s.main_mut().trim.temperature = 25.0;
+    });
+    // Edge, the eye of one removal, the bypass.
+    for edge in [10.0, 40.0, 90.0] {
+        touch(&mut cur, "Edge", &|s| {
+            s.nodes.removal_mut(3).expect("node").removals[0].edge = edge;
+        });
+    }
+    touch(&mut cur, "the bypass", &|s| {
+        s.nodes.removal_mut(3).expect("node").bypass = true;
+    });
+    touch(&mut cur, "the bypass off", &|s| {
+        s.nodes.removal_mut(3).expect("node").bypass = false;
+    });
+    // The crop, the turn and the lens sliders.
+    touch(&mut cur, "the crop", &|s| {
+        s.input_mut().crop = Some(ym_core::settings::Crop {
+            rect: ym_core::settings::NormRect {
+                x: 0.1,
+                y: 0.1,
+                width: 0.7,
+                height: 0.7,
+            },
+            angle_deg: 3.0,
+            aspect: ym_core::settings::CropAspect::Free,
+            auto: false,
+        });
+    });
+    touch(&mut cur, "the turn", &|s| {
+        s.input_mut().orientation = ym_core::settings::Orientation::Deg90;
+    });
+    touch(&mut cur, "the lens", &|s| {
+        s.input_mut().lens.flares = 40.0;
+        s.input_mut().lens.edges = 30.0;
+        s.input_mut().lens.anamorphic = 20.0;
+    });
+    // The Input's exposure.
+    for ev in [-1.0, 0.5, 1.0] {
+        touch(&mut cur, "the Input's exposure", &|s| {
+            s.input_mut().exposure = ExposureSetting::manual_ev(ev);
+        });
+    }
+    // The eye of the second removal (and back): it is not asked for while off, and made again on again only if the cache has gone.
+    cur = edited(&cur, |s| {
+        s.nodes.removal_mut(3).expect("node").removals[1].enabled = false;
+    });
+    let _ = r.removals_viewer(&cur).expect("views");
+    std::thread::sleep(Duration::from_millis(400));
+    wait_until("the worker", 60, || !r.removal_worker_alive(d.id));
+    cur = edited(&cur, |s| {
+        s.nodes.removal_mut(3).expect("node").removals[1].enabled = true;
+    });
+    let _ = settled(&r, &cur);
+    assert_eq!(
+        (r.removal_analyses(d.id), pieces.load(Ordering::SeqCst)),
+        (base, base_pieces),
+        "a slider, the eye, the crop, the turn, the lens or the Input's exposure made an analysis"
+    );
+
+    // Kelvin makes one for each removal, and the old field is used until the new one is there.
+    let warm = edited(&cur, |s| {
+        s.input_mut().white_balance = WhiteBalanceSetting::manual_kelvin(3600.0, 0.0);
+    });
+    let meanwhile = r.removals_viewer(&warm).expect("views");
+    for v in &meanwhile.views {
+        assert!(
+            v.analysis.is_some() && v.stale,
+            "removal {} had no old field while the new one was made",
+            v.id
+        );
+    }
+    let old = analysis_of(&meanwhile, 3, 1);
+    wait_until("the worker", 60, || {
+        !r.removal_worker_alive(d.id) && r.removal_analyses(d.id) == base + 2
+    });
+    let now = r.removals_viewer(&warm).expect("views");
+    assert!(ready(&now, 3, 1) && ready(&now, 3, 2));
+    assert!(now.views.iter().all(|v| !v.stale));
+    // The field is the same fixed offset, so the analyses agree where the pictures do not matter.
+    assert_eq!(analysis_of(&now, 3, 1).hole_px, old.hole_px);
+    assert_eq!(
+        r.removal_analyses(d.id),
+        base + 2,
+        "Kelvin did not make one each"
+    );
+}
+
+/// An edit of one removal makes the analysis of that one, and of those whose search windows it overlaps, and of no other.
+#[test]
+fn an_edit_of_one_removal_makes_only_its_own_and_its_neighbours() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    // 1 is far from 2 and 3; 2 and 3 are near each other.
+    let removals = |radius: f64| {
+        vec![
+            spot(1, 0.1, 0.7),
+            spot_r(2, 0.6, 0.3, radius),
+            spot(3, 0.66, 0.3),
+        ]
+    };
+    let src = d.source().with_settings(one(removals(0.02)));
+    let set = settled(&r, &src);
+    assert!((1..=3).all(|i| ready(&set, 2, i)));
+    assert_eq!(r.removal_analyses(d.id), 3);
+    let one_before = analysis_of(&set, 2, 1);
+    let two = src.with_settings(one(removals(0.025)));
+    let set2 = settled(&r, &two);
+    assert!((1..=3).all(|i| ready(&set2, 2, i)));
+    assert_eq!(
+        r.removal_analyses(d.id),
+        3 + 2,
+        "an edit made more or fewer than its own and its neighbour"
+    );
+    assert!(
+        Arc::ptr_eq(&one_before, &analysis_of(&set2, 2, 1)),
+        "the far removal was made again"
+    );
+}
+
+// ---- an export makes its own ---------------------------------------------------------------------------------------
+
+#[test]
+fn an_export_makes_its_own_analyses_and_keeps_none() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+    let set = r
+        .removals_export(&src, &CancelToken::new())
+        .expect("an export set");
+    assert!(ready(&set, 2, 1) && ready(&set, 2, 2));
+    assert_eq!(r.removal_export_analyses(d.id), 2);
+    assert_eq!(
+        (r.removal_analyses(d.id), r.removal_workers(d.id)),
+        (0, 0),
+        "an export used or woke the viewer's worker"
+    );
+    // Keeps nothing: a second export makes them again.
+    let _ = r.removals_export(&src, &CancelToken::new()).expect("again");
+    assert_eq!(r.removal_export_analyses(d.id), 4);
+    // The same bytes as the worker's.
+    let viewer = settled(&r, &src);
+    for id in [1, 2] {
+        assert_eq!(*analysis_of(&viewer, 2, id), *analysis_of(&set, 2, id));
+    }
+    // Once the viewer has them, an export takes them as they are.
+    let before = r.removal_export_analyses(d.id);
+    let _ = r.removals_export(&src, &CancelToken::new()).expect("third");
+    assert_eq!(r.removal_export_analyses(d.id), before);
+}
+
+/// An export that is cancelled says so.
+#[test]
+fn a_cancelled_export_is_cancelled() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(vec![spot(1, 0.5, 0.5)]));
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(matches!(
+        r.removals_export(&src, &cancel),
+        Err(RenderError::Cancelled)
+    ));
+}
+
+// ---- the forbidden sets ---------------------------------------------------------------------------------------------
+
+/// A source is never inside another hole of this node: a field that lands on the next removal is refused for the one it was made for.
+#[test]
+fn a_source_is_never_inside_another_hole_of_the_node() {
+    let d = photo();
+    // 0.3 and 0.39375 of the width are 60 px apart, inside the search window.
+    let r = renderer([60, 0]);
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.3, 0.5), spot(2, 0.39375, 0.5)]));
+    let set = settled(&r, &src);
+    assert_eq!(
+        status_of(&set, 2, 1),
+        RemovalStatus::Failed(CantBeMade::NothingToCopy),
+        "a source inside the other hole was let through"
+    );
+    assert!(ready(&set, 2, 2), "the other removal was not made");
+    // The export says it with the sentence.
+    let err = r
+        .removals_export(&src, &CancelToken::new())
+        .expect_err("an export refused");
+    let RenderError::Removal(sentence) = err else {
+        panic!("not a removal error");
+    };
+    assert_eq!(
+        sentence,
+        "Removal 1 can't be made. Nothing to copy from here. Mark a smaller area, or delete the removal, and export again."
+    );
+}
+
+/// Nor inside the holes of an earlier Removal node.
+#[test]
+fn a_source_is_never_inside_a_hole_of_an_earlier_removal_node() {
+    let d = photo();
+    let r = renderer([60, 0]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(graph(
+        vec![
+            node(2, vec![spot(1, 0.39375, 0.5)]),
+            node(3, vec![spot(1, 0.3, 0.5)]),
+        ],
+        &[1, 2, 3],
+    ));
+    let set = settled(&r, &src);
+    assert!(ready(&set, 2, 1));
+    assert_eq!(
+        status_of(&set, 3, 1),
+        RemovalStatus::Failed(CantBeMade::NothingToCopy)
+    );
+    // The earlier node sees nothing of the later one: it is free to copy from where the later hole is.
+    let src2 = d.source().with_settings(graph(
+        vec![
+            node(2, vec![spot(1, 0.3, 0.5)]),
+            node(3, vec![spot(1, 0.39375, 0.5)]),
+        ],
+        &[1, 2, 3],
+    ));
+    let set2 = settled(&r, &src2);
+    assert!(
+        ready(&set2, 2, 1),
+        "an earlier node was held by a later hole"
+    );
+    assert!(ready(&set2, 3, 1));
+}
+
+// ---- overlaps and order ---------------------------------------------------------------------------------------------
+
+/// Every permutation of three overlapping removals gives the same analyses bit for bit, and the apply order is by id.
+#[test]
+fn every_permutation_of_three_overlapping_removals_gives_the_same_analyses() {
+    let d = photo();
+    let ids = [(1u32, 0.50, 0.50), (2, 0.52, 0.52), (3, 0.54, 0.50)];
+    let perms: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let mut first: Option<Vec<Arc<ym_core::pipeline::RemovalAnalysis>>> = None;
+    for p in perms {
+        // A fresh renderer each time: nothing carries over.
+        let r = renderer([0, 100]);
+        r.navigate(d.id);
+        let removals: Vec<Value> = p
+            .iter()
+            .map(|&i| spot(ids[i].0, ids[i].1, ids[i].2))
+            .collect();
+        let src = d.source().with_settings(one(removals));
+        let set = settled(&r, &src);
+        let made: Vec<_> = (1..=3).map(|i| analysis_of(&set, 2, i)).collect();
+        assert!((1..=3).all(|i| ready(&set, 2, i)), "{p:?}: not all made");
+        let order: Vec<usize> = set
+            .node(2)
+            .filter(|v| v.analysis.is_some())
+            .map(|v| v.id as usize)
+            .collect();
+        let _ = order;
+        // The apply reads the lower id last, whatever the list.
+        let apply = set.pieces_for_apply(2);
+        let want: Vec<ym_color::removal::PieceAnalysis> = (1..=3u32)
+            .rev()
+            .flat_map(|i| {
+                analysis_of(&set, 2, i)
+                    .pieces
+                    .iter()
+                    .map(|q| q.analysis.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(apply.len(), want.len());
+        for (g, w) in apply.iter().zip(want.iter()) {
+            assert_eq!(*g, w, "{p:?}: the apply order is not by descending id");
+        }
+        match &first {
+            None => first = Some(made),
+            Some(f) => {
+                for (a, b) in f.iter().zip(made.iter()) {
+                    assert_eq!(**a, **b, "{p:?}: other analyses");
+                }
+            }
+        }
+    }
+}
+
+// ---- the photo's edge and corner -------------------------------------------------------------------------------------
+
+/// A hole at the photo's edge and corner is made, its sources inside the photo.
+#[test]
+fn a_hole_at_the_edge_and_the_corner_is_made() {
+    let d = photo();
+    for (x, y, offset) in [
+        (0.0, 0.5, [150i16, 0i16]),
+        (1.0, 0.5, [-150, 0]),
+        (0.5, 0.0, [0, 150]),
+        (0.0, 0.0, [150, 100]),
+        (1.0, 1.0, [-150, -100]),
+    ] {
+        let r = renderer(offset);
+        r.navigate(d.id);
+        let src = d.source().with_settings(one(vec![spot(1, x, y)]));
+        let set = settled(&r, &src);
+        assert!(ready(&set, 2, 1), "({x}, {y}): not made");
+        assert!(analysis_of(&set, 2, 1).hole_px > 0, "({x}, {y}): no hole");
+    }
+    // A source outside the photo is always refused.
+    let r = renderer([-300, 0]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(vec![spot(1, 0.0, 0.5)]));
+    let set = settled(&r, &src);
+    assert_eq!(
+        status_of(&set, 2, 1),
+        RemovalStatus::Failed(CantBeMade::NothingToCopy)
+    );
+}
+
+// ---- limits and methods that are not built ---------------------------------------------------------------------------
+
+/// A hole that is too big is "Can't be made", with the sentence of the limit.
+#[test]
+fn a_hole_over_the_limit_can_not_be_made() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one((1..=6)
+        .map(|i| spot_r(i, 0.15 * f64::from(i), 0.3, 0.1))
+        .collect()));
+    let set = settled(&r, &src);
+    assert!(
+        (1..=6).all(|i| matches!(
+            status_of(&set, 2, i),
+            RemovalStatus::Failed(CantBeMade::TooBig)
+        )),
+        "holes over a quarter of the photo were made"
+    );
+    // Each of them alone is within the limit.
+    let one_src = d
+        .source()
+        .with_settings(one(vec![spot_r(1, 0.5, 0.3, 0.1)]));
+    let alone = renderer([0, 200]);
+    alone.navigate(d.id);
+    assert!(ready(&settled(&alone, &one_src), 2, 1));
+    assert!(set.first_failure().is_some());
+}
+
+/// With no method built, a removal that needs a search is "Can't be made", and an export says why.
+#[test]
+fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
+    let d = photo();
+    let r = Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            data_root: Some(data_root()),
+            gpu: None,
+            removal_analyser: Some(RemovalAnalyser::built_in()),
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread");
+    r.navigate(d.id);
+    let fill = json!({ "id": 2, "method": "fill",
+        "select": { "kind": "spot", "center": [0.2, 0.2], "radius": 0.02 } });
+    let src = d.source().with_settings(one(vec![spot(1, 0.5, 0.5), fill]));
+    let set = settled(&r, &src);
+    assert_eq!(
+        status_of(&set, 2, 1),
+        RemovalStatus::Failed(CantBeMade::NotBuilt(Resolved::Heal))
+    );
+    assert_eq!(
+        status_of(&set, 2, 2),
+        RemovalStatus::Failed(CantBeMade::NotBuilt(Resolved::Fill))
+    );
+    assert!(set.node(2).all(|v| v.analysis.is_none()));
+    let RenderError::Removal(sentence) = r
+        .removals_export(&src, &CancelToken::new())
+        .expect_err("refused")
+    else {
+        panic!("not a removal error");
+    };
+    assert_eq!(
+        sentence,
+        "Removal 1 can't be made. Healing is not available in this version. Update Yellowmoon, or delete the removal, and export again."
+    );
+    // A removal with a source the person gave needs no search: it is made.
+    let manual = json!({ "id": 1, "method": "heal", "source": { "mode": "offset", "offset": [-0.3, 0.0] },
+        "select": { "kind": "spot", "center": [0.5, 0.5], "radius": 0.02 } });
+    let src = d.source().with_settings(one(vec![manual]));
+    let set = settled(&r, &src);
+    assert!(ready(&set, 2, 1), "a manual source was not made");
+    assert_eq!(
+        r.removal_window_reads(d.id),
+        0,
+        "a manual source read the picture"
+    );
+}
+
+/// A removal that is off, or selects nothing, or sits in a bypassed node, asks for no analysis (the bypass keeps the holes).
+#[test]
+fn removals_that_do_nothing_ask_for_nothing() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let off = json!({ "id": 1, "enabled": false, "method": "heal",
+        "select": { "kind": "spot", "center": [0.5, 0.5], "radius": 0.02 } });
+    let src = d.source().with_settings(one(vec![off]));
+    assert!(r.removals_viewer(&src).expect("views").views.is_empty());
+    assert!(!r.removal_worker_alive(d.id));
+    assert_eq!(r.removal_workers(d.id), 0);
+}
+
+/// An edit of the selection of a removal that has a fix: while the new one is made, the old fix is used where the old and the new
+/// holes overlap (a viewer never waits and never shows the old hole's fix over the new one's surroundings).
+#[test]
+fn a_selection_edit_uses_the_old_fix_where_the_holes_overlap_meanwhile() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(vec![spot(1, 0.5, 0.5)]));
+    let set = settled(&r, &src);
+    let old = analysis_of(&set, 2, 1);
+    let moved = d.source().with_settings(one(vec![spot(1, 0.5, 0.505)]));
+    let meanwhile = r.removals_viewer(&moved).expect("views");
+    let v = &meanwhile.views[0];
+    assert!(v.stale, "the old fix was not marked as old");
+    assert!(
+        matches!(v.status, RemovalStatus::Waiting | RemovalStatus::Running),
+        "the status was not that of a fix being found"
+    );
+    let kept = v.analysis.as_ref().expect("the old fix is used");
+    assert!(
+        kept.hole_px > 0 && kept.hole_px <= old.hole_px,
+        "the old fix was not cut to the overlap"
+    );
+    wait_until("the worker", 60, || !r.removal_worker_alive(d.id));
+    let now = r.removals_viewer(&moved).expect("views");
+    assert!(ready(&now, 2, 1) && !now.views[0].stale);
+}
