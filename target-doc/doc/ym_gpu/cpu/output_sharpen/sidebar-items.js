@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BAND_ROWS","HALO_TIE_TOLERANCE","REGISTRY"],"enum":["Method","Mode","OutputSharpenError"],"fn":["gaussian_kernel","gaussian_kernel_with","scale_for_edges"],"struct":["ExtraStage","OutputSharpen","SharpenPlan","StagePlan","Tuning"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["estimate","estimate_in","level"],"struct":["NoiseLevel"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ComposeError","Ratio","Straighten"],"fn":["analyse","largest_frame"],"struct":["Analysis","Frame","FrameRequest","Picture","Proposal","Rect"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["XMP_APP1_HEADER","YM_NAMESPACE"],"fn":["build_xmp","read_ym","read_ym_bytes"],"struct":["XmpInfo","YmInfo","YmRead"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["HALO_PX"],"fn":["denoise","filters_any","kaiser"],"struct":["BmDctParams","LevelNoise"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["amount_text","list","list_text","open_library","run"]};

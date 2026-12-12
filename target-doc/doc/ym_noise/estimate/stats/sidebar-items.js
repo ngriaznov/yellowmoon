@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAD_TO_SIGMA"],"fn":["mad_variance","median","quantile"]};

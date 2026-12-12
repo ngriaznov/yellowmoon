@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["bilinear_rgb"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["mask_footprint","node_footprint","op_kind","step_kind"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DIRECT_MAX_SIGMA_PX","FILM_LONG_EDGE_UM","MIN_SIGMA_PX"],"enum":["Antihalation","SpatialError"],"fn":["blur","blur_halo","blur_reference","kernel_power","terms_halo"],"struct":["DevicePlan","FilmFrame","Frame","HalationModel","Halos","Plane","ProfileExtras","Rect","RunOptions","SpatialModel","SpatialSettings","Term"]};

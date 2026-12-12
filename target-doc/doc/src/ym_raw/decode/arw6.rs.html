@@ -1,0 +1,45 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-raw/src/decode/arw6.rs`."><title>arw6.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_raw" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_raw/decode/</div>arw6.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-2"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! ARW 6.0 Compressed RAW 2 detection, and the place for the decoder behind the `arw6` feature (`docs/04-raw-decoding.md` section ARW 6.0).
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! There is no ARW 6.0 decoder yet. The codec (a tiled, packetised wavelet coder built on Sony's
+<a href=#4 id=4 data-nosnippet>4</a>//! LLVC, SMPTE RDD 34) stays gated on the \[HUMAN\] task M2-H3, the question to Sony about IP for
+<a href=#5 id=5 data-nosnippet>5</a>//! RDD 34-based decoding, and a permissively licensed implementation (lightcraft) is to be studied
+<a href=#6 id=6 data-nosnippet>6</a>//! when the gate clears. Until then every file with TIFF compression 32766 is detected by
+<a href=#7 id=7 data-nosnippet>7</a>//! [`crate::metadata::classify`] as [`DecodeKind::Arw6`] and refused with the message the spec
+<a href=#8 id=8 data-nosnippet>8</a>//! prescribes (`RawError::Unsupported`, "ARW 6.0 compressed files from the A7 V and A7R VI aren't
+<a href=#9 id=9 data-nosnippet>9</a>//! supported yet. Lossless files from these cameras work. We're working on it.").
+<a href=#10 id=10 data-nosnippet>10</a>//!
+<a href=#11 id=11 data-nosnippet>11</a>//! The `arw6` cargo feature is reserved for the decoder and is off in every build today. With it
+<a href=#12 id=12 data-nosnippet>12</a>//! on, `decode` is the hook [`super::decode_with_metadata`] calls for ARW 6.0 files; it still
+<a href=#13 id=13 data-nosnippet>13</a>//! returns the same `Unsupported` error, so turning the feature on changes nothing until a decoder
+<a href=#14 id=14 data-nosnippet>14</a>//! is written here.
+<a href=#15 id=15 data-nosnippet>15</a>
+<a href=#16 id=16 data-nosnippet>16</a></span><span class="kw">use </span><span class="kw">crate</span>::error::RawError;
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">use </span><span class="kw">crate</span>::layout::DecodeKind;
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span><span class="kw">crate</span>::metadata::RawMetadata;
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a><span class="doccomment">/// True when the file's raw data is ARW 6.0 Compressed RAW 2 (TIFF compression 32766).
+<a href=#21 id=21 data-nosnippet>21</a></span><span class="kw">pub fn </span>is_arw6(meta: <span class="kw-2">&amp;</span>RawMetadata) -&gt; bool {
+<a href=#22 id=22 data-nosnippet>22</a>    meta.decode == DecodeKind::Arw6
+<a href=#23 id=23 data-nosnippet>23</a>}
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a><span class="doccomment">/// The error for an ARW 6.0 file: [`RawError::Unsupported`] naming the camera.
+<a href=#26 id=26 data-nosnippet>26</a></span><span class="kw">pub fn </span>unsupported(meta: <span class="kw-2">&amp;</span>RawMetadata) -&gt; RawError {
+<a href=#27 id=27 data-nosnippet>27</a>    RawError::Unsupported {
+<a href=#28 id=28 data-nosnippet>28</a>        camera: <span class="kw">if </span>meta.model.is_empty() {
+<a href=#29 id=29 data-nosnippet>29</a>            meta.make.clone()
+<a href=#30 id=30 data-nosnippet>30</a>        } <span class="kw">else </span>{
+<a href=#31 id=31 data-nosnippet>31</a>            meta.model.clone()
+<a href=#32 id=32 data-nosnippet>32</a>        },
+<a href=#33 id=33 data-nosnippet>33</a>        variant: DecodeKind::Arw6,
+<a href=#34 id=34 data-nosnippet>34</a>    }
+<a href=#35 id=35 data-nosnippet>35</a>}
+<a href=#36 id=36 data-nosnippet>36</a>
+<a href=#37 id=37 data-nosnippet>37</a><span class="doccomment">/// The decoder hook behind the `arw6` feature. Not implemented: always [`unsupported`].
+<a href=#38 id=38 data-nosnippet>38</a></span><span class="attr">#[cfg(feature = <span class="string">"arw6"</span>)]
+<a href=#39 id=39 data-nosnippet>39</a></span><span class="kw">pub fn </span>decode(
+<a href=#40 id=40 data-nosnippet>40</a>    _src: <span class="kw-2">&amp;</span><span class="kw">dyn </span><span class="kw">crate</span>::tiff::ByteSource,
+<a href=#41 id=41 data-nosnippet>41</a>    meta: <span class="kw-2">&amp;</span>RawMetadata,
+<a href=#42 id=42 data-nosnippet>42</a>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">crate</span>::layout::Plane&lt;u16&gt;, RawError&gt; {
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="prelude-val">Err</span>(unsupported(meta))
+<a href=#44 id=44 data-nosnippet>44</a>}
+</code></pre></div></section></main></body></html>

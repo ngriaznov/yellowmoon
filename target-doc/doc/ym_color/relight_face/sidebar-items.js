@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FACE_FEATHER_FRAC"],"fn":["face_raster","vertex_normals"],"struct":["FaceInput","SoftMask"]};

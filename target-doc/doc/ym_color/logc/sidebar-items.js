@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["logc3_ei800_decode","logc3_ei800_decode_rgb","logc3_ei800_encode","logc3_ei800_encode_rgb","logc4_decode","logc4_decode_rgb","logc4_encode","logc4_encode_rgb","logc4_luma_of_linear"],"struct":["LogC3Ei800","LogC4"]};

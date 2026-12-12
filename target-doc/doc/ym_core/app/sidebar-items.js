@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["AUTO_SETTLE_BEFORE_EXPORT","SHUTDOWN_EXPORT_WAIT"],"enum":["CoreError"],"mod":["gpu","metal"],"struct":["Core","CoreOptions"]};

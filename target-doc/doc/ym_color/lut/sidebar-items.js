@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BAKE_SIZE"],"enum":["LutError"],"struct":["Lut","Lut1d","Lut3d"]};

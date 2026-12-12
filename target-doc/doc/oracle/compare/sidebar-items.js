@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FIRST_MISMATCHES"],"enum":["Outcome"],"fn":["against_libjpeg","against_libraw","against_rawler","approx_eq","compare_file","craw_dither_check","diff","diff_json","is_twelve_bit_words","levels_rggb","matching_rows","one_line","rawler_limitation","rggb","sidecar","variant_name"],"struct":["Diff","Row","Tally"]};

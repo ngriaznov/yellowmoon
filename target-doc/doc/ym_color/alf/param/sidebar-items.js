@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INTENSITY","OFFSET","POWER","SATURATION","SLOPE"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["encode_raster_planes","encode_raster_planes_kept","encode_raster_planes_over","encode_raster_planes_tiled","fit_tile","forget_all_planes","forget_planes_of","grown_tile","kept_plane_bytes","max_binding_bytes","release_planes","release_sources"],"struct":["PlaneKey","RasterJob","RasterPlanes","RasterTile"]};

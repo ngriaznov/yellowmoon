@@ -1,0 +1,620 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-gpu/src/kernels/sampler.rs`."><title>sampler.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_gpu/kernels/</div>sampler.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The geometry sampler on the device (`docs/17-gpu.md` section 11): camera RGB through a grid that
+<a href=#2 id=2 data-nosnippet>2</a>//! maps the pixels of a view or an export to positions in a pixel buffer, through the camera's EXIF
+<a href=#3 id=3 data-nosnippet>3</a>//! orientation, the user's quarter turns, the straighten angle and the crop. The CPU reference is
+<a href=#4 id=4 data-nosnippet>4</a>//! [`crate::cpu::sampler`], whose module notes describe the model and the three kernels (a pixel
+<a href=#5 id=5 data-nosnippet>5</a>//! copy, Catmull-Rom, a box of bilinear sub-samples).
+<a href=#6 id=6 data-nosnippet>6</a>//!
+<a href=#7 id=7 data-nosnippet>7</a>//! The output is a four-plane [`GpuImage`]: red, green, blue, and a plane that is 1.0 where the pixel
+<a href=#8 id=8 data-nosnippet>8</a>//! is outside the photo (the letterbox) and 0.0 inside. That plane travels with the pixels through
+<a href=#9 id=9 data-nosnippet>9</a>//! the colour pass ([`PreparedChain::encode_stage`](super::color::PreparedChain::encode_stage)) and
+<a href=#10 id=10 data-nosnippet>10</a>//! output sharpening to the C13 pass ([`encode_c13`](super::encode::encode_c13)), which paints it.
+<a href=#11 id=11 data-nosnippet>11</a>//!
+<a href=#12 id=12 data-nosnippet>12</a>//! # Positions and the inside test
+<a href=#13 id=13 data-nosnippet>13</a>//!
+<a href=#14 id=14 data-nosnippet>14</a>//! The host collapses the position chain into one `f64` affine map
+<a href=#15 id=15 data-nosnippet>15</a>//! ([`SamplerGrid::affine_to_buffer`]) and hands the kernel two tables, one entry per column and one
+<a href=#16 id=16 data-nosnippet>16</a>//! per row of the picture (per sub-sample of a box): what that column or row contributes to the source
+<a href=#17 id=17 data-nosnippet>17</a>//! position, split in `f64` into an integer part and a fraction (the row entries also carry the offset
+<a href=#18 id=18 data-nosnippet>18</a>//! and the integer origin of the source image). A position is the sum of one column entry and one row
+<a href=#19 id=19 data-nosnippet>19</a>//! entry, the integers added as integers and the fractions as `f32`, so no `f32` value of order 1e4
+<a href=#20 id=20 data-nosnippet>20</a>//! occurs (D4 of `docs/17-gpu.md`) and the position is exact to a fraction's precision, about
+<a href=#21 id=21 data-nosnippet>21</a>//! 1e-7 px. The entries depend on the absolute column and row only, not on the window: a tile and
+<a href=#22 id=22 data-nosnippet>22</a>//! the whole frame sample every pixel with the same bits (D5). The inside test is not an `f32`
+<a href=#23 id=23 data-nosnippet>23</a>//! comparison either: the host gives the exact interval of columns the CPU predicate accepts for
+<a href=#24 id=24 data-nosnippet>24</a>//! every row and sub-sample ([`SamplerGrid::inside_rows`]), so the mask equals the CPU's bit for
+<a href=#25 id=25 data-nosnippet>25</a>//! bit.
+<a href=#26 id=26 data-nosnippet>26</a>//!
+<a href=#27 id=27 data-nosnippet>27</a>//! # Snapped positions
+<a href=#28 id=28 data-nosnippet>28</a>//!
+<a href=#29 id=29 data-nosnippet>29</a>//! The split above gives the same pixel different `f32` fractions when it is reached through different columns and
+<a href=#30 id=30 data-nosnippet>30</a>//! rows: a window of a level has its origin in the map's offset (row entries), the level's band has it in its columns
+<a href=#31 id=31 data-nosnippet>31</a>//! (`n / z` against `(1 / z) * (n + x)`), and `f32(a) + f32(b)` is not `f32(a + b)`, so a crop of a level and the
+<a href=#32 id=32 data-nosnippet>32</a>//! window render of the same pixels sampled up to 6e-8 px apart, which a code boundary somewhere in the picture
+<a href=#33 id=33 data-nosnippet>33</a>//! turned into a one-code byte on Metal. A grid with [`SamplerGrid::snapped_positions`] (the viewport's views, never
+<a href=#34 id=34 data-nosnippet>34</a>//! the exports) and no rotation puts each source coordinate whole into the one table it depends on, rounded to a
+<a href=#35 id=35 data-nosnippet>35</a>//! multiple of 2^-24 px (exact in an `f32` fraction), and the other table gives 0 for it: the same position, from
+<a href=#36 id=36 data-nosnippet>36</a>//! the same lattice value, whichever way the render reached it (it differs only when the two `f64` evaluations
+<a href=#37 id=37 data-nosnippet>37</a>//! straddle a lattice midpoint, about 2e-6 of the positions, by one step). A position that is a whole number comes
+<a href=#38 id=38 data-nosnippet>38</a>//! out whole, which the split did not guarantee.
+<a href=#39 id=39 data-nosnippet>39</a>//!
+<a href=#40 id=40 data-nosnippet>40</a>//! # The lens's bend
+<a href=#41 id=41 data-nosnippet>41</a>//!
+<a href=#42 id=42 data-nosnippet>42</a>//! A grid with a [`SamplerWarp`] (L4, `docs/21` section 4) is not
+<a href=#43 id=43 data-nosnippet>43</a>//! separable: the photo position a canvas position reads is the root of a nonlinear map. The tables
+<a href=#44 id=44 data-nosnippet>44</a>//! stay what they are (the chain *without* the warp, exact), and the kernel adds the warp's
+<a href=#45 id=45 data-nosnippet>45</a>//! displacement to that position: it takes the canvas offset from the centre in half-diagonal units
+<a href=#46 id=46 data-nosnippet>46</a>//! (the integer part of the offset exact), runs the CPU's Newton steps in `f32` on the offset from the
+<a href=#47 id=47 data-nosnippet>47</a>//! start so that nothing of order 1 is subtracted from something of order 1, and moves the exact
+<a href=#48 id=48 data-nosnippet>48</a>//! position by the displacement (a few percent of the half-diagonal at most). The uniform block
+<a href=#49 id=49 data-nosnippet>49</a>//! carries the coefficients, the zoom, the dihedral map's linear part ([`SamplerGrid::warp_frame`]),
+<a href=#50 id=50 data-nosnippet>50</a>//! the canvas centre and the clamp to the buffer. Positions then differ from the CPU's by an `f32`
+<a href=#51 id=51 data-nosnippet>51</a>//! rounding of the displacement, about 1e-5 px at 50 MP, and a pixel is still a function of the
+<a href=#52 id=52 data-nosnippet>52</a>//! absolute column and row only, so a tile and the whole frame agree bit for bit.
+<a href=#53 id=53 data-nosnippet>53</a>//!
+<a href=#54 id=54 data-nosnippet>54</a>//! # Entry points
+<a href=#55 id=55 data-nosnippet>55</a>//!
+<a href=#56 id=56 data-nosnippet>56</a>//! [`encode_sample`] records the pass into a [`PassList`] and returns the
+<a href=#57 id=57 data-nosnippet>57</a>//! four-plane image; [`sample`] is the thin host wrapper (upload, pass, readback) that tests and the
+<a href=#58 id=58 data-nosnippet>58</a>//! first wiring call.
+<a href=#59 id=59 data-nosnippet>59</a>
+<a href=#60 id=60 data-nosnippet>60</a></span><span class="kw">use </span>bytemuck::{Pod, Zeroable};
+<a href=#61 id=61 data-nosnippet>61</a>
+<a href=#62 id=62 data-nosnippet>62</a><span class="kw">use </span><span class="kw">super</span>::shader::KernelId;
+<a href=#63 id=63 data-nosnippet>63</a><span class="kw">use </span><span class="kw">super</span>::util::{STORAGE_IN, even};
+<a href=#64 id=64 data-nosnippet>64</a><span class="kw">use </span><span class="kw">crate</span>::cpu::sampler::{
+<a href=#65 id=65 data-nosnippet>65</a>    Affine2, Kernel, SNAPPED_POSITION_STEP, Sampled, SamplerGrid, SamplerWarp,
+<a href=#66 id=66 data-nosnippet>66</a>};
+<a href=#67 id=67 data-nosnippet>67</a><span class="kw">use </span><span class="kw">crate</span>::cpu::tiling::Rect;
+<a href=#68 id=68 data-nosnippet>68</a><span class="kw">use </span><span class="kw">crate</span>::cpu::{Placement, RgbImage};
+<a href=#69 id=69 data-nosnippet>69</a><span class="kw">use </span><span class="kw">crate</span>::device::{GpuContext, GpuError};
+<a href=#70 id=70 data-nosnippet>70</a><span class="kw">use </span><span class="kw">crate</span>::image::GpuImage;
+<a href=#71 id=71 data-nosnippet>71</a><span class="kw">use </span><span class="kw">crate</span>::pool::PooledBuffer;
+<a href=#72 id=72 data-nosnippet>72</a><span class="kw">use </span><span class="kw">crate</span>::stream::{PassList, upload_bytes};
+<a href=#73 id=73 data-nosnippet>73</a>
+<a href=#74 id=74 data-nosnippet>74</a><span class="doccomment">/// The uniform block of `sampler.wgsl` (`SamplerU`): 256 bytes. Members 4 to 13 are the lens's bend and are
+<a href=#75 id=75 data-nosnippet>75</a>/// zero without one; the last three place the pixel in the photo frame and are zero unless the photo-frame
+<a href=#76 id=76 data-nosnippet>76</a>/// planes are asked for.
+<a href=#77 id=77 data-nosnippet>77</a></span><span class="attr">#[repr(C)]
+<a href=#78 id=78 data-nosnippet>78</a>#[derive(Clone, Copy, Pod, Zeroable, Default)]
+<a href=#79 id=79 data-nosnippet>79</a></span><span class="kw">struct </span>SamplerU {
+<a href=#80 id=80 data-nosnippet>80</a>    dims: [u32; <span class="number">4</span>],
+<a href=#81 id=81 data-nosnippet>81</a>    src: [u32; <span class="number">4</span>],
+<a href=#82 id=82 data-nosnippet>82</a>    <span class="doccomment">/// Kernel, sub-samples per axis, 1 with a warp.
+<a href=#83 id=83 data-nosnippet>83</a>    </span>mode: [u32; <span class="number">4</span>],
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="doccomment">/// Newton steps, 1 when the anamorphic axis is the canvas's y.
+<a href=#85 id=85 data-nosnippet>85</a>    </span>wk: [u32; <span class="number">4</span>],
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="doccomment">/// `a1 .. a4`: the first four terms of `x'` (`x^2, y^2, x^4, x^2 y^2`).
+<a href=#87 id=87 data-nosnippet>87</a>    </span>wx: [f32; <span class="number">4</span>],
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// `b1 .. b4`: the first four terms of `y'`.
+<a href=#89 id=89 data-nosnippet>89</a>    </span>wy: [f32; <span class="number">4</span>],
+<a href=#90 id=90 data-nosnippet>90</a>    <span class="doccomment">/// `a5`, `b5` (the `y^4` terms), `d1`, `d2`.
+<a href=#91 id=91 data-nosnippet>91</a>    </span>wc: [f32; <span class="number">4</span>],
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="doccomment">/// Zoom, zoom - 1, half-diagonal in canvas pixels, its inverse.
+<a href=#93 id=93 data-nosnippet>93</a>    </span>wb: [f32; <span class="number">4</span>],
+<a href=#94 id=94 data-nosnippet>94</a>    <span class="doccomment">/// Canvas displacement to buffer displacement, row-major.
+<a href=#95 id=95 data-nosnippet>95</a>    </span>sl: [f32; <span class="number">4</span>],
+<a href=#96 id=96 data-nosnippet>96</a>    <span class="doccomment">/// Its inverse, row-major.
+<a href=#97 id=97 data-nosnippet>97</a>    </span>si: [f32; <span class="number">4</span>],
+<a href=#98 id=98 data-nosnippet>98</a>    <span class="doccomment">/// Integer part of the canvas centre's buffer position, relative to the source window.
+<a href=#99 id=99 data-nosnippet>99</a>    </span>ci: [i32; <span class="number">4</span>],
+<a href=#100 id=100 data-nosnippet>100</a>    <span class="doccomment">/// Its fraction.
+<a href=#101 id=101 data-nosnippet>101</a>    </span>cf: [f32; <span class="number">4</span>],
+<a href=#102 id=102 data-nosnippet>102</a>    <span class="doccomment">/// The buffer's corners relative to the source window: `x0, y0, x1, y1`.
+<a href=#103 id=103 data-nosnippet>103</a>    </span>lim: [i32; <span class="number">4</span>],
+<a href=#104 id=104 data-nosnippet>104</a>    <span class="doccomment">/// The source window's origin in the buffer (`x, y`).
+<a href=#105 id=105 data-nosnippet>105</a>    </span>po: [i32; <span class="number">4</span>],
+<a href=#106 id=106 data-nosnippet>106</a>    <span class="doccomment">/// The camera's orientation undone on fractions, row-major.
+<a href=#107 id=107 data-nosnippet>107</a>    </span>pm: [f32; <span class="number">4</span>],
+<a href=#108 id=108 data-nosnippet>108</a>    <span class="doccomment">/// Its offset (`x, y`) and `1 / buffer width`, `1 / buffer height`.
+<a href=#109 id=109 data-nosnippet>109</a>    </span>pt: [f32; <span class="number">4</span>],
+<a href=#110 id=110 data-nosnippet>110</a>}
+<a href=#111 id=111 data-nosnippet>111</a>
+<a href=#112 id=112 data-nosnippet>112</a><span class="kw">impl </span>SamplerU {
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="doccomment">/// The photo-frame positions' part of the block for `grid`, whose source window starts at `origin`: the
+<a href=#114 id=114 data-nosnippet>114</a>    /// kernel writes planes 4 and 5.
+<a href=#115 id=115 data-nosnippet>115</a>    </span><span class="kw">fn </span>set_positions(<span class="kw-2">&amp;mut </span><span class="self">self</span>, grid: <span class="kw-2">&amp;</span>SamplerGrid, origin: (usize, usize)) {
+<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span>(m, t) = grid.sensor_to_oriented_map();
+<a href=#117 id=117 data-nosnippet>117</a>        <span class="self">self</span>.mode[<span class="number">3</span>] = <span class="number">1</span>;
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="self">self</span>.po = [origin.<span class="number">0 </span><span class="kw">as </span>i32, origin.<span class="number">1 </span><span class="kw">as </span>i32, <span class="number">0</span>, <span class="number">0</span>];
+<a href=#119 id=119 data-nosnippet>119</a>        <span class="self">self</span>.pm = [
+<a href=#120 id=120 data-nosnippet>120</a>            m[<span class="number">0</span>][<span class="number">0</span>] <span class="kw">as </span>f32,
+<a href=#121 id=121 data-nosnippet>121</a>            m[<span class="number">0</span>][<span class="number">1</span>] <span class="kw">as </span>f32,
+<a href=#122 id=122 data-nosnippet>122</a>            m[<span class="number">1</span>][<span class="number">0</span>] <span class="kw">as </span>f32,
+<a href=#123 id=123 data-nosnippet>123</a>            m[<span class="number">1</span>][<span class="number">1</span>] <span class="kw">as </span>f32,
+<a href=#124 id=124 data-nosnippet>124</a>        ];
+<a href=#125 id=125 data-nosnippet>125</a>        <span class="self">self</span>.pt = [
+<a href=#126 id=126 data-nosnippet>126</a>            t[<span class="number">0</span>] <span class="kw">as </span>f32,
+<a href=#127 id=127 data-nosnippet>127</a>            t[<span class="number">1</span>] <span class="kw">as </span>f32,
+<a href=#128 id=128 data-nosnippet>128</a>            (<span class="number">1.0 </span>/ grid.buffer.<span class="number">0</span>) <span class="kw">as </span>f32,
+<a href=#129 id=129 data-nosnippet>129</a>            (<span class="number">1.0 </span>/ grid.buffer.<span class="number">1</span>) <span class="kw">as </span>f32,
+<a href=#130 id=130 data-nosnippet>130</a>        ];
+<a href=#131 id=131 data-nosnippet>131</a>    }
+<a href=#132 id=132 data-nosnippet>132</a>
+<a href=#133 id=133 data-nosnippet>133</a>    <span class="doccomment">/// The bend's part of the block for `grid`, whose source window starts at `origin`.
+<a href=#134 id=134 data-nosnippet>134</a>    </span><span class="kw">fn </span>set_warp(<span class="kw-2">&amp;mut </span><span class="self">self</span>, grid: <span class="kw-2">&amp;</span>SamplerGrid, origin: (usize, usize)) {
+<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(w) = <span class="kw-2">&amp;</span>grid.warp <span class="kw">else </span>{
+<a href=#136 id=136 data-nosnippet>136</a>            <span class="kw">return</span>;
+<a href=#137 id=137 data-nosnippet>137</a>        };
+<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>frame = grid.warp_frame();
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">let </span>h = SamplerWarp::half_diagonal(grid.canvas);
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>(ox, oy) = (origin.<span class="number">0 </span><span class="kw">as </span>f64, origin.<span class="number">1 </span><span class="kw">as </span>f64);
+<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>(cxi, cxf) = split(frame.centre.<span class="number">0 </span>- ox);
+<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>(cyi, cyf) = split(frame.centre.<span class="number">1 </span>- oy);
+<a href=#143 id=143 data-nosnippet>143</a>        <span class="self">self</span>.mode[<span class="number">2</span>] = <span class="number">1</span>;
+<a href=#144 id=144 data-nosnippet>144</a>        <span class="self">self</span>.wk = [u32::from(w.steps), u32::from(w.axis_y), <span class="number">0</span>, <span class="number">0</span>];
+<a href=#145 id=145 data-nosnippet>145</a>        <span class="kw">let </span>(a, b) = (w.bend_x, w.bend_y);
+<a href=#146 id=146 data-nosnippet>146</a>        <span class="self">self</span>.wx = [a[<span class="number">0</span>] <span class="kw">as </span>f32, a[<span class="number">1</span>] <span class="kw">as </span>f32, a[<span class="number">2</span>] <span class="kw">as </span>f32, a[<span class="number">3</span>] <span class="kw">as </span>f32];
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="self">self</span>.wy = [b[<span class="number">0</span>] <span class="kw">as </span>f32, b[<span class="number">1</span>] <span class="kw">as </span>f32, b[<span class="number">2</span>] <span class="kw">as </span>f32, b[<span class="number">3</span>] <span class="kw">as </span>f32];
+<a href=#148 id=148 data-nosnippet>148</a>        <span class="self">self</span>.wc = [a[<span class="number">4</span>] <span class="kw">as </span>f32, b[<span class="number">4</span>] <span class="kw">as </span>f32, w.d1 <span class="kw">as </span>f32, w.d2 <span class="kw">as </span>f32];
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="self">self</span>.wb = [
+<a href=#150 id=150 data-nosnippet>150</a>            w.zoom <span class="kw">as </span>f32,
+<a href=#151 id=151 data-nosnippet>151</a>            (w.zoom - <span class="number">1.0</span>) <span class="kw">as </span>f32,
+<a href=#152 id=152 data-nosnippet>152</a>            h <span class="kw">as </span>f32,
+<a href=#153 id=153 data-nosnippet>153</a>            (<span class="number">1.0 </span>/ h) <span class="kw">as </span>f32,
+<a href=#154 id=154 data-nosnippet>154</a>        ];
+<a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">let </span>m = |a: [[f64; <span class="number">2</span>]; <span class="number">2</span>]| {
+<a href=#156 id=156 data-nosnippet>156</a>            [
+<a href=#157 id=157 data-nosnippet>157</a>                a[<span class="number">0</span>][<span class="number">0</span>] <span class="kw">as </span>f32,
+<a href=#158 id=158 data-nosnippet>158</a>                a[<span class="number">0</span>][<span class="number">1</span>] <span class="kw">as </span>f32,
+<a href=#159 id=159 data-nosnippet>159</a>                a[<span class="number">1</span>][<span class="number">0</span>] <span class="kw">as </span>f32,
+<a href=#160 id=160 data-nosnippet>160</a>                a[<span class="number">1</span>][<span class="number">1</span>] <span class="kw">as </span>f32,
+<a href=#161 id=161 data-nosnippet>161</a>            ]
+<a href=#162 id=162 data-nosnippet>162</a>        };
+<a href=#163 id=163 data-nosnippet>163</a>        <span class="self">self</span>.sl = m(frame.linear);
+<a href=#164 id=164 data-nosnippet>164</a>        <span class="self">self</span>.si = m(frame.inverse);
+<a href=#165 id=165 data-nosnippet>165</a>        <span class="self">self</span>.ci = [cxi, cyi, <span class="number">0</span>, <span class="number">0</span>];
+<a href=#166 id=166 data-nosnippet>166</a>        <span class="self">self</span>.cf = [cxf, cyf, <span class="number">0.0</span>, <span class="number">0.0</span>];
+<a href=#167 id=167 data-nosnippet>167</a>        <span class="self">self</span>.lim = [
+<a href=#168 id=168 data-nosnippet>168</a>            (-ox) <span class="kw">as </span>i32,
+<a href=#169 id=169 data-nosnippet>169</a>            (-oy) <span class="kw">as </span>i32,
+<a href=#170 id=170 data-nosnippet>170</a>            (grid.buffer.<span class="number">0 </span>- ox) <span class="kw">as </span>i32,
+<a href=#171 id=171 data-nosnippet>171</a>            (grid.buffer.<span class="number">1 </span>- oy) <span class="kw">as </span>i32,
+<a href=#172 id=172 data-nosnippet>172</a>        ];
+<a href=#173 id=173 data-nosnippet>173</a>    }
+<a href=#174 id=174 data-nosnippet>174</a>}
+<a href=#175 id=175 data-nosnippet>175</a>
+<a href=#176 id=176 data-nosnippet>176</a><span class="doccomment">/// One entry of the position tables: an integer part and a fraction in `[0, 1)` for the source x and
+<a href=#177 id=177 data-nosnippet>177</a>/// y (16 bytes, `PosEntry` of the shader).
+<a href=#178 id=178 data-nosnippet>178</a></span><span class="attr">#[repr(C)]
+<a href=#179 id=179 data-nosnippet>179</a>#[derive(Clone, Copy, Pod, Zeroable, Default, Debug, PartialEq)]
+<a href=#180 id=180 data-nosnippet>180</a></span><span class="kw">struct </span>PosEntry {
+<a href=#181 id=181 data-nosnippet>181</a>    int: [i32; <span class="number">2</span>],
+<a href=#182 id=182 data-nosnippet>182</a>    frac: [f32; <span class="number">2</span>],
+<a href=#183 id=183 data-nosnippet>183</a>}
+<a href=#184 id=184 data-nosnippet>184</a>
+<a href=#185 id=185 data-nosnippet>185</a><span class="kw">fn </span>split(v: f64) -&gt; (i32, f32) {
+<a href=#186 id=186 data-nosnippet>186</a>    <span class="kw">let </span>fl = v.floor();
+<a href=#187 id=187 data-nosnippet>187</a>    (fl <span class="kw">as </span>i32, (v - fl) <span class="kw">as </span>f32)
+<a href=#188 id=188 data-nosnippet>188</a>}
+<a href=#189 id=189 data-nosnippet>189</a>
+<a href=#190 id=190 data-nosnippet>190</a><span class="kw">fn </span>entry(x: f64, y: f64) -&gt; PosEntry {
+<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">let </span>(xi, xf) = split(x);
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">let </span>(yi, yf) = split(y);
+<a href=#193 id=193 data-nosnippet>193</a>    PosEntry {
+<a href=#194 id=194 data-nosnippet>194</a>        int: [xi, yi],
+<a href=#195 id=195 data-nosnippet>195</a>        frac: [xf, yf],
+<a href=#196 id=196 data-nosnippet>196</a>    }
+<a href=#197 id=197 data-nosnippet>197</a>}
+<a href=#198 id=198 data-nosnippet>198</a>
+<a href=#199 id=199 data-nosnippet>199</a><span class="doccomment">/// Which table carries each source coordinate when a grid's positions are snapped
+<a href=#200 id=200 data-nosnippet>200</a>/// ([`SamplerGrid::snapped_positions`]): `true` for the column table (the coordinate depends on the output's x
+<a href=#201 id=201 data-nosnippet>201</a>/// alone), `false` for the row table (on y alone). `None` for a grid that is not axis-aligned (a straightened
+<a href=#202 id=202 data-nosnippet>202</a>/// photo): its coordinates depend on both, and the tables keep the split of the module notes.
+<a href=#203 id=203 data-nosnippet>203</a></span><span class="kw">fn </span>snapped_carriers(grid: <span class="kw-2">&amp;</span>SamplerGrid, m: <span class="kw-2">&amp;</span>Affine2) -&gt; <span class="prelude-ty">Option</span>&lt;[bool; <span class="number">2</span>]&gt; {
+<a href=#204 id=204 data-nosnippet>204</a>    <span class="kw">if </span>!grid.snapped_positions {
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#206 id=206 data-nosnippet>206</a>    }
+<a href=#207 id=207 data-nosnippet>207</a>    <span class="kw">let </span>one = |row: <span class="kw-2">&amp;</span>[f64; <span class="number">3</span>]| {
+<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">if </span>row[<span class="number">1</span>] == <span class="number">0.0 </span>{
+<a href=#209 id=209 data-nosnippet>209</a>            <span class="prelude-val">Some</span>(<span class="bool-val">true</span>)
+<a href=#210 id=210 data-nosnippet>210</a>        } <span class="kw">else if </span>row[<span class="number">0</span>] == <span class="number">0.0 </span>{
+<a href=#211 id=211 data-nosnippet>211</a>            <span class="prelude-val">Some</span>(<span class="bool-val">false</span>)
+<a href=#212 id=212 data-nosnippet>212</a>        } <span class="kw">else </span>{
+<a href=#213 id=213 data-nosnippet>213</a>            <span class="prelude-val">None
+<a href=#214 id=214 data-nosnippet>214</a>        </span>}
+<a href=#215 id=215 data-nosnippet>215</a>    };
+<a href=#216 id=216 data-nosnippet>216</a>    <span class="prelude-val">Some</span>([one(<span class="kw-2">&amp;</span>m[<span class="number">0</span>])<span class="question-mark">?</span>, one(<span class="kw-2">&amp;</span>m[<span class="number">1</span>])<span class="question-mark">?</span>])
+<a href=#217 id=217 data-nosnippet>217</a>}
+<a href=#218 id=218 data-nosnippet>218</a>
+<a href=#219 id=219 data-nosnippet>219</a><span class="doccomment">/// A source coordinate rounded to a multiple of [`SNAPPED_POSITION_STEP`] (2^-24 px, exact in an `f32` fraction): the
+<a href=#220 id=220 data-nosnippet>220</a>/// same number for the same position whatever `f64` rounding the way to it took, to within one step with a
+<a href=#221 id=221 data-nosnippet>221</a>/// probability of about 1e-13 / 6e-8 per position. A position that is a whole number comes out whole.
+<a href=#222 id=222 data-nosnippet>222</a></span><span class="kw">fn </span>snap_position(v: f64) -&gt; f64 {
+<a href=#223 id=223 data-nosnippet>223</a>    (v / SNAPPED_POSITION_STEP).round() * SNAPPED_POSITION_STEP
+<a href=#224 id=224 data-nosnippet>224</a>}
+<a href=#225 id=225 data-nosnippet>225</a>
+<a href=#226 id=226 data-nosnippet>226</a><span class="doccomment">/// What each column of the window contributes to the source position, per sub-sample: entry
+<a href=#227 id=227 data-nosnippet>227</a>/// `x * taps + i` for the output position `X = off_x + x + (i + 0.5) / taps`. With `snapped` (see
+<a href=#228 id=228 data-nosnippet>228</a>/// [`snapped_carriers`]) a coordinate that depends on x alone is carried here whole: the map's offset, less the integer
+<a href=#229 id=229 data-nosnippet>229</a>/// origin of the source, in one entry, snapped, and the row entries give 0 for it.
+<a href=#230 id=230 data-nosnippet>230</a></span><span class="kw">fn </span>column_entries(
+<a href=#231 id=231 data-nosnippet>231</a>    m: <span class="kw-2">&amp;</span>Affine2,
+<a href=#232 id=232 data-nosnippet>232</a>    off_x: usize,
+<a href=#233 id=233 data-nosnippet>233</a>    w: usize,
+<a href=#234 id=234 data-nosnippet>234</a>    taps: usize,
+<a href=#235 id=235 data-nosnippet>235</a>    origin: (usize, usize),
+<a href=#236 id=236 data-nosnippet>236</a>    snapped: <span class="prelude-ty">Option</span>&lt;[bool; <span class="number">2</span>]&gt;,
+<a href=#237 id=237 data-nosnippet>237</a>) -&gt; Vec&lt;PosEntry&gt; {
+<a href=#238 id=238 data-nosnippet>238</a>    <span class="kw">let </span><span class="kw-2">mut </span>v = Vec::with_capacity(w * taps);
+<a href=#239 id=239 data-nosnippet>239</a>    <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#240 id=240 data-nosnippet>240</a>        <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..taps {
+<a href=#241 id=241 data-nosnippet>241</a>            <span class="kw">let </span>xs = (off_x + x) <span class="kw">as </span>f64 + (i <span class="kw">as </span>f64 + <span class="number">0.5</span>) / taps <span class="kw">as </span>f64;
+<a href=#242 id=242 data-nosnippet>242</a>            <span class="kw">let </span>one = |c: usize, o: usize| <span class="kw">match </span>snapped {
+<a href=#243 id=243 data-nosnippet>243</a>                <span class="prelude-val">Some</span>(carried) <span class="kw">if </span>carried[c] =&gt; snap_position(m[c][<span class="number">0</span>] * xs + m[c][<span class="number">2</span>]) - o <span class="kw">as </span>f64,
+<a href=#244 id=244 data-nosnippet>244</a>                <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="number">0.0</span>,
+<a href=#245 id=245 data-nosnippet>245</a>                <span class="prelude-val">None </span>=&gt; m[c][<span class="number">0</span>] * xs,
+<a href=#246 id=246 data-nosnippet>246</a>            };
+<a href=#247 id=247 data-nosnippet>247</a>            v.push(entry(one(<span class="number">0</span>, origin.<span class="number">0</span>), one(<span class="number">1</span>, origin.<span class="number">1</span>)));
+<a href=#248 id=248 data-nosnippet>248</a>        }
+<a href=#249 id=249 data-nosnippet>249</a>    }
+<a href=#250 id=250 data-nosnippet>250</a>    v
+<a href=#251 id=251 data-nosnippet>251</a>}
+<a href=#252 id=252 data-nosnippet>252</a>
+<a href=#253 id=253 data-nosnippet>253</a><span class="doccomment">/// What each row contributes, with the offset of the map and less the integer origin of the source:
+<a href=#254 id=254 data-nosnippet>254</a>/// entry `y * taps + j` for the output position `Y = off_y + y + (j + 0.5) / taps`. With `snapped`, a coordinate that
+<a href=#255 id=255 data-nosnippet>255</a>/// depends on y alone is carried here whole (snapped), and the column entries give 0 for it.
+<a href=#256 id=256 data-nosnippet>256</a></span><span class="kw">fn </span>row_entries(
+<a href=#257 id=257 data-nosnippet>257</a>    m: <span class="kw-2">&amp;</span>Affine2,
+<a href=#258 id=258 data-nosnippet>258</a>    off_y: usize,
+<a href=#259 id=259 data-nosnippet>259</a>    h: usize,
+<a href=#260 id=260 data-nosnippet>260</a>    taps: usize,
+<a href=#261 id=261 data-nosnippet>261</a>    origin: (usize, usize),
+<a href=#262 id=262 data-nosnippet>262</a>    snapped: <span class="prelude-ty">Option</span>&lt;[bool; <span class="number">2</span>]&gt;,
+<a href=#263 id=263 data-nosnippet>263</a>) -&gt; Vec&lt;PosEntry&gt; {
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span><span class="kw-2">mut </span>v = Vec::with_capacity(h * taps);
+<a href=#265 id=265 data-nosnippet>265</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..h {
+<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..taps {
+<a href=#267 id=267 data-nosnippet>267</a>            <span class="kw">let </span>ys = (off_y + y) <span class="kw">as </span>f64 + (j <span class="kw">as </span>f64 + <span class="number">0.5</span>) / taps <span class="kw">as </span>f64;
+<a href=#268 id=268 data-nosnippet>268</a>            <span class="kw">let </span>one = |c: usize, o: usize| <span class="kw">match </span>snapped {
+<a href=#269 id=269 data-nosnippet>269</a>                <span class="prelude-val">Some</span>(carried) <span class="kw">if </span>!carried[c] =&gt; snap_position(m[c][<span class="number">1</span>] * ys + m[c][<span class="number">2</span>]) - o <span class="kw">as </span>f64,
+<a href=#270 id=270 data-nosnippet>270</a>                <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="number">0.0</span>,
+<a href=#271 id=271 data-nosnippet>271</a>                <span class="prelude-val">None </span>=&gt; m[c][<span class="number">1</span>] * ys + m[c][<span class="number">2</span>] - o <span class="kw">as </span>f64,
+<a href=#272 id=272 data-nosnippet>272</a>            };
+<a href=#273 id=273 data-nosnippet>273</a>            v.push(entry(one(<span class="number">0</span>, origin.<span class="number">0</span>), one(<span class="number">1</span>, origin.<span class="number">1</span>)));
+<a href=#274 id=274 data-nosnippet>274</a>        }
+<a href=#275 id=275 data-nosnippet>275</a>    }
+<a href=#276 id=276 data-nosnippet>276</a>    v
+<a href=#277 id=277 data-nosnippet>277</a>}
+<a href=#278 id=278 data-nosnippet>278</a>
+<a href=#279 id=279 data-nosnippet>279</a><span class="doccomment">/// The WGSL of the sampler kernel.
+<a href=#280 id=280 data-nosnippet>280</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>body() -&gt; String {
+<a href=#281 id=281 data-nosnippet>281</a>    String::from(<span class="macro">include_str!</span>(<span class="string">"../shaders/sampler.wgsl"</span>))
+<a href=#282 id=282 data-nosnippet>282</a>}
+<a href=#283 id=283 data-nosnippet>283</a>
+<a href=#284 id=284 data-nosnippet>284</a><span class="doccomment">/// The size of the largest storage binding a sampling pass writing the `window` makes (K4 of
+<a href=#285 id=285 data-nosnippet>285</a>/// `docs/17-gpu.md`): the four-plane output, 16 bytes a pixel. (The source image is the caller's.)
+<a href=#286 id=286 data-nosnippet>286</a></span><span class="kw">pub fn </span>max_binding_bytes(window: Rect) -&gt; u64 {
+<a href=#287 id=287 data-nosnippet>287</a>    <span class="number">16 </span>* even(window.w) <span class="kw">as </span>u64 * window.h <span class="kw">as </span>u64
+<a href=#288 id=288 data-nosnippet>288</a>}
+<a href=#289 id=289 data-nosnippet>289</a>
+<a href=#290 id=290 data-nosnippet>290</a><span class="kw">fn </span>kernel_code(kernel: Kernel) -&gt; u32 {
+<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">match </span>kernel {
+<a href=#292 id=292 data-nosnippet>292</a>        Kernel::Copy =&gt; <span class="number">0</span>,
+<a href=#293 id=293 data-nosnippet>293</a>        Kernel::Bicubic =&gt; <span class="number">1</span>,
+<a href=#294 id=294 data-nosnippet>294</a>        Kernel::Box(<span class="kw">_</span>) =&gt; <span class="number">2</span>,
+<a href=#295 id=295 data-nosnippet>295</a>    }
+<a href=#296 id=296 data-nosnippet>296</a>}
+<a href=#297 id=297 data-nosnippet>297</a>
+<a href=#298 id=298 data-nosnippet>298</a><span class="doccomment">/// Records the sampling pass: the `w x h` output pixels at offset `off` of `grid`, read from `src`
+<a href=#299 id=299 data-nosnippet>299</a>/// (three planes of camera RGB), an image whose pixel (0, 0) is buffer pixel `src_origin`. Returns the
+<a href=#300 id=300 data-nosnippet>300</a>/// four-plane result (module notes). The only upload is the uniform block and the row intervals of
+<a href=#301 id=301 data-nosnippet>301</a>/// the inside test (`8 h n^2` bytes, `n` the box size).
+<a href=#302 id=302 data-nosnippet>302</a>///
+<a href=#303 id=303 data-nosnippet>303</a>/// # Errors
+<a href=#304 id=304 data-nosnippet>304</a>///
+<a href=#305 id=305 data-nosnippet>305</a>/// [`GpuError::InvalidInput`] for an empty output or a source that is not a three- or four-plane
+<a href=#306 id=306 data-nosnippet>306</a>/// image, or an output too big for one dispatch; the pool's errors for the output.
+<a href=#307 id=307 data-nosnippet>307</a></span><span class="kw">pub fn </span>encode_sample(
+<a href=#308 id=308 data-nosnippet>308</a>    passes: <span class="kw-2">&amp;mut </span>PassList&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#309 id=309 data-nosnippet>309</a>    src: <span class="kw-2">&amp;</span>GpuImage,
+<a href=#310 id=310 data-nosnippet>310</a>    src_origin: (usize, usize),
+<a href=#311 id=311 data-nosnippet>311</a>    grid: <span class="kw-2">&amp;</span>SamplerGrid,
+<a href=#312 id=312 data-nosnippet>312</a>    off: (usize, usize),
+<a href=#313 id=313 data-nosnippet>313</a>    w: usize,
+<a href=#314 id=314 data-nosnippet>314</a>    h: usize,
+<a href=#315 id=315 data-nosnippet>315</a>) -&gt; <span class="prelude-ty">Result</span>&lt;GpuImage, GpuError&gt; {
+<a href=#316 id=316 data-nosnippet>316</a>    encode_sample_at(passes, src, src_origin, grid, off, w, h, <span class="bool-val">false</span>)
+<a href=#317 id=317 data-nosnippet>317</a>}
+<a href=#318 id=318 data-nosnippet>318</a>
+<a href=#319 id=319 data-nosnippet>319</a><span class="doccomment">/// [`encode_sample`], and with `positions` a six-plane result: the fifth and sixth planes hold each pixel's
+<a href=#320 id=320 data-nosnippet>320</a>/// position in the photo frame (the oriented fractions the mask shapes of the nodes are placed in;
+<a href=#321 id=321 data-nosnippet>321</a>/// [`SamplerGrid::photo_position`] is the CPU twin), for the colour pass to read.
+<a href=#322 id=322 data-nosnippet>322</a>///
+<a href=#323 id=323 data-nosnippet>323</a>/// # Errors
+<a href=#324 id=324 data-nosnippet>324</a>///
+<a href=#325 id=325 data-nosnippet>325</a>/// As [`encode_sample`].
+<a href=#326 id=326 data-nosnippet>326</a></span><span class="attr">#[allow(clippy::too_many_arguments)] </span><span class="comment">// the natural argument list; a struct would only move them
+<a href=#327 id=327 data-nosnippet>327</a></span><span class="kw">pub fn </span>encode_sample_at(
+<a href=#328 id=328 data-nosnippet>328</a>    passes: <span class="kw-2">&amp;mut </span>PassList&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#329 id=329 data-nosnippet>329</a>    src: <span class="kw-2">&amp;</span>GpuImage,
+<a href=#330 id=330 data-nosnippet>330</a>    src_origin: (usize, usize),
+<a href=#331 id=331 data-nosnippet>331</a>    grid: <span class="kw-2">&amp;</span>SamplerGrid,
+<a href=#332 id=332 data-nosnippet>332</a>    off: (usize, usize),
+<a href=#333 id=333 data-nosnippet>333</a>    w: usize,
+<a href=#334 id=334 data-nosnippet>334</a>    h: usize,
+<a href=#335 id=335 data-nosnippet>335</a>    positions: bool,
+<a href=#336 id=336 data-nosnippet>336</a>) -&gt; <span class="prelude-ty">Result</span>&lt;GpuImage, GpuError&gt; {
+<a href=#337 id=337 data-nosnippet>337</a>    <span class="kw">let </span>ctx = passes.context();
+<a href=#338 id=338 data-nosnippet>338</a>    <span class="kw">if </span>w == <span class="number">0 </span>|| h == <span class="number">0 </span>{
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(GpuError::InvalidInput(<span class="macro">format!</span>(
+<a href=#340 id=340 data-nosnippet>340</a>            <span class="string">"the sampler needs a non-empty output, not {w} x {h}"
+<a href=#341 id=341 data-nosnippet>341</a>        </span>)));
+<a href=#342 id=342 data-nosnippet>342</a>    }
+<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">if </span>src.planes &lt; <span class="number">3 </span>{
+<a href=#344 id=344 data-nosnippet>344</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(GpuError::InvalidInput(<span class="macro">format!</span>(
+<a href=#345 id=345 data-nosnippet>345</a>            <span class="string">"the sampler reads three planes of camera RGB, the source has {}"</span>,
+<a href=#346 id=346 data-nosnippet>346</a>            src.planes
+<a href=#347 id=347 data-nosnippet>347</a>        )));
+<a href=#348 id=348 data-nosnippet>348</a>    }
+<a href=#349 id=349 data-nosnippet>349</a>    <span class="kw">let </span>limit = ctx.info().limits.max_compute_workgroups_per_dimension <span class="kw">as </span>usize;
+<a href=#350 id=350 data-nosnippet>350</a>    <span class="kw">if </span>w.div_ceil(<span class="number">16</span>) &gt; limit || h.div_ceil(<span class="number">16</span>) &gt; limit {
+<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(GpuError::InvalidInput(<span class="macro">format!</span>(
+<a href=#352 id=352 data-nosnippet>352</a>            <span class="string">"a {w} x {h} output needs more workgroups than the device allows ({limit})"
+<a href=#353 id=353 data-nosnippet>353</a>        </span>)));
+<a href=#354 id=354 data-nosnippet>354</a>    }
+<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">let </span>kernel = grid.kernel();
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="kw">let </span>taps = kernel.taps();
+<a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">let </span>m = grid.affine_to_buffer();
+<a href=#358 id=358 data-nosnippet>358</a>    <span class="kw">let </span>inside = grid.inside_rows(off, w, h, taps);
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="kw">let </span>snapped = snapped_carriers(grid, <span class="kw-2">&amp;</span>m);
+<a href=#360 id=360 data-nosnippet>360</a>    <span class="kw">let </span>cols = column_entries(<span class="kw-2">&amp;</span>m, off.<span class="number">0</span>, w, taps, src_origin, snapped);
+<a href=#361 id=361 data-nosnippet>361</a>    <span class="kw">let </span>rows = row_entries(<span class="kw-2">&amp;</span>m, off.<span class="number">1</span>, h, taps, src_origin, snapped);
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">let </span><span class="kw-2">mut </span>table = |label: <span class="kw-2">&amp;</span>str, bytes: <span class="kw-2">&amp;</span>[u8]| -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, GpuError&gt; {
+<a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">let </span>buf = ctx.pool().acquire(label, bytes.len() <span class="kw">as </span>u64, STORAGE_IN)<span class="question-mark">?</span>;
+<a href=#364 id=364 data-nosnippet>364</a>        upload_bytes(ctx, <span class="kw-2">&amp;</span>buf, <span class="number">0</span>, bytes)<span class="question-mark">?</span>;
+<a href=#365 id=365 data-nosnippet>365</a>        <span class="prelude-val">Ok</span>(passes.keep(buf))
+<a href=#366 id=366 data-nosnippet>366</a>    };
+<a href=#367 id=367 data-nosnippet>367</a>    <span class="kw">let </span>cols_buf = table(<span class="string">"sampler columns"</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>cols))<span class="question-mark">?</span>;
+<a href=#368 id=368 data-nosnippet>368</a>    <span class="kw">let </span>rows_buf = table(<span class="string">"sampler rows"</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>rows))<span class="question-mark">?</span>;
+<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">let </span>inside_buf = table(<span class="string">"sampler inside"</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>inside))<span class="question-mark">?</span>;
+<a href=#370 id=370 data-nosnippet>370</a>    <span class="kw">let </span>out = GpuImage::alloc(
+<a href=#371 id=371 data-nosnippet>371</a>        ctx,
+<a href=#372 id=372 data-nosnippet>372</a>        <span class="string">"sampled"</span>,
+<a href=#373 id=373 data-nosnippet>373</a>        w,
+<a href=#374 id=374 data-nosnippet>374</a>        h,
+<a href=#375 id=375 data-nosnippet>375</a>        <span class="kw">if </span>positions { <span class="number">6 </span>} <span class="kw">else </span>{ <span class="number">4 </span>},
+<a href=#376 id=376 data-nosnippet>376</a>        Placement::whole(w, h),
+<a href=#377 id=377 data-nosnippet>377</a>    )<span class="question-mark">?</span>;
+<a href=#378 id=378 data-nosnippet>378</a>    <span class="kw">let </span><span class="kw-2">mut </span>u = SamplerU {
+<a href=#379 id=379 data-nosnippet>379</a>        dims: [
+<a href=#380 id=380 data-nosnippet>380</a>            w <span class="kw">as </span>u32,
+<a href=#381 id=381 data-nosnippet>381</a>            h <span class="kw">as </span>u32,
+<a href=#382 id=382 data-nosnippet>382</a>            out.stride <span class="kw">as </span>u32,
+<a href=#383 id=383 data-nosnippet>383</a>            out.plane_len() <span class="kw">as </span>u32,
+<a href=#384 id=384 data-nosnippet>384</a>        ],
+<a href=#385 id=385 data-nosnippet>385</a>        src: [
+<a href=#386 id=386 data-nosnippet>386</a>            src.width <span class="kw">as </span>u32,
+<a href=#387 id=387 data-nosnippet>387</a>            src.height <span class="kw">as </span>u32,
+<a href=#388 id=388 data-nosnippet>388</a>            src.stride <span class="kw">as </span>u32,
+<a href=#389 id=389 data-nosnippet>389</a>            src.plane_len() <span class="kw">as </span>u32,
+<a href=#390 id=390 data-nosnippet>390</a>        ],
+<a href=#391 id=391 data-nosnippet>391</a>        mode: [kernel_code(kernel), taps <span class="kw">as </span>u32, <span class="number">0</span>, <span class="number">0</span>],
+<a href=#392 id=392 data-nosnippet>392</a>        ..SamplerU::default()
+<a href=#393 id=393 data-nosnippet>393</a>    };
+<a href=#394 id=394 data-nosnippet>394</a>    u.set_warp(grid, src_origin);
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">if </span>positions {
+<a href=#396 id=396 data-nosnippet>396</a>        u.set_positions(grid, src_origin);
+<a href=#397 id=397 data-nosnippet>397</a>    }
+<a href=#398 id=398 data-nosnippet>398</a>    <span class="kw">let </span>ub = passes.uniform(<span class="string">"sampler uniform"</span>, <span class="kw-2">&amp;</span>u)<span class="question-mark">?</span>;
+<a href=#399 id=399 data-nosnippet>399</a>    passes.dispatch(
+<a href=#400 id=400 data-nosnippet>400</a>        KernelId::Sampler,
+<a href=#401 id=401 data-nosnippet>401</a>        <span class="string">"sampler"</span>,
+<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw-2">&amp;</span>[
+<a href=#403 id=403 data-nosnippet>403</a>            (<span class="number">0</span>, ub.binding()),
+<a href=#404 id=404 data-nosnippet>404</a>            (<span class="number">1</span>, src.buf.binding()),
+<a href=#405 id=405 data-nosnippet>405</a>            (<span class="number">2</span>, cols_buf.binding()),
+<a href=#406 id=406 data-nosnippet>406</a>            (<span class="number">3</span>, rows_buf.binding()),
+<a href=#407 id=407 data-nosnippet>407</a>            (<span class="number">4</span>, inside_buf.binding()),
+<a href=#408 id=408 data-nosnippet>408</a>            (<span class="number">5</span>, out.buf.binding()),
+<a href=#409 id=409 data-nosnippet>409</a>        ],
+<a href=#410 id=410 data-nosnippet>410</a>        (w.div_ceil(<span class="number">16</span>) <span class="kw">as </span>u32, h.div_ceil(<span class="number">16</span>) <span class="kw">as </span>u32, <span class="number">1</span>),
+<a href=#411 id=411 data-nosnippet>411</a>    )<span class="question-mark">?</span>;
+<a href=#412 id=412 data-nosnippet>412</a>    <span class="prelude-val">Ok</span>(out)
+<a href=#413 id=413 data-nosnippet>413</a>}
+<a href=#414 id=414 data-nosnippet>414</a>
+<a href=#415 id=415 data-nosnippet>415</a><span class="doccomment">/// Uploads `image` (an image whose pixel (0, 0) is buffer pixel `origin`), samples the `w x h` output
+<a href=#416 id=416 data-nosnippet>416</a>/// pixels at offset `off` of `grid` on the device and reads the result back: the host wrapper of
+<a href=#417 id=417 data-nosnippet>417</a>/// [`encode_sample`], with the same type as the CPU port ([`crate::cpu::sampler::sample_to_camera`]).
+<a href=#418 id=418 data-nosnippet>418</a>///
+<a href=#419 id=419 data-nosnippet>419</a>/// # Errors
+<a href=#420 id=420 data-nosnippet>420</a>///
+<a href=#421 id=421 data-nosnippet>421</a>/// The errors of [`encode_sample`] and of the upload and readback.
+<a href=#422 id=422 data-nosnippet>422</a></span><span class="kw">pub fn </span>sample(
+<a href=#423 id=423 data-nosnippet>423</a>    ctx: <span class="kw-2">&amp;</span>GpuContext,
+<a href=#424 id=424 data-nosnippet>424</a>    image: <span class="kw-2">&amp;</span>RgbImage,
+<a href=#425 id=425 data-nosnippet>425</a>    origin: (usize, usize),
+<a href=#426 id=426 data-nosnippet>426</a>    grid: <span class="kw-2">&amp;</span>SamplerGrid,
+<a href=#427 id=427 data-nosnippet>427</a>    off: (usize, usize),
+<a href=#428 id=428 data-nosnippet>428</a>    w: usize,
+<a href=#429 id=429 data-nosnippet>429</a>    h: usize,
+<a href=#430 id=430 data-nosnippet>430</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Sampled, GpuError&gt; {
+<a href=#431 id=431 data-nosnippet>431</a>    <span class="kw">let </span>src = GpuImage::upload_rgb(ctx, <span class="string">"sampler input"</span>, image)<span class="question-mark">?</span>;
+<a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">let </span><span class="kw-2">mut </span>passes = PassList::new(ctx, <span class="string">"sampler"</span>);
+<a href=#433 id=433 data-nosnippet>433</a>    <span class="kw">let </span>out = encode_sample(<span class="kw-2">&amp;mut </span>passes, <span class="kw-2">&amp;</span>src, origin, grid, off, w, h)<span class="question-mark">?</span>;
+<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">let </span>id = out.encode_read(<span class="kw-2">&amp;mut </span>passes)<span class="question-mark">?</span>;
+<a href=#435 id=435 data-nosnippet>435</a>    <span class="kw">let </span>_src: std::sync::Arc&lt;PooledBuffer&gt; = passes.keep(src.buf);
+<a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">let </span>done = passes.submit()<span class="question-mark">?</span>.finish()<span class="question-mark">?</span>;
+<a href=#437 id=437 data-nosnippet>437</a>    <span class="kw">let </span>planar = out.take(<span class="kw-2">&amp;</span>done, id)<span class="question-mark">?</span>;
+<a href=#438 id=438 data-nosnippet>438</a>    <span class="kw">let </span>n = w * h;
+<a href=#439 id=439 data-nosnippet>439</a>    <span class="kw">let </span>img = RgbImage::from_planar(w, h, planar[..<span class="number">3 </span>* n].to_vec())<span class="question-mark">?</span>;
+<a href=#440 id=440 data-nosnippet>440</a>    <span class="kw">let </span>mask: Vec&lt;u8&gt; = planar[<span class="number">3 </span>* n..]
+<a href=#441 id=441 data-nosnippet>441</a>        .iter()
+<a href=#442 id=442 data-nosnippet>442</a>        .map(|<span class="kw-2">&amp;</span>v| u8::from(v != <span class="number">0.0</span>))
+<a href=#443 id=443 data-nosnippet>443</a>        .collect();
+<a href=#444 id=444 data-nosnippet>444</a>    <span class="kw">let </span>any = mask.iter().any(|<span class="kw-2">&amp;</span>v| v != <span class="number">0</span>);
+<a href=#445 id=445 data-nosnippet>445</a>    <span class="prelude-val">Ok</span>(Sampled {
+<a href=#446 id=446 data-nosnippet>446</a>        img,
+<a href=#447 id=447 data-nosnippet>447</a>        outside: any.then_some(mask),
+<a href=#448 id=448 data-nosnippet>448</a>    })
+<a href=#449 id=449 data-nosnippet>449</a>}
+<a href=#450 id=450 data-nosnippet>450</a>
+<a href=#451 id=451 data-nosnippet>451</a><span class="attr">#[cfg(test)]
+<a href=#452 id=452 data-nosnippet>452</a></span><span class="kw">mod </span>tests {
+<a href=#453 id=453 data-nosnippet>453</a>    <span class="kw">use </span>std::mem::{offset_of, size_of};
+<a href=#454 id=454 data-nosnippet>454</a>
+<a href=#455 id=455 data-nosnippet>455</a>    <span class="kw">use </span>naga::valid::{Capabilities, ValidationFlags, Validator};
+<a href=#456 id=456 data-nosnippet>456</a>
+<a href=#457 id=457 data-nosnippet>457</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#458 id=458 data-nosnippet>458</a>    <span class="kw">use </span><span class="kw">crate</span>::device::StorageMode;
+<a href=#459 id=459 data-nosnippet>459</a>    <span class="kw">use </span><span class="kw">crate</span>::kernels::shader_source;
+<a href=#460 id=460 data-nosnippet>460</a>
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="attr">#[test]
+<a href=#462 id=462 data-nosnippet>462</a>    </span><span class="kw">fn </span>the_uniform_block_has_the_layout_of_the_wgsl_struct() {
+<a href=#463 id=463 data-nosnippet>463</a>        <span class="kw">let </span>source = shader_source(StorageMode::F32, KernelId::Sampler);
+<a href=#464 id=464 data-nosnippet>464</a>        <span class="kw">let </span>module = naga::front::wgsl::parse_str(<span class="kw-2">&amp;</span>source)
+<a href=#465 id=465 data-nosnippet>465</a>            .unwrap_or_else(|e| <span class="macro">panic!</span>(<span class="string">"{}"</span>, e.emit_to_string(<span class="kw-2">&amp;</span>source)));
+<a href=#466 id=466 data-nosnippet>466</a>        Validator::new(ValidationFlags::all(), Capabilities::empty())
+<a href=#467 id=467 data-nosnippet>467</a>            .validate(<span class="kw-2">&amp;</span>module)
+<a href=#468 id=468 data-nosnippet>468</a>            .expect(<span class="string">"valid"</span>);
+<a href=#469 id=469 data-nosnippet>469</a>        <span class="kw">let </span>var = module
+<a href=#470 id=470 data-nosnippet>470</a>            .global_variables
+<a href=#471 id=471 data-nosnippet>471</a>            .iter()
+<a href=#472 id=472 data-nosnippet>472</a>            .map(|(<span class="kw">_</span>, v)| v)
+<a href=#473 id=473 data-nosnippet>473</a>            .find(|v| v.name.as_deref() == <span class="prelude-val">Some</span>(<span class="string">"su"</span>))
+<a href=#474 id=474 data-nosnippet>474</a>            .expect(<span class="string">"the uniform su"</span>);
+<a href=#475 id=475 data-nosnippet>475</a>        <span class="kw">let </span>naga::TypeInner::Struct { members, span } = <span class="kw-2">&amp;</span>module.types[var.ty].inner <span class="kw">else </span>{
+<a href=#476 id=476 data-nosnippet>476</a>            <span class="macro">panic!</span>(<span class="string">"su is not a struct"</span>);
+<a href=#477 id=477 data-nosnippet>477</a>        };
+<a href=#478 id=478 data-nosnippet>478</a>        <span class="kw">let </span>fields: [(<span class="kw-2">&amp;</span>str, usize); <span class="number">16</span>] = [
+<a href=#479 id=479 data-nosnippet>479</a>            (<span class="string">"dims"</span>, <span class="macro">offset_of!</span>(SamplerU, dims)),
+<a href=#480 id=480 data-nosnippet>480</a>            (<span class="string">"src"</span>, <span class="macro">offset_of!</span>(SamplerU, src)),
+<a href=#481 id=481 data-nosnippet>481</a>            (<span class="string">"mode"</span>, <span class="macro">offset_of!</span>(SamplerU, mode)),
+<a href=#482 id=482 data-nosnippet>482</a>            (<span class="string">"wk"</span>, <span class="macro">offset_of!</span>(SamplerU, wk)),
+<a href=#483 id=483 data-nosnippet>483</a>            (<span class="string">"wx"</span>, <span class="macro">offset_of!</span>(SamplerU, wx)),
+<a href=#484 id=484 data-nosnippet>484</a>            (<span class="string">"wy"</span>, <span class="macro">offset_of!</span>(SamplerU, wy)),
+<a href=#485 id=485 data-nosnippet>485</a>            (<span class="string">"wc"</span>, <span class="macro">offset_of!</span>(SamplerU, wc)),
+<a href=#486 id=486 data-nosnippet>486</a>            (<span class="string">"wb"</span>, <span class="macro">offset_of!</span>(SamplerU, wb)),
+<a href=#487 id=487 data-nosnippet>487</a>            (<span class="string">"sl"</span>, <span class="macro">offset_of!</span>(SamplerU, sl)),
+<a href=#488 id=488 data-nosnippet>488</a>            (<span class="string">"si"</span>, <span class="macro">offset_of!</span>(SamplerU, si)),
+<a href=#489 id=489 data-nosnippet>489</a>            (<span class="string">"ci"</span>, <span class="macro">offset_of!</span>(SamplerU, ci)),
+<a href=#490 id=490 data-nosnippet>490</a>            (<span class="string">"cf"</span>, <span class="macro">offset_of!</span>(SamplerU, cf)),
+<a href=#491 id=491 data-nosnippet>491</a>            (<span class="string">"lim"</span>, <span class="macro">offset_of!</span>(SamplerU, lim)),
+<a href=#492 id=492 data-nosnippet>492</a>            (<span class="string">"po"</span>, <span class="macro">offset_of!</span>(SamplerU, po)),
+<a href=#493 id=493 data-nosnippet>493</a>            (<span class="string">"pm"</span>, <span class="macro">offset_of!</span>(SamplerU, pm)),
+<a href=#494 id=494 data-nosnippet>494</a>            (<span class="string">"pt"</span>, <span class="macro">offset_of!</span>(SamplerU, pt)),
+<a href=#495 id=495 data-nosnippet>495</a>        ];
+<a href=#496 id=496 data-nosnippet>496</a>        <span class="macro">assert_eq!</span>(members.len(), fields.len());
+<a href=#497 id=497 data-nosnippet>497</a>        <span class="kw">for </span>(member, (name, offset)) <span class="kw">in </span>members.iter().zip(fields) {
+<a href=#498 id=498 data-nosnippet>498</a>            <span class="macro">assert_eq!</span>(member.name.as_deref(), <span class="prelude-val">Some</span>(name));
+<a href=#499 id=499 data-nosnippet>499</a>            <span class="macro">assert_eq!</span>(member.offset <span class="kw">as </span>usize, offset, <span class="string">"offset of {name}"</span>);
+<a href=#500 id=500 data-nosnippet>500</a>        }
+<a href=#501 id=501 data-nosnippet>501</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">*</span>span <span class="kw">as </span>usize, size_of::&lt;SamplerU&gt;());
+<a href=#502 id=502 data-nosnippet>502</a>        <span class="comment">// The position entry: two i32, then two f32.
+<a href=#503 id=503 data-nosnippet>503</a>        </span><span class="macro">assert_eq!</span>(size_of::&lt;PosEntry&gt;(), <span class="number">16</span>);
+<a href=#504 id=504 data-nosnippet>504</a>        <span class="macro">assert_eq!</span>(<span class="macro">offset_of!</span>(PosEntry, frac), <span class="number">8</span>);
+<a href=#505 id=505 data-nosnippet>505</a>    }
+<a href=#506 id=506 data-nosnippet>506</a>
+<a href=#507 id=507 data-nosnippet>507</a>    <span class="attr">#[test]
+<a href=#508 id=508 data-nosnippet>508</a>    </span><span class="kw">fn </span>a_position_splits_into_an_integer_and_a_fraction() {
+<a href=#509 id=509 data-nosnippet>509</a>        <span class="macro">assert_eq!</span>(split(<span class="number">12.75</span>), (<span class="number">12</span>, <span class="number">0.75</span>));
+<a href=#510 id=510 data-nosnippet>510</a>        <span class="macro">assert_eq!</span>(split(-<span class="number">0.25</span>), (-<span class="number">1</span>, <span class="number">0.75</span>));
+<a href=#511 id=511 data-nosnippet>511</a>        <span class="macro">assert_eq!</span>(split(-<span class="number">3.0</span>), (-<span class="number">3</span>, <span class="number">0.0</span>));
+<a href=#512 id=512 data-nosnippet>512</a>        <span class="kw">let </span>e = entry(<span class="number">1.5</span>, -<span class="number">2.25</span>);
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="macro">assert_eq!</span>((e.int, e.frac), ([<span class="number">1</span>, -<span class="number">3</span>], [<span class="number">0.5</span>, <span class="number">0.75</span>]));
+<a href=#514 id=514 data-nosnippet>514</a>    }
+<a href=#515 id=515 data-nosnippet>515</a>
+<a href=#516 id=516 data-nosnippet>516</a>    <span class="doccomment">/// The position the shader forms from a column entry and a row entry: the integers added as integers, the fractions
+<a href=#517 id=517 data-nosnippet>517</a>    /// as `f32`, carried into the integer (the shader floors the fraction where it needs the tap).
+<a href=#518 id=518 data-nosnippet>518</a>    </span><span class="kw">fn </span>position(c: <span class="kw-2">&amp;</span>PosEntry, r: <span class="kw-2">&amp;</span>PosEntry, axis: usize) -&gt; (i64, u32) {
+<a href=#519 id=519 data-nosnippet>519</a>        <span class="kw">let </span>f = c.frac[axis] + r.frac[axis];
+<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>fl = f.floor();
+<a href=#521 id=521 data-nosnippet>521</a>        (
+<a href=#522 id=522 data-nosnippet>522</a>            i64::from(c.int[axis]) + i64::from(r.int[axis]) + fl <span class="kw">as </span>i64,
+<a href=#523 id=523 data-nosnippet>523</a>            (f - fl).to_bits(),
+<a href=#524 id=524 data-nosnippet>524</a>        )
+<a href=#525 id=525 data-nosnippet>525</a>    }
+<a href=#526 id=526 data-nosnippet>526</a>
+<a href=#527 id=527 data-nosnippet>527</a>    <span class="doccomment">/// A pixel of a window of a level and the same pixel of a band of the whole level are given the same source position, bit
+<a href=#528 id=528 data-nosnippet>528</a>    /// for bit, once the grid's positions are snapped: the window's map has the origin `(n, m)` in its offset
+<a href=#529 id=529 data-nosnippet>529</a>    /// (`n / z`, as `ViewportState::view_to_final` writes it), the band's map has the band's first row (`row0 * (1 / z)`, as
+<a href=#530 id=530 data-nosnippet>530</a>    /// the fill composes it), and the unsnapped tables split the same position differently between a column entry and a row
+<a href=#531 id=531 data-nosnippet>531</a>    /// entry. The numbers are those of the 75 % case of `ym-core`'s `view_level` test, whose pan (53.5, -9.25) failed on
+<a href=#532 id=532 data-nosnippet>532</a>    /// Metal by one code.
+<a href=#533 id=533 data-nosnippet>533</a>    </span><span class="attr">#[test]
+<a href=#534 id=534 data-nosnippet>534</a>    </span><span class="kw">fn </span>a_window_and_a_band_of_a_level_get_the_same_positions_once_snapped() {
+<a href=#535 id=535 data-nosnippet>535</a>        <span class="kw">let </span>buffer = (<span class="number">640.0</span>, <span class="number">420.0</span>);
+<a href=#536 id=536 data-nosnippet>536</a>        <span class="kw">let </span>grid = |s: f64, tx: f64, ty: f64, snapped: bool| {
+<a href=#537 id=537 data-nosnippet>537</a>            SamplerGrid::new([[s, <span class="number">0.0</span>, tx], [<span class="number">0.0</span>, s, ty]], buffer, buffer, <span class="number">1</span>, <span class="number">0</span>, <span class="bool-val">true</span>)
+<a href=#538 id=538 data-nosnippet>538</a>                .with_snapped_positions(snapped)
+<a href=#539 id=539 data-nosnippet>539</a>        };
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">let </span>(w, h, taps) = (<span class="number">300usize</span>, <span class="number">200usize</span>, <span class="number">2usize</span>);
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="kw">let </span><span class="kw-2">mut </span>unsnapped_differ = <span class="number">0usize</span>;
+<a href=#542 id=542 data-nosnippet>542</a>        <span class="kw">for </span>z <span class="kw">in </span>[<span class="number">0.6f64</span>, <span class="number">0.75</span>, <span class="number">0.9</span>] {
+<a href=#543 id=543 data-nosnippet>543</a>            <span class="kw">let </span>s = <span class="number">1.0 </span>/ z;
+<a href=#544 id=544 data-nosnippet>544</a>            <span class="kw">for </span>(n, m) <span class="kw">in </span>[(<span class="number">74usize</span>, <span class="number">46usize</span>), (<span class="number">127</span>, <span class="number">36</span>), (<span class="number">85</span>, <span class="number">94</span>), (<span class="number">26</span>, <span class="number">14</span>), (<span class="number">90</span>, <span class="number">57</span>)] {
+<a href=#545 id=545 data-nosnippet>545</a>                <span class="kw">for </span>row0 <span class="kw">in </span>[<span class="number">0usize</span>, <span class="number">100</span>, <span class="number">160</span>] {
+<a href=#546 id=546 data-nosnippet>546</a>                    <span class="kw">for </span>snapped <span class="kw">in </span>[<span class="bool-val">false</span>, <span class="bool-val">true</span>] {
+<a href=#547 id=547 data-nosnippet>547</a>                        <span class="kw">let </span>window_grid = grid(s, n <span class="kw">as </span>f64 / z, m <span class="kw">as </span>f64 / z, snapped);
+<a href=#548 id=548 data-nosnippet>548</a>                        <span class="kw">let </span>band_grid = grid(s, <span class="number">0.0</span>, s * row0 <span class="kw">as </span>f64, snapped);
+<a href=#549 id=549 data-nosnippet>549</a>                        <span class="kw">let </span>(wm, bm) =
+<a href=#550 id=550 data-nosnippet>550</a>                            (window_grid.affine_to_buffer(), band_grid.affine_to_buffer());
+<a href=#551 id=551 data-nosnippet>551</a>                        <span class="kw">let </span>carriers = |g: <span class="kw-2">&amp;</span>SamplerGrid, a: <span class="kw-2">&amp;</span>Affine2| snapped_carriers(g, a);
+<a href=#552 id=552 data-nosnippet>552</a>                        <span class="kw">let </span>origin = (<span class="number">0</span>, <span class="number">0</span>);
+<a href=#553 id=553 data-nosnippet>553</a>                        <span class="kw">let </span>wc =
+<a href=#554 id=554 data-nosnippet>554</a>                            column_entries(<span class="kw-2">&amp;</span>wm, <span class="number">0</span>, w, taps, origin, carriers(<span class="kw-2">&amp;</span>window_grid, <span class="kw-2">&amp;</span>wm));
+<a href=#555 id=555 data-nosnippet>555</a>                        <span class="kw">let </span>wr = row_entries(<span class="kw-2">&amp;</span>wm, <span class="number">0</span>, h, taps, origin, carriers(<span class="kw-2">&amp;</span>window_grid, <span class="kw-2">&amp;</span>wm));
+<a href=#556 id=556 data-nosnippet>556</a>                        <span class="kw">let </span>bw = (<span class="number">640.0 </span>* z).round() <span class="kw">as </span>usize;
+<a href=#557 id=557 data-nosnippet>557</a>                        <span class="kw">let </span>bc =
+<a href=#558 id=558 data-nosnippet>558</a>                            column_entries(<span class="kw-2">&amp;</span>bm, <span class="number">0</span>, bw, taps, origin, carriers(<span class="kw-2">&amp;</span>band_grid, <span class="kw-2">&amp;</span>bm));
+<a href=#559 id=559 data-nosnippet>559</a>                        <span class="kw">let </span>bh = <span class="number">150usize</span>;
+<a href=#560 id=560 data-nosnippet>560</a>                        <span class="kw">let </span>br = row_entries(<span class="kw-2">&amp;</span>bm, <span class="number">0</span>, bh, taps, origin, carriers(<span class="kw-2">&amp;</span>band_grid, <span class="kw-2">&amp;</span>bm));
+<a href=#561 id=561 data-nosnippet>561</a>                        <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..h {
+<a href=#562 id=562 data-nosnippet>562</a>                            <span class="kw">let </span>yl = m + y;
+<a href=#563 id=563 data-nosnippet>563</a>                            <span class="kw">if </span>yl &lt; row0 || yl - row0 &gt;= bh {
+<a href=#564 id=564 data-nosnippet>564</a>                                <span class="kw">continue</span>;
+<a href=#565 id=565 data-nosnippet>565</a>                            }
+<a href=#566 id=566 data-nosnippet>566</a>                            <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#567 id=567 data-nosnippet>567</a>                                <span class="kw">if </span>n + x &gt;= bw {
+<a href=#568 id=568 data-nosnippet>568</a>                                    <span class="kw">continue</span>;
+<a href=#569 id=569 data-nosnippet>569</a>                                }
+<a href=#570 id=570 data-nosnippet>570</a>                                <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..taps {
+<a href=#571 id=571 data-nosnippet>571</a>                                    <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..taps {
+<a href=#572 id=572 data-nosnippet>572</a>                                        <span class="kw">let </span>(wce, wre) = (<span class="kw-2">&amp;</span>wc[x * taps + i], <span class="kw-2">&amp;</span>wr[y * taps + j]);
+<a href=#573 id=573 data-nosnippet>573</a>                                        <span class="kw">let </span>(bce, bre) =
+<a href=#574 id=574 data-nosnippet>574</a>                                            (<span class="kw-2">&amp;</span>bc[(n + x) * taps + i], <span class="kw-2">&amp;</span>br[(yl - row0) * taps + j]);
+<a href=#575 id=575 data-nosnippet>575</a>                                        <span class="kw">for </span>axis <span class="kw">in </span><span class="number">0</span>..<span class="number">2 </span>{
+<a href=#576 id=576 data-nosnippet>576</a>                                            <span class="kw">let </span>same = position(wce, wre, axis)
+<a href=#577 id=577 data-nosnippet>577</a>                                                == position(bce, bre, axis);
+<a href=#578 id=578 data-nosnippet>578</a>                                            <span class="kw">if </span>snapped {
+<a href=#579 id=579 data-nosnippet>579</a>                                                <span class="macro">assert!</span>(
+<a href=#580 id=580 data-nosnippet>580</a>                                                    same,
+<a href=#581 id=581 data-nosnippet>581</a>                                                    <span class="string">"z {z} origin ({n}, {m}) row0 {row0} pixel ({x}, {y}) axis {axis}: {wce:?} {wre:?} against {bce:?} {bre:?}"
+<a href=#582 id=582 data-nosnippet>582</a>                                                </span>);
+<a href=#583 id=583 data-nosnippet>583</a>                                            } <span class="kw">else if </span>!same {
+<a href=#584 id=584 data-nosnippet>584</a>                                                unsnapped_differ += <span class="number">1</span>;
+<a href=#585 id=585 data-nosnippet>585</a>                                            }
+<a href=#586 id=586 data-nosnippet>586</a>                                        }
+<a href=#587 id=587 data-nosnippet>587</a>                                    }
+<a href=#588 id=588 data-nosnippet>588</a>                                }
+<a href=#589 id=589 data-nosnippet>589</a>                            }
+<a href=#590 id=590 data-nosnippet>590</a>                        }
+<a href=#591 id=591 data-nosnippet>591</a>                    }
+<a href=#592 id=592 data-nosnippet>592</a>                }
+<a href=#593 id=593 data-nosnippet>593</a>            }
+<a href=#594 id=594 data-nosnippet>594</a>        }
+<a href=#595 id=595 data-nosnippet>595</a>        <span class="macro">assert!</span>(
+<a href=#596 id=596 data-nosnippet>596</a>            unsnapped_differ &gt; <span class="number">0</span>,
+<a href=#597 id=597 data-nosnippet>597</a>            <span class="string">"the unsnapped tables are what the snapping fixes"
+<a href=#598 id=598 data-nosnippet>598</a>        </span>);
+<a href=#599 id=599 data-nosnippet>599</a>    }
+<a href=#600 id=600 data-nosnippet>600</a>
+<a href=#601 id=601 data-nosnippet>601</a>    <span class="doccomment">/// A snapped position is a whole number where the position is whole, however its `f64` evaluation rounded, and sits within
+<a href=#602 id=602 data-nosnippet>602</a>    /// half a step of the exact one.
+<a href=#603 id=603 data-nosnippet>603</a>    </span><span class="attr">#[test]
+<a href=#604 id=604 data-nosnippet>604</a>    </span><span class="kw">fn </span>a_snapped_position_is_whole_where_the_exact_one_is_and_close_elsewhere() {
+<a href=#605 id=605 data-nosnippet>605</a>        <span class="kw">for </span>k <span class="kw">in </span><span class="number">0</span>..<span class="number">2000i64 </span>{
+<a href=#606 id=606 data-nosnippet>606</a>            <span class="kw">let </span>exact = k <span class="kw">as </span>f64 * <span class="number">4.0 </span>/ <span class="number">3.0 </span>+ <span class="number">0.25</span>;
+<a href=#607 id=607 data-nosnippet>607</a>            <span class="kw">for </span>noise <span class="kw">in </span>[-<span class="number">3e-13</span>, <span class="number">0.0</span>, <span class="number">2e-13</span>] {
+<a href=#608 id=608 data-nosnippet>608</a>                <span class="kw">let </span>q = snap_position(exact + noise);
+<a href=#609 id=609 data-nosnippet>609</a>                <span class="macro">assert!</span>((q - exact).abs() &lt;= <span class="number">0.5 </span>* SNAPPED_POSITION_STEP + <span class="number">1e-12</span>);
+<a href=#610 id=610 data-nosnippet>610</a>                <span class="macro">assert_eq!</span>(snap_position(q), q, <span class="string">"idempotent"</span>);
+<a href=#611 id=611 data-nosnippet>611</a>            }
+<a href=#612 id=612 data-nosnippet>612</a>        }
+<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">for </span>k <span class="kw">in </span>-<span class="number">50</span>..<span class="number">50i64 </span>{
+<a href=#614 id=614 data-nosnippet>614</a>            <span class="kw">for </span>noise <span class="kw">in </span>[-<span class="number">3e-13</span>, <span class="number">0.0</span>, <span class="number">2e-13</span>] {
+<a href=#615 id=615 data-nosnippet>615</a>                <span class="macro">assert_eq!</span>(snap_position(k <span class="kw">as </span>f64 + noise), k <span class="kw">as </span>f64);
+<a href=#616 id=616 data-nosnippet>616</a>            }
+<a href=#617 id=617 data-nosnippet>617</a>        }
+<a href=#618 id=618 data-nosnippet>618</a>    }
+<a href=#619 id=619 data-nosnippet>619</a>}
+</code></pre></div></section></main></body></html>

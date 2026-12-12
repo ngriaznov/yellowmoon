@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_KNOTS"],"fn":["encode_lens","lens","max_binding_bytes"],"struct":["LensTable"]};

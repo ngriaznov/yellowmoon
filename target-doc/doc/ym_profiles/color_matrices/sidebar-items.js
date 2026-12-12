@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EMBEDDED_JSON","SCHEMA_VERSION"],"enum":["ColorMatricesError","MatrixMatch"],"struct":["BodyMatrix","ColorMatrices","MatrixLookup"]};

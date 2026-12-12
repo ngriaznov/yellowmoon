@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_K"],"fn":["bin_mosaic","encode_bin","encode_bin_sigma","lattice_weights","max_binding_bytes","slab_rows"],"struct":["BinParams"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FORMAT","INPUT_PX","VERSION","WEIGHTS_FILE"],"fn":["box_from_numbers","letterbox"],"struct":["CropNet"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["FakeAnswer","VisionError","VisionKind","VisionMask","VisionStatus"],"fn":["plane_codes","plane_key"],"struct":["FakeVision","NoVision","VisionMasks","VisionPlane","VisionSupport"],"trait":["VisionProvider"],"type":["VisionPicture"]};

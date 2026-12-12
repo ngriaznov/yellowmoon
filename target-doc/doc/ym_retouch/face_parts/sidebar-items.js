@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BROW_MARGIN","EYE_MARGIN","FOREHEAD_BAND","GUIDE_EPS","GUIDE_RADIUS","LANDMARK_COUNT","LIP_MARGIN","MOUTH_OPEN_MIN","NOSTRIL_MARGIN","TRIM_BAND","TRIM_FROM_SIGMA","TRIM_TO_SIGMA"],"fn":["eyes_mask","mesh_table_mask","mouth_interior_mask","skin_mask"],"struct":["FaceGeometry","SkinClass"]};

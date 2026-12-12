@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Damage"],"fn":["foreign","matrix_damages","sweep","sweep_damages","valid_files","write_matrix"],"struct":["MatrixFile"]};

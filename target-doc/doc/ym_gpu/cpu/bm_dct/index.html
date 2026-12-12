@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Method A of `docs/algorithms/05-single-frame-denoise.md`: block matching and 3D DCT hard thresholding."><title>ym_gpu::cpu::bm_dct - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module bm_dct</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module bm_dct</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#use" title="Use">Use</a></li><li><a href="#maths" title="Maths">Maths</a></li><li><a href="#grid-and-edges-reading-a-a-g4" title="Grid and edges (reading A-a, G4)">Grid and edges (reading A-a, G4)</a></li><li><a href="#order-and-determinism-reading-a-c-g3" title="Order and determinism (reading A-c, G3)">Order and determinism (reading A-c, G3)</a></li><li><a href="#receptive-field-and-tiles-reading-a-d" title="Receptive field and tiles (reading A-d)">Receptive field and tiles (reading A-d)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>cpu</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">cpu</a></div><h1>Module <span>bm_dct</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/cpu/bm_dct.rs.html#1-1368">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Method A of <code>docs/algorithms/05-single-frame-denoise.md</code>: block matching and 3D DCT hard thresholding.</p>
+<p>The CPU reference of the method, with the repository’s reading of the text (items G1 to G5 and
+A-a to A-d of that file).</p>
+<h2 id="use"><a class="doc-anchor" href="#use">§</a>Use</h2>
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>ym_gpu::cpu::RgbImage;
+<span class="kw">use </span>ym_gpu::cpu::bm_dct::{<span class="self">self</span>, BmDctParams};
+
+<span class="kw">let </span>img = RgbImage::new(<span class="number">32</span>, <span class="number">24</span>);
+<span class="kw">let </span>p = BmDctParams { luma: <span class="number">30.0</span>, chroma: <span class="number">30.0</span>, radius: <span class="number">1</span>, blend: <span class="number">0.0</span>, level: <span class="prelude-val">None </span>};
+<span class="kw">let </span>out = bm_dct::denoise(<span class="kw-2">&amp;</span>img, <span class="kw-2">&amp;</span>p);
+<span class="macro">assert_eq!</span>((out.width, out.height), (<span class="number">32</span>, <span class="number">24</span>));</code></pre></div><h2 id="maths"><a class="doc-anchor" href="#maths">§</a>Maths</h2>
+<p>The image goes to BT.709 Y/Cb/Cr (<a href="../ycbcr/fn.to_ycbcr.html" title="fn ym_gpu::cpu::ycbcr::to_ycbcr"><code>ycbcr::to_ycbcr</code></a>); everything after is <code>f64</code>. From the
+strengths, <code>τY = 0.1 L</code>, <code>τC = 0.06 C</code>, <code>θ = 0.2 max(L, C)</code> and the reference step
+<code>s = 8 − 2R</code> (<a href="struct.BmDctParams.html" title="struct ym_gpu::cpu::bm_dct::BmDctParams"><code>BmDctParams</code></a>). Y is filtered when <code>τY &gt; 1e-6</code>; Cb and Cr when <code>τC &gt; 1e-6</code>, or,
+with the photo’s noise given (<a href="struct.LevelNoise.html" title="struct ym_gpu::cpu::bm_dct::LevelNoise"><code>LevelNoise</code></a>), when it can make a threshold above 0. A plane that
+is not filtered is the input plane. For every reference block (8 × 8):</p>
+<ol>
+<li><strong>Candidates</strong>: the 25 blocks at <code>ref + (dx, dy)</code>, <code>dx, dy ∈ {−8, −4, 0, 4, 8}</code>, numbered
+<code>5 · row + column</code> (12 is the reference). A block not wholly inside the frame is not a candidate.</li>
+<li><strong>Distance</strong> on Y: <code>D = Σ K(i, j) · |Y_ref − Y_cand|</code>, with <code>K = k ⊗ k</code> the Kaiser window of
+<a href="fn.kaiser.html" title="fn ym_gpu::cpu::bm_dct::kaiser"><code>kaiser</code></a> (N = 8, β = 2), summed in raster order.</li>
+<li><strong>Group</strong>: slot 0 is the reference; slots 1 to 7 take the 7 other candidates of smallest <code>D</code>
+(a tie goes to the smaller index); a slot whose <code>D &gt; θ</code>, or for which no candidate is left,
+takes the reference block. Cb and Cr use the group found on Y.</li>
+<li><strong>3D transform</strong> per filtered channel: an 8-point DCT-II along the rows, then the columns of
+each block, then across the 8 blocks. Each 1D pass is the orthonormal DCT-II times √8, so the
+DC term is the plain sum and a forward and inverse round trip gains <code>8³ = 512</code>.</li>
+<li><strong>Hard threshold</strong>: a coefficient with <code>|c| &lt; τ</code> becomes 0, the DC term included. The
+optional highlight tweak of the text is omitted (reading A-b). With <a href="struct.LevelNoise.html" title="struct ym_gpu::cpu::bm_dct::LevelNoise"><code>LevelNoise</code></a>, Cb and Cr
+take the threshold of their reference block, <code>τC = chroma_scale · σC(m)</code>, where <code>m</code> is the
+reference block’s mean Y, Cb and Cr (each summed in raster order) and <code>σC</code> the chroma noise
+of the working encoding at that colour (<a href="struct.LevelNoise.html#method.chroma_sigma" title="method ym_gpu::cpu::bm_dct::LevelNoise::chroma_sigma"><code>LevelNoise::chroma_sigma</code></a>): the encoding stretches
+the shadows, so one threshold set at middle grey leaves colour noise in dark colours.</li>
+<li><strong>Inverse</strong> 3D transform (across the blocks, then columns, then rows).</li>
+<li><strong>Aggregation</strong>: for every pixel of every slot, <code>acc_ch += K(i, j) · v / 512</code> and
+<code>w += K(i, j)</code> (once per pixel, not per channel). The output is <code>acc_ch / w</code>.</li>
+</ol>
+<p>For <code>B &gt; 0</code> the output’s Y is blended with the input’s, <code>d + (x − d) B / 100</code>; Cb and Cr keep
+their filtered values, so the blend brings back fine luma texture and no colour noise. The
+result goes back to RGB (<a href="../ycbcr/fn.from_ycbcr.html" title="fn ym_gpu::cpu::ycbcr::from_ycbcr"><code>ycbcr::from_ycbcr</code></a>). When neither channel is filtered, or the frame
+is narrower or lower than 8 px, the input comes back bit for bit.</p>
+<h2 id="grid-and-edges-reading-a-a-g4"><a class="doc-anchor" href="#grid-and-edges-reading-a-a-g4">§</a>Grid and edges (reading A-a, G4)</h2>
+<p>Reference corners are the multiples of <code>s</code> from 0 up to <code>W − 8</code> of the <em>frame</em>, plus <code>W − 8</code>
+when it is not one of them (the same for y), so every pixel of the frame is covered. The grid
+is anchored to the frame’s origin (<a href="../struct.RgbImage.html#structfield.place" title="field ym_gpu::cpu::RgbImage::place"><code>RgbImage::place</code></a>), never to the buffer’s, and the
+candidate test uses the frame’s size.</p>
+<h2 id="order-and-determinism-reading-a-c-g3"><a class="doc-anchor" href="#order-and-determinism-reading-a-c-g3">§</a>Order and determinism (reading A-c, G3)</h2>
+<p>References are processed in the passes of A.5, which never overlap: the regular grid in passes
+<code>(i, j)</code> (references at <code>(24 m + i s, 24 n + j s)</code>) in raster order, <code>j</code> the outer loop and <code>i</code>
+the inner one; then the extra column <code>x = W − 8</code> in passes <code>j</code> (<code>y = 24 n + j s</code>); then the extra
+row <code>y = H − 8</code> in passes <code>i</code> (<code>x = 24 m + i s</code>); then the corner <code>(W − 8, H − 8)</code>. Two
+references of one pass are at least 24 px apart and a reference writes only inside its 24 × 24
+footprint, so a pixel receives at most one reference per pass, and the slots of a group are
+added in slot order: each pixel’s sums have one fixed order. Inside a pass the rows of
+references run in parallel (rayon), each into its own band of the accumulators, so the bits do
+not depend on the number of threads. The DCT’s cosine table comes from the <code>libm</code> crate, not the
+platform’s library, so they do not depend on the platform either.</p>
+<h2 id="receptive-field-and-tiles-reading-a-d"><a class="doc-anchor" href="#receptive-field-and-tiles-reading-a-d">§</a>Receptive field and tiles (reading A-d)</h2>
+<p>A reference at <code>r</code> reads the pixels <code>[r − 8, r + 16)</code> (its candidates, clipped to the frame)
+and writes the blocks of its group, inside the same span. A pixel <code>p</code> is written by the
+references in <code>[p − 15, p + 8]</code>, which read <code>[p − 23, p + 23]</code>: the halo is <a href="constant.HALO_PX.html" title="constant ym_gpu::cpu::bm_dct::HALO_PX"><code>HALO_PX</code></a> = 23 px
+on each side. A buffer that is a window of the frame computes only the references whose read
+span (clipped to the frame) lies inside the buffer; the others touch only pixels within 23 px
+of a buffer edge that is not a frame edge, which the caller drops. The pixels it keeps equal the
+whole frame’s bit for bit (tested): each reference is computed from the same samples in the same
+order, and the skipped references never reach them. A pixel no reference reached (only in that
+dropped margin) keeps its input value.</p>
+<p>Inputs are not clamped (reading G1); they must be finite. The working memory is the three
+Y/Cb/Cr planes and four accumulator planes of the buffer, all <code>f64</code>.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.BmDctParams.html" title="struct ym_gpu::cpu::bm_dct::BmDctParams">BmDct<wbr>Params</a></dt><dd>Strength inputs of method A (spec section 0 and A.1).</dd><dt><a class="struct" href="struct.LevelNoise.html" title="struct ym_gpu::cpu::bm_dct::LevelNoise">Level<wbr>Noise</a></dt><dd>The photo’s noise in the working encoding at any level, for method A’s chroma threshold: the
+threshold of a reference block is <code>τC = chroma_scale · σC</code>, where <code>σC</code> is the chroma noise at the
+block’s mean colour. A balanced channel <code>c</code> at linear level <code>v</code> has the variance
+<code>g_c a v + g_c² b</code>; the encoding <code>srgb(G v)</code> scales its standard deviation by <code>G srgb'(G v)</code>;
+Cb and Cr weigh the channels (taken as independent) and <code>σC = √((σCb² + σCr²) / 2)</code>.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.HALO_PX.html" title="constant ym_gpu::cpu::bm_dct::HALO_PX">HALO_PX</a></dt><dd>The halo of method A in pixels (reading A-d): a tile needs this much context on every side
+that is not a frame edge for its inner pixels to equal the whole frame’s.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.denoise.html" title="fn ym_gpu::cpu::bm_dct::denoise">denoise</a></dt><dd>Denoises <code>img</code> with method A.</dd><dt><a class="fn" href="fn.filters_any.html" title="fn ym_gpu::cpu::bm_dct::filters_any">filters_<wbr>any</a></dt><dd>Whether method A filters any channel at <code>p</code> (a frame of at least 8 × 8 px assumed).</dd><dt><a class="fn" href="fn.kaiser.html" title="fn ym_gpu::cpu::bm_dct::kaiser">kaiser</a></dt><dd>The Kaiser window of A.2, <code>k(n) = I0(2 √(1 − (2n/7 − 1)²)) / I0(2)</code>, from the Bessel series.</dd></dl></section></div></main></body></html>

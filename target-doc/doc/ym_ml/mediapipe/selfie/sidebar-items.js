@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CLASSES","INPUT_PX","WEIGHTS_FILE"],"enum":["Class"],"struct":["ClassMap","SelfieNet","SelfieSegmenter"]};

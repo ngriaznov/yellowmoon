@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["NodeWork","RegionNode"],"fn":["tables_held"],"struct":["ClusterPrep","ClusterSpec","FaceNode","FaceRegionSpec","FilmNodeSpec","FilmPictures","FilmRasters","FilmStack","FilmTables","FilmWork","NodeInput","RegionAssembly","RegionRef","RemovalNode"],"type":["DiffuseBox"]};

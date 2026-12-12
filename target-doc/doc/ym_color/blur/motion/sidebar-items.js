@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["gather","gather_rows","reads_px","taps","taps_of"],"struct":["Tap"]};

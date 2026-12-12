@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["JobError","Priority","SpawnError"],"struct":["CancelToken","Cancelled","JobHandle","JobSpec","Scheduler"]};

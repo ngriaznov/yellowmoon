@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ARRI_LOOK_FILES_URL","PACKAGES_PATH","PACKAGES_VERSION"],"enum":["PackageDbError","PackageInput","PackageRole","Presence"],"struct":["Expected","Fingerprint","Markers","NamePattern","Package","PackageDb"]};

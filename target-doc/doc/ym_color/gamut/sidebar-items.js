@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["awg4_luminance","awg4_luminance_row","matrices"],"struct":["GamutMatrices","LinearAp0","LinearAwg3","LinearAwg4","LinearDisplayP3","LinearRec2020","LinearRec709","Xyz"]};

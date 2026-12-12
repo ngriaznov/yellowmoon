@@ -1,0 +1,455 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-lens/src/l3/planes.rs`."><title>planes.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_lens" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_lens/l3/</div>planes.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The per-photo data of L3, made once from the lens plane (`docs/21` section 3, "Planes and lists").
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! * the **tail plane**: the restored light `R` of the lens plane, halved by 2 x 2 box means until its long
+<a href=#4 id=4 data-nosnippet>4</a>//!   edge is at most 512 px, convolved once, by FFT, with the glow's tail part and the veiling kernel (both
+<a href=#5 id=5 data-nosnippet>5</a>//!   already weighted by their fractions of light), per channel;
+<a href=#6 id=6 data-nosnippet>6</a>//! * the **source list** of the highlights `H` of the lens plane;
+<a href=#7 id=7 data-nosnippet>7</a>//! * the glow kernels (for the core each tile gathers) and the lens's spike tables projected on the camera.
+<a href=#8 id=8 data-nosnippet>8</a>//!
+<a href=#9 id=9 data-nosnippet>9</a>//! The data do not depend on the amounts, so a slider moves nothing here.
+<a href=#10 id=10 data-nosnippet>10</a>
+<a href=#11 id=11 data-nosnippet>11</a></span><span class="kw">use </span><span class="kw">crate</span>::consts::{
+<a href=#12 id=12 data-nosnippet>12</a>    CLIP_RAMP_PLANE, GLOW_BOOST_SHARE, GLOW_HAZE_FROM_HD, GLOW_HAZE_TO_HD, HAZE_NEUTRAL,
+<a href=#13 id=13 data-nosnippet>13</a>    SPIKE_SIZE, TAIL_PLANE_LONG_EDGE,
+<a href=#14 id=14 data-nosnippet>14</a>};
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span><span class="kw">crate</span>::error::LensError;
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">use </span><span class="kw">crate</span>::image::ImageRef;
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">use </span><span class="kw">crate</span>::l3::fft::{Convolver, Kernel2d};
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span><span class="kw">crate</span>::l3::glow::GlowProfiles;
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">use </span><span class="kw">crate</span>::l3::lights;
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">crate</span>::l3::profile::smoothstep;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span><span class="kw">crate</span>::l3::restore::Restore;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span><span class="kw">crate</span>::l3::sources::{<span class="self">self</span>, Source, SourceView};
+<a href=#23 id=23 data-nosnippet>23</a><span class="kw">use </span><span class="kw">crate</span>::plan::LensPlan;
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a><span class="doccomment">/// Subsamples per side for the kernel pixels nearest the centre, where the tail changes within a pixel.
+<a href=#26 id=26 data-nosnippet>26</a></span><span class="kw">const </span>NEAR_SUBSAMPLES: usize = <span class="number">8</span>;
+<a href=#27 id=27 data-nosnippet>27</a>
+<a href=#28 id=28 data-nosnippet>28</a><span class="doccomment">/// Pixels from the centre (per axis) that are subsampled.
+<a href=#29 id=29 data-nosnippet>29</a></span><span class="kw">const </span>NEAR_PIXELS: isize = <span class="number">2</span>;
+<a href=#30 id=30 data-nosnippet>30</a>
+<a href=#31 id=31 data-nosnippet>31</a><span class="doccomment">/// The data of L3 that every tile of a photo shares.
+<a href=#32 id=32 data-nosnippet>32</a></span><span class="attr">#[derive(Clone, Debug, Default)]
+<a href=#33 id=33 data-nosnippet>33</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>FlarePlanes {
+<a href=#34 id=34 data-nosnippet>34</a>    <span class="doccomment">/// The glow and veil light per channel on the tail plane, row-major.
+<a href=#35 id=35 data-nosnippet>35</a>    </span>tail: [Vec&lt;f64&gt;; <span class="number">3</span>],
+<a href=#36 id=36 data-nosnippet>36</a>    tail_size: (usize, usize),
+<a href=#37 id=37 data-nosnippet>37</a>    sources: Vec&lt;Source&gt;,
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="doccomment">/// The lights whole, one source per connected component (`l3::sources::SourceLists`).
+<a href=#39 id=39 data-nosnippet>39</a>    </span>lights: Vec&lt;Source&gt;,
+<a href=#40 id=40 data-nosnippet>40</a>    glow: <span class="prelude-ty">Option</span>&lt;GlowProfiles&gt;,
+<a href=#41 id=41 data-nosnippet>41</a>    <span class="doccomment">/// The lens's spike table per camera channel, `129 x 129`.
+<a href=#42 id=42 data-nosnippet>42</a>    </span>spikes: [Vec&lt;f64&gt;; <span class="number">3</span>],
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="doccomment">/// The share of the small lights' extra headroom the photo keeps (`l3::lights`), 1 for most photos.
+<a href=#44 id=44 data-nosnippet>44</a>    </span>boost_scale: f64,
+<a href=#45 id=45 data-nosnippet>45</a>}
+<a href=#46 id=46 data-nosnippet>46</a>
+<a href=#47 id=47 data-nosnippet>47</a><span class="doccomment">/// Halves a plane by 2 x 2 means over the pixels that exist.
+<a href=#48 id=48 data-nosnippet>48</a></span><span class="kw">fn </span>halve(src: <span class="kw-2">&amp;</span>[f64], w: usize, h: usize) -&gt; (Vec&lt;f64&gt;, usize, usize) {
+<a href=#49 id=49 data-nosnippet>49</a>    <span class="kw">let </span>(nw, nh) = (w.div_ceil(<span class="number">2</span>), h.div_ceil(<span class="number">2</span>));
+<a href=#50 id=50 data-nosnippet>50</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = <span class="macro">vec!</span>[<span class="number">0.0</span>; nw * nh];
+<a href=#51 id=51 data-nosnippet>51</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..nh {
+<a href=#52 id=52 data-nosnippet>52</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..nw {
+<a href=#53 id=53 data-nosnippet>53</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = <span class="number">0.0</span>;
+<a href=#54 id=54 data-nosnippet>54</a>            <span class="kw">let </span><span class="kw-2">mut </span>n = <span class="number">0.0</span>;
+<a href=#55 id=55 data-nosnippet>55</a>            <span class="kw">for </span>dy <span class="kw">in </span><span class="number">0</span>..<span class="number">2 </span>{
+<a href=#56 id=56 data-nosnippet>56</a>                <span class="kw">for </span>dx <span class="kw">in </span><span class="number">0</span>..<span class="number">2 </span>{
+<a href=#57 id=57 data-nosnippet>57</a>                    <span class="kw">let </span>(sx, sy) = (<span class="number">2 </span>* x + dx, <span class="number">2 </span>* y + dy);
+<a href=#58 id=58 data-nosnippet>58</a>                    <span class="kw">if </span>sx &lt; w &amp;&amp; sy &lt; h {
+<a href=#59 id=59 data-nosnippet>59</a>                        s += src[sy * w + sx];
+<a href=#60 id=60 data-nosnippet>60</a>                        n += <span class="number">1.0</span>;
+<a href=#61 id=61 data-nosnippet>61</a>                    }
+<a href=#62 id=62 data-nosnippet>62</a>                }
+<a href=#63 id=63 data-nosnippet>63</a>            }
+<a href=#64 id=64 data-nosnippet>64</a>            out[y * nw + x] = s / n;
+<a href=#65 id=65 data-nosnippet>65</a>        }
+<a href=#66 id=66 data-nosnippet>66</a>    }
+<a href=#67 id=67 data-nosnippet>67</a>    (out, nw, nh)
+<a href=#68 id=68 data-nosnippet>68</a>}
+<a href=#69 id=69 data-nosnippet>69</a>
+<a href=#70 id=70 data-nosnippet>70</a><span class="doccomment">/// A function of a pixel `(i, j)` of the lens plane to three values (red, green, blue).
+<a href=#71 id=71 data-nosnippet>71</a></span><span class="kw">type </span>PixelFn&lt;<span class="lifetime">'a</span>&gt; = <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="kw">dyn </span>Fn(usize, usize) -&gt; [f64; <span class="number">3</span>];
+<a href=#72 id=72 data-nosnippet>72</a>
+<a href=#73 id=73 data-nosnippet>73</a><span class="doccomment">/// The values `value` of the lens plane's pixels, reduced to the tail plane's size by 2 x 2 box means: three
+<a href=#74 id=74 data-nosnippet>74</a>/// planes and their size.
+<a href=#75 id=75 data-nosnippet>75</a></span><span class="kw">fn </span>reduced(
+<a href=#76 id=76 data-nosnippet>76</a>    plane: <span class="kw-2">&amp;</span>ImageRef,
+<a href=#77 id=77 data-nosnippet>77</a>    value: PixelFn,
+<a href=#78 id=78 data-nosnippet>78</a>    cancel: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn() -&gt; bool,
+<a href=#79 id=79 data-nosnippet>79</a>) -&gt; <span class="prelude-ty">Result</span>&lt;([Vec&lt;f64&gt;; <span class="number">3</span>], usize, usize), LensError&gt; {
+<a href=#80 id=80 data-nosnippet>80</a>    <span class="kw">let </span>(w, h) = (plane.width, plane.height);
+<a href=#81 id=81 data-nosnippet>81</a>    <span class="kw">let </span>n = w * h;
+<a href=#82 id=82 data-nosnippet>82</a>    <span class="kw">if </span>w.max(h) &lt;= TAIL_PLANE_LONG_EDGE {
+<a href=#83 id=83 data-nosnippet>83</a>        <span class="kw">let </span><span class="kw-2">mut </span>out: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|<span class="kw">_</span>| <span class="macro">vec!</span>[<span class="number">0.0</span>; n]);
+<a href=#84 id=84 data-nosnippet>84</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..h {
+<a href=#85 id=85 data-nosnippet>85</a>            <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#86 id=86 data-nosnippet>86</a>                <span class="kw">let </span>r = value(i, j);
+<a href=#87 id=87 data-nosnippet>87</a>                <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#88 id=88 data-nosnippet>88</a>                    out[c][j * w + i] = r[c];
+<a href=#89 id=89 data-nosnippet>89</a>                }
+<a href=#90 id=90 data-nosnippet>90</a>            }
+<a href=#91 id=91 data-nosnippet>91</a>        }
+<a href=#92 id=92 data-nosnippet>92</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((out, w, h));
+<a href=#93 id=93 data-nosnippet>93</a>    }
+<a href=#94 id=94 data-nosnippet>94</a>    <span class="comment">// The first halving reads the values straight from the plane.
+<a href=#95 id=95 data-nosnippet>95</a>    </span><span class="kw">if </span>cancel() {
+<a href=#96 id=96 data-nosnippet>96</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#97 id=97 data-nosnippet>97</a>    }
+<a href=#98 id=98 data-nosnippet>98</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>tw, <span class="kw-2">mut </span>th) = (w.div_ceil(<span class="number">2</span>), h.div_ceil(<span class="number">2</span>));
+<a href=#99 id=99 data-nosnippet>99</a>    <span class="kw">let </span><span class="kw-2">mut </span>cur: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|<span class="kw">_</span>| <span class="macro">vec!</span>[<span class="number">0.0</span>; tw * th]);
+<a href=#100 id=100 data-nosnippet>100</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..th {
+<a href=#101 id=101 data-nosnippet>101</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..tw {
+<a href=#102 id=102 data-nosnippet>102</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = [<span class="number">0.0</span>; <span class="number">3</span>];
+<a href=#103 id=103 data-nosnippet>103</a>            <span class="kw">let </span><span class="kw-2">mut </span>cnt = <span class="number">0.0</span>;
+<a href=#104 id=104 data-nosnippet>104</a>            <span class="kw">for </span>dy <span class="kw">in </span><span class="number">0</span>..<span class="number">2 </span>{
+<a href=#105 id=105 data-nosnippet>105</a>                <span class="kw">for </span>dx <span class="kw">in </span><span class="number">0</span>..<span class="number">2 </span>{
+<a href=#106 id=106 data-nosnippet>106</a>                    <span class="kw">let </span>(sx, sy) = (<span class="number">2 </span>* x + dx, <span class="number">2 </span>* y + dy);
+<a href=#107 id=107 data-nosnippet>107</a>                    <span class="kw">if </span>sx &lt; w &amp;&amp; sy &lt; h {
+<a href=#108 id=108 data-nosnippet>108</a>                        <span class="kw">let </span>r = value(sx, sy);
+<a href=#109 id=109 data-nosnippet>109</a>                        <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#110 id=110 data-nosnippet>110</a>                            s[c] += r[c];
+<a href=#111 id=111 data-nosnippet>111</a>                        }
+<a href=#112 id=112 data-nosnippet>112</a>                        cnt += <span class="number">1.0</span>;
+<a href=#113 id=113 data-nosnippet>113</a>                    }
+<a href=#114 id=114 data-nosnippet>114</a>                }
+<a href=#115 id=115 data-nosnippet>115</a>            }
+<a href=#116 id=116 data-nosnippet>116</a>            <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#117 id=117 data-nosnippet>117</a>                cur[c][y * tw + x] = s[c] / cnt;
+<a href=#118 id=118 data-nosnippet>118</a>            }
+<a href=#119 id=119 data-nosnippet>119</a>        }
+<a href=#120 id=120 data-nosnippet>120</a>    }
+<a href=#121 id=121 data-nosnippet>121</a>    <span class="kw">while </span>tw.max(th) &gt; TAIL_PLANE_LONG_EDGE {
+<a href=#122 id=122 data-nosnippet>122</a>        <span class="kw">if </span>cancel() {
+<a href=#123 id=123 data-nosnippet>123</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#124 id=124 data-nosnippet>124</a>        }
+<a href=#125 id=125 data-nosnippet>125</a>        <span class="kw">let </span><span class="kw-2">mut </span>next: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|<span class="kw">_</span>| Vec::new());
+<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>nw, <span class="kw-2">mut </span>nh) = (tw, th);
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#128 id=128 data-nosnippet>128</a>            <span class="kw">let </span>(v, a, b) = halve(<span class="kw-2">&amp;</span>cur[c], tw, th);
+<a href=#129 id=129 data-nosnippet>129</a>            next[c] = v;
+<a href=#130 id=130 data-nosnippet>130</a>            nw = a;
+<a href=#131 id=131 data-nosnippet>131</a>            nh = b;
+<a href=#132 id=132 data-nosnippet>132</a>        }
+<a href=#133 id=133 data-nosnippet>133</a>        cur = next;
+<a href=#134 id=134 data-nosnippet>134</a>        tw = nw;
+<a href=#135 id=135 data-nosnippet>135</a>        th = nh;
+<a href=#136 id=136 data-nosnippet>136</a>    }
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="prelude-val">Ok</span>((cur, tw, th))
+<a href=#138 id=138 data-nosnippet>138</a>}
+<a href=#139 id=139 data-nosnippet>139</a>
+<a href=#140 id=140 data-nosnippet>140</a><span class="doccomment">/// The restored light of the lens plane, reduced to the tail plane's size, and the extra light of the small
+<a href=#141 id=141 data-nosnippet>141</a>/// clipped lights (what their extra headroom adds, [`GLOW_BOOST_SHARE`] of it in EV), the same size, or `None`
+<a href=#142 id=142 data-nosnippet>142</a>/// when no light is boosted: three planes each and their size.
+<a href=#143 id=143 data-nosnippet>143</a></span><span class="kw">fn </span>reduced_restored(
+<a href=#144 id=144 data-nosnippet>144</a>    plane: <span class="kw-2">&amp;</span>ImageRef,
+<a href=#145 id=145 data-nosnippet>145</a>    rs: <span class="kw-2">&amp;</span>Restore,
+<a href=#146 id=146 data-nosnippet>146</a>    boost: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[f32]&gt;,
+<a href=#147 id=147 data-nosnippet>147</a>    cancel: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn() -&gt; bool,
+<a href=#148 id=148 data-nosnippet>148</a>) -&gt; <span class="prelude-ty">Result</span>&lt;RestoredPlanes, LensError&gt; {
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="kw">let </span>(w, h) = (plane.width, plane.height);
+<a href=#150 id=150 data-nosnippet>150</a>    <span class="kw">let </span>n = w * h;
+<a href=#151 id=151 data-nosnippet>151</a>    <span class="kw">let </span>pixel = |i: usize, j: usize| -&gt; [f64; <span class="number">3</span>] {
+<a href=#152 id=152 data-nosnippet>152</a>        <span class="kw">let </span>at = j * w + i;
+<a href=#153 id=153 data-nosnippet>153</a>        [
+<a href=#154 id=154 data-nosnippet>154</a>            f64::from(plane.data[at]),
+<a href=#155 id=155 data-nosnippet>155</a>            f64::from(plane.data[n + at]),
+<a href=#156 id=156 data-nosnippet>156</a>            f64::from(plane.data[<span class="number">2 </span>* n + at]),
+<a href=#157 id=157 data-nosnippet>157</a>        ]
+<a href=#158 id=158 data-nosnippet>158</a>    };
+<a href=#159 id=159 data-nosnippet>159</a>    <span class="kw">let </span>(base, tw, th) = reduced(plane, <span class="kw-2">&amp;</span>|i, j| rs.restored(pixel(i, j)), cancel)<span class="question-mark">?</span>;
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">let </span>extra = <span class="kw">match </span>boost {
+<a href=#161 id=161 data-nosnippet>161</a>        <span class="prelude-val">Some</span>(b) <span class="kw">if </span>b.iter().any(|v| <span class="kw-2">*</span>v &gt; <span class="number">0.0</span>) =&gt; {
+<a href=#162 id=162 data-nosnippet>162</a>            <span class="kw">let </span>ev = |i: usize, j: usize| f64::from(b[j * w + i]) * GLOW_BOOST_SHARE;
+<a href=#163 id=163 data-nosnippet>163</a>            <span class="kw">let </span>(x, <span class="kw">_</span>, <span class="kw">_</span>) = reduced(
+<a href=#164 id=164 data-nosnippet>164</a>                plane,
+<a href=#165 id=165 data-nosnippet>165</a>                <span class="kw-2">&amp;</span>|i, j| {
+<a href=#166 id=166 data-nosnippet>166</a>                    <span class="kw">let </span>x = pixel(i, j);
+<a href=#167 id=167 data-nosnippet>167</a>                    <span class="kw">let </span>(lit, plain) = (rs.restored_ev(x, ev(i, j)), rs.restored(x));
+<a href=#168 id=168 data-nosnippet>168</a>                    [lit[<span class="number">0</span>] - plain[<span class="number">0</span>], lit[<span class="number">1</span>] - plain[<span class="number">1</span>], lit[<span class="number">2</span>] - plain[<span class="number">2</span>]]
+<a href=#169 id=169 data-nosnippet>169</a>                },
+<a href=#170 id=170 data-nosnippet>170</a>                cancel,
+<a href=#171 id=171 data-nosnippet>171</a>            )<span class="question-mark">?</span>;
+<a href=#172 id=172 data-nosnippet>172</a>            <span class="prelude-val">Some</span>(x)
+<a href=#173 id=173 data-nosnippet>173</a>        }
+<a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#175 id=175 data-nosnippet>175</a>    };
+<a href=#176 id=176 data-nosnippet>176</a>    <span class="prelude-val">Ok</span>(RestoredPlanes {
+<a href=#177 id=177 data-nosnippet>177</a>        base,
+<a href=#178 id=178 data-nosnippet>178</a>        extra,
+<a href=#179 id=179 data-nosnippet>179</a>        width: tw,
+<a href=#180 id=180 data-nosnippet>180</a>        height: th,
+<a href=#181 id=181 data-nosnippet>181</a>    })
+<a href=#182 id=182 data-nosnippet>182</a>}
+<a href=#183 id=183 data-nosnippet>183</a>
+<a href=#184 id=184 data-nosnippet>184</a><span class="doccomment">/// The restored light on the tail plane's grid.
+<a href=#185 id=185 data-nosnippet>185</a></span><span class="kw">struct </span>RestoredPlanes {
+<a href=#186 id=186 data-nosnippet>186</a>    <span class="doccomment">/// The restored light `R`.
+<a href=#187 id=187 data-nosnippet>187</a>    </span>base: [Vec&lt;f64&gt;; <span class="number">3</span>],
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// What the small lights' extra headroom adds to it.
+<a href=#189 id=189 data-nosnippet>189</a>    </span>extra: <span class="prelude-ty">Option</span>&lt;[Vec&lt;f64&gt;; <span class="number">3</span>]&gt;,
+<a href=#190 id=190 data-nosnippet>190</a>    width: usize,
+<a href=#191 id=191 data-nosnippet>191</a>    height: usize,
+<a href=#192 id=192 data-nosnippet>192</a>}
+<a href=#193 id=193 data-nosnippet>193</a>
+<a href=#194 id=194 data-nosnippet>194</a><span class="doccomment">/// The sum of a function of the distance over the pixel grid within `radius_px`, with the pixels nearest the
+<a href=#195 id=195 data-nosnippet>195</a>/// centre integrated over their area, and the values inside the window `[-hx, hx] x [-hy, hy]` kept.
+<a href=#196 id=196 data-nosnippet>196</a>///
+<a href=#197 id=197 data-nosnippet>197</a>/// Returns the values (row-major in the window) and the sum over the whole disc.
+<a href=#198 id=198 data-nosnippet>198</a></span><span class="kw">fn </span>disc_kernel(
+<a href=#199 id=199 data-nosnippet>199</a>    radius_px: isize,
+<a href=#200 id=200 data-nosnippet>200</a>    hx: usize,
+<a href=#201 id=201 data-nosnippet>201</a>    hy: usize,
+<a href=#202 id=202 data-nosnippet>202</a>    half_diag: f64,
+<a href=#203 id=203 data-nosnippet>203</a>    f: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn(f64) -&gt; f64,
+<a href=#204 id=204 data-nosnippet>204</a>) -&gt; (Vec&lt;f64&gt;, f64) {
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="kw">let </span>side = <span class="number">2 </span>* hx + <span class="number">1</span>;
+<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">let </span><span class="kw-2">mut </span>data = <span class="macro">vec!</span>[<span class="number">0.0</span>; side * (<span class="number">2 </span>* hy + <span class="number">1</span>)];
+<a href=#207 id=207 data-nosnippet>207</a>    <span class="kw">let </span><span class="kw-2">mut </span>sum = <span class="number">0.0</span>;
+<a href=#208 id=208 data-nosnippet>208</a>    <span class="kw">let </span>inv = <span class="number">1.0 </span>/ half_diag;
+<a href=#209 id=209 data-nosnippet>209</a>    <span class="kw">for </span>dy <span class="kw">in </span>-radius_px..=radius_px {
+<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">for </span>dx <span class="kw">in </span>-radius_px..=radius_px {
+<a href=#211 id=211 data-nosnippet>211</a>            <span class="kw">let </span>v = <span class="kw">if </span>dx.abs() &lt;= NEAR_PIXELS &amp;&amp; dy.abs() &lt;= NEAR_PIXELS {
+<a href=#212 id=212 data-nosnippet>212</a>                <span class="kw">let </span>n = NEAR_SUBSAMPLES;
+<a href=#213 id=213 data-nosnippet>213</a>                <span class="kw">let </span><span class="kw-2">mut </span>s = <span class="number">0.0</span>;
+<a href=#214 id=214 data-nosnippet>214</a>                <span class="kw">for </span>sy <span class="kw">in </span><span class="number">0</span>..n {
+<a href=#215 id=215 data-nosnippet>215</a>                    <span class="kw">for </span>sx <span class="kw">in </span><span class="number">0</span>..n {
+<a href=#216 id=216 data-nosnippet>216</a>                        <span class="kw">let </span>ox = dx <span class="kw">as </span>f64 - <span class="number">0.5 </span>+ (sx <span class="kw">as </span>f64 + <span class="number">0.5</span>) / n <span class="kw">as </span>f64;
+<a href=#217 id=217 data-nosnippet>217</a>                        <span class="kw">let </span>oy = dy <span class="kw">as </span>f64 - <span class="number">0.5 </span>+ (sy <span class="kw">as </span>f64 + <span class="number">0.5</span>) / n <span class="kw">as </span>f64;
+<a href=#218 id=218 data-nosnippet>218</a>                        s += f((ox * ox + oy * oy).sqrt() * inv);
+<a href=#219 id=219 data-nosnippet>219</a>                    }
+<a href=#220 id=220 data-nosnippet>220</a>                }
+<a href=#221 id=221 data-nosnippet>221</a>                s / (n * n) <span class="kw">as </span>f64
+<a href=#222 id=222 data-nosnippet>222</a>            } <span class="kw">else </span>{
+<a href=#223 id=223 data-nosnippet>223</a>                f(((dx * dx + dy * dy) <span class="kw">as </span>f64).sqrt() * inv)
+<a href=#224 id=224 data-nosnippet>224</a>            };
+<a href=#225 id=225 data-nosnippet>225</a>            sum += v;
+<a href=#226 id=226 data-nosnippet>226</a>            <span class="kw">if </span>dx.unsigned_abs() &lt;= hx &amp;&amp; dy.unsigned_abs() &lt;= hy {
+<a href=#227 id=227 data-nosnippet>227</a>                <span class="kw">let </span>q = (dy + hy <span class="kw">as </span>isize) <span class="kw">as </span>usize * side + (dx + hx <span class="kw">as </span>isize) <span class="kw">as </span>usize;
+<a href=#228 id=228 data-nosnippet>228</a>                data[q] = v;
+<a href=#229 id=229 data-nosnippet>229</a>            }
+<a href=#230 id=230 data-nosnippet>230</a>        }
+<a href=#231 id=231 data-nosnippet>231</a>    }
+<a href=#232 id=232 data-nosnippet>232</a>    (data, sum)
+<a href=#233 id=233 data-nosnippet>233</a>}
+<a href=#234 id=234 data-nosnippet>234</a>
+<a href=#235 id=235 data-nosnippet>235</a><span class="doccomment">/// The tail plane: per channel, the glow's tail part and the veil convolved with the restored light.
+<a href=#236 id=236 data-nosnippet>236</a>///
+<a href=#237 id=237 data-nosnippet>237</a>/// The tail is two things. Near a light it is the light's halo, in the light's colour (the glow's tail up to
+<a href=#238 id=238 data-nosnippet>238</a>/// `GLOW_HAZE_FROM_HD`, fading out by `GLOW_HAZE_TO_HD`, per channel). Far from every light it is a haze: the
+<a href=#239 id=239 data-nosnippet>239</a>/// veil and the glow's far tail are one kernel for the three channels, convolved with each channel's light, and
+<a href=#240 id=240 data-nosnippet>240</a>/// `HAZE_NEUTRAL` of it is moved to the mean of the three channels, so a picture's average colour does not
+<a href=#241 id=241 data-nosnippet>241</a>/// tint its blacks. The two parts add up to the glow's tail and the veil as before, light for light.
+<a href=#242 id=242 data-nosnippet>242</a>///
+<a href=#243 id=243 data-nosnippet>243</a>/// The light a small clipped light holds beyond the plain headroom (`restored.extra`) has no core of its own
+<a href=#244 id=244 data-nosnippet>244</a>/// (the core is gathered per tile from the plainly restored light): it goes through the whole glow, the tail
+<a href=#245 id=245 data-nosnippet>245</a>/// kernel scaled to the glow's whole fraction, and the veil, so the glow and the veil take exactly their
+<a href=#246 id=246 data-nosnippet>246</a>/// fractions of all the light the lights hold.
+<a href=#247 id=247 data-nosnippet>247</a></span><span class="kw">fn </span>tail_plane(
+<a href=#248 id=248 data-nosnippet>248</a>    plan: <span class="kw-2">&amp;</span>LensPlan,
+<a href=#249 id=249 data-nosnippet>249</a>    glow: <span class="kw-2">&amp;</span>GlowProfiles,
+<a href=#250 id=250 data-nosnippet>250</a>    restored: <span class="kw-2">&amp;</span>RestoredPlanes,
+<a href=#251 id=251 data-nosnippet>251</a>    cancel: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn() -&gt; bool,
+<a href=#252 id=252 data-nosnippet>252</a>) -&gt; <span class="prelude-ty">Result</span>&lt;[Vec&lt;f64&gt;; <span class="number">3</span>], LensError&gt; {
+<a href=#253 id=253 data-nosnippet>253</a>    <span class="kw">let </span>(tw, th) = (restored.width, restored.height);
+<a href=#254 id=254 data-nosnippet>254</a>    <span class="kw">let </span>half_diag = <span class="number">0.5 </span>* ((tw * tw + th * th) <span class="kw">as </span>f64).sqrt();
+<a href=#255 id=255 data-nosnippet>255</a>    <span class="kw">let </span>reach = glow.reach().max(glow.veil_radius());
+<a href=#256 id=256 data-nosnippet>256</a>    <span class="kw">let </span>radius_px = (libm::ceil(reach * half_diag) <span class="kw">as </span>isize).max(<span class="number">1</span>);
+<a href=#257 id=257 data-nosnippet>257</a>    <span class="kw">let </span>hx = (radius_px <span class="kw">as </span>usize).min(tw.saturating_sub(<span class="number">1</span>));
+<a href=#258 id=258 data-nosnippet>258</a>    <span class="kw">let </span>hy = (radius_px <span class="kw">as </span>usize).min(th.saturating_sub(<span class="number">1</span>));
+<a href=#259 id=259 data-nosnippet>259</a>    <span class="kw">let </span>conv = Convolver::new(tw, th, hx, hy);
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="kw">let </span>m_core = glow.core_mass();
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="kw">let </span>st = plan.flare_strengths();
+<a href=#262 id=262 data-nosnippet>262</a>    <span class="kw">let </span>(a_g, a_v) = (st.glow, st.veil);
+<a href=#263 id=263 data-nosnippet>263</a>
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span>(veil, veil_sum) = disc_kernel(radius_px, hx, hy, half_diag, <span class="kw-2">&amp;</span>|r| glow.veil(r));
+<a href=#265 id=265 data-nosnippet>265</a>    <span class="kw">let </span>veil_scale = <span class="kw">if </span>veil_sum &gt; <span class="number">0.0 </span>{ a_v / veil_sum } <span class="kw">else </span>{ <span class="number">0.0 </span>};
+<a href=#266 id=266 data-nosnippet>266</a>    <span class="comment">// The glow's tail per channel, split at the radius where it stops being the halo of a light and becomes
+<a href=#267 id=267 data-nosnippet>267</a>    // haze: `far(r)` is 0 up to `GLOW_HAZE_FROM_HD` and 1 from `GLOW_HAZE_TO_HD` (a smoothstep), and the two
+<a href=#268 id=268 data-nosnippet>268</a>    // parts add up to the tail.
+<a href=#269 id=269 data-nosnippet>269</a>    </span><span class="kw">let </span>far = |r: f64| smoothstep((r - GLOW_HAZE_FROM_HD) / (GLOW_HAZE_TO_HD - GLOW_HAZE_FROM_HD));
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">struct </span>Tail {
+<a href=#271 id=271 data-nosnippet>271</a>        near: Vec&lt;f64&gt;,
+<a href=#272 id=272 data-nosnippet>272</a>        far: Vec&lt;f64&gt;,
+<a href=#273 id=273 data-nosnippet>273</a>        sum: f64,
+<a href=#274 id=274 data-nosnippet>274</a>    }
+<a href=#275 id=275 data-nosnippet>275</a>    <span class="kw">let </span>tails: [Tail; <span class="number">3</span>] = std::array::from_fn(|c| {
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span>(near, near_sum) = disc_kernel(radius_px, hx, hy, half_diag, <span class="kw-2">&amp;</span>|r| {
+<a href=#277 id=277 data-nosnippet>277</a>            glow.tail(c, r) * (<span class="number">1.0 </span>- far(r))
+<a href=#278 id=278 data-nosnippet>278</a>        });
+<a href=#279 id=279 data-nosnippet>279</a>        <span class="kw">let </span>(far_part, far_sum) =
+<a href=#280 id=280 data-nosnippet>280</a>            disc_kernel(radius_px, hx, hy, half_diag, <span class="kw-2">&amp;</span>|r| glow.tail(c, r) * far(r));
+<a href=#281 id=281 data-nosnippet>281</a>        Tail {
+<a href=#282 id=282 data-nosnippet>282</a>            near,
+<a href=#283 id=283 data-nosnippet>283</a>            far: far_part,
+<a href=#284 id=284 data-nosnippet>284</a>            sum: near_sum + far_sum,
+<a href=#285 id=285 data-nosnippet>285</a>        }
+<a href=#286 id=286 data-nosnippet>286</a>    });
+<a href=#287 id=287 data-nosnippet>287</a>    <span class="comment">// The glow's mass in the tail: the base light's (the core is gathered per tile) and the extra light's (whole).
+<a href=#288 id=288 data-nosnippet>288</a>    </span><span class="kw">let </span>mass_base = [<span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>].map(|c| a_g * (<span class="number">1.0 </span>- m_core[c]));
+<a href=#289 id=289 data-nosnippet>289</a>    <span class="kw">let </span>kernel = |data: Vec&lt;f64&gt;| Kernel2d { hx, hy, data };
+<a href=#290 id=290 data-nosnippet>290</a>    <span class="kw">let </span>scaled = |t: <span class="kw-2">&amp;</span>[f64], sum: f64, mass: f64| -&gt; Vec&lt;f64&gt; {
+<a href=#291 id=291 data-nosnippet>291</a>        <span class="kw">let </span>k = <span class="kw">if </span>sum &gt; <span class="number">0.0 </span>{ mass / sum } <span class="kw">else </span>{ <span class="number">0.0 </span>};
+<a href=#292 id=292 data-nosnippet>292</a>        t.iter().map(|v| k * v).collect()
+<a href=#293 id=293 data-nosnippet>293</a>    };
+<a href=#294 id=294 data-nosnippet>294</a>    <span class="comment">// The haze: the veil and the glow's far tail (the mean over the channels, so one kernel serves the three
+<a href=#295 id=295 data-nosnippet>295</a>    // channels) spread the light of the whole picture, and its colour is the picture's average colour, which is
+<a href=#296 id=296 data-nosnippet>296</a>    // not the light's: `HAZE_NEUTRAL` of it is the mean of its three channels.
+<a href=#297 id=297 data-nosnippet>297</a>    </span><span class="kw">let </span>haze_kernel = |mass: [f64; <span class="number">3</span>]| {
+<a href=#298 id=298 data-nosnippet>298</a>        <span class="kw">let </span><span class="kw-2">mut </span>data: Vec&lt;f64&gt; = veil.iter().map(|v| veil_scale * v).collect();
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#300 id=300 data-nosnippet>300</a>            <span class="kw">let </span>part = scaled(<span class="kw-2">&amp;</span>tails[c].far, tails[c].sum, mass[c] / <span class="number">3.0</span>);
+<a href=#301 id=301 data-nosnippet>301</a>            <span class="kw">for </span>(d, p) <span class="kw">in </span>data.iter_mut().zip(<span class="kw-2">&amp;</span>part) {
+<a href=#302 id=302 data-nosnippet>302</a>                <span class="kw-2">*</span>d += p;
+<a href=#303 id=303 data-nosnippet>303</a>            }
+<a href=#304 id=304 data-nosnippet>304</a>        }
+<a href=#305 id=305 data-nosnippet>305</a>        kernel(data)
+<a href=#306 id=306 data-nosnippet>306</a>    };
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">let </span>haze_base = conv.kernel_spectrum(<span class="kw-2">&amp;</span>haze_kernel(mass_base));
+<a href=#308 id=308 data-nosnippet>308</a>    <span class="kw">let </span>haze_extra = restored
+<a href=#309 id=309 data-nosnippet>309</a>        .extra
+<a href=#310 id=310 data-nosnippet>310</a>        .as_ref()
+<a href=#311 id=311 data-nosnippet>311</a>        .map(|<span class="kw">_</span>| conv.kernel_spectrum(<span class="kw-2">&amp;</span>haze_kernel([a_g; <span class="number">3</span>])));
+<a href=#312 id=312 data-nosnippet>312</a>    <span class="kw">let </span><span class="kw-2">mut </span>haze: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|<span class="kw">_</span>| Vec::new());
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#314 id=314 data-nosnippet>314</a>        <span class="kw">if </span>cancel() {
+<a href=#315 id=315 data-nosnippet>315</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#316 id=316 data-nosnippet>316</a>        }
+<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span><span class="kw-2">mut </span>plane = conv.convolve(<span class="kw-2">&amp;</span>restored.base[c], tw, th, <span class="kw-2">&amp;</span>haze_base);
+<a href=#318 id=318 data-nosnippet>318</a>        <span class="kw">if let </span>(<span class="prelude-val">Some</span>(extra), <span class="prelude-val">Some</span>(spectrum)) = (<span class="kw-2">&amp;</span>restored.extra, <span class="kw-2">&amp;</span>haze_extra) {
+<a href=#319 id=319 data-nosnippet>319</a>            <span class="kw">let </span>more = conv.convolve(<span class="kw-2">&amp;</span>extra[c], tw, th, spectrum);
+<a href=#320 id=320 data-nosnippet>320</a>            <span class="kw">for </span>(p, m) <span class="kw">in </span>plane.iter_mut().zip(<span class="kw-2">&amp;</span>more) {
+<a href=#321 id=321 data-nosnippet>321</a>                <span class="kw-2">*</span>p += m;
+<a href=#322 id=322 data-nosnippet>322</a>            }
+<a href=#323 id=323 data-nosnippet>323</a>        }
+<a href=#324 id=324 data-nosnippet>324</a>        haze[c] = plane;
+<a href=#325 id=325 data-nosnippet>325</a>    }
+<a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..haze[<span class="number">0</span>].len() {
+<a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">let </span>mean = (haze[<span class="number">0</span>][i] + haze[<span class="number">1</span>][i] + haze[<span class="number">2</span>][i]) / <span class="number">3.0</span>;
+<a href=#328 id=328 data-nosnippet>328</a>        <span class="kw">for </span>plane <span class="kw">in </span><span class="kw-2">&amp;mut </span>haze {
+<a href=#329 id=329 data-nosnippet>329</a>            plane[i] += HAZE_NEUTRAL * (mean - plane[i]);
+<a href=#330 id=330 data-nosnippet>330</a>        }
+<a href=#331 id=331 data-nosnippet>331</a>    }
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="comment">// The halo of a light: the glow's tail up to the haze, per channel, in the light's colour.
+<a href=#333 id=333 data-nosnippet>333</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>out: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|<span class="kw">_</span>| Vec::new());
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="kw">if </span>cancel() {
+<a href=#336 id=336 data-nosnippet>336</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#337 id=337 data-nosnippet>337</a>        }
+<a href=#338 id=338 data-nosnippet>338</a>        <span class="kw">let </span>t = <span class="kw-2">&amp;</span>tails[c];
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="kw">let </span>spectrum = conv.kernel_spectrum(<span class="kw-2">&amp;</span>kernel(scaled(<span class="kw-2">&amp;</span>t.near, t.sum, mass_base[c])));
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">let </span><span class="kw-2">mut </span>plane = conv.convolve(<span class="kw-2">&amp;</span>restored.base[c], tw, th, <span class="kw-2">&amp;</span>spectrum);
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(extra) = <span class="kw-2">&amp;</span>restored.extra {
+<a href=#342 id=342 data-nosnippet>342</a>            <span class="kw">let </span>spectrum = conv.kernel_spectrum(<span class="kw-2">&amp;</span>kernel(scaled(<span class="kw-2">&amp;</span>t.near, t.sum, a_g)));
+<a href=#343 id=343 data-nosnippet>343</a>            <span class="kw">if </span>cancel() {
+<a href=#344 id=344 data-nosnippet>344</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#345 id=345 data-nosnippet>345</a>            }
+<a href=#346 id=346 data-nosnippet>346</a>            <span class="kw">let </span>more = conv.convolve(<span class="kw-2">&amp;</span>extra[c], tw, th, <span class="kw-2">&amp;</span>spectrum);
+<a href=#347 id=347 data-nosnippet>347</a>            <span class="kw">for </span>(p, m) <span class="kw">in </span>plane.iter_mut().zip(<span class="kw-2">&amp;</span>more) {
+<a href=#348 id=348 data-nosnippet>348</a>                <span class="kw-2">*</span>p += m;
+<a href=#349 id=349 data-nosnippet>349</a>            }
+<a href=#350 id=350 data-nosnippet>350</a>        }
+<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">for </span>(p, v) <span class="kw">in </span>plane.iter_mut().zip(<span class="kw-2">&amp;</span>haze[c]) {
+<a href=#352 id=352 data-nosnippet>352</a>            <span class="kw-2">*</span>p += v;
+<a href=#353 id=353 data-nosnippet>353</a>        }
+<a href=#354 id=354 data-nosnippet>354</a>        out[c] = plane;
+<a href=#355 id=355 data-nosnippet>355</a>    }
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="prelude-val">Ok</span>(out)
+<a href=#357 id=357 data-nosnippet>357</a>}
+<a href=#358 id=358 data-nosnippet>358</a>
+<a href=#359 id=359 data-nosnippet>359</a><span class="kw">impl </span>FlarePlanes {
+<a href=#360 id=360 data-nosnippet>360</a>    <span class="doccomment">/// The data of a photo without lens effects: nothing to draw.
+<a href=#361 id=361 data-nosnippet>361</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>empty() -&gt; <span class="self">Self </span>{
+<a href=#362 id=362 data-nosnippet>362</a>        FlarePlanes {
+<a href=#363 id=363 data-nosnippet>363</a>            boost_scale: <span class="number">1.0</span>,
+<a href=#364 id=364 data-nosnippet>364</a>            ..FlarePlanes::default()
+<a href=#365 id=365 data-nosnippet>365</a>        }
+<a href=#366 id=366 data-nosnippet>366</a>    }
+<a href=#367 id=367 data-nosnippet>367</a>
+<a href=#368 id=368 data-nosnippet>368</a>    <span class="doccomment">/// Makes the data of L3 from the lens plane `plane` (the whole frame at the lens plane's scale).
+<a href=#369 id=369 data-nosnippet>369</a>    ///
+<a href=#370 id=370 data-nosnippet>370</a>    /// # Errors
+<a href=#371 id=371 data-nosnippet>371</a>    ///
+<a href=#372 id=372 data-nosnippet>372</a>    /// [`LensError::Cancelled`] when `cancel` returns true between steps.
+<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>build(
+<a href=#374 id=374 data-nosnippet>374</a>        plan: <span class="kw-2">&amp;</span>LensPlan,
+<a href=#375 id=375 data-nosnippet>375</a>        plane: <span class="kw-2">&amp;</span>ImageRef,
+<a href=#376 id=376 data-nosnippet>376</a>        cancel: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn() -&gt; bool,
+<a href=#377 id=377 data-nosnippet>377</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LensError&gt; {
+<a href=#378 id=378 data-nosnippet>378</a>        <span class="kw">let </span>axis = plan.frame().axis;
+<a href=#379 id=379 data-nosnippet>379</a>        <span class="kw">let </span>rs = Restore::new(plan, CLIP_RAMP_PLANE);
+<a href=#380 id=380 data-nosnippet>380</a>        <span class="kw">let </span>half_diag =
+<a href=#381 id=381 data-nosnippet>381</a>            <span class="number">0.5 </span>* ((plane.width * plane.width + plane.height * plane.height) <span class="kw">as </span>f64).sqrt();
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>boost = lights::map(plane, <span class="kw-2">&amp;</span>rs, half_diag, cancel)<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">let </span>boost_scale = boost.as_ref().map_or(<span class="number">1.0</span>, |b| b.scale);
+<a href=#384 id=384 data-nosnippet>384</a>        <span class="comment">// The ghosts and the glow's extra layer draw from the lights with the cap's scale, the starburst and the
+<a href=#385 id=385 data-nosnippet>385</a>        // streak from the lights as they are.
+<a href=#386 id=386 data-nosnippet>386</a>        </span><span class="kw">let </span>rs_ghost = rs.with_boost_scale(boost_scale);
+<a href=#387 id=387 data-nosnippet>387</a>        <span class="kw">let </span>ev = boost.as_ref().map(|b| b.ev.as_slice());
+<a href=#388 id=388 data-nosnippet>388</a>        <span class="kw">let </span>found = sources::find_all(plane, <span class="kw-2">&amp;</span>rs, <span class="kw-2">&amp;</span>rs_ghost, ev, axis, cancel)<span class="question-mark">?</span>;
+<a href=#389 id=389 data-nosnippet>389</a>        <span class="kw">if </span>cancel() {
+<a href=#390 id=390 data-nosnippet>390</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LensError::Cancelled);
+<a href=#391 id=391 data-nosnippet>391</a>        }
+<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw">let </span>glow = GlowProfiles::new(plan);
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="kw">let </span>restored = reduced_restored(plane, <span class="kw-2">&amp;</span>rs_ghost, ev, cancel)<span class="question-mark">?</span>;
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="kw">let </span>(tw, th) = (restored.width, restored.height);
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw">let </span>tail = tail_plane(plan, <span class="kw-2">&amp;</span>glow, <span class="kw-2">&amp;</span>restored, cancel)<span class="question-mark">?</span>;
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="comment">// The spike tables on the camera's channels.
+<a href=#397 id=397 data-nosnippet>397</a>        </span><span class="kw">let </span>lens = plan.lens();
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="kw">let </span>weights = plan.camera().weights();
+<a href=#399 id=399 data-nosnippet>399</a>        <span class="kw">let </span>spikes: [Vec&lt;f64&gt;; <span class="number">3</span>] = std::array::from_fn(|c| {
+<a href=#400 id=400 data-nosnippet>400</a>            <span class="kw">let </span><span class="kw-2">mut </span>t = <span class="macro">vec!</span>[<span class="number">0.0</span>; SPIKE_SIZE * SPIKE_SIZE];
+<a href=#401 id=401 data-nosnippet>401</a>            <span class="kw">for </span>(j, w) <span class="kw">in </span>weights[c].iter().enumerate() {
+<a href=#402 id=402 data-nosnippet>402</a>                <span class="kw">for </span>(d, s) <span class="kw">in </span>t.iter_mut().zip(lens.spikes(j)) {
+<a href=#403 id=403 data-nosnippet>403</a>                    <span class="kw-2">*</span>d += w * f64::from(<span class="kw-2">*</span>s);
+<a href=#404 id=404 data-nosnippet>404</a>                }
+<a href=#405 id=405 data-nosnippet>405</a>            }
+<a href=#406 id=406 data-nosnippet>406</a>            t
+<a href=#407 id=407 data-nosnippet>407</a>        });
+<a href=#408 id=408 data-nosnippet>408</a>        <span class="prelude-val">Ok</span>(FlarePlanes {
+<a href=#409 id=409 data-nosnippet>409</a>            tail,
+<a href=#410 id=410 data-nosnippet>410</a>            tail_size: (tw, th),
+<a href=#411 id=411 data-nosnippet>411</a>            sources: found.cells,
+<a href=#412 id=412 data-nosnippet>412</a>            lights: found.lights,
+<a href=#413 id=413 data-nosnippet>413</a>            glow: <span class="prelude-val">Some</span>(glow),
+<a href=#414 id=414 data-nosnippet>414</a>            spikes,
+<a href=#415 id=415 data-nosnippet>415</a>            boost_scale,
+<a href=#416 id=416 data-nosnippet>416</a>        })
+<a href=#417 id=417 data-nosnippet>417</a>    }
+<a href=#418 id=418 data-nosnippet>418</a>
+<a href=#419 id=419 data-nosnippet>419</a>    <span class="doccomment">/// The share of the small lights' extra headroom the photo keeps, 0 to 1.
+<a href=#420 id=420 data-nosnippet>420</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>boost_scale(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
+<a href=#421 id=421 data-nosnippet>421</a>        <span class="self">self</span>.boost_scale
+<a href=#422 id=422 data-nosnippet>422</a>    }
+<a href=#423 id=423 data-nosnippet>423</a>
+<a href=#424 id=424 data-nosnippet>424</a>    <span class="doccomment">/// The glow kernels.
+<a href=#425 id=425 data-nosnippet>425</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>glow(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>GlowProfiles&gt; {
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="self">self</span>.glow.as_ref()
+<a href=#427 id=427 data-nosnippet>427</a>    }
+<a href=#428 id=428 data-nosnippet>428</a>
+<a href=#429 id=429 data-nosnippet>429</a>    <span class="doccomment">/// The sources and the lights whole.
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>source_view(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; SourceView&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#431 id=431 data-nosnippet>431</a>        SourceView {
+<a href=#432 id=432 data-nosnippet>432</a>            cells: <span class="kw-2">&amp;</span><span class="self">self</span>.sources,
+<a href=#433 id=433 data-nosnippet>433</a>            lights: <span class="kw-2">&amp;</span><span class="self">self</span>.lights,
+<a href=#434 id=434 data-nosnippet>434</a>        }
+<a href=#435 id=435 data-nosnippet>435</a>    }
+<a href=#436 id=436 data-nosnippet>436</a>
+<a href=#437 id=437 data-nosnippet>437</a>    <span class="doccomment">/// The tail plane's channel `c`, row-major, with its size.
+<a href=#438 id=438 data-nosnippet>438</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>tail(<span class="kw-2">&amp;</span><span class="self">self</span>, c: usize) -&gt; (<span class="kw-2">&amp;</span>[f64], usize, usize) {
+<a href=#439 id=439 data-nosnippet>439</a>        (<span class="kw-2">&amp;</span><span class="self">self</span>.tail[c], <span class="self">self</span>.tail_size.<span class="number">0</span>, <span class="self">self</span>.tail_size.<span class="number">1</span>)
+<a href=#440 id=440 data-nosnippet>440</a>    }
+<a href=#441 id=441 data-nosnippet>441</a>
+<a href=#442 id=442 data-nosnippet>442</a>    <span class="doccomment">/// The spike tables per camera channel.
+<a href=#443 id=443 data-nosnippet>443</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>spikes(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>[Vec&lt;f64&gt;; <span class="number">3</span>] {
+<a href=#444 id=444 data-nosnippet>444</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.spikes
+<a href=#445 id=445 data-nosnippet>445</a>    }
+<a href=#446 id=446 data-nosnippet>446</a>
+<a href=#447 id=447 data-nosnippet>447</a>    <span class="doccomment">/// Bytes the data hold.
+<a href=#448 id=448 data-nosnippet>448</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>bytes(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#449 id=449 data-nosnippet>449</a>        <span class="self">self</span>.tail.iter().map(|t| t.len() * <span class="number">8</span>).sum::&lt;usize&gt;()
+<a href=#450 id=450 data-nosnippet>450</a>            + <span class="self">self</span>.spikes.iter().map(|t| t.len() * <span class="number">8</span>).sum::&lt;usize&gt;()
+<a href=#451 id=451 data-nosnippet>451</a>            + (<span class="self">self</span>.sources.len() + <span class="self">self</span>.lights.len()) * std::mem::size_of::&lt;Source&gt;()
+<a href=#452 id=452 data-nosnippet>452</a>            + std::mem::size_of::&lt;<span class="self">Self</span>&gt;()
+<a href=#453 id=453 data-nosnippet>453</a>    }
+<a href=#454 id=454 data-nosnippet>454</a>}
+</code></pre></div></section></main></body></html>

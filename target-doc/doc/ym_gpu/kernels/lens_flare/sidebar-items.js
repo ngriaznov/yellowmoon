@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["encode_flare","flare","max_binding_bytes"],"struct":["FlareLensBuffer","FlarePlaneBuffer","FlareScaleBuffers"]};

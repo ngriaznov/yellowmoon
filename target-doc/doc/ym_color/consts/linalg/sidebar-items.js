@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["IDENTITY"],"fn":["det","diag","inv","lerp","max_abs_diff","mul","mul_vec","row_sums","transpose"],"type":["Mat3","Vec3"]};

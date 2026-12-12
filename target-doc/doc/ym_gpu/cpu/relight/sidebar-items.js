@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["light_plane","light_plane_placed","light_plane_vis"],"struct":["PlacedPlanes"]};

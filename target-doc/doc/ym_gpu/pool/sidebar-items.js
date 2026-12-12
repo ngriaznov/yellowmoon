@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["POISON_WORD"],"fn":["size_class","unified_split"],"struct":["BufferPool","MemoryBudget","PoolStats","PooledBuffer"]};

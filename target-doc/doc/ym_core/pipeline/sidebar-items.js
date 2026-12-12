@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LensReshapeReason","RenderError","RenderPath"],"mod":["color","depth","faces","frame","geometry","grade_elements","grade_pictures","graph","object","raw","removal","resident","scene","schedule","surface","teeth","thumbs","viewport","vision"],"struct":["FrameZoom","LensStats","NeuralStatus","RenderStats"]};

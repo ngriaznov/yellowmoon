@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["sigmoid","sigmoid_quadratic"],"struct":["ReferenceSpectra","TableSpectra"],"trait":["Spectra"]};

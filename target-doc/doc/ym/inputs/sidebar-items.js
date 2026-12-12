@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["canonical","expand","expand_with","is_arw","is_hidden","list_dir","not_arw_message","read_paths","walk","with_stdin"],"struct":["Expanded","Problem","Walk"],"type":["Lister"]};

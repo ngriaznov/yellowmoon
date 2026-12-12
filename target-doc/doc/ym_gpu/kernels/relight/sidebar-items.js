@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["light_plane_host","light_plane_host_at","light_plane_host_vis"],"struct":["LightKernel","Places","SurfaceRows"]};

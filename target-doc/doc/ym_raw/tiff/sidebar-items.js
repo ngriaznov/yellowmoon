@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_ARRAY_ELEMENTS","MAX_DEPTH","MAX_IFDS","MAX_IFD_ENTRIES","MAX_ROOT_IFDS","MAX_VALUE_BYTES","READ_BUDGET"],"enum":["ByteOrder","IfdKind"],"mod":["field_type","tag"],"struct":["Entry","FileSource","Ifd","IfdNode","MemSource","Tiff"],"trait":["ByteSource"]};

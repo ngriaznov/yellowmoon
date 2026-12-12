@@ -1,0 +1,633 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-lens/src/l1/draw.rs`."><title>draw.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_lens" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_lens/l1/</div>draw.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The bright balls stretched (`docs/21` section 4, L1, step 5).
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! A ball is not drawn again from its energy: its own light is stretched. For each ball the light of the picture
+<a href=#4 id=4 data-nosnippet>4</a>//! above the plane fit of its ring (`light = max(picture - fit, 0)`, per channel) is read back at the position the
+<a href=#5 id=5 data-nosnippet>5</a>//! pixel has in the ball before the stretch, `d' = d / q` along the long axis and `d` across, over the disc the ball
+<a href=#6 id=6 data-nosnippet>6</a>//! was taken out of (`r_out`, its glow included), and added to the stretched picture with an alpha of one over the
+<a href=#7 id=7 data-nosnippet>7</a>//! disc and a ramp of a pixel at its edge. The edge softness, the colour, the glow and the clipped core of the ball
+<a href=#8 id=8 data-nosnippet>8</a>//! carry over because they are the ball's own pixels, and nothing but the ball's light is taken out and put back, so
+<a href=#9 id=9 data-nosnippet>9</a>//! no ring is left. The surface brightness of the ball is kept, not its energy: a clipped ball (whose energy is
+<a href=#10 id=10 data-nosnippet>10</a>//! unknown) stays as bright as it was over its larger area.
+<a href=#11 id=11 data-nosnippet>11</a>//!
+<a href=#12 id=12 data-nosnippet>12</a>//! The long axis is the sum of the stretch across the anamorphic axis, `(q - 1) r`, and the stretch along the
+<a href=#13 id=13 data-nosnippet>13</a>//! tangent, `(q_t - 1) r` with `q_t = sqrt(1 + 4 s^2 / 3)` (the aspect of a disc blurred along a box line of
+<a href=#14 id=14 data-nosnippet>14</a>//! half-length `s r`, whose second moment the gather matches; `s = A (sigma + a H / (k r))` for the lens's swirl
+<a href=#15 id=15 data-nosnippet>15</a>//! `sigma` and astigmatism `a` and the Anamorphic amount `A`, [`tangent_half_length`]) held to
+<a href=#16 id=16 data-nosnippet>16</a>//! [`TANGENT_ASPECT_MAX`], the sign of the second chosen to add. The lens's cat's-eye cuts the stretched patch with
+<a href=#17 id=17 data-nosnippet>17</a>//! a soft mask: the patch's ellipse intersected with a copy of it shifted radially (by `A` times the lens's
+<a href=#18 id=18 data-nosnippet>18</a>//! offset). The swirl and the cat's-eye belong to the Anamorphic slider, not to Edges (`docs/21` section 4, L1,
+<a href=#19 id=19 data-nosnippet>19</a>//! *As built (swirl with Anamorphic)*). The lens's rim profile (`bokeh.edge`) modulates the light, relative to its
+<a href=#20 id=20 data-nosnippet>20</a>//! mean over the disc (so that a flat profile changes nothing), across the ball and not beyond it.
+<a href=#21 id=21 data-nosnippet>21</a>//!
+<a href=#22 id=22 data-nosnippet>22</a>//! Everything is a function of the ball and the pixel's absolute position, so tiles agree.
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a></span><span class="kw">use </span><span class="kw">crate</span>::consts::{
+<a href=#25 id=25 data-nosnippet>25</a>    BALL_GLOW_FADE, PROFILE_SCALE, RIM_FADE_RADII, RIM_SAMPLES, RIM_SOFT_FROM, RIM_SOFT_TO,
+<a href=#26 id=26 data-nosnippet>26</a>    TANGENT_ASPECT_MAX, TANGENT_REACH_MAX,
+<a href=#27 id=27 data-nosnippet>27</a>};
+<a href=#28 id=28 data-nosnippet>28</a>
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">use </span><span class="kw">super</span>::Ball;
+<a href=#30 id=30 data-nosnippet>30</a>
+<a href=#31 id=31 data-nosnippet>31</a><span class="doccomment">/// The largest distance between the two copies of a cat's-eye ball, in the ellipse's own semi-axes.
+<a href=#32 id=32 data-nosnippet>32</a></span><span class="kw">const </span>MAX_CAT_OFFSET: f64 = <span class="number">1.8</span>;
+<a href=#33 id=33 data-nosnippet>33</a><span class="doccomment">/// The soft edge of the cat's-eye mask is at least this many pixels wide, and half the glow's width at most.
+<a href=#34 id=34 data-nosnippet>34</a></span><span class="kw">const </span>MASK_EDGE_MIN_PX: f64 = <span class="number">1.5</span>;
+<a href=#35 id=35 data-nosnippet>35</a><span class="doccomment">/// How many earlier balls overlapping a ball's disc are remembered to give each pixel of a shared disc to one ball.
+<a href=#36 id=36 data-nosnippet>36</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">const </span>OWNERS: usize = <span class="number">3</span>;
+<a href=#37 id=37 data-nosnippet>37</a>
+<a href=#38 id=38 data-nosnippet>38</a><span class="doccomment">/// A ball's stretched patch in the pixels of the view being drawn.
+<a href=#39 id=39 data-nosnippet>39</a></span><span class="attr">#[derive(Clone, Debug)]
+<a href=#40 id=40 data-nosnippet>40</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Shape {
+<a href=#41 id=41 data-nosnippet>41</a>    <span class="doccomment">/// Centre in pixel coordinates (pixel `i` covers `[i, i + 1)`).
+<a href=#42 id=42 data-nosnippet>42</a>    </span><span class="kw">pub </span>cx: f64,
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="kw">pub </span>cy: f64,
+<a href=#44 id=44 data-nosnippet>44</a>    <span class="doccomment">/// Semi-axes of the stretched patch: `a` along `m`, `b` across (`b` is the disc's radius, `a = f b`).
+<a href=#45 id=45 data-nosnippet>45</a>    </span><span class="kw">pub </span>a: f64,
+<a href=#46 id=46 data-nosnippet>46</a>    <span class="kw">pub </span>b: f64,
+<a href=#47 id=47 data-nosnippet>47</a>    <span class="doccomment">/// The ratio of the patch's long axis to its short one: the stretch.
+<a href=#48 id=48 data-nosnippet>48</a>    </span><span class="kw">pub </span>f: f64,
+<a href=#49 id=49 data-nosnippet>49</a>    <span class="doccomment">/// Unit vector along the long axis.
+<a href=#50 id=50 data-nosnippet>50</a>    </span><span class="kw">pub </span>m: (f64, f64),
+<a href=#51 id=51 data-nosnippet>51</a>    <span class="doccomment">/// Half the cat's-eye offset between the two copies (a vector in pixels, in the patch's scale); zero without one.
+<a href=#52 id=52 data-nosnippet>52</a>    </span><span class="kw">pub </span>half_off: (f64, f64),
+<a href=#53 id=53 data-nosnippet>53</a>    <span class="doccomment">/// The cat's-eye offset in the ellipse's normalised frame, in units of the semi-axes.
+<a href=#54 id=54 data-nosnippet>54</a>    </span><span class="kw">pub </span>delta: f64,
+<a href=#55 id=55 data-nosnippet>55</a>    <span class="doccomment">/// Width in pixels of the soft edge of the cat's-eye mask.
+<a href=#56 id=56 data-nosnippet>56</a>    </span><span class="kw">pub </span>edge: f64,
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// Radius, in pixels, of the disc taken out of the picture and read back.
+<a href=#58 id=58 data-nosnippet>58</a>    </span><span class="kw">pub </span>r_out: f64,
+<a href=#59 id=59 data-nosnippet>59</a>    <span class="doccomment">/// The ball's own radius in pixels.
+<a href=#60 id=60 data-nosnippet>60</a>    </span><span class="kw">pub </span>r_ball: f64,
+<a href=#61 id=61 data-nosnippet>61</a>    <span class="doccomment">/// How much of the lens's rim profile this ball takes, 0 to 1: all for a crisp disc, none for a soft glow
+<a href=#62 id=62 data-nosnippet>62</a>    /// ([`RIM_SOFT_FROM`], [`RIM_SOFT_TO`]).
+<a href=#63 id=63 data-nosnippet>63</a>    </span><span class="kw">pub </span>rim_k: f64,
+<a href=#64 id=64 data-nosnippet>64</a>    <span class="doccomment">/// Half the ball's plateau (linear luminance): a pixel in the ball at least this bright is the ball's own light,
+<a href=#65 id=65 data-nosnippet>65</a>    /// however sharp it reads (a glass ornament's highlight at its centre).
+<a href=#66 id=66 data-nosnippet>66</a>    </span><span class="kw">pub </span>core: f64,
+<a href=#67 id=67 data-nosnippet>67</a>    <span class="doccomment">/// Bounding radius of everything drawn, in pixels.
+<a href=#68 id=68 data-nosnippet>68</a>    </span><span class="kw">pub </span>reach: f64,
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="doccomment">/// The ball's plane fit: value at the centre and slopes per pixel, per channel.
+<a href=#70 id=70 data-nosnippet>70</a>    </span><span class="kw">pub </span>fit: [[f64; <span class="number">3</span>]; <span class="number">3</span>],
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="doccomment">/// The earlier balls (brighter ones, which own the pixels two discs share) whose disc overlaps this ball's: the
+<a href=#72 id=72 data-nosnippet>72</a>    /// offset of their centre from this ball's, their disc's radius (0 for an empty place) and the width of their
+<a href=#73 id=73 data-nosnippet>73</a>    /// weight's fall ([`Shape::fade`]).
+<a href=#74 id=74 data-nosnippet>74</a>    </span><span class="kw">pub </span>earlier: [(f64, f64, f64, f64); OWNERS],
+<a href=#75 id=75 data-nosnippet>75</a>}
+<a href=#76 id=76 data-nosnippet>76</a>
+<a href=#77 id=77 data-nosnippet>77</a><span class="doccomment">/// What one tile pass needs to shape the balls.
+<a href=#78 id=78 data-nosnippet>78</a></span><span class="attr">#[derive(Clone, Copy, Debug)]
+<a href=#79 id=79 data-nosnippet>79</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>ShapeParams&lt;<span class="lifetime">'a</span>&gt; {
+<a href=#80 id=80 data-nosnippet>80</a>    <span class="doccomment">/// The frame at this scale and its half-diagonal in pixels.
+<a href=#81 id=81 data-nosnippet>81</a>    </span><span class="kw">pub </span>fw: f64,
+<a href=#82 id=82 data-nosnippet>82</a>    <span class="kw">pub </span>fh: f64,
+<a href=#83 id=83 data-nosnippet>83</a>    <span class="kw">pub </span>hk: f64,
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="doccomment">/// Bokeh height over width.
+<a href=#85 id=85 data-nosnippet>85</a>    </span><span class="kw">pub </span>q: f64,
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="doccomment">/// The amount of the lens's own swirl and cat's-eye, 0 to 1: Anamorphic / 100.
+<a href=#87 id=87 data-nosnippet>87</a>    </span><span class="kw">pub </span>amount: f64,
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// True when the anamorphic axis is the buffer's x axis (so the cross direction is y).
+<a href=#89 id=89 data-nosnippet>89</a>    </span><span class="kw">pub </span>axis_x: bool,
+<a href=#90 id=90 data-nosnippet>90</a>    <span class="doccomment">/// Lens field radii, swirl, astigmatism and cat's-eye profiles (9 entries each).
+<a href=#91 id=91 data-nosnippet>91</a>    </span><span class="kw">pub </span>radii: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>[f64],
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="kw">pub </span>swirl: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>[f64],
+<a href=#93 id=93 data-nosnippet>93</a>    <span class="kw">pub </span>astigmatism: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>[f64],
+<a href=#94 id=94 data-nosnippet>94</a>    <span class="kw">pub </span>cats_eye: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>[f64],
+<a href=#95 id=95 data-nosnippet>95</a>    <span class="doccomment">/// The lens's rim profile (16 samples).
+<a href=#96 id=96 data-nosnippet>96</a>    </span><span class="kw">pub </span>rim: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>[f64],
+<a href=#97 id=97 data-nosnippet>97</a>    <span class="doccomment">/// Mean of the rim profile over a disc (area-weighted).
+<a href=#98 id=98 data-nosnippet>98</a>    </span><span class="kw">pub </span>rim_mean: f64,
+<a href=#99 id=99 data-nosnippet>99</a>}
+<a href=#100 id=100 data-nosnippet>100</a>
+<a href=#101 id=101 data-nosnippet>101</a><span class="doccomment">/// Linear interpolation of a profile given at `radii`, held at the last value beyond the last radius.
+<a href=#102 id=102 data-nosnippet>102</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>profile_at(radii: <span class="kw-2">&amp;</span>[f64], values: <span class="kw-2">&amp;</span>[f64], rho: f64) -&gt; f64 {
+<a href=#103 id=103 data-nosnippet>103</a>    <span class="kw">if </span>rho &lt;= radii[<span class="number">0</span>] {
+<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">return </span>values[<span class="number">0</span>];
+<a href=#105 id=105 data-nosnippet>105</a>    }
+<a href=#106 id=106 data-nosnippet>106</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">1</span>..radii.len() {
+<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">if </span>rho &lt;= radii[i] {
+<a href=#108 id=108 data-nosnippet>108</a>            <span class="kw">let </span>t = (rho - radii[i - <span class="number">1</span>]) / (radii[i] - radii[i - <span class="number">1</span>]);
+<a href=#109 id=109 data-nosnippet>109</a>            <span class="kw">return </span>values[i - <span class="number">1</span>] + t * (values[i] - values[i - <span class="number">1</span>]);
+<a href=#110 id=110 data-nosnippet>110</a>        }
+<a href=#111 id=111 data-nosnippet>111</a>    }
+<a href=#112 id=112 data-nosnippet>112</a>    values[values.len() - <span class="number">1</span>]
+<a href=#113 id=113 data-nosnippet>113</a>}
+<a href=#114 id=114 data-nosnippet>114</a>
+<a href=#115 id=115 data-nosnippet>115</a><span class="doccomment">/// The rim profile at normalised radius `s` (0 the centre, 1 the edge), linear between its 16 samples.
+<a href=#116 id=116 data-nosnippet>116</a></span><span class="attr">#[inline]
+<a href=#117 id=117 data-nosnippet>117</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>rim_at(rim: <span class="kw-2">&amp;</span>[f64], s: f64) -&gt; f64 {
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="kw">let </span>x = s.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>) * (RIM_SAMPLES - <span class="number">1</span>) <span class="kw">as </span>f64;
+<a href=#119 id=119 data-nosnippet>119</a>    <span class="kw">let </span>i = (x <span class="kw">as </span>usize).min(RIM_SAMPLES - <span class="number">2</span>);
+<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">let </span>t = x - i <span class="kw">as </span>f64;
+<a href=#121 id=121 data-nosnippet>121</a>    rim[i] + t * (rim[i + <span class="number">1</span>] - rim[i])
+<a href=#122 id=122 data-nosnippet>122</a>}
+<a href=#123 id=123 data-nosnippet>123</a>
+<a href=#124 id=124 data-nosnippet>124</a><span class="doccomment">/// The area-weighted mean of the rim profile over a disc: `integral prof(s) 2 s ds`, exact for the piecewise
+<a href=#125 id=125 data-nosnippet>125</a>/// linear profile (two-point Gauss on every segment).
+<a href=#126 id=126 data-nosnippet>126</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>rim_disc_mean(rim: <span class="kw-2">&amp;</span>[f64]) -&gt; f64 {
+<a href=#127 id=127 data-nosnippet>127</a>    <span class="kw">let </span>n = RIM_SAMPLES - <span class="number">1</span>;
+<a href=#128 id=128 data-nosnippet>128</a>    <span class="kw">let </span>g = <span class="number">0.5 </span>/ <span class="number">3f64</span>.sqrt();
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">let </span><span class="kw-2">mut </span>sum = <span class="number">0.0</span>;
+<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..n {
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw">let </span>(s0, s1) = (i <span class="kw">as </span>f64 / n <span class="kw">as </span>f64, (i + <span class="number">1</span>) <span class="kw">as </span>f64 / n <span class="kw">as </span>f64);
+<a href=#132 id=132 data-nosnippet>132</a>        <span class="kw">let </span>mid = <span class="number">0.5 </span>* (s0 + s1);
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw">let </span>half = <span class="number">0.5 </span>* (s1 - s0);
+<a href=#134 id=134 data-nosnippet>134</a>        <span class="kw">for </span>sign <span class="kw">in </span>[-<span class="number">1.0</span>, <span class="number">1.0</span>] {
+<a href=#135 id=135 data-nosnippet>135</a>            <span class="kw">let </span>s = mid + sign * <span class="number">2.0 </span>* g * half;
+<a href=#136 id=136 data-nosnippet>136</a>            <span class="kw">let </span>p = rim[i] + (rim[i + <span class="number">1</span>] - rim[i]) * (s - s0) / (s1 - s0);
+<a href=#137 id=137 data-nosnippet>137</a>            sum += half * <span class="number">2.0 </span>* s * p;
+<a href=#138 id=138 data-nosnippet>138</a>        }
+<a href=#139 id=139 data-nosnippet>139</a>    }
+<a href=#140 id=140 data-nosnippet>140</a>    sum
+<a href=#141 id=141 data-nosnippet>141</a>}
+<a href=#142 id=142 data-nosnippet>142</a>
+<a href=#143 id=143 data-nosnippet>143</a><span class="doccomment">/// The factor the lens's rim profile puts on the ball's light at `s` radii from its centre: the profile over its
+<a href=#144 id=144 data-nosnippet>144</a>/// mean across the ball, fading to 1 over [`RIM_FADE_RADII`] radii beyond its edge, by `strength` (0 to 1: how much
+<a href=#145 id=145 data-nosnippet>145</a>/// of the profile this ball takes, [`Shape::rim_k`]).
+<a href=#146 id=146 data-nosnippet>146</a></span><span class="attr">#[inline]
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>rim_gain(rim: <span class="kw-2">&amp;</span>[f64], mean: f64, s: f64, strength: f64) -&gt; f64 {
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">let </span>g = <span class="number">1.0 </span>+ strength * (rim_at(rim, s) / mean - <span class="number">1.0</span>);
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="kw">let </span>t = ((s - <span class="number">1.0</span>) / RIM_FADE_RADII).clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#150 id=150 data-nosnippet>150</a>    <span class="kw">let </span>fade = t * t * (<span class="number">3.0 </span>- <span class="number">2.0 </span>* t);
+<a href=#151 id=151 data-nosnippet>151</a>    g + fade * (<span class="number">1.0 </span>- g)
+<a href=#152 id=152 data-nosnippet>152</a>}
+<a href=#153 id=153 data-nosnippet>153</a>
+<a href=#154 id=154 data-nosnippet>154</a><span class="doccomment">/// The share of the lens's rim profile a ball whose rim is `softness` radii wide takes: 1 for a crisp disc, 0 for
+<a href=#155 id=155 data-nosnippet>155</a>/// a soft glow.
+<a href=#156 id=156 data-nosnippet>156</a></span><span class="attr">#[inline]
+<a href=#157 id=157 data-nosnippet>157</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>rim_strength(softness: f64) -&gt; f64 {
+<a href=#158 id=158 data-nosnippet>158</a>    <span class="kw">let </span>t = ((softness - RIM_SOFT_FROM) / (RIM_SOFT_TO - RIM_SOFT_FROM)).clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#159 id=159 data-nosnippet>159</a>    <span class="number">1.0 </span>- t * t * (<span class="number">3.0 </span>- <span class="number">2.0 </span>* t)
+<a href=#160 id=160 data-nosnippet>160</a>}
+<a href=#161 id=161 data-nosnippet>161</a>
+<a href=#162 id=162 data-nosnippet>162</a><span class="doccomment">/// The aspect of a disc blurred along a line of box half-length `sigma e` radii: its second moment over the
+<a href=#163 id=163 data-nosnippet>163</a>/// disc's, `sqrt(1 + 4 (sigma e)^2 / 3)`, which is 2 at `sigma e = 1.5`.
+<a href=#164 id=164 data-nosnippet>164</a></span><span class="attr">#[inline]
+<a href=#165 id=165 data-nosnippet>165</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>tangential_aspect(sigma_e: f64) -&gt; f64 {
+<a href=#166 id=166 data-nosnippet>166</a>    (<span class="number">1.0 </span>+ <span class="number">4.0 </span>/ <span class="number">3.0 </span>* sigma_e * sigma_e).sqrt()
+<a href=#167 id=167 data-nosnippet>167</a>}
+<a href=#168 id=168 data-nosnippet>168</a>
+<a href=#169 id=169 data-nosnippet>169</a><span class="doccomment">/// The half-length, in pixels, of the biweight line of the tangential gather at a pixel of blur `blur_px` where
+<a href=#170 id=170 data-nosnippet>170</a>/// the lens has the swirl `sigma` and the astigmatism `astig` (half-diagonals): `A (k sigma b + a H)` with `A` the
+<a href=#171 id=171 data-nosnippet>171</a>/// amount (Anamorphic / 100), `k` = [`PROFILE_SCALE`] and `H` = `hk`, the half-diagonal in pixels, held to
+<a href=#172 id=172 data-nosnippet>172</a>/// [`TANGENT_REACH_MAX`] of it (`docs/21` section 4, L1, *As built (field swirl)*). The first term grows with the
+<a href=#173 id=173 data-nosnippet>173</a>/// blur, the second does not depend on it: the tangential and sagittal focal surfaces part with the field radius
+<a href=#174 id=174 data-nosnippet>174</a>/// whatever the defocus.
+<a href=#175 id=175 data-nosnippet>175</a></span><span class="attr">#[inline]
+<a href=#176 id=176 data-nosnippet>176</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>tangent_half_length(
+<a href=#177 id=177 data-nosnippet>177</a>    amount: f64,
+<a href=#178 id=178 data-nosnippet>178</a>    sigma: f64,
+<a href=#179 id=179 data-nosnippet>179</a>    astig: f64,
+<a href=#180 id=180 data-nosnippet>180</a>    blur_px: f64,
+<a href=#181 id=181 data-nosnippet>181</a>    hk: f64,
+<a href=#182 id=182 data-nosnippet>182</a>) -&gt; f64 {
+<a href=#183 id=183 data-nosnippet>183</a>    (amount * (PROFILE_SCALE * sigma * blur_px + astig * hk)).min(TANGENT_REACH_MAX * hk)
+<a href=#184 id=184 data-nosnippet>184</a>}
+<a href=#185 id=185 data-nosnippet>185</a>
+<a href=#186 id=186 data-nosnippet>186</a><span class="doccomment">/// The patch of `ball` for this view, or `None` when the lens leaves the ball as it is.
+<a href=#187 id=187 data-nosnippet>187</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>shape_of(ball: <span class="kw-2">&amp;</span>Ball, p: <span class="kw-2">&amp;</span>ShapeParams) -&gt; <span class="prelude-ty">Option</span>&lt;Shape&gt; {
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">let </span>r_px = ball.radius * p.hk;
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="kw">if </span>r_px &lt; <span class="number">0.25 </span>{
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#191 id=191 data-nosnippet>191</a>    }
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">let </span>cx = ball.x * p.fw;
+<a href=#193 id=193 data-nosnippet>193</a>    <span class="kw">let </span>cy = ball.y * p.fh;
+<a href=#194 id=194 data-nosnippet>194</a>    <span class="comment">// Field position of the ball: radial unit vector and field radius.
+<a href=#195 id=195 data-nosnippet>195</a>    </span><span class="kw">let </span>(ux, uy) = (cx - <span class="number">0.5 </span>* p.fw, cy - <span class="number">0.5 </span>* p.fh);
+<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">let </span>dist = (ux * ux + uy * uy).sqrt();
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">let </span>rho = dist / p.hk;
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="kw">let </span>(rx, ry) = <span class="kw">if </span>dist &gt; <span class="number">1e-9 </span>{
+<a href=#199 id=199 data-nosnippet>199</a>        (ux / dist, uy / dist)
+<a href=#200 id=200 data-nosnippet>200</a>    } <span class="kw">else </span>{
+<a href=#201 id=201 data-nosnippet>201</a>        (<span class="number">1.0</span>, <span class="number">0.0</span>)
+<a href=#202 id=202 data-nosnippet>202</a>    };
+<a href=#203 id=203 data-nosnippet>203</a>    <span class="kw">let </span>(tx, ty) = (-ry, rx);
+<a href=#204 id=204 data-nosnippet>204</a>    <span class="kw">let </span>sigma = profile_at(p.radii, p.swirl, rho);
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="kw">let </span>astig = profile_at(p.radii, p.astigmatism, rho);
+<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">let </span>cat = profile_at(p.radii, p.cats_eye, rho);
+<a href=#207 id=207 data-nosnippet>207</a>    <span class="comment">// The stretch across the anamorphic axis and the swirl along the tangent: the aspect of a disc blurred along
+<a href=#208 id=208 data-nosnippet>208</a>    // the gather's line (the box line of its spread), a lemon of at most `TANGENT_ASPECT_MAX` to one.
+<a href=#209 id=209 data-nosnippet>209</a>    </span><span class="kw">let </span>(yx, yy) = <span class="kw">if </span>p.axis_x { (<span class="number">0.0</span>, <span class="number">1.0</span>) } <span class="kw">else </span>{ (<span class="number">1.0</span>, <span class="number">0.0</span>) };
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="kw">let </span>v = (p.q - <span class="number">1.0</span>) * r_px;
+<a href=#211 id=211 data-nosnippet>211</a>    <span class="kw">let </span>box_half = tangent_half_length(p.amount, sigma, astig, r_px, p.hk) / PROFILE_SCALE;
+<a href=#212 id=212 data-nosnippet>212</a>    <span class="kw">let </span>q_t = tangential_aspect(box_half / r_px).min(TANGENT_ASPECT_MAX);
+<a href=#213 id=213 data-nosnippet>213</a>    <span class="kw">let </span>t = (q_t - <span class="number">1.0</span>) * r_px;
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">let </span>(vx, vy) = (v * yx, v * yy);
+<a href=#215 id=215 data-nosnippet>215</a>    <span class="kw">let </span><span class="kw-2">mut </span>sgn = <span class="number">1.0</span>;
+<a href=#216 id=216 data-nosnippet>216</a>    <span class="kw">if </span>vx * tx + vy * ty &lt; <span class="number">0.0 </span>{
+<a href=#217 id=217 data-nosnippet>217</a>        sgn = -<span class="number">1.0</span>;
+<a href=#218 id=218 data-nosnippet>218</a>    }
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="kw">let </span>(sx, sy) = (vx + sgn * t * tx, vy + sgn * t * ty);
+<a href=#220 id=220 data-nosnippet>220</a>    <span class="kw">let </span>s_len = (sx * sx + sy * sy).sqrt();
+<a href=#221 id=221 data-nosnippet>221</a>    <span class="kw">let </span>off = cat * p.amount * r_px;
+<a href=#222 id=222 data-nosnippet>222</a>    <span class="kw">let </span>stretched = s_len &gt; <span class="number">0.02 </span>* r_px;
+<a href=#223 id=223 data-nosnippet>223</a>    <span class="kw">let </span>cut = off &gt; <span class="number">0.02 </span>* r_px;
+<a href=#224 id=224 data-nosnippet>224</a>    <span class="kw">if </span>!stretched &amp;&amp; !cut {
+<a href=#225 id=225 data-nosnippet>225</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#226 id=226 data-nosnippet>226</a>    }
+<a href=#227 id=227 data-nosnippet>227</a>    <span class="kw">let </span>r_out = ball.take_out_radius * p.hk;
+<a href=#228 id=228 data-nosnippet>228</a>    <span class="comment">// The disc read back is the take-out disc, `kappa` times the ball: the patch is the ball's shape scaled by it.
+<a href=#229 id=229 data-nosnippet>229</a>    </span><span class="kw">let </span>kappa = r_out / r_px;
+<a href=#230 id=230 data-nosnippet>230</a>    <span class="kw">let </span>f = (r_px + s_len) / r_px;
+<a href=#231 id=231 data-nosnippet>231</a>    <span class="kw">let </span>(a, b) = (f * r_out, r_out);
+<a href=#232 id=232 data-nosnippet>232</a>    <span class="kw">let </span>m = <span class="kw">if </span>stretched {
+<a href=#233 id=233 data-nosnippet>233</a>        (sx / s_len, sy / s_len)
+<a href=#234 id=234 data-nosnippet>234</a>    } <span class="kw">else </span>{
+<a href=#235 id=235 data-nosnippet>235</a>        (<span class="number">1.0</span>, <span class="number">0.0</span>)
+<a href=#236 id=236 data-nosnippet>236</a>    };
+<a href=#237 id=237 data-nosnippet>237</a>    <span class="comment">// The cat's-eye copies sit half the offset either side of the centre along the radial direction.
+<a href=#238 id=238 data-nosnippet>238</a>    </span><span class="kw">let </span>(half_off, delta) = <span class="kw">if </span>cut {
+<a href=#239 id=239 data-nosnippet>239</a>        <span class="kw">let </span>h = (<span class="number">0.5 </span>* off * rx * kappa, <span class="number">0.5 </span>* off * ry * kappa);
+<a href=#240 id=240 data-nosnippet>240</a>        <span class="comment">// The offset vector in the normalised frame (long axis along m, short axis across).
+<a href=#241 id=241 data-nosnippet>241</a>        </span><span class="kw">let </span>n = (-m.<span class="number">1</span>, m.<span class="number">0</span>);
+<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">let </span>full = (<span class="number">2.0 </span>* h.<span class="number">0</span>, <span class="number">2.0 </span>* h.<span class="number">1</span>);
+<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">let </span>ex = (full.<span class="number">0 </span>* m.<span class="number">0 </span>+ full.<span class="number">1 </span>* m.<span class="number">1</span>) / a;
+<a href=#244 id=244 data-nosnippet>244</a>        <span class="kw">let </span>ey = (full.<span class="number">0 </span>* n.<span class="number">0 </span>+ full.<span class="number">1 </span>* n.<span class="number">1</span>) / b;
+<a href=#245 id=245 data-nosnippet>245</a>        <span class="kw">let </span>len = (ex * ex + ey * ey).sqrt();
+<a href=#246 id=246 data-nosnippet>246</a>        <span class="comment">// Two copies further apart than this leave almost nothing: hold the cut at 1.8 semi-axes.
+<a href=#247 id=247 data-nosnippet>247</a>        </span><span class="kw">let </span>keep = (MAX_CAT_OFFSET / len.max(<span class="number">1e-12</span>)).min(<span class="number">1.0</span>);
+<a href=#248 id=248 data-nosnippet>248</a>        ((h.<span class="number">0 </span>* keep, h.<span class="number">1 </span>* keep), len * keep)
+<a href=#249 id=249 data-nosnippet>249</a>    } <span class="kw">else </span>{
+<a href=#250 id=250 data-nosnippet>250</a>        ((<span class="number">0.0</span>, <span class="number">0.0</span>), <span class="number">0.0</span>)
+<a href=#251 id=251 data-nosnippet>251</a>    };
+<a href=#252 id=252 data-nosnippet>252</a>    <span class="kw">let </span>edge = MASK_EDGE_MIN_PX.max(<span class="number">0.5 </span>* (r_out - r_px));
+<a href=#253 id=253 data-nosnippet>253</a>    <span class="prelude-val">Some</span>(Shape {
+<a href=#254 id=254 data-nosnippet>254</a>        cx,
+<a href=#255 id=255 data-nosnippet>255</a>        cy,
+<a href=#256 id=256 data-nosnippet>256</a>        a,
+<a href=#257 id=257 data-nosnippet>257</a>        b,
+<a href=#258 id=258 data-nosnippet>258</a>        f,
+<a href=#259 id=259 data-nosnippet>259</a>        m,
+<a href=#260 id=260 data-nosnippet>260</a>        half_off,
+<a href=#261 id=261 data-nosnippet>261</a>        delta,
+<a href=#262 id=262 data-nosnippet>262</a>        edge,
+<a href=#263 id=263 data-nosnippet>263</a>        r_out,
+<a href=#264 id=264 data-nosnippet>264</a>        r_ball: r_px,
+<a href=#265 id=265 data-nosnippet>265</a>        rim_k: rim_strength(ball.softness),
+<a href=#266 id=266 data-nosnippet>266</a>        core: <span class="number">0.5 </span>* ball.peak,
+<a href=#267 id=267 data-nosnippet>267</a>        reach: a + (half_off.<span class="number">0 </span>* half_off.<span class="number">0 </span>+ half_off.<span class="number">1 </span>* half_off.<span class="number">1</span>).sqrt() + <span class="number">0.5 </span>* edge + <span class="number">1.5</span>,
+<a href=#268 id=268 data-nosnippet>268</a>        fit: [
+<a href=#269 id=269 data-nosnippet>269</a>            fit_px(<span class="kw-2">&amp;</span>ball.fit[<span class="number">0</span>], p.hk),
+<a href=#270 id=270 data-nosnippet>270</a>            fit_px(<span class="kw-2">&amp;</span>ball.fit[<span class="number">1</span>], p.hk),
+<a href=#271 id=271 data-nosnippet>271</a>            fit_px(<span class="kw-2">&amp;</span>ball.fit[<span class="number">2</span>], p.hk),
+<a href=#272 id=272 data-nosnippet>272</a>        ],
+<a href=#273 id=273 data-nosnippet>273</a>        earlier: [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS],
+<a href=#274 id=274 data-nosnippet>274</a>    })
+<a href=#275 id=275 data-nosnippet>275</a>}
+<a href=#276 id=276 data-nosnippet>276</a>
+<a href=#277 id=277 data-nosnippet>277</a><span class="doccomment">/// Fills in which earlier balls overlap each ball's disc (`shapes` in list order): the light of a place two discs
+<a href=#278 id=278 data-nosnippet>278</a>/// share is divided between them by the earlier one's weight (the earlier is the brighter, and keeps the part
+<a href=#279 id=279 data-nosnippet>279</a>/// nearer its centre).
+<a href=#280 id=280 data-nosnippet>280</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>assign_owners(shapes: <span class="kw-2">&amp;mut </span>[Shape]) {
+<a href=#281 id=281 data-nosnippet>281</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..shapes.len() {
+<a href=#282 id=282 data-nosnippet>282</a>        <span class="kw">let </span><span class="kw-2">mut </span>found = <span class="number">0</span>;
+<a href=#283 id=283 data-nosnippet>283</a>        <span class="kw">let </span><span class="kw-2">mut </span>earlier = [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS];
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..i {
+<a href=#285 id=285 data-nosnippet>285</a>            <span class="kw">let </span>(dx, dy) = (shapes[j].cx - shapes[i].cx, shapes[j].cy - shapes[i].cy);
+<a href=#286 id=286 data-nosnippet>286</a>            <span class="kw">if </span>dx.hypot(dy) &lt; shapes[i].r_out + shapes[j].r_out &amp;&amp; found &lt; OWNERS {
+<a href=#287 id=287 data-nosnippet>287</a>                earlier[found] = (dx, dy, shapes[j].r_out, shapes[j].fade());
+<a href=#288 id=288 data-nosnippet>288</a>                found += <span class="number">1</span>;
+<a href=#289 id=289 data-nosnippet>289</a>            }
+<a href=#290 id=290 data-nosnippet>290</a>        }
+<a href=#291 id=291 data-nosnippet>291</a>        shapes[i].earlier = earlier;
+<a href=#292 id=292 data-nosnippet>292</a>    }
+<a href=#293 id=293 data-nosnippet>293</a>}
+<a href=#294 id=294 data-nosnippet>294</a>
+<a href=#295 id=295 data-nosnippet>295</a><span class="doccomment">/// The smoothstep of `t` between 0 and 1: a weight falling from 1 to 0 as `t` goes from 1 to 0.
+<a href=#296 id=296 data-nosnippet>296</a></span><span class="attr">#[inline]
+<a href=#297 id=297 data-nosnippet>297</a></span><span class="kw">fn </span>fall(t: f64) -&gt; f64 {
+<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">let </span>t = t.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#299 id=299 data-nosnippet>299</a>    t * t * (<span class="number">3.0 </span>- <span class="number">2.0 </span>* t)
+<a href=#300 id=300 data-nosnippet>300</a>}
+<a href=#301 id=301 data-nosnippet>301</a>
+<a href=#302 id=302 data-nosnippet>302</a><span class="doccomment">/// A plane fit given per half-diagonal, as value at the centre and slope per pixel.
+<a href=#303 id=303 data-nosnippet>303</a></span><span class="kw">fn </span>fit_px(f: <span class="kw-2">&amp;</span>[f64; <span class="number">3</span>], hk: f64) -&gt; [f64; <span class="number">3</span>] {
+<a href=#304 id=304 data-nosnippet>304</a>    [f[<span class="number">0</span>], f[<span class="number">1</span>] / hk, f[<span class="number">2</span>] / hk]
+<a href=#305 id=305 data-nosnippet>305</a>}
+<a href=#306 id=306 data-nosnippet>306</a>
+<a href=#307 id=307 data-nosnippet>307</a><span class="doccomment">/// Where a pixel of the stretched picture reads the ball's light, and how much of it counts.
+<a href=#308 id=308 data-nosnippet>308</a></span><span class="attr">#[derive(Clone, Copy, Debug)]
+<a href=#309 id=309 data-nosnippet>309</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Source {
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="doccomment">/// The offset from the ball's centre of the position the pixel has in the ball before the stretch.
+<a href=#311 id=311 data-nosnippet>311</a>    </span><span class="kw">pub </span>dx: f64,
+<a href=#312 id=312 data-nosnippet>312</a>    <span class="kw">pub </span>dy: f64,
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="doccomment">/// The weight of the disc's edge: 1 inside, a ramp of one pixel at the edge.
+<a href=#314 id=314 data-nosnippet>314</a>    </span><span class="kw">pub </span>alpha: f64,
+<a href=#315 id=315 data-nosnippet>315</a>}
+<a href=#316 id=316 data-nosnippet>316</a>
+<a href=#317 id=317 data-nosnippet>317</a><span class="kw">impl </span>Shape {
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="doccomment">/// The position in the ball that the pixel centre `(px, py)` of the stretched picture reads, or `None` outside the
+<a href=#319 id=319 data-nosnippet>319</a>    /// ball's disc or where an earlier ball has all of the light.
+<a href=#320 id=320 data-nosnippet>320</a>    </span><span class="attr">#[inline]
+<a href=#321 id=321 data-nosnippet>321</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>source(<span class="kw-2">&amp;</span><span class="self">self</span>, px: f64, py: f64) -&gt; <span class="prelude-ty">Option</span>&lt;Source&gt; {
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="kw">let </span>(dx, dy) = (px - <span class="self">self</span>.cx, py - <span class="self">self</span>.cy);
+<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>u = (dx * <span class="self">self</span>.m.<span class="number">0 </span>+ dy * <span class="self">self</span>.m.<span class="number">1</span>) / <span class="self">self</span>.f;
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">let </span>v = -dx * <span class="self">self</span>.m.<span class="number">1 </span>+ dy * <span class="self">self</span>.m.<span class="number">0</span>;
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="kw">let </span>alpha = <span class="self">self</span>.weight(u.hypot(v));
+<a href=#326 id=326 data-nosnippet>326</a>        <span class="kw">if </span>alpha &lt;= <span class="number">0.0 </span>{
+<a href=#327 id=327 data-nosnippet>327</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#328 id=328 data-nosnippet>328</a>        }
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">let </span>(sx, sy) = (u * <span class="self">self</span>.m.<span class="number">0 </span>- v * <span class="self">self</span>.m.<span class="number">1</span>, u * <span class="self">self</span>.m.<span class="number">1 </span>+ v * <span class="self">self</span>.m.<span class="number">0</span>);
+<a href=#330 id=330 data-nosnippet>330</a>        <span class="comment">// The light of a place an earlier ball's disc covers is shared: that ball has its weight there, this one the
+<a href=#331 id=331 data-nosnippet>331</a>        // rest (no edge where the discs meet, and no light drawn twice).
+<a href=#332 id=332 data-nosnippet>332</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>share = alpha;
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>(ox, oy, r, fade) <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.earlier {
+<a href=#334 id=334 data-nosnippet>334</a>            <span class="kw">if </span>r &gt; <span class="number">0.0 </span>{
+<a href=#335 id=335 data-nosnippet>335</a>                share <span class="kw-2">*</span>= <span class="number">1.0 </span>- fall((r + <span class="number">0.5 </span>- (sx - ox).hypot(sy - oy)) / fade);
+<a href=#336 id=336 data-nosnippet>336</a>            }
+<a href=#337 id=337 data-nosnippet>337</a>        }
+<a href=#338 id=338 data-nosnippet>338</a>        <span class="kw">if </span>share &lt;= <span class="number">0.0 </span>{
+<a href=#339 id=339 data-nosnippet>339</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#340 id=340 data-nosnippet>340</a>        }
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="prelude-val">Some</span>(Source {
+<a href=#342 id=342 data-nosnippet>342</a>            dx: sx,
+<a href=#343 id=343 data-nosnippet>343</a>            dy: sy,
+<a href=#344 id=344 data-nosnippet>344</a>            alpha: share,
+<a href=#345 id=345 data-nosnippet>345</a>        })
+<a href=#346 id=346 data-nosnippet>346</a>    }
+<a href=#347 id=347 data-nosnippet>347</a>
+<a href=#348 id=348 data-nosnippet>348</a>    <span class="doccomment">/// The weight of the ball's light and of its take-out at `d` pixels from its centre: 1 over the ball, falling to 0 at
+<a href=#349 id=349 data-nosnippet>349</a>    /// the take-out radius (half a pixel beyond it) over [`BALL_GLOW_FADE`] of the glow's width, at least a pixel.
+<a href=#350 id=350 data-nosnippet>350</a>    </span><span class="attr">#[inline]
+<a href=#351 id=351 data-nosnippet>351</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>weight(<span class="kw-2">&amp;</span><span class="self">self</span>, d: f64) -&gt; f64 {
+<a href=#352 id=352 data-nosnippet>352</a>        fall((<span class="self">self</span>.r_out + <span class="number">0.5 </span>- d) / <span class="self">self</span>.fade())
+<a href=#353 id=353 data-nosnippet>353</a>    }
+<a href=#354 id=354 data-nosnippet>354</a>
+<a href=#355 id=355 data-nosnippet>355</a>    <span class="doccomment">/// The width in pixels over which [`Shape::weight`] falls from 1 to 0: [`BALL_GLOW_FADE`] of the glow's width, at
+<a href=#356 id=356 data-nosnippet>356</a>    /// least a pixel, and half a pixel more.
+<a href=#357 id=357 data-nosnippet>357</a>    </span><span class="attr">#[inline]
+<a href=#358 id=358 data-nosnippet>358</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>fade(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
+<a href=#359 id=359 data-nosnippet>359</a>        (BALL_GLOW_FADE * (<span class="self">self</span>.r_out - <span class="self">self</span>.r_ball)).max(<span class="number">1.0</span>) + <span class="number">0.5
+<a href=#360 id=360 data-nosnippet>360</a>    </span>}
+<a href=#361 id=361 data-nosnippet>361</a>
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="doccomment">/// The ball's plane fit of channel `c` at the offset `(dx, dy)` from its centre, as the take-out reads it.
+<a href=#363 id=363 data-nosnippet>363</a>    </span><span class="attr">#[inline]
+<a href=#364 id=364 data-nosnippet>364</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>fit_at(<span class="kw-2">&amp;</span><span class="self">self</span>, c: usize, dx: f64, dy: f64) -&gt; f64 {
+<a href=#365 id=365 data-nosnippet>365</a>        <span class="kw">let </span>f = <span class="kw-2">&amp;</span><span class="self">self</span>.fit[c];
+<a href=#366 id=366 data-nosnippet>366</a>        (f[<span class="number">0</span>] + f[<span class="number">1</span>] * dx + f[<span class="number">2</span>] * dy).max(<span class="number">0.0</span>)
+<a href=#367 id=367 data-nosnippet>367</a>    }
+<a href=#368 id=368 data-nosnippet>368</a>
+<a href=#369 id=369 data-nosnippet>369</a>    <span class="doccomment">/// Coverage (0 to 1; a soft edge `edge` pixels wide) of the patch's cat's-eye mask and the normalised radius at the
+<a href=#370 id=370 data-nosnippet>370</a>    /// pixel centre `(px, py)`: the patch's ellipse, or the intersection of two copies of it. Without a cat's-eye it is
+<a href=#371 id=371 data-nosnippet>371</a>    /// the ellipse alone, which is where the patch can be.
+<a href=#372 id=372 data-nosnippet>372</a>    </span><span class="attr">#[inline]
+<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>coverage(<span class="kw-2">&amp;</span><span class="self">self</span>, px: f64, py: f64) -&gt; (f64, f64) {
+<a href=#374 id=374 data-nosnippet>374</a>        <span class="kw">let </span>ell = |ox: f64, oy: f64| -&gt; (f64, f64) {
+<a href=#375 id=375 data-nosnippet>375</a>            <span class="kw">let </span>(dx, dy) = (px - <span class="self">self</span>.cx - ox, py - <span class="self">self</span>.cy - oy);
+<a href=#376 id=376 data-nosnippet>376</a>            <span class="kw">let </span>u = dx * <span class="self">self</span>.m.<span class="number">0 </span>+ dy * <span class="self">self</span>.m.<span class="number">1</span>;
+<a href=#377 id=377 data-nosnippet>377</a>            <span class="kw">let </span>v = -dx * <span class="self">self</span>.m.<span class="number">1 </span>+ dy * <span class="self">self</span>.m.<span class="number">0</span>;
+<a href=#378 id=378 data-nosnippet>378</a>            <span class="kw">let </span>g = (u / <span class="self">self</span>.a) * (u / <span class="self">self</span>.a) + (v / <span class="self">self</span>.b) * (v / <span class="self">self</span>.b);
+<a href=#379 id=379 data-nosnippet>379</a>            <span class="kw">if </span>g &lt; <span class="number">0.0625 </span>&amp;&amp; <span class="self">self</span>.edge &lt;= <span class="number">1.0 </span>{
+<a href=#380 id=380 data-nosnippet>380</a>                <span class="comment">// Deep inside: the signed distance is at least a quarter of the smaller semi-axis.
+<a href=#381 id=381 data-nosnippet>381</a>                </span><span class="kw">return </span>(-<span class="self">self</span>.b * <span class="number">0.5</span>, g.sqrt());
+<a href=#382 id=382 data-nosnippet>382</a>            }
+<a href=#383 id=383 data-nosnippet>383</a>            <span class="kw">let </span>gx = <span class="number">2.0 </span>* u / (<span class="self">self</span>.a * <span class="self">self</span>.a);
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="kw">let </span>gy = <span class="number">2.0 </span>* v / (<span class="self">self</span>.b * <span class="self">self</span>.b);
+<a href=#385 id=385 data-nosnippet>385</a>            <span class="kw">let </span>grad = (gx * gx + gy * gy).sqrt().max(<span class="number">1e-12</span>);
+<a href=#386 id=386 data-nosnippet>386</a>            ((g - <span class="number">1.0</span>) / grad, g.sqrt())
+<a href=#387 id=387 data-nosnippet>387</a>        };
+<a href=#388 id=388 data-nosnippet>388</a>        <span class="kw">let </span>cover = |sd: f64| -&gt; f64 {
+<a href=#389 id=389 data-nosnippet>389</a>            <span class="kw">let </span>t = (<span class="number">0.5 </span>- sd / <span class="self">self</span>.edge).clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#390 id=390 data-nosnippet>390</a>            <span class="kw">if </span><span class="self">self</span>.edge &gt; <span class="number">1.0 </span>{
+<a href=#391 id=391 data-nosnippet>391</a>                t * t * (<span class="number">3.0 </span>- <span class="number">2.0 </span>* t)
+<a href=#392 id=392 data-nosnippet>392</a>            } <span class="kw">else </span>{
+<a href=#393 id=393 data-nosnippet>393</a>                t
+<a href=#394 id=394 data-nosnippet>394</a>            }
+<a href=#395 id=395 data-nosnippet>395</a>        };
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="kw">if </span><span class="self">self</span>.delta == <span class="number">0.0 </span>{
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">let </span>(sd, rn) = ell(<span class="number">0.0</span>, <span class="number">0.0</span>);
+<a href=#398 id=398 data-nosnippet>398</a>            <span class="kw">return </span>(cover(sd), rn);
+<a href=#399 id=399 data-nosnippet>399</a>        }
+<a href=#400 id=400 data-nosnippet>400</a>        <span class="kw">let </span>(sd1, r1) = ell(-<span class="self">self</span>.half_off.<span class="number">0</span>, -<span class="self">self</span>.half_off.<span class="number">1</span>);
+<a href=#401 id=401 data-nosnippet>401</a>        <span class="kw">let </span>(sd2, r2) = ell(<span class="self">self</span>.half_off.<span class="number">0</span>, <span class="self">self</span>.half_off.<span class="number">1</span>);
+<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">let </span>sd = sd1.max(sd2);
+<a href=#403 id=403 data-nosnippet>403</a>        (cover(sd), r1.max(r2))
+<a href=#404 id=404 data-nosnippet>404</a>    }
+<a href=#405 id=405 data-nosnippet>405</a>}
+<a href=#406 id=406 data-nosnippet>406</a>
+<a href=#407 id=407 data-nosnippet>407</a><span class="attr">#[cfg(test)]
+<a href=#408 id=408 data-nosnippet>408</a></span><span class="kw">mod </span>tests {
+<a href=#409 id=409 data-nosnippet>409</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#410 id=410 data-nosnippet>410</a>
+<a href=#411 id=411 data-nosnippet>411</a>    <span class="attr">#[test]
+<a href=#412 id=412 data-nosnippet>412</a>    </span><span class="kw">fn </span>the_disc_mean_of_a_flat_rim_is_one_and_of_a_linear_one_is_two_thirds() {
+<a href=#413 id=413 data-nosnippet>413</a>        <span class="kw">let </span>flat = <span class="macro">vec!</span>[<span class="number">1.0</span>; RIM_SAMPLES];
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="macro">assert!</span>((rim_disc_mean(<span class="kw-2">&amp;</span>flat) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="kw">let </span>ramp: Vec&lt;f64&gt; = (<span class="number">0</span>..RIM_SAMPLES)
+<a href=#416 id=416 data-nosnippet>416</a>            .map(|i| i <span class="kw">as </span>f64 / (RIM_SAMPLES - <span class="number">1</span>) <span class="kw">as </span>f64)
+<a href=#417 id=417 data-nosnippet>417</a>            .collect();
+<a href=#418 id=418 data-nosnippet>418</a>        <span class="comment">// integral s * 2 s ds = 2/3
+<a href=#419 id=419 data-nosnippet>419</a>        </span><span class="macro">assert!</span>((rim_disc_mean(<span class="kw-2">&amp;</span>ramp) - <span class="number">2.0 </span>/ <span class="number">3.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#420 id=420 data-nosnippet>420</a>    }
+<a href=#421 id=421 data-nosnippet>421</a>
+<a href=#422 id=422 data-nosnippet>422</a>    <span class="attr">#[test]
+<a href=#423 id=423 data-nosnippet>423</a>    </span><span class="kw">fn </span>a_flat_rim_profile_changes_nothing_and_the_gain_fades_out_beyond_the_edge() {
+<a href=#424 id=424 data-nosnippet>424</a>        <span class="kw">let </span>flat = <span class="macro">vec!</span>[<span class="number">1.0</span>; RIM_SAMPLES];
+<a href=#425 id=425 data-nosnippet>425</a>        <span class="kw">for </span>s <span class="kw">in </span>[<span class="number">0.0</span>, <span class="number">0.5</span>, <span class="number">1.0</span>, <span class="number">1.2</span>, <span class="number">2.0</span>] {
+<a href=#426 id=426 data-nosnippet>426</a>            <span class="macro">assert!</span>((rim_gain(<span class="kw-2">&amp;</span>flat, <span class="number">1.0</span>, s, <span class="number">1.0</span>) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#427 id=427 data-nosnippet>427</a>        }
+<a href=#428 id=428 data-nosnippet>428</a>        <span class="kw">let </span><span class="kw-2">mut </span>bright_edge = <span class="macro">vec!</span>[<span class="number">1.0</span>; RIM_SAMPLES];
+<a href=#429 id=429 data-nosnippet>429</a>        bright_edge[RIM_SAMPLES - <span class="number">1</span>] = <span class="number">3.0</span>;
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="kw">let </span>mean = rim_disc_mean(<span class="kw-2">&amp;</span>bright_edge);
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="macro">assert!</span>(rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">1.0</span>, <span class="number">1.0</span>) &gt; <span class="number">2.5</span>);
+<a href=#432 id=432 data-nosnippet>432</a>        <span class="macro">assert!</span>((rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">1.0 </span>+ RIM_FADE_RADII, <span class="number">1.0</span>) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#433 id=433 data-nosnippet>433</a>        <span class="macro">assert!</span>((rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">3.0</span>, <span class="number">1.0</span>) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#434 id=434 data-nosnippet>434</a>        <span class="comment">// A soft ball takes none of the profile, a ball in between a part.
+<a href=#435 id=435 data-nosnippet>435</a>        </span><span class="macro">assert!</span>((rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">1.0</span>, <span class="number">0.0</span>) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#436 id=436 data-nosnippet>436</a>        <span class="kw">let </span>half = rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">1.0</span>, <span class="number">0.5</span>);
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="macro">assert!</span>(half &gt; <span class="number">1.5 </span>&amp;&amp; half &lt; rim_gain(<span class="kw-2">&amp;</span>bright_edge, mean, <span class="number">1.0</span>, <span class="number">1.0</span>));
+<a href=#438 id=438 data-nosnippet>438</a>        <span class="macro">assert_eq!</span>(rim_strength(<span class="number">0.0</span>), <span class="number">1.0</span>);
+<a href=#439 id=439 data-nosnippet>439</a>        <span class="macro">assert_eq!</span>(rim_strength(RIM_SOFT_FROM), <span class="number">1.0</span>);
+<a href=#440 id=440 data-nosnippet>440</a>        <span class="macro">assert_eq!</span>(rim_strength(RIM_SOFT_TO), <span class="number">0.0</span>);
+<a href=#441 id=441 data-nosnippet>441</a>        <span class="macro">assert_eq!</span>(rim_strength(<span class="number">1.3</span>), <span class="number">0.0</span>);
+<a href=#442 id=442 data-nosnippet>442</a>    }
+<a href=#443 id=443 data-nosnippet>443</a>
+<a href=#444 id=444 data-nosnippet>444</a>    <span class="attr">#[test]
+<a href=#445 id=445 data-nosnippet>445</a>    </span><span class="kw">fn </span>the_tangential_aspect_is_two_at_one_and_a_half_radii_and_one_at_none() {
+<a href=#446 id=446 data-nosnippet>446</a>        <span class="macro">assert!</span>((tangential_aspect(<span class="number">0.0</span>) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#447 id=447 data-nosnippet>447</a>        <span class="macro">assert!</span>((tangential_aspect(<span class="number">1.5</span>) - <span class="number">2.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#448 id=448 data-nosnippet>448</a>        <span class="macro">assert!</span>(tangential_aspect(<span class="number">0.5</span>) &gt; <span class="number">1.0 </span>&amp;&amp; tangential_aspect(<span class="number">0.5</span>) &lt; tangential_aspect(<span class="number">1.0</span>));
+<a href=#449 id=449 data-nosnippet>449</a>    }
+<a href=#450 id=450 data-nosnippet>450</a>
+<a href=#451 id=451 data-nosnippet>451</a>    <span class="doccomment">/// The profiles of a lens for the shape tests: nine radii, a swirl, an astigmatism, no cat's-eye and a flat rim.
+<a href=#452 id=452 data-nosnippet>452</a>    </span><span class="kw">struct </span>Tables {
+<a href=#453 id=453 data-nosnippet>453</a>        radii: Vec&lt;f64&gt;,
+<a href=#454 id=454 data-nosnippet>454</a>        swirl: Vec&lt;f64&gt;,
+<a href=#455 id=455 data-nosnippet>455</a>        astigmatism: Vec&lt;f64&gt;,
+<a href=#456 id=456 data-nosnippet>456</a>        cats_eye: Vec&lt;f64&gt;,
+<a href=#457 id=457 data-nosnippet>457</a>        rim: Vec&lt;f64&gt;,
+<a href=#458 id=458 data-nosnippet>458</a>    }
+<a href=#459 id=459 data-nosnippet>459</a>
+<a href=#460 id=460 data-nosnippet>460</a>    <span class="kw">fn </span>tables(swirl: [f64; <span class="number">9</span>], astigmatism: [f64; <span class="number">9</span>]) -&gt; Tables {
+<a href=#461 id=461 data-nosnippet>461</a>        Tables {
+<a href=#462 id=462 data-nosnippet>462</a>            radii: (<span class="number">0</span>..<span class="number">9</span>).map(|i| i <span class="kw">as </span>f64 / <span class="number">8.0</span>).collect(),
+<a href=#463 id=463 data-nosnippet>463</a>            swirl: swirl.to_vec(),
+<a href=#464 id=464 data-nosnippet>464</a>            astigmatism: astigmatism.to_vec(),
+<a href=#465 id=465 data-nosnippet>465</a>            cats_eye: <span class="macro">vec!</span>[<span class="number">0.0</span>; <span class="number">9</span>],
+<a href=#466 id=466 data-nosnippet>466</a>            rim: <span class="macro">vec!</span>[<span class="number">1.0</span>; RIM_SAMPLES],
+<a href=#467 id=467 data-nosnippet>467</a>        }
+<a href=#468 id=468 data-nosnippet>468</a>    }
+<a href=#469 id=469 data-nosnippet>469</a>
+<a href=#470 id=470 data-nosnippet>470</a>    <span class="doccomment">/// The half-diagonal of the 1500 x 1000 frame of these tests, in pixels.
+<a href=#471 id=471 data-nosnippet>471</a>    </span><span class="kw">fn </span>half_diagonal() -&gt; f64 {
+<a href=#472 id=472 data-nosnippet>472</a>        <span class="number">750.0f64</span>.hypot(<span class="number">500.0</span>)
+<a href=#473 id=473 data-nosnippet>473</a>    }
+<a href=#474 id=474 data-nosnippet>474</a>
+<a href=#475 id=475 data-nosnippet>475</a>    <span class="kw">fn </span>params(t: <span class="kw-2">&amp;</span>Tables, amount: f64) -&gt; ShapeParams&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#476 id=476 data-nosnippet>476</a>        ShapeParams {
+<a href=#477 id=477 data-nosnippet>477</a>            fw: <span class="number">1500.0</span>,
+<a href=#478 id=478 data-nosnippet>478</a>            fh: <span class="number">1000.0</span>,
+<a href=#479 id=479 data-nosnippet>479</a>            hk: half_diagonal(),
+<a href=#480 id=480 data-nosnippet>480</a>            q: <span class="number">1.0</span>,
+<a href=#481 id=481 data-nosnippet>481</a>            amount,
+<a href=#482 id=482 data-nosnippet>482</a>            axis_x: <span class="bool-val">true</span>,
+<a href=#483 id=483 data-nosnippet>483</a>            radii: <span class="kw-2">&amp;</span>t.radii,
+<a href=#484 id=484 data-nosnippet>484</a>            swirl: <span class="kw-2">&amp;</span>t.swirl,
+<a href=#485 id=485 data-nosnippet>485</a>            astigmatism: <span class="kw-2">&amp;</span>t.astigmatism,
+<a href=#486 id=486 data-nosnippet>486</a>            cats_eye: <span class="kw-2">&amp;</span>t.cats_eye,
+<a href=#487 id=487 data-nosnippet>487</a>            rim: <span class="kw-2">&amp;</span>t.rim,
+<a href=#488 id=488 data-nosnippet>488</a>            rim_mean: <span class="number">1.0</span>,
+<a href=#489 id=489 data-nosnippet>489</a>        }
+<a href=#490 id=490 data-nosnippet>490</a>    }
+<a href=#491 id=491 data-nosnippet>491</a>
+<a href=#492 id=492 data-nosnippet>492</a>    <span class="doccomment">/// A ball of `r_px` pixels at `rho` half-diagonals from the centre of the 1500 x 1000 frame, on the diagonal.
+<a href=#493 id=493 data-nosnippet>493</a>    </span><span class="kw">fn </span>ball_on_diagonal(rho: f64, r_px: f64) -&gt; Ball {
+<a href=#494 id=494 data-nosnippet>494</a>        <span class="kw">let </span>hk = half_diagonal();
+<a href=#495 id=495 data-nosnippet>495</a>        <span class="kw">let </span>(ux, uy) = (<span class="number">1500.0 </span>/ (<span class="number">2.0 </span>* hk), <span class="number">1000.0 </span>/ (<span class="number">2.0 </span>* hk));
+<a href=#496 id=496 data-nosnippet>496</a>        Ball {
+<a href=#497 id=497 data-nosnippet>497</a>            x: <span class="number">0.5 </span>+ rho * hk * ux / <span class="number">1500.0</span>,
+<a href=#498 id=498 data-nosnippet>498</a>            y: <span class="number">0.5 </span>+ rho * hk * uy / <span class="number">1000.0</span>,
+<a href=#499 id=499 data-nosnippet>499</a>            radius: r_px / hk,
+<a href=#500 id=500 data-nosnippet>500</a>            take_out_radius: <span class="number">1.5 </span>* r_px / hk,
+<a href=#501 id=501 data-nosnippet>501</a>            energy: [<span class="number">1.0</span>; <span class="number">3</span>],
+<a href=#502 id=502 data-nosnippet>502</a>            fit: [[<span class="number">0.0</span>; <span class="number">3</span>]; <span class="number">3</span>],
+<a href=#503 id=503 data-nosnippet>503</a>            peak: <span class="number">1.0</span>,
+<a href=#504 id=504 data-nosnippet>504</a>            supported: <span class="bool-val">true</span>,
+<a href=#505 id=505 data-nosnippet>505</a>            softness: <span class="number">0.2</span>,
+<a href=#506 id=506 data-nosnippet>506</a>            clear: <span class="bool-val">true</span>,
+<a href=#507 id=507 data-nosnippet>507</a>        }
+<a href=#508 id=508 data-nosnippet>508</a>    }
+<a href=#509 id=509 data-nosnippet>509</a>
+<a href=#510 id=510 data-nosnippet>510</a>    <span class="attr">#[test]
+<a href=#511 id=511 data-nosnippet>511</a>    </span><span class="kw">fn </span>the_tangent_line_is_the_swirl_plus_the_astigmatism_held_to_the_reach() {
+<a href=#512 id=512 data-nosnippet>512</a>        <span class="kw">let </span>hk = <span class="number">900.0</span>;
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="comment">// Nothing without either term; the swirl grows with the blur, the astigmatism does not.
+<a href=#514 id=514 data-nosnippet>514</a>        </span><span class="macro">assert_eq!</span>(tangent_half_length(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">30.0</span>, hk), <span class="number">0.0</span>);
+<a href=#515 id=515 data-nosnippet>515</a>        <span class="kw">let </span>swirl = tangent_half_length(<span class="number">1.0</span>, <span class="number">1.2</span>, <span class="number">0.0</span>, <span class="number">20.0</span>, hk);
+<a href=#516 id=516 data-nosnippet>516</a>        <span class="macro">assert!</span>(
+<a href=#517 id=517 data-nosnippet>517</a>            (swirl - PROFILE_SCALE * <span class="number">1.2 </span>* <span class="number">20.0</span>).abs() &lt; <span class="number">1e-12</span>,
+<a href=#518 id=518 data-nosnippet>518</a>            <span class="string">"{swirl}"
+<a href=#519 id=519 data-nosnippet>519</a>        </span>);
+<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>flat = tangent_half_length(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.03</span>, <span class="number">20.0</span>, hk);
+<a href=#521 id=521 data-nosnippet>521</a>        <span class="macro">assert!</span>((flat - <span class="number">27.0</span>).abs() &lt; <span class="number">1e-12</span>, <span class="string">"{flat}"</span>);
+<a href=#522 id=522 data-nosnippet>522</a>        <span class="macro">assert_eq!</span>(flat, tangent_half_length(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.03</span>, <span class="number">5.0</span>, hk));
+<a href=#523 id=523 data-nosnippet>523</a>        <span class="comment">// Together they add, and the amount scales both.
+<a href=#524 id=524 data-nosnippet>524</a>        </span><span class="kw">let </span>both = tangent_half_length(<span class="number">1.0</span>, <span class="number">1.2</span>, <span class="number">0.03</span>, <span class="number">20.0</span>, hk);
+<a href=#525 id=525 data-nosnippet>525</a>        <span class="macro">assert!</span>((both - (swirl + flat)).abs() &lt; <span class="number">1e-12</span>);
+<a href=#526 id=526 data-nosnippet>526</a>        <span class="kw">let </span>half = tangent_half_length(<span class="number">0.5</span>, <span class="number">1.2</span>, <span class="number">0.03</span>, <span class="number">20.0</span>, hk);
+<a href=#527 id=527 data-nosnippet>527</a>        <span class="macro">assert!</span>((half - <span class="number">0.5 </span>* both).abs() &lt; <span class="number">1e-12</span>);
+<a href=#528 id=528 data-nosnippet>528</a>        <span class="comment">// Never longer than the reach.
+<a href=#529 id=529 data-nosnippet>529</a>        </span><span class="kw">let </span>cap = TANGENT_REACH_MAX * hk;
+<a href=#530 id=530 data-nosnippet>530</a>        <span class="macro">assert_eq!</span>(tangent_half_length(<span class="number">1.0</span>, <span class="number">2.9</span>, <span class="number">0.03</span>, <span class="number">27.0</span>, hk), cap);
+<a href=#531 id=531 data-nosnippet>531</a>        <span class="macro">assert!</span>(tangent_half_length(<span class="number">1.0</span>, <span class="number">0.1</span>, <span class="number">0.01</span>, <span class="number">10.0</span>, hk) &lt; cap);
+<a href=#532 id=532 data-nosnippet>532</a>    }
+<a href=#533 id=533 data-nosnippet>533</a>
+<a href=#534 id=534 data-nosnippet>534</a>    <span class="attr">#[test]
+<a href=#535 id=535 data-nosnippet>535</a>    </span><span class="kw">fn </span>a_small_ball_of_the_outer_field_is_a_lemon_by_the_formula_and_never_a_line() {
+<a href=#536 id=536 data-nosnippet>536</a>        <span class="kw">let </span><span class="kw-2">mut </span>astig = [<span class="number">0.0</span>; <span class="number">9</span>];
+<a href=#537 id=537 data-nosnippet>537</a>        <span class="kw">for </span>(i, a) <span class="kw">in </span>astig.iter_mut().enumerate().skip(<span class="number">3</span>) {
+<a href=#538 id=538 data-nosnippet>538</a>            <span class="kw-2">*</span>a = <span class="number">0.03 </span>* ((i <span class="kw">as </span>f64 / <span class="number">8.0 </span>- <span class="number">0.2</span>) / <span class="number">0.8</span>).powf(<span class="number">1.64</span>);
+<a href=#539 id=539 data-nosnippet>539</a>        }
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">let </span>t = tables([<span class="number">0.0</span>; <span class="number">9</span>], astig);
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="kw">let </span>p = params(<span class="kw-2">&amp;</span>t, <span class="number">1.0</span>);
+<a href=#542 id=542 data-nosnippet>542</a>        <span class="kw">let </span>hk = p.hk;
+<a href=#543 id=543 data-nosnippet>543</a>        <span class="kw">for </span>(rho, r_px) <span class="kw">in </span>[(<span class="number">0.9</span>, <span class="number">6.0</span>), (<span class="number">0.9</span>, <span class="number">12.0</span>), (<span class="number">0.9</span>, <span class="number">24.0</span>), (<span class="number">0.6</span>, <span class="number">10.0</span>)] {
+<a href=#544 id=544 data-nosnippet>544</a>            <span class="kw">let </span>s = shape_of(<span class="kw-2">&amp;</span>ball_on_diagonal(rho, r_px), <span class="kw-2">&amp;</span>p).expect(<span class="string">"a lemon"</span>);
+<a href=#545 id=545 data-nosnippet>545</a>            <span class="comment">// `a(rho)` read between the nine radii as the gather reads it.
+<a href=#546 id=546 data-nosnippet>546</a>            </span><span class="kw">let </span>a = profile_at(<span class="kw-2">&amp;</span>t.radii, <span class="kw-2">&amp;</span>t.astigmatism, rho);
+<a href=#547 id=547 data-nosnippet>547</a>            <span class="kw">let </span>box_half = a * hk / PROFILE_SCALE;
+<a href=#548 id=548 data-nosnippet>548</a>            <span class="kw">let </span>want = tangential_aspect(box_half / r_px).min(TANGENT_ASPECT_MAX);
+<a href=#549 id=549 data-nosnippet>549</a>            <span class="macro">assert!</span>(
+<a href=#550 id=550 data-nosnippet>550</a>                (s.f / want - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-9</span>,
+<a href=#551 id=551 data-nosnippet>551</a>                <span class="string">"rho {rho}, r {r_px}: stretch {} against {want}"</span>,
+<a href=#552 id=552 data-nosnippet>552</a>                s.f
+<a href=#553 id=553 data-nosnippet>553</a>            );
+<a href=#554 id=554 data-nosnippet>554</a>            <span class="comment">// The long axis is the tangent: perpendicular to the radius (the diagonal here).
+<a href=#555 id=555 data-nosnippet>555</a>            </span><span class="kw">let </span>(dx, dy) = (<span class="number">1500.0 </span>/ (<span class="number">2.0 </span>* hk), <span class="number">1000.0 </span>/ (<span class="number">2.0 </span>* hk));
+<a href=#556 id=556 data-nosnippet>556</a>            <span class="macro">assert!</span>((s.m.<span class="number">0 </span>* dx + s.m.<span class="number">1 </span>* dy).abs() &lt; <span class="number">1e-6</span>, <span class="string">"{:?}"</span>, s.m);
+<a href=#557 id=557 data-nosnippet>557</a>        }
+<a href=#558 id=558 data-nosnippet>558</a>        <span class="comment">// A tiny ball would be a line: held at the cap. One at the centre stays round.
+<a href=#559 id=559 data-nosnippet>559</a>        </span><span class="kw">let </span>tiny = shape_of(<span class="kw-2">&amp;</span>ball_on_diagonal(<span class="number">0.95</span>, <span class="number">1.0</span>), <span class="kw-2">&amp;</span>p).expect(<span class="string">"a lemon"</span>);
+<a href=#560 id=560 data-nosnippet>560</a>        <span class="macro">assert!</span>((tiny.f - TANGENT_ASPECT_MAX).abs() &lt; <span class="number">1e-9</span>, <span class="string">"{}"</span>, tiny.f);
+<a href=#561 id=561 data-nosnippet>561</a>        <span class="macro">assert!</span>(shape_of(<span class="kw-2">&amp;</span>ball_on_diagonal(<span class="number">0.1</span>, <span class="number">12.0</span>), <span class="kw-2">&amp;</span>p).is_none());
+<a href=#562 id=562 data-nosnippet>562</a>        <span class="comment">// An amount of 0 (Anamorphic 0) leaves every ball round.
+<a href=#563 id=563 data-nosnippet>563</a>        </span><span class="macro">assert!</span>(shape_of(<span class="kw-2">&amp;</span>ball_on_diagonal(<span class="number">0.9</span>, <span class="number">8.0</span>), <span class="kw-2">&amp;</span>params(<span class="kw-2">&amp;</span>t, <span class="number">0.0</span>)).is_none());
+<a href=#564 id=564 data-nosnippet>564</a>    }
+<a href=#565 id=565 data-nosnippet>565</a>
+<a href=#566 id=566 data-nosnippet>566</a>    <span class="kw">fn </span>patch(f: f64, earlier: [(f64, f64, f64, f64); OWNERS]) -&gt; Shape {
+<a href=#567 id=567 data-nosnippet>567</a>        Shape {
+<a href=#568 id=568 data-nosnippet>568</a>            cx: <span class="number">100.0</span>,
+<a href=#569 id=569 data-nosnippet>569</a>            cy: <span class="number">100.0</span>,
+<a href=#570 id=570 data-nosnippet>570</a>            a: f * <span class="number">20.0</span>,
+<a href=#571 id=571 data-nosnippet>571</a>            b: <span class="number">20.0</span>,
+<a href=#572 id=572 data-nosnippet>572</a>            f,
+<a href=#573 id=573 data-nosnippet>573</a>            m: (<span class="number">0.0</span>, <span class="number">1.0</span>),
+<a href=#574 id=574 data-nosnippet>574</a>            half_off: (<span class="number">0.0</span>, <span class="number">0.0</span>),
+<a href=#575 id=575 data-nosnippet>575</a>            delta: <span class="number">0.0</span>,
+<a href=#576 id=576 data-nosnippet>576</a>            edge: <span class="number">1.5</span>,
+<a href=#577 id=577 data-nosnippet>577</a>            r_out: <span class="number">20.0</span>,
+<a href=#578 id=578 data-nosnippet>578</a>            r_ball: <span class="number">14.0</span>,
+<a href=#579 id=579 data-nosnippet>579</a>            rim_k: <span class="number">1.0</span>,
+<a href=#580 id=580 data-nosnippet>580</a>            core: <span class="number">0.0</span>,
+<a href=#581 id=581 data-nosnippet>581</a>            reach: f * <span class="number">20.0 </span>+ <span class="number">3.0</span>,
+<a href=#582 id=582 data-nosnippet>582</a>            fit: [[<span class="number">0.0</span>; <span class="number">3</span>]; <span class="number">3</span>],
+<a href=#583 id=583 data-nosnippet>583</a>            earlier,
+<a href=#584 id=584 data-nosnippet>584</a>        }
+<a href=#585 id=585 data-nosnippet>585</a>    }
+<a href=#586 id=586 data-nosnippet>586</a>
+<a href=#587 id=587 data-nosnippet>587</a>    <span class="attr">#[test]
+<a href=#588 id=588 data-nosnippet>588</a>    </span><span class="kw">fn </span>a_pixel_reads_the_ball_where_it_was_before_the_stretch() {
+<a href=#589 id=589 data-nosnippet>589</a>        <span class="comment">// Stretched twice along y: the pixel 20 px above the centre reads the ball 10 px above it, the one across stays.
+<a href=#590 id=590 data-nosnippet>590</a>        </span><span class="kw">let </span>s = patch(<span class="number">2.0</span>, [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS]);
+<a href=#591 id=591 data-nosnippet>591</a>        <span class="kw">let </span>at = s.source(<span class="number">100.0 </span>+ <span class="number">7.0</span>, <span class="number">100.0 </span>- <span class="number">20.0</span>).expect(<span class="string">"inside"</span>);
+<a href=#592 id=592 data-nosnippet>592</a>        <span class="macro">assert!</span>(
+<a href=#593 id=593 data-nosnippet>593</a>            (at.dx - <span class="number">7.0</span>).abs() &lt; <span class="number">1e-12 </span>&amp;&amp; (at.dy + <span class="number">10.0</span>).abs() &lt; <span class="number">1e-12</span>,
+<a href=#594 id=594 data-nosnippet>594</a>            <span class="string">"{at:?}"
+<a href=#595 id=595 data-nosnippet>595</a>        </span>);
+<a href=#596 id=596 data-nosnippet>596</a>        <span class="macro">assert!</span>((at.alpha - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#597 id=597 data-nosnippet>597</a>        <span class="comment">// The disc's edge is a ramp of a pixel, and beyond it nothing is read: 2 x 20 = 40 px along the axis.
+<a href=#598 id=598 data-nosnippet>598</a>        </span><span class="macro">assert!</span>(
+<a href=#599 id=599 data-nosnippet>599</a>            s.source(<span class="number">100.0</span>, <span class="number">100.0 </span>- <span class="number">40.2</span>)
+<a href=#600 id=600 data-nosnippet>600</a>                .is_some_and(|a| a.alpha &gt; <span class="number">0.0 </span>&amp;&amp; a.alpha &lt; <span class="number">1.0</span>)
+<a href=#601 id=601 data-nosnippet>601</a>        );
+<a href=#602 id=602 data-nosnippet>602</a>        <span class="macro">assert!</span>(s.source(<span class="number">100.0</span>, <span class="number">100.0 </span>- <span class="number">41.0</span>).is_none());
+<a href=#603 id=603 data-nosnippet>603</a>        <span class="macro">assert!</span>(s.source(<span class="number">100.0 </span>+ <span class="number">21.0</span>, <span class="number">100.0</span>).is_none());
+<a href=#604 id=604 data-nosnippet>604</a>    }
+<a href=#605 id=605 data-nosnippet>605</a>
+<a href=#606 id=606 data-nosnippet>606</a>    <span class="attr">#[test]
+<a href=#607 id=607 data-nosnippet>607</a>    </span><span class="kw">fn </span>the_light_two_discs_share_is_divided_between_them_without_an_edge() {
+<a href=#608 id=608 data-nosnippet>608</a>        <span class="comment">// The earlier ball's disc (radius 20, centre 15 px to the right) overlaps this one's (radius 20).
+<a href=#609 id=609 data-nosnippet>609</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>earlier = [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS];
+<a href=#610 id=610 data-nosnippet>610</a>        <span class="kw">let </span>other = patch(<span class="number">1.0</span>, [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS]);
+<a href=#611 id=611 data-nosnippet>611</a>        earlier[<span class="number">0</span>] = (<span class="number">15.0</span>, <span class="number">0.0</span>, <span class="number">20.0</span>, other.fade());
+<a href=#612 id=612 data-nosnippet>612</a>        <span class="kw">let </span>s = patch(<span class="number">1.0</span>, earlier);
+<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">let </span>alone = patch(<span class="number">1.0</span>, [(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>); OWNERS]);
+<a href=#614 id=614 data-nosnippet>614</a>        <span class="comment">// Away from the earlier ball's disc nothing changes; deep inside it the later ball has none.
+<a href=#615 id=615 data-nosnippet>615</a>        </span><span class="kw">let </span>at = |s: <span class="kw-2">&amp;</span>Shape, x: f64| s.source(<span class="number">100.0 </span>+ x, <span class="number">100.0</span>).map_or(<span class="number">0.0</span>, |a| a.alpha);
+<a href=#616 id=616 data-nosnippet>616</a>        <span class="macro">assert!</span>((at(<span class="kw-2">&amp;</span>s, -<span class="number">10.0</span>) - at(<span class="kw-2">&amp;</span>alone, -<span class="number">10.0</span>)).abs() &lt; <span class="number">1e-12</span>);
+<a href=#617 id=617 data-nosnippet>617</a>        <span class="macro">assert!</span>(at(<span class="kw-2">&amp;</span>s, <span class="number">10.0</span>) &lt; <span class="number">1e-9</span>, <span class="string">"deep inside the earlier ball's disc"</span>);
+<a href=#618 id=618 data-nosnippet>618</a>        <span class="comment">// The two shares add up to this ball's weight alone, and fall step by step, never jump.
+<a href=#619 id=619 data-nosnippet>619</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>prev = at(<span class="kw-2">&amp;</span>s, -<span class="number">10.0</span>);
+<a href=#620 id=620 data-nosnippet>620</a>        <span class="kw">let </span><span class="kw-2">mut </span>x = -<span class="number">10.0</span>;
+<a href=#621 id=621 data-nosnippet>621</a>        <span class="kw">while </span>x &lt; <span class="number">18.0 </span>{
+<a href=#622 id=622 data-nosnippet>622</a>            x += <span class="number">0.25</span>;
+<a href=#623 id=623 data-nosnippet>623</a>            <span class="kw">let </span>a = at(<span class="kw-2">&amp;</span>s, x);
+<a href=#624 id=624 data-nosnippet>624</a>            <span class="macro">assert!</span>(a &lt;= prev + <span class="number">1e-12 </span>&amp;&amp; prev - a &lt; <span class="number">0.2</span>, <span class="string">"x {x}: {prev} -&gt; {a}"</span>);
+<a href=#625 id=625 data-nosnippet>625</a>            <span class="kw">let </span>earlier_weight = other.weight((x - <span class="number">15.0f64</span>).abs());
+<a href=#626 id=626 data-nosnippet>626</a>            <span class="kw">if </span>(at(<span class="kw-2">&amp;</span>alone, x) - <span class="number">1.0</span>).abs() &lt; <span class="number">1e-12 </span>{
+<a href=#627 id=627 data-nosnippet>627</a>                <span class="macro">assert!</span>((a - (<span class="number">1.0 </span>- earlier_weight)).abs() &lt; <span class="number">1e-12</span>, <span class="string">"x {x}"</span>);
+<a href=#628 id=628 data-nosnippet>628</a>            }
+<a href=#629 id=629 data-nosnippet>629</a>            prev = a;
+<a href=#630 id=630 data-nosnippet>630</a>        }
+<a href=#631 id=631 data-nosnippet>631</a>    }
+<a href=#632 id=632 data-nosnippet>632</a>}
+</code></pre></div></section></main></body></html>

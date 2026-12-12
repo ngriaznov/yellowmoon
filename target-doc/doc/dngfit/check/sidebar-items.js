@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MEDIAN_LIMIT"],"enum":["Reprofile"],"fn":["carries_fitted_profile","check_file","compare","decode_jpeg","is_dng","reprofile","run","turn_after_render","upright","validate_files"],"struct":["FileResult","GateOptions","GateReport","Reprofiled"]};

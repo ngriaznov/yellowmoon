@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["encode_copy_into","encode_copy_rect","encode_crop","encode_gather","max_binding_bytes"],"struct":["Piece"]};

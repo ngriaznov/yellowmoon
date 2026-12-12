@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ClassProbabilityError","LightClass"],"struct":["ClassProbabilities"]};

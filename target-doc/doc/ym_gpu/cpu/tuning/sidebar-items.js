@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Kind","Status"],"fn":["wgsl_block","wgsl_f32"],"struct":["Constant"]};

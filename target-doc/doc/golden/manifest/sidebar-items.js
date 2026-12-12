@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["SetChoice"],"fn":["select"],"struct":["Entry","Manifest"]};

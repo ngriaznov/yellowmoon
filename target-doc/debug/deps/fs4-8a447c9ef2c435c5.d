@@ -1,0 +1,14 @@
+/tmp/claude-0/s/104604822881/scratchpad/wt-or13/target-doc/debug/deps/fs4-8a447c9ef2c435c5.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/fs_stats.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/try_lock_error.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/../README.md /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl/std_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl/std_impl.rs
+
+/tmp/claude-0/s/104604822881/scratchpad/wt-or13/target-doc/debug/deps/libfs4-8a447c9ef2c435c5.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/fs_stats.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/try_lock_error.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/../README.md /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl/std_impl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl/std_impl.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/fs_stats.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/try_lock_error.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/../README.md:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/unix/sync_impl/std_impl.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs4-1.1.0/src/file_ext/sync_impl/std_impl.rs:

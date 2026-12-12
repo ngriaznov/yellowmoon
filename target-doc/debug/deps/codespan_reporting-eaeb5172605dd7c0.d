@@ -1,0 +1,11 @@
+/tmp/claude-0/s/104604822881/scratchpad/wt-or13/target-doc/debug/deps/codespan_reporting-eaeb5172605dd7c0.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/diagnostic.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/files.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/mod.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/config.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/renderer.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/views.rs
+
+/tmp/claude-0/s/104604822881/scratchpad/wt-or13/target-doc/debug/deps/libcodespan_reporting-eaeb5172605dd7c0.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/diagnostic.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/files.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/mod.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/config.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/renderer.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/views.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/diagnostic.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/files.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/mod.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/config.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/renderer.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/codespan-reporting-0.13.1/src/term/views.rs:

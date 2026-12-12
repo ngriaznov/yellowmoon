@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["D65_WHITE","STAND_IN_CAMERA_TO_XYZ"],"fn":["chroma","chroma_delta_e00","delta_e_2000","hue_degrees","lab_from_camera_rgb","lab_from_xyz","lateral_ca_residual","psnr","sample_catmull_rom"],"struct":["CaBand","CaPatch","CaResidual","CaResidualOptions"]};

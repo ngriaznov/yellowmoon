@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_CELL_PX","MAX_ZOOM"],"enum":["InputOutcome","MapFrom","MaskStyle","ViewportInput","ViewportMode"],"struct":["MaskView","ViewportRect","ViewportState"]};

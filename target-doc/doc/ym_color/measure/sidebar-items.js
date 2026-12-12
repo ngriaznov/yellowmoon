@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CLIP_HI_ENCODED","CRUSH_L","ELEMENT_NAMES","HUE_MIN_CHROMA","PRESENT_SHARE","PURPLE_BAND","SECTORS"],"fn":["circ_mean_deg","measure","oklab_ab","oklab_hue","sector_exclusions","wrap_deg"],"mod":["class"],"struct":["ElementMeasure","LabConv","Measure","PixelScene","Px","SectorMeasure"]};

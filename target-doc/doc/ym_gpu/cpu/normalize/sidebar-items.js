@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CLIP_FRACTION","NEGATIVE_FLOOR","QSTEP_MARGIN"],"fn":["normalize","normalize_tile"],"struct":["Levels"],"trait":["RawSample"]};

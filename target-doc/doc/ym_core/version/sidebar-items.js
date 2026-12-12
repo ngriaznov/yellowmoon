@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["PIPELINE_VERSION"],"fn":["app_version"]};

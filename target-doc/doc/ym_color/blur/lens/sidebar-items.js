@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EXACT_MAX_RADIUS","FIXED_MAX","FIXED_SHIFT","SUBROWS_MAX","SUBROWS_PER_PX"],"fn":["exact_taps","gather","gather_rows","quantize","reach","row_table","uses_rows"],"struct":["Grid","SubRow"]};

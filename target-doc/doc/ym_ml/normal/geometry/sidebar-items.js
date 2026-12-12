@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["IMAGE_MEAN","IMAGE_STD"],"fn":["prepare","resize_antialiased","resize_bilinear","solve_focal_shift","solve_samples","token_grid"],"struct":["FocalShift"]};

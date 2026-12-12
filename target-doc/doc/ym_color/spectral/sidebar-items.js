@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BLACKBODY_START_K","DAYLIGHT_START_K","DUV_SCALE_STEP_K","GRID_STEP_K","KELVIN_SPLIT_K","TABLE_END_K"],"enum":["SpectralError"],"mod":["curves","fixtures","grid","light","locus","white"]};

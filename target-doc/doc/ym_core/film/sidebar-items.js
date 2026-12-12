@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FILM_CREDIT"],"fn":["catalogue","data_status","device_colour_data","device_plan","device_scalars","device_tables","film_data_of","film_output"],"struct":["Catalogue","FilmDataStatus","FilmEngine"]};

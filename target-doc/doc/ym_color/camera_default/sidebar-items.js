@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["TONE_K","TONE_N","TONE_S","TONE_SIGMA","TONE_WHITE"],"enum":["CameraDefaultError"],"fn":["normalise_color_matrix"],"struct":["CameraDefault","CameraTone"]};

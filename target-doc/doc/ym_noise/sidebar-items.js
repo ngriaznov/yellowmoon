@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["estimate","model","priors","sigma_map"]};

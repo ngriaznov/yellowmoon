@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FRONT_FACING_SIGN"],"fn":["fill_polygon","offset_polygon","region_of","render_mesh"],"struct":["Texture"]};

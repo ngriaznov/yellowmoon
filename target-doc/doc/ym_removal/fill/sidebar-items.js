@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CROP_MARGIN","GRID_LARGE_PX","GRID_SMALL_PX","LARGE_GRID_SIGMA","SHARE_OVERLAP"],"fn":["grid_px","share_groups"],"struct":["Crop"]};

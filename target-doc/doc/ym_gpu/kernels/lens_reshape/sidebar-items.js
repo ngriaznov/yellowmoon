@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["encode_reshape","max_binding_bytes","reshape"],"struct":["BokehPlaneBuffer","BokehScaleBuffers"]};

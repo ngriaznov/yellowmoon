@@ -1,0 +1,407 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-core/src/pipeline/depth.rs`."><title>depth.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_core" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_core/pipeline/</div>depth.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The Depth mask's model and what the renderer tells its listener (`docs/23-nodes.md` sections 3.10a and 4.8,
+<a href=#2 id=2 data-nosnippet>2</a>//! `docs/algorithms/06-masks.md` sections 5.8 and 8).
+<a href=#3 id=3 data-nosnippet>3</a>//!
+<a href=#4 id=4 data-nosnippet>4</a>//! The model ([`DepthModel`]) is `ym_ml::depth::DepthAnything` with its weights, loaded the first time something needs
+<a href=#5 id=5 data-nosnippet>5</a>//! it. The renderer keeps one ([`RenderOptions::depth_model`](super::RenderOptions)); `mask_kinds` offers Depth when it is
+<a href=#6 id=6 data-nosnippet>6</a>//! there. What runs when a photo has a Depth row is in `graph/depth.rs`: the worker in the background, the map the photo
+<a href=#7 id=7 data-nosnippet>7</a>//! keeps, `sample_depth`, `focus_plane` and the source of the row's raster `S0`.
+<a href=#8 id=8 data-nosnippet>8</a>//!
+<a href=#9 id=9 data-nosnippet>9</a>//! A model can also be a **fake** ([`DepthModel::fake`]): a function from the picture to a small map. The tests of the
+<a href=#10 id=10 data-nosnippet>10</a>//! worker, the cache, the geometry, the random graphs and the app-and-`ym` parity use it, so they need no weights.
+<a href=#11 id=11 data-nosnippet>11</a>
+<a href=#12 id=12 data-nosnippet>12</a></span><span class="kw">use </span>std::path::{Path, PathBuf};
+<a href=#13 id=13 data-nosnippet>13</a><span class="kw">use </span>std::sync::{Arc, OnceLock};
+<a href=#14 id=14 data-nosnippet>14</a>
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>ym_ml::depth::{<span class="self">self</span>, DepthAnything, WEIGHTS_FILE};
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">use </span>ym_ml::model::MlError;
+<a href=#17 id=17 data-nosnippet>17</a>
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span><span class="kw">crate</span>::settings::NO_DEPTH_MODEL_SENTENCE;
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">super</span>::RenderError;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span><span class="kw">super</span>::resident::{Clock, ModelSlot, SlotError, Unload, Unloadable};
+<a href=#22 id=22 data-nosnippet>22</a>
+<a href=#23 id=23 data-nosnippet>23</a><span class="doccomment">/// The version of the weights file format the model reads (`format` `yellowmoon-depth`, `version` `1`), part of the map's key.
+<a href=#24 id=24 data-nosnippet>24</a></span><span class="kw">pub const </span>DEPTH_FORMAT_VERSION: u32 = <span class="number">1</span>;
+<a href=#25 id=25 data-nosnippet>25</a>
+<a href=#26 id=26 data-nosnippet>26</a><span class="doccomment">/// What the depth worker is doing for a photo, as the renderer's listener hears it
+<a href=#27 id=27 data-nosnippet>27</a>/// ([`Renderer::set_depth_listener`](super::Renderer::set_depth_listener)).
+<a href=#28 id=28 data-nosnippet>28</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
+<a href=#29 id=29 data-nosnippet>29</a></span><span class="kw">pub enum </span>DepthPhase {
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="doccomment">/// The worker has work for the photo: the picture and the network are on their way, or about to be. The rows say
+<a href=#31 id=31 data-nosnippet>31</a>    /// "Finding…" (`viewport_busy.finding`).
+<a href=#32 id=32 data-nosnippet>32</a>    </span>Started,
+<a href=#33 id=33 data-nosnippet>33</a>    <span class="doccomment">/// The worker ended its work for the photo (after a `Started`). A frame that selected nothing for want of a map should
+<a href=#34 id=34 data-nosnippet>34</a>    /// be drawn again.
+<a href=#35 id=35 data-nosnippet>35</a>    </span>Finished {
+<a href=#36 id=36 data-nosnippet>36</a>        <span class="doccomment">/// The plain sentence of the failure ("The Depth mask can't be made: …"), or `None` when the map is ready.
+<a href=#37 id=37 data-nosnippet>37</a>        </span>failed: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#38 id=38 data-nosnippet>38</a>    },
+<a href=#39 id=39 data-nosnippet>39</a>}
+<a href=#40 id=40 data-nosnippet>40</a>
+<a href=#41 id=41 data-nosnippet>41</a><span class="doccomment">/// What a fake model is given: the picture the network would see (`width x height`, `[y][x][rgb]`, 8 bits) and a question that
+<a href=#42 id=42 data-nosnippet>42</a>/// says whether the run was cancelled. It answers a map `(width, height, values)` or the text of its failure.
+<a href=#43 id=43 data-nosnippet>43</a></span><span class="kw">pub type </span>FakeDepth = <span class="kw">dyn </span>Fn(usize, usize, <span class="kw-2">&amp;</span>[u8], <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn() -&gt; bool) -&gt; <span class="prelude-ty">Result</span>&lt;(usize, usize, Vec&lt;f32&gt;), String&gt;
+<a href=#44 id=44 data-nosnippet>44</a>    + Send
+<a href=#45 id=45 data-nosnippet>45</a>    + Sync;
+<a href=#46 id=46 data-nosnippet>46</a>
+<a href=#47 id=47 data-nosnippet>47</a><span class="doccomment">/// Why Focus plane has no far limit (`focus_plane`'s `reason`, `docs/23` section 9).
+<a href=#48 id=48 data-nosnippet>48</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+<a href=#49 id=49 data-nosnippet>49</a></span><span class="kw">pub enum </span>FocusReason {
+<a href=#50 id=50 data-nosnippet>50</a>    <span class="doccomment">/// The file has no focus point: an older body, a panorama (the maker note's point is `0 0`), or a file that is not from a
+<a href=#51 id=51 data-nosnippet>51</a>    /// Sony camera. Answered at once, without waiting for the map.
+<a href=#52 id=52 data-nosnippet>52</a>    </span>NoFocusPoint,
+<a href=#53 id=53 data-nosnippet>53</a>    <span class="doccomment">/// The depth map could not be made.
+<a href=#54 id=54 data-nosnippet>54</a>    </span>MapFailed,
+<a href=#55 id=55 data-nosnippet>55</a>}
+<a href=#56 id=56 data-nosnippet>56</a>
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">impl </span>FocusReason {
+<a href=#58 id=58 data-nosnippet>58</a>    <span class="doccomment">/// The reason's wire name: `no_focus_point` or `map_failed`.
+<a href=#59 id=59 data-nosnippet>59</a>    </span><span class="attr">#[must_use]
+<a href=#60 id=60 data-nosnippet>60</a>    </span><span class="kw">pub fn </span>wire(<span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#62 id=62 data-nosnippet>62</a>            <span class="self">Self</span>::NoFocusPoint =&gt; <span class="string">"no_focus_point"</span>,
+<a href=#63 id=63 data-nosnippet>63</a>            <span class="self">Self</span>::MapFailed =&gt; <span class="string">"map_failed"</span>,
+<a href=#64 id=64 data-nosnippet>64</a>        }
+<a href=#65 id=65 data-nosnippet>65</a>    }
+<a href=#66 id=66 data-nosnippet>66</a>}
+<a href=#67 id=67 data-nosnippet>67</a>
+<a href=#68 id=68 data-nosnippet>68</a><span class="doccomment">/// The answer of `focus_plane` (`docs/23` section 9).
+<a href=#69 id=69 data-nosnippet>69</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq)]
+<a href=#70 id=70 data-nosnippet>70</a></span><span class="kw">pub enum </span>FocusPlane {
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="doccomment">/// The far limit for the plane the camera focused on, as Pick depth's: the depth position of the plane plus a margin,
+<a href=#72 id=72 data-nosnippet>72</a>    /// at most 1.
+<a href=#73 id=73 data-nosnippet>73</a>    </span>Far {
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="doccomment">/// Where the mask fades out, 0.02 to 1.
+<a href=#75 id=75 data-nosnippet>75</a>        </span>far: f64,
+<a href=#76 id=76 data-nosnippet>76</a>        <span class="doccomment">/// The point is exactly the frame's centre, which is also the value Sony writes when it does not know where it
+<a href=#77 id=77 data-nosnippet>77</a>        /// focused: the card says "The camera may not have recorded where it focused. Check the result."
+<a href=#78 id=78 data-nosnippet>78</a>        </span>exact_centre: bool,
+<a href=#79 id=79 data-nosnippet>79</a>    },
+<a href=#80 id=80 data-nosnippet>80</a>    <span class="doccomment">/// No far limit, and why.
+<a href=#81 id=81 data-nosnippet>81</a>    </span><span class="prelude-val">None</span>(FocusReason),
+<a href=#82 id=82 data-nosnippet>82</a>}
+<a href=#83 id=83 data-nosnippet>83</a>
+<a href=#84 id=84 data-nosnippet>84</a><span class="kw">enum </span>Net {
+<a href=#85 id=85 data-nosnippet>85</a>    <span class="doccomment">/// Depth Anything V2-Small, read from the model folder when first needed and let go when idle or when memory is short.
+<a href=#86 id=86 data-nosnippet>86</a>    </span>Network {
+<a href=#87 id=87 data-nosnippet>87</a>        dir: PathBuf,
+<a href=#88 id=88 data-nosnippet>88</a>        slot: ModelSlot&lt;DepthAnything&gt;,
+<a href=#89 id=89 data-nosnippet>89</a>    },
+<a href=#90 id=90 data-nosnippet>90</a>    <span class="doccomment">/// A function that stands in for it (tests). Its "weights" are a unit value in a slot, so the unload and reload of a model
+<a href=#91 id=91 data-nosnippet>91</a>    /// can be tested without the 50 MB file ([`DepthModel::fake_unloading`]); [`DepthModel::fake`] pins it.
+<a href=#92 id=92 data-nosnippet>92</a>    </span>Fake {
+<a href=#93 id=93 data-nosnippet>93</a>        f: Arc&lt;FakeDepth&gt;,
+<a href=#94 id=94 data-nosnippet>94</a>        resident: ModelSlot&lt;()&gt;,
+<a href=#95 id=95 data-nosnippet>95</a>    },
+<a href=#96 id=96 data-nosnippet>96</a>}
+<a href=#97 id=97 data-nosnippet>97</a>
+<a href=#98 id=98 data-nosnippet>98</a><span class="doccomment">/// Depth Anything V2-Small and where its weights are. The weights load the first time they are asked for
+<a href=#99 id=99 data-nosnippet>99</a>/// (on the first map); a file that is damaged takes the model away for the rest of the run
+<a href=#100 id=100 data-nosnippet>100</a>/// ([`DepthModel::available`]). They are let go after five minutes without use and when memory is short ([`Unloadable`],
+<a href=#101 id=101 data-nosnippet>101</a>/// `pipeline/resident.rs`), and the next map reads them again.
+<a href=#102 id=102 data-nosnippet>102</a></span><span class="kw">pub struct </span>DepthModel {
+<a href=#103 id=103 data-nosnippet>103</a>    net: Net,
+<a href=#104 id=104 data-nosnippet>104</a>    <span class="doccomment">/// Names the weights in the map's key: their SHA-256 from `SHA256SUMS`, or the fake's name.
+<a href=#105 id=105 data-nosnippet>105</a>    </span>weights_id: String,
+<a href=#106 id=106 data-nosnippet>106</a>    pool: OnceLock&lt;<span class="prelude-ty">Option</span>&lt;rayon::ThreadPool&gt;&gt;,
+<a href=#107 id=107 data-nosnippet>107</a>}
+<a href=#108 id=108 data-nosnippet>108</a>
+<a href=#109 id=109 data-nosnippet>109</a><span class="kw">impl </span>std::fmt::Debug <span class="kw">for </span>DepthModel {
+<a href=#110 id=110 data-nosnippet>110</a>    <span class="kw">fn </span>fmt(<span class="kw-2">&amp;</span><span class="self">self</span>, f: <span class="kw-2">&amp;mut </span>std::fmt::Formatter&lt;<span class="lifetime">'_</span>&gt;) -&gt; std::fmt::Result {
+<a href=#111 id=111 data-nosnippet>111</a>        f.debug_struct(<span class="string">"DepthModel"</span>)
+<a href=#112 id=112 data-nosnippet>112</a>            .field(<span class="string">"weights_id"</span>, <span class="kw-2">&amp;</span><span class="self">self</span>.weights_id)
+<a href=#113 id=113 data-nosnippet>113</a>            .field(<span class="string">"available"</span>, <span class="kw-2">&amp;</span><span class="self">self</span>.available())
+<a href=#114 id=114 data-nosnippet>114</a>            .finish_non_exhaustive()
+<a href=#115 id=115 data-nosnippet>115</a>    }
+<a href=#116 id=116 data-nosnippet>116</a>}
+<a href=#117 id=117 data-nosnippet>117</a>
+<a href=#118 id=118 data-nosnippet>118</a><span class="doccomment">/// The SHA-256 `dir/SHA256SUMS` lists for the weights file.
+<a href=#119 id=119 data-nosnippet>119</a></span><span class="kw">fn </span>listed_sha256(dir: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#120 id=120 data-nosnippet>120</a>    std::fs::read_to_string(dir.join(<span class="string">"SHA256SUMS"</span>))
+<a href=#121 id=121 data-nosnippet>121</a>        .ok()<span class="question-mark">?
+<a href=#122 id=122 data-nosnippet>122</a>        </span>.lines()
+<a href=#123 id=123 data-nosnippet>123</a>        .filter_map(|l| l.split_once(<span class="string">"  "</span>))
+<a href=#124 id=124 data-nosnippet>124</a>        .find(|(<span class="kw">_</span>, name)| name.trim() == WEIGHTS_FILE)
+<a href=#125 id=125 data-nosnippet>125</a>        .map(|(hash, <span class="kw">_</span>)| hash.trim().to_owned())
+<a href=#126 id=126 data-nosnippet>126</a>}
+<a href=#127 id=127 data-nosnippet>127</a>
+<a href=#128 id=128 data-nosnippet>128</a><span class="kw">impl </span>Unloadable <span class="kw">for </span>DepthModel {
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">fn </span>name(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#130 id=130 data-nosnippet>130</a>        <span class="string">"Depth"
+<a href=#131 id=131 data-nosnippet>131</a>    </span>}
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">fn </span>sweep(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Unload {
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#134 id=134 data-nosnippet>134</a>            Net::Network { slot, .. } =&gt; slot.sweep(),
+<a href=#135 id=135 data-nosnippet>135</a>            Net::Fake { resident, .. } =&gt; resident.sweep(),
+<a href=#136 id=136 data-nosnippet>136</a>        }
+<a href=#137 id=137 data-nosnippet>137</a>    }
+<a href=#138 id=138 data-nosnippet>138</a>    <span class="kw">fn </span>trim(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Unload {
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#140 id=140 data-nosnippet>140</a>            Net::Network { slot, .. } =&gt; slot.trim(),
+<a href=#141 id=141 data-nosnippet>141</a>            Net::Fake { resident, .. } =&gt; resident.trim(),
+<a href=#142 id=142 data-nosnippet>142</a>        }
+<a href=#143 id=143 data-nosnippet>143</a>    }
+<a href=#144 id=144 data-nosnippet>144</a>    <span class="kw">fn </span>loaded(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#145 id=145 data-nosnippet>145</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#146 id=146 data-nosnippet>146</a>            Net::Network { slot, .. } =&gt; slot.loaded(),
+<a href=#147 id=147 data-nosnippet>147</a>            Net::Fake { resident, .. } =&gt; resident.loaded(),
+<a href=#148 id=148 data-nosnippet>148</a>        }
+<a href=#149 id=149 data-nosnippet>149</a>    }
+<a href=#150 id=150 data-nosnippet>150</a>}
+<a href=#151 id=151 data-nosnippet>151</a>
+<a href=#152 id=152 data-nosnippet>152</a><span class="kw">impl </span>DepthModel {
+<a href=#153 id=153 data-nosnippet>153</a>    <span class="doccomment">/// The model of a data folder (`&lt;data_root&gt;/models/depth/`), when its weights file and a `SHA256SUMS` that lists it are
+<a href=#154 id=154 data-nosnippet>154</a>    /// there. Nothing is read beyond the sums: the weights load, and are checked against their checksum and their header,
+<a href=#155 id=155 data-nosnippet>155</a>    /// on first use, and a file that fails takes the model away ([`DepthModel::available`]).
+<a href=#156 id=156 data-nosnippet>156</a>    </span><span class="attr">#[must_use]
+<a href=#157 id=157 data-nosnippet>157</a>    </span><span class="kw">pub fn </span>probe(data_root: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Option</span>&lt;Arc&lt;<span class="self">Self</span>&gt;&gt; {
+<a href=#158 id=158 data-nosnippet>158</a>        <span class="kw">let </span>dir = data_root.join(<span class="string">"models"</span>).join(<span class="string">"depth"</span>);
+<a href=#159 id=159 data-nosnippet>159</a>        <span class="kw">if </span>!dir.join(WEIGHTS_FILE).is_file() {
+<a href=#160 id=160 data-nosnippet>160</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#161 id=161 data-nosnippet>161</a>        }
+<a href=#162 id=162 data-nosnippet>162</a>        <span class="kw">let </span>weights_id = listed_sha256(<span class="kw-2">&amp;</span>dir)<span class="question-mark">?</span>;
+<a href=#163 id=163 data-nosnippet>163</a>        <span class="prelude-val">Some</span>(Arc::new(<span class="self">Self </span>{
+<a href=#164 id=164 data-nosnippet>164</a>            net: Net::Network {
+<a href=#165 id=165 data-nosnippet>165</a>                dir,
+<a href=#166 id=166 data-nosnippet>166</a>                slot: ModelSlot::lazy(),
+<a href=#167 id=167 data-nosnippet>167</a>            },
+<a href=#168 id=168 data-nosnippet>168</a>            weights_id,
+<a href=#169 id=169 data-nosnippet>169</a>            pool: OnceLock::new(),
+<a href=#170 id=170 data-nosnippet>170</a>        }))
+<a href=#171 id=171 data-nosnippet>171</a>    }
+<a href=#172 id=172 data-nosnippet>172</a>
+<a href=#173 id=173 data-nosnippet>173</a>    <span class="doccomment">/// [`DepthModel::probe`] with the clock and the idle time of the unload given (tests).
+<a href=#174 id=174 data-nosnippet>174</a>    </span><span class="attr">#[must_use]
+<a href=#175 id=175 data-nosnippet>175</a>    </span><span class="kw">pub fn </span>probe_with_clock(
+<a href=#176 id=176 data-nosnippet>176</a>        data_root: <span class="kw-2">&amp;</span>Path,
+<a href=#177 id=177 data-nosnippet>177</a>        clock: Clock,
+<a href=#178 id=178 data-nosnippet>178</a>        idle: std::time::Duration,
+<a href=#179 id=179 data-nosnippet>179</a>    ) -&gt; <span class="prelude-ty">Option</span>&lt;Arc&lt;<span class="self">Self</span>&gt;&gt; {
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>model = <span class="self">Self</span>::probe(data_root)<span class="question-mark">?</span>;
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span><span class="kw-2">mut </span>model = Arc::into_inner(model)<span class="question-mark">?</span>;
+<a href=#182 id=182 data-nosnippet>182</a>        <span class="kw">if let </span>Net::Network { slot, .. } = <span class="kw-2">&amp;mut </span>model.net {
+<a href=#183 id=183 data-nosnippet>183</a>            <span class="kw-2">*</span>slot = ModelSlot::lazy_with(clock, idle);
+<a href=#184 id=184 data-nosnippet>184</a>        }
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="prelude-val">Some</span>(Arc::new(model))
+<a href=#186 id=186 data-nosnippet>186</a>    }
+<a href=#187 id=187 data-nosnippet>187</a>
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// A model that is loaded already (tests with synthetic weights).
+<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="attr">#[must_use]
+<a href=#190 id=190 data-nosnippet>190</a>    </span><span class="kw">pub fn </span>from_network(network: Arc&lt;DepthAnything&gt;) -&gt; Arc&lt;<span class="self">Self</span>&gt; {
+<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span>weights_id = network
+<a href=#192 id=192 data-nosnippet>192</a>            .sha256()
+<a href=#193 id=193 data-nosnippet>193</a>            .map_or_else(|| <span class="string">"loaded"</span>.to_owned(), str::to_owned);
+<a href=#194 id=194 data-nosnippet>194</a>        Arc::new(<span class="self">Self </span>{
+<a href=#195 id=195 data-nosnippet>195</a>            <span class="comment">// No folder to read again: it is never unloaded.
+<a href=#196 id=196 data-nosnippet>196</a>            </span>net: Net::Network {
+<a href=#197 id=197 data-nosnippet>197</a>                dir: PathBuf::new(),
+<a href=#198 id=198 data-nosnippet>198</a>                slot: ModelSlot::pinned(network),
+<a href=#199 id=199 data-nosnippet>199</a>            },
+<a href=#200 id=200 data-nosnippet>200</a>            weights_id,
+<a href=#201 id=201 data-nosnippet>201</a>            pool: OnceLock::new(),
+<a href=#202 id=202 data-nosnippet>202</a>        })
+<a href=#203 id=203 data-nosnippet>203</a>    }
+<a href=#204 id=204 data-nosnippet>204</a>
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="doccomment">/// A model that is a function (tests): it is given the picture the network would see and answers a map. `name` names it
+<a href=#206 id=206 data-nosnippet>206</a>    /// in the map's key, so two fakes that differ do not share maps.
+<a href=#207 id=207 data-nosnippet>207</a>    </span><span class="attr">#[must_use]
+<a href=#208 id=208 data-nosnippet>208</a>    </span><span class="kw">pub fn </span>fake(name: <span class="kw-2">&amp;</span>str, f: Arc&lt;FakeDepth&gt;) -&gt; Arc&lt;<span class="self">Self</span>&gt; {
+<a href=#209 id=209 data-nosnippet>209</a>        Arc::new(<span class="self">Self </span>{
+<a href=#210 id=210 data-nosnippet>210</a>            net: Net::Fake {
+<a href=#211 id=211 data-nosnippet>211</a>                f,
+<a href=#212 id=212 data-nosnippet>212</a>                resident: ModelSlot::pinned(Arc::new(())),
+<a href=#213 id=213 data-nosnippet>213</a>            },
+<a href=#214 id=214 data-nosnippet>214</a>            weights_id: <span class="macro">format!</span>(<span class="string">"fake:{name}"</span>),
+<a href=#215 id=215 data-nosnippet>215</a>            pool: OnceLock::new(),
+<a href=#216 id=216 data-nosnippet>216</a>        })
+<a href=#217 id=217 data-nosnippet>217</a>    }
+<a href=#218 id=218 data-nosnippet>218</a>
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="doccomment">/// A fake whose stand-in weights load on first use and unload like the real ones, by the `clock` and `idle` given
+<a href=#220 id=220 data-nosnippet>220</a>    /// ([`DepthModel::loads`] counts the loads): the tests of the idle unload and of the memory warning use it.
+<a href=#221 id=221 data-nosnippet>221</a>    </span><span class="attr">#[must_use]
+<a href=#222 id=222 data-nosnippet>222</a>    </span><span class="kw">pub fn </span>fake_unloading(
+<a href=#223 id=223 data-nosnippet>223</a>        name: <span class="kw-2">&amp;</span>str,
+<a href=#224 id=224 data-nosnippet>224</a>        f: Arc&lt;FakeDepth&gt;,
+<a href=#225 id=225 data-nosnippet>225</a>        clock: Clock,
+<a href=#226 id=226 data-nosnippet>226</a>        idle: std::time::Duration,
+<a href=#227 id=227 data-nosnippet>227</a>    ) -&gt; Arc&lt;<span class="self">Self</span>&gt; {
+<a href=#228 id=228 data-nosnippet>228</a>        Arc::new(<span class="self">Self </span>{
+<a href=#229 id=229 data-nosnippet>229</a>            net: Net::Fake {
+<a href=#230 id=230 data-nosnippet>230</a>                f,
+<a href=#231 id=231 data-nosnippet>231</a>                resident: ModelSlot::lazy_with(clock, idle),
+<a href=#232 id=232 data-nosnippet>232</a>            },
+<a href=#233 id=233 data-nosnippet>233</a>            weights_id: <span class="macro">format!</span>(<span class="string">"fake:{name}"</span>),
+<a href=#234 id=234 data-nosnippet>234</a>            pool: OnceLock::new(),
+<a href=#235 id=235 data-nosnippet>235</a>        })
+<a href=#236 id=236 data-nosnippet>236</a>    }
+<a href=#237 id=237 data-nosnippet>237</a>
+<a href=#238 id=238 data-nosnippet>238</a>    <span class="doccomment">/// How many times the weights have been read since the model was made (a test's count of loads; a pinned model has none).
+<a href=#239 id=239 data-nosnippet>239</a>    </span><span class="attr">#[must_use]
+<a href=#240 id=240 data-nosnippet>240</a>    </span><span class="kw">pub fn </span>loads(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#241 id=241 data-nosnippet>241</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#242 id=242 data-nosnippet>242</a>            Net::Network { slot, .. } =&gt; slot.loads(),
+<a href=#243 id=243 data-nosnippet>243</a>            Net::Fake { resident, .. } =&gt; resident.loads(),
+<a href=#244 id=244 data-nosnippet>244</a>        }
+<a href=#245 id=245 data-nosnippet>245</a>    }
+<a href=#246 id=246 data-nosnippet>246</a>
+<a href=#247 id=247 data-nosnippet>247</a>    <span class="doccomment">/// How many times the weights have been unloaded.
+<a href=#248 id=248 data-nosnippet>248</a>    </span><span class="attr">#[must_use]
+<a href=#249 id=249 data-nosnippet>249</a>    </span><span class="kw">pub fn </span>unloads(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#251 id=251 data-nosnippet>251</a>            Net::Network { slot, .. } =&gt; slot.unloads(),
+<a href=#252 id=252 data-nosnippet>252</a>            Net::Fake { resident, .. } =&gt; resident.unloads(),
+<a href=#253 id=253 data-nosnippet>253</a>        }
+<a href=#254 id=254 data-nosnippet>254</a>    }
+<a href=#255 id=255 data-nosnippet>255</a>
+<a href=#256 id=256 data-nosnippet>256</a>    <span class="doccomment">/// The environment variable that makes [`Core::open`](crate::app::Core::open) use [`DepthModel::fake_default`] in place of
+<a href=#257 id=257 data-nosnippet>257</a>    /// the weights when it is `fake`: the test hook of `ym` and the app (as `YELLOWMOON_TEST_VISION` is for Vision), so that
+<a href=#258 id=258 data-nosnippet>258</a>    /// their parity and their Depth rows can be tested without the 50 MB of weights.
+<a href=#259 id=259 data-nosnippet>259</a>    </span><span class="kw">pub const </span>TEST_ENV: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"YELLOWMOON_TEST_DEPTH"</span>;
+<a href=#260 id=260 data-nosnippet>260</a>
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="doccomment">/// A fake whose map is the picture's own tones and rows: nearer toward the bottom of the photo and in its bright parts,
+<a href=#262 id=262 data-nosnippet>262</a>    /// at one cell for every 14 pixels of the network's input (`depth::capped_network_size`), so it has the shape and the
+<a href=#263 id=263 data-nosnippet>263</a>    /// aspect of the real map and varies with the Input's picture (a change of the Input's exposure changes it).
+<a href=#264 id=264 data-nosnippet>264</a>    </span><span class="attr">#[must_use]
+<a href=#265 id=265 data-nosnippet>265</a>    </span><span class="kw">pub fn </span>fake_default() -&gt; Arc&lt;<span class="self">Self</span>&gt; {
+<a href=#266 id=266 data-nosnippet>266</a>        <span class="self">Self</span>::fake(
+<a href=#267 id=267 data-nosnippet>267</a>            <span class="string">"default"</span>,
+<a href=#268 id=268 data-nosnippet>268</a>            Arc::new(|w, h, rgb, <span class="kw">_</span>| {
+<a href=#269 id=269 data-nosnippet>269</a>                <span class="kw">let </span>(nw, nh) = depth::capped_network_size(w, h);
+<a href=#270 id=270 data-nosnippet>270</a>                <span class="kw">let </span>(cw, ch) = (nw / depth::PATCH, nh / depth::PATCH);
+<a href=#271 id=271 data-nosnippet>271</a>                <span class="kw">let </span><span class="kw-2">mut </span>d = Vec::with_capacity(cw * ch);
+<a href=#272 id=272 data-nosnippet>272</a>                <span class="kw">for </span>cy <span class="kw">in </span><span class="number">0</span>..ch {
+<a href=#273 id=273 data-nosnippet>273</a>                    <span class="kw">for </span>cx <span class="kw">in </span><span class="number">0</span>..cw {
+<a href=#274 id=274 data-nosnippet>274</a>                        <span class="kw">let </span>x = (((cx <span class="kw">as </span>f64 + <span class="number">0.5</span>) / cw <span class="kw">as </span>f64) * w <span class="kw">as </span>f64) <span class="kw">as </span>usize;
+<a href=#275 id=275 data-nosnippet>275</a>                        <span class="kw">let </span>y = (((cy <span class="kw">as </span>f64 + <span class="number">0.5</span>) / ch <span class="kw">as </span>f64) * h <span class="kw">as </span>f64) <span class="kw">as </span>usize;
+<a href=#276 id=276 data-nosnippet>276</a>                        <span class="kw">let </span>p = <span class="kw-2">&amp;</span>rgb[<span class="number">3 </span>* (y.min(h - <span class="number">1</span>) * w + x.min(w - <span class="number">1</span>))..][..<span class="number">3</span>];
+<a href=#277 id=277 data-nosnippet>277</a>                        <span class="kw">let </span>luma = (<span class="number">0.2126 </span>* f64::from(p[<span class="number">0</span>])
+<a href=#278 id=278 data-nosnippet>278</a>                            + <span class="number">0.7152 </span>* f64::from(p[<span class="number">1</span>])
+<a href=#279 id=279 data-nosnippet>279</a>                            + <span class="number">0.0722 </span>* f64::from(p[<span class="number">2</span>]))
+<a href=#280 id=280 data-nosnippet>280</a>                            / <span class="number">255.0</span>;
+<a href=#281 id=281 data-nosnippet>281</a>                        <span class="kw">let </span>row = (cy <span class="kw">as </span>f64 + <span class="number">0.5</span>) / ch <span class="kw">as </span>f64;
+<a href=#282 id=282 data-nosnippet>282</a>                        d.push((row + <span class="number">0.25 </span>* luma) <span class="kw">as </span>f32);
+<a href=#283 id=283 data-nosnippet>283</a>                    }
+<a href=#284 id=284 data-nosnippet>284</a>                }
+<a href=#285 id=285 data-nosnippet>285</a>                <span class="prelude-val">Ok</span>((cw, ch, d))
+<a href=#286 id=286 data-nosnippet>286</a>            }),
+<a href=#287 id=287 data-nosnippet>287</a>        )
+<a href=#288 id=288 data-nosnippet>288</a>    }
+<a href=#289 id=289 data-nosnippet>289</a>
+<a href=#290 id=290 data-nosnippet>290</a>    <span class="doccomment">/// Names the weights in the map's key (`docs/23` section 4.8: "the weights' SHA-256 and the format version").
+<a href=#291 id=291 data-nosnippet>291</a>    </span><span class="attr">#[must_use]
+<a href=#292 id=292 data-nosnippet>292</a>    </span><span class="kw">pub fn </span>weights_id(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>str {
+<a href=#293 id=293 data-nosnippet>293</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.weights_id
+<a href=#294 id=294 data-nosnippet>294</a>    }
+<a href=#295 id=295 data-nosnippet>295</a>
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="doccomment">/// The SHA-256 of the weights when they load and match their line of `SHA256SUMS` (the file is read once, and a
+<a href=#297 id=297 data-nosnippet>297</a>    /// truncated or changed one takes the model away: `None`, as for an export). `ym doctor` uses it, so the 50 MB file is
+<a href=#298 id=298 data-nosnippet>298</a>    /// read once for its Masks row and its list of weights. A fake has none.
+<a href=#299 id=299 data-nosnippet>299</a>    </span><span class="attr">#[must_use]
+<a href=#300 id=300 data-nosnippet>300</a>    </span><span class="kw">pub fn </span>checked_sha256(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#301 id=301 data-nosnippet>301</a>        <span class="kw">let </span>net = <span class="self">self</span>.network().ok()<span class="question-mark">?</span>;
+<a href=#302 id=302 data-nosnippet>302</a>        net.sha256().map(str::to_owned)
+<a href=#303 id=303 data-nosnippet>303</a>    }
+<a href=#304 id=304 data-nosnippet>304</a>
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="doccomment">/// Whether Depth can be offered: the weights are there and have not been found damaged.
+<a href=#306 id=306 data-nosnippet>306</a>    </span><span class="attr">#[must_use]
+<a href=#307 id=307 data-nosnippet>307</a>    </span><span class="kw">pub fn </span>available(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#309 id=309 data-nosnippet>309</a>            Net::Fake { .. } =&gt; <span class="bool-val">true</span>,
+<a href=#310 id=310 data-nosnippet>310</a>            Net::Network { slot, .. } =&gt; !slot.damaged(),
+<a href=#311 id=311 data-nosnippet>311</a>        }
+<a href=#312 id=312 data-nosnippet>312</a>    }
+<a href=#313 id=313 data-nosnippet>313</a>
+<a href=#314 id=314 data-nosnippet>314</a>    <span class="doccomment">/// The network, loading the weights when they are not in memory. The caller keeps the `Arc` while it runs the network, which
+<a href=#315 id=315 data-nosnippet>315</a>    /// is what keeps the weights from being unloaded under it.
+<a href=#316 id=316 data-nosnippet>316</a>    </span><span class="kw">fn </span>network(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Arc&lt;DepthAnything&gt;, RenderError&gt; {
+<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span>Net::Network { dir, slot } = <span class="kw-2">&amp;</span><span class="self">self</span>.net <span class="kw">else </span>{
+<a href=#318 id=318 data-nosnippet>318</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(RenderError::Mask(NO_DEPTH_MODEL_SENTENCE.to_owned()));
+<a href=#319 id=319 data-nosnippet>319</a>        };
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span>loaded = slot.get(|| {
+<a href=#321 id=321 data-nosnippet>321</a>            <span class="kw">let </span>started = std::time::Instant::now();
+<a href=#322 id=322 data-nosnippet>322</a>            <span class="kw">let </span>net = DepthAnything::load(dir)<span class="question-mark">?</span>;
+<a href=#323 id=323 data-nosnippet>323</a>            <span class="macro">tracing::debug!</span>(
+<a href=#324 id=324 data-nosnippet>324</a>                ms = started.elapsed().as_secs_f64() * <span class="number">1000.0</span>,
+<a href=#325 id=325 data-nosnippet>325</a>                <span class="string">"the Depth model loaded"
+<a href=#326 id=326 data-nosnippet>326</a>            </span>);
+<a href=#327 id=327 data-nosnippet>327</a>            <span class="prelude-val">Ok</span>::&lt;<span class="kw">_</span>, MlError&gt;(net)
+<a href=#328 id=328 data-nosnippet>328</a>        });
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">match </span>loaded {
+<a href=#330 id=330 data-nosnippet>330</a>            <span class="prelude-val">Ok</span>(net) =&gt; <span class="prelude-val">Ok</span>(net),
+<a href=#331 id=331 data-nosnippet>331</a>            <span class="prelude-val">Err</span>(SlotError::Damaged) =&gt; <span class="prelude-val">Err</span>(RenderError::Mask(NO_DEPTH_MODEL_SENTENCE.to_owned())),
+<a href=#332 id=332 data-nosnippet>332</a>            <span class="prelude-val">Err</span>(SlotError::Load(e)) =&gt; {
+<a href=#333 id=333 data-nosnippet>333</a>                <span class="macro">tracing::error!</span>(error = %e, <span class="string">"the Depth model could not be loaded"</span>);
+<a href=#334 id=334 data-nosnippet>334</a>                <span class="prelude-val">Err</span>(RenderError::Mask(NO_DEPTH_MODEL_SENTENCE.to_owned()))
+<a href=#335 id=335 data-nosnippet>335</a>            }
+<a href=#336 id=336 data-nosnippet>336</a>        }
+<a href=#337 id=337 data-nosnippet>337</a>    }
+<a href=#338 id=338 data-nosnippet>338</a>
+<a href=#339 id=339 data-nosnippet>339</a>    <span class="doccomment">/// Runs `f` on the threads this model keeps for the network: all the cores but one, so that a photo being edited stays
+<a href=#340 id=340 data-nosnippet>340</a>    /// smooth while it runs (the bits do not depend on the number of threads, `docs/algorithms/06` section 8.5).
+<a href=#341 id=341 data-nosnippet>341</a>    </span><span class="kw">fn </span>run&lt;T: Send&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, f: <span class="kw">impl </span>FnOnce() -&gt; T + Send) -&gt; T {
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="kw">let </span>pool = <span class="self">self</span>.pool.get_or_init(|| {
+<a href=#343 id=343 data-nosnippet>343</a>            <span class="kw">let </span>cores = std::thread::available_parallelism().map_or(<span class="number">1</span>, usize::from);
+<a href=#344 id=344 data-nosnippet>344</a>            rayon::ThreadPoolBuilder::new()
+<a href=#345 id=345 data-nosnippet>345</a>                .num_threads(cores.saturating_sub(<span class="number">1</span>).max(<span class="number">1</span>))
+<a href=#346 id=346 data-nosnippet>346</a>                .thread_name(|i| <span class="macro">format!</span>(<span class="string">"yellowmoon-depth-{i}"</span>))
+<a href=#347 id=347 data-nosnippet>347</a>                .build()
+<a href=#348 id=348 data-nosnippet>348</a>                .ok()
+<a href=#349 id=349 data-nosnippet>349</a>        });
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">match </span>pool {
+<a href=#351 id=351 data-nosnippet>351</a>            <span class="prelude-val">Some</span>(pool) =&gt; pool.install(f),
+<a href=#352 id=352 data-nosnippet>352</a>            <span class="prelude-val">None </span>=&gt; f(),
+<a href=#353 id=353 data-nosnippet>353</a>        }
+<a href=#354 id=354 data-nosnippet>354</a>    }
+<a href=#355 id=355 data-nosnippet>355</a>
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="doccomment">/// The relative inverse depth of a picture (`width x height`, `[y][x][rgb]`, 8 bits, sRGB): `(cells across, cells down,
+<a href=#357 id=357 data-nosnippet>357</a>    /// values)`, larger is nearer. `cancel` is asked between the network's blocks and stages.
+<a href=#358 id=358 data-nosnippet>358</a>    ///
+<a href=#359 id=359 data-nosnippet>359</a>    /// # Errors
+<a href=#360 id=360 data-nosnippet>360</a>    ///
+<a href=#361 id=361 data-nosnippet>361</a>    /// [`RenderError::Cancelled`] when `cancel` says so; [`RenderError::Mask`] with [`NO_DEPTH_MODEL_SENTENCE`] when the
+<a href=#362 id=362 data-nosnippet>362</a>    /// weights cannot be read, and with "The Depth mask can't be made: …" when the network or the fake fails.
+<a href=#363 id=363 data-nosnippet>363</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>map_of(
+<a href=#364 id=364 data-nosnippet>364</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#365 id=365 data-nosnippet>365</a>        rgb: <span class="kw-2">&amp;</span>[u8],
+<a href=#366 id=366 data-nosnippet>366</a>        width: usize,
+<a href=#367 id=367 data-nosnippet>367</a>        height: usize,
+<a href=#368 id=368 data-nosnippet>368</a>        cancel: <span class="kw-2">&amp;</span>(<span class="kw">dyn </span>Fn() -&gt; bool + Sync),
+<a href=#369 id=369 data-nosnippet>369</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;(usize, usize, Vec&lt;f32&gt;), RenderError&gt; {
+<a href=#370 id=370 data-nosnippet>370</a>        <span class="kw">let </span>failed = |text: <span class="kw-2">&amp;</span>str| {
+<a href=#371 id=371 data-nosnippet>371</a>            RenderError::Mask(<span class="macro">format!</span>(
+<a href=#372 id=372 data-nosnippet>372</a>                <span class="string">"The Depth mask can't be made: {}."</span>,
+<a href=#373 id=373 data-nosnippet>373</a>                text.trim_end_matches(<span class="string">'.'</span>)
+<a href=#374 id=374 data-nosnippet>374</a>            ))
+<a href=#375 id=375 data-nosnippet>375</a>        };
+<a href=#376 id=376 data-nosnippet>376</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.net {
+<a href=#377 id=377 data-nosnippet>377</a>            <span class="comment">// A fake that fails while it is being cancelled was stopped, as the network is (`MlError::Cancelled`).
+<a href=#378 id=378 data-nosnippet>378</a>            </span>Net::Fake { f, resident } =&gt; {
+<a href=#379 id=379 data-nosnippet>379</a>                <span class="comment">// Held while the fake runs, as the real weights are held while the network runs.
+<a href=#380 id=380 data-nosnippet>380</a>                </span><span class="kw">let </span>_weights = resident
+<a href=#381 id=381 data-nosnippet>381</a>                    .get(|| <span class="prelude-val">Ok</span>::&lt;(), ()&gt;(()))
+<a href=#382 id=382 data-nosnippet>382</a>                    .map_err(|<span class="kw">_</span>| RenderError::Mask(NO_DEPTH_MODEL_SENTENCE.to_owned()))<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>                f(width, height, rgb, cancel).map_err(|e| {
+<a href=#384 id=384 data-nosnippet>384</a>                    <span class="kw">if </span>cancel() {
+<a href=#385 id=385 data-nosnippet>385</a>                        RenderError::Cancelled
+<a href=#386 id=386 data-nosnippet>386</a>                    } <span class="kw">else </span>{
+<a href=#387 id=387 data-nosnippet>387</a>                        failed(<span class="kw-2">&amp;</span>e)
+<a href=#388 id=388 data-nosnippet>388</a>                    }
+<a href=#389 id=389 data-nosnippet>389</a>                })
+<a href=#390 id=390 data-nosnippet>390</a>            }
+<a href=#391 id=391 data-nosnippet>391</a>            Net::Network { .. } =&gt; {
+<a href=#392 id=392 data-nosnippet>392</a>                <span class="kw">let </span>net = <span class="self">self</span>.network()<span class="question-mark">?</span>;
+<a href=#393 id=393 data-nosnippet>393</a>                <span class="kw">let </span>unit: Vec&lt;f32&gt; = rgb.iter().map(|<span class="kw-2">&amp;</span>v| f32::from(v) / <span class="number">255.0</span>).collect();
+<a href=#394 id=394 data-nosnippet>394</a>                <span class="self">self</span>.run(|| {
+<a href=#395 id=395 data-nosnippet>395</a>                    <span class="kw">let </span>input = depth::prepare_input(<span class="kw-2">&amp;</span>unit, width, height)<span class="question-mark">?</span>;
+<a href=#396 id=396 data-nosnippet>396</a>                    net.infer_with(<span class="kw-2">&amp;</span>input.data, input.width, input.height, cancel)
+<a href=#397 id=397 data-nosnippet>397</a>                        .map(|m| (m.width, m.height, m.data))
+<a href=#398 id=398 data-nosnippet>398</a>                })
+<a href=#399 id=399 data-nosnippet>399</a>                .map_err(|e| <span class="kw">match </span>e {
+<a href=#400 id=400 data-nosnippet>400</a>                    MlError::Cancelled =&gt; RenderError::Cancelled,
+<a href=#401 id=401 data-nosnippet>401</a>                    other =&gt; failed(<span class="kw-2">&amp;</span>other.to_string()),
+<a href=#402 id=402 data-nosnippet>402</a>                })
+<a href=#403 id=403 data-nosnippet>403</a>            }
+<a href=#404 id=404 data-nosnippet>404</a>        }
+<a href=#405 id=405 data-nosnippet>405</a>    }
+<a href=#406 id=406 data-nosnippet>406</a>}
+</code></pre></div></section></main></body></html>

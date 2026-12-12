@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["IN_CHANNELS","MAX_CONVS_PER_LEVEL","MAX_LEVEL_CHANNELS","OUT_CHANNELS","OUT_SCALE","TILE_MULTIPLE"],"enum":["MlError"],"fn":["sha256_hex","verify_sha256"],"mod":["channel"],"struct":["ExecContext","JddConfig","ModelId","TileInputs","TileOutput","TileShape"],"trait":["TileModel"],"type":["Result"]};

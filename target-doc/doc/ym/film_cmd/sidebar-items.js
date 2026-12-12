@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["kind_words","list","list_text","list_value","offered","open_catalogue","run"]};

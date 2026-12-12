@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["encode_sigma_plane","gains_by_position","max_binding_bytes","sigma_plane"]};

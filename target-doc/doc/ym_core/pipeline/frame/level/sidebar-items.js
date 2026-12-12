@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FILL_BAND_PX","LEVELS_PER_PHOTO","LEVEL_DEBOUNCE","LEVEL_MAX_ZOOM"],"enum":["LevelStatus"]};

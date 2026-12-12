@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MODEL_IDLE"],"enum":["SlotError","Unload"],"fn":["monotonic_clock"],"struct":["ModelSlot"],"trait":["Unloadable"],"type":["Clock"]};

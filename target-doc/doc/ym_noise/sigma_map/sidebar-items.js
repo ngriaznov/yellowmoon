@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BOX_RADIUS"],"enum":["QstepMap","SigmaMapError"],"fn":["sigma_planes","sigma_quad"],"struct":["HalfPlanes","SigmaParams"]};

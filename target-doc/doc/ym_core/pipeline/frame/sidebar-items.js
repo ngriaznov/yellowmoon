@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BAND_DEPTH"],"enum":["ChromaTap","FrameOutput","FullTarget"],"fn":["scale_for_zoom"],"mod":["level"],"struct":["ChromaSample","DeviceFrame","FrameOptions","FullImage","FullRequest","GpuBands","PixelSample","PixelWindow","RenderedFrame","TailRequest"],"type":["FitFrame","ViewportFrame"]};

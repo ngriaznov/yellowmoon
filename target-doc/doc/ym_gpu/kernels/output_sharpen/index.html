@@ -1,0 +1,106 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Output sharpening on the GPU: the WGSL port of `crate::cpu::output_sharpen`, specified in `docs/algorithms/04-output-sharpening.md`."><title>ym_gpu::kernels::output_sharpen - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module output_sharpen</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module output_<wbr>sharpen</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#passes" title="Passes">Passes</a></li><li><a href="#precision-decisions" title="Precision decisions">Precision decisions</a></li><li><a href="#fast-math-metal-k8" title="Fast-math (Metal, K8)">Fast-math (Metal, K8)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>kernels</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">kernels</a></div><h1>Module <span>output_<wbr>sharpen</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/kernels/output_sharpen.rs.html#1-1309">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Output sharpening on the GPU: the WGSL port of
+<a href="../../cpu/output_sharpen/index.html" title="mod ym_gpu::cpu::output_sharpen"><code>crate::cpu::output_sharpen</code></a>, specified in <code>docs/algorithms/04-output-sharpening.md</code>.</p>
+<p><a href="struct.PreparedSharpen.html#method.new" title="associated function ym_gpu::kernels::output_sharpen::PreparedSharpen::new"><code>PreparedSharpen::new</code></a> derives the stages of an <a href="../../cpu/output_sharpen/struct.OutputSharpen.html" title="struct ym_gpu::cpu::output_sharpen::OutputSharpen"><code>OutputSharpen</code></a> for an output scale with the
+CPU reference’s own plan code, rounds the CPU’s <code>f64</code> kernel taps to <code>f32</code> and uploads them once.
+Two layers use it:</p>
+<ul>
+<li><strong>Device in, device out</strong> (<a href="struct.PreparedSharpen.html#method.encode" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::encode"><code>encode</code></a>,
+<a href="struct.PreparedSharpen.html#method.encode_rgba8" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::encode_rgba8"><code>encode_rgba8</code></a>): record the passes into a
+<a href="../../stream/struct.PassList.html" title="struct ym_gpu::stream::PassList"><code>PassList</code></a>. The input is a <a href="../../image/struct.GpuImage.html" title="struct ym_gpu::image::GpuImage"><code>GpuImage</code></a> (three planes, optionally a
+fourth one that marks the letterbox) and a <code>window</code> of it, the rectangle the stage reads: the
+photo’s bounding box, where the stage mirrors at its edge, exactly as the CPU does. The <code>core</code>
+inside the window is what is written, either as three f32 planes of a destination image or, fused
+with C13, the dither and the letterbox, as RGBA8 words.</li>
+<li><strong>Host wrappers</strong> (<a href="struct.PreparedSharpen.html#method.run" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::run"><code>run</code></a>, <a href="struct.PreparedSharpen.html#method.run_traced" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::run_traced"><code>run_traced</code></a>,
+<a href="struct.PreparedSharpen.html#method.run_tiled" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::run_tiled"><code>run_tiled</code></a>): upload a planar host image, call the device entry
+point, read the core back. They are thin layers on the first, so the two cannot differ
+(<code>tests/gpu_output_sharpen.rs</code> checks the fused tail against the chained pair as well).</li>
+</ul>
+<h2 id="passes"><a class="doc-anchor" href="#passes">§</a>Passes</h2>
+<p>One compute dispatch per pass over <code>output_sharpen.wgsl</code>, each with its own pipeline (the passes
+are separate <a href="../enum.KernelId.html" title="enum ym_gpu::kernels::KernelId"><code>KernelId</code></a>s that share one source file). For each compute rectangle:</p>
+<ol>
+<li>luma <code>L</code> (per pixel, <code>f32</code>, the exact operation order of spec 3.1);</li>
+<li>per stage: the high-pass in difference form (two passes), for methods 1 and 2 with a threshold
+the gain terms <code>P</code> and <code>Q</code> and their separable blur with the gain kernel (three passes), and
+the accumulation <code>D += a_free s</code>, <code>Hacc += a_halo s</code>;</li>
+<li>when any stage has a limited share: the 5 x 5 envelope window (25 reads per pixel), the
+separable blur of the four maps with the halo kernel (two passes);</li>
+<li>the limiter’s clamp and the ratio transfer, over the core only.</li>
+</ol>
+<p>No pass reads a pixel that another thread of the same dispatch writes, there are no atomics and no
+reductions, and every sum has a fixed order, so a run is deterministic and a tile gives exactly
+the bits of the same pixels in a whole-frame run.</p>
+<h2 id="precision-decisions"><a class="doc-anchor" href="#precision-decisions">§</a>Precision decisions</h2>
+<ul>
+<li><strong>Storage is <code>f32</code> whatever the device’s storage mode.</strong> The colour kernels keep image
+intermediates in f16 in the legacy modes, but the halo limiter compares luma values for equality
+and order (spec 5.4), and an f16 round trip would turn most of its ties into different counts.
+Every plane (<code>L</code>, <code>t</code>, <code>h</code>, <code>D</code>, <code>Hacc</code>, gain terms, envelope maps) and the input and output
+pixels are <code>f32</code> buffers.</li>
+<li><strong>Accumulation is <code>f32</code>.</strong> WGSL has no <code>f64</code>, so convolutions, window sums and the envelope
+formula accumulate in <code>f32</code> (taps left to right, window row by row), the model of the C++
+reference’s <code>Accumulation::F32</code> mode, where the CPU port uses <code>f64</code>. The taps are the CPU’s <code>f64</code>
+kernels rounded to <code>f32</code>. The difference form of the high-pass and of the window sums is kept, so
+a flat region gives exact zeros, as on the CPU.</li>
+<li><strong>No <code>erf</code> on the GPU.</strong> The kernels, the threshold rescale and the gradient constants of method
+2 are computed on the CPU in <code>f64</code> (the same code paths as the CPU reference) and passed as taps
+and uniforms.</li>
+<li><strong>Rank counts.</strong> The limiter’s counts depend on exact <code>f32</code> values of <code>L</code> and <code>S = L + Hacc</code>.
+<code>L</code> has the CPU’s bits on every device (the products are pinned and the square root is the
+shader’s own, see below; checked in <code>tests/gpu_output_sharpen.rs</code>); <code>S</code> differs from the CPU’s
+wherever <code>f32</code> and <code>f64</code> accumulation round the high-pass differently, which flips a count where the content has ties in
+exact arithmetic (noiseless bars, checkerboards, diagonals: spec 5.4). On noisy and
+photographic content no count flips at frame sizes up to 150 x 113 and 2 to 4 of 2.8 million
+pixels flip at 2048 x 1365; on noiseless periodic content up to 19 % of the pixels do. The
+numbers, and the proof that the kernel is bit-identical to the C++ reference’s
+<code>Accumulation::F32</code> mode (so every difference from the CPU is the accumulation precision), are in
+<code>docs/algorithms/04-output-sharpening.md</code> section 10.</li>
+</ul>
+<h2 id="fast-math-metal-k8"><a class="doc-anchor" href="#fast-math-metal-k8">§</a>Fast-math (Metal, K8)</h2>
+<p>Metal compiles with fast-math by default and <code>wgpu</code> 30 has no switch for it (<code>wgpu-hal</code> sets only
+the language version), so the kernel is written so that fast-math cannot change what matters:</p>
+<ul>
+<li><strong>Identities are exact by construction.</strong> A stage whose kernel has collapsed to one tap has an
+exactly zero delta (every side tap is 0, the centre term is <code>L - L</code>), so <a href="struct.PreparedSharpen.html#method.new" title="associated function ym_gpu::kernels::output_sharpen::PreparedSharpen::new"><code>PreparedSharpen::new</code></a>
+drops it; a setup with no stage left copies its input, bit for bit, on every device. The
+transfer takes the ratio <code>(L + D) / max(L, floor)</code> as exactly 1 when <code>D == 0</code>.</li>
+<li><strong>Nothing the limiter compares can move by an ulp.</strong> The limiter counts window samples of <code>L</code>
+and <code>S = L + Hacc</code> by exact comparisons, so one ulp at a near-tie flips a count and moves a pixel
+by up to 2e-3. On Metal at b6f2e4b three things did that: its <code>sqrt</code> left 27 to 37 % of the lumas
+1 or 2 ulp off, its division is the dividend times an approximate reciprocal, and it fused the
+blurs’ products into multiply-adds. So every product that meets a sum, every partial sum and
+every difference whose rounding matters is ORed with a uniform that is 0 at run time and unknown
+to the compiler (<code>opaque</code> in <code>output_sharpen.wgsl</code>): one operation per barrier, nothing left to
+fuse or re-associate. An OR and not an XOR: an XOR applied twice cancels, and fast-math folds the
+<code>0 + x</code> that starts a running sum, which put two barriers in a row and left a product bare. The
+square roots are integer square roots and every quotient is the device’s estimate made exact
+with an integer remainder (<code>sharpen_sqrt</code>, <code>sharpen_div</code>; both correctly rounded whatever the
+device’s <code>sqrt</code> and <code>/</code> do; the device’s own only for zero, subnormal or non-finite operands).
+IEEE arithmetic is unchanged, so lavapipe gives the bits it gave before.</li>
+<li><strong>Evidence without a Mac.</strong> The MSL that naga writes for these passes (the text wgpu hands to
+Apple’s compiler), compiled with clang <code>-O2</code> and <code>-O3 -ffast-math -ffp-contract=fast -mfma</code>, also
+with <code>-mrecip=all</code> (an approximate reciprocal and square root, as on a GPU), gives lavapipe’s bits
+on all 67 cases of the four failing tests (the 16 vectors, 28 noisy and photographic frames, 21
+flip and transpose runs, the two 2048 x 1365 limiter cases); the MSL of the shader before the
+change reproduces Metal’s 1.959e-3 on the 2048 px export exactly. The tests therefore hold
+hardware adapters to the lavapipe bounds (<code>tests/gpu_output_sharpen.rs</code>), and
+<code>docs/17-gpu.md</code> section 13 has the numbers.</li>
+</ul>
+<p>The cost: the luma and the gradient take a 26-step integer square root, and the window, the
+accumulation and the transfer take up to eleven exact divisions per pixel (about 25 operations
+each); on lavapipe the tiled 2048 x 1365 frame took 4.2 s instead of 3.3 s.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.FusedC13.html" title="struct ym_gpu::kernels::output_sharpen::FusedC13">Fused<wbr>C13</a></dt><dd>The C13 tail fused into the last pass of the sharpening (<a href="struct.PreparedSharpen.html#method.encode_rgba8" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::encode_rgba8"><code>PreparedSharpen::encode_rgba8</code></a>): the
+transfer function of the output, the blue-noise dither at the pixel’s place in the picture, and
+the colour of the letterbox where the source’s mask plane says the pixel is outside the photo.</dd><dt><a class="struct" href="struct.PreparedSharpen.html" title="struct ym_gpu::kernels::output_sharpen::PreparedSharpen">Prepared<wbr>Sharpen</a></dt><dd>An output sharpening setup uploaded to the GPU: immutable, reusable for any number of tiles and
+images of the same scale.</dd><dt><a class="struct" href="struct.SharpenTrace.html" title="struct ym_gpu::kernels::output_sharpen::SharpenTrace">Sharpen<wbr>Trace</a></dt><dd>Intermediate planes of a run over a whole compute rectangle, read back for diagnostics (see
+<a href="struct.PreparedSharpen.html#method.run_traced" title="method ym_gpu::kernels::output_sharpen::PreparedSharpen::run_traced"><code>PreparedSharpen::run_traced</code></a>). The three planes are row-major <code>width x height</code>, <code>f32</code>.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.BYTES_PER_PIXEL.html" title="constant ym_gpu::kernels::output_sharpen::BYTES_PER_PIXEL">BYTES_<wbr>PER_<wbr>PIXEL</a></dt><dd>Device bytes one pixel of a compute rectangle needs at most: the input (3 planes), <code>L</code>, <code>t</code>, <code>h</code>,
+<code>D</code>, <code>Hacc</code>, two working buffers of 4 planes and the sharpened core (3 planes), all <code>f32</code>. Pass it
+to <a href="../raw/fn.recommended_tile_px.html" title="fn ym_gpu::kernels::raw::recommended_tile_px"><code>crate::kernels::raw::recommended_tile_px</code></a> when choosing a tile size. That function checks
+the binding limit for three planes of the device’s colour storage mode, while the largest binding
+here is a working buffer of four <code>f32</code> planes (16 bytes per pixel): the sizes in
+<a href="../../tiles/constant.TILE_SIZES.html" title="constant ym_gpu::tiles::TILE_SIZES"><code>crate::tiles::TILE_SIZES</code></a> (at most 2048 px plus the halo) fit the default 128 MiB binding, a
+device with a smaller binding limit must be checked by the caller (an oversized tile is refused
+with <a href="../../device/enum.GpuError.html#variant.BufferTooLarge" title="variant ym_gpu::device::GpuError::BufferTooLarge"><code>GpuError::BufferTooLarge</code></a>, not run).</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.max_binding_bytes.html" title="fn ym_gpu::kernels::output_sharpen::max_binding_bytes">max_<wbr>binding_<wbr>bytes</a></dt><dd>The size of the largest storage binding a run over the <code>compute</code> rectangle makes (K4 of
+<code>docs/17-gpu.md</code>): four <code>f32</code> planes, either the limiter’s working buffers or a source image
+with a mask plane.</dd></dl></section></div></main></body></html>

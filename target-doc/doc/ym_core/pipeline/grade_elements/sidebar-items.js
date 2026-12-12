@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ELEMENT_MIN_SHARE"],"enum":["PeopleSource"],"struct":["ElementSources","ElementsFound","PersonBox"]};

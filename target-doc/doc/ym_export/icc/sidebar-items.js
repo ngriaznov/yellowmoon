@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["COPYRIGHT","D50_PCS"],"enum":["FixtureCurve","FixtureLayout"],"fn":["bradford_adaptation","bradford_d65_to_d50","colorants_d50","description","fixture_profile","md5","profile"]};

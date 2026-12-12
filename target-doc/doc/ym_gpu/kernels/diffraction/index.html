@@ -1,0 +1,127 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="R8 diffraction deconvolution on the GPU: the WGSL port of `crate::cpu::sharpen::diffraction`, specified in `docs/algorithms/03-diffraction-deconvolution.md` (sections 3.4 to 3.12; section 5 lists the GPU notes)."><title>ym_gpu::kernels::diffraction - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module diffraction</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module diffraction</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#what-runs-where" title="What runs where">What runs where</a></li><li><a href="#precision-decisions" title="Precision decisions">Precision decisions</a></li><li><a href="#parity-with-the-cpu-reference" title="Parity with the CPU reference">Parity with the CPU reference</a></li><li><a href="#memory" title="Memory">Memory</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>kernels</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">kernels</a></div><h1>Module <span>diffraction</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/kernels/diffraction.rs.html#1-1044">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>R8 diffraction deconvolution on the GPU: the WGSL port of
+<a href="../../cpu/sharpen/diffraction/index.html" title="mod ym_gpu::cpu::sharpen::diffraction"><code>crate::cpu::sharpen::diffraction</code></a>, specified in
+<code>docs/algorithms/03-diffraction-deconvolution.md</code> (sections 3.4 to 3.12; section 5 lists the GPU
+notes).</p>
+<p><a href="struct.PreparedDiffraction.html#method.new" title="associated function ym_gpu::kernels::diffraction::PreparedDiffraction::new"><code>PreparedDiffraction::new</code></a> takes the CPU planner’s result (a <a href="../../cpu/sharpen/diffraction/struct.DiffractionPlan.html" title="struct ym_gpu::cpu::sharpen::diffraction::DiffractionPlan"><code>DiffractionPlan</code></a>: the PSF
+kernel, <code>sigma_G</code>, the radii, the noise constants, the gains and the luma weights) and uploads the
+kernel and the Gaussian taps once. <a href="struct.PreparedDiffraction.html#method.run" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::run"><code>run</code></a> sharpens a whole planar image and
+<a href="struct.PreparedDiffraction.html#method.run_tiled" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::run_tiled"><code>run_tiled</code></a> does it tile by tile with the exact halo of the plan
+(<code>10 + R + r_G</code>, at most 25 px). Nothing here is wired into the render path: the raw stages still
+run the CPU reference, and wiring this one is a later decision.</p>
+<h2 id="what-runs-where"><a class="doc-anchor" href="#what-runs-where">§</a>What runs where</h2>
+<p>The planner (159 x 499 Bessel evaluations, the splat, the radius rule, the line-spread fit) stays
+on the CPU: it runs once per <code>(pitch, f-number)</code> and is cached there. Everything per pixel runs on
+the GPU, as eleven dispatches of <code>diffraction.wgsl</code>, each with its own pipeline (the passes are
+separate <a href="../enum.KernelId.html" title="enum ym_gpu::kernels::KernelId"><code>KernelId</code></a>s that share one source file). No pass reads a pixel that another thread of
+the same dispatch writes, there are no atomics, no barriers and no reductions, and every sum has a
+fixed order, so a run is deterministic and a tile gives exactly the bits of the same pixels in a
+whole-frame run.</p>
+<div><table><thead><tr><th>#</th><th>Pass</th><th>Reads</th><th>Writes</th></tr></thead><tbody>
+<tr><td>1</td><td><code>DiffractionLuma</code></td><td>the RGB planes</td><td><code>Y</code>, <code>w</code>, clip penalty <code>Pc</code> (spec 3.4)</td></tr>
+<tr><td>2</td><td><code>DiffractionEnvelope</code></td><td><code>Y</code> (5 x 5)</td><td>lower and upper envelope (3.5)</td></tr>
+<tr><td>3</td><td><code>DiffractionLayers</code></td><td><code>Y</code>, envelopes (5 x 5 means)</td><td>dark <code>D</code> and bright <code>B</code> layer (3.6)</td></tr>
+<tr><td>4</td><td><code>DiffractionGaussRows</code> (<code>src 0</code>)</td><td><code>Y</code></td><td>the horizontal half of <code>G(Y)</code></td></tr>
+<tr><td>5</td><td><code>DiffractionGaussCols</code> (<code>src 0</code>)</td><td>that, <code>Y</code></td><td><code>Hp = Y - G(Y)</code> (3.7)</td></tr>
+<tr><td>6</td><td><code>DiffractionPsf</code></td><td><code>D</code>, <code>B</code>, <code>Y</code></td><td><code>F1 = K * D</code>, <code>F2 = K * B</code>, <code>eps = Y - (F1 + F2)</code></td></tr>
+<tr><td>7</td><td><code>DiffractionGaussRows</code> (<code>src 1</code>)</td><td><code>Z = F1 + F2</code></td><td>the horizontal half of <code>G(Z)</code></td></tr>
+<tr><td>8</td><td><code>DiffractionGaussCols</code> (<code>src 1</code>)</td><td>that, <code>Z</code></td><td><code>F3 = Z - G(Z)</code></td></tr>
+<tr><td>9</td><td><code>DiffractionMomentRows</code></td><td><code>w</code>, <code>F1</code>..<code>F3</code>, <code>eps</code>, <code>Pc</code> (9 along x)</td><td>the 11 row sums of the moments (3.8)</td></tr>
+<tr><td>10</td><td><code>DiffractionSolve</code></td><td>the row sums (9 along y)</td><td><code>uD</code>, <code>uB</code>, <code>uH</code>, <code>omega</code> (3.9)</td></tr>
+<tr><td>11</td><td><code>DiffractionOutput</code></td><td>the four coefficient planes (5 x 5), <code>Y</code>, <code>D</code>, <code>B</code>, <code>Hp</code>, the RGB planes</td><td>the core’s RGB (3.10 to 3.12)</td></tr>
+</tbody></table>
+</div>
+<p>The ten product planes of the moments are never stored: the row pass forms <code>(w u) v</code> at each tap.</p>
+<h2 id="precision-decisions"><a class="doc-anchor" href="#precision-decisions">§</a>Precision decisions</h2>
+<ul>
+<li><strong>Storage is <code>f32</code> whatever the device’s storage mode.</strong> The colour kernels keep image
+intermediates in <code>f16</code>, but the envelope estimate compares luma values for equality and order
+(spec 3.5) and the moments subtract nearly equal sums, so an <code>f16</code> plane would change counts and
+erase the signal. Every plane and the input and output pixels are <code>f32</code> buffers. (Spec 3.13
+keeps the planes <code>f32</code> as well; <code>f16</code> storage is not an option for this stage.)</li>
+<li><strong>Accumulation is <code>f32</code>.</strong> WGSL has no <code>f64</code>, so the envelopes, the 5 x 5 and 9 x 9
+means, the Gaussians, the PSF convolutions, the products and the solve run in <code>f32</code>, where the
+CPU port accumulates in <code>f64</code> and rounds once per stored plane. This is the “all-<code>f32</code>”
+implementation of spec 3.13 (which measured 1e-5 against the reference). The order of the sums
+is the CPU’s: windows along x first and the row sums along y second, PSF taps row by row,
+Gaussian taps from the left; the solve is the same Cramer solve on the cofactors with the same
+branches, written as ordinary <code>if</code>s.</li>
+<li><strong>The planner’s numbers are the CPU’s.</strong> The kernel taps are the plan’s <code>f32</code> taps; the Gaussian
+taps are computed here in <code>f64</code> with the CPU’s own expression (<code>exp(-i^2 / (2 sigma^2))</code>,
+normalised) and rounded to <code>f32</code>; <code>sigma0^2</code> is formed in <code>f64</code> and rounded; the clip threshold
+is <code>0.8 S</code> as <code>f32</code>. The luma weights, the gains and the strength reach the shader as <code>f32</code>.</li>
+<li><strong>Transcendentals.</strong> The shader uses none: the only <code>exp</code> is the Gaussian taps (host side), so
+there is no <code>exp2</code>/<code>log2</code> accuracy question.</li>
+<li><strong>The luma is exact.</strong> The one place where <code>f32</code> is not enough. The CPU forms <code>Y</code> in <code>f64</code> from
+the exact products <code>a_c S x_c</code> and rounds once; the envelope counts of spec 3.5 then compare
+neighbouring lumas for order and equality. The plain <code>f32</code> sum
+<code>a_R (S R) + a_G (S G) + a_B (S B)</code> is 1 to 2 ulp (0.004 DN at 30000 DN) off in a third of the
+pixels, and a count that flips moves a pixel’s envelope by up to 8 %: on a 2048 x 1365 frame
+that alone gave a worst error of 9.1e-5 (feeding the CPU port the <code>f32</code> luma and nothing else
+reproduced the GPU’s worst pixels to 0.5 %). <code>exact_luma</code> in the shader forms the sum as an
+exact expansion (Dekker’s product, Knuth’s sum, <code>f32</code> only) and returns the correctly rounded
+<code>f32</code> of the exact value, which is what the CPU’s <code>f64</code> sum rounds to except where the exact
+value lies within about 2^-24 ulp of a rounding boundary (a rate of order one pixel in 10^7):
+the luma plane has the CPU’s bits (<code>tests/gpu_diffraction.rs</code> counts 0 differences in 240000
+pixels; a review of the kernel counted 0 in a further 17.3 million random, 14-bit and balanced
+lumas) and the large frame drops to 4.8e-7. Two things are needed to make it work, and
+both were found by measurement: every rounded intermediate <strong>and every error term</strong> goes through
+<code>opaque</code> (an OR with the uniform <code>zero</code>, which the compiler cannot fold), because the optimiser
+otherwise fuses and cancels the error terms of the transformations, and <code>fma</code> is not used,
+because lavapipe lowers it to a multiply and an add (every error term came out 0). The
+transformations assume round-to-nearest <code>f32</code> and no re-association across the barrier.
+<strong>Fast-math (Metal).</strong> Metal’s compiler runs with fast-math by default, and the first version
+of the shader hid only the rounded results: the error sum <code>(a - ad) + (b - bb)</code> of the Knuth sum
+was re-associated into <code>(a + b) - (bb + ad)</code>, which is 0, and the luma came out as the plain
+<code>f32</code> sum (30304 of 60000 lumas off the CPU’s on the Apple runners, 0 on lavapipe). The same
+sequence compiled with clang <code>-O2 -ffast-math</code> on Linux (the optimised IR shows the rewrite)
+differed from the <code>f64</code> luma in 54 % of 2 million random pixels; with every term hidden, in
+none, also under <code>-O3 -ffp-contract=fast</code>. The Dekker product needs no more than that: its
+partial products are exact in <code>f32</code> (12-bit halves), so a contraction into fused multiply-adds
+cannot change a bit. A driver that still re-associates would leave the luma 1 to 2 ulp off and
+the parity at the 1e-4 level of the plain sum, which <code>the_luma_plane_has_the_cpu_bits</code> reports.</li>
+<li><strong>A noise-free smooth ramp has no stable answer.</strong> Every window is evenly spread, so the
+envelopes collapse to <code>lower = upper = mid</code>, <code>Y</code> sits within a rounding of both layer thresholds
+(<code>Lm</code>, <code>Hm</code>) and the dark/bright split is decided by rounding. The CPU port itself moves by up
+to 3.5e-3 when such an input changes by 0.6 ulp, so no port can match it there; real frames
+carry sensor noise (<code>sigma0</code> is at least 1 DN) and the tests use scenes with noise.</li>
+<li><strong>Strength and the output.</strong> The CPU keeps <code>L</code> and <code>L_s</code> in <code>f64</code>; the shader forms the correction
+<code>delta = (D uD + B uB + Hp uH) / omega</code> directly and <code>L_s = Y + strength * delta</code> (the same value
+without the <code>Y + delta - Y</code> round trip). When <code>L_s == Y</code> (a gated pixel, <code>strength</code> 0, a flat
+field) the shader writes <code>in * 1 + 0</code> without dividing, so those are exact identities whatever
+the accuracy of the driver’s divide.</li>
+<li><strong>Range.</strong> The cofactors multiply three moments, each at most <code>w F^2</code>, and the clip penalty
+<code>(w e) e</code> squares an excess. Overflow in these is no safe thing to rely on (Metal’s fast-math
+compiler may assume there are no infinities), so the luma pass bounds every <strong>finite</strong> input
+sample to <code>+-1e6 DN / (S * max(sum |a_c|, 1))</code>, about 15 times white: with <code>w &lt;= 1</code> every moment
+stays below 1e12 and the determinant below 4e36, the <code>f32</code> maximum being 3.4e38, whatever order
+the compiler evaluates the products in. A frame within the bound (R7 never produces more than a
+few times white; the tests go to 4) is untouched; a sample beyond it acts like the bound for the
+stage’s decisions while the output pass still scales the sample itself, so a 1e30 in one pixel
+gives a finite image (the CPU’s <code>f64</code> solves it exactly). NaN and infinities are not bounded:
+they propagate, as the specification says (no further than the halo, tested). A degenerate
+solve (a non-finite coefficient) leaves the pixel alone, as on the CPU.</li>
+</ul>
+<h2 id="parity-with-the-cpu-reference"><a class="doc-anchor" href="#parity-with-the-cpu-reference">§</a>Parity with the CPU reference</h2>
+<p><code>tests/gpu_diffraction.rs</code> asserts the maximum absolute difference in normalised units on the
+lavapipe software adapter (Mesa 25.2, LLVM 20.1): 8.9e-7 on the 13 image vectors (their own
+tolerance is 2e-5), 5.1e-6 on random frames of 11 optics (R 2 to 6, <code>r_G</code> 1 to 6, halos 13 to 24)
+and six scene kinds with noise, 3.6e-6 for the other strengths, scales, gates, luma weights and
+gains, 4.3e-6 for values from -0.05 to 4 with strength 3, 9.2e-7 for sizes 1 x 1 to 7 x 7, and
+4.8e-7 on a 2048 x 1365 frame through 512 px tiles (nothing above 1e-6 in 8.4 million samples).
+Tiles with the plan’s exact halo equal the whole-frame run bit for bit, and two runs are
+bit-identical in every storage mode. <a href="struct.PreparedDiffraction.html#method.run_traced" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::run_traced"><code>PreparedDiffraction::run_traced</code></a> returns the
+intermediate planes (<a href="struct.DiffractionTrace.html" title="struct ym_gpu::kernels::diffraction::DiffractionTrace"><code>DiffractionTrace</code></a>) for diagnosing a difference.</p>
+<h2 id="memory"><a class="doc-anchor" href="#memory">§</a>Memory</h2>
+<p>For a compute rectangle of <code>n</code> pixels: 3 input planes, 10 planes of <code>Y, w, Pc, D, B, Hp, F1, F2, F3, eps</code>, 11 scratch planes (envelopes, then the Gaussian row, then the 11 moment row sums), 4
+coefficient planes and the core’s 3 output planes, all <code>f32</code>: <a href="constant.BYTES_PER_PIXEL.html" title="constant ym_gpu::kernels::diffraction::BYTES_PER_PIXEL"><code>BYTES_PER_PIXEL</code></a> = 124 bytes per
+pixel. The 11-plane scratch is one storage binding, so it must fit the device’s
+<code>max_storage_buffer_binding_size</code> (128 MiB by default: 3 million pixels); use
+<a href="struct.PreparedDiffraction.html#method.recommended_tile_px" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::recommended_tile_px"><code>PreparedDiffraction::recommended_tile_px</code></a> and <a href="struct.PreparedDiffraction.html#method.run_tiled" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::run_tiled"><code>PreparedDiffraction::run_tiled</code></a> for frames.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.DiffractionTrace.html" title="struct ym_gpu::kernels::diffraction::DiffractionTrace">Diffraction<wbr>Trace</a></dt><dd>Intermediate planes of a run over a whole compute rectangle, read back for diagnostics (see
+<a href="struct.PreparedDiffraction.html#method.run_traced" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::run_traced"><code>PreparedDiffraction::run_traced</code></a>). Every plane is row-major <code>width x height</code>, <code>f32</code>, in the
+units of the stage (luma in DN on the 65535 scale).</dd><dt><a class="struct" href="struct.PreparedDiffraction.html" title="struct ym_gpu::kernels::diffraction::PreparedDiffraction">Prepared<wbr>Diffraction</a></dt><dd>A diffraction deconvolution plan uploaded to the GPU: immutable, reusable for any number of tiles
+and images with the same plan.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.BYTES_PER_PIXEL.html" title="constant ym_gpu::kernels::diffraction::BYTES_PER_PIXEL">BYTES_<wbr>PER_<wbr>PIXEL</a></dt><dd>Device bytes one pixel of a compute rectangle needs: the input (3 planes), <code>base</code> (10), <code>work</code>
+(11), <code>coef</code> (4) and the core’s output (3, at most the rectangle), all <code>f32</code>. Pass it to
+<a href="../../tiles/fn.tile_size_for_budget.html" title="fn ym_gpu::tiles::tile_size_for_budget"><code>crate::tiles::tile_size_for_budget</code></a> when choosing a tile size
+(<a href="struct.PreparedDiffraction.html#method.recommended_tile_px" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::recommended_tile_px"><code>PreparedDiffraction::recommended_tile_px</code></a> does).</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.encode_sharpen.html" title="fn ym_gpu::kernels::diffraction::encode_sharpen">encode_<wbr>sharpen</a></dt><dd>Records the diffraction deconvolution of a device image (device in, device out); see
+<a href="struct.PreparedDiffraction.html#method.encode" title="method ym_gpu::kernels::diffraction::PreparedDiffraction::encode"><code>PreparedDiffraction::encode</code></a>.</dd></dl></section></div></main></body></html>

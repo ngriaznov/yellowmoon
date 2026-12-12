@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MS_BLOCK_MEDIAN_LIMIT_DN"],"enum":["Variant","Verify"],"fn":["arw_name","build_arw","incompatibility","run","verify_round_trip"],"struct":["Checked","Report","SynthOptions","Written"]};

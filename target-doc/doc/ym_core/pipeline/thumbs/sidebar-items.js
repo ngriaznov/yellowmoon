@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHROMA_SCATTER_MAX_POINTS","CHROMA_SCATTER_STEP","HISTOGRAM_BINS","NODE_THUMBNAIL_PX"],"enum":["SnapshotError"],"fn":["encode_png_rgb8","settings_ending_at","thumbnail_size"],"struct":["AdvisorPictures","ChromaScatter","HistogramData","NodeThumbnail","PhotoThumbnails"]};

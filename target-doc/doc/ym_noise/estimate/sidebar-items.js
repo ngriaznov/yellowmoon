@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BIN_COUNT"],"enum":["Confidence","EstimateError","PointKind"],"fn":["estimate","estimate_timed"],"mod":["bins","clip","filtered","fit","measure","pca","pool","refine","rownoise","source","stats","tiles"],"struct":["BinPoint","Diagnostics","EstimateInput","EstimatorConfig","NoiseEstimate","StageTimes"]};

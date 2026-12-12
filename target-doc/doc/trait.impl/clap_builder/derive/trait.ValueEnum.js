@@ -1,0 +1,9 @@
+(function() {
+    const implementors = Object.fromEntries([["golden",[["impl ValueEnum for <a class=\"enum\" href=\"golden/manifest/enum.SetChoice.html\" title=\"enum golden::manifest::SetChoice\">SetChoice</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"golden/runner/enum.Metric.html\" title=\"enum golden::runner::Metric\">Metric</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"golden/runner/enum.Reference.html\" title=\"enum golden::runner::Reference\">Reference</a>",0]]],["ym",[["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.AppleAutoArg.html\" title=\"enum ym::cli::AppleAutoArg\">AppleAutoArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.AutoProviderArg.html\" title=\"enum ym::cli::AutoProviderArg\">AutoProviderArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.ColorSpaceArg.html\" title=\"enum ym::cli::ColorSpaceArg\">ColorSpaceArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.CompressionArg.html\" title=\"enum ym::cli::CompressionArg\">CompressionArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.FormatArg.html\" title=\"enum ym::cli::FormatArg\">FormatArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.InputArg.html\" title=\"enum ym::cli::InputArg\">InputArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.LensArg.html\" title=\"enum ym::cli::LensArg\">LensArg</a>",0],["impl ValueEnum for <a class=\"enum\" href=\"ym/cli/enum.LightArg.html\" title=\"enum ym::cli::LightArg\">LightArg</a>",0]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":59,"fragment_lengths":[430,1067]}

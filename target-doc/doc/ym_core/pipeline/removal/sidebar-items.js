@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["TEST_REMOVAL_ENV"],"enum":["CantBeMade","RemovalPhase"],"mod":["fill"],"struct":["RemovalAnalyser"]};

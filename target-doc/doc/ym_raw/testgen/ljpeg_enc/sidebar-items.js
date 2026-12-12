@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["HuffmanChoice"],"fn":["encode"],"struct":["EncodeParams"]};

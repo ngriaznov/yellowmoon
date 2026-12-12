@@ -1,0 +1,878 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-gpu/src/cpu/lens.rs`."><title>lens.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_gpu/cpu/</div>lens.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! R9 lens geometry: distortion (0x7037) and lateral chromatic aberration (0x7035) displacement maps (`docs/05-raw-processing.md` section R9).
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! Sony stores up to 16 signed 16-bit knots per tag. Knot `i` of `n` sits at the normalised radius
+<a href=#4 id=4 data-nosnippet>4</a>//! `(i + 0.5) / (n - 1)`, where `r = 1` is the half-diagonal of the active area, and the factors
+<a href=#5 id=5 data-nosnippet>5</a>//! are read by linear interpolation (held at the end values), exactly as darktable 4.6.1 does
+<a href=#6 id=6 data-nosnippet>6</a>//! (`tools/lens/` measures that against `darktable-cli`, see [`LinearKnots`]):
+<a href=#7 id=7 data-nosnippet>7</a>//!
+<a href=#8 id=8 data-nosnippet>8</a>//! * **Distortion** (0x7037): `F_i = d_i * 2^-14 + 1`. The output pixel at radius `r` is taken from
+<a href=#9 id=9 data-nosnippet>9</a>//!   the source at radius `r_s = r * F(r)`.
+<a href=#10 id=10 data-nosnippet>10</a>//! * **Lateral CA** (0x7035): 2n values, red first then blue. `K_c,i = ca_i * 2^-21 + 1`. Red and
+<a href=#11 id=11 data-nosnippet>11</a>//!   blue sample at `r_s * K_c(r)`, green at `r_s`. `K_c` is a function of the output radius `r`.
+<a href=#12 id=12 data-nosnippet>12</a>//!
+<a href=#13 id=13 data-nosnippet>13</a>//! Coordinates: continuous, pixel `i` covers `[i, i + 1)` and its centre is `i + 0.5`; the centre of
+<a href=#14 id=14 data-nosnippet>14</a>//! the frame is `(width / 2, height / 2)`; `r` is the distance from it over half the diagonal of
+<a href=#15 id=15 data-nosnippet>15</a>//! the *source* frame. A source position `s` is *valid* when it lies inside the hull of the pixel
+<a href=#16 id=16 data-nosnippet>16</a>//! centres, `0.5 &lt;= s &lt;= size - 0.5` (taps beyond the edge replicate the edge pixel).
+<a href=#17 id=17 data-nosnippet>17</a>//!
+<a href=#18 id=18 data-nosnippet>18</a>//! The output of the stage is cropped to the largest centred rectangle of valid pixels with the
+<a href=#19 id=19 data-nosnippet>19</a>//! source's aspect ratio ([`LensGeometry::auto_crop`]); output coordinates in this module are those
+<a href=#20 id=20 data-nosnippet>20</a>//! of the cropped image, origin at the crop's top-left. (darktable instead zooms the corrected
+<a href=#21 id=21 data-nosnippet>21</a>//! image up by the largest factor in its table so that it fills the frame; `tools/lens/` fits that
+<a href=#22 id=22 data-nosnippet>22</a>//! zoom out before comparing.)
+<a href=#23 id=23 data-nosnippet>23</a>//!
+<a href=#24 id=24 data-nosnippet>24</a>//! **The CA can be corrected on the mosaic instead of in the R9 resample**
+<a href=#25 id=25 data-nosnippet>25</a>//! ([`LensGeometry::with_ca_on_mosaic`], [`correct_mosaic_ca`], stage R5b of the chain). The render
+<a href=#26 id=26 data-nosnippet>26</a>//! does: a green-guided demosaic pulls red and blue towards green, about half of a real lens's CA
+<a href=#27 id=27 data-nosnippet>27</a>//! is gone after it, and the full table then over-corrects what is left (`docs/05` section R9,
+<a href=#28 id=28 data-nosnippet>28</a>//! "Real files"). The reading of the tables below is unchanged by that.
+<a href=#29 id=29 data-nosnippet>29</a>//!
+<a href=#30 id=30 data-nosnippet>30</a>//! The factors come from public reverse-engineering, not a Sony document, and were checked
+<a href=#31 id=31 data-nosnippet>31</a>//! against real files (`docs/05` sections R3 and R9, `tools/lens/real_eval.py`): the sign and the
+<a href=#32 id=32 data-nosnippet>32</a>//! knot radii of the CA tag agree with the lateral CA measured in the raw data of seven bodies
+<a href=#33 id=33 data-nosnippet>33</a>//! (the measured amplitude is 0.27 to 1.21 of the table's, depending on body and colour; the
+<a href=#34 id=34 data-nosnippet>34</a>//! estimator reads low, see `docs/05`), the distortion tag with the camera's own corrected JPEGs
+<a href=#35 id=35 data-nosnippet>35</a>//! (amplitude 0.998 and 1.03), and the vignetting tag with the brightness profile of sky bands on
+<a href=#36 id=36 data-nosnippet>36</a>//! three bodies.
+<a href=#37 id=37 data-nosnippet>37</a>
+<a href=#38 id=38 data-nosnippet>38</a></span><span class="kw">use </span>rayon::prelude::<span class="kw-2">*</span>;
+<a href=#39 id=39 data-nosnippet>39</a>
+<a href=#40 id=40 data-nosnippet>40</a><span class="kw">use </span><span class="kw">super</span>::demosaic::{CaCurveError, CaCurves, RadialCurve};
+<a href=#41 id=41 data-nosnippet>41</a><span class="kw">use </span><span class="kw">super</span>::resample::sample_catmull_rom;
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">use </span><span class="kw">super</span>::spline::LinearKnots;
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">use super</span>::{CfaColor, CpuError, Mosaic, Placement, Rect};
+<a href=#44 id=44 data-nosnippet>44</a>
+<a href=#45 id=45 data-nosnippet>45</a><span class="doccomment">/// Spacing in pixels of output radius between the knots of the curves
+<a href=#46 id=46 data-nosnippet>46</a>/// [`LensGeometry::ca_curves`] samples (`docs/algorithms/01-adaptive-ratio-demosaic.md`
+<a href=#47 id=47 data-nosnippet>47</a>/// section 3.6).
+<a href=#48 id=48 data-nosnippet>48</a></span><span class="kw">pub const </span>CA_CURVE_STEP_PX: f64 = <span class="number">8.0</span>;
+<a href=#49 id=49 data-nosnippet>49</a>
+<a href=#50 id=50 data-nosnippet>50</a><span class="doccomment">/// The raw knots of the three Sony lens tags. An empty vector means the tag is absent.
+<a href=#51 id=51 data-nosnippet>51</a></span><span class="attr">#[derive(Clone, Debug, Default, PartialEq, Eq)]
+<a href=#52 id=52 data-nosnippet>52</a></span><span class="kw">pub struct </span>LensTags {
+<a href=#53 id=53 data-nosnippet>53</a>    <span class="doccomment">/// Tag 0x7032, vignetting knots.
+<a href=#54 id=54 data-nosnippet>54</a>    </span><span class="kw">pub </span>vignetting: Vec&lt;i16&gt;,
+<a href=#55 id=55 data-nosnippet>55</a>    <span class="doccomment">/// Tag 0x7035, chromatic aberration: `2n` values, `n` for red then `n` for blue.
+<a href=#56 id=56 data-nosnippet>56</a>    </span><span class="kw">pub </span>ca: Vec&lt;i16&gt;,
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="doccomment">/// Tag 0x7037, distortion knots.
+<a href=#58 id=58 data-nosnippet>58</a>    </span><span class="kw">pub </span>distortion: Vec&lt;i16&gt;,
+<a href=#59 id=59 data-nosnippet>59</a>}
+<a href=#60 id=60 data-nosnippet>60</a>
+<a href=#61 id=61 data-nosnippet>61</a><span class="kw">impl </span>LensTags {
+<a href=#62 id=62 data-nosnippet>62</a>    <span class="doccomment">/// Builds the tags from the three tables exactly as the file stores them: the count first, then
+<a href=#63 id=63 data-nosnippet>63</a>    /// the knots (`ym_raw::LensTable::raw`). Tags 0x7032 and 0x7037 start with `n`, the number of
+<a href=#64 id=64 data-nosnippet>64</a>    /// knots; tag 0x7035 starts with `2n` (red knots, then blue). Values beyond the stated count are
+<a href=#65 id=65 data-nosnippet>65</a>    /// ignored. A missing tag (`None`) gives an empty vector; a table that is empty, shorter than its
+<a href=#66 id=66 data-nosnippet>66</a>    /// count, has an odd CA count or fewer than two knots per curve is an error (darktable, which
+<a href=#67 id=67 data-nosnippet>67</a>    /// reads the same tags, silently drops all three corrections in that case).
+<a href=#68 id=68 data-nosnippet>68</a>    </span><span class="kw">pub fn </span>from_stored(
+<a href=#69 id=69 data-nosnippet>69</a>        vignetting: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[i16]&gt;,
+<a href=#70 id=70 data-nosnippet>70</a>        ca: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[i16]&gt;,
+<a href=#71 id=71 data-nosnippet>71</a>        distortion: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[i16]&gt;,
+<a href=#72 id=72 data-nosnippet>72</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;LensTags, CpuError&gt; {
+<a href=#73 id=73 data-nosnippet>73</a>        <span class="prelude-val">Ok</span>(LensTags {
+<a href=#74 id=74 data-nosnippet>74</a>            vignetting: stored_knots(<span class="string">"0x7032 vignetting"</span>, vignetting, <span class="number">1</span>)<span class="question-mark">?</span>,
+<a href=#75 id=75 data-nosnippet>75</a>            ca: stored_knots(<span class="string">"0x7035 chromatic aberration"</span>, ca, <span class="number">2</span>)<span class="question-mark">?</span>,
+<a href=#76 id=76 data-nosnippet>76</a>            distortion: stored_knots(<span class="string">"0x7037 distortion"</span>, distortion, <span class="number">1</span>)<span class="question-mark">?</span>,
+<a href=#77 id=77 data-nosnippet>77</a>        })
+<a href=#78 id=78 data-nosnippet>78</a>    }
+<a href=#79 id=79 data-nosnippet>79</a>}
+<a href=#80 id=80 data-nosnippet>80</a>
+<a href=#81 id=81 data-nosnippet>81</a><span class="doccomment">/// The knots of one stored table whose count is `curves` times the number of knots per curve.
+<a href=#82 id=82 data-nosnippet>82</a></span><span class="kw">fn </span>stored_knots(
+<a href=#83 id=83 data-nosnippet>83</a>    tag: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#84 id=84 data-nosnippet>84</a>    stored: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[i16]&gt;,
+<a href=#85 id=85 data-nosnippet>85</a>    curves: usize,
+<a href=#86 id=86 data-nosnippet>86</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;i16&gt;, CpuError&gt; {
+<a href=#87 id=87 data-nosnippet>87</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(stored) = stored <span class="kw">else </span>{
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(Vec::new());
+<a href=#89 id=89 data-nosnippet>89</a>    };
+<a href=#90 id=90 data-nosnippet>90</a>    <span class="kw">let </span>count = usize::try_from(stored.first().copied().unwrap_or(-<span class="number">1</span>))
+<a href=#91 id=91 data-nosnippet>91</a>        .map_err(|<span class="kw">_</span>| CpuError::Mismatch(<span class="macro">format!</span>(<span class="string">"lens tag {tag} has no valid count"</span>)))<span class="question-mark">?</span>;
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="kw">if </span>count % curves != <span class="number">0 </span>|| stored.len() &lt; <span class="number">1 </span>+ count {
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CpuError::Mismatch(<span class="macro">format!</span>(
+<a href=#94 id=94 data-nosnippet>94</a>            <span class="string">"lens tag {tag}: count {count} does not fit the {} stored values"</span>,
+<a href=#95 id=95 data-nosnippet>95</a>            stored.len()
+<a href=#96 id=96 data-nosnippet>96</a>        )));
+<a href=#97 id=97 data-nosnippet>97</a>    }
+<a href=#98 id=98 data-nosnippet>98</a>    <span class="kw">if </span>count / curves &lt; <span class="number">2 </span>{
+<a href=#99 id=99 data-nosnippet>99</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CpuError::TooFewKnots {
+<a href=#100 id=100 data-nosnippet>100</a>            tag,
+<a href=#101 id=101 data-nosnippet>101</a>            got: count / curves,
+<a href=#102 id=102 data-nosnippet>102</a>            min: <span class="number">2</span>,
+<a href=#103 id=103 data-nosnippet>103</a>        });
+<a href=#104 id=104 data-nosnippet>104</a>    }
+<a href=#105 id=105 data-nosnippet>105</a>    <span class="prelude-val">Ok</span>(stored[<span class="number">1</span>..=count].to_vec())
+<a href=#106 id=106 data-nosnippet>106</a>}
+<a href=#107 id=107 data-nosnippet>107</a>
+<a href=#108 id=108 data-nosnippet>108</a><span class="doccomment">/// The two RAW-tab switches that affect the lens stages (`decode.lens_corrections`,
+<a href=#109 id=109 data-nosnippet>109</a>/// `decode.chromatic_aberration`).
+<a href=#110 id=110 data-nosnippet>110</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+<a href=#111 id=111 data-nosnippet>111</a></span><span class="kw">pub struct </span>LensSwitches {
+<a href=#112 id=112 data-nosnippet>112</a>    <span class="doccomment">/// Distortion and vignetting.
+<a href=#113 id=113 data-nosnippet>113</a>    </span><span class="kw">pub </span>lens_corrections: bool,
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="doccomment">/// Lateral chromatic aberration only.
+<a href=#115 id=115 data-nosnippet>115</a>    </span><span class="kw">pub </span>chromatic_aberration: bool,
+<a href=#116 id=116 data-nosnippet>116</a>}
+<a href=#117 id=117 data-nosnippet>117</a>
+<a href=#118 id=118 data-nosnippet>118</a><span class="kw">impl </span>Default <span class="kw">for </span>LensSwitches {
+<a href=#119 id=119 data-nosnippet>119</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#120 id=120 data-nosnippet>120</a>        LensSwitches {
+<a href=#121 id=121 data-nosnippet>121</a>            lens_corrections: <span class="bool-val">true</span>,
+<a href=#122 id=122 data-nosnippet>122</a>            chromatic_aberration: <span class="bool-val">true</span>,
+<a href=#123 id=123 data-nosnippet>123</a>        }
+<a href=#124 id=124 data-nosnippet>124</a>    }
+<a href=#125 id=125 data-nosnippet>125</a>}
+<a href=#126 id=126 data-nosnippet>126</a>
+<a href=#127 id=127 data-nosnippet>127</a><span class="doccomment">/// The distortion factor `F_i` of one raw knot.
+<a href=#128 id=128 data-nosnippet>128</a></span><span class="kw">pub fn </span>distortion_factor(d: i16) -&gt; f64 {
+<a href=#129 id=129 data-nosnippet>129</a>    f64::from(d) * <span class="number">2f64</span>.powi(-<span class="number">14</span>) + <span class="number">1.0
+<a href=#130 id=130 data-nosnippet>130</a></span>}
+<a href=#131 id=131 data-nosnippet>131</a>
+<a href=#132 id=132 data-nosnippet>132</a><span class="doccomment">/// The CA factor `K_i` of one raw knot.
+<a href=#133 id=133 data-nosnippet>133</a></span><span class="kw">pub fn </span>ca_factor(c: i16) -&gt; f64 {
+<a href=#134 id=134 data-nosnippet>134</a>    f64::from(c) * <span class="number">2f64</span>.powi(-<span class="number">21</span>) + <span class="number">1.0
+<a href=#135 id=135 data-nosnippet>135</a></span>}
+<a href=#136 id=136 data-nosnippet>136</a>
+<a href=#137 id=137 data-nosnippet>137</a><span class="doccomment">/// The geometry of R9 for one frame: distortion, CA and the crop.
+<a href=#138 id=138 data-nosnippet>138</a></span><span class="attr">#[derive(Clone, Debug)]
+<a href=#139 id=139 data-nosnippet>139</a></span><span class="kw">pub struct </span>LensGeometry {
+<a href=#140 id=140 data-nosnippet>140</a>    frame_w: usize,
+<a href=#141 id=141 data-nosnippet>141</a>    frame_h: usize,
+<a href=#142 id=142 data-nosnippet>142</a>    distortion: <span class="prelude-ty">Option</span>&lt;LinearKnots&gt;,
+<a href=#143 id=143 data-nosnippet>143</a>    ca_red: <span class="prelude-ty">Option</span>&lt;LinearKnots&gt;,
+<a href=#144 id=144 data-nosnippet>144</a>    ca_blue: <span class="prelude-ty">Option</span>&lt;LinearKnots&gt;,
+<a href=#145 id=145 data-nosnippet>145</a>    <span class="doccomment">/// Whether the R9 resample applies the CA (the default) or the chain has already applied it to
+<a href=#146 id=146 data-nosnippet>146</a>    /// the mosaic ([`LensGeometry::with_ca_on_mosaic`], [`correct_mosaic_ca`]).
+<a href=#147 id=147 data-nosnippet>147</a>    </span>ca_in_r9: bool,
+<a href=#148 id=148 data-nosnippet>148</a>    crop: Rect,
+<a href=#149 id=149 data-nosnippet>149</a>}
+<a href=#150 id=150 data-nosnippet>150</a>
+<a href=#151 id=151 data-nosnippet>151</a><span class="kw">impl </span>LensGeometry {
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="doccomment">/// Builds the maps for a `frame_w x frame_h` source from the tags and switches. The crop is the
+<a href=#153 id=153 data-nosnippet>153</a>    /// whole frame; call [`with_auto_crop`](Self::with_auto_crop) for the R9 crop.
+<a href=#154 id=154 data-nosnippet>154</a>    ///
+<a href=#155 id=155 data-nosnippet>155</a>    /// `lens_corrections = false` ignores the distortion tag; `chromatic_aberration = false`
+<a href=#156 id=156 data-nosnippet>156</a>    /// ignores the CA tag. A CA tag with an odd number of values is rejected.
+<a href=#157 id=157 data-nosnippet>157</a>    </span><span class="kw">pub fn </span>new(
+<a href=#158 id=158 data-nosnippet>158</a>        frame_w: usize,
+<a href=#159 id=159 data-nosnippet>159</a>        frame_h: usize,
+<a href=#160 id=160 data-nosnippet>160</a>        tags: <span class="kw-2">&amp;</span>LensTags,
+<a href=#161 id=161 data-nosnippet>161</a>        switches: LensSwitches,
+<a href=#162 id=162 data-nosnippet>162</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;LensGeometry, CpuError&gt; {
+<a href=#163 id=163 data-nosnippet>163</a>        <span class="kw">let </span>distortion = <span class="kw">if </span>switches.lens_corrections &amp;&amp; !tags.distortion.is_empty() {
+<a href=#164 id=164 data-nosnippet>164</a>            <span class="kw">if </span>tags.distortion.len() &lt; <span class="number">2 </span>{
+<a href=#165 id=165 data-nosnippet>165</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CpuError::TooFewKnots {
+<a href=#166 id=166 data-nosnippet>166</a>                    tag: <span class="string">"0x7037 distortion"</span>,
+<a href=#167 id=167 data-nosnippet>167</a>                    got: tags.distortion.len(),
+<a href=#168 id=168 data-nosnippet>168</a>                    min: <span class="number">2</span>,
+<a href=#169 id=169 data-nosnippet>169</a>                });
+<a href=#170 id=170 data-nosnippet>170</a>            }
+<a href=#171 id=171 data-nosnippet>171</a>            <span class="kw">let </span>ys: Vec&lt;f64&gt; = tags
+<a href=#172 id=172 data-nosnippet>172</a>                .distortion
+<a href=#173 id=173 data-nosnippet>173</a>                .iter()
+<a href=#174 id=174 data-nosnippet>174</a>                .map(|<span class="kw-2">&amp;</span>d| distortion_factor(d))
+<a href=#175 id=175 data-nosnippet>175</a>                .collect();
+<a href=#176 id=176 data-nosnippet>176</a>            <span class="prelude-val">Some</span>(LinearKnots::sony(<span class="kw-2">&amp;</span>ys)<span class="question-mark">?</span>)
+<a href=#177 id=177 data-nosnippet>177</a>        } <span class="kw">else </span>{
+<a href=#178 id=178 data-nosnippet>178</a>            <span class="prelude-val">None
+<a href=#179 id=179 data-nosnippet>179</a>        </span>};
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>ca_red, <span class="kw-2">mut </span>ca_blue) = (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>);
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">if </span>switches.chromatic_aberration &amp;&amp; !tags.ca.is_empty() {
+<a href=#182 id=182 data-nosnippet>182</a>            <span class="kw">if </span>!tags.ca.len().is_multiple_of(<span class="number">2</span>) || tags.ca.len() &lt; <span class="number">4 </span>{
+<a href=#183 id=183 data-nosnippet>183</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CpuError::TooFewKnots {
+<a href=#184 id=184 data-nosnippet>184</a>                    tag: <span class="string">"0x7035 chromatic aberration (2n values, n &gt;= 2)"</span>,
+<a href=#185 id=185 data-nosnippet>185</a>                    got: tags.ca.len(),
+<a href=#186 id=186 data-nosnippet>186</a>                    min: <span class="number">4</span>,
+<a href=#187 id=187 data-nosnippet>187</a>                });
+<a href=#188 id=188 data-nosnippet>188</a>            }
+<a href=#189 id=189 data-nosnippet>189</a>            <span class="kw">let </span>n = tags.ca.len() / <span class="number">2</span>;
+<a href=#190 id=190 data-nosnippet>190</a>            <span class="kw">let </span>red: Vec&lt;f64&gt; = tags.ca[..n].iter().map(|<span class="kw-2">&amp;</span>c| ca_factor(c)).collect();
+<a href=#191 id=191 data-nosnippet>191</a>            <span class="kw">let </span>blue: Vec&lt;f64&gt; = tags.ca[n..].iter().map(|<span class="kw-2">&amp;</span>c| ca_factor(c)).collect();
+<a href=#192 id=192 data-nosnippet>192</a>            ca_red = <span class="prelude-val">Some</span>(LinearKnots::sony(<span class="kw-2">&amp;</span>red)<span class="question-mark">?</span>);
+<a href=#193 id=193 data-nosnippet>193</a>            ca_blue = <span class="prelude-val">Some</span>(LinearKnots::sony(<span class="kw-2">&amp;</span>blue)<span class="question-mark">?</span>);
+<a href=#194 id=194 data-nosnippet>194</a>        }
+<a href=#195 id=195 data-nosnippet>195</a>        <span class="prelude-val">Ok</span>(LensGeometry {
+<a href=#196 id=196 data-nosnippet>196</a>            frame_w,
+<a href=#197 id=197 data-nosnippet>197</a>            frame_h,
+<a href=#198 id=198 data-nosnippet>198</a>            distortion,
+<a href=#199 id=199 data-nosnippet>199</a>            ca_red,
+<a href=#200 id=200 data-nosnippet>200</a>            ca_blue,
+<a href=#201 id=201 data-nosnippet>201</a>            ca_in_r9: <span class="bool-val">true</span>,
+<a href=#202 id=202 data-nosnippet>202</a>            crop: Rect::whole(frame_w, frame_h),
+<a href=#203 id=203 data-nosnippet>203</a>        })
+<a href=#204 id=204 data-nosnippet>204</a>    }
+<a href=#205 id=205 data-nosnippet>205</a>
+<a href=#206 id=206 data-nosnippet>206</a>    <span class="doccomment">/// A geometry with no correction at all (identity map, whole-frame crop).
+<a href=#207 id=207 data-nosnippet>207</a>    </span><span class="kw">pub fn </span>identity(frame_w: usize, frame_h: usize) -&gt; LensGeometry {
+<a href=#208 id=208 data-nosnippet>208</a>        LensGeometry {
+<a href=#209 id=209 data-nosnippet>209</a>            frame_w,
+<a href=#210 id=210 data-nosnippet>210</a>            frame_h,
+<a href=#211 id=211 data-nosnippet>211</a>            distortion: <span class="prelude-val">None</span>,
+<a href=#212 id=212 data-nosnippet>212</a>            ca_red: <span class="prelude-val">None</span>,
+<a href=#213 id=213 data-nosnippet>213</a>            ca_blue: <span class="prelude-val">None</span>,
+<a href=#214 id=214 data-nosnippet>214</a>            ca_in_r9: <span class="bool-val">true</span>,
+<a href=#215 id=215 data-nosnippet>215</a>            crop: Rect::whole(frame_w, frame_h),
+<a href=#216 id=216 data-nosnippet>216</a>        }
+<a href=#217 id=217 data-nosnippet>217</a>    }
+<a href=#218 id=218 data-nosnippet>218</a>
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="doccomment">/// Whether the R9 resample of this geometry moves any pixel. With the CA moved to the mosaic
+<a href=#220 id=220 data-nosnippet>220</a>    /// ([`with_ca_on_mosaic`](Self::with_ca_on_mosaic)) only the distortion counts.
+<a href=#221 id=221 data-nosnippet>221</a>    </span><span class="kw">pub fn </span>is_identity(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#222 id=222 data-nosnippet>222</a>        <span class="self">self</span>.distortion.is_none() &amp;&amp; (<span class="self">self</span>.ca_red.is_none() || !<span class="self">self</span>.ca_in_r9)
+<a href=#223 id=223 data-nosnippet>223</a>    }
+<a href=#224 id=224 data-nosnippet>224</a>
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="doccomment">/// Moves the lateral CA out of the R9 resample: the chain corrects it on the mosaic before the
+<a href=#226 id=226 data-nosnippet>226</a>    /// demosaic ([`correct_mosaic_ca`]) and R9 then moves the three colours by the distortion
+<a href=#227 id=227 data-nosnippet>227</a>    /// alone. Call it *after* [`with_auto_crop`](Self::with_auto_crop) so that the crop still
+<a href=#228 id=228 data-nosnippet>228</a>    /// leaves out the output pixels whose red or blue source lies outside the frame (the crop and
+<a href=#229 id=229 data-nosnippet>229</a>    /// the size of the output do not change). Has no effect on a geometry without usable CA
+<a href=#230 id=230 data-nosnippet>230</a>    /// ([`ca_curves`](Self::ca_curves) is not `Ok(Some(_))`): the CA then stays where it is.
+<a href=#231 id=231 data-nosnippet>231</a>    ///
+<a href=#232 id=232 data-nosnippet>232</a>    /// Why: a green-guided demosaic pulls red and blue towards green, so about half of a lens's CA
+<a href=#233 id=233 data-nosnippet>233</a>    /// is gone by the time R9 runs and the full table then over-corrects it (`docs/05` section R9,
+<a href=#234 id=234 data-nosnippet>234</a>    /// "Real files"). On the mosaic the red and blue photosites are still where the lens put them.
+<a href=#235 id=235 data-nosnippet>235</a>    </span><span class="kw">pub fn </span>with_ca_on_mosaic(<span class="kw-2">mut </span><span class="self">self</span>) -&gt; LensGeometry {
+<a href=#236 id=236 data-nosnippet>236</a>        <span class="kw">if </span><span class="macro">matches!</span>(<span class="self">self</span>.ca_curves(), <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">_</span>))) {
+<a href=#237 id=237 data-nosnippet>237</a>            <span class="self">self</span>.ca_in_r9 = <span class="bool-val">false</span>;
+<a href=#238 id=238 data-nosnippet>238</a>        }
+<a href=#239 id=239 data-nosnippet>239</a>        <span class="self">self
+<a href=#240 id=240 data-nosnippet>240</a>    </span>}
+<a href=#241 id=241 data-nosnippet>241</a>
+<a href=#242 id=242 data-nosnippet>242</a>    <span class="doccomment">/// Whether the CA of this geometry is corrected on the mosaic instead of in R9: the lens has CA
+<a href=#243 id=243 data-nosnippet>243</a>    /// and [`with_ca_on_mosaic`](Self::with_ca_on_mosaic) took it out of the R9 resample.
+<a href=#244 id=244 data-nosnippet>244</a>    </span><span class="kw">pub fn </span>ca_on_mosaic(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#245 id=245 data-nosnippet>245</a>        !<span class="self">self</span>.ca_in_r9 &amp;&amp; <span class="self">self</span>.ca_red.is_some()
+<a href=#246 id=246 data-nosnippet>246</a>    }
+<a href=#247 id=247 data-nosnippet>247</a>
+<a href=#248 id=248 data-nosnippet>248</a>    <span class="doccomment">/// The curves of [`correct_mosaic_ca`] when this geometry corrects its CA on the mosaic, else
+<a href=#249 id=249 data-nosnippet>249</a>    /// `None`.
+<a href=#250 id=250 data-nosnippet>250</a>    </span><span class="kw">pub fn </span>mosaic_ca_curves(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;CaCurves&gt; {
+<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">if </span><span class="self">self</span>.ca_on_mosaic() {
+<a href=#252 id=252 data-nosnippet>252</a>            <span class="self">self</span>.ca_curves().ok().flatten()
+<a href=#253 id=253 data-nosnippet>253</a>        } <span class="kw">else </span>{
+<a href=#254 id=254 data-nosnippet>254</a>            <span class="prelude-val">None
+<a href=#255 id=255 data-nosnippet>255</a>        </span>}
+<a href=#256 id=256 data-nosnippet>256</a>    }
+<a href=#257 id=257 data-nosnippet>257</a>
+<a href=#258 id=258 data-nosnippet>258</a>    <span class="doccomment">/// The distortion factors `F_i` at the knots (knot `i` of `n` at the normalised radius
+<a href=#259 id=259 data-nosnippet>259</a>    /// `(i + 0.5) / (n - 1)`), or `None` without a distortion table. What a device copy of the
+<a href=#260 id=260 data-nosnippet>260</a>    /// geometry uploads (`ym_gpu::kernels::lens`).
+<a href=#261 id=261 data-nosnippet>261</a>    </span><span class="kw">pub fn </span>distortion_knots(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>[f64]&gt; {
+<a href=#262 id=262 data-nosnippet>262</a>        <span class="self">self</span>.distortion.as_ref().map(LinearKnots::ys)
+<a href=#263 id=263 data-nosnippet>263</a>    }
+<a href=#264 id=264 data-nosnippet>264</a>
+<a href=#265 id=265 data-nosnippet>265</a>    <span class="doccomment">/// The CA factors `K_i` of the red and the blue plane at the knots, or `None` without a CA
+<a href=#266 id=266 data-nosnippet>266</a>    /// table (a geometry from [`LensGeometry::new`] holds either both or neither).
+<a href=#267 id=267 data-nosnippet>267</a>    </span><span class="kw">pub fn </span>ca_knots(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;(<span class="kw-2">&amp;</span>[f64], <span class="kw-2">&amp;</span>[f64])&gt; {
+<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">match </span>(<span class="kw-2">&amp;</span><span class="self">self</span>.ca_red, <span class="kw-2">&amp;</span><span class="self">self</span>.ca_blue) {
+<a href=#269 id=269 data-nosnippet>269</a>            (<span class="prelude-val">Some</span>(r), <span class="prelude-val">Some</span>(b)) =&gt; <span class="prelude-val">Some</span>((r.ys(), b.ys())),
+<a href=#270 id=270 data-nosnippet>270</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#271 id=271 data-nosnippet>271</a>        }
+<a href=#272 id=272 data-nosnippet>272</a>    }
+<a href=#273 id=273 data-nosnippet>273</a>
+<a href=#274 id=274 data-nosnippet>274</a>    <span class="doccomment">/// Whether the R9 resample applies the lateral CA (`true`, the default) or the chain has taken
+<a href=#275 id=275 data-nosnippet>275</a>    /// it out of R9 ([`with_ca_on_mosaic`](Self::with_ca_on_mosaic)).
+<a href=#276 id=276 data-nosnippet>276</a>    </span><span class="kw">pub fn </span>ca_in_r9(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="self">self</span>.ca_in_r9
+<a href=#278 id=278 data-nosnippet>278</a>    }
+<a href=#279 id=279 data-nosnippet>279</a>
+<a href=#280 id=280 data-nosnippet>280</a>    <span class="doccomment">/// Source frame width in pixels.
+<a href=#281 id=281 data-nosnippet>281</a>    </span><span class="kw">pub fn </span>frame_width(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#282 id=282 data-nosnippet>282</a>        <span class="self">self</span>.frame_w
+<a href=#283 id=283 data-nosnippet>283</a>    }
+<a href=#284 id=284 data-nosnippet>284</a>
+<a href=#285 id=285 data-nosnippet>285</a>    <span class="doccomment">/// Source frame height in pixels.
+<a href=#286 id=286 data-nosnippet>286</a>    </span><span class="kw">pub fn </span>frame_height(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="self">self</span>.frame_h
+<a href=#288 id=288 data-nosnippet>288</a>    }
+<a href=#289 id=289 data-nosnippet>289</a>
+<a href=#290 id=290 data-nosnippet>290</a>    <span class="doccomment">/// The crop rectangle in uncropped output coordinates (the source frame's pixel grid).
+<a href=#291 id=291 data-nosnippet>291</a>    </span><span class="kw">pub fn </span>crop(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Rect {
+<a href=#292 id=292 data-nosnippet>292</a>        <span class="self">self</span>.crop
+<a href=#293 id=293 data-nosnippet>293</a>    }
+<a href=#294 id=294 data-nosnippet>294</a>
+<a href=#295 id=295 data-nosnippet>295</a>    <span class="doccomment">/// Sets the crop (uncropped output coordinates).
+<a href=#296 id=296 data-nosnippet>296</a>    </span><span class="kw">pub fn </span>with_crop(<span class="kw-2">mut </span><span class="self">self</span>, crop: Rect) -&gt; LensGeometry {
+<a href=#297 id=297 data-nosnippet>297</a>        <span class="self">self</span>.crop = crop;
+<a href=#298 id=298 data-nosnippet>298</a>        <span class="self">self
+<a href=#299 id=299 data-nosnippet>299</a>    </span>}
+<a href=#300 id=300 data-nosnippet>300</a>
+<a href=#301 id=301 data-nosnippet>301</a>    <span class="doccomment">/// Size of the cropped output.
+<a href=#302 id=302 data-nosnippet>302</a>    </span><span class="kw">pub fn </span>output_size(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; (usize, usize) {
+<a href=#303 id=303 data-nosnippet>303</a>        (<span class="self">self</span>.crop.w, <span class="self">self</span>.crop.h)
+<a href=#304 id=304 data-nosnippet>304</a>    }
+<a href=#305 id=305 data-nosnippet>305</a>
+<a href=#306 id=306 data-nosnippet>306</a>    <span class="doccomment">/// Applies [`auto_crop`](Self::auto_crop).
+<a href=#307 id=307 data-nosnippet>307</a>    </span><span class="kw">pub fn </span>with_auto_crop(<span class="kw-2">mut </span><span class="self">self</span>) -&gt; LensGeometry {
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="self">self</span>.crop = <span class="self">self</span>.auto_crop();
+<a href=#309 id=309 data-nosnippet>309</a>        <span class="self">self
+<a href=#310 id=310 data-nosnippet>310</a>    </span>}
+<a href=#311 id=311 data-nosnippet>311</a>
+<a href=#312 id=312 data-nosnippet>312</a>    <span class="kw">fn </span>placement(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Placement {
+<a href=#313 id=313 data-nosnippet>313</a>        Placement::whole(<span class="self">self</span>.frame_w, <span class="self">self</span>.frame_h)
+<a href=#314 id=314 data-nosnippet>314</a>    }
+<a href=#315 id=315 data-nosnippet>315</a>
+<a href=#316 id=316 data-nosnippet>316</a>    <span class="doccomment">/// Source position (continuous) for colour channel `c` of the output pixel at *uncropped*
+<a href=#317 id=317 data-nosnippet>317</a>    /// output pixel centre `(px, py)` (continuous coordinates, e.g. `x + 0.5`).
+<a href=#318 id=318 data-nosnippet>318</a>    </span><span class="attr">#[inline]
+<a href=#319 id=319 data-nosnippet>319</a>    </span><span class="kw">pub fn </span>source_position(<span class="kw-2">&amp;</span><span class="self">self</span>, c: usize, px: f64, py: f64) -&gt; (f64, f64) {
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span>place = <span class="self">self</span>.placement();
+<a href=#321 id=321 data-nosnippet>321</a>        <span class="kw">let </span>(cx, cy) = place.centre();
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="kw">let </span>(dx, dy) = (px - cx, py - cy);
+<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>r = dx.hypot(dy) / place.half_diagonal();
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">let </span><span class="kw-2">mut </span>scale = <span class="self">self</span>.distortion.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r));
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="kw">if </span><span class="self">self</span>.ca_in_r9 {
+<a href=#326 id=326 data-nosnippet>326</a>            <span class="kw">match </span>c {
+<a href=#327 id=327 data-nosnippet>327</a>                <span class="number">0 </span>=&gt; scale <span class="kw-2">*</span>= <span class="self">self</span>.ca_red.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r)),
+<a href=#328 id=328 data-nosnippet>328</a>                <span class="number">2 </span>=&gt; scale <span class="kw-2">*</span>= <span class="self">self</span>.ca_blue.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r)),
+<a href=#329 id=329 data-nosnippet>329</a>                <span class="kw">_ </span>=&gt; {}
+<a href=#330 id=330 data-nosnippet>330</a>            }
+<a href=#331 id=331 data-nosnippet>331</a>        }
+<a href=#332 id=332 data-nosnippet>332</a>        (cx + dx * scale, cy + dy * scale)
+<a href=#333 id=333 data-nosnippet>333</a>    }
+<a href=#334 id=334 data-nosnippet>334</a>
+<a href=#335 id=335 data-nosnippet>335</a>    <span class="doccomment">/// Source positions of the three colour channels (red, green, blue) for the output pixel
+<a href=#336 id=336 data-nosnippet>336</a>    /// centre `(px, py)`, sharing one radius computation.
+<a href=#337 id=337 data-nosnippet>337</a>    </span><span class="attr">#[inline]
+<a href=#338 id=338 data-nosnippet>338</a>    </span><span class="kw">pub fn </span>source_positions(<span class="kw-2">&amp;</span><span class="self">self</span>, px: f64, py: f64) -&gt; [(f64, f64); <span class="number">3</span>] {
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="kw">let </span>place = <span class="self">self</span>.placement();
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">let </span>(cx, cy) = place.centre();
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="kw">let </span>(dx, dy) = (px - cx, py - cy);
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="kw">let </span>r = dx.hypot(dy) / place.half_diagonal();
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">let </span>f = <span class="self">self</span>.distortion.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r));
+<a href=#344 id=344 data-nosnippet>344</a>        <span class="kw">let </span>(kr, kb) = <span class="kw">if </span><span class="self">self</span>.ca_in_r9 {
+<a href=#345 id=345 data-nosnippet>345</a>            (
+<a href=#346 id=346 data-nosnippet>346</a>                <span class="self">self</span>.ca_red.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r)),
+<a href=#347 id=347 data-nosnippet>347</a>                <span class="self">self</span>.ca_blue.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r)),
+<a href=#348 id=348 data-nosnippet>348</a>            )
+<a href=#349 id=349 data-nosnippet>349</a>        } <span class="kw">else </span>{
+<a href=#350 id=350 data-nosnippet>350</a>            (<span class="number">1.0</span>, <span class="number">1.0</span>)
+<a href=#351 id=351 data-nosnippet>351</a>        };
+<a href=#352 id=352 data-nosnippet>352</a>        [
+<a href=#353 id=353 data-nosnippet>353</a>            (cx + dx * f * kr, cy + dy * f * kr),
+<a href=#354 id=354 data-nosnippet>354</a>            (cx + dx * f, cy + dy * f),
+<a href=#355 id=355 data-nosnippet>355</a>            (cx + dx * f * kb, cy + dy * f * kb),
+<a href=#356 id=356 data-nosnippet>356</a>        ]
+<a href=#357 id=357 data-nosnippet>357</a>    }
+<a href=#358 id=358 data-nosnippet>358</a>
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="doccomment">/// The lateral CA of this geometry as the two radial curves of the CA-aware green refinement of
+<a href=#360 id=360 data-nosnippet>360</a>    /// the adaptive ratio demosaic (`docs/algorithms/01-adaptive-ratio-demosaic.md` section 3.6,
+<a href=#361 id=361 data-nosnippet>361</a>    /// `INTEGRATION.md` section 6) and of the mosaic correction [`correct_mosaic_ca`], or `None`
+<a href=#362 id=362 data-nosnippet>362</a>    /// when the geometry has no CA: no 0x7035 table,
+<a href=#363 id=363 data-nosnippet>363</a>    /// `decode.chromatic_aberration` off, or a table whose knots are all zero (a neutral table moves
+<a href=#364 id=364 data-nosnippet>364</a>    /// no pixel in R9, and the CA path would only smooth pass 2 for nothing: spec section 7, note 4).
+<a href=#365 id=365 data-nosnippet>365</a>    ///
+<a href=#366 id=366 data-nosnippet>366</a>    /// R9 samples colour `c` at the source radius `r * F(r) * K_c(r)` and green at `r * F(r)`, with
+<a href=#367 id=367 data-nosnippet>367</a>    /// `r` the output radius, `F` the distortion factor (1 when there is no 0x7037 table or
+<a href=#368 id=368 data-nosnippet>368</a>    /// `decode.lens_corrections` is off) and `K_c` the CA factor. At the *source* (mosaic) radius
+<a href=#369 id=369 data-nosnippet>369</a>    /// `r_src = r * F(r)` plane `c` is therefore displaced by `r_src * (K_c(r) - 1)`. The curve of a
+<a href=#370 id=370 data-nosnippet>370</a>    /// colour has a knot every [`CA_CURVE_STEP_PX`] of output radius, from 0 past the corner of the
+<a href=#371 id=371 data-nosnippet>371</a>    /// frame: knot `j` is `(r_src, r_src * (K_c(r) - 1))` at `r = j * step / hd`, where `hd` is half
+<a href=#372 id=372 data-nosnippet>372</a>    /// the frame diagonal. Red and blue share the radii. The optical centre is the middle of the
+<a href=#373 id=373 data-nosnippet>373</a>    /// frame, the R9 centre. The curves are in pixels of the full-resolution mosaic.
+<a href=#374 id=374 data-nosnippet>374</a>    ///
+<a href=#375 id=375 data-nosnippet>375</a>    /// The radii are `f64` and computed as the oracle does (`hd` from `sqrt`, not `hypot`), so the
+<a href=#376 id=376 data-nosnippet>376</a>    /// curves equal the vector `ca_weighting`'s bit for bit.
+<a href=#377 id=377 data-nosnippet>377</a>    ///
+<a href=#378 id=378 data-nosnippet>378</a>    /// # Errors
+<a href=#379 id=379 data-nosnippet>379</a>    ///
+<a href=#380 id=380 data-nosnippet>380</a>    /// [`CaCurveError::NotIncreasing`] when the distortion table makes the source radius fall
+<a href=#381 id=381 data-nosnippet>381</a>    /// somewhere (a table that folds the image over itself); the CA path is then off.
+<a href=#382 id=382 data-nosnippet>382</a>    </span><span class="kw">pub fn </span>ca_curves(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;CaCurves&gt;, CaCurveError&gt; {
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">let </span>(<span class="prelude-val">Some</span>(red), <span class="prelude-val">Some</span>(blue)) = (<span class="kw-2">&amp;</span><span class="self">self</span>.ca_red, <span class="kw-2">&amp;</span><span class="self">self</span>.ca_blue) <span class="kw">else </span>{
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#385 id=385 data-nosnippet>385</a>        };
+<a href=#386 id=386 data-nosnippet>386</a>        <span class="kw">let </span>(fw, fh) = (<span class="self">self</span>.frame_w <span class="kw">as </span>f64, <span class="self">self</span>.frame_h <span class="kw">as </span>f64);
+<a href=#387 id=387 data-nosnippet>387</a>        <span class="kw">let </span>hd = <span class="number">0.5 </span>* (fw * fw + fh * fh).sqrt();
+<a href=#388 id=388 data-nosnippet>388</a>        <span class="kw">let </span>step = CA_CURVE_STEP_PX;
+<a href=#389 id=389 data-nosnippet>389</a>        <span class="kw">let </span>count = ((hd + <span class="number">2.0 </span>* step) / step).ceil() <span class="kw">as </span>usize + <span class="number">1</span>;
+<a href=#390 id=390 data-nosnippet>390</a>        <span class="kw">let </span><span class="kw-2">mut </span>radius_px = Vec::with_capacity(count);
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let </span><span class="kw-2">mut </span>red_px = Vec::with_capacity(count);
+<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw">let </span><span class="kw-2">mut </span>blue_px = Vec::with_capacity(count);
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..count {
+<a href=#394 id=394 data-nosnippet>394</a>            <span class="kw">let </span>r_out = j <span class="kw">as </span>f64 * step / hd;
+<a href=#395 id=395 data-nosnippet>395</a>            <span class="kw">let </span>f = <span class="self">self</span>.distortion.as_ref().map_or(<span class="number">1.0</span>, |t| t.eval(r_out));
+<a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">let </span>r_src = hd * r_out * f;
+<a href=#397 id=397 data-nosnippet>397</a>            radius_px.push(r_src);
+<a href=#398 id=398 data-nosnippet>398</a>            red_px.push(r_src * (red.eval(r_out) - <span class="number">1.0</span>));
+<a href=#399 id=399 data-nosnippet>399</a>            blue_px.push(r_src * (blue.eval(r_out) - <span class="number">1.0</span>));
+<a href=#400 id=400 data-nosnippet>400</a>        }
+<a href=#401 id=401 data-nosnippet>401</a>        <span class="kw">if </span>red_px.iter().chain(<span class="kw-2">&amp;</span>blue_px).all(|<span class="kw-2">&amp;</span>shift| shift == <span class="number">0.0</span>) {
+<a href=#402 id=402 data-nosnippet>402</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#403 id=403 data-nosnippet>403</a>        }
+<a href=#404 id=404 data-nosnippet>404</a>        CaCurves::new(
+<a href=#405 id=405 data-nosnippet>405</a>            <span class="number">0.5 </span>* fw,
+<a href=#406 id=406 data-nosnippet>406</a>            <span class="number">0.5 </span>* fh,
+<a href=#407 id=407 data-nosnippet>407</a>            RadialCurve::new(radius_px.clone(), red_px)<span class="question-mark">?</span>,
+<a href=#408 id=408 data-nosnippet>408</a>            RadialCurve::new(radius_px, blue_px)<span class="question-mark">?</span>,
+<a href=#409 id=409 data-nosnippet>409</a>        )
+<a href=#410 id=410 data-nosnippet>410</a>        .map(<span class="prelude-val">Some</span>)
+<a href=#411 id=411 data-nosnippet>411</a>    }
+<a href=#412 id=412 data-nosnippet>412</a>
+<a href=#413 id=413 data-nosnippet>413</a>    <span class="doccomment">/// Source position for the pixel `(x, y)` of the cropped output.
+<a href=#414 id=414 data-nosnippet>414</a>    </span><span class="attr">#[inline]
+<a href=#415 id=415 data-nosnippet>415</a>    </span><span class="kw">pub fn </span>source_position_cropped(<span class="kw-2">&amp;</span><span class="self">self</span>, c: usize, x: usize, y: usize) -&gt; (f64, f64) {
+<a href=#416 id=416 data-nosnippet>416</a>        <span class="self">self</span>.source_position(
+<a href=#417 id=417 data-nosnippet>417</a>            c,
+<a href=#418 id=418 data-nosnippet>418</a>            (<span class="self">self</span>.crop.x + x) <span class="kw">as </span>f64 + <span class="number">0.5</span>,
+<a href=#419 id=419 data-nosnippet>419</a>            (<span class="self">self</span>.crop.y + y) <span class="kw">as </span>f64 + <span class="number">0.5</span>,
+<a href=#420 id=420 data-nosnippet>420</a>        )
+<a href=#421 id=421 data-nosnippet>421</a>    }
+<a href=#422 id=422 data-nosnippet>422</a>
+<a href=#423 id=423 data-nosnippet>423</a>    <span class="kw">fn </span>valid(<span class="kw-2">&amp;</span><span class="self">self</span>, sx: f64, sy: f64) -&gt; bool {
+<a href=#424 id=424 data-nosnippet>424</a>        sx &gt;= <span class="number">0.5 </span>&amp;&amp; sy &gt;= <span class="number">0.5 </span>&amp;&amp; sx &lt;= <span class="self">self</span>.frame_w <span class="kw">as </span>f64 - <span class="number">0.5 </span>&amp;&amp; sy &lt;= <span class="self">self</span>.frame_h <span class="kw">as </span>f64 - <span class="number">0.5
+<a href=#425 id=425 data-nosnippet>425</a>    </span>}
+<a href=#426 id=426 data-nosnippet>426</a>
+<a href=#427 id=427 data-nosnippet>427</a>    <span class="doccomment">/// Whether every pixel on the border of the uncropped-output rectangle `rect` samples a valid
+<a href=#428 id=428 data-nosnippet>428</a>    /// source position in all three channels (the interior is covered because the maps are radial
+<a href=#429 id=429 data-nosnippet>429</a>    /// and monotone in the output radius).
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">fn </span>rect_is_valid(<span class="kw-2">&amp;</span><span class="self">self</span>, rect: Rect) -&gt; bool {
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">let </span>check = |x: usize, y: usize| {
+<a href=#432 id=432 data-nosnippet>432</a>            (<span class="number">0</span>..<span class="number">3</span>).all(|c| {
+<a href=#433 id=433 data-nosnippet>433</a>                <span class="kw">let </span>(sx, sy) = <span class="self">self</span>.source_position(c, x <span class="kw">as </span>f64 + <span class="number">0.5</span>, y <span class="kw">as </span>f64 + <span class="number">0.5</span>);
+<a href=#434 id=434 data-nosnippet>434</a>                <span class="self">self</span>.valid(sx, sy)
+<a href=#435 id=435 data-nosnippet>435</a>            })
+<a href=#436 id=436 data-nosnippet>436</a>        };
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="kw">for </span>x <span class="kw">in </span>rect.x..rect.x1() {
+<a href=#438 id=438 data-nosnippet>438</a>            <span class="kw">if </span>!check(x, rect.y) || !check(x, rect.y1() - <span class="number">1</span>) {
+<a href=#439 id=439 data-nosnippet>439</a>                <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#440 id=440 data-nosnippet>440</a>            }
+<a href=#441 id=441 data-nosnippet>441</a>        }
+<a href=#442 id=442 data-nosnippet>442</a>        <span class="kw">for </span>y <span class="kw">in </span>rect.y..rect.y1() {
+<a href=#443 id=443 data-nosnippet>443</a>            <span class="kw">if </span>!check(rect.x, y) || !check(rect.x1() - <span class="number">1</span>, y) {
+<a href=#444 id=444 data-nosnippet>444</a>                <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#445 id=445 data-nosnippet>445</a>            }
+<a href=#446 id=446 data-nosnippet>446</a>        }
+<a href=#447 id=447 data-nosnippet>447</a>        <span class="bool-val">true
+<a href=#448 id=448 data-nosnippet>448</a>    </span>}
+<a href=#449 id=449 data-nosnippet>449</a>
+<a href=#450 id=450 data-nosnippet>450</a>    <span class="doccomment">/// The largest centred rectangle of valid output pixels with the aspect ratio of the frame
+<a href=#451 id=451 data-nosnippet>451</a>    /// (width and height rounded to even numbers, in uncropped output coordinates).
+<a href=#452 id=452 data-nosnippet>452</a>    </span><span class="kw">pub fn </span>auto_crop(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Rect {
+<a href=#453 id=453 data-nosnippet>453</a>        <span class="kw">let </span>whole = Rect::whole(<span class="self">self</span>.frame_w, <span class="self">self</span>.frame_h);
+<a href=#454 id=454 data-nosnippet>454</a>        <span class="kw">if </span><span class="self">self</span>.is_identity() || <span class="self">self</span>.rect_is_valid(whole) {
+<a href=#455 id=455 data-nosnippet>455</a>            <span class="kw">return </span>whole;
+<a href=#456 id=456 data-nosnippet>456</a>        }
+<a href=#457 id=457 data-nosnippet>457</a>        <span class="kw">let </span>(w, h) = (<span class="self">self</span>.frame_w, <span class="self">self</span>.frame_h);
+<a href=#458 id=458 data-nosnippet>458</a>        <span class="kw">let </span>make = |k: usize| {
+<a href=#459 id=459 data-nosnippet>459</a>            <span class="comment">// k is the crop width in units of two pixels.
+<a href=#460 id=460 data-nosnippet>460</a>            </span><span class="kw">let </span>cw = (<span class="number">2 </span>* k).min(w);
+<a href=#461 id=461 data-nosnippet>461</a>            <span class="kw">let </span>ch = ((cw <span class="kw">as </span>f64 * h <span class="kw">as </span>f64 / w <span class="kw">as </span>f64 / <span class="number">2.0</span>).round() <span class="kw">as </span>usize * <span class="number">2</span>).clamp(<span class="number">2</span>, h);
+<a href=#462 id=462 data-nosnippet>462</a>            <span class="kw">let </span>x = (w - cw) / <span class="number">2</span>;
+<a href=#463 id=463 data-nosnippet>463</a>            <span class="kw">let </span>y = (h - ch) / <span class="number">2</span>;
+<a href=#464 id=464 data-nosnippet>464</a>            Rect::new(x, y, cw, ch)
+<a href=#465 id=465 data-nosnippet>465</a>        };
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>lo, <span class="kw-2">mut </span>hi) = (<span class="number">1usize</span>, w / <span class="number">2</span>); <span class="comment">// lo is always valid (tiny rectangle at the centre)
+<a href=#467 id=467 data-nosnippet>467</a>        </span><span class="kw">while </span>lo &lt; hi {
+<a href=#468 id=468 data-nosnippet>468</a>            <span class="kw">let </span>mid = (lo + hi).div_ceil(<span class="number">2</span>);
+<a href=#469 id=469 data-nosnippet>469</a>            <span class="kw">if </span><span class="self">self</span>.rect_is_valid(make(mid)) {
+<a href=#470 id=470 data-nosnippet>470</a>                lo = mid;
+<a href=#471 id=471 data-nosnippet>471</a>            } <span class="kw">else </span>{
+<a href=#472 id=472 data-nosnippet>472</a>                hi = mid - <span class="number">1</span>;
+<a href=#473 id=473 data-nosnippet>473</a>            }
+<a href=#474 id=474 data-nosnippet>474</a>        }
+<a href=#475 id=475 data-nosnippet>475</a>        make(lo)
+<a href=#476 id=476 data-nosnippet>476</a>    }
+<a href=#477 id=477 data-nosnippet>477</a>
+<a href=#478 id=478 data-nosnippet>478</a>    <span class="doccomment">/// The source rectangle (source frame coordinates, clamped to the frame) that must be
+<a href=#479 id=479 data-nosnippet>479</a>    /// available to resample the cropped-output rectangle `out`: the bounding box of every source
+<a href=#480 id=480 data-nosnippet>480</a>    /// position of every channel, widened by the Catmull-Rom support (two pixels each side) and one
+<a href=#481 id=481 data-nosnippet>481</a>    /// pixel of safety.
+<a href=#482 id=482 data-nosnippet>482</a>    </span><span class="kw">pub fn </span>source_rect(<span class="kw-2">&amp;</span><span class="self">self</span>, out: Rect) -&gt; Rect {
+<a href=#483 id=483 data-nosnippet>483</a>        <span class="kw">if </span>out.is_empty() {
+<a href=#484 id=484 data-nosnippet>484</a>            <span class="kw">return </span>Rect::new(<span class="number">0</span>, <span class="number">0</span>, <span class="number">0</span>, <span class="number">0</span>);
+<a href=#485 id=485 data-nosnippet>485</a>        }
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>x_lo, <span class="kw-2">mut </span>x_hi, <span class="kw-2">mut </span>y_lo, <span class="kw-2">mut </span>y_hi) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="kw">let </span><span class="kw-2">mut </span>take = |x: usize, y: usize| {
+<a href=#488 id=488 data-nosnippet>488</a>            <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#489 id=489 data-nosnippet>489</a>                <span class="kw">let </span>(sx, sy) = <span class="self">self</span>.source_position_cropped(c, x, y);
+<a href=#490 id=490 data-nosnippet>490</a>                x_lo = x_lo.min(sx);
+<a href=#491 id=491 data-nosnippet>491</a>                x_hi = x_hi.max(sx);
+<a href=#492 id=492 data-nosnippet>492</a>                y_lo = y_lo.min(sy);
+<a href=#493 id=493 data-nosnippet>493</a>                y_hi = y_hi.max(sy);
+<a href=#494 id=494 data-nosnippet>494</a>            }
+<a href=#495 id=495 data-nosnippet>495</a>        };
+<a href=#496 id=496 data-nosnippet>496</a>        <span class="kw">for </span>x <span class="kw">in </span>out.x..out.x1() {
+<a href=#497 id=497 data-nosnippet>497</a>            take(x, out.y);
+<a href=#498 id=498 data-nosnippet>498</a>            take(x, out.y1() - <span class="number">1</span>);
+<a href=#499 id=499 data-nosnippet>499</a>        }
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">for </span>y <span class="kw">in </span>out.y..out.y1() {
+<a href=#501 id=501 data-nosnippet>501</a>            take(out.x, y);
+<a href=#502 id=502 data-nosnippet>502</a>            take(out.x1() - <span class="number">1</span>, y);
+<a href=#503 id=503 data-nosnippet>503</a>        }
+<a href=#504 id=504 data-nosnippet>504</a>        <span class="kw">let </span><span class="kw-2">mut </span>y = out.y;
+<a href=#505 id=505 data-nosnippet>505</a>        <span class="kw">while </span>y &lt; out.y1() {
+<a href=#506 id=506 data-nosnippet>506</a>            <span class="kw">let </span><span class="kw-2">mut </span>x = out.x;
+<a href=#507 id=507 data-nosnippet>507</a>            <span class="kw">while </span>x &lt; out.x1() {
+<a href=#508 id=508 data-nosnippet>508</a>                take(x, y);
+<a href=#509 id=509 data-nosnippet>509</a>                x += <span class="number">8</span>;
+<a href=#510 id=510 data-nosnippet>510</a>            }
+<a href=#511 id=511 data-nosnippet>511</a>            y += <span class="number">8</span>;
+<a href=#512 id=512 data-nosnippet>512</a>        }
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="comment">// Taps: floor(s - 0.5) - 1 ..= floor(s - 0.5) + 2.
+<a href=#514 id=514 data-nosnippet>514</a>        </span><span class="kw">let </span>x0 = (x_lo - <span class="number">0.5</span>).floor() - <span class="number">1.0 </span>- <span class="number">1.0</span>;
+<a href=#515 id=515 data-nosnippet>515</a>        <span class="kw">let </span>y0 = (y_lo - <span class="number">0.5</span>).floor() - <span class="number">1.0 </span>- <span class="number">1.0</span>;
+<a href=#516 id=516 data-nosnippet>516</a>        <span class="kw">let </span>x1 = (x_hi - <span class="number">0.5</span>).floor() + <span class="number">2.0 </span>+ <span class="number">1.0</span>;
+<a href=#517 id=517 data-nosnippet>517</a>        <span class="kw">let </span>y1 = (y_hi - <span class="number">0.5</span>).floor() + <span class="number">2.0 </span>+ <span class="number">1.0</span>;
+<a href=#518 id=518 data-nosnippet>518</a>        <span class="kw">let </span>clamp = |v: f64, n: usize| v.clamp(<span class="number">0.0</span>, n <span class="kw">as </span>f64 - <span class="number">1.0</span>) <span class="kw">as </span>usize;
+<a href=#519 id=519 data-nosnippet>519</a>        <span class="kw">let </span>(xa, xb) = (clamp(x0, <span class="self">self</span>.frame_w), clamp(x1, <span class="self">self</span>.frame_w));
+<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>(ya, yb) = (clamp(y0, <span class="self">self</span>.frame_h), clamp(y1, <span class="self">self</span>.frame_h));
+<a href=#521 id=521 data-nosnippet>521</a>        Rect::new(xa, ya, xb - xa + <span class="number">1</span>, yb - ya + <span class="number">1</span>)
+<a href=#522 id=522 data-nosnippet>522</a>    }
+<a href=#523 id=523 data-nosnippet>523</a>
+<a href=#524 id=524 data-nosnippet>524</a>    <span class="doccomment">/// The largest displacement (pixels) of any channel over the whole cropped output: the number
+<a href=#525 id=525 data-nosnippet>525</a>    /// the scheduler quotes as "max displacement" (`docs/05` tiling table).
+<a href=#526 id=526 data-nosnippet>526</a>    </span><span class="kw">pub fn </span>max_displacement_px(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
+<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">let </span><span class="kw-2">mut </span>worst = <span class="number">0.0f64</span>;
+<a href=#528 id=528 data-nosnippet>528</a>        <span class="kw">let </span>step = <span class="number">16usize</span>;
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw">let </span><span class="kw-2">mut </span>y = <span class="number">0</span>;
+<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw">while </span>y &lt; <span class="self">self</span>.crop.h {
+<a href=#531 id=531 data-nosnippet>531</a>            <span class="kw">let </span><span class="kw-2">mut </span>x = <span class="number">0</span>;
+<a href=#532 id=532 data-nosnippet>532</a>            <span class="kw">while </span>x &lt; <span class="self">self</span>.crop.w {
+<a href=#533 id=533 data-nosnippet>533</a>                <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#534 id=534 data-nosnippet>534</a>                    <span class="kw">let </span>(sx, sy) = <span class="self">self</span>.source_position_cropped(c, x, y);
+<a href=#535 id=535 data-nosnippet>535</a>                    <span class="kw">let </span>(ox, oy) = (
+<a href=#536 id=536 data-nosnippet>536</a>                        (<span class="self">self</span>.crop.x + x) <span class="kw">as </span>f64 + <span class="number">0.5</span>,
+<a href=#537 id=537 data-nosnippet>537</a>                        (<span class="self">self</span>.crop.y + y) <span class="kw">as </span>f64 + <span class="number">0.5</span>,
+<a href=#538 id=538 data-nosnippet>538</a>                    );
+<a href=#539 id=539 data-nosnippet>539</a>                    worst = worst.max((sx - ox).hypot(sy - oy));
+<a href=#540 id=540 data-nosnippet>540</a>                }
+<a href=#541 id=541 data-nosnippet>541</a>                x += step;
+<a href=#542 id=542 data-nosnippet>542</a>            }
+<a href=#543 id=543 data-nosnippet>543</a>            y += step;
+<a href=#544 id=544 data-nosnippet>544</a>        }
+<a href=#545 id=545 data-nosnippet>545</a>        worst
+<a href=#546 id=546 data-nosnippet>546</a>    }
+<a href=#547 id=547 data-nosnippet>547</a>}
+<a href=#548 id=548 data-nosnippet>548</a>
+<a href=#549 id=549 data-nosnippet>549</a><span class="doccomment">/// The context, in pixels, that [`correct_mosaic_ca`] needs around a part of the mosaic: the
+<a href=#550 id=550 data-nosnippet>550</a>/// largest shift of either colour, rounded up, plus the Catmull-Rom support of the lattice of one
+<a href=#551 id=551 data-nosnippet>551</a>/// colour (two lattice steps, i.e. four pixels, on each side) and one more lattice step for the
+<a href=#552 id=552 data-nosnippet>552</a>/// phase, made even so that tiles stay aligned to the 2 x 2 pattern.
+<a href=#553 id=553 data-nosnippet>553</a></span><span class="kw">pub fn </span>mosaic_ca_halo_px(curves: <span class="kw-2">&amp;</span>CaCurves) -&gt; usize {
+<a href=#554 id=554 data-nosnippet>554</a>    <span class="kw">let </span>max_shift = curves
+<a href=#555 id=555 data-nosnippet>555</a>        .red
+<a href=#556 id=556 data-nosnippet>556</a>        .shift_px()
+<a href=#557 id=557 data-nosnippet>557</a>        .iter()
+<a href=#558 id=558 data-nosnippet>558</a>        .chain(curves.blue.shift_px())
+<a href=#559 id=559 data-nosnippet>559</a>        .fold(<span class="number">0.0f64</span>, |a, s| a.max(s.abs()));
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">let </span>px = max_shift.ceil() <span class="kw">as </span>usize + <span class="number">4 </span>+ <span class="number">2</span>;
+<a href=#561 id=561 data-nosnippet>561</a>    px + (px % <span class="number">2</span>)
+<a href=#562 id=562 data-nosnippet>562</a>}
+<a href=#563 id=563 data-nosnippet>563</a>
+<a href=#564 id=564 data-nosnippet>564</a><span class="doccomment">/// Lateral chromatic aberration corrected on the mosaic (stage R5b, `docs/05` section R9): every
+<a href=#565 id=565 data-nosnippet>565</a>/// red and every blue photosite takes the value its colour has at the position where the lens put
+<a href=#566 id=566 data-nosnippet>566</a>/// the feature that green shows at the photosite, interpolated (Catmull-Rom, the weights of R9)
+<a href=#567 id=567 data-nosnippet>567</a>/// from the photosites of its own colour. Green is the reference and is not touched.
+<a href=#568 id=568 data-nosnippet>568</a>///
+<a href=#569 id=569 data-nosnippet>569</a>/// `curves` give, per colour, the shift (pixels, outward positive) of the colour's image against
+<a href=#570 id=570 data-nosnippet>570</a>/// green at a *source* radius from the optical centre ([`LensGeometry::ca_curves`]; the centre is
+<a href=#571 id=571 data-nosnippet>571</a>/// in frame pixels, and the position of `m` in the frame comes from its placement). A site at
+<a href=#572 id=572 data-nosnippet>572</a>/// frame position `p` with radius `r` from the centre takes its colour from
+<a href=#573 id=573 data-nosnippet>573</a>/// `p + shift(r) * (p - centre) / r`: the red (blue) feature that sits `shift` further out than the
+<a href=#574 id=574 data-nosnippet>574</a>/// green one comes back to where green has it. Sites at the centre are left alone.
+<a href=#575 id=575 data-nosnippet>575</a>///
+<a href=#576 id=576 data-nosnippet>576</a>/// Red and blue are sparse (one photosite per 2 x 2 cell), so each colour is interpolated on its own
+<a href=#577 id=577 data-nosnippet>577</a>/// lattice, never from green: nothing here can pull one colour towards another, which is the point
+<a href=#578 id=578 data-nosnippet>578</a>/// (a demosaic that follows green's edges removes part of the CA by itself and a correction after
+<a href=#579 id=579 data-nosnippet>579</a>/// it over-corrects). The price is that the resampled colour is a little smoother than the
+<a href=#580 id=580 data-nosnippet>580</a>/// photosites it came from, which a colour-difference demosaic does not use for detail anyway.
+<a href=#581 id=581 data-nosnippet>581</a>///
+<a href=#582 id=582 data-nosnippet>582</a>/// `m` must contain the context [`mosaic_ca_halo_px`] asks for around the part the caller keeps;
+<a href=#583 id=583 data-nosnippet>583</a>/// the values within that distance of the buffer's edge are not reliable (they read lattice sites
+<a href=#584 id=584 data-nosnippet>584</a>/// beyond the buffer, which are replicated). A tile with the halo gives the whole-frame result for
+<a href=#585 id=585 data-nosnippet>585</a>/// its core, bit for bit; the rows are independent, so the result does not depend on the thread
+<a href=#586 id=586 data-nosnippet>586</a>/// count.
+<a href=#587 id=587 data-nosnippet>587</a>///
+<a href=#588 id=588 data-nosnippet>588</a>/// # Errors
+<a href=#589 id=589 data-nosnippet>589</a>///
+<a href=#590 id=590 data-nosnippet>590</a>/// [`CpuError::Mismatch`] when the pattern of `m` has no red or no blue photosite in its first 2 x 2
+<a href=#591 id=591 data-nosnippet>591</a>/// cell.
+<a href=#592 id=592 data-nosnippet>592</a></span><span class="kw">pub fn </span>correct_mosaic_ca(m: <span class="kw-2">&amp;mut </span>Mosaic, curves: <span class="kw-2">&amp;</span>CaCurves) -&gt; <span class="prelude-ty">Result</span>&lt;(), CpuError&gt; {
+<a href=#593 id=593 data-nosnippet>593</a>    <span class="kw">let </span>(w, h) = (m.width, m.height);
+<a href=#594 id=594 data-nosnippet>594</a>    <span class="kw">if </span>w == <span class="number">0 </span>|| h == <span class="number">0 </span>{
+<a href=#595 id=595 data-nosnippet>595</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#596 id=596 data-nosnippet>596</a>    }
+<a href=#597 id=597 data-nosnippet>597</a>    <span class="comment">// The lattice of each colour: its phase in the buffer and its own plane.
+<a href=#598 id=598 data-nosnippet>598</a>    </span><span class="kw">struct </span>Lattice&lt;<span class="lifetime">'a</span>&gt; {
+<a href=#599 id=599 data-nosnippet>599</a>        ox: usize,
+<a href=#600 id=600 data-nosnippet>600</a>        oy: usize,
+<a href=#601 id=601 data-nosnippet>601</a>        nx: usize,
+<a href=#602 id=602 data-nosnippet>602</a>        ny: usize,
+<a href=#603 id=603 data-nosnippet>603</a>        plane: Vec&lt;f32&gt;,
+<a href=#604 id=604 data-nosnippet>604</a>        curve: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>RadialCurve,
+<a href=#605 id=605 data-nosnippet>605</a>    }
+<a href=#606 id=606 data-nosnippet>606</a>    <span class="kw">let </span><span class="kw-2">mut </span>lattices: Vec&lt;Lattice&lt;<span class="lifetime">'_</span>&gt;&gt; = Vec::with_capacity(<span class="number">2</span>);
+<a href=#607 id=607 data-nosnippet>607</a>    <span class="kw">for </span>(colour, curve) <span class="kw">in </span>[(CfaColor::Red, <span class="kw-2">&amp;</span>curves.red), (CfaColor::Blue, <span class="kw-2">&amp;</span>curves.blue)] {
+<a href=#608 id=608 data-nosnippet>608</a>        <span class="kw">let </span>phase = (<span class="number">0</span>..<span class="number">2usize</span>)
+<a href=#609 id=609 data-nosnippet>609</a>            .flat_map(|dy| (<span class="number">0</span>..<span class="number">2usize</span>).map(<span class="kw">move </span>|dx| (dx, dy)))
+<a href=#610 id=610 data-nosnippet>610</a>            .find(|<span class="kw-2">&amp;</span>(dx, dy)| m.cfa.color_at(dx, dy) == colour);
+<a href=#611 id=611 data-nosnippet>611</a>        <span class="kw">let </span><span class="prelude-val">Some</span>((ox, oy)) = phase <span class="kw">else </span>{
+<a href=#612 id=612 data-nosnippet>612</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(CpuError::Mismatch(<span class="macro">format!</span>(
+<a href=#613 id=613 data-nosnippet>613</a>                <span class="string">"the colour filter pattern has no {colour:?} photosite"
+<a href=#614 id=614 data-nosnippet>614</a>            </span>)));
+<a href=#615 id=615 data-nosnippet>615</a>        };
+<a href=#616 id=616 data-nosnippet>616</a>        <span class="kw">let </span>(nx, ny) = (
+<a href=#617 id=617 data-nosnippet>617</a>            (w.saturating_sub(ox)).div_ceil(<span class="number">2</span>),
+<a href=#618 id=618 data-nosnippet>618</a>            (h.saturating_sub(oy)).div_ceil(<span class="number">2</span>),
+<a href=#619 id=619 data-nosnippet>619</a>        );
+<a href=#620 id=620 data-nosnippet>620</a>        <span class="kw">if </span>nx == <span class="number">0 </span>|| ny == <span class="number">0 </span>{
+<a href=#621 id=621 data-nosnippet>621</a>            <span class="kw">continue</span>;
+<a href=#622 id=622 data-nosnippet>622</a>        }
+<a href=#623 id=623 data-nosnippet>623</a>        <span class="kw">let </span><span class="kw-2">mut </span>plane = Vec::with_capacity(nx * ny);
+<a href=#624 id=624 data-nosnippet>624</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..ny {
+<a href=#625 id=625 data-nosnippet>625</a>            <span class="kw">let </span>row = <span class="kw-2">&amp;</span>m.data[(oy + <span class="number">2 </span>* j) * w..(oy + <span class="number">2 </span>* j + <span class="number">1</span>) * w];
+<a href=#626 id=626 data-nosnippet>626</a>            plane.extend((<span class="number">0</span>..nx).map(|i| row[ox + <span class="number">2 </span>* i]));
+<a href=#627 id=627 data-nosnippet>627</a>        }
+<a href=#628 id=628 data-nosnippet>628</a>        lattices.push(Lattice {
+<a href=#629 id=629 data-nosnippet>629</a>            ox,
+<a href=#630 id=630 data-nosnippet>630</a>            oy,
+<a href=#631 id=631 data-nosnippet>631</a>            nx,
+<a href=#632 id=632 data-nosnippet>632</a>            ny,
+<a href=#633 id=633 data-nosnippet>633</a>            plane,
+<a href=#634 id=634 data-nosnippet>634</a>            curve,
+<a href=#635 id=635 data-nosnippet>635</a>        });
+<a href=#636 id=636 data-nosnippet>636</a>    }
+<a href=#637 id=637 data-nosnippet>637</a>    <span class="kw">let </span>(x0, y0) = (m.place.x0 <span class="kw">as </span>f64, m.place.y0 <span class="kw">as </span>f64);
+<a href=#638 id=638 data-nosnippet>638</a>    <span class="kw">let </span>(cx, cy) = (curves.centre_x, curves.centre_y);
+<a href=#639 id=639 data-nosnippet>639</a>    m.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+<a href=#640 id=640 data-nosnippet>640</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(l) = lattices.iter().find(|l| y &gt;= l.oy &amp;&amp; (y - l.oy) % <span class="number">2 </span>== <span class="number">0</span>) <span class="kw">else </span>{
+<a href=#641 id=641 data-nosnippet>641</a>            <span class="kw">return</span>;
+<a href=#642 id=642 data-nosnippet>642</a>        };
+<a href=#643 id=643 data-nosnippet>643</a>        <span class="kw">let </span>py = y0 + y <span class="kw">as </span>f64 + <span class="number">0.5</span>;
+<a href=#644 id=644 data-nosnippet>644</a>        <span class="kw">for </span>x <span class="kw">in </span>(l.ox..w).step_by(<span class="number">2</span>) {
+<a href=#645 id=645 data-nosnippet>645</a>            <span class="kw">let </span>px = x0 + x <span class="kw">as </span>f64 + <span class="number">0.5</span>;
+<a href=#646 id=646 data-nosnippet>646</a>            <span class="kw">let </span>(dx, dy) = (px - cx, py - cy);
+<a href=#647 id=647 data-nosnippet>647</a>            <span class="kw">let </span>r = dx.hypot(dy);
+<a href=#648 id=648 data-nosnippet>648</a>            <span class="kw">if </span>r &lt; <span class="number">1e-9 </span>{
+<a href=#649 id=649 data-nosnippet>649</a>                <span class="kw">continue</span>;
+<a href=#650 id=650 data-nosnippet>650</a>            }
+<a href=#651 id=651 data-nosnippet>651</a>            <span class="kw">let </span>s = l.curve.shift_at(r);
+<a href=#652 id=652 data-nosnippet>652</a>            <span class="comment">// The source position in buffer coordinates, then in the lattice's own plane, where
+<a href=#653 id=653 data-nosnippet>653</a>            // site i sits at index i (centre i + 0.5 for `sample_catmull_rom`).
+<a href=#654 id=654 data-nosnippet>654</a>            </span><span class="kw">let </span>bx = x <span class="kw">as </span>f64 + <span class="number">0.5 </span>+ s * dx / r;
+<a href=#655 id=655 data-nosnippet>655</a>            <span class="kw">let </span>by = y <span class="kw">as </span>f64 + <span class="number">0.5 </span>+ s * dy / r;
+<a href=#656 id=656 data-nosnippet>656</a>            <span class="kw">let </span>sx = (bx - <span class="number">0.5 </span>- l.ox <span class="kw">as </span>f64) / <span class="number">2.0 </span>+ <span class="number">0.5</span>;
+<a href=#657 id=657 data-nosnippet>657</a>            <span class="kw">let </span>sy = (by - <span class="number">0.5 </span>- l.oy <span class="kw">as </span>f64) / <span class="number">2.0 </span>+ <span class="number">0.5</span>;
+<a href=#658 id=658 data-nosnippet>658</a>            row[x] = sample_catmull_rom(<span class="kw-2">&amp;</span>l.plane, l.nx, l.ny, sx, sy);
+<a href=#659 id=659 data-nosnippet>659</a>        }
+<a href=#660 id=660 data-nosnippet>660</a>    });
+<a href=#661 id=661 data-nosnippet>661</a>    <span class="prelude-val">Ok</span>(())
+<a href=#662 id=662 data-nosnippet>662</a>}
+<a href=#663 id=663 data-nosnippet>663</a>
+<a href=#664 id=664 data-nosnippet>664</a><span class="attr">#[cfg(test)]
+<a href=#665 id=665 data-nosnippet>665</a></span><span class="kw">mod </span>tests {
+<a href=#666 id=666 data-nosnippet>666</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#667 id=667 data-nosnippet>667</a>
+<a href=#668 id=668 data-nosnippet>668</a>    <span class="kw">fn </span>barrel_tags() -&gt; LensTags {
+<a href=#669 id=669 data-nosnippet>669</a>        <span class="comment">// Source radius 1% larger than the output radius at the corner: the correction of barrel
+<a href=#670 id=670 data-nosnippet>670</a>        // distortion (the lens pulled the corners in).
+<a href=#671 id=671 data-nosnippet>671</a>        </span>LensTags {
+<a href=#672 id=672 data-nosnippet>672</a>            distortion: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">20</span>, <span class="number">60</span>, <span class="number">120</span>, <span class="number">200</span>, <span class="number">300</span>, <span class="number">420</span>, <span class="number">560</span>, <span class="number">740</span>],
+<a href=#673 id=673 data-nosnippet>673</a>            ca: <span class="macro">vec!</span>[],
+<a href=#674 id=674 data-nosnippet>674</a>            vignetting: <span class="macro">vec!</span>[],
+<a href=#675 id=675 data-nosnippet>675</a>        }
+<a href=#676 id=676 data-nosnippet>676</a>    }
+<a href=#677 id=677 data-nosnippet>677</a>
+<a href=#678 id=678 data-nosnippet>678</a>    <span class="attr">#[test]
+<a href=#679 id=679 data-nosnippet>679</a>    </span><span class="kw">fn </span>stored_tables_are_trimmed_to_their_count() {
+<a href=#680 id=680 data-nosnippet>680</a>        <span class="comment">// 0x7032 and 0x7037 lead with n, 0x7035 with 2n; padding after the knots is ignored.
+<a href=#681 id=681 data-nosnippet>681</a>        </span><span class="kw">let </span>vig = [<span class="number">4i16</span>, <span class="number">0</span>, <span class="number">100</span>, <span class="number">300</span>, <span class="number">600</span>, <span class="number">0</span>, <span class="number">0</span>];
+<a href=#682 id=682 data-nosnippet>682</a>        <span class="kw">let </span>ca = [<span class="number">8i16</span>, <span class="number">0</span>, <span class="number">10</span>, <span class="number">30</span>, <span class="number">60</span>, <span class="number">0</span>, -<span class="number">10</span>, -<span class="number">30</span>, -<span class="number">60</span>, <span class="number">99</span>];
+<a href=#683 id=683 data-nosnippet>683</a>        <span class="kw">let </span>dist = [<span class="number">3i16</span>, <span class="number">0</span>, <span class="number">50</span>, <span class="number">120</span>];
+<a href=#684 id=684 data-nosnippet>684</a>        <span class="kw">let </span>t = LensTags::from_stored(<span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>vig), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>ca), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>dist)).unwrap();
+<a href=#685 id=685 data-nosnippet>685</a>        <span class="macro">assert_eq!</span>(t.vignetting, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">100</span>, <span class="number">300</span>, <span class="number">600</span>]);
+<a href=#686 id=686 data-nosnippet>686</a>        <span class="macro">assert_eq!</span>(t.ca, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">10</span>, <span class="number">30</span>, <span class="number">60</span>, <span class="number">0</span>, -<span class="number">10</span>, -<span class="number">30</span>, -<span class="number">60</span>]);
+<a href=#687 id=687 data-nosnippet>687</a>        <span class="macro">assert_eq!</span>(t.distortion, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">50</span>, <span class="number">120</span>]);
+<a href=#688 id=688 data-nosnippet>688</a>        <span class="comment">// Missing tags are empty, not an error.
+<a href=#689 id=689 data-nosnippet>689</a>        </span><span class="macro">assert_eq!</span>(
+<a href=#690 id=690 data-nosnippet>690</a>            LensTags::from_stored(<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="prelude-val">None</span>).unwrap(),
+<a href=#691 id=691 data-nosnippet>691</a>            LensTags::default()
+<a href=#692 id=692 data-nosnippet>692</a>        );
+<a href=#693 id=693 data-nosnippet>693</a>        <span class="comment">// The CA count is 2n: a file that leads with n (the mistake `lensgen` once made) is refused.
+<a href=#694 id=694 data-nosnippet>694</a>        </span><span class="macro">assert!</span>(LensTags::from_stored(<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>[<span class="number">3</span>, <span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>]), <span class="prelude-val">None</span>).is_err());
+<a href=#695 id=695 data-nosnippet>695</a>        <span class="comment">// Too short for its count, empty, negative count, one knot only.
+<a href=#696 id=696 data-nosnippet>696</a>        </span><span class="macro">assert!</span>(LensTags::from_stored(<span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>[<span class="number">16</span>, <span class="number">0</span>, <span class="number">1</span>]), <span class="prelude-val">None</span>, <span class="prelude-val">None</span>).is_err());
+<a href=#697 id=697 data-nosnippet>697</a>        <span class="macro">assert!</span>(LensTags::from_stored(<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>[])).is_err());
+<a href=#698 id=698 data-nosnippet>698</a>        <span class="macro">assert!</span>(LensTags::from_stored(<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>[-<span class="number">3</span>, <span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>])).is_err());
+<a href=#699 id=699 data-nosnippet>699</a>        <span class="macro">assert!</span>(LensTags::from_stored(<span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">5</span>]), <span class="prelude-val">None</span>, <span class="prelude-val">None</span>).is_err());
+<a href=#700 id=700 data-nosnippet>700</a>        <span class="comment">// The tables of the fixtures in tools/lens (16 knots; the CA tag leads with 32) make a geometry.
+<a href=#701 id=701 data-nosnippet>701</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>ca32 = <span class="macro">vec!</span>[<span class="number">32i16</span>];
+<a href=#702 id=702 data-nosnippet>702</a>        ca32.extend((<span class="number">0</span>..<span class="number">32</span>).map(|i| i <span class="kw">as </span>i16));
+<a href=#703 id=703 data-nosnippet>703</a>        <span class="kw">let </span><span class="kw-2">mut </span>d16 = <span class="macro">vec!</span>[<span class="number">16i16</span>];
+<a href=#704 id=704 data-nosnippet>704</a>        d16.extend((<span class="number">0</span>..<span class="number">16</span>).map(|i| <span class="number">10 </span>* i <span class="kw">as </span>i16));
+<a href=#705 id=705 data-nosnippet>705</a>        <span class="kw">let </span>t = LensTags::from_stored(<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>ca32), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>d16)).unwrap();
+<a href=#706 id=706 data-nosnippet>706</a>        <span class="macro">assert_eq!</span>((t.ca.len(), t.distortion.len()), (<span class="number">32</span>, <span class="number">16</span>));
+<a href=#707 id=707 data-nosnippet>707</a>        LensGeometry::new(<span class="number">300</span>, <span class="number">200</span>, <span class="kw-2">&amp;</span>t, LensSwitches::default()).unwrap();
+<a href=#708 id=708 data-nosnippet>708</a>    }
+<a href=#709 id=709 data-nosnippet>709</a>
+<a href=#710 id=710 data-nosnippet>710</a>    <span class="attr">#[test]
+<a href=#711 id=711 data-nosnippet>711</a>    </span><span class="kw">fn </span>knot_factors_follow_the_documented_scaling() {
+<a href=#712 id=712 data-nosnippet>712</a>        <span class="macro">assert_eq!</span>(distortion_factor(<span class="number">0</span>), <span class="number">1.0</span>);
+<a href=#713 id=713 data-nosnippet>713</a>        <span class="macro">assert!</span>((distortion_factor(<span class="number">16384</span>) - <span class="number">2.0</span>).abs() &lt; <span class="number">1e-12</span>);
+<a href=#714 id=714 data-nosnippet>714</a>        <span class="macro">assert!</span>((distortion_factor(-<span class="number">1638</span>) - (<span class="number">1.0 </span>- <span class="number">1638.0 </span>/ <span class="number">16384.0</span>)).abs() &lt; <span class="number">1e-12</span>);
+<a href=#715 id=715 data-nosnippet>715</a>        <span class="macro">assert!</span>((ca_factor(<span class="number">2097</span>) - (<span class="number">1.0 </span>+ <span class="number">2097.0 </span>/ <span class="number">2097152.0</span>)).abs() &lt; <span class="number">1e-15</span>);
+<a href=#716 id=716 data-nosnippet>716</a>    }
+<a href=#717 id=717 data-nosnippet>717</a>
+<a href=#718 id=718 data-nosnippet>718</a>    <span class="attr">#[test]
+<a href=#719 id=719 data-nosnippet>719</a>    </span><span class="kw">fn </span>identity_maps_pixel_centres_to_themselves() {
+<a href=#720 id=720 data-nosnippet>720</a>        <span class="kw">let </span>geo = LensGeometry::identity(<span class="number">100</span>, <span class="number">60</span>);
+<a href=#721 id=721 data-nosnippet>721</a>        <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#722 id=722 data-nosnippet>722</a>            <span class="macro">assert_eq!</span>(geo.source_position(c, <span class="number">12.5</span>, <span class="number">40.5</span>), (<span class="number">12.5</span>, <span class="number">40.5</span>));
+<a href=#723 id=723 data-nosnippet>723</a>        }
+<a href=#724 id=724 data-nosnippet>724</a>        <span class="macro">assert_eq!</span>(geo.auto_crop(), Rect::whole(<span class="number">100</span>, <span class="number">60</span>));
+<a href=#725 id=725 data-nosnippet>725</a>    }
+<a href=#726 id=726 data-nosnippet>726</a>
+<a href=#727 id=727 data-nosnippet>727</a>    <span class="attr">#[test]
+<a href=#728 id=728 data-nosnippet>728</a>    </span><span class="kw">fn </span>distortion_scales_the_radius_by_f() {
+<a href=#729 id=729 data-nosnippet>729</a>        <span class="kw">let </span>geo = LensGeometry::new(<span class="number">400</span>, <span class="number">300</span>, <span class="kw-2">&amp;</span>barrel_tags(), LensSwitches::default()).unwrap();
+<a href=#730 id=730 data-nosnippet>730</a>        <span class="kw">let </span>place = Placement::whole(<span class="number">400</span>, <span class="number">300</span>);
+<a href=#731 id=731 data-nosnippet>731</a>        <span class="kw">let </span>(cx, cy) = place.centre();
+<a href=#732 id=732 data-nosnippet>732</a>        <span class="comment">// A point on the diagonal at r = 0.5.
+<a href=#733 id=733 data-nosnippet>733</a>        </span><span class="kw">let </span>hd = place.half_diagonal();
+<a href=#734 id=734 data-nosnippet>734</a>        <span class="kw">let </span>(px, py) = (cx + <span class="number">0.5 </span>* hd * <span class="number">0.8</span>, cy + <span class="number">0.5 </span>* hd * <span class="number">0.6</span>);
+<a href=#735 id=735 data-nosnippet>735</a>        <span class="kw">let </span>(sx, sy) = geo.source_position(<span class="number">1</span>, px, py);
+<a href=#736 id=736 data-nosnippet>736</a>        <span class="kw">let </span>rs = (sx - cx).hypot(sy - cy) / hd;
+<a href=#737 id=737 data-nosnippet>737</a>        <span class="kw">let </span>f = geo.distortion.as_ref().unwrap().eval(<span class="number">0.5</span>);
+<a href=#738 id=738 data-nosnippet>738</a>        <span class="macro">assert!</span>((rs - <span class="number">0.5 </span>* f).abs() &lt; <span class="number">1e-9</span>);
+<a href=#739 id=739 data-nosnippet>739</a>        <span class="comment">// Direction preserved.
+<a href=#740 id=740 data-nosnippet>740</a>        </span><span class="macro">assert!</span>(((sy - cy) / (sx - cx) - <span class="number">0.75</span>).abs() &lt; <span class="number">1e-9</span>);
+<a href=#741 id=741 data-nosnippet>741</a>    }
+<a href=#742 id=742 data-nosnippet>742</a>
+<a href=#743 id=743 data-nosnippet>743</a>    <span class="attr">#[test]
+<a href=#744 id=744 data-nosnippet>744</a>    </span><span class="kw">fn </span>ca_moves_red_and_blue_relative_to_green() {
+<a href=#745 id=745 data-nosnippet>745</a>        <span class="kw">let </span>tags = LensTags {
+<a href=#746 id=746 data-nosnippet>746</a>            ca: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">100</span>, <span class="number">300</span>, <span class="number">600</span>, <span class="number">0</span>, -<span class="number">100</span>, -<span class="number">300</span>, -<span class="number">600</span>],
+<a href=#747 id=747 data-nosnippet>747</a>            ..Default::default()
+<a href=#748 id=748 data-nosnippet>748</a>        };
+<a href=#749 id=749 data-nosnippet>749</a>        <span class="kw">let </span>geo = LensGeometry::new(<span class="number">400</span>, <span class="number">300</span>, <span class="kw-2">&amp;</span>tags, LensSwitches::default()).unwrap();
+<a href=#750 id=750 data-nosnippet>750</a>        <span class="kw">let </span>(px, py) = (<span class="number">400.0</span>, <span class="number">300.0</span>); <span class="comment">// the exact corner: r = 1
+<a href=#751 id=751 data-nosnippet>751</a>        </span><span class="kw">let </span>g = geo.source_position(<span class="number">1</span>, px, py);
+<a href=#752 id=752 data-nosnippet>752</a>        <span class="kw">let </span>r = geo.source_position(<span class="number">0</span>, px, py);
+<a href=#753 id=753 data-nosnippet>753</a>        <span class="kw">let </span>b = geo.source_position(<span class="number">2</span>, px, py);
+<a href=#754 id=754 data-nosnippet>754</a>        <span class="macro">assert_eq!</span>(g, (px, py));
+<a href=#755 id=755 data-nosnippet>755</a>        <span class="macro">assert!</span>(r.<span class="number">0 </span>&gt; g.<span class="number">0 </span>&amp;&amp; b.<span class="number">0 </span>&lt; g.<span class="number">0</span>, <span class="string">"red outward, blue inward"</span>);
+<a href=#756 id=756 data-nosnippet>756</a>        <span class="kw">let </span>(cx, cy) = (<span class="number">200.0</span>, <span class="number">150.0</span>);
+<a href=#757 id=757 data-nosnippet>757</a>        <span class="kw">let </span>k = (r.<span class="number">0 </span>- cx) / (px - cx);
+<a href=#758 id=758 data-nosnippet>758</a>        <span class="comment">// Four knots sit at 1/6, 1/2, 5/6 and 7/6: the corner (r = 1) is halfway between the last two.
+<a href=#759 id=759 data-nosnippet>759</a>        </span><span class="kw">let </span>want = <span class="number">0.5 </span>* (ca_factor(<span class="number">300</span>) + ca_factor(<span class="number">600</span>));
+<a href=#760 id=760 data-nosnippet>760</a>        <span class="macro">assert!</span>(
+<a href=#761 id=761 data-nosnippet>761</a>            (k - want).abs() &lt; <span class="number">1e-12</span>,
+<a href=#762 id=762 data-nosnippet>762</a>            <span class="string">"K_red at the corner {k} vs {want}"
+<a href=#763 id=763 data-nosnippet>763</a>        </span>);
+<a href=#764 id=764 data-nosnippet>764</a>        <span class="macro">assert!</span>((k - ((r.<span class="number">1 </span>- cy) / (py - cy))).abs() &lt; <span class="number">1e-12</span>);
+<a href=#765 id=765 data-nosnippet>765</a>        <span class="kw">let </span>kb = (b.<span class="number">0 </span>- cx) / (px - cx);
+<a href=#766 id=766 data-nosnippet>766</a>        <span class="macro">assert!</span>((kb - <span class="number">0.5 </span>* (ca_factor(-<span class="number">300</span>) + ca_factor(-<span class="number">600</span>))).abs() &lt; <span class="number">1e-12</span>);
+<a href=#767 id=767 data-nosnippet>767</a>    }
+<a href=#768 id=768 data-nosnippet>768</a>
+<a href=#769 id=769 data-nosnippet>769</a>    <span class="attr">#[test]
+<a href=#770 id=770 data-nosnippet>770</a>    </span><span class="kw">fn </span>switches_disable_their_part() {
+<a href=#771 id=771 data-nosnippet>771</a>        <span class="kw">let </span>tags = LensTags {
+<a href=#772 id=772 data-nosnippet>772</a>            distortion: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">500</span>, <span class="number">1000</span>],
+<a href=#773 id=773 data-nosnippet>773</a>            ca: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">500</span>, <span class="number">0</span>, -<span class="number">500</span>],
+<a href=#774 id=774 data-nosnippet>774</a>            vignetting: <span class="macro">vec!</span>[],
+<a href=#775 id=775 data-nosnippet>775</a>        };
+<a href=#776 id=776 data-nosnippet>776</a>        <span class="kw">let </span>off = LensGeometry::new(
+<a href=#777 id=777 data-nosnippet>777</a>            <span class="number">100</span>,
+<a href=#778 id=778 data-nosnippet>778</a>            <span class="number">80</span>,
+<a href=#779 id=779 data-nosnippet>779</a>            <span class="kw-2">&amp;</span>tags,
+<a href=#780 id=780 data-nosnippet>780</a>            LensSwitches {
+<a href=#781 id=781 data-nosnippet>781</a>                lens_corrections: <span class="bool-val">false</span>,
+<a href=#782 id=782 data-nosnippet>782</a>                chromatic_aberration: <span class="bool-val">false</span>,
+<a href=#783 id=783 data-nosnippet>783</a>            },
+<a href=#784 id=784 data-nosnippet>784</a>        )
+<a href=#785 id=785 data-nosnippet>785</a>        .unwrap();
+<a href=#786 id=786 data-nosnippet>786</a>        <span class="macro">assert!</span>(off.is_identity());
+<a href=#787 id=787 data-nosnippet>787</a>        <span class="kw">let </span>ca_only = LensGeometry::new(
+<a href=#788 id=788 data-nosnippet>788</a>            <span class="number">100</span>,
+<a href=#789 id=789 data-nosnippet>789</a>            <span class="number">80</span>,
+<a href=#790 id=790 data-nosnippet>790</a>            <span class="kw-2">&amp;</span>tags,
+<a href=#791 id=791 data-nosnippet>791</a>            LensSwitches {
+<a href=#792 id=792 data-nosnippet>792</a>                lens_corrections: <span class="bool-val">false</span>,
+<a href=#793 id=793 data-nosnippet>793</a>                chromatic_aberration: <span class="bool-val">true</span>,
+<a href=#794 id=794 data-nosnippet>794</a>            },
+<a href=#795 id=795 data-nosnippet>795</a>        )
+<a href=#796 id=796 data-nosnippet>796</a>        .unwrap();
+<a href=#797 id=797 data-nosnippet>797</a>        <span class="macro">assert!</span>(ca_only.distortion.is_none() &amp;&amp; ca_only.ca_red.is_some());
+<a href=#798 id=798 data-nosnippet>798</a>        <span class="kw">let </span>dist_only = LensGeometry::new(
+<a href=#799 id=799 data-nosnippet>799</a>            <span class="number">100</span>,
+<a href=#800 id=800 data-nosnippet>800</a>            <span class="number">80</span>,
+<a href=#801 id=801 data-nosnippet>801</a>            <span class="kw-2">&amp;</span>tags,
+<a href=#802 id=802 data-nosnippet>802</a>            LensSwitches {
+<a href=#803 id=803 data-nosnippet>803</a>                lens_corrections: <span class="bool-val">true</span>,
+<a href=#804 id=804 data-nosnippet>804</a>                chromatic_aberration: <span class="bool-val">false</span>,
+<a href=#805 id=805 data-nosnippet>805</a>            },
+<a href=#806 id=806 data-nosnippet>806</a>        )
+<a href=#807 id=807 data-nosnippet>807</a>        .unwrap();
+<a href=#808 id=808 data-nosnippet>808</a>        <span class="macro">assert!</span>(dist_only.distortion.is_some() &amp;&amp; dist_only.ca_red.is_none());
+<a href=#809 id=809 data-nosnippet>809</a>        <span class="macro">assert!</span>(
+<a href=#810 id=810 data-nosnippet>810</a>            LensGeometry::new(
+<a href=#811 id=811 data-nosnippet>811</a>                <span class="number">100</span>,
+<a href=#812 id=812 data-nosnippet>812</a>                <span class="number">80</span>,
+<a href=#813 id=813 data-nosnippet>813</a>                <span class="kw-2">&amp;</span>LensTags {
+<a href=#814 id=814 data-nosnippet>814</a>                    ca: <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>],
+<a href=#815 id=815 data-nosnippet>815</a>                    ..Default::default()
+<a href=#816 id=816 data-nosnippet>816</a>                },
+<a href=#817 id=817 data-nosnippet>817</a>                LensSwitches::default()
+<a href=#818 id=818 data-nosnippet>818</a>            )
+<a href=#819 id=819 data-nosnippet>819</a>            .is_err()
+<a href=#820 id=820 data-nosnippet>820</a>        );
+<a href=#821 id=821 data-nosnippet>821</a>    }
+<a href=#822 id=822 data-nosnippet>822</a>
+<a href=#823 id=823 data-nosnippet>823</a>    <span class="attr">#[test]
+<a href=#824 id=824 data-nosnippet>824</a>    </span><span class="kw">fn </span>auto_crop_is_valid_maximal_and_keeps_the_aspect_ratio() {
+<a href=#825 id=825 data-nosnippet>825</a>        <span class="kw">let </span>geo = LensGeometry::new(<span class="number">600</span>, <span class="number">400</span>, <span class="kw-2">&amp;</span>barrel_tags(), LensSwitches::default()).unwrap();
+<a href=#826 id=826 data-nosnippet>826</a>        <span class="kw">let </span>crop = geo.auto_crop();
+<a href=#827 id=827 data-nosnippet>827</a>        <span class="macro">assert!</span>(crop.w &lt; <span class="number">600 </span>&amp;&amp; crop.h &lt; <span class="number">400</span>);
+<a href=#828 id=828 data-nosnippet>828</a>        <span class="macro">assert!</span>(geo.rect_is_valid(crop));
+<a href=#829 id=829 data-nosnippet>829</a>        <span class="macro">assert!</span>((crop.w <span class="kw">as </span>f64 / crop.h <span class="kw">as </span>f64 - <span class="number">1.5</span>).abs() &lt; <span class="number">0.01</span>);
+<a href=#830 id=830 data-nosnippet>830</a>        <span class="comment">// Centred.
+<a href=#831 id=831 data-nosnippet>831</a>        </span><span class="macro">assert!</span>((crop.x <span class="kw">as </span>isize * <span class="number">2 </span>+ crop.w <span class="kw">as </span>isize - <span class="number">600</span>).abs() &lt;= <span class="number">1</span>);
+<a href=#832 id=832 data-nosnippet>832</a>        <span class="comment">// One step (two pixels) larger must be invalid.
+<a href=#833 id=833 data-nosnippet>833</a>        </span><span class="kw">let </span>bigger = Rect::new(crop.x - <span class="number">1</span>, crop.y - <span class="number">1</span>, crop.w + <span class="number">2</span>, crop.h + <span class="number">2</span>);
+<a href=#834 id=834 data-nosnippet>834</a>        <span class="macro">assert!</span>(!geo.rect_is_valid(bigger), <span class="string">"crop {crop:?} is not maximal"</span>);
+<a href=#835 id=835 data-nosnippet>835</a>        <span class="comment">// Pincushion correction (F &lt; 1) needs no crop.
+<a href=#836 id=836 data-nosnippet>836</a>        </span><span class="kw">let </span>pin = LensTags {
+<a href=#837 id=837 data-nosnippet>837</a>            distortion: <span class="macro">vec!</span>[<span class="number">0</span>, -<span class="number">20</span>, -<span class="number">60</span>, -<span class="number">120</span>, -<span class="number">200</span>],
+<a href=#838 id=838 data-nosnippet>838</a>            ..Default::default()
+<a href=#839 id=839 data-nosnippet>839</a>        };
+<a href=#840 id=840 data-nosnippet>840</a>        <span class="kw">let </span>geo = LensGeometry::new(<span class="number">600</span>, <span class="number">400</span>, <span class="kw-2">&amp;</span>pin, LensSwitches::default()).unwrap();
+<a href=#841 id=841 data-nosnippet>841</a>        <span class="macro">assert_eq!</span>(geo.auto_crop(), Rect::whole(<span class="number">600</span>, <span class="number">400</span>));
+<a href=#842 id=842 data-nosnippet>842</a>    }
+<a href=#843 id=843 data-nosnippet>843</a>
+<a href=#844 id=844 data-nosnippet>844</a>    <span class="attr">#[test]
+<a href=#845 id=845 data-nosnippet>845</a>    </span><span class="kw">fn </span>source_rect_contains_every_sample_footprint() {
+<a href=#846 id=846 data-nosnippet>846</a>        <span class="kw">let </span>tags = LensTags {
+<a href=#847 id=847 data-nosnippet>847</a>            distortion: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">20</span>, <span class="number">60</span>, <span class="number">120</span>, <span class="number">200</span>, <span class="number">300</span>, <span class="number">420</span>, <span class="number">560</span>, <span class="number">740</span>],
+<a href=#848 id=848 data-nosnippet>848</a>            ca: <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">40</span>, <span class="number">90</span>, <span class="number">160</span>, <span class="number">250</span>, <span class="number">0</span>, -<span class="number">40</span>, -<span class="number">90</span>, -<span class="number">160</span>, -<span class="number">250</span>],
+<a href=#849 id=849 data-nosnippet>849</a>            vignetting: <span class="macro">vec!</span>[],
+<a href=#850 id=850 data-nosnippet>850</a>        };
+<a href=#851 id=851 data-nosnippet>851</a>        <span class="kw">let </span>geo = LensGeometry::new(<span class="number">300</span>, <span class="number">200</span>, <span class="kw-2">&amp;</span>tags, LensSwitches::default())
+<a href=#852 id=852 data-nosnippet>852</a>            .unwrap()
+<a href=#853 id=853 data-nosnippet>853</a>            .with_auto_crop();
+<a href=#854 id=854 data-nosnippet>854</a>        <span class="kw">let </span>(cw, ch) = geo.output_size();
+<a href=#855 id=855 data-nosnippet>855</a>        <span class="kw">let </span>out = Rect::new(cw / <span class="number">3</span>, ch / <span class="number">4</span>, cw / <span class="number">3</span>, ch / <span class="number">2</span>);
+<a href=#856 id=856 data-nosnippet>856</a>        <span class="kw">let </span>need = geo.source_rect(out);
+<a href=#857 id=857 data-nosnippet>857</a>        <span class="kw">for </span>y <span class="kw">in </span>out.y..out.y1() {
+<a href=#858 id=858 data-nosnippet>858</a>            <span class="kw">for </span>x <span class="kw">in </span>out.x..out.x1() {
+<a href=#859 id=859 data-nosnippet>859</a>                <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">3 </span>{
+<a href=#860 id=860 data-nosnippet>860</a>                    <span class="kw">let </span>(sx, sy) = geo.source_position_cropped(c, x, y);
+<a href=#861 id=861 data-nosnippet>861</a>                    <span class="kw">let </span>(i0, j0) = (
+<a href=#862 id=862 data-nosnippet>862</a>                        (sx - <span class="number">0.5</span>).floor() <span class="kw">as </span>isize - <span class="number">1</span>,
+<a href=#863 id=863 data-nosnippet>863</a>                        (sy - <span class="number">0.5</span>).floor() <span class="kw">as </span>isize - <span class="number">1</span>,
+<a href=#864 id=864 data-nosnippet>864</a>                    );
+<a href=#865 id=865 data-nosnippet>865</a>                    <span class="macro">assert!</span>(
+<a href=#866 id=866 data-nosnippet>866</a>                        i0 &gt;= need.x <span class="kw">as </span>isize &amp;&amp; (i0 + <span class="number">3</span>) &lt; need.x1() <span class="kw">as </span>isize,
+<a href=#867 id=867 data-nosnippet>867</a>                        <span class="string">"x footprint at ({x},{y}) c{c}"
+<a href=#868 id=868 data-nosnippet>868</a>                    </span>);
+<a href=#869 id=869 data-nosnippet>869</a>                    <span class="macro">assert!</span>(
+<a href=#870 id=870 data-nosnippet>870</a>                        j0 &gt;= need.y <span class="kw">as </span>isize &amp;&amp; (j0 + <span class="number">3</span>) &lt; need.y1() <span class="kw">as </span>isize,
+<a href=#871 id=871 data-nosnippet>871</a>                        <span class="string">"y footprint at ({x},{y}) c{c}"
+<a href=#872 id=872 data-nosnippet>872</a>                    </span>);
+<a href=#873 id=873 data-nosnippet>873</a>                }
+<a href=#874 id=874 data-nosnippet>874</a>            }
+<a href=#875 id=875 data-nosnippet>875</a>        }
+<a href=#876 id=876 data-nosnippet>876</a>    }
+<a href=#877 id=877 data-nosnippet>877</a>}
+</code></pre></div></section></main></body></html>

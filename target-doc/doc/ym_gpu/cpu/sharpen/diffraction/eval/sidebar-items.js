@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ESF_HALF_PX","ESF_STEP_PX"],"fn":["edge_geometry","edge_stats","patch_sd","patch_sd_detrended"],"struct":["EdgeGeometry","EdgeStats"]};

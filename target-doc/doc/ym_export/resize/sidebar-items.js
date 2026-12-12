@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["LANCZOS_A"],"fn":["lanczos3","resize_lanczos3","sharpen_output"],"struct":["Taps"]};

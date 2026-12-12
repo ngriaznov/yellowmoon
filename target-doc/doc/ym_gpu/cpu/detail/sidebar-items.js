@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["C_AUTO","D_AUTO"],"fn":["apply","chroma_guided_filter","chroma_guided_whole","guided_halo_px","inject_detail","l_auto","network_sigma","network_sigma_scale"],"struct":["NoiseReduction"]};

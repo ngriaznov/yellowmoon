@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ImportError","Stage"],"fn":["import","import_path","inspect"],"mod":["trash","watch"],"struct":["CancelToken","ImportOptions","ImportReport","ImportedItem","Progress","RejectedFile"],"type":["ProgressFn"]};

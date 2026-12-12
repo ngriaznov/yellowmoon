@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_MAX_SAMPLES","MAX_COMPONENTS","MAX_TILE_SAMPLES"],"fn":["decode","decode_l_tile","decode_lossless_l","decode_scan","parse_header","read_tile","tile_grid"],"struct":["ComponentInfo","ComponentPlane","Decoded","Header","Options","TileGrid"]};

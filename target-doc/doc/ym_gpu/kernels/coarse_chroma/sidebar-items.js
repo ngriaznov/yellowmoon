@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DISPATCHES"],"fn":["coarse_chroma","encode_coarse_chroma","max_binding_bytes"]};

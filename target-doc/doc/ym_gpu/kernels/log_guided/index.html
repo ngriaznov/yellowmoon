@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The log-guided fast demosaic on the GPU: `shaders/log_guided.wgsl`, the all-float form of `docs/algorithms/02-log-guided-demosaic.md` section 3.9, against its CPU reference `cpu::demosaic::log_guided::demosaic_float`."><title>ym_gpu::kernels::log_guided - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module log_guided</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module log_<wbr>guided</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#what-runs-where" title="What runs where">What runs where</a></li><li><a href="#memory" title="Memory">Memory</a></li><li><a href="#differences-from-the-cpu-reference" title="Differences from the CPU reference">Differences from the CPU reference</a></li></ul><h3><a href="#functions">Module Items</a></h3><ul class="block"><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>kernels</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">kernels</a></div><h1>Module <span>log_<wbr>guided</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/kernels/log_guided.rs.html#1-492">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The log-guided fast demosaic on the GPU: <code>shaders/log_guided.wgsl</code>, the all-float form of
+<code>docs/algorithms/02-log-guided-demosaic.md</code> section 3.9, against its CPU reference
+<a href="../../cpu/demosaic/log_guided/fn.demosaic_float.html" title="fn ym_gpu::cpu::demosaic::log_guided::demosaic_float"><code>cpu::demosaic::log_guided::demosaic_float</code></a>.</p>
+<h2 id="what-runs-where"><a class="doc-anchor" href="#what-runs-where">§</a>What runs where</h2>
+<p>One shader, one pipeline (<a href="../enum.KernelId.html#variant.LogGuided" title="variant ym_gpu::kernels::KernelId::LogGuided"><code>KernelId::LogGuided</code></a>), four dispatches in the order of the spec’s
+section 5 (all per pixel over a small neighbourhood, no reductions, no barriers):</p>
+<div><table><thead><tr><th>Pass</th><th>Reads</th><th>Writes</th></tr></thead><tbody>
+<tr><td>0</td><td>the mosaic, <code>log2</code> taken on the fly at +-2</td><td><code>Lh</code>, the horizontal guide filter</td></tr>
+<tr><td>1</td><td><code>Lh</code></td><td><code>C = 2^max(Lv, 0)</code>, the guide</td></tr>
+<tr><td>2</td><td><code>C</code></td><td><code>SH</code>, <code>SV</code>: horizontal 5-sums of the structure measures</td></tr>
+<tr><td>3</td><td>the mosaic, <code>C</code>, <code>SH</code>, <code>SV</code></td><td>the three output planes</td></tr>
+</tbody></table>
+</div>
+<p><code>Lh</code>, <code>C</code>, <code>SH</code> and <code>SV</code> are four <code>f32</code> planes of one scratch buffer (16 bytes per pixel of the
+rectangle). They are <code>f32</code> in <strong>every</strong> storage mode: the guide is a logarithm, and an <code>f16</code>
+plane of it would have steps of 0.008 to 0.016 stop. Only the mosaic (input) and the three output
+planes use the device’s storage type (<code>f32</code>, packed <code>f16</code> or native <code>f16</code>), as the other raw
+kernels do, so that the kernel can later sit between the front end and the colour chain without
+a conversion. With <code>f16</code> storage the input and output are rounded to <code>f16</code>; the parity tests use
+<code>f32</code> storage for the tight bounds and an <code>f16</code>-aware reference for the others.</p>
+<h2 id="memory"><a class="doc-anchor" href="#memory">§</a>Memory</h2>
+<p>For a rectangle of <code>n</code> pixels: 16 bytes per pixel of scratch (<code>f32</code>), the mosaic (2 or 4 bytes
+per pixel, by storage mode) and the three output planes (6 or 12). The scratch is one storage
+binding, so it must fit the device’s <code>max_storage_buffer_binding_size</code> (128 MiB by default: 8
+million pixels, a tile of 2048 px with its halo needs 68 MB). Use <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::log_guided::demosaic_tiled"><code>demosaic_tiled</code></a> for frames.</p>
+<h2 id="differences-from-the-cpu-reference"><a class="doc-anchor" href="#differences-from-the-cpu-reference">§</a>Differences from the CPU reference</h2>
+<p>The same function in <code>f32</code> instead of <code>f64</code>. Where it is not bit-exact, and why:</p>
+<ul>
+<li>
+<p><code>log2</code> and <code>exp2</code> are the shader’s own <code>f32</code> routines from basic operations (<code>lg_log2</code>,
+<code>lg_exp2</code>), not the platform’s <code>f64</code> libm rounded to <code>f32</code> and not the device’s instructions
+(see the fast-math item below). The logarithm is within an ulp of a large result and within
+1e-8 of a small one; the power takes the filter’s sum as two parts, the centre value and the
+small filter term, so that <code>Lc + acc</code> is never rounded to an ulp of its size (7.6e-6 near 116,
+a relative 5e-6 of the guide, where the CPU sums in <code>f64</code>), and is within 1.7 ulp of
+<code>2^(Lc + acc)</code>.</p>
+</li>
+<li>
+<p>The guide filters, the box sums and the reconstruction accumulate in <code>f32</code> (the CPU: <code>f64</code>).
+Two exact rewrites keep the rounding error relative to the <em>differences</em> of neighbouring
+values instead of to the values: the filters are evaluated about the centre value
+(<code>Lh = Lc + sum t_i (L_i - Lc)</code>, the taps sum to exactly 1) and the structure measures as
+<code>|((C_a - C) + (C_b - C)) / 2| + p</code>. Without them, a guide that is exactly flat or symmetric
+(a one-pixel-wide strip) gave structure weights that differed by rounding noise, and a green
+sample that differed from the CPU by 1e-3.</p>
+</li>
+<li>
+<p>The green blend is the spec’s <code>f32</code> form (3.9, the cube-weighted blend divided through by a
+weight), divided through by the <em>larger</em> of the two weights <code>max(D, 1)^3</code> and <code>max(E, 1)^3</code>, so
+that the other weight is <code>(smaller / larger)^3 &lt;= 1</code>. When <code>D &lt;= E</code> this is exactly the spec’s
+<code>t = (D / E)^3</code>, <code>C (HA + t VA) / (HC + t VC)</code>; when <code>D &gt; E</code> it is the same blend divided by
+the other weight. The spec’s single form made <code>t</code> reach 1e15 on a strong horizontal edge, and
+<code>t * VC</code> overflowed <code>f32</code> (NaN output) for mosaic values above about 1e5, where the CPU’s <code>f64</code>
+is finite. The CPU multiplies by the two cubed weights and divides; the forms agree up to
+rounding.</p>
+</li>
+<li>
+<p>The box mean is <code>sum / 25</code> (the float form has no floor, so the <code>floor(sum / 25)</code> of spec
+section 8 does not arise).</p>
+</li>
+<li>
+<p>Borders: every read of the mosaic or of a plane is mirrored at the rectangle’s edge instead of
+padding the mosaic once; the spec (3.0) shows the two are the same function. Tiles that carry
+<a href="../../cpu/demosaic/log_guided/constant.HALO_PX.html" title="constant ym_gpu::cpu::demosaic::log_guided::HALO_PX"><code>HALO_PX</code></a> pixels of context and the whole frame give the same pixels, bit for bit (tested).</p>
+</li>
+<li>
+<p><code>f32</code> range: the kernel stays finite up to mosaic values of about <code>3e32</code> and starts to overflow
+near <code>1e33</code>, where the 25-sample box sum of the structure measures exceeds the <code>f32</code> range (the
+CPU’s <code>f32</code> planes: between <code>1e33</code> and <code>3e33</code>, at <code>A = 65535 v</code>). Balanced mosaics are a few
+times white at most.</p>
+</li>
+<li>
+<p><strong>Fast-math (Metal).</strong> Metal compiles with fast-math. Three things follow:</p>
+<ul>
+<li>Re-association turns the reconstruction <code>x * (a / b)</code> into <code>(x * a) / b</code>: with <code>x</code> and <code>a</code>
+both on the working scale of a very bright frame (A above 1.8e19) the product overflows
+although each factor and the result are finite (the Apple runners returned infinity from a
+mosaic scale of 1e20). Each of the four quotients of the reconstruction (<code>C / HC</code>, <code>C / VC</code>,
+<code>C / (blend of HC, VC)</code>, <code>C / SC</code>) is behind a barrier (<code>lg_opaque</code>: an or with the
+always-zero <code>ctl.y</code>), so that it stays one rounded ratio near 1.</li>
+<li>The device’s <code>log2</code> is up to 3 ulp off (MSL fast-math), and one ulp of <code>L</code> near 116 is a
+relative 5e-6 of the guide <code>C = 2^L</code>: at b6f2e4b the Apple runners measured 1.6e-6, 4.4e-6
+and 1.06e-5 of the peak at mosaic scales of 1e10, 1e20 and 1e30 (bound 1e-5), and a C port
+of the shader with <code>log2</code> 2 ulp off gives 1.6e-6, 2.6e-6 and 1.07e-5. Hence <code>lg_log2</code> and
+<code>lg_exp2</code> (above).</li>
+<li>Re-association and multiply-add fusion change the filters’ sums and would fold the second
+differences back into <code>(a + b) - 2 c</code>. Every partial sum, difference and product of the
+filters, the structure measures and the reconstruction is therefore behind <code>lg_opaque</code>.</li>
+</ul>
+<p>With all three, the C port compiled with clang <code>-O2</code> or <code>-O3 -ffast-math -ffp-contract=fast -mfma</code>, <code>log2</code> 2 ulp and a reciprocal 1 ulp off, gives at most 1.8e-7 of the peak on the
+stripes of <code>huge_values_in_strongly_directional_frames_stay_finite_and_match</code> at every scale
+(<code>docs/17-gpu.md</code> section 13); the divisions left to the device move a sample by an ulp or
+two and decide nothing discontinuous (where the two box means tie, the two blend weights are
+both 1).</p>
+</li>
+</ul>
+<p>Not wired into a render path (the log-guided demosaic is a test-switch method on the CPU only,
+<code>docs/17-gpu.md</code> section 11). <a href="fn.encode_demosaic.html" title="fn ym_gpu::kernels::log_guided::encode_demosaic"><code>encode_demosaic</code></a> is the device-in, device-out entry point of
+the shape of <code>docs/17-gpu.md</code> section 3 (<code>f32</code> planes, a <a href="../../stream/struct.PassList.html" title="struct ym_gpu::stream::PassList"><code>PassList</code></a>); the host wrappers
+upload, run and read back, for the tests, and still support the <code>f16</code> storage modes of the
+legacy kernels.</p>
+</div></details><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.demosaic.html" title="fn ym_gpu::kernels::log_guided::demosaic">demosaic</a></dt><dd>Demosaics <code>m</code> in one go: the whole buffer is one rectangle, mirrored at its edges.</dd><dt><a class="fn" href="fn.demosaic_planned.html" title="fn ym_gpu::kernels::log_guided::demosaic_planned">demosaic_<wbr>planned</a></dt><dd>Like <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::log_guided::demosaic_tiled"><code>demosaic_tiled</code></a> with a plan made by the caller, which must be for the size of <code>m</code> and
+give every tile at least <a href="../../cpu/demosaic/log_guided/constant.HALO_PX.html" title="constant ym_gpu::cpu::demosaic::log_guided::HALO_PX"><code>HALO_PX</code></a> pixels of context around its core (a plan built with
+<code>Stage::Demosaic(Method::LogGuided)</code> does).</dd><dt><a class="fn" href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::log_guided::demosaic_tiled">demosaic_<wbr>tiled</a></dt><dd>Demosaics <code>m</code> tile by tile: cores of at most <code>tile_px</code> (rounded down to an even number), each
+computed from a rectangle that carries <a href="../../cpu/demosaic/log_guided/constant.HALO_PX.html" title="constant ym_gpu::cpu::demosaic::log_guided::HALO_PX"><code>HALO_PX</code></a> pixels of context (clamped to the frame,
+left and top edges even so the Bayer phase is unchanged) and pasted into the result.</dd><dt><a class="fn" href="fn.encode_demosaic.html" title="fn ym_gpu::kernels::log_guided::encode_demosaic">encode_<wbr>demosaic</a></dt><dd>Records the log-guided demosaic of a mosaic that is on the device and returns the three planes as
+a new <a href="../../image/struct.GpuImage.html" title="struct ym_gpu::image::GpuImage"><code>GpuImage</code></a> (device in, device out; the host wrappers <a href="fn.demosaic.html" title="fn ym_gpu::kernels::log_guided::demosaic"><code>demosaic</code></a>, <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::log_guided::demosaic_tiled"><code>demosaic_tiled</code></a> and
+<a href="fn.demosaic_planned.html" title="fn ym_gpu::kernels::log_guided::demosaic_planned"><code>demosaic_planned</code></a> are a thin layer on the same passes).</dd></dl></section></div></main></body></html>

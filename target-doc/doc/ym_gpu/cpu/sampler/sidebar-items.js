@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SNAPPED_POSITION_STEP"],"enum":["Kernel"],"fn":["canvas_to_oriented","oriented_to_sensor","photo_positions","sample_to_camera"],"struct":["GridPositions","Sampled","SamplerGrid","SamplerWarp","WarpFrame"],"type":["Affine2"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ANALYSIS_LONG_EDGE_PX","MAX_PIXELS","MIN_SHORT_SIDE_PX","SCENE_LONG_EDGE_PX"],"enum":["ReferenceError","ReferenceNote","ReferenceSource"],"struct":["ReducedPicture","ReferencePicture"]};

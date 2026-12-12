@@ -583,12 +583,12 @@ impl Renderer {
 
     /// `mask_find` for an Object removal of an Object Removal node (`docs/37` section 15, OR-06b): the same as a mask row's, for the
     /// removal `id` of `node`, with the removal's own points and box and the prompt added. SAM reads **the picture the analysis reads**
-    /// ([`surface_source`]: the Input's colour at 0 EV), so the plane it keeps is the one the removal's worker finds again and runs no
+    /// (`surface_source`: the Input's colour at 0 EV), so the plane it keeps is the one the removal's worker finds again and runs no
     /// decoder for. It changes nothing: the caller applies a found answer as one list patch.
     ///
     /// # Errors
     ///
-    /// [`RenderError::Mask`] with the plain sentence [`NOT_AN_OBJECT_REMOVAL`] for a node that is not an Object Removal node and for
+    /// [`RenderError::Mask`] with the plain sentence `NOT_AN_OBJECT_REMOVAL` for a node that is not an Object Removal node and for
     /// a removal that is not there or does not select by a click (checked before the model, so it holds on a copy with no model);
     /// the sentences of [`Renderer::mask_find`] for the rest; [`RenderError::Cancelled`]; the errors of the picture.
     pub fn removal_mask_find(

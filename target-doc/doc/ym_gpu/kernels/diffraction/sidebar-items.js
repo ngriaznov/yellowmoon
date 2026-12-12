@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_PIXEL"],"fn":["encode_sharpen"],"struct":["DiffractionTrace","PreparedDiffraction"]};

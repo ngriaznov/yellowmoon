@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MID_GREY_LOG10"],"fn":["mid_log_exposure","reference_spectrum","window_of"],"struct":["ExposureStage"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEPTH_FAR_MIN","DEPTH_PICK_MARGIN","DEPTH_RULES_VERSION","FOCUS_BOX_DEFAULT","FOCUS_BOX_MIN_CELLS"],"enum":["DepthMapError"],"fn":["depth_far","depth_gradient","depth_plane","depth_plane_among","depth_ranks","depth_s0","pick_depth","pick_far"],"struct":["DepthMap","DepthSource"]};

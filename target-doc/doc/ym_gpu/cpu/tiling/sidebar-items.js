@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SHARPEN_HALO_CAP_PX"],"enum":["Stage"],"fn":["required_input_rect","sharpen_halo","tile_grid"],"struct":["Halo","Rect"]};

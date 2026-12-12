@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHANGED_MESSAGE","MAX_HUNG_PER_FOLDER","MAX_HUNG_TOTAL","NO_ANSWER_MESSAGE","PROBE_LIMIT","READ_LIMIT"],"enum":["Guarded","ReadFailure"],"struct":["FileStamp","Media"],"type":["CanonicalFn","DecodeFn","ProbeFn"]};

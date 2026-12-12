@@ -1,0 +1,1 @@
+{"rustc":18169182855791486453,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[15481973119957668846,"build_script_build",false,13197476582091604019]],"local":[{"RerunIfChanged":{"output":"debug/build/crossbeam-deque-321fcd5ce8d008be/output","paths":["build.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}

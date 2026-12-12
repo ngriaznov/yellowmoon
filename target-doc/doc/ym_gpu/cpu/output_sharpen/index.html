@@ -1,0 +1,81 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Output sharpening for rendered and exported pixels, specified in `docs/algorithms/04-output-sharpening.md`."><title>ym_gpu::cpu::output_sharpen - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module output_sharpen</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module output_<wbr>sharpen</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#use" title="Use">Use</a></li><li><a href="#contract" title="Contract">Contract</a></li><li><a href="#numerics" title="Numerics">Numerics</a></li><li><a href="#receptive-field" title="Receptive field">Receptive field</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>cpu</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">cpu</a></div><h1>Module <span>output_<wbr>sharpen</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/cpu/output_sharpen.rs.html#1-2675">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Output sharpening for rendered and exported pixels, specified in
+<code>docs/algorithms/04-output-sharpening.md</code>.</p>
+<p>A luma unsharp mask in linear light with three threshold methods, optional halo suppression
+and a hue-preserving ratio transfer back to RGB (<code>RGB_out = RGB_in * clamp(L' / L, 0, 16)</code>).
+It runs on display-linear pixels at the size they are shown or written, after any Lanczos-3
+resize and before the transfer function and the dither. There is no gamma, log or perceptual
+transform anywhere in the stage: every threshold is an absolute linear level (white = 1.0).
+Integration: <code>docs/algorithms/INTEGRATION.md</code> sections 1, 2, 5 and 7.</p>
+<h2 id="use"><a class="doc-anchor" href="#use">§</a>Use</h2>
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>ym_gpu::cpu::output_sharpen::{OutputSharpen, scale_for_edges};
+
+<span class="comment">// The Detail slider "Output" maps to `amount_pct`; everything else is the screen preset.
+</span><span class="kw">let </span>sharpen = OutputSharpen::screen().with_amount_pct(<span class="number">100.0</span>);
+<span class="comment">// A 6000 px frame shown at a 2048 px long edge.
+</span><span class="kw">let </span>s = scale_for_edges(<span class="number">2048</span>, <span class="number">6000</span>);
+<span class="kw">let </span>(width, height) = (<span class="number">8</span>, <span class="number">6</span>);
+<span class="kw">let </span>pixels = <span class="macro">vec!</span>[<span class="number">0.18_f32</span>; <span class="number">3 </span>* width * height]; <span class="comment">// interleaved display-linear RGB
+</span><span class="kw">let </span>sharpened = sharpen.apply_interleaved(width, height, <span class="kw-2">&amp;</span>pixels, s).unwrap();
+<span class="macro">assert_eq!</span>(sharpened.len(), pixels.len());
+<span class="comment">// A tiled caller pads each tile by this many pixels on every side.
+</span><span class="macro">assert!</span>(sharpen.halo_px(s).unwrap() &lt;= sharpen.max_halo_px());</code></pre></div><h2 id="contract"><a class="doc-anchor" href="#contract">§</a>Contract</h2>
+<ul>
+<li><strong>Input</strong>: display-linear RGB, white = 1.0, <code>f32</code>, not clamped (values above 1.0 and slight
+negatives are handled). The stage uses no gains and no noise model. Inputs must be finite:
+a NaN spreads through the blurs and only its own pixel’s ratio is forced to 0.</li>
+<li><strong>Output</strong>: same layout, units and size. Each channel keeps its sign; the only clip is a
+pixel whose sharpened luma goes below 0, which becomes black. A flat image, a 1 x 1 image
+and an amount below 0.1 % (no stage) come back bit-identical.</li>
+<li><strong>Layouts</strong>: planar (<a href="../struct.RgbImage.html" title="struct ym_gpu::cpu::RgbImage"><code>RgbImage</code></a>) and interleaved <code>f32</code> give identical results. Only the
+luma (a per-pixel function of the three channels) and the final multiplication touch RGB,
+and both are computed the same way in both layouts.</li>
+<li><strong>Scale</strong>: the radius is defined in rendered (full-size) pixels. A caller that shows or
+writes a smaller image passes <code>scale = out_long_edge / rendered_long_edge</code> (<a href="fn.scale_for_edges.html" title="fn ym_gpu::cpu::output_sharpen::scale_for_edges"><code>scale_for_edges</code></a>);
+sigma and the threshold are then rescaled (spec section 2.4). Full size is 1.0. Output is
+never upscaled, so the scale is in (0, 1].</li>
+</ul>
+<h2 id="numerics"><a class="doc-anchor" href="#numerics">§</a>Numerics</h2>
+<p>As in the spec (section 3.9): planes are <code>f32</code>; the kernel taps, every convolution, the
+high-pass, the halo-window sums and the envelope formula accumulate in <code>f64</code> in the stated
+order (taps left to right, horizontal pass first, window row by row); per-pixel formulas
+(luma, the methods, the accumulation, the clamp, the transfer) are <code>f32</code> without fused
+multiply-add. The luma is <code>f32</code> in a fixed operation order because the halo limiter compares
+luma values for equality and order. The high-pass and the window sums are taken as differences
+to the centre sample so a flat region gives exact zeros. <code>min</code> and <code>max</code> follow the C++
+semantics of the reference (<code>std::min</code>, <code>std::max</code>: the first argument wins when a comparison
+fails), so a NaN behaves as there.</p>
+<p>Where this port differs from the reference, none of it changes a value:</p>
+<ul>
+<li><strong><code>erf</code></strong> comes from the <code>libm</code> crate (a port of the FreeBSD msun routine), the reference
+uses the C library’s. Both are accurate to about one unit in the last place; the kernel taps
+agree to within 1e-15 (the tests compare them with the vectors’ <code>%.17g</code> kernels).</li>
+<li><strong>Loop structure.</strong> The convolutions run tap-outermost over a row of independent <code>f64</code>
+accumulators. Every accumulator still sums its taps left to right from 0, so the bits are
+those of the pixel-at-a-time loops. Borders are mirrored once into a padded row.</li>
+<li><strong>Bands.</strong> The image is processed in bands of <a href="constant.BAND_ROWS.html" title="constant ym_gpu::cpu::output_sharpen::BAND_ROWS"><code>BAND_ROWS</code></a> rows plus <a href="struct.SharpenPlan.html#method.halo_px" title="method ym_gpu::cpu::output_sharpen::SharpenPlan::halo_px"><code>SharpenPlan::halo_px</code></a>
+rows of context above and below (clipped to the frame), in parallel. This is the tiling
+contract of spec section 5.2 (bit-exact against the whole frame, tested), so the result does
+not depend on the band height or on the number of threads. It bounds the working memory to a
+few planes of a band instead of 12 to 16 planes of the whole frame.</li>
+<li><strong><code>scale</code> is an argument</strong> of the apply functions, not a field of <a href="struct.OutputSharpen.html" title="struct ym_gpu::cpu::output_sharpen::OutputSharpen"><code>OutputSharpen</code></a>: the
+settings do not know the output size.</li>
+</ul>
+<h2 id="receptive-field"><a class="doc-anchor" href="#receptive-field">§</a>Receptive field</h2>
+<p><a href="struct.SharpenPlan.html#method.halo_px" title="method ym_gpu::cpu::output_sharpen::SharpenPlan::halo_px"><code>SharpenPlan::halo_px</code></a> is the exact figure of spec section 1.4 for a plan (17 px for the
+screen preset at full size, 9 px at a 2048 px long edge from 6000, 14 px for the print preset
+at full size); <a href="struct.OutputSharpen.html#method.max_halo_px" title="method ym_gpu::cpu::output_sharpen::OutputSharpen::max_halo_px"><code>OutputSharpen::max_halo_px</code></a> is the bound of the mode (21 px screen, 41 px
+print), valid for every scale and every stage.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.ExtraStage.html" title="struct ym_gpu::cpu::output_sharpen::ExtraStage">Extra<wbr>Stage</a></dt><dd>One more whole-image stage (spec section 2.7). Yellowmoon v1 has none: the list is empty and
+the machinery stays so a creative control can be added without changing the stage.</dd><dt><a class="struct" href="struct.OutputSharpen.html" title="struct ym_gpu::cpu::output_sharpen::OutputSharpen">Output<wbr>Sharpen</a></dt><dd>The parameters of output sharpening (spec section 2.1), without the output scale, which is
+passed to the apply functions.</dd><dt><a class="struct" href="struct.SharpenPlan.html" title="struct ym_gpu::cpu::output_sharpen::SharpenPlan">Sharpen<wbr>Plan</a></dt><dd>The stages and constants one run needs, derived from <a href="struct.OutputSharpen.html" title="struct ym_gpu::cpu::output_sharpen::OutputSharpen"><code>OutputSharpen</code></a> and the output scale.</dd><dt><a class="struct" href="struct.StagePlan.html" title="struct ym_gpu::cpu::output_sharpen::StagePlan">Stage<wbr>Plan</a></dt><dd>One derived stage (spec sections 2.2 and 2.7), in the units of the vectors’ <code>derived.stages</code>.</dd><dt><a class="struct" href="struct.Tuning.html" title="struct ym_gpu::cpu::output_sharpen::Tuning">Tuning</a></dt><dd>The tuned constants of output sharpening (<code>docs/29-raw-constants.md</code> §2.1, rows O1 to O12). One
+field per constant, in the type the code reads it in (<code>f32</code> for the arithmetic of the reference,
+<code>f64</code> where the reference runs in <code>f64</code>).</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.Method.html" title="enum ym_gpu::cpu::output_sharpen::Method">Method</a></dt><dd>How a stage turns the high-pass <code>d = L - blur(L)</code> into a luma delta.</dd><dt><a class="enum" href="enum.Mode.html" title="enum ym_gpu::cpu::output_sharpen::Mode">Mode</a></dt><dd>Where the output stage takes its radius from, and how long its kernels may get.</dd><dt><a class="enum" href="enum.OutputSharpenError.html" title="enum ym_gpu::cpu::output_sharpen::OutputSharpenError">Output<wbr>Sharpen<wbr>Error</a></dt><dd>Errors of output sharpening.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.BAND_ROWS.html" title="constant ym_gpu::cpu::output_sharpen::BAND_ROWS">BAND_<wbr>ROWS</a></dt><dd>Core rows of one band of the parallel run. An implementation constant (the result does not
+depend on it, see the module documentation), chosen so a 24 MP frame gives dozens of bands
+while the halo rows add only about a third.</dd><dt><a class="constant" href="constant.HALO_TIE_TOLERANCE.html" title="constant ym_gpu::cpu::output_sharpen::HALO_TIE_TOLERANCE">HALO_<wbr>TIE_<wbr>TOLERANCE</a></dt><dd>Default tie tolerance of the halo limiter, relative to the window’s centre: <code>2^-12</code>
+(<a href="struct.Tuning.html#structfield.halo_tie_tolerance" title="field ym_gpu::cpu::output_sharpen::Tuning::halo_tie_tolerance"><code>Tuning::halo_tie_tolerance</code></a>).</dd><dt><a class="constant" href="constant.REGISTRY.html" title="constant ym_gpu::cpu::output_sharpen::REGISTRY">REGISTRY</a></dt><dd>The constants of output sharpening: id, name, value, kind and derivation status of every row of
+<code>docs/29</code> §2.1 for spec 04 (<code>tests/constants_registry.rs</code> holds it to that table, to
+<a href="struct.Tuning.html#method.wgsl_block" title="method ym_gpu::cpu::output_sharpen::Tuning::wgsl_block"><code>Tuning::wgsl_block</code></a> and to the source text).</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.gaussian_kernel.html" title="fn ym_gpu::cpu::output_sharpen::gaussian_kernel">gaussian_<wbr>kernel</a></dt><dd>The pixel-integrated Gaussian taps of spec section 2.3 (<code>f64</code>, odd count, unit sum): <code>sigma</code>
+is the standard deviation in pixels, <code>max_taps</code> the cap of the mode (13 or 33; any other value
+is rounded down to an odd number of at least 3). Exposed so a GPU port can load the same taps.</dd><dt><a class="fn" href="fn.gaussian_kernel_with.html" title="fn ym_gpu::cpu::output_sharpen::gaussian_kernel_with">gaussian_<wbr>kernel_<wbr>with</a></dt><dd><a href="fn.gaussian_kernel.html" title="fn ym_gpu::cpu::output_sharpen::gaussian_kernel"><code>gaussian_kernel</code></a> with the tap rule of <code>tuning</code>.</dd><dt><a class="fn" href="fn.scale_for_edges.html" title="fn ym_gpu::cpu::output_sharpen::scale_for_edges">scale_<wbr>for_<wbr>edges</a></dt><dd>The scale <code>s = out_long_edge / rendered_long_edge</code> of spec section 2.4: the <code>f64</code> division of
+the two integers, rounded to <code>f32</code>. Output is never upscaled, so the result is at most 1
+(also when <code>rendered_long_edge</code> is 0, which gives 1).</dd></dl></section></div></main></body></html>

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ANALYSIS_LONG_EDGE_PX","GRADIENT_RANGE","MIN_ANALYSED_EDGE_PX","SCALE_EXPONENT","TYPICAL_GRADIENT"],"fn":["estimate_bytes","estimate_bytes_with_detail"],"struct":["DetailStat"]};

@@ -1,0 +1,675 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-cli/src/doctor/bench.rs`."><title>bench.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym/doctor/</div>bench.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! `ym doctor --bench &lt;file.ARW&gt;`: what the render path costs on this machine, for one photo (`docs/10-cli.md`,
+<a href=#2 id=2 data-nosnippet>2</a>//! `docs/17-gpu.md` section 15, the Mac checklist of `tools/dev/mac-gpu-check.sh`).
+<a href=#3 id=3 data-nosnippet>3</a>//!
+<a href=#4 id=4 data-nosnippet>4</a>//! The report follows the graphics policy in force (`YELLOWMOON_GPU`, else `auto`), so the same command measures the
+<a href=#5 id=5 data-nosnippet>5</a>//! device path (`YELLOWMOON_GPU=on` or `require`) and the CPU reference (`YELLOWMOON_GPU=off`). It times
+<a href=#6 id=6 data-nosnippet>6</a>//!
+<a href=#7 id=7 data-nosnippet>7</a>//! * the **compile** of each kernel set on the device (`view`, `raw`, `tail`): the first launch on a machine with
+<a href=#8 id=8 data-nosnippet>8</a>//!   an empty shader cache is the slow one,
+<a href=#9 id=9 data-nosnippet>9</a>//! * the **decode** of the file,
+<a href=#10 id=10 data-nosnippet>10</a>//! * the **views**: the fit view in a 1440 x 960 and a 2880 x 1920 cell (cold and with the frame cache off), the
+<a href=#11 id=11 data-nosnippet>11</a>//!   first sharp frame at 100 % in a 1440 x 960 cell, a colour-only edit, a thumbnail, each with the wall time of
+<a href=#12 id=12 data-nosnippet>12</a>//!   its stages as the renderer reports it,
+<a href=#13 id=13 data-nosnippet>13</a>//! * the **exports**: full-size JPEG, 16-bit TIFF and 16-bit PNG, through the export queue the app and `ym render`
+<a href=#14 id=14 data-nosnippet>14</a>//!   share, with the time of the render and of the encode and the device the report says made the picture,
+<a href=#15 id=15 data-nosnippet>15</a>//! * the **repeat**: the same JPEG (long edge 2000 px) `--repeat` times, whose bytes must be equal (the 10 identical
+<a href=#16 id=16 data-nosnippet>16</a>//!   exports of the Mac checklist),
+<a href=#17 id=17 data-nosnippet>17</a>//! * the **peaks**: the host ledger and the device pool,
+<a href=#18 id=18 data-nosnippet>18</a>//! * the **GPU pass times** from timestamp queries, per pass label, where the adapter has them (Metal, Vulkan on
+<a href=#19 id=19 data-nosnippet>19</a>//!   hardware; none on a software adapter or the CPU path).
+<a href=#20 id=20 data-nosnippet>20</a>//!
+<a href=#21 id=21 data-nosnippet>21</a>//! The report names no file and no folder: the photo is identified by its camera model and size only.
+<a href=#22 id=22 data-nosnippet>22</a>
+<a href=#23 id=23 data-nosnippet>23</a></span><span class="kw">use </span>std::path::{Path, PathBuf};
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">use </span>std::sync::mpsc::RecvTimeoutError;
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">use </span>std::time::{Duration, Instant};
+<a href=#26 id=26 data-nosnippet>26</a>
+<a href=#27 id=27 data-nosnippet>27</a><span class="kw">use </span>serde_json::{Value, json};
+<a href=#28 id=28 data-nosnippet>28</a><span class="kw">use </span>ym_core::app::gpu::{GpuPolicy, GpuSlot};
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">use </span>ym_core::export_queue::{ExportEvent, ExportJob};
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span>ym_core::pipeline::{
+<a href=#31 id=31 data-nosnippet>31</a>    FrameOptions, PhotoSource, RenderReport, RenderedFrame, StageTimings, ViewportMode,
+<a href=#32 id=32 data-nosnippet>32</a>    ViewportRect, ViewportState,
+<a href=#33 id=33 data-nosnippet>33</a>};
+<a href=#34 id=34 data-nosnippet>34</a><span class="kw">use </span>ym_core::scheduler::MemoryBudget;
+<a href=#35 id=35 data-nosnippet>35</a><span class="kw">use </span>ym_core::session::{ApplyScope, OpenOptions, PhotoStatus};
+<a href=#36 id=36 data-nosnippet>36</a><span class="kw">use </span>ym_core::version::{PIPELINE_VERSION, app_version};
+<a href=#37 id=37 data-nosnippet>37</a><span class="kw">use </span>ym_export::{BitDepth, ExportOptions, FormatKind, IfExists, Size, TiffCompression};
+<a href=#38 id=38 data-nosnippet>38</a><span class="kw">use </span>ym_gpu::device::Gpu;
+<a href=#39 id=39 data-nosnippet>39</a><span class="kw">use </span>ym_gpu::kernels::KernelSet;
+<a href=#40 id=40 data-nosnippet>40</a><span class="kw">use </span>ym_gpu::queue::{CancelToken, JobSpec, Priority};
+<a href=#41 id=41 data-nosnippet>41</a>
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">use </span><span class="kw">crate</span>::exit::{<span class="self">self</span>, Failure};
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">use </span><span class="kw">crate</span>::runtime::{CoreSettings, Runtime, interrupted};
+<a href=#44 id=44 data-nosnippet>44</a>
+<a href=#45 id=45 data-nosnippet>45</a><span class="doccomment">/// The version of the shape of the report, for `tools/dev/mac-gpu-check.sh`.
+<a href=#46 id=46 data-nosnippet>46</a></span><span class="kw">pub const </span>SCHEMA: u32 = <span class="number">1</span>;
+<a href=#47 id=47 data-nosnippet>47</a>
+<a href=#48 id=48 data-nosnippet>48</a><span class="doccomment">/// How many exports the repeat check makes when `--repeat` is not given.
+<a href=#49 id=49 data-nosnippet>49</a></span><span class="kw">pub const </span>DEFAULT_REPEAT: u32 = <span class="number">10</span>;
+<a href=#50 id=50 data-nosnippet>50</a>
+<a href=#51 id=51 data-nosnippet>51</a><span class="doccomment">/// The long edge of the exports of the repeat check, in pixels: large enough for several tiles and bands.
+<a href=#52 id=52 data-nosnippet>52</a></span><span class="kw">const </span>REPEAT_EDGE_PX: u32 = <span class="number">2000</span>;
+<a href=#53 id=53 data-nosnippet>53</a>
+<a href=#54 id=54 data-nosnippet>54</a><span class="doccomment">/// A folder under the system's temporary folder that is removed again.
+<a href=#55 id=55 data-nosnippet>55</a></span><span class="kw">struct </span>Scratch(PathBuf);
+<a href=#56 id=56 data-nosnippet>56</a>
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">impl </span>Scratch {
+<a href=#58 id=58 data-nosnippet>58</a>    <span class="kw">fn </span>new() -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Failure&gt; {
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="kw">let </span>dir = std::env::temp_dir().join(<span class="macro">format!</span>(<span class="string">"ym-bench-{}"</span>, std::process::id()));
+<a href=#60 id=60 data-nosnippet>60</a>        std::fs::create_dir_all(<span class="kw-2">&amp;</span>dir).map_err(|e| {
+<a href=#61 id=61 data-nosnippet>61</a>            Failure::failed(<span class="macro">format!</span>(
+<a href=#62 id=62 data-nosnippet>62</a>                <span class="string">"Couldn't make a folder for the bench exports: {e}."
+<a href=#63 id=63 data-nosnippet>63</a>            </span>))
+<a href=#64 id=64 data-nosnippet>64</a>        })<span class="question-mark">?</span>;
+<a href=#65 id=65 data-nosnippet>65</a>        <span class="prelude-val">Ok</span>(<span class="self">Self</span>(dir))
+<a href=#66 id=66 data-nosnippet>66</a>    }
+<a href=#67 id=67 data-nosnippet>67</a>
+<a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">fn </span>sub(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str) -&gt; PathBuf {
+<a href=#69 id=69 data-nosnippet>69</a>        <span class="self">self</span>.<span class="number">0</span>.join(name)
+<a href=#70 id=70 data-nosnippet>70</a>    }
+<a href=#71 id=71 data-nosnippet>71</a>}
+<a href=#72 id=72 data-nosnippet>72</a>
+<a href=#73 id=73 data-nosnippet>73</a><span class="kw">impl </span>Drop <span class="kw">for </span>Scratch {
+<a href=#74 id=74 data-nosnippet>74</a>    <span class="kw">fn </span>drop(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#75 id=75 data-nosnippet>75</a>        <span class="kw">let _ </span>= std::fs::remove_dir_all(<span class="kw-2">&amp;</span><span class="self">self</span>.<span class="number">0</span>);
+<a href=#76 id=76 data-nosnippet>76</a>    }
+<a href=#77 id=77 data-nosnippet>77</a>}
+<a href=#78 id=78 data-nosnippet>78</a>
+<a href=#79 id=79 data-nosnippet>79</a><span class="kw">fn </span>ms(d: Duration) -&gt; f64 {
+<a href=#80 id=80 data-nosnippet>80</a>    d.as_secs_f64() * <span class="number">1000.0
+<a href=#81 id=81 data-nosnippet>81</a></span>}
+<a href=#82 id=82 data-nosnippet>82</a>
+<a href=#83 id=83 data-nosnippet>83</a><span class="doccomment">/// Rounded to a tenth of a millisecond, so that the report is short.
+<a href=#84 id=84 data-nosnippet>84</a></span><span class="kw">fn </span>r1(v: f64) -&gt; f64 {
+<a href=#85 id=85 data-nosnippet>85</a>    (v * <span class="number">10.0</span>).round() / <span class="number">10.0
+<a href=#86 id=86 data-nosnippet>86</a></span>}
+<a href=#87 id=87 data-nosnippet>87</a>
+<a href=#88 id=88 data-nosnippet>88</a><span class="kw">fn </span>stage_values(t: <span class="kw-2">&amp;</span>StageTimings) -&gt; Value {
+<a href=#89 id=89 data-nosnippet>89</a>    <span class="macro">json!</span>({
+<a href=#90 id=90 data-nosnippet>90</a>        <span class="string">"frame_data"</span>: r1(t.frame_data_ms),
+<a href=#91 id=91 data-nosnippet>91</a>        <span class="string">"sigma"</span>: r1(t.sigma_ms),
+<a href=#92 id=92 data-nosnippet>92</a>        <span class="string">"raw"</span>: r1(t.raw_ms),
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="string">"plans"</span>: r1(t.plans_ms),
+<a href=#94 id=94 data-nosnippet>94</a>        <span class="string">"sample"</span>: r1(t.sample_ms),
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="string">"pass"</span>: r1(t.pass_ms),
+<a href=#96 id=96 data-nosnippet>96</a>        <span class="string">"output"</span>: r1(t.output_ms),
+<a href=#97 id=97 data-nosnippet>97</a>    })
+<a href=#98 id=98 data-nosnippet>98</a>}
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a><span class="kw">fn </span>device_word(report: <span class="kw-2">&amp;</span>RenderReport) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">match </span>report.device {
+<a href=#102 id=102 data-nosnippet>102</a>        ym_core::pipeline::ComputeDevice::Gpu =&gt; <span class="string">"gpu"</span>,
+<a href=#103 id=103 data-nosnippet>103</a>        ym_core::pipeline::ComputeDevice::Cpu =&gt; <span class="string">"cpu"</span>,
+<a href=#104 id=104 data-nosnippet>104</a>    }
+<a href=#105 id=105 data-nosnippet>105</a>}
+<a href=#106 id=106 data-nosnippet>106</a>
+<a href=#107 id=107 data-nosnippet>107</a><span class="doccomment">/// FNV-1a, 64 bit: enough to tell exports apart in a report.
+<a href=#108 id=108 data-nosnippet>108</a></span><span class="kw">fn </span>fnv(bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; u64 {
+<a href=#109 id=109 data-nosnippet>109</a>    bytes.iter().fold(<span class="number">0xcbf2_9ce4_8422_2325_u64</span>, |h, <span class="kw-2">&amp;</span>b| {
+<a href=#110 id=110 data-nosnippet>110</a>        (h ^ u64::from(b)).wrapping_mul(<span class="number">0x0000_0100_0000_01B3</span>)
+<a href=#111 id=111 data-nosnippet>111</a>    })
+<a href=#112 id=112 data-nosnippet>112</a>}
+<a href=#113 id=113 data-nosnippet>113</a>
+<a href=#114 id=114 data-nosnippet>114</a><span class="doccomment">/// Fails with the exit code of Ctrl-C when it was pressed. Once the photo is developed
+<a href=#115 id=115 data-nosnippet>115</a>/// ([`Runtime::wait_developed`] says the command looks at the flag) the first Ctrl-C only sets it, so every phase of the
+<a href=#116 id=116 data-nosnippet>116</a>/// bench looks at it; the scratch folder and the device go with the return.
+<a href=#117 id=117 data-nosnippet>117</a></span><span class="kw">fn </span>check_interrupted() -&gt; <span class="prelude-ty">Result</span>&lt;(), Failure&gt; {
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="kw">if </span>interrupted() {
+<a href=#119 id=119 data-nosnippet>119</a>        <span class="prelude-val">Err</span>(Failure::new(exit::INTERRUPTED, <span class="string">"Interrupted."</span>.to_owned()))
+<a href=#120 id=120 data-nosnippet>120</a>    } <span class="kw">else </span>{
+<a href=#121 id=121 data-nosnippet>121</a>        <span class="prelude-val">Ok</span>(())
+<a href=#122 id=122 data-nosnippet>122</a>    }
+<a href=#123 id=123 data-nosnippet>123</a>}
+<a href=#124 id=124 data-nosnippet>124</a>
+<a href=#125 id=125 data-nosnippet>125</a><span class="doccomment">/// The GPU time per pass label since the last call, as a list sorted by total time, longest first.
+<a href=#126 id=126 data-nosnippet>126</a></span><span class="kw">fn </span>take_passes(gpu: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Gpu&gt;) -&gt; Value {
+<a href=#127 id=127 data-nosnippet>127</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(gpu) = gpu <span class="kw">else </span>{
+<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">return </span><span class="macro">json!</span>([]);
+<a href=#129 id=129 data-nosnippet>129</a>    };
+<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows: Vec&lt;<span class="kw">_</span>&gt; = gpu.take_pass_times().into_iter().collect();
+<a href=#131 id=131 data-nosnippet>131</a>    rows.sort_by(|a, b| b.<span class="number">1</span>.total_ms.total_cmp(<span class="kw-2">&amp;</span>a.<span class="number">1</span>.total_ms));
+<a href=#132 id=132 data-nosnippet>132</a>    Value::Array(
+<a href=#133 id=133 data-nosnippet>133</a>        rows.into_iter()
+<a href=#134 id=134 data-nosnippet>134</a>            .map(|(label, t)| {
+<a href=#135 id=135 data-nosnippet>135</a>                <span class="macro">json!</span>({
+<a href=#136 id=136 data-nosnippet>136</a>                    <span class="string">"label"</span>: label,
+<a href=#137 id=137 data-nosnippet>137</a>                    <span class="string">"count"</span>: t.count,
+<a href=#138 id=138 data-nosnippet>138</a>                    <span class="string">"total_ms"</span>: r1(t.total_ms),
+<a href=#139 id=139 data-nosnippet>139</a>                    <span class="string">"max_ms"</span>: r1(t.max_ms),
+<a href=#140 id=140 data-nosnippet>140</a>                })
+<a href=#141 id=141 data-nosnippet>141</a>            })
+<a href=#142 id=142 data-nosnippet>142</a>            .collect(),
+<a href=#143 id=143 data-nosnippet>143</a>    )
+<a href=#144 id=144 data-nosnippet>144</a>}
+<a href=#145 id=145 data-nosnippet>145</a>
+<a href=#146 id=146 data-nosnippet>146</a><span class="doccomment">/// What a view phase reports.
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">struct </span>Phase&lt;<span class="lifetime">'a</span>&gt; {
+<a href=#148 id=148 data-nosnippet>148</a>    gpu: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Gpu&gt;,
+<a href=#149 id=149 data-nosnippet>149</a>}
+<a href=#150 id=150 data-nosnippet>150</a>
+<a href=#151 id=151 data-nosnippet>151</a><span class="kw">impl </span>Phase&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="kw">fn </span>frame(
+<a href=#153 id=153 data-nosnippet>153</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#154 id=154 data-nosnippet>154</a>        name: <span class="kw-2">&amp;</span>str,
+<a href=#155 id=155 data-nosnippet>155</a>        cold: (f64, <span class="kw-2">&amp;</span>RenderedFrame),
+<a href=#156 id=156 data-nosnippet>156</a>        warm: <span class="prelude-ty">Option</span>&lt;(f64, <span class="kw-2">&amp;</span>RenderedFrame)&gt;,
+<a href=#157 id=157 data-nosnippet>157</a>    ) -&gt; Value {
+<a href=#158 id=158 data-nosnippet>158</a>        <span class="kw">let </span><span class="kw-2">mut </span>v = <span class="macro">json!</span>({
+<a href=#159 id=159 data-nosnippet>159</a>            <span class="string">"name"</span>: name,
+<a href=#160 id=160 data-nosnippet>160</a>            <span class="string">"cold_ms"</span>: r1(cold.<span class="number">0</span>),
+<a href=#161 id=161 data-nosnippet>161</a>            <span class="string">"device"</span>: device_word(<span class="kw-2">&amp;</span>cold.<span class="number">1</span>.report),
+<a href=#162 id=162 data-nosnippet>162</a>            <span class="string">"scale"</span>: cold.<span class="number">1</span>.report.scale,
+<a href=#163 id=163 data-nosnippet>163</a>            <span class="string">"tiles"</span>: cold.<span class="number">1</span>.report.runs.tiles,
+<a href=#164 id=164 data-nosnippet>164</a>            <span class="string">"stages_ms"</span>: stage_values(<span class="kw-2">&amp;</span>cold.<span class="number">1</span>.report.timings),
+<a href=#165 id=165 data-nosnippet>165</a>            <span class="string">"notes"</span>: cold.<span class="number">1</span>.report.notes,
+<a href=#166 id=166 data-nosnippet>166</a>        });
+<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>((w, f)) = warm {
+<a href=#168 id=168 data-nosnippet>168</a>            v[<span class="string">"warm_ms"</span>] = <span class="macro">json!</span>(r1(w));
+<a href=#169 id=169 data-nosnippet>169</a>            v[<span class="string">"warm_stages_ms"</span>] = stage_values(<span class="kw-2">&amp;</span>f.report.timings);
+<a href=#170 id=170 data-nosnippet>170</a>        }
+<a href=#171 id=171 data-nosnippet>171</a>        v[<span class="string">"gpu_passes"</span>] = take_passes(<span class="self">self</span>.gpu);
+<a href=#172 id=172 data-nosnippet>172</a>        v
+<a href=#173 id=173 data-nosnippet>173</a>    }
+<a href=#174 id=174 data-nosnippet>174</a>}
+<a href=#175 id=175 data-nosnippet>175</a>
+<a href=#176 id=176 data-nosnippet>176</a><span class="doccomment">/// Runs the bench on `path` and returns the report.
+<a href=#177 id=177 data-nosnippet>177</a>///
+<a href=#178 id=178 data-nosnippet>178</a>/// # Errors
+<a href=#179 id=179 data-nosnippet>179</a>///
+<a href=#180 id=180 data-nosnippet>180</a>/// A [`Failure`] when the file cannot be developed, `require` finds no device, or an export fails.
+<a href=#181 id=181 data-nosnippet>181</a></span><span class="kw">pub fn </span>run(path: <span class="kw-2">&amp;</span>Path, repeat: u32) -&gt; <span class="prelude-ty">Result</span>&lt;Value, Failure&gt; {
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="kw">let </span>choice = GpuPolicy::from_environment(<span class="prelude-val">None</span>);
+<a href=#183 id=183 data-nosnippet>183</a>    <span class="kw">let </span>slot: GpuSlot = ym_apple::gpu_opener(choice.policy, MemoryBudget::detect())
+<a href=#184 id=184 data-nosnippet>184</a>        .with_timestamps(<span class="bool-val">true</span>)
+<a href=#185 id=185 data-nosnippet>185</a>        .open();
+<a href=#186 id=186 data-nosnippet>186</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(reason) = slot.failure() {
+<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(Failure::new(
+<a href=#188 id=188 data-nosnippet>188</a>            exit::NO_GPU,
+<a href=#189 id=189 data-nosnippet>189</a>            <span class="macro">format!</span>(
+<a href=#190 id=190 data-nosnippet>190</a>                <span class="string">"No usable GPU was found ({reason}). The setting is {}, so nothing was timed."</span>,
+<a href=#191 id=191 data-nosnippet>191</a>                choice.policy
+<a href=#192 id=192 data-nosnippet>192</a>            ),
+<a href=#193 id=193 data-nosnippet>193</a>        ));
+<a href=#194 id=194 data-nosnippet>194</a>    }
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="comment">// No advisor: the bench times the render path, and a call to Apple's model is not part of it
+<a href=#196 id=196 data-nosnippet>196</a>    // (Apple Auto off, `docs/19`).
+<a href=#197 id=197 data-nosnippet>197</a>    </span><span class="kw">let </span>rt = Runtime::open(<span class="kw-2">&amp;</span>CoreSettings {
+<a href=#198 id=198 data-nosnippet>198</a>        jobs: <span class="prelude-val">Some</span>(<span class="number">1</span>),
+<a href=#199 id=199 data-nosnippet>199</a>        forced_profile: <span class="prelude-val">None</span>,
+<a href=#200 id=200 data-nosnippet>200</a>        auto: <span class="prelude-val">None</span>,
+<a href=#201 id=201 data-nosnippet>201</a>        auto_instructions: <span class="prelude-val">None</span>,
+<a href=#202 id=202 data-nosnippet>202</a>        grade_program: <span class="prelude-val">None</span>,
+<a href=#203 id=203 data-nosnippet>203</a>    })<span class="question-mark">?</span>;
+<a href=#204 id=204 data-nosnippet>204</a>    rt.core.attach_gpu(<span class="kw-2">&amp;</span>slot);
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="kw">let </span>gpu = slot.gpu().cloned();
+<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">let </span>gpu_ref = gpu.as_deref();
+<a href=#207 id=207 data-nosnippet>207</a>
+<a href=#208 id=208 data-nosnippet>208</a>    <span class="comment">// The kernels, set by set, on a device that has compiled none of them.
+<a href=#209 id=209 data-nosnippet>209</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>compile = serde_json::Map::new();
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(g) = gpu_ref {
+<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">for </span>set <span class="kw">in </span>[KernelSet::View, KernelSet::Raw, KernelSet::Tail] {
+<a href=#212 id=212 data-nosnippet>212</a>            <span class="kw">let </span>t = Instant::now();
+<a href=#213 id=213 data-nosnippet>213</a>            g.run(JobSpec::new(Priority::Export), <span class="kw">move </span>|ctx, <span class="kw">_</span>| {
+<a href=#214 id=214 data-nosnippet>214</a>                ctx.warm_up_set(set)
+<a href=#215 id=215 data-nosnippet>215</a>            })
+<a href=#216 id=216 data-nosnippet>216</a>            .map_err(|e| {
+<a href=#217 id=217 data-nosnippet>217</a>                Failure::failed(<span class="macro">format!</span>(<span class="string">"The {} kernels do not compile: {e}."</span>, set.name()))
+<a href=#218 id=218 data-nosnippet>218</a>            })<span class="question-mark">?</span>;
+<a href=#219 id=219 data-nosnippet>219</a>            compile.insert(set.name().to_owned(), <span class="macro">json!</span>(r1(ms(t.elapsed()))));
+<a href=#220 id=220 data-nosnippet>220</a>        }
+<a href=#221 id=221 data-nosnippet>221</a>    }
+<a href=#222 id=222 data-nosnippet>222</a>
+<a href=#223 id=223 data-nosnippet>223</a>    <span class="comment">// Decode and develop.
+<a href=#224 id=224 data-nosnippet>224</a>    </span><span class="kw">let </span>started = Instant::now();
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">let </span>outcome = rt
+<a href=#226 id=226 data-nosnippet>226</a>        .core
+<a href=#227 id=227 data-nosnippet>227</a>        .session
+<a href=#228 id=228 data-nosnippet>228</a>        .open(<span class="kw-2">&amp;</span>[path.to_path_buf()], OpenOptions::default());
+<a href=#229 id=229 data-nosnippet>229</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>id) = outcome.added.first() <span class="kw">else </span>{
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(Failure::failed(
+<a href=#231 id=231 data-nosnippet>231</a>            <span class="string">"That file is not a photo Yellowmoon can open. Try an ARW file."</span>.to_owned(),
+<a href=#232 id=232 data-nosnippet>232</a>        ));
+<a href=#233 id=233 data-nosnippet>233</a>    };
+<a href=#234 id=234 data-nosnippet>234</a>    <span class="kw">if </span>!rt.wait_developed(|<span class="kw">_</span>| {}) {
+<a href=#235 id=235 data-nosnippet>235</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(Failure::new(exit::INTERRUPTED, <span class="string">"Interrupted."</span>.to_owned()));
+<a href=#236 id=236 data-nosnippet>236</a>    }
+<a href=#237 id=237 data-nosnippet>237</a>    <span class="kw">let </span>decode_ms = ms(started.elapsed());
+<a href=#238 id=238 data-nosnippet>238</a>    <span class="kw">let </span>state = rt.core.session.state();
+<a href=#239 id=239 data-nosnippet>239</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(summary) = state.photos.iter().find(|p| p.id == id)
+<a href=#240 id=240 data-nosnippet>240</a>        &amp;&amp; <span class="kw">let </span>PhotoStatus::Skipped { reason } = <span class="kw-2">&amp;</span>summary.status
+<a href=#241 id=241 data-nosnippet>241</a>    {
+<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(Failure::failed(<span class="macro">format!</span>(
+<a href=#243 id=243 data-nosnippet>243</a>            <span class="string">"That photo can't be developed: {reason}"
+<a href=#244 id=244 data-nosnippet>244</a>        </span>)));
+<a href=#245 id=245 data-nosnippet>245</a>    }
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="kw">let </span>view = rt
+<a href=#247 id=247 data-nosnippet>247</a>        .core
+<a href=#248 id=248 data-nosnippet>248</a>        .session
+<a href=#249 id=249 data-nosnippet>249</a>        .view(id)
+<a href=#250 id=250 data-nosnippet>250</a>        .map_err(|e| Failure::failed(e.to_string()))<span class="question-mark">?</span>;
+<a href=#251 id=251 data-nosnippet>251</a>    <span class="kw">let </span>raw = rt
+<a href=#252 id=252 data-nosnippet>252</a>        .core
+<a href=#253 id=253 data-nosnippet>253</a>        .session
+<a href=#254 id=254 data-nosnippet>254</a>        .raw_image(id)
+<a href=#255 id=255 data-nosnippet>255</a>        .map_err(|e| Failure::failed(e.to_string()))<span class="question-mark">?</span>;
+<a href=#256 id=256 data-nosnippet>256</a>    <span class="kw">let </span>(model, raw_w, raw_h) = (view.meta.model.clone(), view.meta.width, view.meta.height);
+<a href=#257 id=257 data-nosnippet>257</a>    <span class="kw">let </span>src = PhotoSource::from_view(<span class="kw-2">&amp;</span>view, raw);
+<a href=#258 id=258 data-nosnippet>258</a>    <span class="kw">let </span>r = <span class="kw-2">&amp;</span>rt.core.renderer;
+<a href=#259 id=259 data-nosnippet>259</a>    <span class="kw">let </span>cancel = CancelToken::new();
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="kw">let </span>phase = Phase { gpu: gpu_ref };
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="comment">// Whatever the compile loop and the open left in the log is not a view.
+<a href=#262 id=262 data-nosnippet>262</a>    </span><span class="kw">let _ </span>= take_passes(gpu_ref);
+<a href=#263 id=263 data-nosnippet>263</a>
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span>render_error = |e: ym_core::pipeline::RenderError| Failure::failed(e.to_string());
+<a href=#265 id=265 data-nosnippet>265</a>    <span class="kw">let </span>frame = |s: <span class="kw-2">&amp;</span>PhotoSource, st: <span class="kw-2">&amp;</span>ViewportState| -&gt; <span class="prelude-ty">Result</span>&lt;(f64, RenderedFrame), Failure&gt; {
+<a href=#266 id=266 data-nosnippet>266</a>        check_interrupted()<span class="question-mark">?</span>;
+<a href=#267 id=267 data-nosnippet>267</a>        <span class="kw">let </span>t = Instant::now();
+<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">let </span>f = r
+<a href=#269 id=269 data-nosnippet>269</a>            .viewport_frame(
+<a href=#270 id=270 data-nosnippet>270</a>                s,
+<a href=#271 id=271 data-nosnippet>271</a>                st,
+<a href=#272 id=272 data-nosnippet>272</a>                <span class="kw-2">&amp;</span>FrameOptions {
+<a href=#273 id=273 data-nosnippet>273</a>                    no_cache: <span class="bool-val">true</span>,
+<a href=#274 id=274 data-nosnippet>274</a>                    ..FrameOptions::default()
+<a href=#275 id=275 data-nosnippet>275</a>                },
+<a href=#276 id=276 data-nosnippet>276</a>                <span class="kw-2">&amp;</span>cancel,
+<a href=#277 id=277 data-nosnippet>277</a>            )
+<a href=#278 id=278 data-nosnippet>278</a>            .map_err(render_error)<span class="question-mark">?</span>;
+<a href=#279 id=279 data-nosnippet>279</a>        <span class="prelude-val">Ok</span>((ms(t.elapsed()), f))
+<a href=#280 id=280 data-nosnippet>280</a>    };
+<a href=#281 id=281 data-nosnippet>281</a>
+<a href=#282 id=282 data-nosnippet>282</a>    <span class="kw">let </span><span class="kw-2">mut </span>views: Vec&lt;Value&gt; = Vec::new();
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="kw">for </span>(name, w, h) <span class="kw">in </span>[
+<a href=#284 id=284 data-nosnippet>284</a>        (<span class="string">"fit, 1440 x 960 cell"</span>, <span class="number">1440.0</span>, <span class="number">960.0</span>),
+<a href=#285 id=285 data-nosnippet>285</a>        (<span class="string">"fit, 2880 x 1920 cell (retina)"</span>, <span class="number">2880.0</span>, <span class="number">1920.0</span>),
+<a href=#286 id=286 data-nosnippet>286</a>    ] {
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="kw">let </span>st = ViewportState::new(ViewportRect::cell(w, h, <span class="number">1.0</span>));
+<a href=#288 id=288 data-nosnippet>288</a>        r.forget(src.id);
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span>cold = frame(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="kw">let </span>warm = frame(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#291 id=291 data-nosnippet>291</a>        views.push(phase.frame(name, (cold.<span class="number">0</span>, <span class="kw-2">&amp;</span>cold.<span class="number">1</span>), <span class="prelude-val">Some</span>((warm.<span class="number">0</span>, <span class="kw-2">&amp;</span>warm.<span class="number">1</span>))));
+<a href=#292 id=292 data-nosnippet>292</a>    }
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="comment">// The first sharp frame at 100 %: the tiles of a 1440 x 960 cell, cold and with their raw work done.
+<a href=#294 id=294 data-nosnippet>294</a>    </span>{
+<a href=#295 id=295 data-nosnippet>295</a>        <span class="kw">let </span>image = r.final_size(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>cancel).map_err(render_error)<span class="question-mark">?</span>;
+<a href=#296 id=296 data-nosnippet>296</a>        <span class="kw">let </span><span class="kw-2">mut </span>st = ViewportState::new(ViewportRect::cell(<span class="number">1440.0</span>, <span class="number">960.0</span>, <span class="number">1.0</span>));
+<a href=#297 id=297 data-nosnippet>297</a>        st.set_mode(ViewportMode::Percent { value: <span class="number">100.0 </span>}, image);
+<a href=#298 id=298 data-nosnippet>298</a>        r.forget(src.id);
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">let </span>cold = frame(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#300 id=300 data-nosnippet>300</a>        <span class="kw">let </span>warm = frame(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#301 id=301 data-nosnippet>301</a>        views.push(phase.frame(
+<a href=#302 id=302 data-nosnippet>302</a>            <span class="string">"100 %, 1440 x 960 cell"</span>,
+<a href=#303 id=303 data-nosnippet>303</a>            (cold.<span class="number">0</span>, <span class="kw-2">&amp;</span>cold.<span class="number">1</span>),
+<a href=#304 id=304 data-nosnippet>304</a>            <span class="prelude-val">Some</span>((warm.<span class="number">0</span>, <span class="kw-2">&amp;</span>warm.<span class="number">1</span>)),
+<a href=#305 id=305 data-nosnippet>305</a>        ));
+<a href=#306 id=306 data-nosnippet>306</a>    }
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="comment">// A colour-only edit: the raw group is cached, only the colour and grade stages run.
+<a href=#308 id=308 data-nosnippet>308</a>    </span>{
+<a href=#309 id=309 data-nosnippet>309</a>        <span class="kw">let </span>st = ViewportState::new(ViewportRect::cell(<span class="number">1440.0</span>, <span class="number">960.0</span>, <span class="number">1.0</span>));
+<a href=#310 id=310 data-nosnippet>310</a>        <span class="kw">let </span>base = frame(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">let </span><span class="kw-2">mut </span>s = src.settings.clone();
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>contrast = s.main_grade().contrast.resolve(<span class="number">0.0</span>);
+<a href=#313 id=313 data-nosnippet>313</a>        s.main_grade_mut().contrast =
+<a href=#314 id=314 data-nosnippet>314</a>            ym_core::settings::PercentSetting::manual_value(<span class="kw">if </span>contrast &gt; <span class="number">50.0 </span>{
+<a href=#315 id=315 data-nosnippet>315</a>                <span class="number">5.0
+<a href=#316 id=316 data-nosnippet>316</a>            </span>} <span class="kw">else </span>{
+<a href=#317 id=317 data-nosnippet>317</a>                contrast + <span class="number">20.0
+<a href=#318 id=318 data-nosnippet>318</a>            </span>});
+<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">let </span>edited = frame(<span class="kw-2">&amp;</span>src.with_settings(s), <span class="kw-2">&amp;</span>st)<span class="question-mark">?</span>;
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span><span class="kw-2">mut </span>v = phase.frame(
+<a href=#321 id=321 data-nosnippet>321</a>            <span class="string">"colour-only edit, 1440 x 960 cell"</span>,
+<a href=#322 id=322 data-nosnippet>322</a>            (edited.<span class="number">0</span>, <span class="kw-2">&amp;</span>edited.<span class="number">1</span>),
+<a href=#323 id=323 data-nosnippet>323</a>            <span class="prelude-val">Some</span>((base.<span class="number">0</span>, <span class="kw-2">&amp;</span>base.<span class="number">1</span>)),
+<a href=#324 id=324 data-nosnippet>324</a>        );
+<a href=#325 id=325 data-nosnippet>325</a>        v[<span class="string">"raw_work"</span>] = <span class="macro">json!</span>(edited.<span class="number">1</span>.report.runs.raw_work());
+<a href=#326 id=326 data-nosnippet>326</a>        views.push(v);
+<a href=#327 id=327 data-nosnippet>327</a>    }
+<a href=#328 id=328 data-nosnippet>328</a>    <span class="comment">// The thumbnail.
+<a href=#329 id=329 data-nosnippet>329</a>    </span>{
+<a href=#330 id=330 data-nosnippet>330</a>        check_interrupted()<span class="question-mark">?</span>;
+<a href=#331 id=331 data-nosnippet>331</a>        r.forget(src.id);
+<a href=#332 id=332 data-nosnippet>332</a>        <span class="kw">let </span>t = Instant::now();
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">let </span>png = r.thumbnail_png(<span class="kw-2">&amp;</span>src, <span class="kw-2">&amp;</span>cancel).map_err(render_error)<span class="question-mark">?</span>;
+<a href=#334 id=334 data-nosnippet>334</a>        views.push(<span class="macro">json!</span>({
+<a href=#335 id=335 data-nosnippet>335</a>            <span class="string">"name"</span>: <span class="string">"thumbnail"</span>,
+<a href=#336 id=336 data-nosnippet>336</a>            <span class="string">"cold_ms"</span>: r1(ms(t.elapsed())),
+<a href=#337 id=337 data-nosnippet>337</a>            <span class="string">"bytes"</span>: png.len(),
+<a href=#338 id=338 data-nosnippet>338</a>            <span class="string">"gpu_passes"</span>: take_passes(gpu_ref),
+<a href=#339 id=339 data-nosnippet>339</a>        }));
+<a href=#340 id=340 data-nosnippet>340</a>    }
+<a href=#341 id=341 data-nosnippet>341</a>
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="comment">// Exports through the queue.
+<a href=#343 id=343 data-nosnippet>343</a>    </span><span class="kw">let </span>scratch = Scratch::new()<span class="question-mark">?</span>;
+<a href=#344 id=344 data-nosnippet>344</a>    <span class="kw">let </span>exports = <span class="macro">vec!</span>[
+<a href=#345 id=345 data-nosnippet>345</a>        export_row(<span class="kw-2">&amp;</span>rt, <span class="string">"jpeg"</span>, <span class="kw-2">&amp;</span>scratch, ExportOptions::default(), gpu_ref)<span class="question-mark">?</span>,
+<a href=#346 id=346 data-nosnippet>346</a>        export_row(
+<a href=#347 id=347 data-nosnippet>347</a>            <span class="kw-2">&amp;</span>rt,
+<a href=#348 id=348 data-nosnippet>348</a>            <span class="string">"tiff 16"</span>,
+<a href=#349 id=349 data-nosnippet>349</a>            <span class="kw-2">&amp;</span>scratch,
+<a href=#350 id=350 data-nosnippet>350</a>            ExportOptions {
+<a href=#351 id=351 data-nosnippet>351</a>                format: FormatKind::Tiff,
+<a href=#352 id=352 data-nosnippet>352</a>                bit_depth: BitDepth::Sixteen,
+<a href=#353 id=353 data-nosnippet>353</a>                tiff_compression: TiffCompression::Zip,
+<a href=#354 id=354 data-nosnippet>354</a>                ..ExportOptions::default()
+<a href=#355 id=355 data-nosnippet>355</a>            },
+<a href=#356 id=356 data-nosnippet>356</a>            gpu_ref,
+<a href=#357 id=357 data-nosnippet>357</a>        )<span class="question-mark">?</span>,
+<a href=#358 id=358 data-nosnippet>358</a>        export_row(
+<a href=#359 id=359 data-nosnippet>359</a>            <span class="kw-2">&amp;</span>rt,
+<a href=#360 id=360 data-nosnippet>360</a>            <span class="string">"png 16"</span>,
+<a href=#361 id=361 data-nosnippet>361</a>            <span class="kw-2">&amp;</span>scratch,
+<a href=#362 id=362 data-nosnippet>362</a>            ExportOptions {
+<a href=#363 id=363 data-nosnippet>363</a>                format: FormatKind::Png,
+<a href=#364 id=364 data-nosnippet>364</a>                bit_depth: BitDepth::Sixteen,
+<a href=#365 id=365 data-nosnippet>365</a>                ..ExportOptions::default()
+<a href=#366 id=366 data-nosnippet>366</a>            },
+<a href=#367 id=367 data-nosnippet>367</a>            gpu_ref,
+<a href=#368 id=368 data-nosnippet>368</a>        )<span class="question-mark">?</span>,
+<a href=#369 id=369 data-nosnippet>369</a>    ];
+<a href=#370 id=370 data-nosnippet>370</a>
+<a href=#371 id=371 data-nosnippet>371</a>    <span class="comment">// The same export many times: the bytes must not move.
+<a href=#372 id=372 data-nosnippet>372</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>digests: Vec&lt;String&gt; = Vec::new();
+<a href=#373 id=373 data-nosnippet>373</a>    <span class="kw">let </span><span class="kw-2">mut </span>identical = <span class="bool-val">true</span>;
+<a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">let </span><span class="kw-2">mut </span>repeat_ms: Vec&lt;f64&gt; = Vec::new();
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..repeat {
+<a href=#376 id=376 data-nosnippet>376</a>        check_interrupted()<span class="question-mark">?</span>;
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="kw">let </span>dir = scratch.sub(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"repeat-{i}"</span>));
+<a href=#378 id=378 data-nosnippet>378</a>        <span class="kw">let </span>opts = ExportOptions {
+<a href=#379 id=379 data-nosnippet>379</a>            size: Size::LongEdge { px: REPEAT_EDGE_PX },
+<a href=#380 id=380 data-nosnippet>380</a>            ..ExportOptions::default()
+<a href=#381 id=381 data-nosnippet>381</a>        };
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>(done, wall) = export_once(<span class="kw-2">&amp;</span>rt, opts, <span class="kw-2">&amp;</span>dir)<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">let </span>bytes = std::fs::read(<span class="kw-2">&amp;</span>done.path)
+<a href=#384 id=384 data-nosnippet>384</a>            .map_err(|e| Failure::failed(<span class="macro">format!</span>(<span class="string">"Couldn't read back a bench export: {e}."</span>)))<span class="question-mark">?</span>;
+<a href=#385 id=385 data-nosnippet>385</a>        <span class="kw">let </span>digest = <span class="macro">format!</span>(<span class="string">"{:016x}"</span>, fnv(<span class="kw-2">&amp;</span>bytes));
+<a href=#386 id=386 data-nosnippet>386</a>        <span class="kw">if </span>digests.first().is_some_and(|first| <span class="kw-2">*</span>first != digest) {
+<a href=#387 id=387 data-nosnippet>387</a>            identical = <span class="bool-val">false</span>;
+<a href=#388 id=388 data-nosnippet>388</a>        }
+<a href=#389 id=389 data-nosnippet>389</a>        digests.push(digest);
+<a href=#390 id=390 data-nosnippet>390</a>        repeat_ms.push(wall);
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let _ </span>= std::fs::remove_dir_all(<span class="kw-2">&amp;</span>dir);
+<a href=#392 id=392 data-nosnippet>392</a>    }
+<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">let </span>repeat_report = <span class="macro">json!</span>({
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="string">"runs"</span>: repeat,
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="string">"edge_px"</span>: REPEAT_EDGE_PX,
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="string">"identical"</span>: identical,
+<a href=#397 id=397 data-nosnippet>397</a>        <span class="string">"digest"</span>: digests.first(),
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="string">"wall_ms"</span>: repeat_ms.iter().map(|v| r1(<span class="kw-2">*</span>v)).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
+<a href=#399 id=399 data-nosnippet>399</a>    });
+<a href=#400 id=400 data-nosnippet>400</a>
+<a href=#401 id=401 data-nosnippet>401</a>    <span class="comment">// Peaks.
+<a href=#402 id=402 data-nosnippet>402</a>    </span><span class="kw">let </span>pool = <span class="kw">match </span>gpu_ref {
+<a href=#403 id=403 data-nosnippet>403</a>        <span class="prelude-val">Some</span>(g) =&gt; g
+<a href=#404 id=404 data-nosnippet>404</a>            .run(JobSpec::new(Priority::Viewport), |ctx, <span class="kw">_</span>| {
+<a href=#405 id=405 data-nosnippet>405</a>                <span class="prelude-val">Ok</span>(ctx.pool().stats())
+<a href=#406 id=406 data-nosnippet>406</a>            })
+<a href=#407 id=407 data-nosnippet>407</a>            .ok(),
+<a href=#408 id=408 data-nosnippet>408</a>        <span class="prelude-val">None </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#409 id=409 data-nosnippet>409</a>    };
+<a href=#410 id=410 data-nosnippet>410</a>    <span class="kw">let </span>counters = gpu_ref.map(|g| g.counters());
+<a href=#411 id=411 data-nosnippet>411</a>    <span class="kw">let </span>adapter = slot.adapter();
+<a href=#412 id=412 data-nosnippet>412</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({
+<a href=#413 id=413 data-nosnippet>413</a>        <span class="string">"bench"</span>: SCHEMA,
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="string">"includes"</span>: <span class="string">"Timings of one photo on this machine. It names no file and no folder."</span>,
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="string">"version"</span>: app_version(),
+<a href=#416 id=416 data-nosnippet>416</a>        <span class="string">"pipeline_version"</span>: PIPELINE_VERSION,
+<a href=#417 id=417 data-nosnippet>417</a>        <span class="string">"system"</span>: { <span class="string">"os"</span>: std::env::consts::OS, <span class="string">"arch"</span>: std::env::consts::ARCH },
+<a href=#418 id=418 data-nosnippet>418</a>        <span class="string">"gpu"</span>: {
+<a href=#419 id=419 data-nosnippet>419</a>            <span class="string">"policy"</span>: choice.policy.name(),
+<a href=#420 id=420 data-nosnippet>420</a>            <span class="string">"source"</span>: <span class="kw">super</span>::source_word(choice.source),
+<a href=#421 id=421 data-nosnippet>421</a>            <span class="string">"uses_gpu"</span>: slot.is_using(),
+<a href=#422 id=422 data-nosnippet>422</a>            <span class="string">"stages"</span>: slot.stages().names(),
+<a href=#423 id=423 data-nosnippet>423</a>            <span class="string">"adapter"</span>: adapter.map(|a| <span class="macro">json!</span>({
+<a href=#424 id=424 data-nosnippet>424</a>                <span class="string">"name"</span>: a.name, <span class="string">"backend"</span>: a.backend, <span class="string">"device_type"</span>: a.device_type,
+<a href=#425 id=425 data-nosnippet>425</a>                <span class="string">"software"</span>: a.is_software, <span class="string">"storage_mode"</span>: a.storage_mode.name(),
+<a href=#426 id=426 data-nosnippet>426</a>                <span class="string">"timestamp_query"</span>: a.timestamp_query,
+<a href=#427 id=427 data-nosnippet>427</a>                <span class="string">"memory_budget_bytes"</span>: a.memory_budget_bytes,
+<a href=#428 id=428 data-nosnippet>428</a>            })),
+<a href=#429 id=429 data-nosnippet>429</a>        },
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="string">"photo"</span>: {
+<a href=#431 id=431 data-nosnippet>431</a>            <span class="string">"camera"</span>: model,
+<a href=#432 id=432 data-nosnippet>432</a>            <span class="string">"width"</span>: raw_w,
+<a href=#433 id=433 data-nosnippet>433</a>            <span class="string">"height"</span>: raw_h,
+<a href=#434 id=434 data-nosnippet>434</a>            <span class="string">"megapixels"</span>: r1(f64::from(raw_w) * f64::from(raw_h) / <span class="number">1e6</span>),
+<a href=#435 id=435 data-nosnippet>435</a>        },
+<a href=#436 id=436 data-nosnippet>436</a>        <span class="string">"compile_ms"</span>: Value::Object(compile),
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="string">"decode_ms"</span>: r1(decode_ms),
+<a href=#438 id=438 data-nosnippet>438</a>        <span class="string">"views"</span>: views,
+<a href=#439 id=439 data-nosnippet>439</a>        <span class="string">"exports"</span>: exports,
+<a href=#440 id=440 data-nosnippet>440</a>        <span class="string">"repeat"</span>: repeat_report,
+<a href=#441 id=441 data-nosnippet>441</a>        <span class="string">"memory"</span>: {
+<a href=#442 id=442 data-nosnippet>442</a>            <span class="string">"budget"</span>: {
+<a href=#443 id=443 data-nosnippet>443</a>                <span class="string">"cpu_bytes"</span>: slot.budget().cpu_bytes,
+<a href=#444 id=444 data-nosnippet>444</a>                <span class="string">"gpu_bytes"</span>: slot.budget().gpu_bytes,
+<a href=#445 id=445 data-nosnippet>445</a>                <span class="string">"shared_memory"</span>: slot.shares_memory(),
+<a href=#446 id=446 data-nosnippet>446</a>            },
+<a href=#447 id=447 data-nosnippet>447</a>            <span class="string">"host_ledger_peak_bytes"</span>: r.ledger().peak(),
+<a href=#448 id=448 data-nosnippet>448</a>            <span class="string">"device_pool_peak_in_use_bytes"</span>: pool.map(|p| p.peak_in_use_bytes),
+<a href=#449 id=449 data-nosnippet>449</a>            <span class="string">"device_pool_peak_allocated_bytes"</span>: pool.map(|p| p.peak_allocated_bytes),
+<a href=#450 id=450 data-nosnippet>450</a>        },
+<a href=#451 id=451 data-nosnippet>451</a>        <span class="string">"device_counters"</span>: counters.map(|c| <span class="macro">json!</span>({
+<a href=#452 id=452 data-nosnippet>452</a>            <span class="string">"uploads"</span>: c.uploads, <span class="string">"uploaded_bytes"</span>: c.uploaded_bytes,
+<a href=#453 id=453 data-nosnippet>453</a>            <span class="string">"readbacks"</span>: c.readbacks, <span class="string">"readback_bytes"</span>: c.readback_bytes,
+<a href=#454 id=454 data-nosnippet>454</a>            <span class="string">"submissions"</span>: c.submissions, <span class="string">"dispatches"</span>: c.dispatches,
+<a href=#455 id=455 data-nosnippet>455</a>        })),
+<a href=#456 id=456 data-nosnippet>456</a>    }))
+<a href=#457 id=457 data-nosnippet>457</a>}
+<a href=#458 id=458 data-nosnippet>458</a>
+<a href=#459 id=459 data-nosnippet>459</a><span class="doccomment">/// One export through the queue to `dir`: the report of the file and the wall time of the job.
+<a href=#460 id=460 data-nosnippet>460</a></span><span class="kw">fn </span>export_once(
+<a href=#461 id=461 data-nosnippet>461</a>    rt: <span class="kw-2">&amp;</span>Runtime,
+<a href=#462 id=462 data-nosnippet>462</a>    <span class="kw-2">mut </span>options: ExportOptions,
+<a href=#463 id=463 data-nosnippet>463</a>    dir: <span class="kw-2">&amp;</span>Path,
+<a href=#464 id=464 data-nosnippet>464</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(ym_core::export::ExportReport, f64), Failure&gt; {
+<a href=#465 id=465 data-nosnippet>465</a>    options.destination = <span class="prelude-val">Some</span>(dir.to_path_buf());
+<a href=#466 id=466 data-nosnippet>466</a>    options.if_exists = IfExists::Replace;
+<a href=#467 id=467 data-nosnippet>467</a>    <span class="kw">let </span>job = ExportJob {
+<a href=#468 id=468 data-nosnippet>468</a>        scope: ApplyScope::All,
+<a href=#469 id=469 data-nosnippet>469</a>        options,
+<a href=#470 id=470 data-nosnippet>470</a>    };
+<a href=#471 id=471 data-nosnippet>471</a>    <span class="kw">let </span>started = Instant::now();
+<a href=#472 id=472 data-nosnippet>472</a>    rt.core
+<a href=#473 id=473 data-nosnippet>473</a>        .exports
+<a href=#474 id=474 data-nosnippet>474</a>        .start(<span class="kw-2">&amp;</span>rt.core.session, <span class="kw-2">&amp;</span>job, <span class="bool-val">false</span>)
+<a href=#475 id=475 data-nosnippet>475</a>        .map_err(|e| Failure::failed(e.to_string()))<span class="question-mark">?</span>;
+<a href=#476 id=476 data-nosnippet>476</a>    <span class="kw">let </span><span class="kw-2">mut </span>report = <span class="prelude-val">None</span>;
+<a href=#477 id=477 data-nosnippet>477</a>    <span class="kw">let </span><span class="kw-2">mut </span>cancelled = <span class="bool-val">false</span>;
+<a href=#478 id=478 data-nosnippet>478</a>    <span class="kw">let </span><span class="kw-2">mut </span>last_event = Instant::now();
+<a href=#479 id=479 data-nosnippet>479</a>    <span class="kw">loop </span>{
+<a href=#480 id=480 data-nosnippet>480</a>        <span class="comment">// Ctrl-C ends the queue's job at the next tile; the loop then waits for the queue to say it is idle.
+<a href=#481 id=481 data-nosnippet>481</a>        </span><span class="kw">if </span>interrupted() &amp;&amp; !cancelled {
+<a href=#482 id=482 data-nosnippet>482</a>            cancelled = <span class="bool-val">true</span>;
+<a href=#483 id=483 data-nosnippet>483</a>            rt.core.exports.cancel_all();
+<a href=#484 id=484 data-nosnippet>484</a>        }
+<a href=#485 id=485 data-nosnippet>485</a>        <span class="kw">match </span>rt.events.recv_timeout(Duration::from_millis(<span class="number">100</span>)) {
+<a href=#486 id=486 data-nosnippet>486</a>            <span class="prelude-val">Ok</span>(ExportEvent::File(done)) =&gt; {
+<a href=#487 id=487 data-nosnippet>487</a>                last_event = Instant::now();
+<a href=#488 id=488 data-nosnippet>488</a>                report = <span class="prelude-val">Some</span>(done.outcome.map_err(|f| Failure::failed(f.message)));
+<a href=#489 id=489 data-nosnippet>489</a>            }
+<a href=#490 id=490 data-nosnippet>490</a>            <span class="prelude-val">Ok</span>(ExportEvent::Busy(<span class="bool-val">false</span>)) | <span class="prelude-val">Err</span>(RecvTimeoutError::Disconnected) =&gt; <span class="kw">break</span>,
+<a href=#491 id=491 data-nosnippet>491</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; last_event = Instant::now(),
+<a href=#492 id=492 data-nosnippet>492</a>            <span class="prelude-val">Err</span>(RecvTimeoutError::Timeout) =&gt; {
+<a href=#493 id=493 data-nosnippet>493</a>                <span class="kw">if </span>last_event.elapsed() &gt; Duration::from_secs(<span class="number">900</span>) {
+<a href=#494 id=494 data-nosnippet>494</a>                    <span class="kw">break</span>;
+<a href=#495 id=495 data-nosnippet>495</a>                }
+<a href=#496 id=496 data-nosnippet>496</a>            }
+<a href=#497 id=497 data-nosnippet>497</a>        }
+<a href=#498 id=498 data-nosnippet>498</a>    }
+<a href=#499 id=499 data-nosnippet>499</a>    <span class="kw">if </span>cancelled {
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(Failure::new(exit::INTERRUPTED, <span class="string">"Interrupted."</span>.to_owned()));
+<a href=#501 id=501 data-nosnippet>501</a>    }
+<a href=#502 id=502 data-nosnippet>502</a>    <span class="kw">let </span>wall = ms(started.elapsed());
+<a href=#503 id=503 data-nosnippet>503</a>    <span class="kw">match </span>report {
+<a href=#504 id=504 data-nosnippet>504</a>        <span class="prelude-val">Some</span>(<span class="prelude-val">Ok</span>(r)) =&gt; <span class="prelude-val">Ok</span>((r, wall)),
+<a href=#505 id=505 data-nosnippet>505</a>        <span class="prelude-val">Some</span>(<span class="prelude-val">Err</span>(f)) =&gt; <span class="prelude-val">Err</span>(f),
+<a href=#506 id=506 data-nosnippet>506</a>        <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Err</span>(Failure::failed(
+<a href=#507 id=507 data-nosnippet>507</a>            <span class="string">"The bench export did not finish. Try again."</span>.to_owned(),
+<a href=#508 id=508 data-nosnippet>508</a>        )),
+<a href=#509 id=509 data-nosnippet>509</a>    }
+<a href=#510 id=510 data-nosnippet>510</a>}
+<a href=#511 id=511 data-nosnippet>511</a>
+<a href=#512 id=512 data-nosnippet>512</a><span class="kw">fn </span>export_row(
+<a href=#513 id=513 data-nosnippet>513</a>    rt: <span class="kw-2">&amp;</span>Runtime,
+<a href=#514 id=514 data-nosnippet>514</a>    name: <span class="kw-2">&amp;</span>str,
+<a href=#515 id=515 data-nosnippet>515</a>    scratch: <span class="kw-2">&amp;</span>Scratch,
+<a href=#516 id=516 data-nosnippet>516</a>    options: ExportOptions,
+<a href=#517 id=517 data-nosnippet>517</a>    gpu: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Gpu&gt;,
+<a href=#518 id=518 data-nosnippet>518</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, Failure&gt; {
+<a href=#519 id=519 data-nosnippet>519</a>    <span class="kw">let </span>dir = scratch.sub(<span class="kw-2">&amp;</span>name.replace(<span class="string">' '</span>, <span class="string">"-"</span>));
+<a href=#520 id=520 data-nosnippet>520</a>    <span class="kw">let </span>(r, wall) = export_once(rt, options, <span class="kw-2">&amp;</span>dir)<span class="question-mark">?</span>;
+<a href=#521 id=521 data-nosnippet>521</a>    <span class="kw">let _ </span>= std::fs::remove_dir_all(<span class="kw-2">&amp;</span>dir);
+<a href=#522 id=522 data-nosnippet>522</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({
+<a href=#523 id=523 data-nosnippet>523</a>        <span class="string">"name"</span>: name,
+<a href=#524 id=524 data-nosnippet>524</a>        <span class="string">"wall_ms"</span>: r1(wall),
+<a href=#525 id=525 data-nosnippet>525</a>        <span class="string">"render_ms"</span>: r1(r.timings.render_ms),
+<a href=#526 id=526 data-nosnippet>526</a>        <span class="string">"encode_ms"</span>: r1(r.timings.encode_ms),
+<a href=#527 id=527 data-nosnippet>527</a>        <span class="string">"bytes"</span>: r.bytes,
+<a href=#528 id=528 data-nosnippet>528</a>        <span class="string">"width"</span>: r.width,
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="string">"height"</span>: r.height,
+<a href=#530 id=530 data-nosnippet>530</a>        <span class="string">"device"</span>: <span class="kw">match </span>r.device {
+<a href=#531 id=531 data-nosnippet>531</a>            ym_core::pipeline::ComputeDevice::Gpu =&gt; <span class="string">"gpu"</span>,
+<a href=#532 id=532 data-nosnippet>532</a>            ym_core::pipeline::ComputeDevice::Cpu =&gt; <span class="string">"cpu"</span>,
+<a href=#533 id=533 data-nosnippet>533</a>        },
+<a href=#534 id=534 data-nosnippet>534</a>        <span class="string">"notes"</span>: r.notes,
+<a href=#535 id=535 data-nosnippet>535</a>        <span class="string">"gpu_passes"</span>: take_passes(gpu),
+<a href=#536 id=536 data-nosnippet>536</a>    }))
+<a href=#537 id=537 data-nosnippet>537</a>}
+<a href=#538 id=538 data-nosnippet>538</a>
+<a href=#539 id=539 data-nosnippet>539</a><span class="doccomment">/// The report as text: the same facts in short lines.
+<a href=#540 id=540 data-nosnippet>540</a></span><span class="attr">#[must_use]
+<a href=#541 id=541 data-nosnippet>541</a></span><span class="kw">pub fn </span>to_text(v: <span class="kw-2">&amp;</span>Value) -&gt; String {
+<a href=#542 id=542 data-nosnippet>542</a>    <span class="kw">use </span>std::fmt::Write <span class="kw">as _</span>;
+<a href=#543 id=543 data-nosnippet>543</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = String::new();
+<a href=#544 id=544 data-nosnippet>544</a>    <span class="kw">let </span>f = |p: <span class="kw-2">&amp;</span>str| v.pointer(p).and_then(Value::as_f64).unwrap_or(f64::NAN);
+<a href=#545 id=545 data-nosnippet>545</a>    <span class="kw">let </span>s = |p: <span class="kw-2">&amp;</span>str| {
+<a href=#546 id=546 data-nosnippet>546</a>        v.pointer(p)
+<a href=#547 id=547 data-nosnippet>547</a>            .and_then(Value::as_str)
+<a href=#548 id=548 data-nosnippet>548</a>            .unwrap_or(<span class="string">"?"</span>)
+<a href=#549 id=549 data-nosnippet>549</a>            .to_owned()
+<a href=#550 id=550 data-nosnippet>550</a>    };
+<a href=#551 id=551 data-nosnippet>551</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(out, <span class="string">"{}"</span>, v[<span class="string">"includes"</span>].as_str().unwrap_or(<span class="string">""</span>));
+<a href=#552 id=552 data-nosnippet>552</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#553 id=553 data-nosnippet>553</a>        out,
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="string">"ym {} (pipeline {}) on {} {}"</span>,
+<a href=#555 id=555 data-nosnippet>555</a>        s(<span class="string">"/version"</span>),
+<a href=#556 id=556 data-nosnippet>556</a>        s(<span class="string">"/pipeline_version"</span>),
+<a href=#557 id=557 data-nosnippet>557</a>        s(<span class="string">"/system/os"</span>),
+<a href=#558 id=558 data-nosnippet>558</a>        s(<span class="string">"/system/arch"</span>)
+<a href=#559 id=559 data-nosnippet>559</a>    );
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#561 id=561 data-nosnippet>561</a>        out,
+<a href=#562 id=562 data-nosnippet>562</a>        <span class="string">"GPU policy: {} ({}); adapter: {} ({}, {}{}); timestamps: {}"</span>,
+<a href=#563 id=563 data-nosnippet>563</a>        s(<span class="string">"/gpu/policy"</span>),
+<a href=#564 id=564 data-nosnippet>564</a>        s(<span class="string">"/gpu/source"</span>),
+<a href=#565 id=565 data-nosnippet>565</a>        s(<span class="string">"/gpu/adapter/name"</span>),
+<a href=#566 id=566 data-nosnippet>566</a>        s(<span class="string">"/gpu/adapter/backend"</span>),
+<a href=#567 id=567 data-nosnippet>567</a>        s(<span class="string">"/gpu/adapter/device_type"</span>),
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="kw">if </span>v.pointer(<span class="string">"/gpu/adapter/software"</span>).and_then(Value::as_bool) == <span class="prelude-val">Some</span>(<span class="bool-val">true</span>) {
+<a href=#569 id=569 data-nosnippet>569</a>            <span class="string">", software"
+<a href=#570 id=570 data-nosnippet>570</a>        </span>} <span class="kw">else </span>{
+<a href=#571 id=571 data-nosnippet>571</a>            <span class="string">""
+<a href=#572 id=572 data-nosnippet>572</a>        </span>},
+<a href=#573 id=573 data-nosnippet>573</a>        v.pointer(<span class="string">"/gpu/adapter/timestamp_query"</span>)
+<a href=#574 id=574 data-nosnippet>574</a>            .and_then(Value::as_bool)
+<a href=#575 id=575 data-nosnippet>575</a>            .map_or(<span class="string">"none"</span>, |b| <span class="kw">if </span>b { <span class="string">"on" </span>} <span class="kw">else </span>{ <span class="string">"off" </span>})
+<a href=#576 id=576 data-nosnippet>576</a>    );
+<a href=#577 id=577 data-nosnippet>577</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#578 id=578 data-nosnippet>578</a>        out,
+<a href=#579 id=579 data-nosnippet>579</a>        <span class="string">"Photo: {} {} x {} ({:.1} MP); decode {:.0} ms"</span>,
+<a href=#580 id=580 data-nosnippet>580</a>        s(<span class="string">"/photo/camera"</span>),
+<a href=#581 id=581 data-nosnippet>581</a>        f(<span class="string">"/photo/width"</span>),
+<a href=#582 id=582 data-nosnippet>582</a>        f(<span class="string">"/photo/height"</span>),
+<a href=#583 id=583 data-nosnippet>583</a>        f(<span class="string">"/photo/megapixels"</span>),
+<a href=#584 id=584 data-nosnippet>584</a>        f(<span class="string">"/decode_ms"</span>)
+<a href=#585 id=585 data-nosnippet>585</a>    );
+<a href=#586 id=586 data-nosnippet>586</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(c) = v[<span class="string">"compile_ms"</span>].as_object() {
+<a href=#587 id=587 data-nosnippet>587</a>        <span class="comment">// In the order the sets are warmed (the JSON object itself is sorted by name).
+<a href=#588 id=588 data-nosnippet>588</a>        </span><span class="kw">let </span>list: Vec&lt;String&gt; = [<span class="string">"view"</span>, <span class="string">"raw"</span>, <span class="string">"tail"</span>]
+<a href=#589 id=589 data-nosnippet>589</a>            .iter()
+<a href=#590 id=590 data-nosnippet>590</a>            .filter_map(|k| c.get(<span class="kw-2">*</span>k).map(|t| (k, t)))
+<a href=#591 id=591 data-nosnippet>591</a>            .map(|(k, t)| <span class="macro">format!</span>(<span class="string">"{k} {:.0} ms"</span>, t.as_f64().unwrap_or(f64::NAN)))
+<a href=#592 id=592 data-nosnippet>592</a>            .collect();
+<a href=#593 id=593 data-nosnippet>593</a>        <span class="kw">if </span>!list.is_empty() {
+<a href=#594 id=594 data-nosnippet>594</a>            <span class="kw">let _ </span>= <span class="macro">writeln!</span>(out, <span class="string">"Kernel compile: {}"</span>, list.join(<span class="string">", "</span>));
+<a href=#595 id=595 data-nosnippet>595</a>        }
+<a href=#596 id=596 data-nosnippet>596</a>    }
+<a href=#597 id=597 data-nosnippet>597</a>    <span class="kw">for </span>view <span class="kw">in </span>v[<span class="string">"views"</span>].as_array().into_iter().flatten() {
+<a href=#598 id=598 data-nosnippet>598</a>        <span class="kw">let _ </span>= <span class="macro">write!</span>(
+<a href=#599 id=599 data-nosnippet>599</a>            out,
+<a href=#600 id=600 data-nosnippet>600</a>            <span class="string">"{:&lt;34} cold {:&gt;8.1} ms"</span>,
+<a href=#601 id=601 data-nosnippet>601</a>            view[<span class="string">"name"</span>].as_str().unwrap_or(<span class="string">"?"</span>),
+<a href=#602 id=602 data-nosnippet>602</a>            view[<span class="string">"cold_ms"</span>].as_f64().unwrap_or(f64::NAN)
+<a href=#603 id=603 data-nosnippet>603</a>        );
+<a href=#604 id=604 data-nosnippet>604</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(w) = view[<span class="string">"warm_ms"</span>].as_f64() {
+<a href=#605 id=605 data-nosnippet>605</a>            <span class="kw">let _ </span>= <span class="macro">write!</span>(out, <span class="string">", warm {w:&gt;8.1} ms"</span>);
+<a href=#606 id=606 data-nosnippet>606</a>        }
+<a href=#607 id=607 data-nosnippet>607</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(d) = view[<span class="string">"device"</span>].as_str() {
+<a href=#608 id=608 data-nosnippet>608</a>            <span class="kw">let _ </span>= <span class="macro">write!</span>(out, <span class="string">" [{d}]"</span>);
+<a href=#609 id=609 data-nosnippet>609</a>        }
+<a href=#610 id=610 data-nosnippet>610</a>        <span class="kw">let _ </span>= <span class="macro">writeln!</span>(out);
+<a href=#611 id=611 data-nosnippet>611</a>    }
+<a href=#612 id=612 data-nosnippet>612</a>    <span class="kw">for </span>e <span class="kw">in </span>v[<span class="string">"exports"</span>].as_array().into_iter().flatten() {
+<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#614 id=614 data-nosnippet>614</a>            out,
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="string">"Export {:&lt;8} {:&gt;9.0} ms (render {:.0}, encode {:.0}), {} x {}, {} bytes [{}]"</span>,
+<a href=#616 id=616 data-nosnippet>616</a>            e[<span class="string">"name"</span>].as_str().unwrap_or(<span class="string">"?"</span>),
+<a href=#617 id=617 data-nosnippet>617</a>            e[<span class="string">"wall_ms"</span>].as_f64().unwrap_or(f64::NAN),
+<a href=#618 id=618 data-nosnippet>618</a>            e[<span class="string">"render_ms"</span>].as_f64().unwrap_or(f64::NAN),
+<a href=#619 id=619 data-nosnippet>619</a>            e[<span class="string">"encode_ms"</span>].as_f64().unwrap_or(f64::NAN),
+<a href=#620 id=620 data-nosnippet>620</a>            e[<span class="string">"width"</span>],
+<a href=#621 id=621 data-nosnippet>621</a>            e[<span class="string">"height"</span>],
+<a href=#622 id=622 data-nosnippet>622</a>            e[<span class="string">"bytes"</span>],
+<a href=#623 id=623 data-nosnippet>623</a>            e[<span class="string">"device"</span>].as_str().unwrap_or(<span class="string">"?"</span>)
+<a href=#624 id=624 data-nosnippet>624</a>        );
+<a href=#625 id=625 data-nosnippet>625</a>    }
+<a href=#626 id=626 data-nosnippet>626</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#627 id=627 data-nosnippet>627</a>        out,
+<a href=#628 id=628 data-nosnippet>628</a>        <span class="string">"Repeat: {} exports of the long edge {} px, bytes {}"</span>,
+<a href=#629 id=629 data-nosnippet>629</a>        v[<span class="string">"repeat"</span>][<span class="string">"runs"</span>],
+<a href=#630 id=630 data-nosnippet>630</a>        v[<span class="string">"repeat"</span>][<span class="string">"edge_px"</span>],
+<a href=#631 id=631 data-nosnippet>631</a>        <span class="kw">if </span>v[<span class="string">"repeat"</span>][<span class="string">"identical"</span>].as_bool() == <span class="prelude-val">Some</span>(<span class="bool-val">true</span>) {
+<a href=#632 id=632 data-nosnippet>632</a>            <span class="string">"identical"
+<a href=#633 id=633 data-nosnippet>633</a>        </span>} <span class="kw">else </span>{
+<a href=#634 id=634 data-nosnippet>634</a>            <span class="string">"DIFFER"
+<a href=#635 id=635 data-nosnippet>635</a>        </span>}
+<a href=#636 id=636 data-nosnippet>636</a>    );
+<a href=#637 id=637 data-nosnippet>637</a>    <span class="kw">let _ </span>= <span class="macro">writeln!</span>(
+<a href=#638 id=638 data-nosnippet>638</a>        out,
+<a href=#639 id=639 data-nosnippet>639</a>        <span class="string">"Peak memory: host ledger {:.0} MiB; device pool in use {} MiB, allocated {} MiB"</span>,
+<a href=#640 id=640 data-nosnippet>640</a>        f(<span class="string">"/memory/host_ledger_peak_bytes"</span>) / <span class="number">1_048_576.0</span>,
+<a href=#641 id=641 data-nosnippet>641</a>        v.pointer(<span class="string">"/memory/device_pool_peak_in_use_bytes"</span>)
+<a href=#642 id=642 data-nosnippet>642</a>            .and_then(Value::as_u64)
+<a href=#643 id=643 data-nosnippet>643</a>            .map_or_else(|| <span class="string">"-"</span>.to_owned(), |b| (b &gt;&gt; <span class="number">20</span>).to_string()),
+<a href=#644 id=644 data-nosnippet>644</a>        v.pointer(<span class="string">"/memory/device_pool_peak_allocated_bytes"</span>)
+<a href=#645 id=645 data-nosnippet>645</a>            .and_then(Value::as_u64)
+<a href=#646 id=646 data-nosnippet>646</a>            .map_or_else(|| <span class="string">"-"</span>.to_owned(), |b| (b &gt;&gt; <span class="number">20</span>).to_string())
+<a href=#647 id=647 data-nosnippet>647</a>    );
+<a href=#648 id=648 data-nosnippet>648</a>    <span class="comment">// The heaviest GPU passes over the whole run, when the adapter timed them.
+<a href=#649 id=649 data-nosnippet>649</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>totals: std::collections::BTreeMap&lt;String, (u64, f64)&gt; =
+<a href=#650 id=650 data-nosnippet>650</a>        std::collections::BTreeMap::new();
+<a href=#651 id=651 data-nosnippet>651</a>    <span class="kw">let </span><span class="kw-2">mut </span>collect = |rows: <span class="kw-2">&amp;</span>Value| {
+<a href=#652 id=652 data-nosnippet>652</a>        <span class="kw">for </span>p <span class="kw">in </span>rows.as_array().into_iter().flatten() {
+<a href=#653 id=653 data-nosnippet>653</a>            <span class="kw">let </span>t = totals
+<a href=#654 id=654 data-nosnippet>654</a>                .entry(p[<span class="string">"label"</span>].as_str().unwrap_or(<span class="string">"?"</span>).to_owned())
+<a href=#655 id=655 data-nosnippet>655</a>                .or_default();
+<a href=#656 id=656 data-nosnippet>656</a>            t.<span class="number">0 </span>+= p[<span class="string">"count"</span>].as_u64().unwrap_or(<span class="number">0</span>);
+<a href=#657 id=657 data-nosnippet>657</a>            t.<span class="number">1 </span>+= p[<span class="string">"total_ms"</span>].as_f64().unwrap_or(<span class="number">0.0</span>);
+<a href=#658 id=658 data-nosnippet>658</a>        }
+<a href=#659 id=659 data-nosnippet>659</a>    };
+<a href=#660 id=660 data-nosnippet>660</a>    <span class="kw">for </span>part <span class="kw">in </span>[<span class="string">"views"</span>, <span class="string">"exports"</span>] {
+<a href=#661 id=661 data-nosnippet>661</a>        <span class="kw">for </span>item <span class="kw">in </span>v[part].as_array().into_iter().flatten() {
+<a href=#662 id=662 data-nosnippet>662</a>            collect(<span class="kw-2">&amp;</span>item[<span class="string">"gpu_passes"</span>]);
+<a href=#663 id=663 data-nosnippet>663</a>        }
+<a href=#664 id=664 data-nosnippet>664</a>    }
+<a href=#665 id=665 data-nosnippet>665</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows: Vec&lt;<span class="kw">_</span>&gt; = totals.into_iter().collect();
+<a href=#666 id=666 data-nosnippet>666</a>    rows.sort_by(|a, b| b.<span class="number">1.1</span>.total_cmp(<span class="kw-2">&amp;</span>a.<span class="number">1.1</span>));
+<a href=#667 id=667 data-nosnippet>667</a>    <span class="kw">if </span>!rows.is_empty() {
+<a href=#668 id=668 data-nosnippet>668</a>        <span class="kw">let _ </span>= <span class="macro">writeln!</span>(out, <span class="string">"GPU passes by timestamp queries (the longest):"</span>);
+<a href=#669 id=669 data-nosnippet>669</a>        <span class="kw">for </span>(label, (count, total)) <span class="kw">in </span>rows.into_iter().take(<span class="number">12</span>) {
+<a href=#670 id=670 data-nosnippet>670</a>            <span class="kw">let _ </span>= <span class="macro">writeln!</span>(out, <span class="string">"  {label:&lt;40} {count:&gt;6} x  {total:&gt;10.1} ms"</span>);
+<a href=#671 id=671 data-nosnippet>671</a>        }
+<a href=#672 id=672 data-nosnippet>672</a>    }
+<a href=#673 id=673 data-nosnippet>673</a>    out
+<a href=#674 id=674 data-nosnippet>674</a>}
+</code></pre></div></section></main></body></html>

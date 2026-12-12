@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["carry_plane","cluster_host","diffuse_window","encode_cluster","gather_plane","make_cluster","noise_host","place_cluster"],"struct":["ClusterData","ClusterIo","ClusterPicture","ClusterRun","HostPiece","HostRun","KeptCluster","PieceDesc"],"type":["DiffuseFn"]};

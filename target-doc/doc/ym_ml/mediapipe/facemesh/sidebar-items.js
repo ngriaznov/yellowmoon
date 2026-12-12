@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EYE_OUTER_LEFT","EYE_OUTER_RIGHT","INPUT_PX","LANDMARKS","MESH_POINTS","WEIGHTS_FILE"],"fn":["roi_from_box","roi_from_detection","roi_from_landmarks","to_picture"],"struct":["FaceLandmarker","FaceLandmarks","FaceMeshNet","LandmarkerParams","RawMesh"]};

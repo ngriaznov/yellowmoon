@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MIN_CROP_SIDE_PX","STABLE_BEST_MIN_POINTS"],"enum":["CandidatePolicy","Outside"],"fn":["choose_candidate","crop_rgb8","mask_extent","remap_prompt","s0_from_logits","soft_mask_logits","takes_stable_best","union_extent"],"struct":["CropRect"]};

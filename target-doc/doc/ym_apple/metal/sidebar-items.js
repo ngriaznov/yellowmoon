@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["METAL_BUILT"],"fn":["devices","gpu_opener","system_metal_devices"],"struct":["AppleMetal"]};

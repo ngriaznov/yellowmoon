@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["GAUSSIAN_TAIL_RATIO","MAD_REL_VAR"],"fn":["measure_pass"],"struct":["BinInfo","PassParams","PassResult"]};

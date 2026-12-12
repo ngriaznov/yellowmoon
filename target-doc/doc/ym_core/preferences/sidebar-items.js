@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LOOK","FILE_NAME","NEUTRAL_LOOK"],"enum":["PreferencesError"],"fn":["own_instructions","parse"],"struct":["LastUsedFolders","ParsedPreferences","Preferences","PreferencesPatch","PreferencesStore"]};

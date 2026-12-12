@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BLOCKS","COEFFS","DOF_BIN","DOF_PIX","WIN","WIN_PX"],"fn":["load_tile","plan","residual_sums","tile_windows"],"struct":["TileData","TilePlan","Window"]};

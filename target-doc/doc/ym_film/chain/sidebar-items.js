@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FALLBACK_PAPER"],"enum":["PaperChoice"],"fn":["logc4_to_linear"],"struct":["FilmChain","Taps"]};

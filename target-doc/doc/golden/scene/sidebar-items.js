@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["list_sidecars","parse_cfa"],"struct":["AsShotTruth","LightTruth","MosaicInfo","NoiseTruth","PreviewInfo","Probe","Reference","Scene","Sidecar","Sr2Info","Truth","WriterInfo"]};

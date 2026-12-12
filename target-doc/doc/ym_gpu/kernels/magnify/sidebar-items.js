@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["MagnifyTarget"],"fn":["encode_magnify","magnify_planes","magnify_rgba8","max_binding_bytes"]};

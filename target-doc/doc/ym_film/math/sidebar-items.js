@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["blackbody","erf","erfc","falling_edge","pow10","rising_edge","solve2","solve3"]};

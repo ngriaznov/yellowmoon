@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DATA_DIR_ENV"],"enum":["DataDirError"],"fn":["find_data_dir"]};

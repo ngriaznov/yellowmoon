@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["WHITE_PRESERVATION_TOL"],"enum":["SensorMapError"],"fn":["max_white_error"],"struct":["MapEntry","SensorMapTables"]};

@@ -1,0 +1,503 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-color/src/blur/lens.rs`."><title>lens.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_color" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_color/blur/</div>lens.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Lens, the fast method: **row segments** (`docs/33-blur.md` section 3.5, BL-07b), in f64.
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! The exact kernel ([`super::aperture_table`]) is the coverage of each pixel by the aperture, a direct sum over up to
+<a href=#4 id=4 data-nosnippet>4</a>//! `(2 R + 3)^2` pixels: 235 000 taps at `R = 240` px. A disc and a convex regular `n`-gon meet each pixel row of the kernel's
+<a href=#5 id=5 data-nosnippet>5</a>//! support in **one interval** `[x0(y), x1(y)]`, so with a prefix sum of each row of the weighted planes every kernel row is
+<a href=#6 id=6 data-nosnippet>6</a>//! two lookups, and a pixel costs about `2 R + 1` row lookups (times the sub-rows below) instead of `(2 R + 1)^2` taps:
+<a href=#7 id=7 data-nosnippet>7</a>//!
+<a href=#8 id=8 data-nosnippet>8</a>//! 1. **The row table** ([`row_table`], a function of `R`, the blades and the rotation alone). Each pixel row `dy` of the
+<a href=#9 id=9 data-nosnippet>9</a>//!    kernel is cut at the aperture's vertices (and at its widest point, for a disc) into pieces over which each end of the
+<a href=#10 id=10 data-nosnippet>10</a>//!    chord moves monotonically (a polygon's linearly), and a piece of height `h` whose ends move `d` pixels gets
+<a href=#11 id=11 data-nosnippet>11</a>//!    `S = clamp(ceil(3 d), 1, 32)` **sub-rows** at its midpoints, each of weight `h / S` and covering the chord's exact `x`
+<a href=#12 id=12 data-nosnippet>12</a>//!    overlap with every pixel (a fraction of the end pixels). That is the pixel's coverage by the aperture, integrated exactly
+<a href=#13 id=13 data-nosnippet>13</a>//!    in `x` and by the midpoint rule with `S` samples in `y`: the rim is anti-aliased and continuous in `R` and in the
+<a href=#14 id=14 data-nosnippet>14</a>//!    rotation, a flat edge is exact (the cuts), and a pole of a disc (where the chord moves fast) gets up to 32 sub-rows.
+<a href=#15 id=15 data-nosnippet>15</a>//!    About 3 to 5 sub-rows a row on average. The weights are normalised to sum 1 over the table's own area, so a flat field
+<a href=#16 id=16 data-nosnippet>16</a>//!    stays flat.
+<a href=#17 id=17 data-nosnippet>17</a>//! 2. **The prefix** of each row of the window, in **integer fixed point** (`2^-32`, 64 bits): sums of integers are exact in any
+<a href=#18 id=18 data-nosnippet>18</a>//!    order, so a window of any origin gives the same bits as the whole frame (hard rule 8; a floating prefix would differ by
+<a href=#19 id=19 data-nosnippet>19</a>//!    its rounding with where the window starts). A value is clamped to `+-` [`FIXED_MAX`] first.
+<a href=#20 id=20 data-nosnippet>20</a>//! 3. A pixel adds its sub-rows in table order: `w * (F(b) - F(a))`, `F` the row's running integral, which is the prefix at the
+<a href=#21 id=21 data-nosnippet>21</a>//!    whole pixels (an exact integer difference) plus the two end pixels' own values times the fraction of them the chord
+<a href=#22 id=22 data-nosnippet>22</a>//!    covers (`a = x + x0`: whole part `x + ka`, fraction `fa`, both exact: no float depends on the window's origin).
+<a href=#23 id=23 data-nosnippet>23</a>//!
+<a href=#24 id=24 data-nosnippet>24</a>//! `R &lt;= 8` px ([`EXACT_MAX_RADIUS`]) is **the exact kernel bit for bit**: the table's nonzero taps, summed in its order. A
+<a href=#25 id=25 data-nosnippet>25</a>//! pixel outside the window has no weight (the window is the made area grown by the reach and cut to the frame), so the
+<a href=#26 id=26 data-nosnippet>26</a>//! picture's edge renormalises as the exact kernel's does.
+<a href=#27 id=27 data-nosnippet>27</a>//!
+<a href=#28 id=28 data-nosnippet>28</a>//! The device does the same in f32 (`ym_gpu::kernels::blur_lens`), the prefix in two `u32` words per plane; the arithmetic here
+<a href=#29 id=29 data-nosnippet>29</a>//! is written in the device's order so that the two agree to rounding.
+<a href=#30 id=30 data-nosnippet>30</a>
+<a href=#31 id=31 data-nosnippet>31</a></span><span class="kw">use super</span>::{Plane4, Table, aperture_table};
+<a href=#32 id=32 data-nosnippet>32</a>
+<a href=#33 id=33 data-nosnippet>33</a><span class="doccomment">/// The aperture's radius in pixels up to which the fast method is the exact table (`docs/33` section 3.5).
+<a href=#34 id=34 data-nosnippet>34</a></span><span class="kw">pub const </span>EXACT_MAX_RADIUS: f64 = <span class="number">8.0</span>;
+<a href=#35 id=35 data-nosnippet>35</a>
+<a href=#36 id=36 data-nosnippet>36</a><span class="doccomment">/// The prefix's fixed point: a value is the integer `v * 2^FIXED_SHIFT`.
+<a href=#37 id=37 data-nosnippet>37</a></span><span class="kw">pub const </span>FIXED_SHIFT: u32 = <span class="number">32</span>;
+<a href=#38 id=38 data-nosnippet>38</a>
+<a href=#39 id=39 data-nosnippet>39</a><span class="doccomment">/// The magnitude a weighted value is clamped to before the prefix (131072 times the largest LogC4 linear value is far above any
+<a href=#40 id=40 data-nosnippet>40</a>/// picture): a row of 16384 columns of it is at most `2^14 * 2^14 * 2^32 = 2^60`, inside 64 bits.
+<a href=#41 id=41 data-nosnippet>41</a></span><span class="kw">pub const </span>FIXED_MAX: f64 = <span class="number">16384.0</span>;
+<a href=#42 id=42 data-nosnippet>42</a>
+<a href=#43 id=43 data-nosnippet>43</a><span class="doccomment">/// Sub-rows a row gets per pixel its chord's ends move across it ([`row_table`]).
+<a href=#44 id=44 data-nosnippet>44</a></span><span class="kw">pub const </span>SUBROWS_PER_PX: f64 = <span class="number">3.0</span>;
+<a href=#45 id=45 data-nosnippet>45</a>
+<a href=#46 id=46 data-nosnippet>46</a><span class="doccomment">/// The most sub-rows of one piece of a row.
+<a href=#47 id=47 data-nosnippet>47</a></span><span class="kw">pub const </span>SUBROWS_MAX: usize = <span class="number">32</span>;
+<a href=#48 id=48 data-nosnippet>48</a>
+<a href=#49 id=49 data-nosnippet>49</a><span class="doccomment">/// Whether the aperture of radius `r_px` is made by row segments (`r_px &gt; 8`); else it is the exact table.
+<a href=#50 id=50 data-nosnippet>50</a></span><span class="attr">#[must_use]
+<a href=#51 id=51 data-nosnippet>51</a></span><span class="kw">pub fn </span>uses_rows(r_px: f64) -&gt; bool {
+<a href=#52 id=52 data-nosnippet>52</a>    r_px &gt; EXACT_MAX_RADIUS
+<a href=#53 id=53 data-nosnippet>53</a>}
+<a href=#54 id=54 data-nosnippet>54</a>
+<a href=#55 id=55 data-nosnippet>55</a><span class="doccomment">/// The pixels a pixel reads on each side: `ceil(R) + 1` (the aperture's pixels, and the end pixel a chord reaches into).
+<a href=#56 id=56 data-nosnippet>56</a></span><span class="attr">#[must_use]
+<a href=#57 id=57 data-nosnippet>57</a></span><span class="kw">pub fn </span>reach(r_px: f64) -&gt; usize {
+<a href=#58 id=58 data-nosnippet>58</a>    <span class="kw">if </span>r_px.is_nan() {
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="kw">return </span><span class="number">1</span>;
+<a href=#60 id=60 data-nosnippet>60</a>    }
+<a href=#61 id=61 data-nosnippet>61</a>    r_px.max(<span class="number">0.0</span>).ceil() <span class="kw">as </span>usize + <span class="number">1
+<a href=#62 id=62 data-nosnippet>62</a></span>}
+<a href=#63 id=63 data-nosnippet>63</a>
+<a href=#64 id=64 data-nosnippet>64</a><span class="doccomment">/// One sub-row of the row table: a horizontal chord of the aperture at row `dy`, weight `w`.
+<a href=#65 id=65 data-nosnippet>65</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq)]
+<a href=#66 id=66 data-nosnippet>66</a></span><span class="kw">pub struct </span>SubRow {
+<a href=#67 id=67 data-nosnippet>67</a>    <span class="doccomment">/// The kernel row (pixels below the centre).
+<a href=#68 id=68 data-nosnippet>68</a>    </span><span class="kw">pub </span>dy: i32,
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="doccomment">/// The chord's left end `x0 + 1/2` is `ka + fa`, `ka` an integer and `fa` in `[0, 1)`.
+<a href=#70 id=70 data-nosnippet>70</a>    </span><span class="kw">pub </span>ka: i32,
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="doccomment">/// The chord's right end `x1 + 1/2` is `kb + fb`.
+<a href=#72 id=72 data-nosnippet>72</a>    </span><span class="kw">pub </span>kb: i32,
+<a href=#73 id=73 data-nosnippet>73</a>    <span class="doccomment">/// The fraction part of the left end.
+<a href=#74 id=74 data-nosnippet>74</a>    </span><span class="kw">pub </span>fa: f64,
+<a href=#75 id=75 data-nosnippet>75</a>    <span class="doccomment">/// The fraction part of the right end.
+<a href=#76 id=76 data-nosnippet>76</a>    </span><span class="kw">pub </span>fb: f64,
+<a href=#77 id=77 data-nosnippet>77</a>    <span class="doccomment">/// The sub-row's weight: the share of the row it carries over the table's area, so that the whole table sums to 1.
+<a href=#78 id=78 data-nosnippet>78</a>    </span><span class="kw">pub </span>w: f64,
+<a href=#79 id=79 data-nosnippet>79</a>}
+<a href=#80 id=80 data-nosnippet>80</a>
+<a href=#81 id=81 data-nosnippet>81</a><span class="doccomment">/// The aperture: a disc (`n = 0`) or a regular `n`-gon of circumradius `r`, rotated by `rot` radians, centred on the origin.
+<a href=#82 id=82 data-nosnippet>82</a></span><span class="kw">struct </span>Shape {
+<a href=#83 id=83 data-nosnippet>83</a>    r: f64,
+<a href=#84 id=84 data-nosnippet>84</a>    n: u32,
+<a href=#85 id=85 data-nosnippet>85</a>    apothem: f64,
+<a href=#86 id=86 data-nosnippet>86</a>    normals: Vec&lt;(f64, f64)&gt;,
+<a href=#87 id=87 data-nosnippet>87</a>    vertices_y: Vec&lt;f64&gt;,
+<a href=#88 id=88 data-nosnippet>88</a>}
+<a href=#89 id=89 data-nosnippet>89</a>
+<a href=#90 id=90 data-nosnippet>90</a><span class="kw">impl </span>Shape {
+<a href=#91 id=91 data-nosnippet>91</a>    <span class="kw">fn </span>new(r: f64, blades: u32, rotation_deg: f64) -&gt; <span class="self">Self </span>{
+<a href=#92 id=92 data-nosnippet>92</a>        <span class="kw">let </span>n = blades;
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="kw">let </span>rot = rotation_deg.to_radians();
+<a href=#94 id=94 data-nosnippet>94</a>        <span class="kw">let </span>tau = std::f64::consts::TAU;
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span>(apothem, normals, vertices_y) = <span class="kw">if </span>n == <span class="number">0 </span>{
+<a href=#96 id=96 data-nosnippet>96</a>            (r, <span class="macro">vec!</span>[], <span class="macro">vec!</span>[])
+<a href=#97 id=97 data-nosnippet>97</a>        } <span class="kw">else </span>{
+<a href=#98 id=98 data-nosnippet>98</a>            (
+<a href=#99 id=99 data-nosnippet>99</a>                r * (std::f64::consts::PI / f64::from(n)).cos(),
+<a href=#100 id=100 data-nosnippet>100</a>                (<span class="number">0</span>..n)
+<a href=#101 id=101 data-nosnippet>101</a>                    .map(|i| {
+<a href=#102 id=102 data-nosnippet>102</a>                        <span class="kw">let </span>a = rot + (f64::from(i) + <span class="number">0.5</span>) * tau / f64::from(n);
+<a href=#103 id=103 data-nosnippet>103</a>                        (a.cos(), a.sin())
+<a href=#104 id=104 data-nosnippet>104</a>                    })
+<a href=#105 id=105 data-nosnippet>105</a>                    .collect(),
+<a href=#106 id=106 data-nosnippet>106</a>                (<span class="number">0</span>..n)
+<a href=#107 id=107 data-nosnippet>107</a>                    .map(|i| r * (rot + f64::from(i) * tau / f64::from(n)).sin())
+<a href=#108 id=108 data-nosnippet>108</a>                    .collect(),
+<a href=#109 id=109 data-nosnippet>109</a>            )
+<a href=#110 id=110 data-nosnippet>110</a>        };
+<a href=#111 id=111 data-nosnippet>111</a>        <span class="self">Self </span>{
+<a href=#112 id=112 data-nosnippet>112</a>            r,
+<a href=#113 id=113 data-nosnippet>113</a>            n,
+<a href=#114 id=114 data-nosnippet>114</a>            apothem,
+<a href=#115 id=115 data-nosnippet>115</a>            normals,
+<a href=#116 id=116 data-nosnippet>116</a>            vertices_y,
+<a href=#117 id=117 data-nosnippet>117</a>        }
+<a href=#118 id=118 data-nosnippet>118</a>    }
+<a href=#119 id=119 data-nosnippet>119</a>
+<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">fn </span>y_range(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; (f64, f64) {
+<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">if </span><span class="self">self</span>.n == <span class="number">0 </span>{
+<a href=#122 id=122 data-nosnippet>122</a>            (-<span class="self">self</span>.r, <span class="self">self</span>.r)
+<a href=#123 id=123 data-nosnippet>123</a>        } <span class="kw">else </span>{
+<a href=#124 id=124 data-nosnippet>124</a>            <span class="kw">let </span>lo = <span class="self">self
+<a href=#125 id=125 data-nosnippet>125</a>                </span>.vertices_y
+<a href=#126 id=126 data-nosnippet>126</a>                .iter()
+<a href=#127 id=127 data-nosnippet>127</a>                .copied()
+<a href=#128 id=128 data-nosnippet>128</a>                .fold(f64::INFINITY, f64::min);
+<a href=#129 id=129 data-nosnippet>129</a>            <span class="kw">let </span>hi = <span class="self">self
+<a href=#130 id=130 data-nosnippet>130</a>                </span>.vertices_y
+<a href=#131 id=131 data-nosnippet>131</a>                .iter()
+<a href=#132 id=132 data-nosnippet>132</a>                .copied()
+<a href=#133 id=133 data-nosnippet>133</a>                .fold(f64::NEG_INFINITY, f64::max);
+<a href=#134 id=134 data-nosnippet>134</a>            (lo, hi)
+<a href=#135 id=135 data-nosnippet>135</a>        }
+<a href=#136 id=136 data-nosnippet>136</a>    }
+<a href=#137 id=137 data-nosnippet>137</a>
+<a href=#138 id=138 data-nosnippet>138</a>    <span class="doccomment">/// The chord's ends at height `y`, or `None` when it is empty.
+<a href=#139 id=139 data-nosnippet>139</a>    </span><span class="kw">fn </span>chord(<span class="kw-2">&amp;</span><span class="self">self</span>, y: f64) -&gt; <span class="prelude-ty">Option</span>&lt;(f64, f64)&gt; {
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>(lo, hi) = <span class="self">self</span>.chord_loose(y)<span class="question-mark">?</span>;
+<a href=#141 id=141 data-nosnippet>141</a>        (lo &lt;= hi).then_some((lo, hi))
+<a href=#142 id=142 data-nosnippet>142</a>    }
+<a href=#143 id=143 data-nosnippet>143</a>
+<a href=#144 id=144 data-nosnippet>144</a>    <span class="doccomment">/// The chord's ends at height `y` where `y` is within the shape's rows up to rounding: at a vertex the two ends may cross
+<a href=#145 id=145 data-nosnippet>145</a>    /// by rounding, and are then both their mean (the vertex). `None` for a parallel side the point is outside of.
+<a href=#146 id=146 data-nosnippet>146</a>    </span><span class="kw">fn </span>chord_loose(<span class="kw-2">&amp;</span><span class="self">self</span>, y: f64) -&gt; <span class="prelude-ty">Option</span>&lt;(f64, f64)&gt; {
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">if </span><span class="self">self</span>.n == <span class="number">0 </span>{
+<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw">let </span>c = (<span class="self">self</span>.r * <span class="self">self</span>.r - y * y).max(<span class="number">0.0</span>).sqrt();
+<a href=#149 id=149 data-nosnippet>149</a>            <span class="kw">return </span><span class="prelude-val">Some</span>((-c, c));
+<a href=#150 id=150 data-nosnippet>150</a>        }
+<a href=#151 id=151 data-nosnippet>151</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>lo, <span class="kw-2">mut </span>hi) = (f64::NEG_INFINITY, f64::INFINITY);
+<a href=#152 id=152 data-nosnippet>152</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>(c, s) <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.normals {
+<a href=#153 id=153 data-nosnippet>153</a>            <span class="kw">let </span>rhs = <span class="self">self</span>.apothem - y * s;
+<a href=#154 id=154 data-nosnippet>154</a>            <span class="kw">if </span>c.abs() &lt; <span class="number">1e-12 </span>{
+<a href=#155 id=155 data-nosnippet>155</a>                <span class="kw">if </span>rhs &lt; <span class="number">0.0 </span>{
+<a href=#156 id=156 data-nosnippet>156</a>                    <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#157 id=157 data-nosnippet>157</a>                }
+<a href=#158 id=158 data-nosnippet>158</a>            } <span class="kw">else if </span>c &gt; <span class="number">0.0 </span>{
+<a href=#159 id=159 data-nosnippet>159</a>                hi = hi.min(rhs / c);
+<a href=#160 id=160 data-nosnippet>160</a>            } <span class="kw">else </span>{
+<a href=#161 id=161 data-nosnippet>161</a>                lo = lo.max(rhs / c);
+<a href=#162 id=162 data-nosnippet>162</a>            }
+<a href=#163 id=163 data-nosnippet>163</a>        }
+<a href=#164 id=164 data-nosnippet>164</a>        <span class="kw">if </span>lo &gt; hi {
+<a href=#165 id=165 data-nosnippet>165</a>            <span class="prelude-val">Some</span>((<span class="number">0.5 </span>* (lo + hi), <span class="number">0.5 </span>* (lo + hi)))
+<a href=#166 id=166 data-nosnippet>166</a>        } <span class="kw">else </span>{
+<a href=#167 id=167 data-nosnippet>167</a>            <span class="prelude-val">Some</span>((lo, hi))
+<a href=#168 id=168 data-nosnippet>168</a>        }
+<a href=#169 id=169 data-nosnippet>169</a>    }
+<a href=#170 id=170 data-nosnippet>170</a>}
+<a href=#171 id=171 data-nosnippet>171</a>
+<a href=#172 id=172 data-nosnippet>172</a><span class="doccomment">/// The row table of the aperture of radius `r_px` (`blades` 0 for a disc, else the polygon's blades; `rotation_deg`), in the
+<a href=#173 id=173 data-nosnippet>173</a>/// order the sums run: `dy` ascending, a row's pieces from the top, a piece's sub-rows from the top. Empty for a radius that is
+<a href=#174 id=174 data-nosnippet>174</a>/// not positive and finite. The weights sum to 1 over the table's own area (`sum w (x1 - x0) = 1`).
+<a href=#175 id=175 data-nosnippet>175</a></span><span class="attr">#[must_use]
+<a href=#176 id=176 data-nosnippet>176</a></span><span class="kw">pub fn </span>row_table(r_px: f64, blades: u32, rotation_deg: f64) -&gt; Vec&lt;SubRow&gt; {
+<a href=#177 id=177 data-nosnippet>177</a>    <span class="kw">if </span>!(r_px &gt; <span class="number">0.0 </span>&amp;&amp; r_px.is_finite()) {
+<a href=#178 id=178 data-nosnippet>178</a>        <span class="kw">return </span>Vec::new();
+<a href=#179 id=179 data-nosnippet>179</a>    }
+<a href=#180 id=180 data-nosnippet>180</a>    <span class="kw">let </span>shape = Shape::new(r_px, blades, rotation_deg);
+<a href=#181 id=181 data-nosnippet>181</a>    <span class="kw">let </span>(y_lo, y_hi) = shape.y_range();
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="kw">let </span>half = r_px.ceil() <span class="kw">as </span>i32 + <span class="number">1</span>;
+<a href=#183 id=183 data-nosnippet>183</a>    <span class="kw">let </span><span class="kw-2">mut </span>out: Vec&lt;SubRow&gt; = Vec::new();
+<a href=#184 id=184 data-nosnippet>184</a>    <span class="kw">let </span><span class="kw-2">mut </span>area = <span class="number">0.0</span>;
+<a href=#185 id=185 data-nosnippet>185</a>    <span class="kw">for </span>dy <span class="kw">in </span>-half..=half {
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">let </span>a0 = (f64::from(dy) - <span class="number">0.5</span>).max(y_lo);
+<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">let </span>b0 = (f64::from(dy) + <span class="number">0.5</span>).min(y_hi);
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">if </span>b0 - a0 &lt;= <span class="number">1e-12 </span>{
+<a href=#189 id=189 data-nosnippet>189</a>            <span class="kw">continue</span>;
+<a href=#190 id=190 data-nosnippet>190</a>        }
+<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span><span class="kw-2">mut </span>cuts = <span class="macro">vec!</span>[a0];
+<a href=#192 id=192 data-nosnippet>192</a>        <span class="kw">let </span><span class="kw-2">mut </span>inner: Vec&lt;f64&gt; = <span class="kw">if </span>shape.n == <span class="number">0 </span>{
+<a href=#193 id=193 data-nosnippet>193</a>            <span class="macro">vec!</span>[<span class="number">0.0</span>]
+<a href=#194 id=194 data-nosnippet>194</a>        } <span class="kw">else </span>{
+<a href=#195 id=195 data-nosnippet>195</a>            shape.vertices_y.clone()
+<a href=#196 id=196 data-nosnippet>196</a>        };
+<a href=#197 id=197 data-nosnippet>197</a>        inner.retain(|<span class="kw-2">&amp;</span>v| v &gt; a0 &amp;&amp; v &lt; b0);
+<a href=#198 id=198 data-nosnippet>198</a>        inner.sort_by(f64::total_cmp);
+<a href=#199 id=199 data-nosnippet>199</a>        cuts.extend(inner);
+<a href=#200 id=200 data-nosnippet>200</a>        cuts.push(b0);
+<a href=#201 id=201 data-nosnippet>201</a>        <span class="kw">for </span>pair <span class="kw">in </span>cuts.windows(<span class="number">2</span>) {
+<a href=#202 id=202 data-nosnippet>202</a>            <span class="kw">let </span>(a, b) = (pair[<span class="number">0</span>], pair[<span class="number">1</span>]);
+<a href=#203 id=203 data-nosnippet>203</a>            <span class="kw">let </span>h = b - a;
+<a href=#204 id=204 data-nosnippet>204</a>            <span class="kw">if </span>h &lt;= <span class="number">1e-12 </span>{
+<a href=#205 id=205 data-nosnippet>205</a>                <span class="kw">continue</span>;
+<a href=#206 id=206 data-nosnippet>206</a>            }
+<a href=#207 id=207 data-nosnippet>207</a>            <span class="comment">// How far each end of the chord moves over the piece: its ends are monotone (linear for a polygon).
+<a href=#208 id=208 data-nosnippet>208</a>            </span><span class="kw">let </span>near = |y: f64| shape.chord_loose(y).unwrap_or((<span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#209 id=209 data-nosnippet>209</a>            <span class="kw">let </span>(la, ra) = near(a.clamp(y_lo, y_hi));
+<a href=#210 id=210 data-nosnippet>210</a>            <span class="kw">let </span>(lb, rb) = near(b.clamp(y_lo, y_hi));
+<a href=#211 id=211 data-nosnippet>211</a>            <span class="kw">let </span>d = (lb - la).abs().max((rb - ra).abs());
+<a href=#212 id=212 data-nosnippet>212</a>            <span class="kw">let </span>s = ((SUBROWS_PER_PX * d).ceil().max(<span class="number">1.0</span>) <span class="kw">as </span>usize).min(SUBROWS_MAX);
+<a href=#213 id=213 data-nosnippet>213</a>            <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..s {
+<a href=#214 id=214 data-nosnippet>214</a>                <span class="kw">let </span>y = a + (i <span class="kw">as </span>f64 + <span class="number">0.5</span>) / s <span class="kw">as </span>f64 * h;
+<a href=#215 id=215 data-nosnippet>215</a>                <span class="kw">let </span><span class="prelude-val">Some</span>((x0, x1)) = shape.chord(y) <span class="kw">else </span>{
+<a href=#216 id=216 data-nosnippet>216</a>                    <span class="kw">continue</span>;
+<a href=#217 id=217 data-nosnippet>217</a>                };
+<a href=#218 id=218 data-nosnippet>218</a>                <span class="kw">if </span>x1 &lt;= x0 {
+<a href=#219 id=219 data-nosnippet>219</a>                    <span class="kw">continue</span>;
+<a href=#220 id=220 data-nosnippet>220</a>                }
+<a href=#221 id=221 data-nosnippet>221</a>                <span class="kw">let </span>(u0, u1) = (x0 + <span class="number">0.5</span>, x1 + <span class="number">0.5</span>);
+<a href=#222 id=222 data-nosnippet>222</a>                <span class="kw">let </span>(ka, kb) = (u0.floor(), u1.floor());
+<a href=#223 id=223 data-nosnippet>223</a>                <span class="kw">let </span>w = h / s <span class="kw">as </span>f64;
+<a href=#224 id=224 data-nosnippet>224</a>                area += w * (x1 - x0);
+<a href=#225 id=225 data-nosnippet>225</a>                out.push(SubRow {
+<a href=#226 id=226 data-nosnippet>226</a>                    dy,
+<a href=#227 id=227 data-nosnippet>227</a>                    ka: ka <span class="kw">as </span>i32,
+<a href=#228 id=228 data-nosnippet>228</a>                    kb: kb <span class="kw">as </span>i32,
+<a href=#229 id=229 data-nosnippet>229</a>                    fa: u0 - ka,
+<a href=#230 id=230 data-nosnippet>230</a>                    fb: u1 - kb,
+<a href=#231 id=231 data-nosnippet>231</a>                    w,
+<a href=#232 id=232 data-nosnippet>232</a>                });
+<a href=#233 id=233 data-nosnippet>233</a>            }
+<a href=#234 id=234 data-nosnippet>234</a>        }
+<a href=#235 id=235 data-nosnippet>235</a>    }
+<a href=#236 id=236 data-nosnippet>236</a>    <span class="kw">if </span>area &gt; <span class="number">0.0 </span>{
+<a href=#237 id=237 data-nosnippet>237</a>        <span class="kw">for </span>e <span class="kw">in </span><span class="kw-2">&amp;mut </span>out {
+<a href=#238 id=238 data-nosnippet>238</a>            e.w /= area;
+<a href=#239 id=239 data-nosnippet>239</a>        }
+<a href=#240 id=240 data-nosnippet>240</a>    }
+<a href=#241 id=241 data-nosnippet>241</a>    out
+<a href=#242 id=242 data-nosnippet>242</a>}
+<a href=#243 id=243 data-nosnippet>243</a>
+<a href=#244 id=244 data-nosnippet>244</a><span class="doccomment">/// `v` as the prefix's integer: `round(v * 2^32)` with the value clamped to `+-` [`FIXED_MAX`] (NaN is 0).
+<a href=#245 id=245 data-nosnippet>245</a></span><span class="attr">#[must_use]
+<a href=#246 id=246 data-nosnippet>246</a></span><span class="kw">pub fn </span>quantize(v: f64) -&gt; i64 {
+<a href=#247 id=247 data-nosnippet>247</a>    <span class="kw">if </span>v.is_nan() {
+<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">return </span><span class="number">0</span>;
+<a href=#249 id=249 data-nosnippet>249</a>    }
+<a href=#250 id=250 data-nosnippet>250</a>    (v.clamp(-FIXED_MAX, FIXED_MAX) * <span class="number">4_294_967_296.0</span>).round_ties_even() <span class="kw">as </span>i64
+<a href=#251 id=251 data-nosnippet>251</a>}
+<a href=#252 id=252 data-nosnippet>252</a>
+<a href=#253 id=253 data-nosnippet>253</a><span class="doccomment">/// The exact table's nonzero taps `(dx, dy, k)` of the aperture of radius `r_px`, in the order the exact gather sums.
+<a href=#254 id=254 data-nosnippet>254</a></span><span class="attr">#[must_use]
+<a href=#255 id=255 data-nosnippet>255</a></span><span class="kw">pub fn </span>exact_taps(r_px: f64, blades: u32, rotation_deg: f64) -&gt; Vec&lt;(i64, i64, f64)&gt; {
+<a href=#256 id=256 data-nosnippet>256</a>    taps(<span class="kw-2">&amp;</span>aperture_table(r_px, blades, rotation_deg))
+<a href=#257 id=257 data-nosnippet>257</a>}
+<a href=#258 id=258 data-nosnippet>258</a>
+<a href=#259 id=259 data-nosnippet>259</a><span class="doccomment">/// The sums of a window `w x h` of weighted planes over the rows `rows` by the row table: the prefix of every row in integers,
+<a href=#260 id=260 data-nosnippet>260</a>/// then for each pixel of `rows` the sub-rows in table order.
+<a href=#261 id=261 data-nosnippet>261</a></span><span class="kw">fn </span>gather_row_segments(
+<a href=#262 id=262 data-nosnippet>262</a>    p: <span class="kw-2">&amp;</span>[Plane4],
+<a href=#263 id=263 data-nosnippet>263</a>    w: usize,
+<a href=#264 id=264 data-nosnippet>264</a>    h: usize,
+<a href=#265 id=265 data-nosnippet>265</a>    table: <span class="kw-2">&amp;</span>[SubRow],
+<a href=#266 id=266 data-nosnippet>266</a>    rows: std::ops::Range&lt;usize&gt;,
+<a href=#267 id=267 data-nosnippet>267</a>) -&gt; Vec&lt;Plane4&gt; {
+<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">let </span>stride = w + <span class="number">2</span>;
+<a href=#269 id=269 data-nosnippet>269</a>    <span class="kw">let </span><span class="kw-2">mut </span>prefix = <span class="macro">vec!</span>[[<span class="number">0i64</span>; <span class="number">4</span>]; stride * h];
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..h {
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span><span class="kw-2">mut </span>acc = [<span class="number">0i64</span>; <span class="number">4</span>];
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#273 id=273 data-nosnippet>273</a>            prefix[y * stride + x] = acc;
+<a href=#274 id=274 data-nosnippet>274</a>            <span class="kw">let </span>q = <span class="kw-2">&amp;</span>p[y * w + x];
+<a href=#275 id=275 data-nosnippet>275</a>            <span class="kw">for </span>k <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#276 id=276 data-nosnippet>276</a>                acc[k] += quantize(q[k]);
+<a href=#277 id=277 data-nosnippet>277</a>            }
+<a href=#278 id=278 data-nosnippet>278</a>        }
+<a href=#279 id=279 data-nosnippet>279</a>        prefix[y * stride + w] = acc;
+<a href=#280 id=280 data-nosnippet>280</a>        prefix[y * stride + w + <span class="number">1</span>] = acc;
+<a href=#281 id=281 data-nosnippet>281</a>    }
+<a href=#282 id=282 data-nosnippet>282</a>    <span class="kw">let </span>unit = <span class="number">1.0 </span>/ <span class="number">4_294_967_296.0</span>;
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Vec::with_capacity(w * rows.len());
+<a href=#284 id=284 data-nosnippet>284</a>    <span class="kw">for </span>y <span class="kw">in </span>rows {
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#286 id=286 data-nosnippet>286</a>            <span class="kw">let </span><span class="kw-2">mut </span>acc = [<span class="number">0.0f64</span>; <span class="number">4</span>];
+<a href=#287 id=287 data-nosnippet>287</a>            <span class="kw">for </span>e <span class="kw">in </span>table {
+<a href=#288 id=288 data-nosnippet>288</a>                <span class="kw">let </span>yy = y <span class="kw">as </span>i64 + i64::from(e.dy);
+<a href=#289 id=289 data-nosnippet>289</a>                <span class="kw">if </span>yy &lt; <span class="number">0 </span>|| yy &gt;= h <span class="kw">as </span>i64 {
+<a href=#290 id=290 data-nosnippet>290</a>                    <span class="kw">continue</span>;
+<a href=#291 id=291 data-nosnippet>291</a>                }
+<a href=#292 id=292 data-nosnippet>292</a>                <span class="kw">let </span>yy = yy <span class="kw">as </span>usize;
+<a href=#293 id=293 data-nosnippet>293</a>                <span class="comment">// The end pixel (clamped to the window: left of it nothing, right of it all) and the fraction of it.
+<a href=#294 id=294 data-nosnippet>294</a>                </span><span class="kw">let </span>end = |k: i32, f: f64| -&gt; (usize, f64) {
+<a href=#295 id=295 data-nosnippet>295</a>                    <span class="kw">let </span>i = x <span class="kw">as </span>i64 + i64::from(k);
+<a href=#296 id=296 data-nosnippet>296</a>                    <span class="kw">if </span>i &lt; <span class="number">0 </span>{
+<a href=#297 id=297 data-nosnippet>297</a>                        (<span class="number">0</span>, <span class="number">0.0</span>)
+<a href=#298 id=298 data-nosnippet>298</a>                    } <span class="kw">else if </span>i &gt;= w <span class="kw">as </span>i64 {
+<a href=#299 id=299 data-nosnippet>299</a>                        (w, <span class="number">0.0</span>)
+<a href=#300 id=300 data-nosnippet>300</a>                    } <span class="kw">else </span>{
+<a href=#301 id=301 data-nosnippet>301</a>                        (i <span class="kw">as </span>usize, f)
+<a href=#302 id=302 data-nosnippet>302</a>                    }
+<a href=#303 id=303 data-nosnippet>303</a>                };
+<a href=#304 id=304 data-nosnippet>304</a>                <span class="kw">let </span>(ia, ua) = end(e.ka, e.fa);
+<a href=#305 id=305 data-nosnippet>305</a>                <span class="kw">let </span>(ib, ub) = end(e.kb, e.fb);
+<a href=#306 id=306 data-nosnippet>306</a>                <span class="kw">let </span>(pa, pb) = (<span class="kw-2">&amp;</span>prefix[yy * stride + ia], <span class="kw-2">&amp;</span>prefix[yy * stride + ib]);
+<a href=#307 id=307 data-nosnippet>307</a>                <span class="kw">let </span>zero = [<span class="number">0.0</span>; <span class="number">4</span>];
+<a href=#308 id=308 data-nosnippet>308</a>                <span class="kw">let </span>va = <span class="kw">if </span>ia &lt; w { <span class="kw-2">&amp;</span>p[yy * w + ia] } <span class="kw">else </span>{ <span class="kw-2">&amp;</span>zero };
+<a href=#309 id=309 data-nosnippet>309</a>                <span class="kw">let </span>vb = <span class="kw">if </span>ib &lt; w { <span class="kw-2">&amp;</span>p[yy * w + ib] } <span class="kw">else </span>{ <span class="kw-2">&amp;</span>zero };
+<a href=#310 id=310 data-nosnippet>310</a>                <span class="kw">for </span>k <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#311 id=311 data-nosnippet>311</a>                    <span class="kw">let </span>whole = (pb[k] - pa[k]) <span class="kw">as </span>f64 * unit;
+<a href=#312 id=312 data-nosnippet>312</a>                    acc[k] += e.w * ((whole + vb[k] * ub) - va[k] * ua);
+<a href=#313 id=313 data-nosnippet>313</a>                }
+<a href=#314 id=314 data-nosnippet>314</a>            }
+<a href=#315 id=315 data-nosnippet>315</a>            out.push(acc);
+<a href=#316 id=316 data-nosnippet>316</a>        }
+<a href=#317 id=317 data-nosnippet>317</a>    }
+<a href=#318 id=318 data-nosnippet>318</a>    out
+<a href=#319 id=319 data-nosnippet>319</a>}
+<a href=#320 id=320 data-nosnippet>320</a>
+<a href=#321 id=321 data-nosnippet>321</a><span class="doccomment">/// A grid of cells at absolute multiples of `f = 2^level` (the device's `CellGrid`, `ym_gpu::cpu::blur`): cell `(i, j)` holds
+<a href=#322 id=322 data-nosnippet>322</a>/// the pixels `[i f, (i + 1) f) x [j f, (j + 1) f)`, and the grid holds the cells whose pixels the window covers wherever the
+<a href=#323 id=323 data-nosnippet>323</a>/// frame has any (a cell cut by the frame's edge counts its missing pixels as 0).
+<a href=#324 id=324 data-nosnippet>324</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+<a href=#325 id=325 data-nosnippet>325</a></span><span class="kw">pub struct </span>Grid {
+<a href=#326 id=326 data-nosnippet>326</a>    <span class="doccomment">/// The level: a cell is `2^level` pixels on a side.
+<a href=#327 id=327 data-nosnippet>327</a>    </span><span class="kw">pub </span>level: u32,
+<a href=#328 id=328 data-nosnippet>328</a>    <span class="doccomment">/// The index of the first column of cells.
+<a href=#329 id=329 data-nosnippet>329</a>    </span><span class="kw">pub </span>i0: i64,
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="doccomment">/// The index of the first row of cells.
+<a href=#331 id=331 data-nosnippet>331</a>    </span><span class="kw">pub </span>j0: i64,
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="doccomment">/// The columns of cells.
+<a href=#333 id=333 data-nosnippet>333</a>    </span><span class="kw">pub </span>w: usize,
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="doccomment">/// The rows of cells.
+<a href=#335 id=335 data-nosnippet>335</a>    </span><span class="kw">pub </span>h: usize,
+<a href=#336 id=336 data-nosnippet>336</a>}
+<a href=#337 id=337 data-nosnippet>337</a>
+<a href=#338 id=338 data-nosnippet>338</a><span class="doccomment">/// The cells of one axis: the first index and the count, for a read range `[r0, r1)` of a frame range `[0, f1)`.
+<a href=#339 id=339 data-nosnippet>339</a></span><span class="kw">fn </span>axis(r0: i64, r1: i64, f1: i64, f: i64) -&gt; (i64, i64) {
+<a href=#340 id=340 data-nosnippet>340</a>    <span class="kw">let </span>ceil = |a: i64| -((-a).div_euclid(f));
+<a href=#341 id=341 data-nosnippet>341</a>    <span class="kw">let </span>lo = <span class="kw">if </span>r0 &lt;= <span class="number">0 </span>{ <span class="number">0 </span>} <span class="kw">else </span>{ ceil(r0) };
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="kw">let </span>hi = <span class="kw">if </span>r1 &gt;= f1 { ceil(f1) } <span class="kw">else </span>{ r1.div_euclid(f) };
+<a href=#343 id=343 data-nosnippet>343</a>    (lo, hi - lo)
+<a href=#344 id=344 data-nosnippet>344</a>}
+<a href=#345 id=345 data-nosnippet>345</a>
+<a href=#346 id=346 data-nosnippet>346</a><span class="kw">impl </span>Grid {
+<a href=#347 id=347 data-nosnippet>347</a>    <span class="doccomment">/// The grid of `level` for a window of `w x h` pixels at `(x0, y0)` of a frame of `frame_w x frame_h`, or `None` when no
+<a href=#348 id=348 data-nosnippet>348</a>    /// cell of the level is whole in it.
+<a href=#349 id=349 data-nosnippet>349</a>    </span><span class="attr">#[must_use]
+<a href=#350 id=350 data-nosnippet>350</a>    </span><span class="kw">pub fn </span>of(
+<a href=#351 id=351 data-nosnippet>351</a>        window: (usize, usize, usize, usize),
+<a href=#352 id=352 data-nosnippet>352</a>        frame: (usize, usize),
+<a href=#353 id=353 data-nosnippet>353</a>        level: u32,
+<a href=#354 id=354 data-nosnippet>354</a>    ) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw">let </span>(x0, y0, w, h) = window;
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">if </span>w == <span class="number">0 </span>|| h == <span class="number">0 </span>|| level &gt; <span class="number">30 </span>{
+<a href=#357 id=357 data-nosnippet>357</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#358 id=358 data-nosnippet>358</a>        }
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="kw">let </span>f = <span class="number">1i64 </span>&lt;&lt; level;
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="kw">let </span>(i0, nw) = axis(x0 <span class="kw">as </span>i64, (x0 + w) <span class="kw">as </span>i64, frame.<span class="number">0 </span><span class="kw">as </span>i64, f);
+<a href=#361 id=361 data-nosnippet>361</a>        <span class="kw">let </span>(j0, nh) = axis(y0 <span class="kw">as </span>i64, (y0 + h) <span class="kw">as </span>i64, frame.<span class="number">1 </span><span class="kw">as </span>i64, f);
+<a href=#362 id=362 data-nosnippet>362</a>        (nw &gt; <span class="number">0 </span>&amp;&amp; nh &gt; <span class="number">0</span>).then_some(<span class="self">Self </span>{
+<a href=#363 id=363 data-nosnippet>363</a>            level,
+<a href=#364 id=364 data-nosnippet>364</a>            i0,
+<a href=#365 id=365 data-nosnippet>365</a>            j0,
+<a href=#366 id=366 data-nosnippet>366</a>            w: nw <span class="kw">as </span>usize,
+<a href=#367 id=367 data-nosnippet>367</a>            h: nh <span class="kw">as </span>usize,
+<a href=#368 id=368 data-nosnippet>368</a>        })
+<a href=#369 id=369 data-nosnippet>369</a>    }
+<a href=#370 id=370 data-nosnippet>370</a>
+<a href=#371 id=371 data-nosnippet>371</a>    <span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#372 id=372 data-nosnippet>372</a>        <span class="self">self</span>.w * <span class="self">self</span>.h
+<a href=#373 id=373 data-nosnippet>373</a>    }
+<a href=#374 id=374 data-nosnippet>374</a>
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>has(<span class="kw-2">&amp;</span><span class="self">self</span>, i: i64, j: i64) -&gt; bool {
+<a href=#376 id=376 data-nosnippet>376</a>        i &gt;= <span class="self">self</span>.i0 &amp;&amp; j &gt;= <span class="self">self</span>.j0 &amp;&amp; i &lt; <span class="self">self</span>.i0 + <span class="self">self</span>.w <span class="kw">as </span>i64 &amp;&amp; j &lt; <span class="self">self</span>.j0 + <span class="self">self</span>.h <span class="kw">as </span>i64
+<a href=#377 id=377 data-nosnippet>377</a>    }
+<a href=#378 id=378 data-nosnippet>378</a>
+<a href=#379 id=379 data-nosnippet>379</a>    <span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>index(<span class="kw-2">&amp;</span><span class="self">self</span>, i: i64, j: i64) -&gt; usize {
+<a href=#380 id=380 data-nosnippet>380</a>        (j - <span class="self">self</span>.j0) <span class="kw">as </span>usize * <span class="self">self</span>.w + (i - <span class="self">self</span>.i0) <span class="kw">as </span>usize
+<a href=#381 id=381 data-nosnippet>381</a>    }
+<a href=#382 id=382 data-nosnippet>382</a>}
+<a href=#383 id=383 data-nosnippet>383</a>
+<a href=#384 id=384 data-nosnippet>384</a><span class="doccomment">/// The 2 x 2 box means of `child` over `grid`, a child outside its grid being 0, summed `((c00 + c10) + (c01 + c11)) / 4`.
+<a href=#385 id=385 data-nosnippet>385</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>box_level(child: <span class="kw-2">&amp;</span>[Plane4], child_grid: <span class="kw-2">&amp;</span>Grid, grid: <span class="kw-2">&amp;</span>Grid) -&gt; Vec&lt;Plane4&gt; {
+<a href=#386 id=386 data-nosnippet>386</a>    <span class="kw">let </span>at = |i: i64, j: i64| -&gt; Plane4 {
+<a href=#387 id=387 data-nosnippet>387</a>        <span class="kw">if </span>child_grid.has(i, j) {
+<a href=#388 id=388 data-nosnippet>388</a>            child[child_grid.index(i, j)]
+<a href=#389 id=389 data-nosnippet>389</a>        } <span class="kw">else </span>{
+<a href=#390 id=390 data-nosnippet>390</a>            [<span class="number">0.0</span>; <span class="number">4</span>]
+<a href=#391 id=391 data-nosnippet>391</a>        }
+<a href=#392 id=392 data-nosnippet>392</a>    };
+<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Vec::with_capacity(grid.len());
+<a href=#394 id=394 data-nosnippet>394</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..grid.h {
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..grid.w {
+<a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">let </span>(i, j) = (grid.i0 + x <span class="kw">as </span>i64, grid.j0 + y <span class="kw">as </span>i64);
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">let </span>(a, b, c, d) = (
+<a href=#398 id=398 data-nosnippet>398</a>                at(<span class="number">2 </span>* i, <span class="number">2 </span>* j),
+<a href=#399 id=399 data-nosnippet>399</a>                at(<span class="number">2 </span>* i + <span class="number">1</span>, <span class="number">2 </span>* j),
+<a href=#400 id=400 data-nosnippet>400</a>                at(<span class="number">2 </span>* i, <span class="number">2 </span>* j + <span class="number">1</span>),
+<a href=#401 id=401 data-nosnippet>401</a>                at(<span class="number">2 </span>* i + <span class="number">1</span>, <span class="number">2 </span>* j + <span class="number">1</span>),
+<a href=#402 id=402 data-nosnippet>402</a>            );
+<a href=#403 id=403 data-nosnippet>403</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = [<span class="number">0.0</span>; <span class="number">4</span>];
+<a href=#404 id=404 data-nosnippet>404</a>            <span class="kw">for </span>k <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#405 id=405 data-nosnippet>405</a>                s[k] = ((a[k] + b[k]) + (c[k] + d[k])) * <span class="number">0.25</span>;
+<a href=#406 id=406 data-nosnippet>406</a>            }
+<a href=#407 id=407 data-nosnippet>407</a>            out.push(s);
+<a href=#408 id=408 data-nosnippet>408</a>        }
+<a href=#409 id=409 data-nosnippet>409</a>    }
+<a href=#410 id=410 data-nosnippet>410</a>    out
+<a href=#411 id=411 data-nosnippet>411</a>}
+<a href=#412 id=412 data-nosnippet>412</a>
+<a href=#413 id=413 data-nosnippet>413</a><span class="doccomment">/// The table's nonzero taps `(dx, dy, k)` in row-major order (`dy` then `dx` ascending): the order the exact gather and the device
+<a href=#414 id=414 data-nosnippet>414</a>/// sum in, a weight of 0 left out.
+<a href=#415 id=415 data-nosnippet>415</a></span><span class="kw">fn </span>taps(table: <span class="kw-2">&amp;</span>Table) -&gt; Vec&lt;(i64, i64, f64)&gt; {
+<a href=#416 id=416 data-nosnippet>416</a>    <span class="kw">let </span>side = (<span class="number">2 </span>* table.half + <span class="number">1</span>) <span class="kw">as </span>usize;
+<a href=#417 id=417 data-nosnippet>417</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Vec::new();
+<a href=#418 id=418 data-nosnippet>418</a>    <span class="kw">for </span>dy <span class="kw">in </span>-table.half..=table.half {
+<a href=#419 id=419 data-nosnippet>419</a>        <span class="kw">for </span>dx <span class="kw">in </span>-table.half..=table.half {
+<a href=#420 id=420 data-nosnippet>420</a>            <span class="kw">let </span>k = table.weights[(dy + table.half) <span class="kw">as </span>usize * side + (dx + table.half) <span class="kw">as </span>usize];
+<a href=#421 id=421 data-nosnippet>421</a>            <span class="kw">if </span>k != <span class="number">0.0 </span>{
+<a href=#422 id=422 data-nosnippet>422</a>                out.push((dx, dy, k));
+<a href=#423 id=423 data-nosnippet>423</a>            }
+<a href=#424 id=424 data-nosnippet>424</a>        }
+<a href=#425 id=425 data-nosnippet>425</a>    }
+<a href=#426 id=426 data-nosnippet>426</a>    out
+<a href=#427 id=427 data-nosnippet>427</a>}
+<a href=#428 id=428 data-nosnippet>428</a>
+<a href=#429 id=429 data-nosnippet>429</a><span class="doccomment">/// The `w x h` planes `p` replaced by the table's weighted sums of the pixels around them, a pixel outside the planes being 0:
+<a href=#430 id=430 data-nosnippet>430</a>/// the exact gather (`gather_table`) with the zero weights listed out and the bounds tested only near the edge. The sums are the
+<a href=#431 id=431 data-nosnippet>431</a>/// same bits (the same taps added in the same order).
+<a href=#432 id=432 data-nosnippet>432</a></span><span class="kw">fn </span>gather_taps(p: <span class="kw-2">&amp;</span>[Plane4], w: usize, h: usize, table: <span class="kw-2">&amp;</span>Table) -&gt; Vec&lt;Plane4&gt; {
+<a href=#433 id=433 data-nosnippet>433</a>    <span class="kw">let </span>list = taps(table);
+<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">let </span>half = table.half;
+<a href=#435 id=435 data-nosnippet>435</a>    <span class="kw">let </span>offsets: Vec&lt;(isize, f64)&gt; = list
+<a href=#436 id=436 data-nosnippet>436</a>        .iter()
+<a href=#437 id=437 data-nosnippet>437</a>        .map(|<span class="kw-2">&amp;</span>(dx, dy, k)| (dy <span class="kw">as </span>isize * w <span class="kw">as </span>isize + dx <span class="kw">as </span>isize, k))
+<a href=#438 id=438 data-nosnippet>438</a>        .collect();
+<a href=#439 id=439 data-nosnippet>439</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = <span class="macro">vec!</span>[[<span class="number">0.0</span>; <span class="number">4</span>]; w * h];
+<a href=#440 id=440 data-nosnippet>440</a>    <span class="kw">for </span>y <span class="kw">in </span><span class="number">0</span>..h {
+<a href=#441 id=441 data-nosnippet>441</a>        <span class="kw">for </span>x <span class="kw">in </span><span class="number">0</span>..w {
+<a href=#442 id=442 data-nosnippet>442</a>            <span class="kw">let </span><span class="kw-2">mut </span>acc = [<span class="number">0.0</span>; <span class="number">4</span>];
+<a href=#443 id=443 data-nosnippet>443</a>            <span class="kw">let </span>inside = x <span class="kw">as </span>i64 &gt;= half
+<a href=#444 id=444 data-nosnippet>444</a>                &amp;&amp; y <span class="kw">as </span>i64 &gt;= half
+<a href=#445 id=445 data-nosnippet>445</a>                &amp;&amp; x <span class="kw">as </span>i64 + half &lt; w <span class="kw">as </span>i64
+<a href=#446 id=446 data-nosnippet>446</a>                &amp;&amp; y <span class="kw">as </span>i64 + half &lt; h <span class="kw">as </span>i64;
+<a href=#447 id=447 data-nosnippet>447</a>            <span class="kw">if </span>inside {
+<a href=#448 id=448 data-nosnippet>448</a>                <span class="kw">let </span>at = (y * w + x) <span class="kw">as </span>isize;
+<a href=#449 id=449 data-nosnippet>449</a>                <span class="kw">for </span><span class="kw-2">&amp;</span>(off, k) <span class="kw">in </span><span class="kw-2">&amp;</span>offsets {
+<a href=#450 id=450 data-nosnippet>450</a>                    <span class="kw">let </span>q = <span class="kw-2">&amp;</span>p[(at + off) <span class="kw">as </span>usize];
+<a href=#451 id=451 data-nosnippet>451</a>                    <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#452 id=452 data-nosnippet>452</a>                        acc[c] += k * q[c];
+<a href=#453 id=453 data-nosnippet>453</a>                    }
+<a href=#454 id=454 data-nosnippet>454</a>                }
+<a href=#455 id=455 data-nosnippet>455</a>            } <span class="kw">else </span>{
+<a href=#456 id=456 data-nosnippet>456</a>                <span class="kw">for </span><span class="kw-2">&amp;</span>(dx, dy, k) <span class="kw">in </span><span class="kw-2">&amp;</span>list {
+<a href=#457 id=457 data-nosnippet>457</a>                    <span class="kw">let </span>(xx, yy) = (x <span class="kw">as </span>i64 + dx, y <span class="kw">as </span>i64 + dy);
+<a href=#458 id=458 data-nosnippet>458</a>                    <span class="kw">if </span>xx &lt; <span class="number">0 </span>|| yy &lt; <span class="number">0 </span>|| xx &gt;= w <span class="kw">as </span>i64 || yy &gt;= h <span class="kw">as </span>i64 {
+<a href=#459 id=459 data-nosnippet>459</a>                        <span class="kw">continue</span>;
+<a href=#460 id=460 data-nosnippet>460</a>                    }
+<a href=#461 id=461 data-nosnippet>461</a>                    <span class="kw">let </span>q = <span class="kw-2">&amp;</span>p[yy <span class="kw">as </span>usize * w + xx <span class="kw">as </span>usize];
+<a href=#462 id=462 data-nosnippet>462</a>                    <span class="kw">for </span>c <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+<a href=#463 id=463 data-nosnippet>463</a>                        acc[c] += k * q[c];
+<a href=#464 id=464 data-nosnippet>464</a>                    }
+<a href=#465 id=465 data-nosnippet>465</a>                }
+<a href=#466 id=466 data-nosnippet>466</a>            }
+<a href=#467 id=467 data-nosnippet>467</a>            out[y * w + x] = acc;
+<a href=#468 id=468 data-nosnippet>468</a>        }
+<a href=#469 id=469 data-nosnippet>469</a>    }
+<a href=#470 id=470 data-nosnippet>470</a>    out
+<a href=#471 id=471 data-nosnippet>471</a>}
+<a href=#472 id=472 data-nosnippet>472</a>
+<a href=#473 id=473 data-nosnippet>473</a><span class="doccomment">/// The sums `[N (3), D]` of a Lens over a window of weighted planes `[omega X (3), omega]` (`w x h` pixels at `(x0, y0)` of a
+<a href=#474 id=474 data-nosnippet>474</a>/// frame of `frame` pixels), by row segments. `r_px` is the aperture's radius in pixels. At `r_px &lt;= 8` it is the exact
+<a href=#475 id=475 data-nosnippet>475</a>/// kernel's gather, bit for bit.
+<a href=#476 id=476 data-nosnippet>476</a></span><span class="attr">#[must_use]
+<a href=#477 id=477 data-nosnippet>477</a></span><span class="kw">pub fn </span>gather(
+<a href=#478 id=478 data-nosnippet>478</a>    planes: <span class="kw-2">&amp;</span>[Plane4],
+<a href=#479 id=479 data-nosnippet>479</a>    window: (usize, usize, usize, usize),
+<a href=#480 id=480 data-nosnippet>480</a>    frame: (usize, usize),
+<a href=#481 id=481 data-nosnippet>481</a>    params: (f64, u32, f64),
+<a href=#482 id=482 data-nosnippet>482</a>) -&gt; Vec&lt;Plane4&gt; {
+<a href=#483 id=483 data-nosnippet>483</a>    gather_rows(planes, window, frame, params, <span class="number">0</span>..window.<span class="number">3</span>)
+<a href=#484 id=484 data-nosnippet>484</a>}
+<a href=#485 id=485 data-nosnippet>485</a>
+<a href=#486 id=486 data-nosnippet>486</a><span class="doccomment">/// [`gather`] over the window's rows `rows` only: those rows' pixels, row by row, the same bits as in [`gather`]. The prefix is
+<a href=#487 id=487 data-nosnippet>487</a>/// the whole window's (a pixel reads rows above and below it).
+<a href=#488 id=488 data-nosnippet>488</a></span><span class="attr">#[must_use]
+<a href=#489 id=489 data-nosnippet>489</a></span><span class="kw">pub fn </span>gather_rows(
+<a href=#490 id=490 data-nosnippet>490</a>    planes: <span class="kw-2">&amp;</span>[Plane4],
+<a href=#491 id=491 data-nosnippet>491</a>    window: (usize, usize, usize, usize),
+<a href=#492 id=492 data-nosnippet>492</a>    _frame: (usize, usize),
+<a href=#493 id=493 data-nosnippet>493</a>    (r_px, blades, rotation_deg): (f64, u32, f64),
+<a href=#494 id=494 data-nosnippet>494</a>    rows: std::ops::Range&lt;usize&gt;,
+<a href=#495 id=495 data-nosnippet>495</a>) -&gt; Vec&lt;Plane4&gt; {
+<a href=#496 id=496 data-nosnippet>496</a>    <span class="kw">let </span>(<span class="kw">_</span>, <span class="kw">_</span>, w, h) = window;
+<a href=#497 id=497 data-nosnippet>497</a>    <span class="kw">if </span>!uses_rows(r_px) {
+<a href=#498 id=498 data-nosnippet>498</a>        <span class="kw">let </span>all = gather_taps(planes, w, h, <span class="kw-2">&amp;</span>aperture_table(r_px, blades, rotation_deg));
+<a href=#499 id=499 data-nosnippet>499</a>        <span class="kw">return </span>all[rows.start * w..rows.end * w].to_vec();
+<a href=#500 id=500 data-nosnippet>500</a>    }
+<a href=#501 id=501 data-nosnippet>501</a>    gather_row_segments(planes, w, h, <span class="kw-2">&amp;</span>row_table(r_px, blades, rotation_deg), rows)
+<a href=#502 id=502 data-nosnippet>502</a>}
+</code></pre></div></section></main></body></html>

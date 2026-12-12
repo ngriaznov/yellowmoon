@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["COMMAND"],"fn":["adjusted_photos","adjusted_photos_with","adjustments_note","build","cli_preview","command_look","command_output_sharpening","shell_quote"],"struct":["CliPreview"]};

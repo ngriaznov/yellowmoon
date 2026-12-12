@@ -1,0 +1,281 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/ym-retouch/src/face_tables.rs`."><title>face_tables.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="ym_retouch" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">ym_retouch/</div>face_tables.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The two tables of the face mesh, drawn by us (`docs/27` S-09, section 4): textures over the mesh's `(u, v)` space.
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! The mesh has 468 vertices, and a 4000 px face has about 234 px between them, so a value per vertex would be a coarse
+<a href=#4 id=4 data-nosnippet>4</a>//! mosaic. Instead each table is a small smooth texture, evaluated procedurally from the texture coordinates of landmarks
+<a href=#5 id=5 data-nosnippet>5</a>//! (`UV` of the canonical model: the eye corners, the lid lines, the nostrils, the mouth corners), and the rasteriser
+<a href=#6 id=6 data-nosnippet>6</a>//! ([`crate::face_raster::render_mesh`]) reads it at each pixel. Nothing here is measured or learned; the shapes are ours.
+<a href=#7 id=7 data-nosnippet>7</a>//!
+<a href=#8 id=8 data-nosnippet>8</a>//! * [`MeshTable::UnderEye`]: bright in a crescent below each eye: from the lower lid line down to a depth of about half the
+<a href=#9 id=9 data-nosnippet>9</a>//!   eye's width at its deepest, widest toward the nose, fading at both corners (`docs/27` 5.4 multiplies it by the skin
+<a href=#10 id=10 data-nosnippet>10</a>//!   and takes the eyes out).
+<a href=#11 id=11 data-nosnippet>11</a>//! * [`MeshTable::InvertedSkinUniformity`]: bright where the skin is not uniform and even skin must leave it alone (the
+<a href=#12 id=12 data-nosnippet>12</a>//!   lids and the sockets, the sides of the nose and the nostrils, the folds from nose to mouth, the corners of the mouth,
+<a href=#13 id=13 data-nosnippet>13</a>//!   the crease under the lip), zero on the cheeks, the forehead, the temples and the jaw.
+<a href=#14 id=14 data-nosnippet>14</a>//!
+<a href=#15 id=15 data-nosnippet>15</a>//! The textures are built once (256 x 256 texels) and shared.
+<a href=#16 id=16 data-nosnippet>16</a>
+<a href=#17 id=17 data-nosnippet>17</a></span><span class="kw">use </span>std::sync::OnceLock;
+<a href=#18 id=18 data-nosnippet>18</a>
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">use </span><span class="kw">crate</span>::face_raster::Texture;
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">crate</span>::face_topology::UV;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span><span class="kw">crate</span>::models::MeshTable;
+<a href=#22 id=22 data-nosnippet>22</a>
+<a href=#23 id=23 data-nosnippet>23</a><span class="doccomment">/// The side of the textures, in texels.
+<a href=#24 id=24 data-nosnippet>24</a></span><span class="kw">pub const </span>TEXTURE_PX: usize = <span class="number">256</span>;
+<a href=#25 id=25 data-nosnippet>25</a>
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">fn </span>uv(i: usize) -&gt; [f64; <span class="number">2</span>] {
+<a href=#27 id=27 data-nosnippet>27</a>    [f64::from(UV[i][<span class="number">0</span>]), f64::from(UV[i][<span class="number">1</span>])]
+<a href=#28 id=28 data-nosnippet>28</a>}
+<a href=#29 id=29 data-nosnippet>29</a>
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">fn </span>mid(ids: <span class="kw-2">&amp;</span>[usize]) -&gt; [f64; <span class="number">2</span>] {
+<a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">let </span><span class="kw-2">mut </span>s = [<span class="number">0.0</span>, <span class="number">0.0</span>];
+<a href=#32 id=32 data-nosnippet>32</a>    <span class="kw">for </span><span class="kw-2">&amp;</span>i <span class="kw">in </span>ids {
+<a href=#33 id=33 data-nosnippet>33</a>        <span class="kw">let </span>p = uv(i);
+<a href=#34 id=34 data-nosnippet>34</a>        s[<span class="number">0</span>] += p[<span class="number">0</span>];
+<a href=#35 id=35 data-nosnippet>35</a>        s[<span class="number">1</span>] += p[<span class="number">1</span>];
+<a href=#36 id=36 data-nosnippet>36</a>    }
+<a href=#37 id=37 data-nosnippet>37</a>    [s[<span class="number">0</span>] / ids.len() <span class="kw">as </span>f64, s[<span class="number">1</span>] / ids.len() <span class="kw">as </span>f64]
+<a href=#38 id=38 data-nosnippet>38</a>}
+<a href=#39 id=39 data-nosnippet>39</a>
+<a href=#40 id=40 data-nosnippet>40</a><span class="kw">fn </span>smoothstep(e0: f64, e1: f64, x: f64) -&gt; f64 {
+<a href=#41 id=41 data-nosnippet>41</a>    <span class="kw">let </span>t = ((x - e0) / (e1 - e0)).clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#42 id=42 data-nosnippet>42</a>    t * t * (<span class="number">3.0 </span>- <span class="number">2.0 </span>* t)
+<a href=#43 id=43 data-nosnippet>43</a>}
+<a href=#44 id=44 data-nosnippet>44</a>
+<a href=#45 id=45 data-nosnippet>45</a><span class="doccomment">/// One eye: the corners and the lower lid line, outer corner first, as landmark indices.
+<a href=#46 id=46 data-nosnippet>46</a></span><span class="kw">struct </span>Eye {
+<a href=#47 id=47 data-nosnippet>47</a>    outer: usize,
+<a href=#48 id=48 data-nosnippet>48</a>    inner: usize,
+<a href=#49 id=49 data-nosnippet>49</a>    lower_lid: [usize; <span class="number">9</span>],
+<a href=#50 id=50 data-nosnippet>50</a>}
+<a href=#51 id=51 data-nosnippet>51</a>
+<a href=#52 id=52 data-nosnippet>52</a><span class="kw">const </span>EYES: [Eye; <span class="number">2</span>] = [
+<a href=#53 id=53 data-nosnippet>53</a>    Eye {
+<a href=#54 id=54 data-nosnippet>54</a>        outer: <span class="number">33</span>,
+<a href=#55 id=55 data-nosnippet>55</a>        inner: <span class="number">133</span>,
+<a href=#56 id=56 data-nosnippet>56</a>        lower_lid: [<span class="number">33</span>, <span class="number">7</span>, <span class="number">163</span>, <span class="number">144</span>, <span class="number">145</span>, <span class="number">153</span>, <span class="number">154</span>, <span class="number">155</span>, <span class="number">133</span>],
+<a href=#57 id=57 data-nosnippet>57</a>    },
+<a href=#58 id=58 data-nosnippet>58</a>    Eye {
+<a href=#59 id=59 data-nosnippet>59</a>        outer: <span class="number">263</span>,
+<a href=#60 id=60 data-nosnippet>60</a>        inner: <span class="number">362</span>,
+<a href=#61 id=61 data-nosnippet>61</a>        lower_lid: [<span class="number">263</span>, <span class="number">249</span>, <span class="number">390</span>, <span class="number">373</span>, <span class="number">374</span>, <span class="number">380</span>, <span class="number">381</span>, <span class="number">382</span>, <span class="number">362</span>],
+<a href=#62 id=62 data-nosnippet>62</a>    },
+<a href=#63 id=63 data-nosnippet>63</a>];
+<a href=#64 id=64 data-nosnippet>64</a>
+<a href=#65 id=65 data-nosnippet>65</a><span class="kw">impl </span>Eye {
+<a href=#66 id=66 data-nosnippet>66</a>    <span class="doccomment">/// The crescent below this eye at `(u, v)`, `0..1`.
+<a href=#67 id=67 data-nosnippet>67</a>    </span><span class="kw">fn </span>under_eye(<span class="kw-2">&amp;</span><span class="self">self</span>, p: [f64; <span class="number">2</span>]) -&gt; f64 {
+<a href=#68 id=68 data-nosnippet>68</a>        <span class="kw">let </span>(o, i) = (uv(<span class="self">self</span>.outer), uv(<span class="self">self</span>.inner));
+<a href=#69 id=69 data-nosnippet>69</a>        <span class="kw">let </span>axis = [i[<span class="number">0</span>] - o[<span class="number">0</span>], i[<span class="number">1</span>] - o[<span class="number">1</span>]];
+<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>width = axis[<span class="number">0</span>].hypot(axis[<span class="number">1</span>]);
+<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span>t = ((p[<span class="number">0</span>] - o[<span class="number">0</span>]) * axis[<span class="number">0</span>] + (p[<span class="number">1</span>] - o[<span class="number">1</span>]) * axis[<span class="number">1</span>]) / (width * width);
+<a href=#72 id=72 data-nosnippet>72</a>        <span class="comment">// The lower lid's height at this position along the eye.
+<a href=#73 id=73 data-nosnippet>73</a>        </span><span class="kw">let </span>lid_v = <span class="self">self</span>.lid_v_at(t);
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">let </span>below = p[<span class="number">1</span>] - lid_v;
+<a href=#75 id=75 data-nosnippet>75</a>        <span class="comment">// Along the eye: from just outside the outer corner to a little past the inner one (the tear trough).
+<a href=#76 id=76 data-nosnippet>76</a>        </span><span class="kw">let </span>along = smoothstep(-<span class="number">0.10</span>, <span class="number">0.18</span>, t) * (<span class="number">1.0 </span>- smoothstep(<span class="number">0.92</span>, <span class="number">1.22</span>, t));
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="comment">// How far down: about half the eye's width at its deepest, toward the nose.
+<a href=#78 id=78 data-nosnippet>78</a>        </span><span class="kw">let </span>depth = width * (<span class="number">0.12 </span>+ <span class="number">0.48 </span>* (-((t - <span class="number">0.62</span>) / <span class="number">0.40</span>).powi(<span class="number">2</span>)).exp());
+<a href=#79 id=79 data-nosnippet>79</a>        <span class="kw">let </span>down =
+<a href=#80 id=80 data-nosnippet>80</a>            smoothstep(<span class="number">0.0</span>, <span class="number">0.05 </span>* width, below) * (<span class="number">1.0 </span>- smoothstep(<span class="number">0.35 </span>* depth, depth, below));
+<a href=#81 id=81 data-nosnippet>81</a>        along * down
+<a href=#82 id=82 data-nosnippet>82</a>    }
+<a href=#83 id=83 data-nosnippet>83</a>
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="doccomment">/// The `v` of the lower lid line at the position `t` along the eye (`0` outer corner, `1` inner), held to its ends.
+<a href=#85 id=85 data-nosnippet>85</a>    </span><span class="kw">fn </span>lid_v_at(<span class="kw-2">&amp;</span><span class="self">self</span>, t: f64) -&gt; f64 {
+<a href=#86 id=86 data-nosnippet>86</a>        <span class="kw">let </span>(o, i) = (uv(<span class="self">self</span>.outer), uv(<span class="self">self</span>.inner));
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="kw">let </span>axis = [i[<span class="number">0</span>] - o[<span class="number">0</span>], i[<span class="number">1</span>] - o[<span class="number">1</span>]];
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">let </span>w2 = axis[<span class="number">0</span>] * axis[<span class="number">0</span>] + axis[<span class="number">1</span>] * axis[<span class="number">1</span>];
+<a href=#89 id=89 data-nosnippet>89</a>        <span class="kw">let </span>tt = |idx: usize| {
+<a href=#90 id=90 data-nosnippet>90</a>            <span class="kw">let </span>q = uv(idx);
+<a href=#91 id=91 data-nosnippet>91</a>            ((q[<span class="number">0</span>] - o[<span class="number">0</span>]) * axis[<span class="number">0</span>] + (q[<span class="number">1</span>] - o[<span class="number">1</span>]) * axis[<span class="number">1</span>]) / w2
+<a href=#92 id=92 data-nosnippet>92</a>        };
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="kw">let </span>pts: Vec&lt;(f64, f64)&gt; = <span class="self">self</span>.lower_lid.iter().map(|<span class="kw-2">&amp;</span>k| (tt(k), uv(k)[<span class="number">1</span>])).collect();
+<a href=#94 id=94 data-nosnippet>94</a>        <span class="kw">if </span>t &lt;= pts[<span class="number">0</span>].<span class="number">0 </span>{
+<a href=#95 id=95 data-nosnippet>95</a>            <span class="kw">return </span>pts[<span class="number">0</span>].<span class="number">1</span>;
+<a href=#96 id=96 data-nosnippet>96</a>        }
+<a href=#97 id=97 data-nosnippet>97</a>        <span class="kw">for </span>pair <span class="kw">in </span>pts.windows(<span class="number">2</span>) {
+<a href=#98 id=98 data-nosnippet>98</a>            <span class="kw">let </span>((t0, v0), (t1, v1)) = (pair[<span class="number">0</span>], pair[<span class="number">1</span>]);
+<a href=#99 id=99 data-nosnippet>99</a>            <span class="kw">if </span>t &lt;= t1 &amp;&amp; t1 &gt; t0 {
+<a href=#100 id=100 data-nosnippet>100</a>                <span class="kw">return </span>v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+<a href=#101 id=101 data-nosnippet>101</a>            }
+<a href=#102 id=102 data-nosnippet>102</a>        }
+<a href=#103 id=103 data-nosnippet>103</a>        pts[pts.len() - <span class="number">1</span>].<span class="number">1
+<a href=#104 id=104 data-nosnippet>104</a>    </span>}
+<a href=#105 id=105 data-nosnippet>105</a>
+<a href=#106 id=106 data-nosnippet>106</a>    <span class="doccomment">/// The eyelid and socket region (the eye itself is cut by the parser), `0..1`.
+<a href=#107 id=107 data-nosnippet>107</a>    </span><span class="kw">fn </span>socket(<span class="kw-2">&amp;</span><span class="self">self</span>, p: [f64; <span class="number">2</span>]) -&gt; f64 {
+<a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">let </span>(o, i) = (uv(<span class="self">self</span>.outer), uv(<span class="self">self</span>.inner));
+<a href=#109 id=109 data-nosnippet>109</a>        <span class="kw">let </span>width = (i[<span class="number">0</span>] - o[<span class="number">0</span>]).hypot(i[<span class="number">1</span>] - o[<span class="number">1</span>]);
+<a href=#110 id=110 data-nosnippet>110</a>        <span class="kw">let </span>centre = [(o[<span class="number">0</span>] + i[<span class="number">0</span>]) / <span class="number">2.0</span>, (o[<span class="number">1</span>] + i[<span class="number">1</span>]) / <span class="number">2.0</span>];
+<a href=#111 id=111 data-nosnippet>111</a>        <span class="comment">// An ellipse about the eye, taller above it (the lid and its crease).
+<a href=#112 id=112 data-nosnippet>112</a>        </span><span class="kw">let </span>dx = (p[<span class="number">0</span>] - centre[<span class="number">0</span>]) / (<span class="number">0.68 </span>* width);
+<a href=#113 id=113 data-nosnippet>113</a>        <span class="kw">let </span>dy = <span class="kw">if </span>p[<span class="number">1</span>] &lt; centre[<span class="number">1</span>] {
+<a href=#114 id=114 data-nosnippet>114</a>            (p[<span class="number">1</span>] - centre[<span class="number">1</span>]) / (<span class="number">0.55 </span>* width)
+<a href=#115 id=115 data-nosnippet>115</a>        } <span class="kw">else </span>{
+<a href=#116 id=116 data-nosnippet>116</a>            (p[<span class="number">1</span>] - centre[<span class="number">1</span>]) / (<span class="number">0.30 </span>* width)
+<a href=#117 id=117 data-nosnippet>117</a>        };
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="number">1.0 </span>- smoothstep(<span class="number">0.6</span>, <span class="number">1.0</span>, dx.hypot(dy))
+<a href=#119 id=119 data-nosnippet>119</a>    }
+<a href=#120 id=120 data-nosnippet>120</a>}
+<a href=#121 id=121 data-nosnippet>121</a>
+<a href=#122 id=122 data-nosnippet>122</a><span class="doccomment">/// A soft blob: `strength` at `centre`, falling to 0 at the ellipse of semi-axes `radii`.
+<a href=#123 id=123 data-nosnippet>123</a></span><span class="kw">fn </span>blob(p: [f64; <span class="number">2</span>], centre: [f64; <span class="number">2</span>], radii: [f64; <span class="number">2</span>], strength: f64) -&gt; f64 {
+<a href=#124 id=124 data-nosnippet>124</a>    <span class="kw">let </span>d = ((p[<span class="number">0</span>] - centre[<span class="number">0</span>]) / radii[<span class="number">0</span>]).hypot((p[<span class="number">1</span>] - centre[<span class="number">1</span>]) / radii[<span class="number">1</span>]);
+<a href=#125 id=125 data-nosnippet>125</a>    strength * (<span class="number">1.0 </span>- smoothstep(<span class="number">0.55</span>, <span class="number">1.0</span>, d))
+<a href=#126 id=126 data-nosnippet>126</a>}
+<a href=#127 id=127 data-nosnippet>127</a>
+<a href=#128 id=128 data-nosnippet>128</a><span class="doccomment">/// A soft capsule: `strength` along the segment `a`-`b`, falling to 0 at `radius` from it.
+<a href=#129 id=129 data-nosnippet>129</a></span><span class="kw">fn </span>capsule(p: [f64; <span class="number">2</span>], a: [f64; <span class="number">2</span>], b: [f64; <span class="number">2</span>], radius: f64, strength: f64) -&gt; f64 {
+<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">let </span>ab = [b[<span class="number">0</span>] - a[<span class="number">0</span>], b[<span class="number">1</span>] - a[<span class="number">1</span>]];
+<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">let </span>len2 = ab[<span class="number">0</span>] * ab[<span class="number">0</span>] + ab[<span class="number">1</span>] * ab[<span class="number">1</span>];
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">let </span>t = (((p[<span class="number">0</span>] - a[<span class="number">0</span>]) * ab[<span class="number">0</span>] + (p[<span class="number">1</span>] - a[<span class="number">1</span>]) * ab[<span class="number">1</span>]) / len2).clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#133 id=133 data-nosnippet>133</a>    <span class="kw">let </span>q = [a[<span class="number">0</span>] + t * ab[<span class="number">0</span>], a[<span class="number">1</span>] + t * ab[<span class="number">1</span>]];
+<a href=#134 id=134 data-nosnippet>134</a>    <span class="kw">let </span>d = (p[<span class="number">0</span>] - q[<span class="number">0</span>]).hypot(p[<span class="number">1</span>] - q[<span class="number">1</span>]) / radius;
+<a href=#135 id=135 data-nosnippet>135</a>    strength * (<span class="number">1.0 </span>- smoothstep(<span class="number">0.5</span>, <span class="number">1.0</span>, d))
+<a href=#136 id=136 data-nosnippet>136</a>}
+<a href=#137 id=137 data-nosnippet>137</a>
+<a href=#138 id=138 data-nosnippet>138</a><span class="doccomment">/// The under-eye table at `(u, v)`.
+<a href=#139 id=139 data-nosnippet>139</a></span><span class="kw">fn </span>under_eye(u: f64, v: f64) -&gt; f64 {
+<a href=#140 id=140 data-nosnippet>140</a>    EYES.iter().map(|e| e.under_eye([u, v])).fold(<span class="number">0.0</span>, f64::max)
+<a href=#141 id=141 data-nosnippet>141</a>}
+<a href=#142 id=142 data-nosnippet>142</a>
+<a href=#143 id=143 data-nosnippet>143</a><span class="doccomment">/// The non-uniform-skin table at `(u, v)`.
+<a href=#144 id=144 data-nosnippet>144</a></span><span class="kw">fn </span>non_uniformity(u: f64, v: f64) -&gt; f64 {
+<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">let </span>p = [u, v];
+<a href=#146 id=146 data-nosnippet>146</a>    <span class="kw">let </span><span class="kw-2">mut </span>best = <span class="number">0.0f64</span>;
+<a href=#147 id=147 data-nosnippet>147</a>    <span class="kw">for </span>eye <span class="kw">in </span><span class="kw-2">&amp;</span>EYES {
+<a href=#148 id=148 data-nosnippet>148</a>        best = best.max(eye.socket(p));
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="comment">// The inner corner and the side of the nose bridge beside it.
+<a href=#150 id=150 data-nosnippet>150</a>        </span>best = best.max(blob(p, uv(eye.inner), [<span class="number">0.045</span>, <span class="number">0.06</span>], <span class="number">0.9</span>));
+<a href=#151 id=151 data-nosnippet>151</a>    }
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="comment">// The nose: the nostrils and the wings, the base, the tip.
+<a href=#153 id=153 data-nosnippet>153</a>    </span>best = best.max(blob(p, mid(<span class="kw-2">&amp;</span>[<span class="number">98</span>, <span class="number">97</span>, <span class="number">2</span>, <span class="number">326</span>, <span class="number">327</span>]), [<span class="number">0.13</span>, <span class="number">0.05</span>], <span class="number">1.0</span>));
+<a href=#154 id=154 data-nosnippet>154</a>    best = best.max(blob(p, uv(<span class="number">129</span>), [<span class="number">0.04</span>, <span class="number">0.045</span>], <span class="number">1.0</span>));
+<a href=#155 id=155 data-nosnippet>155</a>    best = best.max(blob(p, uv(<span class="number">358</span>), [<span class="number">0.04</span>, <span class="number">0.045</span>], <span class="number">1.0</span>));
+<a href=#156 id=156 data-nosnippet>156</a>    best = best.max(blob(p, uv(<span class="number">4</span>), [<span class="number">0.05</span>, <span class="number">0.045</span>], <span class="number">0.7</span>));
+<a href=#157 id=157 data-nosnippet>157</a>    <span class="comment">// The folds from the wings of the nose to the corners of the mouth.
+<a href=#158 id=158 data-nosnippet>158</a>    </span>best = best.max(capsule(p, uv(<span class="number">129</span>), uv(<span class="number">61</span>), <span class="number">0.03</span>, <span class="number">0.85</span>));
+<a href=#159 id=159 data-nosnippet>159</a>    best = best.max(capsule(p, uv(<span class="number">358</span>), uv(<span class="number">291</span>), <span class="number">0.03</span>, <span class="number">0.85</span>));
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="comment">// The corners of the mouth, the philtrum, the crease under the lip.
+<a href=#161 id=161 data-nosnippet>161</a>    </span>best = best.max(blob(p, uv(<span class="number">61</span>), [<span class="number">0.06</span>, <span class="number">0.055</span>], <span class="number">1.0</span>));
+<a href=#162 id=162 data-nosnippet>162</a>    best = best.max(blob(p, uv(<span class="number">291</span>), [<span class="number">0.06</span>, <span class="number">0.055</span>], <span class="number">1.0</span>));
+<a href=#163 id=163 data-nosnippet>163</a>    best = best.max(blob(p, mid(<span class="kw-2">&amp;</span>[<span class="number">2</span>, <span class="number">0</span>]), [<span class="number">0.05</span>, <span class="number">0.04</span>], <span class="number">0.75</span>));
+<a href=#164 id=164 data-nosnippet>164</a>    best = best.max(blob(p, mid(<span class="kw-2">&amp;</span>[<span class="number">17</span>, <span class="number">200</span>]), [<span class="number">0.09</span>, <span class="number">0.045</span>], <span class="number">0.9</span>));
+<a href=#165 id=165 data-nosnippet>165</a>    best
+<a href=#166 id=166 data-nosnippet>166</a>}
+<a href=#167 id=167 data-nosnippet>167</a>
+<a href=#168 id=168 data-nosnippet>168</a><span class="doccomment">/// The texture of a table (built once).
+<a href=#169 id=169 data-nosnippet>169</a></span><span class="kw">pub fn </span>texture(table: MeshTable) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>Texture {
+<a href=#170 id=170 data-nosnippet>170</a>    <span class="kw">static </span>UNDER_EYE: OnceLock&lt;Texture&gt; = OnceLock::new();
+<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">static </span>NON_UNIFORM: OnceLock&lt;Texture&gt; = OnceLock::new();
+<a href=#172 id=172 data-nosnippet>172</a>    <span class="kw">match </span>table {
+<a href=#173 id=173 data-nosnippet>173</a>        MeshTable::UnderEye =&gt; UNDER_EYE.get_or_init(|| Texture::from_fn(TEXTURE_PX, under_eye)),
+<a href=#174 id=174 data-nosnippet>174</a>        MeshTable::InvertedSkinUniformity =&gt; {
+<a href=#175 id=175 data-nosnippet>175</a>            NON_UNIFORM.get_or_init(|| Texture::from_fn(TEXTURE_PX, non_uniformity))
+<a href=#176 id=176 data-nosnippet>176</a>        }
+<a href=#177 id=177 data-nosnippet>177</a>    }
+<a href=#178 id=178 data-nosnippet>178</a>}
+<a href=#179 id=179 data-nosnippet>179</a>
+<a href=#180 id=180 data-nosnippet>180</a><span class="attr">#[cfg(test)]
+<a href=#181 id=181 data-nosnippet>181</a></span><span class="kw">mod </span>tests {
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#183 id=183 data-nosnippet>183</a>
+<a href=#184 id=184 data-nosnippet>184</a>    <span class="kw">fn </span>value(table: MeshTable, p: [f64; <span class="number">2</span>]) -&gt; f32 {
+<a href=#185 id=185 data-nosnippet>185</a>        texture(table).sample(p[<span class="number">0</span>], p[<span class="number">1</span>])
+<a href=#186 id=186 data-nosnippet>186</a>    }
+<a href=#187 id=187 data-nosnippet>187</a>
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// The point `fraction` of the way from landmark `a` to landmark `b`, in texture space.
+<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">fn </span>between(a: usize, b: usize, fraction: f64) -&gt; [f64; <span class="number">2</span>] {
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">let </span>(pa, pb) = (uv(a), uv(b));
+<a href=#191 id=191 data-nosnippet>191</a>        [
+<a href=#192 id=192 data-nosnippet>192</a>            pa[<span class="number">0</span>] + (pb[<span class="number">0</span>] - pa[<span class="number">0</span>]) * fraction,
+<a href=#193 id=193 data-nosnippet>193</a>            pa[<span class="number">1</span>] + (pb[<span class="number">1</span>] - pa[<span class="number">1</span>]) * fraction,
+<a href=#194 id=194 data-nosnippet>194</a>        ]
+<a href=#195 id=195 data-nosnippet>195</a>    }
+<a href=#196 id=196 data-nosnippet>196</a>
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="attr">#[test]
+<a href=#198 id=198 data-nosnippet>198</a>    </span><span class="kw">fn </span>the_crescent_sits_below_each_eye_and_nowhere_else() {
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="kw">let </span>t = MeshTable::UnderEye;
+<a href=#200 id=200 data-nosnippet>200</a>        <span class="kw">for </span>(lower, cheek, upper, brow) <span class="kw">in </span>[(<span class="number">145</span>, <span class="number">50</span>, <span class="number">159</span>, <span class="number">105</span>), (<span class="number">374</span>, <span class="number">280</span>, <span class="number">386</span>, <span class="number">334</span>)] {
+<a href=#201 id=201 data-nosnippet>201</a>            <span class="comment">// Just under the middle of the lower lid: bright. Level with the lid line itself: dark. Above the eye: dark.
+<a href=#202 id=202 data-nosnippet>202</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>under = uv(lower);
+<a href=#203 id=203 data-nosnippet>203</a>            under[<span class="number">1</span>] += <span class="number">0.03</span>;
+<a href=#204 id=204 data-nosnippet>204</a>            <span class="macro">assert!</span>(
+<a href=#205 id=205 data-nosnippet>205</a>                value(t, under) &gt; <span class="number">0.8</span>,
+<a href=#206 id=206 data-nosnippet>206</a>                <span class="string">"under the {lower}: {}"</span>,
+<a href=#207 id=207 data-nosnippet>207</a>                value(t, under)
+<a href=#208 id=208 data-nosnippet>208</a>            );
+<a href=#209 id=209 data-nosnippet>209</a>            <span class="macro">assert!</span>(value(t, uv(lower)) &lt; <span class="number">0.5</span>, <span class="string">"on the lid line"</span>);
+<a href=#210 id=210 data-nosnippet>210</a>            <span class="macro">assert!</span>(value(t, uv(upper)) &lt; <span class="number">0.05</span>, <span class="string">"on the upper lid"</span>);
+<a href=#211 id=211 data-nosnippet>211</a>            <span class="macro">assert!</span>(value(t, uv(brow)) &lt; <span class="number">0.02</span>, <span class="string">"on the brow"</span>);
+<a href=#212 id=212 data-nosnippet>212</a>            <span class="comment">// A cheek and the forehead are untouched; so is the nose bridge between the eyes.
+<a href=#213 id=213 data-nosnippet>213</a>            </span><span class="macro">assert!</span>(
+<a href=#214 id=214 data-nosnippet>214</a>                value(t, uv(cheek)) &lt; <span class="number">0.02</span>,
+<a href=#215 id=215 data-nosnippet>215</a>                <span class="string">"cheek {cheek}: {}"</span>,
+<a href=#216 id=216 data-nosnippet>216</a>                value(t, uv(cheek))
+<a href=#217 id=217 data-nosnippet>217</a>            );
+<a href=#218 id=218 data-nosnippet>218</a>        }
+<a href=#219 id=219 data-nosnippet>219</a>        <span class="macro">assert!</span>(value(t, uv(<span class="number">10</span>)) &lt; <span class="number">0.01 </span>&amp;&amp; value(t, uv(<span class="number">168</span>)) &lt; <span class="number">0.02 </span>&amp;&amp; value(t, uv(<span class="number">152</span>)) &lt; <span class="number">0.01</span>);
+<a href=#220 id=220 data-nosnippet>220</a>        <span class="comment">// Fades at the outer corner side: well beyond the corner (toward the temple) it is 0.
+<a href=#221 id=221 data-nosnippet>221</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>far = uv(<span class="number">33</span>);
+<a href=#222 id=222 data-nosnippet>222</a>        far[<span class="number">0</span>] -= <span class="number">0.08</span>;
+<a href=#223 id=223 data-nosnippet>223</a>        far[<span class="number">1</span>] += <span class="number">0.03</span>;
+<a href=#224 id=224 data-nosnippet>224</a>        <span class="macro">assert!</span>(value(t, far) &lt; <span class="number">0.05</span>);
+<a href=#225 id=225 data-nosnippet>225</a>        <span class="comment">// Symmetric: the two eyes agree about a mirrored point.
+<a href=#226 id=226 data-nosnippet>226</a>        </span><span class="kw">let </span>(a, b) = (
+<a href=#227 id=227 data-nosnippet>227</a>            value(t, between(<span class="number">145</span>, <span class="number">145</span>, <span class="number">0.0</span>)),
+<a href=#228 id=228 data-nosnippet>228</a>            value(t, between(<span class="number">374</span>, <span class="number">374</span>, <span class="number">0.0</span>)),
+<a href=#229 id=229 data-nosnippet>229</a>        );
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="macro">assert!</span>((a - b).abs() &lt; <span class="number">0.15</span>);
+<a href=#231 id=231 data-nosnippet>231</a>    }
+<a href=#232 id=232 data-nosnippet>232</a>
+<a href=#233 id=233 data-nosnippet>233</a>    <span class="attr">#[test]
+<a href=#234 id=234 data-nosnippet>234</a>    </span><span class="kw">fn </span>the_uniformity_table_is_bright_on_the_features_and_dark_on_the_cheeks() {
+<a href=#235 id=235 data-nosnippet>235</a>        <span class="kw">let </span>t = MeshTable::InvertedSkinUniformity;
+<a href=#236 id=236 data-nosnippet>236</a>        <span class="kw">for </span>(i, name) <span class="kw">in </span>[
+<a href=#237 id=237 data-nosnippet>237</a>            (<span class="number">98</span>, <span class="string">"nostril"</span>),
+<a href=#238 id=238 data-nosnippet>238</a>            (<span class="number">327</span>, <span class="string">"nostril"</span>),
+<a href=#239 id=239 data-nosnippet>239</a>            (<span class="number">129</span>, <span class="string">"wing"</span>),
+<a href=#240 id=240 data-nosnippet>240</a>            (<span class="number">358</span>, <span class="string">"wing"</span>),
+<a href=#241 id=241 data-nosnippet>241</a>            (<span class="number">61</span>, <span class="string">"mouth corner"</span>),
+<a href=#242 id=242 data-nosnippet>242</a>            (<span class="number">291</span>, <span class="string">"mouth corner"</span>),
+<a href=#243 id=243 data-nosnippet>243</a>        ] {
+<a href=#244 id=244 data-nosnippet>244</a>            <span class="macro">assert!</span>(value(t, uv(i)) &gt; <span class="number">0.9</span>, <span class="string">"{name} {i}: {}"</span>, value(t, uv(i)));
+<a href=#245 id=245 data-nosnippet>245</a>        }
+<a href=#246 id=246 data-nosnippet>246</a>        <span class="comment">// The upper eyelid and the lid crease.
+<a href=#247 id=247 data-nosnippet>247</a>        </span><span class="macro">assert!</span>(value(t, uv(<span class="number">159</span>)) &gt; <span class="number">0.8 </span>&amp;&amp; value(t, uv(<span class="number">386</span>)) &gt; <span class="number">0.8</span>);
+<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">for </span>(i, name) <span class="kw">in </span>[
+<a href=#249 id=249 data-nosnippet>249</a>            (<span class="number">205</span>, <span class="string">"cheek"</span>),
+<a href=#250 id=250 data-nosnippet>250</a>            (<span class="number">425</span>, <span class="string">"cheek"</span>),
+<a href=#251 id=251 data-nosnippet>251</a>            (<span class="number">10</span>, <span class="string">"forehead"</span>),
+<a href=#252 id=252 data-nosnippet>252</a>            (<span class="number">9</span>, <span class="string">"forehead"</span>),
+<a href=#253 id=253 data-nosnippet>253</a>            (<span class="number">152</span>, <span class="string">"chin tip"</span>),
+<a href=#254 id=254 data-nosnippet>254</a>            (<span class="number">234</span>, <span class="string">"jaw"</span>),
+<a href=#255 id=255 data-nosnippet>255</a>        ] {
+<a href=#256 id=256 data-nosnippet>256</a>            <span class="macro">assert!</span>(value(t, uv(i)) &lt; <span class="number">0.1</span>, <span class="string">"{name} {i}: {}"</span>, value(t, uv(i)));
+<a href=#257 id=257 data-nosnippet>257</a>        }
+<a href=#258 id=258 data-nosnippet>258</a>    }
+<a href=#259 id=259 data-nosnippet>259</a>
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="attr">#[test]
+<a href=#261 id=261 data-nosnippet>261</a>    </span><span class="kw">fn </span>the_textures_are_smooth_deterministic_and_shared() {
+<a href=#262 id=262 data-nosnippet>262</a>        <span class="kw">let </span>a = texture(MeshTable::UnderEye);
+<a href=#263 id=263 data-nosnippet>263</a>        <span class="macro">assert!</span>(std::ptr::eq(a, texture(MeshTable::UnderEye)));
+<a href=#264 id=264 data-nosnippet>264</a>        <span class="comment">// Smooth: neighbouring texels differ little (the steepest ramp, over 0.05 of an eye width, is a few texels).
+<a href=#265 id=265 data-nosnippet>265</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>worst = <span class="number">0.0f32</span>;
+<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..TEXTURE_PX - <span class="number">1 </span>{
+<a href=#267 id=267 data-nosnippet>267</a>            <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..TEXTURE_PX - <span class="number">1 </span>{
+<a href=#268 id=268 data-nosnippet>268</a>                <span class="kw">let </span>(u, v) = (
+<a href=#269 id=269 data-nosnippet>269</a>                    (i <span class="kw">as </span>f64 + <span class="number">0.5</span>) / TEXTURE_PX <span class="kw">as </span>f64,
+<a href=#270 id=270 data-nosnippet>270</a>                    (j <span class="kw">as </span>f64 + <span class="number">0.5</span>) / TEXTURE_PX <span class="kw">as </span>f64,
+<a href=#271 id=271 data-nosnippet>271</a>                );
+<a href=#272 id=272 data-nosnippet>272</a>                <span class="kw">let </span>d = (a.sample(u, v) - a.sample(u + <span class="number">1.0 </span>/ TEXTURE_PX <span class="kw">as </span>f64, v)).abs();
+<a href=#273 id=273 data-nosnippet>273</a>                worst = worst.max(d);
+<a href=#274 id=274 data-nosnippet>274</a>            }
+<a href=#275 id=275 data-nosnippet>275</a>        }
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="macro">assert!</span>(worst &lt; <span class="number">0.45</span>, <span class="string">"step {worst}"</span>);
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>rebuilt = Texture::from_fn(TEXTURE_PX, under_eye);
+<a href=#278 id=278 data-nosnippet>278</a>        <span class="macro">assert_eq!</span>(<span class="kw-2">&amp;</span>rebuilt, a);
+<a href=#279 id=279 data-nosnippet>279</a>    }
+<a href=#280 id=280 data-nosnippet>280</a>}
+</code></pre></div></section></main></body></html>

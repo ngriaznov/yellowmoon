@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CROP_GROWTH","CROP_RENDER_PX","GRADE_PICTURE_PX","MASK_PICTURE_PX","MAX_CROPS","MAX_MASK_PICTURES"],"fn":["before_source","grown_box","inner_nodes_with_masks"],"struct":["GradePicture","MaskFinding","MaskPicture","NodePath","PersonCrop"]};

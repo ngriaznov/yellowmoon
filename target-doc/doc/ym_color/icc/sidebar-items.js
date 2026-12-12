@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["D50_PCS"],"enum":["Curve","IccError"],"fn":["bradford"],"struct":["RgbProfile","ToLinearSrgb"]};

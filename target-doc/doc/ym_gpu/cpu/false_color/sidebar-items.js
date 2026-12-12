@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BOX_RADIUS_PX","DILATE_RADIUS_PX","GATE_HALO_PX","T0","T1"],"fn":["halo_px","suppress","weights"]};

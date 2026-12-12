@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_PIXEL","HALO_PX"],"fn":["dispatches","encode_frame_denoise","frame_denoise","frame_denoise_core","max_binding_bytes"]};

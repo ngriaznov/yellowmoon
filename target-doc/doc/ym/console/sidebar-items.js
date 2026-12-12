@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["bar","data_line","data_path_line","duration_text","photos","shorten"],"struct":["Console"]};

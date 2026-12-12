@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MIN_ATTENUATION"],"fn":["apply_vignette","knot_attenuation"],"struct":["VignetteProfile"]};

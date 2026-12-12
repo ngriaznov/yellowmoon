@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FALLBACK_NOTE_MARK"],"enum":["Metric","Reference","Status","UpdateKind"],"fn":["check","check_gpu","check_gpu_as","reference_path","update"],"struct":["CheckReport","Config","GpuGate","GpuReport","Outcome","Refused","UpdateOutcome","UpdateReport"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_PLAUSIBLE_ISO"],"enum":["IsoSource"],"fn":["read","resolve_iso"],"struct":["CaptureTime","ExifInfo","GpsInfo","IsoTags"]};

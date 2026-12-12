@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DIM","MIN_PATCHES","PATCH"],"fn":["chen_variance","symmetric_eigenvalues","texture_points"],"struct":["PcaConfig","PcaEstimate","PcaPoint"]};

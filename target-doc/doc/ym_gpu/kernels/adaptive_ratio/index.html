@@ -1,0 +1,132 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The adaptive ratio demosaic on the GPU: the WGSL port of `crate::cpu::demosaic::adaptive_ratio`, specified in `docs/algorithms/01-adaptive-ratio-demosaic.md` (section 5 lists the GPU notes, section 11 the CA path). It is R6’s classical demosaic, `Method::AdaptiveRatio`, including the CA-aware green refinement, the shadow sharpening and the shadow colour matching, and the entry that undoes R4 on the balanced mosaic the chain hands to R6 (`Balance::Balanced`)."><title>ym_gpu::kernels::adaptive_ratio - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="ym_gpu" data-themes="" data-resource-suffix="" data-rustdoc-version="1.97.0 (2d8144b78 2026-07-07)" data-channel="1.97.0" data-search-js="search-fd9372ac.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../static.files/main-fcd733ba.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module adaptive_ratio</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../ym_gpu/index.html">ym_gpu</a><span class="version">0.2.9</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module adaptive_<wbr>ratio</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#what-runs-where" title="What runs where">What runs where</a></li><li><a href="#precision-decisions" title="Precision decisions">Precision decisions</a></li><li><a href="#inputs-the-kernel-accepts" title="Inputs the kernel accepts">Inputs the kernel accepts</a></li><li><a href="#memory-and-tiles" title="Memory and tiles">Memory and tiles</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In ym_<wbr>gpu::<wbr>kernels</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">ym_gpu</a>::<wbr><a href="../index.html">kernels</a></div><h1>Module <span>adaptive_<wbr>ratio</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/ym_gpu/kernels/adaptive_ratio.rs.html#1-1294">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The adaptive ratio demosaic on the GPU: the WGSL port of
+<a href="../../cpu/demosaic/adaptive_ratio/index.html" title="mod ym_gpu::cpu::demosaic::adaptive_ratio"><code>crate::cpu::demosaic::adaptive_ratio</code></a>, specified in
+<code>docs/algorithms/01-adaptive-ratio-demosaic.md</code> (section 5 lists the GPU notes, section 11 the CA
+path). It is R6’s classical demosaic, <code>Method::AdaptiveRatio</code>, including the CA-aware green
+refinement, the shadow sharpening and the shadow colour matching, and the entry that undoes R4 on
+the balanced mosaic the chain hands to R6 (<a href="enum.Balance.html#variant.Balanced" title="variant ym_gpu::kernels::adaptive_ratio::Balance::Balanced"><code>Balance::Balanced</code></a>).</p>
+<p>The render runs it through <a href="../../chain/struct.GpuChain.html" title="struct ym_gpu::chain::GpuChain"><code>crate::chain::GpuChain</code></a>: <a href="fn.encode_demosaic.html" title="fn ym_gpu::kernels::adaptive_ratio::encode_demosaic"><code>encode_demosaic</code></a> is the device-in,
+device-out entry point (<code>docs/17-gpu.md</code> section 3), and the host wrappers (<a href="fn.demosaic.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic"><code>demosaic</code></a>,
+<a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_tiled"><code>demosaic_tiled</code></a>, <a href="fn.demosaic_planned.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_planned"><code>demosaic_planned</code></a>) upload a mosaic, run the passes and read the planes back,
+for the parity tests and for the chain’s hand-off.</p>
+<h2 id="what-runs-where"><a class="doc-anchor" href="#what-runs-where">§</a>What runs where</h2>
+<p>The CPU computes the frame constants once, with the CPU reference’s own code
+(<a href="../../cpu/demosaic/adaptive_ratio/struct.Derived.html" title="struct ym_gpu::cpu::demosaic::adaptive_ratio::Derived"><code>Derived</code></a>: <code>K</code>, <code>T</code>, <code>k</code>, <code>rho</code>, the shadow-matching switch, the halo) and passes them in the
+uniform; the CA curves go in a small storage buffer of knots. Everything per pixel runs on the GPU as
+up to 14 dispatches of <code>adaptive_ratio.wgsl</code>, each with its own pipeline (the passes are separate
+<a href="../enum.KernelId.html" title="enum ym_gpu::kernels::KernelId"><code>KernelId</code></a>s that share one source file). No pass reads a pixel that another thread of the same
+dispatch writes, there are no atomics, no barriers and no reductions, and every sum has a fixed
+order, so a run is deterministic and a tile gives exactly the bits of the same pixels in a
+whole-frame run.</p>
+<div><table><thead><tr><th>#</th><th>Pass</th><th>Reads</th><th>Writes</th></tr></thead><tbody>
+<tr><td>0</td><td><code>AdaptiveRatioPrepare</code></td><td>the input (mirrored), the gains</td><td><code>M = S max(m_u, 0)</code> over the padded plane, and the native red and blue (spec 3.1, 3.4.1)</td></tr>
+<tr><td>1</td><td><code>AdaptiveRatioGreen</code></td><td><code>M</code> (up to 5 px), the CA curves</td><td>pass-1 green <code>G1</code> (3.2)</td></tr>
+<tr><td>2</td><td><code>AdaptiveRatioRefine</code></td><td><code>G1</code>, <code>M</code> (2 px), the CA curves</td><td>the white-balanced green <code>g_G G2</code> (3.3, 3.4.1)</td></tr>
+<tr><td>3</td><td><code>AdaptiveRatioStep1</code></td><td>the native planes, green</td><td>B at R sites, R at B sites (3.4.2)</td></tr>
+<tr><td>4</td><td><code>AdaptiveRatioStep2</code></td><td>green, red, blue at the four axis neighbours</td><td>R and B at G sites (3.4.3)</td></tr>
+<tr><td>5</td><td><code>AdaptiveRatioLuma</code></td><td>red, green, blue</td><td>the luma proxy (3.4.4; <code>shadow_sharpening</code> only)</td></tr>
+<tr><td>6</td><td><code>AdaptiveRatioSharpen</code></td><td>the luma, the native greens</td><td>red, green, blue in place (3.4.4)</td></tr>
+<tr><td>7</td><td><code>AdaptiveRatioSimple</code> x 3</td><td><code>M</code></td><td><code>Gauss3(sparse_c) m_c</code> of one channel (3.4.5; matching only)</td></tr>
+<tr><td>8</td><td><code>AdaptiveRatioLowErr</code> x 3</td><td>that, the pass-3 planes</td><td><code>L_c = Gauss3(simple_c)</code> and <code>(S3_c - L_c)^2</code></td></tr>
+<tr><td>9</td><td><code>AdaptiveRatioMatch</code></td><td><code>L</code>, the errors (3 x 3), the pass-3 planes (5 x 5)</td><td>the output (3.4.5, 3.5)</td></tr>
+<tr><td>9’</td><td><code>AdaptiveRatioExit</code></td><td>the pass-3 planes</td><td>the output (3.5), instead of 7 to 9 without matching</td></tr>
+</tbody></table>
+</div>
+<p>The planes are <code>pw x ph</code> where the padded plane holds the core and the margin of the receptive
+field on every side (<a href="../../cpu/demosaic/adaptive_ratio/constant.HALO_PLAIN_PX.html" title="constant ym_gpu::cpu::demosaic::adaptive_ratio::HALO_PLAIN_PX"><code>HALO_PLAIN_PX</code></a> and
+<a href="../../cpu/demosaic/adaptive_ratio/constant.HALO_MAX_PX.html" title="constant ym_gpu::cpu::demosaic::adaptive_ratio::HALO_MAX_PX"><code>HALO_MAX_PX</code></a> are the spec’s safe bounds; the
+exact reach is 10 px, 12 with shadow matching, and that is what the plane holds). The padding is made
+once at the entry, mirrored at the edge of the uploaded rectangle without repeating the edge sample,
+with the left and top pad chosen so that red sits at (even, even): every pass assumes RGGB. Each pass
+is evaluated on the rectangle of the plane that the core depends on, from the output backwards,
+exactly as the CPU port does, so every value a pass reads was written by an earlier pass and the
+frame-edge pixels are the CPU’s (mirroring each pass’s input separately would differ in the outer
+ring; spec 5).</p>
+<h2 id="precision-decisions"><a class="doc-anchor" href="#precision-decisions">§</a>Precision decisions</h2>
+<ul>
+<li><strong><code>f32</code> everywhere, <code>f32</code> storage in every storage mode.</strong> WGSL has no <code>f64</code>, so every formula
+the CPU runs in <code>f64</code> runs in <code>f32</code>, in the operation order of the spec; the planes are stored as
+<code>f32</code> exactly where the CPU stores <code>f32</code> (<code>M</code>, <code>G1</code>, the pass-3 planes, the luma, the matching
+planes). All planes are <code>f32</code> whatever the device’s storage mode, like the other RA kernels: the
+decisions compare sums of absolute differences for order, which <code>f16</code> planes would destroy. The
+input and the output are <code>f32</code> buffers too.</li>
+<li><strong>Decisions are exact up to ties.</strong> The pass-1 direction tests, the pass-2 argmin, the step-1
+diagonal and the step-3 diagonal compare <code>f32</code> sums where the CPU compares <code>f64</code> sums, so a
+comparison whose two sides differ by less than the <code>f32</code> rounding noise (relative 1e-7) can go the
+other way (spec 5: “expect isolated decision flips at near-ties”). A flipped decision changes the
+pixel by the difference between two estimates that were equally plausible. <code>tests/gpu_adaptive_ratio.rs</code>
+counts the pixels and states the bounds.</li>
+<li><strong>Inverse-cost weights.</strong> Pass 1 and step 1 weigh the samples by <code>1 / w_j</code> instead of the product
+of the other costs (identical in exact arithmetic, the form spec 5 recommends for <code>f32</code>): a product
+of three costs reaches 1e18 for 1e6 DN data and overflows <code>f32</code> for 1e13; the inverse form stays
+below the largest sample.</li>
+<li><strong>Constants.</strong> <code>K</code>, <code>T</code>, <code>k</code>, <code>rho</code>, the matching constants <code>g g_c</code> and <code>(r g_c)^2</code> and the
+multipliers <code>(4 g_R, 2 g_G, 4 g_B)</code> are computed in <code>f64</code> with the CPU reference’s code and rounded
+to <code>f32</code> once. The working scale <code>S = 65535</code> and the noise model arrive the same way.</li>
+<li><strong>The CA field is <code>f32</code>.</strong> The misregistration <code>|shift_R(r) - shift_B(r)|</code> of a site is a pure
+function of its position (spec 5): the shader forms the distance to the optical centre from the
+frame position (an exact integer difference plus a half-integer for the usual centre, so only the
+square root and the curve interpolation round), looks the two curves up in the <code>f32</code> knots and
+subtracts. The CPU does the same in <code>f64</code>; the difference is a few <code>1e-7</code> px.</li>
+<li><strong>Fast-math (Metal, K8).</strong> Metal compiles with fast-math: it fuses <code>a * b + c</code>, re-associates
+sums and products, and divides and takes square roots to a few ulp (WGSL allows 2.5 ulp for a
+division). Every one of those moved a near-tie of the decisions above, and every later value is
+computed from what a decision chose: at b6f2e4b the Apple runners counted 40 samples of the
+<code>edge_knight</code> vector over 1e-4 (lavapipe 10) and the device chain’s strong-lens corner 921 (lavapipe
+293), up to 2.07e-2. So every product that meets a sum, every partial sum and every difference
+passes through a barrier (<code>ar_op</code>, an OR with the always-zero third word of <code>cst2</code>, which the
+compiler cannot know; an OR because an XOR applied twice cancels), and every quotient and the
+CA square root are made correctly rounded with integer arithmetic (<code>ar_div</code>: the device’s estimate
+corrected with the exact integer remainder; <code>ar_sqrt</code>: a digit-by-digit integer root). IEEE
+arithmetic is unchanged. Evidence without a Mac: naga’s MSL of the eleven passes, compiled with
+clang <code>-O2</code> and <code>-O3 -ffast-math -ffp-contract=fast -mfma -mrecip=all</code>, gives lavapipe’s bits on
+all 18 vectors, 240 random frames and the three demosaic calls of the strong-lens corner test
+(24.6 million samples); the MSL of the kernel before the change reproduces Metal’s worst
+<code>edge_knight</code> and <code>ca_weighting</code> differences (6.595e-4, 1.078e-3) to the digit, and with the
+barriers but the device’s division the strong-lens counts come back (3606 samples off by more
+than 1e-4). The cost: about 60 exact divisions per pixel (about 25 integer operations each); the
+scalar CPU model of the passes runs 3.9 times as long as before. Mac timing is an M0-H4 item.</li>
+</ul>
+<h2 id="inputs-the-kernel-accepts"><a class="doc-anchor" href="#inputs-the-kernel-accepts">§</a>Inputs the kernel accepts</h2>
+<p>The same as the CPU reference, plus two limits of the <code>f32</code> range. The host checks the whole
+mosaic once (a scan per frame, not per tile): both sides at least 2 photosites (<a href="../../cpu/demosaic/adaptive_ratio/enum.Error.html#variant.BadSize" title="variant ym_gpu::cpu::demosaic::adaptive_ratio::Error::BadSize"><code>Error::BadSize</code></a>
+of the CPU), no NaN or infinity, gains positive and finite, a valid noise model, finite
+parameters and a finite optical centre; every error is <a href="../../device/enum.GpuError.html#variant.InvalidInput" title="variant ym_gpu::device::GpuError::InvalidInput"><code>GpuError::InvalidInput</code></a>. A sample whose
+balanced magnitude <code>S |m_u| max(g)</code> exceeds <a href="constant.MAX_BALANCED_DN.html" title="constant ym_gpu::kernels::adaptive_ratio::MAX_BALANCED_DN"><code>MAX_BALANCED_DN</code></a> (1e17 DN, about 1.5e12 times white)
+is refused too, where the CPU reference accepts up to about 5e33: the squares of the matching step
+would overflow <code>f32</code> and give NaN. So are gains or a noise model whose per-frame constants
+(<code>rho</code>, <code>4 g_c</code>, <code>g g_c</code>, <code>(r g_c)^2</code>, <code>K</code>, <code>T</code>, <code>r</code>) do not fit <code>f32</code>, which the CPU accepts in
+<code>f64</code> (a shot-noise gain of 1e50 DN per DN, a read noise of 1e40 DN): rounded to <code>f32</code> they would
+be infinities and the image NaN. Negative samples are handled as the spec says (clamped at 0, the
+residual restored in the photosite’s own channel at the exit).</p>
+<h2 id="memory-and-tiles"><a class="doc-anchor" href="#memory-and-tiles">§</a>Memory and tiles</h2>
+<p>For a core of <code>w x h</code> pixels with the margin <code>mg</code> (10, or 12 with shadow matching) a run needs 5
+planes (12 with shadow matching) of <code>(w + 2 mg + 1) (h + 2 mg + 1)</code> <code>f32</code> in one scratch binding,
+the input rectangle (4 bytes per photosite) and the output (12 bytes per core pixel):
+<a href="constant.BYTES_PER_PIXEL.html" title="constant ym_gpu::kernels::adaptive_ratio::BYTES_PER_PIXEL"><code>BYTES_PER_PIXEL</code></a> per pixel at most. The scratch must fit the device’s
+<code>max_storage_buffer_binding_size</code> (128 MiB by default: 2.8 million padded pixels with matching, 6.7
+million without; a larger one is refused with <a href="../../device/enum.GpuError.html#variant.BufferTooLarge" title="variant ym_gpu::device::GpuError::BufferTooLarge"><code>GpuError::BufferTooLarge</code></a>): use <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_tiled"><code>demosaic_tiled</code></a>
+for frames. A tile of 1024 px needs 53 MB of planes with matching. Tiles carry
+<a href="../../cpu/demosaic/adaptive_ratio/struct.Derived.html#structfield.halo_px" title="field ym_gpu::cpu::demosaic::adaptive_ratio::Derived::halo_px"><code>Derived::halo_px</code></a> pixels of real context (11, 13 with matching) and give the whole-frame pixels
+bit for bit.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.PreparedDemosaic.html" title="struct ym_gpu::kernels::adaptive_ratio::PreparedDemosaic">Prepared<wbr>Demosaic</a></dt><dd>The per-frame state of the demosaic, made once on the host: the constants of spec 2.2 derived with
+the CPU reference’s own code, the same constants rounded to <code>f32</code> for the uniform, the CA curves as
+the shader reads them, and whether the input is balanced. Every rectangle of the frame (every tile,
+every half of a split tile) uses the same value, so tiles agree with the whole frame.</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.Balance.html" title="enum ym_gpu::kernels::adaptive_ratio::Balance">Balance</a></dt><dd>Whether the mosaic handed to the kernel has had the R4 gains applied.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.BYTES_PER_PIXEL.html" title="constant ym_gpu::kernels::adaptive_ratio::BYTES_PER_PIXEL">BYTES_<wbr>PER_<wbr>PIXEL</a></dt><dd>Device bytes one padded pixel needs at most: the 12 planes of shadow colour matching, the input and
+the three output planes, all <code>f32</code>. For choosing a tile size; the binding limit applies to the
+12 planes alone (48 bytes per padded pixel).</dd><dt><a class="constant" href="constant.MAX_BALANCED_DN.html" title="constant ym_gpu::kernels::adaptive_ratio::MAX_BALANCED_DN">MAX_<wbr>BALANCED_<wbr>DN</a></dt><dd>The largest balanced sample <code>S |m_u| max(g)</code> in DN (working scale 65535) the kernel accepts: the
+squares of the shadow colour matching (<code>(S3 - L)^2</code>, summed over 27 samples) stay below the <code>f32</code>
+range with a factor of 100 to spare. A sample above it is refused with
+<a href="../../device/enum.GpuError.html#variant.InvalidInput" title="variant ym_gpu::device::GpuError::InvalidInput"><code>GpuError::InvalidInput</code></a>; the CPU reference accepts values up to about 5e33.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.demosaic.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic">demosaic</a></dt><dd>Demosaics <code>m</code> in one go: the whole buffer is the core, mirrored at its edges (spec 3.1).</dd><dt><a class="fn" href="fn.demosaic_planned.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_planned">demosaic_<wbr>planned</a></dt><dd>Like <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_tiled"><code>demosaic_tiled</code></a> with a plan made by the caller, which must be for the size of <code>m</code> and
+give every tile at least <a href="../../cpu/demosaic/adaptive_ratio/struct.Derived.html#structfield.halo_px" title="field ym_gpu::cpu::demosaic::adaptive_ratio::Derived::halo_px"><code>Derived::halo_px</code></a> pixels of context around its core (11 px, 13 with
+shadow matching; a plan built with <code>Stage::Demosaic(Method::AdaptiveRatio)</code> has 13).</dd><dt><a class="fn" href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_tiled">demosaic_<wbr>tiled</a></dt><dd>Demosaics <code>m</code> tile by tile: cores of at most <code>tile_px</code> (rounded down to an even number), each
+computed from a rectangle that carries <a href="../../cpu/demosaic/enum.Method.html#variant.AdaptiveRatio" title="variant ym_gpu::cpu::demosaic::Method::AdaptiveRatio"><code>Method::AdaptiveRatio</code></a>’s halo of context (13 px, clamped
+to the frame, left and top edges even so the Bayer phase is unchanged) and pasted into the result.</dd><dt><a class="fn" href="fn.encode_demosaic.html" title="fn ym_gpu::kernels::adaptive_ratio::encode_demosaic">encode_<wbr>demosaic</a></dt><dd>Records the passes of the adaptive ratio demosaic for the <code>core</code> rectangle of a mosaic that is on
+the device, and returns the three planes of the core as a new <a href="../../image/struct.GpuImage.html" title="struct ym_gpu::image::GpuImage"><code>GpuImage</code></a> (device in, device out:
+the host wrappers <a href="fn.demosaic.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic"><code>demosaic</code></a>, <a href="fn.demosaic_tiled.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_tiled"><code>demosaic_tiled</code></a> and <a href="fn.demosaic_planned.html" title="fn ym_gpu::kernels::adaptive_ratio::demosaic_planned"><code>demosaic_planned</code></a> are a thin layer on
+this).</dd><dt><a class="fn" href="fn.max_binding_bytes.html" title="fn ym_gpu::kernels::adaptive_ratio::max_binding_bytes">max_<wbr>binding_<wbr>bytes</a></dt><dd>The largest storage binding (bytes) a run for a core of <code>core</code> needs: the 12 planes of the padded
+scratch with shadow colour matching (the input, 4 bytes per photosite of the rectangle that
+carries <a href="../../cpu/demosaic/adaptive_ratio/struct.Derived.html#structfield.halo_px" title="field ym_gpu::cpu::demosaic::adaptive_ratio::Derived::halo_px"><code>Derived::halo_px</code></a> pixels of context, and the three output planes of the core are
+smaller). A test checks it against the 128 MiB design binding at
+<a href="../../chain/constant.MAX_PHYS_AREA.html" title="constant ym_gpu::chain::MAX_PHYS_AREA"><code>crate::chain::MAX_PHYS_AREA</code></a> (<code>docs/17-gpu.md</code> K4).</dd><dt><a class="fn" href="fn.padded_pixels.html" title="fn ym_gpu::kernels::adaptive_ratio::padded_pixels">padded_<wbr>pixels</a></dt><dd>The padded plane of the scratch buffer for a core of <code>core</code>: its footprint in the binding the
+128 MiB design limit bounds. At most <code>(w + 25) (h + 25)</code> pixels for any configuration (the margin
+is 10, or 12 with shadow colour matching, and the left and top pad may add one more).</dd></dl></section></div></main></body></html>

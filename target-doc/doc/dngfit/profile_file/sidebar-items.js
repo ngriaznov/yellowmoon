@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SCHEMA_VERSION"],"fn":["load","round_numbers","save"],"struct":["LookTableFile","ProfileFile"]};

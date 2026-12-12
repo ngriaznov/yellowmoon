@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FACES_FORMAT_VERSION","FACES_RULES_VERSION","FACE_ANALYSIS_LONG_EDGE_PX","FINDER_SCORE_THRESHOLD","MAX_FACES_KEPT","MIN_FACE_FULL_PX","NO_FACE_MODEL_SENTENCE"],"enum":["FaceEvent","FacePhase"],"fn":["no_face_model_sentence"],"struct":["FaceBox","FaceModel","FaceState","FakeFace"],"type":["FakeFaces"]};

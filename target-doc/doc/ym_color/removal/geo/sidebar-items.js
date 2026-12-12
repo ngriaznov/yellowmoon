@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["analysis_picture","reduction_reach_px","render_bounds","render_cluster","widen_piece"],"struct":["PieceRun","Unit"],"trait":["Geometry"],"type":["FillWeight"]};

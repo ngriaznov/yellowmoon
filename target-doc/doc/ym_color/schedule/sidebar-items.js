@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Footprint","Produces","StepKind"],"fn":["union_area"],"struct":["Areas","Declared","Reads","Schedule"]};

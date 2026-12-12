@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_RADIUS_PX"],"fn":["telea_fill"]};

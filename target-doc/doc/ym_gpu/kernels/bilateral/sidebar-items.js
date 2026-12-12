@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_RADIUS_PX"],"enum":["SigmaInput"],"fn":["bilateral","encode_bilateral","encode_sigma","expand_sigma","max_binding_bytes"],"struct":["SigmaHalf","SigmaTile"]};
