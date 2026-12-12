@@ -204,6 +204,7 @@ import {
   hasBackgroundRow,
   hasObjectRow,
   maskViewSvg,
+  spotsViewSvg,
   masksOfView,
   MOCK_DEPTH,
   pickDepthFar,
@@ -3013,6 +3014,25 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       node?.kind === "face_refinement" && typeof view.face === "number"
         ? view.face
         : null;
+    if (view.style === "spots") {
+      // Show spots (`docs/37` §2.6): the Removal node's output as a high-pass grey; the page draws a stand-in, as the core's frame is not here.
+      if (node?.kind !== "removal") return "";
+      const { orientation, crop } = inputOf(rec.settings);
+      const crossed = crop ? crop.rect.width / crop.rect.height : 1;
+      const aspect =
+        imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
+        crossed;
+      const fit = fitInCell(width / height, aspect);
+      return spotsViewSvg(
+        {
+          x: fit.x * width,
+          y: fit.y * height,
+          width: fit.width * width,
+          height: fit.height * height,
+        },
+        view.spots ?? 50,
+      );
+    }
     if (
       !node ||
       (node.kind !== "corrector" && node.kind !== "relight" && skin === null)

@@ -1506,8 +1506,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 style: MaskStyle::Overlay,
                 row: None,
                 depth: false,
-                face: None,
-            }),
+                face: None, spots: None, }),
         )
         .expect("mask view");
     h.frame_after(n);
@@ -1539,8 +1538,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 row: Some(3),
                 // Show depth travels with the view (`docs/23` section 9).
                 depth: true,
-                face: None,
-            }),
+                face: None, spots: None, }),
         )
         .expect("mask view");
     h.frame_after(n);
@@ -1572,8 +1570,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                     style: wire,
                     row: None,
                     depth: false,
-                    face: None,
-                }),
+                    face: None, spots: None, }),
             )
             .expect("relight view");
         h.frame_after(n);
@@ -1620,8 +1617,7 @@ fn a_mask_view_belongs_to_its_photo() {
                 style: MaskStyle::MaskOnly,
                 row: None,
                 depth: false,
-                face: None,
-            }),
+                face: None, spots: None, }),
         )
         .expect("mask view");
     assert!(h.api.viewport().wait_idle(WAIT));
@@ -7275,8 +7271,7 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
         style: MaskStyle::Overlay,
         row: Some(0),
         depth: false,
-        face: None,
-    };
+        face: None, spots: None, };
     if mask_view.is_some() {
         h.api
             .viewport_set_mode(&ViewportMode::Fit, Some(&shown))
@@ -7375,8 +7370,7 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
         style: MaskStyle::Overlay,
         row: Some(0),
         depth: false,
-        face: None,
-    };
+        face: None, spots: None, };
     for round in 0..rounds {
         h.api
             .update_settings(

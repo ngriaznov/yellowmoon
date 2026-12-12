@@ -80,6 +80,7 @@ mod face_pass;
 mod film_pass;
 pub mod level;
 mod removal_pass;
+mod spots_pass;
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -3339,6 +3340,10 @@ pub(crate) fn render_view(mut job: Job<'_>, spec: &ViewSpec) -> Result<RenderedF
     // beside it for the tint, which goes on the sharpened frame (an unsharpened photo takes the sharpened road
     // with a stage that does nothing, so that the tint has the same place on every view).
     job.prepare_mask_view(spec.target)?;
+    // Show spots (`docs/37` section 2.6) draws the node's own picture, high-passed: a frame of its own (`spots_pass`).
+    if let Some((_, slider, plan)) = job.spots_view() {
+        return spots_pass::render(job, spec, slider, &plan);
+    }
     let mask_only = job.mask_view().is_some_and(|v| v.style.is_mask_only());
     let grade = match job.mask_grade().filter(|_| mask_only) {
         Some(mask) => mask,
@@ -3598,6 +3603,7 @@ impl Renderer {
             match mask_view {
                 None => "none",
                 Some(v) if v.row.is_some() => "row",
+                Some(v) if v.style == super::viewport::MaskStyle::Spots => "spots",
                 Some(v) if v.style.is_mask_only() => "mask_only",
                 Some(_) => "overlay",
             },

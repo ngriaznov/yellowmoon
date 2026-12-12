@@ -748,3 +748,13 @@ export function skinAreasSvg(
     `</g>`
   );
 }
+
+/**
+ * Show spots (`docs/37` §2.6) as the browser build draws it: a stand-in for the core's frame, a mid grey with a fine grain whose strength follows the Threshold (a
+ * lower Threshold shows more). The core draws the real one from the node's output.
+ */
+export function spotsViewSvg(box: MaskRect, threshold: number): string {
+  const grain = Math.min(0.5, 0.08 + (100 - threshold) / 100 * 0.3);
+  const at = `x="${round(box.x)}" y="${round(box.y)}" width="${round(box.width)}" height="${round(box.height)}"`;
+  return `<g data-mask-view="spots"><defs><filter id="mvspots" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="3" result="n"/><feColorMatrix in="n" type="saturate" values="0"/></filter></defs><rect ${at} fill="#808080"/><rect ${at} fill="#808080" filter="url(#mvspots)" opacity="${round(grain)}"/></g>`;
+}

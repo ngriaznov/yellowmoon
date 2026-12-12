@@ -329,8 +329,7 @@ fn view_of(node: u32, inner: Option<u32>, style: MaskStyle) -> ViewportState {
         style,
         row: None,
         depth: false,
-        face: None,
-    });
+        face: None, spots: None, });
     st
 }
 

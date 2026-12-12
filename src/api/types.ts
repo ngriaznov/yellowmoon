@@ -1923,7 +1923,7 @@ export type ViewportMode = { kind: "fit" } | { kind: "percent"; value: number };
  * How the mask view shows a node's mask: tinted over the photo as it is, or alone as grey (`docs/23` §5.8). A Relight node has two more (`docs/36` §2.5): `surface_map`
  * (the surface it is lit through, as colour, `rgb = (n + 1) / 2`) and `light` (its key `m · L` as grey, a Fill's occlusion included).
  */
-export type MaskStyle = "overlay" | "mask_only" | "surface_map" | "light";
+export type MaskStyle = "overlay" | "mask_only" | "surface_map" | "light" | "spots";
 
 /**
  * The mask view of the viewport (`viewport_set_mode`'s second argument): the mask of a corrector shown in the frame by the core, over
@@ -1953,6 +1953,11 @@ export interface MaskView {
    * id is shown, as an ordinary node's is outside. Left out, or `null`, is `node` itself.
    */
   inner?: number | null;
+  /**
+   * Show spots (`docs/37` §2.6): with `style` `"spots"` and `node` naming an Object Removal node, the frame shows the node's output as a high-pass grey, so
+   * a spot stands out; this is its Threshold, 0 to 100. Left out, or `null`, is 50.
+   */
+  spots?: number | null;
 }
 
 /**

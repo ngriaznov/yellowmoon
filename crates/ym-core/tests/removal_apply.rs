@@ -368,8 +368,7 @@ fn show_mask_of_a_removal_node_is_its_weight() {
             style: MaskStyle::MaskOnly,
             row: None,
             depth: false,
-            face: None,
-        });
+            face: None, spots: None, });
         r.viewport_frame(
             &src,
             &st,

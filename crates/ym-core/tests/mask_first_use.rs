@@ -148,8 +148,7 @@ fn view(zoom_100: bool, mask: Option<(MaskStyle, Option<u32>)>) -> ViewportState
         style,
         row,
         depth: false,
-        face: None,
-    });
+        face: None, spots: None, });
     st
 }
 

@@ -86,6 +86,12 @@ pub fn shown_of(d: f64, t: f64) -> f64 {
     (0.5 + d / (2.0 * t)).clamp(0.0, 1.0)
 }
 
+/// The 8-bit grey code of a `shown` value: `floor(255 shown + 0.5)` in `f32`, the device's rounding (not round half to even).
+#[must_use]
+pub fn quantise(shown: f32) -> u8 {
+    (shown * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8
+}
+
 /// The picture the filter reads: LogC4 triples (interleaved, `3 * width * height`) and which pixels are outside the photo.
 #[derive(Debug, Clone, Copy)]
 pub struct SpotsFrame<'a> {

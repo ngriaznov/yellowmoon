@@ -309,8 +309,7 @@ fn show_mask_does_not_run_the_blur() {
         style: MaskStyle::MaskOnly,
         row: None,
         depth: false,
-        face: None,
-    });
+        face: None, spots: None, });
     let masks = json!({ "items": [
         { "kind": "linear", "center": [0.5, 0.5], "angle_deg": 20, "feather": 0.4 } ] });
     let frame = |body: &Value| {

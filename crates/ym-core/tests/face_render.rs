@@ -1012,8 +1012,7 @@ fn areas_view(face: Option<u32>, node: u32) -> ViewportState {
         style: ym_core::pipeline::MaskStyle::Overlay,
         row: None,
         depth: false,
-        face,
-    });
+        face, spots: None, });
     st
 }
 

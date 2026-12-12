@@ -114,8 +114,7 @@ fn selected(
         style: MaskStyle::MaskOnly,
         row: None,
         depth: false,
-        face: None,
-    });
+        face: None, spots: None, });
     let s = src.with_settings(graph(Some((centre.0, centre.1, width))));
     let f = r
         .viewport_frame(&s, &st, &FrameOptions::default(), &CancelToken::new())

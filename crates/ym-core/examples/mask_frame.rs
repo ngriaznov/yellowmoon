@@ -117,8 +117,7 @@ impl Run<'_> {
             style,
             row: None,
             depth: false,
-            face: None,
-        });
+            face: None, spots: None, });
         st
     }
 
@@ -154,6 +153,7 @@ impl Run<'_> {
                 Some(MaskStyle::MaskOnly) => "mask_only",
                 Some(MaskStyle::SurfaceMap) => "surface_map",
                 Some(MaskStyle::Light) => "light",
+                Some(MaskStyle::Spots) => "spots",
             },
             if slider { "slider" } else { "pan" }
         );

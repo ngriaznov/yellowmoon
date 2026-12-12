@@ -2195,6 +2195,23 @@ pub fn grade_plan_to(
     })
 }
 
+/// The plan of Show spots (`docs/37` section 2.6) from the plan that ends at a node's picture: the same chain with no look, so that
+/// the LogC4 value it ends at is the node's own output (the Output, the look included, comes after the nodes). The key says so.
+///
+/// # Errors
+///
+/// [`RenderError::Color`] when the chain cannot be built.
+pub fn without_look(plan: &GradePlan) -> Result<GradePlan, RenderError> {
+    let mut params = plan.chain.params().clone();
+    params.look = None;
+    let chain = ColorChain::new(&params).map_err(|e| RenderError::Color(e.to_string()))?;
+    Ok(GradePlan {
+        chain: Arc::new(chain),
+        key: GradeKey(format!("{}|nolook", plan.key.0)),
+        warnings: plan.warnings.clone(),
+    })
+}
+
 /// A look applied to the same photo: the settings with another look at 100 % (look tiles).
 #[must_use]
 pub fn with_look(settings: &DevelopSettings, look: &LookId) -> DevelopSettings {
