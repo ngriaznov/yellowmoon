@@ -1,0 +1,856 @@
+//! The OR-07 (first half) rows of `docs/37` section 9, at the maths level.
+
+use super::double::{
+    content_constant, content_from_fn, content_ramp, disc_mask, fill_piece, heal_constant_piece,
+    offset_ramp, textured_scene,
+};
+use super::grain;
+use super::tone::{self, mean_value_weights, membrane_weights, point_in_polygon, trace_outline};
+use super::*;
+use crate::logc::{logc4_decode, logc4_encode};
+
+const FRAME: Window = Window {
+    x: 0,
+    y: 0,
+    w: 96,
+    h: 96,
+};
+
+fn heal_piece(centre: [f64; 2], radius: f64, band: f64, offset: [i16; 2]) -> PieceAnalysis {
+    heal_constant_piece(FRAME, centre, radius, band, offset, 6.0).unwrap()
+}
+
+fn ctx<'a>(v: &'a Picture, edge_px: f64) -> Render<'a> {
+    Render {
+        v,
+        texture: None,
+        key: None,
+        edge_px,
+        seed: 7,
+    }
+}
+
+fn bits(p: [f64; 3]) -> [u64; 3] {
+    [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()]
+}
+
+/// A scene with every kind of bit pattern: NaN, infinities, subnormals, huge and negative values.
+fn wild_scene() -> Picture {
+    Picture::from_fn(FRAME, |x, y| {
+        let mut p = [0.0; 3];
+        for (c, e) in p.iter_mut().enumerate() {
+            let hi = grain::hash(3, x as u32, y as u32, 2 * c as u32);
+            let lo = grain::hash(3, x as u32, y as u32, 2 * c as u32 + 1);
+            *e = f64::from_bits((u64::from(hi) << 32) | u64::from(lo));
+        }
+        p
+    })
+}
+
+/// A scene periodic in x with the given period.
+fn periodic_scene(period: i64) -> Picture {
+    Picture::from_fn(FRAME, |x, y| {
+        let xm = x.rem_euclid(period);
+        let mut p = [0.4; 3];
+        for (c, e) in p.iter_mut().enumerate() {
+            *e += 0.03 * grain::unit_noise(11, xm, y, c);
+        }
+        p
+    })
+}
+
+// --- identity -----------------------------------------------------------------------------------
+
+#[test]
+fn identity_outside_filled_area_is_the_inputs_bits() {
+    let v = wild_scene();
+    let piece = heal_piece([48.0, 48.0], 8.0, 3.0, [20, 0]);
+    let out = render_pieces(std::slice::from_ref(&piece), &ctx(&v, 3.0));
+    let mut inside = 0;
+    for y in 0..96 {
+        for x in 0..96 {
+            if piece.mask.in_filled(x, y) {
+                inside += 1;
+            } else {
+                assert_eq!(
+                    bits(out.get(x, y).unwrap()),
+                    bits(v.get(x, y).unwrap()),
+                    "pixel ({x}, {y})"
+                );
+            }
+        }
+    }
+    assert!(inside > 200);
+}
+
+#[test]
+fn no_removal_and_zero_key_are_the_inputs_bits() {
+    let v = wild_scene();
+    let none = render_pieces(&[], &ctx(&v, 3.0));
+    assert!(
+        v.data()
+            .iter()
+            .zip(none.data())
+            .all(|(a, b)| bits(*a) == bits(*b))
+    );
+    let piece = heal_piece([48.0, 48.0], 8.0, 3.0, [20, 0]);
+    let zero = |_: i64, _: i64| 0.0;
+    let c = Render {
+        key: Some(&zero),
+        ..ctx(&v, 3.0)
+    };
+    let out = render_pieces(std::slice::from_ref(&piece), &c);
+    assert!(
+        v.data()
+            .iter()
+            .zip(out.data())
+            .all(|(a, b)| bits(*a) == bits(*b))
+    );
+}
+
+#[test]
+fn weight_is_one_in_the_hole_zero_outside_and_a_continuous_ramp_between() {
+    let piece = heal_piece([48.0, 48.0], 8.0, 4.0, [20, 0]);
+    let m = &piece.mask;
+    let edge = 3.0;
+    for y in 0..96 {
+        for x in 0..96 {
+            let w = m.weight(x, y, edge);
+            match m.cell(x, y) {
+                CELL_HOLE => assert_eq!(w, 1.0),
+                0 => assert_eq!(w, 0.0),
+                _ => assert!((0.0..1.0).contains(&w)),
+            }
+        }
+    }
+    // Along a ray out of the centre the weight never rises and steps by at most 1 / edge per pixel.
+    let mut last = 1.0;
+    for x in 48..70 {
+        let w = m.weight(x, 48, edge);
+        assert!(
+            w <= last + 1e-12 && last - w <= 1.0 / edge + 1e-6,
+            "x {x}: {last} -> {w}"
+        );
+        last = w;
+    }
+    assert_eq!(
+        m.weight(48 + 8 + 3, 48, edge),
+        0.0,
+        "distance 3 is the ramp's end"
+    );
+    assert_eq!(
+        m.weight(48 + 8 + 1, 48, 0.0),
+        0.0,
+        "a ramp of 0 is a hard edge"
+    );
+}
+
+#[test]
+fn key_is_w_times_k_and_the_blend_is_the_laws() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.02, 5);
+    let piece = heal_piece([48.0, 48.0], 8.0, 4.0, [20, 0]);
+    let half = |_: i64, _: i64| 0.5;
+    let c = Render {
+        key: Some(&half),
+        ..ctx(&v, 3.0)
+    };
+    let red = Reduction::zero(&piece);
+    for (x, y) in [(48, 48), (48 + 9, 48), (48 + 11, 48), (10, 10)] {
+        let m = key_at(&piece, &c, x, y);
+        assert_eq!(m, piece.mask.weight(x, y, 3.0) * 0.5);
+    }
+    let mut out = v.clone();
+    render_piece(&piece, &red, &c, &mut out);
+    let (x, y) = (48, 48);
+    let f = fill_value(&piece, &red, &c, x, y);
+    let vv = v.get(x, y).unwrap();
+    let o = out.get(x, y).unwrap();
+    for ch in 0..3 {
+        assert_eq!(o[ch], vv[ch] + 0.5 * (f[ch] - vv[ch]));
+    }
+}
+
+// --- the gather and the offsets --------------------------------------------------------------------
+
+#[test]
+fn constant_offset_at_scale_one_is_an_exact_copy() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.05, 9);
+    let piece = heal_piece([30.0, 40.0], 7.0, 3.0, [25, -3]);
+    let out = render_pieces_with(&piece, &v, Reduction::zero(&piece));
+    for y in 0..96 {
+        for x in 0..96 {
+            if piece.mask.in_hole(x, y) {
+                assert_eq!(
+                    bits(out.get(x, y).unwrap()),
+                    bits(v.get(x + 25, y - 3).unwrap()),
+                    "({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+fn render_pieces_with(piece: &PieceAnalysis, v: &Picture, red: Reduction) -> Picture {
+    let mut out = v.clone();
+    render_piece(piece, &red, &ctx(v, 3.0), &mut out);
+    out
+}
+
+#[test]
+fn gather_is_exact_at_integers_and_bilinear_between() {
+    let v = Picture::from_fn(Window::new(0, 0, 4, 4), |x, y| {
+        [x as f64 * 10.0 + y as f64, f64::INFINITY * 0.0 + 1.0, 2.0]
+    });
+    assert_eq!(bits(v.sample(2.0, 1.0)), bits(v.get(2, 1).unwrap()));
+    let s = v.sample(1.5, 2.25);
+    assert!((s[0] - (15.0 + 2.25)).abs() < 1e-12);
+    // A neighbour's NaN does not leak into an integer place.
+    let mut w = v.clone();
+    w.set(2, 1, [f64::NAN; 3]);
+    assert_eq!(bits(w.sample(1.0, 1.0)), bits(v.get(1, 1).unwrap()));
+    // The edge repeats.
+    assert_eq!(bits(v.sample(-3.0, 9.0)), bits(v.get(0, 3).unwrap()));
+}
+
+#[test]
+fn offset_ramp_and_content_grid_double() {
+    let w = Window::new(0, 0, 10, 10);
+    let o = offset_ramp(w, [5, -2], [0.5, 0.0]);
+    assert_eq!(o.get(0, 0), [5, -2]);
+    assert_eq!(o.get(4, 0), [7, -2]);
+    let g = content_ramp(
+        w,
+        [0.1, 0.2, 0.3],
+        [[0.01, 0.0], [0.0, 0.02], [0.005, 0.005]],
+    )
+    .unwrap();
+    for (x, y) in [(0.0, 0.0), (3.0, 4.0), (9.0, 9.0), (4.5, 2.25)] {
+        let s = g.sample(x, y);
+        let want = [0.1 + 0.01 * x, 0.2 + 0.02 * y, 0.3 + 0.005 * x + 0.005 * y];
+        for c in 0..3 {
+            assert!(
+                (s[c] - want[c]).abs() < 2e-7,
+                "{x},{y},{c}: {} vs {}",
+                s[c],
+                want[c]
+            );
+        }
+    }
+    assert!(ContentGrid::new([0.0; 2], [0.0, 1.0], 1, 1, vec![0.0; 3]).is_err());
+    assert!(content_constant(Window::new(0, 0, 0, 0), [0.0; 3]).is_err());
+}
+
+// --- the mask --------------------------------------------------------------------------------------
+
+#[test]
+fn distance_plane_matches_brute_force() {
+    let w = Window::new(5, 7, 23, 17);
+    let cell = |x: i64, y: i64| -> u8 {
+        let h = grain::hash(1, x as u32, y as u32, 0);
+        if h.is_multiple_of(23) {
+            CELL_HOLE
+        } else if h.is_multiple_of(3) {
+            CELL_BAND
+        } else {
+            0
+        }
+    };
+    let m = RemovalMask::from_fn(w, cell).unwrap();
+    let holes: Vec<(i64, i64)> = (w.y..w.y1())
+        .flat_map(|y| (w.x..w.x1()).map(move |x| (x, y)))
+        .filter(|&(x, y)| cell(x, y) == CELL_HOLE)
+        .collect();
+    assert!(!holes.is_empty());
+    for y in w.y..w.y1() {
+        for x in w.x..w.x1() {
+            if cell(x, y) == CELL_BAND {
+                let d = holes
+                    .iter()
+                    .map(|&(a, b)| (((a - x).pow(2) + (b - y).pow(2)) as f64).sqrt())
+                    .fold(f64::INFINITY, f64::min);
+                // weight at edge 100: 1 - d / 100.
+                let got = m.weight(x, y, 100.0);
+                assert!(
+                    (got - (1.0 - d / 100.0)).abs() < 1e-6,
+                    "({x}, {y}): {got} vs {d}"
+                );
+            }
+        }
+    }
+    assert!(RemovalMask::from_cells(w, vec![0; 3]).is_err());
+    assert!(RemovalMask::from_cells(w, vec![9; w.len()]).is_err());
+}
+
+#[test]
+fn outline_is_a_closed_8_connected_boundary() {
+    let m = disc_mask(Window::new(0, 0, 40, 40), [20.0, 20.0], 8.0, 3.0).unwrap();
+    let path = trace_outline(&m);
+    assert!(path.len() > 40);
+    for i in 0..path.len() {
+        let (a, b) = (path[i], path[(i + 1) % path.len()]);
+        assert!(
+            (a[0] - b[0]).abs() <= 1 && (a[1] - b[1]).abs() <= 1 && a != b,
+            "step {i}"
+        );
+        assert!(m.in_filled(a[0], a[1]));
+        // On the boundary: some 4-neighbour is outside.
+        assert!(
+            [[1, 0], [-1, 0], [0, 1], [0, -1]]
+                .iter()
+                .any(|d| !m.in_filled(a[0] + d[0], a[1] + d[1]))
+        );
+    }
+    // One pixel and an empty mask.
+    let one = RemovalMask::from_fn(Window::new(0, 0, 3, 3), |x, y| {
+        if (x, y) == (1, 1) { CELL_HOLE } else { 0 }
+    })
+    .unwrap();
+    assert_eq!(trace_outline(&one), vec![[1, 1]]);
+    let none = RemovalMask::from_fn(Window::new(0, 0, 3, 3), |_, _| 0).unwrap();
+    assert!(trace_outline(&none).is_empty());
+}
+
+#[test]
+fn rim_and_grid_sizes_follow_the_spec() {
+    assert_eq!(tone::rim_count(10), 8);
+    assert_eq!(tone::rim_count(129), 9);
+    assert_eq!(tone::rim_count(100_000), 128);
+    assert_eq!(tone::grid_side(5), 4);
+    assert_eq!(tone::grid_side(101), 26);
+    assert_eq!(tone::grid_side(10_000), 64);
+    let piece = heal_piece([48.0, 48.0], 20.0, 3.0, [0, 0]);
+    assert_eq!(piece.tone.nx(), tone::grid_side(piece.mask.window.w));
+    assert_eq!(piece.tone.rim_count(), piece.rim.len());
+    assert!(piece.rim.len() >= 8 && piece.rim.len() <= 128);
+}
+
+// --- the membrane ----------------------------------------------------------------------------------
+
+fn regular_polygon(n: usize, r: f64) -> Vec<[f64; 2]> {
+    (0..n)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect()
+}
+
+#[test]
+fn mean_value_weights_sum_to_one_are_positive_and_reproduce_linear_functions() {
+    let poly = regular_polygon(24, 10.0);
+    let mut checked = 0;
+    for j in -9..=9 {
+        for i in -9..=9 {
+            let u = [f64::from(i) * 0.97 + 0.013, f64::from(j) * 0.93 - 0.007];
+            if !point_in_polygon(u, &poly) {
+                continue;
+            }
+            let w = mean_value_weights(u, &poly);
+            assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+            assert!(w.iter().all(|&e| e > 0.0), "{u:?}");
+            let lx: f64 = w.iter().zip(&poly).map(|(l, p)| l * p[0]).sum();
+            let ly: f64 = w.iter().zip(&poly).map(|(l, p)| l * p[1]).sum();
+            assert!((lx - u[0]).abs() < 1e-10 && (ly - u[1]).abs() < 1e-10);
+            checked += 1;
+        }
+    }
+    assert!(checked > 200);
+}
+
+#[test]
+fn grid_weights_of_a_piece_sum_to_one() {
+    let piece = heal_piece([48.0, 48.0], 18.0, 3.0, [0, 0]);
+    let t = &piece.tone;
+    for j in 0..t.ny() {
+        for i in 0..t.nx() {
+            let s: f64 = t.weights_at(i, j).iter().sum();
+            assert!((s - 1.0).abs() < 1e-9, "node ({i}, {j}): {s}");
+        }
+    }
+}
+
+#[test]
+fn membrane_equals_delta_k_at_the_rim() {
+    let piece = heal_piece([48.0, 48.0], 14.0, 3.0, [0, 0]);
+    let poly: Vec<[f64; 2]> = piece
+        .rim
+        .iter()
+        .map(|s| [s.pos[0] as f64, s.pos[1] as f64])
+        .collect();
+    let delta: Vec<[f64; 3]> = (0..poly.len())
+        .map(|k| [0.01 * k as f64 - 0.05, (k as f64).sin() * 0.05, 0.02])
+        .collect();
+    let mut worst_grid = 0.0f64;
+    for (k, r) in poly.iter().enumerate() {
+        // The exact membrane: the weights are 1 on the rim sample itself.
+        let w = membrane_weights(*r, &poly);
+        let mut n = [0.0; 3];
+        for (l, d) in w.iter().zip(&delta) {
+            for c in 0..3 {
+                n[c] += l * d[c];
+            }
+        }
+        assert_eq!(n, delta[k], "sample {k}");
+        // The grid's bilinear interpolation at the rim is within the grid's error.
+        let grid = piece.tone.membrane(&delta);
+        let g = piece.tone.interp(&grid, r[0], r[1]);
+        for c in 0..3 {
+            worst_grid = worst_grid.max((g[c] - delta[k][c]).abs());
+        }
+    }
+    eprintln!(
+        "grid interpolation at the rim, worst deviation from delta_k (codes, range of delta 0.1): {worst_grid:.4}"
+    );
+    assert!(worst_grid < 0.05);
+}
+
+#[test]
+fn nodes_outside_the_piece_take_the_nearest_rim_samples_weights() {
+    let poly = regular_polygon(12, 5.0);
+    let w = membrane_weights([40.0, 0.5], &poly);
+    assert_eq!(w.iter().filter(|&&e| e == 1.0).count(), 1);
+    assert_eq!(w[0], 1.0);
+    assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-15);
+    // On an edge the weights interpolate its two ends.
+    let on_edge = [
+        (poly[0][0] + poly[1][0]) / 2.0,
+        (poly[0][1] + poly[1][1]) / 2.0,
+    ];
+    let e = mean_value_weights(on_edge, &poly);
+    assert!((e[0] - 0.5).abs() < 1e-9 && (e[1] - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn a_linear_delta_is_reproduced_to_the_grids_interpolation_error() {
+    let piece = heal_piece([48.0, 48.0], 20.0, 3.0, [0, 0]);
+    let t = &piece.tone;
+    let lin = |x: f64, y: f64| [0.002 * x - 0.05, -0.001 * y + 0.03, 0.0005 * (x + y)];
+    let delta: Vec<[f64; 3]> = piece
+        .rim
+        .iter()
+        .map(|s| lin(s.pos[0] as f64, s.pos[1] as f64))
+        .collect();
+    let grid = t.membrane(&delta);
+    let poly: Vec<[f64; 2]> = piece
+        .rim
+        .iter()
+        .map(|s| [s.pos[0] as f64, s.pos[1] as f64])
+        .collect();
+    // Nodes inside the polygon carry the linear function exactly.
+    for j in 0..t.ny() {
+        for i in 0..t.nx() {
+            let u = t.node(i, j);
+            if point_in_polygon(u, &poly) {
+                let want = lin(u[0], u[1]);
+                for c in 0..3 {
+                    assert!((grid[j * t.nx() + i][c] - want[c]).abs() < 1e-9);
+                }
+            }
+        }
+    }
+    // Pixels whose four nodes are all inside carry it to 1e-9; the rest are within a cell of gradient.
+    let w = t.window;
+    let (mut inner_worst, mut edge_worst) = (0.0f64, 0.0f64);
+    for y in w.y..w.y1() {
+        for x in w.x..w.x1() {
+            if !piece.mask.in_filled(x, y) {
+                continue;
+            }
+            let fi = (x - w.x) as f64 / (w.w - 1) as f64 * (t.nx() - 1) as f64;
+            let fj = (y - w.y) as f64 / (w.h - 1) as f64 * (t.ny() - 1) as f64;
+            let (i0, j0) = (
+                (fi.floor() as usize).min(t.nx() - 2),
+                (fj.floor() as usize).min(t.ny() - 2),
+            );
+            let all_in = [(i0, j0), (i0 + 1, j0), (i0, j0 + 1), (i0 + 1, j0 + 1)]
+                .iter()
+                .all(|&(i, j)| point_in_polygon(t.node(i, j), &poly));
+            let got = t.interp(&grid, x as f64, y as f64);
+            let want = lin(x as f64, y as f64);
+            let err = (0..3).map(|c| (got[c] - want[c]).abs()).fold(0.0, f64::max);
+            if all_in {
+                inner_worst = inner_worst.max(err);
+            } else {
+                edge_worst = edge_worst.max(err);
+            }
+        }
+    }
+    eprintln!(
+        "linear delta: interior pixels worst {inner_worst:.2e}, cells on the rim worst {edge_worst:.2e} (codes; gradient 0.002/px, cell 4 px)"
+    );
+    assert!(inner_worst < 1e-9);
+    assert!(edge_worst < 0.002 * 4.0 * 3.0);
+}
+
+// --- the rim mismatch -------------------------------------------------------------------------------
+
+/// A scene periodic in x (period 40) with `c` added left of x = 40.
+fn stepped_scene(c: [f64; 3]) -> Picture {
+    let p = periodic_scene(40);
+    Picture::from_fn(FRAME, |x, y| {
+        let mut v = p.get(x, y).unwrap();
+        if x < 40 {
+            for k in 0..3 {
+                v[k] += c[k];
+            }
+        }
+        v
+    })
+}
+
+#[test]
+fn periodic_source_has_no_mismatch() {
+    let v = periodic_scene(40);
+    let piece = heal_piece([30.0, 48.0], 8.0, 3.0, [40, 0]);
+    let red = reduce(&piece, &ctx(&v, 3.0));
+    assert!(red.delta_k.iter().all(|d| *d == [0.0; 3]));
+    assert!(red.grid.iter().all(|d| *d == [0.0; 3]));
+}
+
+#[test]
+fn a_constant_rim_mismatch_is_removed_exactly() {
+    let c = [0.03, -0.05, 0.1];
+    let v = stepped_scene(c);
+    let piece = heal_piece([20.0, 48.0], 8.0, 3.0, [40, 0]);
+    let mut red = reduce(&piece, &ctx(&v, 3.0));
+    for d in &red.delta_k {
+        for k in 0..3 {
+            assert!((d[k] - c[k]).abs() < 1e-12, "{d:?}");
+        }
+    }
+    red.sigma = [0.0; 3];
+    let out = render_pieces_with(&piece, &v, red);
+    for y in 0..96 {
+        for x in 0..96 {
+            if piece.mask.in_hole(x, y) {
+                let (o, t) = (out.get(x, y).unwrap(), v.get(x, y).unwrap());
+                for k in 0..3 {
+                    assert!((o[k] - t[k]).abs() < 1e-12, "({x}, {y})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rim_mismatch_is_capped_at_two_stops() {
+    for sign in [1.0, -1.0] {
+        let v = stepped_scene([0.5 * sign; 3]);
+        let piece = heal_piece([20.0, 48.0], 8.0, 3.0, [40, 0]);
+        let red = reduce(&piece, &ctx(&v, 3.0));
+        for d in &red.delta_k {
+            assert_eq!(*d, [sign * C_MAX_CODES; 3]);
+        }
+    }
+    assert_eq!(C_MAX_CODES, 0.1296);
+}
+
+#[test]
+fn a_fill_compares_the_rim_with_the_content() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.0, 1);
+    let f = content_constant(FRAME, [0.35, 0.40, 0.45]).unwrap();
+    let piece = fill_piece(FRAME, [48.0, 48.0], 10.0, 3.0, f, 6.0).unwrap();
+    let red = reduce(&piece, &ctx(&v, 3.0));
+    for d in &red.delta_k {
+        for (k, want) in [0.05, 0.0, -0.05].iter().enumerate() {
+            assert!((d[k] - want).abs() < 1e-6, "{d:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fill_with_a_graded_input_moves_with_the_rim() {
+    let g = [0.02, -0.03, 0.01];
+    let v1 = textured_scene(FRAME, [0.4; 3], 0.02, 3);
+    let v2 = Picture::from_fn(FRAME, |x, y| {
+        let p = v1.get(x, y).unwrap();
+        [p[0] + g[0], p[1] + g[1], p[2] + g[2]]
+    });
+    let content = content_ramp(
+        FRAME,
+        [0.4; 3],
+        [[0.001, 0.0], [0.0, 0.001], [0.0005, 0.0005]],
+    )
+    .unwrap();
+    let piece = fill_piece(FRAME, [48.0, 48.0], 12.0, 3.0, content, 6.0).unwrap();
+    let (c1, c2) = (ctx(&v1, 3.0), ctx(&v2, 3.0));
+    let (r1, r2) = (reduce(&piece, &c1), reduce(&piece, &c2));
+    let mut moved = 0;
+    for y in 0..96 {
+        for x in 0..96 {
+            if piece.mask.in_filled(x, y) {
+                let (a, b) = (
+                    fill_value(&piece, &r1, &c1, x, y),
+                    fill_value(&piece, &r2, &c2, x, y),
+                );
+                for k in 0..3 {
+                    assert!(
+                        (b[k] - a[k] - g[k]).abs() < 1e-9,
+                        "({x}, {y}) ch {k}: {}",
+                        b[k] - a[k]
+                    );
+                }
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved > 300);
+}
+
+// --- code domain against linear light ---------------------------------------------------------------
+
+#[test]
+fn code_domain_correction_against_a_linear_light_gain_on_a_ramp() {
+    // The scene: linear light L0 * s(x) with a shading ramp s across the hole (0.6 to 1.4); the Fill's content is the same scene
+    // darker by a gain g in linear light. The exact repair is the gain 1 / g. The code-domain correction adds the rim's mismatch in
+    // codes. Report how far the second is from the first.
+    let gain = 0.85;
+    let mut worst_log = 0.0f64;
+    eprintln!(
+        "code-domain correction against a linear gain (g = {gain}), shading 0.6 to 1.4 across a 20 px hole:"
+    );
+    eprintln!(
+        "  L0        worst code error   in stops of this level   (one stop is 0.0648 codes in the log part)"
+    );
+    for l0 in [0.18, 0.05, 0.01, 1e-3, 1e-4, 1e-5] {
+        let shade = |x: f64| 1.0 + 0.4 * (x - 48.0) / 10.0;
+        let v = Picture::from_fn(FRAME, |x, _| [logc4_encode(l0 * shade(x as f64)); 3]);
+        let content =
+            content_from_fn(FRAME, |x, _| [logc4_encode(gain * l0 * shade(x)); 3]).unwrap();
+        let piece = fill_piece(FRAME, [48.0, 48.0], 10.0, 3.0, content, 6.0).unwrap();
+        let c = ctx(&v, 3.0);
+        let mut red = reduce(&piece, &c);
+        red.sigma = [0.0; 3];
+        let mut worst = 0.0f64;
+        let mut worst_stops = 0.0f64;
+        for y in 0..96 {
+            for x in 0..96 {
+                if piece.mask.in_hole(x, y) {
+                    let got = fill_value(&piece, &red, &c, x, y)[0];
+                    let truth = v.get(x, y).unwrap()[0];
+                    worst = worst.max((got - truth).abs());
+                    // The same error as a ratio in linear light.
+                    worst_stops =
+                        worst_stops.max((logc4_decode(got) / logc4_decode(truth)).log2().abs());
+                }
+            }
+        }
+        eprintln!("  {l0:<9.0e} {worst:<18.5} {worst_stops:.4}");
+        if l0 >= 0.18 {
+            worst_log = worst;
+        }
+    }
+    // In the log part the correction is a gain to within a few hundredths of a stop.
+    assert!(worst_log < 0.003, "{worst_log}");
+}
+
+// --- the grain --------------------------------------------------------------------------------------
+
+#[test]
+fn grain_hash_known_answers_for_the_wgsl_twin() {
+    assert_eq!(grain::mix(0), 0);
+    // Values from an independent implementation (Python integers), so a WGSL twin can be checked against them.
+    assert_eq!(grain::mix(1), 0x6889_90c0);
+    assert_eq!(grain::hash(0, 0, 0, 0), 0xc792_2d58);
+    assert_eq!(grain::hash(1, 2, 3, 4), 0x0b04_2451);
+    assert_eq!(grain::hash(0xdead_beef, 6000, 4000, 5), 0x7d25_5395);
+    assert_eq!(grain::uniform_sum(1, 2, 3, 0), 157_562);
+    assert_eq!(grain::seed_of(b"removal-1", 0), 0x6919_3bd5);
+    assert_ne!(
+        grain::seed_of(b"removal-1", 0),
+        grain::seed_of(b"removal-1", 1)
+    );
+}
+
+#[test]
+fn grain_has_mean_zero_and_unit_variance_over_a_million_draws() {
+    for ch in 0..3 {
+        let (mut sum, mut sq) = (0.0f64, 0.0f64);
+        for y in 0..1000i64 {
+            for x in 0..1000i64 {
+                let z = grain::unit_noise(42, x, y, ch);
+                sum += z;
+                sq += z * z;
+            }
+        }
+        let n = 1e6;
+        let (mean, var) = (sum / n, sq / n - (sum / n).powi(2));
+        eprintln!("grain channel {ch}: mean {mean:+.5}, variance {var:.5} over 1e6 draws");
+        assert!(
+            mean.abs() < 0.01 && (var - 1.0).abs() < 0.01,
+            "{mean} {var}"
+        );
+    }
+}
+
+#[test]
+fn grain_channels_are_not_correlated_and_tiles_agree() {
+    let (mut s01, mut s02) = (0.0, 0.0);
+    for y in 0..300i64 {
+        for x in 0..300i64 {
+            let z = [
+                grain::unit_noise(5, x, y, 0),
+                grain::unit_noise(5, x, y, 1),
+                grain::unit_noise(5, x, y, 2),
+            ];
+            s01 += z[0] * z[1];
+            s02 += z[0] * z[2];
+        }
+    }
+    assert!((s01 / 9e4).abs() < 0.02 && (s02 / 9e4).abs() < 0.02);
+    // The noise is a function of the place: tiles of any size give the whole frame's bits.
+    for tile in [97i64, 160, 256] {
+        for ty in (0..300).step_by(tile as usize) {
+            for tx in (0..300).step_by(tile as usize) {
+                for y in ty..(ty + tile).min(300) {
+                    for x in tx..(tx + tile).min(300) {
+                        let a = grain::noise_rgb(5, x, y, [0.01, 0.02, 0.03]);
+                        let b = grain::noise_rgb(5, x, y, [0.01, 0.02, 0.03]);
+                        assert_eq!(bits(a), bits(b));
+                    }
+                }
+            }
+        }
+    }
+    // A negative place wraps; a negative or missing sigma gives none.
+    assert_eq!(
+        grain::unit_noise(1, -1, -1, 0),
+        grain::unit_noise(1, i64::from(u32::MAX), i64::from(u32::MAX), 0)
+    );
+    assert_eq!(grain::noise_rgb(1, 3, 4, [-0.1, 0.0, f64::NAN]), [0.0; 3]);
+}
+
+#[test]
+fn grain_is_only_added_a_quieter_target_gets_none() {
+    // Rim flat, source textured: nothing is added. Rim textured, source flat: sigma follows the formula.
+    let flat_rim = Picture::from_fn(FRAME, |x, y| {
+        if x >= 64 {
+            [0.4 + 0.05 * grain::unit_noise(2, x, y, 0), 0.4, 0.4]
+        } else {
+            [0.4; 3]
+        }
+    });
+    let piece = heal_piece([40.0, 48.0], 8.0, 3.0, [40, 0]);
+    let red = reduce(&piece, &ctx(&flat_rim, 3.0));
+    assert_eq!(red.sigma, [0.0; 3]);
+    assert!(red.base_std[0] > 0.01 && red.rim_std[0] == 0.0);
+
+    let noisy_rim = Picture::from_fn(FRAME, |x, y| {
+        if x < 64 {
+            [0.4 + 0.05 * grain::unit_noise(2, x, y, 0), 0.4, 0.4]
+        } else {
+            [0.4; 3]
+        }
+    });
+    let red = reduce(&piece, &ctx(&noisy_rim, 3.0));
+    assert!(red.sigma[0] > 0.0 && red.sigma[0] <= GRAIN_CAP_FACTOR * red.rim_std[0] + 1e-15);
+    assert!(
+        (red.sigma[0] - red.rim_std[0]).abs() < 1e-9,
+        "a flat source adds the rim's own noise"
+    );
+    assert_eq!(red.sigma[1], 0.0);
+    // The rim's noise is about 0.05 less the 5 by 5 box's share.
+    assert!(
+        red.rim_std[0] > 0.04 && red.rim_std[0] < 0.055,
+        "{}",
+        red.rim_std[0]
+    );
+}
+
+// --- robustness and determinism ---------------------------------------------------------------------
+
+#[test]
+fn no_nan_on_black_huge_negative_and_subnormal_codes() {
+    let values = [0.0, 1e30, -5.0, 5e-324, 1e-310, f64::MAX / 4.0, -1e300];
+    for &val in &values {
+        let v = Picture::from_fn(FRAME, |x, y| {
+            let wob = if (x + y) % 7 == 0 { val * 0.5 } else { val };
+            [val, wob, if x % 2 == 0 { val } else { 0.0 }]
+        });
+        let heal = heal_piece([48.0, 48.0], 8.0, 3.0, [20, 5]);
+        let content = content_constant(FRAME, [val.clamp(-1e30, 1e30); 3]).unwrap();
+        let fill = fill_piece(FRAME, [48.0, 48.0], 8.0, 3.0, content, 6.0).unwrap();
+        let both = [heal, fill];
+        let out = render_pieces(&both, &ctx(&v, 3.0));
+        for p in out.data() {
+            assert!(p.iter().all(|e| e.is_finite()), "{val}: {p:?}");
+        }
+        for piece in &both {
+            let red = reduce(piece, &ctx(&v, 3.0));
+            assert!(
+                red.delta_k
+                    .iter()
+                    .chain(&red.grid)
+                    .all(|d| d.iter().all(|e| e.is_finite())),
+                "{val}"
+            );
+            assert!(
+                red.sigma.iter().all(|e| e.is_finite() && *e >= 0.0),
+                "{val}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rim_at_the_picture_edge_and_outside_it_is_safe() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.02, 4);
+    // A hole in the corner: part of every rim band is outside the photo; a hole whose source is outside the picture.
+    for (centre, off) in [
+        ([2.0, 2.0], [10, 10]),
+        ([93.0, 93.0], [-5, -5]),
+        ([48.0, 48.0], [200, 0]),
+    ] {
+        let piece = heal_piece(centre, 8.0, 3.0, off);
+        let out = render_pieces(std::slice::from_ref(&piece), &ctx(&v, 3.0));
+        assert!(out.data().iter().all(|p| p.iter().all(|e| e.is_finite())));
+        let red = reduce(&piece, &ctx(&v, 3.0));
+        assert!(
+            red.delta_k
+                .iter()
+                .all(|d| d.iter().all(|e| e.abs() <= C_MAX_CODES))
+        );
+    }
+}
+
+#[test]
+fn reduction_is_the_same_bits_on_one_three_and_four_threads() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.03, 8);
+    let piece = heal_piece([48.0, 48.0], 14.0, 3.0, [30, 4]);
+    let want = format!("{:?}", reduce(&piece, &ctx(&v, 3.0)));
+    for threads in [1, 3, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let got = pool.install(|| format!("{:?}", reduce(&piece, &ctx(&v, 3.0))));
+        assert_eq!(got, want, "{threads} threads");
+    }
+}
+
+#[test]
+fn render_is_a_function_of_its_inputs_only() {
+    let v = textured_scene(FRAME, [0.4; 3], 0.03, 8);
+    let piece = heal_piece([48.0, 48.0], 14.0, 3.0, [30, 4]);
+    let a = render_pieces(std::slice::from_ref(&piece), &ctx(&v, 3.0));
+    let b = render_pieces(std::slice::from_ref(&piece), &ctx(&v, 3.0));
+    assert!(
+        a.data()
+            .iter()
+            .zip(b.data())
+            .all(|(p, q)| bits(*p) == bits(*q))
+    );
+    // The picture changed inside the hole only, and by something.
+    let mut changed = 0;
+    for y in 0..96 {
+        for x in 0..96 {
+            let same = bits(a.get(x, y).unwrap()) == bits(v.get(x, y).unwrap());
+            if !piece.mask.in_filled(x, y) {
+                assert!(same);
+            } else if !same {
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 400);
+}

@@ -44,6 +44,7 @@ pub mod relight_face;
 pub mod relight_occlusion;
 pub mod relight_scene;
 pub mod relight_surface;
+pub mod removal;
 pub mod schedule;
 pub mod sensor_map;
 pub mod spectral;
