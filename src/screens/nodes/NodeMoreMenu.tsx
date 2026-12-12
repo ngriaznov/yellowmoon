@@ -57,13 +57,13 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
   const glyph = isGlyphItem(item);
   // A corrector, a Film node or one of the four kinds of `docs/25`: they are renamed and deleted; only correctors have Move and a key.
   const container = item?.kind === "agent_grade";
-  const corrector = isCardItem(item) || glyph || container;
+  const corrector = isCardItem(item) || glyph || container || item?.kind === "removal";
   const off = readOnly ? { disabled: true, "aria-description": GRADING_TEXT } : {};
   const reorder = reorderAvailability(settings, node);
   // A Splitter has three picture outputs and links each by its name; every other node has one.
   const outputs = item?.kind === "splitter" ? CHANNEL_PORTS : (["picture"] as const);
   const pictureTo = (port: NodeRef["port"]): NodeRef[] => linkTargets(settings, { node, port });
-  const keyTo = isCardItem(item) ? linkTargets(settings, { node, port: "key" }) : [];
+  const keyTo = isCardItem(item) || item?.kind === "removal" ? linkTargets(settings, { node, port: "key" }) : [];
   const links = linksOf(settings, node);
   const name = (ref: NodeRef, side: "in" | "out"): string => endName(settings, ref, side, states);
   const describe = (link: NodeLink): string =>
@@ -153,7 +153,7 @@ export function NodeMoreMenu({ settings, node, onRename, onMoveEarlier, onMoveLa
             )}
           </Fragment>
         ))}
-        {isCardItem(item)
+        {isCardItem(item) || item?.kind === "removal"
           ? submenu(
               "Link key to",
               keyTo.map((to) => (

@@ -9,6 +9,7 @@
 //! threaded) and, for the shapes the spec names, at any analysis resolution.
 
 pub mod analysis;
+pub mod heal;
 pub mod holes;
 
 /// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a

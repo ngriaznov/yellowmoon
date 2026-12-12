@@ -13,7 +13,12 @@ export interface YellowmoonHooks {
   mockApi: MockApi;
   updater: Updater;
   /** The page's store, set once the app is up: the tests drive state the mock has no road for (a grade run, `docs/35`). */
-  store?: { setGradeRun(photo: number, node: number, run: GradeRun | null): void };
+  store?: {
+    setGradeRun(photo: number, node: number, run: GradeRun | null): void;
+    /** What the core chose as each Heal's source, and the outline of an Object removal's hole (`docs/37` §15): the mock has no worker to say them. */
+    setRemovalSources(photo: number, node: number, sources: Record<number, readonly [number, number]> | null): void;
+    setRemovalHoles(photo: number, node: number, holes: Record<number, ReadonlyArray<ReadonlyArray<readonly [number, number]>>> | null): void;
+  };
 }
 
 declare global {

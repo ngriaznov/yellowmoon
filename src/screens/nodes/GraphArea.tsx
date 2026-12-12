@@ -76,7 +76,7 @@ function deleteReason(id: NodeId, link: boolean): string | null {
 export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, expanded, onToggleExpanded, dimmed, chooser, maskOn = false, onToggleMask, hidden = false, scope = null, onLeave, runOf, readOnly = false, onOpen, agentAvailable = false, surfaceModelMissing = false, ...switcher }: GraphAreaProps) {
   const node = settings ? nodeOf(settings, selected) : undefined;
   const count = settings ? numberedOf(settings).length : 0;
-  const isCard = isCardItem(node);
+  const isCard = isCardItem(node) || node?.kind === "removal";
   // A Splitter and a Combiner have no Bypass and no mask; a Parallel and a Layer have Bypass and no mask (`docs/25` §5.5).
   const noBypassKind = node?.kind === "splitter" || node?.kind === "combiner";
   const bypassOff = (!isCard && node?.kind !== "agent_grade" && !(isGlyphItem(node) && !noBypassKind)) || readOnly;
@@ -94,6 +94,7 @@ export function GraphArea({ settings, photoKey, selected, graph, thumbnailOf, ex
           onAddColorUniform={settings ? graph.addColorUniform : undefined}
           onAddBlur={settings ? graph.addBlur : undefined}
           onAddRelight={settings ? graph.addRelight : undefined}
+          onAddRemoval={settings ? graph.addRemoval : undefined}
           onAddAgentGrade={settings ? graph.addAgentGrade : undefined}
           agentAvailable={agentAvailable}
           surfaceModelMissing={surfaceModelMissing}

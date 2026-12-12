@@ -302,7 +302,7 @@ impl Hole {
 
 /// The squared Euclidean distance from every pixel of a `w x h` grid to the nearest pixel with `feature` set
 /// ([`NONE_SQ`] or more where there is none). Exact: integers in `f64`.
-fn nearest_sq(feature: &[bool], w: usize, h: usize) -> Vec<f64> {
+pub(crate) fn nearest_sq(feature: &[bool], w: usize, h: usize) -> Vec<f64> {
     debug_assert_eq!(feature.len(), w * h);
     let mut d: Vec<f64> = feature
         .iter()
@@ -373,7 +373,7 @@ pub(crate) fn dilate(mask: &[bool], w: usize, h: usize, r: f64) -> Vec<bool> {
 
 /// `mask` eroded by `r >= 0` pixels: the set pixels with no unset pixel centre within `r`. The grid's own edge is
 /// not an unset pixel (the caller keeps a margin of unset pixels where the grid does not reach the photo's edge).
-fn erode(mask: &[bool], w: usize, h: usize, r: f64) -> Vec<bool> {
+pub(crate) fn erode(mask: &[bool], w: usize, h: usize, r: f64) -> Vec<bool> {
     if r <= 0.0 {
         return mask.to_vec();
     }

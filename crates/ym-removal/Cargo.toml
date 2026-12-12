@@ -13,3 +13,5 @@ publish = false
 # The Brush stroke maths (shape, radius, hardness, rasterisation) and the resample of a mask.
 ym-color.workspace = true
 thiserror.workspace = true
+# The search scores every offset on its own, so the answer is the same on any number of threads.
+rayon.workspace = true

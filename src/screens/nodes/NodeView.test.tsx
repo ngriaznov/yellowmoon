@@ -291,7 +291,7 @@ describe("the Add node menu", () => {
     const menu = await screen.findByRole("menu", { name: "Add node" });
     expect(menu).toHaveAttribute("data-side", "top");
     const items = within(menu).getAllByRole("menuitem");
-    expect(items.map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Relight", "Reference Grade", "Parallel", "Layer", "Splitter and combiner"]);
+    expect(items.map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Relight", "Object Removal", "Reference Grade", "Parallel", "Layer", "Splitter and combiner"]);
     expect(within(items[0]!).getByText("Grades all or part of the photo.")).toBeInTheDocument();
     expect(within(items[1]!).getByText("Models a colour negative, a print and a scan.")).toBeInTheDocument();
     expect(items[1]).not.toHaveAttribute("aria-disabled");
@@ -300,12 +300,13 @@ describe("the Add node menu", () => {
     expect(within(items[3]!).getByText("Pulls colours toward one colour.")).toBeInTheDocument();
     expect(within(items[4]!).getByText("Soft, lens, motion or zoom blur.")).toBeInTheDocument();
     expect(within(items[5]!).getByText("Directional, point, spot or fill light.")).toBeInTheDocument();
-    expect(within(items[6]!).getByText("Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.")).toBeInTheDocument();
-    expect(within(items[7]!).getByText("Grade branches side by side.")).toBeInTheDocument();
-    expect(within(items[8]!).getByText("Blend one branch over another.")).toBeInTheDocument();
-    expect(within(items[9]!).getByText("Split a picture, then join it again.")).toBeInTheDocument();
+    expect(within(items[6]!).getByText("Remove dust, marks and objects.")).toBeInTheDocument();
+    expect(within(items[7]!).getByText("Needs Claude Code or Antigravity. Choose one in Preferences › Auto grading.")).toBeInTheDocument();
+    expect(within(items[8]!).getByText("Grade branches side by side.")).toBeInTheDocument();
+    expect(within(items[9]!).getByText("Blend one branch over another.")).toBeInTheDocument();
+    expect(within(items[10]!).getByText("Split a picture, then join it again.")).toBeInTheDocument();
     for (const item of items) {
-      if (item === items[6]) continue; // Reference Grade is off without a provider.
+      if (item === items[7]) continue; // Reference Grade is off without a provider.
       expect(item).not.toHaveAttribute("aria-disabled");
       expect(within(item).queryByText("Later")).toBeNull();
     }

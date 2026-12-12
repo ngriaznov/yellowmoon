@@ -16,7 +16,7 @@ describe("the Colour Uniform item of Add node (docs/32 section 4)", () => {
     const { user, menu } = await open(63, add);
     const item = within(menu).getByRole("menuitem", { name: /^Colour Uniform/ });
     expect(item).not.toHaveAttribute("aria-disabled", "true");
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Relight", "Reference Grade", "Parallel", "Layer", "Splitter and combiner"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.querySelector(".ym-menu-line__name")?.textContent)).toEqual(["Corrector", "Film", "Face Refinement", "Colour Uniform", "Blur", "Relight", "Object Removal", "Reference Grade", "Parallel", "Layer", "Splitter and combiner"]);
     const rule = menu.querySelector('[role="separator"]')!;
     expect(rule.previousElementSibling?.textContent).toMatch(/^Reference Grade/);
     await user.click(item);
@@ -100,5 +100,31 @@ describe("the Relight item of Add node (docs/36 section 2)", () => {
     expect(item).toHaveAttribute("aria-disabled", "true");
     expect(item).toHaveTextContent(RELIGHT_NO_MODEL);
     expect(RELIGHT_NO_MODEL).toBe("Relight needs the surface model. Reinstall the app.");
+  });
+});
+
+describe("the Object Removal item of Add node (docs/37 section 5)", () => {
+  async function openRemoval(count: number, props: { onAddRemoval?: () => void; inside?: boolean } = {}) {
+    const user = userEvent.setup();
+    render(<AddNodeMenu count={count} onAddCorrector={() => undefined} {...props} />);
+    await user.click(screen.getByRole("button", { name: "Add node" }));
+    return { user, menu: await screen.findByRole("menu", { name: "Add node" }) };
+  }
+
+  it("comes after Relight, says its line and that the node goes right after Main, and adds one node", async () => {
+    const add = vi.fn();
+    const { user, menu } = await openRemoval(2, { onAddRemoval: add });
+    const item = within(menu).getByRole("menuitem", { name: /^Object Removal/ });
+    expect(item).toHaveTextContent("Remove dust, marks and objects.");
+    expect(item.previousElementSibling?.textContent).toMatch(/^Relight/);
+    expect(item).toHaveAttribute("aria-description", "The node goes right after Main, whatever is selected.");
+    await user.click(item);
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it("is off at 64 nodes with the sentence, and is not offered inside a Reference Grade", async () => {
+    const { menu } = await openRemoval(64, { onAddRemoval: () => undefined });
+    expect(within(menu).getByRole("menuitem", { name: /^Object Removal/ })).toHaveAttribute("aria-disabled", "true");
+    expect(within(menu).getByRole("menuitem", { name: /^Object Removal/ })).toHaveAttribute("aria-description", "A photo can have up to 64 nodes.");
   });
 });

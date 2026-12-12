@@ -12,6 +12,7 @@ import { countText } from "../../state/scope";
 import { isCardItem, nodeOf } from "../../state/settingsGraph";
 import type { CardItem } from "../../state/settingsGraph";
 import { BlurGlyph } from "./BlurGlyph";
+import { RemovalGlyph } from "./RemovalGlyph";
 import { Port } from "./Port";
 import { useGraphUi } from "./graphUi";
 
@@ -81,7 +82,7 @@ function SlashGlyph() {
 }
 
 /** A glyph of the footer with the tooltip that names it. */
-function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "relight" | "reference" | "stack"; className?: string; children: React.ReactNode }) {
+function Tip({ text, glyph, className, children }: { text: string; glyph: "ai" | "mask" | "bypass" | "face" | "uniform" | "blur" | "relight" | "removal" | "reference" | "stack"; className?: string; children: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -163,7 +164,9 @@ export function NodeCard({ data }: NodeProps) {
   const id = (data as { id: NodeId }).id;
   const item = nodeOf(ui.settings, id);
   const container = item?.kind === "agent_grade" ? item : undefined;
-  if (!isCardItem(item) && !container) return null;
+  // An Object Removal node has a card, a number and a thumbnail and no masks (`docs/37` §5).
+  const removal = item?.kind === "removal" ? item : undefined;
+  if (!isCardItem(item) && !container && !removal) return null;
   const node = (container ?? item) as NonNullable<typeof item> & { name: string; bypass: boolean; note?: string };
   const state = ui.states.get(node.id as number);
   const dead = state?.live === false;
@@ -243,6 +246,11 @@ export function NodeCard({ data }: NodeProps) {
                 {node.kind === "relight" ? (
                   <Tip text="Relight" glyph="relight" className="ym-gnode__face">
                     <SunIcon aria-hidden="true" width={13} height={13} />
+                  </Tip>
+                ) : null}
+                {node.kind === "removal" ? (
+                  <Tip text="Object Removal" glyph="removal" className="ym-gnode__face">
+                    <RemovalGlyph />
                   </Tip>
                 ) : null}
                 {glyphs.ai ? (

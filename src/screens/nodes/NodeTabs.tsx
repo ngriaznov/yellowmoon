@@ -29,6 +29,7 @@ import { FilmCard, GrainTab, HalationTab, PrintTab } from "./FilmTabs";
 import { MaskTab } from "./MaskTab";
 import { BlurTab } from "./BlurTab";
 import { RelightTab } from "./RelightTab";
+import { RemovalTab } from "./RemovalTab";
 import { UniformTab } from "./UniformTab";
 import { ChannelsTab, LayerBlendTab, ParallelInputsTab } from "./MixerTabs";
 import type { NodeGraphActions } from "./useNodeGraph";
@@ -290,6 +291,10 @@ export function NodeTab({ store, photo, rs, node, tab, pickingWhite, onPickWhite
       default:
         return <RelightTab store={store} rs={rs} node={node} item={item} pickingLight={pickingLight} onPickLight={onPickLight} />;
     }
+  }
+  if (item?.kind === "removal" && typeof node === "number") {
+    // An Object Removal node has one tab and no trims, grade or masks (`docs/37` §5).
+    return <RemovalTab store={store} rs={rs} node={node} item={item} />;
   }
   if (item?.kind === "blur") {
     return tab === "mask" || typeof node !== "number" ? (

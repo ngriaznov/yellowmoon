@@ -1,0 +1,272 @@
+/**
+ * The Object Removal node's panel (`docs/37` §2, §6.2; OR-16): the Tools card, the Removals list (select, eye, delete, add, undo), Method, Source and Refresh, Grow and Edge,
+ * the head's lines and the states' sentences. The screen runs on the mock, as in a browser.
+ */
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NodeLink, Removal, SettingsPatch } from "../../api/types";
+import { newRemovalRow, REMOVAL_TEXT } from "../../state/removalUi";
+import type { RemovalPhase } from "../../state/removalUi";
+import { nodeOf } from "../../state/settingsGraph";
+import type { RemovalItem } from "../../state/settingsGraph";
+import { openPhotos, openTab, renderApp, tools } from "../../test/harness";
+import type { Harness, UpdateSpy } from "../../test/harness";
+
+let h: Harness | undefined;
+let windowHeight = window.innerHeight;
+beforeEach(() => {
+  windowHeight = window.innerHeight;
+  Object.defineProperty(window, "innerHeight", { value: 900, configurable: true, writable: true });
+});
+afterEach(() => {
+  h?.unmount();
+  h = undefined;
+  Object.defineProperty(window, "innerHeight", { value: windowHeight, configurable: true, writable: true });
+});
+
+const picture = (from: number | "input", to: number | "output"): NodeLink => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
+const spot = (id: number, extra: Partial<Removal> = {}, radius = 0.004): Removal => ({ ...newRemovalRow({ kind: "spot", center: [0.3, 0.2], radius, grow: 0 }, id), ...extra });
+const brush = (id: number): Removal => newRemovalRow({ kind: "brush", strokes: [{ size: 0.008, hardness: 0.5, erase: false, points: [[0.1, 0.1], [0.4, 0.2]] }], grow: 0, refine: 0 }, id);
+const object = (id: number): Removal => newRemovalRow({ kind: "object", points: [], box: null, grow: 0.2, refine: 0.5 }, id);
+
+/** Main, then an Object Removal node (2), then the Output. */
+const WITH_REMOVAL = (removals: Removal[], more: Record<string, unknown> = {}): SettingsPatch => ({
+  nodes: { "2": { kind: "removal", name: "Object Removal", pos: [1, 0], removals: { set: removals }, ...more } },
+  links: [picture("input", 1), picture(1, 2), picture(2, "output")],
+});
+
+async function setup(settings: SettingsPatch = WITH_REMOVAL([spot(1), brush(2), spot(3, {}, 0.05)])): Promise<UpdateSpy> {
+  h = renderApp({ current: 3, picked: [2, 3, 4], initialSettings: { DSC04204: settings } });
+  await openPhotos(h);
+  await openTab(h, "Light");
+  await h.user.keyboard("n");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Nodes" })).toHaveAttribute("aria-pressed", "true"));
+  fireEvent.click(screen.getByRole("button", { name: /^Node 2, Object Removal/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Node 2, Object Removal/ })).toHaveAttribute("aria-pressed", "true"));
+  return vi.spyOn(h.api, "updateSettings");
+}
+
+const patches = (spy: UpdateSpy): SettingsPatch[] => spy.mock.calls.map((c) => c[1] as SettingsPatch);
+const node = (): RemovalItem => nodeOf(h!.store.currentSettings()!.settings, 2) as RemovalItem;
+const card = (name: string): HTMLElement => within(tools()).getByRole("region", { name });
+const rows = (): HTMLElement[] => within(card("Removals")).getAllByRole("listitem");
+const row = (id: number): HTMLElement => rows().find((r) => r.dataset.id === String(id))!;
+const photoId = (): number => h!.store.currentSettings()!.photo_id;
+const phases = (list: Record<number, RemovalPhase>): void => act(() => h!.store.setRemovalPhases(photoId(), 2, list));
+const head = (): string => tools().querySelector(".ym-nodehead")?.textContent ?? "";
+
+describe("the Removal tab", () => {
+  it("has the four cards, the Spot tool ready and its line", async () => {
+    await setup();
+    expect(within(tools()).getByRole("tab", { name: "Removal" })).toBeInTheDocument();
+    for (const name of ["Tools", "Removals", "Selected removal", "View"]) expect(card(name)).toBeInTheDocument();
+    const toolsCard = card("Tools");
+    expect(within(toolsCard).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Click object", "Brush", "Spot"]);
+    expect(within(toolsCard).getByRole("radio", { name: "Spot" })).toHaveAttribute("aria-checked", "true");
+    expect(within(toolsCard).getByText(REMOVAL_TEXT.toolLine.spot)).toBeInTheDocument();
+    expect(head()).toContain("3 removals");
+  });
+
+  it("says what to do on an empty list, and shows the Tools card's options per tool", async () => {
+    await setup(WITH_REMOVAL([]));
+    expect(head()).toContain("No removals");
+    expect(within(card("Removals")).getByText(REMOVAL_TEXT.emptyList)).toBeInTheDocument();
+    expect(within(card("Tools")).getByText("Click an object, paint over it, or place a spot.")).toBeInTheDocument();
+    expect(within(tools()).queryByRole("region", { name: "Selected removal" })).toBeNull();
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Click object" }));
+    expect(h!.store.getState().removalTool).toBe("object");
+    expect(within(card("Tools")).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Click object", "Brush", "Spot", "Add point", "Remove point", "Box"]);
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Brush" }));
+    expect(within(card("Tools")).getByRole("textbox", { name: "Size value" })).toHaveValue("17");
+    expect(within(card("Tools")).getByRole("textbox", { name: "Hardness value" })).toHaveValue("50");
+  });
+});
+
+describe("the Removals list", () => {
+  it("lists a row per removal with its name and the method it resolved to, and selects the last", async () => {
+    await setup();
+    expect(rows().map((r) => r.querySelector(".ym-mask-row__name")?.textContent)).toEqual(["Removal 1", "Removal 2", "Removal 3"]);
+    expect(rows().map((r) => r.querySelector(".ym-mask-row__sub")?.textContent)).toEqual(["Heal", "Heal", "Fill"]);
+    expect(row(3)).toHaveAttribute("data-selected");
+  });
+
+  it("selects a row by a click: window state, no patch", async () => {
+    const spy = await setup();
+    await h!.user.click(within(row(1)).getByRole("button", { name: /^Removal 1/ }));
+    expect(row(1)).toHaveAttribute("data-selected");
+    expect(row(3)).not.toHaveAttribute("data-selected");
+    expect(h!.store.getState().removalSelected[2]).toBe(1);
+    expect(patches(spy)).toHaveLength(0);
+  });
+
+  it("the eye turns one removal off as one patch, and one undo turns it on", async () => {
+    const spy = await setup();
+    await h!.user.click(within(row(2)).getByRole("button", { name: REMOVAL_TEXT.eyeOn }));
+    await waitFor(() => expect(node().removals[1]!.enabled).toBe(false));
+    expect(patches(spy)).toHaveLength(1);
+    expect(patches(spy)[0]!.nodes!["2"]).toEqual({ removals: { change: [{ id: 2, enabled: false }] } });
+    expect(within(row(2)).getByRole("button", { name: REMOVAL_TEXT.eyeOff })).toBeInTheDocument();
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().removals[1]!.enabled).toBe(true));
+  });
+
+  it("delete takes the removal out as one patch, selects the one before, and one undo brings it back", async () => {
+    const spy = await setup();
+    await h!.user.click(within(row(3)).getByRole("button", { name: /^Delete this removal/ }));
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1, 2]));
+    expect(patches(spy)).toHaveLength(1);
+    expect(patches(spy)[0]!.nodes!["2"]).toEqual({ removals: { remove: [3] } });
+    expect(row(2)).toHaveAttribute("data-selected");
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1, 2, 3]));
+  });
+
+  it("Delete on the list takes the selected removal out", async () => {
+    await setup();
+    await h!.user.click(within(row(1)).getByRole("button", { name: /^Removal 1/ }));
+    await h!.user.keyboard("{Delete}");
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([2, 3]));
+  });
+
+  it("adds a removal as one patch with the next free id, selects it, and one undo takes it out", async () => {
+    const spy = await setup();
+    let id: number | null = null;
+    await act(async () => {
+      id = await h!.store.addRemoval(photoId(), 2, { kind: "spot", center: [0.6, 0.6], radius: 0.004, grow: 0 });
+    });
+    expect(id).toBe(4);
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1, 2, 3, 4]));
+    expect(patches(spy)).toHaveLength(1);
+    expect(h!.store.getState().removalSelected[2]).toBe(4);
+    expect(head()).toContain("4 removals");
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1, 2, 3]));
+  });
+
+  it("says Click the object on this photo for an Object removal with nothing marked", async () => {
+    await setup(WITH_REMOVAL([object(1)]));
+    expect(row(1).querySelector(".ym-mask-row__sub")?.textContent).toBe("Click the object on this photo.");
+  });
+});
+
+describe("the Selected removal card", () => {
+  it("Method writes one change, and the line under it follows", async () => {
+    const spy = await setup(WITH_REMOVAL([spot(1)]));
+    const selected = (): HTMLElement => card("Selected removal");
+    expect(within(selected()).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(within(selected()).getByText("Auto: healing")).toBeInTheDocument();
+    await h!.user.click(within(selected()).getByRole("radio", { name: "Fill" }));
+    await waitFor(() => expect(node().removals[0]!.method).toBe("fill"));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, method: "fill" }] } });
+    expect(within(selected()).getByText(REMOVAL_TEXT.filledFrom)).toBeInTheDocument();
+    expect(within(selected()).queryByRole("button", { name: "Refresh" })).toBeNull();
+    await h!.user.click(within(selected()).getByRole("radio", { name: "Heal" }));
+    await waitFor(() => expect(node().removals[0]!.method).toBe("heal"));
+    expect(within(selected()).getByText(REMOVAL_TEXT.healLine)).toBeInTheDocument();
+  });
+
+  it("Refresh takes the next source, wrapping after 8, and Reset source goes back to automatic", async () => {
+    const spy = await setup(WITH_REMOVAL([spot(1)]));
+    const selected = (): HTMLElement => card("Selected removal");
+    expect(within(selected()).getByText("Automatic")).toBeInTheDocument();
+    expect(within(selected()).getByRole("button", { name: REMOVAL_TEXT.resetSource })).toBeDisabled();
+    await h!.user.click(within(selected()).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(node().removals[0]!.variant).toBe(1));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, source: { mode: "auto" }, variant: 1 }] } });
+    expect(within(selected()).getByText(/^Source 2 of 8\./)).toBeInTheDocument();
+    await h!.user.click(within(selected()).getByRole("button", { name: REMOVAL_TEXT.resetSource }));
+    await waitFor(() => expect(node().removals[0]!.variant).toBe(0));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, source: { mode: "auto" }, variant: 0 }] } });
+  });
+
+  it("Refresh wraps at 8, and a source set by hand says so, with Reset source on", async () => {
+    await setup(WITH_REMOVAL([spot(1, { variant: 7 })]));
+    const selected = (): HTMLElement => card("Selected removal");
+    await h!.user.click(within(selected()).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(node().removals[0]!.variant).toBe(0));
+    h!.unmount();
+    await setup(WITH_REMOVAL([spot(1, { source: { mode: "offset", offset: [0.1, -0.02] } })]));
+    expect(within(selected()).getByText("By hand")).toBeInTheDocument();
+    expect(within(selected()).getByRole("button", { name: REMOVAL_TEXT.resetSource })).toBeEnabled();
+    await h!.user.click(within(selected()).getByRole("button", { name: REMOVAL_TEXT.resetSource }));
+    await waitFor(() => expect(node().removals[0]!.source).toEqual({ mode: "auto" }));
+  });
+
+  it("Grow and Edge write one change each, a typed value", async () => {
+    const spy = await setup(WITH_REMOVAL([spot(1)]));
+    const type = async (label: string, text: string): Promise<void> => {
+      const box = within(card("Selected removal")).getByRole("textbox", { name: `${label} value` });
+      await h!.user.click(box);
+      await h!.user.clear(box);
+      await h!.user.type(box, `${text}{Enter}`);
+    };
+    await type("Grow", "20");
+    await waitFor(() => expect(node().removals[0]!.select).toMatchObject({ kind: "spot", grow: 0.2 }));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, select: { kind: "spot", center: [0.3, 0.2], radius: 0.004, grow: 0.2 } }] } });
+    await type("Edge", "60");
+    await waitFor(() => expect(node().removals[0]!.edge).toBe(60));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, edge: 60 }] } });
+  });
+
+  it("an Object removal starts at Grow +20 and Edge 30", async () => {
+    await setup(WITH_REMOVAL([newRemovalRow({ kind: "object", points: [[0.5, 0.5, true]], box: null, grow: 0.2, refine: 0.5 }, 1)]));
+    expect(within(card("Selected removal")).getByRole("textbox", { name: "Grow value" })).toHaveValue("+20");
+    expect(within(card("Selected removal")).getByRole("textbox", { name: "Edge value" })).toHaveValue("30");
+  });
+});
+
+describe("the states", () => {
+  it("the head says Finding… (n of m) while removals are being found, and the row says so", async () => {
+    await setup(WITH_REMOVAL([spot(1), spot(2), spot(3), spot(4), spot(5)]));
+    phases({ 3: { phase: "finding" }, 4: { phase: "finding" }, 5: { phase: "finding" } });
+    await waitFor(() => expect(head()).toContain("Finding… (2 of 5)"));
+    expect(row(3).querySelector(".ym-mask-row__sub")?.textContent).toBe("Heal · Finding…");
+    phases({});
+    await waitFor(() => expect(head()).toContain("5 removals"));
+  });
+
+  it("a removal that can't be made says why in the Selected removal card, and the head says Can't be made", async () => {
+    await setup(WITH_REMOVAL([spot(1), spot(2)]));
+    phases({ 2: { phase: "failed", reason: "no_source" } });
+    await waitFor(() => expect(head()).toContain("Can't be made"));
+    expect(row(2).querySelector(".ym-mask-row__sub")?.textContent).toBe("Heal · Can't be made");
+    expect(within(card("Selected removal")).getByRole("alert")).toHaveTextContent("Nothing to copy from here. Mark a smaller area, or check that there is similar texture nearby.");
+    phases({ 2: { phase: "failed", reason: "too_big" } });
+    expect(within(card("Selected removal")).getByRole("alert")).toHaveTextContent("This area is too big to remove. Mark a smaller part, or remove it in pieces.");
+    phases({ 2: { phase: "failed", reason: "nothing_found" } });
+    expect(within(card("Selected removal")).getByRole("alert")).toHaveTextContent("Nothing found there. Click another part of the object, or draw a box.");
+  });
+
+  it("a skin removal says it copies from skin only, and a small face says so", async () => {
+    await setup(WITH_REMOVAL([spot(1)]));
+    phases({ 1: { phase: "ready", skin: "skin" } });
+    expect(within(card("Selected removal")).getByText(REMOVAL_TEXT.skinOnly)).toBeInTheDocument();
+    phases({ 1: { phase: "ready", skin: "small_face" } });
+    expect(within(card("Selected removal")).getByText(REMOVAL_TEXT.smallFace)).toBeInTheDocument();
+  });
+
+  it("the head says Bypassed, and Reset takes every removal out as one undo step", async () => {
+    const spy = await setup(WITH_REMOVAL([spot(1), spot(2)], { bypass: true }));
+    expect(head()).toContain("Bypassed");
+    spy.mockClear();
+    await h!.user.click(within(tools()).getByRole("button", { name: "Reset this node" }));
+    await waitFor(() => expect(node().removals).toEqual([]));
+    expect(patches(spy)).toHaveLength(1);
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().removals).toHaveLength(2));
+  });
+});
+
+describe("Show spots", () => {
+  it("is a switch and a Threshold of 50 in the View card, window state with no patch", async () => {
+    const spy = await setup();
+    const view = card("View");
+    const toggle = within(view).getByRole("button", { name: "Show spots" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(within(view).getByRole("textbox", { name: "Threshold value" })).toHaveValue("50");
+    await h!.user.click(toggle);
+    expect(h!.store.getState().removalSpots.on).toBe(true);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(patches(spy)).toHaveLength(0);
+  });
+});

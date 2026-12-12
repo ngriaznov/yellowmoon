@@ -5433,7 +5433,14 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
             "mask",
             "This copy of Yellowmoon has no Object model. Reinstall the app.",
           );
-        const row = masksOf(item)?.items[mask];
+        // An Object Removal node (`docs/37` §15, OR-17): `mask` is the id of one of its Object removals, and its points and box are the row's.
+        const removal = item?.kind === "removal" ? item.removals.find((r) => r.id === mask) : undefined;
+        const row =
+          removal?.select.kind === "object"
+            ? removal.select
+            : item?.kind === "removal"
+              ? undefined
+              : masksOf(item)?.items[mask];
         if (row?.kind !== "object")
           fail(
             "mask",

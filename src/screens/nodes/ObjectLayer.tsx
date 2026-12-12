@@ -12,7 +12,8 @@ import type { Pt } from "./maskGeometry";
 export interface ObjectTarget {
   node: number;
   index: number;
-  row: ObjectRow;
+  /** What is drawn: the row's points and box. An Object removal (`docs/37`, OR-17) has the same two fields. */
+  row: Pick<ObjectRow, "points" | "box">;
 }
 
 export interface ObjectLayerProps extends ObjectTarget {
