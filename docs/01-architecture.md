@@ -636,6 +636,7 @@ Code: `ym-core`'s `scheduler.rs`.
   - The price is twice the plane memory: the 50 MP spike chain peaks at 0.355 GiB of pool ledger with f32 (0.28 GiB with f16 storage), measured on lavapipe by `gpu_spike_50mp`, against the 1.5 GiB gate. The full device chain has its own gate (`docs/17-gpu.md` section 8).
   - Raw words are `u16` pairs in a `u32`; look cubes and tables are f32. Per-pixel colour maths runs in f32 registers.
 - Tiles are independent after decode, so export runs tile by tile and writes rows to the encoder as soon as a tile row is complete.
+- **Regions.** A node that makes its picture over whole regions (Face Refinement today, Object Removal next, `docs/37`) cannot be cut into tiles, and its input over a region must not be made by widening a tile to hold it: the working set of the raw chain, the lens, the Film nodes and the sampler grows with the window, and a large face passed the memory budget. An export therefore runs a **region pass**: before the tile that first meets a region is planned, the region's input is made in bands of about a tile each (the same raw chain, lens, sampler and Film passes, over the band's own window), copied into one resident picture, and the node's kernel runs once on it; the tiles read the kept result and are never widened (`docs/27` S-13 (h)). The tile plan counts what stays resident (the kept pictures, 12 bytes a region pixel, and the largest region while it is made, 64 bytes a pixel) against the pool's budget before the export starts.
 
 ### Export, preferences and looks
 

@@ -18,7 +18,8 @@
 //!
 //! The box filter is separable and slides a sum that restarts at every 64th output; the CPU's is the same filter in f64.
 //! Sizes: the largest buffer is the layer scratch, up to twenty planes of the (half-resolution) padded region; a region that
-//! passes the device's binding is refused with [`GpuError::BufferTooLarge`] and the frame is made on the CPU.
+//! passes the device's binding is refused with a [`GpuError::InvalidInput`] that names the region and the limit ([`check_layer_scratch`]) and
+//! the photo is made on the CPU, with that sentence as the note.
 
 use std::sync::Arc;
 
@@ -670,6 +671,30 @@ pub fn encode_face_region(
     place_region(ctx, passes, &picture, out, out_at)
 }
 
+/// Refuses a region whose layer scratch is more than one binding of the device holds. The scratch is one buffer (up to twenty
+/// planes of the half-resolution padded region, 20 bytes a pixel of the region), the kernels index it as one, and a region is made
+/// whole, so nothing can be cut: the sentence says which region, how much it needs and what the device binds. On Metal a binding
+/// is up to 2 GiB (a region of 107 million pixels, more than any frame); Mesa lavapipe binds 128 MiB (a region of 6.7 million
+/// pixels, a face of about 1,600 px).
+///
+/// # Errors
+///
+/// [`GpuError::InvalidInput`] naming the region and the limit.
+pub(crate) fn check_layer_scratch(
+    w: usize,
+    h: usize,
+    lay_bytes: u64,
+    binding: u64,
+) -> Result<(), GpuError> {
+    if lay_bytes > binding {
+        return Err(GpuError::InvalidInput(format!(
+            "face: a region of {w} x {h} px needs {lay_bytes} bytes of layer scratch and one binding of this device holds {binding} bytes ({} MiB): the region is made whole and cannot be cut",
+            binding >> 20
+        )));
+    }
+    Ok(())
+}
+
 /// Records the retouch of one region: `src` is the node's input (LogC4 / AWG4, planar, at least three planes) and `src_at` the
 /// pixel of it where the region starts. The result is the region's picture: LogC4 where a tool changed the pixel, zeros elsewhere
 /// ("no picture here"). Nothing is read back.
@@ -677,7 +702,8 @@ pub fn encode_face_region(
 /// # Errors
 ///
 /// [`GpuError::InvalidInput`] for a region `src` does not cover or a protection plane that does not cover the region;
-/// [`GpuError::BufferTooLarge`] when the layer scratch passes the device's binding; the pool's and the passes' errors.
+/// [`GpuError::InvalidInput`] naming the region and the limit when the layer scratch passes the device's binding
+/// ([`check_layer_scratch`]); the pool's and the passes' errors.
 pub fn retouch_region(
     ctx: &GpuContext,
     passes: &mut PassList<'_>,
@@ -724,12 +750,7 @@ pub fn retouch_region(
         .unwrap_or(0)
         .max(4);
     let lay_bytes = (lay_floats * 4) as u64;
-    if lay_bytes > binding {
-        return Err(GpuError::BufferTooLarge {
-            requested: lay_bytes,
-            limit: binding,
-        });
-    }
+    check_layer_scratch(w, h, lay_bytes, binding)?;
     let pic = GpuImage::alloc(ctx, "face working", w, h, 4, Placement::whole(w, h))?;
     // The region's picture: zeros, then the pixels a tool changed.
     let out = GpuImage::alloc(ctx, "face region picture", w, h, 3, Placement::whole(w, h))?;
@@ -1106,5 +1127,34 @@ mod tests {
             assert_eq!(member.offset as usize, offset, "offset of {name}");
         }
         assert_eq!(*span as usize, size_of::<FaceU>());
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::check_layer_scratch;
+    use crate::device::GpuError;
+
+    #[test]
+    fn a_region_whose_scratch_passes_the_binding_is_refused_by_name() {
+        let binding = 128u64 << 20;
+        // 20 bytes a region pixel: 6.7 million pixels fill 128 MiB.
+        assert!(check_layer_scratch(2000, 3300, 20 * 2000 * 3300, binding).is_ok());
+        let Err(GpuError::InvalidInput(text)) =
+            check_layer_scratch(3000, 3500, 20 * 3000 * 3500, binding)
+        else {
+            panic!("a 3000 x 3500 region must be refused on a 128 MiB binding");
+        };
+        for part in [
+            "3000 x 3500",
+            "210000000",
+            "134217728",
+            "128 MiB",
+            "cannot be cut",
+        ] {
+            assert!(text.contains(part), "{part} is not in {text}");
+        }
+        // The Mac's binding is 2 GiB: the same region fits.
+        assert!(check_layer_scratch(3000, 3500, 20 * 3000 * 3500, 2 << 30).is_ok());
     }
 }

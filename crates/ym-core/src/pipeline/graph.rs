@@ -209,6 +209,11 @@ pub struct RenderOptions {
     pub tile_px: usize,
     /// Edge of the tiles a full-resolution render works in, in pixels.
     pub full_tile_px: usize,
+    /// Whether an export on the device makes each face region whole **before** the tiles, in bands, into one resident picture
+    /// (the region pass, `docs/27` S-13), so that no tile is widened to hold it. `true` unless a test turns it off to render the
+    /// same export the way it was made before the pass existed (each tile that meets a region widened to hold it), which gives
+    /// the same bits: `export_regions.rs`.
+    pub region_pass: bool,
     /// Memory limits.
     pub budget: MemoryBudget,
     /// Whether the learned demosaic can run.
@@ -391,6 +396,7 @@ impl Default for RenderOptions {
             threads: 0,
             tile_px: 512,
             full_tile_px: 1024,
+            region_pass: true,
             budget: MemoryBudget::detect(),
             neural: NeuralStatus::unavailable(),
             lens: None,

@@ -198,6 +198,73 @@ impl RasterPlanes {
         })
     }
 
+    /// Planes of `width x height` pixels with no content yet, to be filled by [`RasterPlanes::copy_rows_in`] (the
+    /// protection plane of a region made in pieces, `FilmStack::begin_region`). Every row must be copied before the
+    /// planes are read.
+    ///
+    /// # Errors
+    ///
+    /// The pool's errors.
+    pub(crate) fn blank(
+        ctx: &GpuContext,
+        width: usize,
+        height: usize,
+        planes: usize,
+    ) -> Result<Self, GpuError> {
+        let stride = even(width);
+        let bytes = (planes * stride * height * 2) as u64;
+        let buf = Arc::new(ctx.pool().acquire(
+            "raster planes (region)",
+            bytes.max(4),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        )?);
+        Ok(Self {
+            buf,
+            width,
+            height,
+            stride,
+            planes,
+            row0: 0,
+            rows_held: height,
+        })
+    }
+
+    /// Records the copy of every row of `from` (planes of the same width and plane count, made whole: row 0 first) into
+    /// these planes, starting at row `at_row`.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for planes of another width or count, rows past the end, or planes that are a view of
+    /// part of a larger buffer.
+    pub(crate) fn copy_rows_in(
+        &self,
+        passes: &mut PassList<'_>,
+        from: &RasterPlanes,
+        at_row: usize,
+    ) -> Result<(), GpuError> {
+        if from.width != self.width
+            || from.planes != self.planes
+            || from.row0 != 0
+            || from.rows_held != from.height
+            || at_row + from.height > self.height
+        {
+            return Err(GpuError::InvalidInput(format!(
+                "raster planes of {} x {} x {} cannot be copied into {} x {} x {} at row {at_row}",
+                from.width, from.height, from.planes, self.width, self.height, self.planes
+            )));
+        }
+        let rows_bytes = (from.height * self.stride * 2) as u64;
+        for k in 0..self.planes {
+            let src = (k * from.plane_words() * 4) as u64;
+            let dst = (k * self.plane_words() * 4 + at_row * self.stride * 2) as u64;
+            passes
+                .encoder()
+                .copy_buffer_to_buffer(&from.buf, src, &self.buf, dst, rows_bytes);
+        }
+        passes.hold(Arc::clone(&from.buf));
+        Ok(())
+    }
+
     /// Words in one plane (two u16 codes to a word).
     #[must_use]
     pub fn plane_words(&self) -> usize {
