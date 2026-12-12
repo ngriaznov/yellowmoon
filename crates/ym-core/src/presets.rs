@@ -435,6 +435,14 @@ fn group_patch(settings: &DevelopSettings, groups: &[PresetGroup]) -> SettingsPa
                 crate::settings::NodePatch::whole_agent_grade(a),
             );
         }
+        for (id, r) in &g.removals {
+            // The node stays so that the graph has the same shape; its removals are never in a preset (`docs/37` section 6.4),
+            // and the patch does not say "no removals" either: applied to a photo that has a Removal node at this place, the
+            // photo's own removals stay (`docs/30` section 4.2). A node the photo lacks arrives with none.
+            let mut node = crate::settings::NodePatch::whole_removal(&r.emptied_for_preset());
+            node.removals = None;
+            patch.nodes.insert(NodeId::Corrector(*id), node);
+        }
         patch.links = Some(g.links.clone());
     }
     patch
@@ -459,6 +467,10 @@ fn empty_graph_rows_for_preset(g: &mut crate::settings::NodeGraph) {
         for row in &mut m.items {
             *row = row.emptied_for_preset();
         }
+    }
+    // A removal is a place on one photo: an Object Removal node keeps its place in the graph and loses its removals.
+    for node in g.removals.values_mut() {
+        *node = node.emptied_for_preset();
     }
     for container in g.agent_grades.values_mut() {
         empty_graph_rows_for_preset(&mut container.graph);
@@ -651,8 +663,9 @@ impl Preset {
                 |l| l.name.clone(),
             ));
         }
+        let patch = patch.pasted_onto(target);
         PresetPatch {
-            patch: patch.pasted_onto(target),
+            patch,
             missing_look,
         }
     }
