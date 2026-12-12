@@ -55,6 +55,7 @@ pub mod grade_pictures;
 pub mod graph;
 pub mod object;
 pub mod raw;
+pub mod removal;
 pub mod resident;
 pub mod scene;
 pub mod schedule;
@@ -66,8 +67,8 @@ pub mod vision;
 
 pub use color::{
     LookProblem, LookProvider, NeutralOnly, PhotoSource, ResolvedLook, has_depth_row,
-    has_object_row, live_relight_nodes, surface_wanted, unmakeable_mask, unmakeable_mask_with,
-    uses_depth, uses_surface,
+    has_object_row, live_relight_nodes, live_removal_nodes, removal_wanted, surface_wanted,
+    unmakeable_mask, unmakeable_mask_with, uses_depth, uses_surface,
 };
 pub use depth::{DEPTH_FORMAT_VERSION, DepthModel, DepthPhase, FakeDepth, FocusPlane, FocusReason};
 pub use faces::{
@@ -90,16 +91,18 @@ pub use grade_pictures::{
     inner_nodes_with_masks,
 };
 pub use graph::{
-    ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,
-    StageCounters, StageRuns, StageTimings, ViewLimits,
+    AnalysedPiece, DepthKey, FaceTimings, FacesKey, ReferenceScene, RemovalAnalysis, RemovalKey,
+    RemovalSet, RemovalStatus, RemovalView, SceneKey, SurfaceDepth, SurfaceKey,
 };
 pub use graph::{
-    DepthKey, FaceTimings, FacesKey, ReferenceScene, SceneKey, SurfaceDepth, SurfaceKey,
+    ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,
+    StageCounters, StageRuns, StageTimings, ViewLimits,
 };
 pub use object::{
     MaskFound, NOTHING_FOUND_SENTENCE, NothingFound, ObjectModel, ObjectPhase, ObjectPlanes,
     ObjectPrompt,
 };
+pub use removal::{CantBeMade, RemovalAnalyser, RemovalPhase, TEST_REMOVAL_ENV};
 pub use resident::{Clock, MODEL_IDLE, ModelSlot, Unload, Unloadable, monotonic_clock};
 pub use scene::{
     FakeScene, NO_SCENE_MODEL_SENTENCE, NO_SKIN_MODEL_SENTENCE, SCENE_FORMAT_VERSION, SceneModel,
