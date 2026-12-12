@@ -329,11 +329,15 @@ impl Core {
             render.surface_model = crate::pipeline::SurfaceEngine::from_env()
                 .or_else(|| crate::pipeline::SurfaceEngine::probe(&options.data_root));
         }
-        // The analyser of the Object Removal node: no method is built yet, so the built-in one makes none (`None` is the built-in).
-        // The test hook `YELLOWMOON_TEST_REMOVAL=const:dx,dy` (or `ramp:dx,dy,sx,sy`) puts an analytic field in its place, for `ym` and
-        // the app alike.
+        // The analyser of the Object Removal node: the built-in one, with Big-LaMa for Fill found in the data folder (its weights load
+        // when a Fill first needs them). The test hook `YELLOWMOON_TEST_REMOVAL=const:dx,dy` (or `ramp:dx,dy,sx,sy`) puts an analytic
+        // field in its place, for `ym` and the app alike.
         if render.removal_analyser.is_none() {
-            render.removal_analyser = crate::pipeline::RemovalAnalyser::from_env();
+            render.removal_analyser = crate::pipeline::RemovalAnalyser::from_env().or_else(|| {
+                Some(crate::pipeline::RemovalAnalyser::built_in_at(
+                    &options.data_root,
+                ))
+            });
         }
         // The scene model of Reference Grade (EoMT small, with MediaPipe's Selfie Multiclass for skin): found here too (its weights
         // load when a node's element grade first needs them). The test hook `YELLOWMOON_TEST_SCENE=fake` puts a fake scene in
@@ -437,6 +441,13 @@ impl Core {
         }
         if let Some(model) = &models.scene_model {
             memory.register(Arc::clone(model) as Arc<dyn Unloadable>);
+        }
+        if let Some(model) = models
+            .removal_analyser
+            .as_ref()
+            .and_then(|a| a.unloadable())
+        {
+            memory.register(model);
         }
 
         // The first listener on `looks_changed` keeps the session and the renderer in step; the

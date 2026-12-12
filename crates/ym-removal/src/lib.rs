@@ -9,6 +9,7 @@
 //! threaded) and, for the shapes the spec names, at any analysis resolution.
 
 pub mod analysis;
+pub mod fill;
 pub mod heal;
 pub mod holes;
 

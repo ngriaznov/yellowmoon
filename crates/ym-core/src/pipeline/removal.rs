@@ -7,12 +7,20 @@
 //! analytic double (a constant offset and a ramp given by hand), and `ym` and the app read the same double from
 //! `YELLOWMOON_TEST_REMOVAL` ([`RemovalAnalyser::from_env`]). What runs when a photo has a Removal node is in `graph/removal.rs`.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use ym_removal::analysis::{FieldSource, NotBuilt, TestField};
+use ym_removal::analysis::{
+    FieldError, FieldSource, NotBuilt, PieceField, PieceRequest, TestField,
+};
 use ym_removal::holes::{Resolved, TOO_BIG_SENTENCE};
 
 use crate::settings::{NO_OBJECT_MODEL_SENTENCE, removal_cant_be_made_sentence};
+
+pub mod fill;
+
+use super::resident::Unloadable;
+use fill::FillSource;
 
 /// The test hook of `ym` and the app: `const:dx,dy` or `ramp:dx,dy,sx,sy` (then `;fill:r,g,b`), the double of the search
 /// ([`TestField::parse`]). Unset or unreadable, the analyser is the built-in one.
@@ -33,10 +41,33 @@ pub enum RemovalPhase {
     },
 }
 
+/// The methods of this version: Fill is built ([`FillSource`], Big-LaMa, OR-12); Heal is not yet, so a Heal that needs a search is
+/// "Can't be made" (a Heal with a manual source needs none).
+struct BuiltIn {
+    fill: Arc<FillSource>,
+}
+
+impl FieldSource for BuiltIn {
+    fn id(&self) -> String {
+        format!("built-in/{}", self.fill.id())
+    }
+    fn builds(&self, resolved: Resolved) -> bool {
+        resolved == Resolved::Fill
+    }
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        match req.resolved {
+            Resolved::Fill => self.fill.make(req),
+            Resolved::Heal => NotBuilt.make(req),
+        }
+    }
+}
+
 /// The method that makes the analyses, and what it is called in the analysis key.
 pub struct RemovalAnalyser {
     source: Arc<dyn FieldSource>,
     id: String,
+    /// The model it holds that a memory warning may unload.
+    unloadable: Option<Arc<dyn Unloadable>>,
 }
 
 impl std::fmt::Debug for RemovalAnalyser {
@@ -48,11 +79,38 @@ impl std::fmt::Debug for RemovalAnalyser {
 }
 
 impl RemovalAnalyser {
-    /// The analyser of this version: no method is built, so every removal that needs a search is "Can't be made" (a Heal with a manual
-    /// source needs none, and is made).
+    /// The analyser of a copy with no data folder: Fill has no weights, so a Fill is "Can't be made" with the sentence of a copy
+    /// with no Fill model ([`crate::settings::NO_FILL_MODEL_SENTENCE`]); a Heal that needs a search is not built yet.
     #[must_use]
     pub fn built_in() -> Arc<Self> {
-        Self::fake(Arc::new(NotBuilt))
+        Self::with_fill(FillSource::missing())
+    }
+
+    /// [`RemovalAnalyser::built_in`] with the Fill model of a data folder (`<data_root>/models/inpaint/`), as the app and `ym` find the
+    /// other models. The weights load when a Fill first needs them.
+    #[must_use]
+    pub fn built_in_at(data_root: &Path) -> Arc<Self> {
+        Self::with_fill(FillSource::open(data_root))
+    }
+
+    /// The built-in analyser with the Fill method given (tests: a source on a loaded network).
+    #[must_use]
+    pub fn with_fill(fill: Arc<FillSource>) -> Arc<Self> {
+        let source = BuiltIn {
+            fill: Arc::clone(&fill),
+        };
+        let id = source.id();
+        Arc::new(Self {
+            source: Arc::new(source),
+            id,
+            unloadable: Some(fill as Arc<dyn Unloadable>),
+        })
+    }
+
+    /// The model this analyser holds that the core unloads when idle or when memory is short.
+    #[must_use]
+    pub fn unloadable(&self) -> Option<Arc<dyn Unloadable>> {
+        self.unloadable.clone()
     }
 
     /// An analyser made of a [`FieldSource`] given (tests: [`TestField`]). Its name is the source's own `id`, so two that differ do not
@@ -60,7 +118,11 @@ impl RemovalAnalyser {
     #[must_use]
     pub fn fake(source: Arc<dyn FieldSource>) -> Arc<Self> {
         let id = source.id();
-        Arc::new(Self { source, id })
+        Arc::new(Self {
+            source,
+            id,
+            unloadable: None,
+        })
     }
 
     /// The double [`TEST_REMOVAL_ENV`] names (`YELLOWMOON_TEST_REMOVAL`), or `None` when the variable is not set or cannot be read:
