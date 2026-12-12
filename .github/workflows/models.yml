@@ -7,6 +7,7 @@
 #   mediapipe  Google's BlazeFace, Face Mesh V2, Selfie Multiclass  release `models-mediapipe-faces-1` (S-08, docs/27)
 #   eomt       EoMT small, COCO panoptic (RG-03, docs/34 4b.1)      release `models-eomt-small-1`
 #   normal     MoGe-2 ViT-S normal (RL-B1, docs/36 3.3)             release `models-moge-2-vits-normal-1`
+#   inpaint    Big-LaMa (OR-10, docs/37 3.6)                        release `models-big-lama-1`
 #
 # How to run one (the job that runs follows the branch name, so the four never start each other):
 #   * push a branch named models/depth-<anything> to run ONLY the depth job, for example
@@ -17,16 +18,20 @@
 #         git push origin rg-03-segmenter:models/eomt-small-1
 #   * push a branch named models/normal-<anything> to run ONLY the normal job, for example
 #         git push origin rl-b1-normal:models/normal-moge-2-vits-1
+#   * push a branch named models/inpaint-<anything> to run ONLY the inpaint job, for example
+#         git push origin or-10-big-lama:models/inpaint-big-lama-1
 #   * push any other branch named models/<anything> to run ONLY the sam2 job (as before), for example
 #         git push origin nodes:models/sam2.1-small-1
 #   * or start it by hand (Actions > models > Run workflow, on a branch) and pick the job: `sam2` (the default), `depth`,
-#     `mediapipe`, `eomt`, `normal`, `both` (sam2 and depth) or `all` (sam2, depth and mediapipe; `eomt` and `normal` are never
-#     started by `all`: publishing a release is a choice of the owner, made by naming it).
+#     `mediapipe`, `eomt`, `normal`, `inpaint`, `both` (sam2 and depth) or `all` (sam2, depth and mediapipe; `eomt`, `normal` and `inpaint` are
+#     never started by `all`: publishing a release is a choice of the owner, made by naming it).
 # The eomt job needs no copying: the conversion is deterministic and the hash is already committed in data/models/eomt/SHA256SUMS; the
 # job fails, and publishes nothing, if the bytes it makes differ (as mediapipe's does). The release `models-eomt-small-1` is published (2026-11-25) and its file matches
 # that hash; ci.yml, build.yml and release.yml fetch it.
 # The normal job compares the weights with the hash committed in data/models/normal/SHA256SUMS (as eomt does) and, like depth, prints
 # the line of the fixtures asset, which is floats: copy it into tools/fetch/normal.sha256 (a second run on another CPU model can differ).
+# The inpaint job compares the weights with the hash committed in data/models/inpaint/SHA256SUMS (as normal does) and prints the line of
+# the fixtures asset, which is floats: copy it into tools/fetch/inpaint.sha256.
 # The run's summary prints the two lines of the job's SHA256SUMS asset. Copy them into data/models/<name>/SHA256SUMS (the
 # weights) and tools/fetch/<name>.sha256 (the fixtures), <name> being sam2 or depth; from then on tools/fetch/<name>.sh
 # downloads and checks the weights for the builds (release.yml, build.yml). The mediapipe job needs no copying: the conversion
@@ -53,9 +58,9 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Which job to run: sam2, depth, mediapipe, eomt, normal, both (sam2 and depth) or all (sam2, depth, mediapipe)"
+        description: "Which job to run: sam2, depth, mediapipe, eomt, normal, inpaint, both (sam2 and depth) or all (sam2, depth, mediapipe)"
         type: choice
-        options: [sam2, depth, mediapipe, eomt, normal, both, all]
+        options: [sam2, depth, mediapipe, eomt, normal, inpaint, both, all]
         default: sam2
 
 permissions:
@@ -64,7 +69,7 @@ permissions:
 jobs:
   sam2:
     # Every models/** branch except models/depth-*, models/mediapipe-*, models/eomt-* and models/normal-*, and a manual run for `sam2`, `both` or `all`.
-    if: ${{ (github.event_name == 'push' && !startsWith(github.ref_name, 'models/depth-') && !startsWith(github.ref_name, 'models/mediapipe-') && !startsWith(github.ref_name, 'models/eomt-') && !startsWith(github.ref_name, 'models/normal-')) || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sam2' || inputs.job == 'both' || inputs.job == 'all')) }}
+    if: ${{ (github.event_name == 'push' && !startsWith(github.ref_name, 'models/depth-') && !startsWith(github.ref_name, 'models/mediapipe-') && !startsWith(github.ref_name, 'models/eomt-') && !startsWith(github.ref_name, 'models/normal-') && !startsWith(github.ref_name, 'models/inpaint-')) || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sam2' || inputs.job == 'both' || inputs.job == 'all')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     concurrency:
@@ -772,6 +777,162 @@ jobs:
             build/normal/export_report.json
             build/normal/fixtures/report.json
             build/normal/fixtures/manifest.json
+            dist/SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 30
+
+  inpaint:
+    # Branches models/inpaint-* only, and a manual run for `inpaint` (never for `all`).
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref_name, 'models/inpaint-')) || (github.event_name == 'workflow_dispatch' && inputs.job == 'inpaint') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    concurrency:
+      group: models-inpaint
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: models-big-lama-1
+      WEIGHTS: big_lama.f16.safetensors
+      FIXTURES: big-lama-oracle-fixtures-1.tar.zst
+      # github.com/advimman/lama (Apache-2.0), the commit the OR-02 bench used; the same value is in training/inpaint/authors.py. The
+      # checkpoint (smartywu/big-lama's big-lama.zip, 391 MB) is pinned by SHA-256 in training/inpaint/export.py.
+      LAMA_COMMIT: 786f5936b27fb3dacd2b1ad799e4de968ea697e7
+      TORCH: "2.15.0+cpu"
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: bash   # with pipefail, so that a failing tar in "tar | zstd" fails the step
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            training/inpaint/requirements.txt
+            .github/workflows/models.yml
+
+      - name: Install the pinned packages (CPU torch, then the pinned libraries, then the authors' code at its pinned commit)
+        run: |
+          python -m pip install --upgrade pip==24.3.1
+          # The CPU build of torch (a plain `pip install torch` pulls the CUDA build); the `+cpu` versions exist on this index only.
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==${TORCH}"
+          python -m pip install -r training/inpaint/requirements.txt
+          # The upstream code is not a package: a checkout at the pinned commit outside the workspace, put on sys.path by the scripts.
+          git clone --quiet https://github.com/advimman/lama.git "$RUNNER_TEMP/lama-src"
+          git -C "$RUNNER_TEMP/lama-src" checkout --quiet "${LAMA_COMMIT}"
+          test "$(git -C "$RUNNER_TEMP/lama-src" rev-parse HEAD)" = "${LAMA_COMMIT}"
+          echo "LAMA_SRC=$RUNNER_TEMP/lama-src" >> "$GITHUB_ENV"
+          python -m pip freeze | tee "$RUNNER_TEMP/pip-freeze.txt"
+
+      - name: Cache the checkpoint (391 MB zip, 410 MB unpacked) and the photos
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/inpaint/cache
+            build/inpaint/photos
+          key: inpaint-inputs-${{ env.LAMA_COMMIT }}-${{ hashFiles('training/inpaint/oracle_photos.json', 'training/inpaint/export.py') }}
+          restore-keys: |
+            inpaint-inputs-${{ env.LAMA_COMMIT }}-
+
+      - name: Test the scripts (no checkpoint needed)
+        run: python -m unittest training.inpaint.test_inpaint
+
+      - name: Convert the weights (export.py), BatchNorm folded, f16
+        run: python -m training.inpaint.export --upstream "$LAMA_SRC" --out build/inpaint
+
+      # The hash is committed (the conversion is deterministic); a different byte means a different converter, library or checkpoint,
+      # and that is a decision for the owner, not something to publish quietly.
+      - name: Compare with the committed pin
+        run: |
+          mkdir -p dist
+          cp "build/inpaint/${WEIGHTS}" "dist/${WEIGHTS}"
+          (cd dist && sha256sum "${WEIGHTS}" > weights.sum && cat weights.sum && ls -l)
+          if ! diff -u data/models/inpaint/SHA256SUMS dist/weights.sum; then
+            echo "::error title=Hash differs::The converted file does not match data/models/inpaint/SHA256SUMS (the difference is above). Nothing is published. If the change is meant, copy the new line into that file and use a new RELEASE_TAG."
+            exit 1
+          fi
+
+      - name: Oracle fixtures (oracle.py), the authors' code on 6 public photos
+        run: |
+          python -m training.inpaint.oracle \
+            --upstream "$LAMA_SRC" \
+            --weights "build/inpaint/${WEIGHTS}" \
+            --checkpoint build/inpaint/cache/best.ckpt \
+            --photos build/inpaint/photos \
+            --out build/inpaint/fixtures
+
+      - name: Pack the fixtures and write SHA256SUMS
+        run: |
+          command -v zstd >/dev/null || sudo apt-get install -y zstd
+          mkdir -p dist
+          # A fixed order, owner and time, so that the archive's bytes depend on the fixtures only.
+          tar --sort=name --mtime='UTC 2026-12-12' --owner=0 --group=0 --numeric-owner --format=gnu \
+            -C build/inpaint/fixtures -cf - . | zstd -19 -T0 -q -o "dist/${FIXTURES}"
+          (cd dist && sha256sum "${WEIGHTS}" "${FIXTURES}" > SHA256SUMS && cat SHA256SUMS && ls -l)
+          {
+            echo "### Big-LaMa assets"
+            echo
+            echo "The weights' hash equals \`data/models/inpaint/SHA256SUMS\`. Copy the fixtures' line into \`tools/fetch/inpaint.sha256\`:"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "The fold and the f16 storage against the authors' f32 model (export), and on the photos (fixtures):"
+            echo
+            echo '```'
+            python - <<'PY'
+          import json
+          e = json.load(open("build/inpaint/export_report.json"))
+          for k in ("folded_f32_vs_original_f32", "folded_f16_vs_original_f32", "folded_f16_vs_original_f32_in_the_hole"):
+              print(f"{k:42} largest {e[k]['max_abs']:.2e} ({e[k]['max_abs_in_8bit_steps']:.3f} of an 8-bit step) RMS {e[k]['rms']:.2e}")
+          r = json.load(open("build/inpaint/fixtures/report.json"))
+          print("fixtures, worst:", r["worst"])
+          for name, p in sorted(r["photos"].items()):
+              print(f"{name:12} hole {p['hole_fraction']:.3f}  f16 vs f32 largest {p['f16_vs_original']['max_abs']:.2e}  RMS {p['f16_vs_original']['rms']:.2e}")
+          PY
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the release (a prerelease, never latest, never overwritten)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/existing"
+            gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP/existing" --clobber
+            if diff -u "$RUNNER_TEMP/existing/SHA256SUMS" dist/SHA256SUMS; then
+              echo "Release $RELEASE_TAG exists with the same hashes; nothing to upload." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error title=Release exists::$RELEASE_TAG is already published with different hashes (above). Assets are never overwritten: if the new ones are meant, use a new tag."
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --prerelease --latest=false \
+              --title "Big-LaMa weights and oracle fixtures (1)" \
+              --notes "Model assets for the build and the tests, not an app release. \`${WEIGHTS}\` is the Big-LaMa generator (advimman/lama, smartywu/big-lama, Apache-2.0) with every BatchNorm folded into its convolution, in f16 safetensors (the first three layers and the biases in f32); see \`data/models/inpaint/MODEL_CARD.md\`. \`${FIXTURES}\` holds the oracle fixtures for the runtime's tests. Made by the \`models\` workflow from commit ${GITHUB_SHA}. Fetched by \`tools/fetch/inpaint.sh\`; the app never downloads anything." \
+              "dist/${WEIGHTS}" "dist/${FIXTURES}" "dist/SHA256SUMS"
+          fi
+          # The in-app updater reads the latest release; this one must not be it.
+          gh release view "$RELEASE_TAG" --json isPrerelease,tagName --jq '"\(.tagName) prerelease=\(.isPrerelease)"'
+          test "$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)" = true
+          latest="$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ "$latest" = "$RELEASE_TAG" ]; then
+            echo "::error title=Latest release::$RELEASE_TAG is the latest release; the updater would read it."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inpaint-reports
+          path: |
+            build/inpaint/export_report.json
+            build/inpaint/fixtures/report.json
+            build/inpaint/fixtures/manifest.json
             dist/SHA256SUMS
           if-no-files-found: ignore
           retention-days: 30

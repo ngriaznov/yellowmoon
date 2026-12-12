@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "description": "The 6 public photos of the Big-LaMa oracle (training/inpaint/oracle.py, OR-10). They are the entries of the SAM 2 oracle's list (training/sam2/oracle_photos.json): files on Wikimedia Commons whose page carries a CC0 or public-domain tag, with the SHA-256 of the file pinned; the oracle downloads them, checks each against `sha256` and never commits them. If a file on Commons is replaced its hash changes and the oracle refuses it: pick another photo, never loosen the check. `crop` is where the 512 x 512 window sits in the photo after it is scaled so that its short side is 640 px (the share of the free space on each axis, x then y). `mask` lists the hole's shapes in the window's pixels (x right, y down, a pixel is in a shape when its centre is): `ellipse` cx cy rx ry; `rect` x0 y0 x1 y1 (x1 and y1 excluded); `line` x0 y0 x1 y1 width (a capsule: the distance from the pixel centre to the segment is at most width/2). `trace` marks the photo whose layer activations are kept. The holes are ours (test data, drawn by hand); no photo has a ground-truth fill.",
+  "window_px": 512,
+  "short_side_px": 640,
+  "photos": [
+    {
+      "id": "cat",
+      "title": "Domestic shorthair cat portrait in grass.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/3/3c/Domestic_shorthair_cat_portrait_in_grass.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Domestic_shorthair_cat_portrait_in_grass.jpg",
+      "license": "CC0-1.0",
+      "author": "Photo by Marko Milivojevic on Pixnio",
+      "width": 5184,
+      "height": 3456,
+      "bytes": 582212,
+      "commons_sha1": "bd378b89df747ca99b6287c024073caf43ca817a",
+      "sha256": "e6810b836cad4fc4bc2e9a875f7e7ebef932df12204cc655df2950e9dce46c14",
+      "classes": [
+        "large",
+        "texture"
+      ],
+      "crop": [
+        0.5,
+        0.4
+      ],
+      "trace": false,
+      "mask": [
+        [
+          "ellipse",
+          250,
+          260,
+          70,
+          90
+        ]
+      ]
+    },
+    {
+      "id": "bridge",
+      "title": "Construction of bridge.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/1b/Construction_of_bridge.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Construction_of_bridge.jpg",
+      "license": "CC0-1.0",
+      "author": "Saral Shots",
+      "width": 4160,
+      "height": 3120,
+      "bytes": 3401682,
+      "commons_sha1": "5d678ed35dd4ae40f7d5f3c840658406269a8614",
+      "sha256": "af97b5cf459d56d66e7d66ab36157b037e75bef39fa962a2d692a896f98837bb",
+      "classes": [
+        "thin",
+        "structure"
+      ],
+      "crop": [
+        0.5,
+        0.5
+      ],
+      "trace": false,
+      "mask": [
+        [
+          "line",
+          40,
+          420,
+          470,
+          60,
+          5
+        ],
+        [
+          "ellipse",
+          400,
+          400,
+          6,
+          6
+        ],
+        [
+          "ellipse",
+          120,
+          100,
+          5,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "building",
+      "title": "Building in Paulista Avenue 09.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/3/30/Building_in_Paulista_Avenue_09.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Building_in_Paulista_Avenue_09.jpg",
+      "license": "CC0-1.0",
+      "author": "Wilfredor",
+      "width": 2958,
+      "height": 2482,
+      "bytes": 4830848,
+      "commons_sha1": "18d82f08837056e7b41898717fbc1006b137264f",
+      "sha256": "27fe7ea9ea19399e04c2c6c7cd52c4f2fbe29a48346931564b73079ece47a75b",
+      "classes": [
+        "medium",
+        "structure",
+        "trace"
+      ],
+      "crop": [
+        0.45,
+        0.5
+      ],
+      "trace": true,
+      "mask": [
+        [
+          "rect",
+          210,
+          170,
+          300,
+          320
+        ]
+      ]
+    },
+    {
+      "id": "fruit-stall",
+      "title": "Bangkok fruit stall.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/f0/Bangkok_fruit_stall.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Bangkok_fruit_stall.jpg",
+      "license": "Public domain",
+      "author": "Michael",
+      "width": 4032,
+      "height": 2268,
+      "bytes": 3656222,
+      "commons_sha1": "ae5c9c12ae8a015bad65bfaa4b23013680b6bfe4",
+      "sha256": "13b7a46ef1f6c3347f4879719d59883fb69aadd69532001b9a6fdd4f18576203",
+      "classes": [
+        "small",
+        "clutter"
+      ],
+      "crop": [
+        0.5,
+        0.55
+      ],
+      "trace": false,
+      "mask": [
+        [
+          "ellipse",
+          100,
+          120,
+          7,
+          7
+        ],
+        [
+          "ellipse",
+          300,
+          90,
+          4,
+          4
+        ],
+        [
+          "ellipse",
+          360,
+          300,
+          9,
+          6
+        ],
+        [
+          "ellipse",
+          150,
+          380,
+          5,
+          5
+        ],
+        [
+          "rect",
+          220,
+          220,
+          252,
+          250
+        ]
+      ]
+    },
+    {
+      "id": "lotus",
+      "title": "Lotus flower (978659).jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/f5/Lotus_flower_%28978659%29.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Lotus_flower_(978659).jpg",
+      "license": "CC0-1.0",
+      "author": "Hong Zhang (jennyzhh2008)",
+      "width": 3267,
+      "height": 2178,
+      "bytes": 530534,
+      "commons_sha1": "8014224a82e3b8f776d6ab90da138bd76f8b554a",
+      "sha256": "9544c185fc50135b9036f9ed2ba0fe66d560d0829d1077338f287f5321aaeab8",
+      "classes": [
+        "border",
+        "smooth"
+      ],
+      "crop": [
+        0.5,
+        0.5
+      ],
+      "trace": false,
+      "mask": [
+        [
+          "ellipse",
+          30,
+          256,
+          60,
+          80
+        ]
+      ]
+    },
+    {
+      "id": "bread-loaf",
+      "title": "Loaf Of Bread.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/2/2c/Loaf_Of_Bread.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:Loaf_Of_Bread.jpg",
+      "license": "CC0-1.0",
+      "author": "congerdesign",
+      "width": 1920,
+      "height": 1320,
+      "bytes": 473213,
+      "commons_sha1": "935ecc4970450bb4400d513827998902d1a83464",
+      "sha256": "ff5a8d5a19d6a2267fc33f96a4b959297678c60ee30e75c3554896379532e002",
+      "classes": [
+        "free-form"
+      ],
+      "crop": [
+        0.5,
+        0.5
+      ],
+      "trace": false,
+      "mask": [
+        [
+          "ellipse",
+          200,
+          200,
+          60,
+          40
+        ],
+        [
+          "ellipse",
+          260,
+          240,
+          50,
+          60
+        ],
+        [
+          "line",
+          260,
+          240,
+          380,
+          330,
+          30
+        ]
+      ]
+    }
+  ]
+}
