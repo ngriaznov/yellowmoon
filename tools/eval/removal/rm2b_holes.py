@@ -27,6 +27,10 @@ CLASS_FRAC = dict(AREA_FRAC)
 CLASS_FRAC["structure"] = (0.0070, 0.0250)
 
 
+#: Reasons a screened draw was refused, by hole id (filled by `make_holes(screen=True)`).
+HOLE_SKIPS: dict[str, list[str]] = {}
+
+
 @dataclass
 class HoleSpec:
     """One hole: its class, mask (full frame, boolean, kept as the bounding window and its origin) and what made it."""
@@ -111,6 +115,54 @@ def straight_edge(gray_small: np.ndarray, scale: int) -> tuple[float, tuple[int,
     return ln / gray_small.shape[1], (x0 * scale, y0 * scale, x1 * scale, y1 * scale)
 
 
+def edge_segments(gray_small: np.ndarray, scale: int, min_frac: float) -> list[tuple[float, tuple[int, int, int, int]]]:
+    """Straight edges at least `min_frac` of the picture's width long (Canny and a probabilistic Hough transform with a fixed seed),
+    longest first, near-duplicates (midpoints closer than 4 % of the width, and angles within 10 degrees) dropped; each as
+    `(length / width, (x0, y0, x1, y1))` in full-resolution pixels. Deterministic."""
+    from skimage.feature import canny
+    from skimage.transform import probabilistic_hough_line
+
+    w = gray_small.shape[1]
+    edges = canny(gray_small, sigma=2.0, low_threshold=0.04, high_threshold=0.12)
+    segs = probabilistic_hough_line(edges, threshold=10, line_length=max(8, int(min_frac * w)), line_gap=4, rng=1)
+    found = sorted(((float(math.hypot(x1 - x0, y1 - y0)), (x0, y0, x1, y1)) for (x0, y0), (x1, y1) in segs), key=lambda t: (-t[0], t[1]))
+    out: list[tuple[float, tuple[int, int, int, int]]] = []
+    for ln, (x0, y0, x1, y1) in found:
+        mx, my, ang = (x0 + x1) / 2, (y0 + y1) / 2, math.atan2(y1 - y0, x1 - x0) % math.pi
+        dup = False
+        for _, (a0, b0, a1, b1) in out:
+            if math.hypot((a0 + a1) / 2 - mx, (b0 + b1) / 2 - my) < 0.04 * w:
+                da = abs(ang - math.atan2(b1 - b0, a1 - a0) % math.pi)
+                if min(da, math.pi - da) < math.radians(10):
+                    dup = True
+                    break
+        if not dup:
+            out.append((ln, (x0, y0, x1, y1)))
+    return [(ln / w, (x0 * scale, y0 * scale, x1 * scale, y1 * scale)) for ln, (x0, y0, x1, y1) in out]
+
+
+def screen_reason(gray_small: np.ndarray, scale: int, shape: tuple[int, int], y0: int, x0: int, m: np.ndarray) -> str | None:
+    """Why a hole tells us nothing, or `None`. `gray_small` is the display picture's grey (0..1) reduced by `scale`. A hole is
+    **clipped** when over half of its box is above 0.97 or its median is above 0.95, **black** when the median is below 0.02,
+    **flat** when the grey's standard deviation over the crop's box (three times the hole's longer side) is below 0.015."""
+    h, w = m.shape
+    sy0, sy1 = y0 // scale, max(y0 // scale + 1, (y0 + h) // scale)
+    sx0, sx1 = x0 // scale, max(x0 // scale + 1, (x0 + w) // scale)
+    box = gray_small[sy0:sy1, sx0:sx1]
+    if box.size == 0:
+        return None
+    if np.median(box) > 0.95 or (box > 0.97).mean() > 0.5:
+        return "clipped"
+    if np.median(box) < 0.02:
+        return "black"
+    side = 3 * max(h, w)
+    cy, cx = y0 + h // 2, x0 + w // 2
+    c = gray_small[max(0, (cy - side // 2) // scale) : (cy + side // 2) // scale + 1, max(0, (cx - side // 2) // scale) : (cx + side // 2) // scale + 1]
+    if c.size and float(c.std()) < 0.015:
+        return "flat"
+    return None
+
+
 def place(rng: np.random.Generator, shape: tuple[int, int], m: np.ndarray, around: tuple[float, float] | None = None, keep: float = 1.0) -> tuple[int, int]:
     """Top-left `(y0, x0)` of mask `m` in a frame `shape`, at least `keep x` the hole's longer side from every edge (or as near as
     the frame allows), centred on `around` (y, x) when given."""
@@ -125,33 +177,56 @@ def place(rng: np.random.Generator, shape: tuple[int, int], m: np.ndarray, aroun
     return int(rng.integers(lo_y, hi_y + 1)), int(rng.integers(lo_x, hi_x + 1))
 
 
-def make_holes(photo_id: str, shape: tuple[int, int], gray_small: np.ndarray, scale: int, plan: dict[str, int], seed: int = 20260612) -> list[HoleSpec]:
+def make_holes(photo_id: str, shape: tuple[int, int], gray_small: np.ndarray, scale: int, plan: dict[str, int], seed: int = 20260612,
+               screen: bool = False, min_edge: float = 0.15, multi_edge: bool = False) -> list[HoleSpec]:
     """The holes of one photo: `plan` maps a class to how many. `gray_small` (0..1) is the photo reduced by `scale`, for the straight
-    edge of the structure class (a structure hole is skipped when the photo has no straight edge over 15 % of its width)."""
+    edge of the structure class (a structure hole is skipped when the photo has no straight edge over `min_edge` of its width).
+
+    `screen` redraws a hole (the next attempt of the same seeded sequence, up to 40) whose place is clipped, black or flat
+    (`screen_reason`; the first attempt is the unscreened draw, so a hole that passes is the same hole); a hole that fails all
+    attempts is dropped and its reasons go to `HOLE_SKIPS`. `multi_edge` gives the i-th structure hole the i-th edge of
+    `edge_segments` (building edges, horizons, kerbs) instead of always the longest."""
     h, w = shape
     out: list[HoleSpec] = []
     ln, seg = straight_edge(gray_small, scale)
+    edges = edge_segments(gray_small, scale, min_edge) if (multi_edge and plan.get("structure")) else []
     for cls, n in plan.items():
         for i in range(n):
-            rng = _rng("or02b", seed, photo_id, cls, i)
-            if cls == "thin":
-                m = thin_stroke(rng, max(h, w))
-                y0, x0 = place(rng, shape, m, keep=0.3)
-                meta = {"kind": "stroke"}
-            else:
-                lo, hi = CLASS_FRAC[cls]
-                frac = float(rng.uniform(lo, hi))
-                m = blob(rng, frac * h * w, aspect=float(rng.uniform(0.7, 1.4)))
-                if cls == "structure":
-                    if seg is None or ln < 0.15:
-                        continue
-                    x0e, y0e, x1e, y1e = seg
-                    t = float(rng.uniform(0.25, 0.75))
-                    cy, cx = y0e + t * (y1e - y0e), x0e + t * (x1e - x0e)
-                    y0, x0 = place(rng, shape, m, around=(cy, cx), keep=0.55)
-                    meta = {"edge": [float(v) for v in seg], "edge_len_frac": float(ln), "frac": frac}
+            for attempt in range(40 if screen else 1):
+                key = ("or02b", seed, photo_id, cls, i) + ((attempt,) if attempt else ())
+                rng = _rng(*key)
+                if cls == "thin":
+                    m = thin_stroke(rng, max(h, w))
+                    y0, x0 = place(rng, shape, m, keep=0.3)
+                    meta = {"kind": "stroke"}
                 else:
-                    y0, x0 = place(rng, shape, m, keep=0.55)
-                    meta = {"frac": frac}
-            out.append(HoleSpec(id=f"{photo_id}-{cls}{i + 1}", cls=cls, y0=y0, x0=x0, mask=m, meta=meta))
+                    lo, hi = CLASS_FRAC[cls]
+                    frac = float(rng.uniform(lo, hi))
+                    m = blob(rng, frac * h * w, aspect=float(rng.uniform(0.7, 1.4)))
+                    if cls == "structure":
+                        if multi_edge:
+                            if not edges:
+                                break
+                            eln, eseg = edges[i % len(edges)]
+                        else:
+                            eln, eseg = ln, seg
+                            if eseg is None or eln < min_edge:
+                                break
+                        x0e, y0e, x1e, y1e = eseg
+                        t = float(rng.uniform(0.25, 0.75))
+                        cy, cx = y0e + t * (y1e - y0e), x0e + t * (x1e - x0e)
+                        y0, x0 = place(rng, shape, m, around=(cy, cx), keep=0.55)
+                        meta = {"edge": [float(v) for v in eseg], "edge_len_frac": float(eln), "frac": frac}
+                    else:
+                        y0, x0 = place(rng, shape, m, keep=0.55)
+                        meta = {"frac": frac}
+                if screen:
+                    why = screen_reason(gray_small, scale, shape, y0, x0, m)
+                    if why:
+                        HOLE_SKIPS.setdefault(f"{photo_id}-{cls}{i + 1}", []).append(why)
+                        continue
+                    if attempt:
+                        meta["attempt"] = attempt
+                out.append(HoleSpec(id=f"{photo_id}-{cls}{i + 1}", cls=cls, y0=y0, x0=x0, mask=m, meta=meta))
+                break
     return out

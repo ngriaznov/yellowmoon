@@ -72,6 +72,7 @@ class Node:
     rect: tuple[int, int, int, int]  # window coordinates, aligned to d0
     offset: tuple[int, int] | None = None
     cost: float = float("nan")
+    rms: float = float("nan")  # RMS error per channel of the low-band match over the node's footprint (in codes)
     active: bool = True
 
 
@@ -89,6 +90,7 @@ class Search:
     d1: int
     seconds: float = 0.0
     notes: dict = field(default_factory=dict)
+    ref_rms: float = float("nan")  # the photo's texture level at the matching scale (RMS per channel of the fine-level cells' difference from their 5 x 5 mean, outside the hole)
 
 
 def _fast_size(n: int) -> int:
@@ -129,6 +131,14 @@ def search_offsets(G: np.ndarray, hd: np.ndarray, sigma: float, s: int, torch) -
     def boxsum(S, a, b, c, d):  # rows [a, b), cols [c, d)
         return S[b, d] - S[a, d] - S[b, c] + S[a, c]
 
+    valid1 = ~inv1
+    ref_rms = float("nan")
+    if valid1.sum() > 16:
+        # the photo's texture level at the matching scale: the RMS of the fine cells' difference from their 5 x 5 local mean
+        hp = A1 - ndi.uniform_filter(A1, size=(5, 5, 1), mode="nearest")
+        ok = ndi.binary_erosion(valid1, iterations=3)
+        cells = hp[ok if ok.sum() > 16 else valid1]
+        ref_rms = float(np.sqrt((cells**2).mean()))
     mean = A0.reshape(-1, 3).mean(axis=0)
     Ac = A0 - mean
     n = _fast_size(max(Ac.shape[0], Ac.shape[1]))
@@ -194,6 +204,7 @@ def search_offsets(G: np.ndarray, hd: np.ndarray, sigma: float, s: int, torch) -
                 T1 = A1[ya // d1 : ye // d1, xa // d1 : xe // d1]
                 best = (np.inf, None)
                 f1h, f1w = T1.shape[:2]
+                w1sum = max(float(w1.sum()), 1e-9)
                 for dy in range(-m, m + 1):
                     for dx in range(-m, m + 1):
                         py, px = (sy0 + dy * d1) // d1, (sx0 + dx * d1) // d1
@@ -206,9 +217,14 @@ def search_offsets(G: np.ndarray, hd: np.ndarray, sigma: float, s: int, torch) -
                             best = (e, (dy, dx))
                 if best[1] is None:  # the refinement window held nothing valid: keep the coarse answer
                     nd.offset, nd.cost = (oy0, ox0), float(c.flat[k])
+                    wc = ws[b]
+                    tc = A0[ya // d0 : ye // d0, xa // d0 : xe // d0] - mean
+                    nd.rms = math.sqrt(max(0.0, nd.cost + float((wc[..., None] * tc**2).sum())) / (3.0 * max(float(wc.sum()), 1e-9)))
                 else:
                     nd.offset, nd.cost = (oy0 + best[1][0] * d1, ox0 + best[1][1] * d1), best[0]
+                    nd.rms = math.sqrt(best[0] / (3.0 * w1sum))
     srch = Search(s, nodes, y0, x0, n_i, n_j, d0, d1)
+    srch.ref_rms = ref_rms
     srch.seconds = time.perf_counter() - t0
     srch.notes = {
         "nodes": len(nodes),
@@ -219,7 +235,35 @@ def search_offsets(G: np.ndarray, hd: np.ndarray, sigma: float, s: int, torch) -
     return srch
 
 
-def texture_from_search(G: np.ndarray, hd: np.ndarray, sigma: float, srch: Search, cuts: tuple[int, ...] = (1, 2)) -> dict[int, np.ndarray]:
+def node_confidence(srch: Search, r0: float = 0.6, r1: float = 1.2) -> dict[tuple[int, int], float]:
+    """The confidence guard (OR-02b extension). `r = rms / ref_rms` is the node's low-band match error over the photo's own texture
+    level at that scale (an independent texture of the same level gives `r` near 1.41, a perfect copy 0). The node's band is kept
+    whole for `r <= r0`, faded linearly to nothing at `r1` (so the base falls back to the smoothed content plus the grain),
+    a pure function of the search: deterministic. A node with no measurement keeps weight 1."""
+    out: dict[tuple[int, int], float] = {}
+    if not (srch.ref_rms > 0):
+        return out
+    for key, nd in srch.nodes.items():
+        if nd.active and nd.offset is not None and nd.rms == nd.rms:
+            r = nd.rms / srch.ref_rms
+            out[key] = float(min(1.0, max(0.0, (r1 - r) / (r1 - r0))))
+    return out
+
+
+def node_confidence_relative(srch: Search, q0: float = 1.25, q1: float = 2.0) -> dict[tuple[int, int], float]:
+    """The relative setting of the guard: `q = r / median(r)` over the hole's own nodes, so only the poorest matches of this hole fade
+    (the whole band up to `q0`, none from `q1`). Deterministic; where every node matches as badly the band stays."""
+    rs = {k: nd.rms / srch.ref_rms for k, nd in srch.nodes.items() if nd.active and nd.offset is not None and nd.rms == nd.rms} if srch.ref_rms > 0 else {}
+    if not rs:
+        return {}
+    med = float(np.median(list(rs.values())))
+    if not med > 0:
+        return {k: 1.0 for k in rs}
+    return {k: float(min(1.0, max(0.0, (q1 - r / med) / (q1 - q0)))) for k, r in rs.items()}
+
+
+def texture_from_search(G: np.ndarray, hd: np.ndarray, sigma: float, srch: Search, cuts: tuple[int, ...] = (1, 2),
+                        conf: dict[tuple[int, int], float] | None = None) -> dict[int, np.ndarray]:
     """`h` for each cut-off in `cuts` over the hole's bounding box (window coordinates `bbox(hd)`), float32 `(rh, rw, 3)`; zero where
     no node had a source. See the module text for the weighting."""
     s = srch.s
@@ -268,10 +312,12 @@ def texture_from_search(G: np.ndarray, hd: np.ndarray, sigma: float, srch: Searc
             if not groups:
                 continue
             wsq = np.zeros((ye_ - ys, xe_ - xs), np.float32)
-            wg = {}
+            wg, cg = {}, {}
             for off, lst in groups.items():
                 wsum = sum(w for _, w in lst)
                 wg[off] = wsum
+                if conf is not None:  # the group's confidence: its nodes' confidences weighted by their tents
+                    cg[off] = sum(w * conf.get((nd.i, nd.j), 1.0) for nd, w in lst) / np.maximum(wsum, 1e-6)
                 wsq += wsum**2
             norm = 1.0 / np.sqrt(np.maximum(wsq, 1e-6))
             for c in cuts:
@@ -281,7 +327,7 @@ def texture_from_search(G: np.ndarray, hd: np.ndarray, sigma: float, srch: Searc
                     t = tiles[(nd.i, nd.j)][c]
                     ra, _, ca, _ = nd.rect
                     sl = t[ys - ra : ye_ - ra, xs - ca : xe_ - ca]
-                    acc += wg[off][..., None] * sl
+                    acc += (wg[off] * cg[off] if conf is not None else wg[off])[..., None] * sl
                 res[c][ys - y0 : ye_ - y0, xs - x0 : xe_ - x0] = acc * norm[..., None]
     return res
 

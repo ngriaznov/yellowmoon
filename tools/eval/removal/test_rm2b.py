@@ -235,3 +235,67 @@ def test_sheet_tile_pads_small_crops(tmp_path):
     np.save(tmp_path / "m.npy", np.packbits(m.ravel()))
     o = sh.outlined(t, tmp_path / "m.npy", {"shape": (100, 120)})
     assert o.size == (sh.TILE, sh.TILE)
+
+
+def test_screen_reason_flags_clipped_black_and_flat():
+    rng = np.random.default_rng(1)
+    g = np.clip(0.4 + 0.1 * rng.standard_normal((200, 200)), 0, 1)
+    m = np.ones((40, 40), bool)
+    assert HO.screen_reason(g, 8, (1600, 1600), 400, 400, m) is None
+    g2 = g.copy()
+    g2[40:80, 40:80] = 1.0
+    assert HO.screen_reason(g2, 8, (1600, 1600), 320, 320, m) == "clipped"
+    g3 = g.copy()
+    g3[40:80, 40:80] = 0.0
+    assert HO.screen_reason(g3, 8, (1600, 1600), 320, 320, m) == "black"
+    assert HO.screen_reason(np.full((200, 200), 0.5), 8, (1600, 1600), 400, 400, m) == "flat"
+
+
+def test_screened_holes_are_the_unscreened_draw_when_they_pass_and_deterministic():
+    rng = np.random.default_rng(2)
+    g = np.clip(0.4 + 0.1 * rng.standard_normal((300, 400)), 0, 1)
+    plan = {"medium": 1, "large": 1}
+    a = HO.make_holes("t", (2400, 3200), g, 8, plan, 7)
+    b = HO.make_holes("t", (2400, 3200), g, 8, plan, 7, screen=True)
+    c = HO.make_holes("t", (2400, 3200), g, 8, plan, 7, screen=True)
+    assert [h.id for h in b] == [h.id for h in a]
+    for x, y, z in zip(a, b, c):
+        assert (x.y0, x.x0) == (y.y0, y.x0) == (z.y0, z.x0) and np.array_equal(y.mask, z.mask)
+
+
+def test_edge_segments_are_sorted_and_deterministic():
+    img = np.zeros((300, 400))
+    img[:, 200:] = 0.6
+    img[150:, :] += 0.3
+    s1 = HO.edge_segments(img, 8, 0.08)
+    s2 = HO.edge_segments(img, 8, 0.08)
+    assert s1 == s2 and len(s1) >= 1
+    assert all(s1[i][0] >= s1[i + 1][0] for i in range(len(s1) - 1))
+
+
+def test_confidence_guard_fades_poor_matches_and_keeps_good_ones():
+    nodes = {}
+    for k, rms in enumerate((0.0, 0.5, 1.0, 1.5, 3.0)):
+        nd = T.Node(0, k, 0, 0, (0, 8, 0, 8), offset=(1, 1))
+        nd.rms = rms
+        nodes[(0, k)] = nd
+    srch = T.Search(64, nodes, 0, 0, 1, 4, 4, 1)
+    srch.ref_rms = 1.0
+    c = T.node_confidence(srch)
+    assert c[(0, 0)] == 1.0 and c[(0, 1)] == 1.0 and c[(0, 4)] == 0.0 and 0 < c[(0, 2)] < 1
+    r = T.node_confidence_relative(srch)  # median r is 1.0: full up to 1.25, none from 2.0
+    assert r[(0, 2)] == 1.0 and r[(0, 4)] == 0.0 and r[(0, 0)] == 1.0
+    assert T.node_confidence(srch) == T.node_confidence(srch)
+
+
+def test_crop_grid_size_changes_sigma_and_mask_shape():
+    import torch
+
+    crop = K.Crop(0, 0, 2048)
+    assert crop.sigma == 4.0 and crop.sigma_n(1024) == 2.0
+    hd = np.zeros((300, 300), bool)
+    hd[100:150, 100:150] = True
+    m = K.mask_512(hd, crop, (500, 500), torch, 1024)
+    assert m.shape == (1024, 1024) and m.sum() > 0
+    f = K.sample_F(np.zeros((1024, 1024, 3), np.float32), crop, 0, 10, 0, 10)
+    assert f.shape == (10, 10, 3)

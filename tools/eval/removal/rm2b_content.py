@@ -29,6 +29,10 @@ class Crop:
     def sigma(self) -> float:
         return self.side / 512.0
 
+    def sigma_n(self, n: int) -> float:
+        """The crop factor when the network's crop is `n x n` (OR-02b extension: 768 and 1024)."""
+        return self.side / float(n)
+
 
 def crop_for(box: tuple[int, int, int, int], shape: tuple[int, int]) -> Crop:
     """The crop of docs/37 section 3.6 step 1 for a hole box `(y0, y1, x0, x1)` in a photo `shape = (H, W)`."""
@@ -41,11 +45,11 @@ def crop_for(box: tuple[int, int, int, int], shape: tuple[int, int]) -> Crop:
     return Crop(ty, tx, side)
 
 
-def _to_512(strip_fn, side: int, torch) -> np.ndarray:
+def _to_512(strip_fn, side: int, torch, n_out: int = 512) -> np.ndarray:
     """Area-resample a `side x side` picture, given as a function of a row range, to 512 x 512 in two stages: the integer box
     factor `k = floor(side / 512)` row strip by row strip, then the exact area resample (adaptive average pool) of what is
     left (at most 1.99 x 512 px)."""
-    k = max(1, side // 512)
+    k = max(1, side // n_out)
     n = side // k
     rows = []
     step = 64
@@ -55,21 +59,21 @@ def _to_512(strip_fn, side: int, torch) -> np.ndarray:
         rows.append(area_down(s, k))
     small = np.concatenate(rows, axis=0)[:n, :n]
     t = torch.from_numpy(np.ascontiguousarray(small)).permute(2, 0, 1)[None]
-    if n >= 512:
-        out = torch.nn.functional.adaptive_avg_pool2d(t, 512)
+    if n >= n_out:
+        out = torch.nn.functional.adaptive_avg_pool2d(t, n_out)
     else:
-        out = torch.nn.functional.interpolate(t, size=(512, 512), mode="bicubic", align_corners=False).clamp(0, 1)
+        out = torch.nn.functional.interpolate(t, size=(n_out, n_out), mode="bicubic", align_corners=False).clamp(0, 1)
     return out[0].permute(1, 2, 0).numpy().astype(np.float32)
 
 
-def mask_512(hd_window: np.ndarray, crop: Crop, hd_origin: tuple[int, int], torch) -> np.ndarray:
+def mask_512(hd_window: np.ndarray, crop: Crop, hd_origin: tuple[int, int], torch, n_out: int = 512) -> np.ndarray:
     """The hole mask on the crop's 512 grid: coverage greater than 0 is hole. `hd_window` is `H_d` in a window starting at
     `hd_origin` (photo coordinates)."""
     full = np.zeros((crop.side, crop.side), np.float32)
     oy, ox = hd_origin[0] - crop.y0, hd_origin[1] - crop.x0
     full[oy : oy + hd_window.shape[0], ox : ox + hd_window.shape[1]] = hd_window
     t = torch.from_numpy(full)[None, None]
-    m = torch.nn.functional.adaptive_avg_pool2d(t, 512) if crop.side >= 512 else torch.nn.functional.interpolate(t, size=(512, 512), mode="nearest")
+    m = torch.nn.functional.adaptive_avg_pool2d(t, n_out) if crop.side >= n_out else torch.nn.functional.interpolate(t, size=(n_out, n_out), mode="nearest")
     return (m[0, 0].numpy() > 0.0).astype(np.float32)
 
 
@@ -96,13 +100,13 @@ class Lama:
         return out.permute(1, 2, 0).numpy().astype(np.float32)
 
 
-def crop_picture_E(photo_u16_to_codes, crop: Crop, torch, ev: float = 0.0) -> np.ndarray:
+def crop_picture_E(photo_u16_to_codes, crop: Crop, torch, ev: float = 0.0, n_out: int = 512) -> np.ndarray:
     """`E` of the crop's Input picture, area-resampled to 512 (float 0..1). `photo_u16_to_codes(y0, y1, x0, x1)` returns the codes."""
 
     def strip(r0, r1):
         return encode_E(ev=ev, codes=photo_u16_to_codes(crop.y0 + r0, crop.y0 + r1, crop.x0, crop.x0 + crop.side))
 
-    return _to_512(strip, crop.side, torch)
+    return _to_512(strip, crop.side, torch, n_out)
 
 
 def crop_picture_neutral(neutral8, crop: Crop, torch) -> np.ndarray:
@@ -129,7 +133,7 @@ def content_codes_neutral(c512: np.ndarray, lut: np.ndarray) -> np.ndarray:
     return out.astype(np.float32)
 
 
-def sample_F(f512: np.ndarray, crop: Crop, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
+def sample_F(f512: np.ndarray, crop: Crop, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:  # works for any n x n grid
     """`F` at the photo's pixels `[y0, y1) x [x0, x1)`: bilinear interpolation of the crop's 512 grid (docs/37 section 3.6 step 3)."""
-    s = 512.0 / crop.side
+    s = f512.shape[0] / crop.side
     return resize_linear(f512, y1 - y0, x1 - x0, y0=(y0 - crop.y0) * s, x0=(x0 - crop.x0) * s, sy=s, sx=s)
