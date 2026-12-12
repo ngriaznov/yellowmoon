@@ -363,7 +363,7 @@ fn parabolas(f: &[f64], out: &mut [f64], v: &mut [usize], z: &mut [f64]) {
 }
 
 /// `mask` grown by `r >= 0` pixels: the pixels with a set pixel centre within `r`.
-fn dilate(mask: &[bool], w: usize, h: usize, r: f64) -> Vec<bool> {
+pub(crate) fn dilate(mask: &[bool], w: usize, h: usize, r: f64) -> Vec<bool> {
     if r <= 0.0 {
         return mask.to_vec();
     }
