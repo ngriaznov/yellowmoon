@@ -219,6 +219,56 @@ pub struct FilmStack {
     fast: bool,
 }
 
+/// A region of a node that makes its picture over whole regions, as the region pass sees it ([`FilmStack::regions_to_make`]).
+///
+/// **Generic by design.** The region pass (module notes of [`FilmStack::encode_node_input`]) is written for "a node with a region
+/// footprint": a node whose picture over a region needs its input over that whole region at once. Face Refinement is the first
+/// such node (`NodeWork::Face`); Object Removal (`docs/37`, OR-13) is the next and plugs in as one more `NodeWork` variant that
+/// answers [`FilmStack::region_node`] with its regions, with no change to the pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RegionRef {
+    /// The index of the node in [`FilmStack::steps`].
+    pub node: usize,
+    /// The index of the region in the node.
+    pub region: usize,
+    /// The region, in absolute pixels of the photo's extent.
+    pub area: Area,
+}
+
+/// What a node's input over one piece of a region came to: its LogC4 / AWG4 picture over the piece, and the piece's protection
+/// planes when the node has a protection row.
+#[derive(Debug)]
+pub struct NodeInput {
+    /// The node's input over the piece.
+    pub input: GpuImage,
+    /// The protection plane over the piece.
+    pub protect: Option<RasterPlanes>,
+}
+
+/// The input of a region node over a whole region, filled by bands: one resident picture (and its protection planes), 12 to 16
+/// bytes a pixel of the region, which [`FilmStack::finish_region`] hands to the node's kernel once.
+#[derive(Debug)]
+pub struct RegionAssembly {
+    area: Area,
+    input: GpuImage,
+    protect: Option<RasterPlanes>,
+    rows_done: usize,
+}
+
+impl RegionAssembly {
+    /// The rows of the region that have been copied in.
+    #[must_use]
+    pub fn rows_done(&self) -> usize {
+        self.rows_done
+    }
+
+    /// Bytes this assembly holds on the device.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.input.buf.class_size() + self.protect.as_ref().map_or(0, RasterPlanes::byte_len)
+    }
+}
+
 impl FilmStack {
     /// The Film nodes `steps` (in the plan's order) of a photo whose extent is `frame` (absolute pixels).
     #[must_use]
@@ -369,6 +419,335 @@ impl FilmStack {
         schedule
             .infer(films.map_or(need, |f| f.widen(need)), frame)
             .source
+    }
+
+    /// The Face Refinement node (or any region node, see [`RegionRef`]) at `index`.
+    #[must_use]
+    pub fn region_node(&self, index: usize) -> Option<&FaceNode> {
+        match &self.steps.get(index)?.work {
+            NodeWork::Face(face) => Some(face),
+            NodeWork::Film(_) | NodeWork::Blur(_) => None,
+        }
+    }
+
+    /// The stack of the nodes before `node` (what feeds `node`'s input).
+    fn before(&self, node: usize) -> FilmStack {
+        FilmStack {
+            frame: self.frame,
+            steps: self.steps[..node].to_vec(),
+            fast: self.fast,
+        }
+    }
+
+    /// The reach of a region node's protection plane that its input is read over: 0 without a protection row.
+    fn protect_reach(face: &FaceNode) -> usize {
+        if face.protect.is_some() {
+            face.protect_halo
+        } else {
+            0
+        }
+    }
+
+    /// Whether the stack has a region no render has made yet (a render with none makes nothing in a region pass).
+    #[must_use]
+    pub fn has_regions(&self) -> bool {
+        (0..self.steps.len()).any(|i| self.region_node(i).is_some_and(|f| !f.regions.is_empty()))
+    }
+
+    /// The regions a tile `need` of the photo meets that no pass of this render has made, in the order they must be made:
+    /// a region after the regions of the earlier nodes that its own input reads (the picture of a Face Refinement node feeds the
+    /// input of the next). A region another pass made is kept (`FaceRegionSpec::kept`) and copied by the tiles that meet it, so
+    /// these are the regions a render must make whole before it plans the tile: with them made, [`FilmStack::widen`] has
+    /// nothing left to grow for, and no tile is widened to hold a region (`docs/27` S-13).
+    #[must_use]
+    pub fn regions_to_make(&self, need: Area) -> Vec<RegionRef> {
+        let mut out = Vec::new();
+        if need.is_empty() {
+            return out;
+        }
+        let made = self.schedule().infer(need, &self.frame).made;
+        for (i, made_i) in made.iter().enumerate().take(self.steps.len()) {
+            if let Some(face) = self.region_node(i) {
+                for ri in face.needed_in(made_i) {
+                    self.push_region(i, ri, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    fn push_region(&self, node: usize, region: usize, out: &mut Vec<RegionRef>) {
+        if out.iter().any(|r| r.node == node && r.region == region) {
+            return;
+        }
+        let Some(face) = self.region_node(node) else {
+            return;
+        };
+        let area = face.regions[region].area;
+        if node > 0 {
+            let before = self.before(node);
+            let demand = area.grown(Self::protect_reach(face), &self.frame);
+            let made = before.schedule().infer(demand, &self.frame).made;
+            for (j, made_j) in made.iter().enumerate().take(node) {
+                if let Some(earlier) = self.region_node(j) {
+                    for rj in earlier.needed_in(made_j).collect::<Vec<_>>() {
+                        self.push_region(j, rj, out);
+                    }
+                }
+            }
+        }
+        out.push(RegionRef { node, region, area });
+    }
+
+    /// The area of the sampled picture that [`FilmStack::encode_node_input`] needs to make `node`'s input over `piece`: what the
+    /// node's prefix chain and the nodes before it read for `piece` (and for its protection row's reach), cut to the extent.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a node that is not a region node.
+    pub fn region_window(
+        &self,
+        grid: &SamplerGrid,
+        node: usize,
+        piece: Area,
+    ) -> Result<Area, GpuError> {
+        let (Some(step), Some(face)) = (self.steps.get(node), self.region_node(node)) else {
+            return Err(GpuError::InvalidInput(format!(
+                "film: node {node} of the stack makes no regions"
+            )));
+        };
+        let before = self.before(node);
+        let demand = piece.grown(Self::protect_reach(face), &self.frame);
+        let chain = FilmStack::schedule_of(&step.prefix, grid, Some(&before))
+            .infer(demand, &self.frame)
+            .source;
+        let films = before.schedule().infer(demand, &self.frame).source;
+        Ok(union_area(chain, films))
+    }
+
+    /// Bytes of the device that the regions of this stack keep for the whole render (the pictures of [`KeptRegion`], 12 bytes a
+    /// pixel of each region), and the most that making one region holds at once on top of that (its input, the working image,
+    /// the layer scratch and the picture: 64 bytes a pixel of the largest region, a generous bound). What a render reserves
+    /// beside the tile's own working set.
+    #[must_use]
+    pub fn region_bytes(&self) -> (u64, u64) {
+        let (mut kept, mut largest) = (0u64, 0u64);
+        for i in 0..self.steps.len() {
+            if let Some(face) = self.region_node(i) {
+                for r in &face.regions {
+                    let px = (r.area.w as u64) * (r.area.h as u64);
+                    kept += 12 * px;
+                    largest = largest.max(px);
+                }
+            }
+        }
+        (kept, 64 * largest)
+    }
+
+    /// The first part of a **region pass** (the rule of `docs/27` S-13 and `docs/01`, *Regions*): a region node's input over one
+    /// band `piece` of a region, from `wide`, the sampled picture over [`FilmStack::region_window`] of the band. The
+    /// nodes before it run over the band as they would over a tile (the schedule's own areas, so that the bits are the tile's),
+    /// then its prefix chain makes the LogC4 input and, with a protection row, the plane over the band.
+    /// [`FilmStack::copy_region_piece`] puts the band in the region's resident picture, and [`FilmStack::finish_region`] makes
+    /// the node's picture of the region once, from that picture; no tile is widened to hold the region.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a node that is not a region node, a sampled picture that does not cover the window, or a
+    /// protection row without the photo frame and the six-plane picture; the pool's and the passes' errors.
+    #[allow(clippy::too_many_arguments)] // the render's own pieces: passes, sampled picture, areas, photo frame, rasters
+    pub fn encode_node_input(
+        &self,
+        ctx: &GpuContext,
+        passes: &mut PassList<'_>,
+        node: usize,
+        wide: &GpuImage,
+        wide_area: Area,
+        piece: Area,
+        photo: Option<PhotoFrame>,
+        rasters: Option<FilmRasters<'_>>,
+    ) -> Result<NodeInput, GpuError> {
+        let (Some(step), Some(face)) = (self.steps.get(node), self.region_node(node)) else {
+            return Err(GpuError::InvalidInput(format!(
+                "film: node {node} of the stack makes no regions"
+            )));
+        };
+        let before = self.before(node);
+        let demand = piece.grown(Self::protect_reach(face), &self.frame);
+        let pictures = if node == 0 {
+            Arc::new(FilmPictures::empty())
+        } else {
+            before.encode(ctx, passes, wide, wide_area, demand, photo, rasters)?
+        };
+        let prefix = self.chain_over(
+            ctx,
+            passes,
+            &step.prefix,
+            piece,
+            &pictures.images,
+            (wide, wide_area),
+            (photo, rasters),
+        )?;
+        let input = GpuImage::alloc(
+            ctx,
+            "face region piece",
+            piece.w,
+            piece.h,
+            wide.planes.min(4),
+            Placement::whole(piece.w, piece.h),
+        )?;
+        prefix.encode_stage(
+            passes,
+            wide,
+            window_in(wide_area, piece),
+            Stop::C10,
+            &input,
+            (0, 0),
+        )?;
+        let protect = match (&face.protect, photo.filter(|_| wide.planes == 6), rasters) {
+            (Some(row), Some(frame), Some(r)) => Some(protect_planes(
+                passes, &prefix, step, row, wide, wide_area, piece, frame, r,
+            )?),
+            (Some(_), ..) => {
+                return Err(GpuError::InvalidInput(
+                    "film: a protection plane needs the photo frame, the six-plane picture and the raster frame"
+                        .to_owned(),
+                ));
+            }
+            (None, ..) => None,
+        };
+        Ok(NodeInput { input, protect })
+    }
+
+    /// The empty assembly of a region's input, `planes` planes of the region's size (what [`FilmStack::encode_node_input`]'s
+    /// pieces have), and the protection planes when the node has a row.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a node or region that does not exist; the pool's errors.
+    pub fn begin_region(
+        &self,
+        ctx: &GpuContext,
+        region: &RegionRef,
+        planes: usize,
+        protect_planes: Option<usize>,
+    ) -> Result<RegionAssembly, GpuError> {
+        let area = region.area;
+        let input = GpuImage::alloc(
+            ctx,
+            "face region input",
+            area.w,
+            area.h,
+            planes,
+            Placement::whole(area.w, area.h),
+        )?;
+        let protect = protect_planes
+            .map(|n| RasterPlanes::blank(ctx, area.w, area.h, n))
+            .transpose()?;
+        Ok(RegionAssembly {
+            area,
+            input,
+            protect,
+            rows_done: 0,
+        })
+    }
+
+    /// Records the copy of a band of a region's input into the assembly. Bands come in order, from the region's first row,
+    /// each as wide as the region.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a band that is not the next rows of the region, or pieces that do not match the assembly.
+    pub fn copy_region_piece(
+        &self,
+        passes: &mut PassList<'_>,
+        assembly: &RegionAssembly,
+        piece: Area,
+        from: NodeInput,
+    ) -> Result<(), GpuError> {
+        let a = assembly.area;
+        if piece.x != a.x
+            || piece.w != a.w
+            || piece.y != a.y + assembly.rows_done as i64
+            || piece.y1() > a.y1()
+            || from.input.planes != assembly.input.planes
+            || from.input.stride != assembly.input.stride
+            || from.protect.is_some() != assembly.protect.is_some()
+        {
+            return Err(GpuError::InvalidInput(format!(
+                "film: the band {piece:?} is not the next rows of the region {a:?}"
+            )));
+        }
+        let (dst, src) = (&assembly.input, &from.input);
+        let at = piece.y - a.y;
+        let len = (piece.h * dst.stride * 4) as u64;
+        for c in 0..dst.planes {
+            let to = ((c * dst.plane_len() + at as usize * dst.stride) * 4) as u64;
+            let fr = (c * src.plane_len() * 4) as u64;
+            passes
+                .encoder()
+                .copy_buffer_to_buffer(&src.buf, fr, &dst.buf, to, len);
+        }
+        if let (Some(whole), Some(band)) = (&assembly.protect, &from.protect) {
+            whole.copy_rows_in(passes, band, at as usize)?;
+        }
+        let _ = passes.keep(from.input.buf);
+        Ok(())
+    }
+
+    /// Notes that the band `piece` has been copied (after its list has been submitted).
+    pub fn region_piece_done(assembly: &mut RegionAssembly, piece: Area) {
+        assembly.rows_done = (piece.y1() - assembly.area.y) as usize;
+    }
+
+    /// Makes the node's picture of the assembled region, once, and keeps it for the tiles (`FaceRegionSpec::kept`): the tiles of
+    /// the render copy it and read nothing of the region.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a region that is not whole yet or not a region of the stack; the kernel's errors
+    /// ([`GpuError::BufferTooLarge`] when the region's layer scratch passes the device's binding).
+    pub fn finish_region(
+        &self,
+        ctx: &GpuContext,
+        passes: &mut PassList<'_>,
+        region: &RegionRef,
+        assembly: &RegionAssembly,
+    ) -> Result<(), GpuError> {
+        let Some(face) = self.region_node(region.node) else {
+            return Err(GpuError::InvalidInput(format!(
+                "film: node {} of the stack makes no regions",
+                region.node
+            )));
+        };
+        if assembly.rows_done != assembly.area.h {
+            return Err(GpuError::InvalidInput(format!(
+                "film: {} of the {} rows of the region are made",
+                assembly.rows_done, assembly.area.h
+            )));
+        }
+        let spec = &face.regions[region.region];
+        let protect = match &assembly.protect {
+            Some(planes) => Protect::Raster {
+                planes,
+                plane: 0,
+                origin: (0, 0),
+            },
+            None => Protect::None,
+        };
+        make_region(
+            ctx,
+            passes,
+            &FaceRegion {
+                plan: &spec.plan,
+                tone: &spec.tone,
+                protect,
+            },
+            &assembly.input,
+            (0, 0),
+            Some(&spec.kept),
+        )?;
+        Ok(())
     }
 
     /// The pictures of the nodes over `need` (cut to the photo's extent), as passes of `passes`. `wide` is the sampled

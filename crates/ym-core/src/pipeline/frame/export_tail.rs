@@ -486,6 +486,7 @@ impl Renderer {
             ));
         }
         let tile = opts.full_tile_px.max(64);
+        let region_pass = opts.region_pass;
         let plan = job.plan()?;
         let baked = job.geometry()?.at_full_resolution();
         let (fw, fh) = baked.output_size(plan.out_w, plan.out_h);
@@ -513,7 +514,23 @@ impl Renderer {
         let film_halo = films.as_ref().map_or(0, |f| f.schedule().total_reach());
         let halo_allowance = 160usize + job.lens_halo()? + bend + film_halo;
         let per_px = 12u64 * 12; // twelve f32 planes of working set per tile pixel, a generous bound
-        let working = ((tile + halo_allowance) as u64).pow(2) * per_px;
+        // What a region node keeps for the whole export (the pictures of its regions) and the most that making one holds on
+        // top of a tile's working set (the region pass: its input, working image, scratch and picture, `docs/27` S-13).
+        let (regions_kept, regions_making) = films.as_ref().map_or((0, 0), |f| f.region_bytes());
+        // They live on the device beside a tile's own buffers: when they alone pass the pool's budget no band can help, and the
+        // photo is made on the CPU with the reason, before any work.
+        let device_budget = gpu.info().memory_budget_bytes;
+        if regions_kept + regions_making > device_budget / 4 * 3 {
+            return Err(RenderError::Gpu(format!(
+                "the face regions of this photo need {} MiB of the graphics card's memory (kept pictures {} MiB, the largest region while it is made {} MiB) and its budget is {} MiB",
+                (regions_kept + regions_making) >> 20,
+                regions_kept >> 20,
+                regions_making >> 20,
+                device_budget >> 20
+            )));
+        }
+        let working =
+            ((tile + halo_allowance) as u64).pow(2) * per_px + regions_kept + regions_making;
         let frame_extra = job.frame()?.extra_bytes() as u64;
         let sigma_map = if plan.reduced {
             0
@@ -582,6 +599,16 @@ impl Renderer {
                     w: tw,
                     h: th,
                 };
+                // The regions the tile meets are made whole first, in bands, into one resident picture each: the tile is then
+                // not widened to hold a region (`docs/27` S-13), and the working set of every job is a tile's.
+                let regions = if region_pass {
+                    tail.regions_to_make(tile_area)
+                } else {
+                    Vec::new()
+                };
+                for region in regions {
+                    self.make_region_in_bands(&mut job, &mut tail, &grid, &region, tile, &gate)?;
+                }
                 // The tile is first widened to hold, whole, the face regions it meets (`FilmStack::widen`, `docs/27` S-13).
                 let grown = ym_gpu::kernels::film_stack::FilmStack::grown_for(
                     &schedule,
@@ -628,6 +655,57 @@ impl Renderer {
             send(tx, Msg::Band(band), cancel)?;
         }
         Ok(job.finish(1, ComputeDevice::Gpu, request.target))
+    }
+}
+
+impl Renderer {
+    /// Makes one region of a region node (Face Refinement) whole, in bands: for each band the raw chain and the lens make the
+    /// window the node's input over the band needs, the tail samples it and makes the input, and the bands go into one resident
+    /// picture; then the node's kernel runs once on it and the picture is kept for the tiles (`ExportTail::regions_to_make`).
+    /// A device error is the render's, as a tile's is.
+    fn make_region_in_bands(
+        &self,
+        job: &mut Job<'_>,
+        tail: &mut ExportTail<'_>,
+        grid: &super::super::geometry::Grid,
+        region: &ym_gpu::kernels::film_stack::RegionRef,
+        tile: usize,
+        gate: &dyn Fn() -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        let bands = tail
+            .region_bands(region, tile)
+            .map_err(|e| self.tail_error(&e))?;
+        for band in bands {
+            job.check()?;
+            gate()?;
+            let window = tail
+                .region_window(region, band)
+                .map_err(|e| self.tail_error(&e))?;
+            let Some((x0, y0, x1, y1)) =
+                grid.source_bounds(window.x as usize, window.y as usize, window.w, window.h, 3)
+            else {
+                return Err(RenderError::Image(
+                    "A face region reads nothing of the photo.".to_owned(),
+                ));
+            };
+            let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+            let source = match job.lens_region_resident(rect) {
+                Ok(source) => source,
+                Err(RenderError::Gpu(reason)) => {
+                    job.take_gpu_restart();
+                    return Err(RenderError::Gpu(reason));
+                }
+                Err(e) => return Err(e),
+            };
+            match source {
+                TileImage::Device(image) => tail.add_region_piece(region, band, image, (x0, y0)),
+                TileImage::Host(image) => {
+                    tail.add_region_piece_host(region, band, Arc::new(image), (x0, y0))
+                }
+            }
+            .map_err(|e| self.tail_error(&e))?;
+        }
+        tail.finish_region(region).map_err(|e| self.tail_error(&e))
     }
 }
 

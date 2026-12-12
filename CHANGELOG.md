@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Exporting a photo with Face Refinement on a large face, together with Film or a little Anamorphic, no longer falls back to the CPU on a Mac. The face is now made once on its own, in pieces, and the rest of the photo is cut as usual, so the export stays inside the graphics memory budget and gives the same pixels as before.
+
 ## [0.2.9] - 2026-12-10
 
 The stable release that follows two pre-releases (0.2.9-beta.1 and 0.2.9-beta.2), so the app's updater and Homebrew offer it. If you are updating from 0.2.8, this is everything that is new since then. It adds the **Relight** node. The pipeline version is 0.19.0 (0.2.8 had 0.18.1): a photo without a Relight node comes out with the same pixels as in 0.2.8. A settings file, preset or album that has a Relight node needs this version: an older build refuses it.
