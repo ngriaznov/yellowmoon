@@ -824,6 +824,50 @@ pub fn live_relight_nodes(s: &DevelopSettings, stop: Stop) -> Vec<u32> {
         .collect()
 }
 
+/// The Object Removal nodes of the plan that ends at `stop` that do something (not bypassed, with a removal that is on and selects
+/// something), in the plan's order, each with the live Removal nodes **before it on its chain** (the plan that ends at it): their
+/// holes are in its forbidden set and its key (`docs/37` section 3.8). The node a mask view ends at is not one.
+#[must_use]
+pub fn live_removal_nodes(s: &DevelopSettings, stop: Stop) -> Vec<(u32, Vec<u32>)> {
+    let s = &*s.inlined();
+    let Ok(plan) = node_plan(&s.nodes, stop) else {
+        return Vec::new();
+    };
+    let live = |id: u32| {
+        s.nodes
+            .removal(id)
+            .is_some_and(|r| !r.bypass && r.removals.iter().any(crate::settings::Removal::is_live))
+    };
+    plan.node_ids()
+        .into_iter()
+        .filter(|&id| stop != Stop::Mask(id) && live(id))
+        .map(|id| {
+            let earlier = node_plan(&s.nodes, Stop::Picture(id))
+                .map(|p| {
+                    p.node_ids()
+                        .into_iter()
+                        .filter(|&e| e != id && live(e))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (id, earlier)
+        })
+        .collect()
+}
+
+/// Whether the photo wants its removals analysed in the background (`docs/37` section 3.3): an Object Removal node that is not
+/// bypassed anywhere in its graph has a removal that is on and selects something.
+#[must_use]
+pub fn removal_wanted(s: &DevelopSettings) -> bool {
+    let s = &*s.inlined();
+    s.nodes.numbered().into_iter().any(|(id, kind)| {
+        kind == NodeKind::Removal
+            && s.nodes.removal(id).is_some_and(|r| {
+                !r.bypass && r.removals.iter().any(crate::settings::Removal::is_live)
+            })
+    })
+}
+
 /// Whether the plan that ends at `stop` has a Relight node that does something: the render then needs the photo's surface
 /// (`ObjectPlanes::surface`), made once per photo by the surface worker.
 #[must_use]

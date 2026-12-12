@@ -11381,6 +11381,7 @@ dependencies = [
  "ym-noise",
  "ym-profiles",
  "ym-raw",
+ "ym-removal",
  "ym-retouch",
  "zune-jpeg",
 ]
