@@ -220,7 +220,7 @@ pub fn render_cluster(
             } else {
                 made.bilinear(qx, qy)
             };
-            if !(w > 0.0) {
+            if w.is_nan() || w <= 0.0 {
                 out.push(None);
                 continue;
             }

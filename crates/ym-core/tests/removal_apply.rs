@@ -14,8 +14,8 @@ use ym_core::app::gpu::GpuStages;
 use ym_core::export::{ExportContext, ExportControl, ExportParams, ExportPhoto, export_photo};
 use ym_core::pipeline::{
     FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, NeutralOnly,
-    PhotoSource, RemovalAnalysis, RemovalStatus, RenderOptions, Renderer, ViewportMode,
-    ViewportRect, ViewportState,
+    PhotoSource, RemovalAnalysis, RenderOptions, Renderer, ViewportMode, ViewportRect,
+    ViewportState,
 };
 use ym_core::settings::DevelopSettings;
 use ym_export::{BitDepth, ColorSpace, ExportOptions, FormatKind, IfExists};

@@ -292,8 +292,8 @@ impl RemovalWork {
         }
         for i in 0..n {
             let Some(a) = &boxes[i] else { continue };
-            for j in (i + 1)..n {
-                let Some(b) = &boxes[j] else { continue };
+            for (j, b) in boxes.iter().enumerate().skip(i + 1) {
+                let Some(b) = b else { continue };
                 if !a.out.intersect(&b.out).is_empty() {
                     let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
                     if ri != rj {
