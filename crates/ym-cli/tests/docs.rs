@@ -246,7 +246,7 @@ fn the_cli_documentation_and_the_help_agree() {
     );
     assert!(
         paragraph.contains(
-            "other nodes (correctors, Colour Uniform nodes, Blur nodes, Relight nodes, mixers, splitters and combiners, Face Refinement nodes, and Film nodes whose stocks `ym film list` shows)"
+            "other nodes (correctors, Colour Uniform nodes, Blur nodes, Relight nodes, Object Removal nodes, mixers, splitters and combiners, Face Refinement nodes, and Film nodes whose stocks `ym film list` shows)"
         ),
         "the paragraph names the mixers, splitters and combiners (docs/25 section 6)"
     );
@@ -330,8 +330,8 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
     let blocks = json_blocks(&doc[start..end]);
     assert_eq!(
         blocks.len(),
-        16,
-        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject), the Relight example of docs/36 and its three examples (a People row, a Depth row and a Spot) and the Mask Intersect example of this section"
+        17,
+        "the complete small file, the per-file example, the Brush row, the Object row, the Parallel and the Splitter-and-Combiner examples of docs/25, the Face Refinement example of docs/27, the Colour Uniform example of docs/32, the Blur example of docs/33 and its two Blur the background examples (Depth and Subject), the Relight example of docs/36 and its three examples (a People row, a Depth row and a Spot), the Object Removal example of docs/37 and the Mask Intersect example of this section"
     );
 
     // The complete small file: read over the default graph, checked, and written back unchanged.
@@ -640,8 +640,39 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
     let written = serde_json::to_value(&settings).expect("writes");
     let (again, _) = DevelopSettings::from_value(written, &LookId::neutral()).expect("reads again");
     assert_eq!(again, settings, "written back unchanged");
+    // The Object Removal example (`docs/37` section 6.1, OR-04): a Spot and a Brush with a Heal, read as written (no clamping), the
+    // Object grow default not involved, and written back unchanged.
+    let value: Value =
+        serde_json::from_str(&blocks[15]).expect("the Object Removal example is JSON");
+    let (settings, clamped) = DevelopSettings::from_value(value, &LookId::neutral())
+        .expect("the Object Removal example reads");
+    assert!(clamped.is_empty(), "{clamped:?}");
+    assert_eq!(
+        settings
+            .nodes
+            .kind_of(ym_core::settings::NodeId::Corrector(2)),
+        Some(ym_core::settings::NodeKind::Removal)
+    );
+    let node = settings.nodes.removal(2).expect("node 2");
+    assert_eq!(node.name, "Object Removal");
+    assert_eq!(node.removals.len(), 2);
+    assert!(matches!(
+        node.removals[0].select,
+        ym_core::settings::RemovalSelect::Spot(_)
+    ));
+    assert_eq!(
+        node.removals[1].method,
+        ym_core::settings::RemovalMethod::Heal
+    );
+    assert_eq!(
+        node.removals[1].source,
+        ym_core::settings::RemovalSource::Offset([0.0, -0.02])
+    );
+    let written = serde_json::to_value(&settings).expect("writes");
+    let (again, _) = DevelopSettings::from_value(written, &LookId::neutral()).expect("reads again");
+    assert_eq!(again, settings, "written back unchanged");
     // The Mask Intersect example (MI-07): a document the core reads, whose node intersects, written back with the field once.
-    let value: Value = serde_json::from_str(&blocks[15]).expect("the Intersect example is JSON");
+    let value: Value = serde_json::from_str(&blocks[16]).expect("the Intersect example is JSON");
     let (settings, clamped) =
         DevelopSettings::from_value(value, &LookId::neutral()).expect("the example reads");
     assert!(clamped.is_empty(), "{clamped:?}");
@@ -700,6 +731,7 @@ fn the_example_files_of_docs_10_are_settings_files_the_core_reads() {
         ("relight-people", &blocks[12]),
         ("relight-depth", &blocks[13]),
         ("relight-spot", &blocks[14]),
+        ("removal", &blocks[15]),
     ] {
         let file = sb.root().join(format!("{label}.json"));
         std::fs::write(&file, text).expect("write");
