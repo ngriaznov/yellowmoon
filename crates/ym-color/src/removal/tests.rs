@@ -405,13 +405,18 @@ fn membrane_equals_delta_k_at_the_rim() {
 }
 
 #[test]
-fn nodes_outside_the_piece_take_the_nearest_rim_samples_weights() {
+fn nodes_outside_the_piece_use_the_same_coordinates_and_edges_interpolate() {
     let poly = regular_polygon(12, 5.0);
-    let w = membrane_weights([40.0, 0.5], &poly);
-    assert_eq!(w.iter().filter(|&&e| e == 1.0).count(), 1);
-    assert_eq!(w[0], 1.0);
-    assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-15);
-    // On an edge the weights interpolate its two ends.
+    let u = [7.0, 1.5];
+    let w = membrane_weights(u, &poly);
+    assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-10);
+    assert!(
+        w.iter().any(|&e| e < 0.0),
+        "outside a polygon some weights are negative"
+    );
+    let lx: f64 = w.iter().zip(&poly).map(|(l, p)| l * p[0]).sum();
+    let ly: f64 = w.iter().zip(&poly).map(|(l, p)| l * p[1]).sum();
+    assert!((lx - u[0]).abs() < 1e-9 && (ly - u[1]).abs() < 1e-9);
     let on_edge = [
         (poly[0][0] + poly[1][0]) / 2.0,
         (poly[0][1] + poly[1][1]) / 2.0,
@@ -420,8 +425,118 @@ fn nodes_outside_the_piece_take_the_nearest_rim_samples_weights() {
     assert!((e[0] - 0.5).abs() < 1e-9 && (e[1] - 0.5).abs() < 1e-9);
 }
 
+/// An L shape (non-convex), counter-clockwise, and a C shape.
+fn l_polygon() -> Vec<[f64; 2]> {
+    vec![
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 6.0],
+        [6.0, 6.0],
+        [6.0, 20.0],
+        [0.0, 20.0],
+    ]
+}
+
+fn c_polygon() -> Vec<[f64; 2]> {
+    vec![
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 5.0],
+        [5.0, 5.0],
+        [5.0, 15.0],
+        [20.0, 15.0],
+        [20.0, 20.0],
+        [0.0, 20.0],
+    ]
+}
+
 #[test]
-fn a_linear_delta_is_reproduced_to_the_grids_interpolation_error() {
+fn non_convex_polygons_have_linear_precision_and_the_membrane_equals_delta_k_at_the_rim() {
+    for (name, poly) in [("L", l_polygon()), ("C", c_polygon())] {
+        // Densify the edges so the polygon looks like a rim: samples every 2 px.
+        let mut dense = Vec::new();
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 2.0).round() as usize;
+            for k in 0..n {
+                let t = k as f64 / n as f64;
+                dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        let lin = |x: f64, y: f64| [0.002 * x - 0.05, -0.001 * y + 0.03, 0.0005 * (x + y)];
+        let delta: Vec<[f64; 3]> = dense.iter().map(|p| lin(p[0], p[1])).collect();
+        let mut worst = 0.0f64;
+        let mut negative = false;
+        // Every place of a fine lattice over the box, inside the shape, in the notch and outside it.
+        for j in -6..=46 {
+            for i in -6..=46 {
+                let u = [f64::from(i) * 0.5 + 0.013, f64::from(j) * 0.5 - 0.021];
+                let w = membrane_weights(u, &dense);
+                assert!(w.iter().all(|e| e.is_finite()), "{name} {u:?}");
+                assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-8, "{name} {u:?}");
+                negative |= w.iter().any(|&e| e < 0.0);
+                let mut n = [0.0; 3];
+                for (l, d) in w.iter().zip(&delta) {
+                    for c in 0..3 {
+                        n[c] += l * d[c];
+                    }
+                }
+                let want = lin(u[0], u[1]);
+                for c in 0..3 {
+                    worst = worst.max((n[c] - want[c]).abs());
+                }
+            }
+        }
+        eprintln!(
+            "{name} polygon: linear precision, worst error over the lattice {worst:.2e} codes"
+        );
+        assert!(worst < 1e-9, "{name}: {worst}");
+        assert!(negative, "{name}: the notch should give negative weights");
+        // The membrane equals delta_k at each rim sample, exactly.
+        let rand_delta: Vec<[f64; 3]> = (0..dense.len())
+            .map(|k| {
+                [
+                    (k as f64 * 1.7).sin() * 0.05,
+                    (k as f64).cos() * 0.04,
+                    0.01 * (k % 5) as f64,
+                ]
+            })
+            .collect();
+        for (k, r) in dense.iter().enumerate() {
+            let w = membrane_weights(*r, &dense);
+            let mut n = [0.0; 3];
+            for (l, d) in w.iter().zip(&rand_delta) {
+                for c in 0..3 {
+                    n[c] += l * d[c];
+                }
+            }
+            assert_eq!(n, rand_delta[k], "{name} sample {k}");
+        }
+        // Very close to an edge and to a vertex: finite, summing to 1.
+        for (a, b) in [([10.0, 0.0], [10.0, 0.0]), ([0.0, 0.0], [20.0, 0.0])] {
+            for e in [1e-3, 1e-6, 1e-9, 1e-12, 1e-14] {
+                for u in [
+                    [a[0] + 0.3, a[1] + e],
+                    [a[0] + 0.3, a[1] - e],
+                    [b[0] - 0.7, b[1] + e],
+                    [e, e],
+                    [-e, 20.0 + e],
+                ] {
+                    let w = membrane_weights(u, &dense);
+                    assert!(w.iter().all(|x| x.is_finite()), "{name} {u:?}");
+                    assert!(
+                        (w.iter().sum::<f64>() - 1.0).abs() < 1e-6,
+                        "{name} {u:?} {}",
+                        w.iter().sum::<f64>()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_linear_delta_is_reproduced_in_every_cell() {
     let piece = heal_piece([48.0, 48.0], 20.0, 3.0, [0, 0]);
     let t = &piece.tone;
     let lin = |x: f64, y: f64| [0.002 * x - 0.05, -0.001 * y + 0.03, 0.0005 * (x + y)];
@@ -436,11 +551,11 @@ fn a_linear_delta_is_reproduced_to_the_grids_interpolation_error() {
         .iter()
         .map(|s| [s.pos[0] as f64, s.pos[1] as f64])
         .collect();
-    // Nodes inside the polygon carry the linear function exactly.
+    // Every node, inside the polygon or out, carries the linear function.
     for j in 0..t.ny() {
         for i in 0..t.nx() {
             let u = t.node(i, j);
-            if point_in_polygon(u, &poly) {
+            {
                 let want = lin(u[0], u[1]);
                 for c in 0..3 {
                     assert!((grid[j * t.nx() + i][c] - want[c]).abs() < 1e-9);
@@ -448,14 +563,11 @@ fn a_linear_delta_is_reproduced_to_the_grids_interpolation_error() {
             }
         }
     }
-    // Pixels whose four nodes are all inside carry it to 1e-9; the rest are within a cell of gradient.
+    // Every pixel of H_d, in cells with all four nodes inside the polygon and in the cells on the rim, carries it.
     let w = t.window;
     let (mut inner_worst, mut edge_worst) = (0.0f64, 0.0f64);
     for y in w.y..w.y1() {
         for x in w.x..w.x1() {
-            if !piece.mask.in_filled(x, y) {
-                continue;
-            }
             let fi = (x - w.x) as f64 / (w.w - 1) as f64 * (t.nx() - 1) as f64;
             let fj = (y - w.y) as f64 / (w.h - 1) as f64 * (t.ny() - 1) as f64;
             let (i0, j0) = (
@@ -476,10 +588,10 @@ fn a_linear_delta_is_reproduced_to_the_grids_interpolation_error() {
         }
     }
     eprintln!(
-        "linear delta: interior pixels worst {inner_worst:.2e}, cells on the rim worst {edge_worst:.2e} (codes; gradient 0.002/px, cell 4 px)"
+        "linear delta: cells inside worst {inner_worst:.2e}, cells on the rim worst {edge_worst:.2e} (codes; gradient 0.002/px, cell 4 px)"
     );
     assert!(inner_worst < 1e-9);
-    assert!(edge_worst < 0.002 * 4.0 * 3.0);
+    assert!(edge_worst < 1e-9);
 }
 
 // --- the rim mismatch -------------------------------------------------------------------------------

@@ -7,7 +7,8 @@
 //! **The membrane.** `N(u) = sum_k lambda_k(u) delta_k` with the mean-value coordinates of Floater (2003) over the polygon of the rim
 //! samples, on a coarse grid; the weights are made once per analysis ([`ToneGrid::build`]) in `f64`, and per render the membrane is a
 //! small matrix product ([`ToneGrid::membrane`]). `delta(p)` is the bilinear interpolation of the grid ([`ToneGrid::interp`]).
-//! A node outside the polygon takes the weights of its nearest rim sample (one weight of 1).
+//! A node outside the polygon uses the same formula (signed angles, Hormann and Floater 2006): weights may be negative there, but they
+//! sum to 1 and reproduce linear functions, so the membrane is exact for a linear mismatch in every cell.
 
 use super::{RemovalError, RemovalMask, Window};
 
@@ -290,17 +291,12 @@ impl ToneGrid {
     }
 }
 
-/// The weights of a node: the mean-value coordinates inside the polygon, the nearest sample's one-hot outside it.
+/// The weights of a node: the mean-value coordinates for arbitrary planar polygons (Hormann and Floater 2006) everywhere, inside the
+/// polygon or out. Outside they may be negative, but they sum to 1 and reproduce linear functions; there is no special rule for a node
+/// outside the piece. See [`mean_value_weights`] for the degenerate cases.
 #[must_use]
 pub fn membrane_weights(u: [f64; 2], poly: &[[f64; 2]]) -> Vec<f64> {
-    if poly.is_empty() {
-        return Vec::new();
-    }
-    if point_in_polygon(u, poly) {
-        mean_value_weights(u, poly)
-    } else {
-        nearest_one_hot(u, poly)
-    }
+    mean_value_weights(u, poly)
 }
 
 fn nearest_one_hot(u: [f64; 2], poly: &[[f64; 2]]) -> Vec<f64> {
@@ -339,8 +335,11 @@ pub fn point_in_polygon(u: [f64; 2], poly: &[[f64; 2]]) -> bool {
 /// The mean-value coordinates of Floater (2003) of `u` over the closed polygon `poly`: `lambda_k = omega_k / sum omega`,
 /// `omega_k = (tan(alpha_{k-1} / 2) + tan(alpha_k / 2)) / |r_k - u|`, `alpha_k` the angle at `u` between `r_k` and `r_{k+1}`.
 ///
-/// They sum to 1, reproduce linear functions (`sum lambda_k r_k = u`) and are positive inside a convex polygon. At a vertex the weight
-/// is 1 for it; on an edge they interpolate its two ends. Degenerate input falls back to the nearest vertex.
+/// With signed angles this is the generalisation of Hormann and Floater (2006): it holds for any simple planar polygon and any `u`
+/// off the polygon, inside or outside, convex or not. The weights sum to 1 and reproduce linear functions (`sum lambda_k r_k = u`);
+/// they are positive inside a convex polygon and may be negative elsewhere. At a vertex the weight is 1 for it; on an edge (to 1e-10
+/// relative) they interpolate its two ends. The sum of the `omega` can vanish on a curve outside a non-convex polygon; there (and for
+/// fewer than three vertices) the weights fall back to the nearest vertex, so nothing is ever NaN or infinite.
 #[must_use]
 pub fn mean_value_weights(u: [f64; 2], poly: &[[f64; 2]]) -> Vec<f64> {
     let n = poly.len();
@@ -361,7 +360,7 @@ pub fn mean_value_weights(u: [f64; 2], poly: &[[f64; 2]]) -> Vec<f64> {
         let cross = d[k][0] * d[m][1] - d[k][1] * d[m][0];
         let dot = d[k][0] * d[m][0] + d[k][1] * d[m][1];
         let rr = r[k] * r[m];
-        if cross.abs() <= EPS * rr && dot < 0.0 {
+        if cross.abs() <= 1e-10 * rr && dot < 0.0 {
             // On the edge between k and m.
             let t = r[k] / (r[k] + r[m]);
             let mut w = vec![0.0; n];
@@ -382,7 +381,8 @@ pub fn mean_value_weights(u: [f64; 2], poly: &[[f64; 2]]) -> Vec<f64> {
         omega[k] = (tan_half[prev] + tan_half[k]) / r[k];
         sum += omega[k];
     }
-    if !sum.is_finite() || sum == 0.0 {
+    let scale: f64 = omega.iter().map(|w| w.abs()).sum();
+    if !sum.is_finite() || !scale.is_finite() || sum.abs() <= 1e-12 * scale {
         return nearest_one_hot(u, poly);
     }
     for w in &mut omega {
