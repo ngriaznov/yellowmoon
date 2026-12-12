@@ -690,6 +690,29 @@ impl Renderer {
         self.removal_window_in(src, area, cancel, None)
     }
 
+    /// The windows `areas` of the Input's picture read as one pass reads them: the raw group is made by the first and shared by the others,
+    /// and everything is let go when this returns. The same pictures as [`Renderer::removal_window`] gives, bit for bit; the count
+    /// [`Renderer::removal_group_reads`] says how many groups were made (for the photo's own pass counters see there).
+    ///
+    /// # Errors
+    /// As [`Renderer::removal_window`].
+    pub fn removal_windows_shared(
+        &self,
+        src: &PhotoSource,
+        areas: &[Area],
+        cancel: &CancelToken,
+    ) -> Result<Vec<(Picture, Vec<f64>)>, RenderError> {
+        let graph = self.graph(src.id);
+        let reader = Reader::new(self, src.clone(), cancel, &graph.removal);
+        areas
+            .iter()
+            .map(|a| {
+                reader.reads.fetch_add(1, Ordering::Relaxed);
+                self.removal_window_in(&reader.src, *a, cancel, Some(&reader.pass))
+            })
+            .collect()
+    }
+
     /// [`Renderer::removal_window`] as a window of a pass: with a [`PassGroup`] the raw group is made by the first read and taken by the
     /// others, and the reference renderer keeps the photo until the pass lets go (`Reader`'s drop); without one the group is made for
     /// this read and everything is let go at its end, as before.
@@ -803,18 +826,8 @@ impl Drop for Reader<'_> {
 impl Reader<'_> {
     fn read(&self, area: Area) -> Result<(Picture, Vec<f64>), FieldError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        let fresh = PassGroup::default();
-        let own = std::env::var_os("YM_NO_PASS").is_some();
-        let res = self
-            .r
-            .removal_window_in(&self.src, area, self.cancel, Some(if own { &fresh } else { &self.pass }));
-        if own {
-            self.groups.fetch_add(fresh.builds(), Ordering::Relaxed);
-            if let Ok(reference) = self.r.object_reference() {
-                reference.forget(self.src.id);
-            }
-        }
-        res
+        self.r
+            .removal_window_in(&self.src, area, self.cancel, Some(&self.pass))
             .map_err(|e| match e {
                 RenderError::Cancelled => FieldError::Cancelled,
                 other => FieldError::Failed(other.to_string()),

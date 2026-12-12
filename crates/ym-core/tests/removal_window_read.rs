@@ -170,6 +170,6 @@ fn a_pass_reads_the_raw_group_once_whatever_the_number_of_removals() {
             *len as f64 / 1e6
         );
         assert!(set.views.iter().all(|v| v.analysis.is_some()), "{n}");
-        if std::env::var_os("YM_NO_PASS").is_none() { assert_eq!(groups, 1, "{n} removals made {groups} raw groups in one pass"); }
+        assert_eq!(groups, 1, "{n} removals made {groups} raw groups in one pass");
     }
 }
