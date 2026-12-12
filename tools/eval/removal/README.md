@@ -47,5 +47,6 @@ python3 -m pytest tools/eval/removal/test_rm2b.py
 | `rm2b_content.py` | The 512 crop, Big-LaMa with a float input, the content `F` on the photo's pixels |
 | `rm2b_texture.py` | The deterministic block search, the texture band, the grain and the apply |
 | `rm2b_metrics.py`, `rm2b_run.py`, `rm2b_report.py`, `rm2b_sheets.py`, `rm2b_prep.py` | Metrics, runner, tables, contact sheets, the `ym` renders |
+| `rm2b_parity.py` | OR-12: dumps the crop, `H_d` and the reference's content `F` of chosen holes for `crates/ym-core/tests/fill_parity.rs` (`--exact-area` runs the reference network on our exact-area input and compares with the Rust content) |
 
 **OR-02b extension** (same day): `rm2b_ext.py` runs the screened holes (`rm2b_holes.make_holes(screen=True, multi_edge=True)`) with the network at 512, 768 and 1024 and the band with three settings of the confidence guard (`rm2b_texture.node_confidence`, `node_confidence_relative`); `rm2b_report_ext.py` makes the tables; `rm2b_sheets.py --variants F512,B512,...` makes the sheets. Models are read from `testdata/removal-bench/models` (`lama` the authors' code, `big-lama` the checkpoint), as for OR-02.
