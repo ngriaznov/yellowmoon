@@ -247,8 +247,8 @@ fn the_key_sees_the_faces_only_for_a_removal_that_meets_one() {
         rect: NormRect {
             x: 0.02,
             y: 0.02,
-            w: 0.96,
-            h: 0.96,
+            width: 0.96,
+            height: 0.96,
         },
         angle_deg: 0.0,
         aspect: ym_core::settings::CropAspect::Free,
