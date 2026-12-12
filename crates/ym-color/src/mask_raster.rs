@@ -1112,10 +1112,40 @@ pub fn draw_brush(brush: &BrushStrokes, aspect: [f64; 2]) -> SourcePlane {
     let long = BRUSH_PLANE_PX;
     let width = ((aspect[0].clamp(0.0, 1.0) * long as f64).round() as usize).clamp(1, long);
     let height = ((aspect[1].clamp(0.0, 1.0) * long as f64).round() as usize).clamp(1, long);
-    let mut s = vec![0.0f32; width * height];
+    SourcePlane {
+        key: brush.key,
+        width,
+        height,
+        data: draw_strokes(
+            &brush.strokes,
+            width,
+            height,
+            long,
+            &Area::whole(width, height),
+        ),
+    }
+}
+
+/// The strokes of a Brush row drawn on a grid of `width x height` pixels whose long edge is `long_edge` pixels
+/// (the maths of [`draw_brush`], which is this at [`BRUSH_PLANE_PX`]), for the pixels of `window` only, row-major,
+/// as codes. `window` is held to the grid. The stamps are placed from the whole path whatever the window, and
+/// the work budget ([`BRUSH_WORK_LIMIT`]) counts every stamp, so **the result is exactly the same pixels as the
+/// whole grid's** (a window is a crop, not another drawing). Task OR-05 draws a removal's hole at the analysis
+/// resolution with it.
+#[must_use]
+pub fn draw_strokes(
+    strokes: &[Stroke],
+    width: usize,
+    height: usize,
+    long_edge: usize,
+    window: &Area,
+) -> Vec<u16> {
+    let win = window.intersect(&Area::whole(width, height));
+    let (wx, wy) = (win.x, win.y);
+    let mut s = vec![0.0f32; win.w * win.h];
     let mut work = 0u64;
-    'strokes: for stroke in &brush.strokes {
-        let d_px = unit(stroke.size) * long as f64;
+    'strokes: for stroke in strokes {
+        let d_px = unit(stroke.size) * long_edge as f64;
         let radius = (0.5 * d_px).max(0.5);
         let ramp = ((1.0 - unit(stroke.hardness)) * radius)
             .max(1.0)
@@ -1163,17 +1193,17 @@ pub fn draw_brush(brush: &BrushStrokes, aspect: [f64; 2]) -> SourcePlane {
             if work > BRUSH_WORK_LIMIT {
                 break 'strokes;
             }
-            let x0 = ((c[0] - radius).floor() as i64).max(0);
-            let x1 = ((c[0] + radius).ceil() as i64 + 1).min(width as i64);
-            let y0 = ((c[1] - radius).floor() as i64).max(0);
-            let y1 = ((c[1] + radius).ceil() as i64 + 1).min(height as i64);
+            let x0 = ((c[0] - radius).floor() as i64).max(win.x);
+            let x1 = ((c[0] + radius).ceil() as i64 + 1).min(win.x1());
+            let y0 = ((c[1] - radius).floor() as i64).max(win.y);
+            let y1 = ((c[1] + radius).ceil() as i64 + 1).min(win.y1());
             for y in y0..y1 {
                 let dy = y as f64 + 0.5 - c[1];
                 for x in x0..x1 {
                     let dx = x as f64 + 0.5 - c[0];
                     let w = stamp_weight(dx.hypot(dy), radius, inner);
                     if w > 0.0 {
-                        let v = &mut s[y as usize * width + x as usize];
+                        let v = &mut s[(y - wy) as usize * win.w + (x - wx) as usize];
                         *v = if stroke.erase {
                             *v * (1.0 - w)
                         } else {
@@ -1184,12 +1214,7 @@ pub fn draw_brush(brush: &BrushStrokes, aspect: [f64; 2]) -> SourcePlane {
             }
         }
     }
-    SourcePlane {
-        key: brush.key,
-        width,
-        height,
-        data: s.iter().map(|v| quantise(f64::from(*v))).collect(),
-    }
+    s.iter().map(|v| quantise(f64::from(*v))).collect()
 }
 
 /// How many Brush planes the cache keeps at least (8 MiB each at 2048 px).

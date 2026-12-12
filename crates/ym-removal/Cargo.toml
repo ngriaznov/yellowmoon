@@ -1,0 +1,15 @@
+[package]
+name = "ym-removal"
+description = "Object Removal: the holes, the pieces and the Auto rule on the CPU (docs/37-object-removal.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+# The Brush stroke maths (shape, radius, hardness, rasterisation) and the resample of a mask.
+ym-color.workspace = true
+thiserror.workspace = true

@@ -11552,6 +11552,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ym-removal"
+version = "0.2.9"
+dependencies = [
+ "thiserror 2.0.21",
+ "ym-color",
+]
+
+[[package]]
 name = "ym-retouch"
 version = "0.2.9"
 dependencies = [
