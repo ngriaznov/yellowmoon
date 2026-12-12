@@ -8,6 +8,7 @@
 //! Everything is `f64`, has no random part and gives the same answer on any thread count (it is single
 //! threaded) and, for the shapes the spec names, at any analysis resolution.
 
+pub mod heal;
 pub mod holes;
 
 /// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a
