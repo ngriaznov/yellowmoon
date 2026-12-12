@@ -346,7 +346,9 @@ impl RemovalSelect {
         let own = Self::own_fields(&kind);
         if let Some(k) = map.keys().find(|k| !own.contains(&k.as_str())) {
             let article = if kind == "object" { "An" } else { "A" };
-            return Err(format!("{article} {kind} selection has no field called “{k}”."));
+            return Err(format!(
+                "{article} {kind} selection has no field called “{k}”."
+            ));
         }
         // Serde reads a list as a struct's fields in order; a stroke and the selection must be objects.
         if let Some(Value::Array(strokes)) = map.get("strokes")
