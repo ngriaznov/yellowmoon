@@ -45,7 +45,7 @@
 
 use std::collections::VecDeque;
 use std::ops::{Deref, Range};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ym_color::display::ColorChain;
@@ -59,8 +59,8 @@ use crate::device::{Gpu, GpuContext, GpuError};
 use crate::image::GpuImage;
 use crate::kernels::color::{PreparedChain, Stop, release_tables};
 use crate::kernels::encode::{C13, Encoding, band_bytes, encode_c13, row_words};
-use crate::kernels::film_stack::{FilmPictures, FilmRasters, FilmStack};
-use crate::kernels::mask_raster::{RasterJob, encode_raster_planes};
+use crate::kernels::film_stack::{FilmPictures, FilmRasters, FilmStack, RegionAssembly, RegionRef};
+use crate::kernels::mask_raster::{RasterJob, encode_raster_planes, max_binding_bytes};
 use crate::kernels::output_sharpen::PreparedSharpen;
 use crate::kernels::resize::{PreparedTaps, Taps, encode_resize_h, encode_resize_v};
 use crate::kernels::sampler::encode_sample_at;
@@ -627,6 +627,125 @@ fn tile_job(ctx: &GpuContext, token: &CancelToken, d: &TileData) -> Result<(), G
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------
+// The region pass (jobs run on the device thread)
+// ---------------------------------------------------------------------------------------------
+
+/// The assembly of one region's input, shared by the jobs that fill it.
+type RegionSlot = Arc<Mutex<Option<RegionAssembly>>>;
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct RegionPieceData {
+    region: TileSource,
+    origin: (usize, usize),
+    grid: SamplerGrid,
+    frame: (usize, usize),
+    chain: Arc<ColorChain>,
+    films: Arc<FilmStack>,
+    target: RegionRef,
+    piece: ym_color::mask_raster::Area,
+    window: ym_color::mask_raster::Area,
+    slot: RegionSlot,
+}
+
+/// Samples the band's window, makes the node's input over the band and copies it into the region's assembly. The same sampler
+/// and the same Film passes as a tile's, over the band's window instead of a tile's.
+fn region_piece_job(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    d: &RegionPieceData,
+) -> Result<(), GpuError> {
+    token.check()?;
+    let mut passes = PassList::new(ctx, "tail region piece");
+    let uploaded;
+    let src: &GpuImage = match &d.region {
+        TileSource::Host(region) => {
+            uploaded = GpuImage::upload_rgb(ctx, "tail source", region)?;
+            &uploaded
+        }
+        TileSource::Device(image) => image,
+    };
+    let sampled = encode_sample_at(
+        &mut passes,
+        src,
+        d.origin,
+        &d.grid,
+        (d.window.x as usize, d.window.y as usize),
+        d.window.w,
+        d.window.h,
+        d.chain.uses_photo_position(),
+    )?;
+    let photo = (sampled.planes == 6).then(|| d.grid.photo_frame());
+    let rasters = Some(FilmRasters {
+        frame: ym_color::mask_raster::Area::whole(d.frame.0, d.frame.1),
+        key: None,
+    });
+    let made = d.films.encode_node_input(
+        ctx,
+        &mut passes,
+        d.target.node,
+        &sampled,
+        d.window,
+        d.piece,
+        photo,
+        rasters,
+    )?;
+    {
+        let mut slot = locked(&d.slot);
+        if slot.is_none() {
+            *slot = Some(d.films.begin_region(
+                ctx,
+                &d.target,
+                made.input.planes,
+                made.protect.as_ref().map(|p| p.planes),
+            )?);
+        }
+        let Some(assembly) = slot.as_ref() else {
+            return Err(GpuError::InvalidInput("the region has no assembly".into()));
+        };
+        d.films
+            .copy_region_piece(&mut passes, assembly, d.piece, made)?;
+    }
+    token.check()?;
+    passes.submit()?.finish()?;
+    if let Some(assembly) = locked(&d.slot).as_mut() {
+        FilmStack::region_piece_done(assembly, d.piece);
+    }
+    Ok(())
+}
+
+struct RegionFinishData {
+    films: Arc<FilmStack>,
+    target: RegionRef,
+    slot: RegionSlot,
+}
+
+/// Makes the node's picture of the assembled region and keeps it for the tiles; the assembly's input is let go.
+fn region_finish_job(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    d: &RegionFinishData,
+) -> Result<(), GpuError> {
+    token.check()?;
+    let mut passes = PassList::new(ctx, "tail region");
+    {
+        let slot = locked(&d.slot);
+        let Some(assembly) = slot.as_ref() else {
+            return Err(GpuError::InvalidInput(
+                "a region is finished before any of its bands".into(),
+            ));
+        };
+        d.films
+            .finish_region(ctx, &mut passes, &d.target, assembly)?;
+        passes.submit()?.finish()?;
+    }
+    *locked(&d.slot) = None;
+    Ok(())
+}
+
 struct PrepareData {
     h: Option<Taps>,
     v: Option<Taps>,
@@ -826,6 +945,8 @@ pub struct ExportTail<'a> {
     /// The next row of the written picture to encode.
     next_band: usize,
     jobs: usize,
+    /// The inputs of the regions being made (the region pass, [`ExportTail::regions_to_make`]).
+    regions: Vec<((usize, usize), RegionSlot)>,
 }
 
 impl<'a> ExportTail<'a> {
@@ -898,6 +1019,7 @@ impl<'a> ExportTail<'a> {
             next_v: 0,
             next_band: 0,
             jobs: 0,
+            regions: Vec::new(),
         })
     }
 
@@ -1049,6 +1171,179 @@ impl<'a> ExportTail<'a> {
             targets,
         };
         self.run(data, tile_job)
+    }
+
+    /// The regions of the render's region nodes (Face Refinement) that the tile `tile` meets and no pass has made yet, in the
+    /// order to make them (**the region pass**, `docs/27` S-13 and `docs/01`): make each with [`region_bands`](Self::region_bands),
+    /// [`add_region_piece`](Self::add_region_piece) and [`finish_region`](Self::finish_region) before the tile is planned, and
+    /// the tile is not widened to hold any region. Empty for a render with none.
+    #[must_use]
+    pub fn regions_to_make(&self, tile: ym_color::mask_raster::Area) -> Vec<RegionRef> {
+        self.spec
+            .films
+            .as_deref()
+            .map_or_else(Vec::new, |f| f.regions_to_make(tile))
+    }
+
+    /// The sampled window that the band `piece` of `region` needs ([`FilmStack::region_window`]).
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a tail with no region nodes.
+    pub fn region_window(
+        &self,
+        region: &RegionRef,
+        piece: ym_color::mask_raster::Area,
+    ) -> Result<ym_color::mask_raster::Area, GpuError> {
+        let Some(films) = self.spec.films.as_deref() else {
+            return Err(GpuError::InvalidInput(
+                "the tail has no region nodes".into(),
+            ));
+        };
+        films.region_window(&self.spec.grid, region.node, piece)
+    }
+
+    /// The bands `region` is made in, top to bottom, each as wide as the region: about `tile_px` squared pixels a band, fewer
+    /// rows while the band's sampled window would pass one design binding ([`DESIGN_BINDING_BYTES`], so that the app and `ym`
+    /// cut every region the same way on every machine).
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::BufferTooLarge`] for a region so wide that one row of its window passes the design binding.
+    pub fn region_bands(
+        &self,
+        region: &RegionRef,
+        tile_px: usize,
+    ) -> Result<Vec<ym_color::mask_raster::Area>, GpuError> {
+        let area = region.area;
+        let mut rows = (tile_px * tile_px / area.w.max(1)).max(16).min(area.h);
+        loop {
+            let band = ym_color::mask_raster::Area { h: rows, ..area };
+            let middle = ym_color::mask_raster::Area {
+                y: area.y + ((area.h - rows) / 2) as i64,
+                ..band
+            };
+            let window = self.region_window(region, middle)?;
+            let bytes = max_binding_bytes(window.w, window.h);
+            if bytes <= DESIGN_BINDING_BYTES {
+                break;
+            }
+            if rows <= 1 {
+                return Err(GpuError::BufferTooLarge {
+                    requested: bytes,
+                    limit: DESIGN_BINDING_BYTES,
+                });
+            }
+            rows = (rows * 3 / 4).max(1);
+        }
+        let mut bands = Vec::new();
+        let mut y = area.y;
+        while y < area.y1() {
+            let h = rows.min((area.y1() - y) as usize);
+            bands.push(ym_color::mask_raster::Area { y, h, ..area });
+            y += h as i64;
+        }
+        Ok(bands)
+    }
+
+    fn region_slot(&mut self, region: &RegionRef) -> RegionSlot {
+        let key = (region.node, region.region);
+        if let Some((_, slot)) = self.regions.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(slot);
+        }
+        let slot: RegionSlot = Arc::new(Mutex::new(None));
+        self.regions.push((key, Arc::clone(&slot)));
+        slot
+    }
+
+    /// Makes the node's input over the band `piece` of `region` (one of [`region_bands`](Self::region_bands), in order) from
+    /// `source`, camera RGB whose pixel (0, 0) is buffer pixel `origin` and that covers the buffer rectangle of
+    /// [`region_window`](Self::region_window) of the band, and adds it to the region's resident input. A job of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a tail with no region nodes, a band out of order, or an image that is not three planes;
+    /// the errors of the job.
+    pub fn add_region_piece(
+        &mut self,
+        region: &RegionRef,
+        piece: ym_color::mask_raster::Area,
+        source: Arc<GpuImage>,
+        origin: (usize, usize),
+    ) -> Result<(), GpuError> {
+        if source.planes != 3 {
+            return Err(GpuError::InvalidInput(format!(
+                "a camera RGB tile has three planes, not {}",
+                source.planes
+            )));
+        }
+        self.add_region_piece_from(region, piece, TileSource::Device(source), origin)
+    }
+
+    /// [`add_region_piece`](Self::add_region_piece) for camera RGB on the host.
+    ///
+    /// # Errors
+    ///
+    /// As [`add_region_piece`](Self::add_region_piece).
+    pub fn add_region_piece_host(
+        &mut self,
+        region: &RegionRef,
+        piece: ym_color::mask_raster::Area,
+        source: Arc<RgbImage>,
+        origin: (usize, usize),
+    ) -> Result<(), GpuError> {
+        self.add_region_piece_from(region, piece, TileSource::Host(source), origin)
+    }
+
+    fn add_region_piece_from(
+        &mut self,
+        region: &RegionRef,
+        piece: ym_color::mask_raster::Area,
+        source: TileSource,
+        origin: (usize, usize),
+    ) -> Result<(), GpuError> {
+        let window = self.region_window(region, piece)?;
+        let Some(films) = self.spec.films.clone() else {
+            return Err(GpuError::InvalidInput(
+                "the tail has no region nodes".into(),
+            ));
+        };
+        let data = RegionPieceData {
+            region: source,
+            origin,
+            grid: self.spec.grid,
+            frame: self.spec.rendered,
+            chain: Arc::clone(&self.spec.chain),
+            films,
+            target: *region,
+            piece,
+            window,
+            slot: self.region_slot(region),
+        };
+        self.run(data, region_piece_job)
+    }
+
+    /// Makes the node's picture of `region` once, from the input its bands made, and keeps it for the tiles.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a region with no bands; the errors of the job ([`GpuError::BufferTooLarge`] when the
+    /// region's own scratch passes the device's binding: the device cannot make a region that large).
+    pub fn finish_region(&mut self, region: &RegionRef) -> Result<(), GpuError> {
+        let Some(films) = self.spec.films.clone() else {
+            return Err(GpuError::InvalidInput(
+                "the tail has no region nodes".into(),
+            ));
+        };
+        let data = RegionFinishData {
+            films,
+            target: *region,
+            slot: self.region_slot(region),
+        };
+        let done = self.run(data, region_finish_job);
+        self.regions
+            .retain(|(k, _)| *k != (region.node, region.region));
+        done
     }
 
     /// Declares the rows `0..rows` of the rendered picture complete and runs every stage that can:

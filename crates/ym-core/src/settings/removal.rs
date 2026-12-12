@@ -53,6 +53,11 @@ pub fn removal_cant_be_made_sentence(id: u32, reason: &str) -> String {
     format!("Removal {id} can't be made. {reason}, or delete the removal, and export again.")
 }
 
+/// The sentence of a Fill on a copy of Yellowmoon that has no fill model (`docs/37` section 3.6, as for the Object and Surface
+/// models): what went wrong and what to do.
+pub const NO_FILL_MODEL_SENTENCE: &str =
+    "This copy of Yellowmoon has no Fill model. Reinstall the app.";
+
 /// The sentence for a selection of another kind, or none (`docs/37` section 6.1).
 pub const SELECT_KIND_SENTENCE: &str = "A removal is selected with a brush, an object or a spot.";
 

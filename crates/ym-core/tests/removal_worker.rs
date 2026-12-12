@@ -16,7 +16,9 @@ use ym_core::pipeline::{
 };
 use ym_core::settings::{DevelopSettings, ExposureSetting, WhiteBalanceSetting};
 use ym_gpu::queue::CancelToken;
-use ym_removal::analysis::{FieldError, FieldSource, PieceField, PieceRequest, TestField};
+use ym_removal::analysis::{
+    FieldError, FieldSource, NotBuilt, PieceField, PieceRequest, TestField,
+};
 use ym_removal::holes::Resolved;
 
 const MODEL: &str = "ILCE-7RM4";
@@ -664,7 +666,8 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
         RenderOptions {
             data_root: Some(data_root()),
             gpu: None,
-            removal_analyser: Some(RemovalAnalyser::built_in()),
+            // A source that builds no method: what a copy with no method built is (the built-in analyser builds Fill since OR-12).
+            removal_analyser: Some(RemovalAnalyser::fake(Arc::new(NotBuilt))),
             ..RenderOptions::default()
         },
     )

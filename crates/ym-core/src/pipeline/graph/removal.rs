@@ -68,6 +68,9 @@ pub(crate) type RemovalListener = Arc<dyn Fn(PhotoId, RemovalPhase) + Send + Syn
 /// (`docs/37` section 3.8), with slack for the key's conservative test.
 const FORBIDDEN_MARGIN: f64 = 0.004;
 
+/// The number of the next analysis of a removal ([`PieceRequest::pass`]).
+static NEXT_PASS: AtomicU64 = AtomicU64::new(1);
+
 /// The largest search radius of a Heal as a fraction of the long edge (the key's conservative window).
 const KEY_HEAL_RADIUS: f64 = ym_removal::analysis::HEAL_RADIUS_MAX;
 /// The largest search radius of a Fill, or of a manual source, as a fraction of the long edge.
@@ -862,6 +865,7 @@ impl Renderer {
             RemovalSource::Auto => None,
         };
         let margin = (FORBIDDEN_MARGIN * frame.long_edge() as f64).ceil() as usize;
+        let pass = NEXT_PASS.fetch_add(1, Ordering::Relaxed);
         let mut pieces = Vec::with_capacity(masks.len());
         for (i, (mask, choice)) in masks.iter().zip(&choices).enumerate() {
             cancel_check(cancel)?;
@@ -901,6 +905,8 @@ impl Renderer {
                 piece,
                 mask,
                 hole: &hole,
+                masks: &masks,
+                pass,
                 frame: frame_window,
                 forbidden: &forbidden,
                 picture: reader,

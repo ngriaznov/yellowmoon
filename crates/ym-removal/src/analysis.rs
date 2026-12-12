@@ -325,6 +325,14 @@ pub struct PieceRequest<'a> {
     pub piece: &'a Piece,
     /// The piece's mask over its box.
     pub mask: &'a RemovalMask,
+    /// The masks of every piece of the removal, in the order of the pieces (`piece.index` indexes it; `masks[piece.index]` is
+    /// [`PieceRequest::mask`]). A Fill reads it to treat the removal's other pieces as holes in its crop and to share a crop
+    /// between pieces (`docs/37` section 3.6 step 1).
+    pub masks: &'a [RemovalMask],
+    /// A number the worker gives to one analysis of one removal: the same for all its pieces, different for any other analysis
+    /// (another removal, another photo, the same removal again). A method that keeps a result from one piece for the next of the
+    /// same removal keys it by this.
+    pub pass: u64,
     /// The photo frame.
     pub frame: Window,
     /// Where no source may lie.

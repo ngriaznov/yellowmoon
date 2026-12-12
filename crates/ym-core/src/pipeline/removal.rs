@@ -7,12 +7,20 @@
 //! analytic double (a constant offset and a ramp given by hand), and `ym` and the app read the same double from
 //! `YELLOWMOON_TEST_REMOVAL` ([`RemovalAnalyser::from_env`]). What runs when a photo has a Removal node is in `graph/removal.rs`.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use ym_removal::analysis::{CompositeSource, FieldSource, HealSource, NotBuilt, TestField};
+use ym_removal::analysis::{
+    FieldError, FieldSource, HealSource, PieceField, PieceRequest, TestField,
+};
 use ym_removal::holes::{Resolved, TOO_BIG_SENTENCE};
 
 use crate::settings::{NO_OBJECT_MODEL_SENTENCE, removal_cant_be_made_sentence};
+
+pub mod fill;
+
+use super::resident::Unloadable;
+use fill::FillSource;
 
 /// The test hook of `ym` and the app: `const:dx,dy` or `ramp:dx,dy,sx,sy` (then `;fill:r,g,b`), the double of the search
 /// ([`TestField::parse`]). Unset or unreadable, the analyser is the built-in one.
@@ -33,10 +41,34 @@ pub enum RemovalPhase {
     },
 }
 
+/// The methods of this version: Heal is built ([`HealSource`], OR-08's search, wired by OR-07b) and Fill is built ([`FillSource`],
+/// Big-LaMa, OR-12). The composite dispatches on the piece's resolved method: **the fill slot is `fill`, the heal slot is `heal`**.
+struct BuiltIn {
+    heal: HealSource,
+    fill: Arc<FillSource>,
+}
+
+impl FieldSource for BuiltIn {
+    fn id(&self) -> String {
+        format!("built-in/{}/{}", self.heal.id(), self.fill.id())
+    }
+    fn builds(&self, _resolved: Resolved) -> bool {
+        true
+    }
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        match req.resolved {
+            Resolved::Fill => self.fill.make(req),
+            Resolved::Heal => self.heal.make(req),
+        }
+    }
+}
+
 /// The method that makes the analyses, and what it is called in the analysis key.
 pub struct RemovalAnalyser {
     source: Arc<dyn FieldSource>,
     id: String,
+    /// The model it holds that a memory warning may unload.
+    unloadable: Option<Arc<dyn Unloadable>>,
 }
 
 impl std::fmt::Debug for RemovalAnalyser {
@@ -48,17 +80,39 @@ impl std::fmt::Debug for RemovalAnalyser {
 }
 
 impl RemovalAnalyser {
-    /// The analyser of this version: Heal is built (OR-08's search, wired here by OR-07b, dispatching on the piece's resolved method); Fill
-    /// is not (OR-12), so a Fill piece is "Can't be made".
+    /// The analyser of a copy with no data folder: Fill has no weights, so a Fill is "Can't be made" with the sentence of a copy
+    /// with no Fill model ([`crate::settings::NO_FILL_MODEL_SENTENCE`]); a Heal that needs a search is not built yet.
     #[must_use]
     pub fn built_in() -> Arc<Self> {
-        // The fill slot: OR-12 puts the Fill source (`ym_removal::analysis::FieldSource` over the model) here; until then a Fill piece is
-        // "Can't be made".
-        let fill: Arc<dyn FieldSource> = Arc::new(NotBuilt);
-        Self::fake(Arc::new(CompositeSource::new(
-            Arc::new(HealSource::new()),
-            fill,
-        )))
+        Self::with_fill(FillSource::missing())
+    }
+
+    /// [`RemovalAnalyser::built_in`] with the Fill model of a data folder (`<data_root>/models/inpaint/`), as the app and `ym` find the
+    /// other models. The weights load when a Fill first needs them.
+    #[must_use]
+    pub fn built_in_at(data_root: &Path) -> Arc<Self> {
+        Self::with_fill(FillSource::open(data_root))
+    }
+
+    /// The built-in analyser with the Fill method given (tests: a source on a loaded network).
+    #[must_use]
+    pub fn with_fill(fill: Arc<FillSource>) -> Arc<Self> {
+        let source = BuiltIn {
+            heal: HealSource::new(),
+            fill: Arc::clone(&fill),
+        };
+        let id = source.id();
+        Arc::new(Self {
+            source: Arc::new(source),
+            id,
+            unloadable: Some(fill as Arc<dyn Unloadable>),
+        })
+    }
+
+    /// The model this analyser holds that the core unloads when idle or when memory is short.
+    #[must_use]
+    pub fn unloadable(&self) -> Option<Arc<dyn Unloadable>> {
+        self.unloadable.clone()
     }
 
     /// An analyser made of a [`FieldSource`] given (tests: [`TestField`]). Its name is the source's own `id`, so two that differ do not
@@ -66,7 +120,11 @@ impl RemovalAnalyser {
     #[must_use]
     pub fn fake(source: Arc<dyn FieldSource>) -> Arc<Self> {
         let id = source.id();
-        Arc::new(Self { source, id })
+        Arc::new(Self {
+            source,
+            id,
+            unloadable: None,
+        })
     }
 
     /// The double [`TEST_REMOVAL_ENV`] names (`YELLOWMOON_TEST_REMOVAL`), or `None` when the variable is not set or cannot be read:

@@ -231,7 +231,7 @@ jobs:
       # `-p ym-gpu` was run here; the one other place was the macOS `rust` job, where the test skips itself and passes when
       # the runner opens no Metal adapter. YM_REQUIRE_GPU (above) makes a missing adapter a failure.
       - name: Renderer on the GPU against the CPU reference, with device faults injected
-        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens
+        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions
       # N-20: the device suites of the node work that only skipped on `ci.yml` until now (the macOS `rust` job opens no Metal adapter). Measured on
       # lavapipe in release on 2026-11-03 (a four-core machine): mask_raster 54 s, mask_background 20 s, render_before 13 s, render_nodes 11 s,
       # tile_lights 9 s, mask_view 7 s, node_thumbs 4 s, range_pick 3 s, gpu_policy 1 s, gpu_residency 20 to 34 s (five runs); about 3 minutes with the
