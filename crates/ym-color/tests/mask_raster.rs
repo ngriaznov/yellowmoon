@@ -10,8 +10,8 @@ use ym_color::display::{ColorChain, Frame, Layout, View};
 use ym_color::mask::{MaskKind, MaskRow, NodeMasks, PhotoFrame, PhotoMap, RasterPlanes};
 use ym_color::mask_raster::{
     Area, BrushStrokes, CpuPlanes, Guided, PlaneJob, RasterRow, RasterSet, RasterSource,
-    RasterSteps, SourcePlane, Stroke, box_mean, brush_plane, draw_brush, feather, feather_boxes,
-    grow, guided, quantise, resample_at, resample_taps,
+    RasterSteps, SourcePlane, Stroke, box_mean, brush_plane, draw_brush, draw_strokes, feather,
+    feather_boxes, grow, guided, quantise, resample_at, resample_taps,
 };
 use ym_color::plan::{PictureSource, PlanGraph, PlanNode, Stop, compile};
 use ym_color::tone::ToneParams;
@@ -1371,4 +1371,49 @@ fn a_row_of_strokes_goes_through_the_steps_like_any_source() {
         ramp(&hard)
     );
     assert!(codes(&hard).iter().filter(|&&v| v > 0.99).count() > 1000);
+}
+
+#[test]
+fn a_window_of_strokes_is_a_crop_of_the_whole_grid() {
+    // Task OR-05: the same drawing at any grid and window (the analysis resolution), pixel for pixel.
+    let strokes = vec![
+        stroke(0.02, 0.5, false, &[[0.1, 0.2], [0.5, 0.6], [0.9, 0.3]]),
+        stroke(0.01, 1.0, true, &[[0.3, 0.3], [0.6, 0.55]]),
+        stroke(0.03, 0.0, false, &[[0.7, 0.8]]),
+    ];
+    let (w, h, long) = (777, 500, 777);
+    let whole = Area::whole(w, h);
+    let all = draw_strokes(&strokes, w, h, long, &whole);
+    for win in [
+        Area {
+            x: 100,
+            y: 50,
+            w: 300,
+            h: 200,
+        },
+        Area {
+            x: 0,
+            y: 0,
+            w: 17,
+            h: 500,
+        },
+        Area {
+            x: 700,
+            y: 400,
+            w: 200,
+            h: 200,
+        },
+    ] {
+        let part = draw_strokes(&strokes, w, h, long, &win);
+        let cut = win.intersect(&whole);
+        assert_eq!(part.len(), cut.w * cut.h);
+        for y in 0..cut.h {
+            for x in 0..cut.w {
+                let a = part[y * cut.w + x];
+                let b = all[(y + cut.y as usize) * w + x + cut.x as usize];
+                assert_eq!(a, b);
+            }
+        }
+    }
+    assert!(all.iter().any(|&v| v > 0));
 }
