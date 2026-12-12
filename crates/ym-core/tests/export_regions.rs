@@ -329,19 +329,19 @@ fn a_region_made_in_bands_gives_the_widened_bits_with_the_anamorphic_lens_reshap
         out.path(),
     );
     assert_ne!(reference, without, "the lens does something");
-    for tile in [97usize] {
-        let (device, notes, bytes) = export(
-            &d,
-            &graph,
-            renderer(&gpu, list.clone(), tile, true, true),
-            out.path(),
-        );
-        on_device(device, &notes, &format!("bokeh, tiles of {tile} px"));
-        assert!(
-            bytes == reference,
-            "with the lens: the export with the region pass at tiles of {tile} px is not the widened export"
-        );
-    }
+    // 97 px: bands of 20 rows, so the lens halo reaches beyond a band.
+    let tile = 97usize;
+    let (device, notes, bytes) = export(
+        &d,
+        &graph,
+        renderer(&gpu, list.clone(), tile, true, true),
+        out.path(),
+    );
+    on_device(device, &notes, &format!("bokeh, tiles of {tile} px"));
+    assert!(
+        bytes == reference,
+        "with the lens: the export with the region pass at tiles of {tile} px is not the widened export"
+    );
     // And the picture it is made from has bokeh to reshape: the frame's lens report says so.
     let lensed = d.source().with_settings(graph);
     let frame = renderer(&gpu, list, 160, true, true)
