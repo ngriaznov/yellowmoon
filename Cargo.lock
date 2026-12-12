@@ -11555,6 +11555,7 @@ dependencies = [
 name = "ym-removal"
 version = "0.2.9"
 dependencies = [
+ "rayon",
  "thiserror 2.0.21",
  "ym-color",
 ]
