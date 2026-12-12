@@ -25,3 +25,25 @@ python3 -m pytest tools/eval/removal                                            
 | `rm_bench.py`, `rm_report.py`, `rm_sheets.py`, `rm_real.py`, `rm_ab.py` | Runner, tables, contact sheets, the real-photo sheet, the blind pairs |
 
 The methods follow the spec's rules: no random numbers, no PatchMatch-style propagation or random search, no Poisson solve (`docs/37` 3.7). Every method makes an **offset field**; the shared apply writes the picture; the models only guide a search and a model's own picture appears in the two "direct" reference rows only. The bench works on 8-bit sRGB JPEG photos of about 1 MP read as scene-linear and encoded in LogC4 codes; the limits are in `docs/STATUS.md`.
+
+## OR-02b: the full-resolution bench on raws
+
+`docs/37` section 3.6 step 4 and `docs/STATUS.md` hold the result. Same rules: local, nothing ships, nothing it writes is committed (raws, renders, weights, results and sheets stay in git-ignored `testdata/` and scratch).
+
+```
+tools/fetch/removal-fullres.sh                                             # 24 public Sony raws (raw.pixls.us, CC0 per file), SHA-256 checked
+YELLOWMOON_DATA=data python3 -I tools/eval/removal/rm2b_prep.py --ym target/release/ym --only <ids> --neutral <ids>   # ym renders: DNG (Input picture) and, for some, the Neutral TIFF
+python3 -I tools/eval/removal/rm2b_run.py --out <dir> [--photos ids] [--plan small=1,medium=1,...] [--primary E0|Eg|N]
+python3 -I tools/eval/removal/rm2b_report.py <dir> --markdown report.md
+python3 -I tools/eval/removal/rm2b_sheets.py <dir> --out <sheets dir>
+python3 -m pytest tools/eval/removal/test_rm2b.py
+```
+
+| File | What |
+|---|---|
+| `removal-fullres-raws.tsv` | The raws: id, model, megapixels, SHA-256, URL (licence checked per file on the site) |
+| `rm2b_common.py` | The encoding `E` and its inverse, box-filter Gaussians, DNG reading, the fitted `T^-1` of the Neutral picture |
+| `rm2b_holes.py` | Seeded holes of the section 9.1 classes cut into real photos at full resolution |
+| `rm2b_content.py` | The 512 crop, Big-LaMa with a float input, the content `F` on the photo's pixels |
+| `rm2b_texture.py` | The deterministic block search, the texture band, the grain and the apply |
+| `rm2b_metrics.py`, `rm2b_run.py`, `rm2b_report.py`, `rm2b_sheets.py`, `rm2b_prep.py` | Metrics, runner, tables, contact sheets, the `ym` renders |
