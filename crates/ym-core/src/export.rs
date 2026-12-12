@@ -1211,11 +1211,16 @@ fn export_photo_unguarded(
     // Nor does a removal that can't be made: silently skipping it would hand the person a photo they believe is clean
     // (`error.kind` `removal`, `docs/37` section 6.2). The export makes its own analyses and keeps none; a removal still being found
     // in a viewer does not stop it.
-    if crate::pipeline::removal_wanted(&photo.source.settings) {
-        ctx.renderer
-            .removals_export(&photo.source, &control.cancel)
-            .map_err(ExportError::from)?;
-    }
+    // The analyses it makes are held for the render of this export, which takes them (an export analyses once, `docs/37` section 15).
+    let _removals = if crate::pipeline::removal_wanted(&photo.source.settings) {
+        Some(
+            ctx.renderer
+                .hold_export_removals(&photo.source, &control.cancel)
+                .map_err(ExportError::from)?,
+        )
+    } else {
+        None
+    };
     let is_dng = options.format == FormatKind::Dng;
     let look_sha256 = looks.look_sha256(photo.look());
     // Checked again once the pixels are rendered (which takes seconds to minutes).

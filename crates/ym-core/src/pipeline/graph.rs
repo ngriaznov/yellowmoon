@@ -92,8 +92,8 @@ pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
 pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use removal::{
-    AnalysedPiece, HOLE_RING_POINTS, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
-    RemovalView,
+    AnalysedPiece, HOLE_RING_POINTS, HeldRemovals, RemovalAnalysis, RemovalKey, RemovalSet,
+    RemovalStatus, RemovalView,
 };
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;
@@ -2270,6 +2270,55 @@ impl Drop for Job<'_> {
         if was_export && self.g.pins.load(Ordering::SeqCst) == 0 && self.r.is_retired(self.src.id) {
             self.r.forget(self.src.id);
         }
+    }
+}
+
+/// What the windows of one removal pass share (`docs/37` section 15, OR-07c): the decoded frame and the prepared full-resolution chain
+/// of the photo, which every window read otherwise makes again (the raw group: seconds on a 24 MP raw, `docs/37` OR-06). The first
+/// read of a pass makes them and the later ones take them; they are freed when the pass ends (the pass's reader drops
+/// this). Nothing is kept on disk or between passes, and the peak is what one window read held already, since the reads of a pass
+/// follow one another.
+#[derive(Default)]
+pub(crate) struct PassGroup {
+    held: Mutex<Option<PassHeld>>,
+    /// How many times a read of the pass had to make the chain.
+    builds: AtomicU64,
+}
+
+struct PassHeld {
+    frame: Option<Arc<FrameData>>,
+    full: Option<(RawParamsKey, Arc<FullChain>)>,
+}
+
+impl PassGroup {
+    /// How many chains the reads of this pass made (1 when the group was shared).
+    pub(crate) fn builds(&self) -> u64 {
+        self.builds.load(Ordering::Relaxed)
+    }
+
+    /// Whether any read of the pass has used it.
+    pub(crate) fn used(&self) -> bool {
+        lock(&self.held).is_some() || self.builds() > 0
+    }
+}
+
+impl Job<'_> {
+    /// Takes the frame and the chain the pass already has.
+    pub(crate) fn adopt_pass(&mut self, pass: &PassGroup) {
+        if let Some(h) = lock(&pass.held).as_ref() {
+            self.frame = h.frame.clone();
+            self.transient_full = h.full.clone();
+        }
+    }
+
+    /// Gives the pass the frame and the chain this request made, and counts the chains it made.
+    pub(crate) fn share_with_pass(&self, pass: &PassGroup) {
+        pass.builds
+            .fetch_add(self.runs.full_chains, Ordering::Relaxed);
+        *lock(&pass.held) = Some(PassHeld {
+            frame: self.frame.clone(),
+            full: self.transient_full.clone(),
+        });
     }
 }
 

@@ -439,3 +439,47 @@ fn show_mask_of_a_removal_node_on_the_device_is_the_cpu_frame() {
     eprintln!("show mask, max code difference {off}");
     assert!(a.rgba.iter().any(|v| *v == 255) && off <= 1, "differs by {off}");
 }
+
+/// A reduced view (render scales 3 and 4, where the CPU widens each hole by the reach of the reduction, OR-07c): the device runs over the
+/// same widened masks, offsets and tone grids, and its frame is the CPU's within one code.
+#[test]
+fn a_reduced_view_matches_the_cpu_on_the_device() {
+    let Some(gpu) = gpu() else { return };
+    let d = marked();
+    let src = two_nodes(&d.source());
+    let (cpu, dev) = pair(&gpu, &d, &src);
+    for div in [3.0f64, 4.0] {
+        let ask = |r: &Renderer| {
+            let st = ViewportState::new(ViewportRect::cell(
+                f64::from(W) / div,
+                f64::from(H) / div,
+                1.0,
+            ));
+            r.viewport_frame(
+                &src,
+                &st,
+                &FrameOptions {
+                    no_cache: true,
+                    ..FrameOptions::default()
+                },
+                &CancelToken::new(),
+            )
+            .expect("frame")
+        };
+        let (a, b) = (ask(&cpu), ask(&dev));
+        assert!(
+            !b.report.device_refused && b.report.cpu_reason.is_none(),
+            "1/{div}: {:?}",
+            b.report.cpu_reason
+        );
+        let off = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0);
+        eprintln!("view at 1/{div}: max code difference {off}");
+        assert!(off <= 1, "1/{div}: differs by {off} codes");
+    }
+}
