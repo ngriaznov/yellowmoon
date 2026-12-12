@@ -1208,6 +1208,14 @@ fn export_photo_unguarded(
     if let Some(sentence) = ctx.renderer.unmakeable_surface(&photo.source.settings) {
         return Err(ExportError::Render(RenderError::Surface(sentence)));
     }
+    // Nor does a removal that can't be made: silently skipping it would hand the person a photo they believe is clean
+    // (`error.kind` `removal`, `docs/37` section 6.2). The export makes its own analyses and keeps none; a removal still being found
+    // in a viewer does not stop it.
+    if crate::pipeline::removal_wanted(&photo.source.settings) {
+        ctx.renderer
+            .removals_export(&photo.source, &control.cancel)
+            .map_err(ExportError::from)?;
+    }
     let is_dng = options.format == FormatKind::Dng;
     let look_sha256 = looks.look_sha256(photo.look());
     // Checked again once the pixels are rendered (which takes seconds to minutes).

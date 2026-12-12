@@ -329,6 +329,12 @@ impl Core {
             render.surface_model = crate::pipeline::SurfaceEngine::from_env()
                 .or_else(|| crate::pipeline::SurfaceEngine::probe(&options.data_root));
         }
+        // The analyser of the Object Removal node: no method is built yet, so the built-in one makes none (`None` is the built-in).
+        // The test hook `YELLOWMOON_TEST_REMOVAL=const:dx,dy` (or `ramp:dx,dy,sx,sy`) puts an analytic field in its place, for `ym` and
+        // the app alike.
+        if render.removal_analyser.is_none() {
+            render.removal_analyser = crate::pipeline::RemovalAnalyser::from_env();
+        }
         // The scene model of Reference Grade (EoMT small, with MediaPipe's Selfie Multiclass for skin): found here too (its weights
         // load when a node's element grade first needs them). The test hook `YELLOWMOON_TEST_SCENE=fake` puts a fake scene in
         // its place, for `ym` and the app alike.
@@ -849,7 +855,37 @@ impl Core {
         self.prepare_vision(id);
         self.prepare_depth(id);
         self.prepare_surface(id);
+        self.prepare_removals(id);
         self.prepare_faces(id);
+    }
+
+    /// Asks for the analyses of the photo's removals in the background when it is the photo being looked at and has an Object Removal
+    /// node with a removal that is on and selects something ([`Renderer::removal_prepare`]; `docs/37` section 3.3). Returns at once;
+    /// the worker waits 150 ms so that a drag of Kelvin, or a brush stroke, makes one pass. Nothing happens for a photo that is not
+    /// current or one without such a node.
+    pub fn prepare_removals(&self, id: PhotoId) {
+        if self.session.current() != Some(id) {
+            return;
+        }
+        let Ok(view) = self.session.view(id) else {
+            return;
+        };
+        if !crate::pipeline::removal_wanted(&view.settings) {
+            return;
+        }
+        if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
+            self.renderer.removal_prepare(&src);
+        }
+    }
+
+    /// Asks again for the removals whose analysis failed for a reason of the picture ([`Renderer::removal_retry`]). Returns at once.
+    pub fn retry_removals(&self, id: PhotoId) {
+        if self.session.current() != Some(id) {
+            return;
+        }
+        if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
+            self.renderer.removal_retry(&src);
+        }
     }
 
     /// Asks for the surface of the photo in the background when it is the photo being looked at and has a Relight node that does

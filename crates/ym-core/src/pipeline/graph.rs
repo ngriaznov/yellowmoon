@@ -80,6 +80,7 @@ mod faces;
 mod lens;
 mod lens_device;
 mod object;
+mod removal;
 mod scene;
 mod surface;
 mod vision;
@@ -90,6 +91,9 @@ pub(crate) use faces::FoundFace;
 pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
 pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
+pub use removal::{
+    AnalysedPiece, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus, RemovalView,
+};
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;
 pub use surface::{SurfaceDepth, SurfaceKey};
@@ -239,6 +243,10 @@ pub struct RenderOptions {
     /// missing, or the renderer was made without a core) the node is the identity in a view and an export is refused with the
     /// `surface_model` error.
     pub surface_model: Option<Arc<crate::pipeline::surface::SurfaceEngine>>,
+    /// The method that makes the Object Removal node's analyses (`docs/37` section 3.3): found by [`crate::app::Core::open`], or an
+    /// analytic double in the tests ([`crate::pipeline::RemovalAnalyser::fake`]). `None` is the built-in analyser, which builds no
+    /// method yet, so a removal that needs a search is "Can't be made" and an export with one is refused.
+    pub removal_analyser: Option<Arc<crate::pipeline::removal::RemovalAnalyser>>,
     /// The scene model of Reference Grade: EoMT small and MediaPipe's Selfie Multiclass (`data/models/eomt`, `data/models/mediapipe`,
     /// `docs/34` section 4b), found by [`crate::app::Core::open`] (it reads nothing until a node's element grade needs it), or a
     /// fake in the tests ([`crate::pipeline::SceneModel::fake`]). With it a Reference Grade node's element grades get their masks;
@@ -398,6 +406,7 @@ impl Default for RenderOptions {
             object_model: None,
             depth_model: None,
             surface_model: None,
+            removal_analyser: None,
             scene_model: None,
             face_model: None,
             vision: None,
@@ -753,6 +762,8 @@ pub struct PhotoGraph {
     depth: depth::DepthSlot,
     /// The photo's surface and the worker's state (`surface::SurfaceSlot`).
     surface: surface::SurfaceSlot,
+    /// The photo's removal analyses and the worker's state (`removal::RemovalSlot`).
+    removal: removal::RemovalSlot,
     /// The photo's scene and the worker's state (`scene::SceneSlot`).
     scene: scene::SceneSlot,
     /// The photo's faces with their masks and blemish maps, and the worker's state (`faces::FaceSlot`).
@@ -803,6 +814,7 @@ impl PhotoGraph {
             vision: vision::VisionSlot::default(),
             depth: depth::DepthSlot::default(),
             surface: surface::SurfaceSlot::default(),
+            removal: removal::RemovalSlot::default(),
             scene: scene::SceneSlot::default(),
             faces: faces::FaceSlot::default(),
             pins: AtomicU32::new(0),
@@ -870,6 +882,7 @@ impl PhotoGraph {
             + self.vision.bytes()
             + self.depth.bytes()
             + self.surface.bytes()
+            + self.removal.bytes()
             + self.scene.bytes()
             + self.faces.bytes()
             + st.lens_groups.as_ref().map_or(0, ByteLru::used)
@@ -1152,6 +1165,8 @@ struct Inner {
     depth_listener: Mutex<Option<depth::DepthListener>>,
     /// Who hears when the surface worker starts or ends its work for a photo (`Renderer::set_surface_listener`).
     surface_listener: Mutex<Option<surface::SurfaceListener>>,
+    /// Who hears when the removal worker starts or ends its work for a photo (`Renderer::set_removal_listener`).
+    removal_listener: Mutex<Option<removal::RemovalListener>>,
     /// Who hears when the face worker starts or ends its work for a photo (`Renderer::set_faces_listener`).
     faces_listener: Mutex<Option<faces::FacesListener>>,
     /// Who hears when the scene worker starts or ends its work for a photo (`Renderer::set_scene_listener`).
@@ -1270,6 +1285,7 @@ impl Renderer {
                 vision_listener: Mutex::new(None),
                 depth_listener: Mutex::new(None),
                 surface_listener: Mutex::new(None),
+                removal_listener: Mutex::new(None),
                 faces_listener: Mutex::new(None),
                 scene_listener: Mutex::new(None),
             }),
@@ -1603,6 +1619,7 @@ impl Renderer {
             || (crate::pipeline::color::has_depth_row(settings) && self.depth_working(id))
             || (crate::pipeline::color::has_face_node(settings) && self.faces_working(id))
             || (crate::pipeline::color::surface_wanted(settings, false) && self.surface_working(id))
+            || (crate::pipeline::color::removal_wanted(settings) && self.removal_working(id))
     }
 
     /// The graph of a photo, made on first use. The least recently used graphs beyond

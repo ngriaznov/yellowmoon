@@ -16,6 +16,7 @@ ym-color.workspace = true
 ym-gpu.workspace = true
 ym-noise.workspace = true
 ym-ml.workspace = true
+ym-removal.workspace = true
 # The lens library (`docs/21`): the data of the seven lenses, loaded once, and the lens plan.
 ym-lens.workspace = true
 ym-looks.workspace = true

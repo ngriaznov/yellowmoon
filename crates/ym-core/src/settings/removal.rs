@@ -324,6 +324,12 @@ impl RemovalSelect {
         }
     }
 
+    /// Whether the selection has nothing in it: an Object with no point and no box, a Brush with no point. A spot always selects.
+    #[must_use]
+    pub fn selects_nothing(&self) -> bool {
+        selects_nothing(self)
+    }
+
     /// An Object selection with no point and no box: it selects nothing. Every other kind is returned as it is.
     #[must_use]
     pub fn emptied(&self) -> Self {
@@ -395,6 +401,12 @@ pub struct Removal {
 }
 
 impl Removal {
+    /// Whether the removal does something: its eye is on and it selects something (`docs/37` section 2.7).
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.enabled && !self.select.selects_nothing()
+    }
+
     /// A removal of this selection with the other fields at their defaults and the id still to be given.
     #[must_use]
     pub fn new(select: RemovalSelect) -> Self {
