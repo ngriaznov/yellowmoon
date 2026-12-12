@@ -200,22 +200,22 @@ The owner's request: "Let's stash it [a volumetric fog node, parked: `research/f
 | `PIPELINE_VERSION` and release | The next minor step when the node is built: **0.19.0**, in the release **0.2.9 beta** (published as 0.2.9-beta.1), the number given by the owner on 2026-12-08 ("Start building. Release 0.2.9 beta"); no existing graph changes by a bit |
 | Open | The look on real photos and the speed check on a Mac (RL-H3, M0-H4), whether Agent Grade gets the node, whether the face blend stays, Fill's Occlusion and Radius defaults, and the gate bounds that tasks changed (`docs/STATUS.md`, Gate RL). Answered: the mock-ups (RL-H2), A or B (B), RL-H1b (occlusion in, the name Fill), the release number (0.2.9 beta) |
 
-### Object Removal (owner, 2026-12-12; planned, not built)
+### Object Removal (owner, 2026-12-12; planned and answered, being built)
 
-The owner's request: "I want to add Object Removal node now. Mainly to remove selected objects like debree, markings, dust, etc. But also remove elements from skin. Should it be two nodes or just one would be fine?" Our answer was one node; the owner: "go ahead". Milestone OR (`docs/15`), specified in `docs/37-object-removal.md`; research in `research/research_notes/Object removal node methods and models/`. The owner's fourteen questions are in `docs/37` §11 (OR-H1).
+The owner's request: "I want to add Object Removal node now. Mainly to remove selected objects like debree, markings, dust, etc. But also remove elements from skin. Should it be two nodes or just one would be fine?" Our answer was one node; the owner: "go ahead". Milestone OR (`docs/15`), specified in `docs/37-object-removal.md`; research in `research/research_notes/Object removal node methods and models/`. The owner's fifteen questions are in `docs/37` §11 (OR-H1); **answered 2026-12-12: "All recommended answers are fine, go ahead"** (every recommended default, and the mock-up questions' too).
 
 | Topic | Decision |
 |---|---|
 | Name and shape | **One node, Object Removal** (identifier `removal`), a list of removals; each has a selection (Brush, Object click, Spot) and a Method (**Auto, Heal, Fill**). Dust, markings, debris and skin marks are one job with two methods, not two nodes |
-| Architecture | Analysis once in a background worker (the Relight rules), kept in memory and never saved; the result is an **offset (correspondence) field**, not pixels. Apply is a gather from the node's own input plus a tone correction recomputed each render and a seeded grain term, blended by the hole's weight; the key output is the holes' union. Placed right after Main by default (the graph rules of `docs/23` §3.5 forbid anything before Main) |
+| Architecture | Analysis once in a background worker (the Relight rules), kept in memory and never saved; the result is an **offset (correspondence) field**, not pixels; a Fill adds the model's content in the Input's code values. Apply is a gather from the node's own input plus a tone correction recomputed each render and a seeded grain term, blended by the hole's weight; the key output is the holes' union. Placed right after Main by default (the graph rules of `docs/23` §3.5 forbid anything before Main) |
 | Skin | A removal on a face heals only from that face's skin, using the skin mask Face Refinement makes, through the shared face cache |
-| Fill method | **Decided by a bench the owner sees (OR-02)**: classical multi-scale completion (A), MI-GAN (B) or Big-LaMa (C) as a coarse guide only; a model never writes pixels |
-| Licences | **Pending the owner.** B and C use weights trained on Places2 (image terms unverified); MI-GAN's teacher is Co-Mod-GAN. Decided as MoGe-2's was; ineligible: MAT, DeepFill, FcF, Co-Mod-GAN, ZITS, FLUX Fill and diffusion models |
-| Patents | Two risks (rows in the table above): US 8,285,055 and US 7,605,821, claims not read. The design avoids PatchMatch's random search and propagation and Poisson healing; **a freedom-to-operate check before 1.0 (M4-H4)** |
+| Fill method | **Big-LaMa (C), chosen by the owner after the bench (OR-02)**: the model writes the coarse content of the hole from a 512 crop, the photo's fine texture and grain go on top (question 15 replaced "a model never writes pixels" for Fill; Heal still copies real pixels only). A full-resolution bench on raws (OR-02b) settles the texture band before OR-12 |
+| Licences | **The owner accepted Big-LaMa's weights (Apache-2.0 by their card, trained on a Places-Challenge subset whose image terms we could not confirm at the source), as MoGe-2's (2026-12-12, question 5); MI-GAN declined (question 6).** Recorded in `docs/14`, `docs/07`, the model card and `NOTICE` by OR-10. Ineligible: MAT, DeepFill, FcF, Co-Mod-GAN, ZITS, FLUX Fill and diffusion models |
+| Patents | Two risks (rows in the table above): US 8,285,055 and US 7,605,821, claims not read. The design avoids PatchMatch's random search and propagation and Poisson healing; **a freedom-to-operate check before 1.0 (M4-H4)**, accepted by the owner (question 8) |
 | Presets | A preset leaves a Removal node's removals out (a spot carried to another photo would erase real content); Copy and albums keep them |
 | Agent Grade | Not in the first release; the kind is excluded (`docs/35` §2.2) |
 | `PIPELINE_VERSION` and release | The next minor step when built (0.20.0 on top of 0.19.0); the release number is asked of the owner then. No existing graph changes by a bit |
-| Open | The answers to `docs/37` §11, the bench and the fill choice, the licence decision for any model, the look on real photos and the Mac speed checks (OR-H3, M0-H4) |
+| Open | The full-resolution bench (OR-02b), the look on real photos and the Mac speed checks (OR-H3, M0-H4) |
 
 ### Presets (owner, 2026-11-16)
 

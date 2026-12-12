@@ -20,6 +20,8 @@ Removals empty line "Nothing is marked yet. Each thing you mark is listed here."
 
 ## Questions for the owner
 
+**Answered 2026-12-12: the owner accepted every recommended answer** ("All recommended answers are fine, go ahead"). Show spots shows the output; the glyph, the peach accent, the chip wording, the nothing-found sentence and the 1 to 100 numbers stay; no warning on a failed fill; **a halo round the spot cursor** and **Add node's tooltip saying the node goes right after Main** are built in OR-16 and OR-17.
+
 1. **Show spots reads the node's input (docs/37 2.6), so it still shows every speck after they are removed.** `08b` shows it (0 of 6 specks seen on the output, 6 of 6 on the input). Recommended: read the node's output with the removals on, and let the eye on a row turn one off. `docs/37` §2.6 now says this; say if you want the input instead.
 2. **Card glyph.** The dashed ring with a slash could be mistaken for Bypass. Recommended: the drawn one (13 px it reads as a dashed ring); the alternative is a cross inside the dashed ring, which reads as delete. Also, docs/37 section 5 says "beside the mask glyph" but the node has no Mask tab, so only its own glyph is drawn.
 3. **Accent.** Detail's peach (drawn) or a colour of its own. Recommended: peach, one fewer colour.
