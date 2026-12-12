@@ -121,10 +121,7 @@ impl Geometry for RenderGeo {
     fn to_analysis(&self, x: f64, y: f64) -> (f64, f64) {
         // The grid's output positions have a pixel's centre at `i + 0.5`.
         match self.grid.photo_at(x + 0.5, y + 0.5) {
-            Some(f) => (
-                f[0] * self.analysis.0 - 0.5,
-                f[1] * self.analysis.1 - 0.5,
-            ),
+            Some(f) => (f[0] * self.analysis.0 - 0.5, f[1] * self.analysis.1 - 0.5),
             None => (OUTSIDE, OUTSIDE),
         }
     }
@@ -175,12 +172,7 @@ impl PieceRef {
             let k = piece.mask.window;
             w = union_window(
                 w,
-                Window::new(
-                    k.x - m,
-                    k.y - m,
-                    k.w + 2 * m as usize,
-                    k.h + 2 * m as usize,
-                ),
+                Window::new(k.x - m, k.y - m, k.w + 2 * m as usize, k.h + 2 * m as usize),
             );
         }
         w
@@ -478,7 +470,11 @@ fn diffuse_piece(
     let offset = offsets.get(first.0, first.1);
     let win = input.window;
     let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
-        input.data().iter().map(|p| p[c] as f32).collect::<Vec<f32>>()
+        input
+            .data()
+            .iter()
+            .map(|p| p[c] as f32)
+            .collect::<Vec<f32>>()
     });
     let picture = heal::Picture {
         window: to_area(win),
@@ -488,7 +484,12 @@ fn diffuse_piece(
     let fill = heal::thin_fill_over(&picture, frame, &cells, unknown, p.band_px, offset);
     // The content: the fill on `H_d`, the input around it, over the box grown by the read margin.
     let g = ym_color::removal::READ_GROW_PX;
-    let cw = Window::new(mw.x - g, mw.y - g, mw.w + 2 * g as usize, mw.h + 2 * g as usize);
+    let cw = Window::new(
+        mw.x - g,
+        mw.y - g,
+        mw.w + 2 * g as usize,
+        mw.h + 2 * g as usize,
+    );
     let mut data = Vec::with_capacity(cw.len() * 3);
     for y in cw.y..cw.y1() {
         for x in cw.x..cw.x1() {

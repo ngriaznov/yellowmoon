@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use ym_color::display::OutputTarget;
+use ym_core::app::gpu::GpuStages;
 use ym_core::pipeline::{
     FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, NeutralOnly,
     PhotoSource, RemovalAnalysis, RemovalStatus, RenderOptions, Renderer, ViewportMode,
     ViewportRect, ViewportState,
 };
 use ym_core::settings::DevelopSettings;
+use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
 
 const MODEL: &str = "ILCE-7RM4";
@@ -24,15 +26,9 @@ const H: u32 = 540;
 
 /// The photo: a flat field with a little noise, with the marks `paint` makes in its mosaic.
 fn photo_with(paint: impl Fn(&mut [u16])) -> Developed {
-    let scene = Scene::new(
-        W,
-        H,
-        light("sony-ilce-7rm4", 4800.0),
-        Layout::Uniform,
-        0.08,
-    )
-    .noise(2e-4, 2e-6)
-    .seed(5);
+    let scene = Scene::new(W, H, light("sony-ilce-7rm4", 4800.0), Layout::Uniform, 0.08)
+        .noise(2e-4, 2e-6)
+        .seed(5);
     let mut mosaic = scene.mosaic();
     paint(&mut mosaic);
     let dir = tempfile::tempdir().expect("temp dir");
@@ -143,7 +139,9 @@ fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
 /// Asks as a viewer does and waits for the analyses.
 fn settle_removals(r: &Renderer, src: &PhotoSource) {
     let _ = r.removals_viewer(src).expect("views");
-    wait_until("the removal worker", 120, || !r.removal_worker_alive(src.id));
+    wait_until("the removal worker", 120, || {
+        !r.removal_worker_alive(src.id)
+    });
 }
 
 fn display(r: &Renderer, src: &PhotoSource) -> FullImage {
@@ -172,7 +170,6 @@ fn cell(src: &PhotoSource, r: &Renderer, w: f64, h: f64) -> Vec<u8> {
     .expect("frame")
     .rgba
 }
-
 
 /// The three specks of the tile tests: on the edges of tiles of 160, 97 and 256 px.
 const SPECKS: [(u32, u32); 3] = [(160, 100), (388, 270), (256, 300)];
@@ -236,7 +233,10 @@ fn a_speck_is_healed_in_the_viewer_and_the_export_on_any_thread_count() {
     for dx in -1i32..=1 {
         for dy in -1i32..=1 {
             let v = pixel(&export1, (400 + dx) as u32, (270 + dy) as u32)[1];
-            assert!((v - ground).abs() < 0.02, "pixel ({dx}, {dy}): {v} against {ground}");
+            assert!(
+                (v - ground).abs() < 0.02,
+                "pixel ({dx}, {dy}): {v} against {ground}"
+            );
         }
     }
     // Outside `H_d` the photo's bits, inside `H` something else.
@@ -286,9 +286,328 @@ fn a_speck_is_healed_in_the_viewer_and_the_export_on_any_thread_count() {
         }
     }
     // Two codes at the very edge of H_d, where the viewer's and the export's highlight paths of the plain photo already differ.
-    assert!(worst <= 2, "the viewer and the export differ by {worst} codes inside H_d");
+    assert!(
+        worst <= 2,
+        "the viewer and the export differ by {worst} codes inside H_d"
+    );
     let speck_code = v1[(270 * W as usize + 400) * 4 + 1];
-    assert!(speck_code.abs_diff(code8(ground)) <= 3, "the viewer still shows the speck: {speck_code}");
+    assert!(
+        speck_code.abs_diff(code8(ground)) <= 3,
+        "the viewer still shows the speck: {speck_code}"
+    );
     // A viewer of the plain photo shows it.
     assert!(plain_cell[(270 * W as usize + 400) * 4 + 1] > 240);
+}
+
+// ---- the key ---------------------------------------------------------------------------------------------------------------
+
+fn corrector(id: u32, ev: f64) -> Value {
+    json!({ "id": id, "kind": "corrector", "pos": [id, 0.0], "trim": { "exposure_ev": ev } })
+}
+
+/// A live Removal node's key is `m = w k`: a corrector keyed from it makes the +1 EV picture where the removal has weight 1 (inside
+/// `H`), the 0 EV picture outside `H_d`, and something between them in the ramp.
+#[test]
+fn a_removal_nodes_key_is_its_weight_so_a_keyed_corrector_follows_the_hole() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let plain = d.source();
+    let r = renderer(2);
+    r.navigate(d.id);
+    // Node 5 sits off to the side (its picture goes nowhere); its key feeds the corrector 3.
+    let mut links = line(&[1, 3]);
+    links.push(picture(json!(1), json!(5)));
+    links.push(json!({ "from": { "node": 5, "port": "key" }, "to": { "node": 3, "port": "key" } }));
+    let keyed = plain.with_settings(graph(
+        vec![
+            corrector(3, 1.0),
+            removal_node(5, vec![spot_at(1, 400, 270)]),
+        ],
+        links,
+    ));
+    settle_removals(&r, &keyed);
+    let flat = |ev: f64| plain.with_settings(graph(vec![corrector(3, ev)], line(&[1, 3])));
+    let (up, zero) = (display(&r, &flat(1.0)), display(&r, &flat(0.0)));
+    let out = display(&r, &keyed);
+    let mask = &analysis_of(&r, &keyed, 5, 1).pieces[0].analysis.mask;
+    let (mut in_hole, mut between, mut outside) = (0usize, 0usize, 0usize);
+    for y in 0..H {
+        for x in 0..W {
+            let (o, u, z) = (pixel(&out, x, y), pixel(&up, x, y), pixel(&zero, x, y));
+            if mask.in_hole(i64::from(x), i64::from(y)) {
+                assert_eq!(o, u, "pixel ({x}, {y}) in H is the +1 EV picture");
+                in_hole += 1;
+            } else if !mask.in_filled(i64::from(x), i64::from(y)) {
+                assert_eq!(o, z, "pixel ({x}, {y}) outside H_d is the 0 EV picture");
+                outside += 1;
+            } else if o != u && o != z {
+                between += 1;
+            }
+        }
+    }
+    assert!(in_hole > 3 && outside > 400_000, "{in_hole} {outside}");
+    assert!(between > 0, "the ramp between H and H_d is neither picture");
+}
+
+/// Show mask of a Removal node: `w k` as grey, 1 in the hole and 0 far away, the same on any thread count.
+#[test]
+fn show_mask_of_a_removal_node_is_its_weight() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let plain = d.source();
+    let src = with_removals(&plain, vec![spot_at(1, 400, 270)]);
+    let frame = |threads: usize| {
+        let r = renderer(threads);
+        r.navigate(d.id);
+        settle_removals(&r, &src);
+        let mut st = ViewportState::new(ViewportRect::cell(f64::from(W), f64::from(H), 1.0));
+        st.mode = ViewportMode::Percent { value: 100.0 };
+        st.mask_view = Some(MaskView {
+            inner: None,
+            node: 2,
+            style: MaskStyle::MaskOnly,
+            row: None,
+            depth: false,
+            face: None,
+        });
+        r.viewport_frame(
+            &src,
+            &st,
+            &FrameOptions {
+                no_cache: true,
+                ..FrameOptions::default()
+            },
+            &CancelToken::new(),
+        )
+        .expect("frame")
+        .rgba
+    };
+    let (a, b) = (frame(1), frame(4));
+    assert_eq!(a, b, "Show mask on 1 and on 4 threads");
+    let at_px = |x: u32, y: u32| a[((y * W + x) * 4 + 1) as usize];
+    assert_eq!(at_px(400, 270), 255, "weight 1 in the hole");
+    assert_eq!(at_px(40, 40), 0, "weight 0 far away");
+}
+
+// ---- tiles -----------------------------------------------------------------------------------------------------------------
+
+/// A tile with its widened area equals the whole frame: three specks on tile edges, two removals in one node and a second Removal node
+/// after the first, exported in tiles of 97, 160 and 256 px on 1, 3 and 4 threads, all bit-equal to one tile.
+#[test]
+fn tiles_equal_the_whole_frame_for_any_tile_size_and_thread_count() {
+    let d = photo_specks();
+    let plain = d.source();
+    let nodes = vec![
+        removal_node(
+            2,
+            vec![
+                spot_at(1, SPECKS[0].0, SPECKS[0].1),
+                spot_at(2, SPECKS[1].0, SPECKS[1].1),
+            ],
+        ),
+        removal_node(3, vec![spot_at(1, SPECKS[2].0, SPECKS[2].1)]),
+    ];
+    let src = plain.with_settings(graph(nodes, line(&[1, 2, 3])));
+    let whole = renderer_tiled(1, 4096);
+    whole.navigate(d.id);
+    settle_removals(&whole, &src);
+    let reference = display(&whole, &src);
+    let before = display(&whole, &plain);
+    assert_ne!(reference.rgb, before.rgb, "the removals did something");
+    for (x, y) in SPECKS {
+        let v = pixel(&reference, x, y)[1];
+        assert!(v < 0.2, "speck ({x}, {y}) gone: {v}");
+    }
+    for tile in [97usize, 160, 256] {
+        for threads in [1usize, 3, 4] {
+            let r = renderer_tiled(threads, tile);
+            r.navigate(d.id);
+            settle_removals(&r, &src);
+            assert!(
+                display(&r, &src).rgb == reference.rgb,
+                "tile {tile} on {threads} threads differs from the whole frame"
+            );
+        }
+    }
+}
+
+// ---- the device ------------------------------------------------------------------------------------------------------------
+
+fn gpu() -> Option<Arc<Gpu>> {
+    match Gpu::start(GpuConfig {
+        poison: true,
+        ..GpuConfig::default()
+    }) {
+        Ok(g) => Some(Arc::new(g)),
+        Err(e) => {
+            assert!(
+                !gpu_required_by_env(),
+                "YM_REQUIRE_GPU is set but no GPU adapter could be opened: {e}"
+            );
+            eprintln!("\n* GPU TESTS SKIPPED in removal_apply: {e}\n");
+            None
+        }
+    }
+}
+
+/// With the device on, a photo with a live Removal node is made on the CPU (the node is not on the device yet: `docs/37` section 15,
+/// OR-07b): the frame says so, and the frame and the export have the bits of the CPU renderer's.
+#[test]
+fn with_the_device_on_a_live_removal_node_is_made_on_the_cpu_and_matches_the_cpu_renderer() {
+    let Some(gpu) = gpu() else { return };
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let src = with_removals(&d.source(), vec![spot_at(1, 400, 270)]);
+    let cpu = renderer(2);
+    cpu.navigate(d.id);
+    settle_removals(&cpu, &src);
+    let dev = Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            data_root: Some(data_root()),
+            gpu: Some(gpu),
+            gpu_stages: GpuStages::ALL,
+            threads: 2,
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread");
+    dev.navigate(d.id);
+    settle_removals(&dev, &src);
+    // The device's raw group is not the CPU's to the bit (`docs/17`), so the removal photo is held to the plain photo's own distance:
+    // the node adds nothing to it.
+    let worst = |a: &FullImage, b: &FullImage| {
+        a.rgb
+            .iter()
+            .zip(&b.rgb)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max)
+    };
+    let plain = d.source();
+    let base = worst(&display(&cpu, &plain), &display(&dev, &plain));
+    let with = worst(&display(&cpu, &src), &display(&dev, &src));
+    eprintln!("device against CPU, max abs: plain {base}, with the node {with}");
+    assert!(
+        with <= base.max(1e-4) * 1.01,
+        "the export: {with} against the plain photo's {base}"
+    );
+    let state = {
+        let mut st = ViewportState::new(ViewportRect::cell(f64::from(W), f64::from(H), 1.0));
+        st.mode = ViewportMode::Percent { value: 100.0 };
+        st
+    };
+    let ask = |r: &Renderer| {
+        r.viewport_frame(
+            &src,
+            &state,
+            &FrameOptions {
+                no_cache: true,
+                ..FrameOptions::default()
+            },
+            &CancelToken::new(),
+        )
+        .expect("frame")
+    };
+    let (a, b) = (ask(&cpu), ask(&dev));
+    assert!(b.on_device.is_none(), "the frame is on the host");
+    assert!(
+        b.report.notes.iter().any(|n| n.contains("Object Removal")),
+        "the frame says why: {:?}",
+        b.report.notes
+    );
+    let off = a
+        .rgba
+        .iter()
+        .zip(&b.rgba)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0);
+    eprintln!("frame, max code difference {off}");
+    assert!(off <= 2, "the frame differs by {off} codes");
+}
+
+// ---- a thin wire -----------------------------------------------------------------------------------------------------------
+
+/// A photo of patches with a one-pixel wire of raw 16000 along row 270, across the edges of the patches.
+fn wire_photo() -> Developed {
+    let scene = Scene::new(
+        W,
+        H,
+        light("sony-ilce-7rm4", 4800.0),
+        Layout::Patchwork,
+        0.3,
+    )
+    .noise(2e-4, 2e-6)
+    .seed(5);
+    let mut mosaic = scene.mosaic();
+    for x in 150..650 {
+        mosaic[(270 * W + x) as usize] = 16000;
+        mosaic[(271 * W + x) as usize] = 16000;
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    scene
+        .builder(MODEL)
+        .write_to(&dir.path().join("DSC00002.ARW"), &mosaic)
+        .expect("write the raw");
+    Developed::open(dir)
+}
+
+fn wire_stroke(id: u32, size: f64) -> Value {
+    let (x0, y) = at(150, 270);
+    let (x1, _) = at(649, 270);
+    json!({ "id": id, "select": { "kind": "brush", "strokes": [ { "size": size, "points": [[x0, y + 0.5 / f64::from(H)], [x1, y + 0.5 / f64::from(H)]] } ] } })
+}
+
+/// A thin wire across patches takes the diffusion path (the real search chooses it: a piece under `0.0015 L` whose rim a source does not
+/// match): the wire is gone from the export, the bits are the same on 1 and 4 threads and in tiles of 97 px, and outside `H_d` the
+/// photo's own.
+#[test]
+fn a_thin_wire_takes_the_diffusion_path_and_is_gone_on_any_thread_count_and_tile() {
+    let d = wire_photo();
+    let plain = d.source();
+    let src = with_removals(&plain, vec![wire_stroke(1, 0.003)]);
+    let r1 = renderer(1);
+    r1.navigate(d.id);
+    settle_removals(&r1, &src);
+    let analysis = analysis_of(&r1, &src, 2, 1);
+    assert!(
+        analysis
+            .pieces
+            .iter()
+            .any(|p| matches!(p.analysis.base, ym_color::removal::Base::Diffuse { .. })),
+        "the wire is a thin piece on the diffusion path"
+    );
+    let out1 = display(&r1, &src);
+    let before = display(&r1, &plain);
+    let r4 = renderer_tiled(4, 97);
+    r4.navigate(d.id);
+    settle_removals(&r4, &src);
+    assert!(
+        display(&r4, &src).rgb == out1.rgb,
+        "1 thread whole, 4 threads in tiles of 97"
+    );
+    // The wire is far brighter than its neighbours before and no brighter than them after (the patches' own edges run through it).
+    let (mut close, mut total) = (0usize, 0usize);
+    for x in 200..600u32 {
+        let near = pixel(&out1, x, 266)[1].max(pixel(&out1, x, 275)[1]);
+        let (w0, w1) = (pixel(&before, x, 270)[1], pixel(&out1, x, 270)[1]);
+        assert!(w0 > 0.9, "the wire is there before: {w0} against {near}");
+        total += 1;
+        close += usize::from(w1 <= near * 1.1 + 0.005);
+    }
+    assert!(
+        close * 10 >= total * 9,
+        "{close} of {total} wire pixels are no brighter than their neighbours"
+    );
+    // Outside `H_d` of every piece the photo's bits.
+    let masks: Vec<_> = analysis.pieces.iter().map(|p| &p.analysis.mask).collect();
+    let mut changed_outside = 0usize;
+    for y in 0..H {
+        for x in 0..W {
+            let near_wire = masks
+                .iter()
+                .any(|m| m.in_filled(i64::from(x), i64::from(y)));
+            if !near_wire && pixel(&before, x, y) != pixel(&out1, x, y) {
+                changed_outside += 1;
+            }
+        }
+    }
+    assert_eq!(changed_outside, 0);
 }

@@ -2,10 +2,10 @@
 
 use ym_color::mask_raster::{SourcePlane, Stroke};
 use ym_removal::holes::{
-    EDGE_MIN_OUTPUT_PX,
-    AUTO_SKIN_MAX, AUTO_SMALL_MAX, AUTO_THIN_MAX, Choice, Frame, HEAL_DIFFUSION_BELOW, HealPath,
-    Hole, HoleSettings, LimitState, Method, ObjectSelection, Piece, Resolved, Rule, Selection,
-    SpotSelection, Summary, build_hole, check_limits, choose, heal_path_of, rule_of, summarise,
+    AUTO_SKIN_MAX, AUTO_SMALL_MAX, AUTO_THIN_MAX, Choice, EDGE_MIN_OUTPUT_PX, Frame,
+    HEAL_DIFFUSION_BELOW, HealPath, Hole, HoleSettings, LimitState, Method, ObjectSelection, Piece,
+    Resolved, Rule, Selection, SpotSelection, Summary, build_hole, check_limits, choose,
+    heal_path_of, rule_of, summarise,
 };
 
 /// The base long edge; the scales are 1, 2 and 4 times it. The frame is 4:3.
@@ -646,9 +646,7 @@ fn the_edge_band_is_min_of_half_a_percent_and_half_the_thickness() {
             // (at least 1.5 pixels, `EDGE_MIN_OUTPUT_PX`, and never past the band)
             assert_eq!(p.edge_px(0.0), EDGE_MIN_OUTPUT_PX);
             assert!((p.edge_px(100.0) - p.band_px).abs() < 1e-12);
-            assert!(
-                (p.edge_px(30.0) - (0.3 * p.band_px).max(EDGE_MIN_OUTPUT_PX)).abs() < 1e-12
-            );
+            assert!((p.edge_px(30.0) - (0.3 * p.band_px).max(EDGE_MIN_OUTPUT_PX)).abs() < 1e-12);
         }
     }
 }

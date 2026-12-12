@@ -2475,7 +2475,10 @@ impl<'a> Job<'a> {
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
         // undo took it away) leaves the frame as the photo, not an error. A node has a mask when it is a corrector, a Film, Face
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).
-        if src.settings.nodes.masks_of(view.node).is_none() {
+        // An Object Removal node has no mask rows, but its key `w k` is a mask: Show mask shows it (`docs/37` section 2.5).
+        if src.settings.nodes.masks_of(view.node).is_none()
+            && src.settings.nodes.removal(view.node).is_none()
+        {
             self.mask = None;
             return Ok(());
         }

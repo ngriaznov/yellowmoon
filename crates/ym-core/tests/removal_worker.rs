@@ -685,7 +685,11 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
         status_of(&set, 2, 2),
         RemovalStatus::Failed(CantBeMade::NotBuilt(Resolved::Fill))
     );
-    assert!(set.node(2).filter(|v| v.id == 2).all(|v| v.analysis.is_none()));
+    assert!(
+        set.node(2)
+            .filter(|v| v.id == 2)
+            .all(|v| v.analysis.is_none())
+    );
     let RenderError::Removal(sentence) = r
         .removals_export(&src, &CancelToken::new())
         .expect_err("refused")

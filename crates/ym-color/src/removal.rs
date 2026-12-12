@@ -620,7 +620,10 @@ impl PieceAnalysis {
             for sample in &self.rim {
                 let o = offsets.get(sample.pos[0], sample.pos[1]);
                 for p in &sample.band {
-                    take(i64::from(p[0]) + i64::from(o[0]), i64::from(p[1]) + i64::from(o[1]));
+                    take(
+                        i64::from(p[0]) + i64::from(o[0]),
+                        i64::from(p[1]) + i64::from(o[1]),
+                    );
                 }
             }
         }

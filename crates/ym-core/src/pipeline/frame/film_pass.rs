@@ -847,7 +847,10 @@ impl FilmRender {
             if !cover.area.contains(&a) {
                 // `FilmRender::widen` holds whole every cluster the demand meets; this one is met by the margin of the area alone.
                 if a.intersect(&demanded).is_empty() {
-                    tracing::debug!(?a, "a removal cluster outside what the render demands is not made");
+                    tracing::debug!(
+                        ?a,
+                        "a removal cluster outside what the render demands is not made"
+                    );
                 } else {
                     tracing::warn!(
                         ?a,

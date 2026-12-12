@@ -547,7 +547,11 @@ impl FieldSource for HealSource {
         let picture = req.picture.window(area)?;
         let w = picture.window;
         let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
-            picture.data().iter().map(|p| p[c] as f32).collect::<Vec<f32>>()
+            picture
+                .data()
+                .iter()
+                .map(|p| p[c] as f32)
+                .collect::<Vec<f32>>()
         });
         let heal_picture = HealPicture {
             window: Area {
