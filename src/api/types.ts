@@ -2047,7 +2047,10 @@ export interface FaceState {
 export type RemovalPhaseKind = "finding" | "ready" | "failed";
 
 /** Why a removal can't be made, when the page has a word for it (`docs/37` §6.2). Another reason has only its sentence. */
-export type RemovalReasonKind = "no_source" | "too_big" | "nothing_found" | "model_missing";
+export type RemovalReasonKind = "no_source" | "too_big" | "nothing_found" | "model_missing" | "no_skin_source";
+
+/** What the line under Method adds about the source: a Heal copied from skin only, or the face is too small to find (`docs/37` §3.5). */
+export type RemovalSkinKind = "skin" | "small_face";
 
 /** What Auto chose for a removal: its pieces heal, fill, or both. */
 export type RemovalResolvedKind = "heal" | "fill" | "both";
@@ -2063,6 +2066,8 @@ export interface RemovalRowState {
   /** `failed` only: whether "Try again" (`retry_removals`) can change it (the picture or a model failed, not the selection). */
   retry: boolean;
   resolved: RemovalResolvedKind | null;
+  /** What the source line says of skin, once the analysis exists; null when it has nothing to say. */
+  skin: RemovalSkinKind | null;
   /** The pieces of the hole, when it has more than one. */
   pieces: number | null;
   /** The offset the first Heal piece copies from, `[dx, dy]` in long edges (the unit of `source.offset`); null for a Fill and while there is no analysis. */

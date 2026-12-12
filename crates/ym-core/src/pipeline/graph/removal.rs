@@ -43,14 +43,17 @@ use ym_gpu::queue::CancelToken;
 use ym_removal::REMOVAL_RULES_VERSION;
 use ym_removal::analysis::{
     FieldError, ForbiddenSet, PictureSource, PieceRequest, analyse_piece, manual_offset_px,
-    piece_masks, refine_selection, rim_band_px, search_window,
+    piece_masks, refine_selection, rim_band_px, search_radius_px, search_window,
 };
 use ym_removal::holes::{
     Frame, Hole, HoleSettings, LimitState, Method, ObjectSelection, Resolved, Selection,
     SpotSelection, build_hole, check_limits, choose,
 };
 
+use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
+
 use super::object::PREPARE_DEBOUNCE;
+use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_removal_nodes};
@@ -94,8 +97,24 @@ pub struct AnalysedPiece {
     pub thickness: f64,
     /// The widest edge ramp in analysis pixels (`Piece::band_px`): Edge 100.
     pub band_px: f64,
+    /// What the piece sits on: a face's skin, a face the finder found too small, or neither (`docs/37` section 3.5).
+    pub skin: OnSkin,
+    /// The piece's source was restricted to the face's skin: it is on skin, and it has a search (a hand-dragged source is the
+    /// person's choice and is not restricted).
+    pub restricted: bool,
     /// What the apply reads.
     pub analysis: PieceAnalysis,
+}
+
+/// What the Method line says of a removal's source on skin (`docs/37` sections 2.3 and 3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkinNote {
+    /// Nothing to say.
+    None,
+    /// "Copying from skin only.": a Heal piece took its source from the face's skin.
+    Skin,
+    /// "Face too small to find. Copying from the whole photo.": a piece lies in a face under the size floor.
+    SmallFace,
 }
 
 /// The analysis of one removal: its pieces (none for a selection that makes no hole).
@@ -114,6 +133,19 @@ pub struct RemovalAnalysis {
 }
 
 impl RemovalAnalysis {
+    /// What the line under Method adds about the source ([`SkinNote`]): skin when any piece's source was restricted to a face's skin,
+    /// else the small-face line when a piece lies in a face too small to find.
+    #[must_use]
+    pub fn skin_note(&self) -> SkinNote {
+        if self.pieces.iter().any(|p| p.restricted) {
+            SkinNote::Skin
+        } else if self.pieces.iter().any(|p| p.skin == OnSkin::SmallFace) {
+            SkinNote::SmallFace
+        } else {
+            SkinNote::None
+        }
+    }
+
     /// The offset the removal's first Heal piece copies from, in **long edges** of the photo frame (`[dx, dy]`, the unit of
     /// `source.offset`, `docs/37` section 6.1), for the source outline the page draws. A piece's field is read at its first hole pixel
     /// in reading order; a piece searched in segments has one offset per segment (`docs/37` section 3.4), and **the first segment's
@@ -432,6 +464,8 @@ struct Wish {
     node: u32,
     removal: Removal,
     key: RemovalKey,
+    /// What the key's skin part says (`removal_skin`).
+    skin: SkinState,
 }
 
 /// The removals of a photo's live Removal nodes with their keys, and the picture they read.
@@ -439,6 +473,8 @@ struct Wish {
 struct WishSet {
     frame: Frame,
     picture_key: String,
+    /// What the keys were made knowing of the faces; the analyses read the skin from it.
+    faces: FaceView,
     /// The nodes in the plan's order.
     nodes: Vec<NodeWishes>,
 }
@@ -589,8 +625,8 @@ impl Renderer {
         ))
     }
 
-    /// The removals of the photo's live Removal nodes with their keys.
-    fn removal_wishes(&self, src: &PhotoSource) -> Result<WishSet, RenderError> {
+    /// The removals of the photo's live Removal nodes with their keys, as `faces` knows the photo's faces.
+    fn removal_wishes(&self, src: &PhotoSource, faces: FaceView) -> Result<WishSet, RenderError> {
         let (picture_key, frame) = self.removal_picture(src)?;
         let analyser = self.removal_analyser();
         let (w, h) = (frame.width as f64, frame.height as f64);
@@ -640,8 +676,10 @@ impl Renderer {
                     r.source,
                     r.variant
                 );
+                // The faces count only for a removal that can sit on one (`docs/37` section 3.2).
+                let (skin_part, skin) = faces.part(select_extent(&r.select, w, h), frame);
                 let text = format!(
-                    "{picture_key}|r{REMOVAL_RULES_VERSION}|{}|{own}|{}",
+                    "{picture_key}|r{REMOVAL_RULES_VERSION}|{}|{own}|{}{skin_part}",
                     analyser.id(),
                     forbidden.join(";")
                 );
@@ -649,6 +687,7 @@ impl Renderer {
                     node,
                     removal: r.clone(),
                     key: RemovalKey { text, own },
+                    skin,
                 });
             }
             wishes.sort_by_key(|w| w.removal.id);
@@ -661,6 +700,7 @@ impl Renderer {
         Ok(WishSet {
             frame,
             picture_key,
+            faces,
             nodes,
         })
     }
@@ -795,6 +835,9 @@ struct Wanted {
 
 struct Running {
     sig: String,
+    /// The signature of the set once the faces are known (`Renderer::removal_resolve`): a viewer that asks for the keys it now
+    /// computes must not take it for a newer wish.
+    resolved_sig: Option<String>,
     stop: CancelToken,
 }
 
@@ -910,6 +953,7 @@ fn field_failure(e: FieldError) -> Result<CantBeMade, RenderError> {
         FieldError::Cancelled => Err(RenderError::Cancelled),
         FieldError::NotBuilt(r) => Ok(CantBeMade::NotBuilt(r)),
         FieldError::NothingToCopy => Ok(CantBeMade::NothingToCopy),
+        FieldError::NothingOnFace => Ok(CantBeMade::NothingOnFace),
         FieldError::Failed(s) => Ok(CantBeMade::Failed(s)),
     }
 }
@@ -1059,6 +1103,7 @@ impl Renderer {
         wish: &Wish,
         earlier: &[u32],
         held: &[Held],
+        skin_field: &dyn SkinField,
         reader: &Reader<'_>,
         cancel: &CancelToken,
     ) -> Result<Outcome, RenderError> {
@@ -1080,7 +1125,11 @@ impl Renderer {
             Ok(m) => m,
             Err(e) => return Ok(Outcome::Failed(CantBeMade::Failed(e.to_string()))),
         };
-        let choices = choose(&hole, method_of(wish.removal.method), |_| false);
+        // Which pieces sit on a face's skin (`docs/37` section 3.5): the Auto rule heals more of them, and their source is the skin.
+        let skins: Vec<OnSkin> = masks.iter().map(|m| piece_skin(m, skin_field)).collect();
+        let choices = choose(&hole, method_of(wish.removal.method), |p| {
+            matches!(skins.get(p.index), Some(OnSkin::Face(_)))
+        });
         let manual = match wish.removal.source {
             RemovalSource::Offset(o) => Some(manual_offset_px(o, frame)),
             RemovalSource::Auto => None,
@@ -1118,6 +1167,30 @@ impl Renderer {
                     }
                 }
             }
+            // A hand-dragged source is the person's choice: it is not held to the skin (`docs/37` section 3.5).
+            let restriction = match (skins[i], manual) {
+                (OnSkin::Face(face), None) => {
+                    let cap = search_radius_px(piece, choice.method, frame).min(
+                        skin_field
+                            .faces()
+                            .iter()
+                            .find(|f| f.index == face)
+                            .map_or(0.0, |f| f.width_px),
+                    );
+                    // The window holds every place a source or its rim band can be: the piece grown by the capped radius, the rim
+                    // band, the edge band and a margin for the erosion.
+                    let reach = (cap + rim_band_px(frame) + piece.band_px).ceil() as usize + 8;
+                    let area = Area {
+                        x: mask.window.x,
+                        y: mask.window.y,
+                        w: mask.window.w,
+                        h: mask.window.h,
+                    }
+                    .grown(reach, &Area::whole(frame.width, frame.height));
+                    Some(SkinRestriction::new(skin_field, face, area))
+                }
+                _ => None,
+            };
             let req = PieceRequest {
                 removal: wish.removal.id,
                 variant: wish.removal.variant.clamp(0, 99) as u32,
@@ -1130,6 +1203,7 @@ impl Renderer {
                 pass,
                 frame: frame_window,
                 forbidden: &forbidden,
+                skin: restriction.as_ref(),
                 picture: reader,
                 cancelled: &|| cancel.is_cancelled(),
             };
@@ -1145,6 +1219,9 @@ impl Renderer {
                     resolved: choice.method,
                     thickness: piece.thickness,
                     band_px: piece.band_px,
+                    skin: skins[i],
+                    // A Heal's search was restricted; a Fill's context is not (`docs/37` section 15, OR-09).
+                    restricted: restriction.is_some() && choice.method == Resolved::Heal,
                     analysis,
                 }),
                 Err(e) => return field_failure(e).map(Outcome::Failed),
@@ -1192,6 +1269,17 @@ impl Renderer {
             src: stripped,
             cancel,
             reads: &slot.window_reads,
+        };
+        // The faces' skin at the analysis resolution, when the set was made knowing the faces and one of them is in the photo.
+        let skin_data = set
+            .faces
+            .entry
+            .as_ref()
+            .filter(|e| !e.faces.is_empty() || !e.small.is_empty())
+            .and_then(|e| SkinData::new(e, set.frame));
+        let skin_field: &dyn SkinField = match &skin_data {
+            Some(d) => d,
+            None => &NoFaces,
         };
         // 1. The holes.
         let mut held: Vec<Held> = Vec::new();
@@ -1254,8 +1342,9 @@ impl Renderer {
                     if keep {
                         lock(&slot.state).current = Some(at);
                     }
-                    let made = self
-                        .analyse_removal(&analyser, set, w, &n.earlier, &held, &reader, cancel)?;
+                    let made = self.analyse_removal(
+                        &analyser, set, w, &n.earlier, &held, skin_field, &reader, cancel,
+                    )?;
                     if keep {
                         let mut st = lock(&slot.state);
                         st.analyses += 1;
@@ -1385,20 +1474,22 @@ impl Renderer {
     /// every removal has an analysis for its key and the last pass saw these removals, or a worker already wants them; the worker waits
     /// until nobody has changed the wish for 150 ms, so a stream of requests (a drag of Kelvin, a brush stroke) makes one pass.
     pub fn removal_prepare(&self, src: &PhotoSource) {
-        let Ok(set) = self.removal_wishes(src) else {
+        let graph = self.graph(src.id);
+        let faces = FaceView::latest(self, &graph, src);
+        let Ok(set) = self.removal_wishes(src, faces) else {
             return;
         };
-        let graph = self.graph(src.id);
         self.removal_prepare_keyed(&graph, src, Arc::new(set));
     }
 
     /// Asks again for the removals whose analysis failed for a reason of the picture or the model (not for one of the selection):
     /// forgets those failures and asks the worker.
     pub fn removal_retry(&self, src: &PhotoSource) {
-        let Ok(set) = self.removal_wishes(src) else {
+        let graph = self.graph(src.id);
+        let faces = FaceView::latest(self, &graph, src);
+        let Ok(set) = self.removal_wishes(src, faces) else {
             return;
         };
-        let graph = self.graph(src.id);
         {
             let mut st = lock(&graph.removal.state);
             let before = st.entries.len();
@@ -1414,6 +1505,19 @@ impl Renderer {
 
     fn removal_prepare_keyed(&self, graph: &Arc<PhotoGraph>, src: &PhotoSource, set: Arc<WishSet>) {
         let sig = set.signature();
+        // A photo with a live removal wants its faces (`docs/37` section 3.5): the face worker is the one Face Refinement uses, so a
+        // photo with both finds them once. It runs for the picture the faces are made on, not for the removals' keys.
+        if let (Some(key), Some(model)) = (set.faces.key.clone(), self.face_model())
+            && !set.faces.failed
+            && !set
+                .faces
+                .entry
+                .as_ref()
+                .is_some_and(|e| e.key.text == key.text)
+            && set.nodes.iter().any(|n| !n.wishes.is_empty())
+        {
+            self.faces_prepare_keyed(graph, &model, src, key);
+        }
         {
             let mut st = lock(&graph.removal.state);
             let pending = set
@@ -1426,7 +1530,9 @@ impl Renderer {
                 .count();
             if (pending == 0 && st.last_sig.as_deref() == Some(sig.as_str()))
                 || st.wanted.as_ref().is_some_and(|w| w.sig == sig)
-                || st.running.as_ref().is_some_and(|r| r.sig == sig)
+                || st.running.as_ref().is_some_and(|r| {
+                    r.sig == sig || r.resolved_sig.as_deref() == Some(sig.as_str())
+                })
             {
                 return;
             }
@@ -1457,6 +1563,39 @@ impl Renderer {
             st.worker = false;
             st.wanted = None;
         }
+    }
+
+    /// The wish with the faces known (`docs/37` section 3.5). A removal that has to be analysed and could sit on a face (its selection
+    /// meets a face the photo has, or the faces are not known yet) needs them: they are found now, by the face worker's own run
+    /// (`removal_faces`, shared with Face Refinement), and the keys are made again knowing them. A wish that needs none is returned
+    /// as it is.
+    ///
+    /// # Errors
+    /// [`RenderError::Cancelled`].
+    fn removal_resolve(
+        &self,
+        graph: &Arc<PhotoGraph>,
+        wanted: &Wanted,
+        stop: &CancelToken,
+    ) -> Result<Arc<WishSet>, RenderError> {
+        let needs = {
+            let st = lock(&graph.removal.state);
+            wanted.set.all().any(|w| {
+                let fresh = st
+                    .entries
+                    .get(&(w.node, w.removal.id))
+                    .is_some_and(|e| e.key.text == w.key.text && e.outcome.is_some());
+                !fresh && matches!(w.skin, SkinState::Unknown | SkinState::Meets)
+            })
+        };
+        if !needs {
+            return Ok(Arc::clone(&wanted.set));
+        }
+        let view = self.removal_faces(graph, &wanted.src, true, stop)?;
+        if stop.is_cancelled() {
+            return Err(RenderError::Cancelled);
+        }
+        Ok(Arc::new(self.removal_wishes(&wanted.src, view)?))
     }
 
     /// The background worker of a photo: makes what is wanted, one pass at a time, until nothing is. A wish is taken once it has been
@@ -1490,19 +1629,21 @@ impl Renderer {
                 continue;
             }
             let stop = CancelToken::new();
-            let pending = {
-                let mut st = lock(&graph.removal.state);
-                let pending = wanted
-                    .set
-                    .all()
+            let count_pending = |st: &SlotState, set: &WishSet| {
+                set.all()
                     .filter(|w| {
                         !st.entries
                             .get(&(w.node, w.removal.id))
                             .is_some_and(|e| e.key.text == w.key.text && e.outcome.is_some())
                     })
-                    .count();
+                    .count()
+            };
+            let pending = {
+                let mut st = lock(&graph.removal.state);
+                let pending = count_pending(&st, &wanted.set);
                 st.running = Some(Running {
                     sig: wanted.sig.clone(),
+                    resolved_sig: None,
                     stop: stop.clone(),
                 });
                 st.finding = pending > 0;
@@ -1514,14 +1655,29 @@ impl Renderer {
                 self.removal_notify(id, RemovalPhase::Started);
             }
             let started = Instant::now();
-            let result = self.removal_pass(graph, &wanted.src, &wanted.set, true, &stop);
+            // The faces first, when a removal that has to be analysed can sit on one (`docs/37` section 3.5): the keys are made
+            // again knowing them, and the pass is over that set.
+            let mut used = Arc::clone(&wanted.set);
+            let result = self.removal_resolve(graph, &wanted, &stop).and_then(|set| {
+                {
+                    let mut st = lock(&graph.removal.state);
+                    let pending = count_pending(&st, &set);
+                    if let Some(run) = st.running.as_mut() {
+                        run.resolved_sig = Some(set.signature());
+                    }
+                    st.finding = pending > 0;
+                    st.progress = (0, pending);
+                }
+                used = Arc::clone(&set);
+                self.removal_pass(graph, &wanted.src, &set, true, &stop)
+            });
             let mut st = lock(&graph.removal.state);
             st.running = None;
             st.current = None;
             st.passes += 1;
             match result {
                 Ok(made) => {
-                    st.last_sig = Some(wanted.sig.clone());
+                    st.last_sig = Some(used.signature());
                     failed = made.iter().find_map(|m| match (&m.limit, &m.outcome) {
                         (Some(c), _) | (None, Some(Outcome::Failed(c))) => {
                             Some(c.export_sentence(m.id))
@@ -1536,7 +1692,7 @@ impl Renderer {
                 }
                 Err(RenderError::Cancelled) => {
                     // What was wanted and not finished is cancelled until something asks again.
-                    for w in wanted.set.all() {
+                    for w in used.all() {
                         let at = (w.node, w.removal.id);
                         let fresh = st
                             .entries
@@ -1551,7 +1707,7 @@ impl Renderer {
                     tracing::warn!(error = %e, "the removals could not be analysed");
                     failed = Some(e.to_string());
                     // Nothing asks again for these keys until they change.
-                    for w in wanted.set.all() {
+                    for w in used.all() {
                         let at = (w.node, w.removal.id);
                         let fresh = st
                             .entries
@@ -1570,7 +1726,7 @@ impl Renderer {
                             );
                         }
                     }
-                    st.last_sig = Some(wanted.sig.clone());
+                    st.last_sig = Some(used.signature());
                 }
             }
         }
@@ -1656,11 +1812,12 @@ impl Renderer {
 
     /// `ask` is the viewer's: ask the worker for the right analyses, and cut an edited removal's old fix to the new hole.
     fn removals_seen(&self, src: &PhotoSource, ask: bool) -> Result<RemovalSet, RenderError> {
-        let set = Arc::new(self.removal_wishes(src)?);
+        let graph = self.graph(src.id);
+        let faces = FaceView::latest(self, &graph, src);
+        let set = Arc::new(self.removal_wishes(src, faces)?);
         if set.nodes.is_empty() {
             return Ok(RemovalSet::default());
         }
-        let graph = self.graph(src.id);
         if ask {
             self.removal_prepare_keyed(&graph, src, Arc::clone(&set));
         }
@@ -1768,11 +1925,21 @@ impl Renderer {
         src: &PhotoSource,
         cancel: &CancelToken,
     ) -> Result<RemovalSet, RenderError> {
-        let set = self.removal_wishes(src)?;
-        if set.nodes.is_empty() {
+        let graph = self.graph(src.id);
+        // The faces first, made for this export when the photo has none for its picture and kept by nobody.
+        let first = self.removal_wishes(src, FaceView::latest(self, &graph, src))?;
+        if first.nodes.is_empty() {
             return Ok(RemovalSet::default());
         }
-        let graph = self.graph(src.id);
+        let needs = first
+            .all()
+            .any(|w| matches!(w.skin, SkinState::Unknown | SkinState::Meets));
+        let set = if needs {
+            let view = self.removal_faces(&graph, src, false, cancel)?;
+            self.removal_wishes(src, view)?
+        } else {
+            first
+        };
         let made = self.removal_pass(&graph, src, &set, false, cancel)?;
         let mut views = Vec::with_capacity(made.len());
         for m in made {

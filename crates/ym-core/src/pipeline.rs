@@ -92,8 +92,8 @@ pub use grade_pictures::{
 };
 pub use graph::{
     AnalysedPiece, DepthKey, FaceTimings, FacesKey, HOLE_RING_POINTS, ReferenceScene,
-    RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus, RemovalView, SceneKey, SurfaceDepth,
-    SurfaceKey,
+    RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus, RemovalView, SceneKey, SkinNote,
+    SurfaceDepth, SurfaceKey,
 };
 pub use graph::{
     ComputeDevice, GpuReopener, PhotoGraph, RawPrefetch, RenderOptions, RenderReport, Renderer,

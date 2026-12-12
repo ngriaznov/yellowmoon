@@ -202,6 +202,7 @@ fn request<'a>(
         pass,
         frame: holes[i].frame,
         forbidden,
+        skin: None,
         picture,
         cancelled,
     }

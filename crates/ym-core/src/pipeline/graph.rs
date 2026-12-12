@@ -81,6 +81,7 @@ mod lens;
 mod lens_device;
 mod object;
 mod removal;
+mod removal_skin;
 mod scene;
 mod surface;
 mod vision;
@@ -93,7 +94,7 @@ pub use faces::{FaceTimings, FacesKey};
 pub(crate) use object::plane_text;
 pub use removal::{
     AnalysedPiece, HOLE_RING_POINTS, RemovalAnalysis, RemovalKey, RemovalSet, RemovalStatus,
-    RemovalView,
+    RemovalView, SkinNote,
 };
 pub use scene::{ReferenceScene, SceneKey};
 pub(crate) use surface::SurfaceEntry;
