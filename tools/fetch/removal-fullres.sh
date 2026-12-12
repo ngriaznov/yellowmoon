@@ -22,7 +22,7 @@ esac
 command -v curl >/dev/null 2>&1 || { echo "removal-fullres.sh: curl is required" >&2; exit 127; }
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 mkdir -p "$dest"
-while IFS=$'\t' read -r id model mp uploaded pin url; do
+while IFS=$'\t' read -r id model _mp _uploaded pin url; do
   case "$id" in ''|\#*) continue ;; esac
   out="$dest/$id-$model.ARW"
   if [ -f "$out" ] && [ "$(sha256_of "$out")" = "$pin" ]; then continue; fi

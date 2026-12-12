@@ -59,7 +59,7 @@ if [ "$mode" = "data" ]; then
   done < "$seeds/removal-bench-meta.tsv"
   # photos: background and object images
   n=0
-  while IFS=$'\t' read -r id role sha _rest; do
+  while IFS=$'\t' read -r id _role sha _rest; do
     [ "$id" = "image_id" ] && continue
     fetch "$s3/$id.jpg" "$dest/images/$id.jpg" "$sha"
     n=$((n + 1))
