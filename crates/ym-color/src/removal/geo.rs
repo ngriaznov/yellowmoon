@@ -236,7 +236,6 @@ fn try_widen(
                 let o = offsets.get(x, y);
                 let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
                 if !frame.contains(sx, sy) || mask.in_filled(sx, sy) || excluded(sx, sy) {
-                    eprintln!("DBG reach {reach} source ({sx},{sy}) of ({x},{y}) o {o:?}: frame {} filled {} excl {}", frame.contains(sx, sy), mask.in_filled(sx, sy), excluded(sx, sy));
                     return None;
                 }
             }

@@ -268,7 +268,7 @@ impl RemovalWork {
         }
         // A reduced render: each render pixel is the mean of a block of the photo, so the picture the node receives holds the mark
         // blurred past `H`. The hole is widened by the reach of that blur, so the whole of the mark is inside it (OR-07c).
-        let reach = if std::env::var("YM_NO_WIDEN").is_ok() { 0 } else { reduction_reach_px(geo.analysis_per_render()) };
+        let reach = reduction_reach_px(geo.analysis_per_render());
         if reach > 0 {
             let frame_w = Window::new(0, 0, set.frame_px[0], set.frame_px[1]);
             let radius = rim_band_px(Frame {
@@ -292,7 +292,6 @@ impl RemovalWork {
                     })
                     .collect()
             };
-            eprintln!("DBG reach {reach} r {} widened {:?}", geo.analysis_per_render(), widened.iter().map(|w| w.as_ref().map(|w| w.mask.window)).collect::<Vec<_>>());
             for (p, w) in pieces.iter_mut().zip(widened) {
                 p.widened = w;
             }
