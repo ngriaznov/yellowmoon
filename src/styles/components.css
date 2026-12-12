@@ -16,7 +16,7 @@
 [data-tab="look"] { --tab: var(--tab-look); --tab-ink: var(--tab-look-ink); }
 [data-tab="light"], [data-tab="relight"] { --tab: var(--tab-light); --tab-ink: var(--tab-light-ink); }
 [data-tab="color"], [data-tab="compress"] { --tab: var(--tab-colour); --tab-ink: var(--tab-colour-ink); }
-[data-tab="detail"], [data-tab="blur"] { --tab: var(--tab-detail); --tab-ink: var(--tab-detail-ink); }
+[data-tab="detail"], [data-tab="blur"], [data-tab="removal"] { --tab: var(--tab-detail); --tab-ink: var(--tab-detail-ink); }
 [data-tab="curve"] { --tab: var(--tab-curve); --tab-ink: var(--tab-curve-ink); }
 [data-tab="raw"] { --tab: var(--tab-raw); --tab-ink: var(--tab-raw-ink); }
 [data-tab="lens"] { --tab: var(--tab-lens); --tab-ink: var(--tab-lens-ink); }
@@ -491,3 +491,18 @@ p.ym-relight__line { margin: 6px 0 4px; }
 .ym-relight__views { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 2px 0 4px; }
 .ym-relight__note { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; }
 .ym-relight__note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+/* Object Removal's panel (`docs/37` §2; `design/object-removal/`): its rows are the mask rows', with an eye that is the removal's switch. */
+.ym-removal__tip { display: block; }
+.ym-removal__count { font-size: 12px; font-weight: 700; opacity: 0.7; }
+.ym-removal__views { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 2px 0 4px; }
+.ym-removal__lines { display: flex; flex-direction: column; }
+.ym-removal__line { margin: 6px 0 4px; }
+.ym-removal__alert { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; color: var(--destructive, #ff6b6b); }
+.ym-removal__alert svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.ym-removal__source { display: flex; flex-direction: column; margin: 4px 0; }
+.ym-removal__source-row { display: flex; align-items: center; gap: 8px; }
+.ym-removal__source-name { font-size: 13px; font-weight: 800; }
+.ym-removal__source-value { flex: 1; font-size: 13px; opacity: 0.8; }
+.ym-removal-rows .ym-mask-row__sub[data-failed] { color: var(--destructive, #ff6b6b); }
+.ym-removal-rows .ym-mask-row__tool[data-tool="eye"][aria-pressed="true"] { color: inherit; }

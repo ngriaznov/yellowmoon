@@ -66,6 +66,7 @@ import type {
   MaskFindPrompt,
   MaskItem,
   MaskKind,
+  RemovalSelect,
   MasksPatch,
   MaskStyle,
   MaskView,
@@ -207,7 +208,7 @@ import { share } from "./share";
 import {
   applyMasks,
   applyPatch,
-  cardsOf,
+  numberedOf,
   foldPatches,
   INPUT_ID,
   inputOf,
@@ -219,6 +220,7 @@ import {
   mainOf,
   masksOf,
   nodeIdOfKey,
+  MAX_REMOVALS,
   nodeOf,
   OUTPUT_ID,
   outputOf,
@@ -232,7 +234,10 @@ import type {
   InputItem,
   OutputItem,
   RelightItem,
+  RemovalItem,
 } from "./settingsGraph";
+import { DEFAULT_REMOVAL_BRUSH, DEFAULT_REMOVAL_SPOTS, DEFAULT_REMOVAL_TOOL, newRemovalRow, nextRemovalId } from "./removalUi";
+import type { RemovalBrush, RemovalPhase, RemovalSpots, RemovalTool } from "./removalUi";
 import { ViewportInputQueue } from "./viewportInputQueue";
 import type { StreamInput } from "./viewportInputQueue";
 import { fitZoomExact, fitZoomOf, showsWhole, zoomAfter } from "./zoom";
@@ -545,6 +550,20 @@ export interface AppState {
    */
   objectTool: boolean;
   /**
+   * The Object Removal node's panel (`docs/37` §2, OR-16), all window state: not saved, not undone, not copied. `removalTool` is the Tools card's choice (the handles
+   * on the photo are OR-17's); `removalSelected` the selected removal by node (an id the node no longer has counts as none); `removalBrush` the brush the next
+   * strokes are drawn with; `removalSpots` Show spots and its Threshold (the core draws the view, OR-18).
+   */
+  removalTool: RemovalTool;
+  removalSelected: Readonly<Record<number, number>>;
+  removalBrush: RemovalBrush;
+  removalSpots: RemovalSpots;
+  /**
+   * Where each removal's analysis is, by photo, node and removal id (`removal_state`, OR-06 calls {@link Store.setRemovalPhases}): the head says "Finding… (n of m)"
+   * or "Can't be made", the row says what it is doing. No entry means the core has said nothing: the removal is shown as ready.
+   */
+  removalPhases: Readonly<Record<number, Readonly<Record<number, Readonly<Record<number, RemovalPhase>>>>>>;
+  /**
    * "Place points" is on for the selected Object row (`docs/28` A-11): the crosshair layer of Pick white is over the photo and Return adds a point at it.
    * A window setting, no patch and no undo step; it ends with the row, the node and the photo like the Object tool.
    */
@@ -710,6 +729,11 @@ export function initialState(): AppState {
     maskKinds: null,
     objectMode: DEFAULT_OBJECT_MODE,
     objectTool: false,
+    removalTool: DEFAULT_REMOVAL_TOOL,
+    removalSelected: {},
+    removalBrush: DEFAULT_REMOVAL_BRUSH,
+    removalSpots: DEFAULT_REMOVAL_SPOTS,
+    removalPhases: {},
     objectPlacing: false,
     objectPreparing: [],
     objectFinding: null,
@@ -992,6 +1016,7 @@ export function applyDirect(
       typeof id === "number" &&
       (nodeOf(settings, id)?.kind === "film" ||
         nodeOf(settings, id)?.kind === "face_refinement" ||
+        nodeOf(settings, id)?.kind === "removal" ||
         nodeOf(settings, id)?.kind === "blur")
     ) {
       // A Film node (`docs/24`), a Face Refinement node (`docs/27`) or a Blur node (`docs/33`): its fields are plain numbers and ids, so the page folds the patch in at once, as the core will.
@@ -1885,7 +1910,7 @@ export class AppStore {
   ): void {
     const kept = this.state.nodeThumbnails[id];
     if (!kept) return;
-    const present = new Set(cardsOf(settings).map((n) => n.id as number));
+    const present = new Set(numberedOf(settings).map((n) => n.id as number));
     for (const item of settings.nodes.items) {
       if (item.kind !== "agent_grade") continue;
       for (const inner of item.graph?.items ?? [])
@@ -2107,6 +2132,70 @@ export class AppStore {
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  /** The Tools card's tool of an Object Removal node (`docs/37` §2.1). Window state; the handles on the photo follow it (OR-17). */
+  setRemovalTool(tool: RemovalTool): void {
+    if (tool !== this.state.removalTool) this.set({ removalTool: tool });
+  }
+
+  /** Selects a removal of a node in the list; `null` selects none. */
+  selectRemoval(node: number, id: number | null): void {
+    const mine = { ...this.state.removalSelected };
+    if (id === null) delete mine[node];
+    else mine[node] = id;
+    if (mine[node] !== this.state.removalSelected[node]) this.set({ removalSelected: mine });
+  }
+
+  /** The brush the next strokes of a Brush removal are drawn with. */
+  setRemovalBrush(change: Partial<RemovalBrush>): void {
+    const next = { ...this.state.removalBrush, ...change };
+    if (next.size !== this.state.removalBrush.size || next.hardness !== this.state.removalBrush.hardness) this.set({ removalBrush: next });
+  }
+
+  /** Show spots and its Threshold (`docs/37` §2.6). The switch and the number are kept here; OR-18 draws the view and makes it exclusive with the other views. */
+  setRemovalSpots(change: Partial<RemovalSpots>): void {
+    const next = { ...this.state.removalSpots, ...change };
+    if (next.on !== this.state.removalSpots.on || next.threshold !== this.state.removalSpots.threshold) this.set({ removalSpots: next });
+  }
+
+  /** What the removal worker says of a node's removals (`removal_state`): replaces what was known of that node; `null` forgets it. */
+  setRemovalPhases(photoId: PhotoId, node: number, phases: Readonly<Record<number, RemovalPhase>> | null): void {
+    const mine = { ...(this.state.removalPhases[photoId] ?? {}) };
+    if (phases === null) delete mine[node];
+    else mine[node] = phases;
+    this.set({ removalPhases: { ...this.state.removalPhases, [photoId]: mine } });
+  }
+
+  private removalItem(photoId: PhotoId, node: number): RemovalItem | undefined {
+    const settings = this.state.settings[photoId]?.settings;
+    const item = settings ? nodeOf(settings, node) : undefined;
+    return item?.kind === "removal" ? item : undefined;
+  }
+
+  /**
+   * Adds a removal to an Object Removal node as one patch (`docs/37` §6.3: `add` with an id of 0 for the next free one), one undo step, and selects it. The
+   * photo's tools call it when the person marks something (OR-17). Refused (nothing happens) for a node that is not an Object Removal node or has 200 removals.
+   * Answers the new id, or null.
+   */
+  async addRemoval(photoId: PhotoId, node: number, select: RemovalSelect): Promise<number | null> {
+    const item = this.removalItem(photoId, node);
+    if (!item || item.removals.length >= MAX_REMOVALS) return null;
+    const id = nextRemovalId(item.removals);
+    await this.update(patchOf(node, { removals: { add: [newRemovalRow(select, 0)] } }), true, photoId);
+    this.selectRemoval(node, id);
+    return id;
+  }
+
+  /** Deletes a removal as one patch, one undo step; the selection moves to the removal before it (or the one after, or none). */
+  async deleteRemoval(photoId: PhotoId, node: number, id: number): Promise<void> {
+    const item = this.removalItem(photoId, node);
+    if (!item) return;
+    const at = item.removals.findIndex((r) => r.id === id);
+    if (at < 0) return;
+    const rest = item.removals.filter((r) => r.id !== id);
+    await this.update(patchOf(node, { removals: { remove: [id] } }), true, photoId);
+    if (this.state.removalSelected[node] === id) this.selectRemoval(node, rest[Math.max(0, at - 1)]?.id ?? null);
   }
 
   /** Selects the face the Face tab is on (counted from 1). Nothing is sent. */

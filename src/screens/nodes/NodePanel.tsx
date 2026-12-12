@@ -6,6 +6,7 @@ import { Spinner } from "@/components/glass/spinner";
 import { Button } from "../../components";
 import { useAppState } from "../../state/context";
 import { cardStates, relightLine } from "../../state/graphOps";
+import { removalHeadLine } from "../../state/removalUi";
 import { GRADING_TEXT } from "../../state/gradeState";
 import { isReady } from "../../state/photo";
 import { nodeOf } from "../../state/settingsGraph";
@@ -79,6 +80,8 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
   const running = useAppState((s) => (photo && typeof node === "number" ? s.gradeRuns[photo.id]?.[node]?.kind === "grading" : false));
   // A Relight node's head says what its surface is doing (`docs/36` §2.8).
   const surface = useAppState((s) => (photo && typeof node === "number" ? surfaceOf(s, photo.id, node) : undefined));
+  // An Object Removal node's head says what its removals are doing (`docs/37` §2.1).
+  const phases = useAppState((s) => (photo && typeof node === "number" ? s.removalPhases[photo.id]?.[node] : undefined));
   if (!photo || !rs || !item || !isReady(photo)) {
     return (
       <aside aria-label="Tools" className="ym-tools" data-node-panel hidden={hidden || undefined}>
@@ -143,7 +146,7 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
         noting={graph.noting === node}
         onStartNote={() => graph.startNote(node)}
         onNote={(text) => graph.finishNote(node, text)}
-        line={item.kind === "face_refinement" ? facesLine(faces) : item.kind === "relight" ? relightLine(item.bypass, cardStates(settings).get(item.id as number)?.live === false, item.light.type, surface?.phase) : undefined}
+        line={item.kind === "removal" ? removalHeadLine(item, cardStates(settings).get(item.id as number)?.live === false, phases) : item.kind === "face_refinement" ? facesLine(faces) : item.kind === "relight" ? relightLine(item.bypass, cardStates(settings).get(item.id as number)?.live === false, item.light.type, surface?.phase) : undefined}
         more={more}
       />
       {readOnly ? (

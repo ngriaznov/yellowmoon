@@ -8,13 +8,15 @@ import { Button } from "../../components";
 import { MAX_INNER_NODES } from "../../state/scope";
 import { say } from "../../state/gradeCopy";
 import { BlurGlyph } from "./BlurGlyph";
+import { RemovalGlyph } from "./RemovalGlyph";
+import { REMOVAL_TEXT } from "../../state/removalUi";
 import { StackGlyph } from "./NodeCard";
 
 /** Most nodes a photo can have, Main included (`docs/23` §3.5). */
 const MAX_NODES = 64;
 
 /** What each item of the menu adds, by the number of nodes (`docs/25` §5.1): the item is off when the photo cannot take them all. */
-const ADDS = { corrector: 1, film: 1, face_refinement: 1, color_uniform: 1, blur: 1, relight: 1, agent_grade: 1, parallel: 2, layer: 2, trio: 5 } as const;
+const ADDS = { corrector: 1, film: 1, face_refinement: 1, color_uniform: 1, blur: 1, relight: 1, removal: 1, agent_grade: 1, parallel: 2, layer: 2, trio: 5 } as const;
 
 export interface AddNodeMenuProps {
   /** Adds a corrector after the selected node. Without it the item is off. */
@@ -29,6 +31,8 @@ export interface AddNodeMenuProps {
   onAddBlur?: () => void;
   /** Adds a Relight node after the selected node, lighting the whole photo (`docs/36` §2.7). Without it the item is off. */
   onAddRelight?: () => void;
+  /** Adds an Object Removal node right after Main, whatever is selected, and opens its Removal tab (`docs/37` §5). Without it the item is off. */
+  onAddRemoval?: () => void;
   /** This copy of Yellowmoon has no surface model (the shell says so): the Relight item is off, with the sentence as its line (`docs/36` §3.7). */
   surfaceModelMissing?: boolean;
   /** Adds a Reference Grade (an empty container) after the selected node (`docs/35` §2.5). Without it the item is off. */
@@ -82,8 +86,8 @@ function Line({ name, line }: { name: string; line: string }) {
  * photo has no room for the nodes it adds: at 64 nodes all of them say "A photo can have up to 64 nodes.", Parallel and Layer (two
  * nodes) from 63 and Splitter and combiner (five) from 60 say how many they add. The tooltip is the item's description for a screen reader.
  */
-export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddRelight, surfaceModelMissing = false, onAddAgentGrade, agentAvailable = false, onAddParallel, onAddLayer, onAddTrio, count = 0, inside = false, readOnly }: AddNodeMenuProps) {
-  const items: ReadonlyArray<{ key: keyof typeof ADDS; name: string; line: string; icon: ReactNode; onAdd?: () => void }> = [
+export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, onAddColorUniform, onAddBlur, onAddRelight, onAddRemoval, surfaceModelMissing = false, onAddAgentGrade, agentAvailable = false, onAddParallel, onAddLayer, onAddTrio, count = 0, inside = false, readOnly }: AddNodeMenuProps) {
+  const items: ReadonlyArray<{ key: keyof typeof ADDS; name: string; line: string; icon: ReactNode; onAdd?: () => void; tip?: string }> = [
     { key: "corrector", name: "Corrector", line: "Grades all or part of the photo.", icon: <SlidersVerticalIcon aria-hidden="true" />, onAdd: onAddCorrector },
     { key: "film", name: "Film", line: "Models a colour negative, a print and a scan.", icon: <FilmIcon aria-hidden="true" />, onAdd: onAddFilm },
     { key: "face_refinement", name: "Face Refinement", line: "Refines each face: skin, under-eyes and teeth.", icon: <ScanFaceIcon aria-hidden="true" />, onAdd: onAddFaceRefinement },
@@ -96,6 +100,10 @@ export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, on
       icon: <SunIcon aria-hidden="true" />,
       onAdd: surfaceModelMissing ? undefined : onAddRelight,
     },
+    // Right after Main whatever is selected, so the menu says so (the owner's answer, 2026-12-12). Not offered inside a Reference Grade, which has no Main.
+    ...(inside
+      ? []
+      : [{ key: "removal" as const, name: "Object Removal", line: "Remove dust, marks and objects.", icon: <RemovalGlyph size={16} />, onAdd: onAddRemoval, tip: REMOVAL_TEXT.addTip }]),
     ...(inside
       ? []
       : [
@@ -125,12 +133,12 @@ export function AddNodeMenu({ onAddCorrector, onAddFilm, onAddFaceRefinement, on
           return (
             <Fragment key={item.key}>
               {item.key === "parallel" ? <DropdownMenuSeparator /> : null}
-              <OptionalTooltip text={blocked} side="right">
+              <OptionalTooltip text={blocked ?? item.tip ?? null} side="right">
                 <TooltipTrigger asChild>
                   <DropdownMenuItem
                     disabled={!item.onAdd || blocked !== null}
                     className="data-disabled:pointer-events-auto"
-                    aria-description={blocked ?? undefined}
+                    aria-description={blocked ?? item.tip}
                     onSelect={() => item.onAdd?.()}
                   >
                     {item.icon}

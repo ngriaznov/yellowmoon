@@ -825,11 +825,17 @@ export function Photos() {
   const onAdded = useCallback(
     (
       id: NodeId,
-      kind: "color_uniform" | "blur" | "relight" | "agent_grade",
+      kind: "color_uniform" | "blur" | "relight" | "removal" | "agent_grade",
     ): void => {
       if (kind === "agent_grade") {
         // A new Reference Grade opens on its Grade tab, asking for a reference (`docs/35` §2.5).
         setNodeTabs((was) => ({ ...was, agent_grade: "grade" }));
+        return;
+      }
+      if (kind === "removal") {
+        // A new Object Removal node opens on its Removal tab, with the Spot tool ready (`docs/37` §2.7).
+        setNodeTabs((was) => ({ ...was, removal: "removal" }));
+        store.setRemovalTool("spot");
         return;
       }
       if (kind === "relight") {
@@ -844,7 +850,7 @@ export function Photos() {
       setNodeTabs((was) => ({ ...was, color_uniform: "compress" }));
       setAsked({ mode: "uniform", node: id });
     },
-    [],
+    [store],
   );
   // Inside a Reference Grade the panel and the graph's operations talk to the scoped store: it wraps what they send as a patch of the
   // container and reads the inner graph back (`state/scopedStore.ts`).
