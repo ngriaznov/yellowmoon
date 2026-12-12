@@ -147,6 +147,9 @@ pub enum KernelId {
     /// The Relight node's light map (`docs/36` section 4.2): `L` from the surface planes into the colour pass's plan buffer,
     /// the light type chosen by the uniform.
     Relight,
+    /// The Object Removal node (`docs/37` sections 4.5 and 7): the analysis picture, the reduction pass, the fill and the carry back to
+    /// the render's pixels (one entry point, an op in the uniform).
+    Removal,
     /// The Blur node (`docs/33`), pass 1: decode to linear, the weight and the weighted planes `omega X` and `omega`.
     BlurPrep,
     /// The Blur node: one level of the pyramid of the weighted planes (2 x 2 box means at absolute alignment).
@@ -308,7 +311,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 110] = [
+    pub const ALL: [KernelId; 111] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -361,6 +364,7 @@ impl KernelId {
         KernelId::Tint,
         KernelId::MaskRaster,
         KernelId::Relight,
+        KernelId::Removal,
         KernelId::Face,
         // The Blur node's shared passes (docs/33 section 6).
         KernelId::BlurPrep,
@@ -480,6 +484,7 @@ impl KernelId {
             KernelId::BlurMotion => "blur_motion",
             KernelId::MaskRaster => "mask_raster",
             KernelId::Relight => "relight",
+            KernelId::Removal => "removal",
             KernelId::Face => "face",
             KernelId::Prep => "prep",
             KernelId::PrepMask => "prep_mask",
@@ -585,6 +590,7 @@ impl KernelId {
             | KernelId::Tint
             | KernelId::MaskRaster
             | KernelId::Relight
+            | KernelId::Removal
             | KernelId::Face
             | KernelId::BlurPrep
             | KernelId::BlurPyramid
@@ -795,6 +801,7 @@ impl KernelId {
             KernelId::BlurZoom => super::blur_zoom::body(),
             KernelId::MaskRaster => include_str!("../shaders/mask_raster.wgsl").to_string(),
             KernelId::Relight => super::relight::body(),
+            KernelId::Removal => super::removal::body(),
             KernelId::Face => super::face::body(),
             KernelId::Probe => placeholder_body(self),
         }

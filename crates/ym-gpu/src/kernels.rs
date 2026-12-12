@@ -80,6 +80,7 @@ pub mod prep;
 pub mod raw;
 pub mod reduce;
 pub mod relight;
+pub mod removal;
 pub mod resize;
 pub mod richardson_lucy;
 pub mod sampler;

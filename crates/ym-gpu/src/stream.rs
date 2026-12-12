@@ -875,7 +875,7 @@ impl<'a> PassList<'a> {
     /// # Errors
     ///
     /// [`GpuError::DeviceLost`] when the device is lost or tainted.
-    fn flush(&mut self) -> Result<(), GpuError> {
+    fn flush(&mut self) -> Result<wgpu::SubmissionIndex, GpuError> {
         let fresh = self
             .ctx
             .device
@@ -883,13 +883,46 @@ impl<'a> PassList<'a> {
                 label: Some("view continued"),
             });
         let done = std::mem::replace(&mut self.encoder, fresh);
-        self.ctx.submit([done.finish()])?;
+        let submission = self.ctx.submit([done.finish()])?;
         self.ctx
             .counters_shared()
             .record_submission_work(self.work, self.encoder_dispatches);
         self.work = 0;
         self.encoder_dispatches = 0;
-        Ok(())
+        Ok(submission)
+    }
+
+    /// Submits what is recorded so far, waits for it and returns `bytes` of `src` from byte `offset` as they are after it: a
+    /// readback in the middle of a list, for a step that is made on the CPU between two passes (the Object Removal node's
+    /// diffusion base, `docs/37` section 15, OR-13). The list goes on recording into a new command buffer afterwards. Each call is a
+    /// submission and a wait: use it for what cannot be made on the device, not for what can.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a range outside `src`; the pool's errors for the staging buffer; [`GpuError::DeviceLost`] when
+    /// the device is lost, tainted or the wait times out; [`GpuError::Readback`] when the mapping fails.
+    pub fn read_now(
+        &mut self,
+        src: &wgpu::Buffer,
+        offset: u64,
+        bytes: u64,
+    ) -> Result<Vec<u8>, GpuError> {
+        let n4 = bytes.div_ceil(4) * 4;
+        if !offset.is_multiple_of(4) || offset + n4 > src.size() {
+            return Err(GpuError::InvalidInput(format!(
+                "a readback of {bytes} bytes at offset {offset} does not fit a {} byte buffer",
+                src.size()
+            )));
+        }
+        let staging = self.ctx.pool().acquire("readback now", n4, STAGING)?;
+        self.encoder
+            .copy_buffer_to_buffer(src, offset, &staging, 0, n4);
+        let submission = self.flush()?;
+        let mut parts = map_readbacks(self.ctx, submission, &[(&staging, n4)])?;
+        self.ctx.health().check()?;
+        let mut out = parts.pop().unwrap_or_default();
+        out.truncate(bytes as usize);
+        Ok(out)
     }
 
     /// Asks for the first `bytes` of `src` (from byte `offset`) to be copied to a staging buffer

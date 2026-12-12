@@ -283,6 +283,19 @@ impl RemovalMask {
         Self::from_cells(window, cells)
     }
 
+    /// The cells in reading order over the box (0, [`CELL_BAND`] or [`CELL_HOLE`]); the device uploads them.
+    #[must_use]
+    pub fn cells(&self) -> &[u8] {
+        &self.cells
+    }
+
+    /// The distance in pixels of each cell to the nearest pixel of `H`, in reading order over the box (what [`RemovalMask::weight`]
+    /// reads); the device uploads it.
+    #[must_use]
+    pub fn distances(&self) -> &[f32] {
+        &self.dist
+    }
+
     /// The cell code at a pixel (0 outside the box).
     #[must_use]
     pub fn cell(&self, x: i64, y: i64) -> u8 {
@@ -424,6 +437,12 @@ impl OffsetField {
         Self { window, offsets }
     }
 
+    /// The offsets in reading order over the box; the device uploads them.
+    #[must_use]
+    pub fn values(&self) -> &[[i16; 2]] {
+        &self.offsets
+    }
+
     /// The offset at a pixel; `[0, 0]` outside the box.
     #[must_use]
     pub fn get(&self, x: i64, y: i64) -> [i16; 2] {
@@ -482,6 +501,12 @@ impl ContentGrid {
             self.origin[0] + (i as f64 + 0.5) * self.extent[0] / self.width as f64,
             self.origin[1] + (j as f64 + 0.5) * self.extent[1] / self.height as f64,
         ]
+    }
+
+    /// The cells' values, three `f32` a cell in reading order; the device uploads them.
+    #[must_use]
+    pub fn data(&self) -> &[f32] {
+        &self.data
     }
 
     fn cell(&self, i: usize, j: usize) -> [f64; 3] {
