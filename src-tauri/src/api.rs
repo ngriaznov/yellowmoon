@@ -44,10 +44,10 @@ use crate::wire::{
     Orientation, PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
     ReferenceInfo, ReferenceKind, RemovalNodeState, RemovalPhaseKind, RemovalProgress,
-    RemovalReasonKind, RemovalResolvedKind, RemovalRowState, RemovalSkinKind, RemovalState, ResolvedSettings,
-    SessionChange, SessionState, SettingsPatch, SourceRecognition, SurfaceDepth, SurfacePhase,
-    SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo,
-    ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
+    RemovalReasonKind, RemovalResolvedKind, RemovalRowState, RemovalSkinKind, RemovalState,
+    ResolvedSettings, SessionChange, SessionState, SettingsPatch, SourceRecognition, SurfaceDepth,
+    SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound,
+    ViewportInfo, ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -295,10 +295,33 @@ fn touches_thumbnail(patch: &SettingsPatch) -> bool {
     })
 }
 
+/// The reason the page has a word for, when a removal can't be made (`docs/37` section 6.2).
+fn removal_reason(c: &ym_core::pipeline::CantBeMade) -> Option<RemovalReasonKind> {
+    use ym_core::pipeline::CantBeMade;
+    match c {
+        CantBeMade::NothingToCopy => Some(RemovalReasonKind::NoSource),
+        CantBeMade::NothingOnFace => Some(RemovalReasonKind::NoSkinSource),
+        CantBeMade::TooBig => Some(RemovalReasonKind::TooBig),
+        CantBeMade::NothingFound => Some(RemovalReasonKind::NothingFound),
+        CantBeMade::ObjectModelMissing => Some(RemovalReasonKind::ModelMissing),
+        CantBeMade::NotBuilt(_) | CantBeMade::Failed(_) => None,
+    }
+}
+
+/// What the Method line says of skin for a removal (`docs/37` section 3.5).
+fn removal_skin(note: ym_core::pipeline::SkinNote) -> Option<RemovalSkinKind> {
+    use ym_core::pipeline::SkinNote;
+    match note {
+        SkinNote::None => None,
+        SkinNote::Skin => Some(RemovalSkinKind::Skin),
+        SkinNote::SmallFace => Some(RemovalSkinKind::SmallFace),
+    }
+}
+
 /// The `removal_state` event for a photo: where each of its removals stands, from the photo's slot (`Core::removal_state`; nothing is
 /// asked of the worker), with each Heal's chosen offset and each Object's hole outline. `None` for a photo with no removal that is on.
 fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<RemovalState> {
-    use ym_core::pipeline::{CantBeMade, RemovalStatus, SkinNote};
+    use ym_core::pipeline::{CantBeMade, RemovalStatus};
     let (set, progress) = core.removal_state(id)?;
     let mut nodes: Vec<RemovalNodeState> = Vec::new();
     for v in &set.views {
@@ -307,14 +330,7 @@ fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<Rem
             RemovalStatus::Ready => (RemovalPhaseKind::Ready, None, None, false),
             RemovalStatus::Failed(c) => (
                 RemovalPhaseKind::Failed,
-                match c {
-                    CantBeMade::NothingToCopy => Some(RemovalReasonKind::NoSource),
-                    CantBeMade::NothingOnFace => Some(RemovalReasonKind::NoSkinSource),
-                    CantBeMade::TooBig => Some(RemovalReasonKind::TooBig),
-                    CantBeMade::NothingFound => Some(RemovalReasonKind::NothingFound),
-                    CantBeMade::ObjectModelMissing => Some(RemovalReasonKind::ModelMissing),
-                    CantBeMade::NotBuilt(_) | CantBeMade::Failed(_) => None,
-                },
+                removal_reason(c),
                 Some(c.row_sentence()),
                 matches!(c, CantBeMade::Failed(_)),
             ),
@@ -336,11 +352,7 @@ fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<Rem
             message,
             retry,
             resolved,
-            skin: analysis.and_then(|a| match a.skin_note() {
-                SkinNote::None => None,
-                SkinNote::Skin => Some(RemovalSkinKind::Skin),
-                SkinNote::SmallFace => Some(RemovalSkinKind::SmallFace),
-            }),
+            skin: analysis.and_then(|a| removal_skin(a.skin_note())),
             pieces: analysis
                 .filter(|a| a.pieces.len() > 1)
                 .map(|a| u32::try_from(a.pieces.len()).unwrap_or(u32::MAX)),

@@ -4256,7 +4256,9 @@ export type RemovalReasonKind =
 /**  An Object click found no mask. */
 "nothing_found" | 
 /**  The model the removal needs is missing. */
-"model_missing";
+"model_missing" | 
+/**  The removal is on a face and the face's skin has nothing to copy from (`docs/37` section 3.5). */
+"no_skin_source";
 
 /**  What Auto chose for a removal, once its analysis exists: its pieces heal, fill, or both. */
 export type RemovalResolvedKind = 
@@ -4281,6 +4283,8 @@ export type RemovalRowState = {
 	retry: boolean,
 	/**  What Auto chose, once the analysis exists. */
 	resolved: RemovalResolvedKind | null,
+	/**  What the source line says of skin, once the analysis exists; `None` when it has nothing to say. */
+	skin: RemovalSkinKind | null,
 	/**  The pieces of the hole, when it has more than one. */
 	pieces: number | null,
 	/**
@@ -4323,6 +4327,13 @@ center: [number, number];
 radius: number; 
 /**  Grow, -1 to 1. */
 grow: number };
+
+/**  What the line under Method adds about a removal's source (`docs/37` sections 2.3 and 3.5). */
+export type RemovalSkinKind = 
+/**  A Heal took its source from the face's skin only. */
+"skin" | 
+/**  The removal lies in a face under the size floor: it copies from the whole photo. */
+"small_face";
 
 /**  Where a Heal copies from: found by the node, or the gap moved by an offset (fractions of the long edge, each -0.30 to 0.30). */
 export type RemovalSource = 
