@@ -1,0 +1,4 @@
+# The Big-LaMa weights (about 103 MB) are too big for git. tools/fetch/inpaint.sh downloads them from the release
+# `models-big-lama-1` and checks them against SHA256SUMS; the build bundles them (docs/12, OR-11 and OR-12). Never commit them.
+*.safetensors
+*.part

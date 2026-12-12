@@ -1,11 +1,14 @@
 //! A small power-of-two 2-D FFT (radix-2, in place, f64) for the circular convolution of the illuminant
 //! filter. Row-major `n x n` data in separate real and imaginary slices; the inverse includes the `1 / n^2`.
+//!
+//! Public since OR-11: `ym_ml::inpaint` runs the spectral blocks of Big-LaMa on it (64 x 64 for a 512 px crop), so the
+//! model's transform and the illuminant filter share one implementation.
 
 use std::f64::consts::PI;
 
 /// Precomputed tables for `n x n` transforms, `n` a power of two.
 #[derive(Debug, Clone)]
-pub(crate) struct Fft2 {
+pub struct Fft2 {
     n: usize,
     cos: Vec<f64>,
     sin: Vec<f64>,
@@ -14,7 +17,7 @@ pub(crate) struct Fft2 {
 
 impl Fft2 {
     /// Tables for `n x n` transforms. `n` must be a power of two of at least 2 (checked by the model loader).
-    pub(crate) fn new(n: usize) -> Self {
+    pub fn new(n: usize) -> Self {
         debug_assert!(n >= 2 && n.is_power_of_two());
         let cos = (0..n / 2)
             .map(|k| (2.0 * PI * k as f64 / n as f64).cos())
@@ -82,12 +85,12 @@ impl Fft2 {
     }
 
     /// Forward 2-D transform, unnormalised (`numpy.fft.fft2`).
-    pub(crate) fn forward(&self, re: &mut [f64], im: &mut [f64]) {
+    pub fn forward(&self, re: &mut [f64], im: &mut [f64]) {
         self.transform(re, im, -1.0);
     }
 
     /// Inverse 2-D transform with the `1 / n^2` factor (`numpy.fft.ifft2`).
-    pub(crate) fn inverse(&self, re: &mut [f64], im: &mut [f64]) {
+    pub fn inverse(&self, re: &mut [f64], im: &mut [f64]) {
         self.transform(re, im, 1.0);
         let s = 1.0 / (self.n * self.n) as f64;
         for v in re.iter_mut().chain(im.iter_mut()) {

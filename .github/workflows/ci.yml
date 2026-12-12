@@ -10,7 +10,7 @@
 # YM_REQUIRE_GPU (gpu-lavapipe, ml-backends), YM_REQUIRE_EXTERNAL_TOOLS (dng), YM_REQUIRE_ORACLE (oracle, dng),
 # YM_REQUIRE_FIXTURES (spectral-fixtures), YM_REQUIRE_SYNTHETIC (synthetic-set), YM_REQUIRE_ORT (ml-backends),
 # YM_REQUIRE_PARITY_BIN and YM_REQUIRE_FORCE_DEMOSAIC (parity), YM_REQUIRE_SAM2 (sam2, gpu-lavapipe, parity: SAM 2.1's weights are
-# fetched there and every Object test runs in one of them), YM_REQUIRE_DEPTH (depth: Depth Anything's weights and oracle fixtures), YM_REQUIRE_MEDIAPIPE (mediapipe: BlazeFace's weights and photos, once the release exists), YM_REQUIRE_EOMT (eomt: the scene segmenter's weights, release models-eomt-small-1) and YM_REQUIRE_SELFIE (eomt: the skin network of the scene test, once models-mediapipe-faces-1 is published), and YM_REQUIRE_VISION (the macOS `rust` job's two Vision steps: the runner is
+# fetched there and every Object test runs in one of them), YM_REQUIRE_DEPTH (depth: Depth Anything's weights and oracle fixtures), YM_REQUIRE_MEDIAPIPE (mediapipe: BlazeFace's weights and photos, once the release exists), YM_REQUIRE_EOMT (eomt: the scene segmenter's weights, release models-eomt-small-1), YM_REQUIRE_INPAINT (inpaint: Big-LaMa's weights and oracle fixtures, release models-big-lama-1) and YM_REQUIRE_SELFIE (eomt: the skin network of the scene test, once models-mediapipe-faces-1 is published), and YM_REQUIRE_VISION (the macOS `rust` job's two Vision steps: the runner is
 # a Mac that runs Vision's requests, so "not supported" there is a failure). The rest of the macOS `rust` job sets none of them.
 name: CI
 
@@ -921,6 +921,37 @@ jobs:
         run: command -v zstd >/dev/null || sudo apt-get install -y zstd
       - run: tools/fetch/depth.sh --fixtures
       - run: cargo test -p ym-ml --release --test depth -- --nocapture --test-threads=1
+  # Big-LaMa, the fill model of Object Removal (docs/37 section 3.6, OR-11): our Rust runtime against the oracle fixtures of
+  # training/inpaint/oracle.py (PyTorch on the shipped weights, and the authors' f32 model for the report), six public photos at
+  # 512 px, the stage-by-stage trace of one, and the same bits on 1, 2 and 8 threads. The weights (103 MB) and the fixtures (92 MB)
+  # are our own release assets (models-big-lama-1), fetched by tools/fetch/inpaint.sh against their SHA-256 pins and cached on those
+  # pins; YM_REQUIRE_INPAINT makes a missing file a failure instead of a SKIPPED line. The runtime is CPU code in a fixed order, so
+  # Linux gives the same bits as a Mac and the cheaper runner is enough. The timing example prints the network's time on this runner.
+  inpaint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      YM_REQUIRE_INPAINT: "1"
+      # Release test builds have no debug fallback to the workspace data/ folder (ym-core data_dir.rs).
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            data/models/inpaint/big_lama.f16.safetensors
+            testdata/inpaint
+          key: inpaint-oracle-${{ hashFiles('data/models/inpaint/SHA256SUMS', 'tools/fetch/inpaint.sha256') }}
+      - name: zstd for the fixtures' archive
+        run: command -v zstd >/dev/null || sudo apt-get install -y zstd
+      - run: tools/fetch/inpaint.sh --fixtures
+      - run: cargo test -p ym-ml --release --test inpaint -- --nocapture --test-threads=1
+      - name: The network's time on this runner (print only)
+        run: cargo run -p ym-ml --release --example inpaint_time -- 2
   # The scene segmenter (RG-03, docs/34 section 4b.1, docs/07): EoMT small against Hugging Face's EomtForUniversalSegmentation. The parity
   # fixture is committed (crates/ym-ml/tests/data/eomt/); the weights (48 MB) are our own release asset `models-eomt-small-1`, fetched by
   # tools/fetch/eomt.sh against the SHA-256 in data/models/eomt/SHA256SUMS and cached on that file's hash, as SAM 2.1's are.

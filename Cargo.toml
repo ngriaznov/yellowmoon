@@ -20,6 +20,7 @@ members = [
     "crates/ym-compose",
     "crates/ym-film",
     "crates/ym-retouch",
+    "crates/ym-removal",
     "src-tauri",
     "tools/oracle",
     "tools/golden",
@@ -53,6 +54,7 @@ ym-agents = { path = "crates/ym-agents", version = "0.2.9" }
 ym-compose = { path = "crates/ym-compose", version = "0.2.9" }
 ym-film = { path = "crates/ym-film", version = "0.2.9" }
 ym-retouch = { path = "crates/ym-retouch", version = "0.2.9" }
+ym-removal = { path = "crates/ym-removal", version = "0.2.9" }
 
 # Errors, serialization, numerics.
 thiserror = "2"

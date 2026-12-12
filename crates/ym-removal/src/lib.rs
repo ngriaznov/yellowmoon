@@ -1,0 +1,15 @@
+//! Object Removal on the CPU (`docs/37-object-removal.md`).
+//!
+//! This crate holds the node's maths that does not depend on the settings types of `ym-core`: it takes plain
+//! inputs (strokes, a spot, an object mask) and gives plain results. Task OR-05 is [`holes`]: from a selection
+//! to the hole `H`, the filled area `H_d`, the pieces with their thickness and length, the Auto rule's method
+//! for each piece, and the hole limits.
+//!
+//! Everything is `f64`, has no random part and gives the same answer on any thread count (it is single
+//! threaded) and, for the shapes the spec names, at any analysis resolution.
+
+pub mod holes;
+
+/// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a
+/// constant of [`holes`] (or of the search and Fill, in their tasks) makes the fields again. OR-05 sets it to 1.
+pub const REMOVAL_RULES_VERSION: u32 = 1;
