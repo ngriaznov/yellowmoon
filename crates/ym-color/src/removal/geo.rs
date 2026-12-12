@@ -242,3 +242,71 @@ pub fn render_cluster(
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A quarter-size view: one render pixel spans four analysis pixels.
+    struct Quarter;
+    impl Geometry for Quarter {
+        fn to_analysis(&self, x: f64, y: f64) -> (f64, f64) {
+            (x * 4.0 + 1.5, y * 4.0 + 1.5)
+        }
+        fn to_render(&self, x: f64, y: f64) -> (f64, f64) {
+            ((x - 1.5) / 4.0, (y - 1.5) / 4.0)
+        }
+        fn analysis_per_render(&self) -> f64 {
+            4.0
+        }
+    }
+
+    fn ramp(window: Window) -> Picture {
+        Picture::from_fn(window, |x, y| [x as f64, y as f64, (x + 2 * y) as f64])
+    }
+
+    #[test]
+    fn the_unit_geometry_samples_the_pictures_own_pixels() {
+        let render = ramp(Window::new(0, 0, 40, 30));
+        let window = Window::new(5, 6, 12, 9);
+        let a = analysis_picture(window, &render, &Unit);
+        for y in window.y..window.y1() {
+            for x in window.x..window.x1() {
+                assert_eq!(
+                    a.sample(x as f64, y as f64),
+                    render.sample(x as f64, y as f64)
+                );
+            }
+        }
+        // The box a cluster's output can be in is the box grown by 2.
+        assert_eq!(render_bounds(window, &Unit), Window::new(3, 4, 16, 13));
+    }
+
+    #[test]
+    fn a_reduced_geometry_reads_the_render_at_the_places_it_maps_to_and_bounds_do_not_grow() {
+        let render = ramp(Window::new(0, 0, 20, 20));
+        let window = Window::new(9, 9, 8, 8);
+        let a = analysis_picture(window, &render, &Quarter);
+        // Analysis pixel (9, 9) is render place (1.875, 1.875): between four render pixels of a linear ramp.
+        let v = a.sample(9.0, 9.0);
+        assert!(
+            (v[0] - 1.875).abs() < 1e-9 && (v[1] - 1.875).abs() < 1e-9,
+            "{v:?}"
+        );
+        let bounds = render_bounds(window, &Quarter);
+        assert!(bounds.w <= window.w && bounds.h <= window.h, "{bounds:?}");
+        // The whole analysis box is inside it.
+        for (x, y) in [(9.0, 9.0), (16.0, 16.0), (9.0, 16.0)] {
+            let (rx, ry) = Quarter.to_render(x, y);
+            assert!(rx >= bounds.x as f64 && rx <= bounds.x1() as f64, "{rx}");
+            assert!(ry >= bounds.y as f64 && ry <= bounds.y1() as f64, "{ry}");
+        }
+    }
+
+    #[test]
+    fn a_place_within_a_millionth_of_a_whole_pixel_is_that_pixel() {
+        assert_eq!(snap(3.000_000_4), 3.0);
+        assert_eq!(snap(2.999_999_7), 3.0);
+        assert!((snap(3.01) - 3.01).abs() < 1e-12);
+    }
+}

@@ -11,12 +11,14 @@ use common::*;
 use serde_json::{Value, json};
 use ym_color::display::OutputTarget;
 use ym_core::app::gpu::GpuStages;
+use ym_core::export::{ExportContext, ExportControl, ExportParams, ExportPhoto, export_photo};
 use ym_core::pipeline::{
     FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, NeutralOnly,
     PhotoSource, RemovalAnalysis, RemovalStatus, RenderOptions, Renderer, ViewportMode,
     ViewportRect, ViewportState,
 };
 use ym_core::settings::DevelopSettings;
+use ym_export::{BitDepth, ColorSpace, ExportOptions, FormatKind, IfExists};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
 
@@ -610,4 +612,189 @@ fn a_thin_wire_takes_the_diffusion_path_and_is_gone_on_any_thread_count_and_tile
         }
     }
     assert_eq!(changed_outside, 0);
+}
+
+// ---- the export pipeline itself ---------------------------------------------------------------------------------------------
+
+/// Exports `settings` of the photo through `export_photo` (the app's and the CLI's one path) to a PNG; the file's bytes, or the sentence.
+fn export_file(
+    d: &Developed,
+    r: Renderer,
+    settings: &DevelopSettings,
+    out: &std::path::Path,
+) -> Result<Vec<u8>, String> {
+    let ctx = ExportContext::new(r).with_home(Some(out.to_path_buf()));
+    let mut photo = ExportPhoto::from_session(&d.session, d.id).expect("export photo");
+    photo.source = photo.source.with_settings(settings.clone());
+    let opts = ExportOptions {
+        format: FormatKind::Png,
+        bit_depth: BitDepth::Sixteen,
+        color_space: ColorSpace::Srgb,
+        destination: Some(out.to_path_buf()),
+        if_exists: IfExists::Replace,
+        ..ExportOptions::default()
+    };
+    let report = export_photo(
+        &ctx,
+        &photo,
+        &ExportParams::new(opts),
+        &ExportControl::none(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(std::fs::read(&report.path).expect("read the export"))
+}
+
+/// `export_photo` with a Heal removal: a file is written, it has the speck healed (not the plain photo's bytes), it is the same bytes on 1
+/// and 4 threads, and the export made its own analyses (two: the check before the render and the render's, `docs/37` section 15). A
+/// removal that can't be made (a Fill, not built yet) refuses the export with its sentence and writes nothing.
+#[test]
+fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let plain = d.source();
+    let src = with_removals(&plain, vec![spot_at(1, 400, 270)]);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (r1, r4) = (renderer(1), renderer(4));
+    r1.navigate(d.id);
+    r4.navigate(d.id);
+    let before = r1.removal_export_analyses(d.id);
+    let a = export_file(&d, r1.clone(), &src.settings, &dir.path().join("a")).expect("the export");
+    assert_eq!(
+        r1.removal_export_analyses(d.id) - before,
+        2,
+        "the check before the render and the render's own"
+    );
+    let b = export_file(&d, r4, &src.settings, &dir.path().join("b")).expect("the export");
+    assert_eq!(a, b, "the file on 1 and on 4 threads");
+    let p = export_file(&d, renderer(1), &plain.settings, &dir.path().join("c")).expect("plain");
+    assert_ne!(a, p, "the removal changed the file");
+    // A Spot this size is a Fill (OR-12 builds it): the export is refused.
+    let big = with_removals(&plain, vec![spot(1, 0.5, 0.5, 0.012)]);
+    let err =
+        export_file(&d, renderer(1), &big.settings, &dir.path().join("d")).expect_err("refused");
+    assert!(err.contains("Filling"), "{err}");
+    assert!(!dir.path().join("d").exists() || names_in(&dir.path().join("d")).is_empty());
+}
+
+/// The worker's Heal analyses (a Spot's and a thin wire's) are the same bits on 1, 3 and 4 threads.
+#[test]
+fn the_workers_heal_analyses_are_the_same_on_1_3_and_4_threads() {
+    let speck = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let wire = wire_photo();
+    for (d, removal, node_pieces) in [
+        (&speck, spot_at(1, 400, 270), 1usize),
+        (&wire, wire_stroke(1, 0.003), 1),
+    ] {
+        let src = with_removals(&d.source(), vec![removal]);
+        let mut seen: Vec<Arc<RemovalAnalysis>> = Vec::new();
+        for threads in [1usize, 3, 4] {
+            let r = renderer(threads);
+            r.navigate(d.id);
+            settle_removals(&r, &src);
+            seen.push(analysis_of(&r, &src, 2, 1));
+        }
+        assert_eq!(seen[0].pieces.len(), node_pieces);
+        assert!(
+            *seen[0] == *seen[1] && *seen[0] == *seen[2],
+            "analyses differ with the thread count"
+        );
+    }
+}
+
+// ---- geometry ----------------------------------------------------------------------------------------------------------------
+
+/// The photo with a Removal node after Main and the Input's `orientation` and `crop` (`docs/37` section 4.5: the selection is in the
+/// photo's frame; the render is quarter-turned, straightened and cropped after).
+fn framed(src: &PhotoSource, input: Value, removals: Vec<Value>) -> PhotoSource {
+    let mut input = input;
+    input["id"] = json!("input");
+    let doc = json!({ "nodes": {
+        "items": [ input, { "id": 1 }, removal_node(2, removals) ],
+        "links": line(&[1, 2]) } });
+    src.with_settings(
+        serde_json::from_value::<DevelopSettings>(doc)
+            .expect("a document")
+            .validated()
+            .expect("a valid graph")
+            .0,
+    )
+}
+
+fn brightest(img: &FullImage) -> f32 {
+    img.rgb.iter().copied().fold(0.0, f32::max)
+}
+
+/// The speck is healed whatever the geometry puts between the photo and the render: a quarter turn, a straightened crop (which resamples
+/// the node's input) and a view at a quarter size (the reduced render's scale 4), each the same bits on 1 and 4 threads.
+#[test]
+fn the_speck_is_healed_under_a_quarter_turn_a_straightened_crop_and_a_reduced_view() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let plain = d.source();
+    let r1 = renderer(1);
+    let r4 = renderer(4);
+    r1.navigate(d.id);
+    r4.navigate(d.id);
+    let inputs = [
+        json!({ "orientation": 90 }),
+        json!({ "crop": { "rect": { "x": 0.2, "y": 0.2, "width": 0.6, "height": 0.6 }, "angle_deg": 3.0,
+            "aspect": "original", "auto": false } }),
+        json!({ "crop": { "rect": { "x": 0.25, "y": 0.1, "width": 0.5, "height": 0.8 }, "angle_deg": 0.0,
+            "aspect": "original", "auto": false }, "orientation": 270 }),
+    ];
+    for input in inputs {
+        let without = framed(&plain, input.clone(), Vec::new());
+        let with = framed(&plain, input.clone(), vec![spot_at(1, 400, 270)]);
+        settle_removals(&r1, &with);
+        settle_removals(&r4, &with);
+        let (a, b) = (display(&r1, &without), brightest_after(&r1, &with));
+        assert!(
+            brightest(&a) > 0.5,
+            "the speck is in the picture without the node ({input})"
+        );
+        assert!(b < 0.2, "the speck is gone with the node: {b} ({input})");
+        assert!(
+            display(&r1, &with).rgb == display(&r4, &with).rgb,
+            "1 and 4 threads ({input})"
+        );
+    }
+    // A view at a quarter of the photo's size: the render is reduced (the analysis is not), and the speck is much weaker in it.
+    let with = with_removals(&plain, vec![spot_at(1, 400, 270)]);
+    settle_removals(&r1, &with);
+    let fit = |src: &PhotoSource, r: &Renderer| {
+        let st = ViewportState::new(ViewportRect::cell(
+            f64::from(W) / 4.0,
+            f64::from(H) / 4.0,
+            1.0,
+        ));
+        r.viewport_frame(
+            src,
+            &st,
+            &FrameOptions {
+                no_cache: true,
+                ..FrameOptions::default()
+            },
+            &CancelToken::new(),
+        )
+        .expect("frame")
+        .rgba
+    };
+    let (before, after) = (fit(&plain, &r1), fit(&with, &r1));
+    assert_eq!(after, fit(&with, &r4), "a reduced view on 1 and 4 threads");
+    let top = |p: &[u8]| p.chunks(4).map(|c| c[1]).max().unwrap_or(0);
+    assert!(
+        top(&before) > 100,
+        "the speck shows in the reduced view: {}",
+        top(&before)
+    );
+    // Not gone: the reduced picture's own filter spreads the speck past the 3 pixel hole (4 pixels of the photo are one pixel here), and the
+    // node works inside the hole's ramp (`docs/37` section 15, OR-07b). It is much weaker than the plain view's.
+    assert!(
+        top(&after) + 25 < top(&before),
+        "weaker with the node: {} against {}",
+        top(&after),
+        top(&before)
+    );
+}
+
+fn brightest_after(r: &Renderer, src: &PhotoSource) -> f32 {
+    brightest(&display(r, src))
 }

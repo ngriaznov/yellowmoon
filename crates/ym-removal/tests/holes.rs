@@ -743,3 +743,17 @@ fn the_same_input_gives_the_same_hole() {
         assert_eq!(hole(&sel, 20.0, scale), hole(&sel, 20.0, scale));
     }
 }
+
+#[test]
+fn the_ramp_has_a_floor_of_one_and_a_half_pixels_but_never_passes_the_band() {
+    use ym_removal::holes::ramp_px;
+    assert_eq!(ramp_px(10.0, 0.0), EDGE_MIN_OUTPUT_PX);
+    assert!((ramp_px(10.0, 100.0) - 10.0).abs() < 1e-12);
+    assert!((ramp_px(10.0, 50.0) - 5.0).abs() < 1e-12);
+    // A thin piece's band is under the floor: the ramp is the band, at any Edge.
+    assert!((ramp_px(1.0, 0.0) - 1.0).abs() < 1e-12);
+    assert!((ramp_px(1.0, 100.0) - 1.0).abs() < 1e-12);
+    // Edge is clamped to 0 to 100.
+    assert_eq!(ramp_px(10.0, -5.0), ramp_px(10.0, 0.0));
+    assert_eq!(ramp_px(10.0, 500.0), ramp_px(10.0, 100.0));
+}

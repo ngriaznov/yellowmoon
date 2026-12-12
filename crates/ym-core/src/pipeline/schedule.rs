@@ -351,6 +351,22 @@ mod tests {
     use super::*;
     use ym_color::schedule::Footprint;
 
+    #[test]
+    fn an_object_removal_node_is_a_step_of_its_own_with_a_reach_of_nothing_declared() {
+        assert_eq!(step_kind(NodeKind::Removal), Some(StepKind::Removal));
+        // Every node kind that is a step has one, and the kinds are the ones `StepKind::ALL` lists.
+        assert!(StepKind::ALL.contains(&StepKind::Removal));
+        let d = StepKind::Removal.declared(0);
+        assert_eq!(
+            d.footprint,
+            Footprint::Spatial {
+                reach_px: 0,
+                produces: ym_color::schedule::Produces::Picture
+            }
+        );
+        assert!(d.reads.pictures && d.reads.source && d.reads.planes);
+    }
+
     /// The wider picture of a piece of a `w x h` window grown by `reach` on every side must fit `limit` bytes.
     fn cut(w: usize, h: usize, reach: usize, limit: u64, columns: bool) -> Option<Shape> {
         search_cut(w, h, None, columns, 100, &mut |_, tiles| {
