@@ -494,6 +494,7 @@ p.ym-relight__line { margin: 6px 0 4px; }
 
 /* Object Removal's panel (`docs/37` §2; `design/object-removal/`): its rows are the mask rows', with an eye that is the removal's switch. */
 .ym-removal__tip { display: block; }
+.ym-removal__tools { display: flex; flex-direction: column; gap: 8px; }
 .ym-removal__count { font-size: 12px; font-weight: 700; opacity: 0.7; }
 .ym-removal__views { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 2px 0 4px; }
 .ym-removal__lines { display: flex; flex-direction: column; }

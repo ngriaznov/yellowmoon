@@ -1465,11 +1465,24 @@ export function Photos() {
         : null,
     [nodesOn, cropping, panel, onKind, onNode, rowIndex, selectedMask],
   );
+  // The Object Removal node on the photo (`docs/37` §2.2, §2.5, OR-17): the outlines of its holes, the selected removal's handles and its Heal's source, and the
+  // Tools card's tool taking the press while it is on (Esc turns it off). In the node view on the Removal tab; Crop, Export, Before and a pick hide it.
+  const removalTool = useAppState((s) => s.removalTool);
+  const removalToolOn = useAppState((s) => s.removalToolOn);
+  const removalChosen = useAppState((s) => (typeof onNode === "number" ? s.removalSelected[onNode] : undefined));
+  const removal = useMemo(() => {
+    if (!nodesOn || cropping || panel === "export" || selectedItem?.kind !== "removal" || typeof onNode !== "number") return null;
+    const chosen = selectedItem.removals.find((r) => r.id === removalChosen) ?? selectedItem.removals[selectedItem.removals.length - 1] ?? null;
+    return { node: onNode, removals: selectedItem.removals, selected: chosen?.id ?? null, tool: removalTool, on: removalToolOn && !selectedItem.bypass };
+  }, [nodesOn, cropping, panel, selectedItem, onNode, removalChosen, removalTool, removalToolOn]);
+  const removalChip = removal && removal.selected !== null ? selectedItem?.kind === "removal" ? selectedItem.removals.find((r) => r.id === removal.selected)?.select.kind : undefined : undefined;
   // The look chip says "MASK · LINEAR" while the selected node has a selected mask row (`docs/23` §7.1).
   const showingDepth = useAppState((s) => s.showDepth !== null);
   const relightView = useAppState((s) => s.relightView);
   const maskChip =
-    nodesOn && !cropping && panel !== "export" && relightView !== null
+    removalChip && !before
+      ? `Removal · ${removalChip === "spot" ? "Spot" : removalChip === "brush" ? "Brush" : "Object"}`
+      : nodesOn && !cropping && panel !== "export" && relightView !== null
       ? relightView === "light"
         ? "LIGHT"
         : "SURFACE MAP"
@@ -1808,7 +1821,8 @@ export function Photos() {
               )
               ?.focus(),
           );
-        } else if (brush && !before) store.setBrushTool(false);
+        } else if (removal?.on && !before) store.setRemovalToolOn(false);
+        else if (brush && !before) store.setBrushTool(false);
         else if (object && objectAsked && !before) store.setObjectTool(false);
         else if (
           store.getState().maskEye !== null ||
@@ -2126,6 +2140,7 @@ export function Photos() {
           faces={faces}
           object={object}
           objectTool={objectAsked}
+          removal={removal}
           placing={placing}
           maskChip={maskChip}
           onReadPixel={onReadPixel}

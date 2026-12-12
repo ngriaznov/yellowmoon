@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import type { PhotoSummary, ResolvedSettings } from "../../api/types";
+import type { BrushStroke, PhotoSummary, ResolvedSettings } from "../../api/types";
 import { usePointerDrag } from "../../components";
 import { useAppState } from "../../state/context";
 import { buildStroke } from "../../state/brushStrokes";
@@ -26,6 +26,12 @@ export interface BrushLayerProps extends BrushTarget {
   rs: ResolvedSettings;
   /** The cell's size in CSS pixels: a new size, like a new frame, asks the core for the brush's size on screen again. */
   cell: { width: number; height: number };
+  /**
+   * The Removal Brush (`docs/37` §2.2, OR-17) uses this layer as the mask Brush does, with its own brush (a size of 0.008 and no Erase switch: ⌥ erases) instead of the
+   * window's mask brush, and its own road for the stroke: `commit` gets it with the photo it began on and whether ⇧ was held (a new removal). `node` and `index` are
+   * then only the layer's key.
+   */
+  removal?: { brush: BrushSettings; commit: (stroke: BrushStroke, photoId: ResolvedSettings["photo_id"], shift: boolean) => Promise<unknown> };
 }
 
 /** A pointer position is added to the stroke when it is at least this far (CSS pixels) from the last one added. */
@@ -60,8 +66,9 @@ const coords = (p: Pt): string => `${Math.round(p[0] * 100) / 100},${Math.round(
  * points a brush radius to either side and above and below it, so a lens's bend or the zoom is in it. The layer takes the press (the photo is not
  * panned by a stroke), lets the wheel and the zoom keys through, and is not a Tab stop: it is a surface to draw on, not a control.
  */
-export function BrushLayer({ store, photo, rs, node, index, protect = false, cell }: BrushLayerProps) {
-  const brush = useAppState((s) => s.brush);
+export function BrushLayer({ store, photo, rs, node, index, protect = false, cell, removal }: BrushLayerProps) {
+  const stateBrush = useAppState((s) => s.brush);
+  const brush = removal?.brush ?? stateBrush;
   const units = useMemo(() => frameUnits(photo.width_px / Math.max(1, photo.height_px)), [photo.width_px, photo.height_px]);
   // A frame drawn by the core (the zoom or the pan moved, the photo's geometry changed) changes what the brush measures on screen.
   const frame = useAppState((s) => s.stats);
@@ -75,8 +82,8 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
   const [held, setHeld] = useState<Drawn[]>([]);
 
   // What a gesture and the measuring read when they run: the latest props, not the ones of the render that started them.
-  const latest = useRef({ brush, units, node, index, protect, photoId: rs.photo_id, radius });
-  latest.current = { brush, units, node, index, protect, photoId: rs.photo_id, radius };
+  const latest = useRef({ brush, units, node, index, protect, photoId: rs.photo_id, radius, removal });
+  latest.current = { brush, units, node, index, protect, photoId: rs.photo_id, radius, removal };
   // ⌥ held turns Paint into Erase and Erase into Paint, for the cursor and for the stroke that starts while it is held.
   const [alt, setAlt] = useState(false);
   useEffect(() => {
@@ -176,6 +183,7 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
     index: number;
     protect: boolean;
     photoId: ResolvedSettings["photo_id"];
+    shift: boolean;
   } | null>(null);
   const strokes = useRef(0);
 
@@ -183,7 +191,11 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
     // One question to the core for the whole stroke.
     const mapped = await store.mapPoints(g.places, "cell");
     const stroke = mapped ? buildStroke(mapped, g.brush, g.units) : null;
-    if (stroke) await (g.protect ? store.addProtectStroke(g.node, stroke, g.photoId) : store.addStroke(g.node, g.index, stroke, g.photoId));
+    if (stroke) {
+      const road = latest.current.removal;
+      if (road) await road.commit(stroke, g.photoId, g.shift);
+      else await (g.protect ? store.addProtectStroke(g.node, stroke, g.photoId) : store.addStroke(g.node, g.index, stroke, g.photoId));
+    }
     // The page's drawing stays until the picture the core makes of the stroke has had time to arrive.
     window.setTimeout(() => {
       if (alive.current) setHeld((list) => list.filter((d) => d.id !== g.id));
@@ -212,6 +224,7 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
         index: current.index,
         protect: current.protect,
         photoId: current.photoId,
+        shift: event.shiftKey,
       };
       gesture.current = g;
       stroking.current = true;
