@@ -118,6 +118,7 @@ fn params(g: &PlanGraph, stop: plan::Stop, strengths: &[f64], corrector: bool) -
                 bypass: false,
                 face: false,
                 blur: false,
+                removal: false,
             },
         );
     }

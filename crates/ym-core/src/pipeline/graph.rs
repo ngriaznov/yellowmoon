@@ -2482,7 +2482,10 @@ impl<'a> Job<'a> {
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
         // undo took it away) leaves the frame as the photo, not an error. A node has a mask when it is a corrector, a Film, Face
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).
-        if src.settings.nodes.masks_of(view.node).is_none() {
+        // An Object Removal node has no mask rows, but its key `w k` is a mask: Show mask shows it (`docs/37` section 2.5).
+        if src.settings.nodes.masks_of(view.node).is_none()
+            && src.settings.nodes.removal(view.node).is_none()
+        {
             self.mask = None;
             return Ok(());
         }
@@ -2634,6 +2637,12 @@ impl<'a> Job<'a> {
     /// The options this request runs with: a snapshot taken when it began.
     pub fn options(&self) -> &RenderOptions {
         &self.opts
+    }
+
+    /// Whether this request is an export ([`Job::for_export`], still pinned): it makes the Removal analyses it needs itself
+    /// ([`Renderer::removals_export`]) where a view takes the photo's ([`Renderer::removals_viewer`]).
+    pub(crate) fn is_export(&self) -> bool {
+        self.pinned
     }
 
     /// Lets go of the pin of [`Job::for_export`] (a request for a view does not pin the photo).

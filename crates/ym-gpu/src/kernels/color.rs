@@ -1075,6 +1075,17 @@ impl ChainTables {
         // A live Relight node: its light map is made before the colour pass by `kernels::relight`, which has a branch for the types
         // that have landed; `NodePlan::new` refuses a node of another type by name ("a Fill Relight node is not on the device
         // yet", Blur's precedent), so the device never draws a light the CPU draws another way and the CPU makes the frame.
+        //
+        // A live Object Removal node (`docs/37` section 15, OR-07b) is a Film-like step whose fill and weights the CPU makes before the
+        // colour pass (`ym-core`'s `removal_pass`). There is no device kernel for it yet (OR-13), so the kernel refuses the plan by name
+        // **whether or not its analyses are ready**, and the CPU makes the frame with the existing note: a device never draws a frame
+        // the CPU draws with a removal in it, and a frame never changes route when the analysis lands. An inert node (Strength 0) is
+        // not refused: its key output is 0 on both.
+        if chain.has_removal() {
+            return Err(GpuError::InvalidInput(
+                "an Object Removal node is not on the device yet".to_owned(),
+            ));
+        }
         let space = chain.space();
         let look_kind = classify_look(params);
         // C1 to C6 (the fused matrix) and C7.

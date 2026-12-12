@@ -20,7 +20,9 @@ use ym_ml::inpaint::{InpaintNet, WEIGHTS_FILE};
 use ym_removal::analysis::{
     FieldError, FieldSource, ForbiddenSet, PictureSource, PieceField, PieceRequest,
 };
-use ym_removal::holes::{HealPath, Piece, Resolved};
+use ym_removal::holes::{
+    Frame, HealPath, HoleSettings, Piece, Resolved, Selection, SpotSelection, build_hole,
+};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -164,6 +166,19 @@ fn the_content_is_close_to_the_python_references_on_the_same_crops() {
         };
         let masks = [mask.clone()];
         let forbidden = ForbiddenSet::new();
+        // The request carries the piece's hole for a Heal's search; a Fill does not read it.
+        let hole = build_hole(
+            &Selection::Spot(SpotSelection {
+                center: [0.5, 0.5],
+                radius: 0.01,
+            }),
+            &HoleSettings::default(),
+            Frame {
+                width: photo_w,
+                height: photo_h,
+            },
+        )
+        .expect("a hole");
         let req = PieceRequest {
             removal: 1,
             variant: 0,
@@ -171,6 +186,7 @@ fn the_content_is_close_to_the_python_references_on_the_same_crops() {
             heal_path: HealPath::Segments,
             piece: &piece,
             mask: &mask,
+            hole: &hole,
             masks: &masks,
             pass: 1,
             frame: Window::new(0, 0, photo_w, photo_h),

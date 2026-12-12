@@ -1478,6 +1478,7 @@ fn node_set(
                         bypass: f.bypass,
                         face: false,
                         blur: false,
+                        removal: false,
                     },
                 );
             }
@@ -1508,6 +1509,7 @@ fn node_set(
                             bypass: false,
                             face: true,
                             blur: false,
+                            removal: false,
                         },
                     );
                 } else {
@@ -1574,28 +1576,24 @@ fn node_set(
                 }
             }
             Some(NodeKind::Removal) => {
-                if s.nodes.removal(id).is_none() {
+                let Some(r) = s.nodes.removal(id) else {
                     continue;
-                }
-                // Until the apply maths lands (OR-07, `docs/37` section 7) the node is the identity: the corrector machinery runs
-                // it bypassed, so its picture is its input's, and its key output is 0, the union of no holes (`docs/37` section
-                // 5). A node has no Mask tab, so the key it takes in is the only mask it has: with none linked, an inverted
-                // empty mask is 0.
-                let keyed = s
-                    .nodes
-                    .links
-                    .iter()
-                    .any(|l| l.to.node == NodeId::Corrector(id) && l.to.port == Port::Key);
-                others.insert(
+                };
+                // A spatial step on the Film node's route (`docs/37` section 7): the render makes the pieces' fill `F` and weight `w`
+                // before the colour pass (`film_pass`) and the chain blends `out = in + m (F - in)` with the key `m = w k`. The node has no
+                // Mask tab, so `k` is the key it takes in, or 1: the corrector machinery's `masks` are the default (no invert), and
+                // its mask is the key input. A node that does nothing (bypassed, or with no live removal) has Strength 0: its picture is
+                // its input's and its key output is 0, the union of no holes (`docs/37` section 5), on the CPU and the device alike.
+                let live = !r.bypass && r.removals.iter().any(crate::settings::Removal::is_live);
+                others.insert(id, NodeParams::default());
+                films.insert(
                     id,
-                    NodeParams {
-                        bypass: true,
-                        masks: NodeMasks {
-                            rows: Vec::new(),
-                            invert: !keyed,
-                            intersect: false,
-                        },
-                        ..NodeParams::default()
+                    FilmStep {
+                        strength: if live { 1.0 } else { 0.0 },
+                        bypass: false,
+                        face: false,
+                        blur: false,
+                        removal: true,
                     },
                 );
             }
@@ -1622,6 +1620,7 @@ fn node_set(
                         bypass: b.is_inert() || stop == Stop::Mask(id),
                         face: false,
                         blur: true,
+                        removal: false,
                     },
                 );
             }

@@ -19,6 +19,7 @@
 use std::fmt;
 
 pub mod double;
+pub mod geo;
 pub mod grain;
 pub mod tone;
 
@@ -35,6 +36,9 @@ pub const GRAIN_CAP_FACTOR: f64 = 1.5;
 
 /// Half the side of the high-pass's box in pixels: the box is 5 by 5 (section 4.3, `v - box5(v)`).
 pub const HIGH_PASS_RADIUS: i64 = 2;
+
+/// How far [`PieceAnalysis::read_box`] grows its box: the gather's bilinear tap and the high-pass's 5 by 5 box (2) with a pixel to spare.
+pub const READ_GROW_PX: i64 = 3;
 
 /// The cell code of a pixel of the band of `H_d` that is not in `H`.
 pub const CELL_BAND: u8 = 1;
@@ -526,6 +530,13 @@ pub enum Base {
         /// The offsets over `H_d`.
         offsets: OffsetField,
     },
+    /// A thin piece's diffusion path (`docs/37` section 5, OR-07b): the Heal's offsets are kept (they say where the piece's rim
+    /// was looked for), but the base is **made at apply time from the node's own input** by `ym_removal::heal::thin_fill_over`
+    /// and handed to the maths as a [`Base::Fill`]. Here, in the scale-1 oracle, it reads like a Heal.
+    Diffuse {
+        /// The offsets over `H_d` (the best rim's, for the rim mismatch).
+        offsets: OffsetField,
+    },
     /// Fill: `F(p) + h(p)`. `h` is given at render time ([`Render::texture`]); `offsets` are the texture's sources, if any.
     Fill {
         /// The content `F`.
@@ -581,11 +592,55 @@ impl PieceAnalysis {
         })
     }
 
+    /// The box of analysis pixels the apply reads of the node's input for this piece: the mask's box, the rim bands, and both shifted
+    /// by the offsets (the source pixels, and the rim samples' own sources), grown by [`READ_GROW_PX`] for the gather's bilinear
+    /// taps and the high-pass's 5 by 5 box. [`reduce`] and [`render_piece`] read nothing outside it.
+    #[must_use]
+    pub fn read_box(&self) -> Window {
+        let w = self.mask.window;
+        let (mut x0, mut y0, mut x1, mut y1) = (w.x, w.y, w.x1(), w.y1());
+        let mut take = |x: i64, y: i64| {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        };
+        for p in &self.rim_band {
+            take(i64::from(p[0]), i64::from(p[1]));
+        }
+        if let Some(offsets) = self.offsets() {
+            for y in w.y..w.y1() {
+                for x in w.x..w.x1() {
+                    if self.mask.in_filled(x, y) {
+                        let o = offsets.get(x, y);
+                        take(x + i64::from(o[0]), y + i64::from(o[1]));
+                    }
+                }
+            }
+            for sample in &self.rim {
+                let o = offsets.get(sample.pos[0], sample.pos[1]);
+                for p in &sample.band {
+                    take(
+                        i64::from(p[0]) + i64::from(o[0]),
+                        i64::from(p[1]) + i64::from(o[1]),
+                    );
+                }
+            }
+        }
+        let g = READ_GROW_PX;
+        Window::new(
+            x0 - g,
+            y0 - g,
+            (x1 - x0 + 2 * g) as usize,
+            (y1 - y0 + 2 * g) as usize,
+        )
+    }
+
     /// The offset field of the base, if it has one.
     #[must_use]
     pub fn offsets(&self) -> Option<&OffsetField> {
         match &self.base {
-            Base::Heal { offsets } => Some(offsets),
+            Base::Heal { offsets } | Base::Diffuse { offsets } => Some(offsets),
             Base::Fill { offsets, .. } => offsets.as_ref(),
         }
     }
@@ -624,7 +679,7 @@ impl fmt::Debug for Render<'_> {
 #[must_use]
 pub fn base_at(piece: &PieceAnalysis, ctx: &Render<'_>, x: i64, y: i64) -> [f64; 3] {
     match &piece.base {
-        Base::Heal { offsets } => {
+        Base::Heal { offsets } | Base::Diffuse { offsets } => {
             let o = offsets.get(x, y);
             ctx.v
                 .sample((x + i64::from(o[0])) as f64, (y + i64::from(o[1])) as f64)
@@ -652,7 +707,7 @@ fn rim_base(
     y: i64,
 ) -> Option<[f64; 3]> {
     match &piece.base {
-        Base::Heal { .. } => ctx
+        Base::Heal { .. } | Base::Diffuse { .. } => ctx
             .v
             .get(x + i64::from(offset_k[0]), y + i64::from(offset_k[1])),
         Base::Fill { content, .. } => Some(content.sample(x as f64, y as f64)),
@@ -712,7 +767,7 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
     let rim_std = std_of(&rim_hp);
 
     let base_hp: Vec<[f64; 3]> = match &piece.base {
-        Base::Heal { offsets } => {
+        Base::Heal { offsets } | Base::Diffuse { offsets } => {
             let mut out = Vec::new();
             let w = piece.mask.window;
             for y in w.y..w.y1() {

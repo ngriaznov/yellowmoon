@@ -124,6 +124,8 @@ struct Hole {
     mask: RemovalMask,
     piece: Piece,
     frame: Window,
+    /// A stand-in for the piece's hole, which a Fill does not read (a Heal's search does).
+    any: ym_removal::holes::Hole,
 }
 
 fn disc_hole(
@@ -156,10 +158,23 @@ fn disc_hole(
         length: 2.0 * radius / photo.0.max(photo.1) as f64,
         band_px: band,
     };
+    let any = ym_removal::holes::build_hole(
+        &ym_removal::holes::Selection::Spot(ym_removal::holes::SpotSelection {
+            center: [0.5, 0.5],
+            radius: 0.01,
+        }),
+        &ym_removal::holes::HoleSettings::default(),
+        ym_removal::holes::Frame {
+            width: photo.0,
+            height: photo.1,
+        },
+    )
+    .expect("a hole");
     Hole {
         mask,
         piece,
         frame: Window::new(0, 0, photo.0, photo.1),
+        any,
     }
 }
 
@@ -182,6 +197,7 @@ fn request<'a>(
         heal_path: HealPath::Segments,
         piece: &holes[i].piece,
         mask: &holes[i].mask,
+        hole: &holes[i].any,
         masks,
         pass,
         frame: holes[i].frame,
@@ -210,7 +226,7 @@ fn content_of(
             );
             Ok(content)
         }
-        PieceField::Heal(_) => panic!("a Fill gave a Heal's field"),
+        PieceField::Heal(_) | PieceField::Diffuse(_) => panic!("a Fill gave a Heal's field"),
     }
 }
 
@@ -286,10 +302,10 @@ fn a_copy_without_the_weights_makes_the_fill_cant_be_made_with_a_plain_sentence(
         NO_FILL_MODEL_SENTENCE,
         "This copy of Yellowmoon has no Fill model. Reinstall the app."
     );
-    // The built-in analyser of a copy with no data folder says the same, and still builds no Heal.
+    // The built-in analyser of a copy with no data folder says the same, and builds Heal too (OR-07b).
     let analyser = RemovalAnalyser::built_in();
     assert!(analyser.source().builds(Resolved::Fill));
-    assert!(!analyser.source().builds(Resolved::Heal));
+    assert!(analyser.source().builds(Resolved::Heal));
     let hole = disc_hole(0, (1200, 900), [600.0, 450.0], 60.0, 4.0);
     let err = analysis_of(analyser.source(), &scene, hole).expect_err("no weights");
     assert_eq!(err, FieldError::Failed(NO_FILL_MODEL_SENTENCE.to_owned()));
@@ -323,7 +339,8 @@ fn the_source_has_no_random_numbers() {
 fn the_analyser_names_the_weights_and_the_crop_rules_in_its_key() {
     let a = RemovalAnalyser::built_in();
     assert!(
-        a.id().starts_with("built-in/fill:none:m1-g512/1024@5-s0.5"),
+        a.id()
+            .starts_with("built-in/heal:2/fill:none:m1-g512/1024@5-s0.5"),
         "{}",
         a.id()
     );
@@ -392,7 +409,7 @@ fn a_straight_edge_through_the_hole_continues_within_two_pixels_at_the_crops_sca
     let analysis = analysis_of(src.as_ref(), &scene, hole).expect("the analysis");
     let sigma = match &analysis.base {
         Base::Fill { content, .. } => content.extent[0] / content.width as f64,
-        Base::Heal { .. } => panic!("a Fill's base"),
+        Base::Heal { .. } | Base::Diffuse { .. } => panic!("a Fill's base"),
     };
     let v = input_over(&scene, &window, 40, photo, 0.0);
     let ctx = Render {
@@ -661,7 +678,7 @@ fn pieces_that_share_a_crop_run_the_network_once_and_get_the_same_content() {
         let req = request(&holes, &masks, i, &scene, &forbidden, pass, &|| false);
         match src.make(&req).expect("a field") {
             PieceField::Fill { content, .. } => contents.push(content),
-            PieceField::Heal(_) => panic!("a Fill gave a Heal's field"),
+            PieceField::Heal(_) | PieceField::Diffuse(_) => panic!("a Fill gave a Heal's field"),
         }
     }
     assert_eq!(

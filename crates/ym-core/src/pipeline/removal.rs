@@ -1,9 +1,9 @@
 //! The analyser of the Object Removal node and what its worker tells its listener (`docs/37-object-removal.md` sections 3.3 and 6.2).
 //!
 //! A removal's analysis is made by a [`FieldSource`] (`ym_removal::analysis`): the method that finds, for each piece of the hole, which
-//! pixels of the photo to copy into it. **No method is built yet** (Heal is OR-08, Fill is OR-12), so a copy of Yellowmoon holds
-//! [`RemovalAnalyser::built_in`], which builds none, and a removal whose method is not built is "Can't be made" (the Colour Uniform and
-//! Blur precedent, `docs/37` section 14). The tests of the worker, the cache, the keys and the apply use [`RemovalAnalyser::fake`], an
+//! pixels of the photo to copy into it. **Heal is built** (OR-08's search, wired by OR-07b: [`RemovalAnalyser::built_in`] is a
+//! composite that dispatches on the piece's resolved method); **Fill is not yet** (OR-12), and a piece whose method is not built is
+//! "Can't be made" (the Colour Uniform and Blur precedent, `docs/37` section 14). The tests of the worker, the cache, the keys and the apply use [`RemovalAnalyser::fake`], an
 //! analytic double (a constant offset and a ramp given by hand), and `ym` and the app read the same double from
 //! `YELLOWMOON_TEST_REMOVAL` ([`RemovalAnalyser::from_env`]). What runs when a photo has a Removal node is in `graph/removal.rs`.
 
@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ym_removal::analysis::{
-    FieldError, FieldSource, NotBuilt, PieceField, PieceRequest, TestField,
+    FieldError, FieldSource, HealSource, PieceField, PieceRequest, TestField,
 };
 use ym_removal::holes::{Resolved, TOO_BIG_SENTENCE};
 
@@ -49,23 +49,24 @@ pub enum RemovalPhase {
     },
 }
 
-/// The methods of this version: Fill is built ([`FillSource`], Big-LaMa, OR-12); Heal is not yet, so a Heal that needs a search is
-/// "Can't be made" (a Heal with a manual source needs none).
+/// The methods of this version: Heal is built ([`HealSource`], OR-08's search, wired by OR-07b) and Fill is built ([`FillSource`],
+/// Big-LaMa, OR-12). The composite dispatches on the piece's resolved method: **the fill slot is `fill`, the heal slot is `heal`**.
 struct BuiltIn {
+    heal: HealSource,
     fill: Arc<FillSource>,
 }
 
 impl FieldSource for BuiltIn {
     fn id(&self) -> String {
-        format!("built-in/{}", self.fill.id())
+        format!("built-in/{}/{}", self.heal.id(), self.fill.id())
     }
-    fn builds(&self, resolved: Resolved) -> bool {
-        resolved == Resolved::Fill
+    fn builds(&self, _resolved: Resolved) -> bool {
+        true
     }
     fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
         match req.resolved {
             Resolved::Fill => self.fill.make(req),
-            Resolved::Heal => NotBuilt.make(req),
+            Resolved::Heal => self.heal.make(req),
         }
     }
 }
@@ -105,6 +106,7 @@ impl RemovalAnalyser {
     #[must_use]
     pub fn with_fill(fill: Arc<FillSource>) -> Arc<Self> {
         let source = BuiltIn {
+            heal: HealSource::new(),
             fill: Arc::clone(&fill),
         };
         let id = source.id();

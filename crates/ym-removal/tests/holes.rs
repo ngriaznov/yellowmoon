@@ -2,9 +2,10 @@
 
 use ym_color::mask_raster::{SourcePlane, Stroke};
 use ym_removal::holes::{
-    AUTO_SKIN_MAX, AUTO_SMALL_MAX, AUTO_THIN_MAX, Choice, Frame, HEAL_DIFFUSION_BELOW, HealPath,
-    Hole, HoleSettings, LimitState, Method, ObjectSelection, Piece, Resolved, Rule, Selection,
-    SpotSelection, Summary, build_hole, check_limits, choose, heal_path_of, rule_of, summarise,
+    AUTO_SKIN_MAX, AUTO_SMALL_MAX, AUTO_THIN_MAX, Choice, EDGE_MIN_OUTPUT_PX, Frame,
+    HEAL_DIFFUSION_BELOW, HealPath, Hole, HoleSettings, LimitState, Method, ObjectSelection, Piece,
+    Resolved, Rule, Selection, SpotSelection, Summary, build_hole, check_limits, choose,
+    heal_path_of, rule_of, summarise,
 };
 
 /// The base long edge; the scales are 1, 2 and 4 times it. The frame is 4:3.
@@ -642,9 +643,10 @@ fn the_edge_band_is_min_of_half_a_percent_and_half_the_thickness() {
             // Nothing outside the box.
             assert!(!h.mask.in_filled(w.x - 1, w.y) && !h.mask.in_filled(w.x1(), w.y1()));
             // The ramp at Edge 0, 30 and 100.
-            assert_eq!(p.edge_px(0.0), 0.0);
+            // (at least 1.5 pixels, `EDGE_MIN_OUTPUT_PX`, and never past the band)
+            assert_eq!(p.edge_px(0.0), EDGE_MIN_OUTPUT_PX);
             assert!((p.edge_px(100.0) - p.band_px).abs() < 1e-12);
-            assert!((p.edge_px(30.0) - 0.3 * p.band_px).abs() < 1e-12);
+            assert!((p.edge_px(30.0) - (0.3 * p.band_px).max(EDGE_MIN_OUTPUT_PX)).abs() < 1e-12);
         }
     }
 }
@@ -740,4 +742,18 @@ fn the_same_input_gives_the_same_hole() {
     for scale in SCALES {
         assert_eq!(hole(&sel, 20.0, scale), hole(&sel, 20.0, scale));
     }
+}
+
+#[test]
+fn the_ramp_has_a_floor_of_one_and_a_half_pixels_but_never_passes_the_band() {
+    use ym_removal::holes::ramp_px;
+    assert_eq!(ramp_px(10.0, 0.0), EDGE_MIN_OUTPUT_PX);
+    assert!((ramp_px(10.0, 100.0) - 10.0).abs() < 1e-12);
+    assert!((ramp_px(10.0, 50.0) - 5.0).abs() < 1e-12);
+    // A thin piece's band is under the floor: the ramp is the band, at any Edge.
+    assert!((ramp_px(1.0, 0.0) - 1.0).abs() < 1e-12);
+    assert!((ramp_px(1.0, 100.0) - 1.0).abs() < 1e-12);
+    // Edge is clamped to 0 to 100.
+    assert_eq!(ramp_px(10.0, -5.0), ramp_px(10.0, 0.0));
+    assert_eq!(ramp_px(10.0, 500.0), ramp_px(10.0, 100.0));
 }

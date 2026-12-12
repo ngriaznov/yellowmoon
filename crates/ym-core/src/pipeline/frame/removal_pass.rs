@@ -1,0 +1,518 @@
+//! The Object Removal node's step on the CPU reference path (`docs/37-object-removal.md` sections 4.5 and 7, OR-07b).
+//!
+//! The node is a picture step of the colour chain on the Film node's route (`film_pass`): the render makes, before the colour
+//! pass, the fill `F` and the weight `w` of the node's pieces over **clusters**, and the chain blends `out = in + m (F - in)` with
+//! the key `m = w k` (`ColorChain::run_removal`, [`RasterPlanes::removal`]).
+//!
+//! * **The pieces** come from the photo's analyses ([`RemovalSet`]): analysis pixels of the photo frame at full resolution. They are
+//!   taken in the order `RemovalSet::pieces_for_apply` gives (descending removal id) and carried to the render's pixels through
+//!   [`RenderGeo`], the geometry of the render (the crop, the turn, the straighten angle and the lens's bend, and the render's
+//!   scale): the maths is `ym_color::removal`'s, unchanged, run in analysis pixels over the node's input sampled there
+//!   ([`ym_color::removal::geo`]).
+//! * **A cluster** is the pieces whose outputs overlap, in the render's pixels. It is made **whole, once per render** from the node's
+//!   input over the box it reads (the prefix chain, as a Face region), kept, and copied by later tiles, so a tile equals the whole
+//!   frame bit for bit: its reduction (the rim, the membrane, the grain's statistics) reads whole bands, never a tile's.
+//!   `FilmRender::widen` grows what a render asks for to the clusters it meets, to a fixed point.
+//! * **A thin piece on the diffusion path** (`Base::Diffuse`) has its base made here, from the node's actual input, by
+//!   `ym_removal::heal::thin_fill_over` over the analysis picture of the cluster, and is run as a `Base::Fill` of that content.
+//! * **Show mask** (a plan that ends at the node's key) reads only the weights: the cluster is made with no input and `F` is 0.
+
+use std::sync::{Arc, Mutex};
+
+use ym_color::mask_raster::Area;
+use ym_color::removal::geo::{self, Geometry, PieceRun, render_bounds};
+use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
+use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
+use ym_removal::heal::{self, THIN_DIFFUSION_RADIUS_PX};
+use ym_removal::holes::ramp_px;
+
+use super::RenderError;
+use crate::pipeline::graph::{RemovalAnalysis, RemovalSet};
+use crate::settings::RemovalNode;
+
+/// The 1.5 output pixels the edge ramp is at least wide (`docs/37` section 2.4), as a multiple of one render pixel in analysis pixels.
+pub(crate) const RAMP_MIN_OUTPUT_PX: f64 = 1.5;
+
+/// The pixels a cluster made: the fill `F` and the weight `w`, four `f32` a pixel (`w` is 0 where the cluster has no weight).
+#[derive(Debug)]
+pub(crate) struct RemovalPart {
+    pub area: Area,
+    pub data: Vec<f32>,
+}
+
+impl RemovalPart {
+    pub(crate) fn at(&self, x: i64, y: i64) -> Option<([f32; 3], f32)> {
+        let a = self.area;
+        if x < a.x || y < a.y || x >= a.x1() || y >= a.y1() {
+            return None;
+        }
+        let i = ((y - a.y) as usize * a.w + (x - a.x) as usize) * 4;
+        let w = self.data[i + 3];
+        (w > 0.0).then(|| ([self.data[i], self.data[i + 1], self.data[i + 2]], w))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The geometry of a render
+// ---------------------------------------------------------------------------------------------
+
+/// The map between the pixels of a render (the photo's extent at the render's scale) and the analysis's (the photo frame at full
+/// resolution), from the render's [`SamplerGrid`]. Both place a pixel's centre at its integer coordinates.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RenderGeo {
+    grid: SamplerGrid,
+    /// The analysis frame, in pixels.
+    analysis: (f64, f64),
+    /// The inverse of the grid's output-to-canvas map.
+    from_canvas: [[f64; 3]; 2],
+    per_render: f64,
+}
+
+fn apply(m: &[[f64; 3]; 2], x: f64, y: f64) -> (f64, f64) {
+    (
+        m[0][0] * x + m[0][1] * y + m[0][2],
+        m[1][0] * x + m[1][1] * y + m[1][2],
+    )
+}
+
+fn invert(m: &[[f64; 3]; 2]) -> Option<[[f64; 3]; 2]> {
+    let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    if !det.is_finite() || det.abs() < 1e-300 {
+        return None;
+    }
+    let (a, b, c, d) = (m[1][1] / det, -m[0][1] / det, -m[1][0] / det, m[0][0] / det);
+    Some([
+        [a, b, -(a * m[0][2] + b * m[1][2])],
+        [c, d, -(c * m[0][2] + d * m[1][2])],
+    ])
+}
+
+/// A place that is outside every picture: what a render pixel the photo does not cover maps to.
+const OUTSIDE: f64 = -1.0e7;
+
+impl RenderGeo {
+    /// The geometry of a render whose grid is `grid` over an analysis frame of `analysis` pixels. `None` for a grid that cannot be
+    /// inverted or an empty frame.
+    pub(crate) fn new(grid: SamplerGrid, analysis: (usize, usize), render: Area) -> Option<Self> {
+        if analysis.0 == 0 || analysis.1 == 0 || render.is_empty() {
+            return None;
+        }
+        let from_canvas = invert(&grid.to_canvas)?;
+        let mut geo = Self {
+            grid,
+            analysis: (analysis.0 as f64, analysis.1 as f64),
+            from_canvas,
+            per_render: 1.0,
+        };
+        let (cx, cy) = (render.w as f64 * 0.5, render.h as f64 * 0.5);
+        let a = geo.to_analysis(cx, cy);
+        let dx = geo.to_analysis(cx + 1.0, cy);
+        let dy = geo.to_analysis(cx, cy + 1.0);
+        let step = 0.5 * ((dx.0 - a.0).hypot(dx.1 - a.1) + (dy.0 - a.0).hypot(dy.1 - a.1));
+        if !step.is_finite() || step <= 0.0 {
+            return None;
+        }
+        geo.per_render = step;
+        Some(geo)
+    }
+}
+
+impl Geometry for RenderGeo {
+    fn to_analysis(&self, x: f64, y: f64) -> (f64, f64) {
+        // The grid's output positions have a pixel's centre at `i + 0.5`.
+        match self.grid.photo_at(x + 0.5, y + 0.5) {
+            Some(f) => (f[0] * self.analysis.0 - 0.5, f[1] * self.analysis.1 - 0.5),
+            None => (OUTSIDE, OUTSIDE),
+        }
+    }
+
+    fn to_render(&self, x: f64, y: f64) -> (f64, f64) {
+        let (u, v) = ((x + 0.5) / self.analysis.0, (y + 0.5) / self.analysis.1);
+        // The inverse of the user's quarter turns (the camera's orientation is not in the photo frame).
+        let c = canvas_to_oriented((4 - self.grid.quarter_turns % 4) % 4, [u, v]);
+        let (px, py) = (c[0] * self.grid.canvas.0, c[1] * self.grid.canvas.1);
+        let (px, py) = match &self.grid.warp {
+            Some(w) => w.photo_to_canvas(self.grid.canvas, px, py),
+            None => (px, py),
+        };
+        let (ox, oy) = apply(&self.from_canvas, px, py);
+        (ox - 0.5, oy - 0.5)
+    }
+
+    fn analysis_per_render(&self) -> f64 {
+        self.per_render
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The work
+// ---------------------------------------------------------------------------------------------
+
+/// One piece of the node, as the render holds it.
+struct PieceRef {
+    analysis: Arc<RemovalAnalysis>,
+    index: usize,
+    edge_px: f64,
+    seed: u32,
+    /// The piece's `band_px` (the diffusion's margin).
+    band_px: f64,
+}
+
+impl PieceRef {
+    fn piece(&self) -> &PieceAnalysis {
+        &self.analysis.pieces[self.index].analysis
+    }
+
+    /// The analysis box the piece reads, with a diffusion path's margin.
+    fn read_window(&self) -> Window {
+        let piece = self.piece();
+        let mut w = piece.read_box();
+        if matches!(piece.base, Base::Diffuse { .. }) {
+            let m = self.band_px.ceil() as i64 + THIN_DIFFUSION_RADIUS_PX as i64 + 6;
+            let k = piece.mask.window;
+            w = union_window(
+                w,
+                Window::new(k.x - m, k.y - m, k.w + 2 * m as usize, k.h + 2 * m as usize),
+            );
+        }
+        w
+    }
+}
+
+fn union_window(a: Window, b: Window) -> Window {
+    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+    let (x1, y1) = (a.x1().max(b.x1()), a.y1().max(b.y1()));
+    Window::new(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize)
+}
+
+fn to_area(w: Window) -> Area {
+    Area {
+        x: w.x,
+        y: w.y,
+        w: w.w,
+        h: w.h,
+    }
+}
+
+fn to_window(a: Area) -> Window {
+    Window::new(a.x, a.y, a.w, a.h)
+}
+
+/// The pieces whose outputs overlap, in the render's pixels.
+struct Cluster {
+    /// The pieces, in the apply order.
+    members: Vec<usize>,
+    /// Where the cluster has a weight, in the render's pixels, cut to the frame.
+    out: Area,
+    /// What the cluster reads of the node's input, in the render's pixels, cut to the frame (holds `out`).
+    read: Area,
+    /// The analysis box the cluster reads (the union of its pieces'), which the input is sampled over.
+    analysis: Window,
+}
+
+/// One Object Removal node of a render: its pieces carried to the render's pixels and made into clusters.
+pub(crate) struct RemovalWork {
+    pieces: Vec<PieceRef>,
+    clusters: Vec<Cluster>,
+    geo: RenderGeo,
+    /// A plan that ends at the node's key: the weights alone are made, `F` is 0.
+    weights_only: bool,
+    done: Mutex<Vec<Option<Arc<RemovalPart>>>>,
+}
+
+impl RemovalWork {
+    /// The node's work over a render, or `None` when nothing of the node is in it (no analysis yet, or no piece in the frame).
+    pub(crate) fn build(
+        set: &RemovalSet,
+        node: u32,
+        settings: &RemovalNode,
+        geo: RenderGeo,
+        frame: Area,
+        weights_only: bool,
+    ) -> Option<Self> {
+        let mut views: Vec<_> = set.node(node).filter(|v| v.analysis.is_some()).collect();
+        views.sort_by_key(|v| std::cmp::Reverse(v.id));
+        let mut pieces = Vec::new();
+        for v in views {
+            let Some(analysis) = &v.analysis else {
+                continue;
+            };
+            let Some(row) = settings.removal(v.id) else {
+                continue;
+            };
+            let seed = ym_color::removal::grain::seed_of(
+                &v.id.to_le_bytes(),
+                row.variant.clamp(0, 99) as u32,
+            );
+            for (index, p) in analysis.pieces.iter().enumerate() {
+                pieces.push(PieceRef {
+                    analysis: Arc::clone(analysis),
+                    index,
+                    edge_px: ramp_px(p.band_px, row.edge),
+                    seed,
+                    band_px: p.band_px,
+                });
+            }
+        }
+        // Each piece's boxes in the render's pixels.
+        struct Boxes {
+            out: Area,
+            read: Area,
+        }
+        let boxes: Vec<Option<Boxes>> = pieces
+            .iter()
+            .map(|p| {
+                let m = p.piece().mask.window;
+                let out = to_area(render_bounds(m, &geo)).intersect(&frame);
+                if out.is_empty() {
+                    return None;
+                }
+                let read = to_area(render_bounds(p.read_window(), &geo)).intersect(&frame);
+                Some(Boxes {
+                    out,
+                    read: super::face_pass::union(read, out),
+                })
+            })
+            .collect();
+        // Union-find over the pieces by overlap of their outputs, kept in the apply order.
+        let n = pieces.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(parent: &mut [usize], i: usize) -> usize {
+            let mut r = i;
+            while parent[r] != r {
+                r = parent[r];
+            }
+            let mut c = i;
+            while parent[c] != r {
+                let next = parent[c];
+                parent[c] = r;
+                c = next;
+            }
+            r
+        }
+        for i in 0..n {
+            let Some(a) = &boxes[i] else { continue };
+            for (j, b) in boxes.iter().enumerate().skip(i + 1) {
+                let Some(b) = b else { continue };
+                if !a.out.intersect(&b.out).is_empty() {
+                    let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                    if ri != rj {
+                        parent[rj.max(ri)] = rj.min(ri);
+                    }
+                }
+            }
+        }
+        let mut clusters: Vec<Cluster> = Vec::new();
+        let mut index_of: Vec<Option<usize>> = vec![None; n];
+        for i in 0..n {
+            let Some(b) = &boxes[i] else { continue };
+            let root = find(&mut parent, i);
+            let ci = *index_of[root].get_or_insert_with(|| {
+                clusters.push(Cluster {
+                    members: Vec::new(),
+                    out: Area::default(),
+                    read: Area::default(),
+                    analysis: pieces[i].read_window(),
+                });
+                clusters.len() - 1
+            });
+            let c = &mut clusters[ci];
+            c.members.push(i);
+            c.out = super::face_pass::union(c.out, b.out);
+            c.read = super::face_pass::union(c.read, b.read);
+            c.analysis = union_window(c.analysis, pieces[i].read_window());
+        }
+        if clusters.is_empty() {
+            return None;
+        }
+        let done = Mutex::new(vec![None; clusters.len()]);
+        Some(Self {
+            pieces,
+            clusters,
+            geo,
+            weights_only,
+            done,
+        })
+    }
+
+    /// The clusters whose output meets `made` and that an earlier tile of the same render did not make already.
+    pub(crate) fn needed_in(&self, made: &Area) -> Vec<usize> {
+        (0..self.clusters.len())
+            .filter(|&i| !self.clusters[i].out.intersect(made).is_empty() && self.kept(i).is_none())
+            .collect()
+    }
+
+    /// The clusters whose output meets `made`.
+    pub(crate) fn clusters_in(&self, made: &Area) -> Vec<usize> {
+        (0..self.clusters.len())
+            .filter(|&i| !self.clusters[i].out.intersect(made).is_empty())
+            .collect()
+    }
+
+    /// What cluster `ci` reads of the node's input.
+    pub(crate) fn read(&self, ci: usize) -> Area {
+        self.clusters[ci].read
+    }
+
+    /// Whether the node's input is read at all (a Show mask view makes the weights alone).
+    pub(crate) fn weights_only(&self) -> bool {
+        self.weights_only
+    }
+
+    /// What cluster `ci` made before, if anything.
+    pub(crate) fn kept(&self, ci: usize) -> Option<Arc<RemovalPart>> {
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[ci]
+            .clone()
+    }
+
+    /// Cluster `ci` made whole from the node's input `rgb` (LogC4 / AWG4, interleaved `f32`) over [`RemovalWork::read`] (`None` for
+    /// the weights alone), and kept.
+    ///
+    /// # Errors
+    /// [`RenderError::Color`] for a picture that does not match its area.
+    pub(crate) fn part(
+        &self,
+        ci: usize,
+        rgb: Option<&[f32]>,
+    ) -> Result<Arc<RemovalPart>, RenderError> {
+        if let Some(kept) = self.kept(ci) {
+            return Ok(kept);
+        }
+        let c = &self.clusters[ci];
+        let read = c.read;
+        let render_v = match rgb {
+            Some(rgb) => {
+                if rgb.len() != read.w * read.h * 3 {
+                    return Err(RenderError::Color(
+                        "The picture does not match what the removal reads.".to_owned(),
+                    ));
+                }
+                Picture::new(
+                    to_window(read),
+                    rgb.chunks_exact(3)
+                        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+                        .collect(),
+                )
+                .map_err(|e| RenderError::Color(e.to_string()))?
+            }
+            None => Picture::from_fn(to_window(read), |_, _| [0.0; 3]),
+        };
+        let input = geo::analysis_picture(c.analysis, &render_v, &self.geo);
+        // The pieces' bases made from this input: a diffusion path's content.
+        let unknown = |x: i64, y: i64| {
+            c.members
+                .iter()
+                .any(|&m| self.pieces[m].piece().mask.in_filled(x, y))
+        };
+        let made: Vec<Option<PieceAnalysis>> = c
+            .members
+            .iter()
+            .map(|&m| diffuse_piece(&self.pieces[m], &input, &unknown))
+            .collect();
+        let runs: Vec<PieceRun<'_>> = c
+            .members
+            .iter()
+            .zip(&made)
+            .map(|(&m, own)| {
+                let p = &self.pieces[m];
+                PieceRun {
+                    piece: own.as_ref().unwrap_or_else(|| p.piece()),
+                    edge_px: p
+                        .edge_px
+                        .max(RAMP_MIN_OUTPUT_PX * self.geo.analysis_per_render()),
+                    seed: p.seed,
+                }
+            })
+            .collect();
+        let values = geo::render_cluster(&runs, &input, &render_v, &self.geo, to_window(c.out));
+        let mut data = Vec::with_capacity(c.out.w * c.out.h * 4);
+        for v in &values {
+            match v {
+                Some((f, w)) if *w > 0.0 => {
+                    if self.weights_only {
+                        data.extend_from_slice(&[0.0, 0.0, 0.0, *w as f32]);
+                    } else {
+                        data.extend_from_slice(&[f[0] as f32, f[1] as f32, f[2] as f32, *w as f32]);
+                    }
+                }
+                _ => data.extend_from_slice(&[0.0; 4]),
+            }
+        }
+        let part = Arc::new(RemovalPart { area: c.out, data });
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[ci] = Some(Arc::clone(&part));
+        Ok(part)
+    }
+}
+
+/// A piece on the diffusion path with its base made from the node's input over `input` (`docs/37` section 3.4, *Thin marks*): the
+/// low band by Telea's fill of the pixels of the cluster's holes, the high band of the source the piece's best offset gives, as the
+/// content of a `Base::Fill` that agrees with the input outside `H_d` (so the rim mismatch is 0 and the grain adds what the fill
+/// lacks). Any other piece is `None`: it is run as the analysis made it.
+fn diffuse_piece(
+    p: &PieceRef,
+    input: &Picture,
+    unknown: &dyn Fn(i64, i64) -> bool,
+) -> Option<PieceAnalysis> {
+    let piece = p.piece();
+    let Base::Diffuse { offsets } = &piece.base else {
+        return None;
+    };
+    let mw = piece.mask.window;
+    let cells: Vec<(i64, i64)> = (mw.y..mw.y1())
+        .flat_map(|y| (mw.x..mw.x1()).map(move |x| (x, y)))
+        .filter(|&(x, y)| piece.mask.in_filled(x, y))
+        .collect();
+    let first = *cells.first()?;
+    let offset = offsets.get(first.0, first.1);
+    let win = input.window;
+    let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
+        input
+            .data()
+            .iter()
+            .map(|p| p[c] as f32)
+            .collect::<Vec<f32>>()
+    });
+    let picture = heal::Picture {
+        window: to_area(win),
+        planes: [&planes[0], &planes[1], &planes[2]],
+    };
+    let frame = to_area(win);
+    let fill = heal::thin_fill_over(&picture, frame, &cells, unknown, p.band_px, offset);
+    // The content: the fill on `H_d`, the input around it, over the box grown by the read margin.
+    let g = ym_color::removal::READ_GROW_PX;
+    let cw = Window::new(
+        mw.x - g,
+        mw.y - g,
+        mw.w + 2 * g as usize,
+        mw.h + 2 * g as usize,
+    );
+    let mut data = Vec::with_capacity(cw.len() * 3);
+    for y in cw.y..cw.y1() {
+        for x in cw.x..cw.x1() {
+            let v = if piece.mask.in_filled(x, y) {
+                fill.get(x, y).unwrap_or_else(|| input.at_clamped(x, y))
+            } else {
+                input.at_clamped(x, y)
+            };
+            data.extend(v.map(|c| c as f32));
+        }
+    }
+    let content = ContentGrid::new(
+        [cw.x as f64 - 0.5, cw.y as f64 - 0.5],
+        [cw.w as f64, cw.h as f64],
+        cw.w,
+        cw.h,
+        data,
+    )
+    .ok()?;
+    let mut own = piece.clone();
+    own.base = Base::Fill {
+        content,
+        offsets: None,
+    };
+    Some(own)
+}

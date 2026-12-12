@@ -36,9 +36,10 @@ pub fn step_kind(kind: NodeKind) -> Option<StepKind> {
         NodeKind::Blur => Some(StepKind::Blur),
         // A corrector's colour step through the key `m L`, with the surface planes' reach (`docs/36` section 7).
         NodeKind::Relight => Some(StepKind::Relight),
-        // Until the apply maths lands (OR-07 adds `StepKind::Removal`, `docs/37` section 7) the node is a corrector at its
-        // identity: it reads the picture and its key, and touches nothing.
-        NodeKind::Removal => Some(StepKind::Corrector),
+        // A spatial step of its own on the Film node's route (`docs/37` section 7): the render makes the pieces' fill before the colour
+        // pass and the chain blends it by `m = w k`. Its reach is 0: the render widens the area it asks for to the clusters of pieces
+        // it meets, whole (`FilmRender::widen`).
+        NodeKind::Removal => Some(StepKind::Removal),
         NodeKind::Parallel => Some(StepKind::Parallel),
         NodeKind::Layer => Some(StepKind::Layer),
         NodeKind::Splitter => Some(StepKind::Splitter),
@@ -349,6 +350,22 @@ pub(crate) fn search_cut<E>(
 mod tests {
     use super::*;
     use ym_color::schedule::Footprint;
+
+    #[test]
+    fn an_object_removal_node_is_a_step_of_its_own_with_a_reach_of_nothing_declared() {
+        assert_eq!(step_kind(NodeKind::Removal), Some(StepKind::Removal));
+        // Every node kind that is a step has one, and the kinds are the ones `StepKind::ALL` lists.
+        assert!(StepKind::ALL.contains(&StepKind::Removal));
+        let d = StepKind::Removal.declared(0);
+        assert_eq!(
+            d.footprint,
+            Footprint::Spatial {
+                reach_px: 0,
+                produces: ym_color::schedule::Produces::Picture
+            }
+        );
+        assert!(d.reads.pictures && d.reads.source && d.reads.planes);
+    }
 
     /// The wider picture of a piece of a `w x h` window grown by `reach` on every side must fit `limit` bytes.
     fn cut(w: usize, h: usize, reach: usize, limit: u64, columns: bool) -> Option<Shape> {

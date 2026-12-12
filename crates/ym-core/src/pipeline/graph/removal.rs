@@ -1125,6 +1125,7 @@ impl Renderer {
                 heal_path: choice.heal_path,
                 piece,
                 mask,
+                hole: &hole,
                 masks: &masks,
                 pass,
                 frame: frame_window,

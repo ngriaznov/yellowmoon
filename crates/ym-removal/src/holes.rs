@@ -70,8 +70,9 @@ pub const HEAL_DIFFUSION_BELOW: f64 = 0.0015;
 pub const EDGE_BAND_MAX: f64 = 0.005;
 /// The edge band is at most this fraction of the piece's thickness (section 2.4).
 pub const EDGE_BAND_OF_THICKNESS: f64 = 0.5;
-/// The edge ramp is never narrower than this many **output** pixels (section 2.4). The renderer (OR-07) applies it;
-/// the analysis resolution's band [`Piece::band_px`] is the widest ramp (Edge 100).
+/// The edge ramp is never narrower than this many **output** pixels (section 2.4). The analysis keeps `H_d` at least this wide at its
+/// own resolution ([`Piece::band_px`] is at least this), and the renderer widens the ramp to this many pixels of its own scale
+/// ([`ramp_px`]).
 pub const EDGE_MIN_OUTPUT_PX: f64 = 1.5;
 /// One removal's hole is at most this fraction of the photo's area (section 6.2, *starting*).
 pub const HOLE_MAX_FRACTION: f64 = 0.08;
@@ -218,12 +219,19 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// The width of the edge ramp at analysis resolution, in pixels: `Edge / 100` of the band (section 2.4).
-    /// The renderer takes at least [`EDGE_MIN_OUTPUT_PX`] output pixels of it.
+    /// The width of the edge ramp at analysis resolution, in pixels (section 2.4): see [`ramp_px`].
     #[must_use]
     pub fn edge_px(&self, edge: f64) -> f64 {
-        edge.clamp(0.0, EDGE_RANGE) / EDGE_RANGE * self.band_px
+        ramp_px(self.band_px, edge)
     }
+}
+
+/// The width of the edge ramp at the analysis resolution, in pixels, for a piece whose band is `band_px` (section 2.4): `Edge / 100`
+/// of the band, **at least [`EDGE_MIN_OUTPUT_PX`]** (the band itself is at least that wide, so the ramp lies inside `H_d`).
+#[must_use]
+pub fn ramp_px(band_px: f64, edge: f64) -> f64 {
+    let e = if edge.is_finite() { edge } else { 0.0 };
+    (e.clamp(0.0, EDGE_RANGE) / EDGE_RANGE * band_px).max(EDGE_MIN_OUTPUT_PX.min(band_px))
 }
 
 /// `H` and `H_d` over their box: one byte a pixel (`docs/37` section 3.1: "one mask over the hole's box, 8 bits").
@@ -703,7 +711,10 @@ pub fn build_hole(
         };
         let g1 = bbox.grown(1, &whole);
         let t_px = thickness_px(&paint(&g1), g1.w, g1.h, frame).max(1.0);
-        let band_px = (EDGE_BAND_MAX * long).min(EDGE_BAND_OF_THICKNESS * t_px);
+        // `H_d` is at least the ramp's minimum wide (section 2.4: "at least 1.5 output pixels, outside the hole"): a piece thinner than 3
+        // pixels has a band of `0.5 t` under that, so the band is widened here, where only the analysis can (OR-07, OR-05 note 10).
+        let band_px =
+            ((EDGE_BAND_MAX * long).min(EDGE_BAND_OF_THICKNESS * t_px)).max(EDGE_MIN_OUTPUT_PX);
         let g2 = bbox.grown(band_px.ceil() as usize + 1, &whole);
         let band = dilate(&paint(&g2), g2.w, g2.h, band_px);
         let length_px = t_px.max(*count as f64 / t_px);

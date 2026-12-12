@@ -659,7 +659,7 @@ fn a_hole_over_the_limit_can_not_be_made() {
     assert!(set.first_failure().is_some());
 }
 
-/// With no method built, a removal that needs a search is "Can't be made", and an export says why.
+/// Heal is built and Fill is not (OR-12): a Fill removal is "Can't be made", and an export says why.
 #[test]
 fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
     let d = photo();
@@ -668,8 +668,13 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
         RenderOptions {
             data_root: Some(data_root()),
             gpu: None,
-            // A source that builds no method: what a copy with no method built is (the built-in analyser builds Fill since OR-12).
-            removal_analyser: Some(RemovalAnalyser::fake(Arc::new(NotBuilt))),
+            // Heal built, Fill not: the built-in analyser has both since OR-12 and OR-07b.
+            removal_analyser: Some(RemovalAnalyser::fake(Arc::new(
+                ym_removal::analysis::CompositeSource::new(
+                    Arc::new(ym_removal::analysis::HealSource::new()),
+                    Arc::new(NotBuilt),
+                ),
+            ))),
             ..RenderOptions::default()
         },
     )
@@ -679,15 +684,22 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
         "select": { "kind": "spot", "center": [0.2, 0.2], "radius": 0.02 } });
     let src = d.source().with_settings(one(vec![spot(1, 0.5, 0.5), fill]));
     let set = settled(&r, &src);
-    assert_eq!(
-        status_of(&set, 2, 1),
-        RemovalStatus::Failed(CantBeMade::NotBuilt(Resolved::Heal))
+    assert!(
+        !matches!(
+            status_of(&set, 2, 1),
+            RemovalStatus::Failed(CantBeMade::NotBuilt(_))
+        ),
+        "Heal is built"
     );
     assert_eq!(
         status_of(&set, 2, 2),
         RemovalStatus::Failed(CantBeMade::NotBuilt(Resolved::Fill))
     );
-    assert!(set.node(2).all(|v| v.analysis.is_none()));
+    assert!(
+        set.node(2)
+            .filter(|v| v.id == 2)
+            .all(|v| v.analysis.is_none())
+    );
     let RenderError::Removal(sentence) = r
         .removals_export(&src, &CancelToken::new())
         .expect_err("refused")
@@ -696,17 +708,18 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
     };
     assert_eq!(
         sentence,
-        "Removal 1 can't be made. Healing is not available in this version. Update Yellowmoon, or delete the removal, and export again."
+        "Removal 2 can't be made. Filling is not available in this version. Update Yellowmoon, or delete the removal, and export again."
     );
     // A removal with a source the person gave needs no search: it is made.
     let manual = json!({ "id": 1, "method": "heal", "source": { "mode": "offset", "offset": [-0.3, 0.0] },
         "select": { "kind": "spot", "center": [0.5, 0.5], "radius": 0.02 } });
     let src = d.source().with_settings(one(vec![manual]));
+    let reads = r.removal_window_reads(d.id);
     let set = settled(&r, &src);
     assert!(ready(&set, 2, 1), "a manual source was not made");
     assert_eq!(
         r.removal_window_reads(d.id),
-        0,
+        reads,
         "a manual source read the picture"
     );
 }
