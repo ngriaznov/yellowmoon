@@ -1960,6 +1960,162 @@ span.ym-filmstrip__thumb {
 .ym-object-tool {
   margin: 0 0 8px;
 }
+/* The Object Removal node on the photo (RemovalHandles, docs/37 section 2.2, 2.5): a thin outline round each hole in Detail's peach (the selected one brighter), the
+   Heal's source as a dashed second outline joined to the hole by a line, the selected removal's handles, and the Spot tool's cursor, a ring with a halo so that
+   it can be seen at Fit. With the tool on, the tool layer takes the press; with it off the outlines take a click that selects the removal and the photo is the
+   person's again. The layer takes no pointer by itself. */
+.ym-removal-handles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ym-removal-handles .ym-brush-layer {
+  pointer-events: auto;
+}
+.ym-removal-handles__svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.ym-removal-handles__buttons {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ym-removal-outline__under,
+.ym-removal-outline__ink,
+.ym-removal-source,
+.ym-removal-cursor circle {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ym-removal-outline__under {
+  stroke: rgb(0 0 0 / 0.5);
+  stroke-width: 3.5px;
+}
+.ym-removal-outline__ink {
+  stroke: var(--tab-detail);
+  stroke-opacity: 0.7;
+  stroke-width: 1.5px;
+}
+.ym-removal-outline[data-selected] .ym-removal-outline__ink {
+  stroke: #fff;
+  stroke-opacity: 1;
+  stroke-width: 2px;
+}
+.ym-removal-outline--band polyline {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ym-removal-outline__fill {
+  stroke: var(--tab-detail);
+  stroke-opacity: 0.14;
+}
+.ym-removal-outline__ring {
+  stroke: var(--tab-detail);
+  stroke-opacity: 0.8;
+}
+.ym-removal-outline[data-selected] .ym-removal-outline__fill {
+  stroke-opacity: 0.22;
+}
+.ym-removal-outline[data-selected] .ym-removal-outline__ring {
+  stroke: #fff;
+  stroke-opacity: 1;
+}
+/* With the tool off an outline is a thing to click: the removal it belongs to is selected. */
+.ym-removal-handles:not([data-tool-on]) .ym-removal-outline {
+  pointer-events: all;
+}
+.ym-removal-source {
+  stroke: #fff;
+  stroke-opacity: 0.9;
+  stroke-width: 1.8px;
+  stroke-dasharray: 6 5;
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.7));
+}
+.ym-removal-source--band {
+  stroke-opacity: 0.35;
+  stroke-dasharray: none;
+  filter: none;
+}
+.ym-removal-source__line {
+  stroke: #fff;
+  stroke-opacity: 0.75;
+  stroke-width: 1.4px;
+  stroke-dasharray: 3 5;
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.7));
+}
+.ym-removal-cursor__halo {
+  stroke: #fff;
+  stroke-opacity: 0.35;
+  stroke-width: 3px;
+}
+.ym-removal-cursor__ring {
+  stroke: var(--tab-detail);
+  stroke-width: 2px;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.8));
+}
+.ym-removal-cursor__dot {
+  fill: #fff;
+  stroke: none;
+}
+.ym-removal-tool {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.ym-removal-tool[data-removal-tool="spot"] {
+  cursor: none;
+}
+.ym-removal-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.9);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: move;
+}
+.ym-removal-handle::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.ym-removal-handle[data-kind="centre"] {
+  width: 8px;
+  height: 8px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.6);
+}
+.ym-removal-handle[data-kind="radius"] {
+  background: var(--tab-detail);
+  cursor: nesw-resize;
+}
+.ym-removal-handle[data-kind="source"] {
+  width: 18px;
+  height: 18px;
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px rgb(0 0 0 / 0.4);
+}
+.ym-removal-handle:focus-visible {
+  outline: var(--ym-focus-width, 3px) solid var(--focus);
+  outline-offset: 3px;
+}
+.ym-removal-handles[data-dragging="true"] .ym-removal-handle {
+  cursor: grabbing;
+}
 .ym-photo-cell__found svg {
   color: var(--mask);
 }

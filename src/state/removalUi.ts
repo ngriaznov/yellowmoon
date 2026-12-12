@@ -83,8 +83,8 @@ export const REMOVAL_TEXT = {
   delete: "Delete this removal.",
   toolLine: {
     spot: "Click the photo to place a spot. Drag to set its size.",
-    brush: "Paint over what to remove. ⌥-drag takes a part away.",
-    object: "Click the photo to add to the object. ⌥-click to take a part away.",
+    brush: "Paint over what to remove. ⌥-drag takes a part away. ⇧-drag starts a new removal.",
+    object: "Click the photo to add to the object. ⌥-click to take a part away. ⇧-click starts a new removal.",
     none: "Click an object, paint over it, or place a spot.",
   },
   toolTip: { object: "Click an object to select it.", brush: "Paint over what to remove.", spot: "Click to place a spot. Drag to set its size." },

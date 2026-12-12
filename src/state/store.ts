@@ -66,7 +66,10 @@ import type {
   MaskFindPrompt,
   MaskItem,
   MaskKind,
+  Removal,
+  RemovalChange,
   RemovalSelect,
+  RemovalSource,
   MasksPatch,
   MaskStyle,
   MaskView,
@@ -236,7 +239,8 @@ import type {
   RelightItem,
   RemovalItem,
 } from "./settingsGraph";
-import { DEFAULT_REMOVAL_BRUSH, DEFAULT_REMOVAL_SPOTS, DEFAULT_REMOVAL_TOOL, newRemovalRow, nextRemovalId } from "./removalUi";
+import { DEFAULT_REMOVAL_BRUSH, DEFAULT_REMOVAL_SPOTS, DEFAULT_REMOVAL_TOOL, emptySelectionOf, newRemovalRow, nextRemovalId } from "./removalUi";
+import { DEFAULT_SPOT_RADIUS, holdPoint, SOURCE_REACH, SPOT_RADIUS_RANGE } from "./removalGeometry";
 import type { RemovalBrush, RemovalPhase, RemovalSpots, RemovalTool } from "./removalUi";
 import { ViewportInputQueue } from "./viewportInputQueue";
 import type { StreamInput } from "./viewportInputQueue";
@@ -564,6 +568,22 @@ export interface AppState {
    */
   removalPhases: Readonly<Record<number, Readonly<Record<number, Readonly<Record<number, RemovalPhase>>>>>>;
   /**
+   * The tool of the Tools card takes the press on the photo (OR-17): on while the node is selected, Esc turns it off (the outlines and handles stay, and the photo is
+   * the person's again), a click on a tool in the Tools card, another node or another photo turn it on. Window state.
+   */
+  removalToolOn: boolean;
+  /**
+   * The offset (`[dx, dy]` in long edges, photo frame) each Heal copied from, by photo, node and removal id: what the core chose for an Auto source (OR-06 calls
+   * {@link Store.setRemovalSources} from its `removal_state` handler; OR-07b sets it from the plan). The page draws the source outline there, and a removal whose
+   * `source` is a manual offset draws it at that offset whatever this says. No entry: no source outline for an Auto source.
+   */
+  removalSources: Readonly<Record<number, Readonly<Record<number, Readonly<Record<number, readonly [number, number]>>>>>>;
+  /**
+   * The outline of an Object removal's hole, by photo, node and removal id: rings of photo-frame points (OR-06 fills it from the analysis; none until then, and the
+   * page draws the Object's points and box instead). A Spot's and a Brush's outline come from their settings and need no entry.
+   */
+  removalHoles: Readonly<Record<number, Readonly<Record<number, Readonly<Record<number, ReadonlyArray<ReadonlyArray<readonly [number, number]>>>>>>>>;
+  /**
    * "Place points" is on for the selected Object row (`docs/28` A-11): the crosshair layer of Pick white is over the photo and Return adds a point at it.
    * A window setting, no patch and no undo step; it ends with the row, the node and the photo like the Object tool.
    */
@@ -734,6 +754,9 @@ export function initialState(): AppState {
     removalBrush: DEFAULT_REMOVAL_BRUSH,
     removalSpots: DEFAULT_REMOVAL_SPOTS,
     removalPhases: {},
+    removalToolOn: true,
+    removalSources: {},
+    removalHoles: {},
     objectPlacing: false,
     objectPreparing: [],
     objectFinding: null,
@@ -1181,6 +1204,9 @@ interface LookThumb {
   promise: Promise<string>;
   url: string | null;
 }
+
+/** A source offset's one side, held to the stored range (`docs/37` §6.1) and to four decimals. */
+const clampOffset = (n: number): number => Math.round(Math.min(SOURCE_REACH, Math.max(-SOURCE_REACH, n)) * 1e4) / 1e4;
 
 /** The photos of the last removal, as far as the page keeps them (the core keeps the rest: `Session::restore_removed`). */
 interface PendingRemoval {
@@ -2136,7 +2162,28 @@ export class AppStore {
 
   /** The Tools card's tool of an Object Removal node (`docs/37` §2.1). Window state; the handles on the photo follow it (OR-17). */
   setRemovalTool(tool: RemovalTool): void {
-    if (tool !== this.state.removalTool) this.set({ removalTool: tool });
+    if (tool !== this.state.removalTool || !this.state.removalToolOn) this.set({ removalTool: tool, removalToolOn: true });
+  }
+
+  /** Turns the tool on the photo on or off: Esc ends it (the outlines and handles stay), a click on a tool of the Tools card starts it again. */
+  setRemovalToolOn(on: boolean): void {
+    if (on !== this.state.removalToolOn) this.set({ removalToolOn: on });
+  }
+
+  /** What the core chose as each Heal's source, for a node (`removal_state`, OR-06): replaces what was known of that node; `null` forgets it. */
+  setRemovalSources(photoId: PhotoId, node: number, sources: Readonly<Record<number, readonly [number, number]>> | null): void {
+    const mine = { ...(this.state.removalSources[photoId] ?? {}) };
+    if (sources === null) delete mine[node];
+    else mine[node] = sources;
+    this.set({ removalSources: { ...this.state.removalSources, [photoId]: mine } });
+  }
+
+  /** The outlines of a node's Object removals (rings of photo-frame points), by removal id; `null` forgets them. */
+  setRemovalHoles(photoId: PhotoId, node: number, holes: Readonly<Record<number, ReadonlyArray<ReadonlyArray<readonly [number, number]>>>> | null): void {
+    const mine = { ...(this.state.removalHoles[photoId] ?? {}) };
+    if (holes === null) delete mine[node];
+    else mine[node] = holes;
+    this.set({ removalHoles: { ...this.state.removalHoles, [photoId]: mine } });
   }
 
   /** Selects a removal of a node in the list; `null` selects none. */
@@ -2178,13 +2225,136 @@ export class AppStore {
    * photo's tools call it when the person marks something (OR-17). Refused (nothing happens) for a node that is not an Object Removal node or has 200 removals.
    * Answers the new id, or null.
    */
-  async addRemoval(photoId: PhotoId, node: number, select: RemovalSelect): Promise<number | null> {
+  async addRemoval(photoId: PhotoId, node: number, select: RemovalSelect, final = true): Promise<number | null> {
     const item = this.removalItem(photoId, node);
     if (!item || item.removals.length >= MAX_REMOVALS) return null;
     const id = nextRemovalId(item.removals);
-    await this.update(patchOf(node, { removals: { add: [newRemovalRow(select, 0)] } }), true, photoId);
+    // `final` false leaves the step open: an Object click adds its removal before the core finds the object, and the patch that gives it the points ends the step.
+    await this.update(patchOf(node, { removals: { add: [newRemovalRow(select, 0)] } }), final, photoId);
     this.selectRemoval(node, id);
     return id;
+  }
+
+  /** The selected removal of a node as the panel shows it: the chosen one, else the last (`docs/37` §2.1). */
+  selectedRemoval(photoId: PhotoId, node: number): Removal | null {
+    const item = this.removalItem(photoId, node);
+    if (!item) return null;
+    return item.removals.find((r) => r.id === this.state.removalSelected[node]) ?? item.removals[item.removals.length - 1] ?? null;
+  }
+
+  /** A click of the Spot tool (`docs/37` §2.2): a new Spot removal, one patch, one undo step, selected. Answers its id. */
+  placeSpot(photoId: PhotoId, node: number, center: [number, number], radius: number = DEFAULT_SPOT_RADIUS): Promise<number | null> {
+    return this.addRemoval(photoId, node, { kind: "spot", center: holdPoint(center), radius: Math.min(SPOT_RADIUS_RANGE[1], Math.max(SPOT_RADIUS_RANGE[0], radius)), grow: 0 });
+  }
+
+  /**
+   * One edit of one removal as a list patch (`docs/37` §6.3). A drag calls it with `final` false once per move and with `true` on release, which is one undo step
+   * (the spot's size and place, the source's offset). Nothing is sent for a removal the node no longer has.
+   */
+  changeRemoval(photoId: PhotoId, node: number, id: number, edit: Omit<RemovalChange, "id">, final = true): Promise<void> {
+    const item = this.removalItem(photoId, node);
+    if (!item?.removals.some((r) => r.id === id)) return Promise.resolve();
+    return this.update(patchOf(node, { removals: { change: [{ id, ...edit }] } }), final, photoId);
+  }
+
+  /**
+   * The source of a Heal set by hand (`docs/37` §2.3): the hole's shape moved by `offset` (`[dx, dy]` in long edges, held to ±0.30), as one `source` change; a drag
+   * sends it with `final` false per move and true on release, one undo step. `null` goes back to the automatic source (Reset source keeps the variant at 0 itself).
+   */
+  setRemovalSource(photoId: PhotoId, node: number, id: number, offset: [number, number] | null, final = true): Promise<void> {
+    const source: RemovalSource = offset === null ? { mode: "auto" } : { mode: "offset", offset: [clampOffset(offset[0]), clampOffset(offset[1])] };
+    return this.changeRemoval(photoId, node, id, { source }, final);
+  }
+
+  /** Refresh ("Try another source", `docs/37` §2.3): the next of the best 8 candidates, wrapping, and the source automatic again. One patch, one undo step. */
+  refreshRemovalSource(photoId: PhotoId, node: number, id: number): Promise<void> {
+    const r = this.removalItem(photoId, node)?.removals.find((x) => x.id === id);
+    return r ? this.changeRemoval(photoId, node, id, { source: { mode: "auto" }, variant: (r.variant + 1) % 8 }) : Promise.resolve();
+  }
+
+  /** Reset source: the automatic source and the first candidate. One patch, one undo step. */
+  resetRemovalSource(photoId: PhotoId, node: number, id: number): Promise<void> {
+    return this.changeRemoval(photoId, node, id, { source: { mode: "auto" }, variant: 0 });
+  }
+
+  /**
+   * A stroke of the Removal Brush (`docs/37` §2.2). With a Brush removal selected (and not `fresh`) the stroke joins its `strokes`, as one `select` change: one undo
+   * step, whose undo takes the stroke back. Otherwise the stroke makes a new Brush removal, selected, with the Removal Brush's Grow 0 and Refine 0. An eraser stroke
+   * with no Brush removal to take paint from does nothing. A removal over 100,000 points is refused with the core's sentence. Answers the id the stroke went to.
+   */
+  async paintRemoval(photoId: PhotoId, node: number, stroke: BrushStroke, fresh = false): Promise<number | null> {
+    const item = this.removalItem(photoId, node);
+    if (!item || stroke.points.length === 0) return null;
+    const selected = this.selectedRemoval(photoId, node);
+    if (selected?.select.kind === "brush" && !fresh) {
+      const select = selected.select;
+      const have = select.strokes.reduce((n, s) => n + s.points.length, 0);
+      if (have + stroke.points.length > MAX_BRUSH_POINTS) {
+        this.fail({ scope: "render", message: BRUSH_FULL });
+        return null;
+      }
+      await this.changeRemoval(photoId, node, selected.id, { select: { ...select, strokes: [...select.strokes, stroke] } });
+      return selected.id;
+    }
+    if (stroke.erase) return null;
+    return this.addRemoval(photoId, node, { ...emptySelectionOf("brush"), strokes: [stroke] } as RemovalSelect);
+  }
+
+  /**
+   * Finds an object for an Object removal (`mask_find`, `docs/37` §2.2): the click or box, with the removal's own points. The removal is the selected Object removal
+   * (its points and box are the prompt's context), or, when none is or `fresh`, a new empty one added first **without ending the undo step**, so that the patch that
+   * gives it its points is one step, and a find that finds nothing takes the empty removal out again and leaves no step. A found answer is one `select` change and the
+   * pill "Object found · 0.4 s"; nothing found says "Nothing found there. Click another part of the object, or draw a box." in the error bar. Resolves with whether an
+   * object was found. The core resolves the removal by its id in the `mask` argument of `mask_find` (`docs/37` §15, OR-06).
+   */
+  findRemovalObject(photoId: PhotoId, node: number, prompt: MaskFindPrompt, fresh = false): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      let target = this.selectedRemoval(photoId, node);
+      let added = false;
+      if (target?.select.kind !== "object" || fresh) {
+        const id = await this.addRemoval(photoId, node, emptySelectionOf("object"), false);
+        if (id === null) return false;
+        added = true;
+        target = this.selectedRemoval(photoId, node);
+      }
+      if (target?.select.kind !== "object") return false;
+      const id = target.id;
+      const select = target.select;
+      try {
+        const found = await this.api.maskFind(photoId, node, id, prompt);
+        if (found.kind === "nothing") {
+          this.set({ error: { scope: "mask", message: NOTHING_FOUND } });
+          if (added) {
+            // The empty removal goes again; the step it began ends with no change, so the person has nothing to undo.
+            await this.update(patchOf(node, { removals: { remove: [id] } }), true, photoId);
+            const rest = this.removalItem(photoId, node)?.removals ?? [];
+            this.selectRemoval(node, rest[rest.length - 1]?.id ?? null);
+          }
+          return false;
+        }
+        await this.changeRemoval(photoId, node, id, { select: { ...select, points: found.points, box: found.box } });
+        this.showPill(foundText(found.took_ms));
+        return true;
+      } catch (error) {
+        this.fail(error);
+        if (added) await this.update(patchOf(node, { removals: { remove: [id] } }), true, photoId);
+        return false;
+      }
+    };
+    const next = this.finds.then(run, run);
+    this.finds = next;
+    return next;
+  }
+
+  /**
+   * A click of the Object tool on the photo (`docs/37` §2.2), as the mask Object tool's: `at` is a place in the cell in CSS pixels, mapped by the core
+   * (`viewport_map_points`; nothing on the paper), the tool and ⌥ give the point's sign (`clickPrompt`). The same road as {@link Store.clickObject}.
+   */
+  async clickRemovalObject(photoId: PhotoId, node: number, tool: ObjectMode, alt: boolean, at: [number, number], fresh = false): Promise<boolean> {
+    const mapped = await this.mapPoints([at], "cell");
+    const place = mapped?.[0];
+    const prompt = place ? clickPrompt(tool, alt, place[0], place[1]) : null;
+    return prompt ? this.findRemovalObject(photoId, node, prompt, fresh) : false;
   }
 
   /** Deletes a removal as one patch, one undo step; the selection moves to the removal before it (or the one after, or none). */
@@ -2531,6 +2701,7 @@ export class AppStore {
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
+      removalToolOn: true,
       zoom: { kind: "fit" },
       before: false,
       stats,
@@ -2824,6 +2995,7 @@ export class AppStore {
       objectTool: false,
       objectPlacing: false,
       objectPill: null,
+      removalToolOn: true,
       zoom: { kind: "fit" },
       before: false,
       stats: this.state.stats && {

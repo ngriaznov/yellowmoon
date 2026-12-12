@@ -1,4 +1,5 @@
 import { BrushIcon, CircleDotIcon, EyeIcon, EyeOffIcon, RefreshCwIcon, ScanSearchIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { useEffect } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { Item, ItemContent } from "@/components/glass/item";
 import { OptionalTooltip } from "@/components/OptionalTooltip";
@@ -91,15 +92,22 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
       void store.deleteRemoval(rs.photo_id, node, selected.id);
     }
   };
+  // The tool is ready when the node is chosen (`docs/37` §2.7: a new node has the Spot tool active); Esc turns it off, a click on a tool of the card starts it again.
+  useEffect(() => {
+    store.setRemovalToolOn(true);
+  }, [store, node]);
   const toolLine = list.length === 0 ? REMOVAL_TEXT.toolLine.none : REMOVAL_TEXT.toolLine[tool];
 
   return (
     <>
       <Card title={REMOVAL_TEXT.toolsTitle}>
-        <Tip text={REMOVAL_TEXT.toolTip[tool]}>
-          <Segmented options={TOOLS} value={tool} onChange={(next) => store.setRemovalTool(next)} label="Removal tool" />
-        </Tip>
-        {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
+        {/* A click on a tool, the one that is chosen too, starts the tool on the photo again after Esc. */}
+        <div className="ym-removal__tools" onClickCapture={() => store.setRemovalToolOn(true)}>
+          <Tip text={REMOVAL_TEXT.toolTip[tool]}>
+            <Segmented options={TOOLS} value={tool} onChange={(next) => store.setRemovalTool(next)} label="Removal tool" />
+          </Tip>
+          {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
+        </div>
         <RowNote>{toolLine}</RowNote>
         {tool === "brush" ? (
           <>
@@ -185,7 +193,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
           </ul>
         )}
       </Card>
-      {selected ? <SelectedRemoval removal={selected} phase={phaseOf(selected)} change={change} /> : null}
+      {selected ? <SelectedRemoval store={store} photoId={rs.photo_id} node={node} removal={selected} phase={phaseOf(selected)} change={change} /> : null}
       <Card title={REMOVAL_TEXT.viewTitle} last>
         <div className="ym-removal__views">
           <Button
@@ -216,13 +224,16 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
 }
 
 interface SelectedProps {
+  store: AppStore;
+  photoId: ResolvedSettings["photo_id"];
+  node: number;
   removal: Removal;
   phase: RemovalPhase | undefined;
   change: (id: number, edit: Omit<RemovalChange, "id">, final?: boolean) => void;
 }
 
 /** The Selected removal card: Method and its line, the failure sentence, the Source of a Heal, Grow and Edge. */
-function SelectedRemoval({ removal, phase, change }: SelectedProps) {
+function SelectedRemoval({ store, photoId, node, removal, phase, change }: SelectedProps) {
   const lines = methodLines(removal, phase);
   const failed = removal.enabled && phase?.phase === "failed" && phase.reason ? reasonText(phase.reason) : null;
   const empty = emptySelection(removal.select);
@@ -257,7 +268,7 @@ function SelectedRemoval({ removal, phase, change }: SelectedProps) {
               size="sm"
               icon={<RefreshCwIcon aria-hidden="true" />}
               title={REMOVAL_TEXT.refreshTip}
-              onClick={() => change(removal.id, { source: { mode: "auto" }, variant: (removal.variant + 1) % 8 })}
+              onClick={() => void store.refreshRemovalSource(photoId, node, removal.id)}
             >
               {REMOVAL_TEXT.refresh}
             </Button>
@@ -265,7 +276,7 @@ function SelectedRemoval({ removal, phase, change }: SelectedProps) {
               label={REMOVAL_TEXT.resetSource}
               title={REMOVAL_TEXT.resetSourceTip}
               disabled={!moved}
-              onClick={() => change(removal.id, { source: { mode: "auto" }, variant: 0 })}
+              onClick={() => void store.resetRemovalSource(photoId, node, removal.id)}
             />
           </div>
           <p className="ym-row-note ym-removal__line">

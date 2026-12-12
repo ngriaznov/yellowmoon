@@ -23,6 +23,8 @@ import type { RelightHandlesTarget } from "./nodes/RelightHandles";
 import { ObjectLayer } from "./nodes/ObjectLayer";
 import type { ObjectTarget } from "./nodes/ObjectLayer";
 import { ObjectPill } from "./nodes/ObjectPill";
+import { RemovalHandles } from "./nodes/RemovalHandles";
+import type { RemovalTarget } from "./nodes/RemovalHandles";
 import type { MaskHandlesTarget } from "./nodes/MaskHandles";
 import { PickLayer } from "./PickLayer";
 import type { PickMode } from "./PickLayer";
@@ -64,6 +66,8 @@ export interface PhotoViewProps {
   object?: ObjectTarget | null;
   /** The Object tool is on (`store.objectTool`): the layer takes the press. */
   objectTool?: boolean;
+  /** The selected Object Removal node (`docs/37` §2.2, OR-17): the outlines of its holes, the selected removal's handles and source, and the Tools card's tool on the photo. Hidden, like the handles, while Crop or a pick shows and in the Before view. */
+  removal?: RemovalTarget | null;
   /** The faces of the Face Refinement node's Face tab (`docs/27` S-11c): ovals drawn over the cell, a click selects a face. Hidden, like the handles, while Crop or a pick shows and in the Before view. */
   faces?: Pick<FaceLayerProps, "faces" | "all"> | null;
   /**
@@ -100,7 +104,7 @@ function notReadyNote(photo: PhotoSummary): { title: string; text: string } | nu
  *
  * The screen draws it again only when what it shows changes (`memo`): a `render_stats` tick or a zoom step elsewhere does not.
  */
-export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, before, picking, onPicked, crop, onRect, compactCaption = false, maskHandles = null, zoomCentre = null, relightHandles = null, brush = null, faces = null, object = null, objectTool = false, placing = null, maskChip, onReadPixel }: PhotoViewProps) {
+export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, before, picking, onPicked, crop, onRect, compactCaption = false, maskHandles = null, zoomCentre = null, relightHandles = null, brush = null, faces = null, object = null, objectTool = false, removal = null, placing = null, maskChip, onReadPixel }: PhotoViewProps) {
   const backend = useAppState((s) => s.viewportBackend);
   const sentFrame = useAppState((s) => s.viewportFrame);
   // Only the pick layer needs to know whether the picture is letterboxed; the zoom changes on every wheel step and is not read otherwise.
@@ -203,7 +207,7 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
   const onPointerDown = usePointerDrag({
     start: (event) => {
       // A handle of a mask is dragged, not the photo (`MaskHandles` takes the press), and a stroke of the Brush tool is drawn, not panned.
-      if ((event.target as HTMLElement).closest?.("[data-mask-handles], [data-zoom-centre], [data-brush-layer]")) return false;
+      if ((event.target as HTMLElement).closest?.("[data-mask-handles], [data-zoom-centre], [data-brush-layer], [data-removal-handle], [data-removal-tool]")) return false;
       if (store.showsWholePhoto() || crop || picking || placing) return false;
       panning.current = { x: event.clientX, y: event.clientY };
       return true;
@@ -311,6 +315,8 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
           <ObjectLayer store={store} photo={photo} rs={rs} cell={cellSize} tool={false} {...object} />
           <PickLayer mode="points" displayAspect={displayAspect} letterboxed={letterboxed} onPick={(point, negative) => placing.onPlace(point, negative === true)} onBack={placing.onBack} />
         </>
+      ) : removal && photo && rs && !before && cellSize.width > 0 ? (
+        <RemovalHandles store={store} photo={photo} rs={rs} cell={cellSize} {...removal} />
       ) : brush && photo && rs && !before && cellSize.width > 0 ? (
         <BrushLayer store={store} photo={photo} rs={rs} cell={cellSize} {...brush} />
       ) : faces && photo && !before && cellSize.width > 0 ? (
