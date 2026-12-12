@@ -206,6 +206,16 @@ export const commands = {
 	 */
 	retrySurface: (photoId: PhotoId) => __TAURI_INVOKE<null>("retry_surface", { photoId }),
 	/**
+	 *  `prepare_removals(photo_id)` (`docs/37` section 3.3): asks the core to start or refresh the analyses of the photo's removals. It
+	 *  returns at once; `removal_state` says how the worker goes. It changes no settings.
+	 */
+	prepareRemovals: (photoId: PhotoId) => __TAURI_INVOKE<null>("prepare_removals", { photoId }),
+	/**
+	 *  `retry_removals(photo_id)` (`docs/37` section 3.3, "Try again"): asks again for the removals whose analysis failed for a reason of
+	 *  the picture or a model. It returns at once; `removal_state` says how the worker goes. It changes no settings.
+	 */
+	retryRemovals: (photoId: PhotoId) => __TAURI_INVOKE<null>("retry_removals", { photoId }),
+	/**
 	 *  `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points for the photo's surface and the
 	 *  focal length, to draw the Reach ring and the beam's outline at the depth of the surface under a handle. It reads the surface the
 	 *  cache has and starts none: null while there is none. It changes nothing.
@@ -499,6 +509,7 @@ export const events = {
 	openProgress: makeEvent<OpenProgress>("open_progress"),
 	photoProgress: makeEvent<PhotoProgress>("photo_progress"),
 	presetsChanged: makeEvent<PresetsChanged>("presets_changed"),
+	removalState: makeEvent<RemovalState>("removal_state"),
 	renderStats: makeEvent<RenderStats>("render_stats"),
 	settingsChanged: makeEvent<SettingsChanged>("settings_changed"),
 	surfaceState: makeEvent<SurfaceState>("surface_state"),
@@ -4208,6 +4219,82 @@ export type RemovalNode = {
 	note?: string,
 };
 
+/**  One Object Removal node's removals in a `removal_state` event. */
+export type RemovalNodeState = {
+	/**  The node's number. */
+	node: number,
+	/**  Its removals that are on and select something, by id. */
+	removals: RemovalRowState[],
+};
+
+/**
+ *  Where one removal's analysis is (`docs/37` section 3.3): `finding` while it waits or is made (and when its run was stopped and
+ *  is asked for again), `ready`, or `failed` with the sentence.
+ */
+export type RemovalPhaseKind = 
+/**  The worker has not made it yet. */
+"finding" | 
+/**  Made. */
+"ready" | 
+/**  It can't be made. */
+"failed";
+
+/**  The head's "Finding... (n of m)": the analyses the running pass has made and has to make. */
+export type RemovalProgress = {
+	/**  Made so far. */
+	done: number,
+	/**  The pass's total. */
+	total: number,
+};
+
+/**  Why a removal can't be made, when the page has a word for it (`docs/37` section 6.2). Another reason has only its sentence. */
+export type RemovalReasonKind = 
+/**  The allowed sources are empty. */
+"no_source" | 
+/**  The hole, or the node's holes together, are too big. */
+"too_big" | 
+/**  An Object click found no mask. */
+"nothing_found" | 
+/**  The model the removal needs is missing. */
+"model_missing";
+
+/**  What Auto chose for a removal, once its analysis exists: its pieces heal, fill, or both. */
+export type RemovalResolvedKind = 
+/**  Every piece heals. */
+"heal" | 
+/**  Every piece fills. */
+"fill" | 
+/**  Some heal and some fill. */
+"both";
+
+/**  One removal's state in a `removal_state` event. */
+export type RemovalRowState = {
+	/**  The removal's id in its node. */
+	id: number,
+	/**  Where its analysis is. */
+	phase: RemovalPhaseKind,
+	/**  `failed` only: the reason, when the page has a word for it. */
+	reason: RemovalReasonKind | null,
+	/**  `failed` only: the plain sentence of the core, what went wrong and what to do (`docs/37` section 6.2). */
+	message: string | null,
+	/**  `failed` only: whether "Try again" (`retry_removals`) can change it (the picture or a model failed, not the selection). */
+	retry: boolean,
+	/**  What Auto chose, once the analysis exists. */
+	resolved: RemovalResolvedKind | null,
+	/**  The pieces of the hole, when it has more than one. */
+	pieces: number | null,
+	/**
+	 *  The offset the removal's first Heal piece copies from, `[dx, dy]` in long edges of the photo frame (the unit of
+	 *  `source.offset`): the chosen candidate of the first segment. `None` for a Fill and while there is no analysis.
+	 */
+	source: [number, number] | null,
+	/**
+	 *  An Object removal's hole as rings of photo-frame points (shares of the photo's width and height), simplified; empty for
+	 *  every other kind and while there is no analysis.
+	 */
+	hole: (([number, number])[])[],
+};
+
 /**  What a removal selects: `kind` and the kind's own fields (`docs/37` section 6.1). */
 export type RemovalSelect = 
 /**  Paint over it. */
@@ -4245,6 +4332,22 @@ export type RemovalSource =
 { mode: "offset"; 
 /**  `[dx, dy]`, fractions of the long edge. */
 offset: [number, number] };
+
+/**
+ *  `removal_state { photo_id, progress, nodes }` (addition): the core's removal worker for a photo started, made an analysis, or ended
+ *  (`docs/37` section 3.3), with where every removal stands, so the Removal node's head says "Finding... (n of m)" or "Can't be made",
+ *  its rows say what they are doing, and the page can draw each Heal's source and each Object's hole. `progress` is `null` when the
+ *  worker is idle. While the worker runs the viewport is `viewport_busy { finding: true }`; when it ends the photo is drawn again
+ *  with the removals. "Try again" is `retry_removals`. A node that has no removal that is on and selects something is not listed.
+ */
+export type RemovalState = {
+	/**  The photo. */
+	photo_id: PhotoId,
+	/**  The running pass, or `null`. */
+	progress: RemovalProgress | null,
+	/**  The photo's Removal nodes. */
+	nodes: RemovalNodeState[],
+};
 
 /**  One stroke of a Brush removal (the size starts at 0.008 of the long edge). */
 export type RemovalStroke = {

@@ -526,6 +526,25 @@ pub async fn retry_surface(state: State<'_, AppState>, photo_id: PhotoId) -> Res
     run(&state, move |api| api.retry_surface(photo_id)).await
 }
 
+/// `prepare_removals(photo_id)` (`docs/37` section 3.3): asks the core to start or refresh the analyses of the photo's removals. It
+/// returns at once; `removal_state` says how the worker goes. It changes no settings.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_removals(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+) -> Result<(), AppError> {
+    run(&state, move |api| api.prepare_removals(photo_id)).await
+}
+
+/// `retry_removals(photo_id)` (`docs/37` section 3.3, "Try again"): asks again for the removals whose analysis failed for a reason of
+/// the picture or a model. It returns at once; `removal_state` says how the worker goes. It changes no settings.
+#[tauri::command]
+#[specta::specta]
+pub async fn retry_removals(state: State<'_, AppState>, photo_id: PhotoId) -> Result<(), AppError> {
+    run(&state, move |api| api.retry_removals(photo_id)).await
+}
+
 /// `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points for the photo's surface and the
 /// focal length, to draw the Reach ring and the beam's outline at the depth of the surface under a handle. It reads the surface the
 /// cache has and starts none: null while there is none. It changes nothing.
@@ -1309,6 +1328,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             focus_plane,
             retry_depth,
             retry_surface,
+            prepare_removals,
+            retry_removals,
             relight_surface_depth,
             face_state,
             face_crop,
@@ -1394,6 +1415,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             wire::VisionState,
             wire::DepthState,
             wire::SurfaceState,
+            wire::RemovalState,
             wire::FaceState,
             wire::GradeProgress,
             wire::GradeRoundEvent,
@@ -1441,6 +1463,8 @@ mod tests {
                 focus_plane,
                 retry_depth,
                 retry_surface,
+                prepare_removals,
+                retry_removals,
                 relight_surface_depth,
                 face_state,
                 export_busy,

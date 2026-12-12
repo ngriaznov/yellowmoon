@@ -1078,7 +1078,30 @@ impl Core {
         let src = crate::pipeline::PhotoSource::from_session(&self.session, id)?;
         // A node inside a Reference Grade container is read by its plan id (`PhotoSource::plan_node`, `docs/35` section 3.3).
         let node = src.plan_node(node, inner)?;
+        // On an Object Removal node `mask` is the removal's id (`docs/37` section 15): the removal's own points and box, the prompt added.
+        if inner.is_none() && src.settings.nodes.removal(node).is_some() {
+            let id = u32::try_from(mask).unwrap_or(u32::MAX);
+            return Ok(self
+                .renderer
+                .removal_mask_find(&src, node, id, prompt, cancel)?);
+        }
         Ok(self.renderer.mask_find(&src, node, mask, prompt, cancel)?)
+    }
+
+    /// Where the photo's removals stand (`docs/37` section 3.3), for the app's `removal_state` event: the photo's slot read without
+    /// asking the worker for anything ([`Renderer::removals_peek`]), with the head's progress. `None` for a photo that is unknown or
+    /// has no Removal node that does something.
+    #[must_use]
+    pub fn removal_state(
+        &self,
+        id: PhotoId,
+    ) -> Option<(crate::pipeline::RemovalSet, Option<(usize, usize)>)> {
+        let src = crate::pipeline::PhotoSource::from_session(&self.session, id).ok()?;
+        if !crate::pipeline::removal_wanted(&src.settings) {
+            return None;
+        }
+        let set = self.renderer.removals_peek(&src).ok()?;
+        Some((set, self.renderer.removal_progress(id)))
     }
 
     /// `sample_depth(photo_id, x, y)` (`docs/23` section 9, Pick depth): the far limit for the depth at the point

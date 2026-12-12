@@ -201,6 +201,8 @@ fn a_viewer_never_waits_and_the_worker_makes_the_analyses() {
         heard.lock().unwrap().as_slice(),
         [
             RemovalPhase::Started,
+            RemovalPhase::Progress { done: 1, total: 2 },
+            RemovalPhase::Progress { done: 2, total: 2 },
             RemovalPhase::Finished { failed: None }
         ]
     );
@@ -746,4 +748,146 @@ fn a_selection_edit_uses_the_old_fix_where_the_holes_overlap_meanwhile() {
     wait_until("the worker", 60, || !r.removal_worker_alive(d.id));
     let now = r.removals_viewer(&moved).expect("views");
     assert!(ready(&now, 2, 1) && !now.views[0].stale);
+}
+
+// ---- the app's wire (OR-06b) ---------------------------------------------------------------------------------------
+
+/// The listener hears each analysis as it is made, with the slot already holding it, so the app can read the states then.
+#[test]
+fn the_listener_hears_each_analysis_after_it_is_in_the_slot() {
+    let d = photo();
+    let r = Arc::new(renderer([0, 100]));
+    let seen: Arc<Mutex<Vec<(RemovalPhase, usize)>>> = Arc::default();
+    {
+        let (sink, reader, id) = (Arc::clone(&seen), Arc::clone(&r), d.id);
+        let src = d
+            .source()
+            .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+        r.set_removal_listener(Arc::new(move |_, phase| {
+            // What a peek shows at that moment: how many removals are Ready.
+            let ready_now = reader.removals_peek(&src).map_or(0, |s| {
+                s.views
+                    .iter()
+                    .filter(|v| v.status == RemovalStatus::Ready)
+                    .count()
+            });
+            let _ = id;
+            sink.lock().unwrap().push((phase, ready_now));
+        }));
+    }
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+    let _ = r.removals_viewer(&src).expect("views");
+    wait_until("the worker", 60, || {
+        !r.removal_worker_alive(d.id) && r.removal_analyses(d.id) == 2
+    });
+    let heard = seen.lock().unwrap().clone();
+    assert_eq!(
+        heard,
+        vec![
+            (RemovalPhase::Started, 0),
+            (RemovalPhase::Progress { done: 1, total: 2 }, 1),
+            (RemovalPhase::Progress { done: 2, total: 2 }, 2),
+            (RemovalPhase::Finished { failed: None }, 2),
+        ]
+    );
+}
+
+/// A peek reads the slot and asks for nothing: on a fresh photo it starts no worker and every removal is Waiting; after the worker made
+/// them it shows them Ready with their offsets.
+#[test]
+fn a_peek_starts_no_worker_and_gives_the_chosen_offset_in_long_edges() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(vec![spot(1, 0.5, 0.5)]));
+    let peeked = r.removals_peek(&src).expect("a peek");
+    assert_eq!(peeked.views.len(), 1);
+    assert!(peeked.views[0].analysis.is_none() && peeked.finding());
+    assert_eq!(r.removal_workers(d.id), 0, "a peek started a worker");
+    assert_eq!(r.removal_progress(d.id), None);
+    let set = settled(&r, &src);
+    let peeked = r.removals_peek(&src).expect("a peek");
+    assert!(ready(&peeked, 2, 1));
+    // The field is `[0, 100]` pixels: no shift across, 100 px down, in long edges of the 640 px long edge.
+    assert_eq!(peeked.frame_px, [640, 420]);
+    let got = peeked.source_offset(2, 1).expect("a Heal has a source");
+    assert!((got[0] - 0.0).abs() < 1e-12 && (got[1] - 100.0 / 640.0).abs() < 1e-12);
+    assert_eq!(set.source_offset(2, 1), Some(got));
+    assert_eq!(set.source_offset(2, 9), None);
+    assert_eq!(analysis_of(&set, 2, 1).piece_methods().1, 0);
+}
+
+/// An Object removal's hole is outlined as simplified rings of photo-frame points; the analysis of a Spot is made into one that says
+/// it is an Object's (the click needs SAM weights, so the outline is tested on the same masks).
+#[test]
+fn an_object_removals_hole_is_outlined_as_a_few_rings_of_photo_frame_points() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot_r(1, 0.5, 0.5, 0.05), spot(2, 0.2, 0.3)]));
+    let set = settled(&r, &src);
+    // A Spot's and a Brush's outline come from their settings.
+    assert!(set.hole_rings(2, 1).is_empty());
+    let mut a = (*analysis_of(&set, 2, 1)).clone();
+    a.object = true;
+    let rings = a.hole_rings(set.frame_px);
+    assert_eq!(rings.len(), 1, "one disc, one ring");
+    let ring = &rings[0];
+    assert!(
+        ring.len() >= 8 && ring.len() <= ym_core::pipeline::HOLE_RING_POINTS,
+        "{} points",
+        ring.len()
+    );
+    // Radius 0.05 of the long edge (640 px, so 32 px) round (0.5, 0.5) of 640 by 420: shares of the width and the height.
+    let (cx, cy) = (0.5 * 640.0, 0.5 * 420.0);
+    for p in ring {
+        assert!((0.0..=1.0).contains(&p[0]) && (0.0..=1.0).contains(&p[1]));
+        let d = ((p[0] * 640.0 - cx).powi(2) + (p[1] * 420.0 - cy).powi(2)).sqrt();
+        assert!((d - 32.0).abs() < 4.0, "{d} px from the middle");
+    }
+    // The shoelace area is the disc's, to a few per cent, whatever the simplification.
+    let area: f64 = ring
+        .iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] * 640.0 * b[1] * 420.0 - b[0] * 640.0 * a[1] * 420.0)
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    let disc = std::f64::consts::PI * 32.0 * 32.0;
+    assert!(
+        (area - disc).abs() / disc < 0.06,
+        "area {area} against {disc}"
+    );
+    // Deterministic.
+    assert_eq!(a.hole_rings(set.frame_px), rings);
+}
+
+/// `mask_find` on a removal is refused with a plain sentence when the id is not an Object removal of the node, before the model is asked
+/// for, so it holds on a copy that has no Object model too.
+#[test]
+fn a_find_on_a_removal_that_is_not_an_object_removal_is_refused() {
+    use ym_core::pipeline::ObjectPrompt;
+    let d = photo();
+    let r = renderer([0, 100]);
+    let src = d.source().with_settings(graph(
+        vec![corrector(3, 0.0), node(2, vec![spot(1, 0.5, 0.5)])],
+        &[1, 3, 2],
+    ));
+    let click = ObjectPrompt::Point {
+        x: 0.5,
+        y: 0.5,
+        positive: true,
+    };
+    let want = "That removal is not an Object removal. Select an Object removal and try again.";
+    for (node, id) in [(2, 1), (2, 9), (3, 1), (9, 1)] {
+        match r.removal_mask_find(&src, node, id, click, &CancelToken::new()) {
+            Err(RenderError::Mask(m)) => assert_eq!(m, want, "node {node} removal {id}"),
+            other => panic!("node {node} removal {id}: {other:?}"),
+        }
+    }
 }

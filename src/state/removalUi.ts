@@ -32,11 +32,21 @@ export const DEFAULT_REMOVAL_SPOTS: RemovalSpots = { on: false, threshold: 50 };
 /** Why a removal can't be made (`docs/37` §6.2). */
 export type RemovalReason = "no_source" | "no_skin_source" | "too_big" | "nothing_found" | "model_missing";
 
+/** The head's count while a pass runs: the analyses it has made and has to make (`removal_state.progress`). */
+export interface RemovalProgress {
+  done: number;
+  total: number;
+}
+
 /** What the page is told of one removal's analysis, by the photo's removal worker (`removal_state`, OR-06). */
 export interface RemovalPhase {
   phase: "finding" | "ready" | "failed";
   /** Failed only. */
   reason?: RemovalReason;
+  /** Failed only: the core's own sentence (`removal_state.message`). It is shown as it comes; the page's word for a `reason` is the fallback. */
+  message?: string;
+  /** Failed only: "Try again" can change it (the picture or a model failed, not the selection). */
+  retry?: boolean;
   /** What Auto chose, once the analysis knows: "heal", "fill" or both (a removal can have several pieces). */
   resolved?: "heal" | "fill" | "both";
   /** The pieces of the hole, when it has more than one. */
@@ -67,6 +77,7 @@ export const REMOVAL_TEXT = {
   sourceLabel: "Source",
   sourceAuto: "Automatic",
   sourceHand: "By hand",
+  tryAgain: "Try again",
   refresh: "Refresh",
   refreshTip: "Try another source",
   resetSource: "Reset source",
@@ -93,6 +104,11 @@ export const REMOVAL_TEXT = {
   addTip: "The node goes right after Main, whatever is selected.",
   reset: "Takes out every removal. The name and links stay.",
 } as const;
+
+/** The sentence a failed removal shows: the core's own words when it gave them, else the page's word for the reason. */
+export function failedText(phase: RemovalPhase): string | null {
+  return phase.message ?? (phase.reason ? reasonText(phase.reason) : null);
+}
 
 /** The sentence for a reason. */
 export function reasonText(reason: RemovalReason): string {
@@ -192,15 +208,21 @@ export function rowLine(removal: Removal, phase?: RemovalPhase): string {
 export const rowName = (removal: Removal): string => `Removal ${removal.id}`;
 
 /** What the head's line says (`docs/37` §2.1): Bypassed, Not connected, Can't be made, Finding… (n of m), then the count. */
-export function removalHeadLine(item: RemovalNode, dead: boolean, phases: Readonly<Record<number, RemovalPhase>> = {}): string {
+export function removalHeadLine(
+  item: RemovalNode,
+  dead: boolean,
+  phases: Readonly<Record<number, RemovalPhase>> = {},
+  progress: RemovalProgress | null = null,
+): string {
   if (item.bypass) return "Bypassed";
   if (dead) return "Not connected";
   const live = item.removals.filter((r) => r.enabled && !emptySelection(r.select));
   if (live.some((r) => phases[r.id]?.phase === "failed")) return "Can't be made";
   const finding = live.filter((r) => phases[r.id]?.phase === "finding");
   if (finding.length > 0) {
-    // The count is how many of the live removals have their answer, at least 1: "Finding… (2 of 5)".
-    const done = live.length - finding.length;
+    // The count is how many of the live removals have their answer, at least 1: "Finding… (2 of 5)". The core's pass counts only the analyses it has to make, so the ones
+    // that were ready before it began are added: `live - total + done` (the same number the phases give when they are all told).
+    const done = progress && progress.total >= finding.length ? Math.min(live.length, live.length - progress.total + progress.done) : live.length - finding.length;
     return `Finding… (${Math.max(1, done)} of ${live.length})`;
   }
   const n = item.removals.length;

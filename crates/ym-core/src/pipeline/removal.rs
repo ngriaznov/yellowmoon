@@ -25,6 +25,14 @@ pub enum RemovalPhase {
     /// The worker has analyses to make for the photo. The Removal node's head says "Finding… (n of m)"
     /// ([`Renderer::removal_progress`](super::Renderer::removal_progress)).
     Started,
+    /// One analysis of the pass was made and is in the photo's slot: the head's "Finding… (done of total)" moves on, and the row of
+    /// that removal is Ready or can't be made.
+    Progress {
+        /// The analyses the running pass has made.
+        done: usize,
+        /// The analyses the pass has to make.
+        total: usize,
+    },
     /// The worker ended its work for the photo (after a `Started`). A frame that was the identity for want of an analysis should be
     /// drawn again.
     Finished {
@@ -68,13 +76,22 @@ impl RemovalAnalyser {
     #[must_use]
     pub fn from_env() -> Option<Arc<Self>> {
         let text = std::env::var(TEST_REMOVAL_ENV).ok()?;
-        match TestField::parse(&text) {
-            Ok(field) => Some(Self::fake(Arc::new(field))),
+        match Self::from_text(&text) {
+            Ok(analyser) => Some(analyser),
             Err(e) => {
                 tracing::error!(error = %e, "the test removal analyser is not usable");
                 None
             }
         }
+    }
+
+    /// The double a text names (`const:dx,dy` or `ramp:dx,dy,sx,sy`, then optionally `;fill:r,g,b`): what
+    /// [`RemovalAnalyser::from_env`] reads, for a test that gives it by hand.
+    ///
+    /// # Errors
+    /// The words of [`TestField::parse`] for a text that is not one of those.
+    pub fn from_text(text: &str) -> Result<Arc<Self>, String> {
+        TestField::parse(text).map(|field| Self::fake(Arc::new(field)))
     }
 
     /// Names the analyser in a removal's key.

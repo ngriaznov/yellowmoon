@@ -259,6 +259,16 @@ export interface Api {
    */
   retrySurface(photoId: PhotoId): Promise<void>;
   /**
+   * `prepare_removals` (`docs/37` §3.3): asks the core to start or refresh the analyses of the photo's removals (it does so by itself after every change of the
+   * settings). Returns at once; `removal_state` says how the worker goes. It changes no settings.
+   */
+  prepareRemovals(photoId: PhotoId): Promise<void>;
+  /**
+   * `retry_removals` (`docs/37` §3.3, "Try again"): asks again for the removals whose analysis failed for a reason of the picture or a model. Returns at once;
+   * `removal_state` says how the worker goes. It changes no settings.
+   */
+  retryRemovals(photoId: PhotoId): Promise<void>;
+  /**
    * `relight_surface_depth` (`docs/36` §2.4): `rho` under photo-frame points (shares of the width and height) for the photo's surface, with the focal length and the
    * frame's aspect, so the page can draw a Point or Spot light's Reach ring and a Spot's beam outline at the depth of the surface under a handle. It reads the surface the
    * core has and starts none, so it is cheap to ask on a move; `null` while the photo has no surface. A `null` in `rho` is sky or invalid. It changes nothing.
@@ -566,6 +576,8 @@ export const tauriApi: Api = {
   focusPlane: (photoId) => commands.focusPlane(photoId),
   retryDepth: (photoId) => unit(commands.retryDepth(photoId)),
   retrySurface: (photoId) => unit(commands.retrySurface(photoId)),
+  prepareRemovals: (photoId) => unit(commands.prepareRemovals(photoId)),
+  retryRemovals: (photoId) => unit(commands.retryRemovals(photoId)),
   relightSurfaceDepth: (photoId, points) => commands.relightSurfaceDepth(photoId, points),
   faceState: (photoId) => commands.faceState(photoId),
   faceCrop: (photoId, number) => commands.faceCrop(photoId, number),

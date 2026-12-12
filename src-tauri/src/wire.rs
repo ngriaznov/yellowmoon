@@ -4602,6 +4602,104 @@ pub struct SurfaceState {
     pub message: Option<String>,
 }
 
+/// Where one removal's analysis is (`docs/37` section 3.3): `finding` while it waits or is made (and when its run was stopped and
+/// is asked for again), `ready`, or `failed` with the sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalPhaseKind {
+    /// The worker has not made it yet.
+    Finding,
+    /// Made.
+    Ready,
+    /// It can't be made.
+    Failed,
+}
+
+/// Why a removal can't be made, when the page has a word for it (`docs/37` section 6.2). Another reason has only its sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalReasonKind {
+    /// The allowed sources are empty.
+    NoSource,
+    /// The hole, or the node's holes together, are too big.
+    TooBig,
+    /// An Object click found no mask.
+    NothingFound,
+    /// The model the removal needs is missing.
+    ModelMissing,
+}
+
+/// What Auto chose for a removal, once its analysis exists: its pieces heal, fill, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalResolvedKind {
+    /// Every piece heals.
+    Heal,
+    /// Every piece fills.
+    Fill,
+    /// Some heal and some fill.
+    Both,
+}
+
+/// One removal's state in a `removal_state` event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RemovalRowState {
+    /// The removal's id in its node.
+    pub id: u32,
+    /// Where its analysis is.
+    pub phase: RemovalPhaseKind,
+    /// `failed` only: the reason, when the page has a word for it.
+    pub reason: Option<RemovalReasonKind>,
+    /// `failed` only: the plain sentence of the core, what went wrong and what to do (`docs/37` section 6.2).
+    pub message: Option<String>,
+    /// `failed` only: whether "Try again" (`retry_removals`) can change it (the picture or a model failed, not the selection).
+    pub retry: bool,
+    /// What Auto chose, once the analysis exists.
+    pub resolved: Option<RemovalResolvedKind>,
+    /// The pieces of the hole, when it has more than one.
+    pub pieces: Option<u32>,
+    /// The offset the removal's first Heal piece copies from, `[dx, dy]` in long edges of the photo frame (the unit of
+    /// `source.offset`): the chosen candidate of the first segment. `None` for a Fill and while there is no analysis.
+    pub source: Option<[Num; 2]>,
+    /// An Object removal's hole as rings of photo-frame points (shares of the photo's width and height), simplified; empty for
+    /// every other kind and while there is no analysis.
+    pub hole: Vec<Vec<[Num; 2]>>,
+}
+
+/// One Object Removal node's removals in a `removal_state` event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RemovalNodeState {
+    /// The node's number.
+    pub node: u32,
+    /// Its removals that are on and select something, by id.
+    pub removals: Vec<RemovalRowState>,
+}
+
+/// The head's "Finding... (n of m)": the analyses the running pass has made and has to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RemovalProgress {
+    /// Made so far.
+    pub done: u32,
+    /// The pass's total.
+    pub total: u32,
+}
+
+/// `removal_state { photo_id, progress, nodes }` (addition): the core's removal worker for a photo started, made an analysis, or ended
+/// (`docs/37` section 3.3), with where every removal stands, so the Removal node's head says "Finding... (n of m)" or "Can't be made",
+/// its rows say what they are doing, and the page can draw each Heal's source and each Object's hole. `progress` is `null` when the
+/// worker is idle. While the worker runs the viewport is `viewport_busy { finding: true }`; when it ends the photo is drawn again
+/// with the removals. "Try again" is `retry_removals`. A node that has no removal that is on and selects something is not listed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "removal_state")]
+pub struct RemovalState {
+    /// The photo.
+    pub photo_id: PhotoId,
+    /// The running pass, or `null`.
+    pub progress: Option<RemovalProgress>,
+    /// The photo's Removal nodes.
+    pub nodes: Vec<RemovalNodeState>,
+}
+
 /// The answer of `relight_surface_depth` (`docs/36` section 2.4): what the page needs to draw the Reach ring and the beam's outline
 /// at the depth of the surface under a handle. It is the cache's own surface, whatever picture it was made from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

@@ -43,10 +43,11 @@ use crate::wire::{
     MaskStyle, MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary,
     Orientation, PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
-    ReferenceInfo, ReferenceKind, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
-    SourceRecognition, SurfaceDepth, SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan,
-    UngroupedNode, UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect,
-    VisionState, WatchStatus, convert,
+    ReferenceInfo, ReferenceKind, RemovalNodeState, RemovalPhaseKind, RemovalProgress,
+    RemovalReasonKind, RemovalResolvedKind, RemovalRowState, RemovalState, ResolvedSettings,
+    SessionChange, SessionState, SettingsPatch, SourceRecognition, SurfaceDepth, SurfacePhase,
+    SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo,
+    ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -122,6 +123,9 @@ pub struct AppConfig {
     /// The surface model (`docs/36` section 3.2): `None` in the app, which finds it in the data folder
     /// (`models/normal`, `ym_core::pipeline::SurfaceEngine::probe`); the tests give a fake one so that no weights are needed.
     pub surface: Option<Arc<ym_core::pipeline::SurfaceEngine>>,
+    /// The analyser of the Object Removal node (`docs/37` section 3.3): `None` in the app, which has the built-in one (or the field
+    /// `YELLOWMOON_TEST_REMOVAL` names); the tests give an analytic double so that no search is needed.
+    pub removal: Option<Arc<ym_core::pipeline::RemovalAnalyser>>,
     /// Where the memory-pressure poll reads the level (`docs/26` H-14): the app gives this computer's
     /// (`ym_core::memory::system_pressure_source`, the macOS `sysctl`; always normal elsewhere); the tests give none (no poll
     /// thread) or a source of their own.
@@ -174,6 +178,7 @@ impl AppConfig {
             depth: None,
             scene: None,
             surface: None,
+            removal: None,
             pressure: Some(ym_core::memory::system_pressure_source()),
         })
     }
@@ -290,6 +295,76 @@ fn touches_thumbnail(patch: &SettingsPatch) -> bool {
     })
 }
 
+/// The `removal_state` event for a photo: where each of its removals stands, from the photo's slot (`Core::removal_state`; nothing is
+/// asked of the worker), with each Heal's chosen offset and each Object's hole outline. `None` for a photo with no removal that is on.
+fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<RemovalState> {
+    use ym_core::pipeline::{CantBeMade, RemovalStatus};
+    let (set, progress) = core.removal_state(id)?;
+    let mut nodes: Vec<RemovalNodeState> = Vec::new();
+    for v in &set.views {
+        let analysis = v.analysis.as_deref();
+        let (phase, reason, message, retry) = match &v.status {
+            RemovalStatus::Ready => (RemovalPhaseKind::Ready, None, None, false),
+            RemovalStatus::Failed(c) => (
+                RemovalPhaseKind::Failed,
+                match c {
+                    CantBeMade::NothingToCopy => Some(RemovalReasonKind::NoSource),
+                    CantBeMade::TooBig => Some(RemovalReasonKind::TooBig),
+                    CantBeMade::NothingFound => Some(RemovalReasonKind::NothingFound),
+                    CantBeMade::ObjectModelMissing => Some(RemovalReasonKind::ModelMissing),
+                    CantBeMade::NotBuilt(_) | CantBeMade::Failed(_) => None,
+                },
+                Some(c.row_sentence()),
+                matches!(c, CantBeMade::Failed(_)),
+            ),
+            // A removal whose run was stopped is asked for again by the next change or `prepare_removals`: until then it is finding.
+            RemovalStatus::Waiting | RemovalStatus::Running | RemovalStatus::Cancelled => {
+                (RemovalPhaseKind::Finding, None, None, false)
+            }
+        };
+        let resolved = analysis.and_then(|a| match a.piece_methods() {
+            (0, 0) => None,
+            (_, 0) => Some(RemovalResolvedKind::Heal),
+            (0, _) => Some(RemovalResolvedKind::Fill),
+            _ => Some(RemovalResolvedKind::Both),
+        });
+        let row = RemovalRowState {
+            id: v.id,
+            phase,
+            reason,
+            message,
+            retry,
+            resolved,
+            pieces: analysis
+                .filter(|a| a.pieces.len() > 1)
+                .map(|a| u32::try_from(a.pieces.len()).unwrap_or(u32::MAX)),
+            source: set
+                .source_offset(v.node, v.id)
+                .map(|[dx, dy]| [Num(dx), Num(dy)]),
+            hole: set
+                .hole_rings(v.node, v.id)
+                .into_iter()
+                .map(|ring| ring.into_iter().map(|[x, y]| [Num(x), Num(y)]).collect())
+                .collect(),
+        };
+        match nodes.last_mut() {
+            Some(n) if n.node == v.node => n.removals.push(row),
+            _ => nodes.push(RemovalNodeState {
+                node: v.node,
+                removals: vec![row],
+            }),
+        }
+    }
+    Some(RemovalState {
+        photo_id: PhotoId(id.0),
+        progress: progress.map(|(done, total)| RemovalProgress {
+            done: u32::try_from(done).unwrap_or(u32::MAX),
+            total: u32::try_from(total).unwrap_or(u32::MAX),
+        }),
+        nodes,
+    })
+}
+
 impl AppApi {
     /// Builds the core and the viewport and starts the background threads.
     ///
@@ -374,6 +449,7 @@ impl AppApi {
         options.render.depth_model = config.depth.clone();
         options.render.scene_model = config.scene.clone();
         options.render.surface_model = config.surface.clone();
+        options.render.removal_analyser = config.removal.clone();
         if let Some(threads) = config.decode_threads {
             options.decode_threads = threads;
         }
@@ -494,6 +570,32 @@ impl AppApi {
                             },
                             message: failed,
                         }));
+                        shared.estimates_changed(id);
+                    }
+                }));
+        }
+        {
+            // The worker that makes the analyses of the removals of the photo being looked at (`docs/37` section 3.3): while it runs
+            // the viewport is busy and finding (the Removal node's head says "Finding... (n of m)"); each analysis it makes and its
+            // end are told to the page as `removal_state` (every removal's state, each Heal's source, each Object's hole), and when it
+            // ends the photo is drawn again with the fixes. The listener holds the core weakly: the core owns the renderer.
+            let emitter = Arc::clone(&emitter);
+            let shared = Arc::clone(&shared);
+            let weak = Arc::downgrade(&core);
+            core.renderer
+                .set_removal_listener(Arc::new(move |id, phase| {
+                    use ym_core::pipeline::RemovalPhase;
+                    match &phase {
+                        RemovalPhase::Started => shared.masks_finding(true),
+                        RemovalPhase::Progress { .. } => {}
+                        RemovalPhase::Finished { .. } => shared.masks_finding(false),
+                    }
+                    if let Some(core) = weak.upgrade()
+                        && let Some(state) = removal_state_event(&core, id)
+                    {
+                        emitter.emit(AppEvent::RemovalState(state));
+                    }
+                    if matches!(phase, RemovalPhase::Finished { .. }) {
                         shared.estimates_changed(id);
                     }
                 }));
@@ -1504,6 +1606,38 @@ impl AppApi {
         self.core
             .retry_surface(core_id(photo))
             .map_err(AppError::from)
+    }
+
+    /// `prepare_removals(photo_id)` (`docs/37` section 3.3): asks the core to start or refresh the analyses of the photo's removals
+    /// (it does so by itself after every change of the settings; this is for a page that wants them now, such as one that has just
+    /// shown the photo). It returns at once: the worker waits 150 ms, runs in the background, and `removal_state` says how it goes;
+    /// and `removal_state` is also sent once at once with where the removals stand now (their sources and holes included), so a page
+    /// that opens the node after the analyses were made learns them. Nothing is asked of the worker for a photo that is not the one
+    /// being looked at, and no event is sent for a photo with no removal that is on and selects something. Nothing is changed in the
+    /// settings.
+    ///
+    /// # Errors
+    ///
+    /// Never, today; the signature is the other commands' so that the bridge treats it alike.
+    pub fn prepare_removals(&self, photo: PhotoId) -> Result<(), AppError> {
+        let id = core_id(photo);
+        self.core.prepare_removals(id);
+        if let Some(state) = removal_state_event(&self.core, id) {
+            self.emitter.emit(AppEvent::RemovalState(state));
+        }
+        Ok(())
+    }
+
+    /// `retry_removals(photo_id)` (`docs/37` section 3.3, "Try again"): asks again for the removals whose analysis failed for a reason
+    /// of the picture or a model (not one of the selection, which only an edit changes). It returns at once; `removal_state` says how
+    /// the worker goes. Nothing is changed in the settings.
+    ///
+    /// # Errors
+    ///
+    /// Never, today; the signature is the other commands' so that the bridge treats it alike.
+    pub fn retry_removals(&self, photo: PhotoId) -> Result<(), AppError> {
+        self.core.retry_removals(core_id(photo));
+        Ok(())
     }
 
     /// `relight_surface_depth(photo_id, points)` (`docs/36` section 2.4): `rho` under photo-frame points (shares of the photo's width
