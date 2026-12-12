@@ -179,11 +179,11 @@ A photo with an enabled Removal node that has a live removal **starts the worker
 
 **What it does not do.** It is not Face Refinement: it does not smooth, even or whiten, and the retouch's gain map of `docs/27` §6 is a different method (a multiplicative correction found by a proposer; it keeps what is under a blemish). Replacing pixels removes a mole; a gain cannot. Face Refinement's "Natural marks" kind of protection (the Protect brush) does not apply here: the person marks exactly what goes.
 
-### 3.6 Fill: Big-LaMa's content, the photo's texture and grain
+### 3.6 Fill: Big-LaMa's content and the photo's grain
 
 **The job.** A larger hole has no single rigid source. Fill puts in content that continues the surroundings: texture that matches, and structure that runs through where the photo shows it on both sides.
 
-**Decided 2026-12-12** (the owner, §11 questions 5, 6 and 15, after the bench): **Big-LaMa writes the coarse content; the photo gives the fine texture and the grain.** A is not built (§3.6.1 stays as the record of what was benched), B is not taken.
+**Decided 2026-12-12** (the owner, §11 questions 5, 6 and 15, after the bench): **Big-LaMa writes the content; the photo gives the grain** (the owner's answer said the photo's texture too; OR-02b's sheets showed the texture band failing visibly, so this version has none, step 4, and the band is the later task OR-26). A is not built (§3.6.1 stays as the record of what was benched), B is not taken.
 
 **What Fill does.**
 
