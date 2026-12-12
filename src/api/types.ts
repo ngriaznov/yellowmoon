@@ -381,6 +381,7 @@ export type NodeKind =
   | "color_uniform"
   | "blur"
   | "relight"
+  | "removal"
   | "agent_grade"
   | "parallel"
   | "layer"
@@ -893,6 +894,81 @@ export interface RelightNode {
   note?: string;
 }
 
+/** How an Object Removal node fills a gap (`docs/37` section 2.3). */
+export type RemovalMethod = "auto" | "heal" | "fill";
+
+/** Where a Heal copies from: found by the node, or the gap moved by an offset (`[dx, dy]`, fractions of the long edge, each -0.30 to 0.30). */
+export type RemovalSource = { mode: "auto" } | { mode: "offset"; offset: [number, number] };
+
+/** One stroke of a Brush removal (the size starts at 0.008 of the long edge). */
+export interface RemovalStroke {
+  /** 0.001 to 0.25 of the long edge. */
+  size: number;
+  /** 0 to 1. */
+  hardness: number;
+  /** An eraser stroke. */
+  erase: boolean;
+  /** The stroke's points in the photo frame. */
+  points: [number, number][];
+}
+
+/** What a removal selects: `kind` and the kind's own fields (`docs/37` section 6.1). */
+export type RemovalSelect =
+  | { kind: "brush"; strokes: RemovalStroke[]; grow: number; refine: number }
+  | { kind: "object"; points: [number, number, boolean][]; box: [number, number, number, number] | null; grow: number; refine: number }
+  | { kind: "spot"; center: [number, number]; radius: number; grow: number };
+
+/** One removal of an Object Removal node (`docs/37` section 6.1). */
+export interface Removal {
+  /** Numbers the row; unique in the node. 0 in a patch reads as the next free number. */
+  id: number;
+  select: RemovalSelect;
+  method: RemovalMethod;
+  source: RemovalSource;
+  /** 0 to 99: which of the best 8 candidates (Heal), or part of the seed (Fill). */
+  variant: number;
+  /** How softly the fix blends in at its edge, 0 to 100. */
+  edge: number;
+  /** Off (the eye) counts as absent. */
+  enabled: boolean;
+}
+
+/** An Object Removal node: a list of removals (`docs/37`). It has no trims, no grade and no masks. */
+export interface RemovalNode {
+  /** 2 to 2³¹ − 1; every numbered node shares the numbers. */
+  id: NodeId;
+  /** The card's name, 1 to 32 characters ("Object Removal"). */
+  name: string;
+  /** A bypassed node passes its picture through. */
+  bypass: boolean;
+  pos: NodePos;
+  /** The removals, at most 200. */
+  removals: Removal[];
+  /** The reason for the node, plain text, at most 240 characters; it renders nothing. Left out when there is none. */
+  note?: string;
+}
+
+/** One removal to change, by `id`; a part left out keeps the removal's value, `select` replaces whole. */
+export interface RemovalChange {
+  id: number;
+  select?: RemovalSelect;
+  method?: RemovalMethod;
+  source?: RemovalSource;
+  variant?: number;
+  edge?: number;
+  enabled?: boolean;
+}
+
+/** An Object Removal node's `removals` in a patch: a list patch applied in the order `set`, `remove`, `change`, `add`, `order` (`docs/37` section 6.3). */
+export interface RemovalsPatch {
+  set?: Removal[];
+  remove?: number[];
+  change?: RemovalChange[];
+  /** An id of 0 is the next free number. */
+  add?: Removal[];
+  order?: number[];
+}
+
 /** How a Layer blends an input over the ones below it (`docs/25` section 3.3), computed in linear light. */
 export type BlendMode =
   | "normal"
@@ -997,6 +1073,7 @@ export type NodeItem =
   | ({ kind: "color_uniform" } & ColorUniformNode)
   | ({ kind: "blur" } & BlurNode)
   | ({ kind: "relight" } & RelightNode)
+  | ({ kind: "removal" } & RemovalNode)
   | ({ kind: "agent_grade" } & AgentGradeNode)
   | ({ kind: "parallel" } & ParallelNode)
   | ({ kind: "layer" } & LayerNode)
@@ -1153,6 +1230,8 @@ export interface NodePatch {
   respect_mask_edges?: boolean;
   /** A Relight node's light; only the parts to change. */
   light?: RelightLightPatch;
+  /** An Object Removal node's removals, as a list patch. */
+  removals?: RemovalsPatch;
   /** A Layer's blend mode. */
   mode?: BlendMode;
   /** A Layer's opacity, 0 to 1. */

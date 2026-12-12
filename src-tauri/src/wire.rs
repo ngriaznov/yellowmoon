@@ -847,6 +847,8 @@ pub enum NodeKind {
     Blur,
     /// A Relight node (`docs/36`).
     Relight,
+    /// An Object Removal node (`docs/37`).
+    Removal,
     /// A Reference Grade container (`docs/35`).
     AgentGrade,
     /// A Parallel mixer (`docs/25`).
@@ -1712,6 +1714,117 @@ impl Serialize for RelightNode {
     }
 }
 
+/// How an Object Removal node fills a gap (`docs/37` section 2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalMethod {
+    /// The node chooses for each piece.
+    Auto,
+    /// Copy a nearby patch and match its tone.
+    Heal,
+    /// Build new content from the rest of the photo.
+    Fill,
+}
+
+/// Where a Heal copies from: found by the node, or the gap moved by an offset (fractions of the long edge, each -0.30 to 0.30).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum RemovalSource {
+    /// The node finds the source.
+    Auto,
+    /// The gap moved by `offset`, `[dx, dy]` in the photo frame.
+    Offset {
+        /// `[dx, dy]`, fractions of the long edge.
+        offset: [Num; 2],
+    },
+}
+
+/// One stroke of a Brush removal (the size starts at 0.008 of the long edge).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RemovalStroke {
+    /// The brush's size, 0.001 to 0.25 of the long edge.
+    pub size: Num,
+    /// The brush's hardness, 0 to 1.
+    pub hardness: Num,
+    /// An eraser stroke.
+    pub erase: bool,
+    /// The stroke's points in the photo frame.
+    pub points: Vec<[Num; 2]>,
+}
+
+/// What a removal selects: `kind` and the kind's own fields (`docs/37` section 6.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RemovalSelect {
+    /// Paint over it.
+    Brush {
+        /// The strokes in the order they were drawn, at most 100,000 points in all.
+        strokes: Vec<RemovalStroke>,
+        /// Grow, -1 to 1.
+        grow: Num,
+        /// Refine edges, 0 to 1.
+        refine: Num,
+    },
+    /// Click it.
+    Object {
+        /// Clicks `[x, y, positive]` in the photo frame, at most 256.
+        points: Vec<(Num, Num, bool)>,
+        /// A box `[x0, y0, x1, y1]` in the photo frame, or null.
+        #[serde(rename = "box")]
+        box_: Option<[Num; 4]>,
+        /// Grow, -1 to 1; a new Object removal starts at 0.2.
+        grow: Num,
+        /// Refine edges, 0 to 1.
+        refine: Num,
+    },
+    /// A circle.
+    Spot {
+        /// The centre in the photo frame.
+        center: [Num; 2],
+        /// The radius, 0.0005 to 0.1 of the long edge.
+        radius: Num,
+        /// Grow, -1 to 1.
+        grow: Num,
+    },
+}
+
+/// One removal of an Object Removal node (`docs/37` section 6.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct Removal {
+    /// Numbers the row; unique in the node. 0 in a patch reads as the next free number.
+    pub id: u32,
+    /// What it selects.
+    pub select: RemovalSelect,
+    /// How it is filled.
+    pub method: RemovalMethod,
+    /// Where a Heal copies from.
+    pub source: RemovalSource,
+    /// 0 to 99: which of the best 8 candidates (Heal), or part of the seed (Fill).
+    pub variant: i32,
+    /// How softly the fix blends in at its edge, 0 to 100.
+    pub edge: Num,
+    /// Off (the eye) counts as absent.
+    pub enabled: bool,
+}
+
+/// An Object Removal node: a list of removals (`docs/37`). It has no trims, no grade and no masks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RemovalNode {
+    /// 2 to 2147483647 (every numbered node shares the numbers).
+    pub id: NodeId,
+    /// The card's name, 1 to 32 characters.
+    pub name: String,
+    /// A bypassed node passes its picture through.
+    pub bypass: bool,
+    /// The card's place on the canvas, in grid units.
+    pub pos: [Num; 2],
+    /// The removals, at most 200.
+    pub removals: Vec<Removal>,
+    /// The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none.
+    #[serde(default)]
+    pub note: String,
+}
+
 /// How a Layer blends an input over the ones below it (`docs/25` section 3.3), in linear light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -1903,6 +2016,8 @@ pub enum NodeItem {
     Blur(BlurNode),
     /// A Relight node.
     Relight(RelightNode),
+    /// An Object Removal node.
+    Removal(RemovalNode),
     /// A Reference Grade container.
     AgentGrade(AgentGradeNode),
     /// A Parallel mixer.
@@ -2378,6 +2493,78 @@ impl Serialize for RelightLightPatch {
     }
 }
 
+/// One removal of an Object Removal node to change, by `id`: a part left out keeps the removal's value. `select` is replaced
+/// whole. Serialising leaves absent fields out (see [`NodePatch`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RemovalChange {
+    /// The removal to change.
+    pub id: u32,
+    /// A new selection, whole.
+    #[serde(default)]
+    pub select: Option<RemovalSelect>,
+    /// A new method.
+    #[serde(default)]
+    pub method: Option<RemovalMethod>,
+    /// A new source.
+    #[serde(default)]
+    pub source: Option<RemovalSource>,
+    /// A new variant, 0 to 99.
+    #[serde(default)]
+    pub variant: Option<i32>,
+    /// A new Edge, 0 to 100.
+    #[serde(default)]
+    pub edge: Option<Num>,
+    /// The eye.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+/// An Object Removal node's `removals` to change: a list patch (`docs/37` section 6.3), applied in the order `set`, `remove`,
+/// `change`, `add`, `order`. Serialising leaves absent and empty parts out.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct RemovalsPatch {
+    /// The whole list, replacing the node's.
+    #[serde(default)]
+    pub set: Option<Vec<Removal>>,
+    /// The ids to remove.
+    #[serde(default)]
+    pub remove: Vec<u32>,
+    /// The removals to change, by id.
+    #[serde(default)]
+    pub change: Vec<RemovalChange>,
+    /// The removals to add at the end; an id of 0 is the next free one.
+    #[serde(default)]
+    pub add: Vec<Removal>,
+    /// The ids in their new order; the others follow in theirs.
+    #[serde(default)]
+    pub order: Option<Vec<u32>>,
+}
+
+impl Serialize for RemovalsPatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(v) = &self.set {
+            map.serialize_entry("set", v)?;
+        }
+        if !self.remove.is_empty() {
+            map.serialize_entry("remove", &self.remove)?;
+        }
+        if !self.change.is_empty() {
+            map.serialize_entry("change", &self.change)?;
+        }
+        if !self.add.is_empty() {
+            map.serialize_entry("add", &self.add)?;
+        }
+        if let Some(v) = &self.order {
+            map.serialize_entry("order", v)?;
+        }
+        map.end()
+    }
+}
+
 /// A Face Refinement node's `all` to change. Serialising leaves absent fields out (see [`NodePatch`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
@@ -2541,6 +2728,32 @@ serialize_present!(
     occlusion,
     radius
 );
+impl Serialize for RemovalChange {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("id", &self.id)?;
+        if let Some(v) = &self.select {
+            map.serialize_entry("select", v)?;
+        }
+        if let Some(v) = &self.method {
+            map.serialize_entry("method", v)?;
+        }
+        if let Some(v) = &self.source {
+            map.serialize_entry("source", v)?;
+        }
+        if let Some(v) = &self.variant {
+            map.serialize_entry("variant", v)?;
+        }
+        if let Some(v) = &self.edge {
+            map.serialize_entry("edge", v)?;
+        }
+        if let Some(v) = &self.enabled {
+            map.serialize_entry("enabled", v)?;
+        }
+        map.end()
+    }
+}
 serialize_present!(PrintPatch, paper, exposure_ev, lights);
 serialize_present!(HalationPatch, amount, size);
 serialize_present!(GrainPatch, amount, size, seed);
@@ -2867,6 +3080,9 @@ pub struct NodePatch {
     /// A Relight node's light to change.
     #[serde(default)]
     pub light: Option<RelightLightPatch>,
+    /// An Object Removal node's removals to change.
+    #[serde(default)]
+    pub removals: Option<RemovalsPatch>,
     /// A Layer's new blend mode.
     #[serde(default)]
     pub mode: Option<BlendMode>,
@@ -2933,6 +3149,7 @@ impl Serialize for NodePatch {
             motion,
             zoom,
             light,
+            removals,
             respect_mask_edges,
             note,
             summary,

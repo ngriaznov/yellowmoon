@@ -917,6 +917,13 @@ export function headLine(settings: DevelopSettings, id: NodeId, states: Readonly
   if (node.kind === "color_uniform") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : "Colour Uniform";
   // A Blur node's line is its type (`docs/33` section 2.6).
   if (node.kind === "blur") return node.bypass ? "Bypassed" : states.get(node.id as number)?.live === false ? "Not connected" : BLUR_TYPE_NAME[node.type];
+  // An Object Removal node's line says how many removals it holds (`docs/37`); its panel is OR-16.
+  if (node.kind === "removal") {
+    if (node.bypass) return "Bypassed";
+    if (states.get(node.id as number)?.live === false) return "Not connected";
+    const n = node.removals.length;
+    return n === 0 ? "No removals" : `${n} ${n === 1 ? "removal" : "removals"}`;
+  }
   // A Relight node's line is its type, or what the surface is doing (`docs/36` §2.8).
   if (node.kind === "relight") return relightLine(node.bypass, states.get(node.id as number)?.live === false, node.light.type);
   // A Reference Grade's line is what it holds (`docs/35` section 2.4); the states of the grade come with its panel.
@@ -983,7 +990,7 @@ export function cardName(settings: DevelopSettings, id: NodeId, states: Readonly
     return parts.join(", ");
   }
   const number = states.get(node.id as number)?.number ?? 0;
-  const masks = node.kind === "agent_grade" ? [] : maskKindNames(node);
+  const masks = node.kind === "agent_grade" || node.kind === "removal" ? [] : maskKindNames(node);
   const parts = [`Node ${number}`, node.name];
   if (node.kind === "agent_grade") {
     const held = innerNodeCount(node);

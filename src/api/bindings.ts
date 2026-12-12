@@ -3086,6 +3086,10 @@ export type NodeItem =
 {
 	kind: "relight",
 } & RelightNode | 
+/**  An Object Removal node. */
+{
+	kind: "removal",
+} & RemovalNode | 
 /**  A Reference Grade container. */
 {
 	kind: "agent_grade",
@@ -3125,6 +3129,8 @@ export type NodeKind =
 "blur" | 
 /**  A Relight node (`docs/36`). */
 "relight" | 
+/**  An Object Removal node (`docs/37`). */
+"removal" | 
 /**  A Reference Grade container (`docs/35`). */
 "agent_grade" | 
 /**  A Parallel mixer (`docs/25`). */
@@ -3233,6 +3239,8 @@ export type NodePatch = {
 	respect_mask_edges?: boolean | null,
 	/**  A Relight node's light to change. */
 	light?: RelightLightPatch | null,
+	/**  An Object Removal node's removals to change. */
+	removals?: RemovalsPatch | null,
 	/**  A Layer's new blend mode. */
 	mode?: BlendMode | null,
 	/**  A Layer's new opacity, 0 to 1. */
@@ -4135,6 +4143,137 @@ export type RelightType =
 "spot" | 
 /**  A soft light with occlusion. */
 "fill";
+
+/**  One removal of an Object Removal node (`docs/37` section 6.1). */
+export type Removal = {
+	/**  Numbers the row; unique in the node. 0 in a patch reads as the next free number. */
+	id: number,
+	/**  What it selects. */
+	select: RemovalSelect,
+	/**  How it is filled. */
+	method: RemovalMethod,
+	/**  Where a Heal copies from. */
+	source: RemovalSource,
+	/**  0 to 99: which of the best 8 candidates (Heal), or part of the seed (Fill). */
+	variant: number,
+	/**  How softly the fix blends in at its edge, 0 to 100. */
+	edge: number,
+	/**  Off (the eye) counts as absent. */
+	enabled: boolean,
+};
+
+/**
+ *  One removal of an Object Removal node to change, by `id`: a part left out keeps the removal's value. `select` is replaced
+ *  whole. Serialising leaves absent fields out (see [`NodePatch`]).
+ */
+export type RemovalChange = {
+	/**  The removal to change. */
+	id: number,
+	/**  A new selection, whole. */
+	select?: RemovalSelect | null,
+	/**  A new method. */
+	method?: RemovalMethod | null,
+	/**  A new source. */
+	source?: RemovalSource | null,
+	/**  A new variant, 0 to 99. */
+	variant?: number | null,
+	/**  A new Edge, 0 to 100. */
+	edge?: number | null,
+	/**  The eye. */
+	enabled?: boolean | null,
+};
+
+/**  How an Object Removal node fills a gap (`docs/37` section 2.3). */
+export type RemovalMethod = 
+/**  The node chooses for each piece. */
+"auto" | 
+/**  Copy a nearby patch and match its tone. */
+"heal" | 
+/**  Build new content from the rest of the photo. */
+"fill";
+
+/**  An Object Removal node: a list of removals (`docs/37`). It has no trims, no grade and no masks. */
+export type RemovalNode = {
+	/**  2 to 2147483647 (every numbered node shares the numbers). */
+	id: "input" | "output" | number,
+	/**  The card's name, 1 to 32 characters. */
+	name: string,
+	/**  A bypassed node passes its picture through. */
+	bypass: boolean,
+	/**  The card's place on the canvas, in grid units. */
+	pos: [number, number],
+	/**  The removals, at most 200. */
+	removals: Removal[],
+	/**  The reason for the node, plain text, at most 240 characters; it renders nothing. Empty when none. */
+	note?: string,
+};
+
+/**  What a removal selects: `kind` and the kind's own fields (`docs/37` section 6.1). */
+export type RemovalSelect = 
+/**  Paint over it. */
+{ kind: "brush"; 
+/**  The strokes in the order they were drawn, at most 100,000 points in all. */
+strokes: RemovalStroke[]; 
+/**  Grow, -1 to 1. */
+grow: number; 
+/**  Refine edges, 0 to 1. */
+refine: number } | 
+/**  Click it. */
+{ kind: "object"; 
+/**  Clicks `[x, y, positive]` in the photo frame, at most 256. */
+points: ([number, number, boolean])[]; 
+/**  A box `[x0, y0, x1, y1]` in the photo frame, or null. */
+box: [number, number, number, number] | null; 
+/**  Grow, -1 to 1; a new Object removal starts at 0.2. */
+grow: number; 
+/**  Refine edges, 0 to 1. */
+refine: number } | 
+/**  A circle. */
+{ kind: "spot"; 
+/**  The centre in the photo frame. */
+center: [number, number]; 
+/**  The radius, 0.0005 to 0.1 of the long edge. */
+radius: number; 
+/**  Grow, -1 to 1. */
+grow: number };
+
+/**  Where a Heal copies from: found by the node, or the gap moved by an offset (fractions of the long edge, each -0.30 to 0.30). */
+export type RemovalSource = 
+/**  The node finds the source. */
+{ mode: "auto" } | 
+/**  The gap moved by `offset`, `[dx, dy]` in the photo frame. */
+{ mode: "offset"; 
+/**  `[dx, dy]`, fractions of the long edge. */
+offset: [number, number] };
+
+/**  One stroke of a Brush removal (the size starts at 0.008 of the long edge). */
+export type RemovalStroke = {
+	/**  The brush's size, 0.001 to 0.25 of the long edge. */
+	size: number,
+	/**  The brush's hardness, 0 to 1. */
+	hardness: number,
+	/**  An eraser stroke. */
+	erase: boolean,
+	/**  The stroke's points in the photo frame. */
+	points: ([number, number])[],
+};
+
+/**
+ *  An Object Removal node's `removals` to change: a list patch (`docs/37` section 6.3), applied in the order `set`, `remove`,
+ *  `change`, `add`, `order`. Serialising leaves absent and empty parts out.
+ */
+export type RemovalsPatch = {
+	/**  The whole list, replacing the node's. */
+	set?: Removal[] | null,
+	/**  The ids to remove. */
+	remove?: number[],
+	/**  The removals to change, by id. */
+	change?: RemovalChange[],
+	/**  The removals to add at the end; an id of 0 is the next free one. */
+	add?: Removal[],
+	/**  The ids in their new order; the others follow in theirs. */
+	order?: number[] | null,
+};
 
 /**  Demosaic path of the last render. */
 export type RenderPath = 

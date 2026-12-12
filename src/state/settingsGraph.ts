@@ -57,6 +57,8 @@ export type ColorUniformItem = Extract<NodeItem, { kind: "color_uniform" }>;
 export type BlurItem = Extract<NodeItem, { kind: "blur" }>;
 /** A Relight node as an item of the graph (`docs/36`). */
 export type RelightItem = Extract<NodeItem, { kind: "relight" }>;
+/** An Object Removal node as an item of the graph (`docs/37`). It has no masks, so it is not a {@link CardItem}. */
+export type RemovalItem = Extract<NodeItem, { kind: "removal" }>;
 /** A node that has a card in the node view and a number: a corrector (Main included), a Film node, a Face Refinement node, a Colour Uniform node, a Blur node, or a Relight node. */
 export type CardItem = CorrectorItem | FilmItem | FaceRefinementItem | ColorUniformItem | BlurItem | RelightItem;
 /** A Reference Grade container as an item of the graph (`docs/35`). */
@@ -273,6 +275,8 @@ export type ColorUniformPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "tar
 export type BlurPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "type" | "soft" | "lens" | "motion" | "zoom" | "respect_mask_edges" | "masks">;
 /** The fields of a Relight node a patch may set (`docs/36` section 6). */
 export type RelightPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "trim" | "grade" | "light" | "masks">;
+/** The fields of an Object Removal node a patch may set (`docs/37` section 6.3). */
+export type RemovalNodePatch = Pick<NodePatch, "pos" | "name" | "bypass" | "removals">;
 /** The fields of a Film node a patch may set. */
 export type FilmPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "film" | "print" | "halation" | "grain" | "strength" | "masks">;
 
@@ -539,6 +543,34 @@ export function newRelight(id: number, pos: NodePos, name = RELIGHT_NAME): Relig
   };
 }
 
+/** The name a new Object Removal node has (`docs/37` section 6.1). */
+export const REMOVAL_NAME = "Object Removal";
+
+/** The most removals an Object Removal node holds (`docs/37` section 6.2). */
+export const MAX_REMOVALS = 200;
+
+/** A new Object Removal node (`docs/37` section 6.1): no removals. */
+export function newRemoval(id: number, pos: NodePos, name = REMOVAL_NAME): RemovalItem {
+  return { kind: "removal", id, name, bypass: false, pos, removals: [] };
+}
+
+/** A list of removals with a list patch applied, in the core's order: `set`, `remove`, `change`, `add`, `order` (`docs/37` section 6.3). An id of 0 is the next free one. */
+export function applyRemovals(list: RemovalItem["removals"], patch: NonNullable<NodePatch["removals"]>): RemovalItem["removals"] {
+  let out = patch.set ? clone(patch.set) : [...list];
+  if (patch.remove?.length) out = out.filter((r) => !patch.remove?.includes(r.id));
+  for (const change of patch.change ?? []) {
+    const { id, ...parts } = change;
+    out = out.map((r) => (r.id === id ? { ...r, ...Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== undefined)) } : r));
+  }
+  out = [...out, ...clone(patch.add ?? [])];
+  if (patch.order) {
+    const first = patch.order.flatMap((id) => out.filter((r) => r.id === id).slice(0, 1));
+    out = [...first, ...out.filter((r) => !first.includes(r))];
+  }
+  let next = Math.max(0, ...out.map((r) => r.id));
+  return out.map((r) => (r.id === 0 ? { ...r, id: ++next } : r));
+}
+
 /** The name a new Face Refinement node has. */
 export const FACE_REFINEMENT_NAME = "Face Refinement";
 
@@ -746,7 +778,7 @@ function applyGrade(grade: NodeGrade, patch: GradePatch): NodeGrade {
 
 /** A node with a node patch applied: whole fields replace, `rolloff`, `decode`, `lens`, `trim`, `grade` and `masks` merge their parts. */
 function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
-  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, light, graph, ...fields } = patch;
+  const { kind: _kind, rolloff, decode, lens, trim, grade, masks, film, print, halation, grain, all, protect, compress, soft, motion, zoom, light, removals, graph, ...fields } = patch;
   const next: Record<string, unknown> = { ...item };
   for (const [key, value] of Object.entries(fields)) if (value !== undefined) next[key] = value;
   if (item.kind === "input") {
@@ -804,6 +836,7 @@ function applyNode(item: NodeItem, patch: NodePatch): NodeItem {
     if (grade) next.grade = applyGrade(item.grade ?? neutralGrade(), grade);
     if (masks) next.masks = applyMasks(item.masks, masks);
   }
+  if (item.kind === "removal" && removals) next.removals = applyRemovals(item.removals, removals);
   if (item.kind === "agent_grade") {
     // The inner graph is patched by a patch of its own; empty text and the default graph are left out, as the core writes them.
     if (graph) {
@@ -833,6 +866,7 @@ function addedNode(id: NodeId, patch: NodePatch, correctors: number): NodeItem {
   if (patch.kind === "film") return applyNode(newFilm(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "face_refinement") return applyNode(newFaceRefinement(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "blur") return applyNode(newBlur(typeof id === "number" ? id : MAIN_ID, pos), patch);
+  if (patch.kind === "removal") return applyNode(newRemoval(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "relight") return applyNode(newRelight(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "agent_grade") return applyNode(newAgentGrade(typeof id === "number" ? id : MAIN_ID, pos), patch);
   if (patch.kind === "color_uniform") return applyNode(newColorUniform(typeof id === "number" ? id : MAIN_ID, pos), patch);
@@ -883,6 +917,8 @@ export interface GraphDiff {
 export function nodeAsPatch(item: NodeItem): NodePatch {
   const { id: _id, ...fields } = item;
   const patch = clone(fields) as NodePatch;
+  // The list of removals in a patch is a list patch: the whole list is a `set`.
+  if (item.kind === "removal") patch.removals = { set: clone(item.removals) };
   // A container's `graph` in a patch is a patch of its inner graph, from the default (Input → Output), not a graph (`docs/35` section 11).
   if (item.kind === "agent_grade") {
     const inner = diffGraph(innerAsDocument(undefined), innerAsDocument(item.graph))?.after;
@@ -1008,6 +1044,10 @@ export function diffGraph(before: DevelopSettings, after: DevelopSettings): Grap
           nb[key] = d.before;
           na[key] = d.after;
         }
+      } else if (key === "removals" && item.kind === "removal" && old.kind === "removal") {
+        // The list goes back as it was: a `set` each way, one undo step for a stroke (`docs/37` section 6.3).
+        nb[key] = { set: clone(old.removals) };
+        na[key] = { set: clone(item.removals) };
       } else if (key === "masks" && isCardItem(item) && isCardItem(old)) {
         const d = diffMasks(old.masks, item.masks);
         if (d) {

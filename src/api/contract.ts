@@ -131,6 +131,12 @@ export type Both = AllTrue<{
   relightFill: Same<T.RelightFill, B.RelightFill>;
   relightLight: Same<T.RelightLight, B.RelightLight>;
   relightNode: Same<T.RelightNode, B.RelightNode>;
+  removalMethod: Same<T.RemovalMethod, B.RemovalMethod>;
+  removalSource: Same<T.RemovalSource, B.RemovalSource>;
+  removalStroke: Same<T.RemovalStroke, B.RemovalStroke>;
+  removalSelect: Same<T.RemovalSelect, B.RemovalSelect>;
+  removal: Same<T.Removal, B.Removal>;
+  removalNode: Same<T.RemovalNode, B.RemovalNode>;
   colorWarpPin: Same<T.ColorWarpPin, B.ColorWarpPin>;
   lensKind: Same<T.LensKind, B.LensKind>;
   lensSettings: Same<T.LensSettings, B.LensSettings>;
