@@ -817,10 +817,12 @@ pub fn noise_host(
         return Err(GpuError::InvalidInput("a grid of no places".to_owned()));
     }
     let mut passes = PassList::new(ctx, "removal noise");
-    let dummy = storage_buffer(ctx, "removal dummy", &[0u8; 16])?;
+    // A buffer bound twice in one dispatch, once to be written, would be an exclusive usage: every binding has its own stand-in.
     let n = (w * h * 3 * 2) as u64 * 4;
     let res = passes.keep(ctx.pool().acquire("removal noise", n.max(4), STORAGE_OUT)?);
-    let dummy = passes.keep(dummy);
+    let read = passes.keep(storage_buffer(ctx, "removal dummy", &[0u8; 16])?);
+    let pic = passes.keep(ctx.pool().acquire("removal dummy picture", 16, STORAGE_OUT)?);
+    let work = passes.keep(ctx.pool().acquire("removal dummy work", 16, STORAGE_OUT)?);
     let mut u = RemovalU::new(OP_NOISE);
     u.i[9] = [seed as i32, 0, 0, 0];
     u.i[10] = [x0, y0, w as i32, h as i32];
@@ -830,11 +832,11 @@ pub fn noise_host(
         "removal noise",
         &[
             (0, ub.binding()),
-            (1, dummy.binding()),
-            (2, dummy.binding()),
-            (3, dummy.binding()),
-            (4, dummy.binding()),
-            (5, dummy.binding()),
+            (1, read.binding()),
+            (2, pic.binding()),
+            (3, work.binding()),
+            (4, read.binding()),
+            (5, read.binding()),
             (6, res.binding()),
         ],
         groups_2d(w, h),
