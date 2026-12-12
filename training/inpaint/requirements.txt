@@ -1,0 +1,15 @@
+# Pinned Python dependencies of training/inpaint/ (export.py, oracle.py; CI only: .github/workflows/models.yml, job `inpaint`). CPU only.
+# Everything here is for converting weights and writing test fixtures; nothing is a dependency of the app, `ym` or any shipped crate
+# (AGENTS.md rule 6). The licences are in data/models/inpaint/MODEL_CARD.md.
+#
+# torch comes from the CPU index, in the workflow before this file (a plain `pip install torch` pulls the CUDA build):
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+# The reference implementation is the authors' code, github.com/advimman/lama at the commit pinned in training/inpaint/authors.py
+# (Apache-2.0): a checkout put on sys.path with --upstream, not a package. Only its generator is used; its training dependencies
+# (pytorch_lightning, kornia, hydra) are stood in for by authors.py. These are the versions the conversion and the fixtures were
+# first made with (OR-10, 2026-12-12, Linux, Python 3.13).
+safetensors==0.8.0
+numpy==2.5.3
+pillow==13.0.0
+omegaconf==2.4.0           # the Lightning checkpoint's pickle holds OmegaConf objects (its training config); unpickling imports it
+PyYAML==6.0.3              # omegaconf's dependency
