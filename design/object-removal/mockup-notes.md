@@ -20,7 +20,7 @@ Removals empty line "Nothing is marked yet. Each thing you mark is listed here."
 
 ## Questions for the owner
 
-1. **Show spots reads the node's input (docs/37 2.6), so it still shows every speck after they are removed.** `08b` shows it (0 of 6 specks seen on the output, 6 of 6 on the input). Recommended: read the node's output with the removals on, and let the eye on a row turn one off.
+1. **Show spots reads the node's input (docs/37 2.6), so it still shows every speck after they are removed.** `08b` shows it (0 of 6 specks seen on the output, 6 of 6 on the input). Recommended: read the node's output with the removals on, and let the eye on a row turn one off. `docs/37` §2.6 now says this; say if you want the input instead.
 2. **Card glyph.** The dashed ring with a slash could be mistaken for Bypass. Recommended: the drawn one (13 px it reads as a dashed ring); the alternative is a cross inside the dashed ring, which reads as delete. Also, docs/37 section 5 says "beside the mask glyph" but the node has no Mask tab, so only its own glyph is drawn.
 3. **Accent.** Detail's peach (drawn) or a colour of its own. Recommended: peach, one fewer colour.
 4. **Photo chip wording** as above. Recommended: keep.
@@ -33,7 +33,7 @@ Removals empty line "Nothing is marked yet. Each thing you mark is listed here."
 
 - Section 5 refers to a mask glyph; the node has no Mask tab.
 - Show spots reads the input, so it cannot confirm a removal (question 1).
-- A brush stroke's thickness is its size in L, so the default Brush size (0.03 L) is never "thin": Auto fills it. A spot circle drawn around a speck of radius r is about 2.9 r thick, so specks of radius over about 5 px on a 1500 px photo are Fill, not Heal; the drawings use smaller specks to show Heal.
+- A brush stroke's thickness is its size in L, so the default Brush size (0.03 L) is never "thin": Auto fills it. `docs/37` §2.2 now starts the Removal Brush at 0.008 L. A spot circle drawn around a speck of radius r is about 2.9 r thick, so specks of radius over about 5 px on a 1500 px photo are Fill, not Heal; the drawings use smaller specks to show Heal.
 - Section 13 lists page 08 as one page; it is the app screen `08` and the sheet `08b`. Pages 07, 09, 11, 08b and states are sheets, not app screens.
 - An Object selection includes the contact shadow, though section 1.2 says the person marks shadows.
 - The Heal pieces count and the "Source N of 8" note have no copy in the spec.
