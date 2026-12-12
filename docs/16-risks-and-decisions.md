@@ -50,6 +50,8 @@ This file lists the open risks of the project with their mitigations, then the s
 | No Apple Developer ID | macOS asks the user to allow the app on first launch | ad hoc signature; the README and the cask caveat say how to allow it; revisited before 1.0 (`docs/12` Signing) |
 | Yellow Moon Post Production (Northern Ireland) works in a neighbouring field | naming dispute in the UK | trademark clearance search (EUIPO/TMview, INPI, WIPO, UK IPO; classes 9 and 42) or an attorney before announcing |
 | Patent US 11948279 | claim against the joint demosaic+denoise network | freedom-to-operate check before 1.0; the classical path is the fallback |
+| Patent US 8,285,055 (Adobe, PatchMatch: randomised search and propagation; claims not read) | claim against a patch-completion search in the Object Removal node | the design uses a deterministic coarse-to-fine search with no random search and no propagation (`docs/37` §3.7); freedom-to-operate check before 1.0 (M4-H4); a heal-only node is the fallback |
+| Patent US 7,605,821 (Adobe, titled "Poisson image-editing technique that matches texture contrast", the healing-brush line; only the title was seen, claims not read) | claim against the heal's tone matching | the tone correction is a mean-value-coordinates membrane of the rim mismatch, not a Poisson solve (`docs/37` §3.7, §4); freedom-to-operate check before 1.0 (M4-H4) |
 | Patent leads for the raw algorithms (`research/raw-algorithms-prior-art.md` §2.2: Kodak, Epson, Sony, Apple and IBM families; diffraction restoration filters) | the adaptive ratio demosaic is the default and the diffraction and sharpening stages ship | freedom-to-operate check before 1.0 (M4-H4); the survey records where each piece comes from; Menon stays selectable |
 | Creative Commons' conservative reading asks that models based on ShareAlike content share its licence | weights trained on CC BY-SA data could be claimed to carry that licence | such weights are themselves CC BY-SA 4.0, in separate data files (`docs/14` rule 5) |
 | The author of the film profiles says a tool "directly inspired by its methods" is a derivative of his GPL-3.0 code (README, `CITATION.cff`) | a Film node built from his profiles could be claimed to need the GPL | our own engine written from the papers and data sheets (code read only for the profile format and the order of the stages), headers naming sources, a shingle check, only the CC BY-SA 4.0 profiles shipped, and the owner writes to him before the engine is built (`docs/24` §3.1, §7, §9 item 1; `docs/14`) |
@@ -197,6 +199,23 @@ The owner's request: "Let's stash it [a volumetric fog node, parked: `research/f
 | Agent Grade | **Not until the node is built** (the owner); the kind is excluded from the agent's kinds (`docs/35` §1.3, `docs/36` §6.6) and the owner decides after RL-H3 |
 | `PIPELINE_VERSION` and release | The next minor step when the node is built: **0.19.0**, in the release **0.2.9 beta** (published as 0.2.9-beta.1), the number given by the owner on 2026-12-08 ("Start building. Release 0.2.9 beta"); no existing graph changes by a bit |
 | Open | The look on real photos and the speed check on a Mac (RL-H3, M0-H4), whether Agent Grade gets the node, whether the face blend stays, Fill's Occlusion and Radius defaults, and the gate bounds that tasks changed (`docs/STATUS.md`, Gate RL). Answered: the mock-ups (RL-H2), A or B (B), RL-H1b (occlusion in, the name Fill), the release number (0.2.9 beta) |
+
+### Object Removal (owner, 2026-12-12; planned, not built)
+
+The owner's request: "I want to add Object Removal node now. Mainly to remove selected objects like debree, markings, dust, etc. But also remove elements from skin. Should it be two nodes or just one would be fine?" Our answer was one node; the owner: "go ahead". Milestone OR (`docs/15`), specified in `docs/37-object-removal.md`; research in `research/research_notes/Object removal node methods and models/`. The owner's fourteen questions are in `docs/37` §11 (OR-H1).
+
+| Topic | Decision |
+|---|---|
+| Name and shape | **One node, Object Removal** (identifier `removal`), a list of removals; each has a selection (Brush, Object click, Spot) and a Method (**Auto, Heal, Fill**). Dust, markings, debris and skin marks are one job with two methods, not two nodes |
+| Architecture | Analysis once in a background worker (the Relight rules), kept in memory and never saved; the result is an **offset (correspondence) field**, not pixels. Apply is a gather from the node's own input plus a tone correction recomputed each render and a seeded grain term, blended by the hole's weight; the key output is the holes' union. Placed right after Main by default (the graph rules of `docs/23` §3.5 forbid anything before Main) |
+| Skin | A removal on a face heals only from that face's skin, using the skin mask Face Refinement makes, through the shared face cache |
+| Fill method | **Decided by a bench the owner sees (OR-02)**: classical multi-scale completion (A), MI-GAN (B) or Big-LaMa (C) as a coarse guide only; a model never writes pixels |
+| Licences | **Pending the owner.** B and C use weights trained on Places2 (image terms unverified); MI-GAN's teacher is Co-Mod-GAN. Decided as MoGe-2's was; ineligible: MAT, DeepFill, FcF, Co-Mod-GAN, ZITS, FLUX Fill and diffusion models |
+| Patents | Two risks (rows in the table above): US 8,285,055 and US 7,605,821, claims not read. The design avoids PatchMatch's random search and propagation and Poisson healing; **a freedom-to-operate check before 1.0 (M4-H4)** |
+| Presets | A preset leaves a Removal node's removals out (a spot carried to another photo would erase real content); Copy and albums keep them |
+| Agent Grade | Not in the first release; the kind is excluded (`docs/35` §2.2) |
+| `PIPELINE_VERSION` and release | The next minor step when built (0.20.0 on top of 0.19.0); the release number is asked of the owner then. No existing graph changes by a bit |
+| Open | The answers to `docs/37` §11, the bench and the fill choice, the licence decision for any model, the look on real photos and the Mac speed checks (OR-H3, M0-H4) |
 
 ### Presets (owner, 2026-11-16)
 
