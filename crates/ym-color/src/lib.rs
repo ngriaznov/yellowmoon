@@ -48,6 +48,7 @@ pub mod removal;
 pub mod schedule;
 pub mod sensor_map;
 pub mod spectral;
+pub mod spots;
 pub mod tone;
 pub mod uniform;
 pub mod warp;
