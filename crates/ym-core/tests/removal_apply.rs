@@ -667,11 +667,11 @@ fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
     assert_eq!(a, b, "the file on 1 and on 4 threads");
     let p = export_file(&d, renderer(1), &plain.settings, &dir.path().join("c")).expect("plain");
     assert_ne!(a, p, "the removal changed the file");
-    // A Spot this size is a Fill (OR-12 builds it): the export is refused.
+    // A Spot this size is a Fill, and this renderer has no Fill model (no weights in the test data folder): the export is refused.
     let big = with_removals(&plain, vec![spot(1, 0.5, 0.5, 0.012)]);
     let err =
         export_file(&d, renderer(1), &big.settings, &dir.path().join("d")).expect_err("refused");
-    assert!(err.contains("Filling"), "{err}");
+    assert!(err.contains("no Fill model"), "{err}");
     assert!(!dir.path().join("d").exists() || names_in(&dir.path().join("d")).is_empty());
 }
 

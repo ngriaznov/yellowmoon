@@ -666,8 +666,13 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
         RenderOptions {
             data_root: Some(data_root()),
             gpu: None,
-            // A source that builds no method: what a copy with no method built is (the built-in analyser builds Fill since OR-12).
-            removal_analyser: Some(RemovalAnalyser::fake(Arc::new(NotBuilt))),
+            // Heal built, Fill not: the built-in analyser has both since OR-12 and OR-07b.
+            removal_analyser: Some(RemovalAnalyser::fake(Arc::new(
+                ym_removal::analysis::CompositeSource::new(
+                    Arc::new(ym_removal::analysis::HealSource::new()),
+                    Arc::new(NotBuilt),
+                ),
+            ))),
             ..RenderOptions::default()
         },
     )

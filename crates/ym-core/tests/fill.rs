@@ -302,10 +302,10 @@ fn a_copy_without_the_weights_makes_the_fill_cant_be_made_with_a_plain_sentence(
         NO_FILL_MODEL_SENTENCE,
         "This copy of Yellowmoon has no Fill model. Reinstall the app."
     );
-    // The built-in analyser of a copy with no data folder says the same, and still builds no Heal.
+    // The built-in analyser of a copy with no data folder says the same, and builds Heal too (OR-07b).
     let analyser = RemovalAnalyser::built_in();
     assert!(analyser.source().builds(Resolved::Fill));
-    assert!(!analyser.source().builds(Resolved::Heal));
+    assert!(analyser.source().builds(Resolved::Heal));
     let hole = disc_hole(0, (1200, 900), [600.0, 450.0], 60.0, 4.0);
     let err = analysis_of(analyser.source(), &scene, hole).expect_err("no weights");
     assert_eq!(err, FieldError::Failed(NO_FILL_MODEL_SENTENCE.to_owned()));
@@ -339,7 +339,8 @@ fn the_source_has_no_random_numbers() {
 fn the_analyser_names_the_weights_and_the_crop_rules_in_its_key() {
     let a = RemovalAnalyser::built_in();
     assert!(
-        a.id().starts_with("built-in/fill:none:m1-g512/1024@5-s0.5"),
+        a.id()
+            .starts_with("built-in/heal:2/fill:none:m1-g512/1024@5-s0.5"),
         "{}",
         a.id()
     );

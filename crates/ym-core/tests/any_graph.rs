@@ -243,7 +243,10 @@ fn settle_faces(r: &Renderer, src: &PhotoSource, states: &[(String, ViewportStat
     while r.faces_worker_alive(src.id) || !r.faces_ready(src) {
         assert!(
             std::time::Instant::now() < end,
-            "the face worker did not end"
+            "the face worker did not end (alive {}, ready {}, state {:?})",
+            r.faces_worker_alive(src.id),
+            r.faces_ready(src),
+            r.face_state(src)
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -1343,7 +1346,11 @@ fn the_generator_draws_from_the_kind_lists() {
         .iter()
         .flat_map(|g| g.masks.iter().map(|k| k.name()))
         .collect();
-    for k in generated_nodes() {
+    // (The Object Removal node is in `removal_graphs`, not here: `the_generator_draws_the_removal_node_...` asserts it.)
+    for k in generated_nodes()
+        .into_iter()
+        .filter(|k| *k != NodeKind::Removal)
+    {
         assert!(
             seen_nodes.contains(k.name()),
             "node kind {k:?} never generated"
@@ -4783,7 +4790,8 @@ fn removal_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
         .seed(5);
     let d = Developed::new(&scene, MODEL);
     let configs = [(97usize, 1usize), (160, 3), (256, 4)];
-    let renderers: Vec<Renderer> = configs.iter().map(|&(t, n)| cpu_renderer(t, n)).collect();
+    // (The renderers of the sweeps, with the fake finder, depth and surface models, and no device.)
+    let renderers: Vec<Renderer> = configs.iter().map(|&(t, _)| renderer(None, t)).collect();
     let mut changed = 0;
     for g in removal_graphs() {
         let name = format!("seed {} graph {}", g.seed, g.index);
