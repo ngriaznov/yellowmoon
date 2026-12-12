@@ -145,6 +145,8 @@ pub struct RemovalView {
 pub struct RemovalSet {
     /// The views.
     pub views: Vec<RemovalView>,
+    /// The photo frame the analyses are in, in analysis pixels (width, height); `(0, 0)` for a photo with no Removal node.
+    pub frame_px: (usize, usize),
 }
 
 impl RemovalSet {
@@ -898,6 +900,7 @@ impl Renderer {
                 heal_path: choice.heal_path,
                 piece,
                 mask,
+                hole: &hole,
                 frame: frame_window,
                 forbidden: &forbidden,
                 picture: reader,
@@ -1483,7 +1486,10 @@ impl Renderer {
             };
             views.push(view);
         }
-        Ok(RemovalSet { views })
+        Ok(RemovalSet {
+            views,
+            frame_px: (set.frame.width, set.frame.height),
+        })
     }
 
     /// The removals of the photo for an **export** (`docs/37` sections 3.3 and 6.2): the analyses the photo has for the right keys,
@@ -1520,7 +1526,10 @@ impl Renderer {
                 stale: false,
             });
         }
-        let out = RemovalSet { views };
+        let out = RemovalSet {
+            views,
+            frame_px: (set.frame.width, set.frame.height),
+        };
         if let Some((_, id, c)) = out.first_failure() {
             return Err(RenderError::Removal(c.export_sentence(id)));
         }

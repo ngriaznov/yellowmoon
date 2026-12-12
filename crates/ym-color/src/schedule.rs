@@ -75,6 +75,10 @@ pub enum StepKind {
     /// A Blur node that does something (`docs/33` section 3.8): spatial, like a Film node, with a reach from its settings. It
     /// reads the picture it takes in and its mask over the area it makes grown by that reach.
     Blur,
+    /// An Object Removal node that does something (`docs/37` section 7, OR-07b): spatial like a Film node, with a reach of 0 of its own
+    /// (a removal reads the area its pieces read, which the render widens to, as it does for a face region:
+    /// `FilmRender::widen`). It reads the picture it takes in, the planes and the source.
+    Removal,
     /// A Relight node that does something (`docs/36` section 7): a corrector's colour step whose mask plane is the key
     /// `kappa = m L`. It is per pixel in the picture (reach 0) and reads the surface planes, which the raster pass makes
     /// over the area it is asked for grown by their halo (the guided filter's, `reach_px` here), so it declares itself as a
@@ -93,11 +97,12 @@ pub enum StepKind {
 impl StepKind {
     /// Every step kind. A `match`-checked list: [`StepKind::declared`] does not compile when a kind is missing, and the
     /// unit test below checks this list against it.
-    pub const ALL: [StepKind; 9] = [
+    pub const ALL: [StepKind; 10] = [
         StepKind::Corrector,
         StepKind::ColorUniform,
         StepKind::Film,
         StepKind::Blur,
+        StepKind::Removal,
         StepKind::Relight,
         StepKind::Parallel,
         StepKind::Layer,
@@ -141,7 +146,7 @@ impl StepKind {
                     pictures: true,
                 },
             },
-            Self::Film | Self::Blur => Declared {
+            Self::Film | Self::Blur | Self::Removal => Declared {
                 footprint: Footprint::Spatial {
                     reach_px,
                     produces: Produces::Picture,

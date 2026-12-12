@@ -78,6 +78,7 @@ mod export_tail;
 mod face_areas;
 mod face_pass;
 mod film_pass;
+mod removal_pass;
 pub mod level;
 
 use std::borrow::Cow;
@@ -743,6 +744,13 @@ impl RasterPlanes for Planes {
             Self::Film(p) => p.film(node, x, y),
         }
     }
+
+    fn removal(&self, node: u32, x: usize, y: usize) -> Option<([f32; 3], f32)> {
+        match self {
+            Self::Raster(_) => None,
+            Self::Film(p) => p.removal(node, x, y),
+        }
+    }
 }
 
 /// `frame` with the planes of its window, when the chain has any.
@@ -1204,7 +1212,7 @@ fn grown_fits(grown: Option<&GrownInput>, route: &ViewRoute) -> bool {
 ///
 /// [`RenderError::Color`] when the film data is missing or damaged.
 fn device_film(
-    job: &Job<'_>,
+    job: &mut Job<'_>,
     chain: &ColorChain,
     rr: Option<&RasterRead>,
 ) -> Result<Option<Arc<ym_gpu::kernels::film_stack::FilmStack>>, RenderError> {
@@ -4336,7 +4344,7 @@ impl Renderer {
             Area::whole(fw, fh)
         };
         let film_render = FilmRender::build(
-            &job,
+            &mut job,
             &grade_for_film.chain,
             film_extent,
             match request.target {

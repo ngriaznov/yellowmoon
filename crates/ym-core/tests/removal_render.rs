@@ -1,6 +1,7 @@
-//! The Object Removal node on the render (`docs/37-object-removal.md` sections 5 and 7, task OR-04): until OR-07 gives it a step it
-//! renders as the identity, whatever its removals, every existing render stays what it was, its key output is 0 (the union of no
-//! holes), and the grade cache key sees its removals and its bypass.
+//! The Object Removal node on the render (`docs/37-object-removal.md` sections 5 and 7, tasks OR-04 and OR-07b): a node that does nothing
+//! (no removals, bypassed, every removal off) renders as the identity and every existing render stays what it was, its key output is 0
+//! (the union of no holes), and the grade cache key sees its removals and its bypass. What a live node makes is in
+//! `removal_apply.rs`.
 mod common;
 
 use common::*;
@@ -88,7 +89,7 @@ fn frame(r: &Renderer, src: &PhotoSource) -> Vec<u8> {
 }
 
 #[test]
-fn a_removal_node_renders_as_the_identity_whatever_its_removals() {
+fn a_removal_node_that_does_nothing_renders_as_the_identity() {
     let d = photo();
     let src = d.source();
     let r = Renderer::neutral_only().expect("render thread");
@@ -109,15 +110,6 @@ fn a_removal_node_renders_as_the_identity_whatever_its_removals() {
         (
             "bypassed",
             json!({ "bypass": true, "removals": [spot(0.5, 0.5)] }),
-        ),
-        ("a spot", json!({ "removals": [spot(0.5, 0.5)] })),
-        (
-            "a brush and a fill",
-            json!({ "removals": [
-                { "select": { "kind": "brush", "strokes": [ { "size": 0.05, "points": [[0.2, 0.2], [0.8, 0.7]] } ] },
-                  "method": "fill" },
-                { "select": { "kind": "object", "points": [[0.4, 0.4, true]] }, "method": "heal",
-                  "source": { "mode": "offset", "offset": [0.1, 0.0] } } ] }),
         ),
         (
             "a removal that is off",
@@ -148,14 +140,15 @@ fn a_removal_nodes_key_output_is_zero_so_a_corrector_keyed_from_it_changes_nothi
     let d = photo();
     let src = d.source();
     let r = Renderer::neutral_only().expect("render thread");
-    // Node 5 is a Removal node off to the side (its picture goes nowhere); its key feeds node 3.
+    // Node 5 is a Removal node off to the side (its picture goes nowhere); its key feeds node 3. It does nothing (bypassed), so its key
+    // is 0: the union of no holes. (A live node's key is `w k`: `removal_apply.rs`.)
     let mut links = line(&[1, 3]);
     links.push(picture(json!(1), json!(5)));
     links.push(json!({ "from": { "node": 5, "port": "key" }, "to": { "node": 3, "port": "key" } }));
     let keyed = src.with_settings(graph(
         vec![
             corrector(3, 1.0),
-            removal(5, json!({ "removals": [spot(0.5, 0.5)] })),
+            removal(5, json!({ "bypass": true, "removals": [spot(0.5, 0.5)] })),
         ],
         links,
     ));

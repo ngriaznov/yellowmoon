@@ -7,8 +7,9 @@
 //! * [`piece_masks`]: the mask of each piece (`H`, its own band, the distance for the ramp), from the hole's combined mask;
 //! * [`ForbiddenSet`]: the holes of the node's other removals and of earlier Removal nodes, dilated by the rim band, where no
 //!   source may lie (section 3.8);
-//! * [`FieldSource`]: the trait a method implements (Heal in OR-08, Fill in OR-12). **No method is built yet**: [`NotBuilt`] says
-//!   so for each, and [`TestField`] is the analytic double (a constant offset or a ramp, a constant content) that
+//! * [`FieldSource`]: the trait a method implements: [`HealSource`] (OR-08's search, wired in OR-07b) and Fill (OR-12);
+//!   [`CompositeSource`] dispatches a piece to the method it resolved to, [`NotBuilt`] says a method is not there, and
+//!   [`TestField`] is the analytic double (a constant offset or a ramp, a constant content) that
 //!   `RemovalAnalyser::fake` and the `YELLOWMOON_TEST_REMOVAL` hook of `ym-core` use;
 //! * [`analyse_piece`]: one piece's field (a manual offset needs no search), checked against the photo's edge, the forbidden set and
 //!   the piece's own hole, then the rim samples and the tone grid;
@@ -26,6 +27,7 @@ use ym_color::removal::{
     RemovalMask, Window, double,
 };
 
+use crate::heal::{HealContext, HealError, HealOptions, Mask as HealMask, Picture as HealPicture};
 use crate::holes::{
     Frame, HealPath, Hole, HoleError, ObjectSelection, Piece, Resolved, Selection, dilate,
 };
@@ -317,6 +319,8 @@ pub struct PieceRequest<'a> {
     pub resolved: Resolved,
     /// How a Heal of it is made.
     pub heal_path: HealPath,
+    /// The removal's whole hole (the pieces' pixels are labelled from it).
+    pub hole: &'a Hole,
     /// The piece.
     pub piece: &'a Piece,
     /// The piece's mask over its box.
@@ -336,6 +340,9 @@ pub struct PieceRequest<'a> {
 pub enum PieceField {
     /// A Heal's offsets over the piece's box.
     Heal(OffsetField),
+    /// A thin piece of a Heal whose best source does not match its rim (`rim` over 1.0): the offsets whose high band the diffusion adds.
+    /// The diffusion itself is made at apply time from the node's actual input (`docs/37` section 3.4, *Thin marks*).
+    Diffuse(OffsetField),
     /// A Fill's content and the texture's block offsets, if any.
     Fill {
         /// The content `F` on the crop's grid.
@@ -485,6 +492,138 @@ impl FieldSource for TestField {
     }
 }
 
+/// Heal, made by [`crate::heal`]: the deterministic coarse-to-fine search of OR-08 over a window of the analysis picture, read
+/// through the request's [`PictureSource`].
+///
+/// A piece's best offsets are searched with the holes of the other removals as the forbidden set; the removal's `variant` picks the
+/// candidate; segments are the heal's own. A thin piece (under `0.0015 L`) whose best source does not match its rim (`rim` over
+/// [`crate::heal::THIN_COPY_MAX_RIM`]) comes out as [`PieceField::Diffuse`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HealSource;
+
+impl HealSource {
+    /// The Heal method.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+fn heal_failure(e: HealError) -> FieldError {
+    match e {
+        HealError::NoRim | HealError::NoSource => FieldError::NothingToCopy,
+        other => FieldError::Failed(other.to_string()),
+    }
+}
+
+impl FieldSource for HealSource {
+    fn id(&self) -> String {
+        format!("heal:{}", crate::REMOVAL_RULES_VERSION)
+    }
+
+    fn builds(&self, resolved: Resolved) -> bool {
+        resolved == Resolved::Heal
+    }
+
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        if req.resolved != Resolved::Heal {
+            return Err(FieldError::NotBuilt(req.resolved));
+        }
+        let k = req.piece.index;
+        let opts = HealOptions {
+            variant: req.variant,
+            manual: None,
+            max_radius_px: None,
+        };
+        // The forbidden set over the window the search reads: the heal wants it as a plain set.
+        let probe = HealContext::new(req.hole, None, None).map_err(heal_failure)?;
+        let area = probe.required_window(k, &opts).map_err(heal_failure)?;
+        let forbidden = (!req.forbidden.is_empty())
+            .then(|| HealMask::from_fn(area, |x, y| req.forbidden.contains(x, y)));
+        let ctx = HealContext::new(req.hole, forbidden.as_ref(), None).map_err(heal_failure)?;
+        if (req.cancelled)() {
+            return Err(FieldError::Cancelled);
+        }
+        let picture = req.picture.window(area)?;
+        let w = picture.window;
+        let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
+            picture.data().iter().map(|p| p[c] as f32).collect::<Vec<f32>>()
+        });
+        let heal_picture = HealPicture {
+            window: Area {
+                x: w.x,
+                y: w.y,
+                w: w.w,
+                h: w.h,
+            },
+            planes: [&planes[0], &planes[1], &planes[2]],
+        };
+        let healed = ctx
+            .heal_piece(k, &heal_picture, &opts)
+            .map_err(heal_failure)?;
+        if (req.cancelled)() {
+            return Err(FieldError::Cancelled);
+        }
+        let offsets = healed.offset_field();
+        let diffuse = healed
+            .thin
+            .is_some_and(|t| t.path == crate::heal::ThinPath::Diffusion);
+        Ok(if diffuse {
+            PieceField::Diffuse(offsets)
+        } else {
+            PieceField::Heal(offsets)
+        })
+    }
+}
+
+/// Dispatches a piece to the source of the method it resolved to: one line per method in
+/// `RemovalAnalyser::built_in` (Heal here, Fill when its task lands).
+#[derive(Clone)]
+pub struct CompositeSource {
+    heal: std::sync::Arc<dyn FieldSource>,
+    fill: std::sync::Arc<dyn FieldSource>,
+}
+
+impl CompositeSource {
+    /// A source that sends Heal pieces to `heal` and Fill pieces to `fill`.
+    #[must_use]
+    pub fn new(
+        heal: std::sync::Arc<dyn FieldSource>,
+        fill: std::sync::Arc<dyn FieldSource>,
+    ) -> Self {
+        Self { heal, fill }
+    }
+
+    fn of(&self, resolved: Resolved) -> &dyn FieldSource {
+        match resolved {
+            Resolved::Heal => self.heal.as_ref(),
+            Resolved::Fill => self.fill.as_ref(),
+        }
+    }
+}
+
+impl std::fmt::Debug for CompositeSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompositeSource")
+            .field("id", &self.id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FieldSource for CompositeSource {
+    fn id(&self) -> String {
+        format!("heal=[{}];fill=[{}]", self.heal.id(), self.fill.id())
+    }
+
+    fn builds(&self, resolved: Resolved) -> bool {
+        self.of(resolved).builds(resolved)
+    }
+
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        self.of(req.resolved).make(req)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // One piece
 // ---------------------------------------------------------------------------------------------
@@ -556,6 +695,10 @@ pub fn analyse_piece(
         PieceField::Heal(offsets) => {
             check_sources(&offsets, req.mask, req.frame, req.forbidden)?;
             Base::Heal { offsets }
+        }
+        PieceField::Diffuse(offsets) => {
+            check_sources(&offsets, req.mask, req.frame, req.forbidden)?;
+            Base::Diffuse { offsets }
         }
         PieceField::Fill { content, offsets } => {
             if let Some(o) = &offsets {

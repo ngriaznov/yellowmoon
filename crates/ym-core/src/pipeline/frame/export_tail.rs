@@ -503,7 +503,7 @@ impl Renderer {
         let grade = job.grade(request.target, false)?;
         // The Film nodes of the chain, as the device runs them: each tile is read that much wider on every side.
         let films = FilmRender::build(
-            &job,
+            &mut job,
             &grade.chain,
             ym_color::mask_raster::Area::whole(fw, fh),
             request.target,

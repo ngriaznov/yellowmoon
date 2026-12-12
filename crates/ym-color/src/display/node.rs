@@ -75,6 +75,11 @@ pub struct FilmStep {
     /// done by the render's pass, with the node's mask), so the chain takes it as it is where the node's mask is above 0 and
     /// does not blend it again. `strength` is 1.
     pub blur: bool,
+    /// An Object Removal node's step (`docs/37` section 7, OR-07b): the render makes, over the pieces' clusters, the fill `F` and the
+    /// weight `w` ([`RasterPlanes::removal`](crate::mask::RasterPlanes::removal)), and the chain blends `out = in + m (F - in)`
+    /// with the key `m = w k`, `k` the node's mask. A pixel with no weight is the input and its key output is 0; a node that does
+    /// nothing (bypassed, or with no live removal) has `strength` 0 and the same. The device refuses a live node.
+    pub removal: bool,
 }
 
 /// A Relight node in the plan (`docs/36` section 7): the corrector's own steps (its [`NodeParams`] in

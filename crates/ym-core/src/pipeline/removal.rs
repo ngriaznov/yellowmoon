@@ -1,15 +1,15 @@
 //! The analyser of the Object Removal node and what its worker tells its listener (`docs/37-object-removal.md` sections 3.3 and 6.2).
 //!
 //! A removal's analysis is made by a [`FieldSource`] (`ym_removal::analysis`): the method that finds, for each piece of the hole, which
-//! pixels of the photo to copy into it. **No method is built yet** (Heal is OR-08, Fill is OR-12), so a copy of Yellowmoon holds
-//! [`RemovalAnalyser::built_in`], which builds none, and a removal whose method is not built is "Can't be made" (the Colour Uniform and
-//! Blur precedent, `docs/37` section 14). The tests of the worker, the cache, the keys and the apply use [`RemovalAnalyser::fake`], an
+//! pixels of the photo to copy into it. **Heal is built** (OR-08's search, wired by OR-07b: [`RemovalAnalyser::built_in`] is a
+//! composite that dispatches on the piece's resolved method); **Fill is not yet** (OR-12), and a piece whose method is not built is
+//! "Can't be made" (the Colour Uniform and Blur precedent, `docs/37` section 14). The tests of the worker, the cache, the keys and the apply use [`RemovalAnalyser::fake`], an
 //! analytic double (a constant offset and a ramp given by hand), and `ym` and the app read the same double from
 //! `YELLOWMOON_TEST_REMOVAL` ([`RemovalAnalyser::from_env`]). What runs when a photo has a Removal node is in `graph/removal.rs`.
 
 use std::sync::Arc;
 
-use ym_removal::analysis::{FieldSource, NotBuilt, TestField};
+use ym_removal::analysis::{CompositeSource, FieldSource, HealSource, NotBuilt, TestField};
 use ym_removal::holes::{Resolved, TOO_BIG_SENTENCE};
 
 use crate::settings::{NO_OBJECT_MODEL_SENTENCE, removal_cant_be_made_sentence};
@@ -48,11 +48,17 @@ impl std::fmt::Debug for RemovalAnalyser {
 }
 
 impl RemovalAnalyser {
-    /// The analyser of this version: no method is built, so every removal that needs a search is "Can't be made" (a Heal with a manual
-    /// source needs none, and is made).
+    /// The analyser of this version: Heal is built (OR-08's search, wired here by OR-07b, dispatching on the piece's resolved method); Fill
+    /// is not (OR-12), so a Fill piece is "Can't be made".
     #[must_use]
     pub fn built_in() -> Arc<Self> {
-        Self::fake(Arc::new(NotBuilt))
+        // The fill slot: OR-12 puts the Fill source (`ym_removal::analysis::FieldSource` over the model) here; until then a Fill piece is
+        // "Can't be made".
+        let fill: Arc<dyn FieldSource> = Arc::new(NotBuilt);
+        Self::fake(Arc::new(CompositeSource::new(
+            Arc::new(HealSource::new()),
+            fill,
+        )))
     }
 
     /// An analyser made of a [`FieldSource`] given (tests: [`TestField`]). Its name is the source's own `id`, so two that differ do not

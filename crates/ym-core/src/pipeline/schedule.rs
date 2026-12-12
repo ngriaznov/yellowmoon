@@ -36,9 +36,10 @@ pub fn step_kind(kind: NodeKind) -> Option<StepKind> {
         NodeKind::Blur => Some(StepKind::Blur),
         // A corrector's colour step through the key `m L`, with the surface planes' reach (`docs/36` section 7).
         NodeKind::Relight => Some(StepKind::Relight),
-        // Until the apply maths lands (OR-07 adds `StepKind::Removal`, `docs/37` section 7) the node is a corrector at its
-        // identity: it reads the picture and its key, and touches nothing.
-        NodeKind::Removal => Some(StepKind::Corrector),
+        // A spatial step of its own on the Film node's route (`docs/37` section 7): the render makes the pieces' fill before the colour
+        // pass and the chain blends it by `m = w k`. Its reach is 0: the render widens the area it asks for to the clusters of pieces
+        // it meets, whole (`FilmRender::widen`).
+        NodeKind::Removal => Some(StepKind::Removal),
         NodeKind::Parallel => Some(StepKind::Parallel),
         NodeKind::Layer => Some(StepKind::Layer),
         NodeKind::Splitter => Some(StepKind::Splitter),

@@ -2629,6 +2629,12 @@ impl<'a> Job<'a> {
         &self.opts
     }
 
+    /// Whether this request is an export ([`Job::for_export`], still pinned): it makes the Removal analyses it needs itself
+    /// ([`Renderer::removals_export`]) where a view takes the photo's ([`Renderer::removals_viewer`]).
+    pub(crate) fn is_export(&self) -> bool {
+        self.pinned
+    }
+
     /// Lets go of the pin of [`Job::for_export`] (a request for a view does not pin the photo).
     fn unpin(&mut self) {
         if self.pinned {

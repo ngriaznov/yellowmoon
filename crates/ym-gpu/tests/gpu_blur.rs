@@ -759,6 +759,7 @@ fn chain_params(g: &PlanGraph, stop: plan::Stop) -> ChainParams {
             bypass: false,
             face: false,
             blur: true,
+            removal: false,
         },
     )]);
     p

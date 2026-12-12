@@ -43,22 +43,31 @@ use ym_gpu::kernels::blur_stack::{BlurWork as BlurDeviceWork, device_kernel};
 use ym_gpu::kernels::film_stack::{FilmNodeSpec, FilmStack, FilmWork, NodeWork};
 
 use super::face_pass::{FacePart, FaceWork, ProtectInput, union};
+use super::removal_pass::{RemovalPart, RemovalWork, RenderGeo};
 use super::{Job, RenderError};
 use crate::film::FilmEngine;
 use crate::pipeline::color::{blur_params_of, node_plan};
+use crate::pipeline::graph::RemovalSet;
 
 /// The picture one Film node made over an area, LogC4 / AWG4, interleaved f32; or the pictures a Face Refinement node made over
 /// its regions (`face_pass`), in which a pixel the retouch left as it was is `NaN` and reads as no picture.
 #[derive(Debug, Clone)]
 pub(crate) struct FilmPlane {
     parts: Vec<Arc<FacePart>>,
+    /// An Object Removal node's clusters (`removal_pass`): the fill and the weight.
+    removal: Vec<Arc<RemovalPart>>,
 }
 
 impl FilmPlane {
     fn of_film(area: Area, data: Vec<f32>) -> Self {
         Self {
             parts: vec![Arc::new(FacePart { area, data })],
+            removal: Vec::new(),
         }
+    }
+
+    fn removal_at(&self, ax: i64, ay: i64) -> Option<([f32; 3], f32)> {
+        self.removal.iter().find_map(|part| part.at(ax, ay))
     }
 
     fn at(&self, ax: i64, ay: i64) -> Option<[f32; 3]> {
@@ -100,6 +109,10 @@ impl RasterPlanes for OwnedPlanes {
     fn film(&self, node: u32, x: usize, y: usize) -> Option<[f32; 3]> {
         self.view().film(node, x, y)
     }
+
+    fn removal(&self, node: u32, x: usize, y: usize) -> Option<([f32; 3], f32)> {
+        self.view().removal(node, x, y)
+    }
 }
 
 impl OwnedPlanes {
@@ -135,6 +148,11 @@ impl RasterPlanes for ChainPlanes<'_> {
         let plane = self.films.nodes.get(&node)?;
         plane.at(self.origin.0 + x as i64, self.origin.1 + y as i64)
     }
+
+    fn removal(&self, node: u32, x: usize, y: usize) -> Option<([f32; 3], f32)> {
+        let plane = self.films.nodes.get(&node)?;
+        plane.removal_at(self.origin.0 + x as i64, self.origin.1 + y as i64)
+    }
 }
 
 /// The camera RGB the passes read: a sampled picture, where it is in the photo's extent, and the geometry that
@@ -156,6 +174,8 @@ enum StepWork {
     Face(Box<FaceWork>),
     /// A Blur node (`docs/33` section 6): the oracle of `ym_color::blur` over the picture it reads and its mask.
     Blur(Box<BlurWork>),
+    /// An Object Removal node's fill and weights over its clusters (`removal_pass`).
+    Removal(Box<RemovalWork>),
 }
 
 /// A Blur node's work: what `ym_color::blur` runs and the chain that makes the node's mask `m` (its plan stopped at the node's
@@ -179,6 +199,36 @@ pub(crate) struct FilmRender {
     frame: Area,
     steps: Vec<FilmStepRun>,
     threads: usize,
+}
+
+/// The geometry that carries the Removal analyses (the photo frame at full resolution) to a render of the extent `frame`: the
+/// grid of the final image at that size. `None` for a photo with no analysis, or a render whose extent is not the photo's (a DNG's
+/// upright picture), which the removal does not touch.
+fn removal_geo(
+    job: &mut Job<'_>,
+    set: &RemovalSet,
+    frame: Area,
+) -> Result<Option<RenderGeo>, RenderError> {
+    if set.frame_px.0 == 0 || frame.is_empty() {
+        return Ok(None);
+    }
+    let plan = job.plan()?;
+    let geom = job.geometry()?;
+    let (fw, fh) = geom.output_size(plan.out_w, plan.out_h);
+    // The same shape as the final image, at whatever scale.
+    if (frame.w * fh).abs_diff(frame.h * fw) > 2 * fw.max(fh) {
+        tracing::warn!(
+            ?frame,
+            fw,
+            fh,
+            "the render's extent is not the photo's: the Removal node is left out"
+        );
+        return Ok(None);
+    }
+    let grid = geom
+        .grid((plan.out_w, plan.out_h), (frame.w, frame.h))
+        .sampler_grid();
+    Ok(RenderGeo::new(grid, set.frame_px, frame))
 }
 
 fn film_error(e: &impl std::fmt::Display) -> RenderError {
@@ -208,7 +258,7 @@ impl FilmRender {
     ///
     /// [`RenderError::Color`] when the film data is missing or damaged.
     pub(crate) fn build(
-        job: &Job<'_>,
+        job: &mut Job<'_>,
         chain: &ColorChain,
         frame: Area,
         target: OutputTarget,
@@ -225,6 +275,8 @@ impl FilmRender {
         let mut engine = None;
         let mut steps = Vec::new();
         let film_reads = chain.film_reads();
+        // The analyses of the Removal nodes and the geometry that carries them to this render, made once, when a node needs them.
+        let mut removals: Option<(RemovalSet, Option<RenderGeo>)> = None;
         for id in chain.film_nodes() {
             let (work, halo) = if let Some(node) = settings.nodes.film(id) {
                 // A bypassed node and one at Strength 0 pass their input through: nothing to make.
@@ -276,6 +328,30 @@ impl FilmRender {
                     StepWork::Blur(Box::new(BlurWork { params: blur, mask })),
                     reach,
                 )
+            } else if let Some(node) = settings.nodes.removal(id) {
+                // A node that does nothing has Strength 0 in the chain and is not here; one with no analysis yet, or none of whose
+                // pieces is in the frame, makes no weight: it is the input, with a key of 0.
+                if node.bypass {
+                    continue;
+                }
+                if removals.is_none() {
+                    let set = if job.is_export() {
+                        job.r.removals_export(job.src, job.cancel)?
+                    } else {
+                        job.r.removals_viewer(job.src)?
+                    };
+                    let geo = removal_geo(job, &set, frame)?;
+                    removals = Some((set, geo));
+                }
+                let Some((set, Some(geo))) = removals.as_ref() else {
+                    continue;
+                };
+                let weights_only = !chain.removal_needs_picture(id);
+                let Some(work) = RemovalWork::build(set, id, node, *geo, frame, weights_only)
+                else {
+                    continue;
+                };
+                (StepWork::Removal(Box::new(work)), 0)
             } else {
                 continue;
             };
@@ -324,6 +400,7 @@ impl FilmRender {
             .collect();
         Schedule::new(self.steps.iter().map(|s| match s.work {
             StepWork::Blur(_) => StepKind::Blur.declared(s.halo),
+            StepWork::Removal(_) => StepKind::Removal.declared(s.halo),
             StepWork::Film(_) | StepWork::Face(_) => StepKind::Film.declared(s.halo),
         }))
         .with_picture_deps(deps)
@@ -351,8 +428,17 @@ impl FilmRender {
             height: self.frame.h,
         };
         let mut steps = Vec::with_capacity(self.steps.len());
+        // The ids of the nodes the device runs: an Object Removal node is not one of them (the colour kernel refuses a live one, so the
+        // CPU makes the frame: `docs/37` section 15, OR-07b).
+        let on_device: Vec<u32> = self
+            .steps
+            .iter()
+            .filter(|s| !matches!(s.work, StepWork::Removal(_)))
+            .map(|s| s.id)
+            .collect();
         for s in &self.steps {
             let work = match &s.work {
+                StepWork::Removal(_) => continue,
                 StepWork::Film(film) => NodeWork::Film(Box::new(FilmWork {
                     plan: Arc::new(crate::film::device_plan(film, extent)),
                     scalars: crate::film::device_scalars(film.baked()),
@@ -373,7 +459,13 @@ impl FilmRender {
                 node: s.id,
                 prefix: Arc::clone(&s.prefix),
                 work,
-                reads: Some(s.reads.clone()),
+                reads: Some(
+                    s.reads
+                        .iter()
+                        .copied()
+                        .filter(|id| on_device.contains(id))
+                        .collect(),
+                ),
             });
         }
         Ok(FilmStack::new(self.frame, steps))
@@ -388,31 +480,46 @@ impl FilmRender {
     /// that joins the area makes a wider demand upstream, so the growth goes on to a fixed point (at most one round per
     /// region); the protection plane's reach is added at the end and widens no demand.
     pub(crate) fn widen(&self, need: Area) -> Area {
-        let has_face = self
+        let has_region = self
             .steps
             .iter()
-            .any(|s| matches!(s.work, StepWork::Face(_)));
-        if !has_face || need.is_empty() {
+            .any(|s| matches!(s.work, StepWork::Face(_) | StepWork::Removal(_)));
+        if !has_region || need.is_empty() {
             return need;
         }
         let schedule = self.schedule();
         let mut core = need;
         let mut joined: Vec<(usize, usize)> = Vec::new();
+        let mut joined_clusters: Vec<(usize, usize)> = Vec::new();
         loop {
             let made = schedule.infer(core, &self.frame).made;
             let mut grew = false;
             for (i, s) in self.steps.iter().enumerate() {
-                let StepWork::Face(face) = &s.work else {
-                    continue;
-                };
-                for ri in face.needed_in(&made[i]) {
-                    if joined.contains(&(i, ri)) {
-                        continue;
+                match &s.work {
+                    StepWork::Face(face) => {
+                        for ri in face.needed_in(&made[i]) {
+                            if joined.contains(&(i, ri)) {
+                                continue;
+                            }
+                            joined.push((i, ri));
+                            let next = union(core, face.region(ri));
+                            grew |= next != core;
+                            core = next;
+                        }
                     }
-                    joined.push((i, ri));
-                    let next = union(core, face.region(ri));
-                    grew |= next != core;
-                    core = next;
+                    // A cluster of removal pieces is made whole from what it reads: the render holds that area.
+                    StepWork::Removal(work) => {
+                        for ci in work.needed_in(&made[i]) {
+                            if joined_clusters.contains(&(i, ci)) {
+                                continue;
+                            }
+                            joined_clusters.push((i, ci));
+                            let next = union(core, work.read(ci));
+                            grew |= next != core;
+                            core = next;
+                        }
+                    }
+                    StepWork::Film(_) | StepWork::Blur(_) => {}
                 }
             }
             if !grew {
@@ -423,7 +530,7 @@ impl FilmRender {
             .iter()
             .fold(core, |out, &(i, ri)| match &self.steps[i].work {
                 StepWork::Face(face) => union(out, face.region_with_protect(ri)),
-                StepWork::Film(_) | StepWork::Blur(_) => out,
+                StepWork::Film(_) | StepWork::Blur(_) | StepWork::Removal(_) => out,
             })
     }
 
@@ -475,13 +582,38 @@ impl FilmRender {
                     rasters,
                     &done,
                 )?;
-                done.nodes.insert(step.id, FilmPlane { parts });
+                done.nodes.insert(
+                    step.id,
+                    FilmPlane {
+                        parts,
+                        removal: Vec::new(),
+                    },
+                );
                 continue;
             }
             if let StepWork::Blur(work) = &step.work {
                 let plane =
                     self.blur_plane(job, step, work, (made[i], read[i]), cover, rasters, &done)?;
                 done.nodes.insert(step.id, plane);
+                continue;
+            }
+            if let StepWork::Removal(work) = &step.work {
+                let removal = self.removal_parts(
+                    job,
+                    step,
+                    work,
+                    (made[i], demanded[i]),
+                    cover,
+                    rasters,
+                    &done,
+                )?;
+                done.nodes.insert(
+                    step.id,
+                    FilmPlane {
+                        parts: Vec::new(),
+                        removal,
+                    },
+                );
                 continue;
             }
             let StepWork::Film(film) = &step.work else {
@@ -684,6 +816,51 @@ impl FilmRender {
             }
         }
         Ok(FilmPlane::of_film(made, data))
+    }
+
+    /// The clusters of an Object Removal node's pieces that meet `made`: for each, the prefix chain over what it reads (the node's
+    /// input), then the fill and the weight ([`RemovalWork::part`]). A cluster an earlier tile of the same render made is not made
+    /// again, so a tile equals the whole frame.
+    #[allow(clippy::too_many_arguments)]
+    fn removal_parts(
+        &self,
+        job: &mut Job<'_>,
+        step: &FilmStepRun,
+        work: &RemovalWork,
+        (made, demanded): (Area, Area),
+        cover: &Cover<'_>,
+        rasters: Option<(&CpuPlanes, Area)>,
+        done: &FilmPlanes,
+    ) -> Result<Vec<Arc<RemovalPart>>, RenderError> {
+        let mut parts = Vec::new();
+        for ci in work.clusters_in(&made) {
+            if let Some(kept) = work.kept(ci) {
+                parts.push(kept);
+                continue;
+            }
+            job.check()?;
+            let a = work.read(ci);
+            if work.weights_only() {
+                parts.push(work.part(ci, None)?);
+                continue;
+            }
+            if !cover.area.contains(&a) {
+                // `FilmRender::widen` holds whole every cluster the demand meets; this one is met by the margin of the area alone.
+                if a.intersect(&demanded).is_empty() {
+                    tracing::debug!(?a, "a removal cluster outside what the render demands is not made");
+                } else {
+                    tracing::warn!(
+                        ?a,
+                        ?demanded,
+                        "a removal cluster is cut by the picture the node reads; it is left as it was"
+                    );
+                }
+                continue;
+            }
+            let logc4 = self.chain_over(job, &step.prefix, a, cover, rasters, done)?;
+            parts.push(work.part(ci, Some(&logc4))?);
+        }
+        Ok(parts)
     }
 
     /// The pictures of a Face Refinement node's regions that meet `made`: for each, the prefix chain over the region (the

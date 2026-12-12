@@ -125,6 +125,13 @@ pub trait RasterPlanes: Sync {
     fn film(&self, _node: u32, _x: usize, _y: usize) -> Option<[f32; 3]> {
         None
     }
+
+    /// The fill `F` (LogC4 / AWG4) and the weight `w` of an Object Removal node at pixel `(x, y)` of the window (`docs/37` section 7):
+    /// the render makes them before the colour pass, as it makes a Film node's picture. `None` where the node has no weight (outside
+    /// every `H_d`, or no analysis yet): the node then passes its input through and its key output is 0.
+    fn removal(&self, _node: u32, _x: usize, _y: usize) -> Option<([f32; 3], f32)> {
+        None
+    }
 }
 
 /// Where a pixel is in the render's raster planes.

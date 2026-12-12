@@ -680,7 +680,11 @@ impl ColorChain {
                 (key_blend(v_in, LogC4(made), kappa).0, key_out, made)
             } else if let Some(film) = self.films.get(&step.node) {
                 let need_mask = node.masks().blends(key.is_some()) || step.key_out.is_some();
-                Self::run_film(*film, node, v_in, linear, (key, need_mask), at, step.node)
+                if film.removal {
+                    Self::run_removal(*film, node, v_in, linear, (key, need_mask), at, step.node)
+                } else {
+                    Self::run_film(*film, node, v_in, linear, (key, need_mask), at, step.node)
+                }
             } else {
                 let made = node.apply(v_in, linear, stages).0;
                 // The mask: needed for the blend, and for the key output (also of a node that is skipped).
@@ -927,6 +931,38 @@ impl ColorChain {
         )
     }
 
+    /// An Object Removal node on one pixel (`docs/37` sections 4 and 7): `out = in + m (F - in)` with `m = w k`, `F` and `w` what the
+    /// render made for the node at this pixel ([`RasterPlanes::removal`]) and `k` the node's mask (its key input, or 1). The two exact
+    /// cases are [`crate::removal::blend`]'s: **no weight is the input's bits, a weight of 1 with `k` 1 is `F`**. Returns the picture,
+    /// `m` (the key output, 0 where there is no weight or the node does nothing) and `F`.
+    fn run_removal(
+        film: FilmStep,
+        node: &PreparedNode,
+        v_in: LogC4,
+        linear: Option<Vec3>,
+        (key, need_mask): (Option<f64>, bool),
+        at: PixelAt<'_>,
+        id: u32,
+    ) -> ([f64; 3], f64, [f64; 3]) {
+        if film.bypass || film.strength <= 0.0 {
+            return (v_in.0, 0.0, v_in.0);
+        }
+        let planes = at
+            .and_then(|spot| spot.raster)
+            .and_then(|r| r.planes.removal(id, r.x, r.y));
+        let Some((fill, w)) = planes else {
+            return (v_in.0, 0.0, v_in.0);
+        };
+        let k = if need_mask {
+            node.mask(key, v_in, linear, at)
+        } else {
+            1.0
+        };
+        let m = (f64::from(w) * k * film.strength).clamp(0.0, 1.0);
+        let fill = fill.map(f64::from);
+        (crate::removal::blend(v_in.0, fill, m), m, fill)
+    }
+
     /// The scheduler's schedule of this chain (`crate::schedule`): the footprints of the plan's steps and of their mask
     /// rows, in the plan's order, at a render with `u_px` output pixels along the photo's long edge. `film_reach_px`
     /// gives a Film node's reach (its halo); `None` for a node that does nothing (bypassed, Strength 0, or not built),
@@ -956,6 +992,7 @@ impl ColorChain {
                 .then(|| film_reach_px(step.node))
                 .flatten();
             let is_blur = self.films.get(&step.node).is_some_and(|f| f.blur);
+            let is_removal = self.films.get(&step.node).is_some_and(|f| f.removal);
             picture_of.push(film.map(|_| {
                 pictures += 1;
                 pictures - 1
@@ -969,6 +1006,7 @@ impl ColorChain {
                 }
                 .declared(0),
                 (None, Some(reach)) if is_blur => StepKind::Blur.declared(reach),
+                (None, Some(reach)) if is_removal => StepKind::Removal.declared(reach),
                 (None, Some(reach)) => StepKind::Film.declared(reach),
                 (None, None) if self.relights.contains_key(&step.node) => {
                     StepKind::Relight.declared(raster_reach)
@@ -1033,9 +1071,23 @@ impl ColorChain {
         self.steps
             .iter()
             .filter(|(s, _)| self.films.contains_key(&s.node))
-            .filter(|(s, _)| s.picture_out.is_some() || s.graded_out.is_some())
+            .filter(|(s, _)| {
+                s.picture_out.is_some()
+                    || s.graded_out.is_some()
+                    // An Object Removal node run for its key alone (Show mask) still needs its weights.
+                    || (s.key_out.is_some() && self.films.get(&s.node).is_some_and(|f| f.removal))
+            })
             .map(|(s, _)| s.node)
             .collect()
+    }
+
+    /// Whether the plan uses the picture of the Object Removal node `id` (its input and its fill), not only its key (Show mask reads
+    /// the weights alone, which the render makes without the node's input).
+    #[must_use]
+    pub fn removal_needs_picture(&self, id: u32) -> bool {
+        self.steps
+            .iter()
+            .any(|(s, _)| s.node == id && (s.picture_out.is_some() || s.graded_out.is_some()))
     }
 
     /// Whether the plan runs a Film node that does something (not bypassed, Strength above 0; `docs/24`). The render makes the node's picture before the colour pass
@@ -1043,6 +1095,15 @@ impl ColorChain {
     #[must_use]
     pub fn has_films(&self) -> bool {
         self.films.values().any(|f| !f.bypass && f.strength > 0.0)
+    }
+
+    /// Whether the plan runs an Object Removal node that does something (`docs/37` section 7): a film-like step whose fill and weights
+    /// the render makes before the colour pass. The device refuses such a plan until OR-13.
+    #[must_use]
+    pub fn has_removal(&self) -> bool {
+        self.films
+            .values()
+            .any(|f| f.removal && !f.bypass && f.strength > 0.0)
     }
 
     /// Whether the plan runs a Blur node that does something (`docs/33` section 6): a film-like step whose picture the render

@@ -1162,60 +1162,78 @@ impl HealContext<'_> {
         }
         let piece = self.hole.pieces.get(k).ok_or(HealError::NoSuchPiece(k))?;
         let cells = self.footprint_cells(k);
-        let foot = bbox_of(&cells);
-        let halo = piece.band_px.ceil() as usize + THIN_DIFFUSION_RADIUS_PX as usize + 3;
-        let win = foot
-            .grown(
-                halo,
-                &Area::whole(self.hole.frame.width, self.hole.frame.height),
-            )
-            .intersect(&picture.window);
-        let mut px = vec![[0.0f64; 3]; win.w * win.h];
-        let mut unknown = vec![false; win.w * win.h];
-        for y in win.y..win.y1() {
-            for x in win.x..win.x1() {
-                let i = (y - win.y) as usize * win.w + (x - win.x) as usize;
-                px[i] = picture.at(x, y).unwrap_or([0.0; 3]);
-                unknown[i] = self.hole.mask.in_filled(x, y);
-            }
+        Ok(thin_fill_over(
+            picture,
+            Area::whole(self.hole.frame.width, self.hole.frame.height),
+            &cells,
+            &|x, y| self.hole.mask.in_filled(x, y),
+            piece.band_px,
+            offset,
+        ))
+    }
+}
+
+/// [`HealContext::thin_fill`] without a hole: the diffusion fill of the pixels `cells` (the piece's `H_d`, in reading order)
+/// over `picture`, with `unknown` saying which pixels are not known (every filled area of the removal), `band_px` the piece's band
+/// (the margin of the window) and `frame` the photo's extent. This is what the render calls at apply time with the pieces it holds
+/// (`ym_color::removal::PieceAnalysis` has no [`Hole`]).
+#[must_use]
+pub fn thin_fill_over(
+    picture: &Picture<'_>,
+    frame: Area,
+    cells: &[(i64, i64)],
+    unknown_at: &dyn Fn(i64, i64) -> bool,
+    band_px: f64,
+    offset: [i16; 2],
+) -> ThinFill {
+    let foot = bbox_of(cells);
+    let halo = band_px.ceil() as usize + THIN_DIFFUSION_RADIUS_PX as usize + 3;
+    let win = foot.grown(halo, &frame).intersect(&picture.window);
+    let mut px = vec![[0.0f64; 3]; win.w * win.h];
+    let mut unknown = vec![false; win.w * win.h];
+    for y in win.y..win.y1() {
+        for x in win.x..win.x1() {
+            let i = (y - win.y) as usize * win.w + (x - win.x) as usize;
+            px[i] = picture.at(x, y).unwrap_or([0.0; 3]);
+            unknown[i] = unknown_at(x, y);
         }
-        telea::telea_fill(win.w, win.h, &mut px, &unknown, THIN_DIFFUSION_RADIUS_PX);
-        let (dx, dy) = (i64::from(offset[0]), i64::from(offset[1]));
-        let high = |x: i64, y: i64| -> [f64; 3] {
-            let Some(c) = picture.at(x, y) else {
-                return [0.0; 3];
-            };
-            let mut m = [0.0; 3];
-            for yy in -HP_RADIUS..=HP_RADIUS {
-                for xx in -HP_RADIUS..=HP_RADIUS {
-                    let w = &picture.window;
-                    let v = picture
-                        .at(
-                            (x + xx).clamp(w.x, w.x1() - 1),
-                            (y + yy).clamp(w.y, w.y1() - 1),
-                        )
-                        .unwrap_or(c);
-                    for ch in 0..3 {
-                        m[ch] += v[ch];
-                    }
+    }
+    telea::telea_fill(win.w, win.h, &mut px, &unknown, THIN_DIFFUSION_RADIUS_PX);
+    let (dx, dy) = (i64::from(offset[0]), i64::from(offset[1]));
+    let high = |x: i64, y: i64| -> [f64; 3] {
+        let Some(c) = picture.at(x, y) else {
+            return [0.0; 3];
+        };
+        let mut m = [0.0; 3];
+        for yy in -HP_RADIUS..=HP_RADIUS {
+            for xx in -HP_RADIUS..=HP_RADIUS {
+                let w = &picture.window;
+                let v = picture
+                    .at(
+                        (x + xx).clamp(w.x, w.x1() - 1),
+                        (y + yy).clamp(w.y, w.y1() - 1),
+                    )
+                    .unwrap_or(c);
+                for ch in 0..3 {
+                    m[ch] += v[ch];
                 }
             }
-            let n = ((2 * HP_RADIUS + 1) * (2 * HP_RADIUS + 1)) as f64;
-            [c[0] - m[0] / n, c[1] - m[1] / n, c[2] - m[2] / n]
-        };
-        for &(x, y) in &cells {
-            if !win.contains(&Area { x, y, w: 1, h: 1 }) {
-                continue;
-            }
-            let i = (y - win.y) as usize * win.w + (x - win.x) as usize;
-            let h = high(x + dx, y + dy);
-            for ch in 0..3 {
-                px[i][ch] += h[ch];
-            }
         }
-        Ok(ThinFill {
-            window: win,
-            rgb: px,
-        })
+        let n = ((2 * HP_RADIUS + 1) * (2 * HP_RADIUS + 1)) as f64;
+        [c[0] - m[0] / n, c[1] - m[1] / n, c[2] - m[2] / n]
+    };
+    for &(x, y) in cells {
+        if !win.contains(&Area { x, y, w: 1, h: 1 }) {
+            continue;
+        }
+        let i = (y - win.y) as usize * win.w + (x - win.x) as usize;
+        let h = high(x + dx, y + dy);
+        for ch in 0..3 {
+            px[i][ch] += h[ch];
+        }
+    }
+    ThinFill {
+        window: win,
+        rgb: px,
     }
 }

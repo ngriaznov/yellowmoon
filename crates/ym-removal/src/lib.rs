@@ -13,5 +13,5 @@ pub mod heal;
 pub mod holes;
 
 /// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a
-/// constant of [`holes`] (or of the search and Fill, in their tasks) makes the fields again. OR-05 sets it to 1.
-pub const REMOVAL_RULES_VERSION: u32 = 1;
+/// constant of [`holes`] (or of the search and Fill, in their tasks) makes the fields again. OR-05 set it to 1; OR-07b moved it to 2 (the band of a piece thinner than 3 px is widened to 1.5 px).
+pub const REMOVAL_RULES_VERSION: u32 = 2;
