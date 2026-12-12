@@ -456,6 +456,39 @@ fn an_export_makes_its_own_analyses_and_keeps_none() {
     assert_eq!(r.removal_export_analyses(d.id), before);
 }
 
+/// An export analyses once (OR-07c): the check before the render holds its analyses and the render's own call takes them. They are held
+/// only while the export lives, and the viewer's worker is never used or woken.
+#[test]
+fn an_export_holds_its_analyses_for_its_render_and_frees_them_when_it_ends() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+    let held = r
+        .hold_export_removals(&src, &CancelToken::new())
+        .expect("the preflight");
+    assert_eq!(r.removal_export_analyses(d.id), 2);
+    // The render's own call takes the held set: the same analyses, none made.
+    let again = r.removals_export(&src, &CancelToken::new()).expect("render");
+    assert_eq!(r.removal_export_analyses(d.id), 2, "the render analysed again");
+    assert!(ready(&again, 2, 1) && ready(&again, 2, 2));
+    // Other settings are another export: they are made.
+    let other = d.source().with_settings(one(vec![spot(1, 0.6, 0.5)]));
+    let _ = r.removals_export(&other, &CancelToken::new()).expect("other");
+    assert_eq!(r.removal_export_analyses(d.id), 3);
+    assert_eq!(
+        (r.removal_analyses(d.id), r.removal_workers(d.id)),
+        (0, 0),
+        "an export used or woke the viewer's worker"
+    );
+    // Nothing is kept once the export ends.
+    drop(held);
+    let _ = r.removals_export(&src, &CancelToken::new()).expect("after");
+    assert_eq!(r.removal_export_analyses(d.id), 5, "the analyses outlived the export");
+}
+
 /// An export that is cancelled says so.
 #[test]
 fn a_cancelled_export_is_cancelled() {

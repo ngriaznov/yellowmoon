@@ -645,7 +645,7 @@ fn export_file(
 }
 
 /// `export_photo` with a Heal removal: a file is written, it has the speck healed (not the plain photo's bytes), it is the same bytes on 1
-/// and 4 threads, and the export made its own analyses (two: the check before the render and the render's, `docs/37` section 15). A
+/// and 4 threads, and the export made its own analysis once (the check before the render makes it and the render takes it, `docs/37` section 15, OR-07c). A
 /// removal that can't be made (a Fill, not built yet) refuses the export with its sentence and writes nothing.
 #[test]
 fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
@@ -660,8 +660,8 @@ fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
     let a = export_file(&d, r1.clone(), &src.settings, &dir.path().join("a")).expect("the export");
     assert_eq!(
         r1.removal_export_analyses(d.id) - before,
-        2,
-        "the check before the render and the render's own"
+        1,
+        "an export analyses once: the check before the render makes it and the render takes it (OR-07c)"
     );
     let b = export_file(&d, r4, &src.settings, &dir.path().join("b")).expect("the export");
     assert_eq!(a, b, "the file on 1 and on 4 threads");
