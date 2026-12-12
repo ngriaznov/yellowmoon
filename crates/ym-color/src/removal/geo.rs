@@ -20,7 +20,10 @@
 //! edge: a source that is cropped away is not read); the key `k` is applied once, by the chain, to the composed weight; two pieces
 //! that overlap compose in the order given, and are carried back as one `(F, W)` pair.
 
-use super::{Picture, PieceAnalysis, Render, Window, reduce, render_piece};
+use super::{
+    Base, CELL_BAND, CELL_HOLE, OffsetField, Picture, PieceAnalysis, RemovalMask, Render, Window,
+    reduce, render_piece,
+};
 
 /// The map between the render's pixels and the analysis's: both place a pixel's centre at its integer coordinates.
 pub trait Geometry: Sync {
@@ -91,6 +94,158 @@ pub fn render_bounds(window: Window, geo: &dyn Geometry) -> Window {
         (bx - ax + 1).max(1) as usize,
         (by - ay + 1).max(1) as usize,
     )
+}
+
+/// How far a reduced render's hole is widened, in analysis pixels, for `r` analysis pixels per render pixel (`docs/37` section 15,
+/// OR-07c): the reach of the reduction that made the render's picture. A render pixel is the mean of an `r` by `r` block of the
+/// photo, so every block that touches `H` holds some of the mark (up to `r` from `H`), and the analysis picture reads that blur
+/// bilinearly (up to `r` more from the middle of the block, half a block on, so `1.5 r`); one pixel more covers the resampling.
+#[must_use]
+pub fn reduction_reach_px(r: f64) -> i64 {
+    if r > 1.0 + 1e-9 {
+        (1.5 * r).ceil() as i64 + 1
+    } else {
+        0
+    }
+}
+
+/// `piece` with its hole widened by `reach_px` analysis pixels (the reach of a reduced render's filter, [`reduction_reach_px`]), so that
+/// a render pixel that holds any of the mark is inside the hole, not in the ramp.
+///
+/// The widened `H` is the pixels within `reach_px` of `H`; the band beyond it is `band_px` wide, so the ramp lies outside as before.
+/// The base is the piece's own: a Heal's and a Fill's offsets repeat the nearest pixel's, a Fill's content is the same grid (sampled
+/// with its edge repeating). The rim samples and the tone grid are made again for the new outline. Clipped to `frame`.
+///
+/// The reach is cut down one pixel at a time until no source of the widened hole falls inside it, in `frame`'s outside or in a place
+/// `excluded` names; `None` when no reach above 0 is allowed (the piece is then run as it is).
+#[must_use]
+pub fn widen_piece(
+    piece: &PieceAnalysis,
+    reach_px: i64,
+    band_px: f64,
+    frame: Window,
+    band_radius_px: f64,
+    excluded: &dyn Fn(i64, i64) -> bool,
+) -> Option<PieceAnalysis> {
+    (1..=reach_px)
+        .rev()
+        .find_map(|reach| try_widen(piece, reach, band_px, frame, band_radius_px, excluded))
+}
+
+fn try_widen(
+    piece: &PieceAnalysis,
+    reach: i64,
+    band_px: f64,
+    frame: Window,
+    band_radius_px: f64,
+    excluded: &dyn Fn(i64, i64) -> bool,
+) -> Option<PieceAnalysis> {
+    let band = band_px.max(0.0).ceil();
+    let g = reach + band as i64 + 1;
+    let old = piece.mask.window;
+    // The distance to the original `H`, over the box grown by what the widened mask can reach.
+    let (x0, y0) = ((old.x - g).max(frame.x), (old.y - g).max(frame.y));
+    let (x1, y1) = (
+        (old.x1() + g).min(frame.x1()),
+        (old.y1() + g).min(frame.y1()),
+    );
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let big = Window::new(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
+    let holes =
+        RemovalMask::from_fn(big, |x, y| u8::from(piece.mask.in_hole(x, y)) * CELL_HOLE).ok()?;
+    let reach_f = reach as f64;
+    let cell_at = |x: i64, y: i64| -> u8 {
+        let d = holes
+            .window
+            .index(x, y)
+            .map_or(f64::INFINITY, |i| f64::from(holes.dist[i]));
+        if d <= reach_f {
+            CELL_HOLE
+        } else if d <= reach_f + band {
+            CELL_BAND
+        } else {
+            0
+        }
+    };
+    // The box of what is set.
+    let (mut bx0, mut by0, mut bx1, mut by1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for y in big.y..big.y1() {
+        for x in big.x..big.x1() {
+            if cell_at(x, y) != 0 {
+                bx0 = bx0.min(x);
+                by0 = by0.min(y);
+                bx1 = bx1.max(x + 1);
+                by1 = by1.max(y + 1);
+            }
+        }
+    }
+    if bx1 <= bx0 {
+        return None;
+    }
+    let window = Window::new(bx0, by0, (bx1 - bx0) as usize, (by1 - by0) as usize);
+    let mask = RemovalMask::from_fn(window, cell_at).ok()?;
+    // A pixel of the old `H_d` keeps its offset; a new one takes the offset of the nearest pixel of the old `H_d` (the first found, in
+    // growing squares, the closest of a square by distance and then reading order).
+    let reach_box = reach + band as i64 + 1;
+    let nearest = |o: &OffsetField, x: i64, y: i64| {
+        if piece.mask.in_filled(x, y) {
+            return o.get(x, y);
+        }
+        for d in 1..=reach_box {
+            let mut best: Option<(i64, i64, i64)> = None;
+            for yy in y - d..=y + d {
+                let edge = yy == y - d || yy == y + d;
+                let step = if edge { 1 } else { 2 * d };
+                let mut xx = x - d;
+                while xx <= x + d {
+                    if piece.mask.in_filled(xx, yy) {
+                        let q = (xx - x).pow(2) + (yy - y).pow(2);
+                        if best.is_none_or(|b| q < b.0) {
+                            best = Some((q, xx, yy));
+                        }
+                    }
+                    xx += step;
+                }
+            }
+            if let Some((_, xx, yy)) = best {
+                return o.get(xx, yy);
+            }
+        }
+        [0, 0]
+    };
+    let extend = |o: &OffsetField| OffsetField::from_fn(window, |x, y| nearest(o, x, y));
+    let base = match &piece.base {
+        Base::Heal { offsets } => Base::Heal {
+            offsets: extend(offsets),
+        },
+        Base::Diffuse { offsets } => Base::Diffuse {
+            offsets: extend(offsets),
+        },
+        Base::Fill { content, offsets } => Base::Fill {
+            content: content.clone(),
+            offsets: offsets.as_ref().map(extend),
+        },
+    };
+    if let Some(offsets) = match &base {
+        Base::Heal { offsets } | Base::Diffuse { offsets } => Some(offsets),
+        Base::Fill { offsets, .. } => offsets.as_ref(),
+    } {
+        for y in window.y..window.y1() {
+            for x in window.x..window.x1() {
+                if !mask.in_filled(x, y) {
+                    continue;
+                }
+                let o = offsets.get(x, y);
+                let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
+                if !frame.contains(sx, sy) || mask.in_filled(sx, sy) || excluded(sx, sy) {
+                    return None;
+                }
+            }
+        }
+    }
+    PieceAnalysis::build(mask, base, frame, band_radius_px, excluded).ok()
 }
 
 /// One piece of a cluster with what its removal gives the maths.
@@ -301,6 +456,45 @@ mod tests {
             assert!(rx >= bounds.x as f64 && rx <= bounds.x1() as f64, "{rx}");
             assert!(ry >= bounds.y as f64 && ry <= bounds.y1() as f64, "{ry}");
         }
+    }
+
+    #[test]
+    fn a_widened_piece_grows_its_hole_by_the_reach_keeps_its_offsets_and_never_copies_from_itself()
+    {
+        use crate::removal::double::heal_constant_piece;
+        let frame = Window::new(0, 0, 400, 400);
+        let piece =
+            heal_constant_piece(frame, [100.0, 100.0], 3.0, 3.0, [30, 0], 3.0).expect("piece");
+        let none = |_: i64, _: i64| false;
+        let wide = widen_piece(&piece, 4, 3.0, frame, 3.0, &none).expect("widened");
+        // `H` reaches 4 more, the band 3 beyond it.
+        assert!(wide.mask.in_hole(107, 100) && !wide.mask.in_hole(108, 100));
+        assert!(wide.mask.in_filled(110, 100) && !wide.mask.in_filled(111, 100));
+        for y in wide.mask.window.y..wide.mask.window.y1() {
+            for x in wide.mask.window.x..wide.mask.window.x1() {
+                if wide.mask.in_filled(x, y) {
+                    assert_eq!(wide.offsets().expect("offsets").get(x, y), [30, 0]);
+                }
+            }
+        }
+        // A reach whose hole would meet its own source is cut until it does not: the source is 30 pixels away.
+        let cut = widen_piece(&piece, 40, 3.0, frame, 3.0, &none).expect("cut");
+        let o = cut.offsets().expect("offsets");
+        for y in cut.mask.window.y..cut.mask.window.y1() {
+            for x in cut.mask.window.x..cut.mask.window.x1() {
+                if cut.mask.in_filled(x, y) {
+                    let s = (x + i64::from(o.get(x, y)[0]), y + i64::from(o.get(x, y)[1]));
+                    assert!(!cut.mask.in_filled(s.0, s.1), "{x},{y} copies from {s:?}");
+                }
+            }
+        }
+        assert!(cut.mask.window.w < 60, "{:?}", cut.mask.window);
+        // At a render that is not reduced there is no reach.
+        assert_eq!(reduction_reach_px(1.0), 0);
+        assert_eq!(reduction_reach_px(2.0), 4);
+        assert_eq!(reduction_reach_px(4.0), 7);
+        // Where every source is forbidden nothing can be widened.
+        assert!(widen_piece(&piece, 4, 3.0, frame, 3.0, &|_, _| true).is_none());
     }
 
     #[test]
