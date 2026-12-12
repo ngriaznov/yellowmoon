@@ -459,6 +459,45 @@ mod tests {
     }
 
     #[test]
+    fn a_widened_piece_grows_its_hole_by_the_reach_keeps_its_offsets_and_never_copies_from_itself()
+    {
+        use crate::removal::double::heal_constant_piece;
+        let frame = Window::new(0, 0, 400, 400);
+        let piece =
+            heal_constant_piece(frame, [100.0, 100.0], 3.0, 3.0, [30, 0], 3.0).expect("piece");
+        let none = |_: i64, _: i64| false;
+        let wide = widen_piece(&piece, 4, 3.0, frame, 3.0, &none).expect("widened");
+        // `H` reaches 4 more, the band 3 beyond it.
+        assert!(wide.mask.in_hole(107, 100) && !wide.mask.in_hole(108, 100));
+        assert!(wide.mask.in_filled(110, 100) && !wide.mask.in_filled(111, 100));
+        for y in wide.mask.window.y..wide.mask.window.y1() {
+            for x in wide.mask.window.x..wide.mask.window.x1() {
+                if wide.mask.in_filled(x, y) {
+                    assert_eq!(wide.offsets().expect("offsets").get(x, y), [30, 0]);
+                }
+            }
+        }
+        // A reach whose hole would meet its own source is cut until it does not: the source is 30 pixels away.
+        let cut = widen_piece(&piece, 40, 3.0, frame, 3.0, &none).expect("cut");
+        let o = cut.offsets().expect("offsets");
+        for y in cut.mask.window.y..cut.mask.window.y1() {
+            for x in cut.mask.window.x..cut.mask.window.x1() {
+                if cut.mask.in_filled(x, y) {
+                    let s = (x + i64::from(o.get(x, y)[0]), y + i64::from(o.get(x, y)[1]));
+                    assert!(!cut.mask.in_filled(s.0, s.1), "{x},{y} copies from {s:?}");
+                }
+            }
+        }
+        assert!(cut.mask.window.w < 60, "{:?}", cut.mask.window);
+        // At a render that is not reduced there is no reach.
+        assert_eq!(reduction_reach_px(1.0), 0);
+        assert_eq!(reduction_reach_px(2.0), 4);
+        assert_eq!(reduction_reach_px(4.0), 7);
+        // Where every source is forbidden nothing can be widened.
+        assert!(widen_piece(&piece, 4, 3.0, frame, 3.0, &|_, _| true).is_none());
+    }
+
+    #[test]
     fn a_place_within_a_millionth_of_a_whole_pixel_is_that_pixel() {
         assert_eq!(snap(3.000_000_4), 3.0);
         assert_eq!(snap(2.999_999_7), 3.0);
