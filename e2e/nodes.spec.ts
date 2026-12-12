@@ -413,9 +413,13 @@ test.describe("the toolbar and the photo switcher", () => {
     await expect(menu.getByRole("menuitem").nth(5)).toContainText("Relight");
     await expect(menu.getByRole("menuitem").nth(5)).toContainText("Directional, point, spot or fill light.");
     await expect(menu.getByRole("menuitem").nth(5)).not.toHaveAttribute("aria-disabled", "true");
-    // Reference Grade follows Relight (AG-10): listed, and off on the mock's default, where Auto uses no program (`docs/35` §2.5).
-    await expect(menu.getByRole("menuitem").nth(6)).toContainText("Reference Grade");
-    await expect(menu.getByRole("menuitem").nth(6)).toHaveAttribute("aria-disabled", "true");
+    // Object Removal follows Relight (OR-16): "Remove dust, marks and objects."
+    await expect(menu.getByRole("menuitem").nth(6)).toContainText("Object Removal");
+    await expect(menu.getByRole("menuitem").nth(6)).toContainText("Remove dust, marks and objects.");
+    await expect(menu.getByRole("menuitem").nth(6)).not.toHaveAttribute("aria-disabled", "true");
+    // Reference Grade follows Object Removal (AG-10): listed, and off on the mock's default, where Auto uses no program (`docs/35` §2.5).
+    await expect(menu.getByRole("menuitem").nth(7)).toContainText("Reference Grade");
+    await expect(menu.getByRole("menuitem").nth(7)).toHaveAttribute("aria-disabled", "true");
     for (const [name, line] of [
       ["Parallel", "Grade branches side by side."],
       ["Layer", "Blend one branch over another."],

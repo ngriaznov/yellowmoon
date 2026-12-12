@@ -287,7 +287,7 @@ export type FilmPatch = Pick<NodePatch, "pos" | "name" | "bypass" | "film" | "pr
  */
 export function patchOf(node: typeof INPUT_ID, partial: InputPatch): SettingsPatch;
 export function patchOf(node: typeof OUTPUT_ID, partial: OutputPatch): SettingsPatch;
-export function patchOf(node: number, partial: CorrectorPatch | FilmPatch | FaceRefinementPatch | ColorUniformPatch | BlurPatch | MixerPatch): SettingsPatch;
+export function patchOf(node: number, partial: CorrectorPatch | FilmPatch | FaceRefinementPatch | ColorUniformPatch | BlurPatch | MixerPatch | RemovalNodePatch): SettingsPatch;
 export function patchOf(node: NodeId, partial: NodePatch): SettingsPatch {
   return { nodes: { [String(node)]: partial } };
 }

@@ -27,6 +27,8 @@ import {
   newFaceRefinement,
   newColorUniform,
   newRelight,
+  newRemoval,
+  REMOVAL_NAME,
   RELIGHT_NAME,
   newFilm,
   defaultFaceSettings,
@@ -450,6 +452,11 @@ export function addRelightNode(id: number, pos: NodePos, name = RELIGHT_NAME): R
   return { [String(id)]: nodeAsPatch(newRelight(id, clampPos(pos), name)) };
 }
 
+/** A new Object Removal node (`docs/37` §6.1): no removals, as a patch that adds it whole. */
+export function addRemovalNode(id: number, pos: NodePos, name = REMOVAL_NAME): Record<string, NodePatch> {
+  return { [String(id)]: nodeAsPatch(newRemoval(id, clampPos(pos), name)) };
+}
+
 /** A new Blur node (`docs/33` section 2.5): Soft at Radius 20, Respect mask edges on, no masks, as a patch that adds it whole. */
 export function addBlurNode(id: number, pos: NodePos, name = BLUR_NAME): Record<string, NodePatch> {
   return { [String(id)]: nodeAsPatch(newBlur(id, clampPos(pos), name)) };
@@ -469,14 +476,15 @@ export function addFilmNode(id: number, pos: NodePos, name = FILM_DEFAULT_NAME):
  * **Add after the selected node** (`docs/23` section 7.2): the new node goes into the selected node's outgoing picture link. With S
  * selected and a link S → T the result is S → N → T; with several such links N goes into the one that leads to the Output, else the first;
  * with none N is linked after S alone. With the Input selected N goes after Main (Main stays first); with the Output selected, into the
- * Output's incoming link. N's `pos` is the node's plus one unit to the right, the nodes downstream of N move one unit right (as far as
+ * Output's incoming link. **An Object Removal node goes right after Main whatever is selected** (`docs/37` §5). N's `pos` is the node's plus one unit to the right, the nodes downstream of N move one unit right (as far as
  * it takes to leave N its unit: none where a gap is), and N is selected. Refused at 64 nodes.
  */
-export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" | "relight" | "agent_grade" } = {}): GraphOutcome {
+export function insertAfter(settings: DevelopSettings, selected: NodeId, options: { usedMax?: number; name?: string; kind?: "corrector" | "film" | "face_refinement" | "color_uniform" | "blur" | "relight" | "removal" | "agent_grade" } = {}): GraphOutcome {
   if (numberedOf(settings).length >= nodeLimit(settings)) return refuse(tooManyText(settings));
   const links = settings.nodes.links;
   const first = firstNode(settings);
-  let after: NodeId = selected === INPUT_ID ? first : selected;
+  // An Object Removal node goes right after Main whatever is selected: it removes from the picture it receives, and the analysis reads the Input's (`docs/37` §5).
+  let after: NodeId = selected === INPUT_ID || options.kind === "removal" ? first : selected;
   let into: NodeLink | undefined;
   if (after === OUTPUT_ID) {
     into = linkInto(links, picture(OUTPUT_ID));
@@ -497,6 +505,8 @@ export function insertAfter(settings: DevelopSettings, selected: NodeId, options
           ? addColorUniformNode(id, slot.pos, options.name)
           : options.kind === "relight"
             ? addRelightNode(id, slot.pos, options.name)
+            : options.kind === "removal"
+            ? addRemovalNode(id, slot.pos, options.name)
             : options.kind === "blur"
             ? addBlurNode(id, slot.pos, options.name)
             : options.kind === "agent_grade"
@@ -582,6 +592,10 @@ export function resetNode(settings: DevelopSettings, id: NodeId, defaults: { loo
     // The light, the trims (Exposure at +1.0 EV for this kind) and the grade go back; the masks, the name, the bypass and the links stay (`docs/36` §6.3).
     const fresh = newRelight(0, [0, 0]);
     patch = { light: fresh.light, trim: fresh.trim, ...(node.grade ? { grade: neutralGrade() } : {}) };
+  } else if (node.kind === "removal") {
+    // Every removal goes; the name, the bypass and the links stay (`docs/37` §6.3).
+    if (node.removals.length === 0) return nothing;
+    patch = { removals: { set: [] } };
   } else if (node.kind === "agent_grade") {
     // Strength back to 100 %, the summary empty and the inner graph back to Input → Output; the note, the name, the bypass and the
     // links stay (`docs/35` section 16, decision 21). The graph goes back as the inner patch that empties it, so undo puts it back.

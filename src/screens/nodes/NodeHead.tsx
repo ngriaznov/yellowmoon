@@ -70,7 +70,7 @@ export function NodeHead({ settings, node, renaming, onStartRename, onRename, on
   const states = cardStates(settings);
   const glyph = isGlyphItem(item);
   // Every node but the Input and the Output has a name, a number or a glyph in the chip, and is renamed and bypassed (a Splitter and a Combiner cannot be).
-  const corrector = isCardItem(item) || glyph || item.kind === "agent_grade";
+  const corrector = isCardItem(item) || glyph || item.kind === "agent_grade" || item.kind === "removal";
   const noBypass = item.kind === "splitter" || item.kind === "combiner";
   // A Parallel, a Splitter and a Combiner have nothing to reset (`docs/25` §5.5).
   const nothingToReset = item.kind === "parallel" || item.kind === "splitter" || item.kind === "combiner";
