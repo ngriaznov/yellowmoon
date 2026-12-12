@@ -1259,6 +1259,20 @@ fn a_settings_file_that_does_not_parse_is_a_usage_error_and_nothing_is_rendered(
             r#"{ "nodes": { "items": [ { "id": 2, "kind": "blur", "zoom": { "center": [0.5] } } ] } }"#,
             "expected an array of length 2",
         ),
+        // The Object Removal node (docs/37 section 6.2, OR-04), each refusal with its sentence.
+        (
+            r#"{ "nodes": { "items": [ { "id": 2, "kind": "removal", "strength": 50 } ] } }"#,
+            "The settings file can't be used: An Object Removal node has no field called “strength”.",
+        ),
+        (
+            r#"{ "nodes": { "items": [ { "id": 2, "kind": "corrector", "removals": [] } ] } }"#,
+            "A corrector has no field called “removals”.",
+        ),
+        (
+            r#"{ "nodes": { "items": [ { "id": 2, "kind": "removal", "removals": [
+                { "id": 1, "select": { "kind": "spot" }, "method": "clone" } ] } ] } }"#,
+            "A removal has no method called “clone”.",
+        ),
         // A typo whose value is an object must not pass for a photo's file name.
         (
             r#"{ "color_ballance": { "shadows": [0.1, 0.0] } }"#,

@@ -116,10 +116,14 @@ pub(super) fn unavailable(graph: &Value, available: &Availability) -> Vec<String
         if let Some(kind) = item.get("kind").and_then(Value::as_str)
             && is_not_offered(kind)
         {
-            // A kind the agent is not given on any machine (Relight, `docs/36` section 6.6).
+            // A kind the agent is not given on any machine (Relight, `docs/36` section 6.6; Object Removal, `docs/37` section
+            // 12 item 29), named as the graph names it ("a Relight node", "an Object Removal node").
+            let named = ym_core::settings::NodeKind::parse(kind).map_or_else(
+                |_| format!("a {} node", title(kind)),
+                |k| k.with_article().to_owned(),
+            );
             out.push(format!(
-                "Node {id} is a {} node, and a Reference Grade does not use one.",
-                title(kind)
+                "Node {id} is {named}, and a Reference Grade does not use one."
             ));
         } else if let Some(kind) = item.get("kind").and_then(Value::as_str)
             && !available.has_node_kind(kind)
@@ -397,6 +401,20 @@ mod tests {
             vec!["Node 3 is a Relight node, and a Reference Grade does not use one.".to_owned()];
         assert_eq!(unavailable(&graph, &Availability::everything()), said);
         let bare = Availability::everything().without_node_kind("relight");
+        assert_eq!(unavailable(&graph, &bare), said);
+    }
+
+    #[test]
+    fn an_object_removal_node_is_refused_on_every_machine() {
+        let graph = json!({ "items": [
+            { "id": "input" },
+            { "id": 3, "kind": "removal" },
+            { "id": "output" } ], "links": [] });
+        let said = vec![
+            "Node 3 is an Object Removal node, and a Reference Grade does not use one.".to_owned(),
+        ];
+        assert_eq!(unavailable(&graph, &Availability::everything()), said);
+        let bare = Availability::everything().without_node_kind("removal");
         assert_eq!(unavailable(&graph, &bare), said);
     }
 }

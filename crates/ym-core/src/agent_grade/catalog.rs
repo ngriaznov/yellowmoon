@@ -458,9 +458,13 @@ fn pruned(schema: &Value, a: &Availability) -> Result<Value, CatalogueError> {
 /// The node kinds the schema has and the agent is not given (`docs/36` section 6.6, the owner, 2026-12-08: "Not until we develop the
 /// node"): Relight changes how a face is lit, which the agent must not do until the owner has seen the node on real photos
 /// (RL-H3). Taking it out is one line, here.
-const NOT_OFFERED: [&str; 1] = ["relight"];
+///
+/// Object Removal (`docs/37` section 12 item 29, the spec's own decision: "Agent Grade does not get the node") takes things out of
+/// the photo, which a look must not do; the catalogue does not list it and the service refuses an answer that has it
+/// (`docs/35` section 2.2).
+const NOT_OFFERED: [&str; 2] = ["relight", "removal"];
 
-/// Whether the agent is not given a node kind whatever the machine can make (its wire name, `relight`). The catalogue leaves the
+/// Whether the agent is not given a node kind whatever the machine can make (its wire name, `relight` or `removal`). The catalogue leaves the
 /// kind out and the service refuses an answer that has it (`docs/36` section 6.6).
 #[must_use]
 pub fn is_not_offered(kind: &str) -> bool {

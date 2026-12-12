@@ -84,6 +84,7 @@ mod masks;
 mod mixers;
 mod patch;
 mod relight;
+mod removal;
 mod ungroup;
 mod uniform;
 
@@ -135,6 +136,14 @@ pub use relight::{
     LightDirectional, LightFill, LightPoint, LightSpot, LightType, RELIGHT_AMOUNT_RANGE,
     RELIGHT_BEAM_RANGE_DEG, RELIGHT_DEFAULT_EXPOSURE_EV, RELIGHT_ELEVATION_RANGE_DEG,
     RELIGHT_POINT_RANGE, RelightLight, RelightNode, relight_default_trim,
+};
+pub use removal::{
+    BrushSelect, MAX_REMOVALS, ObjectSelect, REMOVAL_EDGE_DEFAULT, REMOVAL_EDGE_RANGE,
+    REMOVAL_GROW_RANGE, REMOVAL_OBJECT_GROW_DEFAULT, REMOVAL_OFFSET_RANGE, REMOVAL_POINT_RANGE,
+    REMOVAL_RADIUS_RANGE, REMOVAL_SELECT_KINDS, REMOVAL_SPOT_RADIUS_DEFAULT,
+    REMOVAL_STROKE_SIZE_DEFAULT, REMOVAL_STROKE_SIZE_RANGE, REMOVAL_VARIANT_RANGE, Removal,
+    RemovalChange, RemovalMethod, RemovalNode, RemovalSelect, RemovalSource, RemovalStroke,
+    RemovalsPatch, SELECT_KIND_SENTENCE, SpotSelect, removal_cant_be_made_sentence,
 };
 pub use ungroup::Ungrouped;
 pub use uniform::{
@@ -428,6 +437,8 @@ pub enum SettingsField {
     RespectMaskEdges,
     /// A Relight node's `light` group (its type, Softness and each type's values).
     Light,
+    /// An Object Removal node's `removals` (`docs/37`): the list of removals.
+    Removals,
     /// A Layer's blend `mode`.
     Mode,
     /// A Layer's `opacity`.
@@ -443,7 +454,7 @@ pub enum SettingsField {
 impl SettingsField {
     /// Every field, in the order of the settings table (the Output's and the Input's, then the grade's,
     /// then the corrector's own).
-    pub const ALL: [SettingsField; 52] = [
+    pub const ALL: [SettingsField; 53] = [
         SettingsField::Look,
         SettingsField::LookIntensity,
         SettingsField::Exposure,
@@ -491,6 +502,7 @@ impl SettingsField {
         SettingsField::Zoom,
         SettingsField::RespectMaskEdges,
         SettingsField::Light,
+        SettingsField::Removals,
         SettingsField::Mode,
         SettingsField::Opacity,
         SettingsField::Note,
@@ -549,6 +561,7 @@ impl SettingsField {
             Self::Zoom => "zoom",
             Self::RespectMaskEdges => "respect_mask_edges",
             Self::Light => "light",
+            Self::Removals => "removals",
             Self::Mode => "mode",
             Self::Opacity => "opacity",
             Self::Note => "note",
@@ -687,6 +700,10 @@ impl SettingsField {
                             | Self::Note
                     )
             }
+            NodeKind::Removal => matches!(
+                self,
+                Self::Name | Self::Bypass | Self::Pos | Self::Removals | Self::Note
+            ),
             NodeKind::Parallel => {
                 matches!(self, Self::Name | Self::Bypass | Self::Pos | Self::Note)
             }
@@ -748,6 +765,7 @@ impl SettingsField {
             | Self::Zoom
             | Self::RespectMaskEdges
             | Self::Light
+            | Self::Removals
             | Self::Mode
             | Self::Opacity
             | Self::Graph
@@ -2671,6 +2689,6 @@ mod tests {
             assert_eq!(back, f);
         }
         assert_eq!(F::BlurLens.name(), F::Lens.name());
-        assert_eq!(SettingsField::ALL.len(), 52);
+        assert_eq!(SettingsField::ALL.len(), 53);
     }
 }

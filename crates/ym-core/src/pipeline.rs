@@ -138,6 +138,10 @@ pub enum RenderError {
     /// photo is not rendered or exported as if the node did nothing.
     #[error("{0}")]
     Surface(String),
+    /// A removal of an Object Removal node can't be made (`docs/37` section 6.2): the export is refused with the sentence of the first
+    /// such removal ([`crate::settings::removal_cant_be_made_sentence`]), as a photo the person believes is clean must not be handed over.
+    #[error("{0}")]
+    Removal(String),
     /// The render would not fit in the memory budget.
     #[error(
         "There is not enough memory to render this photo at full size. Close other apps or export a smaller size."

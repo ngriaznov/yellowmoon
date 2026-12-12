@@ -8,7 +8,7 @@
  */
 import type { DevelopSettings, NodeId, NodeItem, NodeKind, NodeLink, NodePatch, Port, ResolvedSettings, SettingsPatch } from "../api/types";
 import { MOCK_FILM_PAPERS, MOCK_FILM_STOCKS } from "./film";
-import { clone, INPUT_ID, MAIN_ID, nodeAsPatch, nodeIdOfKey, nodeOf, numberedOf, OUTPUT_ID } from "../state/settingsGraph";
+import { clone, INPUT_ID, MAIN_ID, MAX_REMOVALS, nodeAsPatch, nodeIdOfKey, nodeOf, numberedOf, OUTPUT_ID } from "../state/settingsGraph";
 
 /** Most numbered nodes a photo can have, Main included: correctors, Film nodes, Face Refinement nodes, Colour Uniform nodes, Blur nodes, mixers, Splitters and Combiners (`docs/23` section 3.5, `docs/25` section 2.3). */
 export const MAX_NODES = 64;
@@ -37,6 +37,9 @@ export const GRAPH_TEXT = {
     `${sentence(node)} has a link on input ${linked} and none on input ${missing}. A mixer's inputs are numbered from 1 with no gap.`,
   tooManyMasks: "A node can have up to 64 masks.",
   maskCombine: (id: unknown, value: unknown): string => `The masks of node ${String(id)} combine as “add” or “intersect”, not “${typeof value === "string" ? value : JSON.stringify(value)}”.`,
+  tooManyRemovals: "A node can have up to 200 removals.",
+  duplicateRemovalId: (id: number) => `Two removals have the id ${id}.`,
+  patchUnknownRemoval: (id: number) => `The patch names removal ${id}, which this node does not have.`,
   tooManyFaces: "A Face Refinement node can hold settings for up to 32 faces.",
   tooManyBrushPoints: "A brush mask can have up to 100,000 points.",
   tooManyObjectPoints: "An Object mask can have up to 256 points.",
@@ -70,6 +73,8 @@ function article(kind: NodeKind): string {
       return "a Blur node";
     case "relight":
       return "a Relight node";
+    case "removal":
+      return "an Object Removal node";
     case "agent_grade":
       return "a Reference Grade node";
     case "parallel":
@@ -112,6 +117,7 @@ const FIELDS: Readonly<Record<NodeKind, ReadonlySet<string>>> = {
   color_uniform: new Set(["kind", "pos", "name", "note", "bypass", "target", "compress", "trim", "grade", "masks"]),
   blur: new Set(["kind", "pos", "name", "note", "bypass", "type", "soft", "lens", "motion", "zoom", "respect_mask_edges", "masks"]),
   relight: new Set(["kind", "pos", "name", "note", "bypass", "trim", "grade", "light", "masks"]),
+  removal: new Set(["kind", "pos", "name", "note", "bypass", "removals"]),
   agent_grade: new Set(["kind", "pos", "name", "note", "bypass", "strength", "summary", "graph"]),
   parallel: new Set(["kind", "pos", "name", "note", "bypass"]),
   layer: new Set(["kind", "pos", "name", "note", "bypass", "mode", "opacity"]),
@@ -120,7 +126,7 @@ const FIELDS: Readonly<Record<NodeKind, ReadonlySet<string>>> = {
 };
 
 /** The kinds a patch may give a new numbered node (`docs/23` section 3.7, `docs/25` section 2.5). */
-const NUMBERED_KINDS: ReadonlySet<NodeKind> = new Set(["corrector", "film", "face_refinement", "color_uniform", "blur", "relight", "agent_grade", "parallel", "layer", "splitter", "combiner"]);
+const NUMBERED_KINDS: ReadonlySet<NodeKind> = new Set(["corrector", "film", "face_refinement", "color_uniform", "blur", "relight", "removal", "agent_grade", "parallel", "layer", "splitter", "combiner"]);
 
 /** The parts of the Input's `lens` and of a Blur node's `lens` group (`docs/33` section 5.3). */
 const INPUT_LENS_PARTS: ReadonlySet<string> = new Set(["kind", "flares", "edges", "anamorphic"]);
@@ -152,6 +158,15 @@ export function refusalOfPatch(settings: DevelopSettings, patch: SettingsPatch):
     for (const field of Object.keys(node)) {
       if (!FIELDS[kind].has(field)) return GRAPH_TEXT.unknownField(kind, field);
     }
+    // A list patch names removals the node has (`docs/37` section 6.3), the ids a `set` brings counting.
+    if (kind === "removal" && node.removals !== undefined) {
+      const known = new Set<number>(node.removals.set ? node.removals.set.map((r) => r.id) : have?.kind === "removal" ? have.removals.map((r) => r.id) : []);
+      for (const id of node.removals.remove ?? []) {
+        if (!known.has(id)) return GRAPH_TEXT.patchUnknownRemoval(id);
+        known.delete(id);
+      }
+      for (const change of node.removals.change ?? []) if (!known.has(change.id)) return GRAPH_TEXT.patchUnknownRemoval(change.id);
+    }
     // `lens` is a field of the Input and of a Blur node, with parts of its own on each: a part of the other's is unknown.
     if (node.lens !== undefined) {
       const parts = Object.keys(node.lens);
@@ -178,6 +193,7 @@ export function portsOf(kind: NodeKind): [readonly Port[], readonly Port[]] {
     case "color_uniform":
     case "blur":
     case "relight":
+    case "removal":
     case "agent_grade":
       return [["picture", "key"], ["picture", "key"]];
     case "parallel":
@@ -224,6 +240,18 @@ function filmProblem(item: NodeItem): string | null {
   return null;
 }
 
+/** The rules of an Object Removal node's list (`docs/37` section 6.2): at most 200 removals, each id once. */
+function removalProblem(item: NodeItem): string | null {
+  if (item.kind !== "removal") return null;
+  if (item.removals.length > MAX_REMOVALS) return GRAPH_TEXT.tooManyRemovals;
+  const seen = new Set<number>();
+  for (const removal of item.removals) {
+    if (removal.id !== 0 && seen.has(removal.id)) return GRAPH_TEXT.duplicateRemovalId(removal.id);
+    seen.add(removal.id);
+  }
+  return null;
+}
+
 function maskProblem(item: NodeItem): string | null {
   if (item.kind !== "corrector" && item.kind !== "film" && item.kind !== "face_refinement" && item.kind !== "color_uniform" && item.kind !== "blur" && item.kind !== "relight") return null;
   if (item.masks.items.length > MAX_MASKS) return GRAPH_TEXT.tooManyMasks;
@@ -254,7 +282,7 @@ export function validateGraph(settings: DevelopSettings): string | null {
   if (!ids.has(INPUT_ID) || !ids.has(OUTPUT_ID) || main?.kind !== "corrector") return GRAPH_TEXT.missingFixed;
   if (numberedOf(settings).length > MAX_NODES) return GRAPH_TEXT.tooManyNodes;
   for (const item of items) {
-    const problem = filmProblem(item) ?? maskProblem(item);
+    const problem = filmProblem(item) ?? removalProblem(item) ?? maskProblem(item);
     if (problem) return problem;
   }
   const taken = new Map<string, number>();
@@ -306,6 +334,12 @@ export function copiedPatch(rs: ResolvedSettings): SettingsPatch {
   for (const item of rs.settings.nodes.items) {
     const patch = nodeAsPatch(item) as Record<string, unknown>;
     if (item.kind === "input") for (const field of COPY_LEAVES_OUT) delete patch[field];
+    if (item.kind === "removal") {
+      // An Object removal arrives empty, so it selects nothing until it is clicked on the new photo (`docs/37` section 6.3).
+      patch.removals = {
+        set: item.removals.map((r) => clone(r.select.kind === "object" ? { ...r, select: { ...r.select, points: [], box: null } } : r)),
+      };
+    }
     if (item.kind === "corrector" || item.kind === "film" || item.kind === "face_refinement" || item.kind === "color_uniform" || item.kind === "blur" || item.kind === "relight") {
       patch.masks = {
         invert: item.masks.invert,

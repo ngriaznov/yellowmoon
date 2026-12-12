@@ -10,10 +10,10 @@ import type { NodeKind } from "../api/types";
 import { COPY } from "../state/gradeCopy";
 
 /** Tab ids. American spelling in identifiers; the label reads "Colour". `mask` is the corrector's Mask tab of the node view (`docs/23` §7.6). */
-export type TabId = "look" | "lens" | "light" | "color" | "detail" | "curve" | "raw" | "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "relight" | "grade" | "rounds" | "nodes";
+export type TabId = "look" | "lens" | "light" | "color" | "detail" | "curve" | "raw" | "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "relight" | "removal" | "grade" | "rounds" | "nodes";
 
 /** The tabs that only the node view has: the Mask tab, a Film node's four and the one tab of each of the nodes of `docs/25`. */
-export type NodeOnlyTabId = "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "relight" | "grade" | "rounds" | "nodes";
+export type NodeOnlyTabId = "mask" | "film" | "face" | "print" | "halation" | "grain" | "inputs" | "blend" | "channels" | "compress" | "blur" | "relight" | "removal" | "grade" | "rounds" | "nodes";
 
 /** One tab: its id, the caps label and the blurb under the title (`design/mockups/photos.html`). */
 export interface TabInfo {
@@ -71,6 +71,9 @@ export const BLUR_TAB: TabInfo = { id: "blur", label: "Blur", blurb: "Softens th
 /** The Relight tab of a Relight node (`docs/36` §2.8): the Light tab's colour (`--tab-light`). */
 export const RELIGHT_TAB: TabInfo = { id: "relight", label: "Relight", blurb: "Where the light comes from and how it falls on the photo." };
 
+/** The Removal tab of an Object Removal node (`docs/37`). Its panel is OR-16. */
+export const REMOVAL_TAB: TabInfo = { id: "removal", label: "Removal", blurb: "Takes out what should not be in the photo." };
+
 /** The one tab of a Parallel (Inputs), a Layer (Blend), a Splitter and a Combiner (Channels; `docs/25` §5.5): they take the Look tab's yellow. */
 export const MIXER_TABS: Readonly<Record<"inputs" | "blend" | "channels", TabInfo>> = {
   inputs: { id: "inputs", label: "Inputs", blurb: "Adds the change each input makes to the picture they start from." },
@@ -103,6 +106,8 @@ export const NODE_TABS: Readonly<Record<PanelKind, readonly TabId[]>> = {
   blur: ["blur", "mask"],
   // Relight is the node's own; Light, Colour and Curve are a corrector's, on this node's trim and grade (`docs/36` §2.8).
   relight: ["relight", "light", "color", "curve", "mask"],
+  // The Object Removal node has one tab; its panel is OR-16 (`docs/37`).
+  removal: ["removal"],
   agent_grade: ["grade", "rounds", "nodes"],
   output: ["look", "detail"],
   parallel: ["inputs"],
@@ -125,6 +130,7 @@ export const FIRST_NODE_TAB: Readonly<Record<PanelKind, TabId>> = {
   color_uniform: "compress",
   blur: "blur",
   relight: "relight",
+  removal: "removal",
   agent_grade: "grade",
 };
 
@@ -145,7 +151,7 @@ export const NODE_FOR_SIMPLE_TAB: Readonly<Record<Exclude<TabId, NodeOnlyTabId>,
 
 /** The simple view's tab that stands for `tab`: itself when it is one of the seven, Light for the node view's own (Mask, a Film node's and the mixers'). */
 export function simpleTabOf(tab: TabId): Exclude<TabId, NodeOnlyTabId> {
-  return tab === "mask" || tab === "grade" || tab === "rounds" || tab === "nodes" || tab === "film" || tab === "face" || tab === "print" || tab === "halation" || tab === "grain" || tab === "inputs" || tab === "blend" || tab === "channels" || tab === "compress" || tab === "blur" || tab === "relight" ? "light" : tab;
+  return tab === "mask" || tab === "grade" || tab === "rounds" || tab === "nodes" || tab === "film" || tab === "face" || tab === "print" || tab === "halation" || tab === "grain" || tab === "inputs" || tab === "blend" || tab === "channels" || tab === "compress" || tab === "blur" || tab === "relight" || tab === "removal" ? "light" : tab;
 }
 
 /** The tab info for an id. */
@@ -155,6 +161,8 @@ export function tabInfo(id: TabId): TabInfo {
       ? MASK_TAB
       : id === "relight"
         ? RELIGHT_TAB
+        : id === "removal"
+        ? REMOVAL_TAB
         : id === "blur"
         ? BLUR_TAB
         : id === "compress"

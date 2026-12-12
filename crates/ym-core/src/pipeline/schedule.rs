@@ -36,6 +36,9 @@ pub fn step_kind(kind: NodeKind) -> Option<StepKind> {
         NodeKind::Blur => Some(StepKind::Blur),
         // A corrector's colour step through the key `m L`, with the surface planes' reach (`docs/36` section 7).
         NodeKind::Relight => Some(StepKind::Relight),
+        // Until the apply maths lands (OR-07 adds `StepKind::Removal`, `docs/37` section 7) the node is a corrector at its
+        // identity: it reads the picture and its key, and touches nothing.
+        NodeKind::Removal => Some(StepKind::Corrector),
         NodeKind::Parallel => Some(StepKind::Parallel),
         NodeKind::Layer => Some(StepKind::Layer),
         NodeKind::Splitter => Some(StepKind::Splitter),

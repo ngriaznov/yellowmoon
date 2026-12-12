@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { clampSettings, MOCK_ESTIMATES, resolveSettings } from "../api.mock";
-import type { DevelopSettings, MaskItem, NodeLink, SettingsPatch } from "../api/types";
+import type { DevelopSettings, MaskItem, NodeLink, Removal, SettingsPatch } from "../api/types";
 import {
   applyPatch,
   defaultLinks,
   defaultSettings,
+  diffGraph,
   faceSettingsFor,
   inputOf,
   inputPatch,
@@ -14,6 +15,7 @@ import {
   newFaceRefinement,
   newMixer,
   newRelight,
+  newRemoval,
   nodeOf,
   outputPatch,
 } from "../state/settingsGraph";
@@ -608,5 +610,107 @@ describe("the Relight node (docs/36 section 6, RL-04)", () => {
     expect(copy.nodes?.["2"]).toMatchObject({ kind: "relight", light: { type: "directional" } });
     const many: DevelopSettings = { nodes: { items: [...defaultSettings().nodes.items, ...Array.from({ length: MAX_NODES }, (_, i) => newRelight(i + 2, [i, 0]))], links: defaultLinks() } };
     expect(validateGraph(many)).toBe(GRAPH_TEXT.tooManyNodes);
+  });
+});
+
+describe("the Object Removal node (docs/37 section 6, OR-04)", () => {
+  const spot = (id: number, x = 0.3): Removal => ({
+    id,
+    select: { kind: "spot", center: [x, 0.2], radius: 0.004, grow: 0 },
+    method: "auto",
+    source: { mode: "auto" },
+    variant: 0,
+    edge: 30,
+    enabled: true,
+  });
+  const object = (id: number): Removal => ({
+    id,
+    select: { kind: "object", points: [[0.4, 0.5, true]], box: [0.1, 0.1, 0.5, 0.5], grow: 0.2, refine: 0.5 },
+    method: "heal",
+    source: { mode: "offset", offset: [0, -0.02] },
+    variant: 3,
+    edge: 30,
+    enabled: true,
+  });
+  const withNode = (removals: Removal[] = []): DevelopSettings => {
+    const base = defaultSettings();
+    return {
+      nodes: {
+        items: [...base.nodes.items.slice(0, 2), { ...newRemoval(2, [1, 0]), removals }, ...base.nodes.items.slice(2)],
+        links: [picture("input", 1), picture(1, 2), picture(2, "output")],
+      },
+    };
+  };
+
+  it("starts empty with the ports of a corrector, and its name is Object Removal", () => {
+    const n = newRemoval(2, [1, 0]);
+    expect(n).toMatchObject({ kind: "removal", name: "Object Removal", bypass: false, removals: [] });
+    expect(portsOf("removal")).toEqual(portsOf("corrector"));
+    expect(validateGraph(withNode())).toBeNull();
+  });
+
+  it("refuses a field of another kind with the kind's name and accepts its own", () => {
+    const s = withNode([spot(1)]);
+    expect(refusalOfPatch(s, { nodes: { "2": { removals: { change: [{ id: 1, edge: 10 }] } } } })).toBeNull();
+    expect(refusalOfPatch(s, { nodes: { "2": { strength: 5 } as never } })).toBe("An Object Removal node has no field called “strength”.");
+    expect(refusalOfPatch(s, { nodes: { "1": { removals: { set: [] } } } })).toBe("A corrector has no field called “removals”.");
+    expect(refusalOfPatch(s, { nodes: { "2": { kind: "blur" } } })).toBe("Node 2 is an Object Removal node, not a Blur node.");
+    expect(refusalOfPatch(s, { nodes: { "2": { removals: { remove: [9] } } } })).toBe("The patch names removal 9, which this node does not have.");
+  });
+
+  it("applies a list patch in the core's order and gives an id of 0 the next free number", () => {
+    let s = applyPatch(defaultSettings(), { nodes: { "2": { kind: "removal", removals: { add: [spot(0)] } } } });
+    expect(nodeOf(s, 2)).toMatchObject({ kind: "removal", name: "Object Removal", removals: [{ id: 1 }] });
+    s = applyPatch(s, { nodes: { "2": { removals: { add: [spot(0, 0.6), object(0)] } } } });
+    expect((nodeOf(s, 2) as { removals: Removal[] }).removals.map((r) => r.id)).toEqual([1, 2, 3]);
+    s = applyPatch(s, { nodes: { "2": { removals: { change: [{ id: 2, edge: 80, enabled: false }], remove: [1], order: [3] } } } });
+    expect((nodeOf(s, 2) as { removals: Removal[] }).removals.map((r) => [r.id, r.edge, r.enabled])).toEqual([
+      [3, 30, true],
+      [2, 80, false],
+    ]);
+  });
+
+  it("is held to its ranges as the core holds it", () => {
+    const wild = applyPatch(withNode(), {
+      nodes: {
+        "2": {
+          name: "  ",
+          removals: {
+            add: [
+              { ...spot(1), edge: 400, variant: 140, select: { kind: "spot", center: [1.5, -1], radius: 3, grow: 9 }, source: { mode: "offset", offset: [0.9, -0.9] } },
+            ],
+          },
+        },
+      },
+    });
+    expect(nodeOf(clampSettings(wild), 2)).toMatchObject({
+      name: "Object Removal",
+      removals: [{ edge: 100, variant: 99, select: { center: [1, 0], radius: 0.1, grow: 1 }, source: { offset: [0.3, -0.3] } }],
+    });
+  });
+
+  it("copies the node with Object clicks empty and counts it toward the 64 nodes", () => {
+    const rs = resolveSettings(1, withNode([object(1), spot(2)]), MOCK_ESTIMATES);
+    const copy = copiedPatch(rs);
+    const set = copy.nodes?.["2"]?.removals?.set;
+    expect(set?.[0]?.select).toMatchObject({ kind: "object", points: [], box: null, grow: 0.2 });
+    expect(set?.[1]?.select).toMatchObject({ kind: "spot", center: [0.3, 0.2] });
+    const many: DevelopSettings = { nodes: { items: [...defaultSettings().nodes.items, ...Array.from({ length: MAX_NODES }, (_, i) => newRemoval(i + 2, [i, 0]))], links: defaultLinks() } };
+    expect(validateGraph(many)).toBe(GRAPH_TEXT.tooManyNodes);
+  });
+
+  it("refuses more than 200 removals and a removal id twice, in the core's words", () => {
+    expect(validateGraph(withNode(Array.from({ length: 201 }, (_, i) => spot(i + 1))))).toBe("A node can have up to 200 removals.");
+    expect(validateGraph(withNode(Array.from({ length: 200 }, (_, i) => spot(i + 1))))).toBeNull();
+    expect(validateGraph(withNode([spot(3), spot(3)]))).toBe("Two removals have the id 3.");
+  });
+
+  it("undoes a change as one patch that sets the list back", () => {
+    const before = withNode([spot(1)]);
+    const after = applyPatch(before, { nodes: { "2": { removals: { add: [object(0)] } } } });
+    const d = diffGraph(before, after);
+    expect(d).not.toBeNull();
+    expect(applyPatch(after, d?.before as SettingsPatch)).toEqual(before);
+    expect(applyPatch(before, d?.after as SettingsPatch)).toEqual(after);
   });
 });

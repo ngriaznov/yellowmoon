@@ -140,6 +140,7 @@ import type {
   SourceKind,
   SourceRecognition,
   ThumbnailReady,
+  RemovalSelect,
   ViewportBackendKind,
   ViewportInfo,
   ViewportInput,
@@ -1399,6 +1400,43 @@ function clampBlur(s: BlurItem): BlurItem {
 }
 
 /**
+ * An Object Removal node in its ranges (`docs/37` section 6.2): the name trimmed and cut, at most 200 removals, every removal's Edge held to 0 to 100,
+ * its variant to 0 to 99, an offset to plus or minus 0.30, the points to 0 to 1, a Spot's radius to 0.0005 to 0.1, a Grow to plus or minus 1.
+ */
+function clampRemoval(s: Extract<NodeItem, { kind: "removal" }>): Extract<NodeItem, { kind: "removal" }> {
+  const name = s.name.trim().slice(0, 32);
+  const unit = (p: [number, number]): [number, number] => [clamp(p[0], 0, 1), clamp(p[1], 0, 1)];
+  const select = (sel: RemovalSelect): RemovalSelect => {
+    if (sel.kind === "brush")
+      return {
+        ...sel,
+        grow: clamp(sel.grow, -1, 1),
+        refine: clamp(sel.refine, 0, 1),
+        strokes: sel.strokes.map((st) => ({ ...st, size: clamp(st.size, 0.001, 0.25), hardness: clamp(st.hardness, 0, 1), points: st.points.map(unit) })),
+      };
+    if (sel.kind === "object")
+      return {
+        ...sel,
+        grow: clamp(sel.grow, -1, 1),
+        refine: clamp(sel.refine, 0, 1),
+        points: sel.points.map(([x, y, positive]) => [clamp(x, 0, 1), clamp(y, 0, 1), positive]),
+      };
+    return { ...sel, center: unit(sel.center), radius: clamp(sel.radius, 0.0005, 0.1), grow: clamp(sel.grow, -1, 1) };
+  };
+  return {
+    ...s,
+    name: name === "" ? "Object Removal" : name,
+    removals: s.removals.slice(0, 200).map((r) => ({
+      ...r,
+      select: select(r.select),
+      source: r.source.mode === "offset" ? { mode: "offset", offset: [clamp(r.source.offset[0], -0.3, 0.3), clamp(r.source.offset[1], -0.3, 0.3)] } : r.source,
+      variant: clamp(Math.trunc(r.variant), 0, 99),
+      edge: clamp(r.edge, 0, 100),
+    })),
+  };
+}
+
+/**
  * A Relight node in its ranges (`docs/36` section 6.2): the name trimmed and cut, the trim and grade as a corrector's other than Main (no
  * Auto), every amount held to 0 to 100, the elevations to 0 to 90, the beam to 10 to 120, the points to 0 to 1, the azimuths read modulo 360
  * (not reported).
@@ -1555,6 +1593,7 @@ export function clampSettings(s: DevelopSettings): DevelopSettings {
     if (item.kind === "color_uniform") return clampColorUniform(item);
     if (item.kind === "blur") return clampBlur(item);
     if (item.kind === "relight") return clampRelight(item);
+    if (item.kind === "removal") return clampRemoval(item);
     if (item.kind === "agent_grade") return clampAgentGrade(item);
     return clampMixer(item);
   });
@@ -3810,11 +3849,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
           item.kind !== "film" &&
           item.kind !== "color_uniform" &&
           item.kind !== "blur" &&
-          item.kind !== "relight")
+          item.kind !== "relight" &&
+          item.kind !== "removal")
       )
         break;
-      // A Blur or a Relight node is passed through: the mock draws neither, and the nodes before it still count.
-      if (item.kind !== "blur" && item.kind !== "relight")
+      // A Blur, a Relight or an Object Removal node is passed through: the mock draws none of them, and the nodes before it still count.
+      if (item.kind !== "blur" && item.kind !== "relight" && item.kind !== "removal")
         chain.unshift(
           item.kind === "film"
             ? filmLook(item)

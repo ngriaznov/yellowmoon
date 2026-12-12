@@ -37,6 +37,11 @@ use super::relight::{
     RELIGHT_AMOUNT_RANGE, RELIGHT_BEAM_RANGE_DEG, RELIGHT_ELEVATION_RANGE_DEG, RELIGHT_POINT_RANGE,
     RelightNode,
 };
+use super::removal::{
+    MAX_REMOVALS, REMOVAL_EDGE_RANGE, REMOVAL_GROW_RANGE, REMOVAL_OFFSET_RANGE,
+    REMOVAL_POINT_RANGE, REMOVAL_RADIUS_RANGE, REMOVAL_STROKE_SIZE_RANGE, REMOVAL_VARIANT_RANGE,
+    RemovalNode, RemovalSelect, RemovalSource,
+};
 use super::uniform::{
     ColorUniformNode, TARGET_LIGHTNESS_RANGE_EV, TARGET_SATURATION_RANGE, UNIFORM_AMOUNT_RANGE,
     wrap_hue_deg,
@@ -76,6 +81,8 @@ pub const DEFAULT_UNIFORM_NAME: &str = "Uniform";
 pub const DEFAULT_BLUR_NAME: &str = "Blur";
 /// The name a new Relight node has (seven letters, so the card does not cut it).
 pub const DEFAULT_RELIGHT_NAME: &str = "Relight";
+/// The name a new Object Removal node has (`docs/37` section 5).
+pub const DEFAULT_REMOVAL_NAME: &str = "Object Removal";
 
 // ---------------------------------------------------------------------------------------------
 // Rules
@@ -188,6 +195,15 @@ pub enum GraphError {
     /// More Object points than the limit.
     #[error("An Object mask can have up to 256 points.")]
     TooManyObjectPoints,
+    /// More removals in a node than the limit (`docs/37` section 6.2).
+    #[error("A node can have up to 200 removals.")]
+    TooManyRemovals,
+    /// Two removals of a node have one id (`docs/37` section 6.2).
+    #[error("Two removals have the id {0}.")]
+    DuplicateRemovalId(u32),
+    /// A patch names a removal the node does not have.
+    #[error("The patch names removal {0}, which this node does not have.")]
+    PatchUnknownRemoval(u32),
     /// A patch removes a node that cannot be removed.
     #[error("The input, the output and node 1, Main, can't be removed.")]
     CannotRemove,
@@ -343,6 +359,8 @@ pub enum NodeKind {
     Blur,
     /// A Relight node (`docs/36`).
     Relight,
+    /// An Object Removal node (`docs/37`).
+    Removal,
     /// A Parallel mixer (`docs/25`).
     Parallel,
     /// A Layer mixer (`docs/25`).
@@ -358,7 +376,7 @@ pub enum NodeKind {
 impl NodeKind {
     /// Every kind. The scheduler's footprint list (`pipeline::schedule::step_kind`) is an exhaustive `match` over the same
     /// kinds, and the random-graph test draws from this list (`docs/23` section 5.12).
-    pub const ALL: [NodeKind; 13] = [
+    pub const ALL: [NodeKind; 14] = [
         NodeKind::Input,
         NodeKind::Output,
         NodeKind::Corrector,
@@ -367,6 +385,7 @@ impl NodeKind {
         NodeKind::ColorUniform,
         NodeKind::Blur,
         NodeKind::Relight,
+        NodeKind::Removal,
         NodeKind::Parallel,
         NodeKind::Layer,
         NodeKind::Splitter,
@@ -387,6 +406,7 @@ impl NodeKind {
             Self::ColorUniform => "a Colour Uniform node",
             Self::Blur => "a Blur node",
             Self::Relight => "a Relight node",
+            Self::Removal => "an Object Removal node",
             Self::Parallel => "a parallel mixer",
             Self::Layer => "a layer mixer",
             Self::Splitter => "a splitter",
@@ -407,6 +427,7 @@ impl NodeKind {
             Self::ColorUniform => "A Colour Uniform node",
             Self::Blur => "A Blur node",
             Self::Relight => "A Relight node",
+            Self::Removal => "An Object Removal node",
             Self::Parallel => "A parallel mixer",
             Self::Layer => "A layer mixer",
             Self::Splitter => "A splitter",
@@ -427,6 +448,7 @@ impl NodeKind {
             Self::ColorUniform => "color_uniform",
             Self::Blur => "blur",
             Self::Relight => "relight",
+            Self::Removal => "removal",
             Self::Parallel => "parallel",
             Self::Layer => "layer",
             Self::Splitter => "splitter",
@@ -448,6 +470,7 @@ impl NodeKind {
             | Self::ColorUniform
             | Self::Blur
             | Self::Relight
+            | Self::Removal
             | Self::AgentGrade => false,
         }
     }
@@ -463,6 +486,7 @@ impl NodeKind {
                 | Self::ColorUniform
                 | Self::Blur
                 | Self::Relight
+                | Self::Removal
                 | Self::AgentGrade
         ) || self.is_mixer_family()
     }
@@ -488,6 +512,7 @@ impl NodeKind {
             "color_uniform" => Ok(Self::ColorUniform),
             "blur" => Ok(Self::Blur),
             "relight" => Ok(Self::Relight),
+            "removal" => Ok(Self::Removal),
             "parallel" => Ok(Self::Parallel),
             "layer" => Ok(Self::Layer),
             "splitter" => Ok(Self::Splitter),
@@ -705,6 +730,7 @@ pub fn ports_out(kind: NodeKind) -> &'static [Port] {
         | NodeKind::ColorUniform
         | NodeKind::Blur
         | NodeKind::Relight
+        | NodeKind::Removal
         | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Splitter => &[Port::Red, Port::Green, Port::Blue],
         NodeKind::Output => &[],
@@ -722,6 +748,7 @@ pub fn ports_in(kind: NodeKind) -> &'static [Port] {
         | NodeKind::ColorUniform
         | NodeKind::Blur
         | NodeKind::Relight
+        | NodeKind::Removal
         | NodeKind::AgentGrade => &[Port::Picture, Port::Key],
         NodeKind::Output | NodeKind::Splitter => &[Port::Picture],
         NodeKind::Parallel | NodeKind::Layer => mixer_inputs(),
@@ -1015,6 +1042,8 @@ pub struct NodeGraph {
     pub blurs: BTreeMap<u32, BlurNode>,
     /// The Relight nodes by id (`docs/36`). They share the number space of every other numbered node.
     pub relights: BTreeMap<u32, RelightNode>,
+    /// The Object Removal nodes by id (`docs/37`). They share the number space of every other numbered node.
+    pub removals: BTreeMap<u32, RemovalNode>,
     /// The nodes of `docs/25` (Parallel, Layer, Splitter, Combiner) by id. They share the number space of the
     /// correctors and the Film nodes, and count toward the 64.
     pub mixers: BTreeMap<u32, MixerNode>,
@@ -1046,6 +1075,7 @@ impl NodeGraph {
             uniforms: BTreeMap::new(),
             blurs: BTreeMap::new(),
             relights: BTreeMap::new(),
+            removals: BTreeMap::new(),
             mixers: BTreeMap::new(),
             agent_grades: BTreeMap::new(),
             output: OutputNode::with_look(look),
@@ -1188,6 +1218,17 @@ impl NodeGraph {
         self.relights.get_mut(&id)
     }
 
+    /// The Object Removal node with this id.
+    #[must_use]
+    pub fn removal(&self, id: u32) -> Option<&RemovalNode> {
+        self.removals.get(&id)
+    }
+
+    /// The Object Removal node with this id, to change.
+    pub fn removal_mut(&mut self, id: u32) -> Option<&mut RemovalNode> {
+        self.removals.get_mut(&id)
+    }
+
     /// The Reference Grade container with this id.
     #[must_use]
     pub fn agent_grade(&self, id: u32) -> Option<&AgentGradeNode> {
@@ -1267,6 +1308,7 @@ impl NodeGraph {
             + self.uniforms.len()
             + self.blurs.len()
             + self.relights.len()
+            + self.removals.len()
             + self.mixers.len()
             + self.agent_grades.len()
     }
@@ -1282,6 +1324,7 @@ impl NodeGraph {
             .chain(self.uniforms.keys().map(|id| (*id, NodeKind::ColorUniform)))
             .chain(self.blurs.keys().map(|id| (*id, NodeKind::Blur)))
             .chain(self.relights.keys().map(|id| (*id, NodeKind::Relight)))
+            .chain(self.removals.keys().map(|id| (*id, NodeKind::Removal)))
             .chain(self.mixers.iter().map(|(id, m)| (*id, m.kind())))
             .chain(
                 self.agent_grades
@@ -1304,6 +1347,7 @@ impl NodeGraph {
             NodeId::Corrector(n) if self.uniforms.contains_key(&n) => Some(NodeKind::ColorUniform),
             NodeId::Corrector(n) if self.blurs.contains_key(&n) => Some(NodeKind::Blur),
             NodeId::Corrector(n) if self.relights.contains_key(&n) => Some(NodeKind::Relight),
+            NodeId::Corrector(n) if self.removals.contains_key(&n) => Some(NodeKind::Removal),
             NodeId::Corrector(n) if self.mixers.contains_key(&n) => {
                 self.mixers.get(&n).map(MixerNode::kind)
             }
@@ -1363,6 +1407,7 @@ impl NodeGraph {
                 .or_else(|| self.color_uniform(n).map(|f| f.pos))
                 .or_else(|| self.blur(n).map(|f| f.pos))
                 .or_else(|| self.relight(n).map(|f| f.pos))
+                .or_else(|| self.removal(n).map(|f| f.pos))
                 .or_else(|| self.agent_grade(n).map(|f| f.pos))
                 .or_else(|| self.mixer(n).map(MixerNode::pos)),
         }
@@ -1390,6 +1435,9 @@ impl NodeGraph {
         }
         if self.relights.contains_key(&id) {
             return self.relights.get_mut(&id).map(|f| &mut f.pos);
+        }
+        if self.removals.contains_key(&id) {
+            return self.removals.get_mut(&id).map(|f| &mut f.pos);
         }
         if self.agent_grades.contains_key(&id) {
             return self.agent_grades.get_mut(&id).map(|f| &mut f.pos);
@@ -1627,6 +1675,11 @@ impl Serialize for NodeGraph {
                         items.push(item(node, kind, f)?);
                     }
                 }
+                NodeKind::Removal => {
+                    if let Some(f) = self.removal(id) {
+                        items.push(item(node, kind, f)?);
+                    }
+                }
                 NodeKind::Corrector => {
                     if let Some(c) = self.corrector(id) {
                         items.push(item(node, kind, c)?);
@@ -1721,6 +1774,7 @@ pub(crate) fn node_fields(kind: NodeKind) -> &'static [&'static str] {
             "note",
         ],
         NodeKind::Relight => &["name", "bypass", "trim", "grade", "light", "masks", "note"],
+        NodeKind::Removal => &["name", "bypass", "removals", "note"],
         NodeKind::Parallel => &["name", "bypass", "note"],
         NodeKind::Layer => &["name", "bypass", "mode", "opacity", "note"],
         NodeKind::Splitter | NodeKind::Combiner => &["name", "note"],
@@ -1834,6 +1888,7 @@ impl NodeGraph {
                         | NodeKind::ColorUniform
                         | NodeKind::Blur
                         | NodeKind::Relight
+                        | NodeKind::Removal
                         | NodeKind::Parallel
                         | NodeKind::Layer
                         | NodeKind::Splitter
@@ -1947,6 +2002,19 @@ impl NodeGraph {
                     }
                     graph.blurs.insert(n, node);
                 }
+                NodeId::Corrector(n) if kind == NodeKind::Removal => {
+                    let named = map.contains_key("name");
+                    if map.get("removals").is_some_and(|v| !v.is_array()) {
+                        return Err(SettingsError::Parse(
+                            "an Object Removal node's `removals` must be a list".to_owned(),
+                        ));
+                    }
+                    let mut node: RemovalNode = read_node(map)?;
+                    if !named {
+                        node.name = DEFAULT_REMOVAL_NAME.to_owned();
+                    }
+                    graph.removals.insert(n, node);
+                }
                 NodeId::Corrector(n) if kind == NodeKind::Relight => {
                     let named = map.contains_key("name");
                     let mut node: RelightNode = read_node(map)?;
@@ -2006,6 +2074,7 @@ impl NodeGraph {
             || !graph.uniforms.is_empty()
             || !graph.blurs.is_empty()
             || !graph.relights.is_empty()
+            || !graph.removals.is_empty()
             || !graph.agent_grades.is_empty()
             || !graph.mixers.is_empty())
             && !placed.contains(&NodeId::Output)
@@ -2736,6 +2805,195 @@ impl RelightNode {
     }
 }
 
+impl RemovalNode {
+    /// Clamps every number of every removal and reports it as a change of `removals`; checks the limits, the ids and the points
+    /// (`docs/37` section 6.2). A removal with no id (0) takes the next free one, in list order.
+    fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
+        let node = NodeId::Corrector(id);
+        let trimmed: String = self.name.trim().chars().take(MAX_NAME_CHARS).collect();
+        let trimmed = trimmed.trim().to_owned();
+        self.name = if trimmed.is_empty() {
+            DEFAULT_REMOVAL_NAME.to_owned()
+        } else {
+            trimmed
+        };
+        clamp_pos(s, node, prefix, &mut self.pos)?;
+        cut_chars(&mut self.note, MAX_NOTE_CHARS);
+        if self.removals.len() > MAX_REMOVALS {
+            return Err(GraphError::TooManyRemovals.into());
+        }
+        let mut seen = BTreeSet::new();
+        for r in &self.removals {
+            if r.id != 0 && !seen.insert(r.id) {
+                return Err(GraphError::DuplicateRemovalId(r.id).into());
+            }
+        }
+        let mut next = seen.iter().next_back().map_or(1, |m| m.saturating_add(1));
+        for r in &mut self.removals {
+            if r.id == 0 {
+                r.id = next;
+                next = next.saturating_add(1);
+            }
+        }
+        let mut changed = false;
+        let num = |changed: &mut bool,
+                   path: String,
+                   v: &mut f64,
+                   range: (f64, f64)|
+         -> Result<(), SettingsError> {
+            let (x, c) = clamp_to(&path, *v, range)?;
+            *v = x;
+            *changed |= c;
+            Ok(())
+        };
+        for (i, r) in self.removals.iter_mut().enumerate() {
+            let p = format!("{prefix}.removals[{i}]");
+            num(
+                &mut changed,
+                format!("{p}.edge"),
+                &mut r.edge,
+                REMOVAL_EDGE_RANGE,
+            )?;
+            let v = r
+                .variant
+                .clamp(REMOVAL_VARIANT_RANGE.0, REMOVAL_VARIANT_RANGE.1);
+            if v != r.variant {
+                r.variant = v;
+                changed = true;
+            }
+            if let RemovalSource::Offset(o) = &mut r.source {
+                for (k, x) in o.iter_mut().enumerate() {
+                    num(
+                        &mut changed,
+                        format!("{p}.source.offset[{k}]"),
+                        x,
+                        REMOVAL_OFFSET_RANGE,
+                    )?;
+                }
+            }
+            let sp = format!("{p}.select");
+            match &mut r.select {
+                RemovalSelect::Brush(b) => {
+                    if b.point_count() > super::masks::MAX_BRUSH_POINTS {
+                        return Err(GraphError::TooManyBrushPoints.into());
+                    }
+                    for (j, st) in b.strokes.iter_mut().enumerate() {
+                        let stp = format!("{sp}.strokes[{j}]");
+                        num(
+                            &mut changed,
+                            format!("{stp}.size"),
+                            &mut st.size,
+                            REMOVAL_STROKE_SIZE_RANGE,
+                        )?;
+                        num(
+                            &mut changed,
+                            format!("{stp}.hardness"),
+                            &mut st.hardness,
+                            REMOVAL_POINT_RANGE,
+                        )?;
+                        for (k, pt) in st.points.iter_mut().enumerate() {
+                            for (m, x) in pt.iter_mut().enumerate() {
+                                num(
+                                    &mut changed,
+                                    format!("{stp}.points[{k}][{m}]"),
+                                    x,
+                                    REMOVAL_POINT_RANGE,
+                                )?;
+                            }
+                        }
+                    }
+                    num(
+                        &mut changed,
+                        format!("{sp}.grow"),
+                        &mut b.grow,
+                        REMOVAL_GROW_RANGE,
+                    )?;
+                    num(
+                        &mut changed,
+                        format!("{sp}.refine"),
+                        &mut b.refine,
+                        REMOVAL_POINT_RANGE,
+                    )?;
+                }
+                RemovalSelect::Object(o) => {
+                    if o.points.len() > super::masks::MAX_OBJECT_POINTS {
+                        return Err(GraphError::TooManyObjectPoints.into());
+                    }
+                    for (k, pt) in o.points.iter_mut().enumerate() {
+                        num(
+                            &mut changed,
+                            format!("{sp}.points[{k}][0]"),
+                            &mut pt.0,
+                            REMOVAL_POINT_RANGE,
+                        )?;
+                        num(
+                            &mut changed,
+                            format!("{sp}.points[{k}][1]"),
+                            &mut pt.1,
+                            REMOVAL_POINT_RANGE,
+                        )?;
+                    }
+                    if let Some(b) = &mut o.box_ {
+                        for (k, x) in b.iter_mut().enumerate() {
+                            num(
+                                &mut changed,
+                                format!("{sp}.box[{k}]"),
+                                x,
+                                REMOVAL_POINT_RANGE,
+                            )?;
+                        }
+                        // A box is read corner to corner, whichever corner came first.
+                        let ordered = [
+                            b[0].min(b[2]),
+                            b[1].min(b[3]),
+                            b[0].max(b[2]),
+                            b[1].max(b[3]),
+                        ];
+                        changed |= ordered != *b;
+                        *b = ordered;
+                    }
+                    num(
+                        &mut changed,
+                        format!("{sp}.grow"),
+                        &mut o.grow,
+                        REMOVAL_GROW_RANGE,
+                    )?;
+                    num(
+                        &mut changed,
+                        format!("{sp}.refine"),
+                        &mut o.refine,
+                        REMOVAL_POINT_RANGE,
+                    )?;
+                }
+                RemovalSelect::Spot(sp_) => {
+                    for (k, x) in sp_.center.iter_mut().enumerate() {
+                        num(
+                            &mut changed,
+                            format!("{sp}.center[{k}]"),
+                            x,
+                            REMOVAL_POINT_RANGE,
+                        )?;
+                    }
+                    num(
+                        &mut changed,
+                        format!("{sp}.radius"),
+                        &mut sp_.radius,
+                        REMOVAL_RADIUS_RANGE,
+                    )?;
+                    num(
+                        &mut changed,
+                        format!("{sp}.grow"),
+                        &mut sp_.grow,
+                        REMOVAL_GROW_RANGE,
+                    )?;
+                }
+            }
+        }
+        s.note(node, SettingsField::Removals, changed);
+        Ok(())
+    }
+}
+
 impl MixerNode {
     fn sanitise(&mut self, s: &mut Sanitiser, id: u32, prefix: &str) -> Result<(), SettingsError> {
         let node = NodeId::Corrector(id);
@@ -2819,6 +3077,7 @@ impl NodeGraph {
                 + usize::from(self.uniforms.contains_key(id))
                 + usize::from(self.blurs.contains_key(id))
                 + usize::from(self.relights.contains_key(id))
+                + usize::from(self.removals.contains_key(id))
                 + usize::from(self.mixers.contains_key(id))
                 + usize::from(self.agent_grades.contains_key(id))
         };
@@ -2829,6 +3088,7 @@ impl NodeGraph {
             .chain(self.uniforms.keys())
             .chain(self.blurs.keys())
             .chain(self.relights.keys())
+            .chain(self.removals.keys())
             .chain(self.mixers.keys())
             .chain(self.agent_grades.keys())
             .find(|id| (!self.inner && **id == MAIN_ID) || owners(id) > 1)
@@ -2853,6 +3113,8 @@ impl NodeGraph {
             } else if let Some(f) = self.blur_mut(id) {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.relight_mut(id) {
+                f.sanitise(s, id, &prefix)?;
+            } else if let Some(f) = self.removal_mut(id) {
                 f.sanitise(s, id, &prefix)?;
             } else if let Some(f) = self.agent_grade_mut(id) {
                 f.sanitise(s, id, &prefix)?;

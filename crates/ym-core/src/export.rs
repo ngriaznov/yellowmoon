@@ -186,6 +186,8 @@ impl ExportError {
             Self::Render(RenderError::Mask(_)) => "mask",
             // A Relight node on a copy that has no surface model (`docs/36` section 3.7).
             Self::Render(RenderError::Surface(_)) => "surface_model",
+            // A removal that can't be made (`docs/37` section 6.2).
+            Self::Render(RenderError::Removal(_)) => "removal",
             Self::Render(_) => "render",
             Self::Write(e) => match e.destination_problem() {
                 Some(DestinationProblem::DiskFull) => "disk_full",
