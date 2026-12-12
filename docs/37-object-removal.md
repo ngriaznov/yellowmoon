@@ -802,7 +802,7 @@ Over noise the two paths are within the noise (0.003) of each other and of the c
 - **"Finding… (n of m)":** `m` counts the removals that are on and have a selection, `n` those that have their answer, at least 1 (the mock-ups' two examples, "2 of 5" and "1 of 1", agree with that and with no other simple rule).
 - **The Brush's Size reads 17, not 30,** because the Removal Brush's starting 0.008 is on the mask Brush's `0.001 + 0.249 (x/100)²` scale, which the owner accepted as "1 to 100 numbers"; Hardness reads 50.
 - **Refresh sets the source to automatic as well**, so a hand-placed source is replaced by the next candidate; Reset source returns to automatic and variant 0.
-- **Show spots and its Threshold are page state only here** (no view is drawn, no exclusivity with the other views): OR-18 does both. The key M and Show mask on the Removal node are enabled in the graph's toolbar like a corrector's; the core's mask view of the node is OR-07's.
+- **Show spots and its Threshold are page state only here** (no view is drawn, no exclusivity with the other views): OR-18 does both (done, below). The key M and Show mask on the Removal node are enabled in the graph's toolbar like a corrector's; the core's mask view of the node is OR-07's.
 - **The export-refused sentence** is the core's (`ym`'s `error.kind` `removal`, `docs/37` §6.2); `exportRefusedText` in `removalUi.ts` writes the same words for the page's tests, and the page shows the core's text as it comes.
 - **A selected removal is the last one** when none was chosen or the chosen id is gone.
 

@@ -117,7 +117,9 @@ impl Run<'_> {
             style,
             row: None,
             depth: false,
-            face: None, spots: None, });
+            face: None,
+            spots: None,
+        });
         st
     }
 

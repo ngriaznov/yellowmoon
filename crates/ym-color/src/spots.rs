@@ -138,7 +138,8 @@ pub fn shown_plane(frame: &SpotsFrame<'_>, core: Core, sigma: f64, t_codes: f64)
     let g = kernel(sigma);
     let r = g.len() - 1;
     let inside = |i: usize| {
-        frame.outside.is_none_or(|o| o[i] == 0) && frame.rgb[3 * i..3 * i + 3].iter().all(|v| v.is_finite())
+        frame.outside.is_none_or(|o| o[i] == 0)
+            && frame.rgb[3 * i..3 * i + 3].iter().all(|v| v.is_finite())
     };
     // The rows the vertical pass reads: the core's, with the reach above and below, cut to the frame.
     let (ry0, ry1) = (cy.saturating_sub(r), (y1 + r).min(h));
@@ -158,7 +159,9 @@ pub fn shown_plane(frame: &SpotsFrame<'_>, core: Core, sigma: f64, t_codes: f64)
             for x in 0..w {
                 let i = base + x;
                 if inside(i) {
-                    ys[x] = luma_code([frame.rgb[3 * i], frame.rgb[3 * i + 1], frame.rgb[3 * i + 2]]) as f32;
+                    ys[x] =
+                        luma_code([frame.rgb[3 * i], frame.rgb[3 * i + 1], frame.rgb[3 * i + 2]])
+                            as f32;
                     a[x] = 1.0;
                 }
             }
@@ -198,7 +201,11 @@ pub fn shown_plane(frame: &SpotsFrame<'_>, core: Core, sigma: f64, t_codes: f64)
                 if sa <= 0.0 {
                     continue;
                 }
-                let own = f64::from(luma_code([frame.rgb[3 * i], frame.rgb[3 * i + 1], frame.rgb[3 * i + 2]]) as f32);
+                let own = f64::from(luma_code([
+                    frame.rgb[3 * i],
+                    frame.rgb[3 * i + 1],
+                    frame.rgb[3 * i + 2],
+                ]) as f32);
                 line[x - core.x] = shown_of(own - sy / sa, t_codes) as f32;
             }
         });
@@ -240,9 +247,18 @@ mod tests {
     fn a_flat_picture_is_mid_grey() {
         let (w, h) = (40, 30);
         let rgb = flat(w, h, 0.4);
-        let f = SpotsFrame { width: w, height: h, rgb: &rgb, outside: None };
+        let f = SpotsFrame {
+            width: w,
+            height: h,
+            rgb: &rgb,
+            outside: None,
+        };
         let out = shown_plane(&f, Core { x: 0, y: 0, w, h }, 3.0, 0.0065);
-        assert!(out.iter().all(|&v| (v - 0.5).abs() < 1e-4), "{:?}", &out[..4]);
+        assert!(
+            out.iter().all(|&v| (v - 0.5).abs() < 1e-4),
+            "{:?}",
+            &out[..4]
+        );
     }
 
     #[test]
@@ -255,7 +271,12 @@ mod tests {
         rgb[at..at + 3].fill(dark);
         let light = (10 * w + 10) * 3;
         rgb[light..light + 3].fill(0.4 + 0.02);
-        let f = SpotsFrame { width: w, height: h, rgb: &rgb, outside: None };
+        let f = SpotsFrame {
+            width: w,
+            height: h,
+            rgb: &rgb,
+            outside: None,
+        };
         let out = shown_plane(&f, Core { x: 0, y: 0, w, h }, 4.0, 0.0065);
         assert!(out[20 * w + 30] < 0.05, "dark {}", out[20 * w + 30]);
         assert!(out[10 * w + 10] > 0.95, "light {}", out[10 * w + 10]);
@@ -268,12 +289,21 @@ mod tests {
         let mut rgb = vec![0.0f32; 3 * w * h];
         for (i, px) in rgb.chunks_exact_mut(3).enumerate() {
             let (x, y) = ((i % w) as f32, (i / w) as f32);
-            let v = 0.35 + 0.1 * (x * 0.07).sin() * (y * 0.05).cos() + if (i * 7) % 53 == 0 { 0.03 } else { 0.0 };
+            let v = 0.35
+                + 0.1 * (x * 0.07).sin() * (y * 0.05).cos()
+                + if (i * 7) % 53 == 0 { 0.03 } else { 0.0 };
             px.fill(v);
         }
         // A slanted edge: the pixels above the diagonal are outside the photo.
-        let outside: Vec<u8> = (0..w * h).map(|i| u8::from((i % w) as isize + (i / w) as isize > 150)).collect();
-        let whole = SpotsFrame { width: w, height: h, rgb: &rgb, outside: Some(&outside) };
+        let outside: Vec<u8> = (0..w * h)
+            .map(|i| u8::from((i % w) as isize + (i / w) as isize > 150))
+            .collect();
+        let whole = SpotsFrame {
+            width: w,
+            height: h,
+            rgb: &rgb,
+            outside: Some(&outside),
+        };
         let sigma = 3.0;
         let r = radius_px(sigma);
         let all = shown_plane(&whole, Core { x: 0, y: 0, w, h }, sigma, 0.0065);
@@ -291,11 +321,30 @@ mod tests {
                 tout.push(outside[i]);
             }
         }
-        let tile = SpotsFrame { width: fw, height: fh, rgb: &trgb, outside: Some(&tout) };
-        let got = shown_plane(&tile, Core { x: tx - x0, y: ty - y0, w: tw, h: th }, sigma, 0.0065);
+        let tile = SpotsFrame {
+            width: fw,
+            height: fh,
+            rgb: &trgb,
+            outside: Some(&tout),
+        };
+        let got = shown_plane(
+            &tile,
+            Core {
+                x: tx - x0,
+                y: ty - y0,
+                w: tw,
+                h: th,
+            },
+            sigma,
+            0.0065,
+        );
         for y in 0..th {
             for x in 0..tw {
-                assert_eq!(got[y * tw + x].to_bits(), all[(ty + y) * w + tx + x].to_bits(), "({x}, {y})");
+                assert_eq!(
+                    got[y * tw + x].to_bits(),
+                    all[(ty + y) * w + tx + x].to_bits(),
+                    "({x}, {y})"
+                );
             }
         }
     }
@@ -306,11 +355,20 @@ mod tests {
         let (w, h) = (50, 30);
         let rgb = flat(w, h, 0.3);
         let outside: Vec<u8> = (0..w * h).map(|i| u8::from(i % w >= 25)).collect();
-        let f = SpotsFrame { width: w, height: h, rgb: &rgb, outside: Some(&outside) };
+        let f = SpotsFrame {
+            width: w,
+            height: h,
+            rgb: &rgb,
+            outside: Some(&outside),
+        };
         let out = shown_plane(&f, Core { x: 0, y: 0, w, h }, 5.0, 0.0065);
         for y in 0..h {
             for x in 0..25 {
-                assert!((out[y * w + x] - 0.5).abs() < 1e-5, "({x}, {y}) {}", out[y * w + x]);
+                assert!(
+                    (out[y * w + x] - 0.5).abs() < 1e-5,
+                    "({x}, {y}) {}",
+                    out[y * w + x]
+                );
             }
         }
     }

@@ -186,7 +186,9 @@ fn view(zoom_100: bool, mask: Option<(MaskStyle, Option<u32>)>) -> ViewportState
         style,
         row,
         depth: false,
-        face: None, spots: None, });
+        face: None,
+        spots: None,
+    });
     st
 }
 
@@ -533,7 +535,9 @@ fn an_object_row_with_a_point_but_no_model_and_a_retina_cell() {
             style,
             row: None,
             depth: false,
-            face: None, spots: None, });
+            face: None,
+            spots: None,
+        });
         for pan in 0..2 {
             if pan == 1 {
                 st.centre = [0.4, 0.55];

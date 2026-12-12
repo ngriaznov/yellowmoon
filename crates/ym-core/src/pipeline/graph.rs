@@ -2470,7 +2470,12 @@ impl<'a> Job<'a> {
         let (v, g) = self.mask.as_ref()?;
         // Show spots' Threshold is part of the picture.
         let spots = (v.style == MaskStyle::Spots)
-            .then(|| format!(":t{}", v.spots.unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)))
+            .then(|| {
+                format!(
+                    ":t{}",
+                    v.spots.unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)
+                )
+            })
             .unwrap_or_default();
         Some(format!(
             "mask:{}:{:?}:{:?}:{}:{}{spots}",
@@ -2547,17 +2552,16 @@ impl<'a> Job<'a> {
             return Ok(());
         }
         // Show spots is a view of an Object Removal node; on any other node it is Show mask (Mask only).
-        let view = if view.style == MaskStyle::Spots
-            && src.settings.nodes.removal(view.node).is_none()
-        {
-            MaskView {
-                style: MaskStyle::MaskOnly,
-                spots: None,
-                ..view
-            }
-        } else {
-            view
-        };
+        let view =
+            if view.style == MaskStyle::Spots && src.settings.nodes.removal(view.node).is_none() {
+                MaskView {
+                    style: MaskStyle::MaskOnly,
+                    spots: None,
+                    ..view
+                }
+            } else {
+                view
+            };
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
         // undo took it away) leaves the frame as the photo, not an error. A node has a mask when it is a corrector, a Film, Face
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).

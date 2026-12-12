@@ -1506,7 +1506,9 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 style: MaskStyle::Overlay,
                 row: None,
                 depth: false,
-                face: None, spots: None, }),
+                face: None,
+                spots: None,
+            }),
         )
         .expect("mask view");
     h.frame_after(n);
@@ -1521,6 +1523,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
             row: None,
             depth: false,
             face: None,
+            spots: None,
         })
     );
     assert_eq!(on.mode, zoomed.mode);
@@ -1538,7 +1541,9 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 row: Some(3),
                 // Show depth travels with the view (`docs/23` section 9).
                 depth: true,
-                face: None, spots: None, }),
+                face: None,
+                spots: None,
+            }),
         )
         .expect("mask view");
     h.frame_after(n);
@@ -1552,6 +1557,7 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
             row: Some(3),
             depth: true,
             face: None,
+            spots: None,
         })
     );
 
@@ -1570,7 +1576,9 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                     style: wire,
                     row: None,
                     depth: false,
-                    face: None, spots: None, }),
+                    face: None,
+                    spots: None,
+                }),
             )
             .expect("relight view");
         h.frame_after(n);
@@ -1584,6 +1592,40 @@ fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
                 row: None,
                 depth: false,
                 face: None,
+                spots: None,
+            })
+        );
+    }
+
+    // Show spots (OR-18) is one more style, and its Threshold travels with it.
+    for (threshold, expect) in [(Some(70u8), Some(70u8)), (None, None)] {
+        let n = h.api.viewport().frames_presented();
+        h.api
+            .viewport_set_mode(
+                &ViewportMode::Percent { value: Num(100.0) },
+                Some(&MaskView {
+                    inner: None,
+                    node: 2,
+                    style: MaskStyle::Spots,
+                    row: None,
+                    depth: false,
+                    face: None,
+                    spots: threshold,
+                }),
+            )
+            .expect("show spots");
+        h.frame_after(n);
+        assert!(h.api.viewport().wait_idle(WAIT));
+        assert_eq!(
+            h.api.viewport().snapshot_synced().1.mask_view,
+            Some(CoreView {
+                inner: None,
+                node: 2,
+                style: CoreStyle::Spots,
+                row: None,
+                depth: false,
+                face: None,
+                spots: expect,
             })
         );
     }
@@ -1617,7 +1659,9 @@ fn a_mask_view_belongs_to_its_photo() {
                 style: MaskStyle::MaskOnly,
                 row: None,
                 depth: false,
-                face: None, spots: None, }),
+                face: None,
+                spots: None,
+            }),
         )
         .expect("mask view");
     assert!(h.api.viewport().wait_idle(WAIT));
@@ -7271,7 +7315,9 @@ fn colour_uniform_pick_edit_delete_edit(gpu: bool, mask_view: Option<bool>) {
         style: MaskStyle::Overlay,
         row: Some(0),
         depth: false,
-        face: None, spots: None, };
+        face: None,
+        spots: None,
+    };
     if mask_view.is_some() {
         h.api
             .viewport_set_mode(&ViewportMode::Fit, Some(&shown))
@@ -7370,7 +7416,9 @@ fn colour_uniform_churn(gpu: bool, rounds: usize) {
         style: MaskStyle::Overlay,
         row: Some(0),
         depth: false,
-        face: None, spots: None, };
+        face: None,
+        spots: None,
+    };
     for round in 0..rounds {
         h.api
             .update_settings(

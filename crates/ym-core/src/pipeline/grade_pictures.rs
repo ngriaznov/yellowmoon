@@ -398,7 +398,9 @@ impl Renderer {
             row: None,
             depth: false,
             face: None,
-            inner: path.inner, spots: None, };
+            inner: path.inner,
+            spots: None,
+        };
         let (mask, mask_device) =
             self.whole_view(src, MASK_PICTURE_PX, Some(view), false, true, cancel)?;
         Ok(Some(MaskPicture {

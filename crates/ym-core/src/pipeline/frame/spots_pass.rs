@@ -228,18 +228,16 @@ fn pass(
 /// The RGBA8 of the core: the grey of `shown`, the paper where the pixel is outside the photo.
 fn paint(shown: &[f32], frame: &SpotsFrame<'_>, core: Core, background: [u8; 3]) -> Vec<u8> {
     let mut rgba = vec![255u8; 4 * core.w * core.h];
-    rgba.par_chunks_mut(4)
-        .enumerate()
-        .for_each(|(k, px)| {
-            let (x, y) = (core.x + k % core.w, core.y + k / core.w);
-            let out = frame.outside.is_some_and(|o| o[y * frame.width + x] != 0);
-            if out {
-                px[..3].copy_from_slice(&background);
-            } else {
-                let q = spots::quantise(shown[k]);
-                px[..3].fill(q);
-            }
-        });
+    rgba.par_chunks_mut(4).enumerate().for_each(|(k, px)| {
+        let (x, y) = (core.x + k % core.w, core.y + k / core.w);
+        let out = frame.outside.is_some_and(|o| o[y * frame.width + x] != 0);
+        if out {
+            px[..3].copy_from_slice(&background);
+        } else {
+            let q = spots::quantise(shown[k]);
+            px[..3].fill(q);
+        }
+    });
     rgba
 }
 

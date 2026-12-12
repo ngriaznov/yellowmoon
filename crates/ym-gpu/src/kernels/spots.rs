@@ -87,16 +87,31 @@ pub fn encode_spots(
     let radius = weights.len() - 1;
     let g32: Vec<f32> = weights.iter().map(|&g| g as f32).collect();
     let g_bytes: &[u8] = bytemuck::cast_slice(&g32);
-    let g_buf = ctx.pool().acquire("spots kernel", g_bytes.len() as u64, STORAGE_IN)?;
+    let g_buf = ctx
+        .pool()
+        .acquire("spots kernel", g_bytes.len() as u64, STORAGE_IN)?;
     upload_bytes(ctx, &g_buf, 0, g_bytes)?;
     let g_buf = passes.keep(g_buf);
     let scratch = passes.scratch("spots scratch", 4 * (w * h) as u64 * 4)?;
-    let rows = (core.y.saturating_sub(radius), (core.y + core.h + radius).min(h));
+    let rows = (
+        core.y.saturating_sub(radius),
+        (core.y + core.h + radius).min(h),
+    );
     let mut u = SpotsU {
-        img: [picture.stride as u32, picture.plane_len() as u32, w as u32, h as u32],
+        img: [
+            picture.stride as u32,
+            picture.plane_len() as u32,
+            w as u32,
+            h as u32,
+        ],
         core: [core.x as u32, core.y as u32, core.w as u32, core.h as u32],
         rows: [rows.0 as u32, rows.1 as u32, 0, 0],
-        misc: [0, radius as u32, u32::from(picture.planes >= 4), paper_word(background)],
+        misc: [
+            0,
+            radius as u32,
+            u32::from(picture.planes >= 4),
+            paper_word(background),
+        ],
         fl: [t_codes as f32, 0.0, 0.0, 0.0],
     };
     let groups = |a: usize, b: usize| ((a as u32).div_ceil(GROUP), (b as u32).div_ceil(GROUP), 1);

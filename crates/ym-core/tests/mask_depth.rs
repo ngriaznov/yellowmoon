@@ -268,7 +268,9 @@ fn mask_view(node: u32) -> ViewportState {
         style: MaskStyle::MaskOnly,
         row: None,
         depth: false,
-        face: None, spots: None, });
+        face: None,
+        spots: None,
+    });
     st
 }
 
@@ -1337,7 +1339,9 @@ fn show_view(row: Option<u32>, style: MaskStyle, depth: bool) -> ViewportState {
         style,
         row,
         depth,
-        face: None, spots: None, });
+        face: None,
+        spots: None,
+    });
     st
 }
 
@@ -1460,7 +1464,9 @@ fn show_depth_takes_the_depth_rows_of_the_nodes_upstream_at_their_limits() {
         style: MaskStyle::MaskOnly,
         row: Some(0),
         depth: true,
-        face: None, spots: None, });
+        face: None,
+        spots: None,
+    });
     let shown = frame(&r, &src, &st);
     let (left, right) = (
         coverage_in(&shown, (0.1, 0.25), (0.3, 0.7)),
