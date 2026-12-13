@@ -54,6 +54,7 @@ pub fn max_binding_bytes(width: usize, height: usize) -> u64 {
 ///
 /// [`GpuError::InvalidInput`] when the core is empty or outside the picture, the picture has fewer than three planes or `dst` is
 /// too small; the pool's errors for the scratch.
+#[allow(clippy::too_many_arguments)] // the natural argument list; a struct would only move them
 pub fn encode_spots(
     ctx: &GpuContext,
     passes: &mut PassList<'_>,

@@ -129,6 +129,8 @@ export const commands = {
 	 *  node with this inner id is shown, as an ordinary node's is outside. `None` shows `node` itself.
 	 */
 	inner?: number | null,
+	/**  Show spots' Threshold slider, 0 to 100 (`docs/37` section 2.6), for `style` `spots`; left out is 50. Any other style ignores it. */
+	spots?: number | null,
 } | null) => __TAURI_INVOKE<null>("viewport_set_mode", { mode, maskView }),
 	/**  `set_before(before)`: the photo before the look and the display transform. */
 	setBefore: (before: boolean) => __TAURI_INVOKE<null>("set_before", { before }),
@@ -2831,7 +2833,13 @@ export type MaskStyle =
 /**  Show surface map (`docs/36` section 2.5): with `node` naming a Relight node, the refined surface as colour, `rgb = (n + 1) / 2`. */
 "surface_map" | 
 /**  Show light (`docs/36` section 2.5): with `node` naming a Relight node, its key `m L` as grey, a Fill's occlusion included. */
-"light";
+"light" | 
+/**
+ *  Show spots (`docs/37` section 2.6): with `node` naming an Object Removal node, the node's output picture (removals applied) high-passed
+ *  on its LogC4 luma and stretched as grey, so dust and marks stand out; `spots` is the Threshold. Any other node shows its mask as
+ *  `MaskOnly` does.
+ */
+"spots";
 
 /**
  *  The mask view of the viewport (`viewport_set_mode`'s second argument): a corrector's mask shown in the
@@ -2859,6 +2867,8 @@ export type MaskView = {
 	 *  node with this inner id is shown, as an ordinary node's is outside. `None` shows `node` itself.
 	 */
 	inner?: number | null,
+	/**  Show spots' Threshold slider, 0 to 100 (`docs/37` section 2.6), for `style` `spots`; left out is 50. Any other style ignores it. */
+	spots?: number | null,
 };
 
 /**
