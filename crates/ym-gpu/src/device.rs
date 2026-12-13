@@ -64,6 +64,7 @@
 //! `MAPPABLE_PRIMARY_BUFFERS` and the experimental ones, the adapter's limits) so that burn can use
 //! it; without the feature nothing changes (`docs/17-gpu.md` section 14).
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -579,6 +580,41 @@ async fn pick_adapter(
         .ok_or_else(|| GpuError::NoAdapter(tried.join("; ")))
 }
 
+/// The process-wide lock for Vulkan setup, and the instances it guards.
+///
+/// The Vulkan loader is not safe to enter from several threads that create and tear down
+/// instances. `vkEnumeratePhysicalDevices` calls `dlclose` on every driver library that
+/// reported no devices (Mesa ships many ICDs and only lavapipe has a device on a CI runner).
+/// If another thread is in `vkGetDeviceProcAddr` (device creation) at that moment, it
+/// executes code in an unmapped library and the process dies with SIGSEGV. The stress run
+/// 49050271846 caught it 5 times on AMD runners (EPYC 9V45, 9V74, 7763; Ubuntu 26.04, Mesa
+/// 26.2.4, LLVM 22.1.2), always with the same two threads: one in `vkGetDeviceProcAddr` under
+/// `request_device`, one in `vkEnumeratePhysicalDevices` under `dlclose`, with
+/// `vkEnumerateInstanceLayerProperties` often on a third. Many tests open contexts in parallel.
+///
+/// The fix has two parts, both here:
+///
+/// 1. Instance creation, adapter selection and `request_device` run under this one lock, so no
+///    thread is in the loader's enumeration while another creates a device.
+/// 2. Instances are never destroyed. One `wgpu::Instance` per instance descriptor lives in this
+///    map for the whole process and every context clones it. Destroying an instance also
+///    unloads drivers, and a context's instance handle is cloned into [`WgpuSetup`] and so
+///    outlives the context in ways a `Drop` could not order; a never-destroyed instance closes
+///    that window without having to control drop order. Nothing needs a fresh instance per
+///    context: faults, device loss and poisoning live on the device and in `FaultState`, and
+///    backend selection (`WGPU_BACKEND`) is part of the descriptor that keys the map.
+static SETUP_LOCK: Mutex<BTreeMap<String, wgpu::Instance>> = Mutex::new(BTreeMap::new());
+
+/// The shared instance for `descriptor`, created on first use. Call with [`SETUP_LOCK`] held.
+fn shared_instance(
+    map: &mut BTreeMap<String, wgpu::Instance>,
+    descriptor: wgpu::InstanceDescriptor,
+) -> wgpu::Instance {
+    map.entry(format!("{descriptor:?}"))
+        .or_insert_with(|| wgpu::Instance::new(descriptor))
+        .clone()
+}
+
 impl GpuContext {
     /// Opens the best adapter and creates the device, queue, pool and (lazy) kernels.
     ///
@@ -599,7 +635,8 @@ impl GpuContext {
             None => descriptor.with_env(),
         };
         let backends = descriptor.backends;
-        let instance = wgpu::Instance::new(descriptor);
+        let mut setup = SETUP_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let instance = shared_instance(&mut setup, descriptor);
         let adapter = pollster::block_on(pick_adapter(&instance, config, backends))?;
         let adapter_info = adapter.get_info();
         let adapter_features = adapter.features();
@@ -669,6 +706,7 @@ impl GpuContext {
             ..Default::default()
         }))
         .map_err(|e| GpuError::RequestDevice(e.to_string()))?;
+        drop(setup);
 
         // Errors nobody captured taint the device instead of panicking the device thread; a lost
         // device is recorded the same way. Both are read by the pool, the readbacks and `Gpu`.
