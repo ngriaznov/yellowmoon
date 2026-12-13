@@ -63,6 +63,14 @@ expression: shape(&v)
     "table": "number"
   },
   "data_folder": "string",
+  "fill_model": {
+    "available": "bool",
+    "weights": {
+      "file": "string",
+      "sha256": "string",
+      "state": "string"
+    }
+  },
   "film": {
     "data_version": "string",
     "problem": "null",

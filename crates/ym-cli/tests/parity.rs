@@ -96,7 +96,17 @@ enum Depth {
     /// The analytic surface of a Relight node (`docs/36` section 9): `SurfaceModel::fake(Hemisphere)` for the app,
     /// `YELLOWMOON_TEST_SURFACE=hemisphere` for the binary. No weights are needed, so the legs run in CI.
     Surface,
+    /// The analytic double of the Object Removal node's search (`docs/37` section 9): `RemovalAnalyser::from_text` for the app,
+    /// `YELLOWMOON_TEST_REMOVAL` for the binary, the same text on both sides ([`REMOVAL_DOUBLE`]). No weights are needed, so the
+    /// legs run everywhere, Fill's content included (a constant).
+    Removal,
+    /// The real Object Removal analyser on both sides: Heal's search, and Big-LaMa's content for Fill where its weights are in
+    /// `data/models/inpaint` (the app's `built_in_at` and the binary's own, over the same data folder).
+    RemovalReal,
 }
+
+/// The text of the removal double both sides are given: a constant Heal offset (in analysis pixels) and a constant Fill content.
+const REMOVAL_DOUBLE: &str = "const:14,-9;fill:0.45,0.40,0.35";
 
 /// The app's side: a core over its own app folder with one photo open.
 struct App {
@@ -196,6 +206,9 @@ impl App {
                     ym_color::relight_scene::DEFAULT_GRID_LONG_PX,
                 ),
             )
+        });
+        options.render.removal_analyser = (depth == Depth::Removal).then(|| {
+            ym_core::pipeline::RemovalAnalyser::from_text(REMOVAL_DOUBLE).expect("the double")
         });
         match auto {
             Auto::None => {}
@@ -1084,6 +1097,9 @@ fn graph_leg_full(
     if depth == Depth::Surface {
         env_pairs.push(common::FAKE_SURFACE);
     }
+    if depth == Depth::Removal {
+        env_pairs.push((ym_core::pipeline::TEST_REMOVAL_ENV, REMOVAL_DOUBLE));
+    }
     let env: &[(&str, &str)] = &env_pairs;
     let default_graph = app.export(
         ExportOptions {
@@ -1134,8 +1150,8 @@ fn graph_leg_full(
             vec!["--format", "dng"],
         ),
     ];
-    if depth == Depth::Surface {
-        // The Relight node is checked in the four formats of `docs/36` section 9.
+    if matches!(depth, Depth::Surface | Depth::Removal | Depth::RemovalReal) {
+        // The Relight and Object Removal nodes are checked in the four formats of `docs/36` and `docs/37` section 9.
         cases.push((
             "png16",
             ExportOptions {
@@ -2983,5 +2999,203 @@ fn a_relight_node_is_the_same_files_through_the_app_path_and_the_binary_on_the_d
         ("relight fill", relight_fill_doc()),
     ] {
         graph_leg_full(what, doc, 1, true, None, true, Depth::Surface, |_| {});
+    }
+}
+
+// ---- The Object Removal node (`docs/37` section 9, OR-14) ----------------------------------------------------------------------------
+
+/// The graph of `docs/37` section 6.1 (and `docs/10`'s example): Main, then node 2, an Object Removal node with a Spot that heals by the
+/// Auto rule and a thin Brush stroke that heals from a manual offset. **The offset is -0.05 here, not the example's -0.02**: the synthetic
+/// photo is 640 px wide, and the stroke's hole (its width plus the margins of the analysis, a few pixels each) is wider than the 13 px a
+/// fraction of 0.02 comes to, so the source falls inside the hole and the removal "can't be made" (OR-14's note in `docs/37` section 15). `fill` adds a third removal, a Spot that is filled.
+fn removal_doc(fill: bool) -> serde_json::Value {
+    let mut removals = vec![
+        serde_json::json!({ "id": 1,
+            "select": { "kind": "spot", "center": [0.31, 0.12], "radius": 0.004, "grow": 0 },
+            "method": "auto", "source": { "mode": "auto" }, "variant": 0, "edge": 30, "enabled": true }),
+        serde_json::json!({ "id": 2,
+            "select": { "kind": "brush", "grow": 0, "refine": 0,
+                "strokes": [ { "size": 0.012, "hardness": 0.6, "erase": false,
+                               "points": [[0.10, 0.84], [0.48, 0.80], [0.91, 0.77]] } ] },
+            "method": "heal", "source": { "mode": "offset", "offset": [0.0, -0.05] },
+            "variant": 0, "edge": 30, "enabled": true }),
+    ];
+    if fill {
+        removals.push(serde_json::json!({ "id": 3,
+            "select": { "kind": "spot", "center": [0.62, 0.42], "radius": 0.03, "grow": 0 },
+            "method": "fill", "source": { "mode": "auto" }, "variant": 0, "edge": 30, "enabled": true }));
+    }
+    serde_json::json!({ "nodes": {
+        "items": [ { "id": 2, "kind": "removal", "name": "Object Removal", "bypass": false, "pos": [1, 0], "removals": removals } ],
+        "links": [
+            { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+            { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+            { "from": { "node": 2, "port": "picture" }, "to": { "node": "output", "port": "picture" } }
+        ] } })
+}
+
+/// The files of the graph are the same through the app and the binary and are not the photo without the node (`graph_leg_full`); an
+/// export refuses a removal that can't be made, so both sides having written files means every removal was made.
+fn removal_leg(what: &str, fill: bool, depth: Depth, device: bool) {
+    graph_leg_full(
+        what,
+        removal_doc(fill),
+        1, // Main is the one corrector
+        device,
+        None,
+        true,
+        depth,
+        |_| {},
+    );
+}
+
+/// Whether Big-LaMa's weights are in `data/models/inpaint` and this build can run the network in a test's time: Fill's real legs say
+/// so and pass without them, unless `YM_REQUIRE_INPAINT` makes that a failure (the `inpaint` job of CI runs them in release with the
+/// weights fetched). A debug build is too slow for the network (`YM_INPAINT_FULL=1` runs it anyway), as `ym-core`'s `fill` tests.
+fn inpaint_weights() -> bool {
+    let truthy = |name: &str| std::env::var_os(name).is_some_and(|v| v != "0" && !v.is_empty());
+    let required = truthy("YM_REQUIRE_INPAINT");
+    let file = data_dir().join("models/inpaint/big_lama.f16.safetensors");
+    if !file.is_file() {
+        assert!(
+            !required,
+            "YM_REQUIRE_INPAINT is set and {} is missing",
+            file.display()
+        );
+        eprintln!("\n* FILL LEG SKIPPED in parity: no Big-LaMa weights (tools/fetch/inpaint.sh)\n");
+        return false;
+    }
+    if cfg!(debug_assertions) && !(required || truthy("YM_INPAINT_FULL")) {
+        eprintln!(
+            "\n* FILL LEG SKIPPED in parity: Big-LaMa needs an optimised build (cargo test -p ym-cli --release --test parity); YM_INPAINT_FULL=1 runs it anyway\n"
+        );
+        return false;
+    }
+    true
+}
+
+/// Heal, the §6.1 example with the real search on both sides (no weights needed): the Spot by the Auto rule, the Brush from its offset.
+/// JPEG, TIFF 16, PNG 16 and DNG, the same bytes, and not the photo without the node.
+#[test]
+fn an_object_removal_node_that_heals_is_the_same_files_through_the_app_path_and_the_binary() {
+    removal_leg("removal heal", false, Depth::RemovalReal, false);
+}
+
+/// The device leg of Heal: both sides have the device (the search itself runs on the CPU, the node's picture on the device).
+#[test]
+fn an_object_removal_node_that_heals_is_the_same_files_through_the_app_path_and_the_binary_on_the_device()
+ {
+    removal_leg("removal heal", false, Depth::RemovalReal, true);
+}
+
+/// The §6.1 example and a Fill, with the analytic double of the search on both sides (a constant offset and a constant content): every
+/// path of the node (the offsets, the content, the tone correction, the grain, the blend) is compared through the whole export, with
+/// no weights, so this runs everywhere.
+#[test]
+fn an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary() {
+    removal_leg("removal with a fill (double)", true, Depth::Removal, false);
+}
+
+/// The device leg of the same graph.
+#[test]
+fn an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary_on_the_device()
+ {
+    removal_leg("removal with a fill (double)", true, Depth::Removal, true);
+}
+
+/// The §6.1 example and a Fill with Big-LaMa's own content on both sides, the CPU leg. Skips with a notice without the weights or in a
+/// debug build, unless `YM_REQUIRE_INPAINT` makes that a failure.
+#[test]
+fn an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary_with_the_real_weights()
+ {
+    if !inpaint_weights() {
+        return;
+    }
+    removal_leg("removal with a fill", true, Depth::RemovalReal, false);
+}
+
+/// The device leg of the same graph with the real content (the network runs on the CPU, as it does in the app).
+#[test]
+fn an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary_with_the_real_weights_on_the_device()
+ {
+    if !inpaint_weights() {
+        return;
+    }
+    removal_leg("removal with a fill", true, Depth::RemovalReal, true);
+}
+
+/// The removals of an Object Removal node written to the `ym:Settings` of an export (XMP in a JPEG, a TIFF and a PNG, the DNG's own packet)
+/// are read back equal (`docs/37` section 6.3): a node with a Spot that heals, a Brush that heals from an offset and a Spot that is
+/// filled, in the four formats. Settings written back are the same settings, and rendering them again gives the same picture (a PNG's
+/// pixels are the same bytes). The analytic double of the search stands in for Heal's search and Big-LaMa, as the double legs above.
+#[test]
+fn the_settings_of_an_object_removal_export_read_back_equal_and_render_the_same_file() {
+    let sb = Sandbox::new();
+    let arw = sb.arw("DSC00001.ARW");
+    let doc = removal_doc(true);
+    let (want, clamped) =
+        DevelopSettings::from_value(doc.clone(), &ym_looks::library::LookId::neutral())
+            .expect("the graph reads");
+    assert!(clamped.is_empty(), "{clamped:?}");
+    let want = want.nodes.removal(2).expect("node 2").clone();
+    assert_eq!(want.removals.len(), 3);
+    let file = sb.root().join("graph.json");
+    std::fs::write(&file, doc.to_string()).expect("write");
+    let env = [(ym_core::pipeline::TEST_REMOVAL_ENV, REMOVAL_DOUBLE)];
+    for (name, flags) in [
+        ("jpeg", vec!["--format", "jpeg"]),
+        ("tiff16", vec!["--format", "tiff", "--bits", "16"]),
+        ("png16", vec!["--format", "png", "--bits", "16"]),
+        ("dng", vec!["--format", "dng"]),
+    ] {
+        let mut args = flags.clone();
+        args.extend(["--settings", file.to_str().expect("utf-8")]);
+        let first = cli_export_env(
+            &sb,
+            &[&arw],
+            &args,
+            &sb.root().join(format!("first-{name}")),
+            &env,
+        );
+        let read = ym_export::xmp::read_ym(&first[0])
+            .expect("read")
+            .unwrap_or_else(|| panic!("{name}: no ym:Settings"));
+        let (settings, clamped) = DevelopSettings::from_value(
+            read.settings.clone(),
+            &ym_looks::library::LookId::neutral(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: ym:Settings reads: {e:?}"));
+        assert!(clamped.is_empty(), "{name}: {clamped:?}");
+        assert_eq!(
+            settings.nodes.removal(2),
+            Some(&want),
+            "{name}: the removals read back equal"
+        );
+        let back = sb.root().join(format!("back-{name}.json"));
+        std::fs::write(&back, read.settings.to_string()).expect("write");
+        let mut args = flags;
+        args.extend(["--settings", back.to_str().expect("utf-8")]);
+        let again = cli_export_env(
+            &sb,
+            &[&arw],
+            &args,
+            &sb.root().join(format!("again-{name}")),
+            &env,
+        );
+        let read_again = ym_export::xmp::read_ym(&again[0])
+            .expect("read")
+            .expect("ym:Settings");
+        assert_eq!(read_again.settings, read.settings, "{name}");
+        if name == "png16" {
+            let pixels = |file: &Path| {
+                let all = bytes(file);
+                let at = all
+                    .windows(4)
+                    .position(|w| w == b"IDAT")
+                    .expect("the image data");
+                all[at..].to_vec()
+            };
+            assert_eq!(pixels(&first[0]), pixels(&again[0]), "{name}");
+        }
     }
 }
