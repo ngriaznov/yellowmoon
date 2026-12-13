@@ -1,0 +1,124 @@
+# TEMPORARY. Stress test for the intermittent SIGSEGV in the ci.yml `gpu-lavapipe` job (docs/STATUS.md). Eight legs on ubuntu-latest
+# draw different runner CPUs (the crash may depend on the CPU). Each leg builds the ym-core device test binaries the way
+# `gpu-lavapipe` does, then runs them in a loop for about 45 minutes through tools/ci/crash-runner.sh (core dumps, a gdb backtrace
+# of every thread), keeps every core, prints a table of runs and crashes, and fails if anything crashed. Runs on pushes to the branch
+# `diag-lavapipe` (a dispatch only works for workflows on the default branch). Delete this file once the crash is understood.
+name: diag-lavapipe
+
+on:
+  push:
+    branches: [diag-lavapipe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-lavapipe-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      YM_REQUIRE_GPU: "1"
+      YM_REQUIRE_SAM2: "1"
+      WGPU_BACKEND: vulkan
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+      YM_CORE_DIR: /tmp/ym-cores
+      DEBUGINFOD_URLS: https://debuginfod.ubuntu.com
+      LOOP_MINUTES: "45"
+    steps:
+      - name: Runner CPU
+        run: |
+          grep -m1 'model name' /proc/cpuinfo || true
+          if grep -q -m1 -w avx512f /proc/cpuinfo; then echo "CPU avx512f: yes"; else echo "CPU avx512f: no"; fi || true
+          nproc || true
+      - uses: actions/checkout@v4
+      - name: SAM 2.1 weights (cached by their pin)
+        uses: actions/cache@v4
+        with:
+          path: data/models/sam2/sam2.1_hiera_small.f16.safetensors
+          key: sam2-weights-${{ hashFiles('data/models/sam2/SHA256SUMS') }}
+      - run: tools/fetch/sam2.sh
+      - name: Mesa lavapipe (software Vulkan)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+      - name: Show the adapter
+        run: vulkaninfo --summary || true
+      - name: Crash diagnostics (core dumps, gdb)
+        run: |
+          sudo apt-get install -y gdb
+          mkdir -p "$YM_CORE_DIR/keep"
+          sudo sysctl -w kernel.core_pattern="$YM_CORE_DIR/core.%e.%p"
+          sudo systemctl stop apport.service 2>/dev/null || true
+          cat /proc/sys/kernel/core_pattern
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # The ym-core targets of the gpu-lavapipe job's two ym-core steps, same profile and features. Built once; the loop runs the binaries.
+      - name: Build the device test binaries
+        run: |
+          cargo test -p ym-core --release --features fault-injection --no-run --message-format=json \
+            --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism \
+            --test gpu_faults --test device_frames --test render_lens \
+            --test mask_background --test mask_raster --test mask_view --test node_thumbs --test range_pick --test render_before \
+            --test render_nodes --test tile_lights --test gpu_policy --test gpu_residency > "$RUNNER_TEMP/build.json"
+          mkdir -p "$RUNNER_TEMP/bins"
+          jq -r 'select(.reason=="compiler-artifact" and .profile.test==true and .target.kind==["test"] and .executable!=null) | "\(.target.name) \(.executable)"' \
+            "$RUNNER_TEMP/build.json" | while read -r name exe; do cp "$exe" "$RUNNER_TEMP/bins/$name"; done
+          ls -l "$RUNNER_TEMP/bins"
+          test "$(find "$RUNNER_TEMP/bins" -type f | wc -l)" -eq 19
+      - name: Loop the binaries
+        run: |
+          set -u
+          cd crates/ym-core
+          export CARGO_MANIFEST_DIR="$PWD"
+          end=$(( $(date +%s) + LOOP_MINUTES * 60 ))
+          declare -A runs crashes sigs
+          bins=$(find "$RUNNER_TEMP/bins" -type f -printf '%f\n' | sort)
+          for b in $bins; do runs[$b]=0; crashes[$b]=0; sigs[$b]=-; done
+          round=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            round=$((round + 1))
+            echo "::group::round $round"
+            for b in $bins; do
+              [ "$(date +%s)" -lt "$end" ] || break
+              rc=0
+              "$GITHUB_WORKSPACE/tools/ci/crash-runner.sh" "$RUNNER_TEMP/bins/$b" > "$RUNNER_TEMP/last.log" 2>&1 || rc=$?
+              runs[$b]=$(( ${runs[$b]} + 1 ))
+              if [ "$rc" -ge 128 ]; then
+                crashes[$b]=$(( ${crashes[$b]} + 1 ))
+                sigs[$b]="${sigs[$b]/#-/}$((rc - 128)) "
+                echo "CRASH $b round $round status $rc"
+                cat "$RUNNER_TEMP/last.log"
+              elif [ "$rc" -ne 0 ]; then
+                echo "$b round $round: test failure, status $rc (not a crash)"
+                tail -n 40 "$RUNNER_TEMP/last.log"
+              fi
+            done
+            echo "::endgroup::"
+          done
+          total=0
+          {
+            echo "### Leg ${{ matrix.leg }} after $round rounds"
+            printf '%-18s %6s %8s  %s\n' binary runs crashes signal
+            for b in $bins; do
+              printf '%-18s %6s %8s  %s\n' "$b" "${runs[$b]}" "${crashes[$b]}" "${sigs[$b]}"
+              total=$(( total + ${crashes[$b]} ))
+            done
+            echo "total crashes: $total"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$total" -eq 0 ]
+      - name: Crash artifact (cores, gzipped, and the binaries that crashed)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavapipe-stress-leg${{ matrix.leg }}-${{ github.run_id }}
+          path: ${{ env.YM_CORE_DIR }}/keep
+          if-no-files-found: ignore
+          retention-days: 14

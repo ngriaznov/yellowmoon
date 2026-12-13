@@ -225,7 +225,10 @@ jobs:
       - name: Mesa lavapipe (software Vulkan)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
       - name: Show the adapter
-        run: vulkaninfo --summary || true
+        run: |
+          vulkaninfo --summary || true
+          grep -m1 'model name' /proc/cpuinfo || true
+          if grep -q -m1 -w avx512f /proc/cpuinfo; then echo "CPU avx512f: yes"; else echo "CPU avx512f: no"; fi || true
       # Only with the dispatch input `crash_diagnostics`; skipped otherwise, and then nothing below differs from a normal run.
       - name: Crash diagnostics (core dumps, gdb, backtraces)
         if: ${{ inputs.crash_diagnostics }}

@@ -13,9 +13,9 @@ if [ "$rc" -ge 128 ]; then
   dir=${YM_CORE_DIR:-/tmp/ym-cores}
   mkdir -p "$dir/keep"
   sleep 2 # the kernel may still be writing the core
-  core=$(ls -t "$dir"/core.* 2>/dev/null | head -n 1)
+  core=$(find "$dir" -maxdepth 1 -name 'core.*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
   echo "::group::SIGNAL: $(basename "$bin") ended with status $rc (128 + signal $((rc - 128))); core: ${core:-none}"
-  echo "Mesa: $(dpkg-query -W -f='${Version}' mesa-vulkan-drivers 2>/dev/null)  libLLVM: $(ls /usr/lib/x86_64-linux-gnu/ | grep -E '^libLLVM' | head -n 3 | tr '\n' ' ')"
+  echo "Mesa: $(dpkg-query -W -f='${Version}' mesa-vulkan-drivers 2>/dev/null)  libLLVM: $(find /usr/lib/x86_64-linux-gnu -maxdepth 1 -name 'libLLVM*' -printf '%f ' 2>/dev/null | head -c 200)"
   if [ -n "$core" ] && command -v gdb >/dev/null; then
     gdb -batch \
       -ex "set debuginfod enabled on" -ex "set pagination off" -ex "set print thread-events off" \
