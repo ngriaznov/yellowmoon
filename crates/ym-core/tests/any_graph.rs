@@ -1771,6 +1771,69 @@ fn a_film_like_node_run_only_for_its_key_is_exported_on_the_device() {
     }
 }
 
+/// Seed 444 graph 1 of the binding sweep (CI run 49073211980): Main, two Film nodes, a bypassed Relight node with two mask
+/// rows (the one shown), and Face Refinement nodes.
+const SEED_444_GRAPH_1: &str = r#"{"nodes":{"items":[{"crop":null,"decode":{"chromatic_aberration":true,"highlight_recovery":true,"lens_corrections":true,"neural_demosaic":true},"exposure":{"kind":"auto"},"id":"input","kind":"input","lens":{"anamorphic":0.0,"edges":0.0,"flares":0.0,"kind":"default"},"light_source":"auto","noise_reduction":{"kind":"auto"},"orientation":0,"pos":[-1.0,0.0],"rolloff":{"highlights":0.6,"low_light":0.5},"sharpen":{"kind":"auto"},"white_balance":{"kind":"auto"},"white_pick":null},{"bypass":false,"grade":{"black":{"kind":"auto"},"brightness":0.0,"color_balance":{"highlights":{"kind":"auto"},"midtones":[0.0,0.0],"shadows":{"kind":"auto"}},"color_warp":{"pins":[]},"contrast":{"kind":"auto"},"curve":{"blue":[[0.0,0.0],[1.0,1.0]],"green":[[0.0,0.0],[1.0,1.0]],"luma":[[0.0,0.0],[1.0,1.0]],"red":[[0.0,0.0],[1.0,1.0]]},"highlights":{"kind":"auto"},"saturation":{"kind":"auto"},"shadows":{"kind":"auto"},"white":0.0},"id":1,"kind":"corrector","masks":{"invert":false,"items":[]},"name":"Main","pos":[0.0,0.0],"trim":{"exposure_ev":0.0,"temperature":0.0,"tint":0.0}},{"bypass":false,"film":{"exposure_ev":0.3,"stock":"kodak_portra_400"},"grain":{"amount":100.0,"seed":2,"size":100.0},"halation":{"amount":200.0,"size":120.0},"id":2,"kind":"film","masks":{"invert":false,"items":[]},"name":"Film","pos":[2.0,0.0],"print":{"exposure_ev":0.0,"lights":{"c":0.0,"m":0.0,"y":0.0},"paper":null},"strength":85.0},{"bypass":false,"film":{"exposure_ev":0.3,"stock":"kodak_portra_400"},"grain":{"amount":100.0,"seed":3,"size":100.0},"halation":{"amount":200.0,"size":120.0},"id":3,"kind":"film","masks":{"invert":false,"items":[]},"name":"Film","pos":[3.0,0.0],"print":{"exposure_ev":0.0,"lights":{"c":0.0,"m":0.0,"y":0.0},"paper":null},"strength":85.0},{"bypass":true,"id":4,"kind":"relight","light":{"directional":{"azimuth_deg":61.0,"elevation_deg":50.0},"fill":{"azimuth_deg":43.0,"elevation_deg":90.0,"occlusion":34.0,"radius":82.0,"spread":22.0},"point":{"height":27.0,"position":[0.7,0.97],"reach":29.0},"softness":77.0,"spot":{"beam_deg":51.0,"beam_edge":96.0,"height":26.0,"position":[0.69,0.39],"reach":74.0,"target":[0.87,0.41]},"type":"fill"},"masks":{"invert":false,"items":[{"angle_deg":-26.946946946946948,"center":[0.5,0.5],"enabled":true,"feather":0.3,"invert":false,"kind":"linear","mode":"add","opacity":1.0},{"center":[0.05,0.0],"enabled":true,"invert":false,"kind":"color_range","mode":"subtract","opacity":1.0,"softness":0.5,"width":0.2}]},"name":"Relight","pos":[4.0,0.0],"trim":{"exposure_ev":0.5,"temperature":0.0,"tint":0.0}},{"all":{"blemish":30.0,"dark_circles":80.0,"even_skin":80.0,"shadow_desaturation":0.0,"shine_removal":0.0,"skin_contrast":30.0,"teeth_desaturation":0.0,"teeth_gamma":0.0,"teeth_whitening":0.0,"texture":0.0},"bypass":false,"faces":[],"id":5,"kind":"face_refinement","masks":{"invert":false,"items":[{"enabled":true,"feather":0.014414414414414413,"grow":0.0,"invert":false,"kind":"brush","mode":"subtract","opacity":1.0,"refine":0.1891891891891892,"strokes":[{"erase":false,"hardness":0.5,"points":[[0.24624624624624625,0.37987987987987987],[0.5282282282282282,0.49099099099099097]],"size":0.2}]},{"enabled":true,"high":0.7,"invert":false,"kind":"brightness_range","low":0.3,"mode":"add","opacity":1.0,"softness":0.4}]},"name":"Face Refinement","pos":[5.0,0.0],"protect":{"feather":0.0,"grow":0.0,"refine":0.0,"strokes":[]},"same_for_all":true},{"all":{"blemish":30.0,"dark_circles":80.0,"even_skin":80.0,"shadow_desaturation":0.0,"shine_removal":0.0,"skin_contrast":30.0,"teeth_desaturation":0.0,"teeth_gamma":0.0,"teeth_whitening":0.0,"texture":0.0},"bypass":false,"faces":[],"id":6,"kind":"face_refinement","masks":{"invert":false,"items":[{"angle_deg":0.0,"center":[0.5,0.5],"enabled":true,"feather":0.3,"invert":false,"kind":"radial","mode":"add","opacity":1.0,"radii":[0.3,0.2]},{"angle_deg":14.45445445445445,"center":[0.5,0.5],"enabled":true,"feather":0.3,"invert":false,"kind":"linear","mode":"subtract","opacity":1.0}]},"name":"Face Refinement","pos":[6.0,0.0],"protect":{"feather":0.0,"grow":0.0,"refine":0.0,"strokes":[]},"same_for_all":true},{"id":"output","kind":"output","look":"builtin:neutral","look_intensity":100.0,"output_sharpening":100.0,"pos":[6.0,0.0]}],"links":[{"from":{"node":"input","port":"picture"},"to":{"node":1,"port":"picture"}},{"from":{"node":"input","port":"picture"},"to":{"node":6,"port":"picture"}},{"from":{"node":1,"port":"picture"},"to":{"node":2,"port":"picture"}},{"from":{"node":2,"port":"picture"},"to":{"node":3,"port":"picture"}},{"from":{"node":2,"port":"key"},"to":{"node":3,"port":"key"}},{"from":{"node":2,"port":"key"},"to":{"node":4,"port":"key"}},{"from":{"node":2,"port":"key"},"to":{"node":5,"port":"key"}},{"from":{"node":2,"port":"key"},"to":{"node":6,"port":"key"}},{"from":{"node":3,"port":"picture"},"to":{"node":4,"port":"picture"}},{"from":{"node":3,"port":"picture"},"to":{"node":5,"port":"picture"}},{"from":{"node":6,"port":"picture"},"to":{"node":"output","port":"picture"}}]}}"#;
+
+/// The view that failed there: Show mask row 0 of the Relight node at 100 %, at a binding of 4096 KiB. The view's frame is
+/// cut into pieces, and the sampled picture of a piece did not hold what the Film nodes of the mask chain read (320 columns
+/// held of 424), so the device refused the frame and the CPU made it.
+#[test]
+fn seed_444_graph_1_show_mask_row_0_at_4096_kib_is_planned_by_its_own_films_reach() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(gpu) = gpu() else { return };
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let settings = serde_json::from_str::<DevelopSettings>(SEED_444_GRAPH_1).expect("settings");
+    let src = d.source().with_settings(settings);
+    let st = view(true, false, Some((4, MaskStyle::Overlay, Some(0))));
+    let device = renderer_with(Some(gpu), 256, 4096 * 1024);
+    // The sweep's views, in its order: the Show mask view is drawn after the others, by a renderer that has drawn them.
+    let mut at_147 = view(false, false, None);
+    at_147.mode = ViewportMode::Percent { value: 147.0 };
+    let states = [
+        ("fit".to_owned(), view(false, false, None)),
+        ("100 %".to_owned(), view(true, false, None)),
+        ("147 %".to_owned(), at_147),
+        ("Show mask row 0, 100 %".to_owned(), st.clone()),
+    ];
+    let _ = frame(&device, &src, &states[0].1);
+    settle_depth(&device, &src, &states);
+    // The Face Refinement node of the output chain is live: its faces are found first, as in the app.
+    settle_faces(&device, &src, &states);
+    settle_surface(&device, &src, &states);
+    assert_surface_ready(&device, &src, "device");
+    for (what, st) in &states {
+        let got = frame(&device, &src, st);
+        // The one resource limit, a floor (as in the sweep): the planner found no cut, and no device pass ran. Anything
+        // else that is not the device's frame is a miscount of the planner.
+        let floor = got.report.device != ComputeDevice::Gpu
+            && got.report.cut_refused
+            && got.report.device_refused
+            && got
+                .report
+                .cpu_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("byte buffer is larger than the adapter's limit"));
+        let on_device = got.report.device == ComputeDevice::Gpu
+            && !got.report.device_refused
+            && got.report.cpu_reason.is_none();
+        assert!(
+            floor || on_device,
+            "{what}: the frame is {:?}, refused {}, reason {:?}, notes {:?}",
+            got.report.device,
+            got.report.device_refused,
+            got.report.cpu_reason,
+            got.report.notes
+        );
+    }
+}
+
 #[test]
 fn seed_539_graph_0_export_is_judged_by_the_unstable_pixel_rule() {
     let _serial = SERIAL
