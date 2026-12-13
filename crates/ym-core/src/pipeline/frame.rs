@@ -910,27 +910,25 @@ fn raster_read(
     if read.before {
         return Ok(None);
     }
-    let films = chains.iter().any(|c| c.has_films());
-    let Some(grid) = grid.filter(|_| films || chains.iter().any(|c| c.uses_planes())) else {
+    let films_any = chains.iter().any(|c| c.has_films());
+    let Some(grid) = grid.filter(|_| films_any || chains.iter().any(|c| c.uses_planes())) else {
         return Ok(None);
     };
     let frame = view_frame(&read.view_to_final, job.final_size()?);
     // The picture the colour pass makes is read as wide as the scheduler infers for the chain's spatial steps: the masks'
-    // receptive field and the Film nodes' halos (`ym_color::schedule`). The Film nodes are those of the first chain that
-    // has any; the chains share their nodes.
-    let film = if films {
-        let extent = Area::whole(frame.w, frame.h);
-        let mut found = None;
-        for chain in chains {
-            if let Some(film) = FilmRender::build(job, chain, extent, read.target)? {
-                found = Some(film);
-                break;
-            }
-        }
-        found
-    } else {
-        None
-    };
+    // receptive field and the Film nodes' halos (`ym_color::schedule`). Each chain has its own Film nodes: the chains of an
+    // overlay view are the output's and the shown node's, which are different parts of the graph (the shown node's chain may
+    // hold Film nodes the output's has not, or the output's a Face Refinement node the shown node's has not), so a chain's
+    // reach is the one of its own nodes and not of the first chain that has any.
+    let extent = Area::whole(frame.w, frame.h);
+    let mut films: Vec<Option<FilmRender>> = Vec::with_capacity(chains.len());
+    for chain in chains {
+        films.push(if films_any {
+            FilmRender::build(job, chain, extent, read.target)?
+        } else {
+            None
+        });
+    }
     let picture = Area::whole(read.out_w, read.out_h);
     let window = picture.intersect(&frame);
     if window.is_empty() {
@@ -938,17 +936,17 @@ fn raster_read(
     }
     let u_px = 1.0 / grid.photo_frame().pixel;
     // The area the picture is asked for, grown to hold, whole, the face regions the pixels of the view demand
-    // (`FilmRender::widen`). The regions are in the photo's extent (its first pixel is (0, 0)) and `picture`, `window` and
-    // `frame` are in the view's pixels, so the window is carried to the extent and the wider area back.
-    let asked = film.as_ref().map_or(picture, |f| {
-        let in_extent = Area {
-            x: window.x - frame.x,
-            y: window.y - frame.y,
-            ..window
-        };
+    // (`FilmRender::widen`) of every chain. The regions are in the photo's extent (its first pixel is (0, 0)) and `picture`,
+    // `window` and `frame` are in the view's pixels, so the window is carried to the extent and the wider area back.
+    let in_extent = Area {
+        x: window.x - frame.x,
+        y: window.y - frame.y,
+        ..window
+    };
+    let asked = films.iter().flatten().fold(picture, |asked, f| {
         let wide = f.widen(in_extent);
         ym_color::schedule::union_area(
-            picture,
+            asked,
             Area {
                 x: wide.x + frame.x,
                 y: wide.y + frame.y,
@@ -958,7 +956,8 @@ fn raster_read(
     });
     let grown = chains
         .iter()
-        .map(|c| {
+        .zip(&films)
+        .map(|(c, film)| {
             c.schedule(u_px, &|id| film.as_ref().and_then(|f| f.reach_of(id)))
                 .infer(asked, &frame)
                 .source
