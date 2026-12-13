@@ -344,8 +344,7 @@ fn show_spots_of_another_node_is_mask_only() {
     assert_eq!(frame(&r, &src, &st).rgba, frame(&r, &src, &mask).rgba);
 }
 
-/// The device draws Show spots as the CPU does, on a graph where the device route is taken (a Removal node with nothing live in it), and a live removal makes
-/// the view on the CPU with the CPU's bytes.
+/// The device draws Show spots as the CPU does, on a graph where the device route is taken (a Removal node with nothing live in it), and a live removal, which OR-13 made on the device too.
 #[test]
 fn the_device_draws_show_spots_as_the_cpu_does() {
     let Some(gpu) = gpu() else { return };
@@ -382,25 +381,28 @@ fn the_device_draws_show_spots_as_the_cpu_does() {
         assert!(grey(&a, 400, 270).abs_diff(grey(&b, 400, 270)) <= 6);
     }
 
-    // A live removal: the node is not on the device, so the view is made on the CPU (the frame says why) and equals the CPU's.
+    // A live removal (OR-13 put the node on the device): the removal is made on the device too, the speck is gone and the view is the CPU's within the same bound.
     let live = with_removals(&d.source(), vec![spot_at(1, 400, 270, true)]);
     settle(&cpu, &live);
     settle(&dev, &live);
     let a = frame(&cpu, &live, &spots(None));
     let b = frame(&dev, &live, &spots(None));
-    assert!(b.on_device.is_none());
-    assert!(
-        b.report.notes.iter().any(|n| n.contains("Object Removal")),
-        "the frame says why: {:?}",
+    assert_eq!(
+        b.report.device,
+        ComputeDevice::Gpu,
+        "a live removal is made on the device: {:?}",
         b.report.notes
     );
-    let (worst, mean, _) = differ(&a, &b);
+    let (worst, mean, over) = differ(&a, &b);
     eprintln!(
-        "Show spots of a live removal, device renderer against CPU: largest {worst}, mean {mean:.4}"
+        "Show spots of a live removal, device against CPU: largest {worst} codes, mean {mean:.4}, share over 2 codes {over:.5}"
     );
     assert!(
         grey(&b, 400, 270).abs_diff(128) < 40,
-        "the speck is gone on the device renderer"
+        "the speck is gone on the device"
     );
-    assert!(mean < 0.5, "mean {mean}");
+    assert!(
+        mean < 1.0 && over < 0.05,
+        "mean {mean}, share over 2 codes {over}"
+    );
 }
