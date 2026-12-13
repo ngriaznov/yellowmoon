@@ -27,7 +27,9 @@ use ym_color::removal::geo::{
 };
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
-use ym_gpu::kernels::film_stack::{ClusterPrep, ClusterSpec, RemovalNode as DeviceRemoval};
+use ym_gpu::kernels::film_stack::{
+    ClusterBuild, ClusterPrep, ClusterSpec, RemovalNode as DeviceRemoval,
+};
 use ym_gpu::kernels::removal::{ClusterData, KeptCluster, PieceDesc, carry_plane, gather_plane};
 use ym_removal::analysis::rim_band_px;
 use ym_removal::heal::{self, THIN_DIFFUSION_RADIUS_PX};
@@ -559,32 +561,32 @@ impl RemovalWork {
             keep.push(Arc::clone(&p.analysis) as Arc<dyn Any + Send + Sync>);
         }
         let build_pieces = Arc::clone(&pieces);
-        let build: Arc<dyn Fn(&ym_gpu::device::GpuContext) -> Result<ClusterData, ym_gpu::device::GpuError> + Send + Sync> =
-            Arc::new(move |ctx| {
-                let descs: Vec<PieceDesc<'_>> = build_pieces
-                    .iter()
-                    .zip(&edges)
-                    .map(|(p, &edge_px)| PieceDesc {
-                        analysis: p.piece(),
-                        edge_px,
-                        seed: p.seed,
-                    })
-                    .collect();
-                let gather = if weights_only {
-                    Vec::new()
-                } else {
-                    gather_plane(aw, (read.x, read.y), &geo)
-                };
-                let carry = carry_plane(to_window(out), aw, &geo);
-                ClusterData::new(ctx, aw, &descs, &gather, &carry, (out.w, out.h))
-            });
+        let build: ClusterBuild = Arc::new(move |ctx| {
+            let descs: Vec<PieceDesc<'_>> = build_pieces
+                .iter()
+                .zip(&edges)
+                .map(|(p, &edge_px)| PieceDesc {
+                    analysis: p.piece(),
+                    edge_px,
+                    seed: p.seed,
+                })
+                .collect();
+            let gather = if weights_only {
+                Vec::new()
+            } else {
+                gather_plane(aw, (read.x, read.y), &geo)
+            };
+            let carry = carry_plane(to_window(out), aw, &geo);
+            ClusterData::new(ctx, aw, &descs, &gather, &carry, (out.w, out.h))
+        });
         let diffuse = pieces
             .iter()
             .any(|p| matches!(p.piece().base, Base::Diffuse { .. }))
             .then(|| {
                 let pieces = Arc::clone(&pieces);
                 Arc::new(move |index: usize, input: &Picture| -> Option<Vec<f32>> {
-                    let unknown = |x: i64, y: i64| pieces.iter().any(|p| p.piece().mask.in_filled(x, y));
+                    let unknown =
+                        |x: i64, y: i64| pieces.iter().any(|p| p.piece().mask.in_filled(x, y));
                     let own = diffuse_piece(pieces.get(index)?, input, &unknown)?;
                     match own.base {
                         Base::Fill { content, .. } => Some(content.data().to_vec()),

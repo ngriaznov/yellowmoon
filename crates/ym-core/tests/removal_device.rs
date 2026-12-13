@@ -16,8 +16,9 @@ use ym_color::display::OutputTarget;
 use ym_core::app::gpu::GpuStages;
 use ym_core::export::{ExportContext, ExportControl, ExportParams, ExportPhoto, export_photo};
 use ym_core::pipeline::{
-    ComputeDevice, MaskStyle, MaskView, FrameOptions, FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource,
-    RemovalAnalyser, RenderOptions, Renderer, ViewportMode, ViewportRect, ViewportState,
+    ComputeDevice, FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView,
+    NeutralOnly, PhotoSource, RemovalAnalyser, RenderOptions, Renderer, ViewportMode, ViewportRect,
+    ViewportState,
 };
 use ym_core::settings::DevelopSettings;
 use ym_export::{BitDepth, ColorSpace, ExportOptions, FormatKind, IfExists};
@@ -48,7 +49,12 @@ fn gpu() -> Option<Arc<Gpu>> {
 }
 
 fn renderer(gpu: Option<Arc<Gpu>>, tile: usize, threads: usize) -> Renderer {
-    renderer_with(gpu, tile, threads, Some(RemovalAnalyser::from_text(DOUBLE).expect("the double")))
+    renderer_with(
+        gpu,
+        tile,
+        threads,
+        Some(RemovalAnalyser::from_text(DOUBLE).expect("the double")),
+    )
 }
 
 /// `analyser` `None` is the built-in one: the real Heal search (no Fill model in the test data).
@@ -161,7 +167,9 @@ fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
 
 fn settle(r: &Renderer, src: &PhotoSource) {
     let _ = r.removals_viewer(src).expect("views");
-    wait_until("the removal worker", 120, || !r.removal_worker_alive(src.id));
+    wait_until("the removal worker", 120, || {
+        !r.removal_worker_alive(src.id)
+    });
 }
 
 fn display(r: &Renderer, src: &PhotoSource) -> FullImage {
@@ -231,7 +239,9 @@ fn heal_and_fill_stay_on_the_device_in_a_frame_and_an_export_and_match_the_cpu()
     let base = worst(&display(&cpu, &plain), &display(&dev, &plain));
     let with = worst(&a, &b);
     let moved = worst(&a, &display(&cpu, &plain));
-    eprintln!("export, device against CPU: plain {base}, with the nodes {with}; the nodes moved the picture by {moved}");
+    eprintln!(
+        "export, device against CPU: plain {base}, with the nodes {with}; the nodes moved the picture by {moved}"
+    );
     assert!(moved > 0.05, "the nodes did something: {moved}");
     assert!(
         with <= base.max(1e-4) * 1.01 + 1e-6,
@@ -298,14 +308,22 @@ fn export_photo_with_removals_is_made_on_the_device() {
             &ExportControl::none(),
         )
         .expect("the export");
-        (report.device, std::fs::read(&report.path).expect("the file"))
+        (
+            report.device,
+            std::fs::read(&report.path).expect("the file"),
+        )
     };
     let (dc, a) = run(cpu, "cpu");
     let (dg, b) = run(dev, "gpu");
     assert_eq!(dc, ComputeDevice::Cpu);
     assert_eq!(dg, ComputeDevice::Gpu, "the export stays on the device");
     // The picture itself is held by the first test (a `FullImage` of each route); here the route and a file that is not empty.
-    assert!(a.len() > 100_000 && b.len() > 100_000, "{} {}", a.len(), b.len());
+    assert!(
+        a.len() > 100_000 && b.len() > 100_000,
+        "{} {}",
+        a.len(),
+        b.len()
+    );
 }
 
 /// Tiles of 97, 160 and 256 px meet without a seam: the device export in tiles equals the device export in one tile, as the plain photo's
@@ -385,7 +403,11 @@ fn a_thin_wire_on_the_diffusion_path_matches_the_cpu_on_the_device() {
     let (x1, _) = at(649, 270);
     let stroke = json!({ "id": 1, "select": { "kind": "brush", "strokes": [
         { "size": 0.003, "points": [[x0, y + 0.5 / f64::from(H)], [x1, y + 0.5 / f64::from(H)]] } ] } });
-    let src = plain.with_settings(graph(json!({}), vec![removal_node(2, vec![stroke])], &[1, 2]));
+    let src = plain.with_settings(graph(
+        json!({}),
+        vec![removal_node(2, vec![stroke])],
+        &[1, 2],
+    ));
     let cpu = renderer_with(None, 1024, 2, None);
     let dev = renderer_with(Some(Arc::clone(&gpu)), 1024, 2, None);
     cpu.navigate(d.id);
@@ -396,7 +418,9 @@ fn a_thin_wire_on_the_diffusion_path_matches_the_cpu_on_the_device() {
     let base = worst(&display(&cpu, &plain), &display(&dev, &plain));
     let with = worst(&a, &b);
     let moved = worst(&a, &display(&cpu, &plain));
-    eprintln!("wire: device against CPU {with}, plain {base}, the node moved the picture by {moved}");
+    eprintln!(
+        "wire: device against CPU {with}, plain {base}, the node moved the picture by {moved}"
+    );
     assert!(moved > 0.3, "the wire is gone: {moved}");
     assert!(
         with <= base.max(1e-4) * 1.01 + 1e-6,
@@ -434,10 +458,20 @@ fn show_mask_of_a_removal_node_on_the_device_is_the_cpu_frame() {
         .expect("frame")
     };
     let (a, b) = (ask(&cpu), ask(&dev));
-    assert!(!b.report.device_refused && b.report.cpu_reason.is_none(), "{:?}", b.report.cpu_reason);
-    let off = a.rgba.iter().zip(&b.rgba).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+    assert!(
+        !b.report.device_refused && b.report.cpu_reason.is_none(),
+        "{:?}",
+        b.report.cpu_reason
+    );
+    let off = a
+        .rgba
+        .iter()
+        .zip(&b.rgba)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0);
     eprintln!("show mask, max code difference {off}");
-    assert!(a.rgba.iter().any(|v| *v == 255) && off <= 1, "differs by {off}");
+    assert!(a.rgba.contains(&255) && off <= 1, "differs by {off}");
 }
 
 /// A reduced view (render scales 3 and 4, where the CPU widens each hole by the reach of the reduction, OR-07c): the device runs over the

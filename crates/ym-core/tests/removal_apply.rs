@@ -518,10 +518,7 @@ fn with_the_device_a_live_removal_node_stays_on_the_device_and_matches_the_cpu_r
         b.report.cpu_reason
     );
     assert!(
-        !b.report
-            .notes
-            .iter()
-            .any(|n| n.contains("Object Removal")),
+        !b.report.notes.iter().any(|n| n.contains("Object Removal")),
         "no note about the node: {:?}",
         b.report.notes
     );

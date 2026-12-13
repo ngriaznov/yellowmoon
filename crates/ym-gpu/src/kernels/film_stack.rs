@@ -136,6 +136,9 @@ pub enum NodeWork {
     Removal(Arc<RemovalNode>),
 }
 
+/// Makes a cluster's static data on the device that needs it (the gather plane, the packed lists).
+pub type ClusterBuild = Arc<dyn Fn(&GpuContext) -> Result<ClusterData, GpuError> + Send + Sync>;
+
 /// What makes a cluster's static data on the device: the packed cells, distances, offsets, rim samples, tone weights and the two
 /// position planes, made by the caller from the analysis and the render's geometry in `f64` ([`super::removal::gather_plane`],
 /// [`super::removal::carry_plane`]) and kept per device under `key` (the identity of the analyses, their settings and the geometry,
@@ -147,7 +150,7 @@ pub struct ClusterPrep {
     /// Whatever the key's numbers point into (analyses), held while the data is kept so that an address is never reused under it.
     pub keep: Vec<Arc<dyn Any + Send + Sync>>,
     /// Makes the data (and uploads it).
-    pub build: Arc<dyn Fn(&GpuContext) -> Result<ClusterData, GpuError> + Send + Sync>,
+    pub build: ClusterBuild,
     /// A thin piece on the diffusion path's base made from the node's input: the closure of [`DiffuseFn`] (`None` for a cluster with
     /// no such piece).
     pub diffuse: Option<Arc<DiffuseBox>>,
@@ -501,11 +504,11 @@ impl FilmStack {
         loop {
             let made = schedule.infer(core, &self.frame).made;
             let mut grew = false;
-            for i in 0..self.steps.len() {
+            for (i, made_i) in made.iter().enumerate().take(self.steps.len()) {
                 let Some(node) = self.region_node(i) else {
                     continue;
                 };
-                for ri in node.needed_in(&made[i]) {
+                for ri in node.needed_in(made_i) {
                     if joined.contains(&(i, ri)) {
                         continue;
                     }
@@ -522,10 +525,9 @@ impl FilmStack {
         joined
             .iter()
             .fold(core, |out, &(i, ri)| match self.region_node(i) {
-                Some(node) => union_area(
-                    out,
-                    node.area(ri).grown(node.protect_halo(), &self.frame),
-                ),
+                Some(node) => {
+                    union_area(out, node.area(ri).grown(node.protect_halo(), &self.frame))
+                }
                 None => out,
             })
     }
@@ -1347,14 +1349,7 @@ fn encode_removal_node(
                     tracing::debug!(?spec.read, ?read, "a removal cluster outside what the node read is not made");
                     continue;
                 }
-                make_removal_cluster(
-                    ctx,
-                    passes,
-                    spec,
-                    Some(&input.img),
-                    read,
-                    node.weights_only,
-                )?
+                make_removal_cluster(ctx, passes, spec, Some(&input.img), read, node.weights_only)?
             }
         };
         let o = spec.out.intersect(&made);

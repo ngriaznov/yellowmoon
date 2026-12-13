@@ -230,7 +230,10 @@ fn compare(case: &Case, out: &Outcome, weights_only: bool) -> (f64, f64, f64) {
         match &out.cpu[i] {
             None => {
                 // The reference leaves the pixel to the input: no weight, or a fill that is not finite.
-                assert!(w_dev == 0.0 || w_dev < 1e-6, "pixel {i}: W {w_dev} for none");
+                assert!(
+                    w_dev == 0.0 || w_dev < 1e-6,
+                    "pixel {i}: W {w_dev} for none"
+                );
             }
             Some((f, w)) => {
                 dw = dw.max((w_dev - w).abs());
@@ -282,10 +285,7 @@ fn ramp_heal(centre: [f64; 2], radius: f64, band: f64) -> PieceAnalysis {
     p
 }
 
-fn sample(
-    dev: &common::TestGpu,
-    f: impl FnOnce(&GpuContext) -> String + Send + 'static,
-) -> String {
+fn sample(dev: &common::TestGpu, f: impl FnOnce(&GpuContext) -> String + Send + 'static) -> String {
     dev.gpu
         .run(JobSpec::new(Priority::Viewport), move |ctx, _| Ok(f(ctx)))
         .expect("GPU run")
@@ -305,7 +305,11 @@ fn the_grain_is_the_integer_hash_bit_for_bit() {
                             let (x, y) = (x0 + gx as i32, y0 + gy as i32);
                             let s = grain::uniform_sum(seed, x as u32, y as u32, c as u32);
                             let [s_dev, z_dev] = got[(gy * w + gx) * 3 + c];
-                            assert_eq!(s_dev.to_bits(), (s as f32).to_bits(), "S at ({x}, {y}) {c}");
+                            assert_eq!(
+                                s_dev.to_bits(),
+                                (s as f32).to_bits(),
+                                "S at ({x}, {y}) {c}"
+                            );
                             let z_expr = (s as f32 + 2.0 - 131_072.0) / 65_536.0 * 1.732_050_8_f32;
                             assert_eq!(z_dev.to_bits(), z_expr.to_bits(), "z at ({x}, {y}) {c}");
                             let z64 = grain::unit_noise(seed, i64::from(x), i64::from(y), c);
@@ -342,6 +346,7 @@ fn the_analysis_picture_at_scale_one_is_the_input_bit_for_bit() {
                 .enumerate()
             {
                 let v = case.render.at_clamped(x, y);
+                #[allow(clippy::needless_range_loop)] // c indexes the plane and the sample
                 for c in 0..3 {
                     assert_eq!(
                         out.host.pic[c * plane + i].to_bits(),
@@ -360,12 +365,24 @@ fn the_analysis_picture_at_scale_one_is_the_input_bit_for_bit() {
 /// The pieces of the reduction cases, with what each tests.
 fn reduction_pieces() -> Vec<(&'static str, PieceAnalysis)> {
     vec![
-        ("heal, constant offset", heal([70.0, 55.0], 9.0, 4.0, [30, -5])),
+        (
+            "heal, constant offset",
+            heal([70.0, 55.0], 9.0, 4.0, [30, -5]),
+        ),
         ("heal, offset ramp", ramp_heal([60.0, 50.0], 12.0, 5.0)),
         ("heal, tiny", heal([40.0, 40.0], 1.5, 2.0, [20, 10])),
-        ("heal at the frame's edge", heal([4.0, 5.0], 7.0, 4.0, [30, 20])),
-        ("heal at the far corner", heal([157.0, 117.0], 8.0, 4.0, [-40, -30])),
-        ("heal, large (several partial sums)", ramp_heal([80.0, 60.0], 36.0, 12.0)),
+        (
+            "heal at the frame's edge",
+            heal([4.0, 5.0], 7.0, 4.0, [30, 20]),
+        ),
+        (
+            "heal at the far corner",
+            heal([157.0, 117.0], 8.0, 4.0, [-40, -30]),
+        ),
+        (
+            "heal, large (several partial sums)",
+            ramp_heal([80.0, 60.0], 36.0, 12.0),
+        ),
         ("fill", fill([80.0, 60.0], 14.0, 5.0)),
         ("fill, large", fill([80.0, 60.0], 30.0, 6.0)),
     ]
@@ -417,7 +434,10 @@ fn the_reduction_pass_matches_the_reference() {
                 Ok(lines.join("\n"))
             })
             .expect("GPU run");
-        eprintln!("{:?} reduction pass against `reduce` (bound {REDUCE_BOUND:.0e}):\n{lines}", dev.mode);
+        eprintln!(
+            "{:?} reduction pass against `reduce` (bound {REDUCE_BOUND:.0e}):\n{lines}",
+            dev.mode
+        );
     }
 }
 
@@ -496,7 +516,9 @@ fn a_cluster_at_scale_one_matches_the_reference() {
                 for (name, case) in cases() {
                     let out = run_case(ctx, &case, &Unit, false);
                     let (dw, wdf, df) = compare(&case, &out, false);
-                    lines.push(format!("{name}: W {dw:.2e}, W dF {wdf:.2e}, F (W >= 1/2) {df:.2e}"));
+                    lines.push(format!(
+                        "{name}: W {dw:.2e}, W dF {wdf:.2e}, F (W >= 1/2) {df:.2e}"
+                    ));
                     assert!(dw < W_BOUND, "{name}: W {dw}");
                     assert!(wdf < F_BOUND, "{name}: W dF {wdf}");
                     assert!(df < F_BOUND, "{name}: F {df}");
@@ -520,9 +542,21 @@ fn a_cluster_through_a_geometry_matches_the_reference() {
                 let mut lines = Vec::new();
                 // Each geometry has its own render: the render's pixels are the photo's at that scale.
                 let geos: Vec<(&str, Affine, Window)> = vec![
-                    ("a quarter-size view", Affine::scaled(4.0, [1.5, 1.5]), Window::new(0, 0, 40, 30)),
-                    ("a step of 2.5", Affine::scaled(2.5, [0.75, 0.75]), Window::new(0, 0, 64, 48)),
-                    ("a step of 2", Affine::scaled(2.0, [0.5, 0.5]), Window::new(0, 0, 80, 60)),
+                    (
+                        "a quarter-size view",
+                        Affine::scaled(4.0, [1.5, 1.5]),
+                        Window::new(0, 0, 40, 30),
+                    ),
+                    (
+                        "a step of 2.5",
+                        Affine::scaled(2.5, [0.75, 0.75]),
+                        Window::new(0, 0, 64, 48),
+                    ),
+                    (
+                        "a step of 2",
+                        Affine::scaled(2.0, [0.5, 0.5]),
+                        Window::new(0, 0, 80, 60),
+                    ),
                     (
                         "a turn by 7 degrees at scale 1",
                         Affine::turned(1.0, 7.0, [5.0, -9.0]),
@@ -540,7 +574,11 @@ fn a_cluster_through_a_geometry_matches_the_reference() {
                         (heal([70.0, 55.0], 9.0, 4.0, [30, -5]), 4.0, 11),
                         (fill([85.0, 62.0], 10.0, 4.0), 3.0, 12),
                     ];
-                    let aw = pieces.iter().map(|p| p.0.read_box()).reduce(union).expect("pieces");
+                    let aw = pieces
+                        .iter()
+                        .map(|p| p.0.read_box())
+                        .reduce(union)
+                        .expect("pieces");
                     // The render pixels the analysis box covers, as the render's pass would make them.
                     let out = ym_color::removal::geo::render_bounds(aw, &geo);
                     let out = Window::new(
@@ -557,7 +595,9 @@ fn a_cluster_through_a_geometry_matches_the_reference() {
                     };
                     let res = run_case(ctx, &case, &geo, false);
                     let (dw, wdf, df) = compare(&case, &res, false);
-                    lines.push(format!("{name}: W {dw:.2e}, W dF {wdf:.2e}, F (W >= 1/2) {df:.2e}"));
+                    lines.push(format!(
+                        "{name}: W {dw:.2e}, W dF {wdf:.2e}, F (W >= 1/2) {df:.2e}"
+                    ));
                     assert!(dw < W_BOUND, "{name}: W {dw}");
                     assert!(wdf < F_BOUND, "{name}: W dF {wdf}");
                     assert!(df < F_BOUND, "{name}: F {df}");
@@ -602,7 +642,11 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                     for y in cw.y..cw.y1() {
                         for x in cw.x..cw.x1() {
                             let v = pic.at_clamped(x, y);
-                            let tilt = if diffuse.mask.in_filled(x, y) { 0.01 } else { 0.0 };
+                            let tilt = if diffuse.mask.in_filled(x, y) {
+                                0.01
+                            } else {
+                                0.0
+                            };
                             data.extend([v[0] as f32 + tilt, v[1] as f32 + tilt, v[2] as f32]);
                         }
                     }
@@ -655,8 +699,15 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                 }];
                 let gather = gather_plane(case.aw, (rw.x, rw.y), &Unit);
                 let carry = carry_plane(case.out, case.aw, &Unit);
-                let data = ClusterData::new(ctx, case.aw, &descs, &gather, &carry, (case.out.w, case.out.h))
-                    .expect("data");
+                let data = ClusterData::new(
+                    ctx,
+                    case.aw,
+                    &descs,
+                    &gather,
+                    &carry,
+                    (case.out.w, case.out.h),
+                )
+                .expect("data");
                 let io = ClusterIo {
                     src: Some(&img),
                     read: (0, 0, rw.w, rw.h),
@@ -675,10 +726,16 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                     input,
                 };
                 let (dw, wdf, df) = compare(&case, &out, false);
-                assert!(dw < W_BOUND && wdf < F_BOUND && df < F_BOUND, "{dw} {wdf} {df}");
+                assert!(
+                    dw < W_BOUND && wdf < F_BOUND && df < F_BOUND,
+                    "{dw} {wdf} {df}"
+                );
                 Ok(format!("W {dw:.2e}, W dF {wdf:.2e}, F {df:.2e}"))
             })
             .expect("GPU run");
-        eprintln!("{:?} diffusion content from the caller, against the same piece as a Fill: {line}", dev.mode);
+        eprintln!(
+            "{:?} diffusion content from the caller, against the same piece as a Fill: {line}",
+            dev.mode
+        );
     }
 }

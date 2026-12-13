@@ -146,13 +146,11 @@ pub type DiffuseFn<'a> = dyn Fn(usize, &Picture) -> Option<Vec<f32>> + 'a;
 pub fn diffuse_window(piece: &PieceAnalysis) -> Window {
     let m = piece.mask.window;
     let g = READ_GROW_PX;
-    Window::new(
-        m.x - g,
-        m.y - g,
-        m.w + 2 * g as usize,
-        m.h + 2 * g as usize,
-    )
+    Window::new(m.x - g, m.y - g, m.w + 2 * g as usize, m.h + 2 * g as usize)
 }
+
+/// A content grid's place in the lists: the offset in `rm_flts`, its origin and step, and its size.
+type ContentAt = (u32, [f64; 2], [f64; 2], u32, u32);
 
 /// Where a piece's static data is and how big its scratch is.
 #[derive(Debug, Clone)]
@@ -173,7 +171,7 @@ struct PieceLay {
     dist_at: u32,
     nodes: (u32, u32),
     weights_at: u32,
-    content: Option<(u32, [f64; 2], [f64; 2], u32, u32)>,
+    content: Option<ContentAt>,
     // the lists of the statistics
     groups: [u32; 2],
     // rm_out
@@ -281,7 +279,10 @@ impl ClusterData {
             let offs = a.offsets().map(|f| {
                 let o = at(&ints);
                 for v in f.values() {
-                    push_u32(&mut ints, u32::from(v[0] as u16) | (u32::from(v[1] as u16) << 16));
+                    push_u32(
+                        &mut ints,
+                        u32::from(v[0] as u16) | (u32::from(v[1] as u16) << 16),
+                    );
                 }
                 (o, f.window)
             });
@@ -382,7 +383,9 @@ impl ClusterData {
                 dyn_window,
             });
         }
-        if ints.len() / 4 >= u32::MAX as usize / 2 || flts.len() / 4 >= u32::MAX as usize / 2 || scratch >= u32::MAX as usize / 2
+        if ints.len() / 4 >= u32::MAX as usize / 2
+            || flts.len() / 4 >= u32::MAX as usize / 2
+            || scratch >= u32::MAX as usize / 2
         {
             return Err(GpuError::InvalidInput(
                 "a removal cluster does not fit a 32-bit index".to_owned(),
@@ -419,7 +422,11 @@ impl ClusterData {
         let scratch = self.scratch_floats as u64 * 4;
         let res = GpuImage::buffer_bytes(self.out.0, self.out.1, 4);
         let _ = with_input;
-        planes.max(scratch).max(res).max(self.ints.size()).max(self.flts.size())
+        planes
+            .max(scratch)
+            .max(res)
+            .max(self.ints.size())
+            .max(self.flts.size())
     }
 }
 
@@ -547,11 +554,7 @@ fn ru_window(u: &mut RemovalU, aw: Window) {
 }
 
 fn groups_2d(w: usize, h: usize) -> (u32, u32, u32) {
-    (
-        (w as u32).div_ceil(GROUP),
-        (h as u32).div_ceil(GROUP),
-        1,
-    )
+    ((w as u32).div_ceil(GROUP), (h as u32).div_ceil(GROUP), 1)
 }
 
 /// Records the passes of a cluster. `diffuse` makes the content of a piece on the diffusion path (see [`DiffuseFn`]); without it such
@@ -671,7 +674,12 @@ pub fn encode_cluster(
                 && let Some(cells) = make(index, pic_cpu)
                 && cells.len() == 3 * p.dyn_window.len()
             {
-                upload_bytes(ctx, &work, u64::from(p.dyn_at) * 4, bytemuck::cast_slice(&cells))?;
+                upload_bytes(
+                    ctx,
+                    &work,
+                    u64::from(p.dyn_at) * 4,
+                    bytemuck::cast_slice(&cells),
+                )?;
                 base = BASE_FILL_DYN;
                 content_at = p.dyn_at as i32;
                 content = Some((
@@ -706,15 +714,11 @@ pub fn encode_cluster(
             p.rim_at as i32,
             p.bands_at as i32,
         ];
-        let (c_origin, c_extent, cw, ch) = content.map_or(([0.0; 2], [1.0; 2], 0, 0), |c| (c.1, c.2, c.3, c.4));
+        let (c_origin, c_extent, cw, ch) =
+            content.map_or(([0.0; 2], [1.0; 2], 0, 0), |c| (c.1, c.2, c.3, c.4));
         let groups = p.groups[0].max(p.groups[1]);
         u.i[6] = [content_at, cw as i32, ch as i32, groups as i32];
-        u.i[7] = [
-            p.nodes.0 as i32,
-            p.nodes.1 as i32,
-            p.weights_at as i32,
-            0,
-        ];
+        u.i[7] = [p.nodes.0 as i32, p.nodes.1 as i32, p.weights_at as i32, 0];
         u.i[8] = [
             p.union_at as i32,
             p.union_n as i32,
@@ -736,7 +740,12 @@ pub fn encode_cluster(
             let n = (p.rim_n as usize).div_ceil(LINEAR).max(1) as u32;
             r.i[11] = [n as i32, 0, 0, 0];
             let ub = passes.uniform("removal rim", &r)?;
-            passes.dispatch(KernelId::Removal, "removal rim", &binds.entries(&ub), (n, 1, 1))?;
+            passes.dispatch(
+                KernelId::Removal,
+                "removal rim",
+                &binds.entries(&ub),
+                (n, 1, 1),
+            )?;
             // MEMBRANE
             let mut m = u;
             m.op[0] = OP_MEMBRANE;
@@ -744,7 +753,12 @@ pub fn encode_cluster(
             let n = nodes.div_ceil(LINEAR).max(1) as u32;
             m.i[11] = [n as i32, 0, 0, 0];
             let ub = passes.uniform("removal membrane", &m)?;
-            passes.dispatch(KernelId::Removal, "removal membrane", &binds.entries(&ub), (n, 1, 1))?;
+            passes.dispatch(
+                KernelId::Removal,
+                "removal membrane",
+                &binds.entries(&ub),
+                (n, 1, 1),
+            )?;
             // STATS: the rim band (list 0), then the base (list 1).
             for list in 0..2usize {
                 let n = if list == 0 {
@@ -764,7 +778,12 @@ pub fn encode_cluster(
                 ] {
                     s.op[0] = op;
                     let ub = passes.uniform(label, &s)?;
-                    passes.dispatch(KernelId::Removal, label, &binds.entries(&ub), (groups, 1, 1))?;
+                    passes.dispatch(
+                        KernelId::Removal,
+                        label,
+                        &binds.entries(&ub),
+                        (groups, 1, 1),
+                    )?;
                 }
             }
         }
@@ -798,7 +817,12 @@ pub fn encode_cluster(
     u.i[10] = [src_stride, src_plane, io.out_origin.0, io.out_origin.1];
     u.f[0] = [r as f32, 0.0, 0.0, 0.0];
     let ub = passes.uniform("removal carry", &u)?;
-    passes.dispatch(KernelId::Removal, "removal carry", &binds.entries(&ub), groups_2d(ow, oh))?;
+    passes.dispatch(
+        KernelId::Removal,
+        "removal carry",
+        &binds.entries(&ub),
+        groups_2d(ow, oh),
+    )?;
     let GpuImage {
         buf,
         width,
@@ -986,7 +1010,10 @@ pub fn noise_host(
     let n = (w * h * 3 * 2) as u64 * 4;
     let res = passes.keep(ctx.pool().acquire("removal noise", n.max(4), STORAGE_OUT)?);
     let read = passes.keep(storage_buffer(ctx, "removal dummy", &[0u8; 16])?);
-    let pic = passes.keep(ctx.pool().acquire("removal dummy picture", 16, STORAGE_OUT)?);
+    let pic = passes.keep(
+        ctx.pool()
+            .acquire("removal dummy picture", 16, STORAGE_OUT)?,
+    );
     let work = passes.keep(ctx.pool().acquire("removal dummy work", 16, STORAGE_OUT)?);
     let mut u = RemovalU::new(OP_NOISE);
     u.i[9] = [seed as i32, 0, 0, 0];

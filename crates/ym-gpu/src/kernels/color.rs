@@ -2364,7 +2364,9 @@ impl PreparedChain {
             if let Some(shadow) = &image.shadow {
                 encode_copy_into(passes, shadow, rect, 3, scratch, (width, n, base + 3 * n))?;
             }
-            if let (Some(weight), Some(plane)) = (&image.weight, self.weights.get(k).copied().flatten()) {
+            if let (Some(weight), Some(plane)) =
+                (&image.weight, self.weights.get(k).copied().flatten())
+            {
                 let at = plane as usize * n + y0 as usize * width + x0 as usize;
                 encode_copy_into(passes, weight, rect, 1, scratch, (width, n, at))?;
             }
