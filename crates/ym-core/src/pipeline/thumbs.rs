@@ -156,6 +156,9 @@ pub(crate) struct FacePictures {
     pub logc4: Vec<f32>,
     /// The final frame at full resolution.
     pub full: (usize, usize),
+    /// The map from this picture's pixels to the photo frame (the grid of the final image at this size), so that a place of the
+    /// faces' pictures can be found in the photo frame the Removal node works in (`docs/37` section 3.5).
+    pub grid: ym_gpu::cpu::sampler::SamplerGrid,
 }
 
 /// The size of a thumbnail of an image: the long edge at most `max_px`, never upscaled.
@@ -860,6 +863,12 @@ impl Renderer {
         let mut job = Job::new(self, src, cancel)?.with_gpu_priority(Priority::Thumbnail);
         let image = job.final_size()?;
         let (width, height) = thumbnail_size(image, FACE_ANALYSIS_LONG_EDGE_PX);
+        let grid = {
+            let plan = job.plan()?;
+            job.geometry()?
+                .grid((plan.out_w, plan.out_h), (width, height))
+                .sampler_grid()
+        };
         let spec = ViewSpec {
             out_w: width,
             out_h: height,
@@ -902,6 +911,7 @@ impl Renderer {
             srgb8,
             logc4,
             full: image,
+            grid,
         })
     }
 

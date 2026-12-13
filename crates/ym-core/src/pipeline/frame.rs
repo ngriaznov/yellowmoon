@@ -79,7 +79,7 @@ mod face_areas;
 mod face_pass;
 mod film_pass;
 pub mod level;
-mod removal_pass;
+pub(crate) mod removal_pass;
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU32, Ordering};

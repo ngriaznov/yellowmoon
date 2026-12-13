@@ -583,7 +583,7 @@ impl Renderer {
 
     /// `mask_find` for an Object removal of an Object Removal node (`docs/37` section 15, OR-06b): the same as a mask row's, for the
     /// removal `id` of `node`, with the removal's own points and box and the prompt added. SAM reads **the picture the analysis reads**
-    /// (`surface_source`: the Input's colour at 0 EV), so the plane it keeps is the one the removal's worker finds again and runs no
+    /// ([`surface_source`](crate::pipeline::surface::surface_source): the Input's colour at 0 EV), so the plane it keeps is the one the removal's worker finds again and runs no
     /// decoder for. It changes nothing: the caller applies a found answer as one list patch.
     ///
     /// # Errors

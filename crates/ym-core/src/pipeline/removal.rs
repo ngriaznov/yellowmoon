@@ -177,6 +177,8 @@ impl RemovalAnalyser {
 pub enum CantBeMade {
     /// The allowed sources are empty.
     NothingToCopy,
+    /// The hole is on a face's skin and the skin the source may come from is empty (`docs/37` section 3.5).
+    NothingOnFace,
     /// The hole, or the node's holes together, are over the limit.
     TooBig,
     /// An Object selection found no mask.
@@ -195,6 +197,7 @@ impl CantBeMade {
     pub fn row_sentence(&self) -> String {
         match self {
             Self::NothingToCopy => "Nothing to copy from here. Mark a smaller area, or check that there is similar texture nearby.".to_owned(),
+            Self::NothingOnFace => "Nothing to copy from on this face. Mark a smaller area.".to_owned(),
             Self::TooBig => TOO_BIG_SENTENCE.to_owned(),
             Self::NothingFound => "Nothing found there. Click another part of the object, or draw a box.".to_owned(),
             Self::ObjectModelMissing => NO_OBJECT_MODEL_SENTENCE.to_owned(),
@@ -210,6 +213,9 @@ impl CantBeMade {
     pub fn export_reason(&self) -> String {
         match self {
             Self::NothingToCopy => "Nothing to copy from here. Mark a smaller area".to_owned(),
+            Self::NothingOnFace => {
+                "Nothing to copy from on this face. Mark a smaller area".to_owned()
+            }
             Self::TooBig => "This area is too big to remove. Mark a smaller part".to_owned(),
             Self::NothingFound => {
                 "Nothing found there. Click another part of the object".to_owned()
