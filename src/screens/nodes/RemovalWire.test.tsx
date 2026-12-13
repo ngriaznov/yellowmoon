@@ -6,7 +6,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NodeLink, Removal, RemovalRowState, RemovalState, SettingsPatch } from "../../api/types";
-import { newRemovalRow, removalHeadLine } from "../../state/removalUi";
+import { methodLines, newRemovalRow, removalHeadLine } from "../../state/removalUi";
 import { openPhotos, openTab, renderApp, tools } from "../../test/harness";
 import type { Harness } from "../../test/harness";
 
@@ -24,6 +24,7 @@ afterEach(() => {
 
 const picture = (from: number | "input", to: number | "output"): NodeLink => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
 const spot = (id: number, radius = 0.004): Removal => newRemovalRow({ kind: "spot", center: [0.3, 0.2], radius, grow: 0 }, id);
+const heal = (id: number): Removal => ({ ...spot(id), method: "heal" });
 const object = (id: number): Removal => newRemovalRow({ kind: "object", points: [[0.5, 0.5, true]], box: null, grow: 0.2, refine: 0.5 }, id, "fill");
 
 const WITH_REMOVAL = (removals: Removal[]): SettingsPatch => ({
@@ -52,6 +53,7 @@ const rowState = (id: number, extra: Partial<RemovalRowState> = {}): RemovalRowS
   message: null,
   retry: false,
   resolved: null,
+  skin: null,
   pieces: null,
   source: null,
   hole: [],
@@ -90,6 +92,27 @@ describe("removal_state", () => {
     expect(after.removalProgress[photoId()]).toBeUndefined();
     expect(after.removalHoles[photoId()]?.[2]).toEqual({ 3: [ring] });
     expect(after.removalSources[photoId()]?.[2]).toEqual({});
+  });
+
+  it("carries the skin note into the phase, and the Method line says it", async () => {
+    await setup(WITH_REMOVAL([heal(1), heal(2)]), Number.POSITIVE_INFINITY);
+    say({
+      nodes: [{ node: 2, removals: [rowState(1, { resolved: "heal", skin: "skin" }), rowState(2, { resolved: "heal", skin: "small_face" })] }],
+    });
+    await waitFor(() => expect(h!.store.getState().removalPhases[photoId()]?.[2]?.[1]?.skin).toBe("skin"));
+    const phases = h!.store.getState().removalPhases[photoId()]?.[2];
+    expect(phases?.[1]).toEqual({ phase: "ready", resolved: "heal", skin: "skin" });
+    expect(phases?.[2]?.skin).toBe("small_face");
+    expect(methodLines(heal(1), phases?.[1])).toContain("Copying from skin only.");
+    expect(methodLines(heal(2), phases?.[2])).toContain("Face too small to find. Copying from the whole photo.");
+  });
+
+  it("shows a face with nothing to copy from as its own sentence", async () => {
+    await setup(WITH_REMOVAL([spot(1)]), Number.POSITIVE_INFINITY);
+    const sentence = "Nothing to copy from on this face. Mark a smaller area.";
+    say({ nodes: [{ node: 2, removals: [rowState(1, { phase: "failed", reason: "no_skin_source", message: sentence })] }] });
+    await waitFor(() => expect(h!.store.getState().removalPhases[photoId()]?.[2]?.[1]?.reason).toBe("no_skin_source"));
+    expect(card("Selected removal")).toHaveTextContent(sentence);
   });
 
   it("a failed removal shows the core's own sentence, and Try again only where it can change", async () => {

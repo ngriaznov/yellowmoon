@@ -5158,6 +5158,38 @@ fn spot_removal(id: u32, x: f64, radius: f64) -> serde_json::Value {
 /// then each analysis as it is made (Ready with the offset it copies from, in long edges, and the resolved method), a hole over the
 /// limit as Failed with the core's sentence, and at the end `progress: null`; the viewport is busy and finding meanwhile.
 /// `prepare_removals` and `retry_removals` change no settings and make no new analysis for removals that are made.
+/// The skin notes and the face's own failure reach the wire as their words (`docs/37` sections 3.5 and 6.2, OR-09).
+#[test]
+fn the_skin_note_and_the_face_reason_have_wire_words() {
+    use crate::wire::{RemovalReasonKind, RemovalSkinKind};
+    use ym_core::pipeline::{CantBeMade, SkinNote};
+    assert_eq!(
+        super::removal_reason(&CantBeMade::NothingOnFace),
+        Some(RemovalReasonKind::NoSkinSource)
+    );
+    assert_eq!(
+        super::removal_reason(&CantBeMade::NothingToCopy),
+        Some(RemovalReasonKind::NoSource)
+    );
+    assert_eq!(super::removal_skin(SkinNote::None), None);
+    assert_eq!(
+        super::removal_skin(SkinNote::Skin),
+        Some(RemovalSkinKind::Skin)
+    );
+    assert_eq!(
+        super::removal_skin(SkinNote::SmallFace),
+        Some(RemovalSkinKind::SmallFace)
+    );
+    assert_eq!(
+        serde_json::to_value(RemovalSkinKind::SmallFace).expect("json"),
+        json!("small_face")
+    );
+    assert_eq!(
+        serde_json::to_value(RemovalReasonKind::NoSkinSource).expect("json"),
+        json!("no_skin_source")
+    );
+}
+
 #[test]
 fn an_object_removal_node_starts_the_worker_and_removal_state_comes_as_events() {
     use crate::events::AppEvent;
@@ -5226,6 +5258,7 @@ fn an_object_removal_node_starts_the_worker_and_removal_state_comes_as_events() 
     for r in &rows[..2] {
         assert_eq!(r.phase, RemovalPhaseKind::Ready, "{r:?}");
         assert_eq!(r.resolved, Some(RemovalResolvedKind::Heal));
+        assert_eq!(r.skin, None, "no face, no skin note");
         assert!(
             r.hole.is_empty(),
             "a Spot's outline comes from its settings"

@@ -2172,6 +2172,7 @@ export class AppStore {
         if (r.retry) phase.retry = true;
         if (r.resolved !== null) phase.resolved = r.resolved;
         if (r.pieces !== null) phase.pieces = r.pieces;
+        if (r.skin !== null) phase.skin = r.skin;
         p[r.id] = phase;
         if (r.source !== null) src[r.id] = r.source;
         if (r.hole.length > 0) hol[r.id] = r.hole;

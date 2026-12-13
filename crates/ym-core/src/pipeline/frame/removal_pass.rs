@@ -17,6 +17,8 @@
 //!   `ym_removal::heal::thin_fill_over` over the analysis picture of the cluster, and is run as a `Base::Fill` of that content.
 //! * **Show mask** (a plan that ends at the node's key) reads only the weights: the cluster is made with no input and `F` is 0.
 
+use std::any::Any;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use ym_color::mask_raster::Area;
@@ -25,6 +27,10 @@ use ym_color::removal::geo::{
 };
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
+use ym_gpu::kernels::film_stack::{
+    ClusterBuild, ClusterPrep, ClusterSpec, RemovalNode as DeviceRemoval,
+};
+use ym_gpu::kernels::removal::{ClusterData, KeptCluster, PieceDesc, carry_plane, gather_plane};
 use ym_removal::analysis::rim_band_px;
 use ym_removal::heal::{self, THIN_DIFFUSION_RADIUS_PX};
 use ym_removal::holes::{Frame, ramp_px};
@@ -152,6 +158,7 @@ impl Geometry for RenderGeo {
 // ---------------------------------------------------------------------------------------------
 
 /// One piece of the node, as the render holds it.
+#[derive(Clone)]
 struct PieceRef {
     analysis: Arc<RemovalAnalysis>,
     index: usize,
@@ -490,6 +497,110 @@ impl RemovalWork {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)[ci] = Some(Arc::clone(&part));
         Ok(part)
+    }
+}
+
+impl RemovalWork {
+    /// The node as plain data for the device (`ym_gpu::kernels::film_stack`, OR-13): each cluster with its output and read areas and what
+    /// makes its static data on the device (the gather and carry planes in `f64` from this render's geometry, the packed analysis), and a
+    /// fresh slot for the picture it makes in this render.
+    pub(crate) fn device_node(&self) -> DeviceRemoval {
+        DeviceRemoval {
+            clusters: (0..self.clusters.len())
+                .map(|ci| {
+                    let c = &self.clusters[ci];
+                    ClusterSpec {
+                        out: c.out,
+                        read: c.read,
+                        prep: self.prep(ci),
+                        kept: KeptCluster::new(),
+                    }
+                })
+                .collect(),
+            weights_only: self.weights_only,
+        }
+    }
+
+    /// What makes cluster `ci`'s data on the device: the pieces in the apply order, with the ramp floor of the render, the planes
+    /// from the render's geometry and, for a piece on the diffusion path, the closure that makes its base from the node's input.
+    fn prep(&self, ci: usize) -> ClusterPrep {
+        let c = &self.clusters[ci];
+        let geo = self.geo;
+        let per_render = geo.analysis_per_render();
+        let pieces: Arc<Vec<PieceRef>> =
+            Arc::new(c.members.iter().map(|&m| self.pieces[m].clone()).collect());
+        let edges: Vec<f64> = pieces
+            .iter()
+            .map(|p| p.edge_px.max(RAMP_MIN_OUTPUT_PX * per_render))
+            .collect();
+        let (aw, out, read, weights_only) = (c.analysis, c.out, c.read, self.weights_only);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{geo:?}").hash(&mut hasher);
+        let mut key = vec![
+            hasher.finish() as usize,
+            usize::from(weights_only),
+            aw.x as usize,
+            aw.y as usize,
+            aw.w,
+            aw.h,
+            out.x as usize,
+            out.y as usize,
+            out.w,
+            out.h,
+            read.x as usize,
+            read.y as usize,
+        ];
+        let mut keep: Vec<Arc<dyn Any + Send + Sync>> = Vec::new();
+        for (p, edge) in pieces.iter().zip(&edges) {
+            key.extend([
+                Arc::as_ptr(&p.analysis) as usize,
+                p.index,
+                edge.to_bits() as usize,
+                p.seed as usize,
+            ]);
+            keep.push(Arc::clone(&p.analysis) as Arc<dyn Any + Send + Sync>);
+        }
+        let build_pieces = Arc::clone(&pieces);
+        let build: ClusterBuild = Arc::new(move |ctx| {
+            let descs: Vec<PieceDesc<'_>> = build_pieces
+                .iter()
+                .zip(&edges)
+                .map(|(p, &edge_px)| PieceDesc {
+                    analysis: p.piece(),
+                    edge_px,
+                    seed: p.seed,
+                })
+                .collect();
+            let gather = if weights_only {
+                Vec::new()
+            } else {
+                gather_plane(aw, (read.x, read.y), &geo)
+            };
+            let carry = carry_plane(to_window(out), aw, &geo);
+            ClusterData::new(ctx, aw, &descs, &gather, &carry, (out.w, out.h))
+        });
+        let diffuse = pieces
+            .iter()
+            .any(|p| matches!(p.piece().base, Base::Diffuse { .. }))
+            .then(|| {
+                let pieces = Arc::clone(&pieces);
+                Arc::new(move |index: usize, input: &Picture| -> Option<Vec<f32>> {
+                    let unknown =
+                        |x: i64, y: i64| pieces.iter().any(|p| p.piece().mask.in_filled(x, y));
+                    let own = diffuse_piece(pieces.get(index)?, input, &unknown)?;
+                    match own.base {
+                        Base::Fill { content, .. } => Some(content.data().to_vec()),
+                        _ => None,
+                    }
+                }) as Arc<ym_gpu::kernels::film_stack::DiffuseBox>
+            });
+        ClusterPrep {
+            key,
+            keep,
+            build,
+            diffuse,
+            per_render,
+        }
     }
 }
 

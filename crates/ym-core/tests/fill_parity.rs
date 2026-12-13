@@ -191,6 +191,7 @@ fn the_content_is_close_to_the_python_references_on_the_same_crops() {
             pass: 1,
             frame: Window::new(0, 0, photo_w, photo_h),
             forbidden: &forbidden,
+            skin: None,
             picture: &dump,
             cancelled: &|| false,
         };

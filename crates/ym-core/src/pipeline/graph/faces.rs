@@ -38,7 +38,7 @@ use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, color_key, live_face_nodes};
 use crate::pipeline::faces::{
     FACE_ANALYSIS_LONG_EDGE_PX, FACES_FORMAT_VERSION, FACES_RULES_VERSION, FaceBox, FaceEvent,
-    FaceModel, FaceState, select_faces,
+    FaceModel, FaceState, select_faces, small_faces,
 };
 use crate::session::PhotoId;
 use crate::settings::DevelopSettings;
@@ -199,6 +199,12 @@ pub(crate) struct FaceEntry {
     pub(crate) analysis_px: (u32, u32),
     /// The numbered faces, left to right.
     pub(crate) faces: Vec<FoundFace>,
+    /// The faces the finder found under the size floor, which have no mask (boxes of the analysis picture). The Removal node says
+    /// "Face too small to find" for a hole in one (`docs/37` section 3.5).
+    pub(crate) small: Vec<ym_retouch::Rect>,
+    /// The map from the analysis picture's pixels to the photo frame (the grid of the final image at the picture's size): where the
+    /// faces and their masks are in the frame the Removal node works in.
+    pub(crate) grid: ym_gpu::cpu::sampler::SamplerGrid,
     /// The analysis picture as the finder saw it: sRGB, 8 bits, interleaved, `analysis_px` big. It shows the Input's colour
     /// without any node's grade (the faces' pictures in the panel, [`Renderer::face_crop_png`]).
     pub(crate) srgb8: Arc<Vec<u8>>,
@@ -315,11 +321,11 @@ impl FaceSlot {
         }
     }
 
-    fn latest(&self) -> Option<Arc<FaceEntry>> {
+    pub(super) fn latest(&self) -> Option<Arc<FaceEntry>> {
         lock(&self.state).ready.clone()
     }
 
-    fn failure(&self, key: &str) -> Option<String> {
+    pub(super) fn failure(&self, key: &str) -> Option<String> {
         lock(&self.state)
             .failed
             .as_ref()
@@ -582,7 +588,7 @@ impl Renderer {
 
     /// Makes the photo's analysis for `key`: the picture on the CPU reference path, the finder, the numbering and the masks
     /// and blemish maps of every face. `cancel` stops the picture and is looked at between the stages.
-    fn make_faces_entry(
+    pub(super) fn make_faces_entry(
         &self,
         model: &FaceModel,
         src: &PhotoSource,
@@ -611,6 +617,7 @@ impl Renderer {
             return Err(RenderError::Cancelled);
         }
         let numbered = select_faces(&found, analysis_px, full_px, model.min_face_px());
+        let small = small_faces(&found, analysis_px, full_px, model.min_face_px());
         let hash = fnv(&key.text);
         let faces: Vec<FoundFace> = numbered
             .iter()
@@ -656,6 +663,8 @@ impl Renderer {
                 faces: faces.len(),
             },
             faces,
+            small,
+            grid: pictures.grid,
             srgb8: Arc::new(pictures.srgb8),
             linear: Arc::new(image),
             retouch,
@@ -670,7 +679,7 @@ impl Renderer {
     ///
     /// [`RenderError::Cancelled`] when `cancel` is cancelled (or a run of this call was stopped because the person left the
     /// photo and the call is a background one), and the errors of the picture and the model.
-    fn ensure_faces_entry(
+    pub(super) fn ensure_faces_entry(
         &self,
         graph: &Arc<PhotoGraph>,
         model: &FaceModel,
@@ -750,7 +759,7 @@ impl Renderer {
         self.faces_prepare_keyed(&graph, &model, src, key);
     }
 
-    fn faces_prepare_keyed(
+    pub(super) fn faces_prepare_keyed(
         &self,
         graph: &Arc<PhotoGraph>,
         model: &Arc<FaceModel>,

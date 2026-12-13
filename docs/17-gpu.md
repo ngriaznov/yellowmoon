@@ -245,6 +245,10 @@ A Relight node is a corrector's colour step whose mask is the key `kappa = m L`,
 - **The two views (RL-17).** Show surface map and Show light run the node live at its own mask stop. The record's flags `NODE_RELIGHT_KEY` (the key output is `kappa`) and `NODE_SURFACE` (the picture is the surface map: the `nx` and `ny` raster rows ride in the J_HEAD z and w lanes and `surface_view()` decodes the normal with the same integer arithmetic) select them, and the surface map skips the light-map dispatch. Device against CPU: 6e-8 (surface map) and 2e-6 at worst (Show light, Spot).
 - **Pipeline version.** The kernel and its twin are part of `PIPELINE_VERSION` 0.19.0 (the Relight node); a photo with no Relight node runs none of this and keeps its bits.
 
+### 11d. The Object Removal node (OR-13, `docs/37` sections 4.5, 7 and 15)
+
+The node's picture is made by `kernels/removal.rs` and `shaders/removal.wgsl` (one entry, `removal_main`, with the ops RESAMPLE, RIM, MEMBRANE, STATS A/B/C, FILL, CARRY, NOISE and PLACE) in the analysis space of the CPU reference, and carried to the render's pixels. The colour kernel gets no new binding: a removal's picture rides in the Film planes and its weight in one plane after the Relight planes (flag `NODE_REMOVAL`, plane index in `r.join[J_HEAD][2]`); `m = w k` is formed in the film step and `m >= 1` takes the picture exactly. The gather and carry planes are `f64`-made and uploaded as `f32` pairs relative to the read area's corner; the cluster's static data is cached per device (192 MiB) and released with the other caches. The reductions are fixed-order (256-lane trees over groups of 1024 samples), so the bits do not depend on the device. The thin diffusion is a CPU step inside the route (`PassList::read_now`). A cluster over a binding limit is not split yet and is answered by the CPU with its reason. Numbers: `docs/37` section 15.
+
 ## 12. Tests, goldens and CI
 
 - **Goldens pin the CPU reference.** `tools/golden` runs `ym render --cpu` with `YELLOWMOON_GPU=off`; `golden check` must report every file identical.

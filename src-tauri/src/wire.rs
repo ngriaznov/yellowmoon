@@ -4634,6 +4634,18 @@ pub enum RemovalReasonKind {
     NothingFound,
     /// The model the removal needs is missing.
     ModelMissing,
+    /// The removal is on a face and the face's skin has nothing to copy from (`docs/37` section 3.5).
+    NoSkinSource,
+}
+
+/// What the line under Method adds about a removal's source (`docs/37` sections 2.3 and 3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalSkinKind {
+    /// A Heal took its source from the face's skin only.
+    Skin,
+    /// The removal lies in a face under the size floor: it copies from the whole photo.
+    SmallFace,
 }
 
 /// What Auto chose for a removal, once its analysis exists: its pieces heal, fill, or both.
@@ -4663,6 +4675,8 @@ pub struct RemovalRowState {
     pub retry: bool,
     /// What Auto chose, once the analysis exists.
     pub resolved: Option<RemovalResolvedKind>,
+    /// What the source line says of skin, once the analysis exists; `None` when it has nothing to say.
+    pub skin: Option<RemovalSkinKind>,
     /// The pieces of the hole, when it has more than one.
     pub pieces: Option<u32>,
     /// The offset the removal's first Heal piece copies from, `[dx, dy]` in long edges of the photo frame (the unit of

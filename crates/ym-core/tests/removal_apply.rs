@@ -451,10 +451,10 @@ fn gpu() -> Option<Arc<Gpu>> {
     }
 }
 
-/// With the device on, a photo with a live Removal node is made on the CPU (the node is not on the device yet: `docs/37` section 15,
-/// OR-07b): the frame says so, and the frame and the export have the bits of the CPU renderer's.
+/// With the device on, a photo with a live Removal node stays on the device (OR-13): no CPU reason, and the frame and the export
+/// match the CPU renderer's.
 #[test]
-fn with_the_device_on_a_live_removal_node_is_made_on_the_cpu_and_matches_the_cpu_renderer() {
+fn with_the_device_a_live_removal_node_stays_on_the_device_and_matches_the_cpu_renderer() {
     let Some(gpu) = gpu() else { return };
     let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
     let src = with_removals(&d.source(), vec![spot_at(1, 400, 270)]);
@@ -509,10 +509,18 @@ fn with_the_device_on_a_live_removal_node_is_made_on_the_cpu_and_matches_the_cpu
         .expect("frame")
     };
     let (a, b) = (ask(&cpu), ask(&dev));
-    assert!(b.on_device.is_none(), "the frame is on the host");
+    eprintln!(
+        "frame: device {:?}, refused {}, reason {:?}, notes {:?}",
+        b.report.device, b.report.device_refused, b.report.cpu_reason, b.report.notes
+    );
     assert!(
-        b.report.notes.iter().any(|n| n.contains("Object Removal")),
-        "the frame says why: {:?}",
+        !b.report.device_refused && b.report.cpu_reason.is_none(),
+        "the frame stays on the device: {:?}",
+        b.report.cpu_reason
+    );
+    assert!(
+        !b.report.notes.iter().any(|n| n.contains("Object Removal")),
+        "no note about the node: {:?}",
         b.report.notes
     );
     let off = a

@@ -293,6 +293,11 @@ pub(crate) const NODE_FACE: u32 = 4096;
 /// light, by the node's mask, is done by the pass that made it), so the pixel takes it as it is where `m` is above 0 and
 /// does not blend it again.
 pub(crate) const NODE_BLUR: u32 = 16384;
+/// The Film step is an Object Removal node's (`N_REMOVAL`, `docs/37` sections 4 and 7, OR-13): its picture is the fill `F` in the Film
+/// planes and its weight `W` in a plane of its own (`r.join[J_HEAD].z`, after the Relight planes); the key is `m = clamp(W k s)`, and a
+/// pixel with no weight is the input's bits with the key 0. Set for every removal step, live or not (a node that does nothing has
+/// the key 0).
+pub(crate) const NODE_REMOVAL: u32 = 262_144;
 /// The step is a Colour Uniform node's (`N_UNIFORM`, `docs/32` section 6): after the trims, C9, C9b and C11 (a node of this kind
 /// has none of them) the kernel pulls the colour toward the target held in the record's grade rows ([`R_UNI_T`], [`R_UNI_K`],
 /// [`R_UNI_R`]). Set only for a live step: a node at its identity is [`NODE_SKIP`].
@@ -1076,16 +1081,9 @@ impl ChainTables {
         // that have landed; `NodePlan::new` refuses a node of another type by name ("a Fill Relight node is not on the device
         // yet", Blur's precedent), so the device never draws a light the CPU draws another way and the CPU makes the frame.
         //
-        // A live Object Removal node (`docs/37` section 15, OR-07b) is a Film-like step whose fill and weights the CPU makes before the
-        // colour pass (`ym-core`'s `removal_pass`). There is no device kernel for it yet (OR-13), so the kernel refuses the plan by name
-        // **whether or not its analyses are ready**, and the CPU makes the frame with the existing note: a device never draws a frame
-        // the CPU draws with a removal in it, and a frame never changes route when the analysis lands. An inert node (Strength 0) is
-        // not refused: its key output is 0 on both.
-        if chain.has_removal() {
-            return Err(GpuError::InvalidInput(
-                "an Object Removal node is not on the device yet".to_owned(),
-            ));
-        }
+        // A live Object Removal node (`docs/37` sections 4 and 7) is a Film-like step: its fill and weights are made before the colour
+        // pass (`kernels::removal` through `kernels::film_stack`, OR-13) and ride in the plan buffer's planes (the fill as a Film's
+        // picture, the weight in a plane of its own). A chain that was given no pictures for it is refused by `film_images_for`.
         let space = chain.space();
         let look_kind = classify_look(params);
         // C1 to C6 (the fused matrix) and C7.
@@ -1194,6 +1192,7 @@ impl ChainTables {
             result: plan.result,
             planes: plan.planes,
             films: plan.films,
+            weights: plan.weights,
             relights: plan.relights,
             film_pictures: None,
             node_stop: None,
@@ -1239,6 +1238,9 @@ struct NodePlan {
     /// The live Film nodes of the plan, in plan order: the picture of the `k`-th is at planes `6k..6k+3` of `pbuf`, its
     /// exact display colours (the shadow) at `6k+3..6k+6`.
     films: Arc<Vec<u32>>,
+    /// For each live Film node, the plane of `pbuf` that holds its weight `W` when it is an Object Removal node (after the Relight
+    /// planes), `None` for any other.
+    weights: Arc<Vec<Option<u32>>>,
     /// The live Relight nodes of the plan, in plan order: each one's `L` plane is the plane `6 F + k` of `pbuf` (`F` the live
     /// Film nodes, `k` its place here).
     relights: Arc<Vec<RelightPlan>>,
@@ -1290,9 +1292,15 @@ impl NodePlan {
         // them before the colour pass, `docs/24` section 3.9c); the buffers that cross from one pass to the next follow.
         // A film-like node the plan runs only for its key (nobody reads its picture) has no picture: the render does not
         // make one (`ColorChain::film_nodes`), so it keeps no planes either, and the two sides agree on which nodes run.
+        let is_removal = |node: u32| params.films.get(&node).is_some_and(|f| f.removal);
         let films: Vec<u32> = plan
             .steps()
-            .filter(|s| s.picture_out.is_some() || s.graded_out.is_some())
+            // An Object Removal node run for its key alone (Show mask) still needs its weights (`ColorChain::film_nodes`).
+            .filter(|s| {
+                s.picture_out.is_some()
+                    || s.graded_out.is_some()
+                    || (s.key_out.is_some() && is_removal(s.node))
+            })
             .filter(|s| {
                 params
                     .films
@@ -1324,8 +1332,19 @@ impl NodePlan {
                 show: r.show,
             });
         }
+        // The Object Removal nodes' weights follow the light maps, one plane each.
+        let mut weight_planes = relight_base + relights.len() as u32;
+        let weights: Vec<Option<u32>> = films
+            .iter()
+            .map(|&node| {
+                is_removal(node).then(|| {
+                    weight_planes += 1;
+                    weight_planes - 1
+                })
+            })
+            .collect();
         let mut plane_of = Vec::with_capacity(plan.buffers.len());
-        let mut planes = relight_base + relights.len() as u32;
+        let mut planes = weight_planes;
         for kind in &plan.buffers {
             plane_of.push(planes);
             planes += match kind {
@@ -1503,6 +1522,14 @@ impl NodePlan {
                 if film.blur {
                     bits |= NODE_BLUR;
                 }
+                if film.removal {
+                    bits |= NODE_REMOVAL;
+                    if let Some(k) = films.iter().position(|&n| n == step.node)
+                        && let Some(plane) = weights[k]
+                    {
+                        r.join[J_HEAD as usize][2] = plane;
+                    }
+                }
             }
             // The mask rows (`ym_color::mask`): the same rows, derived once, as the CPU reads. A node blends when
             // it has rows, an Invert or a key input.
@@ -1589,6 +1616,7 @@ impl NodePlan {
             result,
             planes,
             films: Arc::new(films),
+            weights: Arc::new(weights),
             relights: Arc::new(relights),
             curves,
         })
@@ -1695,6 +1723,8 @@ pub struct PreparedChain {
     planes: u32,
     /// The live Film nodes of the plan, in plan order (their pictures and shadows are the first planes of the pass buffers).
     films: Arc<Vec<u32>>,
+    /// The plane of the pass buffers that takes each live Film node's weight (an Object Removal node's), in the order of `films`.
+    weights: Arc<Vec<Option<u32>>>,
     /// The live Relight nodes of the plan, in plan order: the plane of the pass buffers that takes each one's light map, and what
     /// makes it ([`PreparedChain::encode_light_maps`]).
     relights: Arc<Vec<RelightPlan>>,
@@ -2290,7 +2320,8 @@ impl PreparedChain {
             if x0 != 0 || y0 != 0 || x1 != width as i64 || y1 != rows as i64 {
                 whole = false;
             }
-            // A picture without a shadow leaves its shadow planes zero: they are cleared.
+            // A picture without a shadow leaves its shadow planes zero: they are cleared. A removal's weight plane is cleared
+            // where its picture does not reach.
             if image.shadow.is_none() {
                 whole = false;
             }
@@ -2302,6 +2333,14 @@ impl PreparedChain {
                 0,
                 Some(u64::from(FILM_PLANES) * (images.len() * n * 4) as u64),
             );
+            // The weights of the Object Removal nodes: 0 is "no weight here".
+            for plane in self.weights.iter().flatten() {
+                passes.encoder().clear_buffer(
+                    scratch,
+                    u64::from(*plane) * (n * 4) as u64,
+                    Some((n * 4) as u64),
+                );
+            }
         }
         let per = FILM_PLANES as usize;
         for (k, (item, (x0, y0, x1, y1))) in images.iter().zip(covers).enumerate() {
@@ -2324,6 +2363,12 @@ impl PreparedChain {
             encode_copy_into(passes, &image.img, rect, 3, scratch, (width, n, base))?;
             if let Some(shadow) = &image.shadow {
                 encode_copy_into(passes, shadow, rect, 3, scratch, (width, n, base + 3 * n))?;
+            }
+            if let (Some(weight), Some(plane)) =
+                (&image.weight, self.weights.get(k).copied().flatten())
+            {
+                let at = plane as usize * n + y0 as usize * width + x0 as usize;
+                encode_copy_into(passes, weight, rect, 1, scratch, (width, n, at))?;
             }
         }
         Ok(())
@@ -2894,6 +2939,7 @@ mod tests {
             NODE_RELIGHT,
             NODE_RELIGHT_KEY,
             NODE_SURFACE,
+            NODE_REMOVAL,
         ];
         assert!(flags.iter().all(|b| b.is_power_of_two()));
         let all = flags.iter().fold(0u32, |a, b| {

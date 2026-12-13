@@ -3773,6 +3773,184 @@
       "env": {
         "YELLOWMOON_TEST_SURFACE": "hemisphere"
       }
+    },
+    {
+      "id": "synthetic/node-removal-heal__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-removal",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "removal",
+              "name": "Heal",
+              "pos": [
+                1,
+                0
+              ],
+              "removals": [
+                {
+                  "id": 1,
+                  "select": {
+                    "kind": "spot",
+                    "center": [
+                      0.3,
+                      0.4
+                    ],
+                    "radius": 0.004
+                  }
+                },
+                {
+                  "id": 2,
+                  "select": {
+                    "kind": "brush",
+                    "strokes": [
+                      {
+                        "size": 0.003,
+                        "points": [
+                          [
+                            0.55,
+                            0.3
+                          ],
+                          [
+                            0.72,
+                            0.33
+                          ]
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": ""
+    },
+    {
+      "id": "synthetic/node-removal-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "node-removal",
+      "file": "synthetic/arw/chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l.ARW",
+      "scene": "chart",
+      "light": "D6500",
+      "body": "ILCE-7RM4",
+      "model_id": 375,
+      "iso": 400,
+      "cfa": "RGGB",
+      "bits": 14,
+      "variant": "lossless-l",
+      "settings": {
+        "nodes": {
+          "items": [
+            {
+              "id": 2,
+              "kind": "removal",
+              "name": "Fill",
+              "pos": [
+                1,
+                0
+              ],
+              "removals": [
+                {
+                  "id": 1,
+                  "select": {
+                    "kind": "spot",
+                    "center": [
+                      0.6,
+                      0.55
+                    ],
+                    "radius": 0.03
+                  }
+                }
+              ]
+            }
+          ],
+          "links": [
+            {
+              "from": {
+                "node": "input",
+                "port": "picture"
+              },
+              "to": {
+                "node": 1,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 1,
+                "port": "picture"
+              },
+              "to": {
+                "node": 2,
+                "port": "picture"
+              }
+            },
+            {
+              "from": {
+                "node": 2,
+                "port": "picture"
+              },
+              "to": {
+                "node": "output",
+                "port": "picture"
+              }
+            }
+          ]
+        }
+      },
+      "expected_hash": "",
+      "reference": "",
+      "env": {
+        "YELLOWMOON_TEST_REMOVAL": "const:0,0;fill:0.45,0.45,0.45"
+      }
     }
   ]
 }

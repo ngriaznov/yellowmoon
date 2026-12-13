@@ -31,6 +31,7 @@ use crate::heal::{HealContext, HealError, HealOptions, Mask as HealMask, Picture
 use crate::holes::{
     Frame, HealPath, Hole, HoleError, ObjectSelection, Piece, Resolved, Selection, dilate,
 };
+use crate::skin::SkinRestriction;
 
 // ---------------------------------------------------------------------------------------------
 // Constants
@@ -282,6 +283,9 @@ pub enum FieldError {
     /// Every candidate source is forbidden, outside the photo or inside a hole (`docs/37` section 6.2).
     #[error("Nothing to copy from here.")]
     NothingToCopy,
+    /// The piece is on a face's skin and the skin the source may come from is empty (`docs/37` sections 3.5 and 6.2).
+    #[error("Nothing to copy from on this face.")]
+    NothingOnFace,
     /// The picture could not be read, or the search failed, with the reason.
     #[error("{0}")]
     Failed(String),
@@ -337,6 +341,9 @@ pub struct PieceRequest<'a> {
     pub frame: Window,
     /// Where no source may lie.
     pub forbidden: &'a ForbiddenSet,
+    /// The piece is on a face's skin: the source is that face's skin (eroded by 3 px), and a Heal's search radius is at most the face's
+    /// width (`docs/37` section 3.5). `None` for a piece that is not on skin.
+    pub skin: Option<&'a SkinRestriction>,
     /// The picture, read lazily.
     pub picture: &'a dyn PictureSource,
     /// Asked between the steps of a search.
@@ -517,8 +524,9 @@ impl HealSource {
     }
 }
 
-fn heal_failure(e: HealError) -> FieldError {
+fn heal_failure(e: HealError, on_skin: bool) -> FieldError {
     match e {
+        HealError::NoRim | HealError::NoSource if on_skin => FieldError::NothingOnFace,
         HealError::NoRim | HealError::NoSource => FieldError::NothingToCopy,
         other => FieldError::Failed(other.to_string()),
     }
@@ -538,17 +546,20 @@ impl FieldSource for HealSource {
             return Err(FieldError::NotBuilt(req.resolved));
         }
         let k = req.piece.index;
+        let on_skin = req.skin.is_some();
         let opts = HealOptions {
             variant: req.variant,
             manual: None,
-            max_radius_px: None,
+            max_radius_px: req.skin.map(|s| s.max_radius_px),
         };
+        let fail = |e| heal_failure(e, on_skin);
         // The forbidden set over the window the search reads: the heal wants it as a plain set.
-        let probe = HealContext::new(req.hole, None, None).map_err(heal_failure)?;
-        let area = probe.required_window(k, &opts).map_err(heal_failure)?;
+        let probe = HealContext::new(req.hole, None, None).map_err(fail)?;
+        let area = probe.required_window(k, &opts).map_err(fail)?;
         let forbidden = (!req.forbidden.is_empty())
             .then(|| HealMask::from_fn(area, |x, y| req.forbidden.contains(x, y)));
-        let ctx = HealContext::new(req.hole, forbidden.as_ref(), None).map_err(heal_failure)?;
+        let allowed = req.skin.map(SkinRestriction::allowed);
+        let ctx = HealContext::new(req.hole, forbidden.as_ref(), allowed.as_ref()).map_err(fail)?;
         if (req.cancelled)() {
             return Err(FieldError::Cancelled);
         }
@@ -570,9 +581,7 @@ impl FieldSource for HealSource {
             },
             planes: [&planes[0], &planes[1], &planes[2]],
         };
-        let healed = ctx
-            .heal_piece(k, &heal_picture, &opts)
-            .map_err(heal_failure)?;
+        let healed = ctx.heal_piece(k, &heal_picture, &opts).map_err(fail)?;
         if (req.cancelled)() {
             return Err(FieldError::Cancelled);
         }

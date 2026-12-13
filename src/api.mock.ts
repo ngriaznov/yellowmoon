@@ -3285,6 +3285,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         message: null,
         retry: false,
         resolved: null,
+        skin: null,
         pieces: null,
         source: null,
         hole: [],
@@ -3295,6 +3296,12 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       if (options.removal === "fail") return { ...row, phase: "failed", message: REMOVAL_FAILED, retry: true };
       row.phase = "ready";
       row.resolved = resolved;
+      if (r.select.kind === "spot") {
+        // The mock's one face is the box x .30-.60, y .12-.82 (a Heal there copies from skin only); its small face is x .80-.90, y .60-.70.
+        const [cx, cy] = r.select.center;
+        if (resolved !== "fill" && cx >= 0.3 && cx <= 0.6 && cy >= 0.12 && cy <= 0.82) row.skin = "skin";
+        else if (cx >= 0.8 && cx <= 0.9 && cy >= 0.6 && cy <= 0.7) row.skin = "small_face";
+      }
       if (resolved !== "fill") {
         const v = r.variant % 8;
         row.source = [Math.min(0.3, 0.04 + 0.01 * v), -0.03];

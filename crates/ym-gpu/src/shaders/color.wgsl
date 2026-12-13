@@ -1337,8 +1337,27 @@ fn run_nodes(c7: vec3<f32>, c8: vec3<f32>, pix: u32, pos: vec2<f32>, rpix: u32) 
             if (blends || key_written) {
                 m = node_mask(ni, v_in, c7, from_input, pos, rpix, key_in, has_key);
             }
+            let k_node = m;
             m = m * nf(ni, R_GAIN).x;
-            if ((ctl & N_FILM_LIVE) != 0u && m != 0.0) {
+            if ((ctl & N_REMOVAL) != 0u) {
+                // An Object Removal node (docs/37 section 4, ColorChain::run_removal): the key is m = clamp(W k s), W the weight the render
+                // made (the plane in the J_HEAD row's z lane); a pixel with no weight keeps the input's bits, its key 0. The picture is
+                // the fill F, the graded value wherever there is a weight. A node that does nothing has no live Film step: key 0.
+                m = 0.0;
+                if ((ctl & N_FILM_LIVE) != 0u) {
+                    let w = pbuf[gr.z * n + pix];
+                    if (w > 0.0) {
+                        m = clamp((w * k_node) * nf(ni, R_GAIN).x, 0.0, 1.0);
+                        let made = plane_pic(nu(ni, R_CTL).w, n, pix);
+                        graded = made;
+                        if (m >= 1.0) {
+                            out_v = made;
+                        } else if (m > 0.0) {
+                            out_v = v_in + m * (made - v_in);
+                        }
+                    }
+                }
+            } else if ((ctl & N_FILM_LIVE) != 0u && m != 0.0) {
                 let made = plane_pic(nu(ni, R_CTL).w, n, pix);
                 // A Face Refinement node's picture of all zeros is "no picture here" (docs/27 S-13): the node's input stays, as
                 // the CPU's NaN marker leaves it.

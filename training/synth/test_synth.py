@@ -754,6 +754,9 @@ class Recipes(unittest.TestCase):
                 # the golden entries with a Directional Relight node on (docs/36 section 15, RL-08): an analytic surface each
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["relight"])
                 self.assertIn("YELLOWMOON_TEST_SURFACE", e["env"])
+            elif e.get("group") == "node-removal":
+                # the golden entries with an Object Removal node on (docs/37 section 9): a Heal one and a Fill one
+                self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["removal"])
             elif e.get("group") == "node-agent-grade":
                 # the golden entry with a Reference Grade container (docs/35 section 3.1, AG-04)
                 self.assertEqual([i["kind"] for i in e["settings"]["nodes"]["items"]], ["agent_grade"])

@@ -26,9 +26,9 @@ use super::color::{
     J_AL, J_BASE, J_HEAD, J_IN, J_SPLIT, JOIN_COMBINER, JOIN_LAYER, JOIN_PARALLEL, JOIN_ROWS,
     JOIN_SPLITTER, MASK_INVERT, MASK_ROW_VEC4, MASK_SUBTRACT, NODE_BLEND, NODE_BLUR, NODE_CURVES,
     NODE_FACE, NODE_FILM, NODE_FILM_LIVE, NODE_GRADE, NODE_INVERT, NODE_JOIN, NODE_LUMA, NODE_MAIN,
-    NODE_NONE, NODE_RELIGHT, NODE_RELIGHT_KEY, NODE_SKIP, NODE_SURFACE, NODE_TRIM, NODE_UNIFORM,
-    NODE_WARP, R_WARP_LK, REC_ROWS, REF_INDEX, REF_INPUT, REF_KEY, REF_PICTURE, REF_REGISTER,
-    REF_SHIFT, REF_SLOT, WARP_LOCK_ROWS, WARP_MOVE_ROWS, blend_code, record_rows,
+    NODE_NONE, NODE_RELIGHT, NODE_RELIGHT_KEY, NODE_REMOVAL, NODE_SKIP, NODE_SURFACE, NODE_TRIM,
+    NODE_UNIFORM, NODE_WARP, R_WARP_LK, REC_ROWS, REF_INDEX, REF_INPUT, REF_KEY, REF_PICTURE,
+    REF_REGISTER, REF_SHIFT, REF_SLOT, WARP_LOCK_ROWS, WARP_MOVE_ROWS, blend_code, record_rows,
 };
 use crate::cpu::demosaic::adaptive_ratio::Tuning as ArTuning;
 use crate::cpu::output_sharpen::Tuning as SharpTuning;
@@ -149,6 +149,9 @@ pub enum KernelId {
     /// The Relight node's light map (`docs/36` section 4.2): `L` from the surface planes into the colour pass's plan buffer,
     /// the light type chosen by the uniform.
     Relight,
+    /// The Object Removal node (`docs/37` sections 4.5 and 7): the analysis picture, the reduction pass, the fill and the carry back to
+    /// the render's pixels (one entry point, an op in the uniform).
+    Removal,
     /// The Blur node (`docs/33`), pass 1: decode to linear, the weight and the weighted planes `omega X` and `omega`.
     BlurPrep,
     /// The Blur node: one level of the pyramid of the weighted planes (2 x 2 box means at absolute alignment).
@@ -364,6 +367,7 @@ impl KernelId {
         KernelId::Spots,
         KernelId::MaskRaster,
         KernelId::Relight,
+        KernelId::Removal,
         KernelId::Face,
         // The Blur node's shared passes (docs/33 section 6).
         KernelId::BlurPrep,
@@ -484,6 +488,7 @@ impl KernelId {
             KernelId::BlurMotion => "blur_motion",
             KernelId::MaskRaster => "mask_raster",
             KernelId::Relight => "relight",
+            KernelId::Removal => "removal",
             KernelId::Face => "face",
             KernelId::Prep => "prep",
             KernelId::PrepMask => "prep_mask",
@@ -590,6 +595,7 @@ impl KernelId {
             | KernelId::Spots
             | KernelId::MaskRaster
             | KernelId::Relight
+            | KernelId::Removal
             | KernelId::Face
             | KernelId::BlurPrep
             | KernelId::BlurPyramid
@@ -801,6 +807,7 @@ impl KernelId {
             KernelId::BlurZoom => super::blur_zoom::body(),
             KernelId::MaskRaster => include_str!("../shaders/mask_raster.wgsl").to_string(),
             KernelId::Relight => super::relight::body(),
+            KernelId::Removal => super::removal::body(),
             KernelId::Face => super::face::body(),
             KernelId::Probe => placeholder_body(self),
         }
@@ -995,6 +1002,7 @@ fn constants() -> String {
         ("N_FILM_LIVE", NODE_FILM_LIVE),
         ("N_FACE", NODE_FACE),
         ("N_BLUR", NODE_BLUR),
+        ("N_REMOVAL", NODE_REMOVAL),
         ("N_UNIFORM", NODE_UNIFORM),
         ("N_RELIGHT", NODE_RELIGHT),
         ("N_RELIGHT_KEY", NODE_RELIGHT_KEY),
