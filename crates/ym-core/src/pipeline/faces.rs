@@ -707,6 +707,26 @@ pub(crate) fn select_faces(
         .collect()
 }
 
+/// The faces the finder found that [`select_faces`] drops for being under `min_face_px` across in the full-resolution photo: the
+/// Removal node says "Face too small to find" for a hole that lies in one (`docs/37` section 3.5). Boxes of the analysis picture,
+/// in the order the finder gave them.
+#[must_use]
+pub(crate) fn small_faces(
+    found: &[Found],
+    analysis: (u32, u32),
+    full: (u32, u32),
+    min_face_px: u32,
+) -> Vec<Rect> {
+    let ratio = f64::from(full.0.max(full.1)) / f64::from(analysis.0.max(analysis.1)).max(1.0);
+    found
+        .iter()
+        .filter(|f| {
+            f64::from(f.rect.width_px.max(f.rect.height_px)) * ratio < f64::from(min_face_px)
+        })
+        .map(|f| f.rect)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
