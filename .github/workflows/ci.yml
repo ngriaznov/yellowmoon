@@ -214,14 +214,6 @@ jobs:
           path: data/models/sam2/sam2.1_hiera_small.f16.safetensors
           key: sam2-weights-${{ hashFiles('data/models/sam2/SHA256SUMS') }}
       - run: tools/fetch/sam2.sh
-      # Big-LaMa's weights (103 MB, our own release asset, tools/fetch/inpaint.sh): the Fill leg of the Object Removal node's parity test
-      # on the device, cached on the pin (the `inpaint` job's entry holds the oracle fixtures too).
-      - name: Big-LaMa weights (cached by their pin)
-        uses: actions/cache@v4
-        with:
-          path: data/models/inpaint/big_lama.f16.safetensors
-          key: inpaint-weights-${{ hashFiles('data/models/inpaint/SHA256SUMS') }}
-      - run: tools/fetch/inpaint.sh
       - name: Mesa lavapipe (software Vulkan)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
       - name: Show the adapter
@@ -257,12 +249,6 @@ jobs:
         run: |
           cargo test -p ym-core --release --features fault-injection --test mask_object -- the_device_makes_the_same_frames_and_masks_as_the_cpu_with_an_object_row
           cargo test -p ym-cli --release --test parity -- an_object_mask_is_the_same_files_through_the_app_path_and_the_binary_on_the_device
-      # OR-14, docs/37 section 9 "App against ym": the §6.1 example (Heal) and a Fill, in JPEG, TIFF 16, PNG 16 and DNG, on the device. The Fill
-      # legs run twice: with the analytic double of the search and with Big-LaMa's own content (YM_REQUIRE_INPAINT makes a missing file a failure).
-      - name: The Object Removal node, the app against ym on the device
-        env:
-          YM_REQUIRE_INPAINT: "1"
-        run: cargo test -p ym-cli --release --test parity -- an_object_removal_node on_the_device
 
   # M0-05: decoder oracle. LibRaw (rawpy), rawler (tools/oracle) and libjpeg compare ym-raw's pixels,
   # levels and white balance. Test-only: none of them is ever linked into a shipped crate. Until the
@@ -944,13 +930,17 @@ jobs:
   inpaint:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60   # about 7 minutes (the runtime suite, the CPU legs and the timing) plus about 1 minute of device legs and 1 minute of Mesa; 45 was the limit before the device legs moved here, 60 leaves room for a cold release build and a runner 40 % slower
     env:
       YM_REQUIRE_INPAINT: "1"
       # Release test builds have no debug fallback to the workspace data/ folder (ym-core data_dir.rs).
       YELLOWMOON_DATA: ${{ github.workspace }}/data
     steps:
       - uses: actions/checkout@v4
+      - name: Mesa lavapipe (software Vulkan)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+      - name: Show the adapter
+        run: vulkaninfo --summary || true
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -965,9 +955,23 @@ jobs:
       - run: tools/fetch/inpaint.sh --fixtures
       - run: cargo test -p ym-ml --release --test inpaint -- --nocapture --test-threads=1
       # OR-14, docs/37 section 9 "App against ym", the CPU legs: the §6.1 example and a Fill (with Big-LaMa's own content, and with the
-      # analytic double), in JPEG, TIFF 16, PNG 16 and DNG through the app's path and the binary; the device legs run in gpu-lavapipe.
+      # analytic double), in JPEG, TIFF 16, PNG 16 and DNG through the app's path and the binary; the device legs follow in the next step.
       - name: The Object Removal node, the app against ym on the CPU
         run: cargo test -p ym-cli --release --test parity -- an_object_removal_node the_settings_of_an_object_removal_export --skip on_the_device
+      # The device legs of the same test, on Mesa lavapipe (software Vulkan). They ran in gpu-lavapipe until its 150-minute limit cancelled
+      # them (run 49073211980); here the release build of `parity` is the one the CPU legs just made. YM_REQUIRE_GPU makes a missing adapter
+      # a failure. They load no SAM weights. The three tests are named in full with --exact: libtest's filters are alternatives, so
+      # `an_object_removal_node on_the_device` would also run every other device leg of `parity` (19 tests, 400 s here) and the CPU legs again.
+      # Measured on lavapipe in release on 2026-12-13 (a four-core machine): the three legs 67 s.
+      - name: The Object Removal node, the app against ym on the device
+        env:
+          YM_REQUIRE_GPU: "1"
+          WGPU_BACKEND: vulkan
+        run: >-
+          cargo test -p ym-cli --release --test parity -- --exact
+          an_object_removal_node_that_heals_is_the_same_files_through_the_app_path_and_the_binary_on_the_device
+          an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary_on_the_device
+          an_object_removal_node_with_a_fill_is_the_same_files_through_the_app_path_and_the_binary_with_the_real_weights_on_the_device
       - name: The network's time on this runner (print only)
         run: cargo run -p ym-ml --release --example inpaint_time -- 2
   # The scene segmenter (RG-03, docs/34 section 4b.1, docs/07): EoMT small against Hugging Face's EomtForUniversalSegmentation. The parity
