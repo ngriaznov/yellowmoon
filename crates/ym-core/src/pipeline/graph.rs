@@ -2469,14 +2469,14 @@ impl<'a> Job<'a> {
         }
         let (v, g) = self.mask.as_ref()?;
         // Show spots' Threshold is part of the picture.
-        let spots = (v.style == MaskStyle::Spots)
-            .then(|| {
-                format!(
-                    ":t{}",
-                    v.spots.unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)
-                )
-            })
-            .unwrap_or_default();
+        let spots = if v.style == MaskStyle::Spots {
+            format!(
+                ":t{}",
+                v.spots.unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)
+            )
+        } else {
+            String::new()
+        };
         Some(format!(
             "mask:{}:{:?}:{:?}:{}:{}{spots}",
             v.node,
