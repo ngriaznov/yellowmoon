@@ -9,9 +9,44 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.10-beta.1] - 2026-12-13
+
+A first pre-release (a beta) of 0.2.10 for testing. It adds the **Object Removal** node, and it has everything of 0.2.9. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.20.0 (0.2.9 had 0.19.0): a photo without an Object Removal node comes out with the same pixels as in 0.2.9. A settings file, preset or album that has an Object Removal node needs this version: an older build refuses it.
+
+### Added
+
+- **An Object Removal node.** **Add node › Object Removal** takes dust, marks and objects out of the photo and puts in new pixels made from the same photo. The node is added right after Main, so the nodes after it see the cleaned picture.
+  - **Three ways to mark what to remove.** **Spot**: click a speck, and drag to set its size. **Brush**: paint over a wire, a hair or a road marking; Alt-drag erases. **Click object**: click a bin or a sign and the Object tool (SAM 2.1, as in the Object mask) finds its outline; Alt-click takes a part away, or draw a box. Each mark is one removal in the **Removals** list, with an eye to turn it off and a delete.
+  - **Heal and Fill.** **Heal** copies a nearby patch of the photo and matches its tone to the edges. **Fill** makes new content for a larger area. **Auto**, the default, chooses for each piece of what you marked: thin and small marks heal, larger areas fill. The line under Method says what Auto chose.
+  - **The source of a heal.** It shows on the photo as a second outline, joined to the mark by a line. Drag it to choose the place yourself, press **Refresh** to try another place, or **Reset source** to go back to the automatic one.
+  - **Skin heals from skin.** A mark on a face heals from the same face's skin, never from the lips, brows, eyes or hair. The node uses the faces that Face Refinement finds; a Face Refinement node does not need to be in the graph.
+  - **Grow and Edge.** **Grow** sets how far the fix reaches past what you marked. **Edge** sets how softly it blends into the photo around it.
+  - **Show spots.** Shows the photo with its local contrast stretched, so dust and marks stand out; **Threshold** sets how strongly. It shows the node's result, so a speck you have removed disappears from it. It is never in an export.
+  - **Worked out in the background.** Each removal is worked out when you make it. Until it is ready the photo shows that place as it was, and the node's head says "Finding… (2 of 5)". This work is never saved: not in a preset, an album or a settings file. An export makes its own.
+  - **An export never skips a removal.** If a removal can't be made, its row says why (for example "Nothing to copy from here. Mark a smaller area, or check that there is similar texture nearby."), and an export stops with that sentence instead of writing a photo with the mark still in it.
+  - **Copy settings carries the removals** to other photos, so sensor dust, which sits at the same place in every frame, can be removed from a whole shoot. Object clicks are not carried, and an automatic source is found again on each photo: check each photo after a paste. A **preset** leaves the removals out.
+- The node also works with `ym` (`"kind": "removal"` in a settings file, see `docs/10`), and `ym` and the app write the same files in JPEG, TIFF 16, PNG 16 and DNG. `ym doctor` has a **Fill model** row.
+
 ### Fixed
 
 - Exporting a photo with Face Refinement on a large face, together with Film or a little Anamorphic, no longer falls back to the CPU on a Mac. The face is now made once on its own, in pieces, and the rest of the photo is cut as usual, so the export stays inside the graphics memory budget and gives the same pixels as before.
+- **Show mask on a node that follows Film nodes**, in a photo whose output has a Face Refinement node on another branch, is now planned with the Film nodes' real reach. Before, the graphics card could refuse that view and the CPU drew it.
+
+### Known limits
+
+- Nothing is found by itself: you mark each speck, wire or object. Automatic dust detection is a later task.
+- There is no Clone (copying a place exactly, with no tone match). Heal with a dragged source is the nearest thing.
+- An object's shadow or reflection is not removed with it. Mark it too, as a second removal or with the same brush stroke.
+- A Fill of a large area in busy texture, such as leaves or brick, is soft at 100 %: the content is made at a coarser scale than the photo, and the photo's grain is added on top. Taking fine texture from the photo is a later task.
+- One removal can cover at most 8 % of the photo, and all the removals of a node together at most 25 %. Over that, the row says "This area is too big to remove. Mark a smaller part, or remove it in pieces."
+- A Fill takes several seconds for each area: 4 to 8 seconds, and 16 to 28 seconds for a large area, measured on two cores of a Linux machine. The speed on a Mac has not been measured yet.
+- The sizes at which Auto changes from Heal to Fill are starting values. They have not yet been checked on a set of real photos, and the end-to-end interface tests and screenshots for the node are not done yet. Both come before 0.2.10.
+- Agent Grade does not use the node.
+- The known limits of 0.2.9 still apply (see its section below).
+
+### Credits
+
+- Fill's content is written by **Big-LaMa** (the "big-lama" generator of LaMa; Copyright 2021 Samsung Research), under the Apache License 2.0: [github.com/advimman/lama](https://github.com/advimman/lama). Yellowmoon bundles the weights converted to safetensors and runs them with its own code. The notice is item 17 of `NOTICE`, which ships in the app, and the model card is `data/models/inpaint/MODEL_CARD.md`.
 
 ## [0.2.9] - 2026-12-10
 
