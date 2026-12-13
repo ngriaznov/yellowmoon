@@ -92,6 +92,8 @@ struct Report {
     scene: [WeightsReport; 2],
     /// The surface model of the Relight node (`docs/36` section 3.2): its weights file and its state.
     surface: WeightsReport,
+    /// The Fill model of the Object Removal node (`docs/37` section 3.6): Big-LaMa's weights file and its state.
+    fill: WeightsReport,
     /// What this machine can make (`mask_kinds()`): whether the SAM weights are there and load (checked against their
     /// checksum), and what this Mac's Vision framework said when each request was tried on a 64 x 64 picture.
     masks: MaskSupport,
@@ -175,15 +177,29 @@ const DEPTH_WEIGHTS_NAME: &str = "depth/depth_anything_v2_vits.f16.safetensors";
 /// The surface model's weights as the list of weights names them (`data/models/`, `ym_ml::normal::WEIGHTS_FILE`).
 const SURFACE_WEIGHTS_NAME: &str = "normal/moge_2_vits_normal.f16.safetensors";
 
+/// The Fill model's weights as the list of weights names them (`data/models/`, `ym_ml::inpaint::WEIGHTS_FILE`).
+const FILL_WEIGHTS_NAME: &str = "inpaint/big_lama.f16.safetensors";
+
 /// The state of the surface model's weights file (`docs/36` section 3.2) in a data folder: `missing` when the file or its line of
 /// `models/normal/SHA256SUMS` is not there, `damaged` when the file is not the one the line lists, else `ready`. The file is read
 /// and hashed, not loaded.
 fn surface_report(data_folder: &Path) -> WeightsReport {
-    let folder = data_folder.join("models").join("normal");
-    let file = SURFACE_WEIGHTS_NAME.trim_start_matches("normal/");
+    weights_file_report(data_folder, SURFACE_WEIGHTS_NAME)
+}
+
+/// The state of the Fill model's weights file (`docs/37` section 3.6, `models/inpaint/SHA256SUMS`), as [`surface_report`] makes it.
+fn fill_report(data_folder: &Path) -> WeightsReport {
+    weights_file_report(data_folder, FILL_WEIGHTS_NAME)
+}
+
+/// The state of one weights file named `folder/file` under `models/` of a data folder, checked against the line that
+/// `models/<folder>/SHA256SUMS` has for it.
+fn weights_file_report(data_folder: &Path, name: &str) -> WeightsReport {
+    let (dir, file) = name.split_once('/').unwrap_or(("", name));
+    let folder = data_folder.join("models").join(dir);
     let path = folder.join(file);
     let report = |state, sha256| WeightsReport {
-        name: SURFACE_WEIGHTS_NAME.to_owned(),
+        name: name.to_owned(),
         state,
         sha256,
     };
@@ -283,12 +299,14 @@ fn build() -> Result<Report, Failure> {
     // The scene model's two files are hashed once here and listed with the other weights from the same hashes.
     let scene = weights_reports(&data_folder);
     let surface = surface_report(&data_folder);
+    let fill = fill_report(&data_folder);
     let known: Vec<(&str, &str)> = [
         (OBJECT_WEIGHTS_NAME, object_sha256.as_deref()),
         (DEPTH_WEIGHTS_NAME, depth_sha256.as_deref()),
         (scene[0].name.as_str(), scene[0].sha256.as_deref()),
         (scene[1].name.as_str(), scene[1].sha256.as_deref()),
         (surface.name.as_str(), surface.sha256.as_deref()),
+        (fill.name.as_str(), fill.sha256.as_deref()),
     ]
     .into_iter()
     .filter_map(|(name, sha256)| Some((name, sha256?)))
@@ -325,6 +343,7 @@ fn build() -> Result<Report, Failure> {
         weights,
         scene,
         surface,
+        fill,
         masks: MaskSupport::new(
             object_sha256.is_some(),
             // The probe, once: Vision answers for Subject and People, or the reason it cannot (not a Mac, macOS too old,
@@ -659,6 +678,24 @@ fn surface_text(surface: &WeightsReport) -> String {
     }
 }
 
+/// The Fill model of the Object Removal node as `--json` says it (`docs/37` section 6.5): `available` (the weights are ready), and the
+/// file with its `file`, `state` (`ready`, `missing` or `damaged`) and `sha256` (`null` when the file is not there).
+fn fill_value(fill: &WeightsReport) -> Value {
+    json!({
+        "available": fill.state == WeightsState::Ready,
+        "weights": { "file": fill.name, "state": fill.state.word(), "sha256": fill.sha256 },
+    })
+}
+
+/// The row `Fill model`: `ready · sha256 <16 characters>` (Big-LaMa's weights, checked against the pin of `models/inpaint/SHA256SUMS`),
+/// or `not available (the Fill weights are missing)` (or `damaged`). Heal needs no weights, so a removal that heals is made without it.
+fn fill_text(fill: &WeightsReport) -> String {
+    match (fill.state, fill.sha256.as_deref()) {
+        (WeightsState::Ready, Some(hash)) => format!("ready · sha256 {}", short(hash)),
+        (state, _) => format!("not available (the Fill weights are {})", state.word()),
+    }
+}
+
 /// The row `Scene model`: `ready · segmenter sha256 1ff3664ebcff247f · skin sha256 5c0a22b1d4e3f607`, `ready, without skin (the skin weights are
 /// missing)`, or `not available (the segmenter's weights are missing)`; a file that is not what its checksum says is `damaged`.
 fn scene_text(scene: &[WeightsReport; 2]) -> String {
@@ -822,6 +859,7 @@ fn to_json(r: &Report) -> Value {
         "model_weights": model_values(&r.weights),
         "scene_model": scene_value(&r.scene),
         "surface_model": surface_value(&r.surface),
+        "fill_model": fill_value(&r.fill),
         "masks": masks_value(r.masks),
         "illuminant_models": model_values(&r.illuminant_models),
         "film": film_value(&r.film),
@@ -999,6 +1037,7 @@ fn to_text(r: &Report) -> String {
     }
     row("Scene model", scene_text(&r.scene));
     row("Surface model", surface_text(&r.surface));
+    row("Fill model", fill_text(&r.fill));
     row("Masks", masks_text(r.masks));
     row("Film", film_text(&r.film));
     for (i, m) in r.illuminant_models.iter().enumerate() {
@@ -1114,6 +1153,49 @@ mod tests {
             "not available (the surface weights are damaged)"
         );
         assert_eq!(surface_value(&damaged)["available"], false);
+    }
+
+    /// The Fill model's row and `--json` part with the weights missing, ready and damaged: a data folder with and without
+    /// `models/inpaint`.
+    #[test]
+    fn the_fill_model_is_reported_missing_ready_and_damaged() {
+        let dir = tempfile::tempdir().expect("a data folder");
+        let missing = fill_report(dir.path());
+        assert_eq!(missing.state, WeightsState::Missing);
+        assert_eq!(
+            fill_text(&missing),
+            "not available (the Fill weights are missing)"
+        );
+        let value = fill_value(&missing);
+        assert_eq!(value["available"], false);
+        assert_eq!(value["weights"]["state"], "missing");
+        assert_eq!(value["weights"]["sha256"], Value::Null);
+        assert_eq!(value["weights"]["file"], "inpaint/big_lama.f16.safetensors");
+
+        let folder = dir.path().join("models/inpaint");
+        std::fs::create_dir_all(&folder).expect("mkdir");
+        let file = folder.join("big_lama.f16.safetensors");
+        std::fs::write(&file, b"weights").expect("write");
+        // The file is there but no line lists it.
+        assert_eq!(fill_report(dir.path()).state, WeightsState::Missing);
+        let sha = ym_looks::manifest::hash_file(&file).expect("hash");
+        std::fs::write(
+            folder.join("SHA256SUMS"),
+            format!("{sha}  big_lama.f16.safetensors\n"),
+        )
+        .expect("sums");
+        let ready = fill_report(dir.path());
+        assert_eq!(ready.state, WeightsState::Ready);
+        assert_eq!(fill_text(&ready), format!("ready · sha256 {}", short(&sha)));
+        assert_eq!(fill_value(&ready)["available"], true);
+        std::fs::write(&file, b"other weights").expect("write");
+        let damaged = fill_report(dir.path());
+        assert_eq!(damaged.state, WeightsState::Damaged);
+        assert_eq!(
+            fill_text(&damaged),
+            "not available (the Fill weights are damaged)"
+        );
+        assert_eq!(fill_value(&damaged)["available"], false);
     }
 
     /// The Masks row with the depth weights there or not, and with the SAM weights missing too: two files, two reasons.

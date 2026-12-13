@@ -146,6 +146,7 @@ fn doctor_says_what_it_includes_and_lists_the_parts() {
         "GPU",
         "Render path",
         "Model weights",
+        "Fill model",
         "Masks",
         "Camera profiles",
         "sony-ilce-7rm4 1.2.0",
@@ -262,6 +263,30 @@ fn doctor_json_has_the_same_parts() {
             .expect("a line for the file");
         weights.push(serde_json::json!({ "file": format!("eomt/{eomt}"), "sha256": sha256 }));
     }
+    // Big-LaMa's weights (the Fill method of Object Removal; a checkout has them only after `tools/fetch/inpaint.sh`) are listed the
+    // same way, in path order after the scene segmenter's, with their line of `inpaint/SHA256SUMS`; the report's `fill_model` says
+    // whether they are ready.
+    let lama = "big_lama.f16.safetensors";
+    let fill_there = data_dir().join("models/inpaint").join(lama).is_file();
+    if fill_there {
+        weights.push(serde_json::json!({
+            "file": format!("inpaint/{lama}"),
+            "sha256": sha256_of("inpaint"),
+        }));
+    }
+    assert_eq!(
+        v["fill_model"]["available"], fill_there,
+        "{}",
+        v["fill_model"]
+    );
+    assert_eq!(
+        v["fill_model"]["weights"]["file"],
+        "inpaint/big_lama.f16.safetensors"
+    );
+    assert_eq!(
+        v["fill_model"]["weights"]["state"],
+        if fill_there { "ready" } else { "missing" }
+    );
     // The three MediaPipe files (Face Refinement) are listed the same way, in path order between depth and SAM 2, each with
     // its own line of `mediapipe/SHA256SUMS`; a checkout has them only after `tools/fetch/mediapipe.sh`.
     for name in [
@@ -630,6 +655,8 @@ fn doctor_json_shape_snapshot_on_a_machine_with_no_adapter() {
     }
     // The surface model's file has a hash where it is and none where it is not.
     v["surface_model"]["weights"]["sha256"] = serde_json::json!("0");
+    // The Fill model's file too.
+    v["fill_model"]["weights"]["sha256"] = serde_json::json!("0");
     insta::assert_json_snapshot!("doctor_json_shape_no_adapter", shape(&v));
 }
 

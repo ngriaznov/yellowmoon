@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use ym_core::pipeline::{
-    FaceModel, FakeFace, NeutralOnly, PhotoSource, RemovalAnalysis, RemovalSet, RenderOptions,
-    Renderer, SkinNote,
+    FaceModel, FakeFace, NeutralOnly, PhotoSource, RemovalAnalysis, RemovalSet, RemovalStatus,
+    RenderOptions, Renderer, SkinNote,
 };
-use ym_core::settings::{DevelopSettings, NormRect};
+use ym_core::settings::{DevelopSettings, NO_FILL_MODEL_SENTENCE, NormRect};
 use ym_removal::skin::OnSkin;
 
 const MODEL: &str = "ILCE-7RM4";
@@ -223,9 +223,19 @@ fn the_auto_rule_heals_on_skin_and_fills_off_it() {
         assert_eq!(on.piece_methods().0, 1, "on skin it heals");
         assert_eq!(off.piece_methods().1, 1, "off skin it fills");
     } else {
-        // The off-skin Fill needs the network's weights; without them the removal says so and the on-skin one still heals.
+        // The off-skin Fill needs the network's weights; without them the removal says so and the on-skin one still heals. That removal 2
+        // is "Can't be made" with the no-model sentence, and not with some other reason, shows that the Auto rule chose Fill for it.
         let on = analysis(&set, 1);
         assert_eq!(on.piece_methods().0, 1, "on skin it heals");
+        let off = set.node(2).find(|v| v.id == 2).expect("removal 2");
+        match &off.status {
+            RemovalStatus::Failed(cant) => assert_eq!(
+                cant.row_sentence(),
+                NO_FILL_MODEL_SENTENCE,
+                "off skin the Auto rule chose Fill, which has no model here"
+            ),
+            other => panic!("removal 2 has no analysis and is not failed: {other:?}"),
+        }
     }
 }
 
