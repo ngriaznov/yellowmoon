@@ -186,6 +186,7 @@ def manifest(full: bool = True) -> dict:
     entries.extend(agent_grade_entries(entries))
     entries.extend(relight_entries(entries))
     entries.extend(relight_placed_entries(entries))
+    entries.extend(removal_entries(entries))
     return {"entries": entries}
 
 
@@ -481,6 +482,44 @@ def relight_placed_entries(entries: list[dict]) -> list[dict]:
         entry["id"] = f"synthetic/node-relight-{key}__{UNIFORM_BASE}__lossless-l"
         entry["group"] = "node-relight"
         entry["env"] = {"YELLOWMOON_TEST_SURFACE": surface}
+        entry["settings"] = {"nodes": {"items": [node], "links": links}}
+        out.append(entry)
+    return out
+
+
+# The golden entries with an Object Removal node on (OR-07, OR-12, OR-13; docs/37 section 9): the same ARW file as the entry of
+# ``UNIFORM_BASE`` under settings that add one Removal node after Main. ``node-removal-heal`` is a Spot and a thin brush stroke
+# on the chart (the real Heal search, no weights needed); ``node-removal-fill`` is a hole too big to heal, with the content of the
+# Fill a constant by the analytic double (``YELLOWMOON_TEST_REMOVAL``: the Big-LaMa weights are not in the test data), so the
+# kernel's tone membrane, grain and blend are what the entry pins. New entries, so no existing hash moves.
+REMOVAL_ENTRIES = (
+    ("heal", "Heal", None, [
+        {"id": 1, "select": {"kind": "spot", "center": [0.3, 0.4], "radius": 0.004}},
+        {"id": 2, "select": {"kind": "brush", "strokes": [{"size": 0.003, "points": [[0.55, 0.3], [0.72, 0.33]]}]}},
+    ]),
+    ("fill", "Fill", "const:0,0;fill:0.45,0.45,0.45", [
+        {"id": 1, "select": {"kind": "spot", "center": [0.6, 0.55], "radius": 0.03}},
+    ]),
+)
+
+
+def removal_entries(entries: list[dict]) -> list[dict]:
+    """The golden entries with an Object Removal node on, a Heal one and a Fill one. No sidecar (a node moves the picture
+    from the scene's truth on purpose). ``env`` names the analytic double of the Fill."""
+    base = next(e for e in entries if e["id"] == f"synthetic/{UNIFORM_BASE}__lossless-l")
+    links = [
+        {"from": {"node": "input", "port": "picture"}, "to": {"node": 1, "port": "picture"}},
+        {"from": {"node": 1, "port": "picture"}, "to": {"node": 2, "port": "picture"}},
+        {"from": {"node": 2, "port": "picture"}, "to": {"node": "output", "port": "picture"}},
+    ]
+    out = []
+    for key, name, env, removals in REMOVAL_ENTRIES:
+        node = {"id": 2, "kind": "removal", "name": name, "pos": [1, 0], "removals": removals}
+        entry = {k: v for k, v in base.items() if k != "sidecar"}
+        entry["id"] = f"synthetic/node-removal-{key}__{UNIFORM_BASE}__lossless-l"
+        entry["group"] = "node-removal"
+        if env:
+            entry["env"] = {"YELLOWMOON_TEST_REMOVAL": env}
         entry["settings"] = {"nodes": {"items": [node], "links": links}}
         out.append(entry)
     return out
