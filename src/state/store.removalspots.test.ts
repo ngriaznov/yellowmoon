@@ -86,7 +86,7 @@ describe("the store's Show spots", () => {
   });
 
   it("ends with the node, the Before view and the photo", async () => {
-    const { store, sent } = await opened();
+    const { store } = await opened();
     store.setSpotsNode(2);
     store.setRemovalSpots({ on: true });
     store.setSpotsNode(3);
