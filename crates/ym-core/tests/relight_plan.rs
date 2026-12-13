@@ -616,6 +616,7 @@ fn view_of(style: ym_core::pipeline::MaskStyle) -> ViewportState {
         depth: false,
         face: None,
         inner: None,
+        spots: None,
     });
     st
 }

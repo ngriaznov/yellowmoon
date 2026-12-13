@@ -269,6 +269,7 @@ fn mask_view(node: u32) -> ViewportState {
         row: None,
         depth: false,
         face: None,
+        spots: None,
     });
     st
 }
@@ -1339,6 +1340,7 @@ fn show_view(row: Option<u32>, style: MaskStyle, depth: bool) -> ViewportState {
         row,
         depth,
         face: None,
+        spots: None,
     });
     st
 }
@@ -1463,6 +1465,7 @@ fn show_depth_takes_the_depth_rows_of_the_nodes_upstream_at_their_limits() {
         row: Some(0),
         depth: true,
         face: None,
+        spots: None,
     });
     let shown = frame(&r, &src, &st);
     let (left, right) = (

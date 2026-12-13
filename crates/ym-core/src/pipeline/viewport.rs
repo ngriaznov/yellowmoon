@@ -106,13 +106,19 @@ pub enum MaskStyle {
     /// Show light (`docs/36` section 2.5): with `node` naming a Relight node, its key `m L` as grey, a Fill's occlusion included.
     /// A node that is not a Relight node shows its mask as `MaskOnly` does.
     Light,
+    /// Show spots (`docs/37` section 2.6): the node's output picture, removals applied, high-passed on its LogC4 luma and stretched
+    /// as grey, so dust and marks stand out. `node` names an Object Removal node (any other node shows its own mask as `MaskOnly`
+    /// does); [`MaskView::spots`] is the Threshold. It is not a view of a mask: the frame is the picture's own, drawn by
+    /// `frame::spots_pass`, so it is not [`MaskStyle::is_mask_only`].
+    Spots,
 }
 
 impl MaskStyle {
-    /// Whether the frame is the chain compiled to the node's mask alone (every style but Overlay): unsharpened, no photo under it.
+    /// Whether the frame is the chain compiled to the node's mask alone (every style but Overlay and Spots): unsharpened, no photo
+    /// under it. Show spots shows a picture, not a mask.
     #[must_use]
     pub fn is_mask_only(self) -> bool {
-        !matches!(self, Self::Overlay)
+        !matches!(self, Self::Overlay | Self::Spots)
     }
 
     /// Whether this is one of the two views of a Relight node (RL-17): Show surface map or Show light.
@@ -154,6 +160,10 @@ pub struct MaskView {
     /// inner id the container does not have leaves the photo. Row, Show depth and Show skin areas work inside as outside.
     #[serde(default)]
     pub inner: Option<u32>,
+    /// Show spots' Threshold slider, 0 to 100 (`docs/37` section 2.6; `None` is the default, 50), for `style` [`MaskStyle::Spots`]. Any
+    /// other style ignores it.
+    #[serde(default)]
+    pub spots: Option<u8>,
 }
 
 /// Pointer input over the photo (`viewport_input`). Coordinates are CSS pixels in the cell.

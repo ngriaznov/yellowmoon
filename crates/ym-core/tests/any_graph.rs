@@ -1006,6 +1006,7 @@ fn view(
         row,
         depth: false,
         face: None,
+        spots: None,
     });
     st
 }

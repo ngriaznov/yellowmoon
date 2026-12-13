@@ -445,6 +445,7 @@ fn show_mask_of_a_removal_node_on_the_device_is_the_cpu_frame() {
             row: None,
             depth: false,
             face: None,
+            spots: None,
         });
         r.viewport_frame(
             &src,

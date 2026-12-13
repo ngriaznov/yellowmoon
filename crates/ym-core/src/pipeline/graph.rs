@@ -2429,8 +2429,22 @@ impl<'a> Job<'a> {
         match view.style {
             MaskStyle::SurfaceMap => Some((view.node, RelightShow::SurfaceMap)),
             MaskStyle::Light => Some((view.node, RelightShow::Light)),
-            MaskStyle::Overlay | MaskStyle::MaskOnly => None,
+            MaskStyle::Overlay | MaskStyle::MaskOnly | MaskStyle::Spots => None,
         }
+    }
+
+    /// Show spots (`docs/37` section 2.6): the Object Removal node whose output the request shows, its Threshold slider (0 to 100) and
+    /// the plan that ends at the node's picture with no look ([`color::without_look`]); `None` for every other request.
+    pub(crate) fn spots_view(&self) -> Option<(u32, u8, Arc<GradePlan>)> {
+        let (view, plan) = self.mask.as_ref()?;
+        if view.style != MaskStyle::Spots {
+            return None;
+        }
+        let slider = view
+            .spots
+            .unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)
+            .min(ym_color::spots::THRESHOLD_MAX);
+        Some((view.node, slider, Arc::clone(plan.as_ref()?)))
     }
 
     /// The grade plan that ends at the mask view's node (the plan compiled to its mask, which holds the node
@@ -2455,8 +2469,17 @@ impl<'a> Job<'a> {
             return Some(format!("skin_areas:{face}:{:016x}", entry.hash));
         }
         let (v, g) = self.mask.as_ref()?;
+        // Show spots' Threshold is part of the picture.
+        let spots = if v.style == MaskStyle::Spots {
+            format!(
+                ":t{}",
+                v.spots.unwrap_or(ym_color::spots::THRESHOLD_DEFAULT)
+            )
+        } else {
+            String::new()
+        };
         Some(format!(
-            "mask:{}:{:?}:{:?}:{}:{}",
+            "mask:{}:{:?}:{:?}:{}:{}{spots}",
             v.node,
             v.style,
             v.row,
@@ -2529,6 +2552,17 @@ impl<'a> Job<'a> {
             self.face_view = self.faces_for_view().map(|e| (face, e));
             return Ok(());
         }
+        // Show spots is a view of an Object Removal node; on any other node it is Show mask (Mask only).
+        let view =
+            if view.style == MaskStyle::Spots && src.settings.nodes.removal(view.node).is_none() {
+                MaskView {
+                    style: MaskStyle::MaskOnly,
+                    spots: None,
+                    ..view
+                }
+            } else {
+                view
+            };
         // The page names the node it has selected; one the photo no longer has (it was deleted a moment ago, an
         // undo took it away) leaves the frame as the photo, not an error. A node has a mask when it is a corrector, a Film, Face
         // Refinement, Colour Uniform or Blur node (`NodeGraph::masks_of`), not only a corrector (BL-04).
@@ -2537,6 +2571,22 @@ impl<'a> Job<'a> {
             && src.settings.nodes.removal(view.node).is_none()
         {
             self.mask = None;
+            return Ok(());
+        }
+        // Show spots (`docs/37` section 2.6): the picture the Removal node makes, removals applied (a removal whose eye is off is
+        // absent from the settings' rows as everywhere; one still being found is the identity), with the plan ending at that picture
+        // and no look. `render_view` draws it (`frame::spots_pass`); there is no mask chain.
+        if view.style == MaskStyle::Spots {
+            let view = MaskView {
+                row: None,
+                depth: false,
+                face: None,
+                ..view
+            };
+            self.mask = Some((view, None));
+            let plan = self.grade_to_in(src, target, true, PlanStop::Picture(view.node))?;
+            let plan = Arc::new(super::color::without_look(&plan)?);
+            self.mask = Some((view, Some(plan)));
             return Ok(());
         }
         // Show surface map and Show light (RL-17) are views of a Relight node; on any other node they are Show mask. A node that is

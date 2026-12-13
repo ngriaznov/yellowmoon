@@ -92,6 +92,13 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
       void store.deleteRemoval(rs.photo_id, node, selected.id);
     }
   };
+  // Show spots belongs to the tab: it ends when the tab goes (another tab, another node, the photo).
+  useEffect(
+    () => () => {
+      if (store.getState().removalSpots.on) store.setRemovalSpots({ on: false });
+    },
+    [store],
+  );
   // The tool is ready when the node is chosen (`docs/37` §2.7: a new node has the Spot tool active); Esc turns it off, a click on a tool of the card starts it again.
   useEffect(() => {
     store.setRemovalToolOn(true);

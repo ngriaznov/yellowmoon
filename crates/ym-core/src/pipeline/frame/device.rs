@@ -78,6 +78,7 @@ use ym_gpu::kernels::mask_raster::{
 };
 use ym_gpu::kernels::output_sharpen::{FusedC13, PreparedSharpen};
 use ym_gpu::kernels::sampler::encode_sample_at;
+use ym_gpu::kernels::spots::encode_spots;
 use ym_gpu::kernels::tint::encode_tint;
 use ym_gpu::perf::{self, Split, Stage};
 use ym_gpu::pool::PooledBuffer;
@@ -1026,6 +1027,102 @@ pub(super) struct PlainJob {
     pub rasters: Option<GrownInput>,
     /// The Film nodes of the chain, when it has a live one.
     pub film: Option<Arc<FilmStack>>,
+}
+
+/// Show spots (`docs/37` section 2.6): sampler (or an upload), the colour pass stopped at the node's LogC4 picture (the chain has
+/// no look), and the high-pass kernel, RGBA8 with the paper painted where the photo is not. The view is the frame grown by `halo`.
+pub(super) struct SpotsJob {
+    /// What the job starts from: the view grown by the halo.
+    pub input: DeviceInput,
+    /// The colour chain, compiled to the node's picture with no look.
+    pub chain: Arc<ColorChain>,
+    /// The size of the view (without the border).
+    pub view: (usize, usize),
+    /// The kernel's reach: the border on every side.
+    pub halo: usize,
+    /// The Gaussian's `sigma` in pixels.
+    pub sigma_px: f64,
+    /// The Threshold `T` in LogC4 codes.
+    pub t_codes: f64,
+    /// The paper colour.
+    pub background: [u8; 3],
+    /// Where the finished frame goes.
+    pub output: FrameOutput,
+    /// The wider picture the raster masks and the Film nodes of the chain look at, when it has any.
+    pub rasters: Option<GrownInput>,
+    /// The Film nodes of the chain, when it has a live one.
+    pub film: Option<Arc<FilmStack>>,
+}
+
+/// The RGBA8 frame of a [`SpotsJob`].
+pub(super) fn spots_job(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    job: &SpotsJob,
+) -> Result<Rgba8, GpuError> {
+    token.check()?;
+    let mut passes = PassList::new(ctx, "view spots");
+    let sampled = {
+        let _span = perf::span(Stage::InputImage);
+        input_image(ctx, &mut passes, &job.input)?
+    };
+    let prepared = prepared_for(
+        ctx,
+        &mut passes,
+        &job.chain,
+        &job.input,
+        job.rasters.as_ref(),
+        job.film.as_deref(),
+    )?;
+    let (w, h) = (sampled.width, sampled.height);
+    // The picture: LogC4 at the node (three planes and the letterbox flag when the photo does not fill the frame).
+    let picture = GpuImage::alloc(
+        ctx,
+        "view spots picture",
+        w,
+        h,
+        sampled.planes.min(4),
+        Placement::whole(w, h),
+    )?;
+    {
+        let _span = perf::span(Stage::ColourRecord);
+        prepared.encode_stage(
+            &mut passes,
+            &sampled,
+            Rect::whole(w, h),
+            Stop::C10,
+            &picture,
+            (0, 0),
+        )?;
+    }
+    let (vw, vh) = job.view;
+    let bytes = (vw * vh * 4) as u64;
+    let dst = passes.keep(ctx.pool().acquire("view rgba8", bytes, IMAGE_USAGE)?);
+    {
+        let _span = perf::span(Stage::TailRecord);
+        encode_spots(
+            ctx,
+            &mut passes,
+            &picture,
+            ym_color::spots::Core {
+                x: job.halo,
+                y: job.halo,
+                w: vw,
+                h: vh,
+            },
+            job.sigma_px,
+            job.t_codes,
+            job.background,
+            &dst,
+        )?;
+    }
+    let read = (!keeps(job.output))
+        .then(|| passes.read(&dst, 0, bytes))
+        .transpose()?;
+    token.check()?;
+    // The picture must outlive the submission.
+    let _ = passes.keep(picture.buf);
+    finish_rgba(passes, dst, read)
 }
 
 /// The RGBA8 frame of a [`PlainJob`].

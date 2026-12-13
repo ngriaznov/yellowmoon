@@ -1475,6 +1475,12 @@ export function Photos() {
     const chosen = selectedItem.removals.find((r) => r.id === removalChosen) ?? selectedItem.removals[selectedItem.removals.length - 1] ?? null;
     return { node: onNode, removals: selectedItem.removals, selected: chosen?.id ?? null, tool: removalTool, on: removalToolOn && !selectedItem.bypass };
   }, [nodesOn, cropping, panel, selectedItem, onNode, removalChosen, removalTool, removalToolOn]);
+  // Show spots (`docs/37` §2.6): the core draws it for the Removal node whose tab is up; it ends when that goes.
+  const spotsNode = removal?.node ?? null;
+  useEffect(() => {
+    store.setSpotsNode(spotsNode);
+  }, [store, spotsNode, photo?.id]);
+  useEffect(() => () => store.setSpotsNode(null), [store]);
   const removalChip = removal && removal.selected !== null ? selectedItem?.kind === "removal" ? selectedItem.removals.find((r) => r.id === removal.selected)?.select.kind : undefined : undefined;
   // The look chip says "MASK · LINEAR" while the selected node has a selected mask row (`docs/23` §7.1).
   const showingDepth = useAppState((s) => s.showDepth !== null);
@@ -1821,7 +1827,8 @@ export function Photos() {
               )
               ?.focus(),
           );
-        } else if (removal?.on && !before) store.setRemovalToolOn(false);
+        } else if (store.getState().removalSpots.on) store.setRemovalSpots({ on: false });
+        else if (removal?.on && !before) store.setRemovalToolOn(false);
         else if (brush && !before) store.setBrushTool(false);
         else if (object && objectAsked && !before) store.setObjectTool(false);
         else if (

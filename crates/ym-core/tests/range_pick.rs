@@ -157,6 +157,7 @@ fn mask_only() -> ViewportState {
         row: None,
         depth: false,
         face: None,
+        spots: None,
     });
     st
 }

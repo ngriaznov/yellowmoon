@@ -141,6 +141,8 @@ pub enum KernelId {
     /// The mask view's overlay: the accent tinted over a display-linear picture where a node's mask is 1,
     /// in place, between output sharpening and C13.
     Tint,
+    /// Show spots (`docs/37` section 2.6): a LogC4 picture's luma high-passed and stretched, as grey RGBA8; three ops of one entry point.
+    Spots,
     /// The raster masks' pass: the resample of a row's plane to the output grid, Grow, Feather, the guided
     /// filter of Refine edges and the u16 planes the colour pass reads (one entry point, an op in the uniform).
     MaskRaster,
@@ -311,7 +313,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 111] = [
+    pub const ALL: [KernelId; 112] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -362,6 +364,7 @@ impl KernelId {
         KernelId::Magnify,
         KernelId::LevelDraft,
         KernelId::Tint,
+        KernelId::Spots,
         KernelId::MaskRaster,
         KernelId::Relight,
         KernelId::Removal,
@@ -474,6 +477,7 @@ impl KernelId {
             KernelId::Magnify => "magnify",
             KernelId::LevelDraft => "level_draft",
             KernelId::Tint => "tint",
+            KernelId::Spots => "spots",
             KernelId::BlurPrep => "blur_prep",
             KernelId::BlurPyramid => "blur_pyramid",
             KernelId::BlurUpsample => "blur_upsample",
@@ -588,6 +592,7 @@ impl KernelId {
             | KernelId::Magnify
             | KernelId::LevelDraft
             | KernelId::Tint
+            | KernelId::Spots
             | KernelId::MaskRaster
             | KernelId::Relight
             | KernelId::Removal
@@ -791,6 +796,7 @@ impl KernelId {
             | KernelId::FilmGrain
             | KernelId::FilmColourOut => super::film::body(self),
             KernelId::Tint => super::tint::body(),
+            KernelId::Spots => super::spots::body(),
             KernelId::BlurPrep
             | KernelId::BlurPyramid
             | KernelId::BlurUpsample

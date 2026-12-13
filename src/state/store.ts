@@ -330,7 +330,8 @@ function sameMaskView(a: MaskView | null, b: MaskView | null): boolean {
       (a.row ?? null) === (b.row ?? null) &&
       (a.depth ?? false) === (b.depth ?? false) &&
       (a.face ?? null) === (b.face ?? null) &&
-      (a.inner ?? null) === (b.inner ?? null))
+      (a.inner ?? null) === (b.inner ?? null) &&
+      (a.spots ?? null) === (b.spots ?? null))
   );
 }
 
@@ -1302,6 +1303,8 @@ export class AppStore {
   private rect: ViewportRect | null = null;
   /** The corrector the node view has selected and shows (`setMaskNode`); null in the simple view, while Crop or Export shows and on the Input and the Output. */
   private maskNode: number | null = null;
+  /** The Removal node whose tab is up, for Show spots (`setSpotsNode`). */
+  private spotsNode: number | null = null;
   /** With `maskNode` a Reference Grade: the inner id of the node inside it whose mask is shown (`docs/35` §3.3). */
   private maskInner: number | null = null;
   /** The mask view the core was last told about, with the photo it was told on (a new photo starts without one in the core). */
@@ -2277,10 +2280,37 @@ export class AppStore {
     if (next.size !== this.state.removalBrush.size || next.hardness !== this.state.removalBrush.hardness) this.set({ removalBrush: next });
   }
 
-  /** Show spots and its Threshold (`docs/37` §2.6). The switch and the number are kept here; OR-18 draws the view and makes it exclusive with the other views. */
+  /**
+   * Show spots and its Threshold (`docs/37` §2.6). View state like the mask views: no patch, no undo step. Turning it on ends Show mask, the row eyes, Show depth, Show skin
+   * areas and the Relight views (one view at a time), and each of those ends it. The core draws it ({@link Store.syncMaskView}), for the Removal node on show
+   * ({@link Store.setSpotsNode}); it ends with the node, the photo, in the Before view, on Esc and when the Removal tab goes away.
+   */
   setRemovalSpots(change: Partial<RemovalSpots>): void {
-    const next = { ...this.state.removalSpots, ...change };
-    if (next.on !== this.state.removalSpots.on || next.threshold !== this.state.removalSpots.threshold) this.set({ removalSpots: next });
+    const was = this.state.removalSpots;
+    const next = { ...was, ...change };
+    if (next.on === was.on && next.threshold === was.threshold) return;
+    this.set(
+      next.on && !was.on
+        ? {
+            removalSpots: next,
+            maskEye: null,
+            showDepth: null,
+            skinAreas: null,
+            relightView: null,
+            maskView: { ...this.state.maskView, on: false },
+          }
+        : { removalSpots: next },
+    );
+    this.syncMaskView();
+  }
+
+  /** The Removal node the node view shows (null when it shows none): Show spots is drawn for it and ends when it changes. */
+  setSpotsNode(node: number | null): void {
+    if (node === this.spotsNode) return;
+    const left = this.spotsNode !== null;
+    this.spotsNode = node;
+    if (left && this.state.removalSpots.on) this.set({ removalSpots: { ...this.state.removalSpots, on: false } });
+    this.syncMaskView();
   }
 
   /** What the removal worker says of a node's removals (`removal_state`): replaces what was known of that node; `null` forgets it. */
@@ -2774,6 +2804,7 @@ export class AppStore {
       showDepth: null,
       skinAreas: null,
       relightView: null,
+      removalSpots: { ...this.state.removalSpots, on: false },
       brushTool: false,
       objectTool: false,
       objectPlacing: false,
@@ -3068,6 +3099,7 @@ export class AppStore {
       showDepth: null,
       skinAreas: null,
       relightView: null,
+      removalSpots: { ...this.state.removalSpots, on: false },
       brushTool: false,
       objectTool: false,
       objectPlacing: false,
@@ -3577,8 +3609,9 @@ export class AppStore {
             showDepth: null,
             skinAreas: null,
             relightView: null,
+            ...this.spotsOff(),
           }
-        : { before },
+        : { before, ...(before ? this.spotsOff() : {}) },
     );
     if (before) this.syncMaskView();
     try {
@@ -3627,8 +3660,9 @@ export class AppStore {
             showDepth: null,
             skinAreas: null,
             relightView: null,
+            ...this.spotsOff(),
           }
-        : { maskView: next },
+        : { maskView: next, ...(next.on ? this.spotsOff() : {}) },
     );
     this.syncMaskView();
   }
@@ -3666,6 +3700,7 @@ export class AppStore {
             skinAreas: null,
             relightView: null,
             maskView: { ...this.state.maskView, on: false },
+            ...this.spotsOff(),
           },
     );
     this.syncMaskView();
@@ -3688,6 +3723,7 @@ export class AppStore {
             skinAreas: null,
             relightView: null,
             maskView: { ...this.state.maskView, on: false },
+            ...this.spotsOff(),
           },
     );
     this.syncMaskView();
@@ -3710,6 +3746,7 @@ export class AppStore {
             showDepth: null,
             relightView: null,
             maskView: { ...this.state.maskView, on: false },
+            ...this.spotsOff(),
           },
     );
     this.syncMaskView();
@@ -3732,9 +3769,15 @@ export class AppStore {
             showDepth: null,
             skinAreas: null,
             maskView: { ...this.state.maskView, on: false },
+            ...this.spotsOff(),
           },
     );
     this.syncMaskView();
+  }
+
+  /** The state change that ends Show spots when it is on (an empty one when it is off): the views that are not it end it. */
+  private spotsOff(): Partial<AppState> {
+    return this.state.removalSpots.on ? { removalSpots: { ...this.state.removalSpots, on: false } } : {};
   }
 
   /** Whether a row's eye, Show depth, Show skin areas or a Relight view is on: the views that Show mask, the Before view and a change of node end. */
@@ -3777,7 +3820,10 @@ export class AppStore {
     const node = this.maskNode;
     const inner = this.maskInner;
     let wanted: MaskView | null = null;
-    if (node !== null && photo !== null) {
+    const spots = this.state.removalSpots;
+    if (spots.on && this.spotsNode !== null && photo !== null)
+      wanted = { node: this.spotsNode, style: "spots", spots: spots.threshold };
+    else if (node !== null && photo !== null) {
       if (this.state.skinAreas !== null)
         wanted = { node, style: "overlay", face: this.state.skinAreas };
       else if (this.state.relightView !== null)

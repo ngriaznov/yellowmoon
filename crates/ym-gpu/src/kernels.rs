@@ -86,6 +86,7 @@ pub mod richardson_lucy;
 pub mod sampler;
 pub mod sigma;
 pub mod spike;
+pub mod spots;
 pub mod tint;
 
 mod shader;
