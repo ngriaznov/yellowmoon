@@ -54,7 +54,7 @@ use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
 use super::object::PREPARE_DEBOUNCE;
 use super::removal_skin::{FaceView, SkinData, SkinState};
-use super::{ComputeDevice, Job, PhotoGraph, Renderer, lock};
+use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_removal_nodes};
 use crate::pipeline::removal::{CantBeMade, RemovalAnalyser, RemovalPhase};
@@ -727,6 +727,42 @@ impl Renderer {
         area: Area,
         cancel: &CancelToken,
     ) -> Result<(Picture, Vec<f64>), RenderError> {
+        self.removal_window_in(src, area, cancel, None)
+    }
+
+    /// The windows `areas` of the Input's picture read as one pass reads them: the raw group is made by the first and shared by the others,
+    /// and everything is let go when this returns. The same pictures as [`Renderer::removal_window`] gives, bit for bit; the count
+    /// [`Renderer::removal_group_reads`] says how many groups were made (for the photo's own pass counters see there).
+    ///
+    /// # Errors
+    /// As [`Renderer::removal_window`].
+    pub fn removal_windows_shared(
+        &self,
+        src: &PhotoSource,
+        areas: &[Area],
+        cancel: &CancelToken,
+    ) -> Result<Vec<(Picture, Vec<f64>)>, RenderError> {
+        let graph = self.graph(src.id);
+        let reader = Reader::new(self, src.clone(), cancel, &graph.removal);
+        areas
+            .iter()
+            .map(|a| {
+                reader.reads.fetch_add(1, Ordering::Relaxed);
+                self.removal_window_in(&reader.src, *a, cancel, Some(&reader.pass))
+            })
+            .collect()
+    }
+
+    /// [`Renderer::removal_window`] as a window of a pass: with a [`PassGroup`] the raw group is made by the first read and taken by the
+    /// others, and the reference renderer keeps the photo until the pass lets go (`Reader`'s drop); without one the group is made for
+    /// this read and everything is let go at its end, as before.
+    fn removal_window_in(
+        &self,
+        src: &PhotoSource,
+        area: Area,
+        cancel: &CancelToken,
+        pass: Option<&PassGroup>,
+    ) -> Result<(Picture, Vec<f64>), RenderError> {
         if area.is_empty() || area.x < 0 || area.y < 0 {
             return Err(RenderError::Image(
                 "The region is outside the photo.".to_owned(),
@@ -734,6 +770,9 @@ impl Renderer {
         }
         let reference = self.object_reference()?;
         let mut job = Job::for_export(reference, src, cancel);
+        if let Some(pass) = pass {
+            job.adopt_pass(pass);
+        }
         let rect = Rect::new(area.x as usize, area.y as usize, area.w, area.h);
         let image = job.lens_region(rect, false);
         let grade = job.grade(OutputTarget::Viewport, false);
@@ -741,10 +780,15 @@ impl Renderer {
             (Ok(i), Ok(g)) => (i, g),
             (Err(e), _) | (_, Err(e)) => {
                 job.finish(1, ComputeDevice::Cpu, OutputTarget::Viewport);
-                reference.forget(src.id);
+                if pass.is_none() {
+                    reference.forget(src.id);
+                }
                 return Err(e);
             }
         };
+        if let Some(pass) = pass {
+            job.share_with_pass(pass);
+        }
         let chain = &grade.chain;
         let rows: Vec<(Vec<[f64; 3]>, Vec<f64>)> = (0..area.h)
             .into_par_iter()
@@ -761,7 +805,9 @@ impl Renderer {
             })
             .collect();
         job.finish(1, ComputeDevice::Cpu, OutputTarget::Viewport);
-        reference.forget(src.id);
+        if pass.is_none() {
+            reference.forget(src.id);
+        }
         let mut data = Vec::with_capacity(area.w * area.h);
         let mut guide = Vec::with_capacity(area.w * area.h);
         for (c, l) in rows {
@@ -775,18 +821,53 @@ impl Renderer {
 }
 
 /// The analysis picture as the analysers read it: windows, counted.
+///
+/// A reader is the length of one pass (OR-07c): its windows share the raw group ([`PassGroup`]), and dropping it frees the group and
+/// the reference renderer's copy of the photo.
 struct Reader<'a> {
     r: &'a Renderer,
     src: PhotoSource,
     cancel: &'a CancelToken,
     reads: &'a AtomicU64,
+    /// How many raw groups the reads of passes made (the slot's counter, `Renderer::removal_group_reads`).
+    groups: &'a AtomicU64,
+    pass: PassGroup,
+}
+
+impl<'a> Reader<'a> {
+    fn new(
+        r: &'a Renderer,
+        src: PhotoSource,
+        cancel: &'a CancelToken,
+        slot: &'a RemovalSlot,
+    ) -> Self {
+        Self {
+            r,
+            src,
+            cancel,
+            reads: &slot.window_reads,
+            groups: &slot.group_reads,
+            pass: PassGroup::default(),
+        }
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        self.groups.fetch_add(self.pass.builds(), Ordering::Relaxed);
+        if self.pass.used()
+            && let Ok(reference) = self.r.object_reference()
+        {
+            reference.forget(self.src.id);
+        }
+    }
 }
 
 impl Reader<'_> {
     fn read(&self, area: Area) -> Result<(Picture, Vec<f64>), FieldError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.r
-            .removal_window(&self.src, area, self.cancel)
+            .removal_window_in(&self.src, area, self.cancel, Some(&self.pass))
             .map_err(|e| match e {
                 RenderError::Cancelled => FieldError::Cancelled,
                 other => FieldError::Failed(other.to_string()),
@@ -872,6 +953,35 @@ pub(crate) struct RemovalSlot {
     window_reads: AtomicU64,
     /// How many analyses exports made (they keep none).
     export_analyses: AtomicU64,
+    /// How many raw groups the passes' window reads made (a pass shares one: OR-07c).
+    group_reads: AtomicU64,
+    /// The analyses the exports in flight hold, one entry for each (OR-07c): the preflight's set, handed to the render of the same
+    /// export, and dropped when it ends ([`HeldRemovals`]).
+    held: Mutex<Vec<HeldExport>>,
+    /// The next token of a held export.
+    held_tokens: AtomicU64,
+}
+
+/// What one export in flight holds: the analyses its preflight made, for the settings it will render.
+struct HeldExport {
+    token: u64,
+    signature: String,
+    set: RemovalSet,
+}
+
+/// The analyses of an export, held for the length of the export (`docs/37` section 15, OR-07c): the check before the render makes
+/// them once and the render takes them from here instead of making them again. Dropping it frees them; nothing is kept after the
+/// export, on disk or in memory. See [`Renderer::hold_export_removals`].
+#[must_use = "the analyses are held until this is dropped"]
+pub struct HeldRemovals {
+    graph: Arc<PhotoGraph>,
+    token: u64,
+}
+
+impl Drop for HeldRemovals {
+    fn drop(&mut self) {
+        lock(&self.graph.removal.held).retain(|h| h.token != self.token);
+    }
 }
 
 impl RemovalSlot {
@@ -1264,12 +1374,7 @@ impl Renderer {
         let analyser = self.removal_analyser();
         let stripped = surface_source(src);
         let slot = &graph.removal;
-        let reader = Reader {
-            r: self,
-            src: stripped,
-            cancel,
-            reads: &slot.window_reads,
-        };
+        let reader = Reader::new(self, stripped, cancel, slot);
         // The faces' skin at the analysis resolution, when the set was made knowing the faces and one of them is in the photo.
         let skin_data = set
             .faces
@@ -1442,7 +1547,15 @@ impl Renderer {
             .map_or(0, |g| g.removal.export_analyses.load(Ordering::Relaxed))
     }
 
+    /// How many raw groups the passes made for the photo's windows: one a pass where the reads share it, one a window where they do not.
+    #[must_use]
+    pub fn removal_group_reads(&self, id: PhotoId) -> u64 {
+        self.existing_graph(id)
+            .map_or(0, |g| g.removal.group_reads.load(Ordering::Relaxed))
+    }
+
     /// How many windows of the Input's picture were read for the photo's removals.
+    /// How many windows of the picture were read for the photo.
     #[must_use]
     pub fn removal_window_reads(&self, id: PhotoId) -> u64 {
         self.existing_graph(id)
@@ -1823,12 +1936,7 @@ impl Renderer {
         }
         let stripped = surface_source(src);
         let cancel = CancelToken::new();
-        let reader = Reader {
-            r: self,
-            src: stripped,
-            cancel: &cancel,
-            reads: &graph.removal.window_reads,
-        };
+        let reader = Reader::new(self, stripped, &cancel, &graph.removal);
         let mut views = Vec::new();
         for w in set.all() {
             let at = (w.node, w.removal.id);
@@ -1925,11 +2033,20 @@ impl Renderer {
         src: &PhotoSource,
         cancel: &CancelToken,
     ) -> Result<RemovalSet, RenderError> {
+        self.removals_export_signed(src, cancel).map(|(set, _)| set)
+    }
+
+    /// [`Renderer::removals_export`] with the signature of the wishes it was made for (empty when there is no removal).
+    fn removals_export_signed(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+    ) -> Result<(RemovalSet, String), RenderError> {
         let graph = self.graph(src.id);
         // The faces first, made for this export when the photo has none for its picture and kept by nobody.
         let first = self.removal_wishes(src, FaceView::latest(self, &graph, src))?;
         if first.nodes.is_empty() {
-            return Ok(RemovalSet::default());
+            return Ok((RemovalSet::default(), String::new()));
         }
         let needs = first
             .all()
@@ -1940,6 +2057,15 @@ impl Renderer {
         } else {
             first
         };
+        // The preflight of the same export has made them: the render takes them (OR-07c).
+        let signature = set.signature();
+        if let Some(held) = lock(&graph.removal.held)
+            .iter()
+            .find(|h| h.signature == signature)
+        {
+            cancel_check(cancel)?;
+            return Ok((held.set.clone(), signature));
+        }
         let made = self.removal_pass(&graph, src, &set, false, cancel)?;
         let mut views = Vec::with_capacity(made.len());
         for m in made {
@@ -1964,6 +2090,31 @@ impl Renderer {
         if let Some((_, id, c)) = out.first_failure() {
             return Err(RenderError::Removal(c.export_sentence(id)));
         }
-        Ok(out)
+        Ok((out, signature))
+    }
+
+    /// [`Renderer::removals_export`], and the set it makes held until the returned guard is dropped: the render of the same export
+    /// (any call of `removals_export` for the same photo, settings and picture while the guard lives) takes this set instead of
+    /// analysing again, so an export analyses once. The set is the export's own: a viewer's analyses are never used to make it
+    /// (those with the right key are, as before, the same bytes) and nothing outlives the guard.
+    ///
+    /// # Errors
+    /// As [`Renderer::removals_export`].
+    pub fn hold_export_removals(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+    ) -> Result<HeldRemovals, RenderError> {
+        let (set, signature) = self.removals_export_signed(src, cancel)?;
+        let graph = self.graph(src.id);
+        let token = graph.removal.held_tokens.fetch_add(1, Ordering::Relaxed);
+        if !set.views.is_empty() {
+            lock(&graph.removal.held).push(HeldExport {
+                token,
+                signature,
+                set,
+            });
+        }
+        Ok(HeldRemovals { graph, token })
     }
 }

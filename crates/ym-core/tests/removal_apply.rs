@@ -645,7 +645,7 @@ fn export_file(
 }
 
 /// `export_photo` with a Heal removal: a file is written, it has the speck healed (not the plain photo's bytes), it is the same bytes on 1
-/// and 4 threads, and the export made its own analyses (two: the check before the render and the render's, `docs/37` section 15). A
+/// and 4 threads, and the export made its own analysis once (the check before the render makes it and the render takes it, `docs/37` section 15, OR-07c). A
 /// removal that can't be made (a Fill, not built yet) refuses the export with its sentence and writes nothing.
 #[test]
 fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
@@ -660,8 +660,8 @@ fn export_photo_heals_the_speck_and_refuses_a_removal_that_cannot_be_made() {
     let a = export_file(&d, r1.clone(), &src.settings, &dir.path().join("a")).expect("the export");
     assert_eq!(
         r1.removal_export_analyses(d.id) - before,
-        2,
-        "the check before the render and the render's own"
+        1,
+        "an export analyses once: the check before the render makes it and the render takes it (OR-07c)"
     );
     let b = export_file(&d, r4, &src.settings, &dir.path().join("b")).expect("the export");
     assert_eq!(a, b, "the file on 1 and on 4 threads");
@@ -785,8 +785,8 @@ fn the_speck_is_healed_under_a_quarter_turn_a_straightened_crop_and_a_reduced_vi
         "the speck shows in the reduced view: {}",
         top(&before)
     );
-    // Not gone: the reduced picture's own filter spreads the speck past the 3 pixel hole (4 pixels of the photo are one pixel here), and the
-    // node works inside the hole's ramp (`docs/37` section 15, OR-07b). It is much weaker than the plain view's.
+    // Gone, to the noise: the reduced picture's filter spreads the speck past the hole, so the node widens the hole by the filter's reach at
+    // a reduced render (`docs/37` section 15, OR-07c; `a_reduced_view_has_a_healed_mark_gone_and_equal_to_the_reduced_export` measures it).
     assert!(
         top(&after) + 25 < top(&before),
         "weaker with the node: {} against {}",
@@ -797,4 +797,251 @@ fn the_speck_is_healed_under_a_quarter_turn_a_straightened_crop_and_a_reduced_vi
 
 fn brightest_after(r: &Renderer, src: &PhotoSource) -> f32 {
     brightest(&display(r, src))
+}
+
+// ---- a reduced view ------------------------------------------------------------------------------------------------------
+
+/// The viewer's frame of `src` in a cell of `w` by `h` pixels (the photo fitted in it).
+fn fit_cell(src: &PhotoSource, r: &Renderer, w: f64, h: f64) -> Vec<u8> {
+    let st = ViewportState::new(ViewportRect::cell(w, h, 1.0));
+    r.viewport_frame(
+        src,
+        &st,
+        &FrameOptions {
+            no_cache: true,
+            ..FrameOptions::default()
+        },
+        &CancelToken::new(),
+    )
+    .expect("frame")
+    .rgba
+}
+
+/// The export's display-linear picture reduced to `cw` by `ch` pixels by area (a box filter over the pixels each covers), in 8-bit
+/// codes (not rounded), the green channel.
+fn area_codes(img: &FullImage, cw: usize, ch: usize) -> Vec<f64> {
+    let (sx, sy) = (f64::from(W) / cw as f64, f64::from(H) / ch as f64);
+    let mut out = Vec::with_capacity(cw * ch);
+    for j in 0..ch {
+        for i in 0..cw {
+            let (x0, x1) = (i as f64 * sx, (i + 1) as f64 * sx);
+            let (y0, y1) = (j as f64 * sy, (j + 1) as f64 * sy);
+            let (mut sum, mut wsum) = (0.0, 0.0);
+            for y in y0.floor() as usize..(y1.ceil() as usize).min(H as usize) {
+                let wy = (y1.min(y as f64 + 1.0) - y0.max(y as f64)).max(0.0);
+                for x in x0.floor() as usize..(x1.ceil() as usize).min(W as usize) {
+                    let wx = (x1.min(x as f64 + 1.0) - x0.max(x as f64)).max(0.0);
+                    sum += wx * wy * f64::from(img.rgb[(y * W as usize + x) * 3 + 1]);
+                    wsum += wx * wy;
+                }
+            }
+            out.push(srgb_code(sum / wsum));
+        }
+    }
+    out
+}
+
+fn srgb_code(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    255.0
+        * if v <= 0.003_130_8 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
+}
+
+/// What a reduced view of a photo with one removal measures (`docs/37` section 15, OR-07c): in 8-bit codes (green).
+struct Reduced {
+    /// The node's viewer frame against the frame of the photo without the mark, over the region the removal may touch.
+    view_vs_clean: f64,
+    /// The node's viewer frame against the node's full-resolution export reduced by area, over the same region.
+    view_vs_export: f64,
+    /// The same, for the photo without the mark (the two pipelines' own difference, not the node's).
+    clean_view_vs_export: f64,
+    /// The node's viewer frame against the plain photo's, outside the region and a margin of 6 pixels around it.
+    outside: f64,
+    /// The standard deviation of the clean frame over a patch away from the mark (the photo's noise at this scale).
+    noise: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_reduced(
+    plain: &PhotoSource,
+    clean: &PhotoSource,
+    with: &PhotoSource,
+    r: &Renderer,
+    rc: &Renderer,
+    full_clean: &FullImage,
+    full_with: &FullImage,
+    cell: (usize, usize),
+    region_px: (i64, i64, i64, i64),
+) -> Reduced {
+    let (cw, ch) = cell;
+    let (vp, vc, vw) = (
+        fit_cell(plain, r, cw as f64, ch as f64),
+        fit_cell(clean, rc, cw as f64, ch as f64),
+        fit_cell(with, r, cw as f64, ch as f64),
+    );
+    let (rc_codes, rw_codes) = (
+        area_codes(full_clean, cw, ch),
+        area_codes(full_with, cw, ch),
+    );
+    let (sx, sy) = (cw as f64 / f64::from(W), ch as f64 / f64::from(H));
+    let (x0, x1) = (
+        (region_px.0 as f64 * sx).floor() as i64,
+        (region_px.2 as f64 * sx).ceil() as i64,
+    );
+    let (y0, y1) = (
+        (region_px.1 as f64 * sy).floor() as i64,
+        (region_px.3 as f64 * sy).ceil() as i64,
+    );
+    let g = |v: &[u8], i: usize| f64::from(v[i * 4 + 1]);
+    let mut out = Reduced {
+        view_vs_clean: 0.0,
+        view_vs_export: 0.0,
+        clean_view_vs_export: 0.0,
+        outside: 0.0,
+        noise: 0.0,
+    };
+    for y in 0..ch as i64 {
+        for x in 0..cw as i64 {
+            let i = y as usize * cw + x as usize;
+            let inside = x >= x0 && x < x1 && y >= y0 && y < y1;
+            let near = x >= x0 - 6 && x < x1 + 6 && y >= y0 - 6 && y < y1 + 6;
+            if inside {
+                out.view_vs_clean = out.view_vs_clean.max((g(&vw, i) - g(&vc, i)).abs());
+                out.view_vs_export = out.view_vs_export.max((g(&vw, i) - rw_codes[i]).abs());
+                out.clean_view_vs_export = out
+                    .clean_view_vs_export
+                    .max((g(&vc, i) - rc_codes[i]).abs());
+            } else if !near {
+                out.outside = out.outside.max((g(&vw, i) - g(&vp, i)).abs());
+            }
+        }
+    }
+    // The noise: a 20 by 20 patch of the clean frame at the top left.
+    let patch: Vec<f64> = (4..24)
+        .flat_map(|y| (4..24).map(move |x| (x, y)))
+        .map(|(x, y)| g(&vc, y * cw + x))
+        .collect();
+    let mean = patch.iter().sum::<f64>() / patch.len() as f64;
+    out.noise = (patch.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / patch.len() as f64).sqrt();
+    out
+}
+
+/// The three reduced scales of the acceptance: 1 over 2, 1 over 4 and a Fit that is not a whole reduction (0.3).
+const REDUCED_CELLS: [(usize, usize); 3] = [(400, 270), (200, 135), (240, 162)];
+
+/// A mark on a flat field, removed by `method` (`"heal"` or `"fill"`), looked at in reduced views (`docs/37` section 15, OR-07c).
+///
+/// The removal's reduced render must be the photo with the mark gone, and must be what the full-resolution render gives once it is
+/// reduced. Over the region the removal may touch (the hole and its band, grown by the reach of the reduction, `3 k + 2` photo pixels,
+/// `k` the photo pixels of a view pixel), in 8-bit display codes of the green channel:
+///
+/// * the viewer's frame is the frame of the photo that never had the mark to within **3 noise sigmas + 1 code** (the photo's own noise at that
+///   scale: the residual of the mark is at the noise level, not 25 codes under the mark);
+/// * it is the export's picture reduced by area to within **2 codes more than the same two pipelines differ on the clean photo** (R7 and
+///   R8 are skipped in a reduced view, and the view filters differently from a box; the node adds at most this), and for a Fill 3 noise
+///   sigmas more (its grain is each render's own draw);
+/// * outside the region and 6 pixels more the frame is the plain photo's, **exactly**.
+///
+/// At this photo's ground level one 8-bit code is 0.0022 LogC4 codes (0.034 stop: the display curve moves 30 codes a stop there, a stop
+/// being 0.0648 of a LogC4 code), so 3 sigmas + 1 code is about 0.008 LogC4 codes.
+fn reduced_views_have_the_mark_gone(
+    method: &str,
+    analyser: Option<Arc<ym_core::pipeline::RemovalAnalyser>>,
+) {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let clean_d = photo_with(|_| {});
+    let (plain, clean) = (d.source(), clean_d.source());
+    let build = || {
+        Renderer::new(
+            Arc::new(NeutralOnly),
+            RenderOptions {
+                data_root: Some(data_root()),
+                gpu: None,
+                threads: 1,
+                removal_analyser: analyser.clone(),
+                ..RenderOptions::default()
+            },
+        )
+        .expect("render thread")
+    };
+    let (r, rc) = (build(), build());
+    r.navigate(d.id);
+    rc.navigate(clean_d.id);
+    let mut row = spot_at(1, 400, 270);
+    row["method"] = json!(method);
+    let with = with_removals(&plain, vec![row]);
+    settle_removals(&r, &with);
+    let analysis = analysis_of(&r, &with, 2, 1);
+    let m = analysis.pieces[0].analysis.mask.window;
+    let (full_clean, full_with) = (display(&rc, &clean), display(&r, &with));
+    for (cw, ch) in REDUCED_CELLS {
+        let k = f64::from(W) / cw as f64;
+        let grow = (3.0 * k).ceil() as i64 + 2;
+        let region = (m.x - grow, m.y - grow, m.x1() + grow, m.y1() + grow);
+        let x = measure_reduced(
+            &plain,
+            &clean,
+            &with,
+            &r,
+            &rc,
+            &full_clean,
+            &full_with,
+            (cw, ch),
+            region,
+        );
+        println!(
+            "{method} {cw}x{ch}: vs clean {:.1} (noise {:.2}); vs export {:.1} (clean vs export {:.1}); outside {:.1}",
+            x.view_vs_clean, x.noise, x.view_vs_export, x.clean_view_vs_export, x.outside
+        );
+        assert!(
+            x.view_vs_clean <= 3.0 * x.noise + 1.0,
+            "{method} {cw}x{ch}: the mark's residual is {:.1} codes, the noise {:.2}",
+            x.view_vs_clean,
+            x.noise
+        );
+        // A Fill's grain is each render's own draw (the noise is made from the render's pixels, `docs/37` section 4.3), so two renders of
+        // one photo differ by two draws of the noise there: 3 more sigmas. A Heal copies the photo's own pixels and has no such term.
+        let draws = if method == "fill" { 3.0 * x.noise } else { 0.0 };
+        assert!(
+            x.view_vs_export <= x.clean_view_vs_export + 2.0 + draws,
+            "{method} {cw}x{ch}: the reduced view differs from the reduced export by {:.1} codes (the pipelines' own {:.1})",
+            x.view_vs_export,
+            x.clean_view_vs_export
+        );
+        assert_eq!(
+            x.outside, 0.0,
+            "{method} {cw}x{ch}: pixels outside the region changed"
+        );
+    }
+}
+
+#[test]
+fn a_reduced_view_has_a_healed_mark_gone_and_equal_to_the_reduced_export() {
+    reduced_views_have_the_mark_gone("heal", None);
+}
+
+/// The same with Fill (Big-LaMa's content): skipped, saying so, where the weights are not in `data/models/inpaint`
+/// (`tools/fetch/inpaint.sh`); `YM_REQUIRE_INPAINT=1` makes that a failure.
+#[test]
+fn a_reduced_view_has_a_filled_mark_gone_and_equal_to_the_reduced_export() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    if !data
+        .join("models/inpaint/big_lama.f16.safetensors")
+        .exists()
+    {
+        assert!(
+            std::env::var_os("YM_REQUIRE_INPAINT").is_none_or(|v| v == "0" || v.is_empty()),
+            "no Big-LaMa weights in data/models/inpaint"
+        );
+        println!("SKIPPED: no Big-LaMa weights in data/models/inpaint (tools/fetch/inpaint.sh)");
+        return;
+    }
+    reduced_views_have_the_mark_gone(
+        "fill",
+        Some(ym_core::pipeline::RemovalAnalyser::built_in_at(&data)),
+    );
 }
