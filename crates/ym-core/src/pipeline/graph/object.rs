@@ -84,21 +84,36 @@ pub(crate) struct ObjectFeatures {
     pub(crate) encode_ms: f64,
 }
 
-/// One run of the encoder.
 /// What a click is told when the encoder stopped unexpectedly.
 const ENCODER_PANICKED: &str = "Finding objects stopped unexpectedly. Try the click again; if it happens again, open the photo again.";
 
+/// Whose picture the encoder works on: the photo's Object mask rows read the Input's picture; an Object removal reads the analysis's (the
+/// exposure at 0 EV). A newer wish stops the run of the same kind, not the other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeatureKind {
+    /// An Object row of a node with masks.
+    Rows,
+    /// An Object removal.
+    Removal,
+}
+
+/// How many feature sets a photo keeps (one for each kind, 16.8 MB each).
+const FEATURES_KEPT: usize = 2;
+
+/// One run of the encoder.
 struct Running {
     key: String,
     stop: CancelToken,
     /// Started in the background: leaving the photo or a newer wish stops it. A run a `mask_find` or an export
     /// asked for is never stopped by anyone but its caller.
     speculative: bool,
+    kind: FeatureKind,
 }
 
 /// A wish of the background worker: the features of this picture, made from this photo.
 struct Wanted {
     key: String,
+    kind: FeatureKind,
     src: PhotoSource,
     /// When the wish was made: the worker starts once nobody has changed it for [`PREPARE_DEBOUNCE`].
     at: Instant,
@@ -106,12 +121,13 @@ struct Wanted {
 
 #[derive(Default)]
 struct SlotState {
-    /// The latest features the photo has. A request for another picture replaces them when it finishes.
-    ready: Option<Arc<ObjectFeatures>>,
+    /// The features the photo has, the newest last: one for each kind of picture ([`FEATURES_KEPT`]), so a click on a mask row and a click
+    /// on a removal do not make each other's encode again.
+    ready: Vec<Arc<ObjectFeatures>>,
     /// The encoder is running for this key.
     running: Option<Running>,
-    /// What the background worker will make next.
-    wanted: Option<Wanted>,
+    /// What the background worker will make next, one wish for each kind.
+    wanted: Vec<Wanted>,
     /// A background worker is alive for the photo.
     worker: bool,
     /// The planes `S0` made lately, newest last.
@@ -131,14 +147,14 @@ impl ObjectSlot {
     /// Bytes the features and the planes hold.
     pub(crate) fn bytes(&self) -> usize {
         let st = lock(&self.state);
-        st.ready.as_ref().map_or(0, |f| f.features.bytes())
+        st.ready.iter().map(|f| f.features.bytes()).sum::<usize>()
             + st.planes.iter().map(|p| 2 * p.data.len()).sum::<usize>()
     }
 
     /// The person left the photo: nothing is wanted for it, and a run that was started in the background stops.
     pub(crate) fn abandon(&self) {
         let mut st = lock(&self.state);
-        st.wanted = None;
+        st.wanted.clear();
         if let Some(run) = st.running.as_ref().filter(|r| r.speculative) {
             run.stop.cancel();
         }
@@ -155,9 +171,18 @@ impl ObjectSlot {
         lock(&self.state).encodes
     }
 
-    /// The key of the features the photo has, if any.
-    pub(crate) fn ready_key(&self) -> Option<String> {
-        lock(&self.state).ready.as_ref().map(|f| f.key.clone())
+    /// Whether the photo has the features for this key.
+    pub(crate) fn has_ready(&self, key: &str) -> bool {
+        lock(&self.state).ready.iter().any(|f| f.key == key)
+    }
+
+    /// The features for this key, if the photo has them.
+    pub(crate) fn ready_for(&self, key: &str) -> Option<Arc<ObjectFeatures>> {
+        lock(&self.state)
+            .ready
+            .iter()
+            .find(|f| f.key == key)
+            .cloned()
     }
 
     fn plane(&self, key: u64) -> Option<Arc<SourcePlane>> {
@@ -296,7 +321,7 @@ impl Renderer {
             return false;
         };
         self.existing_graph(src.id)
-            .is_some_and(|g| g.object.ready_key().as_deref() == Some(key.as_str()))
+            .is_some_and(|g| g.object.has_ready(&key))
     }
 
     /// The renderer that makes SAM's pictures: it has no graphics device, so the picture is the CPU reference path's
@@ -384,6 +409,7 @@ impl Renderer {
         model: &ObjectModel,
         src: &PhotoSource,
         key: &str,
+        kind: FeatureKind,
         speculative: bool,
         cancel: &CancelToken,
     ) -> Result<Arc<ObjectFeatures>, RenderError> {
@@ -393,7 +419,7 @@ impl Renderer {
                 return Err(RenderError::Cancelled);
             }
             let mut st = lock(&slot.state);
-            if let Some(ready) = st.ready.as_ref().filter(|f| f.key == key) {
+            if let Some(ready) = st.ready.iter().find(|f| f.key == key) {
                 return Ok(Arc::clone(ready));
             }
             if let Some(run) = &st.running {
@@ -413,6 +439,7 @@ impl Renderer {
                 key: key.to_owned(),
                 stop: stop.clone(),
                 speculative,
+                kind,
             });
             drop(st);
             // A panic in the encoder is a failed encode: `running` is cleared and the waiters woken either way, so no click waits for ever.
@@ -433,7 +460,11 @@ impl Renderer {
             match result {
                 Ok(features) => {
                     let features = Arc::new(features);
-                    st.ready = Some(Arc::clone(&features));
+                    st.ready.retain(|f| f.key != features.key);
+                    st.ready.push(Arc::clone(&features));
+                    while st.ready.len() > FEATURES_KEPT {
+                        st.ready.remove(0);
+                    }
                     st.encodes += 1;
                     slot.cv.notify_all();
                     return Ok(features);
@@ -466,7 +497,21 @@ impl Renderer {
             return;
         };
         let graph = self.graph(src.id);
-        self.object_prepare_keyed(&graph, &model, src, key);
+        self.object_prepare_keyed(&graph, &model, src, key, FeatureKind::Rows);
+    }
+
+    /// [`Renderer::object_prepare`] for the photo's Object removals: the picture is the analysis's ([`surface_source`](crate::pipeline::surface::surface_source)),
+    /// so a click of the Object tool finds the encoder done. Returns at once.
+    pub fn object_prepare_removal(&self, src: &PhotoSource) {
+        let Some(model) = self.object_model() else {
+            return;
+        };
+        let stripped = crate::pipeline::surface::surface_source(src);
+        let Ok(key) = self.object_key(&stripped) else {
+            return;
+        };
+        let graph = self.graph(src.id);
+        self.object_prepare_keyed(&graph, &model, &stripped, key, FeatureKind::Removal);
     }
 
     fn object_prepare_keyed(
@@ -475,20 +520,28 @@ impl Renderer {
         model: &Arc<ObjectModel>,
         src: &PhotoSource,
         key: String,
+        kind: FeatureKind,
     ) {
         {
             let mut st = lock(&graph.object.state);
-            if st.ready.as_ref().is_some_and(|r| r.key == key)
+            if st.ready.iter().any(|r| r.key == key)
                 || st.running.as_ref().is_some_and(|r| r.key == key)
-                || st.wanted.as_ref().is_some_and(|w| w.key == key)
+                || st.wanted.iter().any(|w| w.key == key)
             {
                 return;
             }
-            if let Some(run) = st.running.as_ref().filter(|r| r.speculative) {
+            // A newer wish for the same kind of picture stops the run and the wish of the older one.
+            if let Some(run) = st
+                .running
+                .as_ref()
+                .filter(|r| r.speculative && r.kind == kind)
+            {
                 run.stop.cancel();
             }
-            st.wanted = Some(Wanted {
+            st.wanted.retain(|w| w.kind != kind);
+            st.wanted.push(Wanted {
                 key,
+                kind,
                 src: src.clone(),
                 at: Instant::now(),
             });
@@ -506,7 +559,7 @@ impl Renderer {
             tracing::error!(error = %e, "the Object worker could not start");
             let mut st = lock(&graph.object.state);
             st.worker = false;
-            st.wanted = None;
+            st.wanted.clear();
         }
     }
 
@@ -518,7 +571,7 @@ impl Renderer {
         loop {
             let wanted = {
                 let mut st = lock(&graph.object.state);
-                match &st.wanted {
+                match st.wanted.first() {
                     None => {
                         st.worker = false;
                         break;
@@ -529,7 +582,7 @@ impl Renderer {
                         std::thread::sleep(wait);
                         continue;
                     }
-                    Some(_) => st.wanted.take(),
+                    Some(_) => Some(st.wanted.remove(0)),
                 }
             };
             let Some(wanted) = wanted else { continue };
@@ -541,6 +594,7 @@ impl Renderer {
                 model,
                 &wanted.src,
                 &wanted.key,
+                wanted.kind,
                 true,
                 &CancelToken::new(),
             ) {
@@ -592,7 +646,15 @@ impl Renderer {
                 _ => None,
             })
             .ok_or_else(|| RenderError::Mask(NOT_AN_OBJECT_ROW.to_owned()))?;
-        self.find_with_prompt(&model, src, &row.points, row.box_, prompt, cancel)
+        self.find_with_prompt(
+            &model,
+            src,
+            &row.points,
+            row.box_,
+            prompt,
+            FeatureKind::Rows,
+            cancel,
+        )
     }
 
     /// `mask_find` for an Object removal of an Object Removal node (`docs/37` section 15, OR-06b): the same as a mask row's, for the
@@ -633,6 +695,7 @@ impl Renderer {
             &object.points,
             object.box_,
             prompt,
+            FeatureKind::Removal,
             cancel,
         )
     }
@@ -646,6 +709,7 @@ impl Renderer {
         row_points: &[(f64, f64, bool)],
         row_box: Option<[f64; 4]>,
         prompt: ObjectPrompt,
+        kind: FeatureKind,
         cancel: &CancelToken,
     ) -> Result<MaskFound, RenderError> {
         let finite = match prompt {
@@ -672,7 +736,8 @@ impl Renderer {
         }
         let key = self.object_key(src)?;
         let graph = self.graph(src.id);
-        let features = self.ensure_object_features(&graph, model, src, &key, false, cancel)?;
+        let features =
+            self.ensure_object_features(&graph, model, src, &key, kind, false, cancel)?;
         let started = Instant::now();
         match decode_plane(model, &graph, &features, &points, bbox)? {
             Ok(_) => Ok(MaskFound::Found {
@@ -713,12 +778,25 @@ impl Renderer {
         bbox: Option<[f64; 4]>,
         cancel: &CancelToken,
     ) -> Result<Option<Arc<SourcePlane>>, RenderError> {
+        self.object_plane_of(src, points, bbox, FeatureKind::Rows, cancel)
+    }
+
+    /// [`Renderer::object_plane`] for the kind of picture the caller reads ([`FeatureKind`]).
+    pub(crate) fn object_plane_of(
+        &self,
+        src: &PhotoSource,
+        points: &[(f64, f64, bool)],
+        bbox: Option<[f64; 4]>,
+        kind: FeatureKind,
+        cancel: &CancelToken,
+    ) -> Result<Option<Arc<SourcePlane>>, RenderError> {
         let model = self
             .object_model()
             .ok_or_else(|| RenderError::Mask(NO_OBJECT_MODEL_SENTENCE.to_owned()))?;
         let key = self.object_key(src)?;
         let graph = self.graph(src.id);
-        let features = self.ensure_object_features(&graph, &model, src, &key, false, cancel)?;
+        let features =
+            self.ensure_object_features(&graph, &model, src, &key, kind, false, cancel)?;
         Ok(decode_plane(&model, &graph, &features, points, bbox)?.ok())
     }
 }
@@ -737,8 +815,8 @@ impl Renderer {
         let Ok(key) = self.object_key(src) else {
             return false;
         };
-        let ready = lock(&g.object.state).ready.clone();
-        ready.filter(|f| f.key == key).is_some_and(|f| {
+        let ready = g.object.ready_for(&key);
+        ready.is_some_and(|f| {
             g.object
                 .plane(plane_key(f.hash, prompt_key(&o.points, o.box_)))
                 .is_none()
@@ -895,8 +973,8 @@ impl Job<'_> {
                 k
             }
         };
-        let ready = lock(&self.g.object.state).ready.clone();
-        if let Some(f) = ready.as_ref().filter(|f| f.key == key) {
+        let ready = self.g.object.ready_for(&key);
+        if let Some(f) = ready.as_ref() {
             self.object.features = Some(Arc::clone(f));
             return Ok(Some(Arc::clone(f)));
         }
@@ -905,9 +983,15 @@ impl Job<'_> {
             // photo's graph.
             self.check()?;
             let cancel = self.cancel;
-            let made = self
-                .r
-                .ensure_object_features(&self.g, model, self.src, &key, false, cancel)?;
+            let made = self.r.ensure_object_features(
+                &self.g,
+                model,
+                self.src,
+                &key,
+                FeatureKind::Rows,
+                false,
+                cancel,
+            )?;
             self.object.features = Some(Arc::clone(&made));
             return Ok(Some(made));
         }
@@ -921,7 +1005,8 @@ impl Job<'_> {
             self.object.features = Some(Arc::clone(&made));
             return Ok(Some(made));
         }
-        self.r.object_prepare_keyed(&self.g, model, self.src, key);
+        self.r
+            .object_prepare_keyed(&self.g, model, self.src, key, FeatureKind::Rows);
         Ok(ready)
     }
 }

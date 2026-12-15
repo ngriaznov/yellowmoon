@@ -1169,7 +1169,7 @@ struct Inner {
     /// Subject and People worker of a photo with rows of both kinds read the same 1024 px picture, made once
     /// (`Renderer::object_picture`). The lock is held while the picture is made, so the second worker waits for the first
     /// and takes its picture.
-    object_picture: Mutex<Option<(u64, Arc<crate::apple_auto::AdvisorPicture>)>>,
+    object_picture: Mutex<Vec<(u64, Arc<crate::apple_auto::AdvisorPicture>)>>,
     /// How many of those pictures were made (not taken from the slot).
     object_pictures_made: AtomicU64,
     /// Who hears when the Subject and People worker starts or ends its work for a photo
@@ -1294,7 +1294,7 @@ impl Renderer {
                 object_listener: Mutex::new(None),
                 object_reference: std::sync::OnceLock::new(),
                 snapshot_reference: std::sync::OnceLock::new(),
-                object_picture: Mutex::new(None),
+                object_picture: Mutex::new(Vec::new()),
                 object_pictures_made: AtomicU64::new(0),
                 vision_listener: Mutex::new(None),
                 depth_listener: Mutex::new(None),
@@ -1850,13 +1850,13 @@ impl Renderer {
     pub fn forget(&self, id: PhotoId) {
         lock(&self.inner.graphs).retain(|(p, _)| *p != id);
         lock(&self.inner.thumbnail_details).remove(&id);
-        *lock(&self.inner.object_picture) = None;
+        lock(&self.inner.object_picture).clear();
     }
 
     /// The slot that keeps the latest picture SAM and Vision read (`Renderer::object_picture`), locked.
     pub(super) fn object_picture_slot(
         &self,
-    ) -> std::sync::MutexGuard<'_, Option<(u64, Arc<crate::apple_auto::AdvisorPicture>)>> {
+    ) -> std::sync::MutexGuard<'_, Vec<(u64, Arc<crate::apple_auto::AdvisorPicture>)>> {
         lock(&self.inner.object_picture)
     }
 
@@ -1877,7 +1877,7 @@ impl Renderer {
     pub fn forget_all(&self) {
         lock(&self.inner.graphs).clear();
         lock(&self.inner.thumbnail_details).clear();
-        *lock(&self.inner.object_picture) = None;
+        lock(&self.inner.object_picture).clear();
     }
 
     /// The detail statistic of the latest thumbnail rendered for a photo

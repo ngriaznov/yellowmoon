@@ -756,14 +756,17 @@ impl Renderer {
         cancel: &CancelToken,
     ) -> Result<Arc<AdvisorPicture>, RenderError> {
         let mut kept = self.object_picture_slot();
-        if let Some((have, picture)) = kept.as_ref()
-            && *have == hash
-        {
+        if let Some((_, picture)) = kept.iter().find(|(have, _)| *have == hash) {
             return Ok(Arc::clone(picture));
         }
         let picture = Arc::new(self.object_picture_made(src, cancel)?);
         self.count_object_picture();
-        *kept = Some((hash, Arc::clone(&picture)));
+        // The latest two: the Input's picture and the analysis's (an Object removal's) are made once each.
+        kept.retain(|(have, _)| *have != hash);
+        kept.push((hash, Arc::clone(&picture)));
+        while kept.len() > 2 {
+            kept.remove(0);
+        }
         Ok(picture)
     }
 

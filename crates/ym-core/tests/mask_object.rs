@@ -877,3 +877,74 @@ fn the_encoder_stops_between_its_blocks_when_asked_and_gives_nothing() {
         t.elapsed()
     );
 }
+
+// ---- a mask row and an Object removal keep each other's features ----------------------------------------
+
+/// Input, Main, node 2 with an Object row, node 3 an Object Removal node with an empty Object removal (id 1), Output.
+fn row_and_removal() -> DevelopSettings {
+    let doc = json!({ "nodes": { "items": [
+        { "id": 1 },
+        { "id": 2, "kind": "corrector", "pos": [1.0, 0.0], "trim": { "exposure_ev": 1.0 },
+          "masks": { "invert": false, "items": [ object_row(json!({})) ] } },
+        { "id": 3, "kind": "removal", "pos": [2.0, 0.0],
+          "removals": [ { "id": 1, "select": { "kind": "object", "points": [] } } ] },
+    ], "links": [
+        { "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } },
+        { "from": { "node": 1, "port": "picture" }, "to": { "node": 2, "port": "picture" } },
+        { "from": { "node": 2, "port": "picture" }, "to": { "node": 3, "port": "picture" } },
+        { "from": { "node": 3, "port": "picture" }, "to": { "node": "output", "port": "picture" } },
+    ] } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0
+}
+
+/// The Object row reads the Input's picture and the Object removal the analysis's (exposure 0): two pictures, two feature sets. A click
+/// on one then the other, and again, runs the encoder twice, not for every switch; and an encoder started when the removal node appears
+/// is done before the first click (`Renderer::object_prepare_removal`).
+#[test]
+fn a_mask_row_and_an_object_removal_keep_each_others_features() {
+    let Some(model) = model() else { return };
+    let r = renderer(model);
+    let d = disc_photo();
+    let src = d.source().with_settings(row_and_removal());
+    r.navigate(src.id);
+    let cancel = CancelToken::new();
+    let click = point(0.45, 0.5, true);
+    // The removal's encoder is started by the node, as `Core::prepare_object` does.
+    r.object_prepare_removal(&src);
+    wait_until("the removal's features", 900, || {
+        r.object_encodes(src.id) == 1 && !r.object_preparing(src.id)
+    });
+    let t = Instant::now();
+    r.removal_mask_find(&src, 3, 1, click, &cancel)
+        .expect("a find");
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "the click waited for an encoder ({:?})",
+        t.elapsed()
+    );
+    assert_eq!(
+        r.object_encodes(src.id),
+        1,
+        "the click ran the encoder again"
+    );
+    r.mask_find(&src, 2, 0, click, &cancel).expect("a find");
+    assert_eq!(
+        r.object_encodes(src.id),
+        2,
+        "the row's picture is another one"
+    );
+    for _ in 0..2 {
+        r.removal_mask_find(&src, 3, 1, click, &cancel)
+            .expect("a find");
+        r.mask_find(&src, 2, 0, click, &cancel).expect("a find");
+    }
+    assert_eq!(
+        r.object_encodes(src.id),
+        2,
+        "alternating clicks made the encoder run again"
+    );
+}
