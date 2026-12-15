@@ -563,6 +563,8 @@ export interface AppState {
   removalTool: RemovalTool;
   removalSelected: Readonly<Record<number, number>>;
   removalBrush: RemovalBrush;
+  /** The radius (a fraction of the long edge) of the next spot a click of the Spot tool places: the Tools card's Size, window state (`docs/37` §2.2). */
+  removalSpotRadius: number;
   removalSpots: RemovalSpots;
   /**
    * Where each removal's analysis is, by photo, node and removal id (`removal_state`, OR-06 calls {@link Store.setRemovalPhases}): the head says "Finding… (n of m)"
@@ -756,6 +758,7 @@ export function initialState(): AppState {
     removalTool: DEFAULT_REMOVAL_TOOL,
     removalSelected: {},
     removalBrush: DEFAULT_REMOVAL_BRUSH,
+    removalSpotRadius: DEFAULT_SPOT_RADIUS,
     removalSpots: DEFAULT_REMOVAL_SPOTS,
     removalPhases: {},
     removalToolOn: true,
@@ -2278,6 +2281,12 @@ export class AppStore {
   setRemovalBrush(change: Partial<RemovalBrush>): void {
     const next = { ...this.state.removalBrush, ...change };
     if (next.size !== this.state.removalBrush.size || next.hardness !== this.state.removalBrush.hardness) this.set({ removalBrush: next });
+  }
+
+  /** The radius the next click of the Spot tool places, held to the stored range (`docs/37` §2.2). */
+  setRemovalSpotRadius(radius: number): void {
+    const next = Math.min(SPOT_RADIUS_RANGE[1], Math.max(SPOT_RADIUS_RANGE[0], Math.round(radius * 1e5) / 1e5));
+    if (next !== this.state.removalSpotRadius) this.set({ removalSpotRadius: next });
   }
 
   /**

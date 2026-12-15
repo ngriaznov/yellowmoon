@@ -116,6 +116,21 @@ export function spotRadiusFrom(centre: Pt, to: Pt, units: FrameUnits): number {
   return Math.round(clamp(lengthBetween(centre, to, units), SPOT_RADIUS_RANGE[0], SPOT_RADIUS_RANGE[1]) * 1e5) / 1e5;
 }
 
+/**
+ * A Spot's Size on a 1 to 100 slider (`docs/37` §2.2, "Size"): the radius's range 0.0005 to 0.1 of the long edge is a factor of 200, so the slider is logarithmic (each
+ * step is the same share of the size, and the smallest spots, dust, are not squeezed into the first pixel of the track). Not rounded, so the knob never jumps.
+ */
+export const spotSizeSlider = (radius: number): number => (100 * Math.log(clamp(radius, SPOT_RADIUS_RANGE[0], SPOT_RADIUS_RANGE[1]) / SPOT_RADIUS_RANGE[0])) / Math.log(SPOT_RADIUS_RANGE[1] / SPOT_RADIUS_RANGE[0]);
+
+/** The radius (five decimals) of a slider value, the inverse of {@link spotSizeSlider}. */
+export const spotSizeField = (value: number): number =>
+  Math.round(clamp(SPOT_RADIUS_RANGE[0] * Math.pow(SPOT_RADIUS_RANGE[1] / SPOT_RADIUS_RANGE[0], clamp(value, 0, 100) / 100), SPOT_RADIUS_RANGE[0], SPOT_RADIUS_RANGE[1]) * 1e5) / 1e5;
+
+/** A Spot's radius from a length on screen (CSS pixels) and how long a long edge is on screen (CSS pixels), held to the stored range and to five decimals. */
+export function spotRadiusFromPx(px: number, pxPerLongEdge: number): number {
+  return Math.round(clamp(px / Math.max(1e-6, pxPerLongEdge), SPOT_RADIUS_RANGE[0], SPOT_RADIUS_RANGE[1]) * 1e5) / 1e5;
+}
+
 /** What the arrow keys do to a handle: the step on screen in CSS pixels, or null for any other key. */
 export function nudgeOf(key: string, shift: boolean): [number, number] | null {
   const unit = NUDGE_PX * (shift ? 10 : 1);

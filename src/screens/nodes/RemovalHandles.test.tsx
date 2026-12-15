@@ -512,3 +512,159 @@ describe("Esc and the tool", () => {
     expect(h!.store.getState().removalToolOn).toBe(true);
   });
 });
+
+describe("a cursor is never missing (owner's finding 4, 2026-12-15)", () => {
+  const ring = (): SVGGElement | null => document.querySelector<SVGGElement>("[data-removal-cursor]");
+
+  it("hides the system's cursor only while the ring stands in for it", async () => {
+    await setup();
+    // No pointer seen yet: no ring, so the crosshair of the layer shows.
+    expect(toolLayer()).not.toHaveAttribute("data-ring");
+    fireEvent.pointerMove(toolLayer(), { clientX: 120, clientY: 90 });
+    await waitFor(() => expect(ring()).not.toBeNull());
+    expect(toolLayer()).toHaveAttribute("data-ring");
+    fireEvent.pointerLeave(toolLayer());
+    await waitFor(() => expect(ring()).toBeNull());
+    expect(toolLayer()).not.toHaveAttribute("data-ring");
+  });
+
+  it("shows the ring as soon as the pointer enters, before it moves", async () => {
+    await setup();
+    fireEvent.pointerEnter(toolLayer(), { clientX: 200, clientY: 100 });
+    await waitFor(() => expect(ring()).not.toBeNull());
+  });
+
+  it("a press whose release never came ends at the next move with no button down, sends nothing, and the ring follows again", async () => {
+    const spy = await setup();
+    fireEvent.pointerDown(toolLayer(), { clientX: 100, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    await waitFor(() => expect(document.querySelector("[data-removal-live]")).not.toBeNull());
+    // The pointer is up (outside the window, say) but no pointerup came: it moves over the photo with no button down.
+    fireEvent.pointerMove(toolLayer(), { clientX: 140, clientY: 120, buttons: 0, pointerType: "mouse", pointerId: 1 });
+    await waitFor(() => expect(document.querySelector("[data-removal-live]")).toBeNull());
+    await waitFor(() => expect(ring()?.querySelector(".ym-removal-cursor__ring")?.getAttribute("cx")).toBe("140"));
+    expect(patches(spy)).toEqual([]);
+    expect(node().removals).toHaveLength(0);
+    // And the tool still works: the next click places a spot.
+    click(toolLayer(), 300, 200);
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+  });
+
+  it("a Ctrl-click (the context menu on a Mac) is no spot, shows no menu and leaves the tool as it was", async () => {
+    await setup();
+    fireEvent.pointerDown(toolLayer(), { clientX: 100, clientY: 100, button: 0, buttons: 1, pointerId: 1, ctrlKey: true });
+    const menu = fireEvent.contextMenu(toolLayer(), { clientX: 100, clientY: 100 });
+    expect(menu).toBe(false);
+    await waitFor(() => expect(document.querySelector("[data-removal-live]")).toBeNull());
+    expect(node().removals).toHaveLength(0);
+    fireEvent.pointerMove(toolLayer(), { clientX: 150, clientY: 100 });
+    await waitFor(() => expect(ring()).not.toBeNull());
+  });
+
+  it("the window losing the focus ends a press that is on", async () => {
+    await setup();
+    fireEvent.pointerDown(toolLayer(), { clientX: 100, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    await waitFor(() => expect(document.querySelector("[data-removal-live]")).not.toBeNull());
+    act(() => {
+      fireEvent.blur(window);
+    });
+    await waitFor(() => expect(document.querySelector("[data-removal-live]")).toBeNull());
+    expect(node().removals).toHaveLength(0);
+  });
+
+  it("the ring is back after the Object tool found something, after Esc and a click on the tool, and after the node is chosen again", async () => {
+    await setup();
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Click object" }));
+    click(toolLayer(), 300, 200);
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Spot" }));
+    fireEvent.pointerMove(toolLayer(), { clientX: 120, clientY: 90 });
+    await waitFor(() => expect(ring()).not.toBeNull());
+    // Esc, then a click on the tool.
+    await h!.user.keyboard("{Escape}");
+    await waitFor(() => expect(document.querySelector("[data-removal-tool]")).toBeNull());
+    expect(within(card("Tools")).getByText("The tool is off. Click a tool to use it again.")).toBeInTheDocument();
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Spot" }));
+    fireEvent.pointerMove(toolLayer(), { clientX: 130, clientY: 90 });
+    await waitFor(() => expect(ring()?.querySelector(".ym-removal-cursor__ring")?.getAttribute("cx")).toBe("130"));
+  });
+});
+
+describe("the Brush's cursor is never missing (owner's finding 4)", () => {
+  it("a question the core does not answer is not the paper: the circle stays and the layer keeps its crosshair", async () => {
+    await setup();
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Brush" }));
+    await waitFor(() => expect(brushLayer()).not.toBeNull());
+    const spy = vi.spyOn(h!.api, "viewportMapPoints").mockRejectedValue(new Error("the viewport is busy"));
+    fireEvent.pointerMove(brushLayer(), { clientX: 200, clientY: 100 });
+    await settle();
+    expect(document.querySelector("[data-brush-cursor]")).not.toBeNull();
+    expect(brushLayer()).not.toHaveAttribute("data-paper");
+    expect(brushLayer()).toHaveAttribute("data-cursor");
+    // The core answers again: the next move measures the circle.
+    spy.mockRestore();
+    fireEvent.pointerMove(brushLayer(), { clientX: 210, clientY: 100 });
+    await waitFor(() => expect(Number(document.querySelector("[data-brush-cursor]")!.getAttribute("data-radius"))).toBeGreaterThan(1));
+    // The paper (a place the core has no photo point for) still takes the circle away.
+    vi.spyOn(h!.api, "viewportMapPoints").mockResolvedValue([null] as never);
+    fireEvent.pointerMove(brushLayer(), { clientX: 400, clientY: 300 });
+    await waitFor(() => expect(brushLayer()).toHaveAttribute("data-paper"));
+    expect(brushLayer()).not.toHaveAttribute("data-cursor");
+  });
+
+  it("a stroke whose release never came ends at the next move with no button down, and the cursor follows again", async () => {
+    const spy = await setup();
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Brush" }));
+    await waitFor(() => expect(brushLayer()).not.toBeNull());
+    fireEvent.pointerDown(brushLayer(), { clientX: 100, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    await waitFor(() => expect(brushLayer()).toHaveAttribute("data-stroking"));
+    fireEvent.pointerMove(brushLayer(), { clientX: 160, clientY: 100, buttons: 0, pointerType: "mouse", pointerId: 1 });
+    await waitFor(() => expect(brushLayer()).not.toHaveAttribute("data-stroking"));
+    expect(patches(spy)).toEqual([]);
+    expect(node().removals).toHaveLength(0);
+    fireEvent.pointerMove(brushLayer(), { clientX: 220, clientY: 100 });
+    await waitFor(() => expect(document.querySelector<HTMLElement>("[data-brush-cursor]")!.style.left).toBe("220px"));
+  });
+});
+
+describe("the size of a spot (owner's finding 5, 2026-12-15)", () => {
+  it("the ring of a drag is the size being set, smaller than the starting ring too", async () => {
+    await setup();
+    fireEvent.pointerDown(toolLayer(), { clientX: 300, clientY: 200, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 307, clientY: 200, pointerId: 1 });
+    const live = await waitFor(() => {
+      const found = document.querySelector<SVGGElement>("[data-removal-live] .ym-removal-cursor__ring");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    // The ring is the distance from the press, then 3 px, which is under the idle ring's 4 px minimum.
+    expect(Number(live.getAttribute("r"))).toBeCloseTo(7, 1);
+    fireEvent.pointerMove(window, { clientX: 303, clientY: 200, pointerId: 1 });
+    await waitFor(() => expect(Number(document.querySelector("[data-removal-live] .ym-removal-cursor__ring")!.getAttribute("r"))).toBeCloseTo(3, 1));
+    fireEvent.pointerUp(window, { clientX: 303, clientY: 200, pointerId: 1 });
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    // 3 px of a 600 px long edge is 0.005.
+    expect((node().removals[0]!.select as { radius: number }).radius).toBe(0.005);
+  });
+
+  it("a drag that ends on the paper round the photo sets the size it was dragged to, not the starting size", async () => {
+    await setup();
+    // The press is on the photo, the release is off it: the core has no place for the second point.
+    const real = h!.api.viewportMapPoints.bind(h!.api);
+    vi.spyOn(h!.api, "viewportMapPoints").mockImplementation(async (points, from) => {
+      const mapped = await real(points, from);
+      return mapped.map((p, i) => (points.length === 2 && i === 1 ? null : p)) as never;
+    });
+    drag(toolLayer(), [300, 200], [330, 200]);
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    // 30 px of a 600 px long edge.
+    expect((node().removals[0]!.select as { radius: number }).radius).toBeCloseTo(0.05, 3);
+  });
+
+  it("a click places the Tools card's Size, not always 0.4 %", async () => {
+    await setup();
+    act(() => h!.store.setRemovalSpotRadius(0.02));
+    click(toolLayer(), 300, 200);
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    expect((node().removals[0]!.select as { radius: number }).radius).toBe(0.02);
+  });
+});

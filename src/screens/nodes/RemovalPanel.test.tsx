@@ -208,6 +208,44 @@ describe("the Selected removal card", () => {
     expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, edge: 60 }] } });
   });
 
+  it("a placed spot has a Size: a typed value is its radius on the log scale, one change; an Object or a Brush removal has none", async () => {
+    const spy = await setup(WITH_REMOVAL([spot(1)]));
+    const size = within(card("Selected removal")).getByRole("textbox", { name: "Size value" });
+    // 0.004 of the long edge is 39 on the 0 to 100 scale (0.0005 to 0.1).
+    expect(size).toHaveValue("39");
+    await h!.user.click(size);
+    await h!.user.clear(size);
+    await h!.user.type(size, "100{Enter}");
+    await waitFor(() => expect(node().removals[0]!.select).toMatchObject({ kind: "spot", radius: 0.1 }));
+    expect(patches(spy).at(-1)!.nodes!["2"]).toEqual({ removals: { change: [{ id: 1, select: { kind: "spot", center: [0.3, 0.2], radius: 0.1, grow: 0 } }] } });
+    await h!.user.click(size);
+    await h!.user.clear(size);
+    await h!.user.type(size, "0{Enter}");
+    await waitFor(() => expect(node().removals[0]!.select).toMatchObject({ radius: 0.0005 }));
+    await h!.store.undo();
+    await waitFor(() => expect(node().removals[0]!.select).toMatchObject({ radius: 0.1 }));
+  });
+
+  it("an Object removal has no Size in its card", async () => {
+    await setup(WITH_REMOVAL([newRemovalRow({ kind: "object", points: [[0.5, 0.5, true]], box: null, grow: 0.2, refine: 0.5 }, 1)]));
+    expect(within(card("Selected removal")).queryByRole("textbox", { name: "Size value" })).toBeNull();
+  });
+
+  it("the Spot tool's own Size is the next click's radius; the Brush tool has its own", async () => {
+    await setup(WITH_REMOVAL([]));
+    const tools = card("Tools");
+    const size = within(tools).getByRole("textbox", { name: "Size value" });
+    expect(size).toHaveValue("39");
+    await h!.user.click(size);
+    await h!.user.clear(size);
+    await h!.user.type(size, "60{Enter}");
+    await waitFor(() => expect(h!.store.getState().removalSpotRadius).toBeCloseTo(0.0005 * Math.pow(200, 0.6), 4));
+    await h!.user.click(within(tools).getByRole("radio", { name: "Brush" }));
+    expect(within(tools).getByRole("textbox", { name: "Size value" })).toHaveValue("17");
+    await h!.user.click(within(tools).getByRole("radio", { name: "Click object" }));
+    expect(within(tools).queryByRole("textbox", { name: "Size value" })).toBeNull();
+  });
+
   it("an Object removal starts at Grow +20 and Edge 30", async () => {
     await setup(WITH_REMOVAL([newRemovalRow({ kind: "object", points: [[0.5, 0.5, true]], box: null, grow: 0.2, refine: 0.5 }, 1)]));
     expect(within(card("Selected removal")).getByRole("textbox", { name: "Grow value" })).toHaveValue("+20");
