@@ -87,6 +87,12 @@ mod surface;
 mod vision;
 
 pub use depth::DepthKey;
+/// The most tiles of the full-resolution raw group made at once on the CPU ([`Job::make_cpu_tiles`]). A tile in flight holds
+/// about 40 to 50 MB of intermediates (the planes of the chain over the tile and its halo, measured on a 24 MP raw), so this is
+/// about 250 MB over a one-tile-at-a-time read whatever the number of cores, and the results of a batch wait in the cache, which
+/// would hold them anyway. The bytes do not depend on it.
+const MAX_CPU_TILE_BATCH: usize = 6;
+
 #[cfg(test)]
 pub(crate) use faces::FoundFace;
 pub(crate) use faces::{FaceEntry, PLANS_KEPT, PlanKey, face_source};
@@ -3543,7 +3549,7 @@ impl<'a> Job<'a> {
         // Without a device the tiles are made on the CPU, and a tile does not depend on another: a batch of them is made at
         // once (the same bytes as one at a time), then pasted below from the cache in the order of the grid.
         let batch = if self.opts.gpu.is_none() {
-            2 * rayon::current_num_threads().max(1)
+            (2 * rayon::current_num_threads().max(1)).min(MAX_CPU_TILE_BATCH)
         } else {
             1
         };

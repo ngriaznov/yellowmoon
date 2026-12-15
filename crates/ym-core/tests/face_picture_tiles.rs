@@ -60,6 +60,11 @@ fn the_picture_is_the_same_bytes_on_one_thread_and_on_many() {
     let one = on_threads(1, &src);
     assert_eq!(one, on_threads(2, &src));
     assert_eq!(one, on_threads(7, &src));
+    // A pool built as the face model's own (`FaceModel::run`): all the cores but one, at least one.
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    assert_eq!(one, on_threads(cores.saturating_sub(1).max(1), &src));
+    // More workers than a batch holds tiles.
+    assert_eq!(one, on_threads(16, &src));
     assert_eq!(one, digest(&src));
 }
 

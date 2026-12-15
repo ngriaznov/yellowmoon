@@ -598,7 +598,9 @@ impl Renderer {
     ) -> Result<FaceEntry, RenderError> {
         let stopped = || cancel.is_cancelled() || also();
         let started = Instant::now();
-        let pictures = self.face_pictures_made(src, cancel)?;
+        // On the model's own threads (all the cores but one), not the global pool the viewer's CPU work runs on: the raw tiles
+        // of the picture are made side by side and would hold every worker of the global pool for seconds.
+        let pictures = model.on_threads(|| self.face_pictures_made(src, cancel))?;
         let picture_ms = started.elapsed().as_secs_f64() * 1000.0;
         if stopped() {
             return Err(RenderError::Cancelled);
