@@ -962,7 +962,11 @@ impl Core {
         let Ok(view) = self.session.view(id) else {
             return;
         };
-        if !crate::pipeline::color::has_face_node(&view.settings) {
+        // A Face Refinement node wants the faces, and so does an Object Removal node (a removal on a face is told so,
+        // `docs/37` section 3.5): they are found when the node appears, not at the first spot.
+        if !crate::pipeline::color::has_face_node(&view.settings)
+            && !crate::pipeline::color::has_removal_node(&view.settings)
+        {
             return;
         }
         if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
@@ -1036,7 +1040,7 @@ impl Core {
     }
 
     /// Asks for the Object features of the photo in the background when it is the photo being looked at and has an Object
-    /// row with the eye on ([`Renderer::object_prepare`]). Returns at once; nothing happens for a photo that is not
+    /// row with the eye on ([`Renderer::object_prepare`]) or an Object Removal node ([`Renderer::object_prepare_removal`]). Returns at once; nothing happens for a photo that is not
     /// current, one without an Object row, and a copy of Yellowmoon with no Object model.
     pub fn prepare_object(&self, id: PhotoId) {
         if self.session.current() != Some(id) || !self.renderer.object_available() {
@@ -1045,11 +1049,20 @@ impl Core {
         let Ok(view) = self.session.view(id) else {
             return;
         };
-        if !crate::pipeline::has_object_row(&view.settings) {
+        let rows = crate::pipeline::has_object_row(&view.settings);
+        // An Object Removal node is where the Object tool is: the encoder runs for its picture (the analysis's) as the node appears, so the
+        // first click finds it done.
+        let removals = crate::pipeline::color::has_removal_node(&view.settings);
+        if !rows && !removals {
             return;
         }
         if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
-            self.renderer.object_prepare(&src);
+            if rows {
+                self.renderer.object_prepare(&src);
+            }
+            if removals {
+                self.renderer.object_prepare_removal(&src);
+            }
         }
     }
 

@@ -589,6 +589,10 @@ fn settings_key(
     if let Some(lens) = job.lens_key()? {
         key.push_str(&format!("|{lens}"));
     }
+    // What the removals have made: a level filled before the fix was ready is not the level with it.
+    if let Some(removals) = job.removal_key() {
+        key.push_str(&format!("|{removals}"));
+    }
     Ok(key)
 }
 

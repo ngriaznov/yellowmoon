@@ -668,6 +668,8 @@ struct GraphState {
     plan: [Option<PlanSlot>; 2],
     /// The noise sigma plane, with its bytes in the ledger while it is cached.
     sigma: Option<(Vec<u64>, Arc<SigmaPlane>, Option<Reservation>)>,
+    /// The ledger's count of the prepared chain a graph keeps for the analysis reader ([`Job::keeping_chain`]).
+    chain_hold: Option<Reservation>,
     groups: Option<ByteLru<(RawParamsKey, usize), Backing>>,
     /// The prepared full-resolution chain, with R3 (index 0) and without it (index 1, the Before view's):
     /// one of each, so that flipping to Before and back prepares neither again, and a settings edit
@@ -835,6 +837,10 @@ impl PhotoGraph {
         let mut st = lock(&self.state);
         st.groups = None;
         st.sigma = None;
+        // The chain kept for the analysis reader is counted too: it goes with its count.
+        if st.chain_hold.take().is_some() {
+            st.full = [None, None];
+        }
     }
 
     /// The number the photo's kept raster planes are named by.
@@ -1163,7 +1169,7 @@ struct Inner {
     /// Subject and People worker of a photo with rows of both kinds read the same 1024 px picture, made once
     /// (`Renderer::object_picture`). The lock is held while the picture is made, so the second worker waits for the first
     /// and takes its picture.
-    object_picture: Mutex<Option<(u64, Arc<crate::apple_auto::AdvisorPicture>)>>,
+    object_picture: Mutex<Vec<(u64, Arc<crate::apple_auto::AdvisorPicture>)>>,
     /// How many of those pictures were made (not taken from the slot).
     object_pictures_made: AtomicU64,
     /// Who hears when the Subject and People worker starts or ends its work for a photo
@@ -1288,7 +1294,7 @@ impl Renderer {
                 object_listener: Mutex::new(None),
                 object_reference: std::sync::OnceLock::new(),
                 snapshot_reference: std::sync::OnceLock::new(),
-                object_picture: Mutex::new(None),
+                object_picture: Mutex::new(Vec::new()),
                 object_pictures_made: AtomicU64::new(0),
                 vision_listener: Mutex::new(None),
                 depth_listener: Mutex::new(None),
@@ -1334,6 +1340,23 @@ impl Renderer {
                 keep: None,
             },
         );
+    }
+
+    /// Lets go of what the analysis reader keeps (the prepared chain and the sigma plane of the photo the Object Removal analyses read,
+    /// in the renderer that has no device): at a memory warning. Returns how many photos had something. Made again by the next
+    /// analysis.
+    pub fn release_analysis_caches(&self) -> usize {
+        let Some(Ok(reference)) = self.inner.object_reference.get() else {
+            return 0;
+        };
+        let n = lock(&reference.inner.graphs).len();
+        reference.forget_all();
+        n
+    }
+
+    /// Keeps the graph of `keep` in this renderer and drops every other photo's (the analysis reader's: one photo at a time).
+    pub(crate) fn keep_only(&self, keep: PhotoId) {
+        lock(&self.inner.graphs).retain(|(p, _)| *p == keep);
     }
 
     /// Lets go of the finished-frame caches of every photo but `keep` (the photo on screen), the ones a memory warning drops
@@ -1827,13 +1850,13 @@ impl Renderer {
     pub fn forget(&self, id: PhotoId) {
         lock(&self.inner.graphs).retain(|(p, _)| *p != id);
         lock(&self.inner.thumbnail_details).remove(&id);
-        *lock(&self.inner.object_picture) = None;
+        lock(&self.inner.object_picture).clear();
     }
 
     /// The slot that keeps the latest picture SAM and Vision read (`Renderer::object_picture`), locked.
     pub(super) fn object_picture_slot(
         &self,
-    ) -> std::sync::MutexGuard<'_, Option<(u64, Arc<crate::apple_auto::AdvisorPicture>)>> {
+    ) -> std::sync::MutexGuard<'_, Vec<(u64, Arc<crate::apple_auto::AdvisorPicture>)>> {
         lock(&self.inner.object_picture)
     }
 
@@ -1854,7 +1877,7 @@ impl Renderer {
     pub fn forget_all(&self) {
         lock(&self.inner.graphs).clear();
         lock(&self.inner.thumbnail_details).clear();
-        *lock(&self.inner.object_picture) = None;
+        lock(&self.inner.object_picture).clear();
     }
 
     /// The detail statistic of the latest thumbnail rendered for a photo
@@ -2192,6 +2215,9 @@ pub(crate) struct Job<'a> {
     /// A full-resolution chain built for this request only (`keep = false`), so that a render
     /// that works tile by tile prepares it once.
     transient_full: Option<(RawParamsKey, Arc<FullChain>)>,
+    /// The chain of this request is kept in the photo's graph (counted in the ledger) though the region is read in one call: the
+    /// analysis reader's, so that the next pass does not prepare it again ([`Job::keeping_chain`]).
+    keep_chain: bool,
     /// The options of the moment the request began. A render reads them from here and not from
     /// [`Renderer::options`] again, so a device attached while an export runs ([`Renderer::set_gpu`])
     /// cannot put the tiles of one export on two devices.
@@ -2304,6 +2330,27 @@ impl PassGroup {
 }
 
 impl Job<'_> {
+    /// Keeps the chain this request prepares in the photo's graph, for the requests that come after it (the analysis reader's: its
+    /// reference renderer keeps the chain, with the sigma plane, until the photo is left or memory is short, [`Renderer::release_analysis_caches`]).
+    #[must_use]
+    pub(crate) fn keeping_chain(mut self) -> Self {
+        self.keep_chain = true;
+        self
+    }
+
+    /// Counts a chain the graph is going to keep in the ledger (its full-resolution sigma map is made on its first CPU run, 4 bytes a
+    /// photosite, and counted from the start). `false` when the budget has no room: the chain is then used and dropped as before.
+    fn reserve_chain(&self, full: &FullChain) -> bool {
+        let bytes = full.resident_bytes() as u64;
+        match self.g.ledger.try_reserve(bytes) {
+            Ok(held) => {
+                lock(&self.g.state).chain_hold = Some(held);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Takes the frame and the chain the pass already has.
     pub(crate) fn adopt_pass(&mut self, pass: &PassGroup) {
         if let Some(h) = lock(&pass.held).as_ref() {
@@ -2363,6 +2410,7 @@ impl<'a> Job<'a> {
             params: None,
             frame: None,
             transient_full: None,
+            keep_chain: false,
             opts: r.options(),
             gpu_priority: Priority::Export,
             restartable: true,
@@ -3313,7 +3361,7 @@ impl<'a> Job<'a> {
         )?);
         self.runs.full_chains += 1;
         self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
-        if keep {
+        if keep || (self.keep_chain && self.reserve_chain(&full)) {
             lock(&self.g.state).full[slot] = Some((key, Arc::clone(&full)));
         } else {
             self.transient_full = Some((key, Arc::clone(&full)));

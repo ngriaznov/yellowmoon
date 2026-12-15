@@ -744,6 +744,51 @@ impl Renderer {
         }
     }
 
+    /// The photo's analysis for `key` for a caller that needs it and may be told to stop (the removal worker): asks the face worker for it
+    /// (nothing is done when it has it or is making it) and waits for it, looking at `cancel` every [`WAIT_STEP`]. Cancelling the wait
+    /// never stops the face worker's run: the analysis is kept for the next wish, so a new spot does not throw 30 seconds away. When no
+    /// worker is making it and it did not fail, the caller makes it itself ([`Renderer::ensure_faces_entry`]).
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Cancelled`] when `cancel` is cancelled; the errors of the picture and the model.
+    pub(super) fn await_faces_entry(
+        &self,
+        graph: &Arc<PhotoGraph>,
+        model: &Arc<FaceModel>,
+        src: &PhotoSource,
+        key: &FacesKey,
+        cancel: &CancelToken,
+    ) -> Result<Arc<FaceEntry>, RenderError> {
+        self.faces_prepare_keyed(graph, model, src, key.clone());
+        let slot = &graph.faces;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(RenderError::Cancelled);
+            }
+            {
+                let st = lock(&slot.state);
+                if let Some(ready) = st.ready.as_ref().filter(|e| e.key.text == key.text) {
+                    return Ok(Arc::clone(ready));
+                }
+                if let Some((k, why)) = &st.failed
+                    && *k == key.text
+                {
+                    return Err(RenderError::Image(why.clone()));
+                }
+                if st.worker || st.running.is_some() || st.wanted.is_some() {
+                    let (guard, _) = slot
+                        .cv
+                        .wait_timeout(st, WAIT_STEP)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drop(guard);
+                    continue;
+                }
+            }
+            return self.ensure_faces_entry(graph, model, src, key, true, cancel);
+        }
+    }
+
     /// Asks for the photo's analysis in the background (`docs/27` decision 9: when a Face Refinement node appears on the
     /// photo). Returns at once. Nothing is done when the model is missing, the photo has the analysis, it is being made, it
     /// failed for this picture, or a worker already wants it; a worker waits until nobody has changed the wish for a moment

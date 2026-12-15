@@ -3101,6 +3101,10 @@ fn display_key(
     if let Some(lens) = job.lens_key()? {
         key.push_str(&format!("|{lens}"));
     }
+    // What the removals have made: a frame drawn before the fix was ready is not the frame with it.
+    if let Some(removals) = job.removal_key() {
+        key.push_str(&format!("|{removals}"));
+    }
     Ok(key)
 }
 
@@ -3490,6 +3494,10 @@ fn frame_key(
     // The lens moves every pixel the frame holds: a move of one of its sliders is a new frame.
     if let Some(lens) = job.lens_key()? {
         key.push_str(&format!("|{lens}"));
+    }
+    // What the removals have made: a frame drawn before the fix was ready is not the frame with it.
+    if let Some(removals) = job.removal_key() {
+        key.push_str(&format!("|{removals}"));
     }
     Ok(key)
 }

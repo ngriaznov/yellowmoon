@@ -52,7 +52,7 @@ use ym_removal::holes::{
 
 use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
-use super::object::PREPARE_DEBOUNCE;
+use super::object::{FeatureKind, PREPARE_DEBOUNCE};
 use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
@@ -191,21 +191,53 @@ impl RemovalAnalysis {
         if !self.object || frame_px[0] == 0 || frame_px[1] == 0 {
             return Vec::new();
         }
-        let (w, h) = (frame_px[0] as f64, frame_px[1] as f64);
         let mut rings = Vec::new();
         for p in &self.pieces {
-            for ring in hole_boundaries(&p.analysis.mask) {
-                let ring = simplify_ring(ring, HOLE_RING_POINTS, frame_px[0].max(frame_px[1]));
-                if ring.len() >= 3 {
-                    rings.push(
-                        ring.into_iter()
-                            .map(|[x, y]| [round5(x as f64 / w), round5(y as f64 / h)])
-                            .collect(),
-                    );
-                }
-            }
+            rings.extend(rings_of_mask(&p.analysis.mask, frame_px));
         }
         rings
+    }
+}
+
+/// The rings of one mask's hole as photo-frame shares (see [`RemovalAnalysis::hole_rings`]).
+fn rings_of_mask(mask: &RemovalMask, frame_px: [usize; 2]) -> Vec<Vec<[f64; 2]>> {
+    let (w, h) = (frame_px[0] as f64, frame_px[1] as f64);
+    let mut rings = Vec::new();
+    for ring in hole_boundaries(mask) {
+        let ring = simplify_ring(ring, HOLE_RING_POINTS, frame_px[0].max(frame_px[1]));
+        if ring.len() >= 3 {
+            rings.push(
+                ring.into_iter()
+                    .map(|[x, y]| [round5(x as f64 / w), round5(y as f64 / h)])
+                    .collect(),
+            );
+        }
+    }
+    rings
+}
+
+/// The outline of a hole the worker built, before its analysis exists: the same rings the analysis gives (the hole's mask is the one
+/// its pieces are made from).
+fn hole_rings_of(hole: &Hole, frame_px: [usize; 2]) -> Vec<Vec<[f64; 2]>> {
+    let win = hole.mask.window;
+    if win.w == 0 || win.h == 0 || frame_px[0] == 0 || frame_px[1] == 0 {
+        return Vec::new();
+    }
+    let mut cells = Vec::with_capacity(win.w * win.h);
+    for y in win.y..win.y1() {
+        for x in win.x..win.x1() {
+            cells.push(if hole.mask.in_hole(x, y) {
+                CELL_HOLE
+            } else if hole.mask.in_filled(x, y) {
+                CELL_BAND
+            } else {
+                0
+            });
+        }
+    }
+    match RemovalMask::from_cells(Window::new(win.x, win.y, win.w, win.h), cells) {
+        Ok(mask) => rings_of_mask(&mask, frame_px),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -371,6 +403,9 @@ pub struct RemovalView {
     pub analysis: Option<Arc<RemovalAnalysis>>,
     /// The analysis is not of the key the settings have.
     pub stale: bool,
+    /// The hole the worker built for an Object removal, before its analysis is made: the page draws its outline as soon as the click is
+    /// found ([`RemovalSet::hole_rings`]). `None` for another kind of selection, and while the hole is not built.
+    pub hole: Option<Arc<Hole>>,
 }
 
 /// The removals of a photo's Removal nodes as a render sees them: node by node in the plan's order, and by id in each.
@@ -421,8 +456,14 @@ impl RemovalSet {
     /// kind of removal or one with no analysis.
     #[must_use]
     pub fn hole_rings(&self, node: u32, id: u32) -> Vec<Vec<[f64; 2]>> {
-        self.analysis(node, id)
-            .map(|a| a.hole_rings(self.frame_px))
+        if let Some(a) = self.analysis(node, id) {
+            return a.hole_rings(self.frame_px);
+        }
+        // No analysis yet (the faces, the Heal or the Fill are still being made): the hole the worker built first.
+        self.node(node)
+            .find(|v| v.id == id)
+            .and_then(|v| v.hole.as_deref())
+            .map(|h| hole_rings_of(h, self.frame_px))
             .unwrap_or_default()
     }
 
@@ -771,6 +812,8 @@ impl Renderer {
         let reference = self.object_reference()?;
         let mut job = Job::for_export(reference, src, cancel);
         if let Some(pass) = pass {
+            // A pass keeps the prepared chain in the reference renderer: the next pass of the photo does not prepare it again.
+            job = job.keeping_chain();
             job.adopt_pass(pass);
         }
         let rect = Rect::new(area.x as usize, area.y as usize, area.w, area.h);
@@ -858,7 +901,9 @@ impl Drop for Reader<'_> {
         if self.pass.used()
             && let Ok(reference) = self.r.object_reference()
         {
-            reference.forget(self.src.id);
+            // The photo's graph stays (its plan, sigma plane and prepared chain, counted in the reference renderer's ledger) until the
+            // person leaves the photo or memory is short; only this photo's, so the reference renderer holds one at a time.
+            reference.keep_only(self.src.id);
         }
     }
 }
@@ -943,6 +988,37 @@ struct SlotState {
     workers: u64,
     passes: u64,
     holes_built: u64,
+    /// Moves whenever what the viewer draws for the removals can: an entry made, changed or dropped. Part of the keys of the frames,
+    /// the display frames and the levels, so a picture made before an analysis was ready is never served after it.
+    generation: u64,
+    /// The listener has heard [`RemovalPhase::Started`] and not yet [`RemovalPhase::Finished`].
+    announced: bool,
+}
+
+impl SlotState {
+    /// Puts `entry` for `at`, and moves the generation when it is not what the slot held.
+    fn put(&mut self, at: (u32, u32), entry: Arc<Entry>) {
+        let same = self.entries.get(&at).is_some_and(|e| {
+            e.key.text == entry.key.text
+                && e.key.own == entry.key.own
+                && e.limit.is_some() == entry.limit.is_some()
+                && same_outcome(e, &entry)
+        });
+        if !same {
+            self.generation += 1;
+        }
+        self.entries.insert(at, entry);
+    }
+}
+
+/// Whether two entries hold the same analysis (the same shared value, or none).
+fn same_outcome(a: &Entry, b: &Entry) -> bool {
+    match (&a.outcome, &b.outcome) {
+        (Some(Outcome::Ready(x)), Some(Outcome::Ready(y))) => Arc::ptr_eq(x, y),
+        (Some(Outcome::Failed(_)), Some(Outcome::Failed(_))) => true,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// What a photo's graph keeps for its Removal nodes.
@@ -985,6 +1061,12 @@ impl Drop for HeldRemovals {
 }
 
 impl RemovalSlot {
+    /// What the removals of the photo have made so far, as a number that moves when the viewer's picture of them can (the keys of the
+    /// frames and levels hold it).
+    pub(crate) fn generation(&self) -> u64 {
+        lock(&self.state).generation
+    }
+
     /// Bytes the analyses hold: the masks, the offsets, the rim and the tone grids.
     pub(crate) fn bytes(&self) -> usize {
         let st = lock(&self.state);
@@ -1136,7 +1218,13 @@ impl Renderer {
                     return Ok(HoleMade::Skipped);
                 }
                 // SAM reads the photo as the analysis does (the exposure at 0 EV), so its mask does not move with the Input's exposure.
-                let plane = match self.object_plane(&reader.src, &o.points, o.box_, cancel) {
+                let plane = match self.object_plane_of(
+                    &reader.src,
+                    &o.points,
+                    o.box_,
+                    FeatureKind::Removal,
+                    cancel,
+                ) {
                     Ok(Some(p)) => p,
                     Ok(None) => return Ok(HoleMade::Cant(CantBeMade::NothingFound)),
                     Err(RenderError::Mask(m)) if m == NO_OBJECT_MODEL_SENTENCE => {
@@ -1463,7 +1551,7 @@ impl Renderer {
                 };
                 if keep {
                     let mut st = lock(&slot.state);
-                    st.entries.insert(
+                    st.put(
                         at,
                         Arc::new(Entry {
                             key: w.key.clone(),
@@ -1581,6 +1669,10 @@ impl Renderer {
         if let Some(g) = self.existing_graph(id) {
             g.removal.abandon();
         }
+        // What the analysis reader kept of the photo goes with it.
+        if let Some(Ok(reference)) = self.inner.object_reference.get() {
+            reference.forget(id);
+        }
     }
 
     /// Asks for the analyses of the photo's removals in the background (`docs/37` section 3.3). Returns at once. Nothing is done when
@@ -1611,6 +1703,7 @@ impl Renderer {
             // Nothing forgotten, nothing to ask again.
             if st.entries.len() != before {
                 st.last_sig = None;
+                st.generation += 1;
             }
         }
         self.removal_prepare_keyed(&graph, src, Arc::new(set));
@@ -1669,7 +1762,14 @@ impl Renderer {
         let worker_graph = Arc::clone(graph);
         let spawned = std::thread::Builder::new()
             .name("yellowmoon-removal-prepare".to_owned())
-            .spawn(move || renderer.removal_worker(&worker_graph));
+            .spawn(move || {
+                let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    renderer.removal_worker(&worker_graph);
+                }));
+                if ended.is_err() {
+                    renderer.removal_worker_died(&worker_graph);
+                }
+            });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "the Removal worker could not start");
             let mut st = lock(&graph.removal.state);
@@ -1685,6 +1785,42 @@ impl Renderer {
     ///
     /// # Errors
     /// [`RenderError::Cancelled`].
+    /// The holes of the wanted removals, built before the faces are waited for (`docs/37` section 15): an Object removal's outline is drawn
+    /// as soon as its hole is there, and the pass finds the holes in the slot. A hole that can't be made is left to the pass, which says why.
+    fn removal_holes_first(
+        &self,
+        graph: &Arc<PhotoGraph>,
+        wanted: &Wanted,
+        stop: &CancelToken,
+    ) -> Result<(), RenderError> {
+        let slot = &graph.removal;
+        let reader = Reader::new(self, surface_source(&wanted.src), stop, slot);
+        let mut built = false;
+        for w in wanted.set.all() {
+            if !matches!(w.removal.select, RemovalSelect::Object(_)) {
+                continue;
+            }
+            cancel_check(stop)?;
+            if lock(&slot.state)
+                .holes
+                .contains_key(&hole_key(&wanted.set, w))
+            {
+                continue;
+            }
+            match self.removal_hole(graph, &wanted.set, w, &reader, true, true, stop) {
+                Ok(_) => built = true,
+                Err(RenderError::Cancelled) => return Err(RenderError::Cancelled),
+                // The pass makes it again and fails the removal with the reason.
+                Err(_) => {}
+            }
+        }
+        if built {
+            let (done, total) = lock(&slot.state).progress;
+            self.removal_notify(graph.id(), RemovalPhase::Progress { done, total });
+        }
+        Ok(())
+    }
+
     fn removal_resolve(
         &self,
         graph: &Arc<PhotoGraph>,
@@ -1765,24 +1901,34 @@ impl Renderer {
             };
             if pending > 0 && !announced {
                 announced = true;
+                lock(&graph.removal.state).announced = true;
                 self.removal_notify(id, RemovalPhase::Started);
             }
             let started = Instant::now();
             // The faces first, when a removal that has to be analysed can sit on one (`docs/37` section 3.5): the keys are made
             // again knowing them, and the pass is over that set.
             let mut used = Arc::clone(&wanted.set);
-            let result = self.removal_resolve(graph, &wanted, &stop).and_then(|set| {
-                {
-                    let mut st = lock(&graph.removal.state);
-                    let pending = count_pending(&st, &set);
-                    if let Some(run) = st.running.as_mut() {
-                        run.resolved_sig = Some(set.signature());
-                    }
-                    st.finding = pending > 0;
-                    st.progress = (0, pending);
-                }
-                used = Arc::clone(&set);
-                self.removal_pass(graph, &wanted.src, &set, true, &stop)
+            // A panic in a pass (a model, a kernel, a bug) is a failed pass: the worker goes on, the removals say so, and the listener hears the end.
+            let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.removal_holes_first(graph, &wanted, &stop)
+                    .and_then(|()| self.removal_resolve(graph, &wanted, &stop))
+                    .and_then(|set| {
+                        {
+                            let mut st = lock(&graph.removal.state);
+                            let pending = count_pending(&st, &set);
+                            if let Some(run) = st.running.as_mut() {
+                                run.resolved_sig = Some(set.signature());
+                            }
+                            st.finding = pending > 0;
+                            st.progress = (0, pending);
+                        }
+                        used = Arc::clone(&set);
+                        self.removal_pass(graph, &wanted.src, &set, true, &stop)
+                    })
+            }));
+            let result = pass.unwrap_or_else(|payload| {
+                tracing::error!(panic = %panic_text(payload.as_ref()), "a removal pass panicked");
+                Err(RenderError::Removal(PASS_PANICKED.to_owned()))
             });
             let mut st = lock(&graph.removal.state);
             st.running = None;
@@ -1827,7 +1973,7 @@ impl Renderer {
                             .get(&at)
                             .is_some_and(|x| x.key.text == w.key.text && x.outcome.is_some());
                         if !fresh {
-                            st.entries.insert(
+                            st.put(
                                 at,
                                 Arc::new(Entry {
                                     key: w.key.clone(),
@@ -1844,9 +1990,45 @@ impl Renderer {
             }
         }
         if announced {
+            lock(&graph.removal.state).announced = false;
             self.removal_notify(id, RemovalPhase::Finished { failed });
         }
     }
+
+    /// The worker thread ended by a panic outside a pass (the pass's own are caught): the slot is made ready for the next wish, the
+    /// removals that were wanted are failed with a sentence, and the listener hears the end if it heard the start.
+    fn removal_worker_died(&self, graph: &Arc<PhotoGraph>) {
+        let announced = {
+            let mut st = lock(&graph.removal.state);
+            st.worker = false;
+            st.running = None;
+            st.current = None;
+            st.finding = false;
+            st.wanted = None;
+            st.last_sig = None;
+            std::mem::take(&mut st.announced)
+        };
+        if announced {
+            self.removal_notify(
+                graph.id(),
+                RemovalPhase::Finished {
+                    failed: Some(PASS_PANICKED.to_owned()),
+                },
+            );
+        }
+    }
+}
+
+/// What the person is told when a pass stopped unexpectedly.
+const PASS_PANICKED: &str = "Finding this removal stopped unexpectedly. Change the removal or open the photo again to try once more.";
+
+/// What a caught panic says, for the log.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|m| (*m).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1961,6 +2143,7 @@ impl Renderer {
                 },
                 analysis,
                 stale,
+                hole: None,
             };
             let view = match entry {
                 None => waiting(false, None),
@@ -1973,6 +2156,7 @@ impl Renderer {
                             status: RemovalStatus::Failed(c.clone()),
                             analysis: None,
                             stale: false,
+                            hole: None,
                         },
                         (_, Some(Outcome::Ready(a))) if fresh => RemovalView {
                             node: w.node,
@@ -1980,6 +2164,7 @@ impl Renderer {
                             status: RemovalStatus::Ready,
                             analysis: Some(Arc::clone(a)),
                             stale: false,
+                            hole: None,
                         },
                         (_, Some(Outcome::Failed(c))) if fresh => RemovalView {
                             node: w.node,
@@ -1987,6 +2172,7 @@ impl Renderer {
                             status: RemovalStatus::Failed(c.clone()),
                             analysis: None,
                             stale: false,
+                            hole: None,
                         },
                         (_, Some(Outcome::Ready(old))) => {
                             if e.key.own == w.key.own {
@@ -2013,6 +2199,13 @@ impl Renderer {
                     }
                 }
             };
+            let mut view = view;
+            if matches!(w.removal.select, RemovalSelect::Object(_)) {
+                view.hole = lock(&graph.removal.state)
+                    .holes
+                    .get(&hole_key(&set, w))
+                    .cloned();
+            }
             views.push(view);
         }
         Ok(RemovalSet {
@@ -2081,6 +2274,7 @@ impl Renderer {
                 status,
                 analysis,
                 stale: false,
+                hole: None,
             });
         }
         let out = RemovalSet {
@@ -2116,5 +2310,41 @@ impl Renderer {
             });
         }
         Ok(HeldRemovals { graph, token })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hole the worker built has the outline its analysis will have: one ring round a disc, in shares of the photo frame, so the page
+    /// can draw an Object removal's outline before the faces, the Heal or the Fill are made.
+    #[test]
+    fn a_hole_has_an_outline_before_its_analysis_exists() {
+        let frame = Frame {
+            width: 640,
+            height: 420,
+        };
+        let hole = build_hole(
+            &Selection::Spot(SpotSelection {
+                center: [0.5, 0.5],
+                radius: 0.05,
+            }),
+            &HoleSettings {
+                grow: 0.0,
+                edge: 0.0,
+            },
+            frame,
+        )
+        .expect("a hole");
+        let rings = hole_rings_of(&hole, [640, 420]);
+        assert_eq!(rings.len(), 1, "one disc, one ring");
+        let (cx, cy) = (0.5 * 640.0, 0.5 * 420.0);
+        for p in &rings[0] {
+            let d = ((p[0] * 640.0 - cx).powi(2) + (p[1] * 420.0 - cy).powi(2)).sqrt();
+            assert!((d - 32.0).abs() < 4.0, "{d} px from the middle");
+        }
+        assert_eq!(hole_rings_of(&hole, [640, 420]), rings, "deterministic");
+        assert!(hole_rings_of(&hole, [0, 0]).is_empty());
     }
 }

@@ -1528,6 +1528,13 @@ impl FullChain {
         })
     }
 
+    /// What the chain holds on top of the shared sigma plane once a CPU stage ran: the full-resolution sigma map (4 bytes a
+    /// photosite) and the cell gains. What a graph that keeps the chain counts in the ledger.
+    #[must_use]
+    pub fn resident_bytes(&self) -> usize {
+        4 * self.frame_w * self.frame_h + 4 * self.sigma.width * self.sigma.height
+    }
+
     /// The gain of every cell of the half-resolution sigma plane, `None` without a vignetting
     /// profile (a gain of exactly 1).
     fn cell_gains(&self) -> Option<&[f32]> {

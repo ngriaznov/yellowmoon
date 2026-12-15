@@ -868,6 +868,17 @@ pub fn removal_wanted(s: &DevelopSettings) -> bool {
     })
 }
 
+/// Whether the photo has an Object Removal node, whatever it holds: the core finds the faces and encodes SAM's picture in the background
+/// as soon as the node is there, so a first removal does not wait for them (`docs/37` section 15).
+#[must_use]
+pub fn has_removal_node(s: &DevelopSettings) -> bool {
+    let s = &*s.inlined();
+    s.nodes
+        .numbered()
+        .into_iter()
+        .any(|(_, kind)| kind == NodeKind::Removal)
+}
+
 /// Whether the plan that ends at `stop` has a Relight node that does something: the render then needs the photo's surface
 /// (`ObjectPlanes::surface`), made once per photo by the surface worker.
 #[must_use]
@@ -1942,7 +1953,7 @@ fn nodes_key(
             }
         } else if let Some(r) = s.nodes.removal(id) {
             // An Object Removal node, by everything that makes its picture (not its name, place or note): Bypass and the removals
-            // as the node holds them, the eyes included (`Debug` of a number is exact). The picture is the input's until OR-07.
+            // as the node holds them, the eyes included (`Debug` of a number is exact). What the analyses have made is in the keys of the frames and levels (`Job::removal_key`), not here.
             let _ = write!(k, "removal{id}:{}:{:?};", r.bypass, r.removals);
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a

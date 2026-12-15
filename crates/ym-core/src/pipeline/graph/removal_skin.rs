@@ -299,16 +299,9 @@ impl Renderer {
             return Ok(FaceView::failure(key));
         }
         let made = if keep {
-            // The run is the background kind: the person leaving the photo stops it (`faces_leave`). A newer wish of the removals does
-            // not, so the faces are not thrown away for a new spot.
-            self.ensure_faces_entry(
-                graph,
-                &model,
-                src,
-                &key,
-                true,
-                &ym_gpu::queue::CancelToken::new(),
-            )
+            // The run is the face worker's, the background kind: the person leaving the photo stops it (`faces_leave`). A newer wish of the
+            // removals stops this wait (`cancel`) and not the run, so the faces are not thrown away for a new spot.
+            self.await_faces_entry(graph, &model, src, &key, cancel)
         } else if let Some(e) = graph.faces.latest().filter(|e| e.key.text == key.text) {
             Ok(e)
         } else {
