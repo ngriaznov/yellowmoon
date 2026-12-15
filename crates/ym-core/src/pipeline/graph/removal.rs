@@ -946,6 +946,8 @@ struct SlotState {
     /// Moves whenever what the viewer draws for the removals can: an entry made, changed or dropped. Part of the keys of the frames,
     /// the display frames and the levels, so a picture made before an analysis was ready is never served after it.
     generation: u64,
+    /// The listener has heard [`RemovalPhase::Started`] and not yet [`RemovalPhase::Finished`].
+    announced: bool,
 }
 
 impl SlotState {
@@ -1705,7 +1707,14 @@ impl Renderer {
         let worker_graph = Arc::clone(graph);
         let spawned = std::thread::Builder::new()
             .name("yellowmoon-removal-prepare".to_owned())
-            .spawn(move || renderer.removal_worker(&worker_graph));
+            .spawn(move || {
+                let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    renderer.removal_worker(&worker_graph);
+                }));
+                if ended.is_err() {
+                    renderer.removal_worker_died(&worker_graph);
+                }
+            });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "the Removal worker could not start");
             let mut st = lock(&graph.removal.state);
@@ -1801,24 +1810,32 @@ impl Renderer {
             };
             if pending > 0 && !announced {
                 announced = true;
+                lock(&graph.removal.state).announced = true;
                 self.removal_notify(id, RemovalPhase::Started);
             }
             let started = Instant::now();
             // The faces first, when a removal that has to be analysed can sit on one (`docs/37` section 3.5): the keys are made
             // again knowing them, and the pass is over that set.
             let mut used = Arc::clone(&wanted.set);
-            let result = self.removal_resolve(graph, &wanted, &stop).and_then(|set| {
-                {
-                    let mut st = lock(&graph.removal.state);
-                    let pending = count_pending(&st, &set);
-                    if let Some(run) = st.running.as_mut() {
-                        run.resolved_sig = Some(set.signature());
+            // A panic in a pass (a model, a kernel, a bug) is a failed pass: the worker goes on, the removals say so, and the listener hears the end.
+            let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.removal_resolve(graph, &wanted, &stop).and_then(|set| {
+                    {
+                        let mut st = lock(&graph.removal.state);
+                        let pending = count_pending(&st, &set);
+                        if let Some(run) = st.running.as_mut() {
+                            run.resolved_sig = Some(set.signature());
+                        }
+                        st.finding = pending > 0;
+                        st.progress = (0, pending);
                     }
-                    st.finding = pending > 0;
-                    st.progress = (0, pending);
-                }
-                used = Arc::clone(&set);
-                self.removal_pass(graph, &wanted.src, &set, true, &stop)
+                    used = Arc::clone(&set);
+                    self.removal_pass(graph, &wanted.src, &set, true, &stop)
+                })
+            }));
+            let result = pass.unwrap_or_else(|payload| {
+                tracing::error!(panic = %panic_text(payload.as_ref()), "a removal pass panicked");
+                Err(RenderError::Removal(PASS_PANICKED.to_owned()))
             });
             let mut st = lock(&graph.removal.state);
             st.running = None;
@@ -1880,9 +1897,45 @@ impl Renderer {
             }
         }
         if announced {
+            lock(&graph.removal.state).announced = false;
             self.removal_notify(id, RemovalPhase::Finished { failed });
         }
     }
+
+    /// The worker thread ended by a panic outside a pass (the pass's own are caught): the slot is made ready for the next wish, the
+    /// removals that were wanted are failed with a sentence, and the listener hears the end if it heard the start.
+    fn removal_worker_died(&self, graph: &Arc<PhotoGraph>) {
+        let announced = {
+            let mut st = lock(&graph.removal.state);
+            st.worker = false;
+            st.running = None;
+            st.current = None;
+            st.finding = false;
+            st.wanted = None;
+            st.last_sig = None;
+            std::mem::take(&mut st.announced)
+        };
+        if announced {
+            self.removal_notify(
+                graph.id(),
+                RemovalPhase::Finished {
+                    failed: Some(PASS_PANICKED.to_owned()),
+                },
+            );
+        }
+    }
+}
+
+/// What the person is told when a pass stopped unexpectedly.
+const PASS_PANICKED: &str = "Finding this removal stopped unexpectedly. Change the removal or open the photo again to try once more.";
+
+/// What a caught panic says, for the log.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|m| (*m).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -270,3 +270,78 @@ fn a_pan_shows_the_heal_not_the_level_made_before_it_was_ready() {
         "the level kept the picture from before the heal"
     );
 }
+/// An analysis that panics once (a bug in any model or kernel the analysis calls) and answers after.
+struct PanicsOnce {
+    inner: TestField,
+    armed: AtomicBool,
+}
+
+impl FieldSource for PanicsOnce {
+    fn id(&self) -> String {
+        format!("panics:{}", self.inner.id())
+    }
+    fn builds(&self, resolved: Resolved) -> bool {
+        self.inner.builds(resolved)
+    }
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            panic!("a bug in an analysis");
+        }
+        self.inner.make(req)
+    }
+}
+
+/// A panic in one pass: the worker ends, the listener hears the end (the viewport stops being "finding"), the removal says it failed, and
+/// the next edit starts a new worker that makes its analysis.
+#[test]
+fn a_panic_in_one_analysis_does_not_end_the_removals_of_the_photo() {
+    let d = photo_with(|m| paint_square(m, 400, 270, 1, 16000));
+    let plain = d.source();
+    let source = PanicsOnce {
+        inner: TestField::constant([60, 0]),
+        armed: AtomicBool::new(true),
+    };
+    let r = renderer(RemovalAnalyser::fake(Arc::new(source)));
+    r.navigate(d.id);
+    let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    {
+        let heard = Arc::clone(&heard);
+        r.set_removal_listener(Arc::new(move |_, phase| {
+            heard.lock().expect("lock").push(format!("{phase:?}"));
+        }));
+    }
+    let nocache = FrameOptions {
+        no_cache: true,
+        ..FrameOptions::default()
+    };
+    let src = with_spot(&plain, 400, 270);
+    r.viewport_frame(&src, &state(), &nocache, &CancelToken::new())
+        .expect("frame");
+    std::thread::sleep(Duration::from_secs(3));
+    wait_until("the end", 10, || !r.removal_worker_alive(src.id));
+    assert_eq!(
+        heard.lock().expect("lock").len(),
+        2,
+        "the listener hears the start and the end of the failed pass"
+    );
+    // The person edits the spot: a new wish, and the analysis would answer now.
+    let src2 = with_spot(&plain, 401, 270);
+    r.viewport_frame(&src2, &state(), &nocache, &CancelToken::new())
+        .expect("frame");
+    std::thread::sleep(Duration::from_secs(3));
+    let ended = heard
+        .lock()
+        .expect("lock")
+        .iter()
+        .any(|p| p.contains("Finished"));
+    let speck = green(
+        &r.viewport_frame(&src2, &state(), &nocache, &CancelToken::new())
+            .expect("frame")
+            .rgba,
+        W as usize,
+        401,
+        270,
+    );
+    assert!(ended, "the listener hears the end of the pass");
+    assert!(speck < 200, "the spot is still not healed after an edit");
+}

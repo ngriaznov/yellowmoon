@@ -85,6 +85,9 @@ pub(crate) struct ObjectFeatures {
 }
 
 /// One run of the encoder.
+/// What a click is told when the encoder stopped unexpectedly.
+const ENCODER_PANICKED: &str = "Finding objects stopped unexpectedly. Try the click again; if it happens again, open the photo again.";
+
 struct Running {
     key: String,
     stop: CancelToken,
@@ -412,8 +415,19 @@ impl Renderer {
                 speculative,
             });
             drop(st);
-            let result =
-                self.make_object_features(model, src, key, &stop, &|| cancel.is_cancelled());
+            // A panic in the encoder is a failed encode: `running` is cleared and the waiters woken either way, so no click waits for ever.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.make_object_features(model, src, key, &stop, &|| cancel.is_cancelled())
+            }))
+            .unwrap_or_else(|payload| {
+                let text = payload
+                    .downcast_ref::<&str>()
+                    .map(|m| (*m).to_owned())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                tracing::error!(panic = %text, "the object encoder panicked");
+                Err(RenderError::Mask(ENCODER_PANICKED.to_owned()))
+            });
             let mut st = lock(&slot.state);
             st.running = None;
             match result {
