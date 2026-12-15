@@ -159,6 +159,9 @@ fn a_pass_reads_the_raw_group_once_whatever_the_number_of_removals() {
         .into_owned();
     for n in [1usize, 3, 10] {
         let with = with_spots(&src, n);
+        // The analysis reader keeps the photo's prepared chain between passes (`docs/37` section 15, OR-F1); each pass here is
+        // counted cold, as the first pass of a photo is.
+        r.release_analysis_caches();
         let (reads0, groups0) = (
             r.removal_window_reads(src.id),
             r.removal_group_reads(src.id),
