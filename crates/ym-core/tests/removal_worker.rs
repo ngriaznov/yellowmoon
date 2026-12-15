@@ -542,6 +542,51 @@ fn the_windows_of_a_pass_share_one_raw_group_and_are_the_same_bits() {
     assert_eq!(r.removal_group_reads(d.id), 1, "a group for each window");
 }
 
+/// The prepared chain of a photo is kept for its next pass (the analysis reader's renderer keeps the photo until it is left or memory is
+/// short), and the windows are the same bits as when the chain is prepared again.
+#[test]
+fn the_next_pass_of_a_photo_does_not_prepare_the_chain_again() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source();
+    let areas = [ym_color::mask_raster::Area {
+        x: 40,
+        y: 30,
+        w: 120,
+        h: 90,
+    }];
+    let cancel = CancelToken::new();
+    let first = r
+        .removal_windows_shared(&src, &areas, &cancel)
+        .expect("a pass");
+    assert_eq!(r.removal_group_reads(d.id), 1);
+    let second = r
+        .removal_windows_shared(&src, &areas, &cancel)
+        .expect("a pass");
+    assert_eq!(
+        r.removal_group_reads(d.id),
+        1,
+        "the second pass prepared the chain again"
+    );
+    assert_eq!(first[0].0.data(), second[0].0.data());
+    assert_eq!(first[0].1, second[0].1);
+    // A memory warning lets it go; the next pass makes it again, and the same bits.
+    assert_eq!(r.release_analysis_caches(), 1);
+    let third = r
+        .removal_windows_shared(&src, &areas, &cancel)
+        .expect("a pass");
+    assert_eq!(r.removal_group_reads(d.id), 2);
+    assert_eq!(first[0].0.data(), third[0].0.data());
+    // Leaving the photo lets it go too.
+    r.navigate(ym_core::session::PhotoId(d.id.0 + 1000));
+    let fourth = r
+        .removal_windows_shared(&src, &areas, &cancel)
+        .expect("a pass");
+    assert_eq!(r.removal_group_reads(d.id), 3);
+    assert_eq!(first[0].0.data(), fourth[0].0.data());
+}
+
 /// An export that is cancelled says so.
 #[test]
 fn a_cancelled_export_is_cancelled() {

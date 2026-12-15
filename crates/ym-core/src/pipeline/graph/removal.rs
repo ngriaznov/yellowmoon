@@ -771,6 +771,8 @@ impl Renderer {
         let reference = self.object_reference()?;
         let mut job = Job::for_export(reference, src, cancel);
         if let Some(pass) = pass {
+            // A pass keeps the prepared chain in the reference renderer: the next pass of the photo does not prepare it again.
+            job = job.keeping_chain();
             job.adopt_pass(pass);
         }
         let rect = Rect::new(area.x as usize, area.y as usize, area.w, area.h);
@@ -858,7 +860,9 @@ impl Drop for Reader<'_> {
         if self.pass.used()
             && let Ok(reference) = self.r.object_reference()
         {
-            reference.forget(self.src.id);
+            // The photo's graph stays (its plan, sigma plane and prepared chain, counted in the reference renderer's ledger) until the
+            // person leaves the photo or memory is short; only this photo's, so the reference renderer holds one at a time.
+            reference.keep_only(self.src.id);
         }
     }
 }
@@ -1617,6 +1621,10 @@ impl Renderer {
     pub(crate) fn removal_leave(&self, id: PhotoId) {
         if let Some(g) = self.existing_graph(id) {
             g.removal.abandon();
+        }
+        // What the analysis reader kept of the photo goes with it.
+        if let Some(Ok(reference)) = self.inner.object_reference.get() {
+            reference.forget(id);
         }
     }
 

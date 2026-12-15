@@ -134,6 +134,9 @@ pub struct TrimReport {
     pub models: Vec<(&'static str, Unload)>,
     /// How many photos that are not on screen had their finished-frame caches dropped.
     pub off_screen_photos: usize,
+    /// How many photos the analysis reader's own renderer let go of (the prepared chain and the sigma plane the Object Removal
+    /// analyses keep for the photo on screen: it is made again by the next analysis).
+    pub analysis_photos: usize,
     /// Bytes the device's pool gave back (critical only; 0 without a device).
     pub gpu_bytes: u64,
 }
@@ -214,6 +217,8 @@ impl Guard {
         self.renderer.ledger().reclaim(Reclaim { all: false, keep });
         // The frames the ledger does not count.
         report.off_screen_photos = self.renderer.release_off_screen_frames(keep);
+        // What the analyses of the photo on screen keep: counted in their own ledger, made again at no cost but time.
+        report.analysis_photos = self.renderer.release_analysis_caches();
         // The models: now, or when the inference that holds them ends.
         let models: Vec<Arc<dyn Unloadable>> = lock(&self.models).clone();
         for model in models {
