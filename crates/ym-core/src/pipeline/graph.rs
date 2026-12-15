@@ -3537,8 +3537,21 @@ impl<'a> Job<'a> {
             frame_width: plan.out_w,
             frame_height: plan.out_h,
         };
-        for ty in rect.y / t..=(rect.y1() - 1) / t {
-            for tx in rect.x / t..=(rect.x1() - 1) / t {
+        let coords: Vec<(usize, usize)> = (rect.y / t..=(rect.y1() - 1) / t)
+            .flat_map(|ty| (rect.x / t..=(rect.x1() - 1) / t).map(move |tx| (tx, ty)))
+            .collect();
+        // Without a device the tiles are made on the CPU, and a tile does not depend on another: a batch of them is made at
+        // once (the same bytes as one at a time), then pasted below from the cache in the order of the grid.
+        let batch = if self.opts.gpu.is_none() {
+            2 * rayon::current_num_threads().max(1)
+        } else {
+            1
+        };
+        for chunk in coords.chunks(batch) {
+            if batch > 1 {
+                self.make_cpu_tiles(chunk)?;
+            }
+            for &(tx, ty) in chunk {
                 self.check()?;
                 let tile = self.tile(tx, ty, keep)?;
                 let tr = Rect::new(tx * t, ty * t, tile.width, tile.height);
@@ -3552,6 +3565,61 @@ impl<'a> Job<'a> {
             }
         }
         Ok(out)
+    }
+
+    /// Makes the tiles `coords` of the full-resolution raw group that the cache does not hold, on the CPU, side by side, and
+    /// keeps them in the cache. A tile is made from the photo's raw frame and the prepared chain alone, so each is the bytes
+    /// [`Job::tile`] makes one at a time, whatever the number of threads. Only for a job without a device.
+    fn make_cpu_tiles(&mut self, coords: &[(usize, usize)]) -> Result<(), RenderError> {
+        let params = self.params()?;
+        let key = params.key();
+        let missing: Vec<(usize, usize)> = {
+            let budget = self.g.tile_budget(false);
+            let mut st = lock(&self.g.state);
+            let tiles = st.tiles.get_or_insert_with(|| ByteLru::new(budget));
+            coords
+                .iter()
+                .copied()
+                .filter(|&(tx, ty)| tiles.get(&(key.clone(), tx, ty)).is_none())
+                .collect()
+        };
+        if missing.len() < 2 {
+            return Ok(());
+        }
+        self.check()?;
+        let (full, frame, _) = self.tile_inputs(missing[0].0, missing[0].1, true)?;
+        let plan = self.plan()?;
+        let t = self.opts.tile_px.max(64);
+        use rayon::prelude::*;
+        // The chain's CPU copy (with the cell gains and the sigma map) is made on first use, with rayon inside. Made here, on
+        // this thread, before any tile asks: a worker that made it while the others waited for it would run one of their tiles
+        // while it waited, and every worker would then wait for the chain that the first one is still making.
+        let _ = full.cpu_chain();
+        let started = Instant::now();
+        let made: Vec<Result<RgbImage, RenderError>> = missing
+            .par_iter()
+            .map(|&(tx, ty)| {
+                self.cancel.check().map_err(|_| RenderError::Cancelled)?;
+                let rect = Rect::new(
+                    tx * t,
+                    ty * t,
+                    t.min(plan.out_w - tx * t),
+                    t.min(plan.out_h - ty * t),
+                );
+                full.run_tile(&frame, rect)
+            })
+            .collect();
+        self.timings.raw_ms += started.elapsed().as_secs_f64() * 1000.0;
+        for (&(tx, ty), image) in missing.iter().zip(made) {
+            let made = Backing::Cpu(Arc::new(image?));
+            self.runs.tiles += 1;
+            let (bytes, budget) = (made.bytes(), self.g.tile_budget(false));
+            lock(&self.g.state)
+                .tiles
+                .get_or_insert_with(|| ByteLru::new(budget))
+                .insert((key.clone(), tx, ty), made, bytes);
+        }
+        Ok(())
     }
 
     /// The full-resolution raw group over `rect` for an export's colour stage, left on the device when

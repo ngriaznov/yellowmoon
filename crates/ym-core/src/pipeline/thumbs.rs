@@ -146,7 +146,7 @@ pub fn encode_png_rgb8(width: usize, height: usize, rgb: &[u8]) -> Result<Vec<u8
     Ok(out)
 }
 
-/// The pictures the faces are found and masked on ([`Renderer::face_pictures_made`]).
+/// The pictures the faces are found and masked on (the picture the face analysis is made on).
 pub(crate) struct FacePictures {
     pub width: usize,
     pub height: usize,
@@ -858,6 +858,29 @@ impl Renderer {
         let pictures = reference.face_pictures_on(&face_source(src), cancel);
         reference.forget(src.id);
         pictures
+    }
+
+    /// A 64-bit digest (FNV-1a) of the bytes of the face picture of `src`, its sRGB rendering and its LogC4 one
+    /// (the picture the face analysis is made on), for tests and measurements that must see the picture unchanged by a speed-up.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError`] for unusable data or a cancelled job.
+    pub fn face_picture_digest(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+    ) -> Result<u64, RenderError> {
+        let pictures = self.face_pictures_made(src, cancel)?;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |b: u8| h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        pictures.srgb8.iter().copied().for_each(&mut eat);
+        pictures
+            .logc4
+            .iter()
+            .flat_map(|v| v.to_bits().to_le_bytes())
+            .for_each(&mut eat);
+        Ok(h)
     }
 
     fn face_pictures_on(
