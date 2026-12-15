@@ -108,3 +108,22 @@ describe("the gestures' numbers", () => {
     expect(thinned(path.slice(0, 10))).toHaveLength(10);
   });
 });
+
+describe("a Spot's Size scale", () => {
+  it("runs the radius range 0.0005 to 0.1 over 0 to 100 on a log scale, and the field inverts it", async () => {
+    const { spotSizeField, spotSizeSlider, spotRadiusFromPx } = await import("./removalGeometry");
+    expect(spotSizeSlider(0.0005)).toBeCloseTo(0, 6);
+    expect(spotSizeSlider(0.1)).toBeCloseTo(100, 6);
+    expect(spotSizeSlider(0.004)).toBeCloseTo(39.2, 1);
+    expect(spotSizeField(0)).toBe(0.0005);
+    expect(spotSizeField(100)).toBe(0.1);
+    for (const r of [0.0005, 0.001, 0.004, 0.02, 0.1]) expect(spotSizeField(spotSizeSlider(r))).toBeCloseTo(r, 5);
+    // Outside the scale it is held.
+    expect(spotSizeField(-5)).toBe(0.0005);
+    expect(spotSizeField(500)).toBe(0.1);
+    expect(spotSizeSlider(1)).toBeCloseTo(100, 6);
+    expect(spotRadiusFromPx(30, 600)).toBe(0.05);
+    expect(spotRadiusFromPx(1, 6000)).toBe(0.0005);
+    expect(spotRadiusFromPx(900, 600)).toBe(0.1);
+  });
+});

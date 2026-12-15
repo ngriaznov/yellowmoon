@@ -25,6 +25,7 @@ import { nodeOf, patchOf } from "../../state/settingsGraph";
 import type { RemovalItem } from "../../state/settingsGraph";
 import type { AppStore } from "../../state/store";
 import { sizeField, sizeSlider, unitField, unitSlider } from "../tools/maskScales";
+import { DEFAULT_SPOT_RADIUS, spotSizeField, spotSizeSlider } from "../../state/removalGeometry";
 
 const TOOLS: ReadonlyArray<SegmentedOption<RemovalTool>> = [
   { value: "object", label: "Click object" },
@@ -78,6 +79,8 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   const tool = useAppState((s) => s.removalTool);
   const mode = useAppState((s) => s.objectMode);
   const brush = useAppState((s) => s.removalBrush);
+  const spotRadius = useAppState((s) => s.removalSpotRadius);
+  const toolOn = useAppState((s) => s.removalToolOn);
   const spots = useAppState((s) => s.removalSpots);
   const stored = useAppState((s) => s.removalSelected[node]);
   const phases = useAppState((s) => s.removalPhases[rs.photo_id]?.[node]) as Readonly<Record<number, RemovalPhase>> | undefined;
@@ -119,7 +122,22 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
           </Tip>
           {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
         </div>
-        <RowNote>{toolLine}</RowNote>
+        <RowNote>{toolOn ? toolLine : REMOVAL_TEXT.toolOff}</RowNote>
+        {tool === "spot" ? (
+          <Tip text={REMOVAL_TEXT.startSizeTip}>
+            <Slider
+              label="Size"
+              value={spotSizeSlider(spotRadius)}
+              min={0}
+              max={100}
+              step={0.1}
+              defaultValue={spotSizeSlider(DEFAULT_SPOT_RADIUS)}
+              format={formats.integer}
+              onChange={(v) => store.setRemovalSpotRadius(spotSizeField(v))}
+              onReset={() => store.setRemovalSpotRadius(DEFAULT_SPOT_RADIUS)}
+            />
+          </Tip>
+        ) : null}
         {tool === "brush" ? (
           <>
             <Slider
@@ -303,6 +321,7 @@ function SelectedRemoval({ store, photoId, node, removal, phase, change }: Selec
           </p>
         </div>
       ) : null}
+      {removal.select.kind === "spot" ? <SpotSize removal={removal} select={removal.select} change={change} /> : null}
       <Tip text={REMOVAL_TEXT.growTip}>
         <Slider
           label="Grow"
@@ -318,6 +337,27 @@ function SelectedRemoval({ store, photoId, node, removal, phase, change }: Selec
         <Slider label="Edge" value={removal.edge} min={0} max={100} defaultValue={30} format={formats.integer} onChange={(v, final) => change(removal.id, { edge: Math.round(v) }, final)} />
       </Tip>
     </Card>
+  );
+}
+
+/**
+ * A placed spot's Size (`docs/37` §2.2): its `radius`, on the logarithmic 0 to 100 scale of {@link spotSizeSlider}, one undo step per drag like Grow and Edge. The
+ * drag of the ring on the photo and the radius handle set the same field.
+ */
+function SpotSize({ removal, select, change }: { removal: Removal; select: Extract<Removal["select"], { kind: "spot" }>; change: SelectedProps["change"] }) {
+  return (
+    <Tip text={REMOVAL_TEXT.sizeTip}>
+      <Slider
+        label="Size"
+        value={spotSizeSlider(select.radius)}
+        min={0}
+        max={100}
+        step={0.1}
+        defaultValue={spotSizeSlider(DEFAULT_SPOT_RADIUS)}
+        format={formats.integer}
+        onChange={(v, final) => change(removal.id, { select: { ...select, radius: spotSizeField(v) } }, final)}
+      />
+    </Tip>
   );
 }
 

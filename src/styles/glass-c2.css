@@ -1835,6 +1835,10 @@ span.ym-filmstrip__thumb {
   inset: 0;
   overflow: hidden;
   touch-action: none;
+  cursor: crosshair;
+}
+/* Hidden only while the brush's circle is drawn in its place (a cursor is never missing). */
+.ym-brush-layer[data-cursor] {
   cursor: none;
 }
 .ym-brush-layer[data-paper] {
@@ -2070,7 +2074,8 @@ span.ym-filmstrip__thumb {
   touch-action: none;
   cursor: crosshair;
 }
-.ym-removal-tool[data-removal-tool="spot"] {
+/* The system's cursor is hidden only while the ring is drawn in its place; with no ring the crosshair shows, so a cursor is never missing. */
+.ym-removal-tool[data-removal-tool="spot"][data-ring] {
   cursor: none;
 }
 .ym-removal-handle {

@@ -7,7 +7,6 @@ import { useAppState } from "../../state/context";
 import { BOX_MIN_PX, boxPrompt } from "../../state/objectMask";
 import {
   centreOf,
-  DEFAULT_SPOT_RADIUS,
   GROW_REACH,
   holdPoint,
   nudgeOf,
@@ -18,6 +17,7 @@ import {
   SPOT_RADIUS_RANGE,
   sourceOffsetOf,
   spotRadiusFrom,
+  spotRadiusFromPx,
 } from "../../state/removalGeometry";
 import type { Shape } from "../../state/removalGeometry";
 import { hasSource, REMOVAL_TEXT } from "../../state/removalUi";
@@ -140,6 +140,7 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
   const zoom = useAppState((s) => s.zoom);
   const mode = useAppState((s) => s.objectMode);
   const brush = useAppState((s) => s.removalBrush);
+  const startRadius = useAppState((s) => s.removalSpotRadius);
   const sources = useAppState((s) => s.removalSources[photo.id]?.[node]);
   const holes = useAppState((s) => s.removalHoles[photo.id]?.[node]);
   const phases = useAppState((s) => s.removalPhases[rs.photo_id]?.[node]) as Readonly<Record<number, RemovalPhase>> | undefined;
@@ -223,8 +224,8 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
     };
   }, [store, on, tool, units, cell.width, cell.height, frame, zoom, photo.id]);
 
-  const latest = useRef({ node, photoId: rs.photo_id, selection, units, mode, tool, holeCentre });
-  latest.current = { node, photoId: rs.photo_id, selection, units, mode, tool, holeCentre };
+  const latest = useRef({ node, photoId: rs.photo_id, selection, units, mode, tool, holeCentre, startRadius, pxPerL });
+  latest.current = { node, photoId: rs.photo_id, selection, units, mode, tool, holeCentre, startRadius, pxPerL };
 
   /** The pointer's place in the cell, in CSS pixels from its corner. */
   const cellPoint = (event: { clientX: number; clientY: number }, box: DOMRect | undefined = root.current?.getBoundingClientRect()): Pt =>
@@ -351,7 +352,11 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
       // A press on the paper around the photo is not a place in it: no spot.
       if (!centre) return;
       const edge = mapped?.[1];
-      await store.placeSpot(photoId, n, centre, edge ? spotRadiusFrom(centre, edge, latest.current.units) : DEFAULT_SPOT_RADIUS);
+      const { startRadius: start, pxPerL: scale } = latest.current;
+      const dragged = g.moved && Math.hypot(to[0] - g.from[0], to[1] - g.from[1]) >= SPOT_DRAG_MIN_PX;
+      // A drag that ends on the paper round the photo has no place in it: its length on screen, at the scale of the photo's middle, is the radius (not the starting one).
+      const radius = !dragged ? start : edge ? spotRadiusFrom(centre, edge, latest.current.units) : scale > 0 ? spotRadiusFromPx(Math.hypot(to[0] - g.from[0], to[1] - g.from[1]), scale) : start;
+      await store.placeSpot(photoId, n, centre, radius);
       return;
     }
     if (m === "box" && !g.alt && g.moved && Math.abs(to[0] - g.from[0]) >= BOX_MIN_PX && Math.abs(to[1] - g.from[1]) >= BOX_MIN_PX) {
@@ -365,6 +370,23 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
     await store.clickRemovalObject(photoId, n, m, g.alt, g.from, g.shift);
   };
 
+  /**
+   * Forgets a press whose release never came (the pointer let go outside the window, a Ctrl-click that opened the system's menu, the window lost the focus mid-press:
+   * WKWebView does not always send `pointerup` or `pointercancel` for these). Without it the gesture stays "on", the ring waits for a pointer that is already up, and
+   * the cursor is gone until the photo is changed. Sends nothing.
+   */
+  const drop = (): void => {
+    if (!gesture.current) return;
+    gesture.current = null;
+    setBand(null);
+    setSpotLive(null);
+  };
+  useEffect(() => {
+    window.addEventListener("blur", drop);
+    return () => window.removeEventListener("blur", drop);
+    // `drop` reads refs and setters only.
+  }, []);
+
   const onToolDown = usePointerDrag({
     start: (event: ReactPointerEvent<Element>) => {
       // The press is the tool's, not the photo's: a drag does not pan the photo while the tool is on (Esc ends the tool).
@@ -373,6 +395,7 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
       const box = root.current?.getBoundingClientRect();
       const from = cellPoint(event, box);
       gesture.current = { from, last: from, box, alt: event.altKey, shift: event.shiftKey, moved: false };
+      setCursor(from);
       if (latest.current.tool === "spot") setSpotLive({ at: from, radius: 0 });
       return true;
     },
@@ -391,6 +414,7 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
       gesture.current = null;
       setBand(null);
       setSpotLive(null);
+      if (event) setCursor(cellPoint(event, g?.box));
       if (!g || cancelled) return;
       void finishTool(g, event ? cellPoint(event, g.box) : g.last);
     },
@@ -411,7 +435,11 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
   const radiusAt: Pt | null = held?.kind === "spot-radius" ? held.at : spot ? [spot.centre[0] + reach * COS45, spot.centre[1] - reach * COS45] : null;
   const objectRow = selection?.select.kind === "object" ? { points: selection.select.points, box: selection.select.box } : null;
   const toolOn = on;
-  const spotCursorRadius = Math.max(4, DEFAULT_SPOT_RADIUS * pxPerL);
+  const spotCursorRadius = Math.max(4, startRadius * pxPerL);
+  // While a drag sets the size the ring is the size: the distance from the press, whatever the starting size is (a spot smaller than that can be set too).
+  const liveRadius = spotLive && spotLive.radius > 0 ? spotLive.radius : spotCursorRadius;
+  // The system's cursor is hidden only while the ring stands in for it: with no ring (the pointer not seen yet, a press that was lost) the crosshair shows.
+  const ringShown = toolOn && tool === "spot" && ((cursor !== null && !spotLive) || spotLive !== null);
 
   const hit = (id: number): { onClick: () => void } => ({ onClick: () => store.selectRemoval(node, id) });
 
@@ -478,8 +506,8 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
         ) : null}
         {spotLive ? (
           <g className="ym-removal-cursor" data-removal-live="">
-            <circle className="ym-removal-cursor__halo" cx={spotLive.at[0]} cy={spotLive.at[1]} r={Math.max(spotLive.radius, spotCursorRadius) + 6} />
-            <circle className="ym-removal-cursor__ring" cx={spotLive.at[0]} cy={spotLive.at[1]} r={Math.max(spotLive.radius, spotCursorRadius)} />
+            <circle className="ym-removal-cursor__halo" cx={spotLive.at[0]} cy={spotLive.at[1]} r={liveRadius + 6} />
+            <circle className="ym-removal-cursor__ring" cx={spotLive.at[0]} cy={spotLive.at[1]} r={liveRadius} data-radius={Math.round(liveRadius * 100) / 100} />
           </g>
         ) : null}
         {toolOn && tool === "spot" && cursor && !spotLive ? (
@@ -510,12 +538,23 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
           className="ym-removal-tool"
           data-removal-tool={tool}
           data-mode={tool === "object" ? mode : undefined}
+          data-ring={ringShown || undefined}
           aria-hidden="true"
           onPointerDown={onToolDown}
+          onPointerEnter={(event) => setCursor(cellPoint(event))}
           onPointerMove={(event) => {
+            // A move with no button down while a press is on: the release was lost. The press ends here, so the ring follows again.
+            if (gesture.current && event.buttons === 0 && event.pointerType === "mouse") drop();
             if (!gesture.current) setCursor(cellPoint(event));
           }}
-          onPointerLeave={() => setCursor(null)}
+          onPointerLeave={() => {
+            if (!gesture.current) setCursor(null);
+          }}
+          onContextMenu={(event) => {
+            // Ctrl-click is a right click on a Mac: the press is not a stroke, and the menu would take its release.
+            event.preventDefault();
+            drop();
+          }}
           // A double click places two spots or finds twice; it does not zoom the photo.
           onDoubleClick={(event) => event.stopPropagation()}
         />

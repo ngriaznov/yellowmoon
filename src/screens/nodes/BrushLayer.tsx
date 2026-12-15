@@ -41,6 +41,26 @@ const REMEASURE_PX = 48;
 /** A stroke that was sent stays drawn on the page this long after the core has taken it, so that the picture it makes has time to arrive (CSS pixels, not data). */
 const HOLD_MS = 600;
 
+/** How long the cursor waits for the core's answer to a question before it asks again at the next move. */
+const ASK_MS = 1500;
+
+/** An answer of the core, or null when it does not come in {@link ASK_MS} (a stalled frame must not leave the cursor waiting for good). */
+function asked<T>(answer: Promise<T | null>): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ASK_MS);
+    void answer.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 /** A stroke being drawn, or sent and not yet in the picture: the page draws it in CSS pixels. */
 interface Drawn {
   id: number;
@@ -119,8 +139,14 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
       while (m.next) {
         const place = m.next;
         m.next = null;
-        const photoAt = (await store.mapPoints([place], "cell"))?.[0];
+        const answer = await asked(store.mapPoints([place], "cell"));
         if (!alive.current) return;
+        if (answer === null) {
+          // The core did not answer (it is busy with a frame, or the question failed): that is not the paper. The circle stays as it was and the next move asks again.
+          m.stale = true;
+          continue;
+        }
+        const photoAt = answer[0];
         if (!photoAt) {
           // The paper around the photo (or an empty corner): nothing is painted there, so the circle goes.
           setPaper(true);
@@ -133,9 +159,8 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
         // The brush's radius is a fraction of the long edge; the frame's x and y are fractions of the sides.
         const dx = b.size / 2 / u.w;
         const dy = b.size / 2 / u.h;
-        const ring = await store.mapPoints(
-          [photoAt, [photoAt[0] + dx, photoAt[1]], [photoAt[0] - dx, photoAt[1]], [photoAt[0], photoAt[1] + dy], [photoAt[0], photoAt[1] - dy]],
-          "photo",
+        const ring = await asked(
+          store.mapPoints([photoAt, [photoAt[0] + dx, photoAt[1]], [photoAt[0] - dx, photoAt[1]], [photoAt[0], photoAt[1] + dy], [photoAt[0], photoAt[1] - dy]], "photo"),
         );
         if (!alive.current) return;
         const centre = ring?.[0];
@@ -202,6 +227,23 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
     }, HOLD_MS);
   };
 
+  /**
+   * Forgets a stroke whose release never came (the pointer let go outside the window, a Ctrl-click that opened the system's menu, the window lost the focus: WKWebView
+   * does not always send `pointerup` or `pointercancel`). Otherwise the layer stays "stroking": the cursor stops following the pointer until the photo is changed.
+   * Sends nothing.
+   */
+  const drop = (): void => {
+    if (!gesture.current) return;
+    gesture.current = null;
+    stroking.current = false;
+    setLive(null);
+  };
+  useEffect(() => {
+    window.addEventListener("blur", drop);
+    return () => window.removeEventListener("blur", drop);
+    // `drop` reads refs and setters only.
+  }, []);
+
   const onPointerDown = usePointerDrag({
     start: (event: ReactPointerEvent<Element>) => {
       // The press is the stroke's, not the photo's (a drag does not pan the photo while the tool is on: Esc ends the tool).
@@ -262,13 +304,20 @@ export function BrushLayer({ store, photo, rs, node, index, protect = false, cel
       data-brush-layer=""
       data-stroking={live ? "true" : undefined}
       data-paper={paper || undefined}
+      data-cursor={(at && !paper) || undefined}
       aria-hidden="true"
       onPointerDown={onPointerDown}
       onPointerMove={(event) => {
+        // A move with no button down while a stroke is on: the release was lost, so the stroke ends here (nothing is sent) and the cursor follows again.
+        if (stroking.current && event.buttons === 0 && event.pointerType === "mouse") drop();
         if (stroking.current) return;
         const here = place(event);
         setAt(here);
         ask(here);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        drop();
       }}
       onPointerLeave={() => {
         if (!stroking.current) setAt(null);
