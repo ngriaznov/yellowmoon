@@ -403,6 +403,7 @@ impl Renderer {
     ///
     /// [`RenderError::Cancelled`] when `cancel` is cancelled (or a run of this call was stopped because the person left the
     /// photo and the call is a background one), and the errors of the picture and the model.
+    #[allow(clippy::too_many_arguments)] // the natural argument list; a struct would only move them
     fn ensure_object_features(
         &self,
         graph: &Arc<PhotoGraph>,
@@ -702,6 +703,7 @@ impl Renderer {
 
     /// Adds `prompt` to an Object selection's `points` and `bbox`, runs the decoder on the photo's features for `src`'s picture (made
     /// when there are none) and answers what the selection would become, or that nothing was found.
+    #[allow(clippy::too_many_arguments)] // the natural argument list; a struct would only move them
     fn find_with_prompt(
         &self,
         model: &Arc<ObjectModel>,
