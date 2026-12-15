@@ -407,6 +407,15 @@ impl Job<'_> {
         ))
     }
 
+    /// The removals' part of the keys of a frame, a display frame and a level: what the photo's Removal nodes have made so far
+    /// (`None` when no removal is live, so those keys stay what they were). A picture drawn while an analysis was not ready is the
+    /// identity there; the same key must not serve it once the fix is. Read before the render, so the data the render uses is as new as
+    /// the number or newer: a stale number only costs a miss.
+    pub(crate) fn removal_key(&self) -> Option<String> {
+        crate::pipeline::color::removal_wanted(&self.src.settings)
+            .then(|| format!("removals{}", self.g.removal.generation()))
+    }
+
     /// The lens's part of the keys of a frame and of a display frame (`None` without a lens, so
     /// their keys are the keys of a render that never heard of lenses).
     pub(crate) fn lens_key(&mut self) -> Result<Option<String>, RenderError> {

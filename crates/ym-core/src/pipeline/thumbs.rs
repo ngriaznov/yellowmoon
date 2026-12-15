@@ -601,7 +601,11 @@ impl Renderer {
             }
             let stopped = src.with_settings(ending_at_output(&flat, from));
             let mut job = Job::new(self, &stopped, cancel)?.with_gpu_priority(Priority::Thumbnail);
-            let key = format!("{shared}|{:?}", job.grade_key(spec.target, true)?);
+            let mut key = format!("{shared}|{:?}", job.grade_key(spec.target, true)?);
+            // A thumbnail drawn before a removal's fix was ready is not the one with it.
+            if let Some(removals) = job.removal_key() {
+                let _ = write!(key, "|{removals}");
+            }
             if let Some(kept) = graph.cached_node_thumbnail(slot, &key) {
                 out.push(NodeThumbnail {
                     node,

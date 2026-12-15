@@ -943,6 +943,35 @@ struct SlotState {
     workers: u64,
     passes: u64,
     holes_built: u64,
+    /// Moves whenever what the viewer draws for the removals can: an entry made, changed or dropped. Part of the keys of the frames,
+    /// the display frames and the levels, so a picture made before an analysis was ready is never served after it.
+    generation: u64,
+}
+
+impl SlotState {
+    /// Puts `entry` for `at`, and moves the generation when it is not what the slot held.
+    fn put(&mut self, at: (u32, u32), entry: Arc<Entry>) {
+        let same = self.entries.get(&at).is_some_and(|e| {
+            e.key.text == entry.key.text
+                && e.key.own == entry.key.own
+                && e.limit.is_some() == entry.limit.is_some()
+                && same_outcome(e, &entry)
+        });
+        if !same {
+            self.generation += 1;
+        }
+        self.entries.insert(at, entry);
+    }
+}
+
+/// Whether two entries hold the same analysis (the same shared value, or none).
+fn same_outcome(a: &Entry, b: &Entry) -> bool {
+    match (&a.outcome, &b.outcome) {
+        (Some(Outcome::Ready(x)), Some(Outcome::Ready(y))) => Arc::ptr_eq(x, y),
+        (Some(Outcome::Failed(_)), Some(Outcome::Failed(_))) => true,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// What a photo's graph keeps for its Removal nodes.
@@ -985,6 +1014,12 @@ impl Drop for HeldRemovals {
 }
 
 impl RemovalSlot {
+    /// What the removals of the photo have made so far, as a number that moves when the viewer's picture of them can (the keys of the
+    /// frames and levels hold it).
+    pub(crate) fn generation(&self) -> u64 {
+        lock(&self.state).generation
+    }
+
     /// Bytes the analyses hold: the masks, the offsets, the rim and the tone grids.
     pub(crate) fn bytes(&self) -> usize {
         let st = lock(&self.state);
@@ -1463,7 +1498,7 @@ impl Renderer {
                 };
                 if keep {
                     let mut st = lock(&slot.state);
-                    st.entries.insert(
+                    st.put(
                         at,
                         Arc::new(Entry {
                             key: w.key.clone(),
@@ -1611,6 +1646,7 @@ impl Renderer {
             // Nothing forgotten, nothing to ask again.
             if st.entries.len() != before {
                 st.last_sig = None;
+                st.generation += 1;
             }
         }
         self.removal_prepare_keyed(&graph, src, Arc::new(set));
@@ -1827,7 +1863,7 @@ impl Renderer {
                             .get(&at)
                             .is_some_and(|x| x.key.text == w.key.text && x.outcome.is_some());
                         if !fresh {
-                            st.entries.insert(
+                            st.put(
                                 at,
                                 Arc::new(Entry {
                                     key: w.key.clone(),

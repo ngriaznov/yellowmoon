@@ -1942,7 +1942,7 @@ fn nodes_key(
             }
         } else if let Some(r) = s.nodes.removal(id) {
             // An Object Removal node, by everything that makes its picture (not its name, place or note): Bypass and the removals
-            // as the node holds them, the eyes included (`Debug` of a number is exact). The picture is the input's until OR-07.
+            // as the node holds them, the eyes included (`Debug` of a number is exact). What the analyses have made is in the keys of the frames and levels (`Job::removal_key`), not here.
             let _ = write!(k, "removal{id}:{}:{:?};", r.bypass, r.removals);
         } else if let Some(b) = s.nodes.blur(id) {
             // A Blur node, by everything that makes its picture (not its name or place): Bypass, the type, every group (a
