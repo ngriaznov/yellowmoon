@@ -868,6 +868,17 @@ pub fn removal_wanted(s: &DevelopSettings) -> bool {
     })
 }
 
+/// Whether the photo has an Object Removal node, whatever it holds: the core finds the faces and encodes SAM's picture in the background
+/// as soon as the node is there, so a first removal does not wait for them (`docs/37` section 15).
+#[must_use]
+pub fn has_removal_node(s: &DevelopSettings) -> bool {
+    let s = &*s.inlined();
+    s.nodes
+        .numbered()
+        .into_iter()
+        .any(|(_, kind)| kind == NodeKind::Removal)
+}
+
 /// Whether the plan that ends at `stop` has a Relight node that does something: the render then needs the photo's surface
 /// (`ObjectPlanes::surface`), made once per photo by the surface worker.
 #[must_use]
