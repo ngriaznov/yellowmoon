@@ -1,0 +1,102 @@
+# Makes DNG test files from public CC0 Sony ARWs with Adobe DNG Converter on a macOS runner, then reports what a
+# converter DNG keeps of the ARW (maker note, levels, matrices present, opcodes). docs/38 s13, research/dng-converter-files-2026-12-16.md.
+# By hand only. Adobe DNG Converter is a TEST-TIME tool: never shipped, never a dependency of a shipped crate (docs/14).
+# The DNGs are uploaded as an artifact with short retention; nothing is committed. Adobe's command line documentation:
+# https://helpx.adobe.com/content/dam/help/en/photoshop/pdf/dng_commandline.pdf
+name: DNG convert (test files)
+
+on:
+  workflow_dispatch:
+    inputs:
+      converter:
+        description: "Adobe DNG Converter version in the installer name (DNGConverter_<version>.dmg)"
+        type: string
+        default: "19_0"
+      extra_sets:
+        description: 'extra option sets, separated by semicolons, each "name|options" (for example "jxl|-c -jxl")'
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the CC0 ARWs (SHA-256 checked)
+        run: |
+          mkdir -p arw
+          python3 -I - <<'PY'
+          import json, hashlib, subprocess, urllib.parse, sys
+          inputs = json.load(open("tools/dng-convert/inputs.json"))["inputs"]
+          for i in inputs:
+              url = "https://rawdb.dnglab.org/api/download/Sony/%s/%s" % (i["model"], urllib.parse.quote(i["path"]))
+              dest = "arw/%s.ARW" % i["id"]
+              subprocess.run(["curl", "-sSL", "--retry", "4", "--retry-delay", "5", "-o", dest, url], check=True)
+              h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+              ok = h == i["sha256"]
+              print(i["id"], i["model"], i["size"], "sha256", "ok" if ok else "MISMATCH " + h)
+              if not ok:
+                  sys.exit(1)
+          PY
+
+      - name: Install Adobe DNG Converter
+        env:
+          CONVERTER: ${{ inputs.converter }}
+        run: |
+          set -x
+          curl -sSL --retry 4 --retry-delay 10 -o dngconv.dmg "https://download.adobe.com/pub/adobe/dng/mac/DNGConverter_${CONVERTER}.dmg"
+          ls -l dngconv.dmg
+          hdiutil attach dngconv.dmg -nobrowse -mountpoint /Volumes/dngconv
+          find /Volumes/dngconv -maxdepth 3 | head -50
+          pkg=$(find /Volumes/dngconv -maxdepth 2 -name "*.pkg" | head -1)
+          if [ -n "$pkg" ]; then
+            sudo installer -pkg "$pkg" -target / -verbose
+          else
+            app=$(find /Volumes/dngconv -maxdepth 2 -name "*.app" | head -1)
+            sudo cp -R "$app" /Applications/
+          fi
+          hdiutil detach /Volumes/dngconv || true
+          ls -la /Applications | grep -i dng || true
+          APP="/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter"
+          ls -l "$APP"
+          defaults read "/Applications/Adobe DNG Converter.app/Contents/Info" CFBundleShortVersionString || true
+          # Which option words does this build know? (documented ones plus whatever newer builds added)
+          strings -a "$APP" | grep -E '^-(c|u|l|e|x|d|o|fl|p[0-9]|lossy|side|count|cr[0-9.]+|dng[0-9.]+|jxl|[a-z]+)$' | sort -u | head -80 || true
+          strings -a "$APP" | grep -iE 'jpeg ?xl|jxl|dng ?1\.7|1\.7\.' | sort -u | head -30 || true
+
+      - name: Install ExifTool
+        run: brew install exiftool && exiftool -ver
+
+      - name: Convert
+        env:
+          EXTRA: ${{ inputs.extra_sets }}
+        run: |
+          extra=()
+          IFS=';' read -r -a extra <<< "$EXTRA"
+          tools/dng-convert/convert.sh arw out "${extra[@]}"
+          find out -name "*.dng" | wc -l
+
+      - name: Analyse
+        run: |
+          python3 -I tools/dng-convert/analyze.py --dng-root out --arw-dir arw --out results
+          cat convert.log 2>/dev/null || cat out/convert.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dng-analysis
+          path: |
+            results.json
+            results.md
+            out/convert.log
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dng-files
+          path: out/**/*.dng
+          retention-days: 3

@@ -1,0 +1,96 @@
+{
+ "source": "https://rawdb.dnglab.org/api/sets/Sony/<model>; download https://rawdb.dnglab.org/api/download/Sony/<model>/<path>",
+ "note": "CC0 Sony ARWs for the DNG converter experiment (docs/38 s13). Never committed; fetched into the runner.",
+ "inputs": [
+  {
+   "id": "rx100m7",
+   "model": "DSC-RX100M7",
+   "path": "raw_modes/DSC-RX100M7_ISO_100_12bits_Sony ARW Compressed.ARW",
+   "size": 21058560,
+   "sha256": "815532f017b94e31990e8111791131647c95f6953aa28c571783c5e17eb36523",
+   "license": "CC0 1.0",
+   "note": "1-inch, ARW 4 era, compressed"
+  },
+  {
+   "id": "a6000",
+   "model": "ILCE-6000",
+   "path": "raw_modes/ILCE-6000_ISO_100_12bits_Sony ARW Compressed.ARW",
+   "size": 25624576,
+   "sha256": "ce8b4957281a817d52a07a691e2468567b6c78223bd0b514ffc1c65b002b8d89",
+   "license": "CC0 1.0",
+   "note": "APS-C, ARW 2.3, compressed"
+  },
+  {
+   "id": "a7m3_comp",
+   "model": "ILCE-7M3",
+   "path": "raw_modes/ILCE-7M3_ISO_400_14bits_Compressed RAW.ARW",
+   "size": 25639680,
+   "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f",
+   "license": "CC0 1.0",
+   "note": "full frame, compressed"
+  },
+  {
+   "id": "a7m3_unc",
+   "model": "ILCE-7M3",
+   "path": "raw_modes/ILCE-7M3_ISO_400_14bits_Uncompressed RAW.ARW",
+   "size": 50009600,
+   "sha256": "ece80551abf64949dbe826985a80f1d9b265401ee4ea6b989e1829549616fdcd",
+   "license": "CC0 1.0",
+   "note": "full frame, uncompressed"
+  },
+  {
+   "id": "a1_lossless",
+   "model": "ILCE-1",
+   "path": "raw_modes/ILCE-1_ISO_500_14bits_Lossless Compressed RAW.ARW",
+   "size": 81575280,
+   "sha256": "4012536ee0f938d8c5c5e932bb7953a03134abbd9f3f4c664cb2526c1903d492",
+   "license": "CC0 1.0",
+   "note": "lossless compressed"
+  },
+  {
+   "id": "a7m4_lossless",
+   "model": "ILCE-7M4",
+   "path": "raw_modes/ILCE-7M4_ISO_100_14bits_Lossless Compressed RAW.ARW",
+   "size": 38526976,
+   "sha256": "20dec37f42c04fa7cc011b91f988d10d209256e323b73d17d932bafd064f72ba",
+   "license": "CC0 1.0",
+   "note": "lossless compressed"
+  },
+  {
+   "id": "a9m3_lossy",
+   "model": "ILCE-9M3",
+   "path": "raw_modes/Sony_ILCE_9M3_14bits_APSC_14bits_lossy.ARW",
+   "size": 13459456,
+   "sha256": "87a66c6be1fe91a4a5d1c626167ce58d0ed2953192005a9879f78b9af51fbfd5",
+   "license": "CC0 1.0",
+   "note": "lossy, APS-C crop"
+  },
+  {
+   "id": "a7rm5_lossy",
+   "model": "ILCE-7RM5",
+   "path": "raw_modes/Sony_7RM5_S35_Lossy.ARW",
+   "size": 31965184,
+   "sha256": "aacaf9ad3f63c3e3b9fe2d3dd9759894e4f374254b7c1a081c26463936892c14",
+   "license": "CC0 1.0",
+   "note": "lossy, S35 crop"
+  },
+  {
+   "id": "a7rm6_rawc",
+   "model": "ILCE-7RM6",
+   "path": "arw6/ILCE-7RM6_APSC_land_RAW-C.ARW",
+   "size": 30900224,
+   "sha256": "1c803304e63ec508b2b5f9d59d4a7e30ed279315b35fa4c5d75f959bed62198b",
+   "license": "CC0 1.0",
+   "note": "ARW 6.0, lossy RAW-C"
+  },
+  {
+   "id": "a7rm6_lossless",
+   "model": "ILCE-7RM6",
+   "path": "raw_modes/ILCE-7RM6_APSC_port_RAW.ARW",
+   "size": 43692032,
+   "sha256": "0f011933ee96525a39710daa50b59d39702b4ec5934fa0206742e2128c55f366",
+   "license": "CC0 1.0",
+   "note": "ARW 6.0 body, lossless, portrait"
+  }
+ ]
+}

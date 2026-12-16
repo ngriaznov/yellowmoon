@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run Adobe DNG Converter (macOS) over a folder of ARWs, once per option set. Test-time tool only (docs/38 s13, docs/14).
+#   convert.sh <arw-dir> <out-root> [extra option sets, each "name|options"]
+# Output: <out-root>/<set>/<stem>.dng and <out-root>/convert.log (one line per conversion).
+set -uo pipefail
+in="$1"; out="$2"; shift 2
+app="/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter"
+sets=(
+  "default|-c"
+  "uncompressed|-u"
+  "linear|-l"
+  "lossy|-c -lossy"
+  "embed|-c -e"
+  "oldcompat|-c -cr2.4 -dng1.1"
+)
+for extra in "$@"; do sets+=("$extra"); done
+mkdir -p "$out"
+log="$out/convert.log"; : > "$log"
+for spec in "${sets[@]}"; do
+  name="${spec%%|*}"; opts="${spec#*|}"
+  mkdir -p "$out/$name"
+  for f in "$in"/*.ARW; do
+    stem="$(basename "$f" .ARW)"
+    dng="$out/$name/$stem.dng"
+    start=$(date +%s)
+    # shellcheck disable=SC2086
+    "$app" $opts -d "$out/$name" "$f" >"$out/$name/$stem.stdout" 2>&1
+    rc=$?
+    # The converter may hand the work to a background process: wait for the file to appear and stop growing.
+    last=-1
+    for _ in $(seq 1 120); do
+      if [ -f "$dng" ]; then
+        size=$(stat -f %z "$dng" 2>/dev/null || echo 0)
+        if [ "$size" = "$last" ] && [ "$size" -gt 0 ]; then break; fi
+        last=$size
+      fi
+      sleep 2
+    done
+    if [ -f "$dng" ]; then st=ok; else st=missing; fi
+    echo "$name $stem rc=$rc $st size=$(stat -f %z "$dng" 2>/dev/null || echo 0) seconds=$(( $(date +%s) - start )) opts=[$opts]" | tee -a "$log"
+  done
+done
