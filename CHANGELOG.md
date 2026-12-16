@@ -9,6 +9,19 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.10-beta.3] - 2026-12-16
+
+A third pre-release (a beta) of 0.2.10 for testing. It fixes the preview that stopped with several heals in 0.2.10-beta.2. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is still 0.20.0: photos come out with the same pixels as in 0.2.10-beta.2.
+
+### Fixed
+
+- **The preview no longer stops with several heals close together.** With three heals near one another in an Object Removal node, drawing the node thumbnail could keep one core busy for minutes, and the photo's preview waited behind it. That work now takes a few hundredths of a second with the same result, and it stops as soon as the thumbnail is no longer needed.
+
+### Known limits
+
+- The preview still waits while a node thumbnail is being drawn. With this fix that wait is short.
+- The known limits of 0.2.10-beta.2 still apply (see its section below).
+
 ## [0.2.10-beta.2] - 2026-12-16
 
 A second pre-release (a beta) of 0.2.10 for testing. It fixes what was found with the **Object Removal** node in 0.2.10-beta.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is still 0.20.0: photos come out with the same pixels as in 0.2.10-beta.1.
