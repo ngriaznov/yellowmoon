@@ -1,100 +1,121 @@
 # 38 · DNG input
 
-Yellowmoon opens DNG raw files. A DNG from a Sony body goes through the pipeline exactly as its ARW would. A DNG from any other camera is a plain linear raw: its own colour matrices take it to the working space, and the rest of the pipeline is unchanged. Nothing new is measured and nothing new is shipped as colour data.
+Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG from a Sony body goes through the pipeline exactly as its ARW would. Any other DNG is a linear raw whose own colour matrices take it to the working space; the rest of the pipeline is unchanged. Nothing new is measured and nothing new is shipped as colour data.
 
-**Status: planned (DN-01, 2026-12-16). Not built. The owner decided the two routes on 2026-12-16 (§2); the one question the experiment raises about the second route is §19 Q1.** Branch of the plan: `dn-01-dng-plan`. The study behind it is not in the repository; its claims are checked in §20. The experiment is `research/dng-colour-routes-2026-12-16.md`.
+**Status: decided (owner, 2026-12-16; §19), not built.** The plan is in milestone DN of `docs/15-milestones.md`. Branch of the plan: `dn-01-dng-plan`. The experiment behind the colour route is `research/dng-colour-routes-2026-12-16.md`; the converter files study is `research/dng-converter-files-2026-12-16.md`. The study that started the plan is not in the repository; its claims are checked in §20.
 
 **In short.**
 
-- **Two routes.** A DNG that is identifiable as from a Sony body is decoded and rendered exactly as its ARW (§4). Every other DNG goes through the **matrix route** (§5): camera RGB to XYZ by the file's own matrices, then the published XYZ-to-AWG4 matrix, then the pipeline as it is.
-- **Colour for other makers is approximate and says so.** The photo is labelled as a stand-in is today (§5.8). The experiment (§16) measured the matrix route against the A7R IV stand-in on 37 non-Sony bodies: the matrix route is worse (median CIEDE2000 2.36, against 1.59). The spec carries both and recommends the stand-in for ordinary Bayer files (§19 Q1).
-- **Decoding is ours.** Our own TIFF walker and lossless-JPEG decoder, `flate2` for Deflate, `zune-jpeg` for lossy JPEG, `jxl-oxide` for JPEG XL (§7, §12). No GPL, LGPL or AGPL code, and the DNG SDK, LibRaw and rawler stay test oracles in CI.
-- **Strict about what it cannot read.** X-Trans, Quad Bayer, four-colour and every non-2 by 2 mosaic are refused with a sentence. The silent RGGB fallback in `cfa_pattern` becomes a refusal (§6).
+- **Two routes.** A DNG that is identifiable as from a Sony body (and is not our own export) is decoded and rendered exactly as its ARW (§4). **Every other DNG goes through the matrix route** (§5): camera colours to XYZ by the file's own matrices, then the published XYZ-to-AWG4 matrix, then the pipeline as it is. The owner chose this over the A7R IV stand-in, which measured better; the stand-in stays in §5.10 as a measured alternative and is not built.
+- **Any layout the DNG specification allows** (§6): 2 by 2 Bayer and its relabelled variants (RYYB), X-Trans, Quad Bayer and other block mosaics, four-colour mosaics (RGBE, CYGM, CMYG, RGBW), staggered layouts, LinearRaw with one to four planes, monochrome. Bayer keeps its adaptive ratio demosaic. Every other mosaic goes through one new generic demosaic of our own, a linear reconstruction whose filters are computed from the file's own matrices and a fitted prior (§6.4). The few cases we cannot render are listed in §6.6.
+- **Decoding is ours.** Our own TIFF walker and lossless-JPEG decoder, `flate2` for Deflate, `zune-jpeg` for lossy JPEG, `jxl-oxide` for JPEG XL, integer and floating-point samples, tiles, strips, planar and chunky (§7, §12). No GPL, LGPL or AGPL code; the DNG SDK, LibRaw and rawler stay test oracles in CI.
+- **The file's lens and sensor opcodes are applied** (§8): GainMap, FixVignetteRadial, WarpRectilinear, WarpFisheye and the rest, each at the stage where the DNG specification puts it, with one rule against correcting twice.
+- **Yellowmoon's own DNG export re-opens** as a plain linear DNG with no make: the matrix route, never the Sony route (§10).
 - **Nothing is saved, nothing is sent.** Originals stay read-only, no sidecar, no network (`AGENTS.md` rules 4, 5, 7).
-- **Not in this version:** extracting the original ARW that a converter can embed in its DNG (§4.4, §19 Q10), our own spectral profiles for other makers (V2 or phase 4, §17), Apple ProRAW's local tone mapping and semantic masks (ignored, §7.9), video DNG.
+- **Not in this plan:** extracting the original ARW that a converter can embed (§4.4), our own spectral profiles for other makers (V2, §17), Apple ProRAW's semantic masks (ignored, §7.9), an illuminant estimator for non-Sony files, a "convert to DNG first" line for ARW 6.0 bodies, and any change to the product sentence (§19, answers 6, 8, 10, 13).
 
 ## 1. What and why
 
-**The request (owner, 2026-12-16; "DMG" read as DNG).** Yellowmoon should open DNG files. Sony bodies keep their own treatment; other makers get a plain matrix route.
+**The request (owner, 2026-12-16; "DMG" read as DNG).** Yellowmoon should open DNG files. Sony bodies keep their own treatment; other makers get a plain matrix route. On 2026-12-16 the owner widened it: any DNG, every layout.
 
 **Why it matters.**
 
-- Many photographers keep DNGs: a converter's output, a Leica, Pentax, Ricoh, Hasselblad, DJI or Pixel file.
-- Adobe's converter may read Sony ARW 6.0 (A7 V, A7R VI) files that we cannot decode today (`docs/04`, "ARW 6.0 Compressed RAW 2 (gated)"). Whether it does, and whether it keeps the mosaic, is unconfirmed (§19 Q10; DN-H2 checks it).
-- `docs/00` lists "Non-Sony raw files" as out of scope. This spec, once approved, moves DNG input into scope; other raw formats stay out.
+- Many photographers keep DNGs: a converter's output, a Leica, Pentax, Ricoh, Hasselblad, DJI, Fujifilm or Pixel file.
+- `docs/00` listed "Non-Sony raw files" as out of scope. DNG input is now in scope; other raw formats (CR3, NEF, RAF and the rest) stay out.
 
-**What does not change.** The look of a Sony photo, the registry, the spectral profiles, the sensor map and the ARRI matrices. A DNG from a Sony body is the same bits in the pipeline as its ARW (§4.4).
+**What does not change.** The look of a Sony photo, the registry, the spectral profiles, the sensor map and the ARRI matrices. A DNG from a Sony body is the same bits in the pipeline as its ARW (§4.4). The product sentence, README, About and cask text stay as they are (§19, answer 6).
 
 ## 2. Decisions
 
-1. **Sony DNGs are Sony photos (owner, 2026-12-16).** A DNG identifiable as from a Sony body goes through the existing pipeline exactly as its ARW would. Registry bodies use their spectral profiles; other Sony bodies use the existing stand-in mechanism. It is identified from `Make` and `Model` and from the Sony maker note that Adobe's converter keeps in `DNGPrivateData` (`Adobe\0MakN`), which gives the model ID.
-2. **Any other DNG is a plain linear raw through a matrix route (owner, 2026-12-16).** Camera RGB to XYZ by the file's own matrices (`ColorMatrix1` and `ColorMatrix2` interpolated by the white balance's CCT as in chapter 6 of the DNG specification, with `CameraCalibration`, `AnalogBalance`, `AsShotNeutral` and `ForwardMatrix` where present), then the published XYZ-to-AWG4 matrix already in the repository, then the unchanged rest of the pipeline. No spectral emulation. The photo is labelled as stand-ins are today. Nothing new is shipped or measured.
-3. **Data rule (V1).** The route uses numbers that are in the file. We ship no table of other makers' matrices. A harness that compares routes reads published matrices from a path at run time and holds none (§16).
-4. **Refuse what we cannot read (2026-12-16, ours).** Mosaics that are not a 2 by 2 Bayer pattern are refused, not read as RGGB (§6).
-5. **Decoders are ours (2026-12-16, ours).** §7 and §12.
-6. **Our own export is not re-opened as a raw (2026-12-16, ours; Q2).** A DNG with `UniqueCameraModel = "Yellowmoon AWG4"` is refused with a sentence that says it is an export (§10).
-7. **Lens data from the file (2026-12-16, ours; Q3).** `GainMap`, `FixVignetteRadial` and `WarpRectilinear(2)` may become an optional lens source later; the first release ignores them and says so on the camera card (§8).
-8. **One list of supported extensions** in `ym-core`, used by the session, the CLI, the app's dialog and the webview (§11).
+1. **Sony DNGs are Sony photos (owner, 2026-12-16).** A DNG identifiable as from a Sony body goes through the existing pipeline exactly as its ARW would. Registry bodies use their spectral profiles; other Sony bodies use the existing stand-in mechanism. It is identified from `Make` and `Model` and from the Sony maker note that Adobe's converter keeps in `DNGPrivateData` (§4.1).
+2. **Any other DNG goes through the matrix route (owner, 2026-12-16, answer 1).** Camera colours to XYZ by the file's own matrices (`ColorMatrix1` and `ColorMatrix2` interpolated by the white's CCT as in chapter 6 of the DNG specification, with `CameraCalibration`, `AnalogBalance`, `AsShotNeutral`, `ForwardMatrix` and `ReductionMatrix` where present), then the published XYZ-to-AWG4 matrix already in the repository, then the unchanged rest of the pipeline. No spectral emulation. The photo is labelled as stand-ins are today. Nothing new is shipped or measured. The A7R IV stand-in is **not built**.
+3. **Data rule (V1).** The route uses numbers that are in the file. We ship no table of other makers' matrices. A harness that compares routes reads published matrices from a path at run time and holds none (§16). The converter files study records presence of tags, never matrix values.
+4. **Every layout the specification allows (owner, answer 4).** §6 lists what is read and how it is demosaiced; §6.6 lists what is refused and why.
+5. **Decoders and the generic demosaic are ours.** §7, §6.4 and §12. Papers may be read; no GPL or LGPL code is read, copied or ported.
+6. **Our own export re-opens as a linear DNG with no make (owner, answer 2).** §10.
+7. **The file's opcodes are applied, lens ones included (owner, answer 3).** §8.
+8. **Bradford** is the chromatic adaptation of the matrix route (owner, answer 11).
+9. **Auto exposure uses the constant** `CAMERA_GAIN_EV` (+1.11 EV); `BaselineExposure` is read only in the Before view (owner, answer 5).
+10. **No illuminant estimate for non-Sony files** (owner, answer 8): `AsShotNeutral` and the light presets only.
+11. **One list of supported extensions** in `ym-core`, used by the session, the CLI, the app's dialog and the webview (§11).
 
 ## 3. Detection
 
-A file is a DNG when its first IFD or any raw IFD has `DNGVersion` (0xC612). The check that returns `RawError::NotArw` for it (`crates/ym-raw/src/metadata.rs:398-400`) is replaced by a **kind** the probe returns: `Arw`, `Dng` or `ArqOrOther`. The error `NotArw` keeps its JSON `kind` string `not_arw` for files that are neither.
+A file is a DNG when its first IFD or any raw IFD has `DNGVersion` (0xC612). The check that returns `RawError::NotArw` for it (`crates/ym-raw/src/metadata.rs:398-400`) is replaced by a **kind** the probe returns: `Arw`, `Dng` or `Other`. The error `NotArw` keeps its JSON `kind` string `not_arw` for files that are neither.
 
 The probe reads, from the DNG:
 
-- `Make`, `Model`, `UniqueCameraModel` (tag 0xC614), `DNGVersion`, `DNGBackwardVersion`, `NewSubFileType`;
-- the raw IFD: the one with `NewSubFileType` 0 (full resolution, not a reduced or mask picture) and the largest area, and `PhotometricInterpretation` 32803 (CFA) or 34892 (LinearRaw);
-- `DNGPrivateData` (0xC634) for the Sony block (§4.1).
+- `Make`, `Model`, `UniqueCameraModel` (tag 0xC614), `DNGVersion`, `DNGBackwardVersion`, `ProfileName` (0xC6F8), `NewSubFileType`;
+- the raw IFD: of all IFDs reached through IFD0 and `SubIFDs`, the one with `NewSubFileType` 0 (full resolution, not a reduced picture, mask or depth map) and the largest area whose `PhotometricInterpretation` is 32803 (CFA), 34892 (LinearRaw) or, for a monochrome file, 1 (§6.5);
+- `DNGPrivateData` (0xC634) for the Sony block (§4.1);
+- the XMP packet (tag 700) for `ym:PipelineVersion`.
 
-**Sony or not.** A DNG is **a Sony photo** when (a) the maker note recovered from `Adobe\0MakN` is a Sony maker note, or (b) `Make` starts with "SONY" (case-insensitive, trimmed) and `Model` matches a registry body or a Sony model string. A file that satisfies neither is **other**. Hasselblad rebadges of Sony bodies (Lunar, Lusso, Stellar, HV) keep the rule they have today (`is_sony_family`, `metadata.rs:579`). `looks_like_sony` (`metadata.rs:435`) stays the ARW test; a DNG gets its own function so the ARW path cannot be loosened by accident.
+**Order of the checks.**
 
-**A file that is both.** If `Make` says Sony but the raw data are not CFA (a converter's "lossy" LinearRaw output), the file is a Sony photo for identity but takes the LinearRaw reader (§7.2) and the matrix route, because the registry's profile needs the mosaic the camera recorded (§4.3).
+1. **Our own export?** `UniqueCameraModel` is "Yellowmoon AWG4", or `ProfileName` is "Yellowmoon", or the XMP has `ym:PipelineVersion`. If so the file is **Own export**: `Make` and `Model` are ignored, as if absent, and the route is the matrix route (§10). Our export copies `Make` ("SONY") and `Model` into IFD0, so this test must come first.
+2. **A Sony photo?** The maker note recovered from `Adobe\0MakN` is a Sony maker note, or `Make` starts with "SONY" (case-insensitive, trimmed) and `Model` matches a registry body or a Sony model string. Hasselblad rebadges of Sony bodies (Lunar, Lusso, Stellar, HV) keep the rule they have today (`is_sony_family`, `metadata.rs:579`). `looks_like_sony` (`metadata.rs:435`) stays the ARW test; a DNG gets its own function so the ARW path cannot be loosened by accident.
+3. **Otherwise: other.**
+
+**A file that is both Sony and not mosaic.** If `Make` says Sony but the raw data are LinearRaw (a converter's "linear" or "lossy" output), the file is a Sony photo for identity, noise priors and the camera card but takes the LinearRaw reader (§7.2) and the matrix route, because the registry's profile needs the mosaic the camera recorded (§4.3).
 
 ## 4. The Sony route
 
 ### 4.1 The maker note in `DNGPrivateData`
 
-Adobe's converter writes a private block whose tag 0xC634 holds `Adobe\0` and sub-blocks. The one called `MakN` carries the maker note of the original file. Verified on a public Canon converter sample (2026-12-16): the bytes are `Adobe\0MakN`, a 4-byte big-endian length (68,546 there), a byte-order mark (`II`), then the maker note's data, whose offsets are relative to the block and not to the file. For Sony the layout is **inferred, not confirmed** (no Sony converter file was available to the study); DN-H2 provides them. The reader:
+Adobe's converter writes a private block in tag 0xC634 that holds `Adobe\0` followed by sub-blocks of a 4-character name, a 4-byte big-endian length and the data. The sub-block `MakN` carries the maker note of the original file: **a byte-order mark (`II` or `MM`), a 4-byte original offset, then the maker note**. The offsets inside the maker note are those of the original file, so a reader rebases them by subtracting the original offset (the position the note had in the ARW). The block called `SR2 ` carries the Sony SR2 private data of older bodies in the same way.
 
-1. finds `Adobe\0` and walks the sub-blocks (4-character name, 4-byte big-endian length, data), refusing a length beyond the block;
-2. takes `MakN`, reads the byte-order mark and the first 4 bytes of its length, and treats the rest as a TIFF-like maker-note directory with offsets rebased to the block;
-3. reads tag 0xB001 (the Sony model ID, an inline SHORT) and ISO (0x9204-family tags are in the Exif IFD, not here), and nothing else from it in the first release.
+**What the converter files show** (workflow `dng-convert.yml`, run IDs and per-file numbers in `research/dng-converter-files-2026-12-16.md`; results only, no matrix values): FINDINGS-PLACEHOLDER-4-1
 
-Everything that fails to parse is a **miss**, not an error: the file falls back to the model string. A miss is logged at debug level only (no output of the kind that would change a byte).
+The reader:
+
+1. finds `Adobe\0` and walks the sub-blocks, refusing a length beyond the block;
+2. takes `MakN`, reads the byte-order mark and the original offset, and treats the rest as a Sony maker-note directory with offsets rebased;
+3. reads what the ARW path reads from the maker note (`crates/ym-raw/src/makernote.rs`): tag 0xB001 (the Sony model ID, an inline SHORT), the enciphered ISO tables 0x9416 and 0x9405 and the focus location 0x2027 and 0x204A, with the same decipher.
+
+Everything that fails to parse is a **miss**, not an error: the file falls back to the model string. A miss is logged at debug level only (nothing that would change a byte).
 
 ### 4.2 Which Sony tables survive
 
-The ARW path reads black and white levels, white balance, lens tables and the tone curve from Sony tags in the raw IFD and the SR2 private data. A converter file has the DNG equivalents (`BlackLevel`, `WhiteLevel`, `AsShotNeutral`) and may carry the Sony tables in `MakN` and, for older bodies, an `SR2 ` block. The rule is **DNG tags first for levels and white balance** (they are what the converter's data are consistent with), **Sony tables from `MakN` or `SR2 ` for lens data when they parse and are complete**, else the file has no lens data from us (§8).
+The ARW path reads black and white levels, white balance, lens tables and the tone curve from Sony tags in the raw IFD and the SR2 private data. A converter file has the DNG equivalents (`BlackLevel`, `WhiteLevel`, `AsShotNeutral`) and may carry the Sony tables in `MakN` and `SR2 `. The rule is **DNG tags first for levels and white balance** (they are what the converter's data are consistent with); **lens data from the file's opcodes when it has any (§8.3), else from the Sony tables when they parse and are complete**, else none.
+
+FINDINGS-PLACEHOLDER-4-2
 
 ### 4.3 Which files take the registry path
 
-Only a CFA DNG whose mosaic the camera recorded: compression 1 (uncompressed), 7 (lossless JPEG) or, for completeness, 8 (Deflate). A LinearRaw (demosaiced) DNG from a Sony body goes through the matrix route with the body's identity kept for noise priors and the camera card, and the camera card says that the photo was demosaiced by the converter.
+Only a CFA DNG whose mosaic the camera recorded: compression 1 (uncompressed), 7 (lossless JPEG) or 8 (Deflate). A LinearRaw (demosaiced) DNG from a Sony body goes through the matrix route with the body's identity kept for noise priors and the camera card, and the camera card says that the photo was demosaiced by the converter.
 
 ### 4.4 The equivalence rule
 
-For a converter DNG made from an ARW and opened as a Sony photo, the decoded **raw samples after levels and crop** are the ARW's samples, and the render is the ARW's render within a tolerance the owner sets (§15). The tolerance is needed because the converter may rescale levels, crop to its `DefaultCrop` and write its own `AsShotNeutral`; every one of those is read from the DNG tags and is a difference in the *input*, not in our processing. Where the converter embeds the original ARW (`OriginalRawFileData`, tag 50828, chapter 3 of the specification: zlib blocks of 64 KB), the first release does **not** extract it (Q10).
+For a converter DNG made from an ARW and opened as a Sony photo, the decoded **raw samples after levels and crop** are the ARW's samples, and the render is the ARW's render within the tolerance of gate G2 (§15). The tolerance is needed because the converter may rescale levels, crop to its `DefaultCrop` and write its own `AsShotNeutral`; every one of those is read from the DNG tags and is a difference in the *input*, not in our processing. Where the converter embeds the original ARW (`OriginalRawFileData`, tag 50828: zlib blocks of 64 KB), the first release does **not** extract it.
 
 ### 4.5 Registry and stand-ins
 
 A registry body (`ym-profiles` `body_by_model_id`, `registry.rs:666`, or `body_by_model_string`, `registry.rs:673`) renders with its profile and white scale, as it does for its ARW. A Sony body without an entry uses the A7R IV profile and a white scale of `[1, 1, 1]`, as it does for its ARW (`docs/03`). No new registry rows.
 
+### 4.6 ARW 6.0 bodies
+
+An ARW 6.0 file (A7 V, A7R VI) is still not readable as an ARW (`docs/04`). Whether the converter turns it into a readable DNG is in the study note. The product adds no line about it (owner, answer 10): a person who converts it opens the DNG like any other, as a Sony photo.
+
 ## 5. The matrix route
 
-A DNG that is not from a Sony body is a **linear camera RGB image with a colour description in the file**. The route converts that description to the working space and skips the sensor map (C2) and the ARRI CCT matrices (C5), which belong to the cinema sensor emulation and need spectral data we do not have for it.
+A DNG that is not from a Sony body is a **linear camera image with a colour description in the file**. The route converts that description to the working space and skips the sensor map (C2) and the ARRI CCT matrices (C5), which belong to the cinema sensor emulation and need spectral data we do not have for it.
 
 ### 5.1 What the file gives
 
+Let `N` be the number of colour planes (`CFAPlaneColor` count or `SamplesPerPixel`): 3 for most files, 4 for four-colour mosaics, 1 for monochrome.
+
 | Tag | Role |
 |---|---|
-| `ColorMatrix1`, `ColorMatrix2` (0xC621, 0xC622), `CalibrationIlluminant1/2` (0xC65A, 0xC65B) | XYZ to camera RGB at two illuminants (the colour matrices go from XYZ in D50-relative terms, as the specification defines) |
-| `CameraCalibration1/2` (0xC623, 0xC624) | per-unit correction, interpolated like the colour matrix |
-| `AnalogBalance` (0xC627) | diagonal, gain applied in the camera before the matrices |
-| `AsShotNeutral` (0xC628) | the camera RGB of the white the photographer's white balance chose; or `AsShotWhiteXY` (0xC629) |
-| `ForwardMatrix1/2` (0xC714, 0xC715) | camera RGB (white-balanced) to XYZ D50, preferred when present |
-| `BaselineExposure` (0xC62A), `BaselineExposureOffset` | informational (§5.7) |
+| `ColorMatrix1`, `ColorMatrix2` (0xC621, 0xC622), `CalibrationIlluminant1/2` (0xC65A, 0xC65B) | XYZ to camera at two illuminants (`N` by 3; the specification defines the XYZ side in D50-relative terms) |
+| `CameraCalibration1/2` (0xC623, 0xC624) | per-unit correction (`N` by `N`), interpolated like the colour matrix |
+| `AnalogBalance` (0xC627) | diagonal (`N` values), gain applied in the camera before the matrices |
+| `AsShotNeutral` (0xC628) | the camera colours (`N` values) of the white the photographer's white balance chose; or `AsShotWhiteXY` (0xC629) |
+| `ForwardMatrix1/2` (0xC714, 0xC715) | white-balanced camera colours to XYZ D50 (3 by `N`), preferred when present |
+| `ReductionMatrix1/2` (0xC625, 0xC626) | 3 by `N`, for `N` above 3 only (§5.11) |
+| `BaselineExposure` (0xC62A), `BaselineExposureOffset` | read for the Before view only (§5.7) |
 | `ProfileHueSatMapData`, `ProfileLookTable`, `ProfileToneCurve`, `ProfileGainTableMap` | Adobe's rendering recipe; **ignored** (§5.9) |
 
-A file with neither `ColorMatrix1` nor `ForwardMatrix1` is refused: "This DNG has no colour information. Yellowmoon can't place its colours."
+A colour DNG with neither `ColorMatrix1` nor `ForwardMatrix1` is refused: "This DNG has no colour information. Yellowmoon can't place its colours." A monochrome DNG needs none (§6.5).
 
 ### 5.2 The calibration illuminants and the interpolation
 
@@ -105,19 +126,20 @@ a(T)  = (1/T - 1/T2) / (1/T1 - 1/T2)            clamped to [0, 1]
 CM(T) = a(T) CM1 + (1 - a(T)) CM2
 CC(T) = a(T) CC1 + (1 - a(T)) CC2               (identity when absent)
 FM(T) = a(T) FM1 + (1 - a(T)) FM2               (when present)
+RM(T) = a(T) RM1 + (1 - a(T)) RM2               (when present)
 ```
 
 The interpolation is linear in inverse temperature, which is what chapter 6 of the specification says; outside `[T1, T2]` it holds the nearest matrix. A file with one illuminant uses that matrix at every temperature.
 
 ### 5.3 The CCT of the white, by iteration
 
-The specification's rule, implemented as it is. Given a camera neutral `n` (the white, in camera RGB, `AsShotNeutral` or the one our white balance produces, §5.4) and `AB = diag(AnalogBalance)`:
+The specification's rule, implemented as it is. Given a camera neutral `n` (the white, `N` values: `AsShotNeutral` or the one our white balance produces, §5.4) and `AB = diag(AnalogBalance)`:
 
 ```
 T0 = 5000 K                                       (any start; the result must not depend on it)
 repeat up to 20 times:
-    XYZtoCamera = AB · CC(T) · CM(T)
-    XYZ  = inverse(XYZtoCamera) · n
+    XYZtoCamera = AB · CC(T) · CM(T)               (N x 3)
+    XYZ  = C2X(T) · n                              C2X as in section 5.11 (the inverse for N = 3)
     (x, y) = chromaticity of XYZ
     T'  = CCT(x, y)                               (Robertson's method; our own implementation)
     stop when |T' - T| < 1 K;  T = T'
@@ -132,13 +154,13 @@ The pipeline balances the mosaic with `g0 = 1 / w_scene_initial` (`docs/02` C1) 
 
 ```
 n_file  = AsShotNeutral                           (a neutral, so a gain is 1/n_file)
-w_scene = n_file / n_file[G]                      (green = 1)
+w_scene = n_file / n_file[G]                      (G = plane 1 for N = 3, the plane the Bayer path treats as green; else the plane with the largest n)
 g0      = 1 / w_scene
 ```
 
 If only `AsShotWhiteXY` is given, `n_file = XYZtoCamera(T) · XYZ(xy)` at the iterated temperature (one pass). If neither is given, the file is read as D50 (`n_file` from `XYZtoCamera(5003 K) · XYZ_D50`) and the camera card says "No white balance in this file."
 
-Auto, Pick white, the light presets and the Kelvin and tint sliders all produce a **camera neutral** in the end (that is how they work today for the profile's locus, `docs/02` C1). In the matrix route they produce it the same way and the matrix route turns it into a temperature and a tint through §5.3. The *scale of the locus* section of `docs/02` does not apply: there is no locus; the readout is the CCT of §5.3. The light presets (daylight, shade, tungsten and so on) are written in Kelvin, so a preset converts a temperature to a neutral by the inverse of §5.3: `n = XYZtoCamera(T) · XYZ(T on the locus)`. The illuminant estimator (`docs/02`, "Illuminant estimate") is trained per profile and **is not used**; Auto white balance for a matrix-route file starts from `AsShotNeutral`. The first release has no estimator for these files: Auto is the as-shot white, and Pick white and the sliders work as for any photo (Q8).
+Auto, Pick white, the light presets and the Kelvin and tint sliders all produce a **camera neutral** in the end (that is how they work today for the profile's locus, `docs/02` C1). In the matrix route they produce it the same way and the matrix route turns it into a temperature and a tint through §5.3. The *scale of the locus* section of `docs/02` does not apply: there is no locus; the readout is the CCT of §5.3. The light presets are written in Kelvin, so a preset converts a temperature to a neutral by the inverse of §5.3: `n = XYZtoCamera(T) · XYZ(T on the locus)`. The illuminant estimator (`docs/02`, "Illuminant estimate") is trained per profile and **is not used**; there is no estimator for these files (owner, answer 8). Auto white balance for a matrix-route file is the as-shot white; Pick white and the sliders work as for any photo.
 
 ### 5.5 The matrix
 
@@ -146,17 +168,17 @@ For a neutral `n` and the temperature `T` of §5.3:
 
 ```
 without ForwardMatrix:
-    C2X_scene = inverse(AB · CC(T) · CM(T))                    camera RGB to XYZ of the scene
+    C2X_scene = C2X(T)                                          camera (N) to XYZ of the scene (section 5.11)
     A         = CAT(white(x, y) -> D65)                        Bradford (3 x 3)
-    M_route   = M_XYZ→AWG4 · A · C2X_scene
+    M_route   = M_XYZ→AWG4 · A · C2X_scene                     (3 x N)
 with ForwardMatrix:
     D         = inverse(diag(inverse(AB · CC(T)) · n))
-    C2X_D50   = FM(T) · D · inverse(AB · CC(T))
+    C2X_D50   = FM(T) · D · inverse(AB · CC(T))                (3 x N)
     A         = CAT(D50 -> D65)                                Bradford
     M_route   = M_XYZ→AWG4 · A · C2X_D50
 ```
 
-`M_XYZ→AWG4` is the inverse of the AWG4 to XYZ matrix of `docs/02` ("Gamuts"; computed from the primaries in `f64`; the white is D65, `x = 0.3127`, `y = 0.3290`). With the balanced mosaic (`g0 · raw`) the neutral `n` maps to `(1, 1, 1)`; `M_route` must therefore send `(1, 1, 1)` to the white of the AWG4 (D65), which the construction guarantees up to the CAT's rounding; the route **scales each row of `M_route` so that `(1, 1, 1)` maps to AWG4 `(1, 1, 1)` exactly**, the same white-preserving rule the sensor map follows (`docs/02` C2). The chromatic adaptation is Bradford (the specification recommends it); the experiment used CAT02 and measured a 0.12 median difference (§16).
+`M_XYZ→AWG4` is the inverse of the AWG4 to XYZ matrix of `docs/02` ("Gamuts"; computed from the primaries in `f64`; the white is D65, `x = 0.3127`, `y = 0.3290`). With the balanced mosaic (`g0 · raw`) the neutral `n` maps to `(1, …, 1)`; `M_route` must therefore send `(1, …, 1)` to the white of the AWG4 (D65), which the construction guarantees up to the CAT's rounding; the route **scales each row of `M_route` so that `(1, …, 1)` maps to AWG4 `(1, 1, 1)` exactly**, the same white-preserving rule the sensor map follows (`docs/02` C2). The chromatic adaptation is **Bradford** (the specification recommends it; owner, answer 11); the experiment used CAT02 and measured a 0.12 median difference (§16).
 
 ### 5.6 Where it enters the pipeline
 
@@ -169,18 +191,15 @@ with ForwardMatrix:
 | C5 to C6 | AWG4 | `M_route` (§5.5), then AWG4 |
 | exposure and everything after | as is | as is |
 
-The route replaces one block, C2 to C5, by one `3 × 3`. The matrix is applied per frame as a uniform: the device kernel has a flag (as `NODE_REMOVAL` is a flag) that swaps the sensor-map and ARRI-matrix evaluation for one matrix multiply. The CPU reference is `ym_color::dng_matrix`, with a parity test against the kernel (`f64` on the CPU, `f32` on the device, the bound stated in the test).
+The route replaces one block, C2 to C5, by one `3 × N` matrix. The matrix is applied per frame as a uniform: the device kernel has a flag (as `NODE_REMOVAL` is a flag) that swaps the sensor-map and ARRI-matrix evaluation for one matrix multiply (a fourth column is zero for `N = 3`). The CPU reference is `ym_color::dng_matrix`, with a parity test against the kernel (`f64` on the CPU, `f32` on the device, the bound stated in the test).
 
 ### 5.7 Exposure and `BaselineExposure`
 
-Auto exposure's constant `CAMERA_GAIN_EV = +1.11` was measured from Sony JPEG engines on nine Sony bodies (`docs/02`, "Auto exposure"). It is **not measured for any other maker**. For a matrix-route file the estimate is the same and is labelled so. `BaselineExposure` is the file's own statement of how far to lift the raw for a pleasant default (in stops; often +0.3 to +1.0 in converter files). Two rules, both owner choices (Q5):
-
-- **Recommended:** keep the constant. It keeps one number for every photo and `BaselineExposure` is a renderer-specific hint. The *Before* view (§5.8) uses `BaselineExposure` instead of the constant, so it shows "the file's own" default.
-- Alternative: `EV_auto = clamp(BaselineExposure + k, −3, +3)` with `k` fitted; needs a corpus and a gate, and the constant would no longer be one number.
+Auto exposure's constant `CAMERA_GAIN_EV = +1.11` was measured from Sony JPEG engines on nine Sony bodies (`docs/02`, "Auto exposure"). It is **not measured for any other maker**. **Decided (owner, answer 5, option A): a matrix-route file uses the same constant, labelled so.** `BaselineExposure` is the file's own statement of how far to lift the raw for a pleasant default (in stops; often +0.3 to +1.0 in converter files). It is read only for the *Before* view (§5.8). It never moves Auto.
 
 ### 5.8 Labelling and the Before view
 
-The camera card says, for a matrix-route photo: "{Make} {Model}. Colours come from the matrices in the file." (the wording of a stand-in today is in `docs/11`; the same pattern, different words). The Kelvin readout works as for other bodies. **No claim of emulation accuracy** is made.
+The camera card says, for a matrix-route photo: "{Make} {Model}. Colours come from the matrices in the file." (the wording of a stand-in today is in `docs/11`; the same pattern, different words). The Kelvin readout works as for other bodies. **No claim of emulation accuracy** is made. A file with no `Make` shows the model alone, or "DNG" when it has neither.
 
 The Before view (`docs/02`, "The Before view") is "the photo as the camera would render it by default". For the matrix route it is the file's matrix to linear Rec.709, `BaselineExposure` in place of `CAMERA_GAIN_EV`, and the same per-channel tone curve (Sony's JPEG engine, labelled in the card: "Before shows a generic camera rendering"). Its `CM` is the interpolated `CM(T)` at the as-shot temperature, and the as-shot gains are `AsShotNeutral`'s.
 
@@ -188,70 +207,147 @@ The Before view (`docs/02`, "The Before view") is "the photo as the camera would
 
 `ProfileHueSatMapData`, `ProfileLookTable`, `ProfileToneCurve`, `ProfileGainTableMap(2)` and `ProfileEmbedPolicy` are Adobe's rendering recipe for the file. Yellowmoon renders its own tone and colour, so they are ignored. The camera card does not mention them. Deliberately: the file's `DefaultBlackRender` and `ProfileLookTableEncoding` are never read.
 
-### 5.10 The stand-in alternative (route A of the experiment)
+### 5.10 The stand-in alternative (route A of the experiment): measured, not built
 
-Q1 asks whether CFA files of ordinary Bayer bodies should take the A7R IV stand-in instead of §5.5. It would work as `docs/03` "White scale of stand-in bodies" does, with the scale derived from the file's D65 matrix (reference (b)):
+**The owner's decision (2026-12-16, answer 1): the matrix route for every DNG not routed to a Sony profile; the A7R IV stand-in is not built.** It stays here with its numbers so the choice can be revisited.
+
+The stand-in would work as `docs/03` "White scale of stand-in bodies" does, with the scale derived from the file's D65 matrix (reference (b)):
 
 ```
 w_body_d65 = inverse(AB · CC2 · CM2) · (1, 1, 1)^T   up to scale, G = 1     (the body's raw white under D65)
 white_scale = w_profile_d65 / w_body_d65                                      (the profile's D65 locus point)
 ```
 
-and every place `white_scale` acts (the table in `docs/03`) stays as it is. The CCT and the matrix interpolation of §5.2 and §5.3 are still needed (for the Kelvin readout and for the matrix route on other files), so the two routes share the code. The experiment (§16) shows the scale itself barely matters (it moves the Kelvin read a median 8 mired); what matters is that the map and the ARRI matrix are the cinema-emulation's.
+and every place `white_scale` acts (the table in `docs/03`) would stay as it is. The experiment (§16) measured both routes against the cinema sensor's own rendering on 37 non-Sony bodies with published curves: the stand-in with a white scale had a median CIEDE2000 of 1.59 (p95 4.35); the matrix route 2.36 (p95 5.35); the stand-in beat the matrix route on 31 of 37 bodies. The scale itself barely matters (it moves the Kelvin read a median 8 mired); what matters is that the map and the ARRI matrix are the cinema emulation's. The owner chose the matrix route knowing these numbers; it needs no sensor data, works for every layout and every number of colours, and says plainly what it is.
 
-## 6. Refusals
+### 5.11 More than three colours
 
-A file is refused, with a sentence and no partial render, when:
+For `N = 4` (§6.3) the specification's 3 by `N` and `N` by 3 shapes apply. `XYZtoCamera = AB · CC(T) · CM(T)` is `N` by 3. The camera-to-XYZ matrix is:
+
+```
+with ReductionMatrix RM (3 x N):   C2X = inverse(RM · XYZtoCamera) · RM        (3 x N)
+without:                           C2X = pseudo-inverse(XYZtoCamera)
+                                       = inverse(XYZtoCameraᵀ · XYZtoCamera) · XYZtoCameraᵀ
+```
+
+The 3 by 3 inverses are done in `f64` by one fixed elimination order, so the result is the same on every machine. For `N = 3` both give the plain inverse. With `ForwardMatrix` (3 by `N`) the forward form of §5.5 is used and no inverse of a non-square matrix is needed. This is the specification's description read for our own implementation; gate G14 checks it against the DNG SDK's rendering of a synthetic four-plane file. A **monochrome** file (`N = 1`) has no matrices: its one plane is camera RGB `(v, v, v)` and `M_route` is the identity.
+
+## 6. Layouts and demosaic
+
+### 6.1 What the DNG specification allows
+
+A raw IFD is either **CFA** (`PhotometricInterpretation` 32803: one sample per pixel, a repeating mosaic of colour filters) or **LinearRaw** (34892: `SamplesPerPixel` colour samples per pixel, already full resolution). The CFA is described by `CFARepeatPatternDim` (rows, columns of the repeat), `CFAPattern` (an index into `CFAPlaneColor` for each pixel of the repeat), `CFAPlaneColor` (0 red, 1 green, 2 blue, 3 cyan, 4 magenta, 5 yellow, 6 white; default 0, 1, 2) and `CFALayout` (1 rectangular; 2 to 9 staggered, where alternate rows or columns are shifted by half a pixel). A DNG has at most four colour planes.
+
+### 6.2 The layout table
+
+Every layout the specification allows has a row. "Path" is the decode and demosaic it takes.
+
+| Layout | Example sources | Path |
+|---|---|---|
+| 2 by 2 mosaic, 3 planes, one plane twice (RGGB, GRBG, GBRG, BGGR, and RYYB, RGGB with other plane codes) | nearly every camera, phones; RYYB: some Huawei phones | **Bayer path** (adaptive ratio demosaic), the doubled plane in the green role. The pattern is read from `CFAPattern` and `CFAPlaneColor`, not assumed |
+| 2 by 2 mosaic, 4 planes (RGBE, CYGM, CMYG, RGBW) | Sony DSC-F828, older Canon and Nikon compacts, some phones | **Generic demosaic** (§6.4), `N = 4`, matrix route §5.11 |
+| Block mosaic: each colour in an `m` by `m` block over a Bayer arrangement (Quad Bayer `m = 2`, Nona `m = 3`, Hexadeca `m = 4`) | phone main cameras, some Sony compacts | **Binned** by default: each block averaged into one Bayer photosite, a Bayer image of `1/m` the size per side, then the Bayer path (§6.4). A full-resolution option runs the generic demosaic. Detected from the pattern, not from the make |
+| Any other repeat up to 16 by 16, 3 planes (X-Trans 6 by 6, and unnamed patterns) | Fujifilm X and GFX series | **Generic demosaic** (§6.4) |
+| Staggered `CFALayout` 2 to 9 | Fujifilm Super CCD | decoded as a rectangular array with its phases, **generic demosaic**, then a half-pixel shift of the shifted rows or columns in the final resample (§6.4) |
+| LinearRaw, 3 planes | converter "linear" and "lossy" output, Apple ProRAW, HDR merges, our own export | no demosaic; `Layout::Ycbcr` entry (§7.2) |
+| LinearRaw, 4 planes | four-colour cameras after a converter | no demosaic; matrix route with `N = 4` |
+| LinearRaw or CFA with one plane | Leica Monochrom and the like | grey path (§6.5) |
+| Multiple raw IFDs | bracketed or dual-pixel DNGs | the full-resolution IFD of largest area (§3); the others are ignored |
+
+The repeat ceiling of 16 by 16 is a budget, not a limit of the format; nothing real exceeds 8 by 8. A larger repeat is refused (§6.6).
+
+### 6.3 The CFA type
+
+The ARW path has a four-entry pattern (`CfaPattern([CfaColor; 4])`, `crates/ym-raw/src/layout.rs:149`, and the 4-phase `Cfa` of `ym-gpu`). The DNG path adds `CfaLayout { rows, cols, plane_of: [u8; rows·cols], planes: N, plane_colors: [PlaneColor; N], stagger }`. The 2 by 2 three-plane case converts to the existing type, so the ARW path and its golden hashes do not change. Everything that indexed a photosite by `2·(y&1) + (x&1)` (levels in R1, the clip mask, the noise estimator, tiling) takes the phase `(y mod rows)·cols + (x mod cols)` instead; for 2 by 2 that is the same number.
+
+### 6.4 The demosaic for everything that is not Bayer
+
+**What we have.** The R6 demosaic of today is the adaptive ratio demosaic (`docs/algorithms/01`): a hand-written classical algorithm built on the Bayer checkerboard of greens. It is **not learned**. It cannot be extended to X-Trans, four-colour or block mosaics. The neural `jdd` network (`docs/07`) has a runtime, training code and parity tests but **no trained weights**, for Bayer or anything else; its input packing is 2 by 2 and its ground truth for Bayer is the CC BY 4.0 PixelShift200 set.
+
+**What the literature publishes** (read for ideas; our code is our own):
+
+- *Generic linear reconstruction.* Brainard (1994, Bayesian reconstruction from trichromatic samples) and Taubman (ICIP 2000, "Generalized Wiener reconstruction of images from colour sensor data using a scale invariant prior") derive reconstruction filters from a covariance prior for **any** periodic CFA. Alleysson, Süsstrunk and Hérault (IEEE Trans. Image Processing 2005) and Dubois (IEEE Signal Processing Letters 2005) explain the same filters in the frequency domain (luminance at baseband, chrominance modulated by the pattern) and give adaptive extensions. Hirakawa and Wolfe (2008) analyse the same model for CFA design.
+- *Variational, any CFA.* Condat, "A generic variational approach for demosaicking from an arbitrary color filter array" (ICIP 2009): smoothness prior, consistent with the measurements, any layout including RGBW and X-Trans.
+- *X-Trans.* Rafinazari and Dubois, "Demosaicking algorithm for the Fujifilm X-Trans color filter array" (ICIP 2014): the frequency-domain model for the 6 by 6 pattern, with non-adaptive and adaptive schemes. Kokkinos and Lefkimmiatis (2018, "Iterative joint image demosaicking and denoising using a residual denoising network") show a learned approach on X-Trans.
+- *Quad Bayer.* The published work is learned: Zeng et al. (2023, "Inheriting Bayer's legacy: joint remosaicing and denoising for Quad Bayer image sensor"), Zheng et al. (AAAI 2024, dual encoder network) and the MIPI 2022 remosaic challenge report. The trained weights and datasets of these have their own licences and are not used.
+- Markesteijn's X-Trans method lives only in GPL programs (dcraw, RawTherapee, darktable) and is **not read**.
+
+**Our proposal: method G, a generalised linear (Wiener) demosaic with a fitted prior.** For a periodic CFA with phase `φ(x, y)` the mosaic is `m(x) = Σ_p s_p(x) u_p(x)` for sampling masks `s_p` and full planes `u_p`. Method G reconstructs `û_p(x) = Σ_k w[p, φ(x), k] · m(x + k)` over a window of at most 13 by 13, with one filter per output plane and per phase. The filters are the least-squares solution for a prior, **computed at file open from the file's own colour matrices**:
+
+- The planes are linear in XYZ, `u = XYZtoCamera · v`. Model `v` in a luminance and two chrominance directions with covariance `Σ_v = diag(σ_L² ρ_L(d), σ_C² ρ_C(d), σ_C² ρ_C(d))`, where `ρ_L` and `ρ_C` are spatial autocorrelations (luminance decorrelates over a longer distance than chrominance). The covariance between two photosites of planes `p` and `q` follows from `XYZtoCamera`.
+- Per phase, the normal equations are a symmetric positive-definite system of at most 169 unknowns; each is solved by Cholesky in `f64` in one fixed order. The cost is milliseconds per file; the tables are tiny; nothing is stored.
+- The few prior parameters (`σ_C / σ_L`, the two correlation lengths, a noise ridge) are **fitted once, offline**, on public full-colour images: PixelShift200 (CC BY 4.0, as `docs/07`) and the Kodak and McMaster sets that `tools/fetch/demosaic-sets.sh` already pins (evaluation use only, as there). The committed result is a handful of numbers. No dataset, no weights and no pictures are committed (`AGENTS.md`).
+- Because the filters are linear and indexed by phase, the device kernel is one convolution with a phase-indexed table (a storage buffer of `phases × planes × taps` floats), and the CPU reference is the same sum in the same tap order. Tiles start on multiples of the repeat so the phase is the frame's (§6.3); the halo is the window radius.
+
+Quality is the open question, so it is measured before it is shipped (G13, §15). A linear method is expected to trail an adaptive one on edges: on Bayer it should be a few dB below the adaptive ratio demosaic, and the gate reports exactly that. For X-Trans and four-colour mosaics there is no alternative of ours to compare with, so the gate compares with bilinear interpolation and requires a clear margin. If the margin is missing, the next step is an adaptive version (three filter tables, for horizontal, vertical and flat regions, chosen per pixel by the gradient ratio, as in Dubois 2005) before any learned model.
+
+**Can the network be trained for these patterns with public data?** Yes in principle, and not in this plan. `jdd` is a U-Net on a packed input; for a repeat `P` the packing becomes `P²` planes at `1/P` resolution and the output a pixel shuffle by `P` (36 channels in for X-Trans). Ground truth would be the PixelShift200 images mosaicked to the pattern by us, with the noise synthesis of `docs/07`; for four-colour mosaics the fourth plane is a fixed linear mix of R, G, B. Each pattern is one training run of hours on a CUDA GPU and needs the owner's GPU time (M2-H4); even the Bayer weights do not exist yet. It is a later, optional step that would sit behind the classical path (`decode.neural_demosaic`).
+
+**Block mosaics (Quad Bayer and larger).** Default: bin each `m` by `m` same-colour block to one photosite (the mean, in the sample domain after levels), giving a Bayer mosaic. This is exact, deterministic, needs no demosaic of ours, lowers noise by `m` and cuts a 200-megapixel file to 12.5 megapixels. The output has `1/m²` of the sensor's pixels and the camera card says so ("Quad Bayer: binned to 12 MP"). A develop setting `raw.block_cfa` (`"bin"` default, `"full"`) and `ym render --cfa-full` run method G at full resolution instead; the app has no control for it in the first release.
+
+**Staggered layouts.** Decoded as the stored rectangular array with its phase table; method G runs on that grid; the shifted rows or columns are then moved by half a pixel in the final resample (the R9 resample already is a bicubic one). `DefaultScale` (non-square pixels) is applied in the same resample.
+
+**What the other stages do for non-Bayer mosaics.** R1 uses per-phase levels (§7.5). R5 (opposed-channel highlight recovery) and R5b (lateral CA on the mosaic) are written for the 2 by 2 superpixel and **do not run** for other mosaics in the first release: clipped photosites stay at their clip value (the `decode.highlight_recovery` switch has no effect on them, and the CA of an opcode runs in R9, §8). R6's denoise, R7 to R9 and everything after work on demosaiced planes and are unchanged. The noise estimator reads planes through the phase table; for a non-Bayer file it fits on `P` by `P` block means per plane.
+
+**New work, in tasks.** The CPU reference `ym_gpu::cpu::cfa_demosaic` and its `Placement` handling; the WGSL kernel `shaders/cfa_demosaic.wgsl`; a parity test with a stated bound (CPU `f64` accumulation against device `f32`, proposed 2e-5 absolute on a unit-range tile) and a tile-equals-frame test; golden entries for X-Trans and a four-colour synthetic file; the prior fit script in `training/` (Python is allowed for fitting; the fit's output is constants in Rust); the evaluation harness for G13. DN-09 in `docs/15`.
+
+### 6.5 Monochrome
+
+A file with one plane (a CFA with `CFAPlaneColor` of one entry, or LinearRaw with `SamplesPerPixel` 1) has no colour description to place. It is rendered as a grey image: the plane is camera `(v, v, v)`, `M_route` is the identity, white balance is neutral and the colour sliders have no visible effect. The camera card says "Black and white raw. Colour controls do not apply." A single plane is not a mosaic, so no demosaic runs.
+
+### 6.6 What is refused
+
+Only what cannot be rendered. Each refusal has a test and the sentence below (gate G7).
 
 | Case | How it is found | Sentence |
 |---|---|---|
-| X-Trans (6 by 6) | `CFARepeatPatternDim` is 6 by 6, or a Fujifilm make with a mosaic that is not 2 by 2 | "This photo uses a colour filter Yellowmoon can't read (Fujifilm X-Trans). Open it as a Fujifilm raw in another program, or export a TIFF from there." |
-| Quad Bayer or other non-2 by 2 | `CFARepeatPatternDim` is not 2 by 2 | "This photo uses a colour filter pattern Yellowmoon can't read." |
-| Four colours (RGBE, CMYG, RGBW) | `CFAPlaneColor` has other than the three planes 0, 1, 2 | the same sentence as Quad Bayer |
-| `PhotometricInterpretation` neither 32803 nor 34892 | the raw IFD | "This DNG holds a picture that is not a raw. Yellowmoon needs a raw file." |
-| No colour information | §5.1 | as in §5.1 |
-| Our own export | `UniqueCameraModel` = "Yellowmoon AWG4" or `ym:PipelineVersion` in the XMP (§10) | "This DNG was made by Yellowmoon. Open the original raw instead." |
-| Compression we do not read (lossy JPEG on a CFA, or an unknown code) | §7 | "This DNG uses a compression Yellowmoon can't read." |
-| Floating-point or 32-bit samples | `SampleFormat` 3 or `BitsPerSample` 32 | "This DNG stores its pixels in a format Yellowmoon can't read." |
-| Transparency or depth-only IFD | `NewSubFileType` not 0 | the file's raw IFD is chosen first; only a file with none is refused |
+| No colour information in a colour file | no `ColorMatrix1` and no `ForwardMatrix1` | "This DNG has no colour information. Yellowmoon can't place its colours." |
+| No raw image: the file holds only a processed picture (`PhotometricInterpretation` RGB 2 or YCbCr 6 as the main image) or only previews | the IFD choice of §3 finds no CFA, LinearRaw or monochrome IFD | "This DNG holds a picture that is not a raw. Yellowmoon needs a raw file." |
+| More than four colour planes | `CFAPlaneColor` count or `SamplesPerPixel` above 4 (the specification's own ceiling) | "This DNG has more colour channels than Yellowmoon can read." |
+| A repeat larger than 16 by 16 | `CFARepeatPatternDim` | "This photo uses a colour filter pattern Yellowmoon can't read." |
+| A compression code the specification does not define (for example JPEG 2000 in a raw IFD) | `Compression` | "This DNG uses a compression Yellowmoon can't read." |
+| A damaged file (a length or offset beyond the file, a stream that does not decode, a truncated strip) | the readers' bounds checks | "This DNG is damaged. Yellowmoon can't read it." |
+| A file larger than the sample ceiling (§7.4) | image area | "This DNG is too large for Yellowmoon." |
 
-**The fallback that must go.** `cfa_pattern` falls back to RGGB when it cannot parse the pattern (`crates/ym-raw/src/metadata.rs:995`, `parsed.unwrap_or(CfaPattern::RGGB)`). That fallback is correct for an ARW whose pattern tag is missing and wrong for a DNG, where a missing or odd pattern means a layout we do not know. The DNG reader reads `CFAPattern` (0x828E) with `CFARepeatPatternDim` (0x828D) and `CFAPlaneColor` (0xC616) and returns an error for anything but the four 2 by 2 orders of R, G, B (RGGB, GRBG, GBRG, BGGR). The ARW path keeps its fallback; the code that calls it takes the strict form for DNGs. A test feeds a 6 by 6 and a 2 by 4 pattern, and asserts the sentence.
+Not refused any more (owner, answer 4): X-Trans, Quad Bayer and other non-2 by 2 mosaics, four-colour mosaics, monochrome, floating-point and 32-bit samples, BigTIFF, our own export. An unknown **mandatory** opcode is not a refusal: the file renders and the camera card says "A correction in this file is not applied." (§8).
+
+**The silent fallback that goes.** `cfa_pattern` falls back to RGGB when it cannot parse the pattern (`crates/ym-raw/src/metadata.rs:995`, `parsed.unwrap_or(CfaPattern::RGGB)`). That is right for an ARW whose pattern tag is missing and wrong for a DNG, where a missing or odd pattern means a layout we have to read from the tags. The DNG reader builds the `CfaLayout` of §6.3 from `CFARepeatPatternDim`, `CFAPattern` and `CFAPlaneColor`, and a file whose pattern tag is missing or inconsistent with its dimensions is refused as damaged. The ARW path keeps its fallback. A test feeds the layouts of §6.2 and malformed patterns.
 
 ## 7. Decoding
 
 ### 7.1 Container
 
-Classic TIFF (little or big endian), as the repository's `tiff.rs` reads (magic 42 checked at line 479). BigTIFF (magic 43) is not part of the DNG specification and is refused. SubIFDs (tag 330) are walked to find the raw IFD; the picture with `NewSubFileType` 0 and the largest area is chosen. A file with `NewSubFileType` 65537 or other reduced-resolution pictures keeps them for thumbnails (the preview finder, `find_preview`, is generic).
+TIFF, little or big endian, classic (magic 42, as `tiff.rs` reads it) and BigTIFF (magic 43, 8-byte offsets; the specification does not use it but some tools write it, and reading it costs a day). SubIFDs (tag 330) are walked to find the raw IFD (§3). Reduced-resolution pictures are kept for thumbnails (the preview finder `find_preview` is generic). Every length and offset read from the file is checked against the file before use.
 
 ### 7.2 CFA and LinearRaw
 
-- **CFA** (photometric 32803): `SamplesPerPixel` 1, a 2 by 2 pattern. The mosaic path as it is.
-- **LinearRaw** (photometric 34892): `SamplesPerPixel` 3 (or 1 for monochrome, refused here), already demosaiced, in camera RGB. It enters the existing `Layout::Ycbcr` ("reduced") entry of `layout.rs` (`DecodeKind`, line 294) with black and white levels in the order R, G, G, B of that path. The demosaic and denoise stage is skipped; the joint demosaic and denoise network is not run. The matrix route is the only route for these files.
-- **Monochrome** DNGs (a Leica Monochrom, one sample, no CFA tag): refused with "This DNG is black and white. Yellowmoon can't render it yet." The matrix route needs colour.
+- **CFA** (photometric 32803): `SamplesPerPixel` 1; the layout of §6.3.
+- **LinearRaw** (34892): `SamplesPerPixel` 1 to 4, `PlanarConfiguration` 1 (chunky) or 2 (planar); already demosaiced, in camera colours. It enters the existing `Layout::Ycbcr` ("reduced") entry of `layout.rs` (`DecodeKind`, line 294) with black and white levels per plane. The demosaic and denoise stage is skipped; for 4 planes the planes are carried to the matrix of §5.5. The matrix route is the only route for LinearRaw files. R5 and R5b do not run (there is no mosaic).
+- **Monochrome:** §6.5.
 
-### 7.3 Compression
+### 7.3 Samples and compression
 
 | Code | Name | Reader |
 |---|---|---|
-| 1 | uncompressed | 8, 10, 12, 14 or 16 bits per sample, in the file's byte order; `FillOrder` 1 only |
-| 7 | lossless JPEG (ITU T.81 lossless, process 14) | our decoder, `crates/ym-raw/src/decode/ljpeg.rs`, 2 to 16 bits, 1 to 4 components, predictors 1 to 7, restart intervals; streams in a DNG usually have **two** components of half width (the pairs of CFA samples) or three for LinearRaw; the reassembly differs from the Sony tiles and is new |
-| 8 | Deflate (zlib) | `flate2` (MIT OR Apache-2.0), with the predictor of `Predictor` 2 (horizontal difference) and 3 (floating point, refused as §6 says) and 34892 to 34895 for the DNG 1.4 byte-delta variants when `SampleFormat` is integer |
-| 34892 | lossy JPEG (DNG 1.4, 8-bit LinearRaw, the specification allows it only for 8-bit data and masks) | `zune-jpeg` 0.5 (already a dependency, SIMD off) |
-| 52546 | JPEG XL (DNG 1.7.0.0) | `jxl-oxide` 0.12 (MIT OR Apache-2.0; no libjxl; §12) |
+| 1 | uncompressed | 8 to 16 and 32 bits per sample integer, 16, 24 and 32 bits floating point (`SampleFormat` 3; 24-bit is the specification's own format); the file's byte order; `FillOrder` 1 |
+| 7 | lossless JPEG (ITU T.81 lossless, process 14) | our decoder `crates/ym-raw/src/decode/ljpeg.rs`, 2 to 16 bits, 1 to 4 components, predictors 1 to 7, restart intervals; streams in a DNG usually have **two** components of half width (pairs of CFA samples), or four for some bodies, or three or four for LinearRaw; the reassembly differs from the Sony tiles and is new |
+| 8 | Deflate (zlib) | `flate2` (MIT OR Apache-2.0), with `Predictor` 2 (horizontal difference), 3 (floating point predictor) and 34892 to 34895 (the DNG byte-delta and floating-point variants) |
+| 34892 | lossy JPEG (DNG 1.4, 8-bit LinearRaw and masks) | `zune-jpeg` 0.5 (already a dependency, SIMD off) |
+| 52546 | JPEG XL (DNG 1.7.0.0) | `jxl-oxide` 0.12 (MIT OR Apache-2.0; no libjxl; §12, §14) |
 
-Everything else, including 34712 (JPEG 2000), is refused (§6).
+Any other code is refused (§6.6).
 
-### 7.4 Tiles and strips
+### 7.4 Tiles, strips, interleave
 
-`TileWidth`, `TileLength`, `TileOffsets`, `TileByteCounts` or `RowsPerStrip`, `StripOffsets`, `StripByteCounts`. Tiles need not divide the image: edge tiles are padded and cropped. The existing `tile_grid` takes the tile case; strips use the same code path with a tile as wide as the image. The sample limit of the LJPEG decoder (`DEFAULT_MAX_SAMPLES`, 64 Mi samples) is raised for a DNG to the image's size plus a margin, with an upper bound of 1 Gi samples, so a 100 MP strip decodes and a forged header cannot ask for gigabytes. Every length read from the file is checked against the file before use.
+`TileWidth`, `TileLength`, `TileOffsets`, `TileByteCounts` or `RowsPerStrip`, `StripOffsets`, `StripByteCounts`. Tiles need not divide the image: edge tiles are padded and cropped. The existing `tile_grid` takes the tile case; strips use the same path with a tile as wide as the image. `RowInterleaveFactor` (0xC71F) and `SubTileBlockSize` (0xC71D) are undone after a tile is decoded. The sample limit of the LJPEG decoder (`DEFAULT_MAX_SAMPLES`, 64 Mi samples) is raised for a DNG to the image's size plus a margin, with an upper bound of 1 Gi samples, so a 100 MP strip decodes and a forged header cannot ask for gigabytes. Block mosaics are binned tile by tile as they decode, so a 200 MP Hexadeca file never holds its full-resolution plane at once in the default mode.
 
 ### 7.5 Levels
 
-- `BlackLevel` (0xC61A) with `BlackLevelRepeatDim` (0xC619): a per-position black for the repeat; fractional rationals (Pixel files) are kept as `f32` and subtracted after the integer samples are widened. `BlackLevelDeltaH/V` are added. If absent, black is 0.
-- `WhiteLevel` (0xC61D): SHORT or LONG, one per sample. The decoder scales the samples to the 0 to 1 range as the ARW path does; the pipeline clips at 1.0 per channel before the gains.
-- `LinearizationTable` (0xC618): an index table from the stored value to a 16-bit linear value, applied while decoding (the ProRAW files use it: 12-bit samples to 16-bit linear). The white level is the table's output.
-- `ActiveArea` (0xC68D): the rectangle of real pixels, cropped before anything else; the CFA phase moves with its top-left corner (an odd top or left shifts the pattern by one). A test builds both.
-- `DefaultCropOrigin` and `DefaultCropSize` (0xC61F, 0xC620): the final crop, read as `crop` today. `DefaultUserCrop` is ignored.
+- `BlackLevel` (0xC61A) with `BlackLevelRepeatDim` (0xC619): a per-position black for the repeat (any repeat of §6.2); fractional rationals (Pixel files) are kept as `f32` and subtracted after the integer samples are widened. `BlackLevelDeltaH/V` are added. If absent, black is 0.
+- `WhiteLevel` (0xC61D): one value per sample. The decoder scales the samples to the 0 to 1 range as the ARW path does; the pipeline clips at 1.0 per channel before the gains. For floating-point samples the white level is the specification's, values above it are kept and negative values are kept down to the same floor as R1.
+- `LinearizationTable` (0xC618): an index table from the stored value to a 16-bit linear value, applied while decoding (ProRAW files use it). The white level is the table's output.
+- `ActiveArea` (0xC68D): the rectangle of real pixels, cropped before anything else; the CFA phase moves with its top-left corner (for a 2 by 2 pattern an odd top or left shifts it by one; in general by the offset modulo the repeat). A test builds both.
+- `DefaultCropOrigin` and `DefaultCropSize` (0xC61F, 0xC620): the final crop, read as `crop` today. `DefaultUserCrop` is ignored. `DefaultScale` is applied in the final resample (§6.4).
 
 ### 7.6 Orientation
 
@@ -259,57 +355,96 @@ Everything else, including 34712 (JPEG 2000), is refused (§6).
 
 ### 7.7 The converter's options
 
-Adobe's converter offers uncompressed, lossless and "lossy" outputs, "linear" (demosaiced) outputs and "embed original raw". The first keeps the mosaic; lossy and linear outputs are LinearRaw (§7.2). The converter writes its own `ColorMatrix`, `AsShotNeutral`, `NoiseProfile` and `BaselineExposure`. A Sony file's maker note is in `DNGPrivateData` (§4.1).
+Adobe's converter offers compressed (lossless), uncompressed and "lossy" outputs, "linear" (demosaiced) outputs and "embed original raw" (`research/dng-converter-files-2026-12-16.md` lists the options the study ran). The mosaic outputs keep the mosaic; lossy and linear outputs are LinearRaw (§7.2). The converter writes its own `ColorMatrix`, `AsShotNeutral`, `NoiseProfile` and `BaselineExposure`. A Sony file's maker note is in `DNGPrivateData` (§4.1).
 
 ### 7.8 What the decoder never does
 
-It never writes to or beside the input (`AGENTS.md` rule 5); never follows an offset beyond the file; never allocates from an untrusted number without a ceiling (each of the above has one); never uses `unwrap` or `expect` on file data (`AGENTS.md` conventions). A fuzz target, as the ARW one (`fuzz/`), feeds the probe and the decoder with the sample files as seeds (DN-04).
+It never writes to or beside the input (`AGENTS.md` rule 5); never follows an offset beyond the file; never allocates from an untrusted number without a ceiling (each of the above has one); never uses `unwrap` or `expect` on file data (`AGENTS.md` conventions). A fuzz target, as the ARW one (`fuzz/`), feeds the probe and the decoder with synthetic files as seeds (DN-04).
 
 ### 7.9 ProRAW and the semantic masks
 
-Apple ProRAW files are LinearRaw (§7.2) with Apple's processing applied before it reaches us (demosaic, noise reduction, local tone mapping via `ProfileGainTableMap`). They decode; the camera card says "Apple has already processed this photo; colour and noise follow its settings." The semantic masks in extra IFDs (sky, skin, hair; `NewSubFileType` 65540, lossy 8-bit JPEG) are read by the probe only to skip them. Using them as node masks is possible and out of scope (Q9).
+Apple ProRAW files are LinearRaw (§7.2) with Apple's processing applied before it reaches us (demosaic, noise reduction, local tone mapping via `ProfileGainTableMap`). **They decode and are labelled** (owner, answer 9): "Apple has already processed this photo; colour and noise follow its settings." The semantic masks in extra IFDs (sky, skin, hair; `NewSubFileType` 65540, lossy 8-bit JPEG) are read by the probe only to skip them.
 
-## 8. Opcodes
+## 8. Opcodes and the lens
 
-`OpcodeList1`, `OpcodeList2` and `OpcodeList3` (tags 0xC51D, 0xC51E, 0xC51F) hold a binary list of opcodes; the lists act at different stages: List 1 on the raw samples as stored, List 2 after linearisation and before demosaic, List 3 after demosaic. A flag, bit 0, marks an opcode **optional**: a reader may skip it. Bit 1 marks it a "preview-skip": not applied for a reduced preview.
+`OpcodeList1`, `OpcodeList2` and `OpcodeList3` (tags 0xC51D, 0xC51E, 0xC51F) hold a binary list of opcodes (count, then per opcode an ID, the DNG version that introduced it, flags, a byte count and the data, all big-endian). The lists act at different stages (DNG specification chapter 7): **List 1** on the raw samples as stored, before linearisation; **List 2** on the linearised mosaic (black subtracted, white at 1.0: our R1 output) before the demosaic; **List 3** on the demosaiced image in camera colours. Flag bit 0 marks an opcode **optional** (a reader may skip it); bit 1 marks it a "preview-skip".
 
-| ID | Name | List | First release |
-|---|---|---|---|
-| 1 | WarpRectilinear | 3 | **ignored**, with the note below |
-| 2 | WarpFisheye | 3 | ignored |
-| 3 | FixVignetteRadial | 2 or 3 | ignored |
-| 4 | FixBadPixelsConstant | 1 | **applied** (replaces a constant value by a neighbour mean) |
-| 5 | FixBadPixelsList | 1 | **applied** |
-| 6 | TrimBounds | 3 | applied (a crop) |
-| 7 | MapTable | 1, 2 or 3 | applied (a lookup per pixel), integer |
-| 8 | MapPolynomial | 1, 2 or 3 | applied when the file is a lossy 34892 LinearRaw (it undoes the lossy encoding's gamma); otherwise ignored |
-| 9 | GainMap | 2 or 3 | ignored in the first release |
-| 10 | DeltaPerRow | 2 | ignored |
-| 11 | DeltaPerColumn | 2 | ignored |
-| 12 | ScalePerRow | 2 | ignored |
-| 13 | ScalePerColumn | 2 | ignored |
-| 14 | WarpRectilinear2 | 3 | ignored |
+**Decided (owner, answer 3): the opcodes are applied, the lens ones included, in the first DNG release.** All 14 opcodes of the specification (through DNG 1.7) are applied; none is ignored.
 
-The rule: **an optional opcode we do not apply is skipped without a word**; a **mandatory** opcode we do not apply (flag bit 0 clear) puts the line **"The lens corrections in this file are not applied."** on the camera card, and the file still renders. The reasons for ignoring the lens opcodes are three. First, the repository has its own lens stages (R3 vignetting, R9 distortion, `docs/05`) built on Sony's sampled tables; a mapping layer from opcodes to those stages is the largest single unknown in the study (about 4 days for the Sony converter case and 5 more for a general source) and is better done once the Sony converter files are in hand. Second, ignoring a mandatory warp leaves visible distortion on some drones and phones, and the camera card says so. Third, the opcodes encode the *maker's* lens model, so applying them would quietly give DNG files a lens correction that an ARW from the same body gets from a different source (§19 Q3).
+### 8.1 Where each runs
 
-The opcode **reader** is built in DN-05 (the list is parsed, counted, checked for bounds and skipped), so that adding GainMap, FixVignetteRadial and WarpRectilinear as a lens source later is a mapping, not a parser. The camera card shows "Lens data: none read" when it ignores an opcode that a lens-correction setting would use.
+| ID | Name | List | Runs at | Notes |
+|---|---|---|---|---|
+| 4 | FixBadPixelsConstant | 1 | decode, on integer samples before levels | replaces a constant-valued pixel by the mean of its same-colour neighbours (the specification's rule, with `BayerPhase` for mosaics) |
+| 5 | FixBadPixelsList | 1 | decode, before levels | the listed pixels and rectangles |
+| 6 | TrimBounds | 1 to 3 | decode (crop) | intersected with `DefaultCrop` |
+| 7 | MapTable | 1, 2, 3 | List 1: decode; Lists 2, 3: R1 and R6b below | a lookup per sample, integer; on a LinearRaw file also for lossy 34892 |
+| 8 | MapPolynomial | 1, 2, 3 | as MapTable | undoes the lossy encoding's gamma on 34892 files; any other use is applied as written |
+| 9 | GainMap | 1, 2, 3 | **List 2: R3's stage** (a 2-D gain on the mosaic); List 3: R6b | a grid of float gains over a region and planes, bilinear between map points. Phone lens shading and flat fields |
+| 3 | FixVignetteRadial | 2 or 3 | **R3's stage** | `g(r) = 1 + k0 r² + k1 r⁴ + k2 r⁶ + k3 r⁸ + k4 r¹⁰` multiplies the sample; ours divides by the vignetting gain, so R3 divides by `g(r)`'s inverse form with the same radius rule (below) |
+| 10 to 13 | DeltaPerRow, DeltaPerColumn, ScalePerRow, ScalePerColumn | 2 | R1 | sensor banding corrections, per row or column |
+| 1 | WarpRectilinear | 3 | **R9's stage** | per-plane radial polynomial and tangential terms; output position to source position |
+| 14 | WarpRectilinear2 | 3 | R9's stage | the DNG 1.6 form (a different radial model with the same use) |
+| 2 | WarpFisheye | 3 | R9's stage | radial polynomial in the angle form |
+
+**R6b** is the name for "List 3 value operations after R6": it divides the balanced R6 output by `g0`, applies the operation on camera values, multiplies `g0` back, so MapTable, MapPolynomial and a List 3 GainMap act on unbalanced values as the specification says. Geometric operations (the warps) resample linearly and commute with a diagonal gain, so R9 applies them on balanced data. Each operation has a `region` (top, left, bottom, right), a plane range and a pitch; the reader checks them against the image.
+
+**Radius rule.** The vignetting and warp opcodes normalise `r` by the distance from their optical centre `(cx, cy)` (normalised coordinates of the opcode's area, usually the middle) to the **farthest corner** of the area. For a centred opcode this is the half-diagonal of the active area, which is also the radius unit of our R3 and R9 (`docs/05`). A decentred opcode is evaluated directly; no table is built.
+
+**How the warps meet R9.** Our R9 evaluates a `LensGeometry` that maps an output position to a source position per colour plane from Sony's knot tables (distortion `F(r)` and per-colour CA `K_c(r)`). A `WarpRectilinear` is the same kind of object, a per-plane function `source = centre + (p − centre) · f_c(r) + tangential(p)`. The plan adds a second constructor, `LensGeometry::from_warp`, that evaluates the opcode's polynomial directly at each output pixel (no knots), with the same bicubic Catmull–Rom resample and the same valid-region crop. A `WarpFisheye` is another function in the same slot. The opcode's three planes give the distortion (green) and the lateral CA (red and blue differ from green): **where the CA of an opcode runs.** The DNG specification applies a warp after the demosaic, and that is where `from_warp` runs (R9). `docs/05` measured that a green-guided demosaic pulls red and blue towards green, so correcting a CA table after the demosaic over-corrects for Sony's own tables; for an opcode the first release follows the specification and gate G12 measures the residual CA on the converter files. If correcting on the mosaic (R5b's route, using `K_c = f_c / f_green`) leaves a smaller residual by 0.1 px or more, the switch is made in DN-10 and recorded here. R5b does not run on files without a 2 by 2 mosaic (§6.4), so there the opcode CA stays in R9.
+
+### 8.2 Opcodes that are not lens-related
+
+Bad pixels, per-row and per-column corrections, tables and polynomials and the crop are **always applied** (they make the raw data right; the setting `decode.lens_corrections` does not touch them). Gain maps and radial vignetting are lens-related for our setting: they follow `decode.lens_corrections` (vignetting) and warps follow it for distortion and `decode.chromatic_aberration` for the CA part. A gain map that is really a sensor flat field cannot be told from lens shading and is treated as vignetting.
+
+### 8.3 One correction of each kind: which source wins
+
+Yellowmoon's own lens correction reads Sony tables (vignetting 0x7032, distortion 0x7037, CA 0x7035) from an ARW, or from a converter DNG's `MakN`, `SR2 ` block or raw IFD when they survive (§4.2). A DNG may also carry opcodes that describe the same corrections (a converter turns Sony's tables into `FixVignetteRadial` and `WarpRectilinear`; phones and other makers write `GainMap` and `WarpRectilinear` themselves). Applying both would correct twice. The rule, per kind of correction:
+
+| Kind | Opcode source | Own source (Sony tables) |
+|---|---|---|
+| Vignetting | `GainMap` or `FixVignetteRadial` in List 2 or 3 | R3 |
+| Distortion | `WarpRectilinear(2)` or `WarpFisheye` radial part | R9's distortion |
+| Lateral CA | `WarpRectilinear(2)` plane difference | R5b / R9's CA |
+
+1. **The file's opcodes win for their kind.** If the file has an opcode for a kind, that kind comes from the opcode and the Sony table of the same kind is not used, even if it parsed. Reason: the opcode is the file's own statement, in the file's own coordinates, after whatever the converter cropped or rescaled; a table from a maker note is only valid for the original frame.
+2. **A kind the file has no opcode for falls back to the Sony tables** when the file has them (a converter file that kept `MakN` but wrote no distortion opcode, for example).
+3. **Kinds never mix:** vignetting from opcodes and distortion from tables is allowed (different kinds); half of one kind from each is not.
+4. **The switches stay the person's:** `decode.lens_corrections = false` turns off vignetting and distortion from either source and `decode.chromatic_aberration = false` the CA, exactly as for an ARW.
+5. **ARW photos are unchanged.** An ARW has no opcodes; its lens correction is the Sony tables, as today.
+
+**The lens card.** For a DNG the camera card's lens line says where the corrections came from: "Lens corrections: from the file (vignetting, distortion)" or "from the file (vignetting) and Sony's tables (distortion)" or "Sony's tables" or "Lens data: none". A mandatory opcode we cannot apply (an ID we do not know) adds "A correction in this file is not applied." A file that is already lens-corrected by its maker and has no opcodes shows "Lens data: none"; the Before view never applies lens corrections beyond what `docs/02` says for an ARW.
+
+### 8.4 Checks
+
+Each applied opcode has a test against the DNG SDK's own rendering (`dng_validate`, as `docs/09`) of a synthetic DNG built in `testgen` that contains it (gate G12). Where the SDK stage cannot be extracted, the test compares the full render of a file with and without the opcode against an independent implementation written from the specification text.
 
 ## 9. The other per-camera parts
 
-- **Noise priors.** The prior table (`crates/ym-noise/src/priors.rs`) is keyed by Sony model ID; any other string falls to `BodyClass::FullFrame` (line 587), which for a phone sensor is wrong by a wide margin. The estimator fits noise per image and stores nothing (`docs/06`), so the prior only seeds it. For a matrix-route file: keys become maker-qualified (`"Make Model"`), the class comes from the sensor's size (the EXIF crop factor, already used for pixel pitch in `pipeline/raw.rs`), and the file's `NoiseProfile` (tag 51041, pairs `(S, O)` of the model `variance = S · x + O` per channel, in the file's normalised units) seeds the estimator when present, after conversion by the black and white levels. `NoiseProfile` is present in converter files, Pixel, DJI and iPhone files and absent in some Ricoh files; its absence falls back to the class. Nothing is stored (rule 4).
+- **Noise priors.** The prior table (`crates/ym-noise/src/priors.rs`) is keyed by Sony model ID; any other string falls to `BodyClass::FullFrame` (line 587), which for a phone sensor is wrong by a wide margin. The estimator fits noise per image and stores nothing (`docs/06`), so the prior only seeds it. For a non-Sony file: keys become maker-qualified (`"Make Model"`), the class comes from the sensor's size (the EXIF crop factor, already used for pixel pitch in `pipeline/raw.rs`), and the file's `NoiseProfile` (tag 51041, pairs `(S, O)` of the model `variance = S · x + O` per plane, in the file's normalised units) seeds the estimator when present, after conversion by the black and white levels. `NoiseProfile` is present in converter files, Pixel, DJI and iPhone files and absent in some Ricoh files; its absence falls back to the class. Nothing is stored (rule 4).
 - **Lens data from the file.** §8.
 - **Faces, masks, SAM, Relight and the other models** run on the rendered picture and do not depend on the camera. The illuminant models are per profile (`data/models/illum/`) and are not used for matrix-route files (§5.4).
-- **The joint demosaic and denoise network** was trained on Sony-like data (`docs/07`). On other Bayer sensors it should behave; on a phone sensor's much smaller photosites it is **not verified**. DN-09's gate measures it on the public Pixel file and reports the number; the classical fallback stays the fallback.
+- **The joint demosaic and denoise network** has no trained weights (`docs/07`), so for every DNG the classical path runs. When the network is trained on Bayer data it will be measured on the public Pixel file before it is allowed to run on phone sensors (G11); the classical fallback stays the fallback.
 - **Thumbnails and the embedded preview.** `find_preview` is generic. A DNG's preview is a rendered picture, not scene-linear, which is fine for a thumbnail.
 - **Pixel pitch for diffraction** (`docs/algorithms/03`) falls back to the EXIF crop factor, as for the unlisted Sony bodies.
 
 ## 10. Export from a DNG, and our own export
 
-**Export from a DNG input** is unchanged: JPEG, TIFF 16, PNG 16 and DNG all start from the AWG4 picture the pipeline made. The DNG export (`crates/ym-export/src/dng.rs`) writes LinearRaw AWG4 pixels with `UniqueCameraModel = "Yellowmoon AWG4"` (line 101), copies Make, Model and lens into Exif and writes `ym:` XMP including `ym:PipelineVersion` and `ym:Settings`. A matrix-route input is written like any other; the XMP says nothing new. A converter DNG exported by us has a different `Make` and `Model` in the Exif than the AWG4 profile in the DNG tags, as an ARW export has.
+**Export from a DNG input** is unchanged: JPEG, TIFF 16, PNG 16 and DNG all start from the AWG4 picture the pipeline made. The DNG export (`crates/ym-export/src/dng.rs`) writes LinearRaw AWG4 pixels with `UniqueCameraModel = "Yellowmoon AWG4"` (line 101), copies Make, Model and lens into Exif and writes `ym:` XMP including `ym:PipelineVersion` and `ym:Settings`. A matrix-route input is written like any other; the XMP says nothing new.
 
-**Re-opening our own export.** The output is already AWG4, display-referred in the sense that the look and the grade are baked in. As a raw it would be graded twice. **Recommended: refuse** (Q2): the probe sees `UniqueCameraModel` "Yellowmoon AWG4" or `ym:PipelineVersion` in the XMP and returns the sentence of §6. Alternative: open it as a picture with the identity pipeline (no grade, no look, no tone), which is a new "open a picture" feature and out of scope.
+### 10.1 What our export writes
 
-The file's `ym:Settings` is read by neither route. An album stores paths, not settings of a DNG input beyond what an ARW gets (§11).
+Read from `crates/ym-export/src/dng.rs` and `docs/09` ("DNG with the look baked in"): IFD0 with a thumbnail and the profile tags, a SubIFD raw IFD with `NewSubFileType` 0, `PhotometricInterpretation` 34892 (LinearRaw), three 16-bit unsigned samples per pixel, compression 1 (uncompressed strips), `BlackLevel` 0, `WhiteLevel` 65535, `NoiseReductionApplied` 1, `DefaultCropOrigin/Size`, `ActiveArea`, and a preview IFD. DNG version 1.4.0.0. The pixels are scene-linear **AWG4** after C1 to C11 with the look baked in, scaled as `stored = round(65535 · clamp(x / x_white))` with `BaselineExposure = log2(x_white / 16)`. IFD0 carries `UniqueCameraModel` "Yellowmoon AWG4", `ProfileName` "Yellowmoon", `ColorMatrix1` (D65, single illuminant, the inverse of AWG4 to XYZ), `ForwardMatrix1` (D50, white-preserving), `AsShotNeutral` 1, 1, 1, the fitted `ProfileToneCurve` and `ProfileLookTable`, and no opcodes. The Exif and XMP carry `Make` (copied, for example "SONY"), `Model`, the lens and `ym:PipelineVersion`.
+
+### 10.2 Re-opening it (owner, answer 2)
+
+**It is treated as any linear DNG with no make.** Detection is the first check of §3: `UniqueCameraModel` "Yellowmoon AWG4", `ProfileName` "Yellowmoon" or `ym:PipelineVersion` in the XMP. The `Make` in the file is **never** used, so a copied "SONY" does not send it to the Sony route (§4); its `Model` is ignored for the same reason, and the file carries no maker note, so the Sony route has nothing to read in any case.
+
+**How it is decoded.** LinearRaw, three planes, chunky, uncompressed 16-bit, black 0 and white 65535 (§7.2 and §7.5). The route is the matrix route with `N = 3`: single illuminant (D65), `ForwardMatrix1` present, `AsShotNeutral` (1, 1, 1). §5.3 gives about 6504 K and Duv 0. §5.5's forward form builds `M_route = M_XYZ→AWG4 · Bradford(D50→D65) · ForwardMatrix1`, which is the identity up to the row scaling (and to the 10⁻⁷ rounding of the stored matrices), because `ForwardMatrix1` was built from the same AWG4 primaries and the same Bradford step. After the white-preserving row normalisation it is the identity within 10⁻⁶ (gate G15). The pixels therefore come out as the AWG4 values the file holds, divided by `x_white`; Auto exposure measures the picture and lifts it (§5.7: the constant, not `BaselineExposure`). `NoiseReductionApplied` is read by the noise estimator only as its prior; the file's pixels are already denoised, so the fit finds little noise. No opcodes, no lens tables: no lens correction runs. The embedded preview and thumbnail are used for the thumbnail grid as for any DNG.
+
+**What the person sees.** The camera card line is "Yellowmoon export. Colours come from the matrices in the file." and a second line "The look and grade are already in this file; the pipeline applies its own on top." The Kelvin readout is 6500 K, tint 0. The photo is graded twice (the exported look and edits, then the look the person has chosen now), so the picture looks different from the exported one unless the person chooses the Neutral look (a plain choice in the look list); this is by design and the card says so. The Before view uses `BaselineExposure` and the file's matrix like any matrix-route file.
+
+**Not a special case beyond detection:** no settings are read from `ym:Settings`; nothing is restored; it is not an album or a settings file. A test re-opens an exported DNG and checks the route, the label, the identity of `M_route` and the pixels (G15).
 
 ## 11. The product's entry points
 
@@ -324,139 +459,162 @@ One list of **supported raw extensions** (`arw`, `dng`) lives in `ym-core` and i
 | `src/components/useWindowDrop.ts`, `DropZone.tsx`, `src/screens/Start.tsx`, `Header.tsx`, `src/api/openMessages.ts` | the webview: drop, the Start screen, the open sentences |
 | `crates/ym-core/src/reference.rs:368-371` | `dng` is listed among raw extensions to reject as a Reference Grade picture; **stays** (a reference is a picture) |
 
-Copy changes: the product sentence in `README.md`, the cask, the About dialog and `docs/00`; the Start screen's "Open a folder of ARW files" becomes "Open a folder of raw files"; the open errors take a neutral not-raw error. A file-type association is **not** registered (`src-tauri/Info.plist` has none and gets none), so Yellowmoon never claims `.dng` from Preview or Lightroom.
+**Copy: facts only (owner, answer 6).** The product sentence ("Cinema colour for Sony raw files" and its relatives), `README.md`, the About dialog, the cask and `docs/00`'s description **stay as they are**. Only lines that must say what is accepted change: the open dialog's file types (`ARW` and `DNG`), the Start screen's and drop zone's "Open a folder of ARW files" becoming "Open a folder of raw files", the error for a file that is not a supported raw, the camera card lines of §5.8, §6.4, §6.5, §7.9, §8.3 and §10.2, and the CLI help. A file-type association is **not** registered (`src-tauri/Info.plist` has none and gets none), so Yellowmoon never claims `.dng` from Preview or Lightroom.
 
-`ym render` takes `.dng` files and folders. `ym info` prints the route ("Sony (registry)", "Sony (stand-in)", "Matrix") and the CCT and the opcodes it skipped. The JSON `kind` of a file that is not a supported raw stays `not_arw` for compatibility (the word is retained in the key; the human sentence says "raw").
+`ym render` takes `.dng` files and folders. `ym info` prints the route ("Sony (registry)", "Sony (stand-in)", "Matrix", "Own export"), the layout, the CCT and the opcodes applied. The JSON `kind` of a file that is not a supported raw stays `not_arw` for compatibility (the word is retained in the key; the human sentence says "raw").
 
 ## 12. Licences and patents
 
 | Item | Licence | Verdict |
 |---|---|---|
-| Adobe DNG patent licence | royalty-free; "solely to permit the reading and writing of image files that comply with the DNG Specification"; requires "This product includes DNG technology under license by Adobe Systems Incorporated" in source and documentation | **allowed for a reader**: the licence text says a Compliant Implementation "reads or writes" files. The notice is already in `docs/14` and `docs/09`; DN-01 extends the sentence in `docs/14` to name input |
+| Adobe DNG patent licence | royalty-free; "solely to permit the reading and writing of image files that comply with the DNG Specification"; requires "This product includes DNG technology under license by Adobe Systems Incorporated" in source and documentation | **allowed for a reader**: a Compliant Implementation "reads or writes" files. The notice is already in `docs/14` and `docs/09`; `docs/14` names input too |
 | The DNG specification text | Adobe copyright | we implement from it, never copy it |
 | The DNG SDK | permissive, with an indemnity if distributed in a commercial product | **CI oracle only** (`dng_validate` as in `docs/09`) |
-| LibRaw, rawler, rawspeed, dcraw, darktable, RawTherapee, the `dng` crate | GPL, LGPL, AGPL | never a dependency (`deny.toml` `[bans]`: `dng`, `rawler`, `rawloader`, `ljpeg`, `jpegxl-rs`); oracles in `tools/oracle` only |
+| Adobe DNG Converter | free from Adobe under Adobe's terms shown at install | **test-time tool only**: run by hand in `dng-convert.yml`, never shipped, never a dependency of a shipped crate; its output files are not committed (`docs/14`) |
+| LibRaw, rawler, rawspeed, dcraw, darktable, RawTherapee, dnglab, the `dng` crate | GPL, LGPL, AGPL | never a dependency (`deny.toml` `[bans]`: `dng`, `rawler`, `rawloader`, `ljpeg`, `jpegxl-rs`); oracles in `tools/oracle` only; **not read for the generic demosaic** |
+| Papers: Brainard 1994, Taubman 2000, Alleysson 2005, Dubois 2005, Hirakawa and Wolfe 2008, Condat 2009, Rafinazari and Dubois 2014 | published methods | read for ideas; our code is ours. No patent clearance is claimed for any method or for the layouts' trademarks; the project does what every open raw reader does. The owner may ask for a legal check ([HUMAN], optional) |
+| Deep demosaic weights and datasets of the Quad Bayer and X-Trans papers (DJRD, DRNet, MIPI 2022, the authors' released networks) | per project, mostly research-only | **not used** |
+| PixelShift200 (fitting the prior) | CC BY 4.0 | allowed; attribution in `NOTICE` once a number fitted on it ships (as `docs/14` says for weights) |
+| Kodak, McMaster (evaluating) | evaluation use (pinned by `tools/fetch/demosaic-sets.sh`) | never shipped, never committed |
 | our TIFF walker and lossless-JPEG decoder | ours | yes |
 | `flate2` 1.1.11 | MIT OR Apache-2.0 | yes; already used by `ym-export` with zlib-rs 0.6.10 (Zlib) |
 | `miniz_oxide` 0.9.1 | MIT OR Zlib OR Apache-2.0 | yes |
 | `zune-jpeg` 0.5.17 | MIT OR Apache-2.0 OR Zlib | yes; already a dependency |
-| `jxl-oxide` 0.12.6 and its crates (`jxl-grid` 0.6.2, `jxl-frame` 0.13.3, `jxl-render` 0.12.4, `jxl-color` 0.11.0, `jxl-image` 0.13.0, `jxl-bitstream` 1.1.0, `jxl-threadpool` 1.0.0, `jxl-oxide-common` 1.0.0, `jxl-jbr` 0.2.1) | MIT OR Apache-2.0 | yes. `brotli-decompressor` 6.4.2 (BSD-3-Clause or MIT) is allowed by `deny.toml`. Today `jxl-oxide` is in `Cargo.lock` only through the oracle; it becomes a shipped dependency of `ym-raw` (DN-08) |
+| `jxl-oxide` 0.12.6 and its crates (`jxl-grid` 0.6.2, `jxl-frame` 0.13.3, `jxl-render` 0.12.4, `jxl-color` 0.11.0, `jxl-image` 0.13.0, `jxl-bitstream` 1.1.0, `jxl-threadpool` 1.0.0, `jxl-oxide-common` 1.0.0, `jxl-jbr` 0.2.1) | MIT OR Apache-2.0 | yes. `brotli-decompressor` 6.4.2 (BSD-3-Clause or MIT) is allowed by `deny.toml`. Today `jxl-oxide` is in `Cargo.lock` only through the oracle; it becomes a shipped dependency of `ym-raw` (DN-05) |
 | `jpegxl-rs` (a libjxl binding) | GPL-3.0 | forbidden |
 
-Licences were checked on crates.io on 2026-12-16 (versions above). DN-08 re-checks them with `cargo deny check` and records the result. The notice file gets a line per new shipped crate.
+Licences of the crates were checked on crates.io on 2026-12-16 (versions above). DN-05 re-checks them with `cargo deny check` and records the result. The notice file gets a line per new shipped crate.
 
 ## 13. Test data
 
-- **Public DNGs under CC0, fetched, never committed** (`AGENTS.md`). `tools/fetch/` gets a DNG set with SHA-256 pins: native DNGs from other makers (Leica, Pentax, Ricoh, Hasselblad, DJI, a Pixel), the iPhone LinearRaw and JPEG XL samples, and a converter set (one scene in lossless, lossy and uncompressed output). The licences are per file: each is checked and recorded next to its hash. Files that carry a licence other than CC0 or CC BY are not used (`docs/test-photo-sources.md`).
-- **Converter files made by the owner (DN-H2, [HUMAN]).** Run Adobe's DNG Converter on a few CC0 Sony ARWs that `tools/fetch/samples.sh` already pins, one each of uncompressed, lossless, lossy and "embed original raw" output, including an ARW 6.0 file if one exists. These give us the Sony `MakN` layout (§4.1), the equivalence gate (§4.4) and the answer to Q10. They are derivatives of CC0 data; whether they may go in a CI bucket is Q7. **No ARW from the owner's own shoots is needed.**
-- **Synthetic files.** `testgen` gains a CFA DNG builder (uncompressed and lossless, tiles and strips, an `ActiveArea`, the `MakN` block, every opcode) so that unit, fuzz and golden tests run without a download.
-- **Matrices for the experiment** are not test data: they stay outside the repository (§16).
+- **Converter files, made by us (was DN-H2).** `.github/workflows/dng-convert.yml` (by hand, `workflow_dispatch`) runs Adobe DNG Converter on a macOS runner over ten public CC0 Sony ARWs pinned in `tools/dng-convert/inputs.json` (RawDB, SHA-256 checked), once per option set (`tools/dng-convert/convert.sh`), then `tools/dng-convert/analyze.py` with ExifTool reports what each DNG keeps (`research/dng-converter-files-2026-12-16.md`). The DNGs are uploaded as a workflow artifact with a 3-day retention and are **never committed**; the report (no matrix values) has 30 days. The converter is downloaded from Adobe's official download host by the workflow, as the owner asked on 2026-12-16 (`docs/14`). The workflow is the test-file maker for DN-06's gate G2: dispatch it, download the artifact with `gh api`, run the gate locally or in a job.
+- **Public DNGs under CC0, fetched, never committed** (`AGENTS.md`). `tools/fetch/` gets a DNG set with SHA-256 pins: native DNGs from other makers (Leica, Pentax, Ricoh, Hasselblad, DJI, a Pixel), an X-Trans DNG and a Quad Bayer DNG where RawDB lists one, the iPhone LinearRaw and JPEG XL samples. The licences are per file: each is checked and recorded next to its hash. Files with a licence other than CC0 or CC BY are not used (`docs/test-photo-sources.md`). RawDB lists Fujifilm and phone sets; the fetch task picks them.
+- **Synthetic files.** `testgen` gains a DNG builder (CFA of every layout of §6.2 including X-Trans and four-colour, LinearRaw with 1 to 4 planes, float and 32-bit samples, uncompressed, lossless, Deflate, tiles and strips, planar and chunky, an `ActiveArea`, the `MakN` block, every opcode) so that unit, fuzz and golden tests run without a download. Our own export is a fixture too (it is written by `ym-export`).
+- **Matrices for the experiment** are not test data: they stay outside the repository (§16). No test or note records a third-party matrix value.
 
 ## 14. Determinism
 
-Every route is integer or `f64` on the CPU reference and `f32` on the device (`AGENTS.md` conventions). Lossless JPEG, Deflate and uncompressed decoding are integer. Lossy JPEG with `zune-jpeg` SIMD off is already trusted for the Reference Grade pictures. **JPEG XL decoding uses floating point**; bit-identity between the Apple-silicon and Intel slices of the universal binary is not guaranteed. DN-08 decodes each JPEG XL sample on both slices and compares the integer output; **if they differ, JPEG XL stays out of the first release** and the file is refused with the sentence for an unknown compression (§6). The CLI and the app share the decoder, so their exports are bit-identical for the same file (`src-tauri/tests/app_cli_parity.rs`). A golden entry per DNG route is added (DN-10) and every existing hash stays as it is.
+Every route is integer or `f64` on the CPU reference and `f32` on the device (`AGENTS.md` conventions). Lossless JPEG, Deflate and uncompressed decoding are integer; floating-point samples are read bit-exactly. Method G's filter synthesis (§6.4) is `f64` with a fixed elimination and summation order and no data-dependent branch; its application sums taps in a fixed order on both sides. Binning sums in a fixed order. Lossy JPEG with `zune-jpeg` SIMD off is already trusted for the Reference Grade pictures. **JPEG XL decoding uses floating point**; bit-identity between the Apple-silicon and Intel slices of the universal binary is not guaranteed. DN-05 decodes each JPEG XL sample on both slices and compares the integer output; **if they differ, JPEG XL stays out of the first release** and the file is refused with the sentence for an unknown compression (§6.6). The CLI and the app share the decoder, so their exports are bit-identical for the same file (`src-tauri/tests/app_cli_parity.rs`). A golden entry per route and per new layout is added (DN-13) and every existing hash stays as it is.
 
 ## 15. Gates
 
-Numbers marked **(proposed)** need the owner's agreement; nothing here loosens an existing gate.
+The owner accepted the gate numbers of the plan on 2026-12-16 (answer 12). Numbers marked **(proposed, new)** belong to scope that the owner's answers added (layouts, opcodes, four colours, own export); they need agreement when the task is reached. Nothing here loosens an existing gate.
 
 | Gate | Check | Number |
 |---|---|---|
-| G1 | decoded samples against LibRaw and rawler on every public DNG, after levels, crop and orientation | 0 differences (proposed) |
-| G2 | converter DNG against its ARW (§4.4): decoded samples after levels and crop | identical; the render within the median CIEDE2000 of the same photo exported twice (proposed 0.05) |
-| G3 | the matrix route against the DNG SDK's own rendering (`dng_validate`) of a public non-Sony file, white-balanced, neutral patches | median CIEDE2000 of the neutral axis under 0.5 (proposed): it must send the white to the white |
-| G4 | the experiment's numbers reproduce (harness, §16) | the table of §16 within 0.05 (proposed) |
+| G1 | decoded samples against LibRaw and rawler on every public DNG, after levels, crop and orientation | 0 differences |
+| G2 | converter DNG against its ARW (§4.4): decoded samples after levels and crop | identical; the render within the median CIEDE2000 of the same photo exported twice (0.05) |
+| G3 | the matrix route against the DNG SDK's own rendering (`dng_validate`) of a public non-Sony file, white-balanced, neutral patches | median CIEDE2000 of the neutral axis under 0.5: it must send the white to the white |
+| G4 | the experiment's numbers reproduce (harness, §16) | the table of §16 within 0.05 |
 | G5 | white placement against `AsShotNeutral` on at least five makers | reported, not gated |
 | G6 | `ym` and the app give bit-identical exports for a DNG | exact |
-| G7 | refusals: X-Trans, a 2 by 4 CFA, a four-colour file, our own export, a file with no matrix | the sentence of §6 each |
+| G7 | refusals: the cases of §6.6 | the sentence of §6.6 each |
 | G8 | JPEG XL: the Apple-silicon and Intel slices decode to the same integers | exact (§14) |
 | G9 | a fuzz run of the probe and the decoder for the CI budget | no panic, no hang, no allocation over the ceiling |
 | G10 | `cargo deny check`, fmt, clippy `-D warnings`, `cargo test --workspace`, `npm test`, `npm run build`, e2e | pass |
-| G11 | the joint demosaic and denoise network on the public Pixel (binned Bayer) file against the classical fallback | reported |
+| G11 | the joint demosaic and denoise network on the public Pixel (binned Bayer) file against the classical fallback | reported (when weights exist) |
+| G12 | every applied opcode (§8.1) against `dng_validate` or the independent implementation (§8.4); and the residual lateral CA of an opcode warp on the converter files (§8.1) | integer operations exact; warps and gain maps within 2e-4 of white at 1.0 (proposed, new); CA residual reported |
+| G13 | method G (§6.4) on Kodak and McMaster mosaicked to X-Trans, RGBE, CYGM and Quad Bayer (full resolution), noise-free: PSNR against bilinear; and on Bayer against the adaptive ratio demosaic | G at least 3 dB above bilinear on every pattern (proposed, new); the gap to the adaptive ratio demosaic on Bayer reported |
+| G14 | the four-colour matrix route (§5.11) against the DNG SDK's rendering of a synthetic four-plane DNG, neutral patches | median CIEDE2000 of the neutral axis under 0.5 (proposed, new) |
+| G15 | our own export re-opened (§10.2): route is Matrix, label as specified, `M_route` is the identity, decoded pixels equal the exported samples | `M_route` within 1e-6 of identity; pixels exact (proposed, new) |
+| G16 | kernel parity: matrix route, `cfa_demosaic`, the opcode kernels, each against its CPU reference; tile equals frame | bounds stated in the tests, proposed 2e-5 absolute (proposed, new) |
 
 ## 16. The experiment (2026-12-16)
 
 The full method and tables are in `research/dng-colour-routes-2026-12-16.md`; the harness is `training/other_makes/dng_routes.py` and its numbers `research/dng-colour-routes/*.csv`. It scores each route against the cinema sensor's own rendering (CIEDE2000, 138 patches, nine lights) on the bodies with published curves, using the bodies' published DNG colour matrices read from a path at run time. No matrix is in the repository and nobody measured anything.
 
-Pooled medians over the 37 non-Sony bodies (median / p95): own curves 0.59 / 2.12; **A7R IV stand-in with a white scale (route A) 1.59 / 4.35**; nearest Sony profile (B) 1.99 / 5.46; **the file's matrices (route C) 2.36 / 5.35**; exact colorimetry (the floor) 1.82 / 4.69. Per maker, A against C: Canon 1.66 against 2.17, Nikon 1.27 against 2.31, Fujifilm 1.61 against 3.65, Panasonic 2.01 against 2.77, Hasselblad 1.73 against 4.58. A beats C on 31 of 37 bodies. Sony bodies on the matrix route would be 2.97 against 0.51 for their own curves: decision 1 (§2) is strongly supported.
+Pooled medians over the 37 non-Sony bodies (median / p95): own curves 0.59 / 2.12; **A7R IV stand-in with a white scale (route A) 1.59 / 4.35**; nearest Sony profile (B) 1.99 / 5.46; **the file's matrices (route C, the owner's choice) 2.36 / 5.35**; exact colorimetry (the floor) 1.82 / 4.69. Per maker, A against C: Canon 1.66 against 2.17, Nikon 1.27 against 2.31, Fujifilm 1.61 against 3.65, Panasonic 2.01 against 2.77, Hasselblad 1.73 against 4.58. A beats C on 31 of 37 bodies. Sony bodies on the matrix route would be 2.97 against 0.51 for their own curves: decision 1 (§2) is strongly supported.
 
-Caveats (full list in the report): the target is the curves' rendering, and a published matrix may be nearer the truth than the curves are; about 0.9 of C's gap is the published-matrix-against-curve mismatch (matrices fitted from the curves give 1.42) and cannot be split without captures; no phone or LinearRaw sensor has curves, so A against C is untested there; the old Canon and Nikon table in `research/canon-nikon-curves/` is stale (it predates the hue-push moves of 2026-10-25 and 26).
+Caveats (full list in the report): the target is the curves' rendering, and a published matrix may be nearer the truth than the curves are; about 0.9 of C's gap is the published-matrix-against-curve mismatch (matrices fitted from the curves give 1.42) and cannot be split without captures; no phone or LinearRaw sensor has curves, so A against C is untested there; the old Canon and Nikon table in `research/canon-nikon-curves/` is stale (it predates the hue-push moves of 2026-10-25 and 26). The experiment covers three-plane Bayer bodies only; X-Trans, four-colour and LinearRaw files have no curves to score against.
 
 ## 17. Phases
 
-Estimates are agent-days on the scale of the ARW effort, plus or minus 35 %, re-derived from the study's list after the owner's decision removed the Sony-only reduction. They assume Q1's recommended default.
+Estimates are agent-days on the scale of the ARW effort, plus or minus 35 %, **re-cut on 2026-12-16 for the owner's answers**: every layout (answer 4), the opcodes in the first release (answer 3), our own export (answer 2), the converter files made by us (answer 7). The previous plan had 41 agent-days for Bayer-only input with the lens opcodes left out.
 
-| Phase | Work | Days |
-|---|---|---|
-| 0 | this spec; edits to `docs/00`, `02`, `03`, `14`, `15`; the owner's answers | done in this branch; 0.5 to apply the answers |
-| 1 | the central extension list and the neutral error kind (DN-02); the DNG probe and container reader, strict CFA, levels, `ActiveArea` and orientation (DN-03); fuzz and the synthetic builder (DN-04); the opcode reader and the cheap opcodes (DN-05) | 12 |
-| 2 | the Sony route: `MakN`, registry lookup, equivalence gate (DN-06) | 4 (needs DN-H2) |
-| 3 | the matrix route: CCT iteration, interpolation, `M_route`, white balance, device flag, Before view, labelling (DN-07) | 8 |
-| 4 | the other decoders: Deflate, lossy JPEG, LinearRaw, JPEG XL with its determinism test (DN-08) | 7 |
-| 5 | noise priors for non-Sony files, lens card text, the UI and CLI copy (DN-09) | 5 |
-| 6 | fetch set, oracle, golden entries, gates, STATUS (DN-10) | 5 |
-| Optional | GainMap, FixVignetteRadial, WarpRectilinear as a lens source (DN-11) | 9 |
-| Optional | own profiles for makers with published curves (phase 4 of the study; `research/canon-nikon-curves-2026-10-19.md`) | 12 and training time, not in this plan |
+| Phase | Tasks (`docs/15`) | Work | Days |
+|---|---|---|---|
+| 0 | DN-01, DN-01b | this spec, the experiment, the converter files study, edits to `docs/00`, `02`, `03`, `14`, `15`, STATUS | done |
+| 1 | DN-02, DN-03, DN-04 | extension list and neutral error (1.5); probe, TIFF and BigTIFF walker, IFD choice, compression 1 and 7, tiles, strips, interleave, planar, levels, `ActiveArea`, orientation, own-export detection (8); synthetic builder and fuzz (3.5) | 13 |
+| 2 | DN-05 | Deflate and predictors, lossy JPEG, JPEG XL with its determinism test, floating-point and 24 and 32-bit samples | 8 |
+| 3 | DN-06 | the Sony route from the converter findings: `MakN`, `SR2 `, registry lookup, equivalence gate | 5 |
+| 4 | DN-07 | the matrix route: CCT iteration, interpolation, `M_route` with and without `ForwardMatrix`, `N = 4`, white balance, presets, device flag, Before view, labels, own export | 10 |
+| 5 | DN-10 | all opcodes: reader, List 1 and 2 operations, GainMap and FixVignetteRadial in R3's stage, the warps in R9, the one-source rule, lens card, SDK checks | 20 |
+| 6 | DN-08, DN-09, DN-11 | generic layouts: `CfaLayout`, per-phase levels, tiling by repeat, plane relabel (RYYB), monochrome, block binning (7); method G with prior fit, CPU reference, kernel, parity and gates (14); staggered layouts and `DefaultScale` (4) | 25 |
+| 7 | DN-12 | noise priors, camera cards, entry points and facts-only copy | 5 |
+| 8 | DN-13 | fetch set, oracle, golden entries, gates, STATUS | 6 |
+| Not in the plan | | own profiles for makers with published curves (the study's phase 4; `research/canon-nikon-curves-2026-10-19.md`); a trained `jdd` per CFA family; the A7R IV stand-in | 12 and training time |
 
-**About 41 agent-days for the planned work** (the study counted 51 with the opcode mapping and the mask work; both are optional here). If Q1 is answered "stand-in", DN-07 grows by about 3 days (the white scale and the stand-in plumbing) and the matrix route stays for LinearRaw files.
+**About 92 agent-days (range 60 to 125).** Phases 1 to 5 deliver every Bayer DNG with its opcodes (56 days); with phases 7 and 8 (11 days) that is the first DNG release (about 67 days; answer 3 puts the opcodes in it). Phase 6 adds the other layouts and can ship in the same release or the next beta; that cut is the owner's to move (§21). Phase 3 needs nothing more from the owner now that the converter files exist. [HUMAN] checks remain: a Mac pass over the Metal behaviour of the new kernels and the open dialog (DN-H3), and an optional legal look at layout patents (§12).
 
 ## 18. Risks
 
-1. **Converter files may lose Sony data.** The maker note's offsets may point outside its block; ExifTool warns that the converter mishandles this for some Sony notes. Mitigation: model-string fallback, DN-H2 early, a time-box.
-2. **Quiet wrong colour.** The RGGB fallback (§6), the CFA phase after `ActiveArea`, and unmeasured colour for other sensors. Mitigation: strict readers, tests for each, the label.
-3. **The matrix route is visibly worse than the stand-in for most Bayer bodies (§16).** Mitigation: Q1; the two routes share their code.
-4. **Phones differ most:** tiny photosites, in-camera noise reduction, Apple's processing. Mitigation: label, no promise; the phone files are a separate phase.
-5. **JPEG XL on the two architectures (§14).** Mitigation: the test, then refuse.
-6. **Product identity.** The About, README and cask text say "Sony". `docs/14` rule 6 governs trademark wording for other makes (Q6).
-7. **Test-file hygiene.** the licences of public sample sites are per file; converter files are not in raw.pixls.us.
-8. **A converter's colour matrix is Adobe's, not the maker's.** For a Sony converter file the registry's profile applies, so this matters only for bodies without a registry entry.
-9. **The scope creeps toward four thousand cameras.** The route is the same for all; no per-camera work is promised.
+1. **Converter files may lose Sony data.** The maker note's offsets may point outside its block (ExifTool warns that the converter mishandles this for some Sony notes). Mitigation: model-string fallback; the study measured it (§4.1).
+2. **Quiet wrong colour.** The CFA phase after `ActiveArea` and a repeat larger than 2, unmeasured colour for other sensors. Mitigation: strict readers, tests for each layout, the label.
+3. **The matrix route is visibly worse than the stand-in for most Bayer bodies (§16).** Accepted by the owner. Mitigation: the label; §5.10 keeps the alternative.
+4. **Method G may be too soft.** A linear reconstruction trails adaptive ones on edges. Mitigation: gate G13 measures it before it ships; the adaptive three-table version is the next step (§6.4).
+5. **Phones differ most:** tiny photosites, in-camera noise reduction, Apple's processing, Quad Bayer and larger blocks. Mitigation: label, binning by default, no promise.
+6. **JPEG XL on the two architectures (§14).** Mitigation: the test, then refuse.
+7. **Opcodes double-correct or mis-order.** Mitigation: the one-source rule (§8.3), SDK checks (G12), the lens card says where the data came from.
+8. **Test-file hygiene.** The licences of public sample sites are per file; converter files are our own derivatives made in a workflow, kept 3 days, never committed.
+9. **A converter's colour matrix is Adobe's, not the maker's.** For a Sony converter file the registry's profile applies, so this matters only for bodies without a registry entry.
+10. **The scope reaches toward every camera.** The route is the same for all; no per-camera work is promised.
+11. **Patents on layouts.** Not assessed (§12).
 
-## 19. Questions for the owner, each with a recommended default
+## 19. Answers of the owner (2026-12-16)
 
-| # | Question | Recommended default |
-|---|---|---|
-| Q1 | **Which colour route for CFA DNGs from other makers?** Your decision of 2026-12-16 is the matrix route (C). The experiment (§16) found it worse than the A7R IV stand-in with a white scale (A) on 31 of 37 bodies (median 2.36 against 1.59, p95 5.35 against 4.35). | **A for ordinary Bayer (CFA) files, C for LinearRaw, processed and phone files and as the fallback.** Both are spec'd; DN-07 builds C, and A follows if you agree. If you keep C, nothing in §5 changes |
-| Q2 | **Re-open Yellowmoon's own DNG export?** | **Refuse** with a sentence (§10) |
-| Q3 | **Lens opcodes (GainMap, FixVignetteRadial, WarpRectilinear)?** | **Ignore in the first release;** the reader exists (DN-05), a lens source is DN-11 |
-| Q4 | **X-Trans, Quad Bayer and four-colour files: a plain refusal?** | **Yes** (§6) |
-| Q5 | **Auto exposure for matrix-route files: the constant +1.11 EV, or `BaselineExposure`?** | **The constant;** `BaselineExposure` only in the Before view (§5.7) |
-| Q6 | **Product sentence and trademark line.** "Cinema colour for Sony raw files" becomes? | "Cinema colour for raw files. Made for Sony; other cameras open through the file's own colour matrices." and `docs/14`'s rule 6 list gets the DNG notice; the names of makers appear only as facts ("Opens DNG files from other cameras") |
-| Q7 | **May the owner-made converter files go in a CI bucket?** They are derivatives of CC0 ARWs. | **Yes, if Adobe's terms for the converter's output allow it; otherwise the equivalence gate (G2) runs locally by the owner and its numbers are reported** |
-| Q8 | **An illuminant estimate for non-Sony files?** | **No:** `AsShotNeutral` and the presets only; the estimator is trained per profile |
-| Q9 | **Apple ProRAW and its semantic masks?** | **Decode and label; ignore the masks** |
-| Q10 | **A converter DNG as the road for ARW 6.0 (A7 V, A7R VI)?** If Adobe's converter reads those files and keeps the mosaic, a one-line note in the open error ("Convert to DNG first") would give those bodies a way in. | **Check at DN-H2; if it works, add the line; do not extract `OriginalRawFileData`** |
-| Q11 | **CAT for the matrix route: Bradford (the specification's) or CAT02 (what the experiment used)?** | **Bradford;** the experiment's difference is 0.12 in the median |
-| Q12 | **Gate numbers (§15)** | **As proposed** |
-| Q13 | **Own profiles for makers with published curves** (Canon, Nikon, Fujifilm GFX, Hasselblad, Panasonic): later? | **Not in this plan;** the experiment shows a body's own curves reach 0.59 against 1.59, so it is the largest colour gain, but it needs the owner's ruling on the sensor-map gate failures and on non-Sony names |
+The owner answered the thirteen questions of the plan on 2026-12-16. Each answer and what it changed:
+
+| # | Question | Answer | Consequence |
+|---|---|---|---|
+| 1 | Colour route for other makers' CFA DNGs | **B: the matrix route for every DNG not routed to a Sony profile** | the stand-in is not built; §5.10 keeps it as a measured alternative with the experiment's numbers; §16 |
+| 2 | Re-open our own DNG export | **yes, as any linear DNG without make** | detected first, never the Sony route, matrix route; §3, §10 |
+| 3 | Lens opcodes | **apply, if possible** | all 14 opcodes applied in the first DNG release; former DN-11 is DN-10; §8 |
+| 4 | X-Trans, Quad Bayer, four-colour | **extend the plan to support them, any DNG** | every layout, generic demosaic (method G), N-colour matrix; the few refusals are in §6.6; §6, §5.11 |
+| 5 | Auto exposure | **A: the constant** | `CAMERA_GAIN_EV`; `BaselineExposure` only in the Before view; §5.7 |
+| 6 | Product sentence | **no change in wording for the DNG release** | README, About, cask and `docs/00` description stay; only factual lines change; §11 |
+| 7 | Converter files | **install Adobe DNG or an OSS alternative and do it yourself** | workflow `dng-convert.yml`, study note, no DN-H2 [HUMAN] task; §13 |
+| 8 | Illuminant estimate for non-Sony | **no** | `AsShotNeutral` and presets only; §5.4 |
+| 9 | Apple ProRAW | **yes: decode and label, ignore the masks** | §7.9 |
+| 10 | "Convert to DNG first" line for ARW 6.0 | **do not add the line** | dropped; §4.6 |
+| 11 | CAT | **option A: Bradford** | §5.5 |
+| 12 | Gate numbers | **yes, as proposed** | §15; new gates are marked proposed |
+| 13 | Own profiles for other makes | **not in this plan** | §17 |
 
 ## 20. Claims checked from the study
 
-The study (2026-12-16) is the source of the file-format facts below. I checked each against the repository or the sources named; where it was wrong or loose the line says so.
+The study (2026-12-16) is the source of the file-format facts below. Each is checked against the repository or the sources named; where it was wrong or loose the line says so.
 
 - `metadata.rs:398-400` rejects any file with `DNGVersion`: **confirmed**.
 - `metadata.rs:435` `looks_like_sony`: **confirmed**.
-- The silent CFA fallback: the study cited line 980; **the line is 995** (`parsed.unwrap_or(CfaPattern::RGGB)`), as the owner's brief says.
-- `raw_ifd_params` at `metadata.rs:642` accepts any compression with photometric and samples read from the IFD: **confirmed**; the study's claim that it accepts only a one-sample CFA IFD, 3-sample YCbCr and ARQ is how `classify` (line 765) then uses it.
+- The silent CFA fallback: the study cited line 980; **the line is 995** (`parsed.unwrap_or(CfaPattern::RGGB)`).
+- `raw_ifd_params` at `metadata.rs:642` accepts any compression with photometric and samples read from the IFD: **confirmed**; `classify` (line 765) then uses it.
 - `layout.rs:294` `DecodeKind`: **confirmed**. `tiff.rs` classic TIFF only (magic 42 at line 479): **confirmed**.
-- `detect.rs:106` `is_sony`; `registry.rs:666, 673`: **confirmed**.
-- `priors.rs` falls to `BodyClass::FullFrame`: **confirmed**.
+- `detect.rs:106` `is_sony` treats an empty `Make` as Sony: **confirmed**, which is why the own-export check comes first (§3).
+- `registry.rs:666, 673`: **confirmed**. `priors.rs` falls to `BodyClass::FullFrame`: **confirmed**.
 - `deny.toml` bans `dng`, `rawler`, `rawloader`, `ljpeg`, `jpegxl-rs` and `tools/oracle` is outside it: **confirmed**.
-- `zune-jpeg` 0.5 is already a dependency (ym-core, ym-agents, ym-color, ym-ml) and `flate2` 1.1 with zlib-rs is in ym-export: **confirmed**. `jxl-oxide` is in `Cargo.lock` only through the oracle: **confirmed**.
+- `zune-jpeg` 0.5 is already a dependency and `flate2` 1.1 with zlib-rs is in `ym-export`: **confirmed**. `jxl-oxide` is in `Cargo.lock` only through the oracle: **confirmed**.
 - Licences of the crates in §12: **confirmed** on crates.io, 2026-12-16.
-- The Adobe patent licence covers reading: **confirmed** from the licence text (royalty-free; "reads and/or writes"; a Compliant Implementation "reads or writes computer files").
-- The Sony maker note lives in `Adobe\0MakN`: **confirmed on a Canon converter sample** (`Adobe\0MakN`, length 68,546, byte order `II`); **not confirmed for Sony**.
+- The Adobe patent licence covers reading: **confirmed** from the licence text.
+- The Sony maker note lives in `Adobe\0MakN`: see §4.1 (confirmed on Canon in the first check, and measured on Sony in the converter study).
 - JPEG XL needs DNG 1.7.0.0; compression 34892 (lossy) is for 8-bit LinearRaw and masks: **confirmed** in the specification text.
-- The interpolation and the iteration of §5.2 and §5.3: **read in the specification (chapter 6), implemented in the harness** and checked against curve-fitted matrices (§16).
-- "Adobe's converter keeps `Make`, `Model`, Exif": **confirmed on the Canon sample**; for Sony it is expected.
-- "`OriginalRawFileData` is off by default": **not verified**.
-- "Adobe's converter reads ARW 6.0": **not verified** (Q10).
+- The interpolation and the iteration of §5.2 and §5.3: **read in the specification (chapter 6), implemented in the harness** and checked against curve-fitted matrices (§16). The `N > 3` forms of §5.11 are read from the specification and are checked by G14.
+- Our export's tags (§10.1): **read from `crates/ym-export/src/dng.rs` lines 600 to 700** and `docs/09`.
 - "Phone sensors have no published curves": **confirmed** in the rawtoaces data listing the repository pins.
+- The literature of §6.4: titles, venues and years were checked against search results on 2026-12-16 (Condat ICIP 2009, Rafinazari and Dubois ICIP 2014, the Quad Bayer papers, Kokkinos and Lefkimmiatis 2018); Brainard 1994, Taubman 2000, Alleysson 2005, Dubois 2005 and Hirakawa and Wolfe 2008 are cited from memory of the standard references and are to be re-read when DN-09 starts. Whether Gharbi et al. 2016 trained an X-Trans model is **not verified** and is not claimed.
+- "`OriginalRawFileData` is off by default": see the study note.
 
 ## 21. Decisions made while writing
 
-- A DNG reader's strictness (§6, §7.5) is stricter than the ARW reader's: a missing CFA pattern is a refusal, not RGGB.
-- The matrix is re-normalised so that `(1, 1, 1)` is white, as the sensor map is, so a white-balanced neutral is neutral whatever the file's matrices say (§5.5).
+- A DNG reader's strictness (§6.6, §7.5) is stricter than the ARW reader's: a missing or inconsistent CFA pattern is damage, not RGGB.
+- The matrix is re-normalised so that `(1, …, 1)` is white, as the sensor map is, so a white-balanced neutral is neutral whatever the file's matrices say (§5.5).
 - A Sony DNG whose mosaic the converter demosaiced is a Sony photo for its name and noise and a matrix-route photo for its colour (§3).
 - The Before view of a matrix-route file uses `BaselineExposure`, not the Sony constant (§5.8).
 - The experiment's CAT is CAT02 and the spec's is Bradford; the difference is measured (§16).
+- **Own export first.** The own-export test precedes the Sony test because our export copies `Make` "SONY" (§3, §10.2). The camera card line for it is mine: "Yellowmoon export. Colours come from the matrices in the file." with a second line about the grade.
+- **Block mosaics are binned by default** and full resolution is a setting without an app control (§6.4). Reason: exact, deterministic, quiet, 4 to 16 times less memory; the owner may ask for full resolution as the default once gate G13 shows how method G does on Quad Bayer.
+- **Monochrome files render as grey** instead of being refused (§6.5): the owner's rule is to refuse only what cannot be rendered.
+- **BigTIFF is read** (§7.1) for the same reason.
+- **An unknown mandatory opcode renders with a line** instead of refusing (§8), for the same reason.
+- **All opcodes are applied, not only the lens ones** (§8): a file's bad-pixel, banding and table opcodes are part of getting the raw data right.
+- **The cut between releases** (§17): Bayer DNGs with opcodes first (phases 1 to 5), other layouts in phase 6. The owner may merge them.
+- **The `dng-convert.yml` workflow has a push trigger on the plan branch** only so that GitHub registers it for dispatch from a branch; it runs by hand from then on and is merged only with its trigger removed (`docs/14`).

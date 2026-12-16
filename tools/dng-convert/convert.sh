@@ -12,6 +12,9 @@ sets=(
   "lossy|-c -lossy"
   "embed|-c -e"
   "oldcompat|-c -cr2.4 -dng1.1"
+  "dng17|-c -dng1.7"
+  "jxl|-c -dng1.7.1 -jxl"
+  "cr16|-c -cr16.0"
 )
 for extra in "$@"; do sets+=("$extra"); done
 mkdir -p "$out"

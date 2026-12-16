@@ -65,6 +65,10 @@ jobs:
             app=$(find /Volumes/dngconv -maxdepth 2 -name "*.app" | head -1)
             sudo cp -R "$app" /Applications/
           fi
+          # What licence text does the package carry? (printed for the record; nothing is kept)
+          pkgutil --expand "$pkg" /tmp/pkgx || true
+          find /tmp/pkgx -maxdepth 4 \( -iname '*licen*' -o -iname '*eula*' -o -iname 'readme*' -o -iname 'Resources' \) | head -20
+          find "/Applications/Adobe DNG Converter.app/Contents" -maxdepth 3 \( -iname '*licen*' -o -iname '*eula*' -o -iname '*.txt' \) | head -20
           hdiutil detach /Volumes/dngconv || true
           ls -la /Applications | grep -i dng || true
           APP="/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter"
