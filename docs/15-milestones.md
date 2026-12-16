@@ -751,6 +751,44 @@ Tasks (details below; the *Done when* of each is the gate of `docs/37` §9 that 
 
 ---
 
+## DN · DNG input (planned 2026-12-16)
+
+DNG raw files open in Yellowmoon. A DNG from a Sony body goes through the pipeline exactly as its ARW; a DNG from any other maker is a plain linear raw whose own colour matrices take it to AWG4 (no spectral emulation, labelled as approximate). The spec is `docs/38-dng-input.md`; the experiment that tests the second route is `research/dng-colour-routes-2026-12-16.md`. **Nothing here starts until the owner has answered `docs/38` §19 (DN-H1).** Decoders are our own (and `flate2`, `zune-jpeg`, `jxl-oxide`); no measurement of our own (`AGENTS.md`, V1 data rule).
+
+Tasks (the *Done when* of each is the gate of `docs/38` §15 that it names): **DN-01** spec, experiment and plan (done in the branch `dn-01-dng-plan`) · **DN-H1** the owner's answers · **DN-H2** the converter files · **DN-02** the supported-extension list and the neutral error · **DN-03** the DNG probe and container reader · **DN-04** the synthetic builder and fuzz · **DN-05** opcodes: the reader and the cheap ones · **DN-06** the Sony route · **DN-07** the matrix route · **DN-08** the other decoders · **DN-09** noise priors, camera card and copy · **DN-10** fetch set, oracle, golden entries and gates · **DN-11** (later) lens opcodes as a lens source.
+
+**DN-01 · Spec, experiment and plan (done 2026-12-16, branch `dn-01-dng-plan`; docs only).** `docs/38`, `research/dng-colour-routes-2026-12-16.md`, `training/other_makes/dng_routes.py` and its tests, the edits to `docs/00`, `02`, `03`, `14` and this milestone, the lines in `docs/STATUS.md`. *Done when:* the owner has read `docs/38` and answered §19.
+
+**[HUMAN] DN-H1 · Answer the questions of `docs/38` §19** (13 questions, each with a recommended default; one line each). Above all **Q1** (the colour route for CFA files from other makers: the experiment found the stand-in better than the file's matrices on 31 of 37 bodies), Q2 (our own export), Q6 (the product sentence) and Q12 (the gate numbers). **Unblocks DN-02 to DN-10.** DN-02 and DN-04 may start at once on the recommended defaults if the owner says so.
+
+**[HUMAN] DN-H2 · Converter files from public ARWs.** Run Adobe's DNG Converter on a few CC0 Sony ARWs that `tools/fetch/samples.sh` already pins: one each of uncompressed, lossless, lossy and "embed original raw", and an ARW 6.0 file if one exists (A7 V, A7R VI). Put the DNGs where the agent can read them and say whether they may go in a CI bucket (Q7). They give the Sony `MakN` layout, the ARW-against-DNG gate and the answer to Q10. **Blocks DN-06.** No camera capture of ours is needed.
+
+**DN-02 · The supported-extension list and the neutral error** (DN-H1). One list in `ym-core` for the eight hard-coded `.arw` sites of `docs/38` §11, the error kind `not_arw` kept for compatibility, the open-dialog filter, the folder text, `develop.rs`'s settings key, the webview strings. *Done when:* a `.dng` is accepted at every entry point and an unknown extension gets the same sentence as today; `npm test`, e2e and the CLI tests pass.
+
+**DN-03 · The DNG probe and container reader** (DN-02). Remove the `DNGVersion` reject, add the kind, SubIFD walk, raw-IFD choice, compression 1 and 7 for CFA (the two-component reassembly, tiles and strips, the sample ceiling), levels, `LinearizationTable`, `ActiveArea` with the CFA phase, `DefaultCrop`, orientation, and **the strict CFA reader that refuses non-2 by 2 mosaics** (`metadata.rs:995`'s fallback is not used for DNGs). *Done when:* G1 on the public CFA DNGs (zero differences against LibRaw and rawler) and G7's refusals pass.
+
+**DN-04 · The synthetic builder and fuzz** (DN-03). A CFA DNG builder in `testgen` (uncompressed, lossless, tiles, strips, `ActiveArea`, the `MakN` block, opcodes) and fuzz targets for the probe and the decoder, seeded from the samples. *Done when:* G9.
+
+**DN-05 · Opcodes: the reader and the cheap ones** (DN-03). Parse, bound-check and skip the three lists; apply `FixBadPixelsConstant`, `FixBadPixelsList`, `TrimBounds`, `MapTable` and (for lossy 34892) `MapPolynomial`; the camera-card line for a mandatory opcode not applied. *Done when:* each applied opcode has a test against the SDK's `dng_validate` rendering, and a file with every opcode in every list reads without error.
+
+**DN-06 · The Sony route** (DN-03, DN-H2). `Adobe\0MakN` reader (model ID), model-string fallback, registry lookup, DNG levels and white balance with the ARW's lens tables when they parse, the ARW-against-DNG gate. *Done when:* G2 on every converter file DN-H2 provides; a Sony DNG shows the same camera card as its ARW.
+
+**DN-07 · The matrix route** (DN-03). `ym_color::dng_matrix`: the calibration-illuminant interpolation, the CCT iteration, `M_route` with and without `ForwardMatrix`, the white-balance and preset conversions, the device flag and its parity test, the Before view and the labelling. If the owner answers Q1 with the stand-in, also the white scale from the file's D65 matrix (`docs/38` §5.10). *Done when:* G3, G4 and G5, and the kernel against the CPU within the bound the test states.
+
+**DN-08 · The other decoders** (DN-03). Deflate with `flate2`, lossy JPEG with `zune-jpeg`, LinearRaw through the reduced entry, JPEG XL with `jxl-oxide` and its Apple-silicon-against-Intel test; `cargo deny check` with the new shipped crates and the notice lines. *Done when:* G8 (or JPEG XL left out with its refusal sentence), G1 on the LinearRaw and phone files, and `cargo deny` passes.
+
+**DN-09 · Noise priors, camera card and copy** (DN-06, DN-07). Maker-qualified noise keys, the class from sensor size, `NoiseProfile` seeding, the card sentences, the product sentence (Q6), README, cask and About. *Done when:* the noise estimate on a public non-Sony DNG is within the estimator's own spread of its estimate on the same file with the default prior, and G11 is reported.
+
+**DN-10 · Fetch set, oracle, golden entries and gates** (DN-03 to DN-09). The DNG set in `tools/fetch` with SHA-256 and licences, the oracle comparison, one golden entry per route, the numbers in `docs/STATUS.md`. `PIPELINE_VERSION` takes the next minor step (a new input route; asked of the owner with the release number). *Done when:* G1 to G11 are reported and every existing golden hash is unchanged.
+
+**DN-11 · Lens opcodes as a lens source** (later, not in the first release; Q3). `GainMap`, `FixVignetteRadial` and `WarpRectilinear(2)` mapped onto R3 and R9. *Done when:* its own gate, set when it is planned.
+
+**Order.** DN-01 done; DN-H1 and DN-H2 next; DN-02, DN-03 then DN-04, DN-05, DN-07, DN-08 in parallel; DN-06 after DN-H2; DN-09 and DN-10 last.
+
+**Gate DN:** the gates of `docs/38` §15 pass or are reported; a failed gate is reported, never hidden or loosened.
+
+---
+
 ## M4 · Beta to 1.0
 
 **M4-01 · Betas** 0.9.x releases to a small group; local panic log; triage. *Done when:* no open crash or data-loss bugs.

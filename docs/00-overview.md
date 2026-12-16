@@ -4,7 +4,7 @@ This document says what Yellowmoon is, who it is for, what is in and out of scop
 
 ## What Yellowmoon is
 
-A desktop raw processor for photos from Sony cameras. It reads ARW files, develops them automatically, and renders them with the colour of an ARRI ALEXA cinema camera (ALEV III sensor: ALEXA Classic, XT, SXT, Mini, LF and Mini LF). The user can pick a look, nudge a few controls, and export. Nothing is kept afterwards except the exported files.
+A desktop raw processor for photos from Sony cameras. It reads ARW files (and, once DNG input is built, DNG files: Sony DNGs as their ARWs, other makes by their own colour matrices, `docs/38-dng-input.md`), develops them automatically, and renders them with the colour of an ARRI ALEXA cinema camera (ALEV III sensor: ALEXA Classic, XT, SXT, Mini, LF and Mini LF). The user can pick a look, nudge a few controls, and export. Nothing is kept afterwards except the exported files.
 
 - Platform: macOS 14 Sonoma or later, universal binary (Apple silicon and Intel). The photo is drawn by a native GPU view (wgpu on Metal).
 - Licence: Apache-2.0. A personal art project, published at `github.com/ngriaznov/yellowmoon`. It is distributed through GitHub Releases, a Homebrew cask in the same repository, and in-app auto-update.
@@ -36,6 +36,7 @@ A desktop raw processor for photos from Sony cameras. It reads ARW files, develo
   - 12-bit uncompressed (ARW 1 and 2), 14-bit uncompressed, lossy cRAW, lossless L (tiled LJPEG-92).
   - Lossless M and S (camera-processed YCbCr) through a reduced path, flagged in the UI.
   - ARW 6.0 "Compressed RAW 2" (A7 V, A7R VI), gated on a question to Sony (`docs/04-raw-decoding.md`). Until it ships, those files get a clear message.
+- DNG input (milestone DN, `docs/38-dng-input.md`; **proposed, not yet approved**). A DNG from a Sony body goes through the pipeline exactly as its ARW. A DNG from another maker is a plain linear raw: its own colour matrices take it to the working space (no spectral emulation), and the photo says its colours are approximate. X-Trans, Quad Bayer and four-colour files are refused.
 - Camera detection on every file. Eleven measured Sony profiles; same-sensor bodies share them; every other body uses the A7R IV profile.
 - ALEXA ALEV III colour: illuminant-conditioned sensor map, ARRI's CCT matrices, LogC4/AWG4 working space.
 - Learned joint demosaic and denoise, with a classical fallback. Per-image noise estimation for every body.
@@ -61,7 +62,7 @@ A desktop raw processor for photos from Sony cameras. It reads ARW files, develo
 - ALEXA 35 and REVEAL colour science (unpublished; a different sensor).
 - Video, tethering, catalogue or library management, saved edits (a preset is a recipe, not a photo's edit: `docs/30`; an album is a file you save yourself: `docs/31`), sidecar files, retouching, panoramas, HDR merge.
 - ARQ pixel-shift files, SRF and SR2 (pre-ARW formats).
-- Non-Sony raw files.
+- Raw formats other than ARW and DNG (CR3, NEF, RAF and the rest). A DNG from another maker is in scope as a linear raw with approximate colour (`docs/38-dng-input.md`, proposed 2026-12-16, awaiting the owner's approval).
 
 ## Settled design choices
 
@@ -124,6 +125,7 @@ These are fixed unless new evidence turns up. The reasoning is in `research/`.
 | Colour maths and constants | `docs/02-colour-pipeline.md`, `data/` |
 | Camera detection and profiles | `docs/03-camera-profiles.md` |
 | ARW decoding | `docs/04-raw-decoding.md`, `research/notes/sony-arw-formats.md` |
+| DNG input (proposed) | `docs/38-dng-input.md`, `research/dng-colour-routes-2026-12-16.md` |
 | Demosaic, highlights, lens, sharpening | `docs/05-raw-processing.md`, `docs/algorithms/` |
 | Noise | `docs/06-noise.md`, `research/notes/noise-estimation.md` |
 | Models and training | `docs/07-ml-models.md` |

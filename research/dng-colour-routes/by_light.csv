@@ -1,0 +1,289 @@
+group,route,light,median,p95
+Canon,own,Tungsten (A),0.5706,1.9209
+Canon,own,Studio tungsten (ISO 7589),0.5898,1.9974
+Canon,own,D55,0.8281,2.4885
+Canon,own,D65,0.8916,2.5978
+Canon,own,Fluorescent FL2,0.7595,2.7337
+Canon,own,Tri-band fluorescent FL11,0.3479,1.318
+Canon,own,White LED (LED-B3),0.618,2.4857
+Canon,own,Hybrid LED (LED-BH1),0.4678,1.8348
+Canon,own,RGB LED (LED-RGB1),0.3748,1.3443
+Canon,A,Tungsten (A),1.5993,5.1118
+Canon,A,Studio tungsten (ISO 7589),1.5617,4.8528
+Canon,A,D55,1.6974,4.5324
+Canon,A,D65,1.8018,4.8111
+Canon,A,Fluorescent FL2,1.8871,4.1786
+Canon,A,Tri-band fluorescent FL11,1.8103,4.0986
+Canon,A,White LED (LED-B3),1.5319,3.8366
+Canon,A,Hybrid LED (LED-BH1),1.6374,4.5638
+Canon,A,RGB LED (LED-RGB1),1.4497,4.7829
+Canon,A_ws,Tungsten (A),1.5861,5.1
+Canon,A_ws,Studio tungsten (ISO 7589),1.5499,4.8224
+Canon,A_ws,D55,1.6857,4.5102
+Canon,A_ws,D65,1.8018,4.8111
+Canon,A_ws,Fluorescent FL2,1.8808,4.1649
+Canon,A_ws,Tri-band fluorescent FL11,1.8098,4.1006
+Canon,A_ws,White LED (LED-B3),1.5314,3.8373
+Canon,A_ws,Hybrid LED (LED-BH1),1.661,4.6216
+Canon,A_ws,RGB LED (LED-RGB1),1.4801,4.6884
+Canon,B,Tungsten (A),2.0254,6.1282
+Canon,B,Studio tungsten (ISO 7589),2.0263,5.9576
+Canon,B,D55,2.466,6.883
+Canon,B,D65,2.6614,7.5873
+Canon,B,Fluorescent FL2,2.2462,5.5952
+Canon,B,Tri-band fluorescent FL11,2.0531,4.9482
+Canon,B,White LED (LED-B3),2.0368,5.2054
+Canon,B,Hybrid LED (LED-BH1),1.9285,5.3569
+Canon,B,RGB LED (LED-RGB1),2.0059,5.8967
+Canon,B_ws,Tungsten (A),2.0482,6.1312
+Canon,B_ws,Studio tungsten (ISO 7589),2.035,5.9754
+Canon,B_ws,D55,2.4419,6.838
+Canon,B_ws,D65,2.6614,7.5873
+Canon,B_ws,Fluorescent FL2,2.2248,5.5794
+Canon,B_ws,Tri-band fluorescent FL11,2.0375,4.9636
+Canon,B_ws,White LED (LED-B3),2.0188,5.2503
+Canon,B_ws,Hybrid LED (LED-BH1),1.9553,5.4206
+Canon,B_ws,RGB LED (LED-RGB1),2.0667,5.9559
+Canon,C,Tungsten (A),2.4325,5.2188
+Canon,C,Studio tungsten (ISO 7589),2.3884,5.1411
+Canon,C,D55,2.0602,4.3949
+Canon,C,D65,1.9969,4.3115
+Canon,C,Fluorescent FL2,2.2991,5.0307
+Canon,C,Tri-band fluorescent FL11,2.0025,4.7002
+Canon,C,White LED (LED-B3),2.0617,4.6805
+Canon,C,Hybrid LED (LED-BH1),2.2891,5.1464
+Canon,C,RGB LED (LED-RGB1),2.157,5.2007
+Canon,C_plus,Tungsten (A),1.9215,4.5411
+Canon,C_plus,Studio tungsten (ISO 7589),1.895,4.5233
+Canon,C_plus,D55,1.8249,4.2347
+Canon,C_plus,D65,1.8183,4.1158
+Canon,C_plus,Fluorescent FL2,1.7599,4.8206
+Canon,C_plus,Tri-band fluorescent FL11,1.7791,4.8903
+Canon,C_plus,White LED (LED-B3),1.6094,4.4416
+Canon,C_plus,Hybrid LED (LED-BH1),1.8735,5.1461
+Canon,C_plus,RGB LED (LED-RGB1),2.9284,5.7342
+Canon,X,Tungsten (A),1.8978,5.1226
+Canon,X,Studio tungsten (ISO 7589),1.8098,4.9211
+Canon,X,D55,1.4657,3.614
+Canon,X,D65,1.482,3.6207
+Canon,X,Fluorescent FL2,1.8455,4.0419
+Canon,X,Tri-band fluorescent FL11,1.4324,4.0393
+Canon,X,White LED (LED-B3),1.6277,4.3524
+Canon,X,Hybrid LED (LED-BH1),2.0103,5.1064
+Canon,X,RGB LED (LED-RGB1),2.7623,5.8534
+Nikon,own,Tungsten (A),0.7628,1.7721
+Nikon,own,Studio tungsten (ISO 7589),0.7599,1.767
+Nikon,own,D55,0.9159,2.3199
+Nikon,own,D65,0.9708,2.5708
+Nikon,own,Fluorescent FL2,0.6361,1.6296
+Nikon,own,Tri-band fluorescent FL11,0.4813,1.7753
+Nikon,own,White LED (LED-B3),0.4651,1.2067
+Nikon,own,Hybrid LED (LED-BH1),0.3861,1.0629
+Nikon,own,RGB LED (LED-RGB1),0.34,0.9661
+Nikon,A,Tungsten (A),1.4059,4.1728
+Nikon,A,Studio tungsten (ISO 7589),1.4091,4.1266
+Nikon,A,D55,1.6913,4.4808
+Nikon,A,D65,1.8169,4.6663
+Nikon,A,Fluorescent FL2,1.1687,3.9165
+Nikon,A,Tri-band fluorescent FL11,0.984,4.2488
+Nikon,A,White LED (LED-B3),1.108,4.1101
+Nikon,A,Hybrid LED (LED-BH1),0.9087,4.358
+Nikon,A,RGB LED (LED-RGB1),0.9007,4.0222
+Nikon,A_ws,Tungsten (A),1.3953,4.3306
+Nikon,A_ws,Studio tungsten (ISO 7589),1.3993,4.1356
+Nikon,A_ws,D55,1.6911,4.4205
+Nikon,A_ws,D65,1.8169,4.6663
+Nikon,A_ws,Fluorescent FL2,1.1678,3.9046
+Nikon,A_ws,Tri-band fluorescent FL11,0.9886,4.2829
+Nikon,A_ws,White LED (LED-B3),1.1064,4.2275
+Nikon,A_ws,Hybrid LED (LED-BH1),0.912,4.5699
+Nikon,A_ws,RGB LED (LED-RGB1),0.9126,4.2289
+Nikon,B,Tungsten (A),1.7034,4.8934
+Nikon,B,Studio tungsten (ISO 7589),1.6865,4.6432
+Nikon,B,D55,2.1371,4.8366
+Nikon,B,D65,2.3199,5.1397
+Nikon,B,Fluorescent FL2,1.6448,4.398
+Nikon,B,Tri-band fluorescent FL11,1.5121,4.8192
+Nikon,B,White LED (LED-B3),1.5856,4.6614
+Nikon,B,Hybrid LED (LED-BH1),1.4987,5.2267
+Nikon,B,RGB LED (LED-RGB1),1.5379,4.763
+Nikon,B_ws,Tungsten (A),1.6994,5.0114
+Nikon,B_ws,Studio tungsten (ISO 7589),1.6855,4.7141
+Nikon,B_ws,D55,2.1293,4.7881
+Nikon,B_ws,D65,2.3199,5.1397
+Nikon,B_ws,Fluorescent FL2,1.6457,4.4152
+Nikon,B_ws,Tri-band fluorescent FL11,1.4967,4.8509
+Nikon,B_ws,White LED (LED-B3),1.5855,4.7358
+Nikon,B_ws,Hybrid LED (LED-BH1),1.5241,5.4198
+Nikon,B_ws,RGB LED (LED-RGB1),1.5437,4.9131
+Nikon,C,Tungsten (A),2.386,5.4155
+Nikon,C,Studio tungsten (ISO 7589),2.3498,5.1963
+Nikon,C,D55,2.2379,4.2863
+Nikon,C,D65,2.2715,4.251
+Nikon,C,Fluorescent FL2,2.4755,5.0924
+Nikon,C,Tri-band fluorescent FL11,2.1506,5.0422
+Nikon,C,White LED (LED-B3),2.2626,5.0977
+Nikon,C,Hybrid LED (LED-BH1),2.6811,5.8823
+Nikon,C,RGB LED (LED-RGB1),2.0289,5.1506
+Nikon,C_plus,Tungsten (A),2.1591,4.0968
+Nikon,C_plus,Studio tungsten (ISO 7589),2.1223,4.024
+Nikon,C_plus,D55,2.0542,4.0059
+Nikon,C_plus,D65,2.0839,4.0551
+Nikon,C_plus,Fluorescent FL2,1.7382,3.6974
+Nikon,C_plus,Tri-band fluorescent FL11,1.8031,3.9012
+Nikon,C_plus,White LED (LED-B3),1.7131,3.8099
+Nikon,C_plus,Hybrid LED (LED-BH1),1.9513,4.0781
+Nikon,C_plus,RGB LED (LED-RGB1),3.1485,5.307
+Nikon,X,Tungsten (A),1.8978,5.1226
+Nikon,X,Studio tungsten (ISO 7589),1.8098,4.9211
+Nikon,X,D55,1.4657,3.614
+Nikon,X,D65,1.482,3.6207
+Nikon,X,Fluorescent FL2,1.8455,4.0419
+Nikon,X,Tri-band fluorescent FL11,1.4324,4.0393
+Nikon,X,White LED (LED-B3),1.6277,4.3524
+Nikon,X,Hybrid LED (LED-BH1),2.0103,5.1064
+Nikon,X,RGB LED (LED-RGB1),2.7623,5.8534
+non-Sony,own,Tungsten (A),0.6546,1.9153
+non-Sony,own,Studio tungsten (ISO 7589),0.6749,1.9757
+non-Sony,own,D55,0.8828,2.5324
+non-Sony,own,D65,0.9411,2.7036
+non-Sony,own,Fluorescent FL2,0.7111,2.4347
+non-Sony,own,Tri-band fluorescent FL11,0.4046,1.6107
+non-Sony,own,White LED (LED-B3),0.5466,2.1282
+non-Sony,own,Hybrid LED (LED-BH1),0.4222,1.6181
+non-Sony,own,RGB LED (LED-RGB1),0.3686,1.2493
+non-Sony,A,Tungsten (A),1.6066,4.5959
+non-Sony,A,Studio tungsten (ISO 7589),1.5905,4.4394
+non-Sony,A,D55,1.7668,4.4877
+non-Sony,A,D65,1.8834,4.7416
+non-Sony,A,Fluorescent FL2,1.6905,4.0111
+non-Sony,A,Tri-band fluorescent FL11,1.5823,4.0179
+non-Sony,A,White LED (LED-B3),1.4475,3.7865
+non-Sony,A,Hybrid LED (LED-BH1),1.4109,4.2575
+non-Sony,A,RGB LED (LED-RGB1),1.3168,4.3001
+non-Sony,A_ws,Tungsten (A),1.6026,4.6066
+non-Sony,A_ws,Studio tungsten (ISO 7589),1.5908,4.4127
+non-Sony,A_ws,D55,1.763,4.4627
+non-Sony,A_ws,D65,1.8834,4.7416
+non-Sony,A_ws,Fluorescent FL2,1.6854,4.0077
+non-Sony,A_ws,Tri-band fluorescent FL11,1.5763,4.0287
+non-Sony,A_ws,White LED (LED-B3),1.4487,3.7989
+non-Sony,A_ws,Hybrid LED (LED-BH1),1.4435,4.3732
+non-Sony,A_ws,RGB LED (LED-RGB1),1.3388,4.341
+non-Sony,B,Tungsten (A),1.9466,5.4513
+non-Sony,B,Studio tungsten (ISO 7589),1.9444,5.2686
+non-Sony,B,D55,2.3469,5.887
+non-Sony,B,D65,2.5409,6.4899
+non-Sony,B,Fluorescent FL2,1.992,5.1204
+non-Sony,B,Tri-band fluorescent FL11,1.8025,4.7687
+non-Sony,B,White LED (LED-B3),1.87,4.8788
+non-Sony,B,Hybrid LED (LED-BH1),1.7691,5.15
+non-Sony,B,RGB LED (LED-RGB1),1.7774,5.3938
+non-Sony,B_ws,Tungsten (A),1.9688,5.5909
+non-Sony,B_ws,Studio tungsten (ISO 7589),1.9454,5.3597
+non-Sony,B_ws,D55,2.3371,5.8877
+non-Sony,B_ws,D65,2.5409,6.4899
+non-Sony,B_ws,Fluorescent FL2,1.9863,5.1183
+non-Sony,B_ws,Tri-band fluorescent FL11,1.7986,4.8
+non-Sony,B_ws,White LED (LED-B3),1.8554,4.8772
+non-Sony,B_ws,Hybrid LED (LED-BH1),1.7899,5.2351
+non-Sony,B_ws,RGB LED (LED-RGB1),1.818,5.5079
+non-Sony,C,Tungsten (A),2.532,5.5195
+non-Sony,C,Studio tungsten (ISO 7589),2.4979,5.4391
+non-Sony,C,D55,2.2561,4.8231
+non-Sony,C,D65,2.2192,4.7801
+non-Sony,C,Fluorescent FL2,2.5122,5.4996
+non-Sony,C,Tri-band fluorescent FL11,2.2101,5.3156
+non-Sony,C,White LED (LED-B3),2.2927,5.2905
+non-Sony,C,Hybrid LED (LED-BH1),2.5767,5.8436
+non-Sony,C,RGB LED (LED-RGB1),2.2505,5.3104
+non-Sony,C_plus,Tungsten (A),2.116,4.7202
+non-Sony,C_plus,Studio tungsten (ISO 7589),2.0938,4.7098
+non-Sony,C_plus,D55,2.0365,4.6454
+non-Sony,C_plus,D65,2.0414,4.7038
+non-Sony,C_plus,Fluorescent FL2,1.8726,5.0228
+non-Sony,C_plus,Tri-band fluorescent FL11,1.8992,5.2549
+non-Sony,C_plus,White LED (LED-B3),1.7745,4.743
+non-Sony,C_plus,Hybrid LED (LED-BH1),2.0424,5.2904
+non-Sony,C_plus,RGB LED (LED-RGB1),3.1177,5.9814
+non-Sony,X,Tungsten (A),1.8978,5.1226
+non-Sony,X,Studio tungsten (ISO 7589),1.8098,4.9211
+non-Sony,X,D55,1.4657,3.614
+non-Sony,X,D65,1.482,3.6207
+non-Sony,X,Fluorescent FL2,1.8455,4.0419
+non-Sony,X,Tri-band fluorescent FL11,1.4324,4.0393
+non-Sony,X,White LED (LED-B3),1.6277,4.3524
+non-Sony,X,Hybrid LED (LED-BH1),2.0103,5.1064
+non-Sony,X,RGB LED (LED-RGB1),2.7623,5.8534
+Sony,own,Tungsten (A),0.6218,1.7939
+Sony,own,Studio tungsten (ISO 7589),0.609,1.7674
+Sony,own,D55,0.6866,1.7639
+Sony,own,D65,0.7238,1.8039
+Sony,own,Fluorescent FL2,0.4982,1.2874
+Sony,own,Tri-band fluorescent FL11,0.3664,1.2373
+Sony,own,White LED (LED-B3),0.4934,1.3794
+Sony,own,Hybrid LED (LED-BH1),0.343,0.997
+Sony,own,RGB LED (LED-RGB1),0.3583,1.0107
+Sony,A,Tungsten (A),0.9384,3.1134
+Sony,A,Studio tungsten (ISO 7589),0.9352,3.0165
+Sony,A,D55,0.9878,2.9636
+Sony,A,D65,1.0188,2.9553
+Sony,A,Fluorescent FL2,0.7558,2.9851
+Sony,A,Tri-band fluorescent FL11,0.6381,3.0289
+Sony,A,White LED (LED-B3),0.8044,2.9876
+Sony,A,Hybrid LED (LED-BH1),0.6411,3.3753
+Sony,A,RGB LED (LED-RGB1),0.6385,3.0576
+Sony,A_ws,Tungsten (A),0.9392,3.2065
+Sony,A_ws,Studio tungsten (ISO 7589),0.9243,3.1362
+Sony,A_ws,D55,0.9881,2.9668
+Sony,A_ws,D65,1.0188,2.9553
+Sony,A_ws,Fluorescent FL2,0.7574,2.9848
+Sony,A_ws,Tri-band fluorescent FL11,0.6381,3.0394
+Sony,A_ws,White LED (LED-B3),0.8048,2.9708
+Sony,A_ws,Hybrid LED (LED-BH1),0.6482,3.5024
+Sony,A_ws,RGB LED (LED-RGB1),0.65,3.2397
+Sony,B,Tungsten (A),1.1991,3.7057
+Sony,B,Studio tungsten (ISO 7589),1.1579,3.441
+Sony,B,D55,1.1218,2.6759
+Sony,B,D65,1.1627,2.6824
+Sony,B,Fluorescent FL2,0.943,2.9229
+Sony,B,Tri-band fluorescent FL11,0.8786,3.0167
+Sony,B,White LED (LED-B3),0.9738,2.8776
+Sony,B,Hybrid LED (LED-BH1),0.9927,3.8946
+Sony,B,RGB LED (LED-RGB1),0.9469,3.5912
+Sony,B_ws,Tungsten (A),1.2131,3.811
+Sony,B_ws,Studio tungsten (ISO 7589),1.1773,3.5607
+Sony,B_ws,D55,1.1192,2.6686
+Sony,B_ws,D65,1.1627,2.6824
+Sony,B_ws,Fluorescent FL2,0.9424,2.9204
+Sony,B_ws,Tri-band fluorescent FL11,0.8792,3.0167
+Sony,B_ws,White LED (LED-B3),0.9713,2.8775
+Sony,B_ws,Hybrid LED (LED-BH1),1.0103,3.9951
+Sony,B_ws,RGB LED (LED-RGB1),0.9635,3.6705
+Sony,C,Tungsten (A),3.1147,5.7863
+Sony,C,Studio tungsten (ISO 7589),3.1154,5.7584
+Sony,C,D55,2.7406,4.903
+Sony,C,D65,2.6423,4.7025
+Sony,C,Fluorescent FL2,3.1595,5.7459
+Sony,C,Tri-band fluorescent FL11,2.9854,5.454
+Sony,C,White LED (LED-B3),3.2463,5.8716
+Sony,C,Hybrid LED (LED-BH1),3.2784,6.1275
+Sony,C,RGB LED (LED-RGB1),2.6865,5.165
+Sony,C_plus,Tungsten (A),2.4993,5.0461
+Sony,C_plus,Studio tungsten (ISO 7589),2.5062,5.032
+Sony,C_plus,D55,2.4885,4.6709
+Sony,C_plus,D65,2.4376,4.5777
+Sony,C_plus,Fluorescent FL2,2.1325,4.7579
+Sony,C_plus,Tri-band fluorescent FL11,2.181,4.9106
+Sony,C_plus,White LED (LED-B3),2.3737,5.0152
+Sony,C_plus,Hybrid LED (LED-BH1),2.4245,4.9978
+Sony,C_plus,RGB LED (LED-RGB1),3.6401,6.2319
+Sony,X,Tungsten (A),1.8978,5.1226
+Sony,X,Studio tungsten (ISO 7589),1.8098,4.9211
+Sony,X,D55,1.4657,3.614
+Sony,X,D65,1.482,3.6207
+Sony,X,Fluorescent FL2,1.8455,4.0419
+Sony,X,Tri-band fluorescent FL11,1.4324,4.0393
+Sony,X,White LED (LED-B3),1.6277,4.3524
+Sony,X,Hybrid LED (LED-BH1),2.0103,5.1064
+Sony,X,RGB LED (LED-RGB1),2.7623,5.8534
