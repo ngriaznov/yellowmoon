@@ -214,7 +214,7 @@ Auto exposure's constant `CAMERA_GAIN_EV = +1.11` was measured from Sony JPEG en
 
 ### 5.8 Labelling and the Before view
 
-The camera card says, for a matrix-route photo: "{Make} {Model}. Colours come from the matrices in the file." (the wording of a stand-in today is in `docs/11`; the same pattern, different words). The Kelvin readout works as for other bodies. **No claim of emulation accuracy** is made. A file with no `Make` shows the model alone, or "DNG" when it has neither.
+The camera card says, for a matrix-route photo: "{Make} {Model}. Colours come from the matrices in the file." (the wording of a stand-in today is in `docs/11`; the same pattern, different words). The Kelvin readout works as for other bodies. **No claim of emulation accuracy** is made. A file with no `Make` shows the model alone, or "DNG" when it has neither. An exposure field that is 0 or absent (`FNumber`, `FocalLength`, `ExposureTime`, ISO) is left out of the photo's camera line and `ym info`, never shown as "f/0" (DN-12; the same bug shows today on an ARW from a manual lens).
 
 The Before view (`docs/02`, "The Before view") is "the photo as the camera would render it by default". For the matrix route it is the file's matrix to linear Rec.709, `BaselineExposure` in place of `CAMERA_GAIN_EV`, and the same per-channel tone curve (Sony's JPEG engine, labelled in the card: "Before shows a generic camera rendering"). Its `CM` is the interpolated `CM(T)` at the as-shot temperature, and the as-shot gains are `AsShotNeutral`'s.
 
