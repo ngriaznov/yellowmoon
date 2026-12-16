@@ -9,6 +9,29 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.2.10-beta.2] - 2026-12-16
+
+A second pre-release (a beta) of 0.2.10 for testing. It fixes what was found with the **Object Removal** node in 0.2.10-beta.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is still 0.20.0: photos come out with the same pixels as in 0.2.10-beta.1.
+
+### Added
+
+- **A Size slider for spots.** The Tools card has a **Size** slider for the next spot, and the Selected removal card has one for the selected spot. Dragging a spot still sets its size, and the ring now shows that size while you drag.
+
+### Fixed
+
+- **Click object finds its object sooner.** The Object mask and the Object Removal node no longer throw away each other's analysis of the photo, and the analysis starts as soon as the photo has an Object Removal node, so a click no longer waits for it.
+- **No more glimpse of the photo before a removal.** Once a removal was ready, the viewer could still show the place as it was for a moment, or after a pan. A picture drawn before a removal was ready is no longer reused once it is.
+- **A removal that fails no longer stops the others.** A failure inside a removal, or inside the object analysis, could leave the photo's other removals waiting for good, and the viewer with them. Now only that piece of work ends, and the rest go on.
+- **The removal tools' cursors no longer disappear.** A press that was never released (the window lost focus, a right-click, or the button was let go outside the window) could hide the ring until you changed photo. A press now ends in each of those cases, and a crosshair shows whenever the ring isn't drawn. After Esc, the Tools card says "The tool is off. Click a tool to use it again."
+- **Heals after the first are faster.** The photo's prepared picture is kept between heals, so a second heal on the same photo does not prepare it again.
+- **Faces are found faster on photos under 5,600 px on their long edge** (24 MP and smaller). The picture the faces are found on is now made on several cores at once, leaving one core for the photo you are editing: on four cores of a Linux machine a 24 MP photo took about 32 seconds and now takes about 15. This is the work done before the first removal on a face, and for Face Refinement. The faces found are the same as before.
+
+### Known limits
+
+- A heal on a large photo is still slower than planned: about 3 seconds for a spot on a 61 MP photo, measured on four cores of a Linux machine, where the goal is 0.3 seconds. The speed on a Mac has not been measured yet.
+- The viewer stopping for good was reproduced only through a failure inside a removal, which is handled now. If it still happens, please say what you did just before.
+- The known limits of 0.2.10-beta.1 still apply (see its section below).
+
 ## [0.2.10-beta.1] - 2026-12-13
 
 A first pre-release (a beta) of 0.2.10 for testing. It adds the **Object Removal** node, and it has everything of 0.2.9. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.20.0 (0.2.9 had 0.19.0): a photo without an Object Removal node comes out with the same pixels as in 0.2.9. A settings file, preset or album that has an Object Removal node needs this version: an older build refuses it.
