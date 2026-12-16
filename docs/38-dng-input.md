@@ -559,7 +559,7 @@ Estimates are agent-days on the scale of the ARW effort, plus or minus 35 %, **r
 | 8 | DN-13 | fetch set, oracle, golden entries, gates, STATUS | 6 |
 | Not in the plan | | own profiles for makers with published curves (the study's phase 4; `research/canon-nikon-curves-2026-10-19.md`); a trained `jdd` per CFA family; the A7R IV stand-in | 12 and training time |
 
-**About 92 agent-days (range 60 to 125).** Phases 1 to 5 deliver every Bayer DNG with its opcodes (56 days); with phases 7 and 8 (11 days) that is the first DNG release (about 67 days; answer 3 puts the opcodes in it). Phase 6 adds the other layouts and can ship in the same release or the next beta; that cut is the owner's to move (§21). Phase 3 needs nothing more from the owner now that the converter files exist. [HUMAN] checks remain: a Mac pass over the Metal behaviour of the new kernels and the open dialog (DN-H3), and an optional legal look at layout patents (§12).
+**About 92 agent-days (range 60 to 125).** **One release with every layout (the owner, 2026-12-16: "let's include everything in DMG plan"):** the first DNG release is phases 1 to 8, every layout and every opcode. Phases 1 to 5 (every Bayer DNG with its opcodes) are 56 days, phase 6 (the other layouts) 25, phases 7 and 8 (entry points and tests) 11. Phase 3 needs nothing more from the owner now that the converter files exist. [HUMAN] checks remain: a Mac pass over the Metal behaviour of the new kernels and the open dialog (DN-H3), and an optional legal look at layout patents (§12).
 
 ## 18. Risks
 
@@ -631,5 +631,5 @@ The study (2026-12-16) is the source of the file-format facts below. Each is che
 - **BigTIFF is read** (§7.1) for the same reason.
 - **An unknown mandatory opcode renders with a line** instead of refusing (§8), for the same reason.
 - **All opcodes are applied, not only the lens ones** (§8): a file's bad-pixel, banding and table opcodes are part of getting the raw data right.
-- **The cut between releases** (§17): Bayer DNGs with opcodes first (phases 1 to 5), other layouts in phase 6. The owner may merge them.
+- **No cut between releases** (§17): the agent's first reading shipped Bayer DNGs first and the other layouts in a later beta; the owner, 2026-12-16: "let's include everything in DMG plan", so the first DNG release has every layout (phases 1 to 8).
 - **The `dng-convert.yml` workflow has a push trigger on the plan branch** only so that GitHub registers it for dispatch from a branch; it runs by hand from then on and is merged only with its trigger removed (`docs/14`).

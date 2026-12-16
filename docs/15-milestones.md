@@ -791,7 +791,7 @@ Tasks (the *Done when* of each is the gate of `docs/38` §15 that it names): **D
 
 **[HUMAN] DN-H3 · The Mac check.** The new kernels (`cfa_demosaic`, the opcode kernels, the matrix flag) on Metal, the open dialog and drop zone with a `.dng`, and a look at one X-Trans, one Quad Bayer and one converter DNG on screen (M0-H4 style). An optional legal look at layout patents (`docs/38` §12). **Blocks the release, not the work.**
 
-**Order.** DN-01b done. DN-02, then DN-03, then DN-04, DN-05, DN-06, DN-07 and DN-08 in parallel (DN-06 and DN-07 touch different crates); DN-10 after DN-05; DN-09 after DN-08; DN-11 after DN-09; DN-12 and DN-13 last. **First DNG release: DN-02 to DN-07, DN-10, DN-12, DN-13 for the Bayer layouts (about 67 agent-days); DN-08, DN-09 and DN-11 follow in the next beta or join the release if ready** (`docs/38` §17, §21). About 92 agent-days in all (range 60 to 125).
+**Order.** DN-01b done. DN-02, then DN-03, then DN-04, DN-05, DN-06, DN-07 and DN-08 in parallel (DN-06 and DN-07 touch different crates); DN-10 after DN-05; DN-09 after DN-08; DN-11 after DN-09; DN-12 and DN-13 last. **The first DNG release has every task, DN-02 to DN-13, every layout included** (the owner, 2026-12-16; `docs/38` §17, §21). About 92 agent-days in all (range 60 to 125).
 
 **Gate DN:** the gates of `docs/38` §15 pass or are reported; a failed gate is reported, never hidden or loosened.
 
