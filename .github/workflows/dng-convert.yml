@@ -6,6 +6,11 @@
 name: DNG convert (test files)
 
 on:
+  # A push of this workflow file or its inputs on the plan branch runs it once (GitHub only lists a dispatch-only workflow
+  # after it reaches the default branch; the push trigger makes the branch copy runnable, and dispatch works from then on).
+  push:
+    branches: [dn-01-dng-plan]
+    paths: [".github/workflows/dng-convert.yml", "tools/dng-convert/**"]
   workflow_dispatch:
     inputs:
       converter:
@@ -46,10 +51,10 @@ jobs:
 
       - name: Install Adobe DNG Converter
         env:
-          CONVERTER: ${{ inputs.converter }}
+          CONVERTER: ${{ inputs.converter || '19_0' }}
         run: |
           set -x
-          curl -sSL --retry 4 --retry-delay 10 -o dngconv.dmg "https://download.adobe.com/pub/adobe/dng/mac/DNGConverter_${CONVERTER}.dmg"
+          curl -sSL --retry 4 --retry-delay 10 -o dngconv.dmg "https://download.adobe.com/pub/adobe/dng/mac/DNGConverter_${CONVERTER:-19_0}.dmg"
           ls -l dngconv.dmg
           hdiutil attach dngconv.dmg -nobrowse -mountpoint /Volumes/dngconv
           find /Volumes/dngconv -maxdepth 3 | head -50
@@ -74,7 +79,7 @@ jobs:
 
       - name: Convert
         env:
-          EXTRA: ${{ inputs.extra_sets }}
+          EXTRA: ${{ inputs.extra_sets || '' }}
         run: |
           extra=()
           IFS=';' read -r -a extra <<< "$EXTRA"
