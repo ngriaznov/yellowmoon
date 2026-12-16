@@ -154,7 +154,7 @@ def private_data(blob):
         if name == "MakN" and len(data) >= 6:
             bo = data[:2].decode("latin-1")
             little = bo == "II"
-            orig = struct.unpack(("<" if little else ">") + "I", data[2:6])[0]
+            orig = struct.unpack(">I", data[2:6])[0]  # big-endian whatever the byte-order mark says
             info.update({"byte_order": bo, "original_offset": orig})
             makn = (data[6:], orig, little)
         res["blocks"].append(info)

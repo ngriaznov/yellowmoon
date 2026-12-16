@@ -199,6 +199,8 @@ A Yellowmoon DNG opens in other raw editors looking like our render, and keeps r
 - ARRI looks are baked into pixels only, never into profile tables: a table derived from an ARRI LUT would put a copy of ARRI's data into every file.
 - The profile is embedded in the binary (`ym_export::dng::fitted`, see As built (M3-12 `tools/dngfit`, DNG gates)).
 
+**Re-opening a Yellowmoon DNG (`docs/38-dng-input.md` §10; decided 2026-12-16).** The file opens as a linear DNG with no make: the probe finds `UniqueCameraModel` "Yellowmoon AWG4" (or the profile name or `ym:PipelineVersion`) first, ignores the copied `Make` and `Model`, and takes the matrix route, in which the file's `ColorMatrix1` and `ForwardMatrix1` make `M_route` the identity. The look and grade are in its pixels, so the photo is graded twice unless the person chooses the Neutral look; the camera card says so. Nothing in the file's `ym:Settings` is read.
+
 ### What a DNG carries
 
 **A DNG carries every change Yellowmoon makes except sharpening.** The table says where each stage and setting of a render goes: *pixels* are the LinearRaw data, *tag* a TIFF/DNG tag, *profile* the fitted `ProfileToneCurve` and `ProfileLookTable`.
