@@ -750,6 +750,7 @@ The question as asked: The research is `research/depth-mask-2026-11-07.md`. A De
 
 ## Known issues
 
+- **"f/0" in the photo's camera line (found 2026-12-16 in the Object Removal social image; the owner: "we'll fix it in DMG work").** A file whose `FNumber` is stored as 0/10 (a manual lens; its `FocalLength` is 0/10 and its lens model "----") shows "f/0": `src/state/photo.ts` `cameraLine()` adds the aperture with no check, drawn by `PhotoCell.tsx` (`ym-photo-cell__camera`); `src/screens/tools/LightTab.tsx` does the same, and `crates/ym-cli/src/info.rs` is to be checked. To be fixed in DN-12 of the DNG plan (branch `dn-01-dng-plan`, `docs/15`), where DNGs with no lens data make it common.
 - **Object Removal in 0.2.10-beta.1, found by the owner on a Mac (2026-12-13 and 2026-12-15; the owner first: "Do not fix right now. Record these findings and wait for my command to fix these", then on 2026-12-15: "we need to fix all that"; the fixes are in 0.2.10-beta.2, still to be checked on a Mac).** Seven findings, in the owner's words, with what was done:
   1. "object find is much slower than the object mask": a Click object removal takes much longer to find its object than the Object mask row does for the same click.
   2. "after object was found, rendering sometimes shows original and then quickly shows replacement": after an Object removal's object is found, the viewer sometimes draws the original picture for a moment before the fixed one.
