@@ -62,9 +62,16 @@ The probe reads, from the DNG:
 
 ### 4.1 The maker note in `DNGPrivateData`
 
-Adobe's converter writes a private block in tag 0xC634 that holds `Adobe\0` followed by sub-blocks of a 4-character name, a 4-byte big-endian length and the data. The sub-block `MakN` carries the maker note of the original file: **a byte-order mark (`II` or `MM`), a 4-byte original offset, then the maker note**. The offsets inside the maker note are those of the original file, so a reader rebases them by subtracting the original offset (the position the note had in the ARW). The block called `SR2 ` carries the Sony SR2 private data of older bodies in the same way.
+Adobe's converter writes a private block in tag 0xC634 that holds `Adobe\0` followed by sub-blocks of a 4-character name, a 4-byte big-endian length and the data. The sub-block `MakN` carries the maker note of the original file: **a 2-byte byte-order mark (`II` or `MM`), a 4-byte original offset, then the maker note**. The byte-order mark is that of the maker note's own directory (the converter files say `II`). **The original offset is big-endian whatever the mark says** (read as little-endian it gives absurd values and most entries fail; read as big-endian every offset of all 90 test files lands inside the note). The offsets inside the maker note are those of the original file, so a reader rebases them by subtracting the original offset (the position the note had in the ARW; 1006 to 5358 in the test files). The block called `SR2 ` carries the Sony SR2 private data of older bodies in the same way.
 
-**What the converter files show** (workflow `dng-convert.yml`, run IDs and per-file numbers in `research/dng-converter-files-2026-12-16.md`; results only, no matrix values): FINDINGS-PLACEHOLDER-4-1
+**What the converter files show** (workflow `dng-convert.yml`, run IDs and per-file numbers in `research/dng-converter-files-2026-12-16.md`; results only, no matrix values): in all nine option sets (default, uncompressed, linear, lossy, embed, old-compatibility, DNG 1.7, JPEG XL, newest-compatibility) and for all ten inputs (90 DNGs, converter 19.0), **the Sony maker note survives**.
+
+- `DNGPrivateData` holds `Adobe\0` with two sub-blocks, `MakN` and `SR2 `, in every file; both lie inside the block.
+- Our own walker (no ExifTool) parses the `MakN` note with the original offset applied, with **zero out-of-range offsets** in all 90 files, and finds the Sony model ID (tag 0xB001) equal to the ARW's and to ExifTool's (A1 384, A6000 312, A7 III 363, A7 IV 388, A7R V 390, A7R VI 410, A9 III 392, RX100 VII 374).
+- Tags the route needs are present: the model ID and focus location 0x2027 in every file, the enciphered tag 0x9416 on the newer bodies (A1, A7 IV, A7R V, A7R VI, A9 III), tag 0x9405 on the older ones (A6000, A7 III, RX100 VII), and 0x9400, 0x9050, 0x2010 as the ARW path has them. Which of 0x9416 and 0x9405 a file has is the same as in its ARW.
+- ExifTool reads every Sony tag of the ARW from the DNG (for example 176 of 176 for the A7 III, 136 of 136 for the A1): nothing is lost in the note.
+- ARW 6.0 files (A7R VI, RAW-C and lossless) convert, keep the mosaic as a CFA (RGGB), and carry model ID 410, so a converter DNG is the way into the pipeline for them (§4.6).
+- The note is the same for every option set of one input, so the option does not matter for the Sony route.
 
 The reader:
 
@@ -78,7 +85,15 @@ Everything that fails to parse is a **miss**, not an error: the file falls back 
 
 The ARW path reads black and white levels, white balance, lens tables and the tone curve from Sony tags in the raw IFD and the SR2 private data. A converter file has the DNG equivalents (`BlackLevel`, `WhiteLevel`, `AsShotNeutral`) and may carry the Sony tables in `MakN` and `SR2 `. The rule is **DNG tags first for levels and white balance** (they are what the converter's data are consistent with); **lens data from the file's opcodes when it has any (§8.3), else from the Sony tables when they parse and are complete**, else none.
 
-FINDINGS-PLACEHOLDER-4-2
+**What the files show.**
+
+- **Lens tables.** The Sony vignetting, distortion and chromatic-aberration tables are in the `MakN` note (and a second copy in `SR2 `), not in the raw IFD. They parse like the ARW's.
+- **Opcodes.** A CFA DNG from the default, uncompressed, embed, DNG 1.7, JPEG XL and newest-compatibility sets has one `OpcodeList3` with one `WarpRectilinear` (three planes, centre 0.5, 0.5, tangential terms zero, the planes differ, so the converter folds distortion and chromatic aberration into it). It has **no `GainMap` and no `FixVignetteRadial`**, so vignetting is only in the Sony table. The `-lossy` output (JPEG XL, DNG 1.7, linear) has three `MapPolynomial` in `OpcodeList2` and no warp. The linear and old-compatibility outputs have no opcodes.
+- **Against Sony's tables.** The converter's warp is close to the tables but not equal: at our knot radii the green-plane difference to the Sony distortion function is 0.007 to 0.05 of the radius, the red and blue ratios agree with the Sony chromatic-aberration table to about 1e-3. Gate G12 measures what that means in pixels.
+- **Rule.** A converter Sony DNG takes distortion and chromatic aberration from the file's warp (the one-source rule, §8.3) and vignetting from the Sony table, because the file has no opcode of that kind. If the person's own lens corrections are on, the warp is not applied twice.
+- **Levels, crop, colour.** Black level 512 (1024 for RAW-C and 800 for the RX100 VII), white level 16300 or 16383 (32800 for RAW-C), `DefaultCrop` as the ARW's usable area, `ActiveArea` the full sensor, `BaselineExposure` 0.15 to 0.35 (RX100 VII -0.25, A9 III 0.25). Two calibration illuminants (17 and 21), `ColorMatrix`, `ForwardMatrix`, `CameraCalibration`, `AsShotNeutral`, `AnalogBalance`, `NoiseProfile` present.
+- **Options.** Default `-c` is DNG 1.4, lossless JPEG (compression 7), tiles of 256. `-u` is compression 1. `-l` and the old-compatibility set write LinearRaw (34892, compression 7, three planes, black level 2059): the converter demosaiced, so §4.3 sends them to the matrix route. `-lossy` writes LinearRaw with compression 52546 (JPEG XL) and DNG version 1.7; the other `-jxl` and `-dng1.7` options on the lossless CFA output change nothing visible. `-e` adds the digest tag and the original file (size grows by the ARW's).
+- **Not tested here.** Whether our decoder's pixels equal the ARW's (gate G2 needs the decoder, DN-06); the licence of a converter's output (nothing is committed).
 
 ### 4.3 Which files take the registry path
 
@@ -94,7 +109,7 @@ A registry body (`ym-profiles` `body_by_model_id`, `registry.rs:666`, or `body_b
 
 ### 4.6 ARW 6.0 bodies
 
-An ARW 6.0 file (A7 V, A7R VI) is still not readable as an ARW (`docs/04`). Whether the converter turns it into a readable DNG is in the study note. The product adds no line about it (owner, answer 10): a person who converts it opens the DNG like any other, as a Sony photo.
+An ARW 6.0 file (A7 V, A7R VI) is still not readable as an ARW (`docs/04`). Adobe DNG Converter 19.0 turns it into a readable CFA DNG with the Sony maker note kept (§4.1; both the RAW-C and the lossless file of the A7R VI). The product adds no line about it (owner, answer 10): a person who converts it opens the DNG like any other, as a Sony photo.
 
 ## 5. The matrix route
 
