@@ -940,7 +940,7 @@ function DropSection() {
     <Section id="drop" title="DropZone" lead="Dashed 3 px box. It highlights while a drag is over the window (useWindowDrop) and reports drops onto itself through onDropPaths. Non-ARW files are ignored.">
       <Demo title="Large · idle" frame="bare">
         <div style={{ display: "flex", height: 380, padding: 12 }}>
-          <DropZone title="Drop files or a folder" hint="ARW only, as many as you like">
+          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like">
             <Button>Open files…</Button>
             <Button variant="secondary">Open folder…</Button>
           </DropZone>
@@ -948,7 +948,7 @@ function DropSection() {
       </Demo>
       <Demo title="Large · a drag is over the window" frame="bare">
         <div style={{ display: "flex", height: 380, padding: 12 }}>
-          <DropZone title="Drop files or a folder" hint="ARW only, as many as you like" active>
+          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like" active>
             <Button>Open files…</Button>
             <Button variant="secondary">Open folder…</Button>
           </DropZone>
@@ -956,7 +956,7 @@ function DropSection() {
       </Demo>
       <Demo title="Large · the last drop had no ARW files" frame="bare">
         <div style={{ display: "flex", height: 380, padding: 12 }}>
-          <DropZone title="Drop files or a folder" hint="ARW only, as many as you like" notice="No ARW files in what you dropped.">
+          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like" notice="No ARW files in what you dropped.">
             <Button>Open files…</Button>
             <Button variant="secondary">Open folder…</Button>
           </DropZone>

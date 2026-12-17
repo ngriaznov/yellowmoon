@@ -1280,7 +1280,7 @@ fn a_settings_file_that_does_not_parse_is_a_usage_error_and_nothing_is_rendered(
         ),
         (
             r#"{ "curve2": {} }"#,
-            "not `nodes` or the name of an ARW file",
+            "not `nodes` or the name of a raw file",
         ),
     ] {
         std::fs::write(&file, content).expect("write");

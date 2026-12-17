@@ -1,4 +1,4 @@
-//! The photos a command was asked to work on: files, folders (walked for `*.ARW` in any case, one
+//! The photos a command was asked to work on: files, folders (walked for `*.ARW` and `*.DNG` in any case, one
 //! level unless `--recursive`) and `-` for paths on stdin.
 //!
 //! The rules are those of `ym_core::session::Session::open`: names that start with a dot are
@@ -73,8 +73,7 @@ pub fn with_stdin(inputs: &[PathBuf], stdin: impl BufRead) -> io::Result<Vec<Pat
 }
 
 fn is_arw(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("arw"))
+    ym_core::raw_files::is_raw_path(path)
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -260,6 +259,24 @@ mod tests {
         assert!(flat.problems.is_empty());
         let deep = expand(&[dir.path().to_path_buf()], true);
         assert_eq!(names(&deep), ["A.arw", "b.ARW", "e.ARW"]);
+    }
+
+    #[test]
+    fn dng_files_are_walked_and_accepted_like_arw_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        touch(dir.path(), "a.dng");
+        touch(dir.path(), "B.DNG");
+        touch(dir.path(), "c.sr2");
+        touch(dir.path(), "._d.dng");
+        let walked = expand(&[dir.path().to_path_buf()], false);
+        assert_eq!(walked.files.len(), 2, "a.dng and B.DNG");
+        assert_eq!(walked.ignored, 2, "c.sr2 and ._d.dng");
+        let named = expand(&[dir.path().join("a.dng")], false);
+        assert_eq!(named.files, [dir.path().join("a.dng")]);
+        assert!(named.problems.is_empty());
+        // A name that is not a supported raw keeps its kind and its sentence.
+        let other = expand(&[dir.path().join("c.sr2")], false);
+        assert_eq!(other.problems[0].kind, "not_arw");
     }
 
     #[test]

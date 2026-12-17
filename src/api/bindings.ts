@@ -11,7 +11,7 @@ export const commands = {
 	 *  `open_dialog(kind)`: asks for files or a folder with the system's dialog, then opens them.
 	 *  `null` when the dialog is cancelled, or when an album is chosen while the open one has unsaved changes and the person answers
 	 *  Cancel to "Save changes to the album …?" (`docs/31` section 4). The files dialog has one filter, "Photos and albums" (`arw`, `ARW`,
-	 *  `ymalbum`): an album chosen opens as an album, on its own.
+	 *  `dng`, `DNG`, `ymalbum`): an album chosen opens as an album, on its own.
 	 */
 	openDialog: (kind: OpenKind) => __TAURI_INVOKE<{
 	/**  Name of the folder the photos came from, for the header cell. */

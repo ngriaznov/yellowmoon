@@ -33,7 +33,7 @@ describe("Start, nothing open", () => {
     expect(screen.getByText(/Every photo is developed automatically/)).toBeInTheDocument();
     expect(screen.getByText("Any Sony camera · every kind of ARW")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
-    expect(screen.getByText("ARW only, as many as you like")).toBeInTheDocument();
+    expect(screen.getByText("ARW and DNG files, as many as you like")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files…" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open folder…" })).toBeInTheDocument();
     const steps = within(screen.getByRole("region", { name: "How it works" }));

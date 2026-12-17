@@ -19,12 +19,12 @@ describe("DropZone", () => {
 
   it("is a named group with a title, a hint and actions", () => {
     render(
-      <DropZone title="Drop files or a folder" hint="ARW only, as many as you like">
+      <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like">
         <button type="button">Open files…</button>
       </DropZone>,
     );
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
-    expect(screen.getByText("ARW only, as many as you like")).toBeInTheDocument();
+    expect(screen.getByText("ARW and DNG files, as many as you like")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files…" })).toBeInTheDocument();
   });
 
@@ -97,14 +97,15 @@ describe("paths from a drop", () => {
   it("recognises Sony raw files in any case", () => {
     expect(isArwPath("DSC04201.ARW")).toBe(true);
     expect(isArwPath("/x/dsc.arw")).toBe(true);
+    expect(isArwPath("/x/dsc.DNG")).toBe(true);
     expect(isArwPath("photo.jpg")).toBe(false);
     expect(isArwPath("DSC.ARW.zip")).toBe(false);
   });
 
   it("keeps ARW files and possible folders and ignores everything else", () => {
-    expect(filterArwPaths(["a.ARW", "b.jpg", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw"])).toEqual({
-      accepted: ["a.ARW", "Lisbon", "/Users/me/Lisbon trip", "d.arw"],
-      ignored: ["b.jpg", "c.dng"],
+    expect(filterArwPaths(["a.ARW", "b.jpg", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw", "e.sr2"])).toEqual({
+      accepted: ["a.ARW", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw"],
+      ignored: ["b.jpg", "e.sr2"],
     });
     expect(filterArwPaths(["a.jpg", "b.png"]).accepted).toEqual([]);
   });

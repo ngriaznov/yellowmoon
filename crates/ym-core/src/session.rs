@@ -1146,8 +1146,7 @@ struct Collected {
 }
 
 fn is_arw(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("arw"))
+    crate::raw_files::is_raw_path(path)
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -5839,6 +5838,26 @@ mod tests {
         assert_eq!(taken(&mut q), Some((2, JobKind::Thumbnail)));
         assert_eq!(taken(&mut q), Some((4, JobKind::Prefetch)));
         assert_eq!(taken(&mut q), None);
+    }
+
+    #[test]
+    fn a_folder_walk_and_a_named_file_accept_dng_in_any_case() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.dng", "B.DNG", "c.ARW", "d.sr2", "e.txt"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let walked = collect_with(&[dir.path().to_path_buf()], false, &list_dir);
+        let mut names: Vec<_> = walked
+            .files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["B.DNG", "a.dng", "c.ARW"]);
+        let named = collect_with(&[dir.path().join("a.dng")], false, &list_dir);
+        assert_eq!(named.files, [dir.path().join("a.dng")]);
+        let other = collect_with(&[dir.path().join("d.sr2")], false, &list_dir);
+        assert!(other.files.is_empty());
     }
 
     #[test]

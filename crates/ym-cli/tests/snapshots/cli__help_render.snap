@@ -21,7 +21,7 @@ Photos:
           Walk the subfolders of folders too
 
   <FILES_OR_FOLDERS>...
-          Files or folders to render; `-` reads file paths from stdin, one per line. Folders are walked for `*.ARW` (any case)
+          Files or folders to render; `-` reads file paths from stdin, one per line. Folders are walked for `*.ARW` and `*.DNG` (any case)
 
 Look and display:
       --look <LOOK>
