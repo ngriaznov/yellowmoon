@@ -1112,7 +1112,7 @@ fn deflate_lossy_jpeg_jpeg_xl_and_float_are_not_yet() {
 
 #[test]
 fn the_refusals_have_their_kinds() {
-    assert_eq!(DngRefusal::NoColourInfo.sentence().is_empty(), false);
+    assert!(!DngRefusal::NoColourInfo.sentence().is_empty());
     let damaged = RawError::Dng(DngRefusal::Damaged { detail: "x".into() });
     assert_eq!(damaged.kind(), "corrupt");
     for r in [
