@@ -351,7 +351,8 @@ impl FilmRender {
                     continue;
                 };
                 let weights_only = !chain.removal_needs_picture(id);
-                let Some(work) = RemovalWork::build(set, id, node, *geo, frame, weights_only)
+                let Some(work) =
+                    RemovalWork::build(set, id, node, *geo, frame, weights_only, job.cancel)?
                 else {
                     continue;
                 };

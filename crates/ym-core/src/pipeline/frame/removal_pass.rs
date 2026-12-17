@@ -31,6 +31,7 @@ use ym_gpu::kernels::film_stack::{
     ClusterBuild, ClusterPrep, ClusterSpec, RemovalNode as DeviceRemoval,
 };
 use ym_gpu::kernels::removal::{ClusterData, KeptCluster, PieceDesc, carry_plane, gather_plane};
+use ym_gpu::queue::CancelToken;
 use ym_removal::analysis::rim_band_px;
 use ym_removal::heal::{self, THIN_DIFFUSION_RADIUS_PX};
 use ym_removal::holes::{Frame, ramp_px};
@@ -247,7 +248,8 @@ impl RemovalWork {
         geo: RenderGeo,
         frame: Area,
         weights_only: bool,
-    ) -> Option<Self> {
+        cancel: &CancelToken,
+    ) -> Result<Option<Self>, RenderError> {
         let mut views: Vec<_> = set.node(node).filter(|v| v.analysis.is_some()).collect();
         views.sort_by_key(|v| std::cmp::Reverse(v.id));
         let mut pieces = Vec::new();
@@ -282,6 +284,7 @@ impl RemovalWork {
                 width: set.frame_px[0],
                 height: set.frame_px[1],
             });
+            let stopped = || cancel.is_cancelled();
             let widened: Vec<Option<PieceAnalysis>> = {
                 let others =
                     |x: i64, y: i64| pieces.iter().any(|q| q.original().mask.in_filled(x, y));
@@ -298,9 +301,11 @@ impl RemovalWork {
                             frame_w,
                             radius,
                             &others,
+                            &stopped,
                         )
+                        .map_err(|_| RenderError::Cancelled)
                     })
-                    .collect()
+                    .collect::<Result<_, _>>()?
             };
             for (p, w) in pieces.iter_mut().zip(widened) {
                 p.widened = w;
@@ -375,16 +380,16 @@ impl RemovalWork {
             c.analysis = union_window(c.analysis, pieces[i].read_window());
         }
         if clusters.is_empty() {
-            return None;
+            return Ok(None);
         }
         let done = Mutex::new(vec![None; clusters.len()]);
-        Some(Self {
+        Ok(Some(Self {
             pieces,
             clusters,
             geo,
             weights_only,
             done,
-        })
+        }))
     }
 
     /// The clusters whose output meets `made` and that an earlier tile of the same render did not make already.
@@ -671,4 +676,111 @@ fn diffuse_piece(
         offsets: None,
     };
     Some(own)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::graph::{AnalysedPiece, RemovalStatus, RemovalView};
+    use crate::settings::{Removal, RemovalSelect, SpotSelect};
+    use std::time::{Duration, Instant};
+    use ym_color::removal::double::heal_constant_piece;
+    use ym_removal::holes::Resolved;
+    use ym_removal::skin::OnSkin;
+
+    /// Three Heal spots of a 61 MP photo close to one another, each copying from where the next one's hole is (so the widened source of
+    /// one lands in a neighbour for most reaches), and a render at the size of a node thumbnail (160 px: 59 analysis pixels to a render
+    /// pixel, so each hole is widened by up to 91 pixels with a ramp of 89).
+    fn thumbnail_work(cancel: &CancelToken) -> Result<Option<RemovalWork>, RenderError> {
+        let (w, h) = (9504usize, 6336usize);
+        let frame_w = Window::new(0, 0, w, h);
+        let spots = [
+            ([3000.0, 3000.0], 60.0, [700, 0]),
+            ([3400.0, 3000.0], 70.0, [-700, 0]),
+            ([3300.0, 3400.0], 50.0, [0, -450]),
+        ];
+        let mut node = RemovalNode::default();
+        let mut views = Vec::new();
+        for (i, (centre, radius, offset)) in spots.iter().enumerate() {
+            let id = i as u32 + 1;
+            let mut row = Removal::new(RemovalSelect::Spot(SpotSelect {
+                center: [centre[0] / w as f64, centre[1] / h as f64],
+                radius: radius / w as f64,
+                grow: 0.0,
+            }));
+            row.id = id;
+            node.removals.push(row);
+            let piece =
+                heal_constant_piece(frame_w, *centre, *radius, 12.0, *offset, 12.0).expect("piece");
+            views.push(RemovalView {
+                node: 2,
+                id,
+                status: RemovalStatus::Ready,
+                analysis: Some(Arc::new(RemovalAnalysis {
+                    node: 2,
+                    id,
+                    hole_px: 0,
+                    object: false,
+                    pieces: vec![AnalysedPiece {
+                        index: 0,
+                        resolved: Resolved::Heal,
+                        thickness: 0.01,
+                        band_px: 12.0,
+                        skin: OnSkin::No,
+                        restricted: false,
+                        analysis: piece,
+                    }],
+                })),
+                stale: false,
+                hole: None,
+            });
+        }
+        let set = RemovalSet {
+            views,
+            frame_px: [w, h],
+        };
+        let scale = w as f64 / 160.0;
+        let grid = SamplerGrid::new(
+            [[scale, 0.0, 0.0], [0.0, scale, 0.0]],
+            (w as f64, h as f64),
+            (w as f64, h as f64),
+            1,
+            0,
+            true,
+        );
+        let render = Area::whole(160, 107);
+        let geo = RenderGeo::new(grid, (w, h), render).expect("geometry");
+        RemovalWork::build(&set, 2, &node, geo, render, false, cancel)
+    }
+
+    /// The node thumbnail of three close heals made the foreground worker spin for minutes in the widening of their holes, and the job
+    /// could not be stopped (`docs/37` section 15, OR-F2).
+    #[test]
+    fn the_work_of_three_close_heals_at_the_size_of_a_node_thumbnail_is_made_quickly_and_can_be_stopped()
+     {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            let made = thumbnail_work(&CancelToken::new()).map(|w| w.is_some());
+            let stopped = CancelToken::new();
+            stopped.cancel();
+            let t2 = Instant::now();
+            let cancelled = thumbnail_work(&stopped).map(|w| w.is_some());
+            let _ = tx.send((made, t.elapsed(), cancelled, t2.elapsed()));
+        });
+        let (made, took, cancelled, took_cancelled) = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the work of three heals was not made in a minute");
+        eprintln!("work of three heals: {took:?}; stopped: {took_cancelled:?}");
+        assert!(matches!(made, Ok(true)), "{made:?}");
+        assert!(took < Duration::from_secs(20), "{took:?}");
+        assert!(
+            matches!(cancelled, Err(RenderError::Cancelled)),
+            "{cancelled:?}"
+        );
+        assert!(
+            took_cancelled < Duration::from_secs(2),
+            "{took_cancelled:?}"
+        );
+    }
 }
