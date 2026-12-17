@@ -6,11 +6,8 @@
 name: DNG convert (test files)
 
 on:
-  # A push of this workflow file or its inputs on the plan branch runs it once (GitHub only lists a dispatch-only workflow
-  # after it reaches the default branch; the push trigger makes the branch copy runnable, and dispatch works from then on).
-  push:
-    branches: [dn-01-dng-plan]
-    paths: [".github/workflows/dng-convert.yml", "tools/dng-convert/**"]
+  # By hand only (dispatch). The plan branch had a push trigger so GitHub would list the workflow before it reached main;
+  # it was removed when the plan was merged (docs/38 s21).
   workflow_dispatch:
     inputs:
       converter:

@@ -632,4 +632,4 @@ The study (2026-12-16) is the source of the file-format facts below. Each is che
 - **An unknown mandatory opcode renders with a line** instead of refusing (§8), for the same reason.
 - **All opcodes are applied, not only the lens ones** (§8): a file's bad-pixel, banding and table opcodes are part of getting the raw data right.
 - **No cut between releases** (§17): the agent's first reading shipped Bayer DNGs first and the other layouts in a later beta; the owner, 2026-12-16: "let's include everything in DMG plan", so the first DNG release has every layout (phases 1 to 8).
-- **The `dng-convert.yml` workflow has a push trigger on the plan branch** only so that GitHub registers it for dispatch from a branch; it runs by hand from then on and is merged only with its trigger removed (`docs/14`).
+- **The `dng-convert.yml` workflow had a push trigger on the plan branch** only so that GitHub registered it for dispatch from a branch; the trigger was removed before the plan was merged, and the workflow runs by hand only (`docs/14`).
