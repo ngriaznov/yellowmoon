@@ -11542,14 +11542,19 @@ name = "ym-raw"
 version = "0.2.10"
 dependencies = [
  "bytemuck",
+ "flate2",
  "half",
+ "jpeg-encoder",
+ "jxl-oxide",
  "proptest",
  "rayon",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tempfile",
  "thiserror 2.0.21",
  "ym-raw",
+ "zune-jpeg",
 ]
 
 [[package]]
