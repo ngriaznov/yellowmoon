@@ -323,6 +323,11 @@ pub struct RawMetadata {
     /// Sony's `AFAreaModeSetting` (maker note tag 0x201C), as stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub af_area_setting: Option<u8>,
+    /// What the DNG reader found, for a DNG (`None` for an ARW). The fields above are filled from
+    /// it in the ARW shape; the layout, the levels per phase, the colour tags, the private data
+    /// and the opcode lists are only here (`docs/38-dng-input.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dng: Option<Box<crate::dng::DngInfo>>,
 }
 
 /// A readable name for the ARW version bytes of maker note tag 0xB000, for example `ARW 2.3.2`
@@ -357,6 +362,9 @@ impl RawMetadata {
     pub fn layout(&self) -> Layout {
         match self.decode {
             DecodeKind::LosslessMS { subsampling } => Layout::Ycbcr { subsampling },
+            DecodeKind::Dng if self.samples_per_pixel > 1 => Layout::Ycbcr {
+                subsampling: ChromaSubsampling::Yuv444,
+            },
             _ => Layout::Bayer {
                 pattern: self.cfa,
                 active_area: self.active_area,
@@ -383,6 +391,10 @@ pub fn probe_bytes(bytes: &[u8]) -> Result<RawMetadata, RawError> {
 
 /// Reads the metadata of an ARW from any [`ByteSource`].
 pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
+    // The ARW reader reads classic TIFF only: a BigTIFF can only be a DNG (or nothing we read).
+    if crate::dng::container::looks_like_tiff(source) == Some(true) {
+        return crate::dng::probe_dng_metadata(source);
+    }
     let (tiff, first_ifd) = Tiff::open(source)?;
     let nodes = tiff.walk(first_ifd)?;
     let exif = exif::read(&tiff, &nodes);
@@ -394,10 +406,11 @@ pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
         .as_ref()
         .and_then(|entry| makernote::parse(&tiff, entry, is_sony_family(&make, &model)));
 
-    // Files that look like TIFF but are not ARW.
+    // A DNG goes to the DNG reader (`docs/38-dng-input.md`); the ARW path below is unchanged.
     if nodes.iter().any(|n| n.ifd.get(tag::DNG_VERSION).is_some()) {
-        return Err(RawError::NotArw);
+        return crate::dng::probe_dng_metadata(source);
     }
+    // Files that look like TIFF but are not ARW.
     if maker.as_ref().and_then(|m| m.file_format) == Some([1, 0, 0, 0]) {
         return Err(RawError::NotArw); // SR2
     }
@@ -569,6 +582,7 @@ pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
         gps: exif.gps,
         focus: maker.as_ref().and_then(|m| m.focus),
         af_area_setting: maker.as_ref().and_then(|m| m.af_area_setting),
+        dng: None,
     };
     quirks::apply(&mut meta);
     Ok(meta)
@@ -576,7 +590,7 @@ pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
 
 /// True for a `Make`/`Model` pair whose maker note is Sony's even without a header: `SONY`, and
 /// the Hasselblad Lunar, Lusso, Stellar and HV models that are rebadged Sony bodies.
-fn is_sony_family(make: &str, model: &str) -> bool {
+pub(crate) fn is_sony_family(make: &str, model: &str) -> bool {
     let make = make.trim().to_ascii_uppercase();
     let model = model.trim().to_ascii_uppercase();
     make.starts_with("SONY")
@@ -971,7 +985,7 @@ pub fn jpeg_first_component_sampling(bytes: &[u8]) -> Option<(u8, u8)> {
 
 /// True for the start-of-frame markers of lossless JPEG processes (SOF3, 7, 11 and 15). Sony
 /// stores Lossless M and S data, and an extra "RGB preview", this way; no viewer can show it.
-fn is_lossless_jpeg_marker(marker: u8) -> bool {
+pub(crate) fn is_lossless_jpeg_marker(marker: u8) -> bool {
     matches!(marker, 0xC3 | 0xC7 | 0xCB | 0xCF)
 }
 

@@ -1,0 +1,94 @@
+//! DNG input: the probe and the container reader (`docs/38-dng-input.md`, milestone DN, task
+//! DN-03).
+//!
+//! A DNG is a TIFF (classic or BigTIFF) whose raw image is a colour filter array mosaic or a
+//! LinearRaw image, with the colour description in the file. This module reads it with our own
+//! walker and decoders, from the DNG specification 1.7.1 and TIFF 6.0 only.
+//!
+//! | Module | What |
+//! |---|---|
+//! | [`container`] | the TIFF and BigTIFF walker: directories, `SubIFDs`, EXIF, bounded typed reads |
+//! | [`cfa`] | [`CfaLayout`]: the mosaic read strictly from `CFARepeatPatternDim`, `CFAPattern`, `CFAPlaneColor` and `CFALayout`; no fallback to RGGB |
+//! | [`levels`] | black and white levels per phase, `LinearizationTable` |
+//! | [`mod@probe`] | [`DngInfo`]: the kind, the raw IFD choice, storage, levels, crops, orientation, the colour tags, the private data and the opcode lists |
+//! | [`read`] | the pixels: compression 1 and 7, strips and tiles, planar and chunky, `RowInterleaveFactor` |
+//!
+//! # Entry points
+//!
+//! - [`probe_source`] and [`probe_bytes`]: [`DngInfo`] without decoding pixels.
+//! - [`decode_source`] and [`decode_bytes`]: [`DngImage`], the stored samples with their
+//!   description, for every layout the reader knows.
+//! - The ARW entry points, [`crate::metadata::probe`] and [`crate::decode::decode`], take a DNG
+//!   too: they return [`crate::metadata::RawMetadata`] and [`crate::decode::RawImage`] in the shape
+//!   the pipeline already consumes, for the layouts it can hold today (a 2 by 2 red, green, blue
+//!   Bayer mosaic and three-plane LinearRaw). Other layouts are [`crate::error::DngRefusal::NotYet`]
+//!   there until `DN-08` threads [`CfaLayout`] through the pipeline.
+//!
+//! What is not here: the Sony route (`DN-06`), the matrix route (`DN-07`), Deflate, lossy JPEG,
+//! JPEG XL and floating-point samples (`DN-05`; they are `NotYet`), the generic demosaic
+//! (`DN-09`) and the opcodes (`DN-10`).
+
+use std::path::Path;
+
+use crate::error::RawError;
+use crate::tiff::{FileSource, MemSource};
+
+pub(crate) mod adapter;
+pub mod cfa;
+pub mod container;
+pub mod levels;
+pub mod probe;
+pub mod read;
+mod refusal;
+#[cfg(test)]
+mod tests;
+
+pub use cfa::{CfaLayout, PlaneColor, Stagger};
+pub use levels::{Levels, PhaseLevels};
+pub use probe::{
+    ColourTags, DngExif, DngInfo, DngKind, FileKind, RawLayout, classify_kind, is_sony_body,
+    probe_source, sniff,
+};
+pub use read::{DngImage, decode_pixels};
+
+/// Reads what the DNG at `path` says about itself, without decoding pixels.
+pub fn probe(path: impl AsRef<Path>) -> Result<DngInfo, RawError> {
+    probe_source(&FileSource::open(path.as_ref())?)
+}
+
+/// Like [`fn@probe`], for a DNG held in memory.
+pub fn probe_bytes(bytes: &[u8]) -> Result<DngInfo, RawError> {
+    probe_source(&MemSource(bytes))
+}
+
+/// Decodes the DNG held in `src`.
+pub fn decode_source(src: &dyn crate::tiff::ByteSource) -> Result<DngImage, RawError> {
+    let info = probe_source(src)?;
+    let data = decode_pixels(src, &info)?;
+    Ok(DngImage { info, data })
+}
+
+/// Decodes the DNG at `path`.
+pub fn decode(path: impl AsRef<Path>) -> Result<DngImage, RawError> {
+    decode_source(&FileSource::open(path.as_ref())?)
+}
+
+/// Like [`decode`], for a DNG held in memory.
+pub fn decode_bytes(bytes: &[u8]) -> Result<DngImage, RawError> {
+    decode_source(&MemSource(bytes))
+}
+
+/// The ARW-shaped metadata of the DNG in `source`, for [`crate::metadata::probe_source`].
+pub(crate) fn probe_dng_metadata(
+    source: &dyn crate::tiff::ByteSource,
+) -> Result<crate::metadata::RawMetadata, RawError> {
+    adapter::probe(source)
+}
+
+/// The ARW-shaped image of a probed DNG, for [`crate::decode::decode_with_metadata`].
+pub(crate) fn decode_dng_image(
+    source: &dyn crate::tiff::ByteSource,
+    meta: crate::metadata::RawMetadata,
+) -> Result<crate::decode::RawImage, RawError> {
+    adapter::decode(source, meta)
+}

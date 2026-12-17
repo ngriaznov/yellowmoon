@@ -190,6 +190,7 @@ pub fn decode_with_metadata(
                 return Err(arw6::unsupported(&meta));
             }
         }
+        DecodeKind::Dng => return crate::dng::decode_dng_image(source, meta),
         DecodeKind::Unknown { .. } => {
             return Err(RawError::Unsupported {
                 camera: if meta.model.is_empty() {

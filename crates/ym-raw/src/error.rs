@@ -36,6 +36,63 @@ pub enum RawError {
     /// the error kind; the underlying error stays available as the source.
     #[error("{}", io_message(.0))]
     Io(#[source] std::io::Error),
+    /// A DNG that Yellowmoon refuses, with the sentence of `docs/38` section 6.6 (the cases of gate
+    /// G7), or reads in a way a later task of milestone DN has not built yet.
+    #[error("{}", .0.sentence())]
+    Dng(DngRefusal),
+}
+
+/// Why a DNG is refused (`docs/38-dng-input.md` section 6.6). `Display` of [`RawError::Dng`] prints
+/// [`DngRefusal::sentence`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DngRefusal {
+    /// A colour file with neither `ColorMatrix1` nor `ForwardMatrix1`.
+    NoColourInfo,
+    /// The file holds only a processed picture or previews: no CFA, LinearRaw or monochrome IFD.
+    NotARaw,
+    /// More than four colour planes (the specification's own ceiling).
+    TooManyPlanes,
+    /// A colour filter repeat larger than 16 by 16.
+    PatternTooLarge,
+    /// A compression code the specification does not define.
+    UnknownCompression,
+    /// A length or offset beyond the file, a stream that does not decode, a truncated strip, a
+    /// missing or inconsistent colour filter pattern.
+    Damaged {
+        /// What was wrong, for the log. Never shown to the person.
+        detail: String,
+    },
+    /// An image larger than the sample ceiling.
+    TooLarge,
+    /// A kind of DNG the specification allows and a later task of milestone DN builds (for example
+    /// Deflate, floating-point samples or a layout the pipeline cannot hold yet). Typed so that
+    /// the task that adds it removes the case.
+    NotYet {
+        /// What is missing, for the log. Never shown to the person.
+        what: String,
+    },
+}
+
+impl DngRefusal {
+    /// The sentence the person sees.
+    pub fn sentence(&self) -> &'static str {
+        match self {
+            Self::NoColourInfo => {
+                "This DNG has no colour information. Yellowmoon can't place its colours."
+            }
+            Self::NotARaw => {
+                "This DNG holds a picture that is not a raw. Yellowmoon needs a raw file."
+            }
+            Self::TooManyPlanes => "This DNG has more colour channels than Yellowmoon can read.",
+            Self::PatternTooLarge => {
+                "This photo uses a colour filter pattern Yellowmoon can't read."
+            }
+            Self::UnknownCompression => "This DNG uses a compression Yellowmoon can't read.",
+            Self::Damaged { .. } => "This DNG is damaged. Yellowmoon can't read it.",
+            Self::TooLarge => "This DNG is too large for Yellowmoon.",
+            Self::NotYet { .. } => "Yellowmoon can't read this kind of DNG yet.",
+        }
+    }
 }
 
 /// The `detail` of a [`RawError::Corrupt`] for a file of length 0.
@@ -93,6 +150,8 @@ impl RawError {
         match self {
             Self::Corrupt { detail } => Some(detail.clone()),
             Self::Io(error) => Some(error.to_string()),
+            Self::Dng(DngRefusal::Damaged { detail }) => Some(detail.clone()),
+            Self::Dng(DngRefusal::NotYet { what }) => Some(what.clone()),
             _ => None,
         }
     }
@@ -105,14 +164,16 @@ impl RawError {
     }
 
     /// A short machine-readable name of the error class, as used in `--json` output
-    /// (`unsupported`, `not_arw`, `arq`, `corrupt` or `io`).
+    /// (`unsupported`, `not_arw`, `arq`, `corrupt` or `io`). A refused DNG is `unsupported`, a
+    /// damaged one `corrupt`.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Unsupported { .. } => "unsupported",
             Self::NotArw => "not_arw",
             Self::Arq => "arq",
-            Self::Corrupt { .. } => "corrupt",
+            Self::Corrupt { .. } | Self::Dng(DngRefusal::Damaged { .. }) => "corrupt",
             Self::Io(_) => "io",
+            Self::Dng(_) => "unsupported",
         }
     }
 }

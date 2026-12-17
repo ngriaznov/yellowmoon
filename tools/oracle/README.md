@@ -11,6 +11,8 @@ and ExifTool (Perl) run as separate programs, or, for rawler, from the excluded 
 | `rawpy_compare.py FILE --out RAW.bin` | Writes LibRaw's `raw_image` (undithered, the whole sensor, little-endian `u16`) and prints its levels as JSON. For Lossless M and S it writes LibRaw's pseudo-raw RGB (see below). |
 | `libjpeg_dump.py FILE --out RAW.bin` | Decodes the Lossless L tiles with libjpeg (`pip install pylibjpeg-libjpeg numpy`), a third implementation that has nothing in common with LibRaw or rawler. Covers every predictor and restart interval. |
 | `src/main.rs` (crate `oracle`) | `oracle --corpus DIR --report FILE` compares ym-raw's decode of every `*.ARW` with LibRaw, libjpeg (Lossless L) and rawler (in process) and writes a JSON report plus a table; `oracle dump FILE --out RAW.bin` writes our decode and a JSON sidecar (never committed). |
+| `dng_compare.py OUT_DIR testdata/dng` | G1 of the DNG reader against LibRaw: samples, CFA colours, levels, orientation, crop. Reads what `cargo run -p ym-raw --release --example dng_dump -- --out OUT_DIR testdata/dng/*/*` wrote. `dng_libraw_samples.py` is the one-file helper of `crates/ym-raw/tests/dng_public.rs`. |
+| `examples/dng_rawler.rs` (crate `oracle`) | G1 against rawler: `cargo run -p oracle --release --example dng_rawler -- testdata/dng/*/*`. Prints the samples compared and differences per file (rawler dithers a `LinearizationTable`; the run says so) and its crop, levels and orientation next to ours. |
 | `ci.sh` | What the CI `oracle` job runs (see below). |
 | `test_compare_metadata.py` | Unit tests of `compare_metadata.py`'s command line (stdlib only; the `fetch-tools` CI job runs them): `python3 -I -m unittest discover -s tools/oracle` |
 

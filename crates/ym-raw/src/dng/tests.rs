@@ -1,0 +1,1221 @@
+//! Structural tests of the DNG reader: tiny DNGs built by hand in test code (the full builder of
+//! the export is `DN-04`'s), covering the container, the raw-IFD choice, every storage shape, the
+//! levels, the crops and every refusal of `docs/38-dng-input.md` section 6.6.
+
+use super::container::{field_type as ft, tags};
+use super::probe::{DngKind, RawLayout};
+use super::{decode_bytes, probe_bytes};
+use crate::error::{DngRefusal, RawError};
+use crate::layout::{CfaPattern, DecodeKind, Layout, Rect};
+use crate::testgen::ljpeg_enc::{self, EncodeParams, HuffmanChoice};
+
+// ---------------------------------------------------------------------------------------------
+// A tiny TIFF writer
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+struct Fmt {
+    le: bool,
+    big: bool,
+}
+
+const FORMATS: [Fmt; 4] = [
+    Fmt {
+        le: true,
+        big: false,
+    },
+    Fmt {
+        le: false,
+        big: false,
+    },
+    Fmt {
+        le: true,
+        big: true,
+    },
+    Fmt {
+        le: false,
+        big: true,
+    },
+];
+
+#[derive(Clone)]
+struct Ent {
+    tag: u16,
+    ty: u16,
+    count: u64,
+    data: Vec<u8>,
+}
+
+impl Fmt {
+    fn u16(self, v: u16) -> [u8; 2] {
+        if self.le {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    }
+    fn u32(self, v: u32) -> [u8; 4] {
+        if self.le {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    }
+    fn u64(self, v: u64) -> [u8; 8] {
+        if self.le {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    }
+    fn short(self, tag: u16, values: &[u16]) -> Ent {
+        let data = values.iter().flat_map(|v| self.u16(*v)).collect();
+        Ent {
+            tag,
+            ty: ft::SHORT,
+            count: values.len() as u64,
+            data,
+        }
+    }
+    fn long(self, tag: u16, values: &[u32]) -> Ent {
+        let data = values.iter().flat_map(|v| self.u32(*v)).collect();
+        Ent {
+            tag,
+            ty: ft::LONG,
+            count: values.len() as u64,
+            data,
+        }
+    }
+    /// Offsets and byte counts: LONG8 in a BigTIFF, LONG otherwise.
+    fn wide(self, tag: u16, values: &[u64]) -> Ent {
+        if self.big {
+            let data = values.iter().flat_map(|v| self.u64(*v)).collect();
+            Ent {
+                tag,
+                ty: ft::LONG8,
+                count: values.len() as u64,
+                data,
+            }
+        } else {
+            let data = values.iter().flat_map(|v| self.u32(*v as u32)).collect();
+            Ent {
+                tag,
+                ty: ft::LONG,
+                count: values.len() as u64,
+                data,
+            }
+        }
+    }
+    fn sub_ifds(self, offsets: &[u64]) -> Ent {
+        let mut e = self.wide(tags::SUB_IFDS, offsets);
+        if self.big {
+            e.ty = ft::IFD8;
+        }
+        e
+    }
+    fn ascii(self, tag: u16, text: &str) -> Ent {
+        let mut data = text.as_bytes().to_vec();
+        data.push(0);
+        Ent {
+            tag,
+            ty: ft::ASCII,
+            count: data.len() as u64,
+            data,
+        }
+    }
+    fn bytes(self, tag: u16, values: &[u8]) -> Ent {
+        Ent {
+            tag,
+            ty: ft::BYTE,
+            count: values.len() as u64,
+            data: values.to_vec(),
+        }
+    }
+    fn srational(self, tag: u16, values: &[f64]) -> Ent {
+        let data = values
+            .iter()
+            .flat_map(|v| {
+                let mut b = self.u32((v * 10000.0).round() as i32 as u32).to_vec();
+                b.extend(self.u32(10000));
+                b
+            })
+            .collect();
+        Ent {
+            tag,
+            ty: ft::SRATIONAL,
+            count: values.len() as u64,
+            data,
+        }
+    }
+    fn rational(self, tag: u16, values: &[(u32, u32)]) -> Ent {
+        let data = values
+            .iter()
+            .flat_map(|(n, d)| {
+                let mut b = self.u32(*n).to_vec();
+                b.extend(self.u32(*d));
+                b
+            })
+            .collect();
+        Ent {
+            tag,
+            ty: ft::RATIONAL,
+            count: values.len() as u64,
+            data,
+        }
+    }
+}
+
+struct File {
+    fmt: Fmt,
+    buf: Vec<u8>,
+}
+
+impl File {
+    fn new(fmt: Fmt) -> Self {
+        let mut buf = Vec::new();
+        buf.extend(if fmt.le { b"II" } else { b"MM" });
+        if fmt.big {
+            buf.extend(fmt.u16(43));
+            buf.extend(fmt.u16(8));
+            buf.extend(fmt.u16(0));
+            buf.extend(fmt.u64(0));
+        } else {
+            buf.extend(fmt.u16(42));
+            buf.extend(fmt.u32(0));
+        }
+        Self { fmt, buf }
+    }
+
+    fn blob(&mut self, data: &[u8]) -> u64 {
+        if self.buf.len() % 2 == 1 {
+            self.buf.push(0);
+        }
+        let at = self.buf.len() as u64;
+        self.buf.extend(data);
+        at
+    }
+
+    fn ifd(&mut self, mut entries: Vec<Ent>) -> u64 {
+        entries.sort_by_key(|e| e.tag);
+        let fmt = self.fmt;
+        let inline = if fmt.big { 8 } else { 4 };
+        let mut cells: Vec<Vec<u8>> = Vec::new();
+        for e in &entries {
+            if e.data.len() > inline {
+                let at = self.blob(&e.data);
+                cells.push(if fmt.big {
+                    fmt.u64(at).to_vec()
+                } else {
+                    fmt.u32(at as u32).to_vec()
+                });
+            } else {
+                let mut cell = e.data.clone();
+                cell.resize(inline, 0);
+                cells.push(cell);
+            }
+        }
+        if self.buf.len() % 2 == 1 {
+            self.buf.push(0);
+        }
+        let start = self.buf.len() as u64;
+        if fmt.big {
+            self.buf.extend(fmt.u64(entries.len() as u64));
+        } else {
+            self.buf.extend(fmt.u16(entries.len() as u16));
+        }
+        for (e, cell) in entries.iter().zip(cells) {
+            self.buf.extend(fmt.u16(e.tag));
+            self.buf.extend(fmt.u16(e.ty));
+            if fmt.big {
+                self.buf.extend(fmt.u64(e.count));
+            } else {
+                self.buf.extend(fmt.u32(e.count as u32));
+            }
+            self.buf.extend(cell);
+        }
+        self.buf.extend(if fmt.big {
+            fmt.u64(0).to_vec()
+        } else {
+            fmt.u32(0).to_vec()
+        });
+        start
+    }
+
+    fn finish(mut self, first: u64) -> Vec<u8> {
+        if self.fmt.big {
+            let b = self.fmt.u64(first);
+            self.buf[8..16].copy_from_slice(&b);
+        } else {
+            let b = self.fmt.u32(first as u32);
+            self.buf[4..8].copy_from_slice(&b);
+        }
+        self.buf
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sample generation and chunk encoders
+// ---------------------------------------------------------------------------------------------
+
+/// The test image: `width * height * spp` interleaved samples below `2^bits`.
+fn image(width: u32, height: u32, spp: u16, bits: u16) -> Vec<u16> {
+    let mask = (1u32 << bits) - 1;
+    let mut out = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            for c in 0..u32::from(spp) {
+                out.push(((x * 37 + y * 101 + c * 1009 + (x * y) % 13 * 7) & mask) as u16);
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Codec {
+    Raw,
+    /// Lossless JPEG with this many components per stream.
+    Ljpeg(usize),
+    /// Lossless JPEG with 4 components in the quad layout.
+    LjpegQuad,
+}
+
+fn pack(fmt: Fmt, rows: &[Vec<u16>], bits: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    for row in rows {
+        match bits {
+            8 => out.extend(row.iter().map(|v| *v as u8)),
+            16 => out.extend(row.iter().flat_map(|v| fmt.u16(*v))),
+            _ => {
+                let mut acc = 0u32;
+                let mut have = 0u32;
+                for v in row {
+                    acc = (acc << bits) | u32::from(*v);
+                    have += u32::from(bits);
+                    while have >= 8 {
+                        out.push((acc >> (have - 8)) as u8);
+                        have -= 8;
+                        acc &= (1 << have) - 1;
+                    }
+                }
+                if have > 0 {
+                    out.push((acc << (8 - have)) as u8);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Everything that shapes a test file.
+#[derive(Clone)]
+struct Spec {
+    fmt: Fmt,
+    width: u32,
+    height: u32,
+    bits: u16,
+    spp: u16,
+    photometric: u16,
+    compression: u16,
+    planar: bool,
+    tile: Option<(u32, u32)>,
+    rows_per_strip: u32,
+    interleave: u32,
+    codec: Codec,
+    /// `(rows, cols, pattern)` of the colour filter array, when it is one.
+    cfa: Option<(u16, u16, Vec<u8>)>,
+    /// Extra tags of the raw IFD.
+    extra: Vec<Ent>,
+    root_extra: Vec<Ent>,
+    /// Colour matrix with this many planes; `None` leaves the file without colour information.
+    matrix_planes: Option<usize>,
+    in_sub: bool,
+    decoy: bool,
+    make: String,
+    model: String,
+    /// The samples; generated from the geometry when `None`.
+    samples: Option<Vec<u16>>,
+}
+
+impl Spec {
+    fn bayer(fmt: Fmt, width: u32, height: u32, bits: u16) -> Self {
+        Self {
+            fmt,
+            width,
+            height,
+            bits,
+            spp: 1,
+            photometric: 32803,
+            compression: 1,
+            planar: false,
+            tile: None,
+            rows_per_strip: height,
+            interleave: 1,
+            codec: Codec::Raw,
+            cfa: Some((2, 2, vec![0, 1, 1, 2])),
+            extra: Vec::new(),
+            root_extra: Vec::new(),
+            matrix_planes: Some(3),
+            in_sub: false,
+            decoy: false,
+            make: "TestMake".into(),
+            model: "TestModel".into(),
+            samples: None,
+        }
+    }
+
+    fn linear(fmt: Fmt, width: u32, height: u32, bits: u16, spp: u16) -> Self {
+        Self {
+            photometric: 34892,
+            spp,
+            cfa: None,
+            matrix_planes: Some(usize::from(spp)),
+            ..Self::bayer(fmt, width, height, bits)
+        }
+    }
+
+    fn expected(&self) -> Vec<u16> {
+        self.samples
+            .clone()
+            .unwrap_or_else(|| image(self.width, self.height, self.spp, self.bits))
+    }
+
+    /// The samples of one chunk, as stored: nominal size, row-interleaved.
+    fn chunk_samples(
+        &self,
+        img: &[u16],
+        x0: usize,
+        y0: usize,
+        tw: usize,
+        tl: usize,
+        plane: Option<usize>,
+    ) -> Vec<Vec<u16>> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let spp = usize::from(self.spp);
+        let cps = if plane.is_some() { 1 } else { spp };
+        let mut rows: Vec<Vec<u16>> = Vec::new();
+        for r in 0..tl {
+            let y = y0 + r;
+            let mut row = Vec::with_capacity(tw * cps);
+            for c in 0..tw {
+                let x = x0 + c;
+                for s in 0..cps {
+                    let plane_index = plane.unwrap_or(s);
+                    row.push(if x < w && y < h {
+                        img[(y * w + x) * spp + plane_index]
+                    } else {
+                        0
+                    });
+                }
+            }
+            rows.push(row);
+        }
+        let k = self.interleave as usize;
+        if k > 1 {
+            let mut permuted = Vec::new();
+            for start in 0..k {
+                let mut i = start;
+                while i < tl {
+                    permuted.push(rows[i].clone());
+                    i += k;
+                }
+            }
+            rows = permuted;
+        }
+        rows
+    }
+
+    fn encode_chunk(&self, rows: &[Vec<u16>], tw: usize, tl: usize, cps: usize) -> Vec<u8> {
+        match self.codec {
+            Codec::Raw => pack(self.fmt, rows, self.bits),
+            Codec::Ljpeg(n) => {
+                let (fw, fh) = if n == cps { (tw, tl) } else { (tw / n, tl) };
+                let mut planes = vec![vec![0u16; fw * fh]; n];
+                for y in 0..fh {
+                    for x in 0..fw {
+                        for (c, plane) in planes.iter_mut().enumerate() {
+                            plane[y * fw + x] = if n == cps {
+                                rows[y][x * cps + c]
+                            } else {
+                                rows[y][x * n + c]
+                            };
+                        }
+                    }
+                }
+                self.ljpeg(&planes, fw, fh, n)
+            }
+            Codec::LjpegQuad => {
+                let (fw, fh) = (tw / 2, tl / 2);
+                let mut planes = vec![vec![0u16; fw * fh]; 4];
+                for y in 0..fh {
+                    for x in 0..fw {
+                        for (c, plane) in planes.iter_mut().enumerate() {
+                            plane[y * fw + x] = rows[2 * y + (c >> 1)][2 * x + (c & 1)];
+                        }
+                    }
+                }
+                self.ljpeg(&planes, fw, fh, 4)
+            }
+        }
+    }
+
+    fn ljpeg(&self, planes: &[Vec<u16>], fw: usize, fh: usize, n: usize) -> Vec<u8> {
+        let params = EncodeParams {
+            precision: self.bits as u8,
+            predictor: 1,
+            point_transform: 0,
+            restart_interval: 0,
+            sony_420_quirk: false,
+            huffman: HuffmanChoice::Optimal,
+            width: fw,
+            height: fh,
+            sampling: vec![(1, 1); n],
+        };
+        ljpeg_enc::encode(planes, &params)
+    }
+
+    fn build(&self) -> Vec<u8> {
+        let fmt = self.fmt;
+        let mut file = File::new(fmt);
+        let img = self.expected();
+        let (w, h) = (self.width as usize, self.height as usize);
+        let planes = if self.planar {
+            usize::from(self.spp)
+        } else {
+            1
+        };
+        let mut chunks: Vec<Vec<u8>> = Vec::new();
+        let (tw, tl) = match self.tile {
+            Some((a, b)) => (a as usize, b as usize),
+            None => (w, self.rows_per_strip as usize),
+        };
+        let (across, down) = (w.div_ceil(tw), h.div_ceil(tl));
+        for plane in 0..planes {
+            for ty in 0..down {
+                for tx in 0..across {
+                    let p = self.planar.then_some(plane);
+                    let cps = if self.planar {
+                        1
+                    } else {
+                        usize::from(self.spp)
+                    };
+                    let rows = self.chunk_samples(&img, tx * tw, ty * tl, tw, tl, p);
+                    chunks.push(self.encode_chunk(&rows, tw, tl, cps));
+                }
+            }
+        }
+        let offsets: Vec<u64> = chunks.iter().map(|c| file.blob(c)).collect();
+        let counts: Vec<u64> = chunks.iter().map(|c| c.len() as u64).collect();
+
+        let mut raw = vec![
+            fmt.long(tags::NEW_SUBFILE_TYPE, &[0]),
+            fmt.long(tags::IMAGE_WIDTH, &[self.width]),
+            fmt.long(tags::IMAGE_LENGTH, &[self.height]),
+            fmt.short(
+                tags::BITS_PER_SAMPLE,
+                &vec![self.bits; usize::from(self.spp)],
+            ),
+            fmt.short(tags::COMPRESSION, &[self.compression]),
+            fmt.short(tags::PHOTOMETRIC, &[self.photometric]),
+            fmt.short(tags::SAMPLES_PER_PIXEL, &[self.spp]),
+        ];
+        if self.planar {
+            raw.push(fmt.short(tags::PLANAR_CONFIGURATION, &[2]));
+        }
+        if self.tile.is_some() {
+            raw.push(fmt.long(tags::TILE_WIDTH, &[tw as u32]));
+            raw.push(fmt.long(tags::TILE_LENGTH, &[tl as u32]));
+            raw.push(fmt.wide(tags::TILE_OFFSETS, &offsets));
+            raw.push(fmt.wide(tags::TILE_BYTE_COUNTS, &counts));
+        } else {
+            raw.push(fmt.long(tags::ROWS_PER_STRIP, &[self.rows_per_strip]));
+            raw.push(fmt.wide(tags::STRIP_OFFSETS, &offsets));
+            raw.push(fmt.wide(tags::STRIP_BYTE_COUNTS, &counts));
+        }
+        if self.interleave > 1 {
+            raw.push(fmt.long(tags::ROW_INTERLEAVE_FACTOR, &[self.interleave]));
+        }
+        if let Some((rows, cols, pattern)) = &self.cfa {
+            raw.push(fmt.short(tags::CFA_REPEAT_PATTERN_DIM, &[*rows, *cols]));
+            raw.push(fmt.bytes(tags::CFA_PATTERN, pattern));
+        }
+        raw.extend(self.extra.iter().map(|e| Ent {
+            tag: e.tag,
+            ty: e.ty,
+            count: e.count,
+            data: e.data.clone(),
+        }));
+
+        let mut root = vec![
+            fmt.ascii(tags::MAKE, &self.make),
+            fmt.ascii(tags::MODEL, &self.model),
+            fmt.bytes(tags::DNG_VERSION, &[1, 4, 0, 0]),
+            fmt.bytes(tags::DNG_BACKWARD_VERSION, &[1, 1, 0, 0]),
+        ];
+        if let Some(n) = self.matrix_planes {
+            let values: Vec<f64> = (0..3 * n)
+                .map(|i| if i % 4 == 0 { 1.0 } else { 0.1 })
+                .collect();
+            root.push(fmt.srational(tags::COLOR_MATRIX_1, &values));
+        }
+        root.extend(self.root_extra.iter().map(|e| Ent {
+            tag: e.tag,
+            ty: e.ty,
+            count: e.count,
+            data: e.data.clone(),
+        }));
+
+        let first = if self.in_sub {
+            let mut subs = Vec::new();
+            if self.decoy {
+                // A smaller RGB preview with NewSubFileType 1: never the raw image.
+                let thumb = file.blob(&[0u8; 8 * 8 * 3]);
+                let d = vec![
+                    fmt.long(tags::NEW_SUBFILE_TYPE, &[1]),
+                    fmt.long(tags::IMAGE_WIDTH, &[8]),
+                    fmt.long(tags::IMAGE_LENGTH, &[8]),
+                    fmt.short(tags::BITS_PER_SAMPLE, &[8, 8, 8]),
+                    fmt.short(tags::COMPRESSION, &[1]),
+                    fmt.short(tags::PHOTOMETRIC, &[2]),
+                    fmt.short(tags::SAMPLES_PER_PIXEL, &[3]),
+                    fmt.wide(tags::STRIP_OFFSETS, &[thumb]),
+                    fmt.wide(tags::STRIP_BYTE_COUNTS, &[192]),
+                    fmt.long(tags::ROWS_PER_STRIP, &[8]),
+                ];
+                subs.push(file.ifd(d));
+            }
+            subs.push(file.ifd(raw));
+            root.push(fmt.sub_ifds(&subs));
+            file.ifd(root)
+        } else {
+            root.extend(raw);
+            file.ifd(root)
+        };
+        file.finish(first)
+    }
+}
+
+/// The position of the 12-byte entry of `tag` in the first IFD of a classic little-endian file.
+fn entry_at(bytes: &[u8], tag: u16) -> usize {
+    let ifd = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(bytes[ifd..ifd + 2].try_into().unwrap()) as usize;
+    (0..count)
+        .map(|i| ifd + 2 + i * 12)
+        .find(|at| bytes[*at..*at + 2] == tag.to_le_bytes())
+        .expect("the tag is in the file")
+}
+
+/// Overwrites the inline value of a one-value LONG entry.
+fn patch_long(bytes: &mut [u8], tag: u16, value: u32) {
+    let at = entry_at(bytes, tag);
+    bytes[at + 8..at + 12].copy_from_slice(&value.to_le_bytes());
+}
+
+fn refusal_of(result: Result<impl std::fmt::Debug, RawError>) -> DngRefusal {
+    match result {
+        Err(RawError::Dng(r)) => r,
+        other => panic!("expected a DNG refusal, got {other:?}"),
+    }
+}
+
+fn damaged_of(result: Result<impl std::fmt::Debug, RawError>) {
+    assert!(
+        matches!(refusal_of(result), DngRefusal::Damaged { .. }),
+        "expected Damaged"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Container and storage
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn classic_and_bigtiff_in_both_byte_orders_decode_the_same_samples() {
+    for fmt in FORMATS {
+        for bits in [8u16, 10, 12, 14, 16] {
+            let spec = Spec::bayer(fmt, 19, 11, bits);
+            let bytes = spec.build();
+            let info = probe_bytes(&bytes).unwrap_or_else(|e| panic!("{fmt:?} {bits}: {e:?}"));
+            assert_eq!(info.big_tiff, fmt.big);
+            assert_eq!(info.little_endian, fmt.le);
+            assert_eq!(
+                (info.width, info.height, info.bits_per_sample),
+                (19, 11, bits)
+            );
+            let decoded = decode_bytes(&bytes).unwrap();
+            assert_eq!(decoded.data, spec.expected(), "{fmt:?} {bits}");
+        }
+    }
+}
+
+#[test]
+fn the_raw_image_is_found_in_a_subifd_and_a_preview_is_not_taken_for_it() {
+    for fmt in FORMATS {
+        let mut spec = Spec::bayer(fmt, 16, 8, 12);
+        spec.in_sub = true;
+        spec.decoy = true;
+        let bytes = spec.build();
+        let info = probe_bytes(&bytes).unwrap();
+        assert_eq!((info.width, info.height, info.photometric), (16, 8, 32803));
+        assert_eq!(decode_bytes(&bytes).unwrap().data, spec.expected());
+    }
+}
+
+#[test]
+fn a_file_that_is_not_a_dng_is_not_an_arw_either() {
+    let mut spec = Spec::bayer(FORMATS[0], 8, 8, 12);
+    spec.in_sub = false;
+    let mut bytes = spec.build();
+    // Turn DNGVersion into a tag nobody knows.
+    let at = entry_at(&bytes, tags::DNG_VERSION);
+    bytes[at..at + 2].copy_from_slice(&0xC6F0u16.to_le_bytes());
+    assert!(matches!(probe_bytes(&bytes), Err(RawError::NotArw)));
+}
+
+#[test]
+fn strips_and_tiles_with_edge_pieces_decode() {
+    for fmt in [FORMATS[0], FORMATS[3]] {
+        let mut strips = Spec::bayer(fmt, 21, 17, 14);
+        strips.rows_per_strip = 4;
+        assert_eq!(
+            decode_bytes(&strips.build()).unwrap().data,
+            strips.expected()
+        );
+
+        let mut tiles = Spec::bayer(fmt, 21, 17, 12);
+        tiles.tile = Some((8, 8));
+        assert_eq!(decode_bytes(&tiles.build()).unwrap().data, tiles.expected());
+    }
+}
+
+#[test]
+fn lossless_jpeg_one_stream_per_tile_and_strip() {
+    for tile in [None, Some((16u32, 16u32))] {
+        let mut spec = Spec::bayer(FORMATS[0], 40, 24, 14);
+        spec.compression = 7;
+        spec.codec = Codec::Ljpeg(1);
+        spec.tile = tile;
+        spec.rows_per_strip = 8;
+        assert_eq!(
+            decode_bytes(&spec.build()).unwrap().data,
+            spec.expected(),
+            "{tile:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mosaic_in_two_and_four_components_is_put_back_in_column_order() {
+    for n in [2usize, 4] {
+        for tile in [None, Some((16u32, 8u32))] {
+            let mut spec = Spec::bayer(FORMATS[1], 32, 16, 12);
+            spec.compression = 7;
+            spec.codec = Codec::Ljpeg(n);
+            spec.tile = tile;
+            spec.rows_per_strip = 8;
+            assert_eq!(
+                decode_bytes(&spec.build()).unwrap().data,
+                spec.expected(),
+                "{n} {tile:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_quad_layout_of_four_components_is_put_back() {
+    let mut spec = Spec::bayer(FORMATS[0], 32, 16, 14);
+    spec.compression = 7;
+    spec.codec = Codec::LjpegQuad;
+    spec.tile = Some((16, 8));
+    assert_eq!(decode_bytes(&spec.build()).unwrap().data, spec.expected());
+}
+
+#[test]
+fn linear_raw_chunky_and_planar_in_both_codecs() {
+    for planar in [false, true] {
+        for compression in [1u16, 7] {
+            let mut spec = Spec::linear(FORMATS[0], 24, 10, 12, 3);
+            spec.planar = planar;
+            spec.compression = compression;
+            spec.rows_per_strip = 5;
+            if compression == 7 {
+                spec.codec = Codec::Ljpeg(if planar { 1 } else { 3 });
+            }
+            let bytes = spec.build();
+            let info = probe_bytes(&bytes).unwrap();
+            assert!(matches!(info.layout, RawLayout::Linear { planes: 3, .. }));
+            assert_eq!(info.planar, planar);
+            assert_eq!(
+                decode_bytes(&bytes).unwrap().data,
+                spec.expected(),
+                "planar {planar} comp {compression}"
+            );
+        }
+    }
+    // Tiles that do not divide the image.
+    let mut spec = Spec::linear(FORMATS[2], 25, 13, 14, 3);
+    spec.compression = 7;
+    spec.codec = Codec::Ljpeg(3);
+    spec.tile = Some((16, 8));
+    assert_eq!(decode_bytes(&spec.build()).unwrap().data, spec.expected());
+}
+
+#[test]
+fn row_interleave_is_undone_per_tile() {
+    for (compression, codec) in [(1u16, Codec::Raw), (7, Codec::Ljpeg(1))] {
+        for k in [2u32, 4] {
+            let mut spec = Spec::bayer(FORMATS[0], 16, 16, 12);
+            spec.compression = compression;
+            spec.codec = codec;
+            spec.interleave = k;
+            spec.tile = Some((8, 8));
+            let bytes = spec.build();
+            assert_eq!(probe_bytes(&bytes).unwrap().row_interleave, k);
+            assert_eq!(
+                decode_bytes(&bytes).unwrap().data,
+                spec.expected(),
+                "k {k} comp {compression}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_linearization_table_is_applied_while_decoding() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 16, 8, 8);
+    let table: Vec<u16> = (0..256u32).map(|v| (v * 16 + 5) as u16).collect();
+    spec.extra
+        .push(fmt.short(tags::LINEARIZATION_TABLE, &table));
+    let bytes = spec.build();
+    let info = probe_bytes(&bytes).unwrap();
+    assert_eq!(info.levels.linearization.as_ref().map(Vec::len), Some(256));
+    // Without a WhiteLevel the table's output range is 16 bits.
+    assert_eq!(info.levels.white, vec![65535.0; 3]);
+    let want: Vec<u16> = spec
+        .expected()
+        .iter()
+        .map(|v| table[usize::from(*v)])
+        .collect();
+    assert_eq!(decode_bytes(&bytes).unwrap().data, want);
+}
+
+#[test]
+fn a_short_linearization_table_holds_its_last_entry_and_a_table_with_a_bad_value_is_damage() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 16, 8, 8);
+    spec.extra
+        .push(fmt.short(tags::LINEARIZATION_TABLE, &[0, 1, 2, 3]));
+    let want: Vec<u16> = spec.expected().iter().map(|v| (*v).min(3)).collect();
+    assert_eq!(decode_bytes(&spec.build()).unwrap().data, want);
+
+    let mut bad = Spec::bayer(fmt, 16, 8, 8);
+    bad.extra.push(Ent {
+        tag: tags::LINEARIZATION_TABLE,
+        ty: ft::LONG,
+        count: 2,
+        data: fmt.u32(70_000).into_iter().chain(fmt.u32(1)).collect(),
+    });
+    damaged_of(probe_bytes(&bad.build()));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Levels, crops, orientation
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn levels_follow_the_phase_and_the_active_area_moves_the_cfa() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 32, 24, 14);
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[2, 2]),
+        fmt.rational(tags::BLACK_LEVEL, &[(100, 1), (101, 1), (102, 1), (103, 1)]),
+        fmt.short(tags::WHITE_LEVEL, &[16000]),
+        // An odd corner: the pattern moves with it.
+        fmt.long(tags::ACTIVE_AREA, &[3, 5, 21, 29]),
+    ];
+    let info = probe_bytes(&spec.build()).unwrap();
+    assert_eq!(
+        info.active_area,
+        Rect {
+            x: 5,
+            y: 3,
+            width: 24,
+            height: 18
+        }
+    );
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        panic!()
+    };
+    // The pattern is anchored at the stored origin, whatever the active area.
+    assert_eq!(cfa.plane_at(0, 0), 0);
+    assert_eq!(cfa.plane_at(1, 0), 1);
+    let at_corner = cfa.shifted(5, 3);
+    // Pixel (5,3) is in an odd row and an odd column of the stored image: a blue pixel.
+    assert_eq!(at_corner.plane_at(0, 0), 2);
+    let phase = info.levels.per_phase(&info.layout);
+    assert_eq!(
+        (phase.black_at(0, 0, 0), phase.black_at(1, 0, 0)),
+        (100.0, 101.0)
+    );
+    assert_eq!(
+        (phase.black_at(0, 1, 0), phase.black_at(1, 1, 0)),
+        (102.0, 103.0)
+    );
+    assert_eq!(phase.white_of(0), 16000.0);
+    let moved = phase.shifted(5, 3);
+    assert_eq!(moved.black_at(0, 0, 0), 103.0);
+}
+
+#[test]
+fn the_default_crop_is_relative_to_the_active_area_and_a_crop_that_does_not_fit_is_ignored() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 32, 24, 12);
+    spec.extra = vec![
+        fmt.long(tags::ACTIVE_AREA, &[2, 4, 22, 30]),
+        fmt.long(tags::DEFAULT_CROP_ORIGIN, &[3, 2]),
+        fmt.long(tags::DEFAULT_CROP_SIZE, &[10, 12]),
+    ];
+    let info = probe_bytes(&spec.build()).unwrap();
+    assert_eq!(
+        info.default_crop,
+        Rect {
+            x: 7,
+            y: 4,
+            width: 10,
+            height: 12
+        }
+    );
+
+    spec.extra[2] = fmt.long(tags::DEFAULT_CROP_SIZE, &[100, 12]);
+    let info = probe_bytes(&spec.build()).unwrap();
+    assert_eq!(info.default_crop, info.active_area);
+}
+
+#[test]
+fn orientation_is_read_and_a_wrong_value_is_upright() {
+    let fmt = FORMATS[1];
+    for (value, want) in [(6u16, 6u16), (8, 8), (3, 3), (0, 1), (9, 1)] {
+        let mut spec = Spec::bayer(fmt, 8, 8, 12);
+        spec.root_extra = vec![fmt.short(tags::ORIENTATION, &[value])];
+        assert_eq!(
+            probe_bytes(&spec.build()).unwrap().orientation,
+            want,
+            "{value}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kind
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_own_export_check_comes_before_the_sony_check() {
+    let fmt = FORMATS[0];
+    let mut own = Spec::bayer(fmt, 8, 8, 12);
+    own.make = "SONY".into();
+    own.model = "ILCE-7RM4".into();
+    own.root_extra = vec![fmt.ascii(tags::UNIQUE_CAMERA_MODEL, "Yellowmoon AWG4")];
+    assert_eq!(probe_bytes(&own.build()).unwrap().kind, DngKind::OwnExport);
+
+    let mut sony = Spec::bayer(fmt, 8, 8, 12);
+    sony.make = "SONY".into();
+    sony.model = "ILCE-7RM4".into();
+    assert_eq!(probe_bytes(&sony.build()).unwrap().kind, DngKind::Sony);
+
+    assert_eq!(
+        probe_bytes(&Spec::bayer(fmt, 8, 8, 12).build())
+            .unwrap()
+            .kind,
+        DngKind::Other
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The refusals of section 6.6 (G7)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn g7_a_dng_without_colour_information_is_refused_with_its_sentence() {
+    let mut spec = Spec::linear(FORMATS[0], 8, 8, 12, 3);
+    spec.matrix_planes = None;
+    let r = refusal_of(probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::NoColourInfo));
+    assert_eq!(
+        r.sentence(),
+        "This DNG has no colour information. Yellowmoon can't place its colours."
+    );
+    let mut bayer = Spec::bayer(FORMATS[0], 8, 8, 12);
+    bayer.matrix_planes = None;
+    assert!(matches!(
+        refusal_of(probe_bytes(&bayer.build())),
+        DngRefusal::NoColourInfo
+    ));
+}
+
+#[test]
+fn g7_a_dng_that_holds_no_raw_is_refused() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 8, 8, 8);
+    spec.photometric = 2;
+    spec.spp = 3;
+    spec.cfa = None;
+    let r = refusal_of(probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::NotARaw));
+    assert_eq!(
+        r.sentence(),
+        "This DNG holds a picture that is not a raw. Yellowmoon needs a raw file."
+    );
+}
+
+#[test]
+fn g7_more_than_four_planes_are_refused() {
+    let mut spec = Spec::linear(FORMATS[0], 8, 8, 12, 5);
+    spec.matrix_planes = Some(5);
+    let r = refusal_of(probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::TooManyPlanes));
+    assert_eq!(
+        r.sentence(),
+        "This DNG has more colour channels than Yellowmoon can read."
+    );
+    // A mosaic that uses five colours is refused in the same way.
+    let mut mosaic = Spec::bayer(FORMATS[0], 8, 10, 12);
+    mosaic.cfa = Some((5, 1, vec![0, 1, 2, 3, 4]));
+    mosaic.extra = vec![FORMATS[0].bytes(tags::CFA_PLANE_COLOR, &[0, 1, 2, 3, 4])];
+    assert!(matches!(
+        refusal_of(probe_bytes(&mosaic.build())),
+        DngRefusal::TooManyPlanes
+    ));
+}
+
+#[test]
+fn g7_a_pattern_larger_than_16_by_16_is_refused() {
+    let mut spec = Spec::bayer(FORMATS[0], 40, 40, 12);
+    spec.cfa = Some((17, 17, vec![0; 289]));
+    let r = refusal_of(probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::PatternTooLarge));
+    assert_eq!(
+        r.sentence(),
+        "This photo uses a colour filter pattern Yellowmoon can't read."
+    );
+}
+
+#[test]
+fn g7_an_unknown_compression_is_refused() {
+    let mut spec = Spec::bayer(FORMATS[0], 8, 8, 12);
+    spec.compression = 99;
+    let r = refusal_of(probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::UnknownCompression));
+    assert_eq!(
+        r.sentence(),
+        "This DNG uses a compression Yellowmoon can't read."
+    );
+}
+
+#[test]
+fn g7_damaged_files_are_refused_and_a_bad_pattern_is_never_rggb() {
+    let fmt = FORMATS[0];
+    let spec = Spec::bayer(fmt, 8, 8, 12);
+    // A strip that starts beyond the end of the file.
+    let mut bytes = spec.build();
+    patch_long(&mut bytes, tags::STRIP_OFFSETS, 0x7fff_0000);
+    damaged_of(probe_bytes(&bytes));
+    // A strip whose byte count runs past the end of the file.
+    let mut bytes = spec.build();
+    patch_long(&mut bytes, tags::STRIP_BYTE_COUNTS, 0x7fff_0000);
+    damaged_of(probe_bytes(&bytes));
+    // A strip that holds fewer bytes than its rows need (the file is cut short).
+    let mut bytes = spec.build();
+    patch_long(&mut bytes, tags::STRIP_BYTE_COUNTS, 4);
+    damaged_of(decode_bytes(&bytes));
+
+    // No CFAPattern at all; an index with no plane; a pattern too short for its repeat.
+    let mut missing = Spec::bayer(fmt, 8, 8, 12);
+    missing.cfa = None;
+    damaged_of(probe_bytes(&missing.build()));
+    let mut outside = Spec::bayer(fmt, 8, 8, 12);
+    outside.cfa = Some((2, 2, vec![0, 1, 1, 7]));
+    damaged_of(probe_bytes(&outside.build()));
+    let mut short = Spec::bayer(fmt, 8, 8, 12);
+    short.cfa = Some((2, 2, vec![0, 1, 1]));
+    damaged_of(probe_bytes(&short.build()));
+    // An unused plane (the colour list names three, the pattern uses two).
+    let mut unused = Spec::bayer(fmt, 8, 8, 12);
+    unused.cfa = Some((2, 2, vec![0, 1, 1, 0]));
+    damaged_of(probe_bytes(&unused.build()));
+
+    // A tile that does not decode: not a JPEG at all.
+    let mut junk = Spec::bayer(fmt, 16, 16, 12);
+    junk.compression = 7;
+    let mut bytes = junk.build();
+    for b in &mut bytes[8..40] {
+        *b = 0x55;
+    }
+    // Compression 7 over uncompressed bytes: the reader must report damage, not panic.
+    damaged_of(decode_bytes(&bytes));
+}
+
+#[test]
+fn g7_an_image_over_the_sample_ceiling_is_too_large() {
+    // Build by hand: only the tags matter, the strip is never read.
+    let fmt = FORMATS[0];
+    let mut file = File::new(fmt);
+    let at = file.blob(&[0u8; 16]);
+    let raw = vec![
+        fmt.bytes(tags::DNG_VERSION, &[1, 4, 0, 0]),
+        fmt.srational(tags::COLOR_MATRIX_1, &[1.0; 9]),
+        fmt.long(tags::NEW_SUBFILE_TYPE, &[0]),
+        fmt.long(tags::IMAGE_WIDTH, &[40_000]),
+        fmt.long(tags::IMAGE_LENGTH, &[40_000]),
+        fmt.short(tags::BITS_PER_SAMPLE, &[12]),
+        fmt.short(tags::COMPRESSION, &[1]),
+        fmt.short(tags::PHOTOMETRIC, &[32803]),
+        fmt.short(tags::SAMPLES_PER_PIXEL, &[1]),
+        fmt.long(tags::ROWS_PER_STRIP, &[40_000]),
+        fmt.wide(tags::STRIP_OFFSETS, &[at]),
+        fmt.wide(tags::STRIP_BYTE_COUNTS, &[16]),
+        fmt.short(tags::CFA_REPEAT_PATTERN_DIM, &[2, 2]),
+        fmt.bytes(tags::CFA_PATTERN, &[0, 1, 1, 2]),
+    ];
+    let first = file.ifd(raw);
+    let bytes = file.finish(first);
+    let r = refusal_of(probe_bytes(&bytes));
+    assert!(matches!(r, DngRefusal::TooLarge));
+    assert_eq!(r.sentence(), "This DNG is too large for Yellowmoon.");
+}
+
+#[test]
+fn deflate_lossy_jpeg_jpeg_xl_and_float_are_not_yet() {
+    let fmt = FORMATS[0];
+    for compression in [8u16, 34892, 52546] {
+        let mut spec = Spec::bayer(fmt, 8, 8, 12);
+        spec.compression = compression;
+        let r = refusal_of(probe_bytes(&spec.build()));
+        assert!(matches!(r, DngRefusal::NotYet { .. }), "{compression}");
+        assert_eq!(r.sentence(), "Yellowmoon can't read this kind of DNG yet.");
+    }
+    let mut float = Spec::bayer(fmt, 8, 8, 16);
+    float.extra = vec![fmt.short(tags::SAMPLE_FORMAT, &[3])];
+    assert!(matches!(
+        refusal_of(probe_bytes(&float.build())),
+        DngRefusal::NotYet { .. }
+    ));
+    let mut sub_tile = Spec::bayer(fmt, 8, 8, 12);
+    sub_tile.extra = vec![fmt.long(tags::SUB_TILE_BLOCK_SIZE, &[2, 2])];
+    assert!(matches!(
+        refusal_of(probe_bytes(&sub_tile.build())),
+        DngRefusal::NotYet { .. }
+    ));
+}
+
+#[test]
+fn the_refusals_have_their_kinds() {
+    assert_eq!(DngRefusal::NoColourInfo.sentence().is_empty(), false);
+    let damaged = RawError::Dng(DngRefusal::Damaged { detail: "x".into() });
+    assert_eq!(damaged.kind(), "corrupt");
+    for r in [
+        DngRefusal::NoColourInfo,
+        DngRefusal::NotARaw,
+        DngRefusal::TooManyPlanes,
+        DngRefusal::PatternTooLarge,
+        DngRefusal::UnknownCompression,
+        DngRefusal::TooLarge,
+        DngRefusal::NotYet { what: "x".into() },
+    ] {
+        assert_eq!(RawError::Dng(r).kind(), "unsupported");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hostile input
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn damaged_bytes_never_panic() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut specs = Vec::new();
+    for fmt in [FORMATS[0], FORMATS[3]] {
+        let mut a = Spec::bayer(fmt, 16, 8, 12);
+        a.in_sub = true;
+        specs.push(a);
+        let mut b = Spec::bayer(fmt, 16, 16, 12);
+        b.compression = 7;
+        b.codec = Codec::Ljpeg(2);
+        b.tile = Some((8, 8));
+        specs.push(b);
+        let mut c = Spec::linear(fmt, 16, 8, 12, 3);
+        c.planar = true;
+        specs.push(c);
+    }
+    for spec in specs {
+        let bytes = spec.build();
+        // Truncations.
+        for len in (0..bytes.len()).step_by(7) {
+            let _ = probe_bytes(&bytes[..len]);
+            let _ = decode_bytes(&bytes[..len]);
+        }
+        // Flipped bytes.
+        for _ in 0..300 {
+            let mut copy = bytes.clone();
+            for _ in 0..1 + next() % 4 {
+                let at = (next() % copy.len() as u64) as usize;
+                copy[at] = next() as u8;
+            }
+            let _ = probe_bytes(&copy);
+            let _ = decode_bytes(&copy);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The adapter into the pipeline's types
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_bayer_dng_enters_the_pipeline_as_a_mosaic_with_its_levels() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 16, 12, 14);
+    spec.cfa = Some((2, 2, vec![1, 0, 2, 1]));
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[2, 2]),
+        fmt.short(tags::BLACK_LEVEL, &[10, 20, 30, 40]),
+        fmt.short(tags::WHITE_LEVEL, &[16000]),
+        fmt.long(tags::ACTIVE_AREA, &[2, 2, 10, 14]),
+    ];
+    let bytes = spec.build();
+    let meta = crate::metadata::probe_bytes(&bytes).unwrap();
+    assert_eq!(meta.decode, DecodeKind::Dng);
+    assert_eq!(meta.cfa, CfaPattern::GRBG);
+    assert_eq!(meta.black, [10.0, 20.0, 30.0, 40.0]);
+    assert_eq!(meta.white, [16000.0; 4]);
+    assert_eq!(
+        meta.active_area,
+        Some(Rect {
+            x: 2,
+            y: 2,
+            width: 12,
+            height: 8
+        })
+    );
+    assert!(meta.dng.is_some());
+    assert!(matches!(meta.layout(), Layout::Bayer { .. }));
+}
+
+#[test]
+fn a_mosaic_the_pipeline_cannot_hold_yet_is_not_yet_not_rggb() {
+    // RYYB: three colours would be wrong; the adapter must refuse rather than relabel.
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.cfa = Some((2, 2, vec![0, 1, 1, 2]));
+    spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 5, 2])];
+    let r = refusal_of(crate::metadata::probe_bytes(&spec.build()));
+    assert!(matches!(r, DngRefusal::NotYet { .. }), "{r:?}");
+}

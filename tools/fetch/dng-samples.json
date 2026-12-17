@@ -1,0 +1,256 @@
+{
+  "about": "Public DNG files for the DNG input tests (docs/38 section 13, gate G1): other makers, uncompressed and lossless JPEG, CFA and LinearRaw, strips and tiles, ActiveArea and DefaultCrop. Every file is CC0 1.0 in RawDB's own per-file licence field. Never committed (testdata/ is git-ignored). tools/fetch/dng-samples.sh reads this table; the table, not the network, says what a file must be.",
+  "download_base": "https://rawdb.dnglab.org/api/download",
+  "dest": "dng",
+  "files": [
+    {
+      "id": "Apple_iPhone16_pro_max_ljpeg_by_procam",
+      "maker": "Apple",
+      "model": "iPhone 16 Pro Max",
+      "path": "raw_modes/Apple_iPhone16_pro_max_ljpeg_by_procam.dng",
+      "name": "Apple_iPhone16_pro_max_ljpeg_by_procam.dng",
+      "size": 10218436,
+      "sha256": "5a65e5bf3d68e336e1ea98a2ee0828c7e9c0805d03f8c6aea7c8f9c070e79b03",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "iPhone_12_pro",
+      "maker": "Apple",
+      "model": "iPhone 12 Pro",
+      "path": "raw_modes/iPhone_12_pro.dng",
+      "name": "iPhone_12_pro.dng",
+      "size": 29195592,
+      "sha256": "e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "iPhone_6s_plus",
+      "maker": "Apple",
+      "model": "iPhone 6s Plus",
+      "path": "raw_modes/iPhone_6s_plus.dng",
+      "name": "iPhone_6s_plus.dng",
+      "size": 10227467,
+      "sha256": "845fee4f09c832af3728778737f5ae9b99124debb821b6e2066b94aed1daa91c",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-fixvignetteradial",
+        "dng-opcodelist3"
+      ]
+    },
+    {
+      "id": "DJI_Mini-3-Pro_small",
+      "maker": "DJI",
+      "model": "Mini 3 Pro",
+      "path": "raw_modes/DJI_Mini-3-Pro_small.dng",
+      "name": "DJI_Mini-3-Pro_small.dng",
+      "size": 18455380,
+      "sha256": "4ca77bc277c65868e5f49961dab7a079c69c3fdeceef5de53b3a45b5f1a4d8d4",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "Pixel_3a",
+      "maker": "Google",
+      "model": "Pixel 3a",
+      "path": "raw_modes/Pixel_3a.dng",
+      "name": "Pixel_3a.dng",
+      "size": 12413696,
+      "sha256": "78c7bec867f3f739d43df6f027fad36ead73502d062570ce6ca14f59cdc4a0dd",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-gainmap",
+        "dng-opcodelist2",
+        "dng-opcodelist3",
+        "dng-warprectilinear"
+      ]
+    },
+    {
+      "id": "Pixel_4a",
+      "maker": "Google",
+      "model": "Pixel 4a",
+      "path": "raw_modes/Pixel_4a.dng",
+      "name": "Pixel_4a.dng",
+      "size": 13586704,
+      "sha256": "11b38186ee3455376291bcdb3049728a3f9dcd94b9e82ff76855d9f3430e44be",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-gainmap",
+        "dng-opcodelist2",
+        "dng-opcodelist3",
+        "dng-warprectilinear"
+      ]
+    },
+    {
+      "id": "Leica_M8_8bit_uncompressed_3x2",
+      "maker": "Leica",
+      "model": "M8",
+      "path": "raw_modes/Leica_M8_8bit_uncompressed_3x2.dng",
+      "name": "Leica_M8_8bit_uncompressed_3x2.dng",
+      "size": 10575296,
+      "sha256": "7fdcca2371bb07fbf9483fcb08e3b5ab093eca1ca3924cbc86d6863736c31153",
+      "license": "CC0 1.0",
+      "tags": [
+        "3x2",
+        "8bits",
+        "uncompressed"
+      ]
+    },
+    {
+      "id": "Leica_M9_8bit_compressed",
+      "maker": "Leica",
+      "model": "M9",
+      "path": "raw_modes/Leica_M9_8bit_compressed.dng",
+      "name": "Leica_M9_8bit_compressed.dng",
+      "size": 18324480,
+      "sha256": "d1d162fce62210b8951c862189a6098329b5163b7f7492dc397c6e53bba04239",
+      "license": "CC0 1.0",
+      "tags": [
+        "8bits"
+      ]
+    },
+    {
+      "id": "Leica_M_Typ_240_16bit_compressed_3x2",
+      "maker": "Leica",
+      "model": "M Typ 240",
+      "path": "raw_modes/Leica_M_Typ_240_16bit_compressed_3x2.dng",
+      "name": "Leica_M_Typ_240_16bit_compressed_3x2.dng",
+      "size": 30146560,
+      "sha256": "bf35a4da121f853cb644253b69515b441748f95fcbd6fdea2de025a76e6c24cd",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits",
+        "3x2"
+      ]
+    },
+    {
+      "id": "Leica_M_Typ_246_Monochrom_12bit_3x2",
+      "maker": "Leica",
+      "model": "M Monochrom Typ 246",
+      "path": "raw_modes/Leica_M_Typ_246_Monochrom_12bit_3x2.dng",
+      "name": "Leica_M_Typ_246_Monochrom_12bit_3x2.dng",
+      "size": 21700096,
+      "sha256": "3fb74d1fc402daaa48a9c3f1d6279d7e85fb58dfdaf816f036927d49ab228977",
+      "license": "CC0 1.0",
+      "tags": [
+        "12bits",
+        "3x2"
+      ]
+    },
+    {
+      "id": "Leica_X2_12bit_3x2",
+      "maker": "Leica",
+      "model": "X2",
+      "path": "raw_modes/Leica_X2_12bit_3x2.dng",
+      "name": "Leica_X2_12bit_3x2.dng",
+      "size": 24453726,
+      "sha256": "a67eca6271afb10510ffc9cf998b641d0e8a0ebfa4c779a7bc0bfed5d28b62dd",
+      "license": "CC0 1.0",
+      "tags": [
+        "12bits",
+        "3x2"
+      ]
+    },
+    {
+      "id": "Parrot_Bebop_2_16bit_4x3",
+      "maker": "Parrot",
+      "model": "Bebop 2",
+      "path": "raw_modes/Parrot_Bebop 2_16bit_4x3.dng",
+      "name": "Parrot_Bebop 2_16bit_4x3.dng",
+      "size": 27363266,
+      "sha256": "b46caab341ea90cd4ae157c3741eb3cd82e8f7f8c9bec2b00607f458b21e9e6e",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits",
+        "4x3"
+      ]
+    },
+    {
+      "id": "PENTAX_K-5_RAW_ISO_160",
+      "maker": "Pentax",
+      "model": "K-5",
+      "path": "dng/PENTAX K-5_RAW_ISO_160.DNG",
+      "name": "PENTAX K-5_RAW_ISO_160.DNG",
+      "size": 18952092,
+      "sha256": "6f6419209340d07d597ccca66dc367d64cff3308ef2694c8f90c6259f3a5c431",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "PENTAX_K-x_RAW_ISO_2000",
+      "maker": "Pentax",
+      "model": "K-x",
+      "path": "dng/PENTAX K-x_RAW_ISO_2000.DNG",
+      "name": "PENTAX K-x_RAW_ISO_2000.DNG",
+      "size": 14359791,
+      "sha256": "7a594b66b54f99bb5aba4627c78abfc41213d6911ea54e4f5d2dd6c8505f6968",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "Pentax_K7_dng",
+      "maker": "Pentax",
+      "model": "K-7",
+      "path": "raw_modes/Pentax_K7_dng.DNG",
+      "name": "Pentax_K7_dng.DNG",
+      "size": 14985640,
+      "sha256": "b1c0d1862c8b9984685ee933893a9bb136451542967b09566ba8d877756a05af",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "GR_IV_Monochrome",
+      "maker": "Ricoh",
+      "model": "GR IV Monochrome",
+      "path": "raw_modes/GR IV Monochrome.DNG",
+      "name": "GR IV Monochrome.DNG",
+      "size": 35054640,
+      "sha256": "38e4c4108232dabf891c27bbeea17a58f890e393fd642ec9bee3bff12e756137",
+      "license": "CC0 1.0",
+      "tags": [
+        "14bits",
+        "uncompressed"
+      ]
+    },
+    {
+      "id": "SIGMA_FP_651_20240229_000001_2k_12bit",
+      "maker": "Sigma",
+      "model": "SIGMA fp",
+      "path": "cinemadng/SIGMA_FP_651_20240229_000001_2k_12bit.DNG",
+      "name": "SIGMA_FP_651_20240229_000001_2k_12bit.DNG",
+      "size": 3244544,
+      "sha256": "99bcffd118630af5cf5712eeac6832045420311fe258094e3489b94c8d51236a",
+      "license": "CC0 1.0",
+      "tags": [
+        "12bits"
+      ]
+    },
+    {
+      "id": "SIGMA_FP_652_20240229_000001_2k_10bit",
+      "maker": "Sigma",
+      "model": "SIGMA fp",
+      "path": "cinemadng/SIGMA_FP_652_20240229_000001_2k_10bit.DNG",
+      "name": "SIGMA_FP_652_20240229_000001_2k_10bit.DNG",
+      "size": 2716672,
+      "sha256": "77d6e690f1b59312d80026dab605ac336f5a8d1619c9e653a23fb1271f39ebe4",
+      "license": "CC0 1.0",
+      "tags": [
+        "10bits"
+      ]
+    },
+    {
+      "id": "SIGMA_FP_653_20240229_000001_2k_8bit",
+      "maker": "Sigma",
+      "model": "SIGMA fp",
+      "path": "cinemadng/SIGMA_FP_653_20240229_000001_2k_8bit.DNG",
+      "name": "SIGMA_FP_653_20240229_000001_2k_8bit.DNG",
+      "size": 2190336,
+      "sha256": "80ae0b8fdce3f58286fc194513c6ec0080ab07caca753408b00ca72c90e5ad0c",
+      "license": "CC0 1.0",
+      "tags": [
+        "8bits"
+      ]
+    }
+  ]
+}

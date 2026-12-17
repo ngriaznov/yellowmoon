@@ -5,6 +5,7 @@ Scripts that download test data into `testdata/` (git-ignored) and check it agai
 | File | What |
 |---|---|
 | `samples.sh` | The CC0 Sony ARW corpus from RawDB and raw.pixls.us, into `testdata/arw/<model>/` |
+| `dng-samples.sh` | 19 public CC0 DNGs from other makers (RawDB), SHA-256 pinned in `dng-samples.json`, into `testdata/dng/<maker>/` (`--list`, `--id`, `--max-mb`, `--force`; tests in `test_dng_samples.py`). Used by `crates/ym-raw/tests/dng_public.rs` and `tools/oracle/dng_compare.py` (`docs/38` section 22) |
 | `golden.sh` | The golden photo set: tier 1 (CC0) and tier 2 (free licence, with attribution) from the manifest; tier 3 is a local-only list |
 | `manifest.json` | The body list, the source definitions, and (once refreshed) one entry per file with size, SHA-256 and licence |
 | `ymfetch.py` | The implementation, Python 3.8+ standard library only. The two `.sh` files are thin wrappers that run it with `python3 -I` |
