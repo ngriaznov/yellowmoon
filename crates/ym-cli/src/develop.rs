@@ -286,9 +286,9 @@ pub struct LoadedSettings {
     pub removed_reference_grade: Vec<String>,
 }
 
-/// Whether a key of a per-file settings object can name a photo: photos are ARW files.
+/// Whether a key of a per-file settings object can name a photo: photos are raw files (ARW or DNG).
 fn is_file_key(key: &str) -> bool {
-    key.to_ascii_lowercase().ends_with(".arw")
+    ym_core::raw_files::is_raw_name(key)
 }
 
 impl SettingsFile {
@@ -335,7 +335,7 @@ impl SettingsFile {
         }
         if !unknown.is_empty() {
             return Err(format!(
-                "The settings file has {} that {} not `nodes` or the name of an ARW file: {}. Check the spelling, or name the photo's file (`DSC00001.ARW`) to give that photo its own settings.",
+                "The settings file has {} that {} not `nodes` or the name of a raw file: {}. Check the spelling, or name the photo's file (`DSC00001.ARW`) to give that photo its own settings.",
                 if unknown.len() == 1 { "a key" } else { "keys" },
                 if unknown.len() == 1 { "is" } else { "are" },
                 join(&unknown)
@@ -661,7 +661,7 @@ mod tests {
         ] {
             let error = SettingsFile::parse(text, &neutral()).expect_err(text);
             assert!(
-                error.contains("not `nodes` or the name of an ARW file"),
+                error.contains("not `nodes` or the name of a raw file"),
                 "{text}: {error}"
             );
         }
@@ -673,6 +673,7 @@ mod tests {
         );
         // A name with any case of the extension is a file name.
         assert!(SettingsFile::parse(r#"{"x.arw": {}, "Y.ARW": {}}"#, &neutral()).is_ok());
+        assert!(SettingsFile::parse(r#"{"x.dng": {}, "Y.DNG": {}}"#, &neutral()).is_ok());
     }
 
     #[test]

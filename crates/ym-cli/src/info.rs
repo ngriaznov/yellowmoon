@@ -341,7 +341,7 @@ fn run_to(args: &InfoArgs, console: &mut Console, out: &mut dyn Write) -> Result
                 );
                 let developed = match entry.photo {
                     Some(id) => develop(rt, id),
-                    None => Err("Only files with the extension .ARW are developed.".to_owned()),
+                    None => Err("Only ARW and DNG files are developed.".to_owned()),
                 };
                 let shown: Result<Developed<'_>, &str> = match &developed {
                     Ok((view, resolved)) => Ok((view, resolved)),
@@ -439,8 +439,7 @@ fn develop(rt: &Runtime, id: PhotoId) -> Result<(PhotoView, ResolvedSettings), S
 }
 
 fn is_arw_name(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("arw"))
+    ym_core::raw_files::is_raw_path(path)
 }
 
 /// Probes one input. A folder is an error, not a read attempt.

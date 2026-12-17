@@ -31,7 +31,7 @@ The CLI is a second front end on the same core. A file rendered from the termina
 
 Global options: `--quiet` (`-q`, only errors on stderr) and `--verbose` (`-v`, stages, timings and notes on stderr; `ym render -v` ends with "Ledger peak: {n} bytes ({m} MiB).", the memory ledger's peak, the number the `memory-8gb` CI job compares with the process's peak memory, `docs/13`; and the technical `detail` of a failed file or write); the two exclude each other.
 
-Folders are walked for `*.ARW` (case-insensitive). `--recursive` walks subfolders.
+Folders are walked for `*.ARW` and `*.DNG` (case-insensitive). `--recursive` walks subfolders.
 
 **Removing photos is app-only.** Removing a photo from the filmstrip, and its Undo (`docs/11-ui.md`, Removing photos), belong to the app's session, which lasts while the person works. `ym render` opens the photos it is given, develops them and exits, so it has no removal and no flag for it: to leave a photo out, leave it out of the command.
 

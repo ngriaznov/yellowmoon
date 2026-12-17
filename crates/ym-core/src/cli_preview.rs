@@ -187,11 +187,7 @@ fn arw_files_in(folder: &Path) -> Vec<PathBuf> {
         .filter(|e| {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            !name.starts_with('.')
-                && Path::new(&*name)
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("arw"))
-                && e.path().is_file()
+            !name.starts_with('.') && crate::raw_files::is_raw_name(&name) && e.path().is_file()
         })
         .map(|e| e.path())
         .collect()

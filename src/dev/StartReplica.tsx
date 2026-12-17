@@ -15,7 +15,7 @@ export interface StartReplicaProps {
 }
 
 const STEPS = [
-  { n: "1", title: "Open", text: "Drop ARW files or a whole folder." },
+  { n: "1", title: "Open", text: "Drop raw files or a whole folder." },
   { n: "2", title: "Adjust, if you want", text: "Pick a look. The rest is automatic." },
   { n: "3", title: "Export", text: "JPEG, TIFF, PNG or DNG. Done." },
 ];
@@ -104,7 +104,7 @@ export function StartReplica({ initialProgress, skippedIndex }: StartReplicaProp
 
       <section aria-label="Drop files" className="rs-drop">
         {!busy ? (
-          <DropZone title="Drop files or a folder" hint="ARW only, as many as you like">
+          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like">
             <Button onClick={() => setProg(0)}>Open files…</Button>
             <Button variant="secondary" onClick={() => setProg(0)}>
               Open folder…

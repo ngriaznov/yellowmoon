@@ -94,7 +94,7 @@ const H_RUN: &str = "Run";
 )]
 pub struct RenderArgs {
     /// Files or folders to render; `-` reads file paths from stdin, one per line. Folders are walked
-    /// for `*.ARW` (any case).
+    /// for `*.ARW` and `*.DNG` (any case).
     #[arg(required = true, value_name = "FILES_OR_FOLDERS", help_heading = H_INPUT)]
     pub inputs: Vec<PathBuf>,
     /// Walk the subfolders of folders too.
@@ -740,7 +740,7 @@ pub struct GradeArgs {
 /// Arguments of `ym info`.
 #[derive(Debug, Clone, Args)]
 pub struct InfoArgs {
-    /// ARW files to inspect, or one album (`.ymalbum`) to list.
+    /// ARW or DNG files to inspect, or one album (`.ymalbum`) to list.
     #[arg(required = true, value_name = "FILES")]
     pub files: Vec<PathBuf>,
     /// Print one JSON object per file instead of text (the shape of `render --json` without

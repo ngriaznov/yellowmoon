@@ -48,6 +48,7 @@ pub mod perf;
 pub mod pipeline;
 pub mod preferences;
 pub mod presets;
+pub mod raw_files;
 pub mod reference;
 pub mod reference_hold;
 pub mod scheduler;

@@ -3776,7 +3776,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       }
     };
     for (const path of paths) {
-      if (isArwPath(path)) want(fileNameOf(path).replace(/\.arw$/i, ""));
+      if (isArwPath(path)) want(fileNameOf(path).replace(/\.(arw|dng)$/i, ""));
       else if (isFolderPath(path)) folderFileNames().forEach(want);
     }
     fresh.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
@@ -4347,7 +4347,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
   }
 
   function isArwPath(path: string): boolean {
-    return /\.arw$/i.test(path);
+    return /\.(arw|dng)$/i.test(path);
   }
 
   /** A path whose last segment has no dot is taken for a folder. */

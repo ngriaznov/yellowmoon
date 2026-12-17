@@ -141,8 +141,8 @@ export function useWindowDrop({ onDrop, enabled = true, source }: UseWindowDropO
   return { dragging };
 }
 
-/** True for a Sony raw file name: ends in `.ARW`, in any case. */
-export const isArwPath = (path: string): boolean => /\.arw$/i.test(path);
+/** True for a supported raw file name: ends in `.ARW` or `.DNG`, in any case (the list of `ym-core`'s `raw_files`). */
+export const isArwPath = (path: string): boolean => /\.(arw|dng)$/i.test(path);
 
 /**
  * True for a file name that ends in a file extension: letters or digits after the last dot, at least
@@ -159,7 +159,7 @@ const hasExtension = (path: string): boolean => {
 
 /**
  * Splits a drop of file names for a browser, where the mock API stands in for the core: `accepted`
- * holds `.ARW` files and anything without an extension (a folder, which the core opens and filters
+ * holds `.ARW` and `.DNG` files and anything without an extension (a folder, which the core opens and filters
  * itself); `ignored` holds the rest, which are neither opened nor listed. When `accepted` is empty
  * the drop zone says "No ARW files in what you dropped." In the app the paths are real and are not
  * filtered here (`store.openPaths`).

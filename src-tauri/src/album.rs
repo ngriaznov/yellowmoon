@@ -26,7 +26,9 @@ use crate::wire::{AlbumSaved, AppError, ImportResult, PresetExported};
 pub const OPEN_FILTER_NAME: &str = "Photos and albums";
 
 /// The extensions of [`OPEN_FILTER_NAME`].
-pub const OPEN_FILTER_EXTENSIONS: [&str; 3] = ["arw", "ARW", "ymalbum"];
+///
+/// The raw extensions are those of `ym_core::raw_files::RAW_EXTENSIONS`, in both cases because the dialog's match may be case-sensitive.
+pub const OPEN_FILTER_EXTENSIONS: [&str; 5] = ["arw", "ARW", "dng", "DNG", "ymalbum"];
 
 /// The extension of an album file.
 const ALBUM_EXTENSION: &str = "ymalbum";
@@ -352,7 +354,14 @@ mod tests {
     #[test]
     fn the_open_filter_is_one_filter_for_photos_and_albums() {
         assert_eq!(OPEN_FILTER_NAME, "Photos and albums");
-        assert_eq!(OPEN_FILTER_EXTENSIONS, ["arw", "ARW", "ymalbum"]);
+        assert_eq!(
+            OPEN_FILTER_EXTENSIONS,
+            ["arw", "ARW", "dng", "DNG", "ymalbum"]
+        );
+        for raw in ym_core::raw_files::RAW_EXTENSIONS {
+            assert!(OPEN_FILTER_EXTENSIONS.contains(&raw));
+            assert!(OPEN_FILTER_EXTENSIONS.contains(&raw.to_ascii_uppercase().as_str()));
+        }
     }
 
     #[test]

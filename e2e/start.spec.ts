@@ -34,7 +34,7 @@ test.describe("idle", () => {
     await expect(page.getByText("Not imported yet")).toBeVisible();
     await expect(page.getByRole("button", { name: "Import →" })).toBeVisible();
     await expect(page.getByText("Drop files or a folder")).toBeVisible();
-    await expect(page.getByText("ARW only, as many as you like")).toBeVisible();
+    await expect(page.getByText("ARW and DNG files, as many as you like")).toBeVisible();
     for (const text of ["Open", "Adjust, if you want", "Export"]) await expect(page.getByRole("region", { name: "How it works" }).getByText(text, { exact: true })).toBeVisible();
     // Export is there but disabled until photos are open.
     await expect(page.getByRole("button", { name: /Export/ })).toHaveAttribute("aria-disabled", "true");
