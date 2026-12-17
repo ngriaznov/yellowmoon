@@ -44,6 +44,7 @@
 use crate::arri::ArriTable;
 use crate::consts::Vec3;
 use crate::consts::linalg::{self, Mat3};
+use crate::dng_matrix::{DngColorError, MatrixRoute};
 use crate::exposure::{ExposureError, ExposureSetting};
 use crate::gamut::{self, LinearAwg4};
 use crate::sensor_map::SensorMapTables;
@@ -71,6 +72,9 @@ pub enum ChainError {
     /// A manual exposure outside the control's range.
     #[error(transparent)]
     Exposure(#[from] ExposureError),
+    /// The colour description of a DNG file (the matrix route) is not usable.
+    #[error(transparent)]
+    Matrix(#[from] DngColorError),
 }
 
 /// The three tables of a camera profile that the chain reads. `ym-profiles` owns the profile type;
@@ -372,6 +376,159 @@ impl FusedChain {
         })
     }
 
+    /// Builds the chain of a photo on the **matrix route** (`docs/38` section 5.6): the file's own
+    /// colour matrices in place of C2 to C5.
+    ///
+    /// ```text
+    /// M = 2^EV * M_route(n_user) * diag(w_scene_initial / n_user)
+    /// ```
+    ///
+    /// `n_user` is the neutral the picture is balanced for: the scene white for Auto (the as-shot
+    /// white, a picked white or a preset), or the neutral of the Kelvin and tint for Manual
+    /// ([`MatrixRoute::manual_neutral`]). `M_route` is [`MatrixRoute::route_matrix`]: it takes camera
+    /// values divided by `n_user` to linear AWG4 and sends `(1, 1, 1)` to `(1, 1, 1)`, so the user's
+    /// white lands on `2^EV (1, 1, 1)`. The sensor map, the ALEXA whites and the ARRI matrix play no
+    /// part: in [`ChainStages`] `sensor_map`, `w_a_scene`, `g_user`, `c3_c4` and `awg3_to_awg4` are
+    /// identities and `arri_native_to_awg3` holds `M_route`; `g_res` holds `w_scene_initial / n_user`.
+    /// The presets Day, Shade and Tungsten put the scene light at 5500 K, 7500 K and 3200 K through
+    /// the file's matrices; LED and Fluorescent keep the as-shot white, as the estimate does.
+    ///
+    /// # Errors
+    ///
+    /// [`ChainError`], as [`FusedChain::build`], and [`ChainError::Matrix`] for a file that is not three
+    /// planes or whose matrices cannot place the white.
+    pub fn build_matrix_route(
+        route: &MatrixRoute,
+        estimate: &SceneLight,
+        w_scene_initial: Vec3,
+        settings: &ChainSettings,
+    ) -> Result<Self, ChainError> {
+        let exposure_gain = settings.exposure_ev.exp2();
+        if !(settings.exposure_ev.is_finite() && exposure_gain.is_finite() && exposure_gain > 0.0) {
+            return Err(ChainError::InvalidExposure(settings.exposure_ev));
+        }
+        settings.white_balance.validate()?;
+        if route.planes() != 3 {
+            return Err(DngColorError::Planes(route.planes()).into());
+        }
+        let w_init = wb::normalise_green(w_scene_initial)?;
+        let vec3 = |v: &[f64]| -> Result<Vec3, ChainError> {
+            match v {
+                [a, b, c] => Ok([*a, *b, *c]),
+                _ => Err(DngColorError::BadNeutral.into()),
+            }
+        };
+
+        // The scene light: the as-shot estimate, then Pick white, then the preset.
+        let scene_of = |w: Vec3, classes, confidence| -> Result<SceneLight, ChainError> {
+            let sol = route.solve_white(&w)?;
+            Ok(SceneLight::from_parts(
+                w, classes, confidence, sol.cct_k, sol.duv,
+            )?)
+        };
+        let base = match settings.picked_white {
+            Some(sample) => {
+                let w = wb::picked_scene_white_scaled(sample, w_init, settings.white_scale)?;
+                scene_of(w, estimate.classes, 1.0)?
+            }
+            None => *estimate,
+        };
+        let preset = |kelvin: f64, class| -> Result<SceneLight, ChainError> {
+            Ok(SceneLight {
+                w_scene: vec3(&route.neutral_at_cct(kelvin)?)?,
+                classes: crate::spectral::ClassProbabilities::only(class),
+                confidence: 1.0,
+                cct_k: kelvin,
+                duv: 0.0,
+            })
+        };
+        let scene = match settings.light_source {
+            LightSource::Auto | LightSource::Led | LightSource::Fluorescent => base,
+            LightSource::Day => preset(wb::DAY_PRESET_K, crate::spectral::LightClass::Daylight)?,
+            LightSource::Shade => {
+                preset(wb::SHADE_PRESET_K, crate::spectral::LightClass::Daylight)?
+            }
+            LightSource::Tungsten => {
+                preset(wb::TUNGSTEN_PRESET_K, crate::spectral::LightClass::Tungsten)?
+            }
+        };
+
+        // The user's white and what the rows show.
+        let nudged = (settings.white_shift_mired != 0.0 || settings.tint_shift != 0.0)
+            && settings.light_source == LightSource::Auto
+            && settings.picked_white.is_none();
+        let (n_user, readout) = match settings.white_balance {
+            WhiteBalance::Auto if nudged => {
+                let n = vec3(&nudged_neutral(
+                    route,
+                    scene.w_scene,
+                    settings.white_shift_mired,
+                    settings.tint_shift,
+                )?)?;
+                let ro = route.readout(&n)?;
+                (
+                    n,
+                    WbReadout {
+                        kelvin_k: ro.kelvin_k,
+                        tint: ro.tint,
+                    },
+                )
+            }
+            WhiteBalance::Auto => {
+                let ro = route.readout(&scene.w_scene)?;
+                (
+                    scene.w_scene,
+                    WbReadout {
+                        kelvin_k: ro.kelvin_k,
+                        tint: ro.tint,
+                    },
+                )
+            }
+            WhiteBalance::Manual { kelvin, tint } => (
+                vec3(&route.manual_neutral(kelvin, tint)?)?,
+                WbReadout {
+                    kelvin_k: kelvin,
+                    tint,
+                },
+            ),
+        };
+
+        let route_matrix = route.route_matrix(&n_user)?;
+        let m_route = route_matrix
+            .to_mat3()
+            .ok_or(DngColorError::Planes(route.planes()))?;
+        let g_res = [
+            w_init[0] / n_user[0],
+            w_init[1] / n_user[1],
+            w_init[2] / n_user[2],
+        ];
+        let mut matrix = linalg::mul(&m_route, &linalg::diag(g_res));
+        for row in &mut matrix {
+            for v in row {
+                *v *= exposure_gain;
+            }
+        }
+        let clip = clip_level_scaled(&matrix, scene.w_scene, settings.white_scale);
+        Ok(Self {
+            matrix,
+            stages: ChainStages {
+                g_res,
+                sensor_map: linalg::IDENTITY,
+                w_a_scene: [1.0; 3],
+                g_user: [1.0; 3],
+                c3_c4: [1.0; 3],
+                user_cct_k: route_matrix.cct_k,
+                arri_native_to_awg3: m_route,
+                awg3_to_awg4: linalg::IDENTITY,
+                exposure_gain,
+            },
+            scene,
+            readout,
+            clip,
+            exposure_ev: settings.exposure_ev,
+        })
+    }
+
     /// The fused 3x3: g0-balanced camera RGB to linear AWG4.
     #[must_use]
     pub fn matrix(&self) -> &Mat3 {
@@ -414,6 +571,41 @@ impl FusedChain {
     pub fn exposure_ev(&self) -> f64 {
         self.exposure_ev
     }
+}
+
+/// The neutral of an Auto white balance that Apple Auto nudged, on the matrix route
+/// (`docs/19` section 5, `docs/38` section 5.4): the scene white moved along the locus by
+/// `shift_mired` as the file's matrices see the locus move (`n_locus(T') / n_locus(T)` plane by plane,
+/// [`wb::nudged_cct`]), then given the tint nudge as a tint is given to a white (red and blue times
+/// `2^(-dt/100)`, with the scene's own tint plus the nudge held in -50 to 50).
+fn nudged_neutral(
+    route: &MatrixRoute,
+    scene_white: Vec3,
+    shift_mired: f64,
+    tint_shift: f64,
+) -> Result<Vec<f64>, DngColorError> {
+    let sol = route.solve_white(&scene_white)?;
+    let mut n = scene_white.to_vec();
+    if shift_mired != 0.0 {
+        let moved = wb::nudged_cct(sol.cct_k, shift_mired);
+        let from = route.neutral_at_cct(sol.cct_k)?;
+        let to = route.neutral_at_cct(moved)?;
+        for (i, v) in n.iter_mut().enumerate() {
+            *v *= to[i] / from[i];
+        }
+    }
+    if tint_shift != 0.0 && tint_shift.is_finite() {
+        let tint = route.readout(&scene_white)?.tint;
+        let dt = (tint + tint_shift).clamp(wb::TINT_MIN, wb::TINT_MAX) - tint;
+        let g = wb::tint_green_gain(dt);
+        let green = route.green_plane();
+        for (i, v) in n.iter_mut().enumerate() {
+            if i != green {
+                *v *= g;
+            }
+        }
+    }
+    Ok(n)
 }
 
 /// What the automatic development knows about a photo's colour, computed once at open and on Re-run
@@ -465,6 +657,59 @@ impl ColorEstimates {
                 white_scale: self.white_scale,
                 white_shift_mired: self.white_shift_mired,
                 tint_shift: self.tint_shift,
+            },
+        )
+    }
+
+    /// [`ColorEstimates::chain`] for a photo on the matrix route ([`FusedChain::build_matrix_route`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`FusedChain::build_matrix_route`], and [`ChainError::Exposure`] for a manual exposure
+    /// outside -4 to +4.
+    pub fn chain_matrix_route(
+        &self,
+        route: &MatrixRoute,
+        light_source: LightSource,
+        white_balance: WhiteBalance,
+        exposure: ExposureSetting,
+        picked_white: Option<Vec3>,
+    ) -> Result<FusedChain, ChainError> {
+        exposure.validate()?;
+        FusedChain::build_matrix_route(
+            route,
+            &self.scene,
+            self.w_scene_initial,
+            &ChainSettings {
+                light_source,
+                white_balance,
+                exposure_ev: exposure.resolve(self.ev_auto),
+                picked_white,
+                white_scale: self.white_scale,
+                white_shift_mired: self.white_shift_mired,
+                tint_shift: self.tint_shift,
+            },
+        )
+    }
+
+    /// [`ColorEstimates::metering_chain`] for a photo on the matrix route.
+    ///
+    /// # Errors
+    ///
+    /// As [`FusedChain::build_matrix_route`].
+    pub fn metering_chain_matrix_route(
+        &self,
+        route: &MatrixRoute,
+    ) -> Result<FusedChain, ChainError> {
+        FusedChain::build_matrix_route(
+            route,
+            &self.scene,
+            self.w_scene_initial,
+            &ChainSettings {
+                white_scale: self.white_scale,
+                white_shift_mired: self.white_shift_mired,
+                tint_shift: self.tint_shift,
+                ..ChainSettings::default()
             },
         )
     }

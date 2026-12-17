@@ -1,0 +1,211 @@
+//! The matrix route on the DNGs we can reach (`docs/38-dng-input.md` section 5, DN-07):
+//!
+//! * G15: our own DNG export re-opens as a linear DNG with no make, takes the matrix route and the route is
+//!   the identity (the pixels were written in AWG4 and the file describes them as such);
+//! * G5: on the public DNGs of other makers (`tools/fetch/dng-samples.sh`, `testdata/dng/`) the as-shot
+//!   white goes to a neutral triple. These tests skip, with a message, when the files are absent.
+
+use std::path::{Path, PathBuf};
+
+use ym_core::dng_route::{copy_of, route_of, uses_matrix_route};
+use ym_export::dng::{BaselineExposure, DngProfile};
+use ym_export::*;
+use ym_raw::dng::DngKind;
+
+fn scene(w: u32, h: u32) -> Vec<f32> {
+    let mut v = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+            let base = 0.18 * (0.2 + 3.0 * fx * fx);
+            v.extend([base * (1.0 + 0.5 * fy), base, base * (1.5 - fy)]);
+        }
+    }
+    v
+}
+
+fn export(make: &str) -> (Vec<u8>, Vec<f32>, (u32, u32)) {
+    let (w, h) = (48u32, 32u32);
+    let raw = scene(w, h);
+    let preview: Vec<f32> = raw.iter().map(|v| v.clamp(0.0, 1.0)).collect();
+    let mut meta = Metadata::default();
+    meta.exif.make = Some(make.into());
+    meta.exif.model = Some("ILCE-7RM4".into());
+    let profile = DngProfile::identity();
+    let req = ExportRequest {
+        pixels: ImageRef::new(w, h, &raw, PixelEncoding::SceneLinearAwg4).unwrap(),
+        format: ExportFormat::Dng,
+        color_space: ColorSpace::Srgb,
+        size: Size::Full,
+        metadata: &meta,
+        remove_location: false,
+        dng: Some(DngInputs {
+            preview: ImageRef::new(w, h, &preview, PixelEncoding::DisplayLinear).unwrap(),
+            orientation: 1,
+            crop: None,
+            baseline_exposure: BaselineExposure::default(),
+            profile: &profile,
+        }),
+    };
+    let (bytes, _) = encode_to_vec(&req, &ExportHooks::none()).unwrap();
+    (bytes, raw, (w, h))
+}
+
+#[test]
+fn our_own_export_reopens_on_the_matrix_route_as_the_identity() {
+    // The make of the photo is carried into the file, and must not route it to the Sony pipeline.
+    for make in ["SONY", "Canon"] {
+        let (bytes, _raw, (w, h)) = export(make);
+        let meta = ym_raw::metadata::probe_bytes(&bytes).expect("probe");
+        let info = meta.dng.as_deref().expect("a DNG");
+        assert_eq!(info.kind, DngKind::OwnExport, "{make}");
+        assert!(uses_matrix_route(info), "{make}");
+        assert_eq!((info.width, info.height), (w, h));
+        assert_eq!(info.samples_per_pixel, 3);
+
+        let route = route_of(&meta).expect("a route").expect("the matrix route");
+        assert_eq!(route.planes(), 3);
+        let (n, _) = route.as_shot().expect("as shot");
+        let m = route
+            .route_matrix(&n)
+            .expect("M_route")
+            .to_mat3()
+            .expect("three planes");
+        let mut worst = 0.0f64;
+        for (r, row) in m.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                let want = if r == c { 1.0 } else { 0.0 };
+                worst = worst.max((v - want).abs());
+            }
+        }
+        eprintln!("G15 own export ({make}): max |M_route - I| = {worst:.3e}");
+        assert!(
+            worst < 1e-6,
+            "{make}: M_route differs from identity by {worst}"
+        );
+
+        let copy = copy_of(&meta, &route).expect("a card");
+        assert!(
+            copy.note
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Yellowmoon export. Colours come from the matrices in the file.")
+        );
+        assert!(!copy.stand_in);
+        assert_eq!(copy.profile, "Matrices in the file");
+
+        let readout = route.readout(&n).expect("readout");
+        assert!(
+            (readout.kelvin_k - 6500.0).abs() <= 100.0,
+            "{}",
+            readout.kelvin_k
+        );
+        assert!(readout.tint.abs() < 2.0, "{}", readout.tint);
+    }
+}
+
+#[test]
+fn our_own_export_keeps_its_pixels_through_the_reader() {
+    let (bytes, raw, (w, h)) = export("SONY");
+    let img = ym_raw::dng::decode_bytes(&bytes).expect("decode");
+    assert_eq!(img.data.len(), (w * h * 3) as usize);
+    // The writer scales by its white level and rounds to 16 bits: the reader returns those codes, and
+    // they are monotone in the scene values.
+    let x_white = raw.iter().cloned().fold(0.0f32, f32::max);
+    assert!(x_white > 0.0);
+    let mut last = (0.0f32, 0u16);
+    let mut idx: Vec<usize> = (0..raw.len()).step_by(7).collect();
+    idx.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]));
+    for i in idx {
+        if raw[i] > last.0 {
+            assert!(img.data[i] + 2 >= last.1, "codes not monotone at {i}");
+            last = (raw[i], img.data[i]);
+        }
+    }
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.filter_map(Result::ok) {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, out);
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng")) {
+            out.push(p);
+        }
+    }
+}
+
+fn public_dngs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    walk(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/dng"),
+        &mut v,
+    );
+    v.sort();
+    v
+}
+
+#[test]
+fn g5_the_as_shot_white_of_public_dngs_goes_to_a_neutral_triple() {
+    let files = public_dngs();
+    if files.is_empty() {
+        eprintln!("SKIPPED: testdata/dng is empty (run tools/fetch/dng-samples.sh)");
+        return;
+    }
+    let mut rows = Vec::new();
+    for f in &files {
+        let Ok(meta) = ym_raw::metadata::probe(f) else {
+            continue;
+        };
+        let Some(info) = meta.dng.as_deref() else {
+            continue;
+        };
+        if !uses_matrix_route(info) || info.samples_per_pixel != 1 && info.samples_per_pixel != 3 {
+            continue;
+        }
+        let route = match route_of(&meta) {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(e) => {
+                // A monochrome or colourless file is reported, not routed.
+                rows.push(format!("{}: {e}", f.display()));
+                continue;
+            }
+        };
+        if route.planes() != 3 || !route.has_as_shot_white() {
+            rows.push(format!("{}: planes {}", f.display(), route.planes()));
+            continue;
+        }
+        let Ok((n, _)) = route.as_shot() else {
+            continue;
+        };
+        let m = route
+            .route_matrix(&n)
+            .expect("M_route")
+            .to_mat3()
+            .expect("three planes");
+        // The route acts on camera values divided by the white: the white itself, (1,1,1), must stay neutral.
+        let out: Vec<f64> = (0..3).map(|r| m[r].iter().sum::<f64>()).collect();
+        let spread = out.iter().cloned().fold(f64::MIN, f64::max)
+            - out.iter().cloned().fold(f64::MAX, f64::min);
+        let readout = route.readout(&n).expect("readout");
+        rows.push(format!(
+            "{}: {} {} neutral spread {spread:.2e}, {} K tint {}, Duv {:.4}",
+            f.file_name().and_then(|s| s.to_str()).unwrap_or("?"),
+            info.make,
+            info.model,
+            readout.kelvin_k,
+            readout.tint,
+            readout.duv
+        ));
+        assert!(
+            spread < 1e-9,
+            "{}: white is not neutral: {out:?}",
+            f.display()
+        );
+    }
+    eprintln!("G5 public DNGs:\n{}", rows.join("\n"));
+}

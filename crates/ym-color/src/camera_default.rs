@@ -235,6 +235,32 @@ impl CameraDefault {
         })
     }
 
+    /// The camera default of a photo on the matrix route (`docs/38` section 5.8): the file's own matrices
+    /// to linear Rec.709 in place of a body's D65 matrix, and the file's `BaselineExposure` in place of
+    /// [`CAMERA_GAIN_EV`]; the tone curve is the same. `camera_to_rec709` acts on the camera RGB that
+    /// enters the chain (balanced with the initial gains), white preserving: it is
+    /// `MatrixRoute::before_matrix` of the as-shot neutral times `diag(w_scene_initial / n_as_shot)`.
+    ///
+    /// # Errors
+    ///
+    /// [`CameraDefaultError::BadMatrix`] for a matrix or a gain that is not finite.
+    pub fn from_matrix(camera_to_rec709: &Mat3, gain_ev: f64) -> Result<Self, CameraDefaultError> {
+        if !gain_ev.is_finite() {
+            return Err(CameraDefaultError::BadMatrix("the exposure is not finite"));
+        }
+        let gain = gain_ev.exp2();
+        let matrix = camera_to_rec709.map(|row| row.map(|v| v * gain));
+        if matrix.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(CameraDefaultError::BadMatrix(
+                "the product is not a finite matrix",
+            ));
+        }
+        Ok(Self {
+            matrix,
+            tone: CameraTone::FITTED,
+        })
+    }
+
     /// A camera default for a caller that knows nothing of the body: the camera RGB is taken as linear
     /// Rec.709 light that is already white-balanced, with only the camera gain and the tone curve. The
     /// app always builds the real one ([`CameraDefault::new`]); this is the placeholder of
