@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 
 use super::cfa::{CfaLayout, MAX_PLANES, PlaneColor};
 use super::container::{Container, DirKind, DirView, tags};
+use super::lens::{LensPlan, opcode_kinds};
 use super::levels::Levels;
 use super::refusal::{damaged, not_yet, refuse};
+use super::sony::{self, SonyPrivate};
 use crate::error::{DngRefusal, RawError};
 use crate::exif::{CaptureTime, IsoTags};
 use crate::layout::Rect;
@@ -185,6 +187,10 @@ pub struct DngExif {
     pub capture_time: Option<CaptureTime>,
     /// The ISO value and the tag it came from.
     pub iso: Option<(u32, crate::exif::IsoSource)>,
+    /// The EXIF sensitivity tags as the file states them. A Sony photo takes its ISO from the
+    /// maker note first and from these second, as the ARW path does.
+    #[serde(skip)]
+    pub iso_tags: IsoTags,
 }
 
 /// Everything the probe learns about a DNG (`docs/38-dng-input.md` section 3).
@@ -259,9 +265,15 @@ pub struct DngInfo {
     /// them.
     #[serde(skip)]
     pub opcode_lists: [Vec<u8>; 3],
-    /// `DNGPrivateData` as stored (empty when absent). `DN-06` reads the Sony maker note in it.
+    /// `DNGPrivateData` as stored (empty when absent).
     #[serde(skip)]
     pub private_data: Vec<u8>,
+    /// The Sony blocks of the private data (`Adobe\0MakN` and `SR2 `): empty for a file that is
+    /// not a Sony photo, and for our own export.
+    #[serde(skip)]
+    pub sony: SonyPrivate,
+    /// Which source corrects each kind of lens error (`docs/38` section 8.3).
+    pub lens: LensPlan,
 }
 
 impl DngInfo {
@@ -321,8 +333,8 @@ pub fn sniff(src: &dyn ByteSource) -> FileKind {
 /// (case-insensitive, trimmed) and the model is a Sony model string, or the pair is one of the
 /// Hasselblad rebadges of Sony bodies (Lunar, Lusso, Stellar, HV) that the ARW path knows.
 ///
-/// `DN-06` adds the other half of the rule of `docs/38` section 3 (the maker note recovered from
-/// `Adobe\0MakN`) and the registry lookup.
+/// The other half of the rule of `docs/38` section 3 (the maker note recovered from
+/// `Adobe\0MakN`) is [`classify_kind_with_maker_note`].
 pub fn is_sony_body(make: &str, model: &str) -> bool {
     let make_upper = make.trim().to_ascii_uppercase();
     let model_upper = model.trim().to_ascii_uppercase();
@@ -346,7 +358,8 @@ fn is_own_export(
 }
 
 /// The kind of a DNG from its identity tags: our own export first (it copies `Make` "SONY"), then
-/// a Sony body, then other (`docs/38` section 3).
+/// a Sony body, then other (`docs/38` section 3). This form knows only `Make` and `Model`; the
+/// probe uses [`classify_kind_with_maker_note`], which also takes what the private data says.
 pub fn classify_kind(
     make: &str,
     model: &str,
@@ -354,9 +367,22 @@ pub fn classify_kind(
     profile_name: Option<&str>,
     xmp: Option<&[u8]>,
 ) -> DngKind {
+    classify_kind_with_maker_note(make, model, unique_camera_model, profile_name, xmp, false)
+}
+
+/// [`classify_kind`] with the second half of the Sony test of `docs/38` section 3: the maker note
+/// recovered from `Adobe\0MakN` is a Sony maker note (`sony_maker_note`).
+pub fn classify_kind_with_maker_note(
+    make: &str,
+    model: &str,
+    unique_camera_model: Option<&str>,
+    profile_name: Option<&str>,
+    xmp: Option<&[u8]>,
+    sony_maker_note: bool,
+) -> DngKind {
     if is_own_export(unique_camera_model, profile_name, xmp) {
         DngKind::OwnExport
-    } else if is_sony_body(make, model) {
+    } else if sony_maker_note || is_sony_body(make, model) {
         DngKind::Sony
     } else {
         DngKind::Other
@@ -800,6 +826,7 @@ fn read_exif(container: &Container) -> DngExif {
         iso_speed: u32_of(tags::ISO_SPEED),
     };
     exif.iso = crate::exif::resolve_iso(None, &tags_iso);
+    exif.iso_tags = tags_iso;
     exif
 }
 
@@ -931,12 +958,36 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         .dir
         .get(tags::XMP)
         .and_then(|e| container.entry_prefix(e, XMP_PROBE_BYTES).ok());
-    let kind = classify_kind(
+    let private_data = root
+        .bytes(tags::DNG_PRIVATE_DATA)
+        .or_else(|| {
+            container
+                .dirs
+                .iter()
+                .find(|d| d.get(tags::DNG_PRIVATE_DATA).is_some())
+                .and_then(|dir| DirView { container, dir }.bytes(tags::DNG_PRIVATE_DATA))
+        })
+        .unwrap_or_default();
+    // Our own export is decided first and never reads the private data as a Sony file's.
+    let own_export = classify_kind(
         &make,
         &model,
         unique_camera_model.as_deref(),
         profile_name.as_deref(),
         xmp.as_deref(),
+    ) == DngKind::OwnExport;
+    let sony_private = if own_export {
+        SonyPrivate::default()
+    } else {
+        sony::read_private(&private_data)
+    };
+    let kind = classify_kind_with_maker_note(
+        &make,
+        &model,
+        unique_camera_model.as_deref(),
+        profile_name.as_deref(),
+        xmp.as_deref(),
+        sony_private.is_sony(),
     );
 
     // The raw IFD: the largest full-resolution CFA or LinearRaw image; a grey image only when
@@ -1140,6 +1191,15 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
     let opcode = |tag: u16| views.image_view(tag).bytes(tag).unwrap_or_default();
     let mut exif = read_exif(container);
     exif.software = views.root.text(tags::SOFTWARE);
+    let opcode_lists = [
+        opcode(tags::OPCODE_LIST_1),
+        opcode(tags::OPCODE_LIST_2),
+        opcode(tags::OPCODE_LIST_3),
+    ];
+    let lens = LensPlan::new(
+        opcode_kinds(&opcode_lists),
+        sony_private.sr2.as_ref().and_then(|s| s.lens.as_ref()),
+    );
 
     Ok(DngInfo {
         kind,
@@ -1177,16 +1237,10 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         noise_profile,
         exif,
         preview: find_preview(container),
-        opcode_lists: [
-            opcode(tags::OPCODE_LIST_1),
-            opcode(tags::OPCODE_LIST_2),
-            opcode(tags::OPCODE_LIST_3),
-        ],
-        private_data: views
-            .root
-            .bytes(tags::DNG_PRIVATE_DATA)
-            .or_else(|| views.raw.bytes(tags::DNG_PRIVATE_DATA))
-            .unwrap_or_default(),
+        opcode_lists,
+        private_data,
+        sony: sony_private,
+        lens,
     })
 }
 

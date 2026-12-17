@@ -36,18 +36,20 @@ use crate::tiff::{FileSource, MemSource};
 pub(crate) mod adapter;
 pub mod cfa;
 pub mod container;
+pub mod lens;
 pub mod levels;
 pub mod probe;
 pub mod read;
 mod refusal;
+pub mod sony;
 #[cfg(test)]
 mod tests;
 
 pub use cfa::{CfaLayout, PlaneColor, Stagger};
 pub use levels::{Levels, PhaseLevels};
 pub use probe::{
-    ColourTags, DngExif, DngInfo, DngKind, FileKind, RawLayout, classify_kind, is_sony_body,
-    probe_source, sniff,
+    ColourTags, DngExif, DngInfo, DngKind, FileKind, RawLayout, classify_kind,
+    classify_kind_with_maker_note, is_sony_body, probe_source, sniff,
 };
 pub use read::{DngImage, decode_pixels};
 

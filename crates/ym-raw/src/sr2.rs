@@ -133,9 +133,36 @@ pub fn read_block_location(tiff: &Tiff, ifd0: &Ifd) -> Option<Sr2Block> {
     if private_offset < 8 {
         return None;
     }
+    block_at(tiff, u64::from(private_offset))
+}
+
+/// Reads the SR2 data kept in a DNG's `Adobe\0SR2 ` private block: `block` is the sub-block's data
+/// after its 2-byte byte-order mark and 4-byte original offset (`docs/38` section 4.1), that is
+/// the SR2Private directory and everything up to the end of the encrypted block, and
+/// `original_offset` is the position the SR2Private directory had in the ARW. Every offset inside
+/// is a position in that ARW, so reading rebases them by `original_offset`.
+pub(crate) fn read_embedded(block: &[u8], original_offset: u32) -> Option<Sr2Data> {
+    let source = MemSource(block);
+    let tiff = Tiff::headerless(&source, ByteOrder::Little, u64::from(original_offset));
+    let location = block_at(&tiff, 0)?;
+    let start = u64::from(location.offset).checked_sub(u64::from(original_offset))?;
+    // The converter copies `SR2SubIFDLength` bytes starting at the SR2Private directory, not at
+    // the sub-IFD: the last bytes of the sub-IFD (the length of the SR2Private directory, 114 in
+    // the files seen) are not in the block. The directory comes first and the cipher runs
+    // forward, so what is there reads the same; a value past the end reads as absent.
+    let available = (block.len() as u64).checked_sub(start)?;
+    let encrypted = tiff
+        .read_vec(start, u64::from(location.length).min(available))
+        .ok()?;
+    parse_encrypted_block(encrypted, location)
+}
+
+/// Reads the SR2Private directory at `private_at` (a position in `tiff`'s source) and returns the
+/// block it points to.
+fn block_at(tiff: &Tiff, private_at: u64) -> Option<Sr2Block> {
     // SR2Private is a plain little-endian IFD with absolute offsets in the same file.
     let reader = tiff.reordered(ByteOrder::Little);
-    let sr2_private = reader.read_ifd(u64::from(private_offset)).ok()?;
+    let sr2_private = reader.read_ifd(private_at).ok()?;
     let offset = reader
         .uints(sr2_private.get(TAG_SUB_IFD_OFFSET)?, 1)
         .ok()?
