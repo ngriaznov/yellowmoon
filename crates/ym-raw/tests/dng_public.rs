@@ -63,10 +63,15 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/oracle/dng_libraw_samples.py");
     let scratch = tempfile::tempdir().expect("a temporary directory");
     let mut compared = 0usize;
+    let mut jxl_seen = 0usize;
     for file in &files {
         let name = file
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if name.contains("jpegxl") {
+            jxl_file(&name, file, &mut jxl_seen);
+            continue;
+        }
         let image =
             ym_raw::dng::decode(file).unwrap_or_else(|e| panic!("{name}: {e} {:?}", e.detail()));
         assert_eq!(
@@ -98,6 +103,26 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
         }
         assert!(status.success(), "{name}: LibRaw could not read the file");
         let theirs = std::fs::read(&out).expect("LibRaw wrote its samples");
+        if image.info.sample_format == ym_raw::dng::samples::SampleFormat::Float {
+            // LibRaw reads float samples as 16-bit integers in the file's own units, truncating in
+            // some paths; ours are codes of the affine map. Compare in the file's units: within
+            // 1.5 units (the map's half-code step is 0.41 units).
+            assert_eq!(theirs.len(), image.data.len() * 2, "{name}: counts differ");
+            let map = image.info.sample_map;
+            let mut worst = 0.0f64;
+            for (t, code) in theirs.chunks_exact(2).zip(&image.data) {
+                let theirs = f64::from(u16::from_le_bytes([t[0], t[1]]));
+                let ours = map.value(*code);
+                worst = worst.max((ours - theirs).abs());
+            }
+            assert!(
+                worst <= 1.5,
+                "{name}: a float sample is {worst} units from LibRaw"
+            );
+            eprintln!("dng_public: {name}: float, worst difference {worst:.3} file units");
+            compared += image.data.len();
+            continue;
+        }
         let ours: Vec<u8> = image.data.iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(theirs.len(), ours.len(), "{name}: the sample counts differ");
         let different = theirs
@@ -112,7 +137,50 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
         compared += ours.len() / 2;
     }
     eprintln!(
-        "dng_public: {} files, {compared} samples compared with LibRaw, 0 differences",
+        "dng_public: {} files, {compared} samples compared with LibRaw (floats within 1.5 file units), 0 differences otherwise",
         files.len()
     );
+}
+
+/// The SHA-256 of the decoded samples (little-endian u16) of the lossless JPEG XL files LibRaw
+/// cannot read, so the Linux and macOS runners compare the same values (G8).
+const JXL_HASHES: &[(&str, &str)] = &[
+    (
+        "Samsung_Galaxy_S24_12_MB_T",
+        "9bb4f5a79df5e4055d62915fd2598cd16e314c79e92d8644bcae2c550f40c276",
+    ),
+    (
+        "Samsung_Galaxy_S24_24_MB_UW",
+        "650172e5994e883dc06a3edec861bd6713b3e8506188229f02ebc70e58abfe2d",
+    ),
+];
+
+fn jxl_file(name: &str, file: &Path, seen: &mut usize) {
+    use sha2::{Digest, Sha256};
+    match ym_raw::dng::decode(file) {
+        Ok(image) => {
+            let bytes: Vec<u8> = image.data.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let hash: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let pinned = JXL_HASHES.iter().find(|(n, _)| name.starts_with(n));
+            eprintln!("dng_public: {name}: JPEG XL samples sha256 {hash}");
+            let Some((_, want)) = pinned else {
+                panic!("{name}: no pinned hash; add {hash}");
+            };
+            assert_eq!(&hash, want, "{name}");
+            *seen += 1;
+        }
+        Err(e) => {
+            // Lossy (VarDCT) JPEG XL is refused: its output differs between x86-64 and aarch64.
+            assert_eq!(
+                e.to_string(),
+                "This DNG uses a compression Yellowmoon can't read.",
+                "{name}: {:?}",
+                e.detail()
+            );
+            eprintln!("dng_public: {name}: refused as lossy JPEG XL");
+        }
+    }
 }

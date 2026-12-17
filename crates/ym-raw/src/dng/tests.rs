@@ -9,6 +9,8 @@ use crate::error::{DngRefusal, RawError};
 use crate::layout::{CfaPattern, DecodeKind, Layout, Rect};
 use crate::testgen::ljpeg_enc::{self, EncodeParams, HuffmanChoice};
 
+mod codecs;
+
 // ---------------------------------------------------------------------------------------------
 // A tiny TIFF writer
 // ---------------------------------------------------------------------------------------------
@@ -278,6 +280,23 @@ enum Codec {
     Ljpeg(usize),
     /// Lossless JPEG with 4 components in the quad layout.
     LjpegQuad,
+    /// Deflate (zlib) over the bytes of the raw codec, with `Spec::predictor` applied first.
+    Deflate,
+    /// Baseline JPEG of 8-bit samples (lossy; one or three components), at this quality.
+    Jpeg(u8),
+    /// The same bytes for every chunk (a JPEG XL fixture).
+    Blob(&'static [u8]),
+}
+
+/// What the stored samples are (`SampleFormat` and the width of the integers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// Unsigned integers of `Spec::bits` bits (8 to 16 and narrower).
+    Uint,
+    /// Floating point (16, 24 or 32 bits): the sample of the image value `i` is `i / 256`.
+    Float,
+    /// Unsigned integers of 24 or 32 bits: the sample of the image value `i` is `i * 4099`.
+    Wide,
 }
 
 fn pack(fmt: Fmt, rows: &[Vec<u16>], bits: u16) -> Vec<u8> {
@@ -335,6 +354,14 @@ struct Spec {
     model: String,
     /// The samples; generated from the geometry when `None`.
     samples: Option<Vec<u16>>,
+    kind: Kind,
+    /// `Predictor` of a Deflate image.
+    predictor: u16,
+    /// Store the bits of each byte in reverse and say `FillOrder` 2.
+    fill_reversed: bool,
+    /// Bits of the generated image values when they are not `bits` (floating point and wide
+    /// integers store a value derived from a small index).
+    image_bits: Option<u16>,
 }
 
 impl Spec {
@@ -361,7 +388,72 @@ impl Spec {
             make: "TestMake".into(),
             model: "TestModel".into(),
             samples: None,
+            kind: Kind::Uint,
+            predictor: 1,
+            fill_reversed: false,
+            image_bits: None,
         }
+    }
+
+    /// A Bayer file of floating-point (16, 24 or 32 bits) or wide integer (24, 32) samples, with the
+    /// `WhiteLevel` that makes the stored value of index `i` land on a known code.
+    fn valued(fmt: Fmt, width: u32, height: u32, bits: u16, kind: Kind) -> Self {
+        let mut spec = Self {
+            kind,
+            image_bits: Some(10),
+            ..Self::bayer(fmt, width, height, bits)
+        };
+        spec.set_white();
+        spec
+    }
+
+    /// The `WhiteLevel` tag (and `SampleFormat` for floating point) of a [`Kind`] other than `Uint`.
+    fn set_white(&mut self) {
+        let fmt = self.fmt;
+        self.extra
+            .retain(|e| e.tag != tags::WHITE_LEVEL && e.tag != tags::SAMPLE_FORMAT);
+        match self.kind {
+            Kind::Uint => {}
+            Kind::Float => {
+                self.extra.push(fmt.short(tags::SAMPLE_FORMAT, &[3]));
+                self.extra.push(fmt.rational(tags::WHITE_LEVEL, &[(4, 1)]));
+            }
+            Kind::Wide => self
+                .extra
+                .push(fmt.rational(tags::WHITE_LEVEL, &[(2048 * 4099, 1)])),
+        }
+    }
+
+    /// The value stored for the image index `i`.
+    fn value(&self, i: u16) -> f64 {
+        match self.kind {
+            Kind::Uint => f64::from(i),
+            Kind::Float => f64::from(i) / 256.0,
+            Kind::Wide => f64::from(i) * 4099.0,
+        }
+    }
+
+    /// The codes the decoder must return for [`Spec::expected`] with this `WhiteLevel` and a
+    /// black level of 0 (the map of `docs/38` section 22).
+    fn expected_codes(&self) -> Vec<u16> {
+        let white = match self.kind {
+            Kind::Float => 4.0,
+            Kind::Wide => f64::from(2048 * 4099u32),
+            Kind::Uint => return self.expected(),
+        };
+        let scale = if self.kind == Kind::Float || white > 16_384.0 {
+            16_384.0 / white
+        } else {
+            1.0
+        };
+        self.expected()
+            .iter()
+            .map(|i| {
+                (self.value(*i) * scale + 2048.0)
+                    .round()
+                    .clamp(0.0, 65535.0) as u16
+            })
+            .collect()
     }
 
     fn linear(fmt: Fmt, width: u32, height: u32, bits: u16, spp: u16) -> Self {
@@ -375,9 +467,14 @@ impl Spec {
     }
 
     fn expected(&self) -> Vec<u16> {
-        self.samples
-            .clone()
-            .unwrap_or_else(|| image(self.width, self.height, self.spp, self.bits))
+        self.samples.clone().unwrap_or_else(|| {
+            image(
+                self.width,
+                self.height,
+                self.spp,
+                self.image_bits.unwrap_or(self.bits),
+            )
+        })
     }
 
     /// The samples of one chunk, as stored: nominal size, row-interleaved.
@@ -427,7 +524,37 @@ impl Spec {
 
     fn encode_chunk(&self, rows: &[Vec<u16>], tw: usize, tl: usize, cps: usize) -> Vec<u8> {
         match self.codec {
-            Codec::Raw => pack(self.fmt, rows, self.bits),
+            Codec::Raw => {
+                let mut bytes: Vec<u8> = self.row_bytes(rows).concat();
+                if self.fill_reversed {
+                    bytes.iter_mut().for_each(|b| *b = b.reverse_bits());
+                }
+                bytes
+            }
+            Codec::Deflate => {
+                use std::io::Write;
+                let predicted = self.predict(self.row_bytes(rows), cps);
+                let mut z =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+                z.write_all(&predicted.concat()).expect("zlib writes");
+                z.finish().expect("zlib finishes")
+            }
+            Codec::Jpeg(quality) => {
+                let data: Vec<u8> = rows.iter().flatten().map(|v| *v as u8).collect();
+                let mut out = Vec::new();
+                let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
+                encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+                let color = if cps == 1 {
+                    jpeg_encoder::ColorType::Luma
+                } else {
+                    jpeg_encoder::ColorType::Rgb
+                };
+                encoder
+                    .encode(&data, tw as u16, tl as u16, color)
+                    .expect("the JPEG encodes");
+                out
+            }
+            Codec::Blob(bytes) => bytes.to_vec(),
             Codec::Ljpeg(n) => {
                 let (fw, fh) = if n == cps { (tw, tl) } else { (tw / n, tl) };
                 let mut planes = vec![vec![0u16; fw * fh]; n];
@@ -457,6 +584,117 @@ impl Spec {
                 self.ljpeg(&planes, fw, fh, 4)
             }
         }
+    }
+
+    /// The bytes of each row of a chunk, as the uncompressed codec stores them.
+    fn row_bytes(&self, rows: &[Vec<u16>]) -> Vec<Vec<u8>> {
+        rows.iter()
+            .map(|row| match self.kind {
+                Kind::Uint => pack(self.fmt, std::slice::from_ref(row), self.bits),
+                _ => row
+                    .iter()
+                    .flat_map(|i| {
+                        let pattern = self.pattern(*i);
+                        let be = pattern.to_be_bytes();
+                        let n = usize::from(self.bits / 8);
+                        let mut b = be[4 - n..].to_vec();
+                        if self.fmt.le {
+                            b.reverse();
+                        }
+                        b
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The bit pattern stored for the image index `i`.
+    fn pattern(&self, i: u16) -> u32 {
+        match self.kind {
+            Kind::Uint => u32::from(i),
+            Kind::Wide => u32::from(i) * 4099,
+            Kind::Float => {
+                let v = self.value(i);
+                match self.bits {
+                    16 => u32::from(half::f16::from_f64(v).to_bits()),
+                    32 => (v as f32).to_bits(),
+                    _ => {
+                        // 24 bits: sign, 7 exponent bits with bias 63, 16 mantissa bits.
+                        let b = (v as f32).to_bits();
+                        let exp = (b >> 23 & 0xFF) as i32;
+                        if exp == 0 {
+                            0
+                        } else {
+                            ((b >> 31) << 23)
+                                | (((exp - 127 + 63) as u32) << 16)
+                                | ((b >> 7) & 0xFFFF)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies `Spec::predictor` to the rows of a chunk (`cps` samples per pixel).
+    fn predict(&self, rows: Vec<Vec<u8>>, cps: usize) -> Vec<Vec<u8>> {
+        use crate::dng::samples::predictor as p;
+        let step = cps * p::column_step(self.predictor);
+        let bps = usize::from(self.bits / 8);
+        rows.into_iter()
+            .map(|mut row| {
+                if p::is_horizontal(self.predictor) {
+                    let n = row.len() / bps;
+                    let read = |row: &[u8], i: usize| -> u32 {
+                        let mut v = 0u32;
+                        let b = &row[i * bps..(i + 1) * bps];
+                        if self.fmt.le {
+                            for x in b.iter().rev() {
+                                v = v << 8 | u32::from(*x);
+                            }
+                        } else {
+                            for x in b {
+                                v = v << 8 | u32::from(*x);
+                            }
+                        }
+                        v
+                    };
+                    let samples: Vec<u32> = (0..n).map(|i| read(&row, i)).collect();
+                    for i in (step..n).rev() {
+                        let d = samples[i].wrapping_sub(samples[i - step]);
+                        let be = d.to_be_bytes();
+                        let mut b = be[4 - bps..].to_vec();
+                        if self.fmt.le {
+                            b.reverse();
+                        }
+                        row[i * bps..(i + 1) * bps].copy_from_slice(&b);
+                    }
+                    row
+                } else if p::is_float(self.predictor) {
+                    // Big-endian groups, then byte planes (most significant first), then deltas.
+                    let n = row.len() / bps;
+                    let mut be = Vec::with_capacity(row.len());
+                    for i in 0..n {
+                        let mut g = row[i * bps..(i + 1) * bps].to_vec();
+                        if self.fmt.le {
+                            g.reverse();
+                        }
+                        be.extend(g);
+                    }
+                    let mut planes = vec![0u8; row.len()];
+                    for k in 0..n {
+                        for b in 0..bps {
+                            planes[b * n + k] = be[k * bps + b];
+                        }
+                    }
+                    for i in (step..planes.len()).rev() {
+                        planes[i] = planes[i].wrapping_sub(planes[i - step]);
+                    }
+                    planes
+                } else {
+                    row
+                }
+            })
+            .collect()
     }
 
     fn ljpeg(&self, planes: &[Vec<u16>], fw: usize, fh: usize, n: usize) -> Vec<u8> {
@@ -534,6 +772,12 @@ impl Spec {
         }
         if self.interleave > 1 {
             raw.push(fmt.long(tags::ROW_INTERLEAVE_FACTOR, &[self.interleave]));
+        }
+        if self.predictor != 1 {
+            raw.push(fmt.short(tags::PREDICTOR, &[self.predictor]));
+        }
+        if self.fill_reversed {
+            raw.push(fmt.short(tags::FILL_ORDER, &[2]));
         }
         if let Some((rows, cols, pattern)) = &self.cfa {
             raw.push(fmt.short(tags::CFA_REPEAT_PATTERN_DIM, &[*rows, *cols]));
@@ -1087,27 +1331,13 @@ fn g7_an_image_over_the_sample_ceiling_is_too_large() {
 }
 
 #[test]
-fn deflate_lossy_jpeg_jpeg_xl_and_float_are_not_yet() {
+fn a_sub_tile_block_size_is_still_not_yet() {
     let fmt = FORMATS[0];
-    for compression in [8u16, 34892, 52546] {
-        let mut spec = Spec::bayer(fmt, 8, 8, 12);
-        spec.compression = compression;
-        let r = refusal_of(probe_bytes(&spec.build()));
-        assert!(matches!(r, DngRefusal::NotYet { .. }), "{compression}");
-        assert_eq!(r.sentence(), "Yellowmoon can't read this kind of DNG yet.");
-    }
-    let mut float = Spec::bayer(fmt, 8, 8, 16);
-    float.extra = vec![fmt.short(tags::SAMPLE_FORMAT, &[3])];
-    assert!(matches!(
-        refusal_of(probe_bytes(&float.build())),
-        DngRefusal::NotYet { .. }
-    ));
     let mut sub_tile = Spec::bayer(fmt, 8, 8, 12);
     sub_tile.extra = vec![fmt.long(tags::SUB_TILE_BLOCK_SIZE, &[2, 2])];
-    assert!(matches!(
-        refusal_of(probe_bytes(&sub_tile.build())),
-        DngRefusal::NotYet { .. }
-    ));
+    let r = refusal_of(probe_bytes(&sub_tile.build()));
+    assert!(matches!(r, DngRefusal::NotYet { .. }));
+    assert_eq!(r.sentence(), "Yellowmoon can't read this kind of DNG yet.");
 }
 
 #[test]

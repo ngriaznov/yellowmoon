@@ -24,6 +24,7 @@ use super::cfa::{CfaLayout, MAX_PLANES, PlaneColor};
 use super::container::{Container, DirKind, DirView, tags};
 use super::levels::Levels;
 use super::refusal::{damaged, not_yet, refuse};
+use super::samples::{SampleFormat, SampleMap, predictor};
 use crate::error::{DngRefusal, RawError};
 use crate::exif::{CaptureTime, IsoTags};
 use crate::layout::Rect;
@@ -217,9 +218,19 @@ pub struct DngInfo {
     pub samples_per_pixel: u16,
     /// `BitsPerSample` (the same for every sample).
     pub bits_per_sample: u16,
+    /// `SampleFormat`: unsigned integers or floating-point numbers.
+    pub sample_format: SampleFormat,
+    /// How the decoder maps the stored values to its 16-bit codes: the identity for integers of 16
+    /// bits or fewer, an affine map for floating-point and wider samples (see
+    /// [`mod@super::samples`]). [`DngInfo::levels`] are already in the units of the codes.
+    pub sample_map: SampleMap,
+    /// `Predictor` of a Deflate image ([`predictor::NONE`] for every other compression).
+    pub predictor: u16,
+    /// True for `FillOrder` 2 (uncompressed samples with the bits of each byte reversed).
+    pub fill_order_reversed: bool,
     /// True for `PlanarConfiguration` 2 (one plane per strip or tile): LinearRaw only.
     pub planar: bool,
-    /// `Compression`: 1 or 7 here.
+    /// `Compression`: 1, 7, 8, 34892 or 52546.
     pub compression: u16,
     /// `PhotometricInterpretation`: 32803, 34892 or 1.
     pub photometric: u16,
@@ -623,6 +634,7 @@ fn read_levels(
     layout: &RawLayout,
     active: Rect,
     bits: u16,
+    float: bool,
 ) -> Result<Levels, RawError> {
     let planes = usize::from(layout.planes());
     let blacks_per_pixel = if matches!(layout, RawLayout::Cfa(_)) {
@@ -673,18 +685,22 @@ fn read_levels(
         .image_view(tags::LINEARIZATION_TABLE)
         .uints(tags::LINEARIZATION_TABLE, 65_537)
     {
+        // Some writers (Apple's among them) store the tag with no entries; that is no table.
         None => None,
+        Some(values) if values.is_empty() => None,
         Some(values) => {
-            if values.is_empty() || values.len() > 65_536 || values.iter().any(|v| *v > 0xFFFF) {
+            if values.len() > 65_536 || values.iter().any(|v| *v > 0xFFFF) {
                 return Err(damaged("LinearizationTable is not valid"));
             }
             Some(values.into_iter().map(|v| v as u16).collect::<Vec<u16>>())
         }
     };
-    let white_default = if linearization.is_some() {
+    let white_default = if float {
+        1.0
+    } else if linearization.is_some() {
         65_535.0
     } else {
-        f64::from((1u32 << bits.min(31)) - 1)
+        ((1u64 << bits.min(32)) - 1) as f64
     };
     let white_entry = views.image_view(tags::WHITE_LEVEL);
     let white: Vec<f32> = match white_entry
@@ -1002,12 +1018,15 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         .uint(tags::COMPRESSION)
         .and_then(|c| u16::try_from(c).ok())
         .ok_or_else(|| damaged("Compression is missing"))?;
-    match compression {
-        COMPRESSION_NONE | COMPRESSION_LJPEG => {}
-        COMPRESSION_DEFLATE => return Err(not_yet("Deflate compression (DN-05)")),
-        COMPRESSION_LOSSY_JPEG => return Err(not_yet("lossy JPEG compression (DN-05)")),
-        COMPRESSION_JPEG_XL => return Err(not_yet("JPEG XL compression (DN-05)")),
-        _ => return Err(refuse(DngRefusal::UnknownCompression)),
+    if !matches!(
+        compression,
+        COMPRESSION_NONE
+            | COMPRESSION_LJPEG
+            | COMPRESSION_DEFLATE
+            | COMPRESSION_LOSSY_JPEG
+            | COMPRESSION_JPEG_XL
+    ) {
+        return Err(refuse(DngRefusal::UnknownCompression));
     }
     let bits_list = raw
         .uints(tags::BITS_PER_SAMPLE, 8)
@@ -1017,30 +1036,44 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         return Err(damaged("BitsPerSample does not match SamplesPerPixel"));
     }
     if bits_list.iter().any(|b| *b != bits) {
-        return Err(not_yet("samples of different bit depths"));
+        return Err(damaged(
+            "the samples of a pixel have different bit depths, which the DNG specification does not allow",
+        ));
     }
     let formats = raw.uints(tags::SAMPLE_FORMAT, 8).unwrap_or_default();
-    if formats.contains(&3) {
-        return Err(not_yet("floating-point samples (DN-05)"));
-    }
-    if formats.iter().any(|f| *f != 1) {
-        return Err(damaged("SampleFormat is not unsigned integer"));
-    }
-    if bits > 16 {
-        return Err(not_yet("samples wider than 16 bits (DN-05)"));
-    }
-    let bits_ok = match compression {
-        COMPRESSION_NONE => (8..=16).contains(&bits),
-        _ => (2..=16).contains(&bits),
+    let sample_format = match formats.first().copied().unwrap_or(1) {
+        _ if formats.windows(2).any(|w| w[0] != w[1]) => {
+            return Err(damaged("the samples of a pixel have different formats"));
+        }
+        1 => SampleFormat::UnsignedInt,
+        3 => SampleFormat::Float,
+        _ => {
+            return Err(damaged(
+                "SampleFormat is not unsigned integer or floating point",
+            ));
+        }
+    };
+    let bits = bits as u16;
+    let float = sample_format == SampleFormat::Float;
+    let bits_ok = if float {
+        matches!(bits, 16 | 24 | 32)
+            && matches!(
+                compression,
+                COMPRESSION_NONE | COMPRESSION_DEFLATE | COMPRESSION_JPEG_XL
+            )
+    } else {
+        match compression {
+            COMPRESSION_NONE | COMPRESSION_DEFLATE => {
+                (1..=16).contains(&bits) || matches!(bits, 24 | 32)
+            }
+            COMPRESSION_LOSSY_JPEG => bits == 8,
+            _ => (2..=16).contains(&bits),
+        }
     };
     if !bits_ok {
-        return Err(
-            if (1..8).contains(&bits) && compression == COMPRESSION_NONE {
-                not_yet("uncompressed samples narrower than 8 bits")
-            } else {
-                damaged(format!("BitsPerSample {bits} is not valid"))
-            },
-        );
+        return Err(damaged(format!(
+            "BitsPerSample {bits} is not valid for this compression and sample format"
+        )));
     }
     let planar = match raw.uint(tags::PLANAR_CONFIGURATION).unwrap_or(1) {
         1 => false,
@@ -1048,9 +1081,40 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         2 => false,
         _ => return Err(damaged("PlanarConfiguration is not 1 or 2")),
     };
-    if raw.uint(tags::FILL_ORDER).unwrap_or(1) != 1 {
-        return Err(not_yet("FillOrder 2"));
-    }
+    // FillOrder 2 stores the bits of each byte in reverse; it matters for uncompressed samples
+    // that are narrower than a byte and is read for no other stream.
+    let fill_order_reversed = match raw.uint(tags::FILL_ORDER).unwrap_or(1) {
+        1 => false,
+        2 if compression == COMPRESSION_NONE => true,
+        2 => {
+            return Err(damaged(
+                "FillOrder 2 on a compressed image, which the DNG specification does not define",
+            ));
+        }
+        _ => return Err(damaged("FillOrder is not 1 or 2")),
+    };
+    // The predictor changes the bytes of a Deflate stream and nothing else.
+    let predictor = if compression == COMPRESSION_DEFLATE {
+        let p = raw
+            .uint(tags::PREDICTOR)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(predictor::NONE);
+        let fits_format = if float {
+            matches!(p, predictor::NONE) || predictor::is_float(p)
+        } else {
+            matches!(p, predictor::NONE)
+                || (predictor::is_horizontal(p) && matches!(bits, 8 | 16 | 32))
+        };
+        if !fits_format {
+            return Err(damaged(format!(
+                "Predictor {p} does not fit {bits}-bit {} samples",
+                if float { "floating-point" } else { "integer" }
+            )));
+        }
+        p
+    } else {
+        predictor::NONE
+    };
     if let Some(block) = raw.uints(tags::SUB_TILE_BLOCK_SIZE, 4)
         && block[..] != [1, 1]
     {
@@ -1111,7 +1175,8 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
 
     let active_area = read_active_area(&views, width, height)?;
     let default_crop = read_default_crop(&views, active_area);
-    let levels = read_levels(&views, &layout, active_area, bits as u16)?;
+    let mut levels = read_levels(&views, &layout, active_area, bits, float)?;
+    let sample_map = SampleMap::for_levels(&mut levels, float || bits > 16, float)?;
 
     // Colour: a colour file needs a matrix.
     let planes = usize::from(layout.planes());
@@ -1154,7 +1219,11 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         width,
         height,
         samples_per_pixel: samples,
-        bits_per_sample: bits as u16,
+        bits_per_sample: bits,
+        sample_format,
+        sample_map,
+        predictor,
+        fill_order_reversed,
         planar,
         compression,
         photometric,

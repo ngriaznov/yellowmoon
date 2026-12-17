@@ -1,8 +1,11 @@
-//! The pixel reader of the DNG decoder: compression 1 (uncompressed) and 7 (lossless JPEG) for CFA
-//! and LinearRaw images (`docs/38-dng-input.md` sections 7.2 to 7.5).
+//! The pixel reader of the DNG decoder: compressions 1 (uncompressed), 7 (lossless JPEG), 8
+//! (Deflate with its predictors), 34892 (lossy JPEG) and 52546 (JPEG XL) for CFA and LinearRaw
+//! images (`docs/38-dng-input.md` sections 7.2 to 7.5).
 //!
 //! The result is the stored image, chunky (`SamplesPerPixel` samples per pixel, interleaved), as
-//! unsigned 16-bit values after the `LinearizationTable`, if there is one. Levels, the
+//! unsigned 16-bit codes: the samples themselves after the `LinearizationTable`, if there is one,
+//! for integers of 16 bits or fewer, and the codes of [`DngInfo::sample_map`] for floating-point
+//! and wider samples (see [`super::samples`]). Levels, the
 //! `ActiveArea` and the default crop are **not** applied to the samples: they are described by
 //! [`DngInfo`] and applied by the pipeline, exactly as it does for an ARW.
 //!
@@ -28,14 +31,24 @@
 //!   quad layout of the Sony files; component `c` of frame pixel `(j, i)` is the tile sample at
 //!   `(2j + (c & 1), 2i + (c >> 1))`.
 //!
+//! Deflate, lossy JPEG and JPEG XL streams are cut the same way as the lossless JPEG ones; a JPEG
+//! XL stream is put back like a lossless JPEG stream of the same number of channels.
+//!
 //! Anything else is damage. Every size is checked before it allocates: a tile or strip may not
 //! decode to more samples than its nominal size (plus a small margin), and the whole image is held
 //! to [`super::probe::SAMPLE_CEILING`].
 
 use rayon::prelude::*;
 
-use super::probe::{COMPRESSION_LJPEG, COMPRESSION_NONE, DngInfo, RawLayout, SAMPLE_CEILING};
-use super::refusal::{damaged, not_yet, refuse};
+use super::probe::{
+    COMPRESSION_DEFLATE, COMPRESSION_JPEG_XL, COMPRESSION_LJPEG, COMPRESSION_LOSSY_JPEG,
+    COMPRESSION_NONE, DngInfo, RawLayout, SAMPLE_CEILING,
+};
+use super::refusal::{damaged, refuse};
+use super::samples::{
+    SampleFormat, SampleMap, float_value, predictor, undo_float_row, undo_horizontal,
+};
+use super::{jpeg, jxl};
 use crate::decode::ljpeg;
 use crate::error::{DngRefusal, RawError};
 use crate::metadata::RawStorage;
@@ -163,7 +176,17 @@ fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
     out
 }
 
-/// Unpacks uncompressed samples of 8 to 16 bits. Rows start on a byte boundary; samples that are
+/// The samples of one chunk before they are put on the 16-bit scale of the result.
+enum Samples {
+    /// Unsigned integers of 16 bits or fewer.
+    Int(Vec<u16>),
+    /// Unsigned integers of 24 or 32 bits.
+    Wide(Vec<u32>),
+    /// Floating-point numbers (16, 24 or 32 bits in the file).
+    Float(Vec<f32>),
+}
+
+/// Unpacks uncompressed samples of 1 to 16 bits. Rows start on a byte boundary; samples that are
 /// not 8 or 16 bits wide are packed most significant bit first, whatever the byte order of the
 /// file; 16-bit samples follow the byte order of the file.
 fn unpack_uncompressed(
@@ -210,33 +233,126 @@ fn unpack_uncompressed(
     Ok(out)
 }
 
-/// Puts the components of a lossless JPEG stream back into a chunk of `cw` by `rows` pixels with
-/// `s` samples each (see the module documentation).
-fn reassemble(
-    decoded: &ljpeg::Decoded,
+/// The bit pattern of each sample of `bytes_per_sample` (2, 3 or 4) bytes.
+fn patterns(
+    bytes: &[u8],
+    bytes_per_sample: usize,
+    little_endian: bool,
+) -> impl Iterator<Item = u32> {
+    bytes.chunks_exact(bytes_per_sample).map(move |c| {
+        let mut v = 0u32;
+        if little_endian {
+            for b in c.iter().rev() {
+                v = v << 8 | u32::from(*b);
+            }
+        } else {
+            for b in c {
+                v = v << 8 | u32::from(*b);
+            }
+        }
+        v
+    })
+}
+
+/// Unpacks the bytes of an uncompressed or inflated chunk (`little_endian` is the byte order of
+/// the samples in `bytes`).
+fn unpack(
+    info: &DngInfo,
+    bytes: &[u8],
+    little_endian: bool,
+    row_samples: usize,
+    rows: usize,
+) -> Result<Samples, RawError> {
+    let bits = info.bits_per_sample;
+    if bits <= 16 && info.sample_format == SampleFormat::UnsignedInt {
+        return unpack_uncompressed(bytes, bits, little_endian, row_samples, rows)
+            .map(Samples::Int);
+    }
+    let bps = usize::from(bits / 8);
+    let needed = row_samples * rows * bps;
+    if bytes.len() < needed {
+        return Err(damaged(
+            "a strip or tile holds fewer bytes than its size needs (the file is cut short)",
+        ));
+    }
+    let bytes = &bytes[..needed];
+    Ok(match info.sample_format {
+        SampleFormat::UnsignedInt => Samples::Wide(patterns(bytes, bps, little_endian).collect()),
+        SampleFormat::Float => Samples::Float(
+            patterns(bytes, bps, little_endian)
+                .map(|p| float_value(bits, p) as f32)
+                .collect(),
+        ),
+    })
+}
+
+/// Inflates a Deflate (zlib) chunk to exactly the bytes its size needs, undoes the predictor and
+/// unpacks the samples.
+fn decode_deflate(
+    info: &DngInfo,
+    bytes: &[u8],
+    row_samples: usize,
+    rows: usize,
+    spp: usize,
+) -> Result<Samples, RawError> {
+    use std::io::Read;
+    let row_bytes = (row_samples * usize::from(info.bits_per_sample)).div_ceil(8);
+    let expected = row_bytes
+        .checked_mul(rows)
+        .ok_or_else(|| damaged("a strip or tile is too large"))?;
+    let mut inflated = Vec::new();
+    inflated
+        .try_reserve_exact(expected)
+        .map_err(|_| refuse(DngRefusal::TooLarge))?;
+    // Never more than the size needs, whatever the stream claims.
+    flate2::read::ZlibDecoder::new(bytes)
+        .take(expected as u64)
+        .read_to_end(&mut inflated)
+        .map_err(|_| damaged("a Deflate stream does not decode"))?;
+    if inflated.len() < expected {
+        return Err(damaged(
+            "a Deflate stream holds fewer bytes than its strip or tile needs",
+        ));
+    }
+    let bps = usize::from(info.bits_per_sample / 8);
+    let step_columns = predictor::column_step(info.predictor);
+    if predictor::is_float(info.predictor) {
+        // Byte planes, most significant first, each byte stored as the difference to the one
+        // `step` bytes before it; the result is big-endian groups.
+        let mut out = vec![0u8; expected];
+        for (row, row_out) in inflated
+            .chunks_exact_mut(row_bytes.max(1))
+            .zip(out.chunks_exact_mut(row_bytes.max(1)))
+        {
+            undo_float_row(row, bps, spp * step_columns, row_out);
+        }
+        return unpack(info, &out, false, row_samples, rows);
+    }
+    if predictor::is_horizontal(info.predictor) {
+        for row in inflated.chunks_exact_mut(row_bytes.max(1)) {
+            undo_horizontal(row, bps, info.little_endian, spp * step_columns);
+        }
+    }
+    unpack(info, &inflated, info.little_endian, row_samples, rows)
+}
+
+/// Puts the `n` components of a decoded stream (each `fw` by `fh`, read through `comp(c, x, y)`)
+/// back into a chunk of `cw` by `rows` pixels with `s` samples each (see the module
+/// documentation).
+fn reassemble<T: Copy + Default>(
+    n: usize,
+    (fw, fh): (usize, usize),
+    comp: &dyn Fn(usize, usize, usize) -> T,
     cw: usize,
     rows: usize,
     s: usize,
-) -> Result<Vec<u16>, RawError> {
-    let n = decoded.planes.len();
-    let (fw, fh) = (decoded.width, decoded.height);
-    if decoded
-        .planes
-        .iter()
-        .any(|p| p.h != 1 || p.v != 1 || p.width < fw || p.height < fh)
-    {
-        return Err(damaged("a lossless JPEG stream uses subsampled components"));
-    }
-    let comp = |c: usize, x: usize, y: usize| -> u16 {
-        let plane = &decoded.planes[c];
-        plane.data.get(y * plane.width + x).copied().unwrap_or(0)
-    };
-    let mut out = vec![0u16; cw * rows * s];
+) -> Result<Vec<T>, RawError> {
+    let mut out = vec![T::default(); cw * rows * s];
     if n == s {
         // One component per sample of a pixel.
         if fw != cw || fh < rows {
             return Err(damaged(
-                "a lossless JPEG stream does not match the size of its tile",
+                "a compressed stream does not match the size of its tile",
             ));
         }
         for y in 0..rows {
@@ -265,18 +381,82 @@ fn reassemble(
         }
     } else {
         return Err(damaged(format!(
-            "a lossless JPEG stream of {n} components and {fw} by {fh} does not fit a {cw} by {rows} tile of {s} samples per pixel"
+            "a compressed stream of {n} components and {fw} by {fh} does not fit a {cw} by {rows} tile of {s} samples per pixel"
         )));
     }
     Ok(out)
 }
 
+/// The components of a lossless JPEG stream put back into a chunk.
+fn reassemble_ljpeg(
+    decoded: &ljpeg::Decoded,
+    cw: usize,
+    rows: usize,
+    s: usize,
+) -> Result<Vec<u16>, RawError> {
+    let (fw, fh) = (decoded.width, decoded.height);
+    if decoded
+        .planes
+        .iter()
+        .any(|p| p.h != 1 || p.v != 1 || p.width < fw || p.height < fh)
+    {
+        return Err(damaged("a lossless JPEG stream uses subsampled components"));
+    }
+    let comp = |c: usize, x: usize, y: usize| -> u16 {
+        let plane = &decoded.planes[c];
+        plane.data.get(y * plane.width + x).copied().unwrap_or(0)
+    };
+    reassemble(decoded.planes.len(), (fw, fh), &comp, cw, rows, s)
+}
+
+/// Decodes a JPEG XL chunk: the channels of the stream are put back like the components of a
+/// lossless JPEG stream.
+fn decode_jxl(
+    info: &DngInfo,
+    bytes: &[u8],
+    cw: usize,
+    rows: usize,
+    s: usize,
+    max_samples: usize,
+) -> Result<Samples, RawError> {
+    let decoded = jxl::decode(bytes, max_samples)?;
+    let n = decoded.planes.len();
+    let (fw, fh) = (decoded.width, decoded.height);
+    let plane = |c: usize, x: usize, y: usize| decoded.planes[c][y * fw + x];
+    if info.sample_format == SampleFormat::Float {
+        if !decoded.float_samples {
+            return Err(damaged(
+                "a JPEG XL stream holds integers where the DNG says floating point",
+            ));
+        }
+        return reassemble(n, (fw, fh), &plane, cw, rows, s).map(Samples::Float);
+    }
+    // Integers: the stream's value 1.0 is its largest integer.
+    let top = f64::from(((1u64 << decoded.bits.min(16)) - 1) as u32);
+    if decoded.float_samples || decoded.bits > 16 || decoded.bits == 0 {
+        return Err(damaged(
+            "a JPEG XL stream holds samples that are not integers of 16 bits or fewer",
+        ));
+    }
+    let int = |c: usize, x: usize, y: usize| -> u16 {
+        (f64::from(plane(c, x, y)) * top)
+            .round()
+            .clamp(0.0, 65_535.0) as u16
+    };
+    reassemble(n, (fw, fh), &int, cw, rows, s).map(Samples::Int)
+}
+
 /// Undoes `RowInterleaveFactor` `k` on `rows` rows of `row_len` samples.
-fn undo_row_interleave(data: &mut Vec<u16>, row_len: usize, rows: usize, k: usize) {
+fn undo_row_interleave<T: Copy + Default>(
+    data: &mut Vec<T>,
+    row_len: usize,
+    rows: usize,
+    k: usize,
+) {
     if k <= 1 || rows <= 1 {
         return;
     }
-    let mut out = vec![0u16; data.len()];
+    let mut out = vec![T::default(); data.len()];
     let mut stored = 0usize;
     for phase in 0..k {
         let mut row = phase;
@@ -299,7 +479,7 @@ fn decode_chunk(src: &dyn ByteSource, info: &DngInfo, chunk: &Chunk) -> Result<V
     let nominal_samples = chunk.nominal_w * chunk.nominal_h * s;
     // A strip or tile never needs more than a few bytes per sample; a byte count far beyond that
     // is a forged one.
-    let byte_limit = (nominal_samples as u64).saturating_mul(4) + (1 << 16);
+    let byte_limit = (nominal_samples as u64).saturating_mul(5) + (1 << 16);
     if chunk.len > byte_limit {
         return Err(damaged(
             "a strip or tile claims more bytes than its size can hold",
@@ -313,23 +493,28 @@ fn decode_chunk(src: &dyn ByteSource, info: &DngInfo, chunk: &Chunk) -> Result<V
             RawError::Io(error)
         }
     })?;
+    if info.fill_order_reversed {
+        bytes.iter_mut().for_each(|b| *b = b.reverse_bits());
+    }
     // The rows stored: the whole tile, or the rows of the strip.
     let stored_rows = if matches!(info.storage, RawStorage::Tiles { .. }) {
         chunk.nominal_h
     } else {
         chunk.rows
     };
-    let mut data = match info.compression {
-        COMPRESSION_NONE => unpack_uncompressed(
+    let max_samples = nominal_samples + (1 << 12);
+    let mut samples = match info.compression {
+        COMPRESSION_NONE => unpack(
+            info,
             &bytes,
-            info.bits_per_sample,
             info.little_endian,
             chunk.nominal_w * s,
             stored_rows,
         )?,
+        COMPRESSION_DEFLATE => decode_deflate(info, &bytes, chunk.nominal_w * s, stored_rows, s)?,
         COMPRESSION_LJPEG => {
             let options = ljpeg::Options {
-                max_samples: nominal_samples + (1 << 12),
+                max_samples,
                 sony_420_quirk: false,
             };
             let decoded = ljpeg::decode(&bytes, &options).map_err(|error| {
@@ -339,23 +524,45 @@ fn decode_chunk(src: &dyn ByteSource, info: &DngInfo, chunk: &Chunk) -> Result<V
                         .unwrap_or_else(|| "a lossless JPEG stream does not decode".to_owned()),
                 )
             })?;
-            reassemble(&decoded, chunk.nominal_w, stored_rows, s)?
+            Samples::Int(reassemble_ljpeg(&decoded, chunk.nominal_w, stored_rows, s)?)
         }
-        other => return Err(not_yet(format!("compression {other}"))),
+        COMPRESSION_LOSSY_JPEG => Samples::Int(jpeg::decode(
+            &bytes,
+            chunk.nominal_w,
+            stored_rows,
+            s,
+            max_samples,
+        )?),
+        COMPRESSION_JPEG_XL => {
+            decode_jxl(info, &bytes, chunk.nominal_w, stored_rows, s, max_samples)?
+        }
+        _ => return Err(refuse(DngRefusal::UnknownCompression)),
     };
-    undo_row_interleave(
-        &mut data,
-        chunk.nominal_w * s,
-        stored_rows,
-        info.row_interleave as usize,
-    );
-    if let Some(table) = &info.levels.linearization {
-        let last = table.len().saturating_sub(1);
-        for v in &mut data {
-            *v = table[usize::from(*v).min(last)];
-        }
+    let row_len = chunk.nominal_w * s;
+    let k = info.row_interleave as usize;
+    match &mut samples {
+        Samples::Int(v) => undo_row_interleave(v, row_len, stored_rows, k),
+        Samples::Wide(v) => undo_row_interleave(v, row_len, stored_rows, k),
+        Samples::Float(v) => undo_row_interleave(v, row_len, stored_rows, k),
     }
-    Ok(data)
+    Ok(match samples {
+        Samples::Int(mut data) => {
+            if let Some(table) = &info.levels.linearization {
+                let last = table.len().saturating_sub(1);
+                for v in &mut data {
+                    *v = table[usize::from(*v).min(last)];
+                }
+            }
+            data
+        }
+        Samples::Wide(data) => to_codes(data.into_iter().map(f64::from), &info.sample_map),
+        Samples::Float(data) => to_codes(data.into_iter().map(f64::from), &info.sample_map),
+    })
+}
+
+/// The 16-bit codes of values on the scale of the file.
+fn to_codes(values: impl Iterator<Item = f64>, map: &SampleMap) -> Vec<u16> {
+    values.map(|v| map.code(v)).collect()
 }
 
 /// Decodes the raw samples of a probed DNG into the stored image (see the module documentation).
