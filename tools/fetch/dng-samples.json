@@ -251,6 +251,115 @@
       "tags": [
         "8bits"
       ]
+    },
+    {
+      "id": "Apple_iPhone15_pro_jpegxl_linear_no_opcodes",
+      "maker": "Apple",
+      "model": "iPhone 15 Pro",
+      "path": "raw_modes/Apple_iPhone15_pro_jpegxl_linear_no_opcodes.dng",
+      "name": "Apple_iPhone15_pro_jpegxl_linear_no_opcodes.dng",
+      "size": 7923431,
+      "sha256": "c9c27aaa6c762750ed0ddfcb816c991447464c73a750901158c7a9ced6e53f9e",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "hdrmerge-bayer-fp16-uncompressed",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp16-uncompressed.dng",
+      "name": "hdrmerge-bayer-fp16-uncompressed.dng",
+      "size": 48846956,
+      "sha256": "9bc7f4afefc1b9787d6c9ac01337cd9ac7250f9cc98aeb58ce854229a4d23e87",
+      "license": "CC0 1.0",
+      "tags": [
+        "uncompressed"
+      ]
+    },
+    {
+      "id": "hdrmerge-bayer-fp16-w-pred-deflate",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp16-w-pred-deflate.dng",
+      "name": "hdrmerge-bayer-fp16-w-pred-deflate.dng",
+      "size": 20460092,
+      "sha256": "6275226bfa2d86ba479130999d045ea0b8da6be4b011130c9eb91cd6a0eb2233",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "hdrmerge-bayer-fp24-uncompressed",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp24-uncompressed.dng",
+      "name": "hdrmerge-bayer-fp24-uncompressed.dng",
+      "size": 73613206,
+      "sha256": "5632bb6229f25d6fbf472780466e4375a59321dd062af141c1be7fcccf6110b3",
+      "license": "CC0 1.0",
+      "tags": [
+        "uncompressed"
+      ]
+    },
+    {
+      "id": "hdrmerge-bayer-fp24-w-pred-deflate",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp24-w-pred-deflate.dng",
+      "name": "hdrmerge-bayer-fp24-w-pred-deflate.dng",
+      "size": 35431526,
+      "sha256": "664874abe16f79a224a713ed6d786a1d9614ec8a4231fae8dfd653c747d77641",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "hdrmerge-bayer-fp32-uncompressed",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp32-uncompressed.dng",
+      "name": "hdrmerge-bayer-fp32-uncompressed.dng",
+      "size": 98506430,
+      "sha256": "b58cc64ecc3e1a3850fe0716b46984479548bd908fc7a050a810feedeb387157",
+      "license": "CC0 1.0",
+      "tags": [
+        "uncompressed"
+      ]
+    },
+    {
+      "id": "hdrmerge-bayer-fp32-w-pred-deflate",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/hdrmerge-bayer-fp32-w-pred-deflate.dng",
+      "name": "hdrmerge-bayer-fp32-w-pred-deflate.dng",
+      "size": 56793214,
+      "sha256": "94993fefdac13a68a40f0c4f47479256ff53790d8af8ad01ecf6b78d7d2b553f",
+      "license": "CC0 1.0",
+      "tags": []
+    },
+    {
+      "id": "Samsung_Galaxy_S24_12_MB_T_16bit_jpegxl",
+      "maker": "Samsung",
+      "model": "S24",
+      "path": "raw_modes/Samsung_Galaxy_S24_12_MB_T_16bit_jpegxl.dng",
+      "name": "Samsung_Galaxy_S24_12_MB_T_16bit_jpegxl.dng",
+      "size": 22191702,
+      "sha256": "686cf467c5dda72d157ec470a83509218105e7998f3d9495f7e81206f85706a2",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits"
+      ]
+    },
+    {
+      "id": "Samsung_Galaxy_S24_24_MB_UW_16bit_jpegxl",
+      "maker": "Samsung",
+      "model": "S24",
+      "path": "raw_modes/Samsung_Galaxy_S24_24_MB_UW_16bit_jpegxl.dng",
+      "name": "Samsung_Galaxy_S24_24_MB_UW_16bit_jpegxl.dng",
+      "size": 24453053,
+      "sha256": "b978cee46cd0bfe3df60de333fc72a8932de765b7cbe62b6bd5fbba85008ea4e",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits"
+      ]
     }
   ]
 }

@@ -24,8 +24,11 @@
 //!   Bayer mosaic and three-plane LinearRaw). Other layouts are [`crate::error::DngRefusal::NotYet`]
 //!   there until `DN-08` threads [`CfaLayout`] through the pipeline.
 //!
-//! What is not here: the Sony route (`DN-06`), the matrix route (`DN-07`), Deflate, lossy JPEG,
-//! JPEG XL and floating-point samples (`DN-05`; they are `NotYet`), the generic demosaic
+//! Compressions read: uncompressed, lossless JPEG, Deflate with its predictors, lossy JPEG and
+//! lossless (Modular) JPEG XL; samples may be integers of 1 to 16, 24 or 32 bits or floats of 16,
+//! 24 or 32 bits (`DN-05`, [`samples`]). Lossy JPEG XL is refused (`docs/38` section 22).
+//!
+//! What is not here: the Sony route (`DN-06`), the matrix route (`DN-07`), the generic demosaic
 //! (`DN-09`) and the opcodes (`DN-10`).
 
 use std::path::Path;
@@ -36,10 +39,13 @@ use crate::tiff::{FileSource, MemSource};
 pub(crate) mod adapter;
 pub mod cfa;
 pub mod container;
+mod jpeg;
+mod jxl;
 pub mod levels;
 pub mod probe;
 pub mod read;
 mod refusal;
+pub mod samples;
 #[cfg(test)]
 mod tests;
 
