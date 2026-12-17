@@ -200,6 +200,7 @@ pub fn run(path: &Path, repeat: u32) -> Result<Value, Failure> {
         auto: None,
         auto_instructions: None,
         grade_program: None,
+        block_cfa: ym_raw::layout::BlockCfa::default(),
     })?;
     rt.core.attach_gpu(&slot);
     let gpu = slot.gpu().cloned();

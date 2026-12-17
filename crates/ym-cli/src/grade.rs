@@ -164,6 +164,7 @@ fn run_checked(args: &GradeArgs, console: &mut Console) -> Result<u8, Failure> {
         auto: Some(AutoChoice::Provider(AutoProvider::Yellowmoon)),
         auto_instructions: None,
         grade_program: Some(tool.provider()),
+        block_cfa: ym_raw::layout::BlockCfa::default(),
     })?;
     let core = &rt.core;
 

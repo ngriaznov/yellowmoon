@@ -65,6 +65,7 @@ use ym_noise::priors::{CameraContext, NoisePrior, PriorStore};
 use ym_profiles::profile::Profile;
 use ym_profiles::registry::ProfileStore;
 use ym_raw::decode::RawImage;
+use ym_raw::dng::PlaneColor;
 use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
 use crate::apple_auto::{AppleAuto, AppleValues, AutoSteps};
@@ -234,10 +235,16 @@ pub struct ImageArea {
 #[must_use]
 pub fn image_area(raw: &RawImage) -> ImageArea {
     let (full_w, full_h) = (raw.pixel_width(), raw.pixel_height());
-    match raw.layout {
+    match &raw.layout {
         Layout::Bayer {
             active_area, crop, ..
-        } => image_area_of(full_w, full_h, active_area, crop),
+        }
+        | Layout::Cfa {
+            active_area, crop, ..
+        }
+        | Layout::Linear {
+            active_area, crop, ..
+        } => image_area_of(full_w, full_h, *active_area, *crop),
         Layout::Ycbcr { .. } => ImageArea {
             x: 0,
             y: 0,
@@ -461,7 +468,7 @@ impl Levels {
         // balance it a second time. One range for the three channels keeps the data in the raw
         // scale of a mosaic: channel `c` then clips at `1 / g_c`, as `docs/02` C1 says.
         let shared = range.iter().copied().fold(0.0, f32::max);
-        let reduced = matches!(raw.layout, Layout::Ycbcr { .. });
+        let reduced = raw.is_reduced();
         let inv_range = std::array::from_fn(|p| 1.0 / if reduced { shared } else { range[p] });
         let clip_raw = std::array::from_fn(|p| black[p] + CLIP_FRACTION * range[p]);
         Ok(Self {
@@ -491,7 +498,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
     let stride = raw.data.width;
     let data = &raw.data.data;
     let qstep = raw.qstep.as_ref();
-    match raw.layout {
+    match &raw.layout {
         Layout::Bayer { pattern, .. } => {
             let color_of_pos: [usize; 4] = std::array::from_fn(|p| match pattern.0[p] {
                 CfaColor::Red => 0,
@@ -533,7 +540,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
                     }
                 });
         }
-        Layout::Ycbcr { .. } => {
+        Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. } => {
             // Camera RGB, three samples per pixel; levels are ordered R, G, G, B.
             let channel_pos = [0usize, 1, 3];
             rgb.par_chunks_mut(pw * 3)
@@ -565,6 +572,63 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
                         clip_row[bx] = u8::from(clipped);
                     }
                 });
+        }
+        Layout::Cfa {
+            cfa, levels: phase, ..
+        } => {
+            // Any other mosaic (X-Trans, four colours, a block mosaic at full resolution): each
+            // photosite goes to the colour of its plane through the phase table, with the levels of
+            // its own phase. A plane that is not red, green or blue (cyan, emerald, white)
+            // contributes to no channel: the preview is only the scene's rough colour.
+            let channel_of_plane: Vec<Option<usize>> = cfa
+                .plane_colors
+                .iter()
+                .map(|c| match c {
+                    PlaneColor::Red => Some(0),
+                    PlaneColor::Green => Some(1),
+                    PlaneColor::Blue => Some(2),
+                    _ => None,
+                })
+                .collect();
+            rgb.par_chunks_mut(pw * 3)
+                .zip(clip.par_chunks_mut(pw))
+                .enumerate()
+                .for_each(|(by, (rgb_row, clip_row))| {
+                    let ys = area.y + by * area.height / ph;
+                    let ye = area.y + (by + 1) * area.height / ph;
+                    for bx in 0..pw {
+                        let xs = area.x + bx * area.width / pw;
+                        let xe = area.x + (bx + 1) * area.width / pw;
+                        let mut sum = [0.0f32; 3];
+                        let mut count = [0u32; 3];
+                        let mut clipped = false;
+                        for y in ys..ye {
+                            let row = &data[y * stride + xs..y * stride + xe];
+                            for (i, &v) in row.iter().enumerate() {
+                                let x = xs + i;
+                                let plane = usize::from(cfa.plane_at(x as u32, y as u32));
+                                let (black, white) =
+                                    (phase.black_at(x as u32, y as u32, 0), phase.white_of(plane));
+                                let range = white - black;
+                                let v = f32::from(v);
+                                clipped |= v >= black + CLIP_FRACTION * range;
+                                if let Some(c) = channel_of_plane[plane] {
+                                    sum[c] += (v - black) / range;
+                                    count[c] += 1;
+                                }
+                            }
+                        }
+                        for c in 0..3 {
+                            rgb_row[3 * bx + c] = sum[c] / count[c].max(1) as f32;
+                        }
+                        clip_row[bx] = u8::from(clipped);
+                    }
+                });
+        }
+        Layout::Linear { planes, .. } => {
+            return Err(AutoError::BadImage(format!(
+                "LinearRaw with {planes} planes has no colour route yet"
+            )));
         }
     }
     let vignette_gain = vignette_gains(raw, &area, pw, ph);
@@ -1647,12 +1711,20 @@ pub fn pick_white_sample(raw: &RawImage, point: [f64; 2], g0: Vec3) -> Option<Ve
         .min(area.height.saturating_sub(2 * half + 1));
     let x_hi = (x_lo + 2 * half + 1).min(area.width);
     let y_hi = (y_lo + 2 * half + 1).min(area.height);
+    // Only a Bayer mosaic and camera RGB have the channels the sample is taken in: the other
+    // layouts wait for their colour route.
+    if !matches!(
+        raw.layout,
+        Layout::Bayer { .. } | Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. }
+    ) {
+        return None;
+    }
     let levels = Levels::new(raw).ok()?;
     let stride = raw.data.width;
     let at = |x: usize, y: usize, c: usize| -> f64 {
         // Normalised value of channel `c` of the photosite or pixel at area coordinates.
         let (px, py) = (area.x + x, area.y + y);
-        match raw.layout {
+        match &raw.layout {
             Layout::Bayer { .. } => {
                 let p = ((py & 1) << 1) | (px & 1);
                 f64::from(
@@ -1660,7 +1732,7 @@ pub fn pick_white_sample(raw: &RawImage, point: [f64; 2], g0: Vec3) -> Option<Ve
                         * levels.inv_range[p],
                 )
             }
-            Layout::Ycbcr { .. } => {
+            _ => {
                 let p = [0usize, 1, 3][c];
                 f64::from(
                     (f32::from(raw.data.data[py * stride + 3 * px + c]) - levels.black[p])
@@ -1672,7 +1744,7 @@ pub fn pick_white_sample(raw: &RawImage, point: [f64; 2], g0: Vec3) -> Option<Ve
     let mut pixels: Vec<Vec3> = Vec::with_capacity((x_hi - x_lo) * (y_hi - y_lo));
     for y in y_lo..y_hi {
         for x in x_lo..x_hi {
-            let rgb = match raw.layout {
+            let rgb = match &raw.layout {
                 Layout::Bayer { pattern, .. } => {
                     let mut sum = [0.0f64; 3];
                     let mut n = [0u32; 3];
@@ -1696,7 +1768,7 @@ pub fn pick_white_sample(raw: &RawImage, point: [f64; 2], g0: Vec3) -> Option<Ve
                         sum[2] / f64::from(n[2]),
                     ]
                 }
-                Layout::Ycbcr { .. } => [at(x, y, 0), at(x, y, 1), at(x, y, 2)],
+                _ => [at(x, y, 0), at(x, y, 1), at(x, y, 2)],
             };
             pixels.push([rgb[0] * g0[0], rgb[1] * g0[1], rgb[2] * g0[2]]);
         }

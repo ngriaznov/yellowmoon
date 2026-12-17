@@ -46,13 +46,15 @@ use ym_gpu::cpu::frame_denoise::{DEFAULT_DENOISE, DenoiseMethod, FrameDenoise};
 use ym_gpu::cpu::highlights::{self, OffsetAccumulator};
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches, LensTags};
 use ym_gpu::cpu::normalize::{self, Levels};
+use ym_gpu::cpu::phases::{self, PhaseLevels, PhaseMap, PhaseMosaic};
 use ym_gpu::cpu::sharpen::diffraction::{
     DiffractionParams, DiffractionPlan, F_NUMBER_MAX, F_NUMBER_MIN, SPEC_LUMA,
 };
 use ym_gpu::cpu::sharpen::{self, CaptureSharpen, SharpenParams};
 use ym_gpu::cpu::vignette::VignetteProfile;
 use ym_gpu::cpu::{
-    Cfa, CfaColor as GpuColor, LUMA, Mosaic, NoiseDn, NoiseSigma, Placement, Rect, RgbImage,
+    Cfa, CfaColor as GpuColor, ClipMask, LUMA, Mosaic, NoiseDn, NoiseSigma, Placement, Rect,
+    RgbImage,
 };
 use ym_gpu::device::{Gpu, GpuContext, GpuError};
 use ym_gpu::image::{GpuImage, RowBands};
@@ -94,6 +96,26 @@ pub struct FrameData {
     pub qstep: Option<Vec<f32>>,
     /// True for camera-processed files: `data()` holds interleaved RGB, three samples per pixel.
     pub reduced: bool,
+    /// What the frame is when it is neither the 2 by 2 mosaic nor three-channel RGB the stages
+    /// below know (`docs/38` section 6): a mosaic of another repeat, or LinearRaw with two or four
+    /// planes. `None` for every ARW and every DNG that takes the existing path, whose `cfa` and
+    /// `reduced` are then the whole truth. When it is set, `cfa` is a placeholder nothing may read.
+    pub beyond: Option<Beyond>,
+}
+
+/// A frame the 2 by 2 stages cannot hold (see [`FrameData::beyond`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Beyond {
+    /// A mosaic of any other repeat (X-Trans, four colours, a block mosaic at full resolution). R1
+    /// and the clip mask run on it ([`generic_r1`]); the demosaic is method G (`DN-09`).
+    Mosaic {
+        /// The repeat seen from the frame's first photosite: the plane of every phase.
+        map: PhaseMap,
+        /// The levels per phase, seen from the frame's first photosite.
+        levels: PhaseLevels,
+    },
+    /// LinearRaw with this many planes (2 or 4): waits for the colour route (`DN-07`).
+    Planes(u8),
 }
 
 impl FrameData {
@@ -125,16 +147,39 @@ impl FrameData {
             }
             Some(v)
         };
-        let cfa = match raw.layout {
+        let (cfa, beyond) = match &raw.layout {
             Layout::Bayer { pattern, .. } => {
                 let c = |dx: usize, dy: usize| match pattern.color_at(area.x + dx, area.y + dy) {
                     CfaColor::Red => GpuColor::Red,
                     CfaColor::Green => GpuColor::Green,
                     CfaColor::Blue => GpuColor::Blue,
                 };
-                Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]])
+                (Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]]), None)
             }
-            Layout::Ycbcr { .. } => Cfa::RGGB,
+            Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. } => (Cfa::RGGB, None),
+            Layout::Linear { planes, .. } => (Cfa::RGGB, Some(Beyond::Planes(*planes))),
+            Layout::Cfa { cfa, levels, .. } => {
+                // The pattern and the levels are anchored at the readout's origin; the frame starts
+                // at the area's corner.
+                let (ax, ay) = (area.x as u32, area.y as u32);
+                let shifted = cfa.shifted(ax, ay);
+                let map = PhaseMap::new(
+                    usize::from(shifted.rows),
+                    usize::from(shifted.cols),
+                    usize::from(shifted.planes),
+                    shifted.plane_of.clone(),
+                )
+                .map_err(RenderError::from_cpu)?;
+                let moved = levels.shifted(ax, ay);
+                let levels = PhaseLevels::new(
+                    usize::from(moved.rows),
+                    usize::from(moved.cols),
+                    moved.black.clone(),
+                    moved.white.clone(),
+                )
+                .map_err(RenderError::from_cpu)?;
+                (Cfa::RGGB, Some(Beyond::Mosaic { map, levels }))
+            }
         };
         let qstep = raw.qstep.as_ref().map(|q| {
             let mut out = vec![0.0f32; area.width * area.height];
@@ -157,6 +202,7 @@ impl FrameData {
             cfa,
             qstep,
             reduced,
+            beyond,
         })
     }
 
@@ -183,6 +229,78 @@ impl FrameData {
     pub fn extra_bytes(&self) -> usize {
         self.copy.as_ref().map_or(0, |c| c.len() * 2)
             + self.qstep.as_ref().map_or(0, |q| q.len() * 4)
+    }
+}
+
+/// R1 and the clip mask for a frame that is a mosaic of another repeat (`docs/38` section 6.3): every
+/// photosite is normalised with the black level of its phase and the white level of its plane, and
+/// flagged clipped by the rule of R1. Bayer frames never come here (they take `cpu::normalize`).
+///
+/// # Errors
+///
+/// [`RenderError::Image`] for a frame that is not such a mosaic or levels without a range.
+pub fn generic_r1(frame: &FrameData) -> Result<(PhaseMosaic, ClipMask), RenderError> {
+    let Some(Beyond::Mosaic { map, levels }) = &frame.beyond else {
+        return Err(RenderError::Image(
+            "This photo is not a mosaic of another repeat.".to_owned(),
+        ));
+    };
+    phases::normalize_phases(
+        frame.data(),
+        frame.width,
+        frame.height,
+        map,
+        levels,
+        frame.qstep.as_deref(),
+    )
+    .map_err(RenderError::from_cpu)
+}
+
+/// The demosaic of a mosaic of another repeat: method G (`docs/38` section 6.4, task `DN-09`). It
+/// does not exist yet, so the pipeline stops here with [`RenderError::NotYet`] after R1. `DN-09`
+/// replaces the body with `ym_gpu::cpu::cfa_demosaic` and the stages after it.
+///
+/// # Errors
+///
+/// Always [`RenderError::NotYet`] today.
+pub fn generic_demosaic(
+    _mosaic: &PhaseMosaic,
+    _clipped: &ClipMask,
+) -> Result<RgbImage, RenderError> {
+    Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned()))
+}
+
+/// What a person is told for a photo the raw stages cannot develop yet.
+pub const NOT_YET_SENTENCE: &str =
+    "Yellowmoon can't develop this kind of photo yet. Skip it and open the others.";
+
+/// The error for a frame that the 2 by 2 and camera-RGB stages cannot take, or `Ok` for one that they
+/// can. It does no work: the stages that would read the frame as a 2 by 2 mosaic call it first.
+///
+/// # Errors
+///
+/// [`RenderError::NotYet`] for a [`FrameData::beyond`] frame.
+pub fn require_known_layout(frame: &FrameData) -> Result<(), RenderError> {
+    match frame.beyond {
+        None => Ok(()),
+        Some(_) => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
+    }
+}
+
+/// R1 and the clip mask, then the demosaic stage, for a frame that is not a 2 by 2 mosaic: the
+/// raw group of such a photo. It reaches the demosaic with the right phases and stops there.
+///
+/// # Errors
+///
+/// [`RenderError::NotYet`] (the demosaic of another repeat, or LinearRaw of two or four planes);
+/// [`RenderError::Image`] for levels without a range.
+pub fn beyond_group(frame: &FrameData) -> Result<RgbImage, RenderError> {
+    match &frame.beyond {
+        Some(Beyond::Mosaic { .. }) => {
+            let (mosaic, clipped) = generic_r1(frame)?;
+            generic_demosaic(&mosaic, &clipped)
+        }
+        _ => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
     }
 }
 
@@ -633,6 +751,13 @@ impl RawPlan {
             let shared = range.iter().copied().fold(0.0, f32::max);
             rgb_black = [raw.black[0], raw.black[1], raw.black[3]];
             rgb_inv_range = 1.0 / shared;
+        } else if let Some(beyond) = &frame.beyond {
+            // The 2 by 2 levels do not apply: a mosaic of another repeat brings its levels per
+            // phase, and they must have a range at every phase; LinearRaw of two or four planes
+            // waits for the colour route.
+            if let Beyond::Mosaic { map, levels } = beyond {
+                levels.validate(map).map_err(|e| bad(&e.to_string()))?;
+            }
         } else {
             // The file's levels are indexed by the readout's parity; the frame starts at the area.
             for p in 0..4usize {
@@ -690,9 +815,18 @@ impl RawPlan {
             // own, which does not do that, and keeps the CA in its R9.
             let g = geometry.with_auto_crop();
             let (ow, oh) = g.output_size();
-            (Some(g.with_ca_on_mosaic()), ow, oh)
+            // R5b (the lateral CA on the mosaic) is written for the 2 by 2 superpixel and does not
+            // run for another mosaic: the CA stays in R9 (`docs/38` section 6.4).
+            let g = if frame.beyond.is_some() {
+                g
+            } else {
+                g.with_ca_on_mosaic()
+            };
+            (Some(g), ow, oh)
         };
-        let has_clipped = !frame.reduced && frame_has_clipped(frame, &levels);
+        // R5 does not run for another mosaic either: its clipped photosites stay at their clip value.
+        let has_clipped =
+            !frame.reduced && frame.beyond.is_none() && frame_has_clipped(frame, &levels);
         Ok(Self {
             width: w,
             height: h,

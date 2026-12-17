@@ -112,6 +112,7 @@ fn main() -> Result<ExitCode> {
 /// `oracle dump`.
 fn dump(file: &Path, out: &Path, replicate: bool, keep_wb: bool) -> Result<()> {
     let options = DecodeOptions {
+        block_cfa: Default::default(),
         ycbcr: YcbcrOptions {
             chroma: if replicate {
                 ChromaUpsampling::Replicate

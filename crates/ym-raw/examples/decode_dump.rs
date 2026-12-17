@@ -19,6 +19,7 @@ fn main() {
         std::process::exit(2);
     };
     let options = DecodeOptions {
+        block_cfa: Default::default(),
         ycbcr: YcbcrOptions {
             chroma: if flags.iter().any(|f| f == "--replicate") {
                 ChromaUpsampling::Replicate

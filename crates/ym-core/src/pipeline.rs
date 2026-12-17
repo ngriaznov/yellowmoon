@@ -128,6 +128,11 @@ pub enum RenderError {
     /// The photo's data cannot be rendered.
     #[error("{0}")]
     Image(String),
+    /// The photo's raw layout has no demosaic or colour route yet (a mosaic of another repeat, LinearRaw of
+    /// two or four planes; `docs/38` section 6). The photo opens and its R1 runs; the render stops
+    /// with this sentence.
+    #[error("{0}")]
+    NotYet(String),
     /// The colour settings cannot make a chain (a refused Pick white, a bad curve).
     #[error("{0}")]
     Color(String),

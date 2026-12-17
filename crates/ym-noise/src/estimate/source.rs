@@ -175,6 +175,145 @@ impl PlaneSource for U16Mosaic<'_> {
     }
 }
 
+/// A raw `u16` mosaic of **any repeat** normalised on the fly, per phase of the repeat
+/// (`docs/38-dng-input.md` section 6.4): `(raw - black[phase]) / (white[plane] - black[phase])`,
+/// floored at -0.05, the same R1 as [`U16Mosaic`] with the phase `(y mod rows) * cols + (x mod cols)`
+/// in place of `2 * (y & 1) + (x & 1)`. For a mosaic that is not 2 by 2 the estimator fits on the
+/// block means of each plane ([`U16Phases::plane_block_means`]).
+///
+/// The pattern and the levels start at the first pixel of the buffer.
+pub struct U16Phases<'a> {
+    data: &'a [u16],
+    width: usize,
+    height: usize,
+    stride: usize,
+    rows: usize,
+    cols: usize,
+    plane_of: Vec<u8>,
+    black_rows: usize,
+    black_cols: usize,
+    black: Vec<f32>,
+    white: Vec<f32>,
+}
+
+impl<'a> U16Phases<'a> {
+    /// Wraps a mosaic whose rows are `stride` values apart. `plane_of` is the plane of each phase
+    /// of a `rows` by `cols` repeat, row by row; `black` is the black level of each phase of a
+    /// `black_rows` by `black_cols` repeat; `white` is the white level of each plane.
+    ///
+    /// # Errors
+    ///
+    /// [`EstimateError::BadInput`] when the buffer is too short, a table has the wrong length, a
+    /// phase names a plane without a white level, or a black and white pair has no range.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_stride(
+        data: &'a [u16],
+        width: usize,
+        height: usize,
+        stride: usize,
+        (rows, cols): (usize, usize),
+        plane_of: &[u8],
+        (black_rows, black_cols): (usize, usize),
+        black: &[f32],
+        white: &[f32],
+    ) -> Result<Self, EstimateError> {
+        check_len(data.len(), width, height, stride)?;
+        let bad = |what: &str| Err(EstimateError::BadInput(what.to_owned()));
+        if rows == 0 || cols == 0 || plane_of.len() != rows.saturating_mul(cols) {
+            return bad("the mosaic's phase table does not match its repeat");
+        }
+        if black_rows == 0
+            || black_cols == 0
+            || black.len() != black_rows.saturating_mul(black_cols)
+        {
+            return bad("the black levels do not match their repeat");
+        }
+        if plane_of.iter().any(|p| usize::from(*p) >= white.len()) {
+            return bad("a phase names a plane without a white level");
+        }
+        // Every pairing of a black phase and a plane has a range (the repeats meet over their
+        // least common multiple).
+        for y in 0..black_rows * rows {
+            for x in 0..black_cols * cols {
+                let b = black[(y % black_rows) * black_cols + x % black_cols];
+                let w = white[usize::from(plane_of[(y % rows) * cols + x % cols])];
+                if w.partial_cmp(&b) != Some(std::cmp::Ordering::Greater) {
+                    return bad("a white level is not above its black level");
+                }
+            }
+        }
+        Ok(Self {
+            data,
+            width,
+            height,
+            stride,
+            rows,
+            cols,
+            plane_of: plane_of.to_vec(),
+            black_rows,
+            black_cols,
+            black: black.to_vec(),
+            white: white.to_vec(),
+        })
+    }
+
+    /// The plane of the photosite at `(x, y)`.
+    pub fn plane_at(&self, x: usize, y: usize) -> usize {
+        usize::from(self.plane_of[(y % self.rows) * self.cols + x % self.cols])
+    }
+
+    fn value(&self, x: usize, y: usize) -> f32 {
+        let raw = f32::from(self.data[y * self.stride + x]);
+        let black = self.black[(y % self.black_rows) * self.black_cols + x % self.black_cols];
+        let white = self.white[self.plane_at(x, y)];
+        ((raw - black) * (1.0 / (white - black))).max(NEGATIVE_CLAMP)
+    }
+
+    /// The mean of each `P` by `P` block of the photosites of `plane`, `P` the larger side of the
+    /// repeat, as `(width / P, height / P, values)` (whole blocks only), row-major. A block holds
+    /// the same photosites of the plane wherever it sits, so these planes are the mosaic read at
+    /// `1/P` resolution, one plane at a time. A plane with no photosite in a block is `NaN`. The sums
+    /// are `f64`, in a fixed order.
+    pub fn plane_block_means(&self, plane: usize) -> (usize, usize, Vec<f32>) {
+        let p = self.rows.max(self.cols);
+        let (bw, bh) = (self.width / p, self.height / p);
+        let mut out = vec![f32::NAN; bw * bh];
+        for by in 0..bh {
+            for bx in 0..bw {
+                let (mut sum, mut n) = (0.0f64, 0u32);
+                for y in by * p..(by + 1) * p {
+                    for x in bx * p..(bx + 1) * p {
+                        if self.plane_at(x, y) == plane {
+                            sum += f64::from(self.value(x, y));
+                            n += 1;
+                        }
+                    }
+                }
+                if n > 0 {
+                    out[by * bw + bx] = (sum / f64::from(n)) as f32;
+                }
+            }
+        }
+        (bw, bh, out)
+    }
+}
+
+impl PlaneSource for U16Phases<'_> {
+    fn width(&self) -> usize {
+        self.width
+    }
+    fn height(&self) -> usize {
+        self.height
+    }
+    fn read_rect(&self, x0: usize, y0: usize, w: usize, h: usize, out: &mut [f32]) {
+        for r in 0..h {
+            for c in 0..w {
+                out[r * w + c] = self.value(x0 + c, y0 + r);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +385,95 @@ mod tests {
         let mut out = vec![0.0; 4];
         p.read_rect(2, 1, 2, 2, &mut out);
         assert_eq!(out, vec![12.0, 13.0, 22.0, 23.0]);
+    }
+
+    #[test]
+    fn u16_phases_with_a_two_by_two_repeat_equal_the_bayer_reader() {
+        let (w, h) = (6, 4);
+        let data: Vec<u16> = (0..w * h).map(|i| 100 + i as u16 * 10).collect();
+        let black = [100.0, 110.0, 120.0, 130.0];
+        let white = [2000.0, 2100.0, 2200.0, 2300.0];
+        let bayer = U16Mosaic::new(&data, w, h, black, white).unwrap();
+        // Four planes, one per position, so that the white level is per position as well.
+        let phases = U16Phases::with_stride(
+            &data,
+            w,
+            h,
+            w,
+            (2, 2),
+            &[0, 1, 2, 3],
+            (2, 2),
+            &black,
+            &white,
+        )
+        .unwrap();
+        let (mut a, mut b) = (vec![0.0; w * h], vec![0.0; w * h]);
+        bayer.read_rect(0, 0, w, h, &mut a);
+        phases.read_rect(0, 0, w, h, &mut b);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn u16_phases_read_an_x_trans_mosaic_and_give_block_means_per_plane() {
+        #[rustfmt::skip]
+        let xtrans: [u8; 36] = [
+            1, 2, 1, 1, 0, 1,
+            0, 1, 0, 2, 1, 2,
+            1, 2, 1, 1, 0, 1,
+            1, 0, 1, 1, 2, 1,
+            2, 1, 2, 0, 1, 0,
+            1, 0, 1, 1, 2, 1,
+        ];
+        let (w, h) = (13, 12);
+        let data: Vec<u16> = (0..w * h).map(|i| 200 + (i * 31 % 700) as u16).collect();
+        let m = U16Phases::with_stride(
+            &data,
+            w,
+            h,
+            w,
+            (6, 6),
+            &xtrans,
+            (1, 1),
+            &[200.0],
+            &[1000.0, 1100.0, 1200.0],
+        )
+        .unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                assert_eq!(m.plane_at(x, y), usize::from(xtrans[(y % 6) * 6 + x % 6]));
+            }
+        }
+        for plane in 0..3 {
+            let (bw, bh, means) = m.plane_block_means(plane);
+            assert_eq!((bw, bh), (2, 2));
+            let mut rect = vec![0.0; 36];
+            for by in 0..bh {
+                for bx in 0..bw {
+                    m.read_rect(bx * 6, by * 6, 6, 6, &mut rect);
+                    let (mut sum, mut n) = (0.0f64, 0);
+                    for (i, v) in rect.iter().enumerate() {
+                        if usize::from(xtrans[i]) == plane {
+                            sum += f64::from(*v);
+                            n += 1;
+                        }
+                    }
+                    assert_eq!(means[by * bw + bx], (sum / f64::from(n)) as f32);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn u16_phases_refuse_bad_tables_and_levels() {
+        let data = vec![0u16; 16];
+        let ok = |plane_of: &[u8], black: &[f32], white: &[f32]| {
+            U16Phases::with_stride(&data, 4, 4, 4, (2, 2), plane_of, (1, 1), black, white).is_ok()
+        };
+        assert!(ok(&[0, 1, 1, 2], &[0.0], &[10.0, 10.0, 10.0]));
+        assert!(!ok(&[0, 1, 1], &[0.0], &[10.0, 10.0, 10.0]));
+        assert!(!ok(&[0, 1, 1, 3], &[0.0], &[10.0, 10.0, 10.0]));
+        assert!(!ok(&[0, 1, 1, 2], &[], &[10.0, 10.0, 10.0]));
+        assert!(!ok(&[0, 1, 1, 2], &[10.0], &[10.0, 10.0, 10.0]));
+        assert!(!ok(&[0, 1, 1, 2], &[0.0], &[10.0, f32::NAN, 10.0]));
     }
 }
