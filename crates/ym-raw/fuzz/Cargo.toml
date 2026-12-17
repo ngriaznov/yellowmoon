@@ -69,3 +69,17 @@ path = "fuzz_targets/decode_any.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dng_probe"
+path = "fuzz_targets/dng_probe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dng_decode"
+path = "fuzz_targets/dng_decode.rs"
+test = false
+doc = false
+bench = false

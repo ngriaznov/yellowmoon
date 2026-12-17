@@ -13,6 +13,8 @@ any input.
 | `ljpeg` | the lossless JPEG decoder: headers, Huffman tables, restart intervals, predictors 1 to 7, point transform, subsampled components, the Sony 4:2:0 quirk; bounded by a sample budget |
 | `ycbcr` | Lossless M and S: the fuzz input replaces the tile payload of a valid synthetic file (4:2:0, 4:2:2 or 4:4:4), decoded with both chroma modes |
 | `decode_any` | `decode::decode_bytes` on arbitrary bytes: container, probe and every pixel decoder; a success has consistent sizes, a failure a typed error |
+| `dng_probe` | the DNG probe (`dng::probe_bytes`, `dng::sniff`) and the ARW-shaped probe a DNG enters through: classic TIFF and BigTIFF walker, raw IFD choice, `CfaLayout`, levels, storage lists, colour tags, opcode and private-data blobs; a success describes a consistent file (gate G9 of `docs/38`) |
+| `dng_decode` | `dng::decode_bytes` and `decode::decode_bytes` on a DNG: every decoder (uncompressed, lossless JPEG, Deflate and its predictors, lossy JPEG, JPEG XL) for every layout; a success has exactly `width * height * samples` samples (gate G9) |
 
 ```
 rustup toolchain install nightly --profile minimal
@@ -32,7 +34,11 @@ cargo +nightly fuzz run craw       -- -max_total_time=600
 cargo +nightly fuzz run ljpeg      -- -max_total_time=600
 cargo +nightly fuzz run ycbcr      -- -max_total_time=600
 cargo +nightly fuzz run decode_any -- -max_total_time=600 -dict=fuzz/dictionaries/tiff.dict
+cargo +nightly fuzz run dng_probe  -- -max_total_time=600 -dict=fuzz/dictionaries/dng.dict
+cargo +nightly fuzz run dng_decode -- -max_total_time=600 -dict=fuzz/dictionaries/dng.dict
 ```
+
+The DNG seeds are files of `testgen::dng::DngBuilder` (`gen_seeds` writes 48 random configurations, one file per layout of `docs/38` section 6.2, a Sony file with the `MakN` block, a lossy JPEG and a JPEG XL file; nothing is committed). The allocation ceiling is `-rss_limit_mb=2048`, as for every target. `cargo test -p ym-raw --test dng_mutation` is the same property on the stable toolchain: mutations of builder files through the same entry points, a counting allocator that fails a case that has 512 MiB requested at once, a watchdog that fails a case over 10 seconds (`YM_MUTATION_SECONDS` lengthens the run).
 
 The nightly CI job (`fuzz` in `.github/workflows/ci.yml`, schedule only) runs each target for 10 minutes, one matrix entry per target, with the flags above plus `-rss_limit_mb=2048 -timeout=20`; it seeds the corpus with `gen_seeds`, continues from the previous night's corpus (cache) and uploads `fuzz/artifacts/<target>/` when a target crashes. `crates/ym-color/fuzz` (`cube_parse`, `look_json`) is in the same job.
 

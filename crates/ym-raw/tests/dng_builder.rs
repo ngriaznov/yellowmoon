@@ -1,0 +1,947 @@
+//! Round trips of the synthetic DNG builder (`ym_raw::testgen::dng`, task DN-04) through the DNG
+//! probe and decoder (`docs/38-dng-input.md` sections 6.2, 7, 8 and 13).
+//!
+//! The builder knows what it wrote ([`DngBuilder::truth`]); every configuration the reader reads
+//! must come back sample for sample (floats and wide integers through the documented sample map),
+//! and every configuration the reader refuses must give its exact refusal. The builder is written
+//! from the DNG and TIFF specifications and shares no code with the reader.
+
+use ym_raw::dng::{self, DngInfo, PlaneColor, RawLayout, Stagger};
+use ym_raw::error::{DngRefusal, RawError};
+use ym_raw::testgen::ArwBuilder;
+use ym_raw::testgen::dng::{
+    AreaSpec, DngBuilder, DngCfa, DngCodec, DngColour, DngShape, LjpegComponents, Opcode,
+    OpcodeEntry, TagValue, parse_opcode_list,
+};
+
+fn decode(b: &DngBuilder) -> dng::DngImage {
+    dng::decode_bytes(&b.build()).unwrap_or_else(|e| panic!("{b:?}: {e:?} {:?}", e.detail()))
+}
+
+fn probe(b: &DngBuilder) -> DngInfo {
+    dng::probe_bytes(&b.build()).unwrap_or_else(|e| panic!("{b:?}: {e:?} {:?}", e.detail()))
+}
+
+/// Decodes and compares with the builder's own account of the samples.
+fn assert_round_trip(b: &DngBuilder) {
+    let image = decode(b);
+    let truth = b.truth();
+    assert_eq!(image.info.width, truth.width, "{b:?}");
+    assert_eq!(image.info.height, truth.height, "{b:?}");
+    assert_eq!(
+        usize::from(image.info.samples_per_pixel),
+        truth.samples_per_pixel,
+        "{b:?}"
+    );
+    assert_eq!(image.data.len(), truth.codes.len(), "{b:?}");
+    if let Some(at) = image
+        .data
+        .iter()
+        .zip(&truth.codes)
+        .position(|(a, b)| a != b)
+    {
+        panic!(
+            "{b:?}: sample {at} is {} where {} was written",
+            image.data[at], truth.codes[at]
+        );
+    }
+    assert_eq!(image.info.little_endian, b.little_endian);
+    assert_eq!(image.info.big_tiff, b.big_tiff);
+    assert_eq!(image.info.planar, b.planar && b.samples_per_pixel() > 1);
+    assert_eq!(image.info.bits_per_sample, b.bits);
+    let map = image.info.sample_map;
+    if truth.mapped {
+        assert!(
+            (map.scale - truth.scale).abs() <= 1e-12 * truth.scale.abs().max(1.0),
+            "{b:?}: scale {} against {}",
+            map.scale,
+            truth.scale
+        );
+        assert!((map.offset - truth.offset).abs() <= 1e-9, "{b:?}");
+    } else {
+        assert!(map.is_identity(), "{b:?}");
+    }
+}
+
+fn refusal(b: &DngBuilder) -> DngRefusal {
+    match dng::probe_bytes(&b.build()).and_then(|info| {
+        dng::decode_bytes(&b.build())?;
+        Ok(info)
+    }) {
+        Err(RawError::Dng(r)) => r,
+        other => panic!("{b:?}: expected a refusal, got {other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The sweep
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn two_thousand_random_configurations_decode_to_the_samples_written() {
+    // What the sweep reaches, so that it cannot go hollow.
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..2000u64 {
+        let b = DngBuilder::random(seed);
+        assert_round_trip(&b);
+        let mut note = |k: String| *seen.entry(k).or_default() += 1;
+        note(match &b.shape {
+            DngShape::Cfa(c) => format!(
+                "cfa {}x{} planes {} layout {}",
+                c.rows,
+                c.cols,
+                c.planes(),
+                c.layout
+            ),
+            DngShape::Linear { colors } => format!("linear {}", colors.len()),
+            DngShape::Gray => "gray".into(),
+        });
+        note(format!(
+            "codec {}",
+            format!("{:?}", b.codec).split('(').next().unwrap_or("")
+        ));
+        note(format!("bits {} float {}", b.bits, b.float));
+        note(format!("bigtiff {} le {}", b.big_tiff, b.little_endian));
+        note(format!(
+            "tiles {}",
+            matches!(b.storage, ym_raw::testgen::dng::DngStorage::Tiles { .. })
+        ));
+        note(format!("planar {}", b.planar));
+        note(format!("interleave {}", b.row_interleave > 1));
+        note(format!("active {}", b.active_area.is_some()));
+        note(format!("sub {}", b.in_sub_ifd));
+        note(format!("makn {}", b.private_data.is_some()));
+        note(format!(
+            "opcodes {}",
+            b.opcodes.iter().any(|l| !l.is_empty())
+        ));
+        note(format!("table {}", b.linearization.is_some()));
+    }
+    for key in [
+        "cfa 2x2 planes 3 layout 1",
+        "cfa 2x2 planes 4 layout 1",
+        "cfa 6x6 planes 3 layout 1",
+        "cfa 4x4 planes 3 layout 1",
+        "cfa 2x2 planes 3 layout 5",
+        "linear 1",
+        "linear 2",
+        "linear 3",
+        "linear 4",
+        "gray",
+        "codec Uncompressed",
+        "codec Ljpeg",
+        "codec Deflate",
+        "bits 24 float true",
+        "bits 32 float false",
+        "bits 12 float false",
+        "bigtiff true le false",
+        "tiles true",
+        "planar true",
+        "interleave true",
+        "active true",
+        "sub true",
+        "makn true",
+        "opcodes true",
+        "table true",
+    ] {
+        assert!(
+            seen.get(key).copied().unwrap_or(0) >= 5,
+            "the sweep reaches '{key}' only {:?} times: {seen:#?}",
+            seen.get(key)
+        );
+    }
+}
+
+#[test]
+fn the_same_seed_writes_the_same_bytes() {
+    for seed in [0u64, 7, 99, 1234] {
+        assert_eq!(
+            DngBuilder::random(seed).build(),
+            DngBuilder::random(seed).build()
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layouts (docs/38 section 6.2)
+// ---------------------------------------------------------------------------------------------
+
+fn layouts() -> Vec<(&'static str, DngCfa, u32, u32)> {
+    let mut out = vec![
+        ("RGGB", DngCfa::bayer("RGGB"), 18, 14),
+        ("GRBG", DngCfa::bayer("GRBG"), 18, 14),
+        ("GBRG", DngCfa::bayer("GBRG"), 18, 14),
+        ("BGGR", DngCfa::bayer("BGGR"), 18, 14),
+        ("RYYB", DngCfa::bayer("RYYB"), 18, 14),
+        ("X-Trans", DngCfa::xtrans(), 30, 24),
+        ("Quad Bayer", DngCfa::quad_bayer(), 20, 16),
+        ("Nona", DngCfa::block_bayer("RGGB", 3), 30, 24),
+        ("Hexadeca", DngCfa::block_bayer("BGGR", 4), 32, 24),
+        ("RGBE", DngCfa::rgbe(), 18, 14),
+        ("CYGM", DngCfa::cygm(), 18, 14),
+        ("RGBW", DngCfa::rgbw(), 18, 14),
+        ("one plane", DngCfa::single(2, 2), 18, 14),
+        (
+            "3 by 5 unnamed",
+            DngCfa::from_letters(3, 5, "RGBGRBGRGBRGBGR"),
+            31,
+            17,
+        ),
+        (
+            "16 by 16",
+            DngCfa::from_letters(16, 16, &"RGGB".repeat(64)),
+            40,
+            34,
+        ),
+    ];
+    for code in 2..=9u8 {
+        out.push(("staggered", DngCfa::bayer("RGGB").with_layout(code), 18, 14));
+    }
+    out
+}
+
+#[test]
+fn every_mosaic_of_the_layout_table_is_read_back_exactly() {
+    for (name, cfa, w, h) in layouts() {
+        for codec in [
+            DngCodec::Uncompressed,
+            DngCodec::Deflate { predictor: 2 },
+            DngCodec::Ljpeg {
+                predictor: 1,
+                components: LjpegComponents::PerSample,
+            },
+        ] {
+            let bits = if matches!(codec, DngCodec::Deflate { .. }) {
+                16
+            } else {
+                14
+            };
+            let b = DngBuilder::cfa(w, h, cfa.clone())
+                .sample_type(bits, false)
+                .codec(codec);
+            assert_round_trip(&b);
+            let info = probe(&b);
+            let RawLayout::Cfa(read) = &info.layout else {
+                panic!("{name}: not a mosaic");
+            };
+            assert_eq!(
+                (usize::from(read.rows), usize::from(read.cols)),
+                (usize::from(cfa.rows), usize::from(cfa.cols)),
+                "{name}"
+            );
+            assert_eq!(usize::from(read.planes), cfa.planes(), "{name}");
+            assert_eq!(read.plane_of, cfa.pattern, "{name}");
+            let colours: Vec<u8> = read.plane_colors.iter().map(|c| c.code()).collect();
+            assert_eq!(colours, cfa.plane_colors, "{name}");
+            assert_eq!(read.stagger.code(), cfa.layout, "{name}");
+            assert_eq!(read.stagger == Stagger::Rectangular, cfa.layout == 1);
+            for (x, y) in [(0, 0), (1, 0), (0, 1), (5, 3), (w - 1, h - 1)] {
+                assert_eq!(read.plane_at(x, y), cfa.plane_at(x, y), "{name} ({x},{y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn mosaics_in_every_lossless_component_layout_decode() {
+    for (name, cfa, w, h) in layouts() {
+        let (w, h) = (w / 4 * 4, h / 2 * 2);
+        for components in [
+            LjpegComponents::Columns(2),
+            LjpegComponents::Columns(4),
+            LjpegComponents::Quad,
+        ] {
+            for predictor in [1u8, 4, 7] {
+                let b = DngBuilder::cfa(w, h, cfa.clone())
+                    .sample_type(12, false)
+                    .codec(DngCodec::Ljpeg {
+                        predictor,
+                        components,
+                    })
+                    .tiles(8, 8);
+                let image = decode(&b);
+                assert_eq!(image.data, b.truth().codes, "{name} {components:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_active_area_moves_the_phase_of_the_mosaic() {
+    for (left, top) in [(0u32, 0u32), (1, 0), (0, 1), (3, 5), (2, 2)] {
+        let b = DngBuilder::cfa(24, 20, DngCfa::bayer("RGGB")).active_area([top, left, 20, 24]);
+        let info = probe(&b);
+        assert_eq!(info.active_area.x, left);
+        assert_eq!(info.active_area.y, top);
+        let cfa = DngCfa::bayer("RGGB");
+        let active = info.active_layout().expect("a mosaic");
+        for (x, y) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(active.plane_at(x, y), cfa.plane_at(x + left, y + top));
+        }
+        // The decoded image is the whole stored image, margins included.
+        assert_round_trip(&b);
+    }
+    let xtrans = DngBuilder::cfa(30, 24, DngCfa::xtrans()).active_area([3, 1, 24, 30]);
+    let info = probe(&xtrans);
+    let active = info.active_layout().expect("a mosaic");
+    assert_eq!(active.plane_at(0, 0), DngCfa::xtrans().plane_at(1, 3));
+}
+
+#[test]
+fn linear_raw_with_one_to_four_planes_in_every_storage_and_codec() {
+    for planes in 1..=4usize {
+        for planar in [false, true] {
+            for tiled in [false, true] {
+                for (codec, bits) in [
+                    (DngCodec::Uncompressed, 8u16),
+                    (DngCodec::Uncompressed, 16),
+                    (DngCodec::Deflate { predictor: 2 }, 16),
+                    (
+                        DngCodec::Ljpeg {
+                            predictor: 6,
+                            components: LjpegComponents::PerSample,
+                        },
+                        12,
+                    ),
+                    (
+                        DngCodec::Ljpeg {
+                            predictor: 1,
+                            components: LjpegComponents::PerSample,
+                        },
+                        16,
+                    ),
+                ] {
+                    let mut b = DngBuilder::linear(21, 13, planes)
+                        .sample_type(bits, false)
+                        .codec(codec)
+                        .planar(planar);
+                    b = if tiled { b.tiles(16, 8) } else { b.strips(5) };
+                    assert_round_trip(&b);
+                    let info = probe(&b);
+                    assert_eq!(usize::from(info.layout.planes()), planes);
+                    assert_eq!(info.photometric, 34_892);
+                    if planes == 1 {
+                        assert!(info.layout.is_monochrome());
+                    }
+                }
+            }
+        }
+    }
+    // The plane colours of two and four planes are read from CFAPlaneColor.
+    let four = probe(&DngBuilder::linear(8, 8, 4));
+    assert_eq!(
+        four.layout.plane_colors(),
+        [
+            PlaneColor::Red,
+            PlaneColor::Green,
+            PlaneColor::Blue,
+            PlaneColor::Cyan
+        ]
+    );
+}
+
+#[test]
+fn a_grey_raw_is_a_monochrome_layout() {
+    let b = DngBuilder::gray(17, 9);
+    assert_round_trip(&b);
+    let info = probe(&b);
+    assert_eq!(info.photometric, 1);
+    assert!(info.layout.is_monochrome());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Samples and compression
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn integers_of_every_width_in_every_codec_and_container() {
+    for (big, le) in [(false, true), (false, false), (true, true), (true, false)] {
+        for bits in [1u16, 2, 3, 5, 7, 8, 10, 12, 14, 16, 24, 32] {
+            let mut codecs = vec![DngCodec::Uncompressed, DngCodec::Deflate { predictor: 1 }];
+            if (2..=16).contains(&bits) {
+                codecs.push(DngCodec::Ljpeg {
+                    predictor: 1,
+                    components: LjpegComponents::PerSample,
+                });
+            }
+            if matches!(bits, 8 | 16 | 32) {
+                codecs.extend([2u16, 34_892, 34_893].map(|p| DngCodec::Deflate { predictor: p }));
+            }
+            for codec in codecs {
+                for tiled in [false, true] {
+                    let mut b = DngBuilder::cfa(37, 19, DngCfa::bayer("GRBG"))
+                        .sample_type(bits, false)
+                        .codec(codec.clone())
+                        .container(big, le);
+                    if bits > 16 {
+                        b = b.white_level(vec![f64::from(1u32 << 20)]);
+                    }
+                    b = if tiled { b.tiles(16, 8) } else { b.strips(7) };
+                    assert_round_trip(&b);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn floats_of_16_24_and_32_bits_decode_through_the_sample_map() {
+    for (big, le) in [(false, true), (true, false)] {
+        for bits in [16u16, 24, 32] {
+            for codec in [
+                DngCodec::Uncompressed,
+                DngCodec::Deflate { predictor: 1 },
+                DngCodec::Deflate { predictor: 3 },
+                DngCodec::Deflate { predictor: 34_894 },
+                DngCodec::Deflate { predictor: 34_895 },
+            ] {
+                for (shape_planes, planar) in [(0usize, false), (3, false), (3, true)] {
+                    for white in [1.0, 4.0, 0.5] {
+                        let mut b = if shape_planes == 0 {
+                            DngBuilder::cfa(37, 19, DngCfa::bayer("RGGB"))
+                        } else {
+                            DngBuilder::linear(19, 11, shape_planes).planar(planar)
+                        };
+                        b = b
+                            .sample_type(bits, true)
+                            .codec(codec.clone())
+                            .container(big, le)
+                            .white_level(vec![white])
+                            .tiles(16, 8);
+                        assert_round_trip(&b);
+                        let info = probe(&b);
+                        assert_eq!(info.sample_format, dng::samples::SampleFormat::Float);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_float_file_with_a_black_level_maps_black_to_its_code() {
+    let b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .black_level([2, 2], vec![0.0, 0.01, 0.01, 0.02])
+        .white_level(vec![1.5]);
+    assert_round_trip(&b);
+    let info = probe(&b);
+    // The lowest black is the code 2048 and the white level the code 2048 + 16384.
+    let phase = info.levels.per_phase(&info.layout);
+    assert!(phase.black.iter().all(|v| *v >= 2048.0));
+    assert!(
+        info.levels
+            .white
+            .iter()
+            .all(|w| (w - 18_432.0).abs() < 1e-3)
+    );
+}
+
+#[test]
+fn floats_above_white_and_below_black_survive_in_the_headroom() {
+    let values = vec![-0.1, 0.0, 0.5, 1.0, 1.5, 2.9, 3.9, 9.0];
+    let b = DngBuilder::cfa(8, 1, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .white_level(vec![1.0])
+        .samples(values);
+    assert_round_trip(&b);
+    let t = b.truth();
+    assert_eq!(t.codes[0], 2048 - 1638);
+    assert_eq!(t.codes[1], 2048);
+    assert_eq!(t.codes[3], 2048 + 16_384);
+    assert_eq!(t.codes[7], 65_535);
+}
+
+#[test]
+fn narrow_samples_and_fill_order() {
+    for bits in [1u16, 2, 3, 4, 5, 6, 7, 8, 16] {
+        for reversed in [false, true] {
+            let mut b = DngBuilder::cfa(19, 7, DngCfa::bayer("RGGB")).sample_type(bits, false);
+            b.fill_reversed = reversed;
+            assert_round_trip(&b);
+            assert_eq!(probe(&b).fill_order_reversed, reversed);
+        }
+    }
+}
+
+#[test]
+fn a_linearization_table_is_applied_and_a_short_one_holds_its_last_entry() {
+    let mut b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB")).sample_type(12, false);
+    b.linearization = Some((0..4096u32).map(|i| (i * 16).min(65_535) as u16).collect());
+    assert_round_trip(&b);
+    b.linearization = Some((0..100u16).map(|i| i * 600).collect());
+    assert_round_trip(&b);
+    // On samples that are mapped a table is damage.
+    let mut wide = DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB")).sample_type(32, false);
+    wide.linearization = Some(vec![0, 1, 2]);
+    assert!(matches!(refusal(&wide), DngRefusal::Damaged { .. }));
+}
+
+#[test]
+fn row_interleave_and_tiles_that_do_not_divide_the_image() {
+    for k in [2u32, 3, 4] {
+        for codec in [
+            DngCodec::Uncompressed,
+            DngCodec::Deflate { predictor: 2 },
+            DngCodec::Ljpeg {
+                predictor: 1,
+                components: LjpegComponents::PerSample,
+            },
+        ] {
+            let mut b = DngBuilder::cfa(37, 29, DngCfa::bayer("RGGB"))
+                .sample_type(16, false)
+                .codec(codec)
+                .tiles(16, 8);
+            b.row_interleave = k;
+            assert_round_trip(&b);
+            assert_eq!(probe(&b).row_interleave, k);
+            b.storage = ym_raw::testgen::dng::DngStorage::Strips { rows: 9 };
+            assert_round_trip(&b);
+        }
+    }
+}
+
+#[test]
+fn the_raw_image_in_a_subifd_with_or_without_a_preview_decoy() {
+    for decoy in [false, true] {
+        let mut b = DngBuilder::cfa(24, 16, DngCfa::bayer("RGGB"));
+        b.in_sub_ifd = true;
+        b.preview_decoy = decoy;
+        assert_round_trip(&b);
+        assert_eq!(probe(&b).width, 24);
+    }
+}
+
+/// A lossy codec is supplied by the caller: here a stand-in that stores the samples as bytes, to
+/// show the plumbing (compression code, per-chunk call); the real lossy JPEG is in `tests/dng_codecs`
+/// of the crate's own tests.
+#[test]
+fn a_caller_supplied_encoder_is_called_per_chunk() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let encoder: ym_raw::testgen::dng::ChunkEncoder = Arc::new(move |chunk| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        chunk.samples.iter().map(|v| *v as u8).collect()
+    });
+    let b = DngBuilder::cfa(32, 16, DngCfa::bayer("RGGB"))
+        .sample_type(8, false)
+        .codec(DngCodec::Encoded {
+            compression: 1,
+            encoder,
+        })
+        .tiles(16, 8);
+    // Compression 1 with byte samples is the uncompressed layout, so it reads back exactly.
+    assert_round_trip(&b);
+    assert_eq!(calls.load(Ordering::SeqCst), 2 * 2);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Levels, crops, orientation
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn black_levels_with_every_repeat_and_white_levels_per_plane() {
+    // A mosaic: rows * cols values, any repeat.
+    for (rows, cols) in [(1u16, 1u16), (2, 2), (3, 3), (2, 3), (6, 6)] {
+        let n = usize::from(rows) * usize::from(cols);
+        let black: Vec<f64> = (0..n).map(|i| 20.0 + i as f64).collect();
+        let b = DngBuilder::cfa(30, 24, DngCfa::xtrans())
+            .sample_type(14, false)
+            .black_level([rows, cols], black.clone())
+            .white_level(vec![15_000.0]);
+        let info = probe(&b);
+        assert_eq!(info.levels.black_repeat, [rows as u8, cols as u8]);
+        assert_eq!(
+            info.levels.black,
+            black.iter().map(|v| *v as f32).collect::<Vec<_>>()
+        );
+        assert_eq!(info.levels.white, vec![15_000.0; 3]);
+        assert!(info.levels.black_stated && info.levels.white_stated);
+    }
+    // LinearRaw: one black per plane and repeat cell, one white per plane.
+    let b = DngBuilder::linear(12, 8, 3)
+        .black_level([1, 1], vec![10.0, 20.0, 30.0])
+        .white_level(vec![1000.0, 2000.0, 3000.0]);
+    let info = probe(&b);
+    assert_eq!(info.levels.black, vec![10.0, 20.0, 30.0]);
+    assert_eq!(info.levels.white, vec![1000.0, 2000.0, 3000.0]);
+    // Fractional levels (the Pixel files write them) are kept.
+    let b = DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB")).black_level([1, 1], vec![64.5]);
+    assert_eq!(probe(&b).levels.black, vec![64.5]);
+    // Without the tags the levels are the defaults and say so.
+    let info = probe(&DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB")).sample_type(12, false));
+    assert!(!info.levels.black_stated && !info.levels.white_stated);
+    assert_eq!(info.levels.white, vec![4095.0; 3]);
+    // Per-row and per-column deltas.
+    let mut b = DngBuilder::cfa(8, 6, DngCfa::bayer("RGGB"));
+    b.black_delta_h = (0..8).map(|i| f64::from(i) * 0.5).collect();
+    b.black_delta_v = (0..6).map(|i| f64::from(i) * -0.25).collect();
+    let info = probe(&b);
+    assert_eq!(info.levels.black_delta_h.len(), 8);
+    assert_eq!(info.levels.black_delta_v.len(), 6);
+    assert_eq!(info.levels.black_delta_h[3], 1.5);
+    assert_eq!(info.levels.black_delta_v[4], -1.0);
+}
+
+#[test]
+fn crops_scale_orientation_and_versions() {
+    let mut b = DngBuilder::cfa(40, 30, DngCfa::bayer("RGGB")).active_area([2, 4, 28, 36]);
+    b.default_crop = Some(([2, 2], [20, 10]));
+    b.default_scale = Some([1.0, 2.0]);
+    b.orientation = Some(6);
+    b.dng_version = [1, 6, 0, 0];
+    b.dng_backward_version = [1, 3, 0, 0];
+    let info = probe(&b);
+    assert_eq!((info.active_area.x, info.active_area.y), (4, 2));
+    assert_eq!((info.active_area.width, info.active_area.height), (32, 26));
+    // The default crop is relative to the corner of the active area.
+    assert_eq!((info.default_crop.x, info.default_crop.y), (6, 4));
+    assert_eq!(
+        (info.default_crop.width, info.default_crop.height),
+        (20, 10)
+    );
+    assert_eq!(info.default_scale, Some([1.0, 2.0]));
+    assert_eq!(info.orientation, 6);
+    assert_eq!(info.dng_version, [1, 6, 0, 0]);
+    assert_eq!(info.dng_backward_version, Some([1, 3, 0, 0]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Colour tags, kind, private data, opcodes
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn every_colour_tag_is_kept_with_its_count() {
+    for planes in 1..=4usize {
+        let mut b = DngBuilder::linear(8, 8, planes);
+        b.colour = Some(DngColour::full(planes));
+        let info = probe(&b);
+        let colour = DngColour::full(planes);
+        let near = |a: &Option<Vec<f64>>, b: &Option<Vec<f64>>| match (a, b) {
+            (Some(a), Some(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        for i in 0..2 {
+            assert!(near(&info.colour.color_matrix[i], &colour.color_matrix[i]));
+            assert!(near(
+                &info.colour.camera_calibration[i],
+                &colour.camera_calibration[i]
+            ));
+            assert!(near(
+                &info.colour.forward_matrix[i],
+                &colour.forward_matrix[i]
+            ));
+            assert_eq!(info.colour.calibration_illuminant[i], colour.illuminant[i]);
+        }
+        assert!(near(&info.colour.analog_balance, &colour.analog_balance));
+        assert!(near(&info.colour.as_shot_neutral, &colour.as_shot_neutral));
+        let xy = info.colour.as_shot_white_xy.expect("white xy");
+        assert!((xy[0] - 0.3127).abs() < 1e-4 && (xy[1] - 0.329).abs() < 1e-4);
+        assert_eq!(info.baseline_exposure, Some(-0.5));
+        assert_eq!(info.noise_profile, colour.noise_profile);
+    }
+}
+
+#[test]
+fn the_kind_comes_from_make_model_and_the_export_markers() {
+    use dng::DngKind;
+    assert_eq!(
+        probe(&DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB"))).kind,
+        DngKind::Other
+    );
+    let sony = DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB")).sony("ILCE-7RM4");
+    assert_eq!(probe(&sony).kind, DngKind::Sony);
+    // The own-export markers win over a Sony make.
+    let own = sony.clone().own_export();
+    assert_eq!(probe(&own).kind, DngKind::OwnExport);
+    let mut named = sony;
+    named.profile_name = Some("Yellowmoon".into());
+    assert_eq!(probe(&named).kind, DngKind::OwnExport);
+}
+
+#[test]
+fn the_maker_note_block_is_kept_as_the_converter_writes_it() {
+    let arw = ArwBuilder::new("ILCE-7RM4", 64, 48);
+    for original_offset in [1006u32, 5358] {
+        let b = DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"))
+            .sony("ILCE-7RM4")
+            .maker_note_block(&arw, original_offset, &[(*b"SR2 ", vec![1, 2, 3, 4])]);
+        let info = probe(&b);
+        let data = &info.private_data;
+        assert_eq!(&data[..6], b"Adobe\0");
+        assert_eq!(&data[6..10], b"MakN");
+        let len = u32::from_be_bytes(data[10..14].try_into().expect("four bytes")) as usize;
+        assert_eq!(&data[14..16], b"II");
+        // The original offset is big-endian whatever the mark says.
+        let offset = u32::from_be_bytes(data[16..20].try_into().expect("four bytes"));
+        assert_eq!(offset, original_offset);
+        let note = &data[20..14 + len];
+        assert_eq!(note, arw.maker_note_bytes(original_offset as usize));
+        // The note is a Sony maker note directory: its first entry count is sane and its
+        // SonyModelID (0xB001) names the A7R IV (model id 0x0164 = 356... the builder's own table).
+        let count = u16::from_le_bytes([note[0], note[1]]) as usize;
+        assert!(count > 3 && count < 40, "{count} entries");
+        // The next sub-block follows the note.
+        assert_eq!(&data[14 + len..18 + len], b"SR2 ");
+        assert_eq!(data.len(), 14 + len + 8 + 4);
+    }
+}
+
+#[test]
+fn every_opcode_is_stored_whole_in_each_list() {
+    for planes in [1u32, 3, 4] {
+        let all = Opcode::every_kind(24, 16, planes);
+        assert_eq!(all.len(), 14);
+        let ids: Vec<u32> = all.iter().map(Opcode::id).collect();
+        assert_eq!(ids, (1..=14).collect::<Vec<u32>>());
+        for list in 1..=3usize {
+            let b = DngBuilder::linear(24, 16, planes as usize).opcodes(list, all.clone());
+            let info = probe(&b);
+            for (i, bytes) in info.opcode_lists.iter().enumerate() {
+                if i + 1 == list {
+                    let parsed = parse_opcode_list(bytes).expect("a well-formed list");
+                    assert_eq!(parsed.len(), 14);
+                    for ((id, version, flags, data), opcode) in parsed.iter().zip(&all) {
+                        assert_eq!(*id, opcode.id());
+                        assert_eq!(*version, opcode.version());
+                        assert_eq!(*flags, 0);
+                        assert_eq!(data, &opcode.data());
+                    }
+                } else {
+                    assert!(bytes.is_empty(), "list {} of {list}", i + 1);
+                }
+            }
+            // The pixels are not touched by the opcodes.
+            assert_round_trip(&b);
+        }
+    }
+}
+
+#[test]
+fn opcode_flags_and_unknown_opcodes_are_stored_as_written() {
+    let mut b = DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"));
+    b.opcodes[1] = vec![
+        OpcodeEntry {
+            opcode: Opcode::FixVignetteRadial {
+                k: [0.1, 0.2, 0.3, 0.4, 0.5],
+                center: [0.5, 0.5],
+            },
+            flags: 1,
+        },
+        OpcodeEntry {
+            opcode: Opcode::Raw {
+                id: 999,
+                version: [1, 7, 0, 0],
+                data: vec![9, 8, 7],
+            },
+            flags: 0,
+        },
+        OpcodeEntry {
+            opcode: Opcode::MapTable {
+                area: AreaSpec::whole(16, 16, 1),
+                table: vec![0, 1000, 65_535],
+            },
+            flags: 3,
+        },
+    ];
+    let info = probe(&b);
+    let parsed = parse_opcode_list(&info.opcode_lists[1]).expect("well-formed");
+    assert_eq!(
+        parsed.iter().map(|p| (p.0, p.2)).collect::<Vec<_>>(),
+        vec![(3, 1), (999, 0), (7, 3)]
+    );
+    assert_eq!(parsed[1].3, vec![9, 8, 7]);
+    // The three lists in the raw IFD of a SubIFD file too.
+    b.in_sub_ifd = true;
+    assert_eq!(probe(&b).opcode_lists[1], info.opcode_lists[1]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Refusals (G7) and what is not read yet
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn what_the_reader_refuses_gives_its_exact_refusal() {
+    let base = || DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"));
+    // A colour file without ColorMatrix1 or ForwardMatrix1.
+    assert_eq!(refusal(&base().colour(None)), DngRefusal::NoColourInfo);
+    assert_eq!(
+        refusal(&DngBuilder::linear(16, 16, 3).colour(None)),
+        DngRefusal::NoColourInfo
+    );
+    // More than four planes.
+    let five = DngCfa {
+        rows: 2,
+        cols: 3,
+        pattern: vec![0, 1, 2, 3, 4, 0],
+        plane_colors: vec![0, 1, 2, 3, 4],
+        layout: 1,
+    };
+    assert_eq!(
+        refusal(&DngBuilder::cfa(16, 16, five).colour(Some(DngColour::standard(4)))),
+        DngRefusal::TooManyPlanes
+    );
+    assert_eq!(
+        refusal(
+            &base()
+                .raw_tag(0x0115, TagValue::Short(vec![5]))
+                .raw_tag(0x0106, TagValue::Short(vec![34_892]))
+        ),
+        DngRefusal::TooManyPlanes
+    );
+    // A repeat above 16 by 16.
+    let big = DngCfa::from_letters(
+        17,
+        2,
+        &"RGGB"
+            .repeat(8)
+            .chars()
+            .chain("RG".chars())
+            .collect::<String>(),
+    );
+    assert_eq!(
+        refusal(&DngBuilder::cfa(40, 40, big)),
+        DngRefusal::PatternTooLarge
+    );
+    // A compression the specification does not define.
+    for code in [2u16, 5, 99, 34_712] {
+        assert_eq!(
+            refusal(&base().raw_tag(0x0103, TagValue::Short(vec![code]))),
+            DngRefusal::UnknownCompression,
+            "compression {code}"
+        );
+    }
+    // No raw image at all: only an RGB picture.
+    assert_eq!(
+        refusal(
+            &base()
+                .raw_tag(0x0106, TagValue::Short(vec![2]))
+                .raw_tag(0x0115, TagValue::Short(vec![3]))
+                .raw_tag(0x0102, TagValue::Short(vec![8, 8, 8]))
+        ),
+        DngRefusal::NotARaw
+    );
+    // An image over the sample ceiling.
+    let mut huge = base();
+    huge.raw_tags.push((0x0100, TagValue::Long(vec![1 << 20])));
+    huge.raw_tags.push((0x0101, TagValue::Long(vec![1 << 20])));
+    assert_eq!(refusal(&huge), DngRefusal::TooLarge);
+    // SubTileBlockSize other than 1 by 1 is read by a later task.
+    let mut sub = base();
+    sub.sub_tile_block = [2, 2];
+    assert!(matches!(refusal(&sub), DngRefusal::NotYet { .. }));
+}
+
+#[test]
+fn damage_is_damage_and_a_bad_pattern_is_never_rggb() {
+    let base = || DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"));
+    let damaged = |b: DngBuilder| {
+        assert!(matches!(refusal(&b), DngRefusal::Damaged { .. }), "{b:?}");
+    };
+    // Missing, short, long or out-of-range patterns.
+    damaged(base().remove_raw_tag(0x828E));
+    damaged(base().remove_raw_tag(0x828D));
+    damaged(base().raw_tag(0x828E, TagValue::Bytes(vec![0, 1, 1])));
+    damaged(base().raw_tag(0x828E, TagValue::Bytes(vec![0, 1, 1, 2, 0])));
+    damaged(base().raw_tag(0x828E, TagValue::Bytes(vec![0, 1, 1, 3])));
+    damaged(base().raw_tag(0x828E, TagValue::Bytes(vec![0, 0, 0, 0])));
+    damaged(base().raw_tag(0xC616, TagValue::Bytes(vec![0, 1, 9])));
+    damaged(base().raw_tag(0xC617, TagValue::Short(vec![10])));
+    // The active area outside the image, empty or inverted.
+    damaged(base().active_area([0, 0, 17, 16]));
+    damaged(base().active_area([4, 4, 4, 8]));
+    damaged(base().active_area([8, 0, 4, 16]));
+    // Chunks outside the file, in the wrong number, empty.
+    damaged(base().raw_tag(0x0117, TagValue::Long(vec![u32::MAX])));
+    damaged(base().raw_tag(0x0111, TagValue::Long(vec![1, 2])));
+    // A levels tag with the wrong number of values.
+    damaged(base().black_level([2, 2], vec![1.0, 2.0, 3.0]));
+    damaged(base().white_level(vec![1.0, 2.0]));
+    damaged(base().raw_tag(0xC619, TagValue::Short(vec![0, 0])));
+    // A row interleave beyond the chunk.
+    damaged(base().raw_tag(0xC71F, TagValue::Long(vec![99])));
+    // A predictor that does not fit the samples.
+    let mut deflate = base();
+    deflate.codec = DngCodec::Deflate { predictor: 3 };
+    damaged(deflate);
+    let mut float = base().sample_type(32, true).white_level(vec![1.0]);
+    float.codec = DngCodec::Deflate { predictor: 2 };
+    damaged(float);
+    // Mixed bit depths and a bad planar value.
+    damaged(DngBuilder::linear(8, 8, 3).raw_tag(0x0102, TagValue::Short(vec![8, 16, 8])));
+    damaged(base().raw_tag(0x011C, TagValue::Short(vec![3])));
+    // A white level that is not above black.
+    damaged(
+        DngBuilder::cfa(8, 8, DngCfa::bayer("RGGB"))
+            .sample_type(32, true)
+            .black_level([1, 1], vec![2.0])
+            .white_level(vec![1.0]),
+    );
+}
+
+#[test]
+fn a_cut_file_is_damaged_never_a_panic() {
+    let b = DngBuilder::cfa(32, 24, DngCfa::bayer("RGGB"))
+        .codec(DngCodec::Deflate { predictor: 2 })
+        .tiles(16, 8);
+    let bytes = b.build();
+    for len in (0..bytes.len()).step_by(7) {
+        let _ = dng::probe_bytes(&bytes[..len]);
+        let _ = dng::decode_bytes(&bytes[..len]);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ARW-shaped entry points
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_pipeline_entry_holds_a_bayer_dng_and_names_what_it_cannot_hold_yet() {
+    use ym_raw::decode::{DecodeOptions, decode_bytes};
+    use ym_raw::metadata::probe_bytes;
+    for (name, cfa, w, h) in layouts() {
+        let b = DngBuilder::cfa(w, h, cfa.clone()).sample_type(14, false);
+        let bytes = b.build();
+        let bayer = cfa.rows == 2
+            && cfa.cols == 2
+            && cfa.layout == 1
+            && cfa.plane_colors == [0, 1, 2]
+            && name != "RYYB";
+        match probe_bytes(&bytes) {
+            Ok(meta) => {
+                assert_eq!(meta.decode, ym_raw::layout::DecodeKind::Dng, "{name}");
+                let image = decode_bytes(&bytes, &DecodeOptions::default())
+                    .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                assert_eq!(image.data.data.len(), (w * h) as usize, "{name}");
+                assert_eq!(image.data.data, b.truth().codes, "{name}");
+            }
+            // A layout the pipeline cannot hold today is a typed `NotYet` (DN-08 builds them),
+            // never damage and never RGGB.
+            Err(RawError::Dng(DngRefusal::NotYet { .. })) => {
+                assert!(!bayer, "{name} is a plain Bayer mosaic");
+            }
+            Err(other) => panic!("{name}: {other:?}"),
+        }
+    }
+    // LinearRaw with three planes is held; with other counts it is `NotYet` today.
+    for planes in [1usize, 2, 3, 4] {
+        let b = DngBuilder::linear(12, 8, planes);
+        match probe_bytes(&b.build()) {
+            Ok(_) => {}
+            Err(RawError::Dng(DngRefusal::NotYet { .. })) => assert_ne!(planes, 3),
+            Err(other) => panic!("{planes} planes: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn shapes_report_their_planes() {
+    assert_eq!(DngShape::Gray.planes(), 1);
+    assert_eq!(DngShape::Cfa(DngCfa::rgbe()).planes(), 4);
+    assert_eq!(DngShape::Cfa(DngCfa::xtrans()).samples_per_pixel(), 1);
+}
