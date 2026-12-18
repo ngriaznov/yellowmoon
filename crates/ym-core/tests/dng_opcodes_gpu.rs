@@ -133,8 +133,12 @@ fn builder() -> DngBuilder {
 }
 
 fn source(dir: &std::path::Path) -> PhotoSource {
+    source_of(dir, &builder())
+}
+
+fn source_of(dir: &std::path::Path, b: &DngBuilder) -> PhotoSource {
     let path = dir.join("opcodes.dng");
-    std::fs::write(&path, builder().build()).expect("write");
+    std::fs::write(&path, b.build()).expect("write");
     let session = Session::new(base_env());
     let out = session.open(std::slice::from_ref(&path), OpenOptions::default());
     assert_eq!(out.added.len(), 1, "the file opens");
@@ -254,4 +258,87 @@ fn a_dng_with_opcodes_renders_on_the_device_and_matches_the_cpu() {
     eprintln!("[dn10] fit view, device against CPU: worst {worst} codes, mean {mean:e}");
     // As `render_gpu.rs` allows for the same view of a photo with no opcodes.
     assert!(worst <= 2 && mean < 0.25, "{worst} {mean}");
+}
+
+/// A 6 by 6 X-Trans mosaic (method G's path, no 2 by 2 stages) with a list 2 `GainMap` and a list 3
+/// warp whose red and blue planes differ from green, with and without the opcodes.
+fn xtrans(opcodes: bool) -> DngBuilder {
+    let (w, h) = (600u32, 504u32);
+    let mut v = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (f64::from(x) / f64::from(w), f64::from(y) / f64::from(h));
+            let lum = 0.25 + 0.15 * (fx * 4.0).sin() * (fy * 3.0).cos() + 0.1 * fx;
+            v.push((lum * 0.7 * 65535.0).round());
+        }
+    }
+    let b = DngBuilder::cfa(w, h, DngCfa::xtrans()).samples(v);
+    if !opcodes {
+        return b;
+    }
+    let k = |a: f64| [a, 0.02, 0.004, 0.0, 0.0, 0.0];
+    b.opcodes(
+        2,
+        vec![Opcode::GainMap {
+            area: AreaSpec::whole(w, h, 1),
+            points: [3, 4],
+            spacing: [0.5, 1.0 / 3.0],
+            origin: [0.0, 0.0],
+            map_planes: 1,
+            gains: (0..12).map(|i| 0.8 + 0.03 * (i % 7) as f32).collect(),
+        }],
+    )
+    .opcodes(
+        3,
+        vec![Opcode::WarpRectilinear {
+            planes: vec![k(1.0008), k(1.0), k(0.9992)],
+            center: [0.5, 0.5],
+        }],
+    )
+}
+
+#[test]
+fn opcodes_apply_on_an_x_trans_mosaic_and_the_device_matches_the_cpu() {
+    let Some(gpu) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("ym-dn10-xt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (with, without) = (
+        source_of(&dir, &xtrans(true)),
+        source_of(&dir, &xtrans(false)),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let cpu = render(&renderer(None, 256), &with);
+    let dev = render(&renderer(Some(Arc::clone(&gpu)), 256), &with);
+    let plain = render(&renderer(None, 256), &without);
+    assert_eq!((cpu.width, cpu.height), (dev.width, dev.height));
+    // The warp changes the size (the auto crop) and the gain map the values: the opcodes are not
+    // dropped.
+    assert!(
+        (cpu.width, cpu.height) != (plain.width, plain.height)
+            || difference(&cpu.rgb, &plain.rgb).0 > 1e-2,
+        "the opcodes did not change the render"
+    );
+    let avg = |v: &[f32]| v.iter().map(|&x| f64::from(x)).sum::<f64>() / v.len() as f64;
+    // The map's gains average 0.9: the picture is darker than the plain one by about a tenth.
+    eprintln!(
+        "[dn10] x-trans: mean plain {} with opcodes {}; sizes {}x{} / {}x{}",
+        avg(&plain.rgb),
+        avg(&cpu.rgb),
+        plain.width,
+        plain.height,
+        cpu.width,
+        cpu.height
+    );
+    assert!(avg(&cpu.rgb) < 0.97 * avg(&plain.rgb));
+    assert!(
+        dev.report.runs.device_groups >= 1,
+        "method G ran on the device"
+    );
+    let (worst, mean) = difference(&cpu.rgb, &dev.rgb);
+    eprintln!("[dn10] x-trans: device against CPU: worst {worst:e}, mean {mean:e}");
+    // Method G's device kernel against its CPU reference is the only difference (the opcodes and the
+    // warp run on the host in both): measured 5.1e-7 worst and 4.9e-8 mean; the bound is the 2e-5 of
+    // the opcode kernels' gate (G16).
+    assert!(worst < 2e-5 && mean < 1e-6, "{worst:e} {mean:e}");
 }

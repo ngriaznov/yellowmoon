@@ -337,6 +337,7 @@ fn generic_buffer(
     region: Rect,
     map: &PhaseMap,
     levels: &PhaseLevels,
+    list2: Option<&OpcodeStage>,
 ) -> Result<PhaseMosaic, RenderError> {
     let data = frame.data();
     let mut raw = Vec::with_capacity(region.w * region.h);
@@ -357,9 +358,16 @@ fn generic_buffer(
         frame_width: frame.width,
         frame_height: frame.height,
     };
-    phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
-        .map(|(m, _)| m)
-        .map_err(RenderError::from_cpu)
+    let mut buffer =
+        phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
+            .map(|(m, _)| m)
+            .map_err(RenderError::from_cpu)?;
+    // The value opcodes of `OpcodeList2` act on the normalised mosaic, by absolute position, so every
+    // tile buffer sees what the whole frame would (`docs/38` section 28).
+    if let Some(stage) = list2 {
+        stage.apply_samples(&mut buffer.data, buffer.width, buffer.place);
+    }
+    Ok(buffer)
 }
 
 /// Copies the planes of `tile` into `dst` with its corner at `(x, y)`.
@@ -393,12 +401,16 @@ fn mosaic_parts(
 /// # Errors
 ///
 /// [`RenderError::Cancelled`]; [`RenderError::Image`] for levels without a range.
-pub fn generic_demosaic(frame: &FrameData, cancel: &CancelToken) -> Result<RgbImage, RenderError> {
+pub fn generic_demosaic(
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
     let (map, levels, bank) = mosaic_parts(frame)?;
     let mut out = RgbImage::new(frame.width, frame.height);
     for t in generic_tiles(frame, map, bank.halo()) {
         cancelled(cancel)?;
-        let buffer = generic_buffer(frame, t.region, map, levels)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -411,8 +423,8 @@ pub fn generic_demosaic(frame: &FrameData, cancel: &CancelToken) -> Result<RgbIm
     Ok(out)
 }
 
-/// [`generic_demosaic`] on the device: the same tiles, R1 on the host and the kernel
-/// `cfa_demosaic.wgsl` per tile, in one job. The tap table is uploaded once.
+/// [`generic_demosaic`] on the device: the same tiles, R1 (and the list 2 opcodes) on the host and the
+/// kernel `cfa_demosaic.wgsl` per tile, in one job. The tap table is uploaded once.
 ///
 /// # Errors
 ///
@@ -421,6 +433,7 @@ pub fn generic_demosaic_device(
     ctx: &GpuContext,
     token: &CancelToken,
     frame: &FrameData,
+    list2: Option<&OpcodeStage>,
 ) -> Result<RgbImage, GpuError> {
     let bad = |e: RenderError| GpuError::InvalidInput(e.to_string());
     let (map, levels, bank) = mosaic_parts(frame).map_err(bad)?;
@@ -430,7 +443,7 @@ pub fn generic_demosaic_device(
         if token.is_cancelled() {
             return Err(GpuError::Cancelled);
         }
-        let buffer = generic_buffer(frame, t.region, map, levels).map_err(bad)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2).map_err(bad)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -482,7 +495,7 @@ pub fn require_two_by_two(frame: &FrameData) -> Result<(), RenderError> {
 /// As [`generic_demosaic`], and [`RenderError::NotYet`].
 pub fn beyond_group(frame: &FrameData) -> Result<RgbImage, RenderError> {
     match &frame.beyond {
-        Some(Beyond::Mosaic { .. }) => generic_demosaic(frame, &CancelToken::new()),
+        Some(Beyond::Mosaic { .. }) => generic_demosaic(frame, None, &CancelToken::new()),
         _ => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
     }
 }
@@ -1033,7 +1046,7 @@ impl RawPlan {
         // (`RawParams::vignetting`), and then a table that cannot be used is no reason to refuse.
         // The opcodes of a DNG are one source of the lens corrections (`docs/38` section 8.3): a
         // kind they carry comes from them, a kind they do not carry from the Sony tables.
-        let source = OpcodeSource::of(raw, area, !frame.reduced).unwrap_or_default();
+        let source = OpcodeSource::of(raw, area, true).unwrap_or_default();
         // Which source corrects each kind: the one rule of `ym_raw::dng::lens`. On the Sony route
         // Sony's table of a kind wins over the file's opcode of that kind; elsewhere the opcode
         // wins. An opcode left unused for that reason is not an error.
@@ -1804,7 +1817,13 @@ pub fn reduced_rgb(
                 }
             });
     }
-    reduced_tail(img, params, k, cancel)
+    // A LinearRaw file's `OpcodeList2` acts on the image like its list 3 (there is no mosaic).
+    if let Some(stage) = plan.vignette.as_ref().and_then(VignetteProfile::opcodes) {
+        stage
+            .apply_rgb(&mut img, g0)
+            .map_err(RenderError::from_cpu)?;
+    }
+    finish_single(img, plan, params, k, cancel)
 }
 
 /// The demosaiced image of a mosaic of another repeat at 1/`k`, balanced: every `k` by `k` block
@@ -1817,6 +1836,7 @@ pub fn reduced_rgb(
 /// [`RenderError::Cancelled`] and [`RenderError::Image`] as [`reduced_rgb`].
 pub fn mosaic_rgb(
     full: &RgbImage,
+    plan: &RawPlan,
     params: &RawParams,
     k: usize,
     cancel: &CancelToken,
@@ -1845,7 +1865,30 @@ pub fn mosaic_rgb(
                 }
             });
     }
-    reduced_tail(img, params, k, cancel)
+    finish_single(img, plan, params, k, cancel)
+}
+
+/// What follows the gains for a frame that is already a colour image (camera-processed or method G):
+/// the value opcodes of `OpcodeList3` (R6b, with the gains taken out and put back around them), the
+/// stages of [`reduced_tail`], and R9 for a DNG's warp (`docs/38` section 28).
+fn finish_single(
+    mut img: RgbImage,
+    plan: &RawPlan,
+    params: &RawParams,
+    k: usize,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
+    if let Some(stage) = plan
+        .vignette
+        .as_ref()
+        .and_then(VignetteProfile::after_demosaic)
+    {
+        stage
+            .apply_rgb(&mut img, params.g0)
+            .map_err(RenderError::from_cpu)?;
+    }
+    let img = reduced_tail(img, params, k, cancel)?;
+    finish_lens(img, plan, k)
 }
 
 /// The stages after the gains for an image that is already a full colour image at 1/`k`: the

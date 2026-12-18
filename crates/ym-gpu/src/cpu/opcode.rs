@@ -349,6 +349,22 @@ impl OpcodeStage {
         }
     }
 
+    /// The opcodes on the samples of one buffer of a mosaic that has no 2 by 2 pattern (X-Trans, four
+    /// colours, a block mosaic, a monochrome raw), with no gains around them: the values are the
+    /// levels' output. `data` is `width` samples a row, at `place` in the frame.
+    pub fn apply_samples(&self, data: &mut [f32], width: usize, place: crate::cpu::Placement) {
+        if self.is_empty() {
+            return;
+        }
+        let w = width.max(1);
+        let (x0, y0) = (place.x0 + self.offset[0], place.y0 + self.offset[1]);
+        for (y, row) in data.chunks_mut(w).enumerate() {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = self.apply_one(*v, (y0 + y) as u32, (x0 + x) as u32, 0);
+            }
+        }
+    }
+
     /// R6b: applies the opcodes to the demosaiced image, each plane multiplied by the reciprocal of
     /// its `g0` of R4 beforehand and by `g0` afterwards.
     ///

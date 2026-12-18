@@ -42,6 +42,7 @@ use ym_gpu::chain::StageRange;
 use ym_gpu::cpu::demosaic::{DEFAULT_METHOD, Method};
 use ym_gpu::cpu::detail::NoiseReduction;
 use ym_gpu::cpu::frame_denoise::{DEFAULT_DENOISE, DenoiseMethod};
+use ym_gpu::cpu::opcode::OpcodeStage;
 use ym_gpu::cpu::sharpen::SharpenParams;
 use ym_gpu::cpu::sharpen::diffraction::DiffractionParams;
 use ym_gpu::cpu::{Placement, Rect, RgbImage};
@@ -677,7 +678,7 @@ struct GraphState {
     sigma: Option<(Vec<u64>, Arc<SigmaPlane>, Option<Reservation>)>,
     /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains (so a
     /// change of gains or of the group's scale does not demosaic again), with its bytes in the ledger.
-    generic: Option<(Arc<RgbImage>, Option<Reservation>)>,
+    generic: Option<(Arc<RgbImage>, Option<Reservation>, Option<OpcodeStage>)>,
     /// The ledger's count of the prepared chain a graph keeps for the analysis reader ([`Job::keeping_chain`]).
     chain_hold: Option<Reservation>,
     groups: Option<ByteLru<(RawParamsKey, usize), Backing>>,
@@ -887,7 +888,7 @@ impl PhotoGraph {
     pub fn bytes(&self) -> usize {
         let st = lock(&self.state);
         st.sigma.as_ref().map_or(0, |(_, s, _)| s.bytes())
-            + st.generic.as_ref().map_or(0, |(i, _)| i.data.len() * 4)
+            + st.generic.as_ref().map_or(0, |(i, _, _)| i.data.len() * 4)
             + st.groups.as_ref().map_or(0, ByteLru::used)
             + st.full
                 .iter()
@@ -3070,9 +3071,9 @@ impl<'a> Job<'a> {
         let plan = self.plan()?;
         let made = if frame.beyond.is_some() {
             // Another repeat: method G (`docs/38` section 6.4), then the reduced path's stages.
-            let full = self.generic_full(&frame)?;
+            let full = self.generic_full(&frame, &plan)?;
             let t = Instant::now();
-            let img = mosaic_rgb(&full, &params, k, self.cancel)?;
+            let img = mosaic_rgb(&full, &plan, &params, k, self.cancel)?;
             self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
             Backing::Cpu(Arc::new(img))
         } else if frame.reduced {
@@ -3112,9 +3113,18 @@ impl<'a> Job<'a> {
     ///
     /// [`RenderError::NotYet`] for a layout that is not such a mosaic; [`RenderError::Cancelled`];
     /// a strict policy's [`RenderError::Gpu`]; [`RenderError::Image`] for levels without a range.
-    fn generic_full(&mut self, frame: &Arc<FrameData>) -> Result<Arc<RgbImage>, RenderError> {
+    fn generic_full(
+        &mut self,
+        frame: &Arc<FrameData>,
+        plan: &RawPlan,
+    ) -> Result<Arc<RgbImage>, RenderError> {
         require_known_layout(frame)?;
-        if let Some((img, _)) = &lock(&self.g.state).generic {
+        // The value opcodes of `OpcodeList2` are part of the image (they act before the demosaic), so
+        // a plan with other opcodes (the Before view, a lens switch) makes it again.
+        let list2: Option<OpcodeStage> = plan.vignette.as_ref().and_then(|v| v.opcodes().cloned());
+        if let Some((img, _, key)) = &lock(&self.g.state).generic
+            && *key == list2
+        {
             return Ok(Arc::clone(img));
         }
         let t = Instant::now();
@@ -3122,7 +3132,10 @@ impl<'a> Job<'a> {
         if let Some(gpu) = self.raw_device(GpuStages::RAW_FRONT)? {
             let route = self.device_route(gpu);
             let f = Arc::clone(frame);
-            match route.run_job(move |ctx, token| generic_demosaic_device(ctx, token, &f)) {
+            let l2 = list2.clone();
+            match route
+                .run_job(move |ctx, token| generic_demosaic_device(ctx, token, &f, l2.as_ref()))
+            {
                 Ok(img) => {
                     self.runs.device_groups += 1;
                     made = Some(img);
@@ -3133,12 +3146,12 @@ impl<'a> Job<'a> {
         }
         let img = match made {
             Some(img) => img,
-            None => generic_demosaic(frame, self.cancel)?,
+            None => generic_demosaic(frame, list2.as_ref(), self.cancel)?,
         };
         self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
         let img = Arc::new(img);
         let held = self.g.ledger.try_reserve((img.data.len() * 4) as u64).ok();
-        lock(&self.g.state).generic = Some((Arc::clone(&img), held));
+        lock(&self.g.state).generic = Some((Arc::clone(&img), held, list2));
         Ok(img)
     }
 
