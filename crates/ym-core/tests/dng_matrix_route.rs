@@ -35,7 +35,8 @@ fn scene(w: u32, h: u32) -> Vec<f32> {
     v
 }
 
-fn export(make: &str) -> (Vec<u8>, Vec<f32>, (u32, u32)) {
+/// The bytes, the scene samples, the size and the `x_white` the writer scaled by.
+fn export(make: &str) -> (Vec<u8>, Vec<f32>, (u32, u32), f32) {
     let (w, h) = (48u32, 32u32);
     let raw = scene(w, h);
     let preview: Vec<f32> = raw.iter().map(|v| v.clamp(0.0, 1.0)).collect();
@@ -58,15 +59,16 @@ fn export(make: &str) -> (Vec<u8>, Vec<f32>, (u32, u32)) {
             profile: &profile,
         }),
     };
-    let (bytes, _) = encode_to_vec(&req, &ExportHooks::none()).unwrap();
-    (bytes, raw, (w, h))
+    let (bytes, summary) = encode_to_vec(&req, &ExportHooks::none()).unwrap();
+    let x_white = summary.dng.expect("a DNG report").x_white;
+    (bytes, raw, (w, h), x_white)
 }
 
 #[test]
 fn our_own_export_reopens_on_the_matrix_route_as_the_identity() {
     // The make of the photo is carried into the file, and must not route it to the Sony pipeline.
     for make in ["SONY", "Canon"] {
-        let (bytes, _raw, (w, h)) = export(make);
+        let (bytes, _raw, (w, h), _) = export(make);
         let meta = ym_raw::metadata::probe_bytes(&bytes).expect("probe");
         let info = meta.dng.as_deref().expect("a DNG");
         assert_eq!(info.kind, DngKind::OwnExport, "{make}");
@@ -117,22 +119,23 @@ fn our_own_export_reopens_on_the_matrix_route_as_the_identity() {
 
 #[test]
 fn our_own_export_keeps_its_pixels_through_the_reader() {
-    let (bytes, raw, (w, h)) = export("SONY");
+    let (bytes, raw, (w, h), x_white) = export("SONY");
     let img = ym_raw::dng::decode_bytes(&bytes).expect("decode");
+    assert_eq!((img.info.width, img.info.height), (w, h));
     assert_eq!(img.data.len(), (w * h * 3) as usize);
-    // The writer scales by its white level and rounds to 16 bits: the reader returns those codes, and
-    // they are monotone in the scene values.
-    let x_white = raw.iter().cloned().fold(0.0f32, f32::max);
-    assert!(x_white > 0.0);
-    let mut last = (0.0f32, 0u16);
-    let mut idx: Vec<usize> = (0..raw.len()).step_by(7).collect();
-    idx.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]));
-    for i in idx {
-        if raw[i] > last.0 {
-            assert!(img.data[i] + 2 >= last.1, "codes not monotone at {i}");
-            last = (raw[i], img.data[i]);
+    // The writer stores `round(65535 * clamp(x / x_white, 0, 1))` in f64 (`ym_export::dng`, `store`); the reader
+    // must return exactly those codes, every sample, in the order the writer wrote them (R, G, B per pixel).
+    let inv_white = 1.0 / f64::from(x_white);
+    let mut wrong = 0usize;
+    for (i, (&x, &got)) in raw.iter().zip(&img.data).enumerate() {
+        let want = (f64::from(x) * inv_white).clamp(0.0, 1.0) * 65535.0;
+        let want = want.round() as u16;
+        if got != want {
+            wrong += 1;
+            assert!(wrong < 5, "sample {i}: decoded {got}, stored {want}");
         }
     }
+    assert_eq!(wrong, 0, "decoded samples differing from the stored codes");
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -270,7 +273,7 @@ fn a_non_sony_three_plane_linear_dng_opens_through_media_and_renders() {
 
 #[test]
 fn our_own_export_opens_through_media_and_renders() {
-    let (bytes, _raw, (w, h)) = export("SONY");
+    let (bytes, _raw, (w, h), _) = export("SONY");
     let picture = open_and_render("own", &bytes);
     assert_eq!((picture.width, picture.height), (w as usize, h as usize));
     assert!(picture.rgb.iter().all(|v| v.is_finite()));
