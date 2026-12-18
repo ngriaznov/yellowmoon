@@ -46,6 +46,7 @@ use ym_raw::decode::RawImage;
 use ym_raw::dng::DngKind;
 use ym_raw::dng::sony::takes_sony_route;
 use ym_raw::layout::{Layout as RawLayout, Plane};
+use ym_raw::metadata::LensTags;
 
 /// The gate: the median CIEDE2000 of the render of a converter DNG against its ARW.
 const G2_MEDIAN_DELTA_E: f64 = 0.05;
@@ -93,6 +94,13 @@ const IDS: [&str; 10] = [
     "a9m3_lossy",
     "rx100m7",
 ];
+
+/// The ARW's lens tables that a DNG keeps: the kinds its opcode lists do not carry.
+fn opcode_free_tables(dng_path: &Path, arw: Option<&LensTags>) -> Option<LensTags> {
+    let bytes = std::fs::read(dng_path).expect("read the DNG");
+    let info = ym_raw::dng::probe_bytes(&bytes).expect("probe the DNG");
+    info.lens.tables_to_use(arw)
+}
 
 fn is_arw6(id: &str) -> bool {
     id.starts_with("a7rm6")
@@ -414,7 +422,12 @@ fn converter_dngs_are_their_arws() {
             for (what, equal) in [
                 ("black", arw.black == dng.black),
                 ("white", arw.white == dng.white),
-                ("lens tables", arw.lens == dng.lens),
+                // The tables a kind the file's opcodes carry leaves unused (`docs/38` section 28):
+                // the DNG keeps the ARW's table of every other kind and none of the carried kinds.
+                (
+                    "lens tables",
+                    dng.lens == opcode_free_tables(&dng_path, arw.lens.as_ref()),
+                ),
                 (
                     "white balance",
                     match (arw.wb_as_shot, dng.wb_as_shot) {
