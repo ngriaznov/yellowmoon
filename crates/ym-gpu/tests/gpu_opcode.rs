@@ -1,7 +1,7 @@
-//! A DNG's opcodes on the device (`shaders/warp.wgsl`, `shaders/opcode_gain.wgsl`,
+//! A DNG's opcodes on the device (`shaders/warp.wgsl`, `shaders/opcode_stage.wgsl`,
 //! `kernels::opcode`, task DN-10, G16): the lens warps of R9 against `cpu::resample::resample_lens`
-//! over a geometry from `LensGeometry::from_warp`, and the vignetting opcodes of R3's stage
-//! (`GainMap`, `FixVignetteRadial`) against `cpu::opcode::OpcodeStage`.
+//! over a geometry from `LensGeometry::from_warp`, and the value opcodes of lists 2 and 3 (all
+//! eight kinds) against `cpu::opcode::OpcodeStage`.
 //!
 //! What is asserted (white 1.0, smooth content with gradients up to 0.02 per pixel):
 //!
@@ -9,8 +9,8 @@
 //! |---|---|
 //! | rectilinear (radial, tangential, valid range, reciprocal, off-centre, CA planes), fisheye, a frame inside a larger image, a binned grid | at most [`BOUND`] against the CPU |
 //! | the warp in tiles of three sizes, each from its own source rectangle | bit-identical to the whole output |
-//! | `GainMap` and `FixVignetteRadial` on three planes, on a mosaic, with an area and a pitch | at most [`BOUND`] against the CPU |
-//! | the gain field of a tile of a mosaic | bit-identical to the whole frame |
+//! | all value opcodes on three planes (with the R4 gains unwrapped around them), on a mosaic, with an area and a pitch | at most [`BOUND`] against the CPU |
+//! | the stage on a tile of a mosaic | bit-identical to the whole frame |
 //!
 //! The device is the lavapipe software Vulkan adapter in CI (`WGPU_BACKEND=vulkan`,
 //! `YM_REQUIRE_GPU=1`).
@@ -32,7 +32,7 @@ use ym_gpu::cpu::warp::{RectilinearPlane, WarpKind, WarpModel};
 use ym_gpu::cpu::{Cfa, Mosaic, Placement, Rect, RgbImage};
 use ym_gpu::device::StorageMode;
 use ym_gpu::image::GpuImage;
-use ym_gpu::kernels::opcode as kop;
+use ym_gpu::kernels::opcode::{self as kop, StageGains};
 use ym_gpu::stream::PassList;
 
 /// The stated bound of G16 for the opcode kernels, in units of white.
@@ -269,7 +269,7 @@ fn a_geometry_of_sony_tables_is_refused_by_the_warp_kernel() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The gain field
+// The value opcodes
 // ---------------------------------------------------------------------------------------------
 
 fn whole_area(w: usize, h: usize, planes: u32) -> OpArea {
@@ -285,7 +285,12 @@ fn whole_area(w: usize, h: usize, planes: u32) -> OpArea {
     }
 }
 
-fn vignetting_stage(w: usize, h: usize, planes: u32, area: OpArea) -> OpcodeStage {
+/// Every kind of value opcode, in an order that mixes them: a per-row delta, a per-column scale, a
+/// table (a ramp of slope one half: a code flip between the CPU and the device moves the value by
+/// a few 1e-6 only), a polynomial, a gain map and the radial vignette fix.
+fn full_stage(w: usize, h: usize, planes: u32, area: OpArea) -> OpcodeStage {
+    let rows = (area.bottom - area.top).div_ceil(area.row_pitch.max(1)) as usize;
+    let cols = (area.right - area.left).div_ceil(area.col_pitch.max(1)) as usize;
     let map = GainMapOp {
         area,
         points_v: 3,
@@ -301,6 +306,19 @@ fn vignetting_stage(w: usize, h: usize, planes: u32, area: OpArea) -> OpcodeStag
     };
     OpcodeStage::new(
         vec![
+            ValueOp::DeltaPerRow(
+                area,
+                (0..rows).map(|i| 0.004 * ((i % 5) as f32 - 2.0)).collect(),
+            ),
+            ValueOp::ScalePerColumn(
+                area,
+                (0..cols).map(|i| 0.97 + 0.01 * (i % 7) as f32).collect(),
+            ),
+            ValueOp::MapTable(
+                area,
+                (0..=65535u32).map(|i| (i / 2) as u16 + 4000).collect(),
+            ),
+            ValueOp::MapPolynomial(area, vec![0.02, 0.9, 0.12]),
             ValueOp::GainMap(map),
             ValueOp::FixVignetteRadial {
                 k: [0.2, -0.08, 0.03, 0.0, 0.0],
@@ -315,12 +333,13 @@ fn vignetting_stage(w: usize, h: usize, planes: u32, area: OpArea) -> OpcodeStag
 }
 
 #[test]
-fn the_gain_field_matches_the_cpu_on_three_planes() {
+fn the_value_opcodes_match_the_cpu_on_three_planes() {
     let Some(dev) = f32_device() else { return };
     let (w, h) = (170usize, 121usize);
     let img = scene(w, h);
-    for (name, area) in [
-        ("whole", whole_area(w, h, 3)),
+    let g0 = [1.7f32, 1.0, 1.45];
+    for (name, area, gains) in [
+        ("whole", whole_area(w, h, 3), StageGains::planes(g0)),
         (
             "an area with a pitch",
             OpArea {
@@ -333,35 +352,71 @@ fn the_gain_field_matches_the_cpu_on_three_planes() {
                 row_pitch: 2,
                 col_pitch: 3,
             },
+            StageGains::planes(g0),
         ),
+        ("no gains", whole_area(w, h, 3), StageGains::None),
     ] {
-        let stage = vignetting_stage(w, h, area.planes, area);
+        let stage = full_stage(w, h, area.planes, area);
         let mut want = img.clone();
-        stage.apply_rgb(&mut want, [1.0; 3]).expect("cpu");
+        let cpu_g0 = if gains == StageGains::None {
+            [1.0; 3]
+        } else {
+            g0
+        };
+        stage.apply_rgb(&mut want, cpu_g0).expect("cpu");
         let (i2, s2) = (img.clone(), stage.clone());
-        let got = on_device(dev, move |ctx| kop::gain(ctx, &i2, &s2));
+        let got = on_device(dev, move |ctx| kop::stage(ctx, &i2, &s2, gains));
         let e = compare(&got.data, &want.data);
         eprintln!(
-            "[opcode] gain field, {name}: max {:e} mean {:e}",
+            "[opcode] value opcodes, {name}: max {:e} mean {:e}",
             e.max, e.mean
         );
         assert!(e.max <= BOUND, "{name}: {:e} at {}", e.max, e.at);
     }
 }
 
-#[test]
-fn the_gain_field_of_a_mosaic_tile_equals_the_frame() {
-    let Some(dev) = f32_device() else { return };
-    let (w, h) = (130usize, 94usize);
-    let stage = vignetting_stage(w, h, 1, whole_area(w, h, 1));
+fn mosaic_frame(w: usize, h: usize) -> Mosaic {
     let mut frame = Mosaic::new(w, h, Cfa::RGGB);
     for (i, v) in frame.data.iter_mut().enumerate() {
         *v = 0.2 + 0.6 * ((i * 7919) % 1013) as f32 / 1013.0;
     }
+    frame
+}
+
+#[test]
+fn the_value_opcodes_match_the_cpu_on_a_mosaic() {
+    let Some(dev) = f32_device() else { return };
+    let (w, h) = (130usize, 94usize);
+    let stage = full_stage(w, h, 1, whole_area(w, h, 1));
+    let g0 = [1.7f32, 1.0, 1.45];
+    let frame = mosaic_frame(w, h);
     let mut want = frame.clone();
-    stage.apply_mosaic(&mut want);
-    let table = kop::GainTable::from_stage(&stage).expect("table");
-    let whole = assert_tiles_equal_whole("gain tiles", w, h, 1, &[32, 50], |out| {
+    stage.apply_mosaic(&mut want, g0);
+    let table = kop::StageTable::from_stage(&stage);
+    let gains = StageGains::mosaic(Cfa::RGGB, g0);
+    let got = on_device(dev, move |ctx| {
+        let input = GpuImage::upload(ctx, "mosaic", w, h, 1, &frame.data, Placement::whole(w, h))?;
+        let mut passes = PassList::new(ctx, "stage");
+        let o = kop::encode_stage(&mut passes, &input, &table, gains)?;
+        let read = o.encode_read(&mut passes)?;
+        let done = passes.submit()?.finish()?;
+        o.take(&done, read)
+    });
+    let e = compare(&got, &want.data);
+    eprintln!("[opcode] value opcodes of a mosaic: max {:e}", e.max);
+    assert!(e.max <= BOUND, "{:e} at {}", e.max, e.at);
+}
+
+#[test]
+fn the_value_opcodes_of_a_mosaic_tile_equal_the_frame() {
+    let Some(dev) = f32_device() else { return };
+    let (w, h) = (130usize, 94usize);
+    let stage = full_stage(w, h, 1, whole_area(w, h, 1));
+    let g0 = [1.7f32, 1.0, 1.45];
+    let frame = mosaic_frame(w, h);
+    let table = kop::StageTable::from_stage(&stage);
+    let gains = StageGains::mosaic(Cfa::RGGB, g0);
+    let whole = assert_tiles_equal_whole("stage tiles", w, h, 1, &[32, 50], |out| {
         let mut data = Vec::with_capacity(out.area());
         for y in out.y..out.y1() {
             data.extend_from_slice(&frame.data[y * w + out.x..y * w + out.x1()]);
@@ -377,26 +432,16 @@ fn the_gain_field_of_a_mosaic_tile_equals_the_frame() {
                 &data,
                 Placement::whole(w, h).offset(out.x, out.y),
             )?;
-            let mut passes = PassList::new(ctx, "gain tile");
-            let o = kop::encode_gain(&mut passes, &input, &table)?;
+            let mut passes = PassList::new(ctx, "stage tile");
+            let o = kop::encode_stage(&mut passes, &input, &table, gains)?;
             let read = o.encode_read(&mut passes)?;
             let done = passes.submit()?.finish()?;
             o.take(&done, read)
         })
     });
+    let mut want = frame.clone();
+    stage.apply_mosaic(&mut want, g0);
     let e = compare(&whole, &want.data);
-    eprintln!("[opcode] gain field of a mosaic: max {:e}", e.max);
+    eprintln!("[opcode] value opcodes of a mosaic, tiled: max {:e}", e.max);
     assert!(e.max <= BOUND, "{:e}", e.max);
-}
-
-#[test]
-fn a_stage_with_other_opcodes_is_refused_by_the_gain_kernel() {
-    let stage = OpcodeStage::new(
-        vec![ValueOp::ScalePerRow(whole_area(4, 4, 1), vec![1.0; 4])],
-        4,
-        4,
-        (0, 0),
-        true,
-    );
-    assert!(kop::GainTable::from_stage(&stage).is_err());
 }

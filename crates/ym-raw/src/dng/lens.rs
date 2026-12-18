@@ -7,15 +7,16 @@
 //!
 //! 1. **The file's opcodes win for their kind.** The opcode is the file's statement in the file's
 //!    own coordinates, after whatever the converter cropped; a table from a maker note is only
-//!    valid for the original frame.
+//!    valid for the original frame. **Exception, the Sony route** ([`super::sony::takes_sony_route`]):
+//!    a photo we can see is Sony goes through the Sony pipeline, so Sony's table of a kind wins over
+//!    an opcode of that kind and the opcodes serve only the kinds the file has no table for (the
+//!    owner, 2026-12-18, `docs/38` section 8.3). An opcode left unused for that reason is not a
+//!    correction "not applied".
 //! 2. **A kind the file has no opcode for falls back to Sony's tables** when the file has them.
 //! 3. **Kinds never mix**: vignetting from an opcode with distortion from a table is allowed;
 //!    half of one kind from each is not.
 //!
-//! This module reads the opcode lists only far enough to know which kinds they hold. The opcodes
-//! themselves are applied by `DN-10`; until then [`OPCODE_LENS_APPLIED`] is false and
-//! [`LensPlan::tables_to_use`] keeps Sony's table of a kind that an opcode will take over, so the
-//! photo is corrected once and not zero times.
+//! The opcodes themselves are applied by `DN-10` ([`OPCODE_LENS_APPLIED`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -134,9 +135,11 @@ fn warp_planes_differ(data: &[u8]) -> bool {
 
 impl LensPlan {
     /// The plan for a file whose opcode lists hold `opcodes` and whose private data holds
-    /// `tables` (Sony's tables, `None` for a file without them).
-    pub fn new(opcodes: OpcodeKinds, tables: Option<&LensTags>) -> Self {
+    /// `tables` (Sony's tables, `None` for a file without them). On the Sony route
+    /// (`sony_route`) a table wins over an opcode of its kind; elsewhere the opcode wins.
+    pub fn new(opcodes: OpcodeKinds, tables: Option<&LensTags>, sony_route: bool) -> Self {
         let pick = |opcode: bool, table: bool| match (opcode, table) {
+            (_, true) if sony_route => LensSource::SonyTables,
             (true, _) => LensSource::Opcode,
             (false, true) => LensSource::SonyTables,
             (false, false) => LensSource::None,
@@ -160,14 +163,29 @@ impl LensPlan {
         }
     }
 
+    /// The plan of a probed file with `tables` as its Sony tables (the file's own, or whatever the
+    /// caller holds for it): the opcode kinds of its lists and its route.
+    pub fn of(info: &super::DngInfo, tables: Option<&LensTags>) -> Self {
+        let kinds = info.opcodes.lens_kinds();
+        Self::new(
+            OpcodeKinds {
+                vignetting: kinds.vignetting,
+                distortion: kinds.distortion,
+                chromatic_aberration: kinds.chromatic_aberration,
+            },
+            tables,
+            super::sony::takes_sony_route(info),
+        )
+    }
+
     /// True when no kind has a source.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
     /// Sony's tables that stay in use for the pipeline's own lens correction: those of the kinds
-    /// whose source is the tables, and, while the opcodes are not applied
-    /// ([`OPCODE_LENS_APPLIED`]), those of the kinds an opcode will take over.
+    /// whose source is the tables (and, while the opcodes are not applied
+    /// ([`OPCODE_LENS_APPLIED`]), those of the kinds an opcode takes over).
     pub fn tables_to_use(&self, tables: Option<&LensTags>) -> Option<LensTags> {
         let tables = tables?;
         let keep = |source: LensSource| {
@@ -246,7 +264,7 @@ mod tests {
                 chromatic_aberration: true
             }
         );
-        let plan = LensPlan::new(kinds, Some(&tables(true, true, true)));
+        let plan = LensPlan::new(kinds, Some(&tables(true, true, true)), false);
         assert_eq!(plan.vignetting, LensSource::SonyTables);
         assert_eq!(plan.distortion, LensSource::Opcode);
         assert_eq!(plan.chromatic_aberration, LensSource::Opcode);
@@ -261,7 +279,7 @@ mod tests {
         ];
         let kinds = opcode_kinds(&lists);
         assert!(kinds.distortion && !kinds.chromatic_aberration);
-        let plan = LensPlan::new(kinds, Some(&tables(false, true, true)));
+        let plan = LensPlan::new(kinds, Some(&tables(false, true, true)), false);
         assert_eq!(plan.chromatic_aberration, LensSource::SonyTables);
     }
 
@@ -269,11 +287,11 @@ mod tests {
     fn vignetting_opcodes_and_no_tables() {
         for id in [OPCODE_GAIN_MAP, OPCODE_FIX_VIGNETTE_RADIAL] {
             let lists = [Vec::new(), list(&[opcode(id, &[0; 8])]), Vec::new()];
-            let plan = LensPlan::new(opcode_kinds(&lists), None);
+            let plan = LensPlan::new(opcode_kinds(&lists), None, false);
             assert_eq!(plan.vignetting, LensSource::Opcode);
             assert_eq!(plan.distortion, LensSource::None);
         }
-        assert!(LensPlan::new(OpcodeKinds::default(), None).is_empty());
+        assert!(LensPlan::new(OpcodeKinds::default(), None, false).is_empty());
     }
 
     #[test]
@@ -295,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn tables_stay_while_opcodes_are_not_applied() {
+    fn a_kind_an_opcode_takes_over_leaves_its_table_unused() {
         let all = tables(true, true, true);
         let plan = LensPlan {
             vignetting: LensSource::SonyTables,
@@ -303,19 +321,39 @@ mod tests {
             chromatic_aberration: LensSource::Opcode,
         };
         let kept = plan.tables_to_use(Some(&all)).expect("tables");
-        // While the opcodes are not applied the tables of every kind stay; once `DN-10` applies
-        // them, a kind an opcode takes over is dropped.
-        let expected = if OPCODE_LENS_APPLIED {
+        assert_eq!(
+            kept,
             LensTags {
                 vignetting: all.vignetting.clone(),
                 ..LensTags::default()
             }
-        } else {
-            all.clone()
-        };
-        assert_eq!(kept, expected);
+        );
         assert_eq!(plan.tables_to_use(None), None);
-        let none = LensPlan::default();
-        assert_eq!(none.tables_to_use(Some(&all)), None);
+        assert_eq!(LensPlan::default().tables_to_use(Some(&all)), None);
+    }
+
+    #[test]
+    fn on_the_sony_route_a_table_wins_over_an_opcode_of_its_kind() {
+        let kinds = OpcodeKinds {
+            vignetting: true,
+            distortion: true,
+            chromatic_aberration: true,
+        };
+        // Every kind has a table: Sony's tables for all three.
+        let plan = LensPlan::new(kinds, Some(&tables(true, true, true)), true);
+        assert_eq!(plan.vignetting, LensSource::SonyTables);
+        assert_eq!(plan.distortion, LensSource::SonyTables);
+        assert_eq!(plan.chromatic_aberration, LensSource::SonyTables);
+        // A kind the tables lack comes from the opcodes; kinds never mix within one kind.
+        let plan = LensPlan::new(kinds, Some(&tables(false, true, false)), true);
+        assert_eq!(plan.vignetting, LensSource::Opcode);
+        assert_eq!(plan.distortion, LensSource::SonyTables);
+        assert_eq!(plan.chromatic_aberration, LensSource::Opcode);
+        // No tables at all: the opcodes, as on any other file.
+        let plan = LensPlan::new(kinds, None, true);
+        assert_eq!(plan.vignetting, LensSource::Opcode);
+        // Elsewhere the opcodes win.
+        let plan = LensPlan::new(kinds, Some(&tables(true, true, true)), false);
+        assert_eq!(plan.distortion, LensSource::Opcode);
     }
 }

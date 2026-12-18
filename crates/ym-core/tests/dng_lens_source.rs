@@ -338,3 +338,68 @@ fn a_warp_that_does_not_bend_green_carries_the_ca_and_leaves_distortion_to_sonys
             .is_some_and(|v| v.opcodes().is_none())
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The Sony route: Sony's table of a kind wins over the file's opcode of that kind (the owner,
+// 2026-12-18; `docs/38` section 8.3)
+// ---------------------------------------------------------------------------------------------
+
+/// A decoded synthetic DNG that the pipeline treats as a Sony photo (`takes_sony_route`).
+fn sony_route(b: &DngBuilder) -> RawImage {
+    let mut raw = decode(b);
+    raw.meta.dng.as_mut().expect("a DNG").kind = ym_raw::dng::DngKind::Sony;
+    assert!(ym_raw::dng::sony::takes_sony_route(
+        raw.meta.dng.as_deref().expect("a DNG")
+    ));
+    raw
+}
+
+#[test]
+fn on_the_sony_route_the_tables_win_and_an_unused_opcode_is_no_missing_correction() {
+    let b = base()
+        .opcodes(2, vec![vignette_opcode()])
+        .opcodes(3, vec![warp_opcode(true)]);
+    let mut raw = sony_route(&b);
+    raw.meta.lens_corrections = Some(sony_tables(true, true, true));
+    let l = line(&raw);
+    assert_eq!(l.text(), "Lens corrections: Sony's tables");
+    assert_eq!(l.note, None, "an opcode left unused is not 'not applied'");
+    let plan = plan_of(raw, &params());
+    let v = plan.vignette.as_ref().expect("the Sony vignetting");
+    assert!(v.opcodes().is_none());
+    let geo = plan.lens.as_ref().expect("geometry");
+    assert!(geo.warp().is_none());
+    assert!(geo.distortion_knots().is_some() && geo.ca_knots().is_some());
+    assert!(!plan.has_opcode_stages() && plan.warp.is_none());
+}
+
+#[test]
+fn on_the_sony_route_the_opcodes_serve_the_kinds_the_tables_lack() {
+    let b = base()
+        .opcodes(2, vec![vignette_opcode()])
+        .opcodes(3, vec![warp_opcode(true)]);
+    let mut raw = sony_route(&b);
+    // Tables for distortion only: vignetting and CA come from the file, distortion from Sony.
+    raw.meta.lens_corrections = Some(sony_tables(false, true, false));
+    assert_eq!(
+        line(&raw).text(),
+        "Lens corrections: from the file (vignetting, chromatic aberration) and Sony's tables (distortion)"
+    );
+    let plan = plan_of(raw, &params());
+    assert!(
+        plan.vignette
+            .as_ref()
+            .is_some_and(|v| v.opcodes().is_some())
+    );
+    let geo = plan.lens.as_ref().expect("geometry");
+    assert!(geo.warp().is_some());
+    assert!(geo.distortion_knots().is_some(), "Sony's distortion table");
+    assert!(geo.ca_knots().is_none(), "the warp's CA");
+    // No tables at all: the opcodes carry everything, as on any other file.
+    let mut raw = sony_route(&b);
+    raw.meta.lens_corrections = None;
+    assert_eq!(
+        line(&raw).text(),
+        "Lens corrections: from the file (vignetting, distortion, chromatic aberration)"
+    );
+}

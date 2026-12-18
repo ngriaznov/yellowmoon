@@ -384,8 +384,12 @@ fn reduced_params(
             params: ym_gpu::cpu::denoise::BilateralParams::default(),
         }),
         lens: c.lens.then(|| {
-            ym_gpu::kernels::lens::LensTable::from_geometry(&lens_geometry(ow, oh)).expect("table")
+            ym_gpu::chain::LensKernel::Table(
+                ym_gpu::kernels::lens::LensTable::from_geometry(&lens_geometry(ow, oh))
+                    .expect("table"),
+            )
         }),
+        list2: None,
     }
 }
 

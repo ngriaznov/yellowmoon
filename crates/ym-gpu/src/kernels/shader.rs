@@ -185,8 +185,8 @@ pub enum KernelId {
     Lens,
     /// R9 for a DNG's lens warp (`kernels::opcode`).
     Warp,
-    /// R3's stage for a DNG's `GainMap` and `FixVignetteRadial` (`kernels::opcode`).
-    OpcodeGain,
+    /// A DNG's value opcodes (`kernels::opcode`): after R4, and R6b.
+    OpcodeStage,
     /// L2, the lens's field optics: the box-reduced pyramid of the input, one level per dispatch.
     LensFieldPyramid,
     /// L2: the gather of every pixel's spread function (and the gain when there is no fringe shift).
@@ -433,7 +433,7 @@ impl KernelId {
         KernelId::DiffractionOutput,
         // A DNG's opcodes (`kernels::opcode`), standalone until the raw chain takes them.
         KernelId::Warp,
-        KernelId::OpcodeGain,
+        KernelId::OpcodeStage,
         // The export tail.
         KernelId::Resize,
         // No render uses these.
@@ -504,7 +504,7 @@ impl KernelId {
             KernelId::MosaicCa => "mosaic_ca",
             KernelId::Lens => "lens",
             KernelId::Warp => "warp",
-            KernelId::OpcodeGain => "opcode_gain",
+            KernelId::OpcodeStage => "opcode_stage",
             KernelId::LensFieldPyramid => "lens_field_pyramid",
             KernelId::LensFieldGather => "lens_field_gather",
             KernelId::LensFieldFinish => "lens_field_finish",
@@ -777,7 +777,7 @@ impl KernelId {
             KernelId::MosaicCa => super::mosaic_ca::body(),
             KernelId::Lens => super::lens::body(),
             KernelId::Warp => super::opcode::warp_body(),
-            KernelId::OpcodeGain => super::opcode::gain_body(),
+            KernelId::OpcodeStage => super::opcode::stage_body(),
             KernelId::LensFieldPyramid | KernelId::LensFieldGather | KernelId::LensFieldFinish => {
                 super::lens_field::body(self)
             }

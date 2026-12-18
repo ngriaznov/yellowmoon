@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cfa::{CfaLayout, MAX_PLANES, PlaneColor};
 use super::container::{Container, DirKind, DirView, tags};
-use super::lens::{LensPlan, OpcodeKinds};
+use super::lens::LensPlan;
 use super::levels::Levels;
 use super::opcodes;
 use super::refusal::{damaged, not_yet, refuse};
@@ -1284,19 +1284,8 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcode(tags::OPCODE_LIST_2),
         opcode(tags::OPCODE_LIST_3),
     ];
-    let lens = LensPlan::new(
-        {
-            let kinds = opcodes.lens_kinds();
-            OpcodeKinds {
-                vignetting: kinds.vignetting,
-                distortion: kinds.distortion,
-                chromatic_aberration: kinds.chromatic_aberration,
-            }
-        },
-        sony_private.sr2.as_ref().and_then(|s| s.lens.as_ref()),
-    );
 
-    Ok(DngInfo {
+    let mut info = DngInfo {
         kind,
         make,
         model,
@@ -1340,8 +1329,10 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcodes,
         private_data,
         sony: sony_private,
-        lens,
-    })
+        lens: LensPlan::default(),
+    };
+    info.lens = LensPlan::of(&info, info.sony.sr2.as_ref().and_then(|s| s.lens.as_ref()));
+    Ok(info)
 }
 
 /// The default crop intersected with the `TrimBounds` opcodes (`docs/38` section 8.1): list 1 in the

@@ -258,6 +258,14 @@ impl LensGeometry {
         self.warp.as_deref()
     }
 
+    /// Whether the R9 resample of this geometry follows the warp anywhere: its distortion is the
+    /// warp's, or its CA is the warp's and still in R9. False for a geometry whose warp only
+    /// supplies the CA that the chain has moved to the mosaic (R5b): R9 is then Sony's distortion
+    /// table alone.
+    pub fn warp_in_r9(&self) -> bool {
+        self.warp.is_some() && (self.warp_dist || (self.warp_ca && self.ca_in_r9))
+    }
+
     /// The warp and, for each colour, the plane of it that colour is sampled with, when the whole
     /// geometry is the warp (the distortion is the warp's and the CA is the warp's or off):
     /// what the device's warp kernel takes. `None` for a geometry of Sony tables or a mixed one.

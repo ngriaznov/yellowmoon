@@ -92,6 +92,20 @@ impl VignetteProfile {
         })
     }
 
+    /// The stage the fit view runs on the mosaic: the list 2 operations, then the vignetting
+    /// opcodes of list 3 (smooth and positional, so before the binning they are what R6b makes
+    /// after the demosaic to within the binning's blur). The other list 3 operations are left out
+    /// of the fit view (`docs/38` section 28). `None` when there is nothing to run.
+    #[must_use]
+    pub fn fit_stage(&self) -> Option<OpcodeStage> {
+        match (self.opcodes.as_deref(), self.after_demosaic.as_deref()) {
+            (Some(a), Some(b)) => Some(a.then_vignetting_of(b)),
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => b.without_non_vignetting().filter(|s| !s.is_empty()),
+            (None, None) => None,
+        }
+    }
+
     /// The same profile with the opcode stages of `other` (the Sony table of `self` is kept).
     #[must_use]
     pub fn with_opcodes_of(mut self, other: &VignetteProfile) -> VignetteProfile {
@@ -110,9 +124,15 @@ impl VignetteProfile {
         self.after_demosaic.as_deref()
     }
 
-    /// Whether the profile has an opcode stage the GPU front (`ym_gpu::kernels::prep`) cannot run.
+    /// Whether the profile has an opcode stage (after R4, or R6b).
     pub fn has_opcodes(&self) -> bool {
         self.opcodes.is_some() || self.after_demosaic.is_some()
+    }
+
+    /// Whether the profile has no Sony table of its own: only the opcodes of a DNG (the attenuation
+    /// is 1 at every radius), so R3 itself has nothing to do.
+    pub fn is_flat(&self) -> bool {
+        self.attenuation.ys().iter().all(|&y| y == 1.0)
     }
 
     /// The profile for a file's lens tags and the RAW-tab switches: `None` when
@@ -161,9 +181,6 @@ impl VignetteProfile {
 /// Multiplies each photosite by `1 / G(r)`, in place. Pointwise given the placement (exact under
 /// tiling).
 pub fn apply_vignette(m: &mut Mosaic, profile: &VignetteProfile) {
-    if let Some(stage) = profile.opcodes() {
-        stage.apply_mosaic(m);
-    }
     let place = m.place;
     let w = m.width.max(1);
     let (cx, cy) = place.centre();

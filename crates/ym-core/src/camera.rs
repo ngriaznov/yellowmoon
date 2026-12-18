@@ -45,28 +45,24 @@ impl LensLine {
     #[must_use]
     pub fn of(meta: &RawMetadata) -> Option<LensLine> {
         let dng = meta.dng.as_ref()?;
-        let kinds = dng.opcodes.lens_kinds();
-        let sony = meta.lens_corrections.as_ref();
-        let kind = |name: &'static str, file: bool, table: bool| (name, file, table);
+        // One rule, `ym_raw::dng::lens` (section 8.3): the source of each kind.
+        let plan = ym_raw::dng::lens::LensPlan::of(dng, meta.lens_corrections.as_ref());
+        use ym_raw::dng::lens::LensSource;
         let all = [
-            kind(
-                "vignetting",
-                kinds.vignetting,
-                sony.is_some_and(|t| t.vignetting.is_some()),
-            ),
-            kind(
-                "distortion",
-                kinds.distortion,
-                sony.is_some_and(|t| t.distortion.is_some()),
-            ),
-            kind(
-                "chromatic aberration",
-                kinds.chromatic_aberration,
-                sony.is_some_and(|t| t.chromatic_aberration.is_some()),
-            ),
+            ("vignetting", plan.vignetting),
+            ("distortion", plan.distortion),
+            ("chromatic aberration", plan.chromatic_aberration),
         ];
-        let from_file: Vec<&str> = all.iter().filter(|k| k.1).map(|k| k.0).collect();
-        let from_sony: Vec<&str> = all.iter().filter(|k| !k.1 && k.2).map(|k| k.0).collect();
+        let from_file: Vec<&str> = all
+            .iter()
+            .filter(|k| k.1 == LensSource::Opcode)
+            .map(|k| k.0)
+            .collect();
+        let from_sony: Vec<&str> = all
+            .iter()
+            .filter(|k| k.1 == LensSource::SonyTables)
+            .map(|k| k.0)
+            .collect();
         let note = dng
             .opcodes
             .has_not_applied()

@@ -1033,7 +1033,7 @@ mod tests {
                         "color",
                         "film",
                         "warp",
-                        "opcode_gain",
+                        "opcode_stage",
                     ]
                     .into_iter()
                     .find(|f| name.starts_with(f))
@@ -1063,7 +1063,7 @@ mod tests {
                 "log_guided",
                 "magnify",
                 "mosaic_ca",
-                "opcode_gain",
+                "opcode_stage",
                 "output_sharpen",
                 "prep",
                 "reduce",

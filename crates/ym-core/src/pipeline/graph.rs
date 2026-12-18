@@ -109,10 +109,6 @@ pub use surface::{SurfaceDepth, SurfaceKey};
 /// The note of a render whose demosaic method is not the adaptive ratio (the test-only switch of
 /// `RenderOptions::demosaic`): the device runs that one only.
 const METHOD_NOT_ON_DEVICE_NOTE: &str = "The graphics card runs the adaptive ratio demosaic only, so the CPU ran the one that was asked for.";
-/// The note of a DNG whose opcodes the device does not run (value opcodes, a lens warp): the CPU ran
-/// the raw stages.
-const OPCODES_NOT_ON_DEVICE_NOTE: &str =
-    "This file's own corrections run on the processor, not the graphics card.";
 const DENOISE_NOT_ON_DEVICE_NOTE: &str =
     "The graphics card does not run this denoise method, so the CPU ran the raw stages.";
 /// The note of a render whose lens setting asks for a lens while the lens data could not be loaded
@@ -3720,10 +3716,6 @@ impl<'a> Job<'a> {
         }
         if !device_runs_denoise(&self.opts) {
             self.note(DENOISE_NOT_ON_DEVICE_NOTE);
-            return Ok(None);
-        }
-        if self.plan()?.has_opcode_stages() {
-            self.note(OPCODES_NOT_ON_DEVICE_NOTE);
             return Ok(None);
         }
         let mut route = GpuRoute {

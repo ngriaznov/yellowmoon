@@ -208,6 +208,34 @@ impl OpcodeStage {
         })
     }
 
+    /// The vignetting opcodes of the stage alone (`GainMap`, `FixVignetteRadial`).
+    #[must_use]
+    pub fn without_non_vignetting(&self) -> Option<OpcodeStage> {
+        let ops: Vec<ValueOp> = self
+            .ops
+            .iter()
+            .filter(|o| o.is_vignetting())
+            .cloned()
+            .collect();
+        (!ops.is_empty()).then(|| OpcodeStage {
+            ops,
+            ..self.clone()
+        })
+    }
+
+    /// This stage followed by the vignetting opcodes (`GainMap`, `FixVignetteRadial`) of `later`,
+    /// which acts on the same image. The fit view uses it to bring a list 3's smooth vignetting onto
+    /// the mosaic, where it is applied before the binning (`docs/38` section 28).
+    #[must_use]
+    pub fn then_vignetting_of(&self, later: &OpcodeStage) -> OpcodeStage {
+        let mut ops = self.ops.clone();
+        ops.extend(later.ops.iter().filter(|o| o.is_vignetting()).cloned());
+        OpcodeStage {
+            ops,
+            ..self.clone()
+        }
+    }
+
     /// Whether the deltas are in units of 1/65535.
     #[must_use]
     pub fn integer_deltas(&self) -> bool {
@@ -289,23 +317,40 @@ impl OpcodeStage {
         }
     }
 
-    /// Applies the opcodes to a mosaic, in place. Pointwise given the placement (exact under
-    /// tiling). The opcodes see plane 0 at every photosite.
-    pub fn apply_mosaic(&self, m: &mut Mosaic) {
+    /// The unit a delta is in: 1/65535 for integer samples, 1 for floating point ones.
+    #[must_use]
+    pub fn delta_unit(&self) -> f32 {
+        if self.integer_deltas {
+            1.0 / 65_535.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Applies the opcodes to a balanced mosaic (after R4), in place: each sample is multiplied by
+    /// the reciprocal of its colour's R4 gain `g0`, run through the opcodes (which see plane 0 at
+    /// every photosite) and multiplied by the gain again, so that they act on the file's own values
+    /// (`docs/38` section 28). The reciprocal is formed once in `f32` and multiplied, as the device
+    /// does. Pointwise given the placement (exact under tiling).
+    pub fn apply_mosaic(&self, m: &mut Mosaic, g0: [f32; 3]) {
         if self.is_empty() {
             return;
         }
         let w = m.width.max(1);
         let (x0, y0) = (m.place.x0 + self.offset[0], m.place.y0 + self.offset[1]);
+        let cfa = m.cfa;
+        let g = g0.map(|g| if g > 0.0 { g } else { 1.0 });
+        let inv = g.map(|g| 1.0 / g);
         for (y, row) in m.data.chunks_mut(w).enumerate() {
             for (x, v) in row.iter_mut().enumerate() {
-                *v = self.apply_one(*v, (y0 + y) as u32, (x0 + x) as u32, 0);
+                let c = cfa.color_at(x & 1, y & 1).plane();
+                *v = self.apply_one(*v * inv[c], (y0 + y) as u32, (x0 + x) as u32, 0) * g[c];
             }
         }
     }
 
-    /// R6b: applies the opcodes to the demosaiced image, each plane divided by its `g0` of R4
-    /// beforehand and multiplied by it afterwards.
+    /// R6b: applies the opcodes to the demosaiced image, each plane multiplied by the reciprocal of
+    /// its `g0` of R4 beforehand and by `g0` afterwards.
     ///
     /// # Errors
     ///
@@ -322,9 +367,10 @@ impl OpcodeStage {
         let w = img.width.max(1);
         for (c, plane) in img.data.chunks_mut(n.max(1)).enumerate().take(3) {
             let g = if g0[c] > 0.0 { g0[c] } else { 1.0 };
+            let inv = 1.0 / g;
             for (i, v) in plane.iter_mut().enumerate() {
                 let (x, y) = (i % w, i / w);
-                *v = self.apply_one(*v / g, (y0 + y) as u32, (x0 + x) as u32, c as u32) * g;
+                *v = self.apply_one(*v * inv, (y0 + y) as u32, (x0 + x) as u32, c as u32) * g;
             }
         }
         Ok(())
@@ -369,7 +415,7 @@ mod tests {
             true,
         );
         let mut m = flat(4, 3, 0.2);
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         assert!((m.data[0] - 0.2).abs() < 1e-6);
         assert!((m.data[1] - 0.3).abs() < 1e-6); // delta of 0.1 in 1/65535 units
         assert!((m.data[4 + 2] - 0.4).abs() < 1e-6);
@@ -387,7 +433,7 @@ mod tests {
             false,
         );
         let mut m = flat(2, 1, 0.5);
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         assert_eq!(m.data, vec![0.5, 0.75]);
     }
 
@@ -403,7 +449,7 @@ mod tests {
             true,
         );
         let mut m = flat(4, 1, 1.0);
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         assert_eq!(m.data, vec![2.0, 1.0, 3.0, 1.0]);
     }
 
@@ -414,7 +460,7 @@ mod tests {
         let stage = OpcodeStage::new(vec![ValueOp::MapTable(a, table)], 3, 1, (0, 0), true);
         let mut m = Mosaic::new(3, 1, Cfa::RGGB);
         m.data = vec![0.0, 0.25, 1.0];
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         assert!((m.data[0] - 1.0).abs() < 1e-6);
         assert!((m.data[1] - 0.75).abs() < 1e-4);
         assert!(m.data[2].abs() < 1e-6);
@@ -427,7 +473,7 @@ mod tests {
         );
         let mut m = Mosaic::new(3, 1, Cfa::RGGB);
         m.data = vec![0.0, 0.5, 1.0];
-        poly.apply_mosaic(&mut m);
+        poly.apply_mosaic(&mut m, [1.0; 3]);
         assert!((m.data[0] - 0.1).abs() < 1e-6);
         assert!((m.data[1] - (0.1 + 0.25 + 0.1)).abs() < 1e-6);
         assert!((m.data[2] - 1.0).abs() < 1e-6);
@@ -449,7 +495,7 @@ mod tests {
         };
         let stage = OpcodeStage::new(vec![ValueOp::GainMap(map)], w, h, (0, 0), true);
         let mut m = flat(w, h, 1.0);
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         // Column 0 centre is at 1/16 of the width, column 7 at 15/16.
         assert!((m.data[0] - (1.0 + 1.0 / 16.0)).abs() < 1e-6);
         assert!((m.data[7] - (1.0 + 15.0 / 16.0)).abs() < 1e-6);
@@ -470,7 +516,7 @@ mod tests {
             true,
         );
         let mut m = flat(w, h, 1.0);
-        stage.apply_mosaic(&mut m);
+        stage.apply_mosaic(&mut m, [1.0; 3]);
         // Pixel (9, 5): offset (4.5, 2.5) of a maximum distance hypot(5, 3).
         let r2 = (4.5f64 * 4.5 + 2.5 * 2.5) / (25.0 + 9.0);
         let g = 1.0 + 0.2 * r2 - 0.05 * r2 * r2;
@@ -517,8 +563,8 @@ mod tests {
                 tile.data[y * 10 + x] = full.data[(y + 4) * w + x + 6];
             }
         }
-        stage.apply_mosaic(&mut full);
-        stage.apply_mosaic(&mut tile);
+        stage.apply_mosaic(&mut full, [1.0; 3]);
+        stage.apply_mosaic(&mut tile, [1.0; 3]);
         for y in 0..8 {
             for x in 0..10 {
                 assert_eq!(tile.data[y * 10 + x], full.data[(y + 4) * w + x + 6]);

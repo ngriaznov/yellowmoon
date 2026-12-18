@@ -290,6 +290,11 @@ impl Chain {
         }
         if with_gains {
             gains::apply_gains(&mut m, self.gains);
+            // The value opcodes of a DNG's `OpcodeList2`: after R4, with the gains taken out and put
+            // back around them (`OpcodeStage::apply_mosaic`), as the device's front does.
+            if let Some(stage) = self.vignette.as_ref().and_then(|v| v.opcodes()) {
+                stage.apply_mosaic(&mut m, self.gains);
+            }
         }
         Ok((m, mask))
     }
@@ -587,7 +592,13 @@ impl<'c> TileRun<'c, '_> {
         };
         match stage {
             Stage::Normalize | Stage::Vignette => {} // done in mosaic_of
-            Stage::Gains => gains::apply_gains(&mut self.mosaic, chain.gains),
+            Stage::Gains => {
+                gains::apply_gains(&mut self.mosaic, chain.gains);
+                // The value opcodes of `OpcodeList2` follow R4 (see `Chain::mosaic_of`).
+                if let Some(stage) = chain.vignette.as_ref().and_then(|v| v.opcodes()) {
+                    stage.apply_mosaic(&mut self.mosaic, chain.gains);
+                }
+            }
             Stage::Highlights => {
                 highlights::apply_offsets(&mut self.mosaic, &self.mask, &self.prepared.offsets)?
             }

@@ -79,6 +79,7 @@ use crate::kernels::guided::encode_guided;
 use crate::kernels::highlights::{OffsetReducer, Offsets, encode_highlights};
 use crate::kernels::lens::{LensTable, encode_lens};
 use crate::kernels::mosaic_ca::{CaTable, encode_mosaic_ca};
+use crate::kernels::opcode::{StageGains, StageTable, WarpTable, encode_stage, encode_warp};
 use crate::kernels::prep::{DeviceRaw, PrepParams, VignetteTable, encode_prep};
 use crate::kernels::richardson_lucy::{RlPlan, encode_richardson_lucy};
 use crate::kernels::sigma::encode_sigma_plane;
@@ -549,6 +550,9 @@ pub struct FrontWork {
     /// The CPU's R5 chroma offsets (`Prepared::offsets`), rounded to `f32` where they are added.
     offsets: [f32; 3],
     ca: Option<CaTable>,
+    /// The value opcodes of a DNG's `OpcodeList2`, run on the balanced mosaic after R4
+    /// (`crate::cpu::opcode`).
+    list2: Option<(StageTable, StageGains)>,
     shape: FrontShape,
     /// The mosaic R6 reads, in frame coordinates (the CPU stepper's `need[demosaic]`).
     target: Rect,
@@ -580,6 +584,10 @@ impl FrontWork {
             plan.highlights.is_some(),
         )?;
         let mut cur = out.mosaic;
+        if let Some((table, gains)) = &self.list2 {
+            let next = encode_stage(passes, &cur, table, *gains)?;
+            keep.push(std::mem::replace(&mut cur, next));
+        }
         if let (Some(core), Some(mask)) = (plan.highlights, out.mask.as_ref()) {
             let offsets = Offsets::from_host(passes, self.offsets)?;
             let cfa = self.cfa_at(cur.place.x0, cur.place.y0);
@@ -712,8 +720,51 @@ impl FrontWork {
 /// R9 on the device after the stages: the geometry and the output rectangle.
 #[derive(Debug)]
 struct LensWork {
-    table: LensTable,
+    table: LensKernel,
     out: Rect,
+}
+
+/// The geometry of R9 as the device runs it: Sony's tables, or a DNG's lens warp.
+#[derive(Clone, Debug)]
+pub enum LensKernel {
+    /// The knot tables of [`LensTable`].
+    Table(LensTable),
+    /// A warp of a DNG's opcodes ([`WarpTable`]).
+    Warp(WarpTable),
+}
+
+impl LensKernel {
+    /// The size of the picture R9 makes.
+    #[must_use]
+    pub fn output_size(&self) -> (usize, usize) {
+        match self {
+            LensKernel::Table(t) => t.output_size(),
+            LensKernel::Warp(w) => w.output_size(),
+        }
+    }
+
+    /// The source rectangle `out` reads.
+    #[must_use]
+    pub fn source_rect(&self, out: Rect) -> Rect {
+        match self {
+            LensKernel::Table(t) => t.source_rect(out),
+            LensKernel::Warp(w) => w.source_rect(out),
+        }
+    }
+
+    /// The kernel for `geo`: the warp's when the resample follows a warp, else the tables'.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a geometry the kernels refuse (too many knots, a warp mixed
+    /// with Sony's tables in R9).
+    pub fn of(geo: &crate::cpu::lens::LensGeometry) -> Result<LensKernel, GpuError> {
+        if geo.warp_for_device().is_some() {
+            Ok(LensKernel::Warp(WarpTable::from_geometry(geo)?))
+        } else {
+            Ok(LensKernel::Table(LensTable::from_geometry(geo)?))
+        }
+    }
 }
 
 /// What the stages after the demosaic receive.
@@ -799,6 +850,9 @@ pub struct RawWork {
     end: Rect,
     sigma: SigmaWork,
     steps: Vec<PostStep>,
+    /// R6b: the value opcodes of a DNG's `OpcodeList3`, run on the demosaiced planes (not on an input
+    /// the CPU demosaiced: its stepper ran them).
+    r6b: Option<(StageTable, StageGains)>,
     /// R9 on the device after the steps, when the range holds it.
     lens: Option<LensWork>,
 }
@@ -998,6 +1052,12 @@ impl RawWork {
                 cur.width, cur.height, cur_rect
             )));
         }
+        if !matches!(self.input, RawInput::Image(_))
+            && let Some((table, gains)) = &self.r6b
+        {
+            let next = encode_stage(&mut passes, &cur, table, *gains)?;
+            keep.push(std::mem::replace(&mut cur, next));
+        }
         cancel.check()?;
         let sigma_input = match &self.sigma {
             SigmaWork::Scalar(v) => SigmaInput::Scalar(*v),
@@ -1128,7 +1188,10 @@ impl RawWork {
                 )));
             }
             let window = self.end.relative_to(&cur_rect);
-            let next = encode_lens(&mut passes, &cur, window, &lens.table, lens.out)?;
+            let next = match &lens.table {
+                LensKernel::Table(t) => encode_lens(&mut passes, &cur, window, t, lens.out)?,
+                LensKernel::Warp(w) => encode_warp(&mut passes, &cur, window, w, lens.out)?,
+            };
             keep.push(std::mem::replace(&mut cur, next));
             cur_rect = self.end;
         }
@@ -1423,6 +1486,7 @@ impl<'a> GpuChain<'a> {
             end,
             sigma,
             steps,
+            r6b: self.r6b_work(),
             lens: None,
         }));
         let rgb = runner.run_device(work, cancel)?;
@@ -1670,11 +1734,24 @@ impl<'a> GpuChain<'a> {
             }
             _ => None,
         };
+        // R3 runs the Sony table only: a profile that carries nothing but a DNG's opcodes has no
+        // table of its own, and the opcodes run after R4 (`list2`).
         let vignette = chain
             .vignette
             .as_ref()
+            .filter(|p| !p.is_flat())
             .map(VignetteTable::from_profile)
             .transpose()?;
+        let list2 = chain
+            .vignette
+            .as_ref()
+            .and_then(|p| p.opcodes())
+            .map(|stage| {
+                (
+                    StageTable::from_stage(stage),
+                    StageGains::mosaic(raw.cfa(), chain.gains),
+                )
+            });
         let off = &self.prepared.offsets.offset;
         let ca_curves = chain.ca_curves();
         let inputs = chain.demosaic_inputs(ca_curves.as_ref());
@@ -1690,6 +1767,7 @@ impl<'a> GpuChain<'a> {
             },
             offsets: [off[0] as f32, off[1] as f32, off[2] as f32],
             ca,
+            list2,
             shape,
             target,
             core,
@@ -1703,7 +1781,7 @@ impl<'a> GpuChain<'a> {
                     return Err(GpuError::InvalidInput("the lens stage moved".into()));
                 };
                 Some(LensWork {
-                    table: LensTable::from_geometry(geo)?,
+                    table: LensKernel::of(geo)?,
                     out,
                 })
             }
@@ -1717,8 +1795,23 @@ impl<'a> GpuChain<'a> {
             end,
             sigma,
             steps,
+            r6b: self.r6b_work(),
             lens,
         })))
+    }
+
+    /// R6b for the device: the value opcodes of `OpcodeList3` and the R4 gains they are scaled by.
+    fn r6b_work(&self) -> Option<(StageTable, StageGains)> {
+        self.chain
+            .vignette
+            .as_ref()
+            .and_then(|p| p.after_demosaic())
+            .map(|stage| {
+                (
+                    StageTable::from_stage(stage),
+                    StageGains::planes(self.chain.gains),
+                )
+            })
     }
 
     /// The noise sigma of the tile's first rectangle `start` (frame coordinates), from the half plane
@@ -1783,7 +1876,9 @@ pub struct ReducedParams {
     /// The light denoise, or `None` below a scale of zero.
     pub denoise: Option<ReducedDenoise>,
     /// R9 at `1/k` (`RawPlan::lens_at`), or `None`.
-    pub lens: Option<LensTable>,
+    pub lens: Option<LensKernel>,
+    /// The value opcodes of `OpcodeList2`, run on the balanced mosaic after R4, or `None`.
+    pub list2: Option<StageTable>,
 }
 
 /// What the next [`ReducedRun::step`] does (one job's work each).
@@ -2059,6 +2154,22 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
         Ok(())
     }
 
+    /// Runs the `OpcodeList2` value opcodes over `mosaic` (the slab prep made), when there are some.
+    /// The image it replaces is kept alive in `keep` until the submission has finished.
+    fn encode_list2(
+        &self,
+        passes: &mut PassList,
+        mosaic: &mut GpuImage,
+        keep: &mut Vec<GpuImage>,
+    ) -> Result<(), GpuError> {
+        if let Some(table) = &self.p.list2 {
+            let gains = StageGains::mosaic(self.raw().cfa(), self.p.g0);
+            let next = encode_stage(passes, mosaic, table, gains)?;
+            keep.push(std::mem::replace(mosaic, next));
+        }
+        Ok(())
+    }
+
     fn offsets_slab(&mut self, ctx: &GpuContext, i: usize) -> Result<(), GpuError> {
         let (w, h) = (self.raw().width(), self.raw().height());
         if self.reducer.is_none() {
@@ -2076,7 +2187,9 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
         let rect = Rect::new(0, top, w, bottom - top);
         let cfa = self.raw().cfa().shifted(rect.x, rect.y);
         let mut passes = PassList::new(ctx, "reduced offsets slab");
-        let out = encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, true)?;
+        let mut out = encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, true)?;
+        let mut keep: Vec<GpuImage> = Vec::new();
+        self.encode_list2(&mut passes, &mut out.mosaic, &mut keep)?;
         let Some(mask) = out.mask.as_ref() else {
             return Err(GpuError::InvalidInput("prep made no clip bits".into()));
         };
@@ -2085,6 +2198,7 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
         };
         reducer.encode_slab(&mut passes, &out.mosaic, mask, cfa, (r0 - top, r1 - top))?;
         passes.submit()?.finish()?;
+        drop(keep);
         self.phase = if i + 1 < self.slabs.len() {
             Phase::Offsets(i + 1)
         } else {
@@ -2118,7 +2232,8 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
                 let top = need.start.saturating_sub(4) & !1;
                 let bottom = (need.end + 4).min(h);
                 let rect = Rect::new(0, top, w, bottom - top);
-                let out = encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, true)?;
+                let mut out = encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, true)?;
+                self.encode_list2(&mut passes, &mut out.mosaic, &mut keep)?;
                 let Some(mask) = out.mask.as_ref() else {
                     return Err(GpuError::InvalidInput("prep made no clip bits".into()));
                 };
@@ -2130,7 +2245,10 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
             }
             None => {
                 let rect = Rect::new(0, need.start, w, need.end - need.start);
-                encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, false)?.mosaic
+                let mut mosaic =
+                    encode_prep(&mut passes, self.raw.borrow(), rect, &self.prep, false)?.mosaic;
+                self.encode_list2(&mut passes, &mut mosaic, &mut keep)?;
+                mosaic
             }
         };
         let band = GpuImage::alloc(
@@ -2236,7 +2354,10 @@ impl<R: std::borrow::Borrow<DeviceRaw>> ReducedRun<R> {
         let mut passes = PassList::new(ctx, "reduced lens band");
         let (win, off) = cur.window(&mut passes, source.y..source.y1())?;
         let window = Rect::new(source.x, off, source.w, source.h);
-        let band = encode_lens(&mut passes, &win, window, table, out)?;
+        let band = match table {
+            LensKernel::Table(t) => encode_lens(&mut passes, &win, window, t, out)?,
+            LensKernel::Warp(w) => encode_warp(&mut passes, &win, window, w, out)?,
+        };
         passes.submit()?.finish()?;
         drop(win);
         self.making.push(band);

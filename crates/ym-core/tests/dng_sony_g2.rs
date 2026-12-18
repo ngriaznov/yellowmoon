@@ -46,16 +46,9 @@ use ym_raw::decode::RawImage;
 use ym_raw::dng::DngKind;
 use ym_raw::dng::sony::takes_sony_route;
 use ym_raw::layout::{Layout as RawLayout, Plane};
-use ym_raw::metadata::LensTags;
 
 /// The gate: the median CIEDE2000 of the render of a converter DNG against its ARW.
 const G2_MEDIAN_DELTA_E: f64 = 0.05;
-
-/// The bound for a file whose lens correction comes from its own opcodes (`docs/38` section 28): the
-/// DNG applies the converter's warp (CA, and for some bodies distortion) where the ARW applies Sony's
-/// tables, and the two differ by up to a few pixels at the edge; the median is reported as measured
-/// (0.01 to 0.32 on the default set).
-const G2_MEDIAN_DELTA_E_OWN_OPCODES: f64 = 0.5;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
@@ -100,13 +93,6 @@ const IDS: [&str; 10] = [
     "a9m3_lossy",
     "rx100m7",
 ];
-
-/// The ARW's lens tables that a DNG keeps: the kinds its opcode lists do not carry.
-fn opcode_free_tables(dng_path: &Path, arw: Option<&LensTags>) -> Option<LensTags> {
-    let bytes = std::fs::read(dng_path).expect("read the DNG");
-    let info = ym_raw::dng::probe_bytes(&bytes).expect("probe the DNG");
-    info.lens.tables_to_use(arw)
-}
 
 fn is_arw6(id: &str) -> bool {
     id.starts_with("a7rm6")
@@ -236,22 +222,18 @@ fn compare_renders(
     a: &ym_core::pipeline::FullImage,
     b: &ym_core::pipeline::FullImage,
 ) -> RenderReport {
-    // The DNG's own warp and Sony's table give slightly different auto-crops (`docs/38` section 28),
-    // so the renders are compared on their common centre.
-    let (w, h) = (a.width.min(b.width), a.height.min(b.height));
-    let origin = |img: &ym_core::pipeline::FullImage| ((img.width - w) / 2, (img.height - h) / 2);
-    let (oa, ob) = (origin(a), origin(b));
-    let mut deltas = Vec::with_capacity(w * h / 9 + 1);
-    for y in (0..h).step_by(3) {
-        for x in (0..w).step_by(3) {
-            let ia = ((y + oa.1) * a.width + x + oa.0) * 3;
-            let ib = ((y + ob.1) * b.width + x + ob.0) * 3;
-            let (pa, pb) = (&a.rgb[ia..ia + 3], &b.rgb[ib..ib + 3]);
-            deltas.push(delta_e_2000(
-                lab_of([pa[0], pa[1], pa[2]]),
-                lab_of([pb[0], pb[1], pb[2]]),
-            ));
+    assert_eq!((a.width, a.height), (b.width, b.height), "render sizes");
+    let mut deltas = Vec::with_capacity(a.width * a.height / 4);
+    for (i, (pa, pb)) in a.rgb.chunks_exact(3).zip(b.rgb.chunks_exact(3)).enumerate() {
+        // Every third pixel in each row and column: the sample is the same for both renders.
+        let (x, y) = (i % a.width, i / a.width);
+        if x % 3 != 0 || y % 3 != 0 {
+            continue;
         }
+        deltas.push(delta_e_2000(
+            lab_of([pa[0], pa[1], pa[2]]),
+            lab_of([pb[0], pb[1], pb[2]]),
+        ));
     }
     deltas.sort_by(f64::total_cmp);
     let at = |q: f64| deltas[((deltas.len() - 1) as f64 * q) as usize];
@@ -259,8 +241,8 @@ fn compare_renders(
         median: at(0.5),
         p99: at(0.99),
         max: *deltas.last().unwrap_or(&0.0),
-        width: w,
-        height: h,
+        width: a.width,
+        height: a.height,
     }
 }
 
@@ -432,12 +414,7 @@ fn converter_dngs_are_their_arws() {
             for (what, equal) in [
                 ("black", arw.black == dng.black),
                 ("white", arw.white == dng.white),
-                // The tables a kind the file's opcodes carry leaves unused (`docs/38` section 28):
-                // the DNG keeps the ARW's table of every other kind and none of the carried kinds.
-                (
-                    "lens tables",
-                    dng.lens == opcode_free_tables(&dng_path, arw.lens.as_ref()),
-                ),
+                ("lens tables", arw.lens == dng.lens),
                 (
                     "white balance",
                     match (arw.wb_as_shot, dng.wb_as_shot) {
@@ -521,23 +498,9 @@ fn converter_dngs_are_their_arws() {
                 )
             );
             // The route itself: the DNG against the ARW with the input the DNG can hold.
-            let own_opcodes = {
-                use ym_raw::dng::lens::LensSource;
-                let bytes = std::fs::read(&dng_path).expect("read the DNG");
-                let plan = ym_raw::dng::probe_bytes(&bytes)
-                    .expect("probe the DNG")
-                    .lens;
-                [plan.vignetting, plan.distortion, plan.chromatic_aberration]
-                    .contains(&LensSource::Opcode)
-            };
-            let bound = if own_opcodes {
-                G2_MEDIAN_DELTA_E_OWN_OPCODES
-            } else {
-                G2_MEDIAN_DELTA_E
-            };
-            if bare.median > bound {
+            if bare.median > G2_MEDIAN_DELTA_E {
                 failures.push(format!(
-                    "{label}: median CIEDE2000 {:.4} is above {bound}",
+                    "{label}: median CIEDE2000 {:.4} is above {G2_MEDIAN_DELTA_E}",
                     bare.median
                 ));
             }

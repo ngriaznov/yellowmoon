@@ -1,19 +1,19 @@
-//! The device kernels of a DNG's opcodes (`docs/38-dng-input.md` section 8.1, task DN-10): the vignetting
-//! opcodes of R3's stage (`GainMap`, `FixVignetteRadial`) and the lens warps of R9.
+//! The device kernels of a DNG's opcodes (`docs/38-dng-input.md` section 8.1, task DN-10): the value
+//! opcodes (lists 2 and 3, `GainMap` and `FixVignetteRadial` among them) and the lens warps of R9.
 //!
 //! The CPU references are [`crate::cpu::opcode::OpcodeStage`] and
 //! [`crate::cpu::resample::resample_lens`] over a geometry from
 //! [`LensGeometry::from_warp`](crate::cpu::lens::LensGeometry::from_warp). The kernels are checked
 //! against them in `tests/gpu_opcode.rs` (the stated bound is 2e-5 of white; the warp's displacement
 //! is formed in `f32` from the factors minus one, a few 1e-5 of a pixel from the `f64` one). The raw
-//! chain does not use them yet: a photo with opcode stages runs on the CPU (`RawPlan::has_opcode_stages`).
+//! chain runs them (`crate::chain`: the list-2 stage after R4, R6b after the demosaic, R9).
 
 use bytemuck::{Pod, Zeroable};
 
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::lens::LensGeometry;
-use crate::cpu::opcode::{GainMapOp, OpcodeStage, ValueOp};
+use crate::cpu::opcode::{OpcodeStage, ValueOp};
 use crate::cpu::tiling::Rect;
 use crate::cpu::warp::WarpKind;
 use crate::cpu::{Placement, RgbImage};
@@ -21,148 +21,274 @@ use crate::device::{GpuContext, GpuError};
 use crate::image::GpuImage;
 use crate::stream::PassList;
 
-/// The most gains a `GainMap` can hold on the device (`points_v * points_h * map_planes`).
-pub const MAX_MAP_GAINS: usize = 768;
+// ---------------------------------------------------------------------------------------------
+// The value opcodes
+// ---------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------
-// The gain field of R3
-// ---------------------------------------------------------------------------------------------
+/// Words of one opcode in the buffer the shader reads.
+const OP_WORDS: usize = 21;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GainU {
+struct StageU {
     zero: [u32; 4],
     dim: [u32; 4],
     org: [i32; 4],
+    frame: [u32; 4],
     space: [f32; 4],
-    vig: [f32; 4],
-    vig2: [f32; 4],
-    map: [u32; 4],
-    mapf: [f32; 4],
-    area: [[u32; 4]; 2],
-    flags: [u32; 4],
-    gains: [[f32; 4]; 192],
+    gp: [f32; 4],
+    ip: [f32; 4],
 }
 
-/// A stage of `GainMap` and `FixVignetteRadial` as the shader reads it.
-#[derive(Clone, Debug)]
-pub struct GainTable {
-    space: [usize; 2],
-    offset: [usize; 2],
-    map: Option<GainMapOp>,
-    vignette: Option<([f64; 5], [f64; 2])>,
+/// How the values are scaled around the opcodes: by the R4 gains of their colour
+/// ([`OpcodeStage::apply_mosaic`], [`OpcodeStage::apply_rgb`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StageGains {
+    /// A balanced mosaic: the gain of each photosite is the one of its colour in the frame's
+    /// pattern (`position[(y & 1) * 2 + (x & 1)]`, frame coordinates).
+    Mosaic([f32; 4]),
+    /// The demosaiced planes: one gain per plane.
+    Planes([f32; 3]),
+    /// No gain (the opcodes see the values as they are).
+    None,
 }
 
-impl GainTable {
-    /// The table of `stage`.
-    ///
-    /// # Errors
-    ///
-    /// [`GpuError::InvalidInput`] for a stage with any other opcode, more than one of either, or a
-    /// map of more than [`MAX_MAP_GAINS`] gains.
-    pub fn from_stage(stage: &OpcodeStage) -> Result<GainTable, GpuError> {
-        let mut map = None;
-        let mut vignette = None;
-        for op in stage.ops() {
-            match op {
-                ValueOp::GainMap(m) if map.is_none() => {
-                    if m.points_v * m.points_h * m.map_planes > MAX_MAP_GAINS
-                        || m.gains.len() < m.points_v * m.points_h * m.map_planes
-                    {
-                        return Err(GpuError::InvalidInput(format!(
-                            "opcode gain: a map of {} x {} x {} gains is not usable",
-                            m.points_v, m.points_h, m.map_planes
-                        )));
-                    }
-                    map = Some(m.clone());
-                }
-                ValueOp::FixVignetteRadial { k, centre } if vignette.is_none() => {
-                    vignette = Some((*k, *centre));
-                }
-                other => {
-                    return Err(GpuError::InvalidInput(format!(
-                        "opcode gain: the kernel takes one GainMap and one FixVignetteRadial, not {other:?}"
-                    )));
-                }
-            }
+impl StageGains {
+    /// The gains of a mosaic whose frame pattern is `cfa` at the frame's origin.
+    #[must_use]
+    pub fn mosaic(cfa: crate::cpu::Cfa, g0: [f32; 3]) -> StageGains {
+        let mut g = [1.0f32; 4];
+        for (i, v) in g.iter_mut().enumerate() {
+            let gain = g0[cfa.color_at(i & 1, i >> 1).plane()];
+            *v = if gain > 0.0 { gain } else { 1.0 };
         }
-        Ok(GainTable {
-            space: stage.space(),
-            offset: stage.offset(),
-            map,
-            vignette,
-        })
+        StageGains::Mosaic(g)
+    }
+
+    /// The gains of the three planes.
+    #[must_use]
+    pub fn planes(g0: [f32; 3]) -> StageGains {
+        StageGains::Planes(g0.map(|g| if g > 0.0 { g } else { 1.0 }))
     }
 }
 
-/// Records the multiplication of `src` by the gain field of `table`, in a new image of the same
-/// size and placement. The planes of `src` are the opcodes' planes (1 for a mosaic, 3 for colour).
+/// A stage of value opcodes as the shader reads it: the opcodes in order, and the image they act on.
+#[derive(Clone, Debug)]
+pub struct StageTable {
+    words: Vec<u32>,
+    ops: usize,
+    space: [usize; 2],
+    offset: [usize; 2],
+    delta_unit: f32,
+}
+
+fn bits(v: f32) -> u32 {
+    v.to_bits()
+}
+
+impl StageTable {
+    /// The table of `stage`: every opcode of the CPU's list, in order.
+    #[must_use]
+    pub fn from_stage(stage: &OpcodeStage) -> StageTable {
+        let mut words: Vec<u32> = Vec::new();
+        let mut headers: Vec<[u32; OP_WORDS]> = Vec::new();
+        let mut data: Vec<u32> = Vec::new();
+        let area_words = |a: &crate::cpu::opcode::OpArea| {
+            [
+                a.top,
+                a.left,
+                a.bottom,
+                a.right,
+                a.plane,
+                a.planes,
+                a.row_pitch.max(1),
+                a.col_pitch.max(1),
+            ]
+        };
+        for op in stage.ops() {
+            let mut h = [0u32; OP_WORDS];
+            let mut put_data = |vals: &mut dyn Iterator<Item = u32>, h: &mut [u32; OP_WORDS]| {
+                h[9] = data.len() as u32;
+                let before = data.len();
+                data.extend(vals);
+                h[10] = (data.len() - before) as u32;
+            };
+            match op {
+                ValueOp::DeltaPerRow(a, d)
+                | ValueOp::DeltaPerColumn(a, d)
+                | ValueOp::ScalePerRow(a, d)
+                | ValueOp::ScalePerColumn(a, d) => {
+                    h[0] = match op {
+                        ValueOp::DeltaPerRow(..) => 0,
+                        ValueOp::DeltaPerColumn(..) => 1,
+                        ValueOp::ScalePerRow(..) => 2,
+                        _ => 3,
+                    };
+                    h[1..9].copy_from_slice(&area_words(a));
+                    put_data(&mut d.iter().map(|v| bits(*v)), &mut h);
+                }
+                ValueOp::MapTable(a, t) => {
+                    h[0] = 4;
+                    h[1..9].copy_from_slice(&area_words(a));
+                    put_data(&mut t.iter().map(|v| u32::from(*v)), &mut h);
+                }
+                ValueOp::MapPolynomial(a, c) => {
+                    h[0] = 5;
+                    h[1..9].copy_from_slice(&area_words(a));
+                    put_data(&mut c.iter().map(|v| bits(*v as f32)), &mut h);
+                }
+                ValueOp::GainMap(m) => {
+                    h[0] = 6;
+                    h[1..9].copy_from_slice(&area_words(&m.area));
+                    put_data(&mut m.gains.iter().map(|v| bits(*v)), &mut h);
+                    h[11] = m.points_v as u32;
+                    h[12] = m.points_h as u32;
+                    h[13] = m.map_planes.max(1) as u32;
+                    h[14] = bits(m.spacing_v as f32);
+                    h[15] = bits(m.spacing_h as f32);
+                    h[16] = bits(m.origin_v as f32);
+                    h[17] = bits(m.origin_h as f32);
+                    // A map with a zero spacing is read as one point on that axis, as the CPU does.
+                    h[19] = if m.spacing_v > 0.0 {
+                        m.points_v as u32
+                    } else {
+                        1
+                    };
+                    h[20] = if m.spacing_h > 0.0 {
+                        m.points_h as u32
+                    } else {
+                        1
+                    };
+                }
+                ValueOp::FixVignetteRadial { k, centre } => {
+                    h[0] = 7;
+                    let (w, hh) = (stage.space()[0] as f64, stage.space()[1] as f64);
+                    let (cx, cy) = (centre[0] * w, centre[1] * hh);
+                    let far = |c: f64, n: f64| c.max(n - c);
+                    let md = far(cx, w).hypot(far(cy, hh));
+                    for (i, v) in k.iter().enumerate() {
+                        h[11 + i] = bits(*v as f32);
+                    }
+                    h[16] = bits(cx as f32);
+                    h[17] = bits(cy as f32);
+                    h[18] = bits((1.0 / (md * md)) as f32);
+                }
+            }
+            headers.push(h);
+        }
+        let header_words = headers.len() * OP_WORDS;
+        for mut h in headers {
+            if h[0] <= 6 {
+                h[9] += header_words as u32;
+            }
+            words.extend_from_slice(&h);
+        }
+        words.extend(data);
+        StageTable {
+            ops: stage.ops().len(),
+            words,
+            space: stage.space(),
+            offset: stage.offset(),
+            delta_unit: stage.delta_unit(),
+        }
+    }
+
+    /// Whether the table has no opcode.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ops == 0
+    }
+}
+
+/// Uploads the words of `table` (a storage buffer kept alive by `passes`).
+fn upload_words(
+    passes: &mut PassList<'_>,
+    table: &StageTable,
+) -> Result<std::sync::Arc<crate::pool::PooledBuffer>, GpuError> {
+    let ctx = passes.context();
+    let bytes: &[u8] = bytemuck::cast_slice(&table.words);
+    let buf = ctx.pool().acquire(
+        "opcode words",
+        (bytes.len() as u64).max(16),
+        crate::image::IMAGE_USAGE,
+    )?;
+    if !bytes.is_empty() {
+        crate::stream::upload_bytes(ctx, &buf, 0, bytes)?;
+    }
+    Ok(passes.keep(buf))
+}
+
+/// Records the opcodes of `table` on `src` (1 plane for a mosaic, 3 for colour), in a new image of
+/// the same size and placement. The image must lie in the frame of the list's image: the opcodes
+/// read each pixel's position from the image's placement.
 ///
 /// # Errors
 ///
-/// The pool's errors; shader errors.
-pub fn encode_gain(
+/// [`GpuError::InvalidInput`] for an image with other than 1 or 3 planes; the pool's errors; shader
+/// errors.
+pub fn encode_stage(
     passes: &mut PassList<'_>,
     src: &GpuImage,
-    table: &GainTable,
+    table: &StageTable,
+    gains: StageGains,
 ) -> Result<GpuImage, GpuError> {
+    if src.planes != 1 && src.planes != 3 {
+        return Err(GpuError::InvalidInput(format!(
+            "opcode stage: the source has {} planes, not 1 or 3",
+            src.planes
+        )));
+    }
     let ctx = passes.context();
     let dst = GpuImage::alloc(
         ctx,
-        "opcode gain",
+        "opcode stage",
         src.width,
         src.height,
         src.planes,
         src.place,
     )?;
-    let mut u = GainU::zeroed();
+    let words = upload_words(passes, table)?;
+    let mut u = StageU::zeroed();
     u.dim = [
         src.width as u32,
         src.height as u32,
         src.stride as u32,
         src.plane_len() as u32,
     ];
+    let (wrap, gp) = match gains {
+        StageGains::None => (0, [1.0; 4]),
+        StageGains::Mosaic(g) => (1, g),
+        StageGains::Planes(g) => (2, [g[0], g[1], g[2], 1.0]),
+    };
     u.org = [
         (src.place.x0 + table.offset[0]) as i32,
         (src.place.y0 + table.offset[1]) as i32,
         src.planes as i32,
+        wrap,
+    ];
+    u.frame = [
+        src.place.x0 as u32,
+        src.place.y0 as u32,
+        table.ops as u32,
         0,
     ];
-    u.space = [table.space[0] as f32, table.space[1] as f32, 0.0, 0.0];
-    if let Some((k, centre)) = &table.vignette {
-        let (w, h) = (table.space[0] as f64, table.space[1] as f64);
-        let (cx, cy) = (centre[0] * w, centre[1] * h);
-        let far = |c: f64, n: f64| c.max(n - c);
-        let md = far(cx, w).hypot(far(cy, h));
-        u.vig = [k[0] as f32, k[1] as f32, k[2] as f32, k[3] as f32];
-        u.vig2 = [k[4] as f32, cx as f32, cy as f32, (1.0 / (md * md)) as f32];
-        u.flags[0] = 1;
-    }
-    if let Some(m) = &table.map {
-        u.map = [m.points_v as u32, m.points_h as u32, m.map_planes as u32, 1];
-        u.mapf = [
-            m.spacing_v as f32,
-            m.spacing_h as f32,
-            m.origin_v as f32,
-            m.origin_h as f32,
-        ];
-        let a = &m.area;
-        u.area = [
-            [a.top, a.left, a.bottom, a.right],
-            [a.plane, a.planes, a.row_pitch.max(1), a.col_pitch.max(1)],
-        ];
-        for (i, g) in m.gains.iter().take(MAX_MAP_GAINS).enumerate() {
-            u.gains[i / 4][i % 4] = *g;
-        }
-    }
-    let ub = passes.uniform("opcode gain uniform", &u)?;
+    u.space = [
+        table.space[0] as f32,
+        table.space[1] as f32,
+        table.delta_unit,
+        0.0,
+    ];
+    u.gp = gp;
+    u.ip = gp.map(|g| 1.0 / g);
+    let ub = passes.uniform("opcode stage uniform", &u)?;
     passes.dispatch(
-        KernelId::OpcodeGain,
-        "opcode gain",
+        KernelId::OpcodeStage,
+        "opcode stage",
         &[
             (0, ub.binding()),
             (1, src.buf.binding()),
             (2, dst.buf.binding()),
+            (3, words.binding()),
         ],
         (
             (src.width as u32).div_ceil(GROUP),
@@ -173,18 +299,23 @@ pub fn encode_gain(
     Ok(dst)
 }
 
-/// The gain field on the host: uploads a planar image (`planes` of `width * height`, placed at
-/// `place`), multiplies it and reads it back. The counterpart of
-/// [`OpcodeStage::apply_rgb`] (3 planes, gains 1) and [`OpcodeStage::apply_mosaic`] (1 plane).
+/// The opcodes on the host: uploads a planar image (`planes` of `width * height`, placed at
+/// `place`), runs them and reads it back. The counterpart of [`OpcodeStage::apply_rgb`] (3 planes)
+/// and [`OpcodeStage::apply_mosaic`] (1 plane); `gains` as for the CPU's `g0`.
 ///
 /// # Errors
 ///
-/// As [`GainTable::from_stage`] and [`encode_gain`], plus the readback's.
-pub fn gain(ctx: &GpuContext, src: &RgbImage, stage: &OpcodeStage) -> Result<RgbImage, GpuError> {
-    let table = GainTable::from_stage(stage)?;
-    let input = GpuImage::upload_rgb(ctx, "opcode gain source", src)?;
-    let mut passes = PassList::new(ctx, "opcode gain");
-    let img = encode_gain(&mut passes, &input, &table)?;
+/// As [`encode_stage`], plus the readback's.
+pub fn stage(
+    ctx: &GpuContext,
+    src: &RgbImage,
+    stage: &OpcodeStage,
+    gains: StageGains,
+) -> Result<RgbImage, GpuError> {
+    let table = StageTable::from_stage(stage);
+    let input = GpuImage::upload_rgb(ctx, "opcode stage source", src)?;
+    let mut passes = PassList::new(ctx, "opcode stage");
+    let img = encode_stage(&mut passes, &input, &table, gains)?;
     let read = img.encode_read(&mut passes)?;
     let done = passes.submit()?.finish()?;
     let data = img.take(&done, read)?;
@@ -196,14 +327,14 @@ pub fn gain(ctx: &GpuContext, src: &RgbImage, stage: &OpcodeStage) -> Result<Rgb
     })
 }
 
-/// The WGSL of the gain kernel.
-pub(super) fn gain_body() -> String {
+/// The WGSL of the opcode stage kernel.
+pub(super) fn stage_body() -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
-    s.push_str(include_str!("../shaders/opcode_gain.wgsl"));
+    s.push_str(include_str!("../shaders/opcode_stage.wgsl"));
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\
-         fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{ gain_main(gid); }}\n"
+         fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{ stage_main(gid); }}\n"
     ));
     s
 }
@@ -469,27 +600,23 @@ mod tests {
     use crate::kernels::prep::tests::uniform_layout;
 
     #[test]
-    fn the_gain_uniform_block_has_the_layout_of_its_rust_struct() {
-        let (fields, span) = uniform_layout(KernelId::OpcodeGain, "pu");
+    fn the_stage_uniform_block_has_the_layout_of_its_rust_struct() {
+        let (fields, span) = uniform_layout(KernelId::OpcodeStage, "pu");
         let want = [
-            ("zero", offset_of!(GainU, zero)),
-            ("dim", offset_of!(GainU, dim)),
-            ("org", offset_of!(GainU, org)),
-            ("space", offset_of!(GainU, space)),
-            ("vig", offset_of!(GainU, vig)),
-            ("vig2", offset_of!(GainU, vig2)),
-            ("map", offset_of!(GainU, map)),
-            ("mapf", offset_of!(GainU, mapf)),
-            ("area", offset_of!(GainU, area)),
-            ("flags", offset_of!(GainU, flags)),
-            ("gains", offset_of!(GainU, gains)),
+            ("zero", offset_of!(StageU, zero)),
+            ("dim", offset_of!(StageU, dim)),
+            ("org", offset_of!(StageU, org)),
+            ("frame", offset_of!(StageU, frame)),
+            ("space", offset_of!(StageU, space)),
+            ("gp", offset_of!(StageU, gp)),
+            ("ip", offset_of!(StageU, ip)),
         ];
         assert_eq!(fields.len(), want.len());
         for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
             assert_eq!(name, want_name);
             assert_eq!(*offset as usize, want_offset, "offset of {name}");
         }
-        assert_eq!(span as usize, size_of::<GainU>());
+        assert_eq!(span as usize, size_of::<StageU>());
     }
 
     #[test]
