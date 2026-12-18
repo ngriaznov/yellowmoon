@@ -142,6 +142,38 @@ impl PhaseLevels {
         }
     }
 
+    /// The levels of the mosaic after each `m` by `m` block is averaged into one photosite: the
+    /// black level of a binned photosite is the mean of the black levels of its block (the mean of
+    /// the samples then has exactly that black level). The repeat is `m` times smaller on each
+    /// side; the white levels are per plane and unchanged. Levels whose repeat `m` does not divide
+    /// are returned as they are.
+    pub fn binned(&self, m: u8) -> Self {
+        let m = u32::from(m);
+        let (rows, cols) = (u32::from(self.rows), u32::from(self.cols));
+        if m < 2 || rows % m != 0 || cols % m != 0 || self.planes != 1 {
+            return self.clone();
+        }
+        let (nr, nc) = (rows / m, cols / m);
+        let mut black = Vec::with_capacity((nr * nc) as usize);
+        for cy in 0..nr {
+            for cx in 0..nc {
+                let mut sum = 0.0f64;
+                for dy in 0..m {
+                    for dx in 0..m {
+                        sum += f64::from(self.black_at(cx * m + dx, cy * m + dy, 0));
+                    }
+                }
+                black.push((sum / f64::from(m * m)) as f32);
+            }
+        }
+        Self {
+            rows: nr as u16,
+            cols: nc as u16,
+            black,
+            ..self.clone()
+        }
+    }
+
     /// True when every pixel has the same black level in every plane.
     pub fn black_is_uniform(&self) -> bool {
         self.black.windows(2).all(|w| w[0] == w[1])

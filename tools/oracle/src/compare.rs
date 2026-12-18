@@ -245,9 +245,11 @@ pub fn sidecar(file: &Path, image: &RawImage, bytes: &[u8]) -> Value {
         "make": meta.make,
         "model": meta.model,
         "decode": meta.decode.id(),
-        "layout": match image.layout {
+        "layout": match &image.layout {
             Layout::Bayer { pattern, .. } => json!({ "kind": "bayer", "cfa": pattern.name() }),
             Layout::Ycbcr { subsampling } => json!({ "kind": "ycbcr", "subsampling": subsampling.name() }),
+            Layout::Cfa { cfa, .. } => json!({ "kind": "cfa", "repeat": [cfa.rows, cfa.cols] }),
+            Layout::Linear { planes, .. } => json!({ "kind": "linear", "planes": planes }),
         },
         "width": image.pixel_width(),
         "height": image.pixel_height(),
@@ -723,6 +725,7 @@ pub fn compare_file(
         decode_with(
             path,
             &DecodeOptions {
+                block_cfa: Default::default(),
                 ycbcr: YcbcrOptions {
                     chroma: ChromaUpsampling::Replicate,
                     undo_white_balance: false,

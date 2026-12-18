@@ -114,7 +114,7 @@ fn in_frame_of(arw: &RawImage, dng: &RawImage) -> RawImage {
     }
     let mut out = arw.clone();
     out.data = Plane::from_vec(w, h, data).expect("a plane");
-    out.layout = dng.layout;
+    out.layout = dng.layout.clone();
     out.meta.width = dng.meta.width;
     out.meta.height = dng.meta.height;
     out.meta.active_area = dng.meta.active_area;

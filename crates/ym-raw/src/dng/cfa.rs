@@ -293,6 +293,147 @@ impl CfaLayout {
         }
         CfaPattern::from_tiff_codes(colors.map(CfaColor::tiff_code))
     }
+
+    /// How a 2 by 2 three-plane mosaic with one plane twice reads as a Bayer mosaic
+    /// (`docs/38` section 6.2). `None` for every other layout.
+    ///
+    /// The doubled plane takes the green role; of the other two planes the lower index takes the red
+    /// role and the higher the blue role. For a mosaic of red, green (twice) and blue the roles are
+    /// the colours themselves and [`BayerRoles::relabelled`] is false; for RYYB, CMMY-like and other
+    /// plane colours the pattern is the same shape with the file's planes in the roles, and
+    /// [`BayerRoles::planes`] says which plane of the file is in each role, so that the colour
+    /// matrices (one column per plane) can be put in the same order.
+    pub fn bayer_roles(&self) -> Option<BayerRoles> {
+        if self.rows != 2 || self.cols != 2 || self.stagger.is_staggered() || self.planes != 3 {
+            return None;
+        }
+        let mut count = [0u8; 3];
+        for plane in &self.plane_of {
+            count[usize::from(*plane)] += 1;
+        }
+        let green = count.iter().position(|c| *c == 2)?;
+        let mut others = (0..3).filter(|p| *p != green);
+        let (red, blue) = (others.next()?, others.next()?);
+        let relabelled = self.bayer_2x2().is_none();
+        let (red, green, blue) = if relabelled {
+            (red, green, blue)
+        } else {
+            // The colours are the roles: find them (a file may list its planes in any order).
+            let plane_of_color = |c: PlaneColor| self.plane_colors.iter().position(|p| *p == c);
+            (
+                plane_of_color(PlaneColor::Red)?,
+                plane_of_color(PlaneColor::Green)?,
+                plane_of_color(PlaneColor::Blue)?,
+            )
+        };
+        let role = |plane: u8| {
+            let plane = usize::from(plane);
+            if plane == red {
+                CfaColor::Red
+            } else if plane == blue {
+                CfaColor::Blue
+            } else {
+                CfaColor::Green
+            }
+        };
+        let mut colors = [CfaColor::Red; 4];
+        for (slot, plane) in colors.iter_mut().zip(&self.plane_of) {
+            *slot = role(*plane);
+        }
+        Some(BayerRoles {
+            pattern: CfaPattern(colors),
+            planes: [red as u8, green as u8, blue as u8],
+            relabelled,
+        })
+    }
+
+    /// The edge `m` (2 or more) of the same-colour blocks of a block mosaic (Quad Bayer `m = 2`,
+    /// Nona `m = 3`, Hexadeca `m = 4`): the largest `m` that divides both sides of the repeat such
+    /// that every `m` by `m` block holds one plane. `None` for a layout that is not a block mosaic,
+    /// for a monochrome mosaic and for a staggered one. Detected from the pattern, never from the
+    /// make.
+    pub fn block_factor(&self) -> Option<u8> {
+        if self.planes < 2 || self.stagger.is_staggered() {
+            return None;
+        }
+        let (rows, cols) = (usize::from(self.rows), usize::from(self.cols));
+        let at = |x: usize, y: usize| self.plane_of[y * cols + x];
+        (2..=rows.min(cols)).rev().find_map(|m| {
+            if rows % m != 0 || cols % m != 0 {
+                return None;
+            }
+            let uniform =
+                (0..rows).all(|y| (0..cols).all(|x| at(x, y) == at(x - x % m, y - y % m)));
+            uniform.then_some(m as u8)
+        })
+    }
+
+    /// The same mosaic with the smallest repeat that reproduces it: a plain RGGB written as a 4 by 4
+    /// repeat becomes 2 by 2. The phase of every pixel is unchanged (the shorter repeat divides the
+    /// longer one), so levels and tiles are unaffected.
+    pub fn reduced(&self) -> Self {
+        let (rows, cols) = (usize::from(self.rows), usize::from(self.cols));
+        let at = |x: usize, y: usize| self.plane_of[y * cols + x];
+        let period_rows = (1..=rows)
+            .filter(|r| rows % r == 0)
+            .find(|r| (0..rows).all(|y| (0..cols).all(|x| at(x, y) == at(x, y % r))))
+            .unwrap_or(rows);
+        let period_cols = (1..=cols)
+            .filter(|c| cols % c == 0)
+            .find(|c| (0..rows).all(|y| (0..cols).all(|x| at(x, y) == at(x % c, y))))
+            .unwrap_or(cols);
+        if period_rows == rows && period_cols == cols {
+            return self.clone();
+        }
+        let mut plane_of = Vec::with_capacity(period_rows * period_cols);
+        for y in 0..period_rows {
+            for x in 0..period_cols {
+                plane_of.push(at(x, y));
+            }
+        }
+        Self {
+            rows: period_rows as u8,
+            cols: period_cols as u8,
+            plane_of,
+            ..self.clone()
+        }
+    }
+
+    /// The mosaic after each `m` by `m` block is averaged into one photosite: the repeat is `m`
+    /// times smaller on each side and the plane of a photosite is the plane of its block. `m` must
+    /// divide both sides of the repeat (`m` of [`CfaLayout::block_factor`]); otherwise the layout is
+    /// returned unchanged.
+    pub fn binned(&self, m: u8) -> Self {
+        let (rows, cols) = (usize::from(self.rows), usize::from(self.cols));
+        let m = usize::from(m);
+        if m < 2 || rows % m != 0 || cols % m != 0 {
+            return self.clone();
+        }
+        let (nr, nc) = (rows / m, cols / m);
+        let mut plane_of = Vec::with_capacity(nr * nc);
+        for y in 0..nr {
+            for x in 0..nc {
+                plane_of.push(self.plane_of[y * m * cols + x * m]);
+            }
+        }
+        Self {
+            rows: nr as u8,
+            cols: nc as u8,
+            plane_of,
+            ..self.clone()
+        }
+    }
+}
+
+/// A 2 by 2 three-plane mosaic read as a Bayer mosaic ([`CfaLayout::bayer_roles`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BayerRoles {
+    /// The mosaic with a role (red, green or blue) at each of the four positions.
+    pub pattern: CfaPattern,
+    /// The plane of the file in the red, green and blue role.
+    pub planes: [u8; 3],
+    /// True when the planes are not red, green (twice) and blue: RYYB and the like.
+    pub relabelled: bool,
 }
 
 #[cfg(test)]

@@ -60,9 +60,9 @@ use super::color::{
 use super::geometry::Geometry;
 use super::raw::{
     CaptureMethod, DEVICE_RANGE, FRONT_RANGE, FrameData, FullChain, GpuRoute, RawParams,
-    RawParamsKey, RawPlan, SigmaPlane, diffraction_params, has_vignetting_profile,
-    noise_model_is_usable, reduced_bayer, reduced_params, reduced_rgb, sigma_plane,
-    usable_noise_model,
+    RawParamsKey, RawPlan, SigmaPlane, beyond_group, diffraction_params, has_vignetting_profile,
+    noise_model_is_usable, reduced_bayer, reduced_params, reduced_rgb, require_known_layout,
+    sigma_plane, usable_noise_model,
 };
 use super::viewport::{MaskStyle, MaskView};
 use super::{FrameZoom, NeuralStatus, RenderError, RenderPath, RenderStats};
@@ -1806,7 +1806,7 @@ impl Renderer {
             return Ok(RawPrefetch::Skipped);
         }
         let frame = job.frame()?;
-        if frame.reduced {
+        if frame.reduced || frame.beyond.is_some() {
             return Ok(RawPrefetch::Skipped);
         }
         let route = job.device_route(gpu);
@@ -3008,6 +3008,7 @@ impl<'a> Job<'a> {
 
     /// The noise sigma plane (mosaic photos).
     pub fn sigma(&mut self) -> Result<Arc<SigmaPlane>, RenderError> {
+        require_known_layout(&*self.frame()?)?;
         let params = self.params()?;
         let key = params.sigma_key();
         if let Some((k, s, _)) = &lock(&self.g.state).sigma
@@ -3061,7 +3062,13 @@ impl<'a> Job<'a> {
         }
         let frame = self.frame()?;
         let plan = self.plan()?;
-        let made = if frame.reduced {
+        let made = if frame.beyond.is_some() {
+            // Another repeat: R1 runs, the demosaic is not there yet (`DN-09`).
+            let t = Instant::now();
+            let img = beyond_group(&frame)?;
+            self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
+            Backing::Cpu(Arc::new(img))
+        } else if frame.reduced {
             let t = Instant::now();
             let img = reduced_rgb(&frame, &plan, &params, k, self.cancel)?;
             self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
@@ -3353,6 +3360,7 @@ impl<'a> Job<'a> {
             return Ok(Arc::clone(f));
         }
         let frame = self.frame()?;
+        require_known_layout(&frame)?;
         let plan = self.plan()?;
         let sigma = self.sigma()?;
         let t = Instant::now();

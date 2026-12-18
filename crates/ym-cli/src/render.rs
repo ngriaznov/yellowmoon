@@ -588,6 +588,11 @@ fn run_checked(args: &RenderArgs, console: &mut Console) -> Result<u8, Failure> 
         auto: Some(choice),
         auto_instructions,
         grade_program: None,
+        block_cfa: if args.cfa_full {
+            ym_raw::layout::BlockCfa::Full
+        } else {
+            ym_raw::layout::BlockCfa::Bin
+        },
     })?;
     let core = &rt.core;
     for notice in rt.auto_notices() {

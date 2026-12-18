@@ -304,6 +304,7 @@ fn lossless_ms_decodes_to_exactly_what_the_planes_say() {
             let raw = decode_bytes(
                 &file,
                 &DecodeOptions {
+                    block_cfa: Default::default(),
                     ycbcr: YcbcrOptions {
                         chroma: mode,
                         undo_white_balance: false,

@@ -103,6 +103,7 @@ fn libraw_levels(meta: &Value, key: &str) -> Option<[f32; 4]> {
 /// Decodes `path` with the options LibRaw's behaviour needs and compares everything.
 fn assert_matches_libraw(path: &Path, scratch: &Path) {
     let options = DecodeOptions {
+        block_cfa: Default::default(),
         ycbcr: YcbcrOptions {
             chroma: ChromaUpsampling::Replicate,
             undo_white_balance: false,
