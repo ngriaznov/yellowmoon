@@ -725,3 +725,92 @@ fn an_unknown_aspect_is_a_usage_error() {
         .code(2)
         .stderr(predicate::str::contains("3:7 is not an aspect"));
 }
+
+/// A manual lens records an aperture and a focal length of 0/10: `ym info` leaves both out of the
+/// Exposure row and gives `null` in JSON, never "f/0" or "0 mm" (`docs/38` section 5.8).
+#[test]
+fn a_zero_aperture_and_focal_length_are_absent_not_zero() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write(
+        dir.path(),
+        "DSC00002.ARW",
+        &ArwBuilder::new("ILCE-7RM4", 128, 96)
+            .f_number(0, 10)
+            .focal_length(0, 10),
+        128,
+        96,
+    );
+    let assert = ym().arg("info").arg(&path).assert().success();
+    let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    assert!(!out.contains("f/0"), "{out}");
+    assert!(!out.contains("0 mm"), "{out}");
+    assert!(out.contains("1/250 s  ISO 400  -0.7 EV"), "{out}");
+    let assert = ym().arg("info").arg("--json").arg(&path).assert().success();
+    let v = &json_lines(&assert.get_output().stdout)[0];
+    assert_eq!(v["exposure"]["aperture"], Value::Null);
+    assert_eq!(v["exposure"]["focal_length_mm"], Value::Null);
+    assert_eq!(v["exposure"]["iso"], 400);
+}
+
+fn write_dng(dir: &Path, name: &str, builder: &ym_raw::testgen::DngBuilder) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, builder.build()).expect("write a synthetic DNG");
+    path
+}
+
+/// `ym info` says how a DNG's colour is made (`docs/38` section 11): the route in a row and in the
+/// JSON, and for the matrix route a profile row that does not claim a stand-in.
+#[test]
+fn a_dng_says_which_route_its_colour_takes() {
+    use ym_raw::testgen::{DngBuilder, DngCfa};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut other = DngBuilder::cfa(64, 48, DngCfa::bayer("RGGB"));
+    other.make = "Acme".into();
+    other.model = "X1".into();
+    let cases = [
+        ("other.dng", other, "Matrix", "matrix"),
+        (
+            "own.dng",
+            DngBuilder::linear(32, 24, 3).sony("ILCE-7M4").own_export(),
+            "Own export",
+            "own_export",
+        ),
+    ];
+    for (name, builder, text, id) in cases {
+        let path = write_dng(dir.path(), name, &builder);
+        let assert = ym().arg("info").arg(&path).assert().success();
+        let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+        assert!(
+            out.lines()
+                .any(|l| l.trim_start().starts_with("Route") && l.ends_with(text)),
+            "{out}"
+        );
+        assert!(out.contains("Matrices in the file"), "{out}");
+        assert!(!out.contains("stand-in"), "{out}");
+        let assert = ym().args(["info", "--json"]).arg(&path).assert().success();
+        let v = &json_lines(&assert.get_output().stdout)[0];
+        assert_eq!(v["status"], "ok", "{name}");
+        assert_eq!(v["route"], id, "{name}");
+        assert_eq!(v["camera"]["stand_in"], false, "{name}");
+    }
+    // A Sony body's DNG with its mosaic takes the Sony route.
+    let sony = write_dng(
+        dir.path(),
+        "sony.dng",
+        &DngBuilder::cfa(64, 48, DngCfa::bayer("RGGB")).sony("ILCE-7RM4"),
+    );
+    let assert = ym().args(["info", "--json"]).arg(&sony).assert().success();
+    let v = &json_lines(&assert.get_output().stdout)[0];
+    assert!(
+        v["route"].as_str().is_some_and(|r| r.starts_with("sony_")),
+        "{v}"
+    );
+    // An ARW has no route.
+    let arw = a7r4(dir.path());
+    let assert = ym().args(["info", "--json"]).arg(&arw).assert().success();
+    assert!(
+        json_lines(&assert.get_output().stdout)[0]
+            .get("route")
+            .is_none()
+    );
+}

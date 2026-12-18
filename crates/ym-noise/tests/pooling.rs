@@ -75,6 +75,7 @@ fn class_prior_iso800() -> NoisePrior {
         model: Some("ILCE-7RM4".into()),
         iso: Some(800),
         class: None,
+        ..CameraContext::default()
     });
     assert!(matches!(prior.source, PriorSource::Class(_)));
     prior

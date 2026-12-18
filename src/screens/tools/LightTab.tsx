@@ -2,7 +2,7 @@ import { memo, useEffect } from "react";
 import { AutoToggle, Card, formats, Histogram, ResetLink, Slider } from "../../components";
 import type { NodeId, PhotoSummary, SettingsPatch } from "../../api/types";
 import { useAppState } from "../../state/context";
-import { shutterLabel } from "../../state/photo";
+import { exposureParts } from "../../state/photo";
 import { foldPatches, inputPatch, MAIN_ID, mainGradePatch, patchOf, resolvedCorrector } from "../../state/settingsGraph";
 import type { AppStore } from "../../state/store";
 import { ContrastSlider, ExposureSlider, PercentSlider } from "./controls";
@@ -31,7 +31,7 @@ export const LightHistogram = memo(function LightHistogram({ store, photo, at }:
     <Histogram
       data={histogram ?? EMPTY_HISTOGRAM}
       left={readout ?? undefined}
-      right={`ISO ${photo.iso} · ${shutterLabel(photo.shutter_s)} · f/${Math.round(photo.aperture_f * 10) / 10}`}
+      right={exposureParts(photo).join(" · ") || undefined}
     />
   );
 });

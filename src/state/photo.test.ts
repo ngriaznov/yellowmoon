@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PhotoStatus, PhotoSummary, SessionState } from "../api/types";
-import { bytesToUrl, cameraLine, captureDate, developFraction, folderSubline, mergeSession, photoName, shutterLabel, withoutPhotos, withRestoredPhotos } from "./photo";
+import { bytesToUrl, cameraLine, captureDate, developFraction, exposureParts, folderSubline, mergeSession, photoName, shutterLabel, withoutPhotos, withRestoredPhotos } from "./photo";
 
 const photo = (over: Partial<PhotoSummary> = {}): PhotoSummary => ({
   id: 4,
@@ -40,6 +40,15 @@ describe("photo helpers", () => {
     expect(cameraLine(photo({ aperture_f: 4 }))).toContain("f/4");
     // The Export screen's caption has no camera body, as in its mockup.
     expect(cameraLine(photo(), { body: false })).toBe("DSC04204 · ISO 400 · 1/125 · f/2.8");
+  });
+
+  it("leaves out exposure data the file did not state (a manual lens records an aperture of 0)", () => {
+    expect(cameraLine(photo({ aperture_f: 0 }))).toBe("Sony A1 · DSC04204 · ISO 400 · 1/125");
+    expect(cameraLine(photo({ aperture_f: 0, shutter_s: 0, iso: 0 }))).toBe("Sony A1 · DSC04204");
+    expect(cameraLine(photo({ iso: 0, shutter_s: 0 }), { body: false })).toBe("DSC04204 · f/2.8");
+    expect(cameraLine(photo({ aperture_f: Number.NaN }))).not.toContain("f/");
+    expect(exposureParts(photo({ aperture_f: 0 }))).toEqual(["ISO 400", "1/125"]);
+    expect(exposureParts(photo({ aperture_f: 0, shutter_s: 0, iso: 0 }))).toEqual([]);
   });
 
   it("reads the capture date and builds the folder sub-line", () => {
