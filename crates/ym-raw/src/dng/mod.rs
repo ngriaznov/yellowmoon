@@ -42,6 +42,7 @@ pub mod container;
 mod jpeg;
 mod jxl;
 pub mod levels;
+pub mod opcodes;
 pub mod probe;
 pub mod read;
 mod refusal;

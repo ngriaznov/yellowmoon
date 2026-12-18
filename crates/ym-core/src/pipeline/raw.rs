@@ -46,11 +46,13 @@ use ym_gpu::cpu::frame_denoise::{DEFAULT_DENOISE, DenoiseMethod, FrameDenoise};
 use ym_gpu::cpu::highlights::{self, OffsetAccumulator};
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches, LensTags};
 use ym_gpu::cpu::normalize::{self, Levels};
+use ym_gpu::cpu::opcode::OpcodeStage;
 use ym_gpu::cpu::sharpen::diffraction::{
     DiffractionParams, DiffractionPlan, F_NUMBER_MAX, F_NUMBER_MIN, SPEC_LUMA,
 };
 use ym_gpu::cpu::sharpen::{self, CaptureSharpen, SharpenParams};
 use ym_gpu::cpu::vignette::VignetteProfile;
+use ym_gpu::cpu::warp::WarpModel;
 use ym_gpu::cpu::{
     Cfa, CfaColor as GpuColor, LUMA, Mosaic, NoiseDn, NoiseSigma, Placement, Rect, RgbImage,
 };
@@ -66,6 +68,7 @@ use ym_raw::decode::RawImage;
 use ym_raw::layout::{CfaColor, Layout};
 
 use super::RenderError;
+use super::opcode_source::OpcodeSource;
 use crate::auto::{ImageArea, image_area};
 
 /// Rows of a half-resolution band of the sigma map (one band is 2 x this many mosaic rows).
@@ -487,6 +490,45 @@ pub struct RawPlan {
     pub switches: LensSwitches,
     /// Plain-words notes about lens tables that could not be used.
     pub notes: Vec<String>,
+    /// The lens warp of a DNG's opcodes with the kinds it carries and the switches it was built
+    /// with, for the frames binned by `k` ([`RawPlan::lens_at`]); `None` for the Sony tables.
+    pub warp: Option<WarpSource>,
+    /// A mandatory opcode of the file is not applied (the lens card's sentence).
+    pub opcodes_not_applied: bool,
+}
+
+/// The warp of a DNG's opcodes as the plan keeps it (`docs/38` section 8.3).
+#[derive(Debug, Clone)]
+pub struct WarpSource {
+    /// The warp.
+    pub model: WarpModel,
+    /// Its green plane is the distortion (the file has no Sony distortion table in use).
+    pub distortion: bool,
+    /// Its colour planes' difference is the lateral CA.
+    pub chromatic_aberration: bool,
+}
+
+/// The geometry of a `w x h` frame: the warp of the file's opcodes where it carries a kind, the Sony
+/// tables for the rest.
+fn geometry_for(
+    w: usize,
+    h: usize,
+    tags: &LensTags,
+    warp: Option<&WarpSource>,
+    switches: LensSwitches,
+) -> Result<LensGeometry, ym_gpu::cpu::CpuError> {
+    match warp {
+        Some(s) => LensGeometry::from_warp(
+            w,
+            h,
+            s.model.clone(),
+            s.distortion,
+            s.chromatic_aberration,
+            tags,
+            switches,
+        ),
+        None => LensGeometry::new(w, h, tags, switches),
+    }
 }
 
 fn table(t: &Option<ym_raw::metadata::LensTable>) -> Option<&[i16]> {
@@ -501,6 +543,15 @@ fn table(t: &Option<ym_raw::metadata::LensTable>) -> Option<&[i16]> {
 pub fn has_vignetting_profile(raw: &RawImage, lens_corrections: bool) -> bool {
     if !lens_corrections || raw.is_reduced() {
         return false;
+    }
+    // A DNG's own vignetting opcodes (`GainMap`, `FixVignetteRadial`) are R3 as well.
+    if raw
+        .meta
+        .dng
+        .as_ref()
+        .is_some_and(|d| d.opcodes.lens_kinds().vignetting)
+    {
+        return true;
     }
     let lens = raw.lens.as_ref().or(raw.meta.lens_corrections.as_ref());
     lens.and_then(|l| LensTags::from_stored(table(&l.vignetting), None, None).ok())
@@ -671,14 +722,55 @@ impl RawPlan {
         };
         // R3 only when the render asks for it: the Before view leaves the correction out
         // (`RawParams::vignetting`), and then a table that cannot be used is no reason to refuse.
+        // The opcodes of a DNG are one source of the lens corrections (`docs/38` section 8.3): a
+        // kind they carry comes from them, a kind they do not carry from the Sony tables.
+        let source = OpcodeSource::of(raw, area, !frame.reduced).unwrap_or_default();
+        let mut sony = tags.clone();
+        if source.kinds.vignetting && switches.lens_corrections {
+            sony.vignetting.clear();
+        }
+        if source.warp.is_some() && source.kinds.distortion && switches.lens_corrections {
+            sony.distortion.clear();
+        }
+        if source.warp.is_some()
+            && source.kinds.chromatic_aberration
+            && switches.chromatic_aberration
+        {
+            sony.ca.clear();
+        }
         let vignette = if params.vignetting {
-            VignetteProfile::from_tags(&tags, switches).map_err(|e| {
+            let table = VignetteProfile::from_tags(&sony, switches).map_err(|e| {
                 RenderError::Image(format!("The vignetting table is unusable: {e}."))
-            })?
+            })?;
+            // The Before view and `decode.lens_corrections = false` leave out the vignetting
+            // opcodes; the rest of the value opcodes are the file's levels and stay.
+            let keep = |s: Option<OpcodeStage>| {
+                if switches.lens_corrections {
+                    s
+                } else {
+                    s.and_then(|s| s.without_vignetting())
+                }
+            };
+            match VignetteProfile::from_opcodes(
+                keep(source.list2.clone()),
+                keep(source.list3.clone()),
+            ) {
+                Some(ops) => Some(match table {
+                    Some(t) => t.with_opcodes_of(&ops),
+                    None => ops,
+                }),
+                None => table,
+            }
         } else {
-            None
+            let keep = |s: Option<OpcodeStage>| s.and_then(|s| s.without_vignetting());
+            VignetteProfile::from_opcodes(keep(source.list2.clone()), keep(source.list3.clone()))
         };
-        let geometry = LensGeometry::new(w, h, &tags, switches)
+        let warp = source.warp.clone().map(|model| WarpSource {
+            model,
+            distortion: source.kinds.distortion,
+            chromatic_aberration: source.kinds.chromatic_aberration,
+        });
+        let geometry = geometry_for(w, h, &tags, warp.as_ref(), switches)
             .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
         let (lens, out_w, out_h) = if geometry.is_identity() {
             (None, w, h)
@@ -708,7 +800,21 @@ impl RawPlan {
             tags,
             switches,
             notes,
+            warp,
+            opcodes_not_applied: source.not_applied,
         })
+    }
+
+    /// Whether the plan has a stage the GPU front cannot run: value opcodes of a DNG, or a lens
+    /// warp (`docs/38` section 8.1; the CPU runs them, the kernels of `ym_gpu::kernels::opcode`
+    /// are checked against the same CPU code).
+    #[must_use]
+    pub fn has_opcode_stages(&self) -> bool {
+        self.warp.is_some()
+            || self
+                .vignette
+                .as_ref()
+                .is_some_and(VignetteProfile::has_opcodes)
     }
 
     /// The same plan without R3: what [`RawPlan::new`] makes for parameters with
@@ -749,7 +855,11 @@ impl RawPlan {
             return Ok(Some(full.clone()));
         }
         let (w, h) = (self.width / k, self.height / k);
-        let geometry = LensGeometry::new(w, h, &self.tags, self.switches)
+        let warp = self.warp.as_ref().map(|s| WarpSource {
+            model: s.model.binned(k),
+            ..s.clone()
+        });
+        let geometry = geometry_for(w, h, &self.tags, warp.as_ref(), self.switches)
             .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
         let c = full.crop();
         let kk = k as f64;
@@ -1185,6 +1295,11 @@ pub fn reduced_bayer(
     )
     .map_err(RenderError::from_cpu)?;
     cancelled(cancel)?;
+    // The value opcodes of a DNG's `OpcodeList2` run on the full-resolution mosaic, as in the full
+    // render (the opcodes of `OpcodeList3`, R6b, are left out of this approximation).
+    if let Some(stage) = plan.vignette.as_ref().and_then(VignetteProfile::opcodes) {
+        stage.apply_mosaic(&mut m);
+    }
     ym_gpu::cpu::gains::apply_gains(&mut m, params.g0);
     if params.highlight_recovery && plan.has_clipped {
         reconstruct_banded(&mut m, &mask).map_err(RenderError::from_cpu)?;
@@ -1249,7 +1364,8 @@ pub fn reduced_params(
     params: &RawParams,
     k: usize,
 ) -> Result<Option<ReducedParams>, RenderError> {
-    if k < 2 || !k.is_multiple_of(2) || k > 16 {
+    if k < 2 || !k.is_multiple_of(2) || k > 16 || plan.has_opcode_stages() {
+        // A file's own corrections (a DNG's opcodes) run on the CPU.
         return Ok(None);
     }
     let mut g0_pos = [0.0f32; 4];
@@ -3606,6 +3722,8 @@ mod tests {
 
 #[cfg(test)]
 mod ca_green_eval;
+#[cfg(test)]
+mod dng_ca_placement;
 
 #[cfg(test)]
 mod capture_sharpen_eval;

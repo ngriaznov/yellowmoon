@@ -72,6 +72,7 @@ pub mod nl_bayes;
 pub mod noise;
 pub mod noise_level;
 pub mod normalize;
+pub mod opcode;
 pub mod output_sharpen;
 pub mod relight;
 pub mod resample;
@@ -83,6 +84,7 @@ pub mod tiling;
 pub mod tint;
 pub mod tuning;
 pub mod vignette;
+pub mod warp;
 pub mod ycbcr;
 
 pub use noise::NoiseDn;

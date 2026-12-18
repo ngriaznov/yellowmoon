@@ -73,6 +73,11 @@ impl LensTable {
     ///
     /// [`GpuError::InvalidInput`] for a table with more than [`MAX_KNOTS`] knots.
     pub fn from_geometry(geo: &LensGeometry) -> Result<LensTable, GpuError> {
+        if geo.warp().is_some() {
+            return Err(GpuError::InvalidInput(
+                "lens: a warp of a DNG's opcodes is not a table (use the warp kernel)".into(),
+            ));
+        }
         let minus_one = |ys: &[f64]| -> Result<Vec<f32>, GpuError> {
             if ys.len() > MAX_KNOTS {
                 return Err(GpuError::InvalidInput(format!(

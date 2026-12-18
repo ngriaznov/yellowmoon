@@ -483,6 +483,8 @@ fn the_rust_types_have_the_fields_of_the_typescript_interfaces() {
         reduced_note: None,
         raw_mode: String::new(),
         unsupported: None,
+        lens_corrections: None,
+        lens_note: None,
     })
     .unwrap();
 }

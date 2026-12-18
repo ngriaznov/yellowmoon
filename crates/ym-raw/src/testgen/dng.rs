@@ -80,9 +80,9 @@ mod t {
     pub const DNG_PRIVATE_DATA: u16 = 0xC634;
     pub const CALIBRATION_ILLUMINANT_1: u16 = 0xC65A;
     pub const CALIBRATION_ILLUMINANT_2: u16 = 0xC65B;
-    pub const OPCODE_LIST_1: u16 = 0xC51D;
-    pub const OPCODE_LIST_2: u16 = 0xC51E;
-    pub const OPCODE_LIST_3: u16 = 0xC51F;
+    pub const OPCODE_LIST_1: u16 = 0xC740;
+    pub const OPCODE_LIST_2: u16 = 0xC741;
+    pub const OPCODE_LIST_3: u16 = 0xC74E;
     pub const ACTIVE_AREA: u16 = 0xC68D;
     pub const PROFILE_NAME: u16 = 0xC6F8;
     pub const FORWARD_MATRIX_1: u16 = 0xC714;
@@ -644,12 +644,16 @@ pub enum Opcode {
         /// One scale per column of the area.
         scales: Vec<f32>,
     },
-    /// ID 14, `WarpRectilinear2` (DNG 1.6): per plane 15 coefficients, then the centre.
+    /// ID 14, `WarpRectilinear2` (DNG 1.6): per plane 15 radial coefficients, 2 tangential and
+    /// the valid radius range, then the centre and the reciprocal flag (confirmed against
+    /// `dng_validate`, `docs/38` section 25).
     WarpRectilinear2 {
-        /// Coefficients of each plane.
-        planes: Vec<[f64; 15]>,
+        /// Parameters of each plane.
+        planes: Vec<Warp2Plane>,
         /// Optical centre, normalised.
         center: [f64; 2],
+        /// True when the radial model is `r / f(r)` instead of `r * f(r)`.
+        reciprocal: bool,
     },
     /// An opcode of any ID with any payload (an unknown ID, a mandatory opcode a reader cannot
     /// apply).
@@ -661,6 +665,32 @@ pub enum Opcode {
         /// The payload.
         data: Vec<u8>,
     },
+}
+
+/// The parameters of one plane of a `WarpRectilinear2`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warp2Plane {
+    /// `kr0` to `kr14`: the radial factor is `kr0 + kr1 r + kr2 r^2 + ...` (powers of `r`, not of
+    /// `r^2` as in `WarpRectilinear`).
+    pub radial: [f64; 15],
+    /// `kt0` and `kt1`.
+    pub tangential: [f64; 2],
+    /// The smallest and the largest radius the polynomial is evaluated at (`0 <= min < max <= 1`).
+    pub valid_range: [f64; 2],
+}
+
+impl Warp2Plane {
+    /// A plane with the radial factor `k0 + k1 r` and the full radius range.
+    pub fn simple(k0: f64, k1: f64) -> Self {
+        let mut radial = [0.0; 15];
+        radial[0] = k0;
+        radial[1] = k1;
+        Self {
+            radial,
+            tangential: [0.0; 2],
+            valid_range: [0.0, 1.0],
+        }
+    }
 }
 
 fn put_f64s(out: &mut Vec<u8>, values: &[f64]) {
@@ -791,10 +821,19 @@ impl Opcode {
                     .iter()
                     .for_each(|v| out.extend_from_slice(&v.to_be_bytes()));
             }
-            Self::WarpRectilinear2 { planes, center } => {
+            Self::WarpRectilinear2 {
+                planes,
+                center,
+                reciprocal,
+            } => {
                 out.extend_from_slice(&(planes.len() as u32).to_be_bytes());
-                planes.iter().for_each(|p| put_f64s(&mut out, p));
+                for p in planes {
+                    put_f64s(&mut out, &p.radial);
+                    put_f64s(&mut out, &p.tangential);
+                    put_f64s(&mut out, &p.valid_range);
+                }
                 put_f64s(&mut out, center);
+                out.extend_from_slice(&u32::from(*reciprocal).to_be_bytes());
             }
             Self::Raw { data, .. } => out.extend_from_slice(data),
         }
@@ -867,14 +906,10 @@ impl Opcode {
             },
             Self::WarpRectilinear2 {
                 planes: (0..planes)
-                    .map(|p| {
-                        let mut c = [0.0; 15];
-                        c[0] = 1.0 + 0.01 * f64::from(p);
-                        c[1] = 0.01;
-                        c
-                    })
+                    .map(|p| Warp2Plane::simple(1.0 + 0.01 * f64::from(p), 0.01))
                     .collect(),
                 center: [0.5, 0.5],
+                reciprocal: false,
             },
         ]
     }
@@ -1355,6 +1390,8 @@ pub struct DngBuilder {
     pub default_scale: Option<[f64; 2]>,
     /// The three opcode lists.
     pub opcodes: [Vec<OpcodeEntry>; 3],
+    /// Bytes written as a whole opcode list in place of the entries of `opcodes` (damaged lists).
+    pub raw_opcode_lists: [Option<Vec<u8>>; 3],
     /// `DNGPrivateData`.
     pub private_data: Option<Vec<u8>>,
     /// The sample values, `width * height * samples_per_pixel`, row by row, interleaved by pixel
@@ -1408,6 +1445,7 @@ impl DngBuilder {
             default_crop: None,
             default_scale: None,
             opcodes: [Vec::new(), Vec::new(), Vec::new()],
+            raw_opcode_lists: [None, None, None],
             private_data: None,
             samples: None,
             seed: 1,
@@ -1535,6 +1573,13 @@ impl DngBuilder {
             .into_iter()
             .map(|opcode| OpcodeEntry { opcode, flags: 0 })
             .collect();
+        self
+    }
+
+    /// Writes `bytes` as the whole of opcode list `list` (1 to 3), as they are: a list the reader
+    /// has to refuse.
+    pub fn with_raw_opcode_bytes(mut self, list: usize, bytes: Vec<u8>) -> Self {
+        self.raw_opcode_lists[list - 1] = Some(bytes);
         self
     }
 
@@ -2114,8 +2159,11 @@ impl DngBuilder {
             .into_iter()
             .enumerate()
         {
-            if !self.opcodes[i].is_empty() {
-                let data = opcode_list_bytes(&self.opcodes[i]);
+            let bytes = match &self.raw_opcode_lists[i] {
+                Some(bytes) => Some(bytes.clone()),
+                None => (!self.opcodes[i].is_empty()).then(|| opcode_list_bytes(&self.opcodes[i])),
+            };
+            if let Some(data) = bytes {
                 raw.push(Ent {
                     tag,
                     ty: ty::UNDEFINED,

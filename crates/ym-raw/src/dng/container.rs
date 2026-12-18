@@ -221,11 +221,11 @@ pub mod tags {
     /// `RowInterleaveFactor`.
     pub const ROW_INTERLEAVE_FACTOR: u16 = 0xC71F;
     /// `OpcodeList1`.
-    pub const OPCODE_LIST_1: u16 = 0xC51D;
+    pub const OPCODE_LIST_1: u16 = 0xC740;
     /// `OpcodeList2`.
-    pub const OPCODE_LIST_2: u16 = 0xC51E;
+    pub const OPCODE_LIST_2: u16 = 0xC741;
     /// `OpcodeList3`.
-    pub const OPCODE_LIST_3: u16 = 0xC51F;
+    pub const OPCODE_LIST_3: u16 = 0xC74E;
     /// `NoiseProfile`.
     pub const NOISE_PROFILE: u16 = 0xC761;
     /// `BaselineExposureOffset`.

@@ -734,6 +734,13 @@ pub fn render_text(
     if let Some(lens) = &meta.lens_model {
         rows.push(("Lens", lens.clone()));
     }
+    // A DNG says where its lens corrections come from (`docs/38` section 8.3).
+    if let Some(line) = &camera.lens {
+        rows.push((line.label, line.value.clone()));
+        if let Some(note) = line.note {
+            rows.push(("Lens note", note.to_owned()));
+        }
+    }
 
     let mut exposure = Vec::new();
     if let Some(t) = meta.exposure_time_s {

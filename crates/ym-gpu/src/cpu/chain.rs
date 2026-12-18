@@ -238,6 +238,20 @@ impl Chain {
         self.lens.as_ref()?.mosaic_ca_curves()
     }
 
+    /// R6b: the value opcodes of `OpcodeList3` on the demosaiced image (`docs/38` section 8.1), each
+    /// plane divided by its R4 gain beforehand and multiplied by it afterwards. Nothing for a file
+    /// without them.
+    ///
+    /// # Errors
+    ///
+    /// [`CpuError`] from the stage.
+    pub fn apply_r6b(&self, rgb: &mut RgbImage) -> Result<(), CpuError> {
+        match self.vignette.as_ref().and_then(|v| v.after_demosaic()) {
+            Some(stage) => stage.apply_rgb(rgb, self.gains),
+            None => Ok(()),
+        }
+    }
+
     /// R1 for `rect` of the frame, then R3 and R4 (all pointwise).
     fn mosaic_of(
         &self,
@@ -589,11 +603,13 @@ impl<'c> TileRun<'c, '_> {
                 // gains and the noise are per frame, never per tile, so every tile of a
                 // frame sees the same inputs. `Y_classical` of R7 is a copy of this output.
                 let ca = chain.ca_curves();
-                self.rgb = Some(demosaic::demosaic_with(
+                let mut rgb = demosaic::demosaic_with(
                     &self.mosaic,
                     method,
                     &chain.demosaic_inputs(ca.as_ref()),
-                ));
+                );
+                chain.apply_r6b(&mut rgb)?;
+                self.rgb = Some(rgb);
             }
             Stage::Denoise { .. } => {
                 let img = take(&mut self.rgb)?;
@@ -749,6 +765,8 @@ impl<'c> TileRun<'c, '_> {
                 rgb.width, rgb.height, want.w, want.h
             )));
         }
+        let mut rgb = rgb;
+        self.chain.apply_r6b(&mut rgb)?;
         self.rgb = Some(rgb);
         self.next = i + 1;
         // The data now covers the rectangle the next stage needs; the mosaic is not read again.

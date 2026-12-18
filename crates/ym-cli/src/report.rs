@@ -110,7 +110,7 @@ pub fn match_word(kind: &MatchKind) -> &'static str {
 #[must_use]
 pub fn camera_json(camera: &PhotoCamera, meta: &RawMetadata) -> Value {
     let m = &camera.matched;
-    json!({
+    let mut out = json!({
         "make": meta.make,
         "model": meta.model,
         "model_id": m.model_id,
@@ -123,7 +123,15 @@ pub fn camera_json(camera: &PhotoCamera, meta: &RawMetadata) -> Value {
         "match": match_word(&m.how),
         "stand_in": camera.stand_in,
         "reduced": camera.reduced,
-    })
+    });
+    // A DNG says where its lens corrections come from; an ARW has no such line.
+    if let (Some(line), Some(obj)) = (&camera.lens, out.as_object_mut()) {
+        obj.insert("lens_corrections".into(), json!(line.text()));
+        if let Some(note) = line.note {
+            obj.insert("lens_note".into(), json!(note));
+        }
+    }
+    out
 }
 
 /// The `{ "kind", "message" }` object of a failure.

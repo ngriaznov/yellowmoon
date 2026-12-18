@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::cfa::{CfaLayout, MAX_PLANES, PlaneColor};
 use super::container::{Container, DirKind, DirView, tags};
 use super::levels::Levels;
+use super::opcodes;
 use super::refusal::{damaged, not_yet, refuse};
 use super::samples::{SampleFormat, SampleMap, predictor};
 use crate::error::{DngRefusal, RawError};
@@ -270,6 +271,10 @@ pub struct DngInfo {
     /// them.
     #[serde(skip)]
     pub opcode_lists: [Vec<u8>; 3],
+    /// The three opcode lists read and checked (`docs/38` section 8, [`opcodes`]). `default_crop`
+    /// already includes the `TrimBounds` opcodes.
+    #[serde(skip)]
+    pub opcodes: opcodes::OpcodeLists,
     /// `DNGPrivateData` as stored (empty when absent). `DN-06` reads the Sony maker note in it.
     #[serde(skip)]
     pub private_data: Vec<u8>,
@@ -1203,6 +1208,24 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         .floats(tags::NOISE_PROFILE, 16)
         .filter(|v| !v.is_empty() && v.len() % 2 == 0 && v.iter().all(|x| x.is_finite()));
     let opcode = |tag: u16| views.image_view(tag).bytes(tag).unwrap_or_default();
+    let opcode_lists = [
+        opcode(tags::OPCODE_LIST_1),
+        opcode(tags::OPCODE_LIST_2),
+        opcode(tags::OPCODE_LIST_3),
+    ];
+    let mut opcodes = opcodes::OpcodeLists::parse(
+        [&opcode_lists[0], &opcode_lists[1], &opcode_lists[2]],
+        opcodes::ListSpaces {
+            list1: (width, height),
+            active: (active_area.width, active_area.height),
+            raw_planes: u32::from(samples),
+            colour_planes: u32::from(layout.planes()),
+        },
+    );
+    if !sample_map.is_identity() {
+        opcodes.restrict_for_mapped_samples();
+    }
+    let default_crop = trimmed_crop(default_crop, active_area, &opcodes);
     let mut exif = read_exif(container);
     exif.software = views.root.text(tags::SOFTWARE);
 
@@ -1246,17 +1269,43 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         noise_profile,
         exif,
         preview: find_preview(container),
-        opcode_lists: [
-            opcode(tags::OPCODE_LIST_1),
-            opcode(tags::OPCODE_LIST_2),
-            opcode(tags::OPCODE_LIST_3),
-        ],
+        opcode_lists,
+        opcodes,
         private_data: views
             .root
             .bytes(tags::DNG_PRIVATE_DATA)
             .or_else(|| views.raw.bytes(tags::DNG_PRIVATE_DATA))
             .unwrap_or_default(),
     })
+}
+
+/// The default crop intersected with the `TrimBounds` opcodes (`docs/38` section 8.1): list 1 in the
+/// coordinates of the stored image, lists 2 and 3 relative to the corner of the active area. A trim
+/// that leaves nothing of the crop is ignored.
+fn trimmed_crop(crop: Rect, active: Rect, opcodes: &opcodes::OpcodeLists) -> Rect {
+    let mut out = crop;
+    for list in 1..=3usize {
+        let Some((top, left, bottom, right)) = opcodes.trim(list) else {
+            continue;
+        };
+        let (ox, oy) = if list == 1 {
+            (0, 0)
+        } else {
+            (active.x, active.y)
+        };
+        let (x0, y0) = (out.x.max(ox + left), out.y.max(oy + top));
+        let x1 = (out.x + out.width).min(ox + right);
+        let y1 = (out.y + out.height).min(oy + bottom);
+        if x1 > x0 && y1 > y0 {
+            out = Rect {
+                x: x0,
+                y: y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            };
+        }
+    }
+    out
 }
 
 #[cfg(test)]

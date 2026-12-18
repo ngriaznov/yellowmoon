@@ -35,11 +35,14 @@
 //! (amplitude 0.998 and 1.03), and the vignetting tag with the brightness profile of sky bands on
 //! three bodies.
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 
 use super::demosaic::{CaCurveError, CaCurves, RadialCurve};
 use super::resample::sample_catmull_rom;
 use super::spline::LinearKnots;
+use super::warp::WarpModel;
 use super::{CfaColor, CpuError, Mosaic, Placement, Rect};
 
 /// Spacing in pixels of output radius between the knots of the curves
@@ -146,6 +149,13 @@ pub struct LensGeometry {
     /// the mosaic ([`LensGeometry::with_ca_on_mosaic`], [`correct_mosaic_ca`]).
     ca_in_r9: bool,
     crop: Rect,
+    /// The warp of a DNG's `OpcodeList3` ([`LensGeometry::from_warp`]); `None` for the Sony tables.
+    warp: Option<Arc<WarpModel>>,
+    /// The warp's green plane is the distortion (otherwise the Sony table is).
+    warp_dist: bool,
+    /// The warp's red and blue planes against its green one are the lateral CA (otherwise the Sony
+    /// table is).
+    warp_ca: bool,
 }
 
 impl LensGeometry {
@@ -200,7 +210,125 @@ impl LensGeometry {
             ca_blue,
             ca_in_r9: true,
             crop: Rect::whole(frame_w, frame_h),
+            warp: None,
+            warp_dist: false,
+            warp_ca: false,
         })
+    }
+
+    /// The geometry of a file whose opcodes carry a lens warp (`docs/38` section 8.3, the one-source
+    /// rule). `use_distortion` takes the distortion from the warp's green plane and `use_ca` takes
+    /// the lateral CA from the difference of its red and blue planes to the green one; a kind the
+    /// warp does not carry comes from the Sony tables of `tags`, if there are any. The switches
+    /// work as for [`new`](Self::new): `lens_corrections = false` drops the distortion and
+    /// `chromatic_aberration = false` the CA, whatever their source. The crop is the whole frame.
+    ///
+    /// # Errors
+    ///
+    /// [`CpuError`] for a Sony table that [`new`](Self::new) rejects.
+    pub fn from_warp(
+        frame_w: usize,
+        frame_h: usize,
+        warp: WarpModel,
+        use_distortion: bool,
+        use_ca: bool,
+        tags: &LensTags,
+        switches: LensSwitches,
+    ) -> Result<LensGeometry, CpuError> {
+        let mut sony = tags.clone();
+        if use_distortion {
+            sony.distortion.clear();
+        }
+        if use_ca {
+            sony.ca.clear();
+        }
+        let mut geo = LensGeometry::new(frame_w, frame_h, &sony, switches)?;
+        let warp_dist = use_distortion && switches.lens_corrections;
+        let warp_ca = use_ca && switches.chromatic_aberration && warp.has_ca();
+        if warp_dist || warp_ca {
+            geo.warp = Some(Arc::new(warp));
+            geo.warp_dist = warp_dist;
+            geo.warp_ca = warp_ca;
+        }
+        Ok(geo)
+    }
+
+    /// The warp of the opcodes, when the geometry has one that moves pixels.
+    pub fn warp(&self) -> Option<&WarpModel> {
+        self.warp.as_deref()
+    }
+
+    /// The warp and, for each colour, the plane of it that colour is sampled with, when the whole
+    /// geometry is the warp (the distortion is the warp's and the CA is the warp's or off):
+    /// what the device's warp kernel takes. `None` for a geometry of Sony tables or a mixed one.
+    pub fn warp_for_device(&self) -> Option<(&WarpModel, [usize; 3])> {
+        let w = self.warp.as_deref()?;
+        if !self.warp_dist || self.distortion.is_some() {
+            return None;
+        }
+        // A Sony CA table beside the warp is a mixed geometry too.
+        if self.ca_red.is_some() && self.ca_in_r9 {
+            return None;
+        }
+        let planes = if self.warp_ca && self.ca_in_r9 {
+            [0, 1, 2]
+        } else {
+            [1, 1, 1]
+        };
+        Some((w, planes))
+    }
+
+    /// The warp's green plane for the destination at continuous position `(px, py)`, or the
+    /// Sony distortion's.
+    #[inline]
+    fn green_source(&self, px: f64, py: f64) -> (f64, f64) {
+        self.warp_source(1, px, py)
+    }
+
+    /// Continuous source position of plane `c` of the warp for the destination `(px, py)`.
+    #[inline]
+    fn warp_source(&self, c: usize, px: f64, py: f64) -> (f64, f64) {
+        match &self.warp {
+            Some(w) => {
+                let (sx, sy) = w.source_index(c, px - 0.5, py - 0.5);
+                (sx + 0.5, sy + 0.5)
+            }
+            None => (px, py),
+        }
+    }
+
+    /// Whether the geometry has a lateral CA from either source.
+    fn has_ca(&self) -> bool {
+        self.ca_red.is_some() || self.warp_ca
+    }
+
+    /// Source position when the geometry has a warp: the distortion is the warp's green plane or
+    /// the Sony table, the CA is the warp's colour difference or the Sony table.
+    fn warped_position(&self, c: usize, px: f64, py: f64) -> (f64, f64) {
+        let place = self.placement();
+        let (cx, cy) = place.centre();
+        let (dx, dy) = (px - cx, py - cy);
+        let r = dx.hypot(dy) / place.half_diagonal();
+        let g = if self.warp_dist {
+            self.green_source(px, py)
+        } else {
+            let f = self.distortion.as_ref().map_or(1.0, |t| t.eval(r));
+            (cx + dx * f, cy + dy * f)
+        };
+        if c == 1 || !self.ca_in_r9 {
+            return g;
+        }
+        if self.warp_ca {
+            let own = self.warp_source(c, px, py);
+            let green = self.warp_source(1, px, py);
+            return (g.0 + own.0 - green.0, g.1 + own.1 - green.1);
+        }
+        let k = match c {
+            0 => self.ca_red.as_ref(),
+            _ => self.ca_blue.as_ref(),
+        }
+        .map_or(1.0, |t| t.eval(r));
+        (cx + (g.0 - cx) * k, cy + (g.1 - cy) * k)
     }
 
     /// A geometry with no correction at all (identity map, whole-frame crop).
@@ -213,13 +341,16 @@ impl LensGeometry {
             ca_blue: None,
             ca_in_r9: true,
             crop: Rect::whole(frame_w, frame_h),
+            warp: None,
+            warp_dist: false,
+            warp_ca: false,
         }
     }
 
     /// Whether the R9 resample of this geometry moves any pixel. With the CA moved to the mosaic
     /// ([`with_ca_on_mosaic`](Self::with_ca_on_mosaic)) only the distortion counts.
     pub fn is_identity(&self) -> bool {
-        self.distortion.is_none() && (self.ca_red.is_none() || !self.ca_in_r9)
+        self.distortion.is_none() && !self.warp_dist && (!self.has_ca() || !self.ca_in_r9)
     }
 
     /// Moves the lateral CA out of the R9 resample: the chain corrects it on the mosaic before the
@@ -242,7 +373,7 @@ impl LensGeometry {
     /// Whether the CA of this geometry is corrected on the mosaic instead of in R9: the lens has CA
     /// and [`with_ca_on_mosaic`](Self::with_ca_on_mosaic) took it out of the R9 resample.
     pub fn ca_on_mosaic(&self) -> bool {
-        !self.ca_in_r9 && self.ca_red.is_some()
+        !self.ca_in_r9 && self.has_ca()
     }
 
     /// The curves of [`correct_mosaic_ca`] when this geometry corrects its CA on the mosaic, else
@@ -317,6 +448,9 @@ impl LensGeometry {
     /// output pixel centre `(px, py)` (continuous coordinates, e.g. `x + 0.5`).
     #[inline]
     pub fn source_position(&self, c: usize, px: f64, py: f64) -> (f64, f64) {
+        if self.warp.is_some() {
+            return self.warped_position(c, px, py);
+        }
         let place = self.placement();
         let (cx, cy) = place.centre();
         let (dx, dy) = (px - cx, py - cy);
@@ -336,6 +470,13 @@ impl LensGeometry {
     /// centre `(px, py)`, sharing one radius computation.
     #[inline]
     pub fn source_positions(&self, px: f64, py: f64) -> [(f64, f64); 3] {
+        if self.warp.is_some() {
+            return [
+                self.warped_position(0, px, py),
+                self.warped_position(1, px, py),
+                self.warped_position(2, px, py),
+            ];
+        }
         let place = self.placement();
         let (cx, cy) = place.centre();
         let (dx, dy) = (px - cx, py - cy);
@@ -380,6 +521,9 @@ impl LensGeometry {
     /// [`CaCurveError::NotIncreasing`] when the distortion table makes the source radius fall
     /// somewhere (a table that folds the image over itself); the CA path is then off.
     pub fn ca_curves(&self) -> Result<Option<CaCurves>, CaCurveError> {
+        if self.warp_ca {
+            return self.warp_ca_curves();
+        }
         let (Some(red), Some(blue)) = (&self.ca_red, &self.ca_blue) else {
             return Ok(None);
         };
@@ -408,6 +552,49 @@ impl LensGeometry {
             RadialCurve::new(radius_px, blue_px)?,
         )
         .map(Some)
+    }
+
+    /// The curves of a warp's CA: along the horizontal through the frame centre, for the output
+    /// radius `r`, the green source is at `r_g` from the centre and the red or blue one at `r_c`;
+    /// the curve of a colour is `(r_g, r_c - r_g)`. The warp is read as radial (its tangential
+    /// terms and an optical centre off the frame centre are left to the R9 resample alone).
+    fn warp_ca_curves(&self) -> Result<Option<CaCurves>, CaCurveError> {
+        let (fw, fh) = (self.frame_w as f64, self.frame_h as f64);
+        let (cx, cy) = (0.5 * fw, 0.5 * fh);
+        let hd = 0.5 * (fw * fw + fh * fh).sqrt();
+        let step = CA_CURVE_STEP_PX;
+        let count = ((hd + 2.0 * step) / step).ceil() as usize + 1;
+        let mut radius_px = Vec::with_capacity(count);
+        let mut red_px = Vec::with_capacity(count);
+        let mut blue_px = Vec::with_capacity(count);
+        for j in 0..count {
+            let r_out = j as f64 * step;
+            let at = |c: usize| {
+                let (sx, sy) = self.warped_position_base(c, cx + r_out, cy);
+                (sx - cx).hypot(sy - cy)
+            };
+            let r_g = at(1);
+            radius_px.push(r_g);
+            red_px.push(at(0) - r_g);
+            blue_px.push(at(2) - r_g);
+        }
+        if red_px.iter().chain(&blue_px).all(|&shift| shift == 0.0) {
+            return Ok(None);
+        }
+        CaCurves::new(
+            cx,
+            cy,
+            RadialCurve::new(radius_px.clone(), red_px)?,
+            RadialCurve::new(radius_px, blue_px)?,
+        )
+        .map(Some)
+    }
+
+    /// [`warped_position`](Self::warped_position) with the CA applied whatever `ca_in_r9` says.
+    fn warped_position_base(&self, c: usize, px: f64, py: f64) -> (f64, f64) {
+        let mut with = self.clone();
+        with.ca_in_r9 = true;
+        with.warped_position(c, px, py)
     }
 
     /// Source position for the pixel `(x, y)` of the cropped output.

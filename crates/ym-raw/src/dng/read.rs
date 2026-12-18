@@ -40,6 +40,7 @@
 
 use rayon::prelude::*;
 
+use super::opcodes;
 use super::probe::{
     COMPRESSION_DEFLATE, COMPRESSION_JPEG_XL, COMPRESSION_LJPEG, COMPRESSION_LOSSY_JPEG,
     COMPRESSION_NONE, DngInfo, RawLayout, SAMPLE_CEILING,
@@ -492,7 +493,12 @@ fn undo_row_interleave<T: Copy + Default>(
     *data = out;
 }
 
-fn decode_chunk(src: &dyn ByteSource, info: &DngInfo, chunk: &Chunk) -> Result<Vec<u16>, RawError> {
+fn decode_chunk(
+    src: &dyn ByteSource,
+    info: &DngInfo,
+    chunk: &Chunk,
+    defer_table: bool,
+) -> Result<Vec<u16>, RawError> {
     let s = if info.planar {
         1
     } else {
@@ -569,7 +575,8 @@ fn decode_chunk(src: &dyn ByteSource, info: &DngInfo, chunk: &Chunk) -> Result<V
     }
     Ok(match samples {
         Samples::Int(mut data) => {
-            if let Some(table) = &info.levels.linearization {
+            // With a List 1 that works on the samples as stored, the table comes after it.
+            if let Some(table) = info.levels.linearization.as_ref().filter(|_| !defer_table) {
                 let last = table.len().saturating_sub(1);
                 for v in &mut data {
                     *v = table[usize::from(*v).min(last)];
@@ -609,11 +616,15 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
     // section 24).
     let mut data: Vec<u16> = Vec::new();
 
+    // OpcodeList1 acts on the samples as stored, before the linearization table (DNG
+    // specification chapter 6), so the table is deferred when the list has something to do.
+    let defer_table =
+        info.levels.linearization.is_some() && opcodes::list1_touches_samples(&info.opcodes);
     let chunks = chunks_of(info);
     for batch in chunks.chunks(BATCH) {
         let decoded: Vec<Result<Vec<u16>, RawError>> = batch
             .par_iter()
-            .map(|chunk| decode_chunk(src, info, chunk))
+            .map(|chunk| decode_chunk(src, info, chunk, defer_table))
             .collect();
         let decoded = decoded.into_iter().collect::<Result<Vec<_>, _>>()?;
         if data.is_empty() {
@@ -636,5 +647,36 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
             }
         }
     }
+    apply_list1(info, &mut data, defer_table);
     Ok(data)
+}
+
+/// OpcodeList1 on the stored samples, then the table that was held back for it.
+fn apply_list1(info: &DngInfo, data: &mut [u16], defer_table: bool) {
+    if opcodes::list1_touches_samples(&info.opcodes) {
+        // Value opcodes work on the scale of the sample type: 8-bit samples are 0 to 255, any other
+        // width up to 16 bits is 0 to 65,535 (the scale the DNG SDK's 16-bit buffers have).
+        let max_value = if info.bits_per_sample <= 8 {
+            255
+        } else {
+            65_535
+        };
+        opcodes::apply_list1(
+            &info.opcodes,
+            data,
+            opcodes::SampleGrid {
+                width: info.width as usize,
+                height: info.height as usize,
+                planes: usize::from(info.samples_per_pixel),
+                max_value,
+                map: &info.sample_map,
+            },
+        );
+    }
+    if defer_table && let Some(table) = &info.levels.linearization {
+        let last = table.len().saturating_sub(1);
+        for v in data.iter_mut() {
+            *v = table[usize::from(*v).min(last)];
+        }
+    }
 }

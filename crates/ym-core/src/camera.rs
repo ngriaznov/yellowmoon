@@ -16,6 +16,81 @@ use ym_raw::metadata::RawMetadata;
 /// The note under the REDUCED tag of a Lossless M or S file (`docs/04`).
 pub const REDUCED_NOTE: &str = "This file was saved in the camera as Lossless M or S. The camera has already processed it, so colour emulation is approximate. Use Lossless L or uncompressed for best results.";
 
+/// The sentence the lens line adds when a mandatory opcode of the file is not applied.
+pub const OPCODE_NOT_APPLIED_NOTE: &str = "A correction in this file is not applied.";
+
+/// Where a DNG's lens corrections come from (`docs/38-dng-input.md` section 8.3), for the camera card
+/// and `ym info`. An ARW has no such line: its corrections are always Sony's tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LensLine {
+    /// `Lens corrections` or `Lens data`.
+    pub label: &'static str,
+    /// `from the file (vignetting, distortion)`, `from the file (vignetting) and Sony's tables
+    /// (distortion)`, `Sony's tables`, or `none`.
+    pub value: String,
+    /// [`OPCODE_NOT_APPLIED_NOTE`] when a mandatory opcode is not applied.
+    pub note: Option<&'static str>,
+}
+
+impl LensLine {
+    /// The line as one string: `Lens corrections: from the file (vignetting)`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        format!("{}: {}", self.label, self.value)
+    }
+
+    /// The line of a DNG: per kind of correction, the file's opcodes when they carry it (the
+    /// one-source rule), else Sony's table when the file has one. `None` for a file that is not a
+    /// DNG.
+    #[must_use]
+    pub fn of(meta: &RawMetadata) -> Option<LensLine> {
+        let dng = meta.dng.as_ref()?;
+        let kinds = dng.opcodes.lens_kinds();
+        let sony = meta.lens_corrections.as_ref();
+        let kind = |name: &'static str, file: bool, table: bool| (name, file, table);
+        let all = [
+            kind(
+                "vignetting",
+                kinds.vignetting,
+                sony.is_some_and(|t| t.vignetting.is_some()),
+            ),
+            kind(
+                "distortion",
+                kinds.distortion,
+                sony.is_some_and(|t| t.distortion.is_some()),
+            ),
+            kind(
+                "chromatic aberration",
+                kinds.chromatic_aberration,
+                sony.is_some_and(|t| t.chromatic_aberration.is_some()),
+            ),
+        ];
+        let from_file: Vec<&str> = all.iter().filter(|k| k.1).map(|k| k.0).collect();
+        let from_sony: Vec<&str> = all.iter().filter(|k| !k.1 && k.2).map(|k| k.0).collect();
+        let note = dng
+            .opcodes
+            .has_not_applied()
+            .then_some(OPCODE_NOT_APPLIED_NOTE);
+        let (label, value) = match (from_file.is_empty(), from_sony.is_empty()) {
+            (true, true) => ("Lens data", "none".to_owned()),
+            (true, false) => ("Lens corrections", "Sony's tables".to_owned()),
+            (false, true) => (
+                "Lens corrections",
+                format!("from the file ({})", from_file.join(", ")),
+            ),
+            (false, false) => (
+                "Lens corrections",
+                format!(
+                    "from the file ({}) and Sony's tables ({})",
+                    from_file.join(", "),
+                    from_sony.join(", ")
+                ),
+            ),
+        };
+        Some(LensLine { label, value, note })
+    }
+}
+
 /// The camera of one photo: who the body is, which profile it gets and why, and how its raw data
 /// is stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +105,8 @@ pub struct PhotoCamera {
     pub stand_in: bool,
     /// The display copy of the Camera and Automatic cards.
     pub copy: CameraCopy,
+    /// Where a DNG's lens corrections come from (`None` for an ARW).
+    pub lens: Option<LensLine>,
 }
 
 /// The `camera` object of `PhotoSummary` in `src/api/types.ts`.
@@ -87,6 +164,14 @@ pub struct CameraCard {
     pub raw_mode: String,
     /// When no decoder reads this kind of file yet, the plain-words message (ARW 6.0).
     pub unsupported: Option<String>,
+    /// For a DNG, where the lens corrections come from: `Lens corrections: from the file
+    /// (vignetting, distortion)`; absent for an ARW.
+    #[serde(default)]
+    pub lens_corrections: Option<String>,
+    /// `A correction in this file is not applied.` when a mandatory opcode of the file is not
+    /// applied.
+    #[serde(default)]
+    pub lens_note: Option<String>,
 }
 
 impl PhotoCamera {
@@ -111,6 +196,7 @@ impl PhotoCamera {
             stand_in: matched.is_stand_in(),
             matched,
             copy,
+            lens: LensLine::of(meta),
         }
     }
 
@@ -140,6 +226,8 @@ impl PhotoCamera {
             reduced_note: self.reduced.then(|| REDUCED_NOTE.to_owned()),
             raw_mode: self.decode.describe(),
             unsupported: self.unsupported_message(),
+            lens_corrections: self.lens.as_ref().map(LensLine::text),
+            lens_note: self.lens.as_ref().and_then(|l| l.note).map(str::to_owned),
         }
     }
 

@@ -128,6 +128,34 @@ impl<'a> Tiff<'a> {
             .unwrap_or_default()
     }
 
+    /// Width, height, samples per pixel and the samples of an uncompressed 16-bit image of any
+    /// number of samples (all strips joined).
+    pub fn uncompressed_u16(&self, ifd: usize) -> (usize, usize, usize, Vec<u16>) {
+        assert_eq!(self.uint(ifd, 259), Some(1), "compression must be none");
+        let w = self.uint(ifd, 256).expect("width") as usize;
+        let h = self.uint(ifd, 257).expect("height") as usize;
+        let spp = self.uint(ifd, 277).unwrap_or(1) as usize;
+        let offsets = self.uints(&self.find(ifd, 273).expect("strip offsets"));
+        let counts = self.uints(&self.find(ifd, 279).expect("strip counts"));
+        let mut raw = Vec::new();
+        for (o, c) in offsets.iter().zip(&counts) {
+            raw.extend_from_slice(&self.bytes[*o as usize..(*o + *c) as usize]);
+        }
+        let samples: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|b| {
+                let b: [u8; 2] = [b[0], b[1]];
+                if self.le {
+                    u16::from_le_bytes(b)
+                } else {
+                    u16::from_be_bytes(b)
+                }
+            })
+            .collect();
+        assert_eq!(samples.len(), w * h * spp);
+        (w, h, spp, samples)
+    }
+
     /// Width, height, samples per pixel and bits of an uncompressed 16-bit RGB image, and its
     /// samples (all strips joined).
     pub fn uncompressed_u16_rgb(&self, ifd: usize) -> (usize, usize, Vec<u16>) {

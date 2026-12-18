@@ -25,9 +25,12 @@
 //! of the frame at index `W / 2`), this module from pixel *centres* (`x + 0.5`). It is a shift of
 //! half a pixel, worth about 1e-5 in the gain.
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 
 use super::lens::{LensSwitches, LensTags};
+use super::opcode::OpcodeStage;
 use super::spline::LinearKnots;
 use super::{CpuError, Mosaic, Placement};
 
@@ -43,6 +46,10 @@ pub fn knot_attenuation(v: i16) -> f64 {
 #[derive(Clone, Debug)]
 pub struct VignetteProfile {
     attenuation: LinearKnots,
+    /// The value opcodes of a DNG's `OpcodeList2`, applied with R3 (`None` for a Sony file).
+    opcodes: Option<Arc<OpcodeStage>>,
+    /// The value opcodes of a DNG's `OpcodeList3`, applied at R6b after the demosaic.
+    after_demosaic: Option<Arc<OpcodeStage>>,
 }
 
 impl VignetteProfile {
@@ -58,7 +65,54 @@ impl VignetteProfile {
         let ys: Vec<f64> = knots.iter().map(|&v| knot_attenuation(v)).collect();
         Ok(VignetteProfile {
             attenuation: LinearKnots::sony(&ys)?,
+            opcodes: None,
+            after_demosaic: None,
         })
+    }
+
+    /// A profile that only carries the opcodes of a DNG: `list2` runs with R1/R3 on the mosaic,
+    /// `list3` at R6b on the demosaiced image. It has no Sony table (the attenuation is 1
+    /// everywhere), so the file's opcodes are the only source of the vignetting
+    /// (`docs/38` section 8.3). `None` when both are empty.
+    pub fn from_opcodes(
+        list2: Option<OpcodeStage>,
+        list3: Option<OpcodeStage>,
+    ) -> Option<VignetteProfile> {
+        let list2 = list2.filter(|s| !s.is_empty());
+        let list3 = list3.filter(|s| !s.is_empty());
+        if list2.is_none() && list3.is_none() {
+            return None;
+        }
+        // Two equal knots: G = 1 at every radius. The values are valid knots, so this cannot fail.
+        let attenuation = LinearKnots::sony(&[1.0, 1.0]).ok()?;
+        Some(VignetteProfile {
+            attenuation,
+            opcodes: list2.map(Arc::new),
+            after_demosaic: list3.map(Arc::new),
+        })
+    }
+
+    /// The same profile with the opcode stages of `other` (the Sony table of `self` is kept).
+    #[must_use]
+    pub fn with_opcodes_of(mut self, other: &VignetteProfile) -> VignetteProfile {
+        self.opcodes = other.opcodes.clone();
+        self.after_demosaic = other.after_demosaic.clone();
+        self
+    }
+
+    /// The `OpcodeList2` stage applied with R1/R3, if there is one.
+    pub fn opcodes(&self) -> Option<&OpcodeStage> {
+        self.opcodes.as_deref()
+    }
+
+    /// The `OpcodeList3` value opcodes applied at R6b, if there are any.
+    pub fn after_demosaic(&self) -> Option<&OpcodeStage> {
+        self.after_demosaic.as_deref()
+    }
+
+    /// Whether the profile has an opcode stage the GPU front (`ym_gpu::kernels::prep`) cannot run.
+    pub fn has_opcodes(&self) -> bool {
+        self.opcodes.is_some() || self.after_demosaic.is_some()
     }
 
     /// The profile for a file's lens tags and the RAW-tab switches: `None` when
@@ -107,6 +161,9 @@ impl VignetteProfile {
 /// Multiplies each photosite by `1 / G(r)`, in place. Pointwise given the placement (exact under
 /// tiling).
 pub fn apply_vignette(m: &mut Mosaic, profile: &VignetteProfile) {
+    if let Some(stage) = profile.opcodes() {
+        stage.apply_mosaic(m);
+    }
     let place = m.place;
     let w = m.width.max(1);
     let (cx, cy) = place.centre();

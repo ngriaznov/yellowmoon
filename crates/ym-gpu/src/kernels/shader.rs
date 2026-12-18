@@ -183,6 +183,10 @@ pub enum KernelId {
     MosaicCa,
     /// R9 lens resampling.
     Lens,
+    /// R9 for a DNG's lens warp (`kernels::opcode`).
+    Warp,
+    /// R3's stage for a DNG's `GainMap` and `FixVignetteRadial` (`kernels::opcode`).
+    OpcodeGain,
     /// L2, the lens's field optics: the box-reduced pyramid of the input, one level per dispatch.
     LensFieldPyramid,
     /// L2: the gather of every pixel's spread function (and the gain when there is no fringe shift).
@@ -313,7 +317,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 112] = [
+    pub const ALL: [KernelId; 114] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -328,6 +332,8 @@ impl KernelId {
         KernelId::SigmaExpand,
         KernelId::Bilateral,
         KernelId::Lens,
+        KernelId::Warp,
+        KernelId::OpcodeGain,
         KernelId::Copy,
         // The lens's field optics (L2), between the raw group and the colour pass.
         KernelId::LensFieldPyramid,
@@ -496,6 +502,8 @@ impl KernelId {
             KernelId::Highlights => "highlights",
             KernelId::MosaicCa => "mosaic_ca",
             KernelId::Lens => "lens",
+            KernelId::Warp => "warp",
+            KernelId::OpcodeGain => "opcode_gain",
             KernelId::LensFieldPyramid => "lens_field_pyramid",
             KernelId::LensFieldGather => "lens_field_gather",
             KernelId::LensFieldFinish => "lens_field_finish",
@@ -767,6 +775,8 @@ impl KernelId {
             | KernelId::ReduceFold => super::highlights::body(self),
             KernelId::MosaicCa => super::mosaic_ca::body(),
             KernelId::Lens => super::lens::body(),
+            KernelId::Warp => super::opcode::warp_body(),
+            KernelId::OpcodeGain => super::opcode::gain_body(),
             KernelId::LensFieldPyramid | KernelId::LensFieldGather | KernelId::LensFieldFinish => {
                 super::lens_field::body(self)
             }

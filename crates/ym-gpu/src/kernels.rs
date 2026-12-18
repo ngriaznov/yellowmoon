@@ -75,6 +75,7 @@ pub mod log_guided;
 pub mod magnify;
 pub mod mask_raster;
 pub mod mosaic_ca;
+pub mod opcode;
 pub mod output_sharpen;
 pub mod prep;
 pub mod raw;
