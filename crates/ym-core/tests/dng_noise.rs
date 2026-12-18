@@ -5,6 +5,9 @@
 //! test skips with a message when they are absent (`YM_REQUIRE_DNG_SAMPLES=1` makes that a failure).
 //! Files whose layout the reader does not build yet are skipped and named.
 //!
+//! The comparison (owner, 2026-12-18): the estimate seeded by the file's profile against the data-only
+//! estimate (`NoisePrior::none()`), for every file.
+//!
 //! "Within the estimator's own spread": the estimator reports no standard error, so its spread is
 //! measured. The mosaic is cut into four quadrants, each is estimated on its own with the default
 //! prior (the class prior of the sensor size, no file profile), and the spread at a signal level is
@@ -82,12 +85,6 @@ fn std_dev(v: &[f64]) -> f64 {
     (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt()
 }
 
-/// Files whose estimate with the default prior is itself pulled away from the data by more than
-/// the spread (the class prior of the sensor size is off for them), so that the comparison with the
-/// default prior is not the right question: the file-seeded estimate is held to the data-only
-/// estimate (`NoisePrior::none()`) instead. Reported in `docs/38` section 29.
-const CLASS_PRIOR_OFF: [&str; 1] = ["DJI_Mini-3-Pro_small.dng"];
-
 #[test]
 fn the_file_noise_profile_moves_the_estimate_less_than_the_estimators_own_spread() {
     let files = dng_files();
@@ -159,12 +156,9 @@ fn the_file_noise_profile_moves_the_estimate_less_than_the_estimators_own_spread
         );
         compared += 1;
         let within = |gaps: &[f64]| gaps.iter().zip(&spread).all(|(g, s)| g <= s);
-        let ok = if CLASS_PRIOR_OFF.contains(&name.as_str()) {
-            // The default prior is the outlier here: the file-seeded estimate must match the data.
-            within(&vs_none) && !within(&default_vs_none)
-        } else {
-            within(&vs_default)
-        };
+        // The owner's answer (STATUS question 51): the file-seeded estimate is held to the data-only
+        // estimate, for every file. The default prior's own offset stays in the table.
+        let ok = within(&vs_none);
         if !ok {
             failures.push(name);
         }
