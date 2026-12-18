@@ -21,6 +21,7 @@ pub mod cube;
 pub mod curve;
 pub mod deltae;
 pub mod display;
+pub mod dng_matrix;
 pub mod encode;
 pub mod exposure;
 pub mod gamut;

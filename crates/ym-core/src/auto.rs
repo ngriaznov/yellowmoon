@@ -46,6 +46,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ym_color::chain::{ChainError, ColorEstimates, FusedChain, ProfileTables};
 use ym_color::consts::Vec3;
+use ym_color::dng_matrix::{AsShotSource, DngColorError, MatrixRoute};
 use ym_color::exposure::{
     AutoExposure, BurstFrame, ExposureError, PreviewRgb, ShotSettings, auto_exposure,
 };
@@ -109,6 +110,9 @@ pub enum AutoError {
     /// A white was unusable.
     #[error("Yellowmoon can't develop this photo. Skip it and open the others.")]
     White(#[from] WbError),
+    /// The colour description of a DNG could not make a matrix (`docs/38` section 5).
+    #[error(transparent)]
+    Matrix(#[from] DngColorError),
 }
 
 impl AutoError {
@@ -121,6 +125,7 @@ impl AutoError {
             Self::Exposure(e) => e.to_string(),
             Self::Chain(e) => e.to_string(),
             Self::White(e) => e.to_string(),
+            Self::Matrix(e) => e.to_string(),
         }
     }
 }
@@ -695,6 +700,38 @@ fn fallback_classes(cct_k: f64) -> ClassProbabilities {
         .unwrap_or_else(|_| ClassProbabilities::only(LightClass::Daylight))
 }
 
+/// The scene light of a photo on the matrix route (`docs/38` section 5.4): the file's own white,
+/// `AsShotNeutral`, or `AsShotWhiteXY` through the matrices, or D50 when the file has neither. There is
+/// no estimator for these files (owner, answer 8). The classes are the as-shot fallback's, read from the
+/// CCT: nothing in the matrix route reads them.
+fn matrix_route_light(route: &MatrixRoute) -> Result<IlluminantResult, AutoError> {
+    let (neutral, source) = route.as_shot()?;
+    let sol = route.solve_white(&neutral)?;
+    let white: Vec3 = match neutral.as_slice() {
+        [r, g, b] => [*r, *g, *b],
+        // One or four planes cannot reach the pipeline (`DN-08` brings them); the chain refuses them.
+        _ => [1.0; 3],
+    };
+    let (source, confidence) = match source {
+        AsShotSource::None => (IlluminantSource::DefaultDaylight, 0.0),
+        AsShotSource::Neutral | AsShotSource::WhiteXy => {
+            (IlluminantSource::AsShotFallback, FALLBACK_CONFIDENCE)
+        }
+    };
+    let scene = SceneLight::from_parts(
+        white,
+        fallback_classes(sol.cct_k),
+        confidence,
+        sol.cct_k,
+        sol.duv,
+    )?;
+    Ok(IlluminantResult {
+        source,
+        estimate: None,
+        scene,
+    })
+}
+
 fn estimate_light(
     model: Option<&IlluminantModel>,
     preview: &Preview,
@@ -1155,6 +1192,10 @@ pub struct AutoEstimates {
     pub illuminant: IlluminantResult,
     /// The colour part: scene light, initial white and `EV_auto`, as `ym_color::chain` takes it.
     pub color: ColorEstimates,
+    /// The matrix route of a DNG that is not a Sony photo (`docs/38` section 5): the file's own colour
+    /// matrices in place of the profile's sensor map and the ARRI matrices. `None` for an ARW and for a
+    /// Sony DNG with a mosaic. Every chain of the photo is built through it ([`AutoEstimates::fused_chain`]).
+    pub route: Option<Arc<MatrixRoute>>,
     /// The automatic exposure.
     pub exposure: ExposureResult,
     /// The noise model.
@@ -1366,14 +1407,20 @@ impl AutoEstimates {
         let meta = &raw.meta;
         wb::scale_white([1.0; 3], white_scale)?;
         let preview = build_preview(raw)?;
-        let illuminant = estimate_light(
-            inputs.illuminant_model,
-            &preview,
-            meta,
-            as_shot_rggb(raw),
-            inputs.profile,
-            white_scale,
-        )?;
+        // A DNG that is not a Sony photo takes the matrix route: no estimator, no profile locus; the
+        // light is the file's own white balance (`docs/38` section 5.4).
+        let route = crate::dng_route::route_of(meta)?.map(Arc::new);
+        let illuminant = match &route {
+            Some(route) => matrix_route_light(route)?,
+            None => estimate_light(
+                inputs.illuminant_model,
+                &preview,
+                meta,
+                as_shot_rggb(raw),
+                inputs.profile,
+                white_scale,
+            )?,
+        };
         let w_scene_initial = illuminant.scene.w_scene;
         let mut color = ColorEstimates {
             scene: illuminant.scene,
@@ -1384,7 +1431,10 @@ impl AutoEstimates {
             tint_shift: 0.0,
         };
         let tables = tables_of(inputs.profile);
-        let metering = color.metering_chain(tables)?;
+        let metering = match &route {
+            Some(route) => color.metering_chain_matrix_route(route)?,
+            None => color.metering_chain(tables)?,
+        };
         let g0 = color.initial_gains()?;
         let balanced = preview.metered(g0);
         let preview_rgb = PreviewRgb {
@@ -1401,6 +1451,7 @@ impl AutoEstimates {
         Ok(Self {
             illuminant,
             color,
+            route,
             exposure: ExposureResult {
                 ev: meter.ev_auto,
                 own_ev: meter.ev_auto,
@@ -1494,7 +1545,11 @@ impl AutoEstimates {
             // The metering chain is the all-Auto chain; its readout is what the White balance rows
             // show. It cannot fail for estimates whose rule chain was built (the nudge moves a white
             // inside the tables), but if it did the rule's readout is kept rather than the photo lost.
-            match s.color.metering_chain(tables) {
+            let metering = match &s.route {
+                Some(route) => s.color.metering_chain_matrix_route(route),
+                None => s.color.metering_chain(tables),
+            };
+            match metering {
                 Ok(chain) => s.readout = chain.readout(),
                 Err(e) => {
                     tracing::warn!(error = %e, "the nudged white could not be read out");
@@ -1538,13 +1593,23 @@ impl AutoEstimates {
         picked_white: Option<Vec3>,
     ) -> Result<FusedChain, ChainError> {
         let input = settings.input();
-        self.color.chain(
-            tables_of(profile),
-            input.light_source,
-            input.white_balance.to_color(),
-            input.exposure.to_color(),
-            picked_white.filter(|_| input.white_pick.is_some()),
-        )
+        let picked_white = picked_white.filter(|_| input.white_pick.is_some());
+        match &self.route {
+            Some(route) => self.color.chain_matrix_route(
+                route,
+                input.light_source,
+                input.white_balance.to_color(),
+                input.exposure.to_color(),
+                picked_white,
+            ),
+            None => self.color.chain(
+                tables_of(profile),
+                input.light_source,
+                input.white_balance.to_color(),
+                input.exposure.to_color(),
+                picked_white,
+            ),
+        }
     }
 
     /// What Auto resolves to for the Input.
