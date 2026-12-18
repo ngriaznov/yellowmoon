@@ -188,3 +188,65 @@ fn dng_ca_placement() {
         }
     }
 }
+
+/// How far the converter's warp moves green against Sony's distortion table, on the same photo
+/// (the G2 render difference of `docs/38` section 28): along a ray at 30 degrees from the centre,
+/// the source offset of each (pixels of the DNG's frame).
+#[test]
+#[ignore = "local evaluation on testdata/dng-converter, which is never committed: cargo test -p ym-core --lib warp_against_sony_table -- --ignored --nocapture"]
+fn warp_against_sony_table() {
+    let repo: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    println!(
+        "| file | r (share of the half diagonal) | warp offset px | Sony table offset px | difference px |"
+    );
+    println!("|---|---|---|---|---|");
+    for name in [
+        "a1_lossless",
+        "a6000",
+        "a7m3_unc",
+        "a7m4_lossless",
+        "rx100m7",
+    ] {
+        let dng = repo.join(format!("testdata/dng-converter/default/{name}.dng"));
+        let arw = repo.join(format!("testdata/dng-converter-arw/{name}.ARW"));
+        let (Ok(raw), Ok(arw_raw)) = (ym_raw::decode::decode(&dng), ym_raw::decode::decode(&arw))
+        else {
+            continue;
+        };
+        let (raw, arw_raw) = (Arc::new(raw), Arc::new(arw_raw));
+        let params = params_for(&raw, true);
+        let frame = FrameData::new(&raw).expect("frame");
+        let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
+        let aframe = FrameData::new(&arw_raw).expect("frame");
+        let aplan = RawPlan::new(&arw_raw, &aframe, &params_for(&arw_raw, true)).expect("plan");
+        let (Some(g), Some(a)) = (plan.lens.clone(), aplan.lens.clone()) else {
+            println!("| {name} | no geometry on one side | | | |");
+            continue;
+        };
+        println!(
+            "{name}: warp {} distortion {} lens tags {}",
+            g.warp().is_some(),
+            plan.warp.as_ref().is_some_and(|w| w.distortion),
+            raw.lens.is_some()
+        );
+        let hd = 0.5 * (frame.width as f64).hypot(frame.height as f64);
+        let (cx, cy) = (frame.width as f64 / 2.0, frame.height as f64 / 2.0);
+        let (ahd, acx, acy) = (
+            0.5 * (aframe.width as f64).hypot(aframe.height as f64),
+            aframe.width as f64 / 2.0,
+            aframe.height as f64 / 2.0,
+        );
+        let angle = 30f64.to_radians();
+        for share in [0.25, 0.5, 0.75, 0.95] {
+            let off = |geo: &LensGeometry, cx: f64, cy: f64, hd: f64| {
+                let (px, py) = (cx + share * hd * angle.cos(), cy + share * hd * angle.sin());
+                let (sx, sy) = geo.source_position(1, px, py);
+                (sx - px).hypot(sy - py) * (sx - cx).signum() * 0.0
+                    + (sx - px) * angle.cos()
+                    + (sy - py) * angle.sin()
+            };
+            let (w, s) = (off(&g, cx, cy, hd), off(&a, acx, acy, ahd));
+            println!("| {name} | {share} | {w:.2} | {s:.2} | {:.2} |", w - s);
+        }
+    }
+}

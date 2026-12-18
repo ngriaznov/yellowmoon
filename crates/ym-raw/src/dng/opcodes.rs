@@ -453,7 +453,7 @@ impl OpcodeLists {
                     kinds.vignetting = true;
                 }
                 Opcode::WarpRectilinear(_) | Opcode::WarpFisheye(_) if e.list == 3 => {
-                    kinds.distortion = true;
+                    kinds.distortion |= warp_has_distortion(&e.opcode);
                     kinds.chromatic_aberration |= warp_has_ca(&e.opcode);
                 }
                 _ => {}
@@ -569,6 +569,32 @@ pub struct LensKinds {
     pub distortion: bool,
     /// A warp whose planes differ.
     pub chromatic_aberration: bool,
+}
+
+/// Whether a warp bends the green plane (the reference colour: plane 1, or the only plane). A
+/// rectilinear warp whose green polynomial is `1` and whose tangential terms are zero moves nothing:
+/// it carries a lateral CA (when its planes differ) and no distortion, and the kind falls back to
+/// Sony's table (`docs/38` section 28). A fisheye warp is always a distortion.
+#[must_use]
+pub fn warp_has_distortion(op: &Opcode) -> bool {
+    match op {
+        Opcode::WarpRectilinear(w) => {
+            w.planes
+                .get(1)
+                .or_else(|| w.planes.first())
+                .is_some_and(|p| {
+                    let mut ideal = [0.0; 15];
+                    ideal[0] = 1.0;
+                    p.tangential.iter().any(|k| k.abs() > 1e-12)
+                        || p.radial
+                            .iter()
+                            .zip(&ideal)
+                            .any(|(k, i)| (k - i).abs() > 1e-12)
+                })
+        }
+        Opcode::WarpFisheye(_) => true,
+        _ => false,
+    }
 }
 
 /// Whether the planes of a warp differ from each other (a lateral colour correction).

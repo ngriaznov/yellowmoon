@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cfa::{CfaLayout, MAX_PLANES, PlaneColor};
 use super::container::{Container, DirKind, DirView, tags};
-use super::lens::{LensPlan, opcode_kinds};
+use super::lens::{LensPlan, OpcodeKinds};
 use super::levels::Levels;
 use super::opcodes;
 use super::refusal::{damaged, not_yet, refuse};
@@ -1285,7 +1285,14 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcode(tags::OPCODE_LIST_3),
     ];
     let lens = LensPlan::new(
-        opcode_kinds(&opcode_lists),
+        {
+            let kinds = opcodes.lens_kinds();
+            OpcodeKinds {
+                vignetting: kinds.vignetting,
+                distortion: kinds.distortion,
+                chromatic_aberration: kinds.chromatic_aberration,
+            }
+        },
         sony_private.sr2.as_ref().and_then(|s| s.lens.as_ref()),
     );
 

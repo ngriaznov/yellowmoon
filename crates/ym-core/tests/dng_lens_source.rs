@@ -303,3 +303,38 @@ fn a_whole_area_gain_map_is_an_opcode_stage_of_the_plan() {
     p.vignetting = false;
     assert!(plan_of(decode(&b), &p).vignette.is_none());
 }
+
+/// What a converter writes for some Sony bodies: red and blue differ from green (a lateral CA) and
+/// the green polynomial is `1`, so the warp bends nothing for green.
+fn ca_only_warp() -> Opcode {
+    let k = |a: f64| [a, 0.0, 0.0, 0.0, 0.0, 0.0];
+    Opcode::WarpRectilinear {
+        planes: vec![k(1.0004), k(1.0), k(0.9996)],
+        center: [0.5, 0.5],
+    }
+}
+
+#[test]
+fn a_warp_that_does_not_bend_green_carries_the_ca_and_leaves_distortion_to_sonys_table() {
+    let b = base().opcodes(3, vec![ca_only_warp()]);
+    let mut raw = decode(&b);
+    assert_eq!(
+        line(&raw).text(),
+        "Lens corrections: from the file (chromatic aberration)"
+    );
+    raw.meta.lens_corrections = Some(sony_tables(true, true, true));
+    assert_eq!(
+        line(&raw).text(),
+        "Lens corrections: from the file (chromatic aberration) and Sony's tables (vignetting, distortion)"
+    );
+    let plan = plan_of(raw, &params());
+    let geo = plan.lens.as_ref().expect("geometry");
+    assert!(geo.warp().is_some());
+    assert!(geo.distortion_knots().is_some(), "Sony's distortion stays");
+    assert!(geo.ca_knots().is_none(), "the warp is the CA");
+    assert!(
+        plan.vignette
+            .as_ref()
+            .is_some_and(|v| v.opcodes().is_none())
+    );
+}
