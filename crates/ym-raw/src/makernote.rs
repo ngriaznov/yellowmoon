@@ -161,6 +161,22 @@ pub fn parse(tiff: &Tiff, entry: &Entry, sony_family: bool) -> Option<SonyMakerN
         return None;
     }
     let (offset, length) = tiff.entry_location(entry).ok().flatten()?;
+    parse_at(tiff, offset, length, sony_family, true)
+}
+
+/// Parses a maker note whose value lies at `offset` (a position in `tiff`'s source) and is `length`
+/// bytes long: the body of [`parse`], for a note that is not held by a `MakerNote` entry (the copy
+/// in a DNG's `Adobe\0MakN` private data, `crate::dng::sony`).
+///
+/// `with_preview` says whether the preview JPEG of tag 0x2001 is located: its offset is a position
+/// in the original ARW, and only a note read inside its own file may follow it.
+pub(crate) fn parse_at(
+    tiff: &Tiff,
+    offset: u64,
+    length: u64,
+    sony_family: bool,
+    with_preview: bool,
+) -> Option<SonyMakerNote> {
     let head = tiff.read_vec(offset, length.min(HEADER_LEN)).ok()?;
     let (ifd_at, headerless) = if length >= HEADER_LEN + 2 && has_sony_header(&head) {
         (offset + HEADER_LEN, false)
@@ -195,7 +211,7 @@ pub fn parse(tiff: &Tiff, entry: &Entry, sony_family: bool) -> Option<SonyMakerN
     {
         note.file_format = Some(e.raw_value());
     }
-    if let Some(e) = ifd.get(TAG_PREVIEW_IMAGE) {
+    if with_preview && let Some(e) = ifd.get(TAG_PREVIEW_IMAGE) {
         note.preview = preview_location(&reader, e);
     }
     for tag in [TAG_9416, TAG_9405] {
