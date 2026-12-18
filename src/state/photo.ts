@@ -12,14 +12,24 @@ export function shutterLabel(seconds: number): string {
 }
 
 /**
+ * The exposure of a photo as the pieces of a line: ["ISO 400", "1/125", "f/2.8"]. A value that is 0 is one the file did not state (the
+ * core sends 0 for an absent field, and a manual lens records an aperture of 0), so it is left out rather than shown as "f/0".
+ */
+export function exposureParts(photo: Pick<PhotoSummary, "iso" | "shutter_s" | "aperture_f">): string[] {
+  const parts: string[] = [];
+  if (photo.iso > 0) parts.push(`ISO ${photo.iso}`);
+  const shutter = shutterLabel(photo.shutter_s);
+  if (shutter) parts.push(shutter);
+  if (photo.aperture_f > 0) parts.push(`f/${Math.round(photo.aperture_f * 10) / 10}`);
+  return parts;
+}
+
+/**
  * The camera line under the photo: "Sony A1 · DSC04204 · ISO 400 · 1/125 · f/2.8". The Export screen leaves the body out
- * (`body: false`), as its mockup does: "DSC04204 · ISO 400 · 1/125 · f/2.8".
+ * (`body: false`), as its mockup does: "DSC04204 · ISO 400 · 1/125 · f/2.8". Exposure data the file lacks is left out.
  */
 export function cameraLine(photo: PhotoSummary, { body = true }: { body?: boolean } = {}): string {
-  const aperture = String(Math.round(photo.aperture_f * 10) / 10);
-  return [body ? photo.camera.body : "", photoName(photo.file_name), `ISO ${photo.iso}`, shutterLabel(photo.shutter_s), `f/${aperture}`]
-    .filter(Boolean)
-    .join(" · ");
+  return [body ? photo.camera.body : "", photoName(photo.file_name), ...exposureParts(photo)].filter(Boolean).join(" · ");
 }
 
 /** The capture date of a photo, "2026-10-04"; empty when the file has none (the core sends "" for a file it could not probe). */

@@ -116,6 +116,7 @@ fn analyse(path: &Path, store: Option<&PriorStore>, with_points: bool) -> Result
         model: Some(raw.meta.model.clone()),
         iso: raw.meta.iso,
         class: None,
+        ..CameraContext::default()
     };
     let prior = store.map_or_else(NoisePrior::none, |s| s.prior_for(&ctx));
     let est = estimate(&input, &prior, &EstimatorConfig::default()).map_err(|e| e.to_string())?;

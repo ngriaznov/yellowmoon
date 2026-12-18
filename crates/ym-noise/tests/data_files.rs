@@ -39,6 +39,7 @@ fn the_shipped_directory_loads_and_every_body_gets_a_prior() {
         model: Some("ILCE-1".into()),
         iso: Some(800),
         class: None,
+        ..CameraContext::default()
     });
     assert_eq!(p.source, PriorSource::Class(BodyClass::FullFrame));
     let want = ClassAssumptions::a_at_iso100(BodyClass::FullFrame) * 8.0;
@@ -61,6 +62,7 @@ fn the_python_fixture_is_read_by_the_rust_loader() {
         model: Some("ILCE-1".into()),
         iso: Some(iso),
         class: None,
+        ..CameraContext::default()
     };
     let p = store.prior_for(&ctx(160));
     assert_eq!(
@@ -105,6 +107,7 @@ fn the_python_fixture_is_read_by_the_rust_loader() {
         model: Some("ILCE-7RM4".into()),
         iso: Some(400),
         class: None,
+        ..CameraContext::default()
     });
     assert_eq!(other.source, PriorSource::Class(BodyClass::FullFrame));
 }

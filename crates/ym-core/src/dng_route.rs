@@ -27,6 +27,17 @@ pub const OWN_EXPORT_NOTE: &str =
 pub const NO_WHITE_BALANCE_NOTE: &str = "No white balance in this file.";
 /// The line for a white the iteration of section 5.3 could not settle.
 pub const UNUSUAL_LIGHT_NOTE: &str = "The light in this file is unusual. Its colours may be off.";
+/// The line of a monochrome file (`docs/38` section 6.5): one plane, no matrices, no colour.
+pub const MONOCHROME_NOTE: &str = "Black and white raw. Colour controls do not apply.";
+/// The line of a four-colour sensor (`docs/38` section 5.11): the matrices in the file mix four
+/// channels to three.
+pub const FOUR_COLOUR_NOTE: &str = "This sensor has four colour channels.";
+/// The line of a Sony photo that the converter demosaiced (`docs/38` section 4.3): its mosaic is gone,
+/// so the profile of the body cannot be used and the matrices in the file are.
+pub const DEMOSAICED_NOTE: &str = "The converter demosaiced this photo.";
+/// The line of an Apple ProRAW file (`docs/38` section 7.9).
+pub const PRORAW_NOTE: &str =
+    "Apple has already processed this photo; colour and noise follow its settings.";
 /// What the Profile row says for a photo on the matrix route.
 pub const PROFILE_ROW: &str = "Matrices in the file";
 
@@ -37,6 +48,40 @@ pub enum DngRoute {
     Sony,
     /// The colour tags of the file.
     Matrix,
+}
+
+/// How a DNG's colour is made, for `ym info` (`docs/38` section 11): the id for JSON and the words for
+/// the text row. `stand_in` says whether the Sony route uses a body's own profile or another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteName {
+    /// `sony_registry`, `sony_stand_in`, `matrix` or `own_export`.
+    pub id: &'static str,
+    /// `Sony (registry)`, `Sony (stand-in)`, `Matrix` or `Own export`.
+    pub text: &'static str,
+}
+
+/// The route of a DNG named for `ym info`; `None` for an ARW.
+#[must_use]
+pub fn route_name(meta: &RawMetadata, stand_in: bool) -> Option<RouteName> {
+    let info = meta.dng.as_deref()?;
+    Some(match dng_route_of(meta)? {
+        DngRoute::Sony if stand_in => RouteName {
+            id: "sony_stand_in",
+            text: "Sony (stand-in)",
+        },
+        DngRoute::Sony => RouteName {
+            id: "sony_registry",
+            text: "Sony (registry)",
+        },
+        DngRoute::Matrix if info.kind == DngKind::OwnExport => RouteName {
+            id: "own_export",
+            text: "Own export",
+        },
+        DngRoute::Matrix => RouteName {
+            id: "matrix",
+            text: "Matrix",
+        },
+    })
 }
 
 /// The route of `meta`'s file: `None` for an ARW (not a DNG).
@@ -135,21 +180,17 @@ pub fn copy_of(meta: &RawMetadata, route: &MatrixRoute) -> Option<CameraCopy> {
     } else {
         body_name(info)
     };
-    let mut note = format!("{name}. Colours come from the matrices in the file.");
-    if own {
-        note.push('\n');
-        note.push_str(OWN_EXPORT_NOTE);
-    }
-    note.push('\n');
-    note.push_str(BEFORE_NOTE);
-    if !route.has_as_shot_white() && !route.is_monochrome() {
-        note.push('\n');
-        note.push_str(NO_WHITE_BALANCE_NOTE);
-    }
-    if route_light_is_unusual(route) {
-        note.push('\n');
-        note.push_str(UNUSUAL_LIGHT_NOTE);
-    }
+    let note = matrix_note(
+        &name,
+        &NoteFacts {
+            own,
+            demosaiced_sony: info.kind == DngKind::Sony,
+            proraw: is_proraw(info),
+            planes: route.planes(),
+            no_white_balance: !route.has_as_shot_white(),
+            unusual_light: route_light_is_unusual(route),
+        },
+    );
     Some(CameraCopy {
         detected: name.clone(),
         profile: PROFILE_ROW.to_owned(),
@@ -157,6 +198,63 @@ pub fn copy_of(meta: &RawMetadata, route: &MatrixRoute) -> Option<CameraCopy> {
         stand_in: false,
         note: Some(note),
     })
+}
+
+/// What the card's note depends on, apart from the name.
+struct NoteFacts {
+    own: bool,
+    demosaiced_sony: bool,
+    proraw: bool,
+    planes: usize,
+    no_white_balance: bool,
+    unusual_light: bool,
+}
+
+/// The note under a matrix-route card: the first line says who the photo is and where its colours
+/// come from (a monochrome file has no matrices, so it says that it is black and white); the lines
+/// after it are only those that apply, in a fixed order.
+fn matrix_note(name: &str, facts: &NoteFacts) -> String {
+    let mono = facts.planes == 1;
+    let mut note = if mono {
+        format!("{name}. {MONOCHROME_NOTE}")
+    } else {
+        format!("{name}. Colours come from the matrices in the file.")
+    };
+    let mut line = |text: &str| {
+        note.push('\n');
+        note.push_str(text);
+    };
+    if facts.own {
+        line(OWN_EXPORT_NOTE);
+    }
+    if facts.demosaiced_sony {
+        line(DEMOSAICED_NOTE);
+    }
+    if facts.proraw {
+        line(PRORAW_NOTE);
+    }
+    if facts.planes == 4 {
+        line(FOUR_COLOUR_NOTE);
+    }
+    line(BEFORE_NOTE);
+    if facts.no_white_balance && !mono {
+        line(NO_WHITE_BALANCE_NOTE);
+    }
+    if facts.unusual_light {
+        line(UNUSUAL_LIGHT_NOTE);
+    }
+    note
+}
+
+/// Whether the file is an Apple ProRAW: a demosaiced (LinearRaw) file from an Apple body.
+#[must_use]
+pub fn is_proraw(info: &DngInfo) -> bool {
+    info.kind == DngKind::Other
+        && matches!(info.layout, ym_raw::dng::RawLayout::Linear { .. })
+        && info
+            .make
+            .trim_matches(|c: char| c.is_whitespace() || c == '\0')
+            .eq_ignore_ascii_case("apple")
 }
 
 /// Whether the as-shot white of the file is a light the CCT iteration could not settle on.
@@ -219,5 +317,64 @@ mod tests {
         let meta = ym_raw::metadata::probe_bytes(&arw).expect("probe");
         assert_eq!(dng_route_of(&meta), None);
         assert!(require_built(meta).is_ok());
+    }
+
+    fn facts() -> NoteFacts {
+        NoteFacts {
+            own: false,
+            demosaiced_sony: false,
+            proraw: false,
+            planes: 3,
+            no_white_balance: false,
+            unusual_light: false,
+        }
+    }
+
+    #[test]
+    fn the_note_of_a_plain_matrix_photo_has_two_lines() {
+        assert_eq!(
+            matrix_note("Google Pixel 4a", &facts()),
+            "Google Pixel 4a. Colours come from the matrices in the file.\nBefore shows a generic camera rendering."
+        );
+    }
+
+    #[test]
+    fn a_monochrome_note_does_not_claim_matrices_or_ask_for_a_white_balance() {
+        let note = matrix_note(
+            "Leica M Monochrom",
+            &NoteFacts {
+                planes: 1,
+                no_white_balance: true,
+                ..facts()
+            },
+        );
+        assert_eq!(
+            note,
+            "Leica M Monochrom. Black and white raw. Colour controls do not apply.\nBefore shows a generic camera rendering."
+        );
+    }
+
+    #[test]
+    fn a_four_colour_note_names_the_channels_and_the_lines_keep_their_order() {
+        let note = matrix_note(
+            "Acme Four",
+            &NoteFacts {
+                planes: 4,
+                no_white_balance: true,
+                unusual_light: true,
+                ..facts()
+            },
+        );
+        let lines: Vec<&str> = note.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "Acme Four. Colours come from the matrices in the file.",
+                FOUR_COLOUR_NOTE,
+                BEFORE_NOTE,
+                NO_WHITE_BALANCE_NOTE,
+                UNUSUAL_LIGHT_NOTE
+            ]
+        );
     }
 }
