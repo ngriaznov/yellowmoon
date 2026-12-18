@@ -270,8 +270,8 @@ pub fn route_light_is_unusual(route: &MatrixRoute) -> bool {
 
 /// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
 /// route with three colour planes. A file with one plane (monochrome) or four (a four-colour sensor) has its
-/// matrices (`ym_color::dng_matrix`) but its pixels need the plumbing of DN-08 and DN-09, and is refused with
-/// [`DngRefusal::NotYet`] until then.
+/// matrices (`ym_color::dng_matrix`) and DN-08 has built its layout, but DN-09 (the demosaic) is what opens
+/// it, so it is refused with [`DngRefusal::NotYet`] until then.
 ///
 /// # Errors
 ///

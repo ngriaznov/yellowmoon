@@ -109,16 +109,27 @@ fn an_apple_raw_says_apple_processed_it() {
     assert!(!lines(&note).contains(&PRORAW_NOTE), "{note:?}");
 }
 
-/// Monochrome and four-colour notes are tested on the text itself (`dng_route` unit tests): the
-/// reader does not build those layouts before DN-08 and DN-09, so no such file reaches a card yet.
+/// DN-08 builds every layout, so a one- or four-plane LinearRaw probes fine. DN-09 (the demosaic) is
+/// what opens them, so until then `dng_route::require_built`, the check `Media` runs on each probe and
+/// decode, refuses them with the NotYet sentence, and no card is made. The refusal is for the plane
+/// count: the builder's colour tags make a matrix, as the `what` shows. Monochrome and four-colour notes
+/// are tested on the text itself (`dng_route` unit tests).
 #[test]
-fn a_layout_the_reader_does_not_build_yet_is_refused_not_carded() {
+fn a_layout_without_a_demosaic_yet_is_refused_not_carded() {
     for planes in [1usize, 4] {
-        let err = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, planes).build())
-            .expect_err("not built yet");
+        let meta = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, planes).build())
+            .expect("the reader builds this layout");
+        let err = ym_core::dng_route::require_built(meta).expect_err("not opened yet");
+        assert_eq!(
+            err.to_string(),
+            "Yellowmoon can't read this kind of DNG yet."
+        );
+        let ym_raw::error::RawError::Dng(ym_raw::error::DngRefusal::NotYet { what }) = &err else {
+            panic!("expected NotYet, got {err:?}");
+        };
         assert!(
-            format!("{err}").contains("can't read this kind of DNG yet"),
-            "{err}"
+            what.contains(&format!("{planes} colour planes")),
+            "refused for the plane count: {what}"
         );
     }
 }
