@@ -444,11 +444,43 @@ pub struct ColorPlan {
 /// ([`CameraDefault::neutral`]) keeps the picture and the Before view working.
 #[must_use]
 pub fn camera_default_of(src: &PhotoSource, g0: Vec3) -> CameraDefault {
+    if let Some(route) = &src.estimates.route {
+        return matrix_route_camera_default(route, src.estimates.color.w_scene_initial)
+            .unwrap_or_else(|_| CameraDefault::neutral());
+    }
     let meta = &src.raw.meta;
     let body = ColorMatrices::shipped().lookup(&meta.make, &meta.model, meta.model_id);
     let gs = as_shot_gains(as_shot_rggb(&src.raw)).unwrap_or(g0);
     CameraDefault::new(&body.body.xyz_d65_to_camera, gs, g0)
         .unwrap_or_else(|_| CameraDefault::neutral())
+}
+
+/// The Before view of a photo on the matrix route (`docs/38` section 5.8): the file's matrices to linear
+/// Rec.709 at the as-shot white, `BaselineExposure` in place of the Sony camera gain, and the same
+/// tone curve. The matrix acts on camera RGB balanced with the initial gains, so it is the route's
+/// matrix times `diag(w_scene_initial / n_as_shot)`; the two whites are the same unless the photo was
+/// opened on another white.
+///
+/// # Errors
+///
+/// [`ym_color::dng_matrix::DngColorError`] (as text) for a file that is not three planes or whose white cannot be placed;
+/// the caller keeps the placeholder.
+pub fn matrix_route_camera_default(
+    route: &ym_color::dng_matrix::MatrixRoute,
+    w_scene_initial: Vec3,
+) -> Result<CameraDefault, String> {
+    let (n, _) = route.as_shot().map_err(|e| e.to_string())?;
+    let m = route.before_matrix(&n).map_err(|e| e.to_string())?;
+    let [n0, n1, n2] = n[..] else {
+        return Err("the file has no three colour planes".to_owned());
+    };
+    let balance = [
+        w_scene_initial[0] / n0,
+        w_scene_initial[1] / n1,
+        w_scene_initial[2] / n2,
+    ];
+    let m = ym_color::consts::linalg::mul(&m, &ym_color::consts::linalg::diag(balance));
+    CameraDefault::from_matrix(&m, route.baseline_exposure_ev()).map_err(|e| e.to_string())
 }
 
 /// Builds the colour plan of a photo.

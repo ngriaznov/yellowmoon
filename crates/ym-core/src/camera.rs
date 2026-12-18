@@ -111,11 +111,19 @@ impl PhotoCamera {
                 .unwrap_or(detected),
             None => detected,
         };
-        let copy = store.camera_copy(&matched);
+        let mut copy = store.camera_copy(&matched);
+        let mut stand_in = matched.is_stand_in();
+        // A DNG on the matrix route is labelled as such, and no profile stands in for its body.
+        if let Ok(Some(route)) = crate::dng_route::route_of(meta)
+            && let Some(own) = crate::dng_route::copy_of(meta, &route)
+        {
+            copy = own;
+            stand_in = false;
+        }
         Self {
             decode: meta.decode,
             reduced: matches!(meta.decode, DecodeKind::LosslessMS { .. }),
-            stand_in: matched.is_stand_in(),
+            stand_in,
             matched,
             copy,
             layout_note: meta.dng.as_deref().and_then(|info| {
