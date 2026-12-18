@@ -53,6 +53,7 @@ pub mod blur_lens;
 pub mod blur_motion;
 pub mod blur_soft;
 pub mod bm_dct;
+pub mod cfa_demosaic;
 pub mod chain;
 pub mod coarse_chroma;
 pub mod demosaic;

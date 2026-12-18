@@ -579,6 +579,20 @@ impl RouteMatrix {
     }
 }
 
+/// A route in the form the pipeline takes (`docs/38` section 30): the three-plane route, the
+/// projection the demosaic applies to the file's planes and the planes' response to XYZ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PipelineRoute {
+    /// The route of the three planes the pipeline carries.
+    pub route: MatrixRoute,
+    /// `P`, 3 by 4: the planes the pipeline carries from the file's planes (`v = P u`); the identity
+    /// for three planes and for a monochrome file.
+    pub projection: [[f64; 4]; 3],
+    /// The file's planes' response to XYZ at the reference CCT (`N` rows of 3), for the demosaic's
+    /// prior; empty for a monochrome file.
+    pub xyz_to_camera: Vec<[f64; 3]>,
+}
+
 /// One calibration illuminant's tags.
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
@@ -1169,6 +1183,122 @@ impl MatrixRoute {
         })
     }
 
+    /// The route the pipeline takes for this file: three planes, whatever the file has
+    /// (`docs/38` section 30).
+    ///
+    /// * Three planes: the route itself, with the identity as projection.
+    /// * Four planes (RGBE, CYGM and the like): the demosaic makes `v = P u` from the four
+    ///   planes `u`, with `P = M_709 * C2X(T_ref)`: the colours in linear Rec. 709 as the file's matrices
+    ///   at the as-shot CCT `T_ref` read them. The route of `v` is the file's own with every `XYZtoCamera`
+    ///   replaced by `P * XYZtoCamera` (`AB * CC * CM` of each calibration illuminant, so the
+    ///   interpolation by temperature is unchanged), no `ForwardMatrix` and no `ReductionMatrix`, and
+    ///   the neutral `P n`. For a colour that the file's matrices can make (`u = XYZtoCamera(T) x`)
+    ///   the three-plane route gives the same XYZ as the four-plane one at every `T`, because
+    ///   `inverse(P * XYZtoCamera(T)) * P * XYZtoCamera(T) = I`; it differs only for the part of `u`
+    ///   outside the span of the file's matrices (noise and metamerism), which `P` leaves out.
+    /// * One plane (monochrome): the demosaic's planes are `(v, v, v)` and the route is the identity: a
+    ///   camera whose `XYZtoCamera` is the gamut's own `XYZ to AWG4`, lit by D65, with the neutral
+    ///   `(1, 1, 1)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DngColorError::Singular`] for matrices that cannot be inverted, [`DngColorError::BadNeutral`]
+    /// when the projected neutral is not positive.
+    pub fn three_plane(&self) -> Result<PipelineRoute, DngColorError> {
+        let m = matrices();
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let entry3 = |t_k: Option<f64>, cm: Mx| Entry {
+            t_k,
+            cm: Some(cm),
+            cc: Mx::identity(3),
+            fm: None,
+            rm: None,
+        };
+        match self.planes {
+            3 => {
+                let t_ref = self.reference_cct();
+                Ok(PipelineRoute {
+                    route: self.clone(),
+                    projection: identity,
+                    xyz_to_camera: self.xyz_to_camera(t_ref)?,
+                })
+            }
+            1 => Ok(PipelineRoute {
+                route: Self {
+                    planes: 3,
+                    entries: vec![entry3(Some(6504.0), Mx::from_mat3(&m.xyz_to_awg4))],
+                    analog_balance: vec![1.0; 3],
+                    as_shot_neutral: Some(vec![1.0; 3]),
+                    as_shot_white_xy: None,
+                    baseline_ev: self.baseline_ev,
+                    green: 1,
+                    cat: self.cat,
+                },
+                projection: identity,
+                xyz_to_camera: Vec::new(),
+            }),
+            _ => {
+                let t_ref = self.reference_cct();
+                let c2x = self.camera_to_xyz_mx(t_ref)?;
+                let p = Mx::from_mat3(&m.xyz_to_rec709).mul(&c2x);
+                let ab = Mx::diag(&self.analog_balance);
+                let mut entries = Vec::with_capacity(self.entries.len());
+                for e in &self.entries {
+                    let cm = e.cm.as_ref().ok_or(DngColorError::NoColour)?;
+                    entries.push(entry3(e.t_k, p.mul(&ab).mul(&e.cc).mul(cm)));
+                }
+                let neutral = match &self.as_shot_neutral {
+                    Some(n) => {
+                        let v = p.mul_vec(n);
+                        if !v.iter().all(|x| x.is_finite() && *x > 0.0) {
+                            return Err(DngColorError::BadNeutral);
+                        }
+                        Some(v)
+                    }
+                    None => None,
+                };
+                let mut projection = [[0.0; 4]; 3];
+                for (i, row) in projection.iter_mut().enumerate() {
+                    for (j, v) in row.iter_mut().enumerate() {
+                        *v = p.at(i, j);
+                    }
+                }
+                let route = Self {
+                    planes: 3,
+                    entries,
+                    analog_balance: vec![1.0; 3],
+                    as_shot_neutral: neutral,
+                    as_shot_white_xy: self.as_shot_white_xy,
+                    baseline_ev: self.baseline_ev,
+                    green: 1,
+                    cat: self.cat,
+                };
+                // The new route must be invertible at the ends, as `with_cat` checks for a file's.
+                for t in [CCT_MIN_K, D50_CCT_K, CCT_MAX_K] {
+                    route.camera_to_xyz(t)?;
+                }
+                Ok(PipelineRoute {
+                    route,
+                    projection,
+                    xyz_to_camera: self.xyz_to_camera(t_ref)?,
+                })
+            }
+        }
+    }
+
+    /// The CCT the demosaic's prior and the projection of a four-plane file are made at: the as-shot
+    /// white's, else D50's.
+    fn reference_cct(&self) -> f64 {
+        self.as_shot()
+            .ok()
+            .and_then(|(n, _)| self.solve_white(&n).ok())
+            .map_or(D50_CCT_K, |s| s.cct_k)
+    }
+
     /// The Before view's matrix (section 5.8): the file's matrices to linear Rec.709 for the neutral
     /// `n` (the as-shot white), acting on camera values divided by `n`. The caller puts
     /// [`MatrixRoute::baseline_exposure_ev`] on it in place of the Sony camera gain.
@@ -1641,6 +1771,103 @@ mod tests {
         let ro = r.readout(&[1.0]).unwrap();
         assert!(close(ro.kelvin_k, 6500.0, 50.0));
         assert_eq!(ro.tint, 0.0);
+    }
+
+    /// A four-plane sensor: the synthetic one with a fourth plane that is a mix of the three.
+    fn four_planes() -> DngColorInput {
+        let mix = |m: &[f64; 9]| {
+            let mut v = m.to_vec();
+            for j in 0..3 {
+                v.push(0.1 * m[j] + 0.55 * m[3 + j] + 0.35 * m[6 + j] + [0.02, -0.01, 0.015][j]);
+            }
+            v
+        };
+        DngColorInput {
+            planes: 4,
+            color_matrix: [Some(mix(&CM_A)), Some(mix(&CM_D65))],
+            calibration_illuminant: [Some(17), Some(21)],
+            analog_balance: Some(vec![1.0, 0.9, 1.1, 1.05]),
+            as_shot_neutral: Some(vec![0.55, 1.0, 0.7, 0.9]),
+            ..DngColorInput::default()
+        }
+    }
+
+    #[test]
+    fn a_three_plane_file_is_its_own_pipeline_route() {
+        let r = MatrixRoute::new(&two_illuminants()).unwrap();
+        let p = r.three_plane().unwrap();
+        assert_eq!(p.route, r);
+        assert_eq!(p.projection[1], [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(p.xyz_to_camera.len(), 3);
+    }
+
+    #[test]
+    fn the_three_plane_route_of_a_four_plane_file_gives_the_same_xyz_for_every_colour_the_matrices_make()
+     {
+        let r4 = MatrixRoute::new(&four_planes()).unwrap();
+        let pipe = r4.three_plane().unwrap();
+        let r3 = &pipe.route;
+        assert_eq!(r3.planes(), 3);
+        for t in [2500.0, 3200.0, 4300.0, 5003.0, 6504.0, 9000.0] {
+            let x2c = r4.xyz_to_camera(t).unwrap();
+            let c2x4 = r4.camera_to_xyz(t).unwrap();
+            let c2x3 = r3.camera_to_xyz(t).unwrap();
+            for x in [[0.2, 0.3, 0.1], [0.9, 1.0, 0.8], [0.0, 0.5, 0.6]] {
+                // The colour in the four planes, then in the three of the pipeline.
+                let u: Vec<f64> = x2c
+                    .iter()
+                    .map(|row| (0..3).map(|k| row[k] * x[k]).sum())
+                    .collect();
+                let v: Vec<f64> = (0..3)
+                    .map(|i| (0..4).map(|j| pipe.projection[i][j] * u[j]).sum())
+                    .collect();
+                for k in 0..3 {
+                    let a: f64 = (0..4).map(|j| c2x4[k][j] * u[j]).sum();
+                    let b: f64 = (0..3).map(|j| c2x3[k][j] * v[j]).sum();
+                    assert!(close(a, x[k], 1e-9), "T {t}: four planes {a} for {}", x[k]);
+                    assert!(close(b, x[k], 1e-9), "T {t}: three planes {b} for {}", x[k]);
+                }
+            }
+        }
+        // The as-shot white is in the same light in both.
+        let (n4, _) = r4.as_shot().unwrap();
+        let (n3, _) = r3.as_shot().unwrap();
+        let w4 = r4.solve_white(&n4).unwrap();
+        let w3 = r3.solve_white(&n3).unwrap();
+        assert!(
+            close(w4.cct_k, w3.cct_k, 60.0),
+            "{} against {}",
+            w4.cct_k,
+            w3.cct_k
+        );
+        assert!(close(w4.duv, w3.duv, 2e-3));
+        // And the route sends the white to white and takes the Before view.
+        let m = r3.route_matrix(&n3).unwrap();
+        for v in m.apply(&[1.0; 3]) {
+            assert!(close(v, 1.0, 1e-12));
+        }
+        assert!(r3.before_matrix(&n3).is_ok());
+    }
+
+    #[test]
+    fn a_monochrome_file_has_the_identity_in_the_pipeline_too() {
+        let r = MatrixRoute::new(&DngColorInput {
+            planes: 1,
+            ..DngColorInput::default()
+        })
+        .unwrap();
+        let pipe = r.three_plane().unwrap();
+        assert_eq!(pipe.route.planes(), 3);
+        let (n, _) = pipe.route.as_shot().unwrap();
+        let m = pipe.route.route_matrix(&n).unwrap().to_mat3().unwrap();
+        for i in 0..3 {
+            for j in 0..3 {
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!(close(m[i][j], want, 1e-12), "[{i}][{j}] {}", m[i][j]);
+            }
+        }
+        // The manual white at any Kelvin is a neutral of equal planes' scale: grey stays grey.
+        let _ = pipe.route.before_matrix(&n).unwrap();
     }
 
     #[test]

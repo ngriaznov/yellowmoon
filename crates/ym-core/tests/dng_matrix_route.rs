@@ -280,21 +280,24 @@ fn our_own_export_opens_through_media_and_renders() {
 }
 
 #[test]
-fn files_that_wait_on_dn08_and_dn09_are_refused_with_the_not_yet_sentence() {
-    for (name, planes) in [("four", 4usize), ("mono", 1)] {
-        let bytes = if planes == 1 {
-            DngBuilder::gray(32, 32).build()
-        } else {
-            DngBuilder::linear(32, 32, planes).build()
-        };
-        // The reader refuses what its adapter cannot hold; `check` refuses what is left on the matrix route.
-        let err = match ym_raw::metadata::probe_bytes(&bytes) {
-            Err(e) => e,
-            Ok(meta) => ym_core::dng_route::check(&meta).expect_err(name),
-        };
-        assert_eq!(
-            err.to_string(),
-            "Yellowmoon can't read this kind of DNG yet."
-        );
-    }
+fn a_four_plane_linear_raw_file_waits_for_its_colour_route_with_the_not_yet_sentence() {
+    // A monochrome file and every mosaic render now (DN-08, DN-09); LinearRaw of four planes has no
+    // demosaic to run and no route to the three planes of the chain.
+    let bytes = DngBuilder::linear(32, 32, 4).build();
+    let err = match ym_raw::metadata::probe_bytes(&bytes) {
+        Err(e) => e,
+        Ok(meta) => ym_core::dng_route::check(&meta).expect_err("four planes"),
+    };
+    assert_eq!(
+        err.to_string(),
+        "Yellowmoon can't read this kind of DNG yet."
+    );
+}
+
+#[test]
+fn a_monochrome_file_opens_through_media_and_renders() {
+    let bytes = DngBuilder::gray(32, 32).build();
+    let picture = open_and_render("mono", &bytes);
+    assert_eq!((picture.width, picture.height), (32, 32));
+    assert!(picture.rgb.iter().all(|v| v.is_finite()));
 }

@@ -3951,6 +3951,36 @@
       "env": {
         "YELLOWMOON_TEST_REMOVAL": "const:0,0;fill:0.45,0.45,0.45"
       }
+    },
+    {
+      "id": "synthetic/dng-layout__xtrans",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "dng-layout",
+      "file": "synthetic/dng/xtrans__synthetic-scene.dng",
+      "scene": "dng-layout",
+      "light": "scene",
+      "body": "DNG",
+      "cfa": "X-Trans",
+      "variant": "dng",
+      "settings": {},
+      "expected_hash": "",
+      "reference": ""
+    },
+    {
+      "id": "synthetic/dng-layout__cygm",
+      "tier": "synthetic",
+      "set": "default",
+      "group": "dng-layout",
+      "file": "synthetic/dng/cygm__synthetic-scene.dng",
+      "scene": "dng-layout",
+      "light": "scene",
+      "body": "DNG",
+      "cfa": "CYGM",
+      "variant": "dng",
+      "settings": {},
+      "expected_hash": "",
+      "reference": ""
     }
   ]
 }

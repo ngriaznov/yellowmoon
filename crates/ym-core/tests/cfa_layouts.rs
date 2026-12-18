@@ -2,9 +2,10 @@
 //! (`docs/38-dng-input.md` section 6). The photos are synthetic DNGs written here: X-Trans, a
 //! four-colour 2 by 2 mosaic (RGBE) and Quad Bayer, with levels that differ per phase.
 
+mod common;
+
 use std::sync::Arc;
 
-use ym_core::pipeline::RenderError;
 use ym_core::pipeline::raw::{
     Beyond, FrameData, RawParams, RawPlan, beyond_group, generic_r1, require_known_layout,
 };
@@ -264,7 +265,7 @@ fn reaches_the_demosaic_with_the_right_phases(m: &Mosaic, planes: usize) {
     assert!(matches!(raw.layout, Layout::Cfa { .. }), "{:?}", raw.layout);
     assert!(!raw.is_reduced());
     let frame = FrameData::new(&raw).expect("frame");
-    let Some(Beyond::Mosaic { map, levels }) = &frame.beyond else {
+    let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
         panic!("a mosaic of another repeat is not the 2 by 2 frame");
     };
     assert_eq!(
@@ -303,20 +304,11 @@ fn reaches_the_demosaic_with_the_right_phases(m: &Mosaic, planes: usize) {
     }
     assert!(clipped > 0, "the scene has clipped photosites");
 
-    // The demosaic stage is where the pipeline stops, with a sentence.
-    assert!(matches!(
-        require_known_layout(&frame),
-        Err(RenderError::NotYet(_))
-    ));
-    match beyond_group(&frame) {
-        Err(RenderError::NotYet(sentence)) => {
-            assert_eq!(
-                sentence,
-                "Yellowmoon can't develop this kind of photo yet. Skip it and open the others."
-            );
-        }
-        other => panic!("expected the stop at the demosaic, got {other:?}"),
-    }
+    // Method G reads it: an image of the frame's size, finite, with the scene's colours in range.
+    assert!(require_known_layout(&frame).is_ok());
+    let img = beyond_group(&frame).expect("method G");
+    assert_eq!((img.width, img.height), (frame.width, frame.height));
+    assert!(img.data.iter().all(|v| v.is_finite()));
 }
 
 #[test]
@@ -356,7 +348,7 @@ fn reaches_the_demosaic_with_the_right_phases_full(m: &Mosaic) {
             assert_eq!(mask.is_clipped(x as usize, y as usize), want_clip);
         }
     }
-    assert!(matches!(beyond_group(&frame), Err(RenderError::NotYet(_))));
+    assert!(beyond_group(&frame).is_ok());
 }
 
 #[test]
@@ -414,5 +406,146 @@ fn the_estimates_of_a_mosaic_of_another_repeat_are_made_for_its_red_green_and_bl
     // Every plane is red, green or blue here, so every channel has samples.
     for c in 0..3 {
         assert!(preview.rgb.chunks(3).any(|px| px[c] > 0.0));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// DN-09: every layout opens through `Media` and renders, on the CPU and on the device
+// ---------------------------------------------------------------------------------------------
+
+mod open {
+    use super::*;
+    use std::io::Write as _;
+
+    use super::common::{base_env, settle};
+    use ym_color::display::OutputTarget;
+    use ym_core::app::gpu::GpuStages;
+    use ym_core::pipeline::{
+        FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
+    };
+    use ym_core::session::{OpenOptions, Session};
+    use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
+    use ym_gpu::queue::CancelToken;
+    use ym_raw::testgen::DngBuilder;
+
+    /// A four-colour mosaic of cyan, yellow, green and magenta (CYGM), the layout of 2000s compacts.
+    fn cygm() -> Mosaic {
+        Mosaic {
+            plane_colors: vec![1, 4, 2, 6],
+            ..rgbe()
+        }
+    }
+
+    /// Opens `bytes` through the session (`Media` probes, checks and decodes), renders it in full
+    /// and returns the picture.
+    fn open_and_render(name: &str, bytes: &[u8], gpu: Option<&Arc<Gpu>>) -> FullImage {
+        let dir = std::env::temp_dir().join(format!("ym-dn09-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join(format!("{name}.dng"));
+        std::fs::write(&path, bytes).expect("write");
+        let session = Session::new(base_env());
+        let out = session.open(std::slice::from_ref(&path), OpenOptions::default());
+        assert_eq!(out.added.len(), 1, "{name} opens");
+        settle(&session);
+        let id = out.added[0];
+        let view = session.view(id).expect("view");
+        let raw = session.raw_image(id).expect("raw");
+        let source = PhotoSource::from_view(&view, raw);
+        let renderer = Renderer::new(
+            Arc::new(NeutralOnly),
+            RenderOptions {
+                gpu: gpu.map(Arc::clone),
+                gpu_stages: GpuStages::ALL,
+                gpu_strict: gpu.is_some(),
+                ..RenderOptions::default()
+            },
+        )
+        .expect("render thread");
+        let picture = renderer
+            .render_full(
+                &source,
+                &FullRequest {
+                    target: FullTarget::DisplayLinear(OutputTarget::Srgb),
+                },
+                &CancelToken::new(),
+            )
+            .expect("render");
+        let _ = std::fs::remove_dir_all(&dir);
+        picture
+    }
+
+    fn gpu() -> Option<Arc<Gpu>> {
+        match Gpu::start(GpuConfig::default()) {
+            Ok(g) => Some(Arc::new(g)),
+            Err(e) => {
+                assert!(
+                    !gpu_required_by_env(),
+                    "YM_REQUIRE_GPU is set but no GPU adapter could be opened: {e}"
+                );
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "\n* GPU TESTS SKIPPED in cfa_layouts: {e}\n"
+                );
+                None
+            }
+        }
+    }
+
+    fn layouts() -> Vec<(&'static str, Vec<u8>, (usize, usize))> {
+        let size = |m: &Mosaic| (m.width as usize, m.height as usize);
+        let (x, r, c) = (x_trans(), rgbe(), cygm());
+        vec![
+            ("xtrans", x.dng(), size(&x)),
+            ("rgbe", r.dng(), size(&r)),
+            ("cygm", c.dng(), size(&c)),
+            ("mono", DngBuilder::gray(48, 32).build(), (48, 32)),
+        ]
+    }
+
+    #[test]
+    fn x_trans_rgbe_cygm_and_monochrome_files_open_through_media_and_render() {
+        for (name, bytes, (w, h)) in layouts() {
+            let picture = open_and_render(name, &bytes, None);
+            assert_eq!((picture.width, picture.height), (w, h), "{name}");
+            assert!(picture.rgb.iter().all(|v| v.is_finite()), "{name}");
+            assert!(picture.rgb.iter().any(|v| *v > 0.0), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_non_bayer_photo_renders_on_the_device_without_a_cpu_fallback() {
+        let Some(gpu) = gpu() else { return };
+        for (name, bytes, (w, h)) in layouts().into_iter().take(3) {
+            let host = open_and_render(name, &bytes, None);
+            let device = open_and_render(name, &bytes, Some(&gpu));
+            assert!(
+                !device.fell_back_to_cpu,
+                "{name}: {:?}",
+                device.report.notes
+            );
+            assert_eq!(device.report.runs.device_groups, 1, "{name}");
+            assert_eq!((device.width, device.height), (w, h), "{name}");
+            let worst = host
+                .rgb
+                .iter()
+                .zip(&device.rgb)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            eprintln!("[DN-09] {name}: device against host picture, max |d| = {worst:.3e}");
+            assert!(worst < 2e-3, "{name}: {worst}");
+        }
+    }
+
+    #[test]
+    fn a_four_plane_linear_raw_file_is_still_refused_with_the_sentence() {
+        let bytes = DngBuilder::linear(32, 32, 4).build();
+        let err = match ym_raw::metadata::probe_bytes(&bytes) {
+            Err(e) => e,
+            Ok(meta) => ym_core::dng_route::check(&meta).expect_err("four planes"),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Yellowmoon can't read this kind of DNG yet."
+        );
     }
 }

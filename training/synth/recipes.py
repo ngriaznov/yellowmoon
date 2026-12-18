@@ -187,6 +187,7 @@ def manifest(full: bool = True) -> dict:
     entries.extend(relight_entries(entries))
     entries.extend(relight_placed_entries(entries))
     entries.extend(removal_entries(entries))
+    entries.extend(dng_layout_entries())
     return {"entries": entries}
 
 
@@ -501,6 +502,32 @@ REMOVAL_ENTRIES = (
         {"id": 1, "select": {"kind": "spot", "center": [0.6, 0.55], "radius": 0.03}},
     ]),
 )
+
+
+# The golden entries of the mosaics method G develops (docs/38 section 30, DN-09): X-Trans and a four-colour (CYGM) mosaic, written by `golden synth` (tools/golden/src/dng_layouts.rs) with no scene and no sidecar.
+DNG_LAYOUTS = (("xtrans", "X-Trans"), ("cygm", "CYGM"))
+
+
+def dng_layout_entries() -> list[dict]:
+    """One entry per mosaic of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar."""
+    return [
+        {
+            "id": f"synthetic/dng-layout__{key}",
+            "tier": "synthetic",
+            "set": "default",
+            "group": "dng-layout",
+            "file": f"synthetic/dng/{key}__synthetic-scene.dng",
+            "scene": "dng-layout",
+            "light": "scene",
+            "body": "DNG",
+            "cfa": name,
+            "variant": "dng",
+            "settings": {},
+            "expected_hash": "",
+            "reference": "",
+        }
+        for key, name in DNG_LAYOUTS
+    ]
 
 
 def removal_entries(entries: list[dict]) -> list[dict]:

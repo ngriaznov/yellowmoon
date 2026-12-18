@@ -231,6 +231,9 @@ struct SynthArgs {
     /// Folder for the ARW files (created if missing).
     #[arg(long, default_value = "testdata/synthetic/arw")]
     out: PathBuf,
+    /// Folder for the synthetic DNG files of the other mosaics (X-Trans, CYGM; created if missing).
+    #[arg(long, default_value = "testdata/synthetic/dng")]
+    dng_out: PathBuf,
     /// Variants to write for every scene they fit: uncompressed14, packed12, craw, lossless-l, lossless-ms
     /// (comma separated). Default: the variants each scene's sidecar recommends.
     #[arg(long, value_delimiter = ',')]
@@ -267,6 +270,9 @@ fn run_synth(a: SynthArgs) -> anyhow::Result<ExitCode> {
         no_verify: a.no_verify,
         jobs: a.jobs,
     };
+    for name in golden::dng_layouts::write(&a.dng_out)? {
+        println!("{:<86} written", a.dng_out.join(name).display());
+    }
     let report = synth::run(&a.scenes, &a.out, &opts)?;
     println!("{:<86} {:>9}  round trip", "file", "size");
     for w in &report.written {

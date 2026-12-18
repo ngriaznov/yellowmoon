@@ -1473,7 +1473,7 @@ impl AutoEstimates {
         let preview = build_preview(raw)?;
         // A DNG that is not a Sony photo takes the matrix route: no estimator, no profile locus; the
         // light is the file's own white balance (`docs/38` section 5.4).
-        let route = crate::dng_route::route_of(meta)?.map(Arc::new);
+        let route = crate::dng_route::pipeline_route_of(meta)?.map(|p| Arc::new(p.route));
         let illuminant = match &route {
             Some(route) => matrix_route_light(route)?,
             None => estimate_light(

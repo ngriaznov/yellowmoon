@@ -368,6 +368,18 @@
       "height": 832,
       "pipeline_version": "0.13.1"
     },
+    "synthetic/dng-layout__cygm": {
+      "pixels_sha256": "24fe42dd49ffe1f24420631a428ec05eac63cc2f3dcf9fcfc1c725ccfdd316fe",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__xtrans": {
+      "pixels_sha256": "e7cf312ecee9e9fdb90fbb08ff7853a19ea7bfec2bd0fa5453f8dd96f62d8773",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
     "synthetic/node-agent-grade__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "6c1faead433f937cbc525b7857d2efd5b0ea8eb6e5d53d8c9fae5be0f06a4758",
       "width": 1248,
@@ -725,6 +737,13 @@
     {
       "pipeline_version": "0.19.0",
       "note": "OR-13: two new entries, an Object Removal node (Heal, Fill); no existing picture changes",
+      "changed": 0,
+      "added": 2,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.20.0",
+      "note": "new pictures",
       "changed": 0,
       "added": 2,
       "max_delta_e_2000": 0.0
