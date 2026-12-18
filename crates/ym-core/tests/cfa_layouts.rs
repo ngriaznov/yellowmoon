@@ -70,7 +70,7 @@ impl Mosaic {
             self.pattern[(y as usize % self.rows as usize) * self.cols as usize
                 + x as usize % self.cols as usize],
         );
-        if (x * 7 + y * 13) % 29 == 0 {
+        if (x * 7 + y * 13).is_multiple_of(29) {
             return self.white[plane.min(self.white.len() - 1)] as u16;
         }
         (300 + (x * 37 + y * 101) % 2500) as u16

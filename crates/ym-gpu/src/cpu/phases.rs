@@ -509,7 +509,7 @@ mod tests {
         // The aligned tile around a core starts and ends on the repeat (clamped to the frame).
         let core = Rect::new(7, 11, 13, 9);
         let aligned = map.aligned_tile(core, w, h);
-        assert_eq!(aligned, Rect::new(6, 6 * 1 + 0, 18, 18));
+        assert_eq!(aligned, Rect::new(6, 6, 18, 18));
         assert_eq!((aligned.x % 6, aligned.y % 6), (0, 0));
         assert!(aligned.x <= core.x && aligned.x1() >= core.x1());
         assert!(aligned.y <= core.y && aligned.y1() >= core.y1());

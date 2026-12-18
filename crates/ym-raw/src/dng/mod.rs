@@ -21,7 +21,7 @@
 //! - The ARW entry points, [`crate::metadata::probe`] and [`crate::decode::decode`], take a DNG
 //!   too: they return [`crate::metadata::RawMetadata`] and [`crate::decode::RawImage`] in the shape
 //!   the pipeline already consumes: every layout of `docs/38` section 6.2 becomes a
-//!   [`crate::layout::Layout`] (see the module [`adapter`] for the table), with the 2 by 2 three-plane
+//!   [`crate::layout::Layout`] (see the `adapter` module for the table), with the 2 by 2 three-plane
 //!   mosaics and the binned block mosaics on the existing Bayer path.
 //!
 //! Compressions read: uncompressed, lossless JPEG, Deflate with its predictors, lossy JPEG and

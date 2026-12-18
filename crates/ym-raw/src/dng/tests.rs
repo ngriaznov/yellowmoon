@@ -1822,9 +1822,9 @@ fn black_level_deltas_and_a_large_black_pattern_are_folded_into_the_samples() {
     let raw = decode_dng(&spec.build(), bin());
     let dh = [0.0f32, 1.0, 2.0, 3.0, 0.0, -1.0, -2.0, -3.0];
     let dv = [0.0f32, 10.0, 0.0, -10.0, 0.0, 5.0];
-    for y in 0..6 {
-        for x in 0..8 {
-            let want = (500.0 - dh[x] - dv[y]).round() as u16;
+    for (y, v) in dv.iter().enumerate() {
+        for (x, h) in dh.iter().enumerate() {
+            let want = (500.0 - h - v).round() as u16;
             assert_eq!(raw.data.data[y * 8 + x], want, "({x}, {y})");
         }
     }
