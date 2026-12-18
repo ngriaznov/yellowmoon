@@ -213,8 +213,14 @@ impl Media {
         Self {
             probe_limit: PROBE_LIMIT,
             read_limit: READ_LIMIT,
-            probe: Arc::new(|path| ym_raw::metadata::probe(path)),
-            decode: Arc::new(|path| ym_raw::decode::decode(path)),
+            probe: Arc::new(|path| {
+                ym_raw::metadata::probe(path).and_then(crate::dng_route::require_built)
+            }),
+            decode: Arc::new(|path| {
+                let image = ym_raw::decode::decode(path)?;
+                crate::dng_route::check(&image.meta)?;
+                Ok(image)
+            }),
             canonicalize: Arc::new(|path| std::fs::canonicalize(path)),
             counters: Arc::default(),
         }

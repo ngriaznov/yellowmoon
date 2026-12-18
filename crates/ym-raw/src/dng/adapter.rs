@@ -25,9 +25,10 @@ use rayon::prelude::*;
 
 use super::cfa::CfaLayout;
 use super::levels::PhaseLevels;
-use super::probe::{DngInfo, RawLayout, probe_source};
+use super::probe::{DngInfo, DngKind, RawLayout, probe_source};
 use super::read::decode_pixels;
 use super::refusal::damaged;
+use super::sony;
 use crate::decode::{DecodeOptions, RawImage};
 use crate::error::RawError;
 use crate::layout::{BlockCfa, CfaPattern, DecodeKind, Layout, Plane, Rect};
@@ -250,12 +251,42 @@ pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
             .map_or(CfaPattern::RGGB, |roles| roles.pattern),
         RawLayout::Linear { .. } => CfaPattern::RGGB,
     };
-    let (black, white) = (shape.black, shape.white);
+    let (black, mut white) = (shape.black, shape.white);
     let full = full_readout(&info);
     let active_area = (info.active_area != full).then_some(info.active_area);
     let crop = (info.default_crop != full).then_some(info.default_crop);
     let exif = info.exif.clone();
-    let (iso, iso_source) = exif.iso.unzip();
+    // A Sony photo is a Sony photo for its identity whatever route its colour takes: the model ID,
+    // the ARW version, the focus data and the ISO come from the original maker note (`MakN`).
+    let sony_maker = (info.kind == DngKind::Sony)
+        .then_some(info.sony.maker.as_ref())
+        .flatten();
+    let sony_iso = sony_maker.and_then(|m| m.iso).map(|(iso, _tag)| iso);
+    let (iso, iso_source) = if sony_maker.is_some() {
+        crate::exif::resolve_iso(sony_iso, &exif.iso_tags)
+    } else {
+        exif.iso
+    }
+    .unzip();
+    let mut white_source = LevelSource::Default;
+    let mut wb_as_shot = None;
+    let mut wb_source = None;
+    let mut lens_corrections = None;
+    if sony::takes_sony_route(&info) {
+        if let Some(sony_white) = sony::sony_white(&info, cfa, black, white) {
+            white = sony_white;
+            white_source = LevelSource::Sr2;
+        }
+        if let Some((gains, source)) = sony::as_shot_gains(&info, cfa) {
+            wb_as_shot = Some(gains);
+            wb_source = Some(match source {
+                sony::WbSource::AsShotNeutral => LevelSource::RawIfd,
+                sony::WbSource::Sr2 => LevelSource::Sr2,
+            });
+        }
+        let tables = info.sony.sr2.as_ref().and_then(|s| s.lens.as_ref());
+        lens_corrections = info.lens.tables_to_use(tables);
+    }
     let stated = |on: bool| {
         if on {
             LevelSource::RawIfd
@@ -266,8 +297,8 @@ pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
     Ok(RawMetadata {
         make: info.make.clone(),
         model: info.model.clone(),
-        model_id: None,
-        arw_version: None,
+        model_id: sony_maker.and_then(|m| m.model_id),
+        arw_version: sony_maker.and_then(|m| m.file_format),
         software: exif.software,
         iso,
         iso_source,
@@ -294,15 +325,19 @@ pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
         black,
         white,
         black_source: stated(info.levels.black_stated),
-        white_source: stated(info.levels.white_stated),
-        wb_as_shot: None,
-        wb_source: None,
-        lens_corrections: None,
+        white_source: if white_source == LevelSource::Sr2 {
+            LevelSource::Sr2
+        } else {
+            stated(info.levels.white_stated)
+        },
+        wb_as_shot,
+        wb_source,
+        lens_corrections,
         tone_curve: None,
         preview: info.preview,
         gps: None,
-        focus: None,
-        af_area_setting: None,
+        focus: sony_maker.and_then(|m| m.focus),
+        af_area_setting: sony_maker.and_then(|m| m.af_area_setting),
         dng: Some(Box::new(info)),
     })
 }
@@ -449,11 +484,21 @@ pub(crate) fn decode(
     Ok(RawImage {
         layout: shape.layout,
         data: plane,
-        black: shape.black,
-        white: shape.white,
-        wb_as_shot: None,
+        // A binned block mosaic has its own levels; every other file keeps the metadata's (the
+        // Sony route's SR2 white level is in them).
+        black: if shape.bin > 1 {
+            shape.black
+        } else {
+            meta.black
+        },
+        white: if shape.bin > 1 {
+            shape.white
+        } else {
+            meta.white
+        },
+        wb_as_shot: meta.wb_as_shot,
         qstep: None,
-        lens: None,
+        lens: meta.lens_corrections.clone(),
         tone_curve: None,
         preview: meta.preview,
         meta,

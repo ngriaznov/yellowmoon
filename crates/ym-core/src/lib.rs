@@ -37,6 +37,7 @@ pub mod auto_provider;
 pub mod camera;
 pub mod cli_preview;
 pub mod data_dir;
+pub mod dng_route;
 pub mod export;
 pub mod export_queue;
 pub mod film;
