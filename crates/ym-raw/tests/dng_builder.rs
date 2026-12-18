@@ -34,11 +34,15 @@ fn assert_round_trip(b: &DngBuilder) {
         "{b:?}"
     );
     assert_eq!(image.data.len(), truth.codes.len(), "{b:?}");
-    if let Some(at) = image
-        .data
-        .iter()
-        .zip(&truth.codes)
-        .position(|(a, b)| a != b)
+    // The List 1 opcodes act on the decoded samples (DN-10, `docs/38` section 25), so the samples of a
+    // file that has some differ from the ones written; `dng_opcodes.rs` checks what they do.
+    let list_1_acts = b.opcodes[0].iter().any(|e| e.opcode.id() != 6);
+    if !list_1_acts
+        && let Some(at) = image
+            .data
+            .iter()
+            .zip(&truth.codes)
+            .position(|(a, b)| a != b)
     {
         panic!(
             "{b:?}: sample {at} is {} where {} was written",
@@ -716,7 +720,7 @@ fn every_opcode_is_stored_whole_in_each_list() {
                     assert!(bytes.is_empty(), "list {} of {list}", i + 1);
                 }
             }
-            // The pixels are not touched by the opcodes.
+            // The pixels of lists 2 and 3 are not touched by the opcodes; list 1 acts on them.
             assert_round_trip(&b);
         }
     }

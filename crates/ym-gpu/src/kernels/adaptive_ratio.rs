@@ -1032,6 +1032,8 @@ mod tests {
                         "coarse_chroma",
                         "color",
                         "film",
+                        "warp",
+                        "opcode_gain",
                     ]
                     .into_iter()
                     .find(|f| name.starts_with(f))
@@ -1061,10 +1063,12 @@ mod tests {
                 "log_guided",
                 "magnify",
                 "mosaic_ca",
+                "opcode_gain",
                 "output_sharpen",
                 "prep",
                 "reduce",
-                "sigma"
+                "sigma",
+                "warp"
             ],
             "the kernels with a fast-math barrier"
         );

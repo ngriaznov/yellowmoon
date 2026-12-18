@@ -332,8 +332,6 @@ impl KernelId {
         KernelId::SigmaExpand,
         KernelId::Bilateral,
         KernelId::Lens,
-        KernelId::Warp,
-        KernelId::OpcodeGain,
         KernelId::Copy,
         // The lens's field optics (L2), between the raw group and the colour pass.
         KernelId::LensFieldPyramid,
@@ -433,6 +431,9 @@ impl KernelId {
         KernelId::DiffractionMomentRows,
         KernelId::DiffractionSolve,
         KernelId::DiffractionOutput,
+        // A DNG's opcodes (`kernels::opcode`), standalone until the raw chain takes them.
+        KernelId::Warp,
+        KernelId::OpcodeGain,
         // The export tail.
         KernelId::Resize,
         // No render uses these.
