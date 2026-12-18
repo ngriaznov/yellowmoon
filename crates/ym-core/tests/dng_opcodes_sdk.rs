@@ -102,8 +102,8 @@ fn linear(opcodes: Vec<Opcode>) -> Vec<u8> {
 fn planar(samples: &[u16]) -> RgbImage {
     let mut img = RgbImage::new(W, H);
     for (i, px) in samples.chunks_exact(3).enumerate() {
-        for c in 0..3 {
-            img.data[c * W * H + i] = f32::from(px[c]) / 65_535.0;
+        for (c, &v) in px.iter().enumerate() {
+            img.data[c * W * H + i] = f32::from(v) / 65_535.0;
         }
     }
     img

@@ -103,8 +103,8 @@ impl Area {
             && row < self.bottom
             && col >= self.left
             && col < self.right
-            && (row - self.top) % self.row_pitch == 0
-            && (col - self.left) % self.col_pitch == 0
+            && (row - self.top).is_multiple_of(self.row_pitch)
+            && (col - self.left).is_multiple_of(self.col_pitch)
     }
 
     /// Whether the area covers every pixel of a `width` by `height` image with `planes` planes.
@@ -1096,8 +1096,8 @@ fn fix_constant(samples: &mut [u16], grid: &SampleGrid<'_>, bad: u16, phase: u32
                     total += u32::from(v);
                 }
             }
-            if count > 0 {
-                samples[row * w + col] = ((total + count / 2) / count) as u16;
+            if let Some(mean) = (total + count / 2).checked_div(count) {
+                samples[row * w + col] = mean as u16;
             }
         }
     }
@@ -1155,8 +1155,8 @@ fn fix_list(
                 }
             }
         }
-        if count > 0 {
-            samples[row * w + col] = ((total + count / 2) / count) as u16;
+        if let Some(mean) = (total + count / 2).checked_div(count) {
+            samples[row * w + col] = mean as u16;
         }
     }
 }

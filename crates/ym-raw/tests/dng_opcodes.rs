@@ -316,7 +316,7 @@ fn list_1_scale_and_delta_follow_the_sdk_arithmetic() {
     )]));
     for (i, (a, b)) in plain.iter().zip(&scaled).enumerate() {
         let s = 0.5 + 0.01 * (i as u32 % W) as f32;
-        let want = ((f32::from(*a as u16) * (1.0 / 65_535.0) * s) * 65_535.0 + 0.5) as u16;
+        let want = ((f32::from(*a) * (1.0 / 65_535.0) * s) * 65_535.0 + 0.5) as u16;
         assert_eq!(*b, want, "sample {i}");
     }
     // A delta is in codes.
