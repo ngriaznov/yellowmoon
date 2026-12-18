@@ -82,6 +82,9 @@ pub enum PriorSource {
     },
     /// Class prior derived from physics ([`ClassAssumptions`]).
     Class(BodyClass),
+    /// The `NoiseProfile` of a DNG that is not from a Sony body ([`FileNoise`]); the class prior
+    /// supplies the width of the offsets and the fallback for `b`.
+    File(BodyClass),
 }
 
 /// The prior handed to the estimator's MAP fit.
@@ -138,6 +141,8 @@ pub enum BodyClass {
     ApsC,
     /// 1-inch type.
     OneInch,
+    /// Smaller than a 1-inch type: phone sensors and small compacts (about 6.2 x 4.6 mm).
+    Compact,
 }
 
 /// The assumptions behind the class prior. Nothing here is a measurement of ours.
@@ -166,22 +171,25 @@ impl ClassAssumptions {
     /// one decade above the minimum, so `b` spans two decades.
     pub const READ_NOISE_E_MAX: f64 = 10.0;
 
-    /// Active sensor area in mm^2 (format definition: 36 x 24, 23.5 x 15.6, 13.2 x 8.8 mm).
+    /// Active sensor area in mm^2 (format definition: 36 x 24, 23.5 x 15.6, 13.2 x 8.8 mm; the
+    /// compact class is a 1/2.5-inch type, 6.2 x 4.6 mm).
     pub fn sensor_area_mm2(class: BodyClass) -> f64 {
         match class {
             BodyClass::FullFrame => 36.0 * 24.0,
             BodyClass::ApsC => 23.5 * 15.6,
             BodyClass::OneInch => 13.2 * 8.8,
+            BodyClass::Compact => 6.2 * 4.6,
         }
     }
 
     /// Geometric middle of the megapixel range of the class: full frame 24 to 61 MP (`docs/06`),
-    /// APS-C 20 to 40 MP, 1-inch 20 MP.
+    /// APS-C 20 to 40 MP, 1-inch 20 MP, compact 12 MP (the size a phone's binned frame has).
     pub fn typical_megapixels(class: BodyClass) -> f64 {
         match class {
             BodyClass::FullFrame => (24.0f64 * 61.0).sqrt(),
             BodyClass::ApsC => (20.0f64 * 40.0).sqrt(),
             BodyClass::OneInch => 20.0,
+            BodyClass::Compact => 12.0,
         }
     }
 
@@ -201,7 +209,31 @@ impl ClassAssumptions {
     }
 }
 
+/// The diagonal of a 35 mm frame in millimetres (36 x 24).
+pub const DIAGONAL_35MM_MM: f64 = 43.266_6;
+
 impl BodyClass {
+    /// The class of a sensor from its crop factor (`focal_length_35mm / focal_length`, the EXIF
+    /// figure that `docs/38` section 9 names), by the sensor's diagonal `43.27 mm / crop`:
+    /// 34 mm and up is full frame (medium format included), 19 mm and up is APS-C (Four Thirds
+    /// is 21.6 mm), 12 mm and up is a 1-inch type (15.9 mm), anything smaller is a compact.
+    /// Returns `None` for a crop factor that is not a positive finite number.
+    pub fn from_crop_factor(crop: f64) -> Option<Self> {
+        if !crop.is_finite() || crop <= 0.0 {
+            return None;
+        }
+        let diagonal_mm = DIAGONAL_35MM_MM / crop;
+        Some(if diagonal_mm >= 34.0 {
+            Self::FullFrame
+        } else if diagonal_mm >= 19.0 {
+            Self::ApsC
+        } else if diagonal_mm >= 12.0 {
+            Self::OneInch
+        } else {
+            Self::Compact
+        })
+    }
+
     /// Best guess of the class from a Sony model string such as `ILCE-6400` or `DSC-RX100M4`.
     /// Returns `None` for strings it does not recognise.
     ///
@@ -290,8 +322,101 @@ pub struct CameraContext {
     pub model: Option<String>,
     /// ISO from the maker note (not the saturating EXIF `ISOSpeedRatings`), if known.
     pub iso: Option<u32>,
-    /// Sensor class, if the caller knows it; otherwise guessed from the model string.
+    /// Sensor class, if the caller knows it; otherwise guessed from the model string (Sony
+    /// bodies only).
     pub class: Option<BodyClass>,
+    /// `Make` of the file, when it has one. A body is known by its maker and model together
+    /// ([`CameraContext::key`]); a model string is looked up as a Sony model only for a Sony
+    /// maker or for no maker at all (an ARW).
+    pub make: Option<String>,
+    /// The file's own noise model, converted to normalised units ([`FileNoise::from_profile`]).
+    /// Used for a body that is not a Sony one and has no public-data prior.
+    pub file_noise: Option<FileNoise>,
+}
+
+/// The noise model a file states about itself, in the estimator's normalised units
+/// (`var = a * mu + b`, `mu` between black and white).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileNoise {
+    /// Shot-noise gain (the file's `S`).
+    pub a: f64,
+    /// Offset variance (the file's `O`); 0 when the file's offset is not positive.
+    pub b: f64,
+}
+
+/// Prior sigma of `log a` around the file's own `S`: a little wider than a public-data prior,
+/// because the file's figure is the maker's or a converter's, not ours (`docs/38` section 29).
+pub const FILE_SIGMA_LOG_A: f64 = 0.4;
+
+/// Relative prior sigma of `b` around the file's own `O`.
+pub const FILE_SIGMA_REL_B: f64 = 0.6;
+
+impl FileNoise {
+    /// Reads `NoiseProfile` (pairs `(S, O)`, one per colour plane or one for all) for a raw whose
+    /// samples are normalised as `(v - black) / (white - black)`, which is the unit the profile is
+    /// written in (DNG specification 1.7.1, `NoiseProfile`): `S` and `O` are used as they are, as
+    /// the mean over the planes. Returns `None` when no pair has a positive finite `S`, or when
+    /// the levels make no range.
+    pub fn from_profile(pairs: &[f64], black: f64, white: f64) -> Option<Self> {
+        if !(black.is_finite() && white.is_finite()) || white <= black {
+            return None;
+        }
+        let (mut sum_s, mut sum_o, mut n) = (0.0, 0.0, 0.0);
+        for pair in pairs.chunks_exact(2) {
+            let (s, o) = (pair[0], pair[1]);
+            if s.is_finite() && s > 0.0 && o.is_finite() {
+                sum_s += s;
+                sum_o += o.max(0.0);
+                n += 1.0;
+            }
+        }
+        (n > 0.0).then(|| Self {
+            a: sum_s / n,
+            b: sum_o / n,
+        })
+    }
+}
+
+/// Whether a maker string is Sony's (or empty: a file with no maker is an ARW or an anonymous
+/// DNG, which keeps the Sony lookups of an ARW).
+fn is_sony_or_unknown(make: Option<&str>) -> bool {
+    make.map(str::trim)
+        .is_none_or(|m| m.is_empty() || m.to_ascii_uppercase().starts_with("SONY"))
+}
+
+/// The maker-qualified name of a body, `"Make Model"`, the key under which noise estimates and
+/// priors are kept for bodies that are not Sony's (`docs/38` section 9). The maker is not
+/// repeated when the model already starts with it ("PENTAX K-5" with the make "PENTAX"). Without
+/// a maker it is the model alone, which is the key an ARW has always had.
+pub fn qualified_model(make: &str, model: &str) -> String {
+    let (make, model) = (make.trim(), model.trim());
+    if make.is_empty()
+        || model
+            .to_ascii_uppercase()
+            .starts_with(&make.to_ascii_uppercase())
+    {
+        model.to_owned()
+    } else if model.is_empty() {
+        make.to_owned()
+    } else {
+        format!("{make} {model}")
+    }
+}
+
+impl CameraContext {
+    /// The maker-qualified key of the body ([`qualified_model`]); empty when neither is known.
+    pub fn key(&self) -> String {
+        qualified_model(
+            self.make.as_deref().unwrap_or(""),
+            self.model.as_deref().unwrap_or(""),
+        )
+    }
+
+    /// True when the body is a Sony one (or has no maker): its model string may be looked up as a
+    /// Sony model and its Sony model ID is trusted.
+    pub fn is_sony_or_unknown(&self) -> bool {
+        is_sony_or_unknown(self.make.as_deref())
+    }
 }
 
 /// One row of `gain-regimes.json`.
@@ -565,17 +690,34 @@ impl PriorStore {
         self.bodies.is_empty()
     }
 
-    /// The prior for a file (`docs/06` Priors).
+    /// The prior for a file (`docs/06` Priors, `docs/38` section 9).
     ///
-    /// Without an ISO there is nothing to scale with, so the prior is empty. With one, the ISO is
-    /// mapped to its gain (extended low ISOs use the base gain), the gain regime is looked up, and
-    /// each of `a` and `b` comes from the body's fit when it has one for that regime, from the
-    /// class prior otherwise. ISOs above the body's "processed" threshold widen the prior.
+    /// Without an ISO and without a noise profile in the file there is nothing to scale with, so
+    /// the prior is empty. With an ISO, it is mapped to its gain (extended low ISOs use the base
+    /// gain), the gain regime is looked up, and each of `a` and `b` comes from the body's fit when
+    /// it has one for that regime, from the class prior otherwise. ISOs above the body's
+    /// "processed" threshold widen the prior.
+    ///
+    /// A body that is not a Sony one ([`CameraContext::is_sony_or_unknown`]) never matches a Sony
+    /// model ID or a Sony model string: its class comes from the caller (the sensor size) or is
+    /// full frame, and the file's own noise profile, when it has one, replaces the class centre
+    /// of `a` and `b` ([`PriorSource::File`]). A Sony photo, ARW or DNG, never uses the file's
+    /// profile: it gets the prior its ARW gets.
     pub fn prior_for(&self, ctx: &CameraContext) -> NoisePrior {
+        let sony = ctx.is_sony_or_unknown();
+        let file = if sony { None } else { ctx.file_noise };
         let Some(iso) = ctx.iso.filter(|&i| i > 0) else {
-            return NoisePrior::none();
+            // The file's own model needs no ISO.
+            return match file {
+                Some(f) => {
+                    let class = ctx.class.unwrap_or(BodyClass::FullFrame);
+                    file_prior(class_prior(class, 100.0, false), f, class)
+                }
+                None => NoisePrior::none(),
+            };
         };
-        let info = ctx.model_id.and_then(|id| self.gain.body(id));
+        let model_id = ctx.model_id.filter(|_| sony);
+        let info = model_id.and_then(|id| self.gain.body(id));
         let base_iso = info.and_then(|b| b.base_iso).unwrap_or(DEFAULT_BASE_ISO);
         let gain = gain_iso(iso, base_iso);
         let widened = info
@@ -583,10 +725,15 @@ impl PriorStore {
             .is_some_and(|t| iso > t);
         let class = ctx
             .class
-            .or_else(|| ctx.model.as_deref().and_then(BodyClass::from_model))
+            .or_else(|| {
+                ctx.model
+                    .as_deref()
+                    .filter(|_| sony)
+                    .and_then(BodyClass::from_model)
+            })
             .unwrap_or(BodyClass::FullFrame);
         let mut prior = class_prior(class, f64::from(gain), widened);
-        if let Some(file) = ctx.model_id.and_then(|id| self.bodies.get(&id))
+        if let Some(file) = model_id.and_then(|id| self.bodies.get(&id))
             && let Some(ri) = file.regime_for(gain)
         {
             let regime = &file.regimes[ri];
@@ -614,8 +761,29 @@ impl PriorStore {
                 };
             }
         }
-        prior
+        match file {
+            Some(f) => file_prior(prior, f, class),
+            None => prior,
+        }
     }
+}
+
+/// The class prior with its centres replaced by the file's own noise model: `a` log-normal
+/// around `S` ([`FILE_SIGMA_LOG_A`]), `b` Gaussian around `O` ([`FILE_SIGMA_REL_B`]) when the file
+/// states a positive one, else the class's log-uniform range.
+fn file_prior(mut prior: NoisePrior, file: FileNoise, class: BodyClass) -> NoisePrior {
+    prior.log_a = Some(LogNormal {
+        mean: file.a.ln(),
+        sigma: FILE_SIGMA_LOG_A,
+    });
+    if file.b > 0.0 {
+        prior.b = BPrior::Gaussian {
+            mean: file.b,
+            sigma: file.b * FILE_SIGMA_REL_B,
+        };
+    }
+    prior.source = PriorSource::File(class);
+    prior
 }
 
 #[cfg(test)]
@@ -809,6 +977,7 @@ mod tests {
             model: Some("ILCE-6400".into()),
             iso: Some(50),
             class: None,
+            ..CameraContext::default()
         };
         let p = store.prior_for(&ctx);
         assert_eq!(p.source, PriorSource::Class(BodyClass::ApsC));
@@ -832,6 +1001,7 @@ mod tests {
             model: Some("ILCE-9M3".into()),
             iso: Some(100),
             class: None,
+            ..CameraContext::default()
         });
         assert_relative_eq!(
             p.a_center().unwrap(),
@@ -848,6 +1018,7 @@ mod tests {
             model: Some("ILCE-1".into()),
             iso: Some(iso),
             class: None,
+            ..CameraContext::default()
         };
         // Low-gain regime: a from the file, b from the class.
         let p = store.prior_for(&ctx(200));
@@ -884,6 +1055,115 @@ mod tests {
             }
             other => panic!("expected a Gaussian b prior, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_body_is_known_by_its_maker_and_model() {
+        assert_eq!(qualified_model("PENTAX", "PENTAX K-5"), "PENTAX K-5");
+        assert_eq!(qualified_model("Google", "Pixel 4a"), "Google Pixel 4a");
+        assert_eq!(qualified_model("", "ILCE-7RM4"), "ILCE-7RM4");
+        assert_eq!(qualified_model("DJI", ""), "DJI");
+        let ctx = CameraContext {
+            make: Some("Leica Camera AG".into()),
+            model: Some("M9".into()),
+            ..CameraContext::default()
+        };
+        assert_eq!(ctx.key(), "Leica Camera AG M9");
+    }
+
+    #[test]
+    fn a_model_string_of_another_maker_is_never_a_sony_model() {
+        let store = PriorStore::from_parts(table(), vec![body_file()]);
+        let ctx = |make: Option<&str>| CameraContext {
+            model_id: Some(384),
+            model: Some("ILCE-6400".into()),
+            iso: Some(800),
+            make: make.map(str::to_owned),
+            ..CameraContext::default()
+        };
+        // The same strings from a Sony maker (or none) take the Sony class and the model ID.
+        assert_eq!(
+            store.prior_for(&ctx(Some("SONY"))).source,
+            PriorSource::PublicData {
+                model_id: 384,
+                regime: 1
+            }
+        );
+        // From another maker neither the model ID nor the model string counts: the default class.
+        let other = store.prior_for(&ctx(Some("Acme")));
+        assert_eq!(other.source, PriorSource::Class(BodyClass::FullFrame));
+        // The caller's class (the sensor size) is used instead.
+        let compact = store.prior_for(&CameraContext {
+            class: Some(BodyClass::Compact),
+            ..ctx(Some("Acme"))
+        });
+        assert_eq!(compact.source, PriorSource::Class(BodyClass::Compact));
+    }
+
+    #[test]
+    fn the_class_comes_from_the_crop_factor() {
+        use BodyClass::*;
+        for (crop, class) in [
+            (1.0, FullFrame),
+            (0.79, FullFrame),
+            (1.3, ApsC),
+            (1.5, ApsC),
+            (2.0, ApsC),
+            (2.7, OneInch),
+            (3.5, OneInch),
+            (4.7, Compact),
+            (6.0, Compact),
+            (7.0, Compact),
+        ] {
+            assert_eq!(BodyClass::from_crop_factor(crop), Some(class), "{crop}");
+        }
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(BodyClass::from_crop_factor(bad), None);
+        }
+        // Smaller sensors have less full well, so a larger shot-noise gain.
+        assert!(ClassAssumptions::a_at_iso100(Compact) > ClassAssumptions::a_at_iso100(OneInch));
+    }
+
+    #[test]
+    fn the_file_noise_profile_seeds_a_body_that_is_not_sony() {
+        let file = FileNoise::from_profile(&[2e-3, 1e-5, 4e-3, 3e-5], 64.0, 1023.0).unwrap();
+        assert_relative_eq!(file.a, 3e-3, max_relative = 1e-12);
+        assert_relative_eq!(file.b, 2e-5, max_relative = 1e-12);
+        assert!(FileNoise::from_profile(&[], 0.0, 1.0).is_none());
+        assert!(FileNoise::from_profile(&[0.0, 1e-5], 0.0, 1.0).is_none());
+        assert!(FileNoise::from_profile(&[1e-3, 1e-5], 5.0, 5.0).is_none());
+        // A negative offset is read as zero.
+        assert_eq!(
+            FileNoise::from_profile(&[1e-3, -1e-5], 0.0, 1.0).unwrap().b,
+            0.0
+        );
+        let store = PriorStore::empty();
+        let ctx = CameraContext {
+            make: Some("Google".into()),
+            model: Some("Pixel 4a".into()),
+            iso: Some(300),
+            class: Some(BodyClass::Compact),
+            file_noise: Some(file),
+            ..CameraContext::default()
+        };
+        let p = store.prior_for(&ctx);
+        assert_eq!(p.source, PriorSource::File(BodyClass::Compact));
+        assert_relative_eq!(p.a_center().unwrap(), 3e-3, max_relative = 1e-12);
+        assert_relative_eq!(p.b_center().unwrap(), 2e-5, max_relative = 1e-12);
+        // No ISO needed.
+        let p = store.prior_for(&CameraContext {
+            iso: None,
+            ..ctx.clone()
+        });
+        assert_eq!(p.source, PriorSource::File(BodyClass::Compact));
+        // A Sony photo keeps the prior its ARW gets, whatever the file says.
+        let sony = store.prior_for(&CameraContext {
+            make: None,
+            model: Some("ILCE-7RM4".into()),
+            class: None,
+            ..ctx
+        });
+        assert_eq!(sony.source, PriorSource::Class(BodyClass::FullFrame));
     }
 
     #[test]

@@ -62,11 +62,11 @@ use ym_noise::estimate::{
     estimate as estimate_noise_model,
 };
 use ym_noise::model::NoiseModel;
-use ym_noise::priors::{CameraContext, NoisePrior, PriorStore};
+use ym_noise::priors::{BodyClass, CameraContext, FileNoise, NoisePrior, PriorStore};
 use ym_profiles::profile::Profile;
 use ym_profiles::registry::ProfileStore;
 use ym_raw::decode::RawImage;
-use ym_raw::dng::PlaneColor;
+use ym_raw::dng::{DngKind, PlaneColor};
 use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
 use crate::apple_auto::{AppleAuto, AppleValues, AutoSteps};
@@ -913,7 +913,7 @@ pub struct NoiseResult {
 #[must_use]
 pub fn pool_key(meta: &RawMetadata) -> PoolKey {
     PoolKey {
-        model: meta.model.clone(),
+        model: noise_key(meta),
         iso: meta.iso.unwrap_or(0),
         bit_depth: match meta.decode {
             DecodeKind::Uncompressed12 | DecodeKind::Arw1 => 12,
@@ -923,12 +923,68 @@ pub fn pool_key(meta: &RawMetadata) -> PoolKey {
     }
 }
 
+/// The maker of a file for the noise keys, or `None` for a body whose model string is a Sony
+/// one: an ARW, and a DNG from a Sony body, keep the unqualified model string they always had and
+/// so the prior their ARW gets (`docs/38` section 9). Every other DNG is known by its maker and
+/// model together (`"Google Pixel 4a"`), so its key never meets a Sony model's. Our own export
+/// is "Yellowmoon export": its `Make` and `Model` are those of the photo it came from.
+fn noise_maker(meta: &RawMetadata) -> Option<String> {
+    let info = meta.dng.as_deref()?;
+    match info.kind {
+        DngKind::Sony => None,
+        DngKind::OwnExport => Some("Yellowmoon export".to_owned()),
+        DngKind::Other => Some(if info.make.trim().is_empty() {
+            "DNG".to_owned()
+        } else {
+            info.make.clone()
+        }),
+    }
+}
+
+/// The key a photo's noise estimate is kept under (the model of [`PoolKey`]): the model string of
+/// an ARW or a Sony DNG, "Make Model" for any other DNG ([`noise_maker`]).
+fn noise_key(meta: &RawMetadata) -> String {
+    match (noise_maker(meta), meta.dng.as_deref()) {
+        // Our own export has no model of its own.
+        (Some(make), Some(info)) if info.kind == DngKind::OwnExport => make,
+        (Some(make), _) => ym_noise::priors::qualified_model(&make, &meta.model),
+        (None, _) => meta.model.clone(),
+    }
+}
+
+/// The sensor class of a DNG from the EXIF crop factor, as pixel pitch gets it
+/// (`pipeline::raw::pixel_pitch`): `focal_length_35mm / focal_length`. `None` when the file states
+/// either figure as absent or 0; the prior then takes the default class.
+fn crop_class(meta: &RawMetadata) -> Option<BodyClass> {
+    let focal = meta.focal_length_mm.filter(|f| f.is_finite() && *f > 0.0)?;
+    let focal_35mm = f64::from(meta.focal_length_35mm.filter(|f| *f > 0)?);
+    BodyClass::from_crop_factor(focal_35mm / focal)
+}
+
+/// The file's `NoiseProfile` in the estimator's units, for a DNG that is not a Sony photo.
+fn file_noise(meta: &RawMetadata) -> Option<FileNoise> {
+    let info = meta.dng.as_deref()?;
+    if info.kind == DngKind::Sony {
+        return None;
+    }
+    let mean = |v: [f32; 4]| v.iter().map(|x| f64::from(*x)).sum::<f64>() / 4.0;
+    FileNoise::from_profile(
+        info.noise_profile.as_deref()?,
+        mean(meta.black),
+        mean(meta.white),
+    )
+}
+
 fn camera_context(meta: &RawMetadata, assume_iso: bool) -> CameraContext {
+    let make = noise_maker(meta);
+    let other_dng = make.is_some();
     CameraContext {
         model_id: meta.model_id.map(u32::from),
         model: Some(meta.model.clone()),
         iso: meta.iso.or(assume_iso.then_some(100)),
-        class: None,
+        class: if other_dng { crop_class(meta) } else { None },
+        make,
+        file_noise: file_noise(meta),
     }
 }
 
@@ -969,14 +1025,24 @@ fn prior_only_model(prior: &NoisePrior, q_norm: f64) -> Option<NoiseModel> {
 
 /// The per-photo noise estimate (`docs/06` Estimator), without pooling.
 fn estimate_noise(raw: &RawImage, priors: &PriorStore) -> Result<NoiseResult, AutoError> {
+    let prior = priors.prior_for(&camera_context(&raw.meta, false));
+    estimate_noise_with_prior(raw, priors, prior)
+}
+
+/// The per-photo noise estimate with the prior given, so that a test can compare what the file's own noise
+/// profile changes. `priors` is only the source of the class prior of ISO 100 for a photo with
+/// no ISO.
+pub fn estimate_noise_with_prior(
+    raw: &RawImage,
+    priors: &PriorStore,
+    prior: NoisePrior,
+) -> Result<NoiseResult, AutoError> {
     let meta = &raw.meta;
     // One DN in normalised units, as the estimator's `q_norm` (the widest level range).
     let widest = (0..4)
         .map(|p| raw.white[p] - raw.black[p])
         .fold(1.0f32, f32::max);
     let q_norm_default = 1.0 / f64::from(widest);
-    let ctx = camera_context(meta, false);
-    let prior = priors.prior_for(&ctx);
     let fallback = |prior: &NoisePrior, q: f64| -> Result<NoiseResult, AutoError> {
         // With no ISO there is no prior; ask for the class prior of ISO 100 rather than leave the
         // photo without a noise model.

@@ -500,16 +500,20 @@ pub fn json_ok(
             obj.insert("notes", json!([reason]));
         }
     }
+    // A DNG says how its colour is made; an ARW has no such key.
+    if let Some(route) = ym_core::dng_route::route_name(meta, camera.stand_in) {
+        obj.insert("route", route.id);
+    }
     obj.insert(
         "exposure",
         json!({
-            "iso": meta.iso,
+            "iso": meta.iso.filter(|&iso| iso > 0),
             "iso_source": meta.iso_source.map(|s| s.name()),
-            "shutter_s": meta.exposure_time_s,
-            "aperture": meta.f_number,
+            "shutter_s": stated(meta.exposure_time_s),
+            "aperture": stated(meta.f_number),
             "exposure_comp_ev": meta.exposure_comp_ev,
-            "focal_length_mm": meta.focal_length_mm,
-            "focal_length_35mm": meta.focal_length_35mm,
+            "focal_length_mm": stated(meta.focal_length_mm),
+            "focal_length_35mm": meta.focal_length_35mm.filter(|&f| f > 0),
             "lens_model": meta.lens_model,
             "captured": meta.capture_time.map(|t| t.to_iso8601()),
             "orientation": meta.orientation,
@@ -581,7 +585,14 @@ pub fn json_ok(
 }
 
 /// The Profile row: the short name of the profile and how it was chosen.
-fn profile_text(camera: &PhotoCamera) -> String {
+fn profile_text(camera: &PhotoCamera, meta: &RawMetadata) -> String {
+    // A DNG on the matrix route has no profile of a body: the colours are the file's own.
+    if matches!(
+        ym_core::dng_route::dng_route_of(meta),
+        Some(ym_core::dng_route::DngRoute::Matrix)
+    ) {
+        return camera.copy.profile.clone();
+    }
     let m = &camera.matched;
     let how = match &m.how {
         ym_profiles::detect::MatchKind::Exact => "measured on this body".to_owned(),
@@ -724,7 +735,10 @@ pub fn render_text(
         body.push_str(&format!(" (model ID {id})"));
     }
     rows.push(("Camera", body));
-    rows.push(("Profile", profile_text(camera)));
+    rows.push(("Profile", profile_text(camera, meta)));
+    if let Some(route) = ym_core::dng_route::route_name(meta, camera.stand_in) {
+        rows.push(("Route", route.text.to_owned()));
+    }
     if let Some(software) = &meta.software {
         let version = meta
             .arw_version_name()
@@ -736,22 +750,7 @@ pub fn render_text(
         rows.push(("Lens", lens.clone()));
     }
 
-    let mut exposure = Vec::new();
-    if let Some(t) = meta.exposure_time_s {
-        exposure.push(format_shutter(t));
-    }
-    if let Some(f) = meta.f_number {
-        exposure.push(format!("f/{}", trim_number(f, 1)));
-    }
-    if let Some(iso) = meta.iso {
-        exposure.push(format!("ISO {iso}"));
-    }
-    if let Some(ev) = meta.exposure_comp_ev {
-        exposure.push(format!("{} EV", format_signed(ev)));
-    }
-    if let Some(mm) = meta.focal_length_mm {
-        exposure.push(format!("{} mm", trim_number(mm, 1)));
-    }
+    let exposure = exposure_parts(meta);
     if !exposure.is_empty() {
         rows.push(("Exposure", exposure.join("  ")));
     }
@@ -905,6 +904,34 @@ fn auto_crop_json(result: &Result<CropSuggestion, String>) -> Value {
         Ok(s) => serde_json::to_value(s).unwrap_or(Value::Null),
         Err(reason) => json!({ "error": reason }),
     }
+}
+
+/// The pieces of the Exposure row, in the order they are printed. A field that is 0 or absent
+/// (`FNumber`, `FocalLength`, `ExposureTime`, ISO) is left out.
+fn exposure_parts(meta: &RawMetadata) -> Vec<String> {
+    let mut exposure = Vec::new();
+    if let Some(t) = stated(meta.exposure_time_s) {
+        exposure.push(format_shutter(t));
+    }
+    if let Some(f) = stated(meta.f_number) {
+        exposure.push(format!("f/{}", trim_number(f, 1)));
+    }
+    if let Some(iso) = meta.iso.filter(|&iso| iso > 0) {
+        exposure.push(format!("ISO {iso}"));
+    }
+    if let Some(ev) = meta.exposure_comp_ev {
+        exposure.push(format!("{} EV", format_signed(ev)));
+    }
+    if let Some(mm) = stated(meta.focal_length_mm) {
+        exposure.push(format!("{} mm", trim_number(mm, 1)));
+    }
+    exposure
+}
+
+/// An exposure field the file states: a number above zero. A manual lens records an aperture or a
+/// focal length of 0, and many files have no exposure data at all; both are absent, never "f/0".
+fn stated(value: Option<f64>) -> Option<f64> {
+    value.filter(|v| v.is_finite() && *v > 0.0)
 }
 
 /// The shutter speed the way ExifTool prints it: `1/N s` up to a quarter of a second, one

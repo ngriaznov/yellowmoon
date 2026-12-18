@@ -68,8 +68,7 @@ test("F fills the window with the photo, tells the core, and F again puts everyt
   }).toEqual([0, 0, window.width, window.height, 2]);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--cell-w"))).toBe(`${window.width}px`);
   // Fit fits the bigger cell, as after a window resize.
-  const fitFull = await zoomLabel(page);
-  expect(Number(/\d+/.exec(fitFull)?.[0])).toBeGreaterThan(Number(/\d+/.exec(fitBefore)?.[0]));
+  await expect.poll(async () => Number(/\d+/.exec(await zoomLabel(page))?.[0])).toBeGreaterThan(Number(/\d+/.exec(fitBefore)?.[0]));
   // A screen reader hears it once.
   await expect(page.getByText("Full screen. Press F or Esc to leave.")).toBeAttached();
 
