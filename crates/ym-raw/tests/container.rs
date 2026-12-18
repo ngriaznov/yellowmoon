@@ -52,7 +52,6 @@ fn non_tiff_files_are_not_arw() {
         ("jpeg", jpeg),
         ("png", png),
         ("zeros", vec![0u8; 4096]),
-        ("bigtiff", b"II+\0\x08\0\0\0\0\0\0\0\x10\0\0\0".to_vec()),
         ("olympus", b"IIRO\x08\0\0\0\0\0\0\0\0\0\0\0".to_vec()),
     ] {
         match probe_bytes(&bytes) {
@@ -60,6 +59,33 @@ fn non_tiff_files_are_not_arw() {
             other => panic!("{name}: expected NotArw, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_truncated_bigtiff_is_a_damaged_dng() {
+    // A BigTIFF can only be a DNG (docs/38 section 7.1), so a cut one is damage, not "not ARW".
+    let bytes = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0";
+    match probe_bytes(bytes) {
+        Err(e @ RawError::Dng(ym_raw::error::DngRefusal::Damaged { .. })) => {
+            assert_eq!(e.kind(), "corrupt");
+        }
+        other => panic!("expected a damaged DNG, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_well_formed_bigtiff_without_dngversion_is_not_arw() {
+    // Header, an IFD at offset 16 with one entry (Make "NIK", inline), no next IFD.
+    let mut f = b"II+\0\x08\0\0\0".to_vec();
+    f.extend_from_slice(&16u64.to_le_bytes());
+    f.extend_from_slice(&1u64.to_le_bytes());
+    f.extend_from_slice(&0x010Fu16.to_le_bytes());
+    f.extend_from_slice(&2u16.to_le_bytes());
+    f.extend_from_slice(&4u64.to_le_bytes());
+    f.extend_from_slice(b"NIK\0\0\0\0\0");
+    f.extend_from_slice(&0u64.to_le_bytes());
+    let got = probe_bytes(&f);
+    assert!(matches!(got, Err(RawError::NotArw)), "{got:?}");
 }
 
 #[test]
@@ -113,15 +139,22 @@ fn a_cfa_tiff_without_any_sony_evidence_is_not_arw() {
 }
 
 #[test]
-fn dng_files_are_not_arw() {
-    // Same writer, plus a DNGVersion tag patched into IFD0 by building a file whose Software
-    // string we cannot use; instead flip a harmless tag number to 0xC612 in IFD0.
+fn a_file_with_dngversion_goes_to_the_dng_reader() {
+    // A DNGVersion tag in IFD0 sends the file to the DNG reader (DN-03), so the ARW file below is
+    // judged as a DNG and refused for what it lacks, not as "not ARW".
+    // The tag is made by flipping a harmless tag number to 0xC612 in IFD0.
     let mut file = small_file();
     // IFD0 starts at 8: count, then entries of 12 bytes. Entry 2 is Orientation (0x0112).
     let entry2 = 8 + 2 + 2 * 12;
     assert_eq!(&file[entry2..entry2 + 2], &0x0112u16.to_le_bytes());
     file[entry2..entry2 + 2].copy_from_slice(&0xC612u16.to_le_bytes());
-    assert!(matches!(probe_bytes(&file), Err(RawError::NotArw)));
+    // The flipped entry is not a four-byte tag, so the DNG reader calls the file damaged.
+    match probe_bytes(&file) {
+        Err(RawError::Dng(ym_raw::error::DngRefusal::Damaged { detail })) => {
+            assert_eq!(detail, "DNGVersion is not four bytes");
+        }
+        other => panic!("expected a damaged DNG, got {other:?}"),
+    }
 }
 
 #[test]

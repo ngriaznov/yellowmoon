@@ -508,7 +508,7 @@ fn converter_dngs_are_their_arws() {
                 && r.median > G2_MEDIAN_DELTA_E
             {
                 println!(
-                    "NOTE {label}: against the ARW as read (with its quantisation steps) the median is {:.4}; reported, see docs/38 section 23",
+                    "NOTE {label}: against the ARW as read (with its quantisation steps) the median is {:.4}; reported, see docs/38 section 25",
                     r.median
                 );
             }

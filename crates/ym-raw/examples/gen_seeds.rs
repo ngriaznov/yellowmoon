@@ -7,7 +7,10 @@
 //! ```
 //!
 //! The first form writes the files for one corpus folder. The second fills the corpus folders of
-//! every target (`probe`, `tiff_walker`, `decode_any`, `ljpeg`, `craw`, `ycbcr`).
+//! every target (`probe`, `tiff_walker`, `decode_any`, `ljpeg`, `craw`, `ycbcr`, `dng_probe`,
+//! `dng_decode`). The DNG seeds are files of `testgen::dng::DngBuilder`: every layout, codec,
+//! sample type and storage it writes, a lossy JPEG and a JPEG XL file, and a Sony file with the
+//! `MakN` block.
 
 use ym_raw::layout::ChromaSubsampling;
 use ym_raw::metadata::probe_bytes;
@@ -16,6 +19,79 @@ use ym_raw::testgen::{
     ArwBuilder, ContainerOnly, CrawEncoder, GpsSpec, LosslessL, LosslessMs, Packed12, RawPayload,
     SonyIsoTable, Sr2Variant, ThumbnailIfd, gradient_mosaic, gradient_rgb,
 };
+
+/// Valid synthetic DNGs: the builder's random configurations (every layout, codec, sample type and
+/// storage), one file of each layout of `docs/38` section 6.2, a lossy JPEG and a JPEG XL file.
+fn dng_seeds() -> Vec<(String, Vec<u8>)> {
+    use std::sync::Arc;
+    use ym_raw::testgen::dng::{DngBuilder, DngCfa, DngCodec};
+
+    let mut out: Vec<(String, Vec<u8>)> = (0..48u64)
+        .map(|seed| {
+            (
+                format!("dng_random_{seed:03}.dng"),
+                DngBuilder::random(seed).build(),
+            )
+        })
+        .collect();
+    for (name, cfa) in [
+        ("bayer", DngCfa::bayer("RGGB")),
+        ("xtrans", DngCfa::xtrans()),
+        ("quad", DngCfa::quad_bayer()),
+        ("rgbe", DngCfa::rgbe()),
+        ("staggered", DngCfa::bayer("GRBG").with_layout(6)),
+    ] {
+        out.push((
+            format!("dng_layout_{name}.dng"),
+            DngBuilder::cfa(24, 24, cfa).sample_type(14, false).build(),
+        ));
+    }
+    let arw = ArwBuilder::new("ILCE-7RM4", 64, 48);
+    out.push((
+        "dng_sony_makn.dng".to_owned(),
+        DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"))
+            .sony("ILCE-7RM4")
+            .maker_note_block(&arw, 1006, &[(*b"SR2 ", vec![0; 24])])
+            .build(),
+    ));
+    // Lossy JPEG (compression 34892): 8-bit LinearRaw, three planes, one baseline JPEG per strip.
+    let jpeg: ym_raw::testgen::dng::ChunkEncoder = Arc::new(|chunk| {
+        let data: Vec<u8> = chunk.samples.iter().map(|v| *v as u8).collect();
+        let mut bytes = Vec::new();
+        jpeg_encoder::Encoder::new(&mut bytes, 90)
+            .encode(
+                &data,
+                chunk.width as u16,
+                chunk.height as u16,
+                jpeg_encoder::ColorType::Rgb,
+            )
+            .expect("the JPEG encodes");
+        bytes
+    });
+    out.push((
+        "dng_lossy_jpeg.dng".to_owned(),
+        DngBuilder::linear(32, 16, 3)
+            .sample_type(8, false)
+            .codec(DngCodec::Encoded {
+                compression: 34_892,
+                encoder: jpeg,
+            })
+            .build(),
+    ));
+    // JPEG XL (compression 52546): the committed lossless 48 by 32 by 3 fixture of DN-05.
+    let jxl: ym_raw::testgen::dng::ChunkEncoder =
+        Arc::new(|_| include_bytes!("../src/dng/fixtures/lossless_48x32x3_u16.jxl").to_vec());
+    out.push((
+        "dng_jxl_lossless.dng".to_owned(),
+        DngBuilder::linear(48, 32, 3)
+            .codec(DngCodec::Encoded {
+                compression: 52_546,
+                encoder: jxl,
+            })
+            .build(),
+    ));
+    out
+}
 
 fn write_all(dir: &str, seeds: &[(String, Vec<u8>)]) {
     std::fs::create_dir_all(dir).expect("create the output folder");
@@ -282,10 +358,17 @@ fn main() {
         .collect();
     if let Some(dir) = dir {
         write_all(&dir, &seeds);
+        write_all(&dir, &dng_seeds());
     }
     if let Some(root) = fuzz_root {
+        let dngs = dng_seeds();
         for target in ["probe", "tiff_walker", "decode_any"] {
             write_all(&format!("{root}/{target}"), &seeds);
+            // A few DNGs for the targets that also reach the DNG path.
+            write_all(&format!("{root}/{target}"), &dngs[..8]);
+        }
+        for target in ["dng_probe", "dng_decode"] {
+            write_all(&format!("{root}/{target}"), &dngs);
         }
         write_all(&format!("{root}/ljpeg"), &ljpeg_seeds());
         write_all(&format!("{root}/craw"), &craw_seeds());

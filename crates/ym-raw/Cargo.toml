@@ -21,6 +21,13 @@ serde.workspace = true
 half.workspace = true
 rayon.workspace = true
 bytemuck.workspace = true
+# DNG input (docs/38 section 7.3, DN-05). Deflate: flate2 with its pure-Rust miniz_oxide backend and no C zlib. (The
+# workspace also builds ym-export's flate2 with zlib-rs; the decoded bytes are the same whichever backend runs.)
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# Lossy JPEG (compression 34892). Default features are dropped: no SIMD, the pixels must not depend on the CPU (rule 8).
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+# JPEG XL (compression 52546), pure Rust, no libjxl. Without rayon: the tiles are decoded in parallel by this crate.
+jxl-oxide = { version = "0.12", default-features = false }
 
 [dev-dependencies]
 # Turns the `testgen` feature on for this crate's own integration tests (tests/*.rs), which see
@@ -29,6 +36,8 @@ ym-raw = { workspace = true, features = ["testgen"] }
 serde_json.workspace = true
 tempfile.workspace = true
 proptest.workspace = true
+jpeg-encoder.workspace = true
+sha2.workspace = true
 
 [[example]]
 name = "gen_arw"

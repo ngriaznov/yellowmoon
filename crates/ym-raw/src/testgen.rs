@@ -49,10 +49,12 @@ use crate::sr2;
 
 pub mod craw_enc;
 pub mod damage;
+pub mod dng;
 pub mod ljpeg_enc;
 pub mod lossless;
 
 pub use craw_enc::{CrawEncoder, Rounding};
+pub use dng::{DngBuilder, DngCfa};
 pub use ljpeg_enc::HuffmanChoice;
 pub use lossless::{LosslessL, LosslessMs};
 
@@ -1148,6 +1150,17 @@ impl ArwBuilder {
         let desc = payload.describe();
         let chunks = payload.encode(mosaic, self.width, self.height);
         assemble(self, &desc, &chunks)
+    }
+
+    /// The maker note exactly as this builder writes it into an ARW (header, directory and
+    /// out-of-line values), laid out as if it sat at file position `at`: its offsets are absolute.
+    /// The DNG builder wraps it in the `MakN` block of `DNGPrivateData`.
+    pub fn maker_note_bytes(&self, at: usize) -> Vec<u8> {
+        let plan = Plan {
+            maker: at,
+            ..Plan::default()
+        };
+        maker_note(self, &plan)
     }
 
     /// Builds the file and writes it to `path`.

@@ -388,3 +388,12 @@ UNDISCLOSED.
     runs them is ours (crates/ym-ml). The authors' training data (a subset of
     4.5 million images of the Places-Challenge dataset) are not part of this
     product. The model card is data/models/inpaint/MODEL_CARD.md.
+
+18. DNG decoders (crates/ym-raw)
+    Deflate-compressed, lossy-JPEG and JPEG XL DNG files are read with these
+    Rust crates, each under the licence named (full texts in THIRD-PARTY.md):
+    flate2 1.1 (MIT OR Apache-2.0) with miniz_oxide 0.9 (MIT OR Zlib OR
+    Apache-2.0), adler2 and simd-adler32; zune-jpeg 0.5 (MIT OR Apache-2.0 OR
+    Zlib) with zune-core; jxl-oxide 0.12 (MIT OR Apache-2.0) with its jxl-*
+    crates and brotli-decompressor 5 (BSD-3-Clause OR MIT). JPEG XL streams
+    are read by jxl-oxide only; libjxl is a test oracle, never shipped.
