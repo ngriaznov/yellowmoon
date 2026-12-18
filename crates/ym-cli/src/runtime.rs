@@ -179,6 +179,8 @@ pub struct CoreSettings {
     /// (up to [`AUTO_SETTLE`]) before the core opens, whatever provider Auto uses, so the grade starts with the program's
     /// state known. `None` for every other command.
     pub grade_program: Option<AutoProvider>,
+    /// What a DNG block mosaic is decoded as (`--cfa-full`): binned to Bayer by default.
+    pub block_cfa: ym_raw::layout::BlockCfa,
 }
 
 /// How long `ym` waits for the program it is going to use to say whether it can answer (`docs/22`
@@ -276,6 +278,7 @@ impl Runtime {
             options.decode_threads = jobs.max(1) as usize;
         }
         options.forced_profile.clone_from(&settings.forced_profile);
+        options.block_cfa = settings.block_cfa;
         if let Some(choice) = settings.auto {
             // The app's advisors: Apple's model where it can look at photos, the reason it cannot
             // everywhere else, the test advisor with `YELLOWMOON_TEST_APPLE_AUTO=fake`; the two

@@ -442,6 +442,8 @@ jobs:
           key: golden-refs-${{ hashFiles('tools/golden/expected.json') }}
       - name: Golden check
         run: target/release/golden check --ym target/release/ym --require-all --write-missing-refs --report golden-report.json
+      - name: Golden check, the synthetic DNG mosaics (X-Trans and CYGM, method G; DN-09)
+        run: target/release/golden check --set dng-layout --ym target/release/ym --require-all --write-missing-refs --report golden-dng-layout-report.json
       - name: End-to-end colour against the ground truth (a report, no gate)
         if: ${{ !cancelled() }}   # also after a failed check: the numbers help to see what moved
         shell: bash
@@ -525,6 +527,8 @@ jobs:
           target/release/golden check --device gpu "${subset[@]}" --ym target/release/ym --require-all \
             --report golden-gpu-report.json | tee golden-gpu.txt
           { echo '### golden check --device gpu (lavapipe)'; echo '```text'; tail -n 4 golden-gpu.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Golden check on the device, the synthetic DNG mosaics (DN-09)
+        run: target/release/golden check --device gpu --set dng-layout --ym target/release/ym --require-all --report golden-gpu-dng-layout-report.json
       - name: Public A1 photo (Play Raw 60282, cached)
         if: ${{ !cancelled() }}
         id: photo

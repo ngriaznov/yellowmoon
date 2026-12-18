@@ -503,6 +503,33 @@ REMOVAL_ENTRIES = (
 )
 
 
+# The golden entries of the mosaics method G develops (docs/38 section 30, DN-09): X-Trans and a four-colour (CYGM) mosaic, written by `golden synth` (tools/golden/src/dng_layouts.rs) with no scene and no sidecar.
+DNG_LAYOUTS = (("xtrans", "X-Trans"), ("cygm", "CYGM"))
+
+
+def dng_layout_entries() -> list[dict]:
+    """One entry per mosaic of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar. They are
+    their own tier and set (``--set dng-layout``), not part of the 61-file ARW set, and ``write_manifest`` adds them."""
+    return [
+        {
+            "id": f"synthetic/dng-layout__{key}",
+            "tier": "dng-layout",
+            "set": "dng-layout",
+            "group": "dng-layout",
+            "file": f"synthetic/dng/{key}__synthetic-scene.dng",
+            "scene": "dng-layout",
+            "light": "scene",
+            "body": "DNG",
+            "cfa": name,
+            "variant": "dng",
+            "settings": {},
+            "expected_hash": "",
+            "reference": "",
+        }
+        for key, name in DNG_LAYOUTS
+    ]
+
+
 def removal_entries(entries: list[dict]) -> list[dict]:
     """The golden entries with an Object Removal node on, a Heal one and a Fill one. No sidecar (a node moves the picture
     from the scene's truth on purpose). ``env`` names the analytic double of the Fill."""

@@ -481,6 +481,7 @@ fn the_rust_types_have_the_fields_of_the_typescript_interfaces() {
         note: None,
         reduced: false,
         reduced_note: None,
+        layout_note: None,
         raw_mode: String::new(),
         unsupported: None,
         lens_corrections: None,

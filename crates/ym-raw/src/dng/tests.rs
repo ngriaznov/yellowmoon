@@ -1439,13 +1439,485 @@ fn a_bayer_dng_enters_the_pipeline_as_a_mosaic_with_its_levels() {
     assert!(matches!(meta.layout(), Layout::Bayer { .. }));
 }
 
+fn decode_dng(bytes: &[u8], block: crate::layout::BlockCfa) -> crate::decode::RawImage {
+    crate::decode::decode_bytes(
+        bytes,
+        &crate::decode::DecodeOptions {
+            block_cfa: block,
+            ..Default::default()
+        },
+    )
+    .expect("decode")
+}
+
+fn bin() -> crate::layout::BlockCfa {
+    crate::layout::BlockCfa::Bin
+}
+
+fn full() -> crate::layout::BlockCfa {
+    crate::layout::BlockCfa::Full
+}
+
+/// X-Trans: the 6 by 6 pattern of the Fujifilm X series.
+#[rustfmt::skip]
+const XTRANS: [u8; 36] = [
+    1, 2, 1, 1, 0, 1,
+    0, 1, 0, 2, 1, 2,
+    1, 2, 1, 1, 0, 1,
+    1, 0, 1, 1, 2, 1,
+    2, 1, 2, 0, 1, 0,
+    1, 0, 1, 1, 2, 1,
+];
+
+/// Quad Bayer: 2 by 2 blocks over RGGB, a 4 by 4 repeat.
+#[rustfmt::skip]
+const QUAD: [u8; 16] = [
+    0, 0, 1, 1,
+    0, 0, 1, 1,
+    1, 1, 2, 2,
+    1, 1, 2, 2,
+];
+
 #[test]
-fn a_mosaic_the_pipeline_cannot_hold_yet_is_not_yet_not_rggb() {
-    // RYYB: three colours would be wrong; the adapter must refuse rather than relabel.
+fn a_two_by_two_three_plane_mosaic_with_other_colours_is_relabelled_to_bayer() {
+    // RYYB (some phone sensors): the doubled plane is the green role, the others red and blue.
     let fmt = FORMATS[0];
     let mut spec = Spec::bayer(fmt, 8, 8, 12);
-    spec.cfa = Some((2, 2, vec![0, 1, 1, 2]));
     spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 5, 2])];
-    let r = refusal_of(crate::metadata::probe_bytes(&spec.build()));
-    assert!(matches!(r, DngRefusal::NotYet { .. }), "{r:?}");
+    let bytes = spec.build();
+    let info = probe_bytes(&bytes).unwrap();
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        panic!()
+    };
+    let roles = cfa.bayer_roles().expect("a Bayer shape");
+    assert!(roles.relabelled);
+    assert_eq!(roles.planes, [0, 1, 2]);
+    assert_eq!(roles.pattern, CfaPattern::RGGB);
+    let raw = decode_dng(&bytes, bin());
+    assert!(matches!(
+        raw.layout,
+        Layout::Bayer {
+            pattern: CfaPattern::RGGB,
+            ..
+        }
+    ));
+    // The samples are the file's, untouched.
+    assert_eq!(raw.data.data, spec.expected());
+
+    // The doubled plane can be any plane, and the roles follow the planes: a mosaic of
+    // red, blue / blue, green has the blue plane twice.
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.cfa = Some((2, 2, vec![0, 2, 2, 1]));
+    let info = probe_bytes(&spec.build()).unwrap();
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        panic!()
+    };
+    let roles = cfa.bayer_roles().unwrap();
+    assert!(roles.relabelled);
+    // Plane 2 is doubled: green role; plane 0 is red and plane 1 is blue.
+    assert_eq!(roles.planes, [0, 2, 1]);
+    assert_eq!(roles.pattern, CfaPattern::RGGB);
+    // A real RGB Bayer is not relabelled, and its roles are its colours.
+    let spec = Spec::bayer(fmt, 8, 8, 12);
+    let info = probe_bytes(&spec.build()).unwrap();
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        panic!()
+    };
+    assert!(!cfa.bayer_roles().unwrap().relabelled);
+}
+
+#[test]
+fn x_trans_reaches_the_pipeline_as_a_mosaic_with_the_phase_of_every_pixel() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 24, 18, 14);
+    spec.cfa = Some((6, 6, XTRANS.to_vec()));
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[6, 6]),
+        fmt.short(
+            tags::BLACK_LEVEL,
+            &(0..36).map(|i| 100 + i as u16).collect::<Vec<_>>(),
+        ),
+        fmt.short(tags::WHITE_LEVEL, &[16000]),
+    ];
+    let raw = decode_dng(&spec.build(), bin());
+    let Layout::Cfa {
+        cfa,
+        levels,
+        active_area,
+        crop,
+    } = &raw.layout
+    else {
+        panic!("expected a generic mosaic, got {:?}", raw.layout)
+    };
+    assert_eq!((cfa.rows, cfa.cols, cfa.planes), (6, 6, 3));
+    assert_eq!((*active_area, *crop), (None, None));
+    assert_eq!((raw.data.width, raw.data.height), (24, 18));
+    assert_eq!(raw.data.data, spec.expected());
+    for y in 0..18u32 {
+        for x in 0..24u32 {
+            let want = XTRANS[((y % 6) * 6 + x % 6) as usize];
+            assert_eq!(cfa.plane_at(x, y), want, "({x}, {y})");
+            assert_eq!(
+                levels.black_at(x, y, 0),
+                100.0 + ((y % 6) * 6 + x % 6) as f32
+            );
+        }
+    }
+    assert_eq!(levels.white_of(2), 16000.0);
+    assert!(!raw.is_reduced());
+    assert_eq!(raw.channels(), 1);
+}
+
+#[test]
+fn a_four_colour_mosaic_keeps_its_four_planes() {
+    // RGBE: red, green / blue, emerald (cyan).
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 12, 8, 12);
+    spec.cfa = Some((2, 2, vec![0, 1, 2, 3]));
+    spec.extra = vec![
+        fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 1, 2, 3]),
+        fmt.short(tags::WHITE_LEVEL, &[4000, 4010, 4020, 4030]),
+    ];
+    spec.matrix_planes = Some(4);
+    let raw = decode_dng(&spec.build(), bin());
+    let Layout::Cfa { cfa, levels, .. } = &raw.layout else {
+        panic!("{:?}", raw.layout)
+    };
+    assert_eq!((cfa.rows, cfa.cols, cfa.planes), (2, 2, 4));
+    assert_eq!(cfa.plane_colors[3], super::cfa::PlaneColor::Cyan);
+    for (p, white) in [4000.0, 4010.0, 4020.0, 4030.0].into_iter().enumerate() {
+        assert_eq!(levels.white_of(p), white);
+    }
+    assert_eq!(
+        (
+            cfa.plane_at(0, 0),
+            cfa.plane_at(1, 0),
+            cfa.plane_at(0, 1),
+            cfa.plane_at(1, 1)
+        ),
+        (0, 1, 2, 3)
+    );
+    // The levels of the first cell, by plane.
+    assert_eq!(raw.white, [4000.0, 4010.0, 4020.0, 4030.0]);
+}
+
+#[test]
+fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 16, 12, 12);
+    spec.cfa = Some((4, 4, QUAD.to_vec()));
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[1, 1]),
+        fmt.short(tags::BLACK_LEVEL, &[64]),
+        fmt.short(tags::WHITE_LEVEL, &[4000]),
+        // The active area of 12 by 8 pixels, on block boundaries.
+        fmt.long(tags::ACTIVE_AREA, &[2, 2, 10, 14]),
+    ];
+    let bytes = spec.build();
+    let img = spec.expected();
+    let at = |x: usize, y: usize| u32::from(img[y * 16 + x]);
+
+    let binned = decode_dng(&bytes, bin());
+    assert_eq!((binned.data.width, binned.data.height), (8, 6));
+    let Layout::Bayer {
+        pattern,
+        active_area,
+        crop,
+    } = binned.layout.clone()
+    else {
+        panic!("{:?}", binned.layout)
+    };
+    assert_eq!(pattern, CfaPattern::RGGB);
+    assert_eq!(
+        active_area,
+        Some(Rect {
+            x: 1,
+            y: 1,
+            width: 6,
+            height: 4
+        })
+    );
+    // Without a `DefaultCrop` the crop is the active area.
+    assert_eq!(crop, active_area);
+    for by in 0..6usize {
+        for bx in 0..8usize {
+            let sum = at(2 * bx, 2 * by)
+                + at(2 * bx + 1, 2 * by)
+                + at(2 * bx, 2 * by + 1)
+                + at(2 * bx + 1, 2 * by + 1);
+            assert_eq!(
+                u32::from(binned.data.data[by * 8 + bx]),
+                (sum + 2) / 4,
+                "block ({bx}, {by})"
+            );
+        }
+    }
+    assert_eq!(binned.black, [64.0; 4]);
+    assert_eq!(binned.white, [4000.0; 4]);
+    // The metadata and the card describe the file as stored and say what was done.
+    assert_eq!((binned.meta.width, binned.meta.height), (16, 12));
+    let info = binned.meta.dng.as_deref().unwrap();
+    assert_eq!(
+        super::layout_line(info, bin()).as_deref(),
+        Some("Quad Bayer: binned to 0.0 MP")
+    );
+    assert_eq!(
+        super::layout_line(info, full()).as_deref(),
+        Some("Quad Bayer: full resolution")
+    );
+
+    let whole = decode_dng(&bytes, full());
+    assert_eq!((whole.data.width, whole.data.height), (16, 12));
+    assert_eq!(whole.data.data, img);
+    let Layout::Cfa { cfa, .. } = &whole.layout else {
+        panic!("{:?}", whole.layout)
+    };
+    assert_eq!((cfa.rows, cfa.cols), (4, 4));
+    for y in 0..12u32 {
+        for x in 0..16u32 {
+            assert_eq!(cfa.plane_at(x, y), QUAD[((y % 4) * 4 + x % 4) as usize]);
+        }
+    }
+}
+
+#[test]
+fn a_block_mosaic_of_any_size_is_found_from_its_pattern_and_binned() {
+    // Nona: 3 by 3 blocks, a 6 by 6 repeat.
+    let fmt = FORMATS[0];
+    let nona: Vec<u8> = (0..36)
+        .map(|i| {
+            let (x, y) = (i % 6 / 3, i / 6 / 3);
+            [0, 1, 1, 2][y * 2 + x]
+        })
+        .collect();
+    let mut spec = Spec::bayer(fmt, 20, 14, 10);
+    spec.cfa = Some((6, 6, nona));
+    let bytes = spec.build();
+    let info = probe_bytes(&bytes).unwrap();
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        panic!()
+    };
+    assert_eq!(cfa.block_factor(), Some(3));
+    let raw = decode_dng(&bytes, bin());
+    // 20 by 14 pixels hold 6 by 4 whole blocks.
+    assert_eq!((raw.data.width, raw.data.height), (6, 4));
+    assert!(matches!(raw.layout, Layout::Bayer { .. }));
+    assert_eq!(
+        super::layout_line(&info, bin()).as_deref(),
+        Some("Nona: binned to 0.0 MP")
+    );
+    // Plain Bayer, X-Trans and a Bayer written as a 4 by 4 repeat are not block mosaics.
+    for pattern in [
+        ((2, 2), vec![0, 1, 1, 2]),
+        ((6, 6), XTRANS.to_vec()),
+        (
+            (4, 4),
+            [0, 1, 0, 1, 1, 2, 1, 2, 0, 1, 0, 1, 1, 2, 1, 2].to_vec(),
+        ),
+    ] {
+        let mut spec = Spec::bayer(fmt, 24, 24, 12);
+        spec.cfa = Some((pattern.0.0, pattern.0.1, pattern.1));
+        let info = probe_bytes(&spec.build()).unwrap();
+        let RawLayout::Cfa(cfa) = &info.layout else {
+            panic!()
+        };
+        assert_eq!(cfa.block_factor(), None);
+    }
+    // A Bayer mosaic written with a 4 by 4 repeat is the Bayer path, at its smallest repeat.
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.cfa = Some((4, 4, vec![0, 1, 0, 1, 1, 2, 1, 2, 0, 1, 0, 1, 1, 2, 1, 2]));
+    let raw = decode_dng(&spec.build(), bin());
+    assert!(matches!(raw.layout, Layout::Bayer { .. }));
+}
+
+#[test]
+fn a_monochrome_file_is_a_grey_image_of_three_equal_planes() {
+    let fmt = FORMATS[0];
+    // A mosaic with one plane.
+    let mut spec = Spec::bayer(fmt, 10, 6, 12);
+    spec.cfa = Some((1, 1, vec![0]));
+    spec.extra = vec![
+        fmt.bytes(tags::CFA_PLANE_COLOR, &[1]),
+        fmt.short(tags::BLACK_LEVEL, &[50]),
+        fmt.short(tags::WHITE_LEVEL, &[4000]),
+    ];
+    spec.matrix_planes = None;
+    let bytes = spec.build();
+    let raw = decode_dng(&bytes, bin());
+    let Layout::Linear { planes, gray, .. } = &raw.layout else {
+        panic!("{:?}", raw.layout)
+    };
+    assert_eq!((*planes, *gray), (3, true));
+    assert!(raw.is_reduced());
+    assert_eq!((raw.data.width, raw.data.height), (30, 6));
+    let img = spec.expected();
+    for (i, v) in img.iter().enumerate() {
+        assert_eq!(raw.data.data[3 * i..3 * i + 3], [*v; 3]);
+    }
+    assert_eq!((raw.black, raw.white), ([50.0; 4], [4000.0; 4]));
+    let info = raw.meta.dng.as_deref().unwrap();
+    assert_eq!(
+        super::layout_line(info, bin()).as_deref(),
+        Some("Black and white raw. Colour controls do not apply.")
+    );
+    // LinearRaw with one plane takes the same path.
+    let mut spec = Spec::linear(fmt, 7, 5, 12, 1);
+    spec.matrix_planes = None;
+    let raw = decode_dng(&spec.build(), bin());
+    assert!(matches!(raw.layout, Layout::Linear { gray: true, .. }));
+    assert_eq!((raw.data.width, raw.data.height), (21, 5));
+}
+
+#[test]
+fn linear_raw_keeps_its_planes_and_three_planes_take_the_camera_rgb_path() {
+    let fmt = FORMATS[0];
+    let mut spec = Spec::linear(fmt, 7, 5, 12, 3);
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL, &[10, 20, 30]),
+        fmt.short(tags::WHITE_LEVEL, &[1000, 2000, 3000]),
+    ];
+    let raw = decode_dng(&spec.build(), bin());
+    assert!(matches!(
+        raw.layout,
+        Layout::Linear {
+            planes: 3,
+            gray: false,
+            ..
+        }
+    ));
+    assert!(raw.is_reduced());
+    assert_eq!((raw.data.width, raw.data.height), (21, 5));
+    assert_eq!(raw.data.data, spec.expected());
+    // Red, green, green, blue.
+    assert_eq!(raw.black, [10.0, 20.0, 20.0, 30.0]);
+    assert_eq!(raw.white, [1000.0, 2000.0, 2000.0, 3000.0]);
+
+    // Four planes are held as they are and are not the camera-RGB path.
+    let mut spec = Spec::linear(fmt, 7, 5, 12, 4);
+    spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 1, 2, 3])];
+    let raw = decode_dng(&spec.build(), bin());
+    assert!(matches!(raw.layout, Layout::Linear { planes: 4, .. }));
+    assert!(!raw.is_reduced());
+    assert_eq!((raw.data.width, raw.channels()), (28, 4));
+    assert_eq!(raw.data.data, spec.expected());
+}
+
+#[test]
+fn black_level_deltas_and_a_large_black_pattern_are_folded_into_the_samples() {
+    let fmt = FORMATS[0];
+    // Row and column deltas: added to the black level of every pixel of the active area.
+    let mut spec = Spec::bayer(fmt, 8, 6, 12);
+    spec.samples = Some(vec![500; 48]);
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL, &[100]),
+        fmt.srational(
+            tags::BLACK_LEVEL_DELTA_H,
+            &[0.0, 1.0, 2.0, 3.0, 0.0, -1.0, -2.0, -3.0],
+        ),
+        fmt.srational(
+            tags::BLACK_LEVEL_DELTA_V,
+            &[0.0, 10.0, 0.0, -10.0, 0.0, 5.0],
+        ),
+    ];
+    let raw = decode_dng(&spec.build(), bin());
+    let dh = [0.0f32, 1.0, 2.0, 3.0, 0.0, -1.0, -2.0, -3.0];
+    let dv = [0.0f32, 10.0, 0.0, -10.0, 0.0, 5.0];
+    for (y, v) in dv.iter().enumerate() {
+        for (x, h) in dh.iter().enumerate() {
+            let want = (500.0 - h - v).round() as u16;
+            assert_eq!(raw.data.data[y * 8 + x], want, "({x}, {y})");
+        }
+    }
+    assert_eq!(raw.black, [100.0; 4]);
+
+    // A 4 by 4 black pattern on a Bayer mosaic: the position's reference is the pattern's first
+    // phase; the samples take the difference.
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.samples = Some(vec![1000; 64]);
+    let blacks: Vec<u16> = (0..16)
+        .map(|i| 64 + (i / 4 * 2 + i % 4 / 2) as u16)
+        .collect();
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[4, 4]),
+        fmt.short(tags::BLACK_LEVEL, &blacks),
+    ];
+    let raw = decode_dng(&spec.build(), bin());
+    for y in 0..8usize {
+        for x in 0..8usize {
+            let black = f32::from(blacks[(y % 4) * 4 + x % 4]);
+            let reference = f32::from(blacks[(y % 2) * 4 + x % 2]);
+            let want = (1000.0 - (black - reference)) as u16;
+            assert_eq!(raw.data.data[y * 8 + x], want, "({x}, {y})");
+        }
+    }
+    assert_eq!(raw.black, [64.0, 64.0, 66.0, 66.0]);
+    // An ordinary 2 by 2 black level leaves the samples alone.
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.extra = vec![
+        fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[2, 2]),
+        fmt.short(tags::BLACK_LEVEL, &[10, 20, 30, 40]),
+    ];
+    assert_eq!(decode_dng(&spec.build(), bin()).data.data, spec.expected());
+}
+
+#[test]
+fn binning_blocks_is_an_integer_mean_that_drops_the_remainder() {
+    let data: Vec<u16> = (0..7 * 5).map(|i| (i * 13 % 251) as u16).collect();
+    let binned = super::adapter::bin_blocks(&data, 7, 5, 2);
+    assert_eq!((binned.width, binned.height), (3, 2));
+    for by in 0..2usize {
+        for bx in 0..3usize {
+            let s: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .iter()
+                .map(|(dx, dy)| u32::from(data[(2 * by + dy) * 7 + 2 * bx + dx]))
+                .sum();
+            assert_eq!(u32::from(binned.data[by * 3 + bx]), (s + 2) / 4);
+        }
+    }
+    // The levels of the blocks average the same way.
+    let quad = super::cfa::CfaLayout::parse(
+        Some(&[4, 4]),
+        Some(&QUAD.iter().map(|v| u64::from(*v)).collect::<Vec<_>>()),
+        None,
+        None,
+    )
+    .unwrap();
+    let small = quad.binned(2);
+    assert_eq!((small.rows, small.cols), (2, 2));
+    assert_eq!(small.plane_of, vec![0, 1, 1, 2]);
+    assert_eq!(small.bayer_2x2(), Some(CfaPattern::RGGB));
+    let levels = super::levels::Levels {
+        black_repeat: [4, 4],
+        black: (0..16).map(|i| i as f32).collect(),
+        black_delta_h: Vec::new(),
+        black_delta_v: Vec::new(),
+        white: vec![1000.0],
+        black_stated: true,
+        white_stated: true,
+        linearization: None,
+    };
+    let phase = levels.per_phase(&RawLayout::Cfa(quad));
+    let b = phase.binned(2);
+    assert_eq!((b.rows, b.cols), (2, 2));
+    // Block (0, 0) holds the blacks 0, 1, 4 and 5.
+    assert_eq!(b.black_at(0, 0, 0), 2.5);
+    assert_eq!(b.black_at(1, 1, 0), 12.5);
+}
+
+#[test]
+fn a_mosaic_is_never_read_as_rggb_when_it_is_not() {
+    // The old refusal is gone, but a missing pattern is still damage (`g7_...` covers the rest):
+    // a RYYB file is Bayer by role and its pattern comes from the tags.
+    let fmt = FORMATS[0];
+    let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    spec.cfa = Some((2, 2, vec![2, 1, 1, 0]));
+    spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 5, 2])];
+    let raw = decode_dng(&spec.build(), bin());
+    assert!(matches!(
+        raw.layout,
+        Layout::Bayer {
+            pattern: CfaPattern::BGGR,
+            ..
+        }
+    ));
 }

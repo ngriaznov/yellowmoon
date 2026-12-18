@@ -39,6 +39,9 @@ use ym_gpu::chain::{
     DeviceRunner, DeviceWork, GpuChain, GpuReduced, LensKernel, ReducedDenoise, ReducedParams,
     StageRange,
 };
+use ym_gpu::cpu::cfa_demosaic::{
+    DEFAULT_RADIUS, FilterBank, PRIOR_WHITE, Prior, cfa_demosaic, opponent_responses,
+};
 use ym_gpu::cpu::chain::{Chain, Prepared, RawFrame};
 use ym_gpu::cpu::demosaic::{DEFAULT_METHOD, Method};
 use ym_gpu::cpu::denoise::{self, BilateralParams};
@@ -48,6 +51,7 @@ use ym_gpu::cpu::highlights::{self, OffsetAccumulator};
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches, LensTags};
 use ym_gpu::cpu::normalize::{self, Levels};
 use ym_gpu::cpu::opcode::OpcodeStage;
+use ym_gpu::cpu::phases::{self, PhaseLevels, PhaseMap, PhaseMosaic};
 use ym_gpu::cpu::sharpen::diffraction::{
     DiffractionParams, DiffractionPlan, F_NUMBER_MAX, F_NUMBER_MIN, SPEC_LUMA,
 };
@@ -55,11 +59,13 @@ use ym_gpu::cpu::sharpen::{self, CaptureSharpen, SharpenParams};
 use ym_gpu::cpu::vignette::VignetteProfile;
 use ym_gpu::cpu::warp::WarpModel;
 use ym_gpu::cpu::{
-    Cfa, CfaColor as GpuColor, LUMA, Mosaic, NoiseDn, NoiseSigma, Placement, Rect, RgbImage,
+    Cfa, CfaColor as GpuColor, ClipMask, LUMA, Mosaic, NoiseDn, NoiseSigma, Placement, Rect,
+    RgbImage,
 };
 use ym_gpu::device::{Gpu, GpuContext, GpuError};
 use ym_gpu::image::{GpuImage, RowBands};
 use ym_gpu::kernels::bilateral::SigmaHalf;
+use ym_gpu::kernels::cfa_demosaic::{DeviceTaps, run_cfa_demosaic};
 use ym_gpu::kernels::opcode::StageTable;
 use ym_gpu::kernels::prep::{DeviceRaw, VignetteTable};
 use ym_gpu::queue::{CancelToken, JobSpec};
@@ -99,6 +105,28 @@ pub struct FrameData {
     pub qstep: Option<Vec<f32>>,
     /// True for camera-processed files: `data()` holds interleaved RGB, three samples per pixel.
     pub reduced: bool,
+    /// What the frame is when it is neither the 2 by 2 mosaic nor three-channel RGB the stages
+    /// below know (`docs/38` section 6): a mosaic of another repeat, or LinearRaw with two or four
+    /// planes. `None` for every ARW and every DNG that takes the existing path, whose `cfa` and
+    /// `reduced` are then the whole truth. When it is set, `cfa` is a placeholder nothing may read.
+    pub beyond: Option<Beyond>,
+}
+
+/// A frame the 2 by 2 stages cannot hold (see [`FrameData::beyond`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Beyond {
+    /// A mosaic of any other repeat (X-Trans, four colours, a block mosaic at full resolution). R1
+    /// and the clip mask run on it ([`generic_r1`]); the demosaic is method G (`DN-09`).
+    Mosaic {
+        /// The repeat seen from the frame's first photosite: the plane of every phase.
+        map: PhaseMap,
+        /// The levels per phase, seen from the frame's first photosite.
+        levels: PhaseLevels,
+        /// Method G's filters for this mosaic, made at file open from the file's own matrices.
+        bank: Arc<FilterBank>,
+    },
+    /// LinearRaw with this many planes (2 or 4): waits for the colour route (`DN-07`).
+    Planes(u8),
 }
 
 impl FrameData {
@@ -130,16 +158,40 @@ impl FrameData {
             }
             Some(v)
         };
-        let cfa = match raw.layout {
+        let (cfa, beyond) = match &raw.layout {
             Layout::Bayer { pattern, .. } => {
                 let c = |dx: usize, dy: usize| match pattern.color_at(area.x + dx, area.y + dy) {
                     CfaColor::Red => GpuColor::Red,
                     CfaColor::Green => GpuColor::Green,
                     CfaColor::Blue => GpuColor::Blue,
                 };
-                Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]])
+                (Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]]), None)
             }
-            Layout::Ycbcr { .. } => Cfa::RGGB,
+            Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. } => (Cfa::RGGB, None),
+            Layout::Linear { planes, .. } => (Cfa::RGGB, Some(Beyond::Planes(*planes))),
+            Layout::Cfa { cfa, levels, .. } => {
+                // The pattern and the levels are anchored at the readout's origin; the frame starts
+                // at the area's corner.
+                let (ax, ay) = (area.x as u32, area.y as u32);
+                let shifted = cfa.shifted(ax, ay);
+                let map = PhaseMap::new(
+                    usize::from(shifted.rows),
+                    usize::from(shifted.cols),
+                    usize::from(shifted.planes),
+                    shifted.plane_of.clone(),
+                )
+                .map_err(RenderError::from_cpu)?;
+                let moved = levels.shifted(ax, ay);
+                let levels = PhaseLevels::new(
+                    usize::from(moved.rows),
+                    usize::from(moved.cols),
+                    moved.black.clone(),
+                    moved.white.clone(),
+                )
+                .map_err(RenderError::from_cpu)?;
+                let bank = generic_bank(raw, &map)?;
+                (Cfa::RGGB, Some(Beyond::Mosaic { map, levels, bank }))
+            }
         };
         let qstep = raw.qstep.as_ref().map(|q| {
             let mut out = vec![0.0f32; area.width * area.height];
@@ -162,6 +214,7 @@ impl FrameData {
             cfa,
             qstep,
             reduced,
+            beyond,
         })
     }
 
@@ -188,6 +241,249 @@ impl FrameData {
     pub fn extra_bytes(&self) -> usize {
         self.copy.as_ref().map_or(0, |c| c.len() * 2)
             + self.qstep.as_ref().map_or(0, |q| q.len() * 4)
+    }
+}
+
+/// Method G's filters for `map`, from the file's own colour matrices (`docs/38` section 6.4): the
+/// responses of the file's planes at the reference light, the projection to the three planes the
+/// chain carries, the window of [`DEFAULT_RADIUS`] and the fitted prior. `f64`, one fixed order.
+fn generic_bank(raw: &RawImage, map: &PhaseMap) -> Result<Arc<FilterBank>, RenderError> {
+    let route = crate::dng_route::pipeline_route_of(&raw.meta)
+        .map_err(|e| RenderError::Image(format!("The colours in this file can't be read: {e}.")))?
+        .ok_or_else(|| {
+            RenderError::Image("This photo's mosaic has no colour description.".to_owned())
+        })?;
+    let responses = opponent_responses(&route.xyz_to_camera, PRIOR_WHITE);
+    FilterBank::synthesize(
+        map,
+        &responses,
+        &route.projection,
+        DEFAULT_RADIUS,
+        &Prior::FITTED,
+    )
+    .map(Arc::new)
+    .map_err(RenderError::from_cpu)
+}
+
+/// R1 and the clip mask for a frame that is a mosaic of another repeat (`docs/38` section 6.3): every
+/// photosite is normalised with the black level of its phase and the white level of its plane, and
+/// flagged clipped by the rule of R1. Bayer frames never come here (they take `cpu::normalize`).
+///
+/// # Errors
+///
+/// [`RenderError::Image`] for a frame that is not such a mosaic or levels without a range.
+pub fn generic_r1(frame: &FrameData) -> Result<(PhaseMosaic, ClipMask), RenderError> {
+    let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
+        return Err(RenderError::Image(
+            "This photo is not a mosaic of another repeat.".to_owned(),
+        ));
+    };
+    phases::normalize_phases(
+        frame.data(),
+        frame.width,
+        frame.height,
+        map,
+        levels,
+        frame.qstep.as_deref(),
+    )
+    .map_err(RenderError::from_cpu)
+}
+
+/// The side of a core tile of method G, before it is rounded up to the repeat.
+const GENERIC_TILE: usize = 1024;
+
+/// One tile of method G: where the normalised buffer sits and the core inside it that is made.
+struct GenericTile {
+    /// The buffer's rectangle in the frame: the core grown by the halo, started and ended on the repeat.
+    region: Rect,
+    /// The core in frame coordinates.
+    core: Rect,
+}
+
+/// The cores of the frame, whole repeats each (`PhaseMap::aligned_tile`), with their buffers.
+fn generic_tiles(frame: &FrameData, map: &PhaseMap, halo: usize) -> Vec<GenericTile> {
+    let (w, h) = (frame.width, frame.height);
+    let (rows, cols) = (map.rows(), map.cols());
+    let (tw, th) = (
+        GENERIC_TILE.next_multiple_of(cols),
+        GENERIC_TILE.next_multiple_of(rows),
+    );
+    let mut tiles = Vec::new();
+    let mut y = 0;
+    while y < h {
+        let ch = th.min(h - y);
+        let mut x = 0;
+        while x < w {
+            let cw = tw.min(w - x);
+            let core = Rect::new(x, y, cw, ch);
+            let grown = Rect::new(
+                x.saturating_sub(halo),
+                y.saturating_sub(halo),
+                (x + cw + halo).min(w) - x.saturating_sub(halo),
+                (y + ch + halo).min(h) - y.saturating_sub(halo),
+            );
+            let region = map.aligned_tile(grown, w, h);
+            tiles.push(GenericTile { region, core });
+            x += cw;
+        }
+        y += ch;
+    }
+    tiles
+}
+
+/// R1 over `region` of the frame: the normalised buffer method G reads for a tile.
+fn generic_buffer(
+    frame: &FrameData,
+    region: Rect,
+    map: &PhaseMap,
+    levels: &PhaseLevels,
+) -> Result<PhaseMosaic, RenderError> {
+    let data = frame.data();
+    let mut raw = Vec::with_capacity(region.w * region.h);
+    let mut q = frame
+        .qstep
+        .as_ref()
+        .map(|_| Vec::with_capacity(region.w * region.h));
+    for y in region.y..region.y + region.h {
+        let s = y * frame.width + region.x;
+        raw.extend_from_slice(&data[s..s + region.w]);
+        if let (Some(q), Some(src)) = (q.as_mut(), frame.qstep.as_ref()) {
+            q.extend_from_slice(&src[s..s + region.w]);
+        }
+    }
+    let place = Placement {
+        x0: region.x,
+        y0: region.y,
+        frame_width: frame.width,
+        frame_height: frame.height,
+    };
+    phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
+        .map(|(m, _)| m)
+        .map_err(RenderError::from_cpu)
+}
+
+/// Copies the planes of `tile` into `dst` with its corner at `(x, y)`.
+fn paste(dst: &mut RgbImage, tile: &RgbImage, x: usize, y: usize) {
+    let (dn, tn) = (dst.width * dst.height, tile.width * tile.height);
+    for c in 0..3 {
+        for ty in 0..tile.height {
+            let d = c * dn + (y + ty) * dst.width + x;
+            let s = c * tn + ty * tile.width;
+            dst.data[d..d + tile.width].copy_from_slice(&tile.data[s..s + tile.width]);
+        }
+    }
+}
+
+/// The parts of a [`Beyond::Mosaic`] frame method G reads.
+fn mosaic_parts(
+    frame: &FrameData,
+) -> Result<(&PhaseMap, &PhaseLevels, &Arc<FilterBank>), RenderError> {
+    match &frame.beyond {
+        Some(Beyond::Mosaic { map, levels, bank }) => Ok((map, levels, bank)),
+        _ => Err(RenderError::Image(
+            "This photo is not a mosaic of another repeat.".to_owned(),
+        )),
+    }
+}
+
+/// The demosaic of a mosaic of another repeat on the CPU reference path: method G over the whole
+/// frame, tile by tile (`docs/38` section 6.4). R1 runs on each tile's buffer; the image is the
+/// camera's planes projected to the three the chain carries, not yet balanced.
+///
+/// # Errors
+///
+/// [`RenderError::Cancelled`]; [`RenderError::Image`] for levels without a range.
+pub fn generic_demosaic(frame: &FrameData, cancel: &CancelToken) -> Result<RgbImage, RenderError> {
+    let (map, levels, bank) = mosaic_parts(frame)?;
+    let mut out = RgbImage::new(frame.width, frame.height);
+    for t in generic_tiles(frame, map, bank.halo()) {
+        cancelled(cancel)?;
+        let buffer = generic_buffer(frame, t.region, map, levels)?;
+        let core = Rect::new(
+            t.core.x - t.region.x,
+            t.core.y - t.region.y,
+            t.core.w,
+            t.core.h,
+        );
+        let tile = cfa_demosaic(&buffer, bank, core).map_err(RenderError::from_cpu)?;
+        paste(&mut out, &tile, t.core.x, t.core.y);
+    }
+    Ok(out)
+}
+
+/// [`generic_demosaic`] on the device: the same tiles, R1 on the host and the kernel
+/// `cfa_demosaic.wgsl` per tile, in one job. The tap table is uploaded once.
+///
+/// # Errors
+///
+/// [`GpuError`] from the device; [`GpuError::Cancelled`] when the token is set.
+pub fn generic_demosaic_device(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    frame: &FrameData,
+) -> Result<RgbImage, GpuError> {
+    let bad = |e: RenderError| GpuError::InvalidInput(e.to_string());
+    let (map, levels, bank) = mosaic_parts(frame).map_err(bad)?;
+    let taps = DeviceTaps::upload(ctx, bank)?;
+    let mut out = RgbImage::new(frame.width, frame.height);
+    for t in generic_tiles(frame, map, bank.halo()) {
+        if token.is_cancelled() {
+            return Err(GpuError::Cancelled);
+        }
+        let buffer = generic_buffer(frame, t.region, map, levels).map_err(bad)?;
+        let core = Rect::new(
+            t.core.x - t.region.x,
+            t.core.y - t.region.y,
+            t.core.w,
+            t.core.h,
+        );
+        let tile = run_cfa_demosaic(ctx, &buffer, &taps, core)?;
+        paste(&mut out, &tile, t.core.x, t.core.y);
+    }
+    Ok(out)
+}
+
+/// What a person is told for a photo the raw stages cannot develop yet.
+pub const NOT_YET_SENTENCE: &str =
+    "Yellowmoon can't develop this kind of photo yet. Skip it and open the others.";
+
+/// The error for a frame that the 2 by 2 and camera-RGB stages cannot take and no stage here can
+/// either (LinearRaw with four planes), or `Ok` for any other. It does no work.
+///
+/// # Errors
+///
+/// [`RenderError::NotYet`] for a [`Beyond::Planes`] frame.
+pub fn require_known_layout(frame: &FrameData) -> Result<(), RenderError> {
+    match frame.beyond {
+        None | Some(Beyond::Mosaic { .. }) => Ok(()),
+        Some(Beyond::Planes(_)) => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
+    }
+}
+
+/// The error for a frame the 2 by 2 stages (the sigma plane, the full-resolution chain) cannot read:
+/// any [`FrameData::beyond`] frame. A mosaic of another repeat reaches them only by mistake: it takes
+/// the reduced path's stages after method G.
+///
+/// # Errors
+///
+/// [`RenderError::NotYet`] for a [`FrameData::beyond`] frame.
+pub fn require_two_by_two(frame: &FrameData) -> Result<(), RenderError> {
+    match frame.beyond {
+        None => Ok(()),
+        Some(_) => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
+    }
+}
+
+/// The photo's mosaic demosaiced by method G on the host, as an image the reduced path's tail reads.
+/// A frame that is not such a mosaic is [`RenderError::NotYet`] (LinearRaw of four planes).
+///
+/// # Errors
+///
+/// As [`generic_demosaic`], and [`RenderError::NotYet`].
+pub fn beyond_group(frame: &FrameData) -> Result<RgbImage, RenderError> {
+    match &frame.beyond {
+        Some(Beyond::Mosaic { .. }) => generic_demosaic(frame, &CancelToken::new()),
+        _ => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
     }
 }
 
@@ -672,11 +968,20 @@ impl RawPlan {
         let bad = |what: &str| {
             RenderError::Image(format!("The levels in the file are unusable: {what}."))
         };
+        // A camera-processed file and a mosaic of another repeat are both developed to a full image
+        // first (`reduced_rgb`, `generic_demosaic`) and take the reduced path's stages from there.
+        let single = frame.reduced || matches!(frame.beyond, Some(Beyond::Mosaic { .. }));
         // Levels.
         let mut levels = Levels::uniform(0.0, 1.0);
         let mut rgb_black = [0.0f32; 3];
         let mut rgb_inv_range = 1.0f32;
-        if frame.reduced {
+        if matches!(frame.beyond, Some(Beyond::Mosaic { .. })) {
+            // A mosaic of another repeat brings its levels per phase, and they must have a range at
+            // every phase; method G reads them in R1 (`generic_demosaic`).
+            if let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond {
+                levels.validate(map).map_err(|e| bad(&e.to_string()))?;
+            }
+        } else if frame.reduced {
             // Black and white are R, G, G, B for the camera-RGB layout. One range for all three
             // channels: the green one (`auto::Levels::new` does the same for the estimates).
             let range: Vec<f32> = (0..4).map(|p| raw.white[p] - raw.black[p]).collect();
@@ -686,6 +991,8 @@ impl RawPlan {
             let shared = range.iter().copied().fold(0.0, f32::max);
             rgb_black = [raw.black[0], raw.black[1], raw.black[3]];
             rgb_inv_range = 1.0 / shared;
+        } else if frame.beyond.is_some() {
+            // LinearRaw of four planes waits for its colour route; the 2 by 2 levels do not apply.
         } else {
             // The file's levels are indexed by the readout's parity; the frame starts at the area.
             for p in 0..4usize {
@@ -697,7 +1004,7 @@ impl RawPlan {
         }
         // Lens tags, each on its own so that one bad table does not drop the others.
         let mut notes = Vec::new();
-        let tags = if frame.reduced {
+        let tags = if single {
             LensTags::default()
         } else {
             let lens = raw.lens.as_ref().or(raw.meta.lens_corrections.as_ref());
@@ -804,13 +1111,22 @@ impl RawPlan {
             // own, which does not do that, and keeps the CA in its R9.
             let g = geometry.with_auto_crop();
             let (ow, oh) = g.output_size();
-            (Some(g.with_ca_on_mosaic()), ow, oh)
+            // R5b (the lateral CA on the mosaic) is written for the 2 by 2 superpixel and does not
+            // run for another mosaic: the CA stays in R9 (`docs/38` section 6.4).
+            let g = if frame.beyond.is_some() {
+                g
+            } else {
+                g.with_ca_on_mosaic()
+            };
+            (Some(g), ow, oh)
         };
-        let has_clipped = !frame.reduced && frame_has_clipped(frame, &levels);
+        // R5 does not run for another mosaic either: its clipped photosites stay at their clip value.
+        let has_clipped =
+            !frame.reduced && frame.beyond.is_none() && frame_has_clipped(frame, &levels);
         Ok(Self {
             width: w,
             height: h,
-            reduced: frame.reduced,
+            reduced: single,
             has_clipped,
             levels,
             rgb_black,
@@ -1488,6 +1804,60 @@ pub fn reduced_rgb(
                 }
             });
     }
+    reduced_tail(img, params, k, cancel)
+}
+
+/// The demosaiced image of a mosaic of another repeat at 1/`k`, balanced: every `k` by `k` block
+/// averaged (negatives floored as R1 does), the gains `g0` applied, then the stages of
+/// [`reduced_rgb`] from the noise sigma on. `full` is [`generic_demosaic`]'s image, kept by the
+/// caller so that a change of gains or of `k` does not demosaic again.
+///
+/// # Errors
+///
+/// [`RenderError::Cancelled`] and [`RenderError::Image`] as [`reduced_rgb`].
+pub fn mosaic_rgb(
+    full: &RgbImage,
+    params: &RawParams,
+    k: usize,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
+    let k = k.max(1);
+    let (w, h) = (full.width, full.height);
+    let (ow, oh) = (w / k, h / k);
+    let mut img = RgbImage::new(ow, oh);
+    let (n, fn_) = (ow * oh, w * h);
+    let g0 = params.g0;
+    let area = (k * k) as f32;
+    for (c, gain) in g0.iter().enumerate() {
+        let plane = &full.data[c * fn_..(c + 1) * fn_];
+        img.data[c * n..(c + 1) * n]
+            .par_chunks_mut(ow.max(1))
+            .enumerate()
+            .for_each(|(oy, out)| {
+                for (ox, o) in out.iter_mut().enumerate() {
+                    let mut s = 0.0f32;
+                    for y in oy * k..(oy + 1) * k {
+                        for v in &plane[y * w + ox * k..y * w + ox * k + k] {
+                            s += v.max(normalize::NEGATIVE_FLOOR);
+                        }
+                    }
+                    *o = s / area * gain;
+                }
+            });
+    }
+    reduced_tail(img, params, k, cancel)
+}
+
+/// The stages after the gains for an image that is already a full colour image at 1/`k`: the
+/// noise sigma, the light denoise and, at full resolution, the chroma filter, detail injection and
+/// capture sharpening.
+fn reduced_tail(
+    mut img: RgbImage,
+    params: &RawParams,
+    k: usize,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
+    let g0 = params.g0;
     cancelled(cancel)?;
     let sigma = luma_sigma_rgb(&img, &params.noise, g0, (k * k) as f64);
     let scale = detail::network_sigma_scale(params.noise_reduction.luminance, params.iso);

@@ -160,6 +160,10 @@ pub struct CoreOptions {
     /// (`ym --auto-instructions FILE`, `docs/19` section 8); `None` follows the preference. Checked
     /// by [`Core::open`].
     pub apple_auto_instructions: Option<String>,
+    /// What a DNG block mosaic (Quad Bayer and larger) is decoded as: binned to Bayer (the default)
+    /// or at full resolution (`ym render --cfa-full`, `docs/38` section 6.4). The app has no control
+    /// for it.
+    pub block_cfa: ym_raw::layout::BlockCfa,
 }
 
 impl CoreOptions {
@@ -199,6 +203,7 @@ impl CoreOptions {
             advisors: ProviderAdvisors::default(),
             auto_choice: AutoChoice::FromPreference,
             apple_auto_instructions: None,
+            block_cfa: ym_raw::layout::BlockCfa::default(),
         }
     }
 }
@@ -380,6 +385,10 @@ impl Core {
         }
         if let Some(profile) = &options.forced_profile {
             env = env.with_forced_profile(profile)?;
+        }
+        if options.block_cfa != ym_raw::layout::BlockCfa::default() {
+            let media = env.media.clone().with_block_cfa(options.block_cfa);
+            env = env.with_media(media);
         }
         // The pictures Apple Auto's model and Auto crop look at come from a renderer of their own,
         // without the device, so they are the CPU reference path's bytes whatever the GPU policy

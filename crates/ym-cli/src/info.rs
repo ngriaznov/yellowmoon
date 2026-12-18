@@ -269,6 +269,7 @@ fn run_to(args: &InfoArgs, console: &mut Console, out: &mut dyn Write) -> Result
             auto: Some(choice),
             auto_instructions,
             grade_program: None,
+            block_cfa: ym_raw::layout::BlockCfa::default(),
         })?)
     } else {
         None

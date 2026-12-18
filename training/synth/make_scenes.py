@@ -442,11 +442,13 @@ MANIFEST_HEADER = {
     "tiers": {
         "synthetic": "generated, ours, CI-safe (the default set, plus the full-size scene and the rest of the light x body product with --full)",
         "synthetic-eval": "generated from CIE data (CC BY-SA 4.0); local only, never committed or cached",
+        "dng-layout": "synthetic DNGs of the mosaics method G develops (X-Trans, CYGM), written by `golden synth`; ours, CI-safe (`golden check --set dng-layout`)",
     },
     "sets": {
         "default": "written by a plain tools/fetch/synthetic.sh run (37 mosaics, 61 ARW files)",
         "full": "written only with --full (the 6240 x 4160 scene and the rest of every light under every body)",
         "eval": "written only with --full, tier synthetic-eval",
+        "dng-layout": "written by every `golden synth` run (tier dng-layout, testdata/synthetic/dng)",
     },
     "paths_relative_to": "testdata/",
 }
@@ -457,12 +459,12 @@ def write_manifest(path: Path, check: bool = False) -> bool:
     existing: dict = {}
     if path.exists():
         existing = json.loads(path.read_text())
-    others = [e for e in existing.get("entries", []) if not str(e.get("tier", "")).startswith("synthetic")]
+    others = [e for e in existing.get("entries", []) if not str(e.get("tier", "")).startswith(("synthetic", "dng-layout"))]
     doc = {**MANIFEST_HEADER}
     for key, value in existing.items():
         if key not in doc and key != "entries":
             doc[key] = value
-    doc["entries"] = rc.manifest(full=True)["entries"] + others
+    doc["entries"] = rc.manifest(full=True)["entries"] + rc.dng_layout_entries() + others
     text = json.dumps(doc, indent=2) + "\n"
     if check:
         return path.exists() and path.read_text() == text

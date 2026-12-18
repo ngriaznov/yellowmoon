@@ -11,10 +11,12 @@
 //! This module is the one switch. [`dng_route_of`] answers from the file's metadata and nothing else, so
 //! the estimates, the Before view, the camera card and the gate of [`check`] all agree.
 
-use ym_color::dng_matrix::{AsShotSource, DngColorError, DngColorInput, MatrixRoute};
+use ym_color::dng_matrix::{
+    AsShotSource, DngColorError, DngColorInput, MatrixRoute, PipelineRoute,
+};
 use ym_profiles::detect::CameraCopy;
 use ym_raw::dng::sony::takes_sony_route;
-use ym_raw::dng::{DngInfo, DngKind};
+use ym_raw::dng::{DngInfo, DngKind, RawLayout};
 use ym_raw::error::{DngRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
 
@@ -268,31 +270,46 @@ pub fn route_light_is_unusual(route: &MatrixRoute) -> bool {
     }
 }
 
-/// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
-/// route with three colour planes. A file with one plane (monochrome) or four (a four-colour sensor) has its
-/// matrices (`ym_color::dng_matrix`) but its pixels need the plumbing of DN-08 and DN-09, and is refused with
-/// [`DngRefusal::NotYet`] until then.
+/// The route the pipeline runs on: [`route_of`] collapsed to three planes (`MatrixRoute::three_plane`),
+/// with the projection that takes the file's planes (four colours, or one for a monochrome file) to the
+/// three the chain carries. `None` for a photo that does not take the matrix route.
 ///
 /// # Errors
 ///
-/// [`RawError::Dng`] with [`DngRefusal::NotYet`] for a matrix-route DNG that is not three planes, or whose
-/// colour tags cannot make a matrix.
+/// [`DngColorError`] for a DNG whose colour description cannot make a matrix.
+pub fn pipeline_route_of(meta: &RawMetadata) -> Result<Option<PipelineRoute>, DngColorError> {
+    route_of(meta)?.map(|r| r.three_plane()).transpose()
+}
+
+/// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
+/// route whose pixels the pipeline reads: a Bayer, X-Trans, RGBE, CYGM or other mosaic (demosaiced by
+/// method G, DN-09), a monochrome file, or a three-plane linear file. A LinearRaw file with four planes
+/// has no demosaic to run and no route to the three planes the chain carries yet; it is refused with
+/// [`DngRefusal::NotYet`].
+///
+/// # Errors
+///
+/// [`RawError::Dng`] with [`DngRefusal::NotYet`] for a four-plane LinearRaw file, or for a matrix-route DNG
+/// whose colour tags cannot make a matrix.
 pub fn check(meta: &RawMetadata) -> Result<(), RawError> {
     match dng_route_of(meta) {
         None | Some(DngRoute::Sony) => Ok(()),
-        Some(DngRoute::Matrix) => match route_of(meta) {
-            Ok(Some(route)) if route.planes() == 3 => Ok(()),
-            Ok(Some(route)) => Err(RawError::Dng(DngRefusal::NotYet {
-                what: format!(
-                    "a matrix-route DNG with {} colour planes (DN-08, DN-09)",
-                    route.planes()
-                ),
-            })),
-            Ok(None) => Ok(()),
-            Err(e) => Err(RawError::Dng(DngRefusal::NotYet {
-                what: format!("a DNG whose colour tags make no matrix: {e}"),
-            })),
-        },
+        Some(DngRoute::Matrix) => {
+            if let Some(info) = meta.dng.as_deref()
+                && let RawLayout::Linear { planes, .. } = &info.layout
+                && usize::from(*planes) > 3
+            {
+                return Err(RawError::Dng(DngRefusal::NotYet {
+                    what: format!("a LinearRaw DNG with {planes} colour planes"),
+                }));
+            }
+            match pipeline_route_of(meta) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(RawError::Dng(DngRefusal::NotYet {
+                    what: format!("a DNG whose colour tags make no matrix: {e}"),
+                })),
+            }
+        }
     }
 }
 

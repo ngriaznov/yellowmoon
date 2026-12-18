@@ -60,9 +60,10 @@ use super::color::{
 use super::geometry::Geometry;
 use super::raw::{
     CaptureMethod, DEVICE_RANGE, FRONT_RANGE, FrameData, FullChain, GpuRoute, RawParams,
-    RawParamsKey, RawPlan, SigmaPlane, diffraction_params, has_vignetting_profile,
-    noise_model_is_usable, reduced_bayer, reduced_params, reduced_rgb, sigma_plane,
-    usable_noise_model,
+    RawParamsKey, RawPlan, SigmaPlane, diffraction_params, generic_demosaic,
+    generic_demosaic_device, has_vignetting_profile, mosaic_rgb, noise_model_is_usable,
+    reduced_bayer, reduced_params, reduced_rgb, require_known_layout, require_two_by_two,
+    sigma_plane, usable_noise_model,
 };
 use super::viewport::{MaskStyle, MaskView};
 use super::{FrameZoom, NeuralStatus, RenderError, RenderPath, RenderStats};
@@ -674,6 +675,9 @@ struct GraphState {
     plan: [Option<PlanSlot>; 2],
     /// The noise sigma plane, with its bytes in the ledger while it is cached.
     sigma: Option<(Vec<u64>, Arc<SigmaPlane>, Option<Reservation>)>,
+    /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains (so a
+    /// change of gains or of the group's scale does not demosaic again), with its bytes in the ledger.
+    generic: Option<(Arc<RgbImage>, Option<Reservation>)>,
     /// The ledger's count of the prepared chain a graph keeps for the analysis reader ([`Job::keeping_chain`]).
     chain_hold: Option<Reservation>,
     groups: Option<ByteLru<(RawParamsKey, usize), Backing>>,
@@ -843,6 +847,7 @@ impl PhotoGraph {
         let mut st = lock(&self.state);
         st.groups = None;
         st.sigma = None;
+        st.generic = None;
         // The chain kept for the analysis reader is counted too: it goes with its count.
         if st.chain_hold.take().is_some() {
             st.full = [None, None];
@@ -882,6 +887,7 @@ impl PhotoGraph {
     pub fn bytes(&self) -> usize {
         let st = lock(&self.state);
         st.sigma.as_ref().map_or(0, |(_, s, _)| s.bytes())
+            + st.generic.as_ref().map_or(0, |(i, _)| i.data.len() * 4)
             + st.groups.as_ref().map_or(0, ByteLru::used)
             + st.full
                 .iter()
@@ -1806,7 +1812,7 @@ impl Renderer {
             return Ok(RawPrefetch::Skipped);
         }
         let frame = job.frame()?;
-        if frame.reduced {
+        if frame.reduced || frame.beyond.is_some() {
             return Ok(RawPrefetch::Skipped);
         }
         let route = job.device_route(gpu);
@@ -3008,6 +3014,7 @@ impl<'a> Job<'a> {
 
     /// The noise sigma plane (mosaic photos).
     pub fn sigma(&mut self) -> Result<Arc<SigmaPlane>, RenderError> {
+        require_two_by_two(&*self.frame()?)?;
         let params = self.params()?;
         let key = params.sigma_key();
         if let Some((k, s, _)) = &lock(&self.g.state).sigma
@@ -3061,7 +3068,14 @@ impl<'a> Job<'a> {
         }
         let frame = self.frame()?;
         let plan = self.plan()?;
-        let made = if frame.reduced {
+        let made = if frame.beyond.is_some() {
+            // Another repeat: method G (`docs/38` section 6.4), then the reduced path's stages.
+            let full = self.generic_full(&frame)?;
+            let t = Instant::now();
+            let img = mosaic_rgb(&full, &params, k, self.cancel)?;
+            self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
+            Backing::Cpu(Arc::new(img))
+        } else if frame.reduced {
             let t = Instant::now();
             let img = reduced_rgb(&frame, &plan, &params, k, self.cancel)?;
             self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
@@ -3088,6 +3102,44 @@ impl<'a> Job<'a> {
             .get_or_insert_with(|| ByteLru::with_ledger(budget, Arc::clone(&self.g.ledger)))
             .insert_counted(key, made.clone(), bytes, host_bytes);
         Ok(made)
+    }
+
+    /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains: the
+    /// cached image, else the device's (R1 on the host and the kernel per tile), else the CPU
+    /// reference's. A device error falls back to the CPU with a note, as for a tile ([`Job::group_gpu_failed`]).
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::NotYet`] for a layout that is not such a mosaic; [`RenderError::Cancelled`];
+    /// a strict policy's [`RenderError::Gpu`]; [`RenderError::Image`] for levels without a range.
+    fn generic_full(&mut self, frame: &Arc<FrameData>) -> Result<Arc<RgbImage>, RenderError> {
+        require_known_layout(frame)?;
+        if let Some((img, _)) = &lock(&self.g.state).generic {
+            return Ok(Arc::clone(img));
+        }
+        let t = Instant::now();
+        let mut made = None;
+        if let Some(gpu) = self.raw_device(GpuStages::RAW_FRONT)? {
+            let route = self.device_route(gpu);
+            let f = Arc::clone(frame);
+            match route.run_job(move |ctx, token| generic_demosaic_device(ctx, token, &f)) {
+                Ok(img) => {
+                    self.runs.device_groups += 1;
+                    made = Some(img);
+                }
+                Err(GpuError::Cancelled) => return Err(RenderError::Cancelled),
+                Err(e) => self.group_gpu_failed(&e)?,
+            }
+        }
+        let img = match made {
+            Some(img) => img,
+            None => generic_demosaic(frame, self.cancel)?,
+        };
+        self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
+        let img = Arc::new(img);
+        let held = self.g.ledger.try_reserve((img.data.len() * 4) as u64).ok();
+        lock(&self.g.state).generic = Some((Arc::clone(&img), held));
+        Ok(img)
     }
 
     /// The raw group of a mosaic photo at 1/`k` on the CPU reference path.
@@ -3353,6 +3405,7 @@ impl<'a> Job<'a> {
             return Ok(Arc::clone(f));
         }
         let frame = self.frame()?;
+        require_two_by_two(&frame)?;
         let plan = self.plan()?;
         let sigma = self.sigma()?;
         let t = Instant::now();

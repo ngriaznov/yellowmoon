@@ -226,6 +226,20 @@ impl Media {
         }
     }
 
+    /// The same access with the block-mosaic choice for DNG files that are Quad Bayer or larger
+    /// (`docs/38` section 6.4): binned to a Bayer image (the default) or at full resolution. It
+    /// changes what the whole-file read returns, so it belongs to how files are read, not to a
+    /// photo's settings.
+    #[must_use]
+    pub fn with_block_cfa(mut self, block_cfa: ym_raw::layout::BlockCfa) -> Self {
+        let options = ym_raw::decode::DecodeOptions {
+            block_cfa,
+            ..ym_raw::decode::DecodeOptions::default()
+        };
+        self.decode = Arc::new(move |path| ym_raw::decode::decode_with(path, &options));
+        self
+    }
+
     /// The canonical form of `path`, or `path` itself when it cannot be made (not guarded).
     #[must_use]
     pub fn canonical(&self, path: &Path) -> PathBuf {

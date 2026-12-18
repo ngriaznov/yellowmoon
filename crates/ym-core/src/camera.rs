@@ -103,6 +103,10 @@ pub struct PhotoCamera {
     pub copy: CameraCopy,
     /// Where a DNG's lens corrections come from (`None` for an ARW).
     pub lens: Option<LensLine>,
+    /// What the card says about the file's layout when it needs a word: "Quad Bayer: binned to 12 MP",
+    /// "Black and white raw. Colour controls do not apply." (`docs/38` sections 6.4 and 6.5). Only
+    /// a DNG has one.
+    pub layout_note: Option<String>,
 }
 
 /// The `camera` object of `PhotoSummary` in `src/api/types.ts`.
@@ -156,6 +160,9 @@ pub struct CameraCard {
     pub reduced: bool,
     /// The note under the REDUCED tag.
     pub reduced_note: Option<String>,
+    /// The line about the file's layout, when it needs one (a DNG block mosaic that was binned,
+    /// a monochrome file).
+    pub layout_note: Option<String>,
     /// How the raw data is stored: `Lossless L`, `compressed (lossy cRAW)`, ...
     pub raw_mode: String,
     /// When no decoder reads this kind of file yet, the plain-words message (ARW 6.0).
@@ -201,6 +208,9 @@ impl PhotoCamera {
             matched,
             copy,
             lens: LensLine::of(meta),
+            layout_note: meta.dng.as_deref().and_then(|info| {
+                ym_raw::dng::layout_line(info, ym_raw::layout::BlockCfa::default())
+            }),
         }
     }
 
@@ -228,6 +238,7 @@ impl PhotoCamera {
             note: self.copy.note.clone(),
             reduced: self.reduced,
             reduced_note: self.reduced.then(|| REDUCED_NOTE.to_owned()),
+            layout_note: self.layout_note.clone(),
             raw_mode: self.decode.describe(),
             unsupported: self.unsupported_message(),
             lens_corrections: self.lens.as_ref().map(LensLine::text),

@@ -1,27 +1,41 @@
 //! The bridge between the DNG reader and the ARW-shaped types the pipeline consumes
-//! ([`RawMetadata`] and [`RawImage`]).
+//! ([`RawMetadata`] and [`RawImage`]) (`docs/38-dng-input.md` section 6).
 //!
-//! A DNG that the pipeline can hold today (a rectangular 2 by 2 red, green, blue Bayer mosaic, or
-//! three-plane LinearRaw) becomes a [`RawMetadata`] with `decode` [`DecodeKind::Dng`] and the full
-//! [`DngInfo`] in [`RawMetadata::dng`]. Everything else is [`DngRefusal::NotYet`] here: `DN-08`
-//! threads [`CfaLayout`](super::cfa::CfaLayout) through the pipeline and removes these cases.
+//! Every layout the probe accepts becomes a [`Layout`]:
 //!
-//! The levels are on the scale of the decoded samples, per position of the 2 by 2 raster
-//! (`rggb_to_positions` order is *not* used: the positions are the raster order of the mosaic as
-//! stored). A black level that varies per row or column (`BlackLevelDeltaH` and `V`) or has a
-//! repeat that does not fit 2 by 2 is `NotYet` here and fully described in [`DngInfo`].
+//! | The file | The layout | The pipeline |
+//! |---|---|---|
+//! | 2 by 2 mosaic, three planes, one twice (RGGB in any order, RYYB, other plane colours) | [`Layout::Bayer`], the doubled plane in the green role | the existing path, bit for bit |
+//! | block mosaic (Quad Bayer, Nona, Hexadeca), by default | binned to the mosaic of its blocks (a Bayer image of `1/m` the size per side), then as above | the existing path |
+//! | any other repeat, four colours, a block mosaic at full resolution | [`Layout::Cfa`] with the levels per phase | R1, the clip mask and the tiling, then the demosaic stage (`DN-09`) |
+//! | LinearRaw, any number of planes | [`Layout::Linear`] | three planes: the camera-RGB path; others stop at the colour route (`DN-07`) |
+//! | one plane (a monochrome mosaic or LinearRaw) | [`Layout::Linear`], `gray`: the plane copied to three | the camera-RGB path |
+//!
+//! # Levels
+//!
+//! A [`Layout::Bayer`] image carries its levels as four numbers per position of the 2 by 2 raster.
+//! A black level the four numbers cannot hold (a pattern larger than 2 by 2 that differs inside one
+//! position, or `BlackLevelDeltaH` and `V`) is **folded into the samples**: the sample becomes
+//! `round(sample - extra)` where `extra` is the black level beyond the position's reference, and the
+//! white level of the position drops by the largest extra so that a saturated sample still reads as
+//! saturated. For integer black levels the fold is exact; samples are clamped to 0 to 65,535. The
+//! other layouts carry their levels per phase and fold only the row and column deltas.
 
+use rayon::prelude::*;
+
+use super::cfa::CfaLayout;
+use super::levels::PhaseLevels;
 use super::probe::{DngInfo, DngKind, RawLayout, probe_source};
 use super::read::decode_pixels;
-use super::refusal::not_yet;
+use super::refusal::damaged;
 use super::sony;
-use crate::decode::RawImage;
+use crate::decode::{DecodeOptions, RawImage};
 use crate::error::RawError;
-use crate::layout::{CfaPattern, ChromaSubsampling, DecodeKind, Layout, Plane, Rect};
+use crate::layout::{BlockCfa, CfaPattern, DecodeKind, Layout, Plane, Rect};
 use crate::metadata::{LevelSource, RawMetadata};
 use crate::tiff::ByteSource;
 
-/// What the adapter keeps for the ARW-shaped metadata.
+/// The whole stored readout.
 fn full_readout(info: &DngInfo) -> Rect {
     Rect {
         x: 0,
@@ -31,58 +45,213 @@ fn full_readout(info: &DngInfo) -> Rect {
     }
 }
 
-/// The levels of the four raster positions (mosaic) or of red, green, green, blue (three planes).
-fn four_levels(info: &DngInfo) -> Result<([f32; 4], [f32; 4]), RawError> {
-    if !info.levels.black_delta_h.is_empty() || !info.levels.black_delta_v.is_empty() {
-        return Err(not_yet("black levels that change per row or column"));
-    }
+/// What a DNG becomes: the geometry of the decoded data and the levels the layout holds.
+#[derive(Debug, Clone)]
+pub(crate) struct Shape {
+    /// Edge of the blocks that are averaged into one photosite (1 when nothing is binned).
+    pub bin: u8,
+    /// The layout of the decoded image.
+    pub layout: Layout,
+    /// Black levels in the order `RawImage::black` uses.
+    pub black: [f32; 4],
+    /// White levels in the order `RawImage::white` uses.
+    pub white: [f32; 4],
+}
+
+/// The active area or crop after the blocks of edge `m` are averaged: the largest rectangle of whole
+/// blocks inside it, `None` when it is the whole binned image.
+fn binned_rect(rect: Rect, m: u32, width: u32, height: u32) -> Option<Rect> {
+    let x0 = rect.x.div_ceil(m);
+    let y0 = rect.y.div_ceil(m);
+    let x1 = (rect.x + rect.width) / m;
+    let y1 = (rect.y + rect.height) / m;
+    let binned = Rect {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
+    };
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    (binned != whole && binned.fits_in(width, height)).then_some(binned)
+}
+
+/// The shape of a probed DNG for the block-mosaic choice `block`.
+pub(crate) fn shape(info: &DngInfo, block: BlockCfa) -> Shape {
+    let full = full_readout(info);
     let phase = info.levels.per_phase(&info.layout);
     match &info.layout {
-        RawLayout::Cfa(cfa) => {
-            if 2 % phase.rows != 0 || 2 % phase.cols != 0 {
-                return Err(not_yet(
-                    "a black level pattern larger than the mosaic's 2 by 2",
-                ));
+        RawLayout::Cfa(file_cfa) if file_cfa.planes > 1 => {
+            let mut cfa = file_cfa.reduced();
+            let mut levels = phase;
+            let mut bin = 1u8;
+            if block == BlockCfa::Bin
+                && let Some(m) = cfa.block_factor()
+            {
+                bin = m;
+                cfa = cfa.binned(m).reduced();
+                levels = levels.binned(m);
             }
-            let mut black = [0.0f32; 4];
-            let mut white = [0.0f32; 4];
-            for position in 0..4u32 {
-                let (x, y) = (position & 1, position >> 1);
-                black[position as usize] = phase.black_at(x, y, 0);
-                white[position as usize] = phase.white_of(usize::from(cfa.plane_at(x, y)));
+            let m = u32::from(bin);
+            let (width, height) = (info.width / m, info.height / m);
+            let (active_area, crop) = if bin == 1 {
+                (
+                    (info.active_area != full).then_some(info.active_area),
+                    (info.default_crop != full).then_some(info.default_crop),
+                )
+            } else {
+                (
+                    binned_rect(info.active_area, m, width, height),
+                    binned_rect(info.default_crop, m, width, height),
+                )
+            };
+            if let Some(roles) = cfa.bayer_roles() {
+                let (black, white) = bayer_levels(&cfa, &levels);
+                Shape {
+                    bin,
+                    layout: Layout::Bayer {
+                        pattern: roles.pattern,
+                        active_area,
+                        crop,
+                    },
+                    black,
+                    white,
+                }
+            } else {
+                let (black, white) = bayer_levels(&cfa, &levels);
+                Shape {
+                    bin,
+                    layout: Layout::Cfa {
+                        cfa,
+                        levels,
+                        active_area,
+                        crop,
+                    },
+                    black,
+                    white,
+                }
             }
-            Ok((black, white))
         }
-        RawLayout::Linear { .. } => {
-            if phase.rows != 1 || phase.cols != 1 {
-                return Err(not_yet("a black level pattern on a LinearRaw image"));
+        // One plane, as a mosaic or as LinearRaw: the grey path. The plane is copied to three.
+        RawLayout::Cfa(_) | RawLayout::Linear { planes: 1, .. } => {
+            let b = phase.black_at(0, 0, 0);
+            let w = phase.white_of(0);
+            Shape {
+                bin: 1,
+                layout: Layout::Linear {
+                    planes: 3,
+                    plane_colors: info.layout.plane_colors().to_vec(),
+                    gray: true,
+                    levels: phase,
+                    active_area: (info.active_area != full).then_some(info.active_area),
+                    crop: (info.default_crop != full).then_some(info.default_crop),
+                },
+                black: [b; 4],
+                white: [w; 4],
             }
+        }
+        RawLayout::Linear {
+            planes,
+            plane_colors,
+        } => {
             let at = |p: usize| (phase.black_at(0, 0, p), phase.white_of(p));
-            let (r, g, b) = (at(0), at(1), at(2));
-            Ok(([r.0, g.0, g.0, b.0], [r.1, g.1, g.1, b.1]))
+            let n = usize::from(*planes);
+            // Red, green, green, blue for three planes; the planes in order, padded, otherwise.
+            let order: [usize; 4] = if n == 3 {
+                [0, 1, 1, 2]
+            } else {
+                std::array::from_fn(|i| i.min(n - 1))
+            };
+            let black = order.map(|p| at(p).0);
+            let white = order.map(|p| at(p).1);
+            Shape {
+                bin: 1,
+                layout: Layout::Linear {
+                    planes: *planes,
+                    plane_colors: plane_colors.clone(),
+                    gray: false,
+                    levels: phase,
+                    active_area: (info.active_area != full).then_some(info.active_area),
+                    crop: (info.default_crop != full).then_some(info.default_crop),
+                },
+                black,
+                white,
+            }
         }
+    }
+}
+
+/// The levels of the four positions of the mosaic's top-left 2 by 2 cell, in raster order (for a
+/// Bayer layout exactly the numbers of `RawImage::black` and `white`; for another mosaic the first
+/// cell, which nothing but the metadata reads).
+fn bayer_levels(cfa: &CfaLayout, levels: &PhaseLevels) -> ([f32; 4], [f32; 4]) {
+    let mut black = [0.0f32; 4];
+    let mut white = [0.0f32; 4];
+    for position in 0..4u32 {
+        let (x, y) = (position & 1, position >> 1);
+        black[position as usize] = levels.black_at(x, y, 0);
+        white[position as usize] = levels.white_of(usize::from(cfa.plane_at(x, y)));
+    }
+    (black, white)
+}
+
+/// The layout of a probed DNG for the block-mosaic choice `block`.
+pub(crate) fn layout_of(info: &DngInfo, block: BlockCfa) -> Layout {
+    shape(info, block).layout
+}
+
+/// The line the camera card adds for the layout of a DNG, or `None` when the layout needs no word
+/// (`docs/38` sections 6.4 and 6.5).
+pub(crate) fn layout_line(info: &DngInfo, block: BlockCfa) -> Option<String> {
+    match &info.layout {
+        RawLayout::Cfa(cfa) if cfa.planes > 1 => {
+            let m = cfa.reduced().block_factor()?;
+            let name = match m {
+                2 => "Quad Bayer",
+                3 => "Nona",
+                4 => "Hexadeca",
+                _ => "Block mosaic",
+            };
+            Some(match block {
+                BlockCfa::Bin => {
+                    let mp = f64::from(info.width / u32::from(m))
+                        * f64::from(info.height / u32::from(m))
+                        / 1e6;
+                    if mp >= 1.0 {
+                        format!("{name}: binned to {mp:.0} MP")
+                    } else {
+                        format!("{name}: binned to {mp:.1} MP")
+                    }
+                }
+                BlockCfa::Full => format!("{name}: full resolution"),
+            })
+        }
+        layout if layout.planes() == 1 => {
+            Some("Black and white raw. Colour controls do not apply.".to_owned())
+        }
+        _ => None,
     }
 }
 
 /// Builds the ARW-shaped metadata of a probed DNG.
 pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
+    // The metadata describes the file as stored: its readout, active area and crop. The decoded
+    // image of a block mosaic is smaller (`Shape`), and its layout says so. `cfa` is the
+    // placeholder every file that is not a Bayer mosaic has (the ARW path's YCbCr files carry RGGB
+    // the same way), and `layout()` answers for a DNG from the probe.
+    let shape = shape(&info, BlockCfa::Full);
     let cfa = match &info.layout {
-        RawLayout::Cfa(layout) => match layout.bayer_2x2() {
-            Some(pattern) => pattern,
-            None => {
-                return Err(not_yet(
-                    "a colour filter pattern other than a 2 by 2 red, green, blue Bayer mosaic (DN-08)",
-                ));
-            }
-        },
-        // A LinearRaw image is not a mosaic: `cfa` is the placeholder every non-mosaic file has
-        // (the ARW path's YCbCr files carry RGGB the same way) and nothing reads it.
-        RawLayout::Linear { planes: 3, .. } => CfaPattern::RGGB,
-        RawLayout::Linear { planes, .. } => {
-            return Err(not_yet(format!("LinearRaw with {planes} planes (DN-08)")));
-        }
+        RawLayout::Cfa(layout) => layout
+            .reduced()
+            .bayer_roles()
+            .map_or(CfaPattern::RGGB, |roles| roles.pattern),
+        RawLayout::Linear { .. } => CfaPattern::RGGB,
     };
-    let (black, mut white) = four_levels(&info)?;
+    let (black, mut white) = (shape.black, shape.white);
     let full = full_readout(&info);
     let active_area = (info.active_area != full).then_some(info.active_area);
     let crop = (info.default_crop != full).then_some(info.default_crop);
@@ -178,32 +347,155 @@ pub(crate) fn probe(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
     raw_metadata(probe_source(source)?)
 }
 
-/// Decodes the pixels of a DNG whose metadata [`probe`] made.
-pub(crate) fn decode(source: &dyn ByteSource, meta: RawMetadata) -> Result<RawImage, RawError> {
-    let Some(info) = meta.dng.as_deref() else {
-        return Err(not_yet("a DNG without its description"));
-    };
-    let data = decode_pixels(source, info)?;
-    let channels = usize::from(info.samples_per_pixel);
-    let width = info.width as usize
-        * if matches!(info.layout, RawLayout::Linear { .. }) {
-            channels
+/// Averages each `m` by `m` block of `data` (`width` by `height` pixels, one sample each) into one
+/// sample: the mean, rounded half up, over whole blocks anchored at the top-left pixel. The
+/// remainder columns and rows of an image that is not a multiple of `m` are dropped. The mean of
+/// the samples has the mean of the blocks' black levels as its black level
+/// ([`PhaseLevels::binned`]), so no level handling is needed here. Integer arithmetic only: the
+/// result does not depend on the thread count.
+pub(crate) fn bin_blocks(data: &[u16], width: usize, height: usize, m: usize) -> Plane<u16> {
+    let (nw, nh) = (width / m, height / m);
+    let n = (m * m) as u32;
+    let mut out = vec![0u16; nw * nh];
+    out.par_chunks_mut(nw.max(1))
+        .enumerate()
+        .for_each(|(by, row)| {
+            for (bx, slot) in row.iter_mut().enumerate() {
+                let mut sum = 0u32;
+                for dy in 0..m {
+                    let start = (by * m + dy) * width + bx * m;
+                    sum += data[start..start + m]
+                        .iter()
+                        .map(|v| u32::from(*v))
+                        .sum::<u32>();
+                }
+                *slot = ((sum + n / 2) / n) as u16;
+            }
+        });
+    Plane {
+        width: nw,
+        height: nh,
+        data: out,
+    }
+}
+
+/// Subtracts from every sample the black level it has beyond the reference the layout holds:
+/// `extra(x, y, c)` is the extra black of channel `c` of pixel `(x, y)` (stored coordinates). A
+/// sample becomes `round(sample - extra)`, clamped to 0 to 65,535. A saturated sample then reads
+/// `extra` below the white level, which the clip rule's margin (0.5 % of the range) absorbs for any
+/// real file.
+fn fold_black(
+    data: &mut [u16],
+    width: usize,
+    channels: usize,
+    extra: &(dyn Fn(usize, usize, usize) -> f32 + Sync),
+) {
+    data.par_chunks_mut((width * channels).max(1))
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.chunks_exact_mut(channels).enumerate() {
+                for (c, sample) in px.iter_mut().enumerate() {
+                    let e = extra(x, y, c);
+                    if e != 0.0 {
+                        *sample = (f32::from(*sample) - e).round().clamp(0.0, 65_535.0) as u16;
+                    }
+                }
+            }
+        });
+}
+
+/// True when a Bayer layout cannot hold the black levels of `phase`: a repeat larger than 2 by 2
+/// whose phases differ inside one position.
+fn pattern_needs_fold(phase: &PhaseLevels) -> bool {
+    if phase.rows <= 2 && phase.cols <= 2 {
+        return false;
+    }
+    let (rows, cols) = (u32::from(phase.rows), u32::from(phase.cols));
+    (0..rows).any(|y| (0..cols).any(|x| phase.black_at(x, y, 0) != phase.black_at(x & 1, y & 1, 0)))
+}
+
+/// The extra black of a row or column delta at stored pixel `(x, y)` (zero outside the active area).
+fn delta_at(info: &DngInfo, x: usize, y: usize) -> f32 {
+    let area = info.active_area;
+    let (ax, ay) = (x as i64 - i64::from(area.x), y as i64 - i64::from(area.y));
+    let pick = |deltas: &[f32], i: i64, len: u32| {
+        if i < 0 || i >= i64::from(len) {
+            0.0
         } else {
-            1
-        };
-    let plane = Plane::from_vec(width, info.height as usize, data)
-        .ok_or_else(|| super::refusal::damaged("the decoded samples do not fill the image"))?;
-    let layout = match &info.layout {
-        RawLayout::Cfa(_) => meta.layout(),
-        RawLayout::Linear { .. } => Layout::Ycbcr {
-            subsampling: ChromaSubsampling::Yuv444,
-        },
+            deltas.get(i as usize).copied().unwrap_or(0.0)
+        }
     };
+    pick(&info.levels.black_delta_h, ax, area.width)
+        + pick(&info.levels.black_delta_v, ay, area.height)
+}
+
+/// Decodes the pixels of a DNG whose metadata [`probe`] made.
+pub(crate) fn decode(
+    source: &dyn ByteSource,
+    meta: RawMetadata,
+    options: &DecodeOptions,
+) -> Result<RawImage, RawError> {
+    let Some(info) = meta.dng.as_deref() else {
+        return Err(damaged("a DNG without its description"));
+    };
+    let mut data = decode_pixels(source, info)?;
+    let shape = shape(info, options.block_cfa);
+    let (w, h) = (info.width as usize, info.height as usize);
+    let channels = match &info.layout {
+        RawLayout::Linear { planes, .. } => usize::from(*planes),
+        RawLayout::Cfa(_) => 1,
+    };
+    // `BlackLevelDeltaH` and `V` are added to the black level of every pixel of the active area.
+    // The layouts hold levels per phase, not per row and column, so the samples take them.
+    if !info.levels.black_delta_h.is_empty() || !info.levels.black_delta_v.is_empty() {
+        fold_black(&mut data, w, channels, &|x, y, _| delta_at(info, x, y));
+    }
+    // Block mosaics are averaged into one photosite.
+    let (mut width, mut height) = (w, h);
+    if shape.bin > 1 {
+        let binned = bin_blocks(&data, w, h, usize::from(shape.bin));
+        (width, height, data) = (binned.width, binned.height, binned.data);
+    }
+    // A black pattern that the four numbers of a Bayer layout cannot hold.
+    if matches!(shape.layout, Layout::Bayer { .. }) {
+        let mut phase = info.levels.per_phase(&info.layout);
+        if shape.bin > 1 {
+            phase = phase.binned(shape.bin);
+        }
+        if pattern_needs_fold(&phase) {
+            fold_black(&mut data, width, 1, &|x, y, _| {
+                phase.black_at(x as u32, y as u32, 0)
+                    - phase.black_at((x & 1) as u32, (y & 1) as u32, 0)
+            });
+        }
+    }
+    // The grey path: the plane copied to three.
+    let (plane_width, data) = if matches!(shape.layout, Layout::Linear { gray: true, .. }) {
+        let mut rgb = Vec::with_capacity(data.len() * 3);
+        for v in &data {
+            rgb.extend_from_slice(&[*v, *v, *v]);
+        }
+        (width * 3, rgb)
+    } else {
+        (width * channels, data)
+    };
+    let plane = Plane::from_vec(plane_width, height, data)
+        .ok_or_else(|| damaged("the decoded samples do not fill the image"))?;
     Ok(RawImage {
-        layout,
+        layout: shape.layout,
         data: plane,
-        black: meta.black,
-        white: meta.white,
+        // A binned block mosaic has its own levels; every other file keeps the metadata's (the
+        // Sony route's SR2 white level is in them).
+        black: if shape.bin > 1 {
+            shape.black
+        } else {
+            meta.black
+        },
+        white: if shape.bin > 1 {
+            shape.white
+        } else {
+            meta.white
+        },
         wb_as_shot: meta.wb_as_shot,
         qstep: None,
         lens: meta.lens_corrections.clone(),

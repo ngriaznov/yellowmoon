@@ -362,8 +362,13 @@ impl RawMetadata {
     pub fn layout(&self) -> Layout {
         match self.decode {
             DecodeKind::LosslessMS { subsampling } => Layout::Ycbcr { subsampling },
-            DecodeKind::Dng if self.samples_per_pixel > 1 => Layout::Ycbcr {
-                subsampling: ChromaSubsampling::Yuv444,
+            DecodeKind::Dng => match &self.dng {
+                Some(info) => crate::dng::layout_of(info, crate::layout::BlockCfa::Bin),
+                None => Layout::Bayer {
+                    pattern: self.cfa,
+                    active_area: self.active_area,
+                    crop: self.crop,
+                },
             },
             _ => Layout::Bayer {
                 pattern: self.cfa,

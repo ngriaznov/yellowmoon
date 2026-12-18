@@ -31,7 +31,7 @@ use std::path::Path;
 use half::f16;
 
 use crate::error::RawError;
-use crate::layout::{DecodeKind, Layout, Plane};
+use crate::layout::{BlockCfa, DecodeKind, Layout, Plane};
 use crate::metadata::{self, JpegRef, LensTags, RawMetadata};
 use crate::tiff::{ByteSource, FileSource, MemSource};
 
@@ -52,7 +52,8 @@ pub use ycbcr::{ChromaUpsampling, YcbcrOptions};
 pub struct RawImage {
     /// Camera, exposure, lens, timestamps, orientation and the container details.
     pub meta: RawMetadata,
-    /// How the samples are arranged (Bayer mosaic or camera-processed YCbCr).
+    /// How the samples are arranged (Bayer mosaic, camera-processed YCbCr, or a DNG's other
+    /// mosaics and LinearRaw).
     pub layout: Layout,
     /// Undithered sensor values, linear after the camera curve. For [`Layout::Ycbcr`], interleaved
     /// camera RGB with `3 * pixel width` samples per row.
@@ -77,13 +78,24 @@ pub struct RawImage {
 impl RawImage {
     /// True for camera-processed files (Lossless M and S): `data` is RGB, not a mosaic, and the
     /// pipeline skips demosaicing and runs the REDUCED path (`docs/04` section Lossless M and S).
+    ///
+    /// Three-plane LinearRaw (and a monochrome DNG, held as three equal planes) is not a mosaic
+    /// either and takes the same path.
     pub fn is_reduced(&self) -> bool {
-        matches!(self.layout, Layout::Ycbcr { .. })
+        matches!(
+            self.layout,
+            Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. }
+        )
     }
 
-    /// Samples per pixel in `data`: 1 for a mosaic, 3 for [`Layout::Ycbcr`].
+    /// Samples per pixel in `data`: 1 for a mosaic, 3 for [`Layout::Ycbcr`], `planes` for
+    /// [`Layout::Linear`].
     pub fn channels(&self) -> usize {
-        if self.is_reduced() { 3 } else { 1 }
+        match &self.layout {
+            Layout::Ycbcr { .. } => 3,
+            Layout::Linear { planes, .. } => usize::from(*planes),
+            Layout::Bayer { .. } | Layout::Cfa { .. } => 1,
+        }
     }
 
     /// Width of the image in pixels (`data.width / channels()`).
@@ -102,6 +114,10 @@ impl RawImage {
 pub struct DecodeOptions {
     /// Lossless M and S: chroma upsampling and white-balance undo.
     pub ycbcr: YcbcrOptions,
+    /// DNG block mosaics (Quad Bayer and larger): binned to a Bayer image (the default) or kept at
+    /// full resolution (`docs/38` section 6.4). It changes what is decoded, so it is an option of
+    /// the decoder and not a per-photo setting; `ym render --cfa-full` sets it.
+    pub block_cfa: BlockCfa,
 }
 
 /// Decodes the raw image of the file at `path`.
@@ -190,7 +206,7 @@ pub fn decode_with_metadata(
                 return Err(arw6::unsupported(&meta));
             }
         }
-        DecodeKind::Dng => return crate::dng::decode_dng_image(source, meta),
+        DecodeKind::Dng => return crate::dng::decode_dng_image(source, meta, options),
         DecodeKind::Unknown { .. } => {
             return Err(RawError::Unsupported {
                 camera: if meta.model.is_empty() {

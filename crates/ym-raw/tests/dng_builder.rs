@@ -919,10 +919,20 @@ fn the_pipeline_entry_holds_a_bayer_dng_and_names_what_it_cannot_hold_yet() {
         match probe_bytes(&bytes) {
             Ok(meta) => {
                 assert_eq!(meta.decode, ym_raw::layout::DecodeKind::Dng, "{name}");
-                let image = decode_bytes(&bytes, &DecodeOptions::default())
-                    .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-                assert_eq!(image.data.data.len(), (w * h) as usize, "{name}");
-                assert_eq!(image.data.data, b.truth().codes, "{name}");
+                // Full resolution, so that a block mosaic is not averaged (DN-08).
+                let options = DecodeOptions {
+                    block_cfa: ym_raw::layout::BlockCfa::Full,
+                    ..DecodeOptions::default()
+                };
+                let image =
+                    decode_bytes(&bytes, &options).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                if image.channels() == 1 {
+                    assert_eq!(image.data.data.len(), (w * h) as usize, "{name}");
+                    assert_eq!(image.data.data, b.truth().codes, "{name}");
+                } else {
+                    // A monochrome file is a grey image of three equal planes.
+                    assert_eq!(image.data.data.len(), (w * h * 3) as usize, "{name}");
+                }
             }
             // A layout the pipeline cannot hold today is a typed `NotYet` (DN-08 builds them),
             // never damage and never RGGB.

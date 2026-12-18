@@ -47,7 +47,7 @@ enum Command {
 /// What every runner command shares.
 #[derive(Debug, clap::Args)]
 struct Common {
-    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, cc0, tier2, tier3 or all.
+    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, dng-layout, cc0, tier2, tier3 or all.
     #[arg(long, value_enum, default_value = "synthetic")]
     set: SetChoice,
     /// Only entries whose id contains this text (repeatable; all of them must match).
@@ -231,6 +231,9 @@ struct SynthArgs {
     /// Folder for the ARW files (created if missing).
     #[arg(long, default_value = "testdata/synthetic/arw")]
     out: PathBuf,
+    /// Folder for the synthetic DNG files of the other mosaics (X-Trans, CYGM; created if missing).
+    #[arg(long, default_value = "testdata/synthetic/dng")]
+    dng_out: PathBuf,
     /// Variants to write for every scene they fit: uncompressed14, packed12, craw, lossless-l, lossless-ms
     /// (comma separated). Default: the variants each scene's sidecar recommends.
     #[arg(long, value_delimiter = ',')]
@@ -267,6 +270,9 @@ fn run_synth(a: SynthArgs) -> anyhow::Result<ExitCode> {
         no_verify: a.no_verify,
         jobs: a.jobs,
     };
+    for name in golden::dng_layouts::write(&a.dng_out)? {
+        println!("{:<86} written", a.dng_out.join(name).display());
+    }
     let report = synth::run(&a.scenes, &a.out, &opts)?;
     println!("{:<86} {:>9}  round trip", "file", "size");
     for w in &report.written {

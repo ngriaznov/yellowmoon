@@ -27,7 +27,7 @@ cargo run -p golden --release -- check --filter D6500 --filter ILCE-1
 cargo run -p golden --release -- update --note "why the pictures changed"
 ```
 
-`--set` takes `synthetic` (the default: tier `synthetic`, set `default`), `synthetic-full`, `synthetic-eval` (local only),
+`--set` takes `synthetic` (the default: tier `synthetic`, set `default`), `synthetic-full`, `synthetic-eval` (local only), `dng-layout` (the synthetic DNG mosaics, X-Trans and CYGM, which `golden synth` writes; tier and set `dng-layout`),
 `cc0`, `tier2` (tier `free`, Play Raw files), `tier3` (copyrighted, local only, never in CI) and `all`; `--filter TEXT`
 (repeatable) keeps the entries whose id contains every text. Other options: `--ym PATH` (else `$YM_BIN`, else the newer of
 `target/release/ym` and `target/debug/ym`), `--data DIR` (`YELLOWMOON_DATA` for a release build outside the workspace),

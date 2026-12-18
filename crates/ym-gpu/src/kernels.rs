@@ -16,6 +16,9 @@
 //! * [`coarse_chroma`]: R6's coarse colour pass after the false-colour suppression, a bilateral filter
 //!   of the colour of 4 x 4 cells within the photo's noise (three passes), GPU against
 //!   `cpu::coarse_chroma::CoarseChroma::apply`.
+//! * [`cfa_demosaic`]: method G, the generic linear demosaic of a mosaic of any repeat
+//!   (`docs/38` section 6.4), one thread per photosite over a phase-indexed table of taps, GPU against
+//!   `cpu::cfa_demosaic::cfa_demosaic`.
 //! * [`color`]: the whole per-pixel colour chain C1 to C13 as one compute pass (fused matrix, C7
 //!   highlight range and toe, C8 LogC4, C9 grade, C10 CDL and tetrahedral LUT, C11 curves, C12 the cine rendering,
 //!   C13 encode and dither), mirroring `ym_color::display::ColorChain` stage
@@ -53,6 +56,7 @@ pub mod blur_soft;
 pub mod blur_stack;
 pub mod blur_zoom;
 pub mod bm_dct;
+pub mod cfa_demosaic;
 pub mod coarse_chroma;
 pub mod color;
 pub mod copy;

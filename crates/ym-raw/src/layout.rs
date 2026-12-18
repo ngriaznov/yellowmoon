@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dng::{CfaLayout, PhaseLevels, PlaneColor};
 use crate::error::RawError;
 
 /// The largest image the container parser accepts, in pixels (120 MP, `docs/04` section Tests).
@@ -268,7 +269,13 @@ impl ChromaSubsampling {
 }
 
 /// How the samples of a decoded image are arranged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The first two variants are what the ARW path produces. The last two are what a DNG can add
+/// (`docs/38-dng-input.md` section 6): a mosaic that is not a 2 by 2 red, green, blue Bayer
+/// pattern, and LinearRaw planes. A DNG whose mosaic is a 2 by 2 Bayer (RGGB or any order, or RYYB
+/// and other 2 by 2 three-plane mosaics with one plane twice, relabelled) or a block mosaic that is
+/// binned down to one takes [`Layout::Bayer`] and so the existing pipeline, bit for bit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Layout {
     /// A Bayer mosaic: one sample per photosite.
     Bayer {
@@ -286,6 +293,49 @@ pub enum Layout {
         /// How the chroma planes are subsampled.
         subsampling: ChromaSubsampling,
     },
+    /// A mosaic of any other repeat: X-Trans, a four-colour 2 by 2 mosaic (RGBE, CYGM), a block
+    /// mosaic kept at full resolution, an unnamed pattern. One sample per photosite; the pattern is
+    /// anchored at the readout's top-left pixel, as for [`Layout::Bayer`]. The demosaic of these
+    /// is method G (`DN-09`); until it exists the pipeline stops after R1 with a typed refusal.
+    Cfa {
+        /// The mosaic: its repeat, the plane of every phase and the colour of every plane.
+        cfa: CfaLayout,
+        /// Black and white levels per phase of the repeat, on the scale of the samples.
+        levels: PhaseLevels,
+        /// The part of the readout that holds valid image data. `None` means the whole readout.
+        active_area: Option<Rect>,
+        /// The crop the file asks for, inside the readout. `None` means no crop.
+        crop: Option<Rect>,
+    },
+    /// LinearRaw: `planes` colour samples per pixel, already full resolution, interleaved
+    /// (`data.width` is `planes * pixel width`). Three planes take the camera-RGB path of
+    /// [`Layout::Ycbcr`] files (no demosaic); a monochrome file is held as three equal planes
+    /// (`gray`), the grey path of `docs/38` section 6.5.
+    Linear {
+        /// Samples per pixel in the data (1 to 4; 3 for a monochrome file, see `gray`).
+        planes: u8,
+        /// The colour of each plane of the file (one entry for a monochrome file).
+        plane_colors: Vec<PlaneColor>,
+        /// True for a monochrome file: the one plane was copied to three, `(v, v, v)`.
+        gray: bool,
+        /// Black and white levels of the file's planes (a repeat of its own).
+        levels: PhaseLevels,
+        /// The part of the readout that holds valid image data. `None` means the whole readout.
+        active_area: Option<Rect>,
+        /// The crop the file asks for, inside the readout. `None` means no crop.
+        crop: Option<Rect>,
+    },
+}
+
+/// What a block mosaic (Quad Bayer and larger) is decoded as (`docs/38-dng-input.md` section 6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BlockCfa {
+    /// Each `m` by `m` block of one colour is averaged into one photosite: a Bayer image of `1/m`
+    /// the size on each side. The default.
+    #[default]
+    Bin,
+    /// Full resolution: the mosaic as stored, for method G (`ym render --cfa-full`).
+    Full,
 }
 
 /// Which decoder reads a file's raw data (`docs/04-raw-decoding.md` section Decoders by TIFF

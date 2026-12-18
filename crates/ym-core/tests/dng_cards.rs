@@ -109,16 +109,40 @@ fn an_apple_raw_says_apple_processed_it() {
     assert!(!lines(&note).contains(&PRORAW_NOTE), "{note:?}");
 }
 
-/// Monochrome and four-colour notes are tested on the text itself (`dng_route` unit tests): the
-/// reader does not build those layouts before DN-08 and DN-09, so no such file reaches a card yet.
+/// DN-09 opens a one-plane (monochrome) file: it passes `require_built` and its card says so. A
+/// four-plane LinearRaw has no route to the three planes the chain carries, so it is still refused with
+/// the NotYet sentence, for the plane count, and no card is made.
 #[test]
-fn a_layout_the_reader_does_not_build_yet_is_refused_not_carded() {
-    for planes in [1usize, 4] {
-        let err = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, planes).build())
-            .expect_err("not built yet");
+fn a_monochrome_file_opens_with_its_card_and_a_four_plane_linear_raw_is_refused() {
+    for bytes in [
+        DngBuilder::linear(16, 16, 1).build(),
+        DngBuilder::cfa(16, 16, DngCfa::single(1, 1)).build(),
+    ] {
+        let meta = ym_raw::metadata::probe_bytes(&bytes).expect("the reader builds this layout");
+        let meta = ym_core::dng_route::require_built(meta).expect("a monochrome file opens");
+        let card = PhotoCamera::new(&common::profiles(), &meta, None).card();
         assert!(
-            format!("{err}").contains("can't read this kind of DNG yet"),
-            "{err}"
+            card.note
+                .as_deref()
+                .unwrap_or("")
+                .contains(ym_core::dng_route::MONOCHROME_NOTE),
+            "the card says it is black and white: {:?}",
+            card.note
         );
     }
+
+    let meta = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, 4).build())
+        .expect("the reader builds this layout");
+    let err = ym_core::dng_route::require_built(meta).expect_err("not opened yet");
+    assert_eq!(
+        err.to_string(),
+        "Yellowmoon can't read this kind of DNG yet."
+    );
+    let ym_raw::error::RawError::Dng(ym_raw::error::DngRefusal::NotYet { what }) = &err else {
+        panic!("expected NotYet, got {err:?}");
+    };
+    assert!(
+        what.contains("4 colour planes"),
+        "refused for the plane count: {what}"
+    );
 }

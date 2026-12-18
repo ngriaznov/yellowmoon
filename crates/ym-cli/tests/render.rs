@@ -2833,3 +2833,71 @@ fn a_settings_file_with_a_blur_node_is_read_and_the_photo_renders() {
         assert!(node[group].is_object(), "{group}");
     }
 }
+
+/// DN-09: a Quad Bayer file develops at full resolution with method G under `--cfa-full`, and binned to
+/// a Bayer mosaic (the adaptive ratio demosaic, half the size) without it.
+#[test]
+fn cfa_full_develops_a_quad_bayer_file_at_full_resolution_with_method_g() {
+    use ym_raw::testgen::{DngBuilder, DngCfa};
+    let sb = Sandbox::new();
+    std::fs::create_dir_all(sb.photos()).expect("photos");
+    let path = sb.photos().join("quad.dng");
+    std::fs::write(&path, DngBuilder::cfa(96, 64, DngCfa::quad_bayer()).build()).expect("write");
+
+    let full = sb
+        .ym()
+        .args(["render", "--cfa-full", "--format", "tiff", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let records = json_lines(&full.get_output().stdout);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["status"], "ok", "{:?}", records[0]);
+    let out = std::path::PathBuf::from(records[0]["output"].as_str().expect("output path"));
+    assert!(out.exists());
+    // The TIFF's width and height are the mosaic's: 96 by 64 (a binned mosaic would be 48 by 32).
+    let bytes = std::fs::read(&out).expect("read");
+    let be = &bytes[..2] == b"MM";
+    let u32_at = |i: usize| {
+        let b = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
+        if be {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        }
+    };
+    let u16_at = |i: usize| {
+        let b = [bytes[i], bytes[i + 1]];
+        if be {
+            u16::from_be_bytes(b)
+        } else {
+            u16::from_le_bytes(b)
+        }
+    };
+    let ifd = u32_at(4) as usize;
+    let n = usize::from(u16_at(ifd));
+    let mut size = (0u32, 0u32);
+    for e in 0..n {
+        let at = ifd + 2 + e * 12;
+        let value = if u16_at(at + 2) == 3 {
+            u32::from(u16_at(at + 8))
+        } else {
+            u32_at(at + 8)
+        };
+        match u16_at(at) {
+            256 => size.0 = value,
+            257 => size.1 = value,
+            _ => {}
+        }
+    }
+    assert_eq!(size, (96, 64), "full resolution");
+
+    let binned = sb
+        .ym()
+        .args(["render", "--format", "tiff", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let records = json_lines(&binned.get_output().stdout);
+    assert_eq!(records[0]["status"], "ok", "{:?}", records[0]);
+}

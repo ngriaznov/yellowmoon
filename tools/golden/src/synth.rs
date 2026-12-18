@@ -460,6 +460,7 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
             );
             // (1) the tiled YCbCr stream decodes exactly to the writer's planes (gains still applied, chroma replicated)
             let raw_opts = DecodeOptions {
+                block_cfa: Default::default(),
                 ycbcr: YcbcrOptions {
                     chroma: ChromaUpsampling::Replicate,
                     undo_white_balance: false,
@@ -486,6 +487,7 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
             let balanced_back = decode_bytes(
                 file,
                 &DecodeOptions {
+                    block_cfa: Default::default(),
                     ycbcr: YcbcrOptions {
                         chroma: ChromaUpsampling::Replicate,
                         undo_white_balance: true,

@@ -20,9 +20,9 @@
 //!   description, for every layout the reader knows.
 //! - The ARW entry points, [`crate::metadata::probe`] and [`crate::decode::decode`], take a DNG
 //!   too: they return [`crate::metadata::RawMetadata`] and [`crate::decode::RawImage`] in the shape
-//!   the pipeline already consumes, for the layouts it can hold today (a 2 by 2 red, green, blue
-//!   Bayer mosaic and three-plane LinearRaw). Other layouts are [`crate::error::DngRefusal::NotYet`]
-//!   there until `DN-08` threads [`CfaLayout`] through the pipeline.
+//!   the pipeline already consumes: every layout of `docs/38` section 6.2 becomes a
+//!   [`crate::layout::Layout`] (see the `adapter` module for the table), with the 2 by 2 three-plane
+//!   mosaics and the binned block mosaics on the existing Bayer path.
 //!
 //! Compressions read: uncompressed, lossless JPEG, Deflate with its predictors, lossy JPEG and
 //! lossless (Modular) JPEG XL; samples may be integers of 1 to 16, 24 or 32 bits or floats of 16,
@@ -52,7 +52,7 @@ pub mod sony;
 #[cfg(test)]
 mod tests;
 
-pub use cfa::{CfaLayout, PlaneColor, Stagger};
+pub use cfa::{BayerRoles, CfaLayout, PlaneColor, Stagger};
 pub use levels::{Levels, PhaseLevels};
 pub use probe::{
     ColourTags, DngExif, DngInfo, DngKind, FileKind, RawLayout, classify_kind,
@@ -98,6 +98,19 @@ pub(crate) fn probe_dng_metadata(
 pub(crate) fn decode_dng_image(
     source: &dyn crate::tiff::ByteSource,
     meta: crate::metadata::RawMetadata,
+    options: &crate::decode::DecodeOptions,
 ) -> Result<crate::decode::RawImage, RawError> {
-    adapter::decode(source, meta)
+    adapter::decode(source, meta, options)
+}
+
+/// The layout a probed DNG decodes to for the block-mosaic choice `block`
+/// ([`crate::layout::BlockCfa`]), without decoding pixels.
+pub fn layout_of(info: &DngInfo, block: crate::layout::BlockCfa) -> crate::layout::Layout {
+    adapter::layout_of(info, block)
+}
+
+/// The line the camera card adds for the layout of a DNG ("Quad Bayer: binned to 12 MP", "Black and
+/// white raw. Colour controls do not apply."), or `None` when the layout needs no word.
+pub fn layout_line(info: &DngInfo, block: crate::layout::BlockCfa) -> Option<String> {
+    adapter::layout_line(info, block)
 }

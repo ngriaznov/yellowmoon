@@ -74,6 +74,8 @@ pub enum KernelId {
     Color,
     /// The log-guided fast demosaic (four dispatches of one entry point).
     LogGuided,
+    /// Method G, the generic linear demosaic of a mosaic of any repeat (`docs/38` section 6.4).
+    CfaDemosaic,
     /// Output sharpening, pass 1: the luma plane `L`.
     OutputSharpenLuma,
     /// Output sharpening: the horizontal part `t` of the difference-form high-pass.
@@ -317,7 +319,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 114] = [
+    pub const ALL: [KernelId; 115] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -401,6 +403,7 @@ impl KernelId {
         KernelId::AdaptiveRatioMatch,
         KernelId::AdaptiveRatioExit,
         KernelId::LogGuided,
+        KernelId::CfaDemosaic,
         KernelId::BmDctPrep,
         KernelId::BmDct,
         KernelId::BmDctOutput,
@@ -451,6 +454,7 @@ impl KernelId {
             KernelId::SpikeMatrix => "spike_matrix",
             KernelId::Color => "color_chain",
             KernelId::LogGuided => "log_guided",
+            KernelId::CfaDemosaic => "cfa_demosaic",
             KernelId::OutputSharpenLuma => "output_sharpen_luma",
             KernelId::OutputSharpenHighpassRows => "output_sharpen_highpass_rows",
             KernelId::OutputSharpenHighpassCols => "output_sharpen_highpass_cols",
@@ -716,6 +720,7 @@ impl KernelId {
             KernelId::SpikeMatrix => include_str!("../shaders/spike_matrix.wgsl").to_string(),
             KernelId::Color => super::color::body(),
             KernelId::LogGuided => include_str!("../shaders/log_guided.wgsl").to_string(),
+            KernelId::CfaDemosaic => super::cfa_demosaic::body(),
             KernelId::OutputSharpenLuma
             | KernelId::OutputSharpenHighpassRows
             | KernelId::OutputSharpenHighpassCols
