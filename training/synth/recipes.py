@@ -187,7 +187,6 @@ def manifest(full: bool = True) -> dict:
     entries.extend(relight_entries(entries))
     entries.extend(relight_placed_entries(entries))
     entries.extend(removal_entries(entries))
-    entries.extend(dng_layout_entries())
     return {"entries": entries}
 
 
@@ -509,12 +508,13 @@ DNG_LAYOUTS = (("xtrans", "X-Trans"), ("cygm", "CYGM"))
 
 
 def dng_layout_entries() -> list[dict]:
-    """One entry per mosaic of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar."""
+    """One entry per mosaic of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar. They are
+    their own tier and set (``--set dng-layout``), not part of the 61-file ARW set, and ``write_manifest`` adds them."""
     return [
         {
             "id": f"synthetic/dng-layout__{key}",
-            "tier": "synthetic",
-            "set": "default",
+            "tier": "dng-layout",
+            "set": "dng-layout",
             "group": "dng-layout",
             "file": f"synthetic/dng/{key}__synthetic-scene.dng",
             "scene": "dng-layout",

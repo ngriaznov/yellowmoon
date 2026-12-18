@@ -111,6 +111,8 @@ pub enum SetChoice {
     SyntheticFull,
     /// The evaluation scene with the CIE samples (tier `synthetic-eval`, local only).
     SyntheticEval,
+    /// The synthetic DNGs of the mosaics method G develops (tier `dng-layout`, written by `golden synth`).
+    DngLayout,
     /// The CC0 tier (RawDB and raw.pixls.us files).
     Cc0,
     /// The free-licence tier (Play Raw files, with attribution).
@@ -131,6 +133,7 @@ impl SetChoice {
             }
             Self::SyntheticFull => entry.tier == "synthetic",
             Self::SyntheticEval => entry.tier == "synthetic-eval",
+            Self::DngLayout => entry.tier == "dng-layout",
             Self::Cc0 => entry.tier == "cc0",
             Self::Tier2 => entry.tier == "free",
             Self::Tier3 => entry.tier == "eval",
@@ -192,6 +195,7 @@ mod tests {
         assert_eq!(ids(SetChoice::Synthetic), ["a"]);
         assert_eq!(ids(SetChoice::SyntheticFull), ["a", "b"]);
         assert_eq!(ids(SetChoice::SyntheticEval), ["c"]);
+        assert_eq!(ids(SetChoice::DngLayout).len(), 0);
         assert_eq!(ids(SetChoice::Cc0), ["d"]);
         assert_eq!(ids(SetChoice::Tier2), ["e"]);
         assert_eq!(ids(SetChoice::Tier3), ["f"]);
