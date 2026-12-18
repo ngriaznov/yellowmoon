@@ -439,7 +439,11 @@ mod open {
     /// Opens `bytes` through the session (`Media` probes, checks and decodes), renders it in full
     /// and returns the picture.
     fn open_and_render(name: &str, bytes: &[u8], gpu: Option<&Arc<Gpu>>) -> FullImage {
-        let dir = std::env::temp_dir().join(format!("ym-dn09-{}-{name}", std::process::id()));
+        // Unique per call: the tests of this file run in parallel and each removes its folder.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("ym-dn09-{}-{call}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join(format!("{name}.dng"));
         std::fs::write(&path, bytes).expect("write");

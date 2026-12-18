@@ -99,6 +99,7 @@ fn colour(cfa: &DngCfa) -> DngColour {
             unit[c] = 1.0;
             record(code, unit)
         });
+        #[allow(clippy::needless_range_loop)]
         for col in 0..3 {
             matrix.push((0..3).map(|k| mix[k] * RGB_FROM_XYZ[k][col]).sum());
         }
