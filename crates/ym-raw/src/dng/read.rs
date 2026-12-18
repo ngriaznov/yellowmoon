@@ -301,8 +301,11 @@ fn decode_deflate(
         .checked_mul(rows)
         .ok_or_else(|| damaged("a strip or tile is too large"))?;
     let mut inflated = Vec::new();
+    // Deflate cannot expand a stream by more than 1032 times, so a header that claims a huge
+    // strip over a few bytes does not get its memory reserved; a stream that does expand grows
+    // the buffer as it is read.
     inflated
-        .try_reserve_exact(expected)
+        .try_reserve_exact(expected.min(bytes.len().saturating_mul(1032).saturating_add(1024)))
         .map_err(|_| refuse(DngRefusal::TooLarge))?;
     // Never more than the size needs, whatever the stream claims.
     flate2::read::ZlibDecoder::new(bytes)
@@ -347,42 +350,61 @@ fn reassemble<T: Copy + Default>(
     rows: usize,
     s: usize,
 ) -> Result<Vec<T>, RawError> {
-    let mut out = vec![T::default(); cw * rows * s];
-    if n == s {
+    // Which way the components go back, decided before anything is allocated: a stream that does
+    // not fit its chunk must not cost the chunk's memory (a forged header can claim a chunk of
+    // gigabytes over a stream of a few bytes).
+    enum Way {
+        PerSample,
+        Columns,
+        Quad,
+    }
+    let way = if n == s {
         // One component per sample of a pixel.
         if fw != cw || fh < rows {
             return Err(damaged(
                 "a compressed stream does not match the size of its tile",
             ));
         }
-        for y in 0..rows {
-            for x in 0..cw {
-                for c in 0..n {
-                    out[(y * cw + x) * s + c] = comp(c, x, y);
-                }
-            }
-        }
+        Way::PerSample
     } else if s == 1 && (n == 2 || n == 4) && fw * n == cw && fh >= rows {
         // Horizontal pairs (or quadruples) of mosaic samples.
-        for y in 0..rows {
-            for x in 0..fw {
-                for c in 0..n {
-                    out[y * cw + x * n + c] = comp(c, x, y);
-                }
-            }
-        }
+        Way::Columns
     } else if s == 1 && n == 4 && fw * 2 == cw && fh * 2 >= rows {
         // A 2 by 2 quad per frame pixel.
-        for y in 0..rows {
-            for x in 0..cw {
-                let c = (y & 1) * 2 + (x & 1);
-                out[y * cw + x] = comp(c, x / 2, y / 2);
-            }
-        }
+        Way::Quad
     } else {
         return Err(damaged(format!(
             "a compressed stream of {n} components and {fw} by {fh} does not fit a {cw} by {rows} tile of {s} samples per pixel"
         )));
+    };
+    let mut out = vec![T::default(); cw * rows * s];
+    match way {
+        Way::PerSample => {
+            for y in 0..rows {
+                for x in 0..cw {
+                    for c in 0..n {
+                        out[(y * cw + x) * s + c] = comp(c, x, y);
+                    }
+                }
+            }
+        }
+        Way::Columns => {
+            for y in 0..rows {
+                for x in 0..fw {
+                    for c in 0..n {
+                        out[y * cw + x * n + c] = comp(c, x, y);
+                    }
+                }
+            }
+        }
+        Way::Quad => {
+            for y in 0..rows {
+                for x in 0..cw {
+                    let c = (y & 1) * 2 + (x & 1);
+                    out[y * cw + x] = comp(c, x / 2, y / 2);
+                }
+            }
+        }
     }
     Ok(out)
 }
@@ -581,10 +603,11 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
             "a colour filter array image has more than one sample per pixel",
         ));
     }
+    // The output is allocated once the first batch of chunks has decoded, not before: a header
+    // that claims an image of up to the sample ceiling (2 GiB) in a file that holds none of it
+    // must fail on its first chunk without having touched the memory (fuzz finding, `docs/38`
+    // section 24).
     let mut data: Vec<u16> = Vec::new();
-    data.try_reserve_exact(total as usize)
-        .map_err(|_| refuse(DngRefusal::TooLarge))?;
-    data.resize(total as usize, 0);
 
     let chunks = chunks_of(info);
     for batch in chunks.chunks(BATCH) {
@@ -592,8 +615,13 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
             .par_iter()
             .map(|chunk| decode_chunk(src, info, chunk))
             .collect();
-        for (chunk, result) in batch.iter().zip(decoded) {
-            let pixels = result?;
+        let decoded = decoded.into_iter().collect::<Result<Vec<_>, _>>()?;
+        if data.is_empty() {
+            data.try_reserve_exact(total as usize)
+                .map_err(|_| refuse(DngRefusal::TooLarge))?;
+            data.resize(total as usize, 0);
+        }
+        for (chunk, pixels) in batch.iter().zip(decoded) {
             let s = if chunk.plane.is_some() { 1 } else { spp };
             let copy_w = chunk.nominal_w.min(w - chunk.x0);
             for r in 0..chunk.rows {

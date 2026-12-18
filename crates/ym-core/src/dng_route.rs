@@ -1,19 +1,21 @@
-//! Which DNGs take the matrix route, and what the person is told about it (`docs/38` sections 3, 5.6
-//! and 5.8).
+//! Which way a DNG goes into the pipeline, and what the person is told about it (`docs/38-dng-input.md`
+//! sections 3, 4.3, 5.6 and 5.8).
 //!
-//! A DNG from a Sony body goes through the Sony pipeline exactly as its ARW would. Every other DNG, and
-//! our own DNG export (which copies `Make` "SONY" into IFD0 and is told apart first by the probe), is a
-//! linear camera image with its colour in the file: the matrix route turns the file's matrices into
-//! the matrix that takes the mosaic to AWG4 in place of the spectral profile (`ym_color::dng_matrix`).
-//! A Sony file whose raw data is LinearRaw takes the matrix route for its colour too, because the
-//! registry's profile needs the mosaic the camera recorded (`docs/38` section 3).
+//! A DNG takes the **Sony route** (the registry's profile of the body, as its ARW would) when it is a
+//! Sony photo whose mosaic the camera recorded ([`ym_raw::dng::sony::takes_sony_route`], DN-06). Every
+//! other DNG, our own export (which copies `Make` "SONY" into IFD0 and is told apart first by the probe)
+//! and a Sony file the converter demosaiced is a linear camera image with its colour in the file: the
+//! **matrix route** turns the file's matrices into the matrix that takes the camera values to AWG4 in place
+//! of the spectral profile (`ym_color::dng_matrix`, DN-07).
 //!
-//! This module is the one switch: [`route_of`] answers from the file's [`DngInfo`] and nothing else, so
-//! the estimates, the Before view and the camera card all agree.
+//! This module is the one switch. [`dng_route_of`] answers from the file's metadata and nothing else, so
+//! the estimates, the Before view, the camera card and the gate of [`check`] all agree.
 
 use ym_color::dng_matrix::{AsShotSource, DngColorError, DngColorInput, MatrixRoute};
 use ym_profiles::detect::CameraCopy;
-use ym_raw::dng::{DngInfo, DngKind, RawLayout};
+use ym_raw::dng::sony::takes_sony_route;
+use ym_raw::dng::{DngInfo, DngKind};
+use ym_raw::error::{DngRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
 
 /// The camera card's second line of a Before view that is not a body's own rendering.
@@ -28,13 +30,30 @@ pub const UNUSUAL_LIGHT_NOTE: &str = "The light in this file is unusual. Its col
 /// What the Profile row says for a photo on the matrix route.
 pub const PROFILE_ROW: &str = "Matrices in the file";
 
-/// Whether this DNG's colour comes from its own matrices.
+/// The route of a DNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DngRoute {
+    /// The registry's profile of the body: a Sony photo with the camera's mosaic.
+    Sony,
+    /// The colour tags of the file.
+    Matrix,
+}
+
+/// The route of `meta`'s file: `None` for an ARW (not a DNG).
+#[must_use]
+pub fn dng_route_of(meta: &RawMetadata) -> Option<DngRoute> {
+    let info = meta.dng.as_deref()?;
+    Some(if takes_sony_route(info) {
+        DngRoute::Sony
+    } else {
+        DngRoute::Matrix
+    })
+}
+
+/// Whether this DNG's colour comes from its own matrices: every DNG the Sony route does not take.
 #[must_use]
 pub fn uses_matrix_route(info: &DngInfo) -> bool {
-    match info.kind {
-        DngKind::Other | DngKind::OwnExport => true,
-        DngKind::Sony => matches!(info.layout, RawLayout::Linear { .. }),
-    }
+    !takes_sony_route(info)
 }
 
 /// The colour tags of a DNG in the shape the maths takes, with the file's baseline exposure
@@ -148,5 +167,57 @@ pub fn route_light_is_unusual(route: &MatrixRoute) -> bool {
             route.solve_white(&n).is_ok_and(|s| !s.converged)
         }
         _ => false,
+    }
+}
+
+/// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
+/// route with three colour planes. A file with one plane (monochrome) or four (a four-colour sensor) has its
+/// matrices (`ym_color::dng_matrix`) but its pixels need the plumbing of DN-08 and DN-09, and is refused with
+/// [`DngRefusal::NotYet`] until then.
+///
+/// # Errors
+///
+/// [`RawError::Dng`] with [`DngRefusal::NotYet`] for a matrix-route DNG that is not three planes, or whose
+/// colour tags cannot make a matrix.
+pub fn check(meta: &RawMetadata) -> Result<(), RawError> {
+    match dng_route_of(meta) {
+        None | Some(DngRoute::Sony) => Ok(()),
+        Some(DngRoute::Matrix) => match route_of(meta) {
+            Ok(Some(route)) if route.planes() == 3 => Ok(()),
+            Ok(Some(route)) => Err(RawError::Dng(DngRefusal::NotYet {
+                what: format!(
+                    "a matrix-route DNG with {} colour planes (DN-08, DN-09)",
+                    route.planes()
+                ),
+            })),
+            Ok(None) => Ok(()),
+            Err(e) => Err(RawError::Dng(DngRefusal::NotYet {
+                what: format!("a DNG whose colour tags make no matrix: {e}"),
+            })),
+        },
+    }
+}
+
+/// [`check`], passing `meta` through.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn require_built(meta: RawMetadata) -> Result<RawMetadata, RawError> {
+    check(&meta)?;
+    Ok(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_arw_has_no_route_and_passes() {
+        let arw =
+            ym_raw::testgen::ArwBuilder::new("ILCE-7M3", 64, 48).build(&vec![600u16; 64 * 48]);
+        let meta = ym_raw::metadata::probe_bytes(&arw).expect("probe");
+        assert_eq!(dng_route_of(&meta), None);
+        assert!(require_built(meta).is_ok());
     }
 }

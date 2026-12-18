@@ -5,12 +5,23 @@
 //! * G5: on the public DNGs of other makers (`tools/fetch/dng-samples.sh`, `testdata/dng/`) the as-shot
 //!   white goes to a neutral triple. These tests skip, with a message, when the files are absent.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use common::{base_env, settle};
+use ym_color::display::OutputTarget;
 use ym_core::dng_route::{copy_of, route_of, uses_matrix_route};
+use ym_core::pipeline::{
+    FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
+};
+use ym_core::session::{OpenOptions, Session};
 use ym_export::dng::{BaselineExposure, DngProfile};
 use ym_export::*;
+use ym_gpu::queue::CancelToken;
 use ym_raw::dng::DngKind;
+use ym_raw::testgen::DngBuilder;
 
 fn scene(w: u32, h: u32) -> Vec<f32> {
     let mut v = Vec::with_capacity((w * h * 3) as usize);
@@ -208,4 +219,79 @@ fn g5_the_as_shot_white_of_public_dngs_goes_to_a_neutral_triple() {
         );
     }
     eprintln!("G5 public DNGs:\n{}", rows.join("\n"));
+}
+
+/// Opens `bytes` as a file through the session (`Media` probes and decodes it), renders it in full on the CPU and
+/// returns the picture. Panics when any step refuses.
+fn open_and_render(name: &str, bytes: &[u8]) -> ym_core::pipeline::FullImage {
+    let dir = std::env::temp_dir().join(format!("ym-dn07-media-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join(format!("{name}.dng"));
+    std::fs::write(&path, bytes).expect("write");
+
+    // The probe and the decode, the two places of `Media` that used to refuse the matrix route.
+    let meta = ym_core::dng_route::require_built(ym_raw::metadata::probe(&path).expect("probe"))
+        .expect("the matrix route is built");
+    let image = ym_raw::decode::decode(&path).expect("decode");
+    ym_core::dng_route::check(&image.meta).expect("check");
+    assert!(meta.dng.is_some());
+
+    let session = Session::new(base_env());
+    let out = session.open(std::slice::from_ref(&path), OpenOptions::default());
+    assert_eq!(out.added.len(), 1, "{name} opens");
+    settle(&session);
+    let id = out.added[0];
+    let view = session.view(id).expect("view");
+    let raw = session.raw_image(id).expect("raw");
+    let source = PhotoSource::from_view(&view, raw);
+    let renderer =
+        Renderer::new(Arc::new(NeutralOnly), RenderOptions::default()).expect("render thread");
+    let picture = renderer
+        .render_full(
+            &source,
+            &FullRequest {
+                target: FullTarget::DisplayLinear(OutputTarget::Srgb),
+            },
+            &CancelToken::new(),
+        )
+        .expect("render");
+    let _ = std::fs::remove_dir_all(&dir);
+    picture
+}
+
+#[test]
+fn a_non_sony_three_plane_linear_dng_opens_through_media_and_renders() {
+    let bytes = DngBuilder::linear(64, 48, 3).build();
+    let picture = open_and_render("linear3", &bytes);
+    assert_eq!((picture.width, picture.height), (64, 48));
+    assert!(picture.rgb.iter().all(|v| v.is_finite()));
+    assert!(picture.rgb.iter().any(|v| *v > 0.0));
+}
+
+#[test]
+fn our_own_export_opens_through_media_and_renders() {
+    let (bytes, _raw, (w, h)) = export("SONY");
+    let picture = open_and_render("own", &bytes);
+    assert_eq!((picture.width, picture.height), (w as usize, h as usize));
+    assert!(picture.rgb.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn files_that_wait_on_dn08_and_dn09_are_refused_with_the_not_yet_sentence() {
+    for (name, planes) in [("four", 4usize), ("mono", 1)] {
+        let bytes = if planes == 1 {
+            DngBuilder::gray(32, 32).build()
+        } else {
+            DngBuilder::linear(32, 32, planes).build()
+        };
+        // The reader refuses what its adapter cannot hold; `check` refuses what is left on the matrix route.
+        let err = match ym_raw::metadata::probe_bytes(&bytes) {
+            Err(e) => e,
+            Ok(meta) => ym_core::dng_route::check(&meta).expect_err(name),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Yellowmoon can't read this kind of DNG yet."
+        );
+    }
 }

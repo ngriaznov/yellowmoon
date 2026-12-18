@@ -1104,7 +1104,7 @@ jobs:
           YM_REQUIRE_MEDIAPIPE: ${{ steps.release.outputs.published == 'true' && '1' || '0' }}
   # Fuzzing (docs/13): every cargo-fuzz target runs for 10 minutes each night (property: no panic, no unbounded allocation, a
   # typed error for any input). One job per target, so a crash names its target and the others still run. The targets are
-  # crates/ym-raw/fuzz (the ARW container and the decoders, docs/04) and crates/ym-color/fuzz (the `.cube` parser and the look
+  # crates/ym-raw/fuzz (the ARW container and the decoders, docs/04; the DNG probe and decoders, docs/38 G9) and crates/ym-color/fuzz (the `.cube` parser and the look
   # JSON, docs/02); each is its own workspace and needs a nightly compiler, which is why this is the one job that does not use
   # the pinned toolchain. ym-raw's seeds are valid synthetic files from `gen_seeds`; ym-color's are in the repository. Each
   # night continues from the corpus of the last one (the cache). A crash is uploaded; turn it into a unit test in the crate before
@@ -1124,6 +1124,8 @@ jobs:
           - { crate: ym-raw, target: ljpeg }
           - { crate: ym-raw, target: ycbcr }
           - { crate: ym-raw, target: decode_any, dict: fuzz/dictionaries/tiff.dict }
+          - { crate: ym-raw, target: dng_probe, dict: fuzz/dictionaries/dng.dict }
+          - { crate: ym-raw, target: dng_decode, dict: fuzz/dictionaries/dng.dict }
           - { crate: ym-color, target: cube_parse }
           - { crate: ym-color, target: alf_parse }
           - { crate: ym-color, target: look_json }
