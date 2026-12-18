@@ -81,6 +81,7 @@ const OTHER_FLAGS: &[&str] = &[
     "--require-gpu",
     "--auto-provider",
     "--apple-auto",
+    "--cfa-full",
     "--auto-instructions",
     "--apple-auto-instructions",
     "--quiet",
