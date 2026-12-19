@@ -363,6 +363,26 @@ impl YmBinary {
         out_dir: &Path,
         work: &Path,
     ) -> Result<Rendered> {
+        self.render_with(device, input, settings, env, &[], output, out_dir, work)
+    }
+
+    /// [`render_on`](Self::render_on) with `args` added to the command line (an entry's `args`, such as `--cfa-full`).
+    ///
+    /// # Errors
+    ///
+    /// As [`render_on`](Self::render_on).
+    #[allow(clippy::too_many_arguments)] // one render: the device, the file, its settings, environment and arguments, the output and two folders
+    pub fn render_with(
+        &self,
+        device: Device,
+        input: &Path,
+        settings: &Value,
+        env: &BTreeMap<String, String>,
+        args: &[String],
+        output: Output,
+        out_dir: &Path,
+        work: &Path,
+    ) -> Result<Rendered> {
         std::fs::create_dir_all(work).with_context(|| format!("creating {}", work.display()))?;
         std::fs::create_dir_all(out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
@@ -380,6 +400,7 @@ impl YmBinary {
             .arg("--settings")
             .arg(&settings_path)
             .args(output.args())
+            .args(args)
             .args(["--name", "{name}", "--overwrite", "--out"])
             .arg(out_dir)
             .arg(input)

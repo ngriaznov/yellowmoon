@@ -669,6 +669,7 @@ mod tests {
             sidecar: Some("scenes/a.json".into()),
             settings: json!({}),
             env: Default::default(),
+            args: Vec::new(),
             variant: Some(variant.into()),
             light: None,
             body: None,

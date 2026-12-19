@@ -794,6 +794,30 @@ class Recipes(unittest.TestCase):
         self.assertEqual(by_set["default"] | by_set["full"] | by_set["eval"], {f for r in rc.recipes(True) for f in r.arw_names()})
         self.assertTrue(all((e["tier"] == "synthetic-eval") == (e["set"] == "eval") for e in entries))
 
+    def test_the_dng_entries_stay_out_of_the_default_set_and_name_the_files_golden_synth_writes(self):
+        import re
+
+        layout = rc.dng_layout_entries()
+        public = rc.dng_public_entries()
+        self.assertEqual({e["set"] for e in layout}, {"dng-layout"})
+        self.assertEqual({e["set"] for e in public}, {"dng-public"})
+        ids = [e["id"] for e in layout + public]
+        self.assertEqual(len(ids), len(set(ids)))
+        # the files are the ones tools/golden/src/dng_layouts.rs writes (its LAYOUTS names), and no more
+        source = (paths.REPO_ROOT / "tools" / "golden" / "src" / "dng_layouts.rs").read_text()
+        written = set(re.findall(r'^\s+name: "([a-z0-9-]+)",$', source, flags=re.M))
+        wanted = {e["file"].rsplit("/", 1)[1].removesuffix("__synthetic-scene.dng") for e in layout}
+        self.assertEqual(written, wanted)
+        # Quad Bayer is one file read twice; only the full-resolution entry asks for every block
+        quad = {e["id"]: e.get("args", []) for e in layout if e["file"].endswith("quad__synthetic-scene.dng")}
+        self.assertEqual(quad, {"synthetic/dng-layout__quad-binned": [], "synthetic/dng-layout__quad-full": ["--cfa-full"]})
+        # a public entry points into testdata/dng/<maker>/ and never at a float file (DN-13b)
+        for e in public:
+            self.assertTrue(e["file"].startswith("dng/"), e["file"])
+            self.assertNotIn("hdrmerge", e["file"])
+        # the default set is the 61 ARW files and nothing else
+        self.assertTrue(all(e["tier"] == "synthetic" for e in rc.manifest(True)["entries"] if e["set"] == "default"))
+
 
 class SceneIndex(unittest.TestCase):
     def test_a_limited_run_does_not_forget_the_other_scenes(self):

@@ -503,30 +503,85 @@ REMOVAL_ENTRIES = (
 )
 
 
-# The golden entries of the mosaics method G develops (docs/38 section 30, DN-09): X-Trans and a four-colour (CYGM) mosaic, written by `golden synth` (tools/golden/src/dng_layouts.rs) with no scene and no sidecar.
-DNG_LAYOUTS = (("xtrans", "X-Trans"), ("cygm", "CYGM"))
+# The golden entries of the synthetic DNGs (docs/38 sections 30 and 33; DN-09 and DN-13a): one file per route and per layout, written by
+# `golden synth` (tools/golden/src/dng_layouts.rs) with no scene and no sidecar. Each row is (entry key, file key, what the cfa field says,
+# the route or variant, the extra `ym render` arguments). `quad` is one file read twice: binned (the default) and at full resolution.
+DNG_LAYOUTS = (
+    ("xtrans", "xtrans", "X-Trans", "dng", ()),
+    ("cygm", "cygm", "CYGM", "dng", ()),
+    ("bayer-sony", "bayer-sony", "Bayer RGGB", "sony-route", ()),
+    ("bayer-matrix", "bayer-matrix", "Bayer RGGB", "matrix-route", ()),
+    ("own-export", "own-export", "LinearRaw 3 planes", "own-export", ()),
+    ("quad-binned", "quad", "Quad Bayer", "matrix-route", ()),
+    ("quad-full", "quad", "Quad Bayer", "matrix-route-full", ("--cfa-full",)),
+    ("mono", "mono", "Monochrome", "matrix-route", ()),
+    ("linear3", "linear3", "LinearRaw 3 planes", "matrix-route", ()),
+    ("stagger-2", "stagger-2", "Bayer RGGB, CFALayout 2", "matrix-route", ()),
+    ("stagger-4", "stagger-4", "Bayer RGGB, CFALayout 4", "matrix-route", ()),
+    ("stagger-7", "stagger-7", "Bayer RGGB, CFALayout 7", "matrix-route", ()),
+    ("opcodes", "opcodes", "Bayer RGGB, opcode lists 1 to 3", "matrix-route", ()),
+)
+
+# Real cameras' DNGs from testdata/dng (tools/fetch/dng-samples.sh), CC0 per file: the matrix route and the readers on real files. Tier and set
+# `dng-public`; an entry whose file is not on disk is skipped, so a machine without the download passes. Each row is (key, maker folder, file
+# name, what it covers). Float files are not here (DN-13b).
+DNG_PUBLIC = (
+    ("pixel-6-pro", "Google", "Pixel_6_pro.dng", "Bayer GBRG, lossless JPEG, gain maps and a warp"),
+    ("leica-m8-8bit", "Leica", "Leica_M8_8bit_uncompressed_3x2.dng", "8 bit with a LinearizationTable"),
+    ("iphone-12-pro", "Apple", "iPhone_12_pro.dng", "LinearRaw 3 planes, lossless JPEG, a LinearizationTable"),
+    ("pentax-k-5", "Pentax", "PENTAX K-5_RAW_ISO_160.DNG", "Bayer BGGR, lossless JPEG 14 bit"),
+    ("sigma-fp-2k-12bit", "Sigma", "SIGMA_FP_651_20240229_000001_2k_12bit.DNG", "uncompressed, opcode list 3"),
+    ("ricoh-gr-iv-mono", "Ricoh", "GR IV Monochrome.DNG", "monochrome, one plane"),
+    ("samsung-s24-jxl", "Samsung", "Samsung_Galaxy_S24_12_MB_T_16bit_jpegxl.dng", "LinearRaw 3 planes, lossless JPEG XL"),
+    ("dji-mini-3-pro", "DJI", "DJI_Mini-3-Pro_small.dng", "Bayer, uncompressed, a lens opcode list 3"),
+    ("leica-cl", "Leica", "Leica_CL_14bit_uncompressed_3x2.dng", "Bayer, uncompressed 14 bit, opcode lists 1 and 3"),
+)
 
 
 def dng_layout_entries() -> list[dict]:
-    """One entry per mosaic of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar. They are
+    """One entry per row of ``DNG_LAYOUTS``: a synthetic DNG under the default Auto settings, no sidecar. They are
     their own tier and set (``--set dng-layout``), not part of the 61-file ARW set, and ``write_manifest`` adds them."""
-    return [
-        {
+    out = []
+    for key, file_key, name, variant, args in DNG_LAYOUTS:
+        entry = {
             "id": f"synthetic/dng-layout__{key}",
             "tier": "dng-layout",
             "set": "dng-layout",
             "group": "dng-layout",
-            "file": f"synthetic/dng/{key}__synthetic-scene.dng",
+            "file": f"synthetic/dng/{file_key}__synthetic-scene.dng",
             "scene": "dng-layout",
             "light": "scene",
             "body": "DNG",
             "cfa": name,
+            "variant": variant,
+            "settings": {},
+            "expected_hash": "",
+            "reference": "",
+        }
+        if args:
+            entry["args"] = list(args)
+        out.append(entry)
+    return out
+
+
+def dng_public_entries() -> list[dict]:
+    """One entry per row of ``DNG_PUBLIC``: a public DNG under the default Auto settings (tier and set ``dng-public``)."""
+    return [
+        {
+            "id": f"dng-public/{key}",
+            "tier": "dng-public",
+            "set": "dng-public",
+            "group": "dng-public",
+            "file": f"dng/{maker}/{name}",
+            "light": "scene",
+            "body": maker,
+            "cfa": covers,
             "variant": "dng",
             "settings": {},
             "expected_hash": "",
             "reference": "",
         }
-        for key, name in DNG_LAYOUTS
+        for key, maker, name, covers in DNG_PUBLIC
     ]
 
 

@@ -149,6 +149,25 @@ class DngSamplesTest(unittest.TestCase):
             table = dng_samples.load_table()
         self.assertGreater(len(table["files"]), 10)
 
+    def test_the_shipped_table_is_cc0_per_file_and_within_the_budget(self) -> None:
+        """DN-13a: every file states its licence (CC0 1.0), its path is unique, the files that DN-13a added say what
+        they cover, and the whole download stays under 1.5 GB."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("YM_DNG_SAMPLES")
+            table = dng_samples.load_table()
+        files = table["files"]
+        self.assertEqual({f["license"] for f in files}, {"CC0 1.0"})
+        paths = [(f["maker"], f["name"]) for f in files]
+        self.assertEqual(len(paths), len(set(paths)), "two entries would write the same file")
+        added = [f for f in files if f.get("added_in") == "DN-13a"]
+        self.assertGreaterEqual(len(added), 10)
+        for f in added:
+            self.assertTrue(f.get("covers"), f"{f['id']} does not say what it covers")
+        self.assertLess(sum(f["size"] for f in files), 1_500_000_000)
+        makers = {f["maker"] for f in files}
+        for maker in ("Hasselblad", "Xiaoyi", "Leica", "Pentax", "Google", "Apple", "DJI", "Sigma", "Samsung"):
+            self.assertIn(maker, makers)
+
 
 if __name__ == "__main__":
     unittest.main()

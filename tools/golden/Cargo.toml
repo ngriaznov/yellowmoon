@@ -31,9 +31,9 @@ png.workspace = true
 ym-color.workspace = true
 # Test tooling, never shipped: the synthetic ARW writer lives behind this feature.
 ym-raw = { workspace = true, features = ["testgen"] }
+# The real DNG writer: the golden file for our own export re-opened is its output (`dng_layouts`), and the DNG reader of `truth` is tested against it.
+ym-export.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
 predicates.workspace = true
-# Writes DNG files with known pixels for the DNG reader of `truth`.
-ym-export.workspace = true

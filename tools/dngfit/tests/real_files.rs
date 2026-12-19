@@ -29,6 +29,7 @@ fn entry_of(path: &std::path::Path) -> Entry {
         cfa: None,
         bits: None,
         env: Default::default(),
+        args: Vec::new(),
     }
 }
 

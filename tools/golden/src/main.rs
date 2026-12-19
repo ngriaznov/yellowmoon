@@ -47,7 +47,7 @@ enum Command {
 /// What every runner command shares.
 #[derive(Debug, clap::Args)]
 struct Common {
-    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, dng-layout, cc0, tier2, tier3 or all.
+    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, dng-layout, dng-public, cc0, tier2, tier3 or all.
     #[arg(long, value_enum, default_value = "synthetic")]
     set: SetChoice,
     /// Only entries whose id contains this text (repeatable; all of them must match).
@@ -799,6 +799,7 @@ fn run_device_check(a: DeviceCheckArgs) -> Result<ExitCode> {
                 sidecar: None,
                 settings: serde_json::json!({}),
                 env: Default::default(),
+                args: Vec::new(),
                 variant: None,
                 light: None,
                 body: None,

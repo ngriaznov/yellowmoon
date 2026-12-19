@@ -11,7 +11,7 @@ Golden-image tooling (`docs/13-testing.md`, section Golden images). Test tooling
 | `golden update --note "why"` | store new pictures and hashes; a note is required when an existing picture changes |
 | `golden truth` | the end-to-end colour of the product against the ground truth of the synthetic scenes (a report, no gate) |
 | `golden synth` | write the synthetic ARW set from the scenes of `training/synth` and check every file |
-| `manifest.json` | the golden entries: the synthetic ones are generated, the others come with the fetch scripts |
+| `manifest.json` | the golden entries: the synthetic ones are generated, the others come with the fetch scripts. An entry may carry `args`, extra `ym render` arguments (the Quad Bayer full-resolution entry has `--cfa-full`) |
 | `expected.json` | the SHA-256 of every golden picture's pixels and the log of explained updates (committed) |
 | `oracle_check.py` | LibRaw (rawpy) and ExifTool against the written files |
 | `manifest_table.py` | prints the golden-set table of `docs/15` M0-09 (file, body, light, ISO, variant, licence tier; `--summary` for one row per body) as Markdown, from `manifest.json`; tests: `test_manifest_table.py`, `test_oracle_check.py` (stdlib only, `python3 -I -m unittest discover -s tools/golden`; the `fetch-tools` CI job runs them) |
@@ -21,13 +21,13 @@ Golden-image tooling (`docs/13-testing.md`, section Golden images). Test tooling
 ```bash
 cargo build -p ym-cli                                  # the binary under test (target/debug/ym or target/release/ym)
 tools/fetch/synthetic.sh                               # the input files (testdata/synthetic), a few minutes, no download
-cargo run -p golden --release -- check                 # the default synthetic set (78 entries: 61 files, the four Colour Uniform entries, the two Soft Blur entries, the Motion, Lens and Zoom Blur entries, the Mask Intersect entry, the Reference Grade container entry and the two Directional, the Point, the Spot and the two Fill Relight entries, which carry an `env` with `YELLOWMOON_TEST_SURFACE`), about 2 minutes on 4 cores
+cargo run -p golden --release -- check                 # the default synthetic set (80 entries: 61 files, the four Colour Uniform entries, the two Soft Blur entries, the Motion, Lens and Zoom Blur entries, the Mask Intersect entry, the Reference Grade container entry and the two Directional, the Point, the Spot and the two Fill Relight entries, which carry an `env` with `YELLOWMOON_TEST_SURFACE`), about 2 minutes on 4 cores
 cargo run -p golden --release -- check --set cc0       # the CC0 tier, once tools/fetch/golden.sh has fetched it
 cargo run -p golden --release -- check --filter D6500 --filter ILCE-1
 cargo run -p golden --release -- update --note "why the pictures changed"
 ```
 
-`--set` takes `synthetic` (the default: tier `synthetic`, set `default`), `synthetic-full`, `synthetic-eval` (local only), `dng-layout` (the synthetic DNG mosaics, X-Trans and CYGM, which `golden synth` writes; tier and set `dng-layout`),
+`--set` takes `synthetic` (the default: tier `synthetic`, set `default`), `synthetic-full`, `synthetic-eval` (local only), `dng-layout` (the synthetic DNGs, one per route and layout, which `golden synth` writes: X-Trans, four-colour, Bayer by the Sony and the matrix route, an own export re-opened, Quad Bayer binned and full, monochrome, three-plane LinearRaw, `CFALayout` 2, 4 and 7, and one with opcodes in the three lists; 13 entries; tier and set `dng-layout`), `dng-public` (nine public CC0 DNGs from RawDB that `tools/fetch/dng-samples.sh` fetches into `testdata/dng`; an entry whose file is absent is skipped, so CI, which does not fetch them, does not run it; tier and set `dng-public`),
 `cc0`, `tier2` (tier `free`, Play Raw files), `tier3` (copyrighted, local only, never in CI) and `all`; `--filter TEXT`
 (repeatable) keeps the entries whose id contains every text. Other options: `--ym PATH` (else `$YM_BIN`, else the newer of
 `target/release/ym` and `target/debug/ym`), `--data DIR` (`YELLOWMOON_DATA` for a release build outside the workspace),
