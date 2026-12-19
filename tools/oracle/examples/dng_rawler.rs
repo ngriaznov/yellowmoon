@@ -22,7 +22,7 @@
 //! `YM_RAWLER_DUMP=DIR` also writes rawler's samples of each file into `DIR` (little-endian `u16`).
 //!
 //! Exit status 1 when a sample is outside its bound. A file ours refuses, a file rawler cannot read and
-//! a floating-point file (compared in DN-13b) are listed with the reason and do not fail the run.
+//! a floating-point file (reported for information, not gated: the gate is `dng_compare.py`) are listed with the reason and do not fail the run.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,6 +32,41 @@ use oracle_checks::table_step::{
     widest_step,
 };
 use rawler::RawImageData;
+
+/// What rawler reads from a floating-point file, next to ours, for information (DN-13b: the gate for floats is the
+/// exact reader of `tools/oracle/dng_compare.py`, not rawler): how many samples are bit-identical and the
+/// largest difference over the whole stored image.
+fn float_report(ours: &ym_raw::dng::DngImage, theirs: &[f32]) -> Outcome {
+    let Some(ours) = ours.data.as_f32() else {
+        return Outcome::Skipped("ours are not floating-point samples".to_owned());
+    };
+    if ours.len() != theirs.len() {
+        return Outcome::Reported(format!(
+            "rawler reads {} floating-point samples, ours {} (not gated)",
+            theirs.len(),
+            ours.len()
+        ));
+    }
+    let equal = ours
+        .iter()
+        .zip(theirs)
+        .filter(|(a, b)| a.to_bits() == b.to_bits())
+        .count();
+    let worst = ours
+        .iter()
+        .zip(theirs)
+        .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
+        .fold(0.0, f64::max);
+    let (lo, hi) = theirs
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+    Outcome::Reported(format!(
+        "rawler reads floats: {equal} of {} samples bit-identical to ours, largest difference {worst:.6} file units, rawler's range {lo} to {hi} (information, not gated)",
+        ours.len()
+    ))
+}
 
 /// What the comparison of one file found.
 enum Outcome {
@@ -50,6 +85,8 @@ enum Outcome {
     },
     /// Not compared, with the reason.
     Skipped(String),
+    /// Read and reported for information only (a floating-point file), not gated.
+    Reported(String),
     /// The shapes differ or ours failed on a file rawler read.
     Failed(String),
 }
@@ -66,11 +103,16 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
         Ok(Err(e)) => return Outcome::Skipped(format!("rawler cannot read it: {e}")),
         Err(_) => return Outcome::Skipped("rawler panicked".to_owned()),
     };
+    if let RawImageData::Float(theirs_f) = &theirs.data {
+        return float_report(&ours, theirs_f);
+    }
     let RawImageData::Integer(data) = &theirs.data else {
-        return Outcome::Skipped("floating-point samples (DN-13b)".to_owned());
+        return Outcome::Skipped("rawler returned a sample type this tool does not compare".to_owned());
     };
     let Some(ours_data) = ours.data.as_u16() else {
-        return Outcome::Skipped("floating-point or wide samples (DN-13b)".to_owned());
+        return Outcome::Skipped(
+            "ours are floating-point or wide samples and rawler's are integers".to_owned(),
+        );
     };
     let info = &ours.info;
     let spp = usize::from(info.samples_per_pixel);
@@ -268,6 +310,10 @@ fn main() {
                         )
                     )
                 )
+            }
+            Outcome::Reported(what) => {
+                println!("    {what}");
+                format!("{name}\t-\t-\t-\t-\t{what}")
             }
             Outcome::Skipped(why) => {
                 println!("    not compared: {why}");

@@ -11,14 +11,27 @@ visible pixel (the CFA phase), the orientation, the black and the white level. P
 per file with the number of values compared and the number of differences, and exits 1 when
 any difference is found. LibRaw is a test oracle only.
 
+Floating-point and wide-integer files (the dump holds `f32` file units, `<name>.f32`) are held to
+the other half of G1 (`docs/38` section 15, DN-13b): 0 differences, bit for bit in `f32` inside the
+visible crop, against an exact reader, which is tifffile with imagecodecs reading the raw IFD. Where
+tifffile cannot unpredict the file (the Deflate fp24 file) the reference is the DNG SDK's stage-1
+image (`dng_validate -1`, a 32-bit float TIFF of the stored image in file units), found through the
+environment variable `YM_DNG_VALIDATE`; without it that file is listed as not compared. LibRaw reads
+a float as a whole file unit, so against it the gate is the largest difference inside the crop, at
+most 1.0 file unit. Needs `imagecodecs` besides numpy and rawpy (`pip install imagecodecs tifffile`);
+without them the float files are listed as not compared.
+
 Files that are not compared are listed with the reason and do not fail the run: a file our reader
-refuses (no dump was written), a file LibRaw cannot read, and a floating-point file (its samples are
-file units in LibRaw and codes in our dump; DN-13b compares them against an exact reader). The last
-lines are `G1-LIBRAW` summary lines, tab separated, one per file.
+refuses (no dump was written), a file LibRaw cannot read. The last lines are `G1-LIBRAW` summary
+lines, tab separated, one per file; a float file adds a `G1-FLOAT` line with its reference and
+counts.
 """
 import json
+import os
 import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +101,105 @@ def sample_format_of(path):
     return best[1]
 
 
+FLOAT_LINES = []
+
+
+def exact_reference(path, w, h, spp):
+    """The file's samples as an exact reader gives them: (array of shape (h, w, spp) in float32, name of the
+    reader). tifffile with imagecodecs first; where that cannot read the file, the stage-1 image of
+    `dng_validate` (YM_DNG_VALIDATE), a float TIFF of the stored image in file units."""
+    try:
+        import imagecodecs  # noqa: F401  (tifffile needs it for the floating-point predictor and Deflate)
+        import tifffile
+    except ImportError as exc:
+        raise NotCompared(f"tifffile with imagecodecs is not installed ({exc})") from exc
+
+    def shaped(a):
+        if a.ndim == 2:
+            a = a[:, :, None]
+        elif a.shape[0] == spp and a.shape[:2] != (h, w):
+            a = np.moveaxis(a, 0, 2)  # planar
+        return a
+
+    reason = ""
+    try:
+        with tifffile.TiffFile(path) as tif:
+            pages = list(tif.pages)
+            for page in list(pages):
+                pages += list(getattr(page, "pages", None) or [])
+            # The raw IFD: the CFA (32803) or LinearRaw (34892) page of the stored size.
+            raws = [p for p in pages if int(p.photometric) in (32803, 34892) and (p.imagelength, p.imagewidth) == (h, w)]
+            if not raws:
+                raise NotCompared("no raw IFD of the stored size found by tifffile")
+            return shaped(raws[0].asarray()).astype(np.float32, copy=False), "tifffile+imagecodecs"
+    except NotCompared:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        reason = f"{type(exc).__name__}: {exc}"
+    exe = os.environ.get("YM_DNG_VALIDATE")
+    if not exe or not Path(exe).is_file():
+        raise NotCompared(f"tifffile cannot read it ({reason}) and YM_DNG_VALIDATE is not set")
+    with tempfile.TemporaryDirectory() as tmp:
+        stage1 = Path(tmp) / "stage1"
+        run = subprocess.run([exe, "-1", str(stage1), str(path)], capture_output=True, check=False)
+        if run.returncode != 0 or not stage1.with_suffix(".tif").is_file():
+            raise NotCompared(f"tifffile cannot read it ({reason}) and dng_validate wrote no stage-1 image")
+        with tifffile.TiffFile(stage1.with_suffix(".tif")) as tif:
+            ref = shaped(tif.pages[0].asarray())
+        if ref.dtype != np.float32:
+            raise NotCompared(f"the stage-1 image is {ref.dtype}, not float32")
+        return ref, f"dng_validate stage 1 (tifffile cannot read it: {reason})"
+
+
+def compare_float(out_dir, path, meta):
+    """G1 for a file of `f32` samples: bit for bit against the exact reader inside the crop; against LibRaw within
+    1.0 file unit (it reads a float as a whole unit)."""
+    stem = path.stem
+    w, h, spp = meta["width"], meta["height"], meta["spp"]
+    ours = np.fromfile(out_dir / f"{stem}.f32", dtype="<f4").reshape(h, w, spp)
+    ref, reader = exact_reference(path, w, h, spp)
+    if ref.shape != ours.shape:
+        raise NotCompared(f"{reader}: shape {ref.shape} against ours {ours.shape}")
+    cx, cy, cw, ch = meta["crop"]
+    result = {"compared": 0, "diff": 0, "margin": 0, "geometry": 0, "notes": []}
+    notes = result["notes"]
+    finite = np.isfinite(ref)
+    nonfinite = int((~finite).sum())
+    if nonfinite:
+        notes.append(f"{nonfinite} non-finite samples in the file (ours replace them by the levels, section 32); not compared")
+    unequal = (ours.view(np.uint32) != ref.view(np.uint32)) & finite
+    if unequal.ndim == 3:
+        unequal = unequal.any(axis=2)
+    inside = int(unequal[cy:cy + ch, cx:cx + cw].sum())
+    outside = int(unequal.sum()) - inside
+    result["compared"] += int(finite.sum())
+    result["diff"] += inside
+    result["margin"] += outside
+    notes.append(f"bit for bit against {reader}: {inside} differences inside the visible crop, {outside} outside; "
+                 f"{int(finite.sum())} samples, range {float(ours.min()):g} to {float(ours.max()):g}")
+    # LibRaw: a whole file unit.
+    worst = None
+    try:
+        raw = rawpy.imread(str(path))
+        try:
+            theirs = raw.raw_image
+            if theirs.shape == ours.shape[:2] and spp == 1:
+                d = np.abs(ours[:, :, 0].astype(np.float64) - theirs.astype(np.float64))
+                worst = float(d[cy:cy + ch, cx:cx + cw].max())
+                result["compared"] += d[cy:cy + ch, cx:cx + cw].size
+                if worst > 1.0:
+                    result["diff"] += 1
+                    notes.append(f"LibRaw: a sample is {worst:.3f} file units from ours (bound 1.0)")
+                else:
+                    notes.append(f"LibRaw: largest difference inside the crop {worst:.3f} file units (bound 1.0)")
+        finally:
+            raw.close()
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"LibRaw cannot read it as float ({type(exc).__name__}: {exc})")
+    FLOAT_LINES.append(f"{path.name}\t{reader}\t{result['compared']}\t{inside}\t{outside}\t{'-' if worst is None else f'{worst:.3f}'}")
+    return result
+
+
 def compare(out_dir, path):
     stem = path.stem
     if not (out_dir / f"{stem}.json").is_file():
@@ -102,9 +214,11 @@ def compare(out_dir, path):
         except Exception as exc:  # noqa: BLE001
             raise NotCompared(f"our reader refused it, and LibRaw cannot decode it either ({type(exc).__name__})") from exc
         raise UnreadByUs("our reader refuses a file LibRaw reads")
-    if sample_format_of(path) == 3:
-        raise NotCompared("floating-point samples (compared in DN-13b against an exact reader)")
     meta = json.loads((out_dir / f"{stem}.json").read_text())
+    if (out_dir / f"{stem}.f32").is_file():
+        return compare_float(out_dir, path, meta)
+    if sample_format_of(path) == 3:
+        raise UnreadByUs("a floating-point file whose dump is not f32 (an old dump?)")
     w, h, spp = meta["width"], meta["height"], meta["spp"]
     ours = np.fromfile(out_dir / f"{stem}.u16", dtype="<u2").reshape(h, w, spp)
     try:
@@ -238,8 +352,12 @@ def main():
     print("\nG1-LIBRAW\tfile\tcompared\tdifferences\tnote")
     for line in summary:
         print(f"G1-LIBRAW\t{line}")
+    print("\nG1-FLOAT\tfile\treference\tcompared\tdifferences inside the crop\toutside the crop\tLibRaw largest difference")
+    for line in FLOAT_LINES:
+        print(f"G1-FLOAT\t{line}")
     print(f"{len(files)} files, {failed} with differences or errors")
     sys.exit(1 if failed else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()
