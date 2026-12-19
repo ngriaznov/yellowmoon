@@ -107,7 +107,9 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
         return float_report(&ours, theirs_f);
     }
     let RawImageData::Integer(data) = &theirs.data else {
-        return Outcome::Skipped("rawler returned a sample type this tool does not compare".to_owned());
+        return Outcome::Skipped(
+            "rawler returned a sample type this tool does not compare".to_owned(),
+        );
     };
     let Some(ours_data) = ours.data.as_u16() else {
         return Outcome::Skipped(
