@@ -529,8 +529,8 @@ fn raw_params(src: &PhotoSource) -> Fallible<RawParams> {
         diffraction_params(
             &src.raw.meta,
             src.sensor.as_ref(),
-            src.raw.data.width,
-            src.raw.data.height,
+            src.raw.data.width(),
+            src.raw.data.height(),
             src.raw.is_reduced(),
         )
     } else {

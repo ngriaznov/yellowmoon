@@ -42,7 +42,7 @@ use ym_gpu::chain::{
 use ym_gpu::cpu::cfa_demosaic::{
     DEFAULT_RADIUS, FilterBank, PRIOR_WHITE, Prior, cfa_demosaic, opponent_responses,
 };
-use ym_gpu::cpu::chain::{Chain, Prepared, RawFrame};
+use ym_gpu::cpu::chain::{Chain, Prepared, RawData, RawFrame};
 use ym_gpu::cpu::demosaic::{DEFAULT_METHOD, Method};
 use ym_gpu::cpu::denoise::{self, BilateralParams};
 use ym_gpu::cpu::detail::{self, NoiseReduction};
@@ -71,7 +71,7 @@ use ym_gpu::kernels::prep::{DeviceRaw, VignetteTable};
 use ym_gpu::queue::{CancelToken, JobSpec};
 use ym_noise::model::NoiseModel;
 use ym_noise::sigma_map::{HalfPlanes, QstepMap, SigmaParams, sigma_quad};
-use ym_raw::decode::RawImage;
+use ym_raw::decode::{RawImage, Samples};
 use ym_raw::dng::lens::LensSource;
 use ym_raw::layout::{CfaColor, Layout};
 
@@ -92,7 +92,7 @@ pub struct FrameData {
     /// The decoded photo (kept alive so that a frame that is the whole readout needs no copy).
     raw: Arc<RawImage>,
     /// The area copied out of the readout when it is not the whole readout.
-    copy: Option<Vec<u16>>,
+    copy: Option<Copied>,
     /// The area, in readout coordinates.
     pub area: ImageArea,
     /// Width of the frame in pixels.
@@ -110,6 +110,35 @@ pub struct FrameData {
     /// planes. `None` for every ARW and every DNG that takes the existing path, whose `cfa` and
     /// `reduced` are then the whole truth. When it is set, `cfa` is a placeholder nothing may read.
     pub beyond: Option<Beyond>,
+}
+
+/// The samples of a frame's area, copied out of the readout (the same type as the readout's).
+#[derive(Debug)]
+enum Copied {
+    U16(Vec<u16>),
+    F32(Vec<f32>),
+}
+
+/// Runs `$body` with `$d` bound to the samples of a [`RawData`] view, once for each sample type: the
+/// body is written once and compiled for `u16` and for `f32` (`docs/38` section 32).
+macro_rules! on_samples {
+    ($data:expr, $d:ident => $body:expr) => {
+        match $data {
+            RawData::U16($d) => $body,
+            RawData::F32($d) => $body,
+        }
+    };
+}
+
+/// The rows of `area` of a readout `stride` samples wide with `channels` samples per pixel, copied
+/// one after the other.
+fn copy_area<T: Copy>(data: &[T], stride: usize, channels: usize, area: &ImageArea) -> Vec<T> {
+    let mut v = Vec::with_capacity(area.width * area.height * channels);
+    for y in area.y..area.y + area.height {
+        let s = y * stride + area.x * channels;
+        v.extend_from_slice(&data[s..s + area.width * channels]);
+    }
+    v
 }
 
 /// A frame the 2 by 2 stages cannot hold (see [`FrameData::beyond`]).
@@ -140,7 +169,7 @@ impl FrameData {
         let area = image_area(raw);
         let reduced = raw.is_reduced();
         let channels = raw.channels();
-        let stride = raw.data.width;
+        let stride = raw.data.width();
         let (full_w, full_h) = (raw.pixel_width(), raw.pixel_height());
         if area.x + area.width > full_w || area.y + area.height > full_h || area.width == 0 {
             return Err(RenderError::Image(
@@ -151,12 +180,10 @@ impl FrameData {
         let copy = if whole {
             None
         } else {
-            let mut v = Vec::with_capacity(area.width * area.height * channels);
-            for y in area.y..area.y + area.height {
-                let s = y * stride + area.x * channels;
-                v.extend_from_slice(&raw.data.data[s..s + area.width * channels]);
-            }
-            Some(v)
+            Some(match &raw.data {
+                Samples::U16(p) => Copied::U16(copy_area(&p.data, stride, channels, &area)),
+                Samples::F32(p) => Copied::F32(copy_area(&p.data, stride, channels, &area)),
+            })
         };
         let (cfa, beyond) = match &raw.layout {
             Layout::Bayer { pattern, .. } => {
@@ -218,10 +245,16 @@ impl FrameData {
         })
     }
 
-    /// The samples of the frame, row-major, without padding.
+    /// The samples of the frame, row-major, without padding: 16-bit codes, or `f32` values in file
+    /// units for a floating-point or wide-integer DNG.
     #[must_use]
-    pub fn data(&self) -> &[u16] {
-        self.copy.as_deref().unwrap_or(&self.raw.data.data)
+    pub fn data(&self) -> RawData<'_> {
+        match (&self.copy, &self.raw.data) {
+            (Some(Copied::U16(c)), _) => RawData::U16(c),
+            (Some(Copied::F32(c)), _) => RawData::F32(c),
+            (None, Samples::U16(p)) => RawData::U16(&p.data),
+            (None, Samples::F32(p)) => RawData::F32(&p.data),
+        }
     }
 
     /// A [`RawFrame`] for `cpu::chain` (mosaics only).
@@ -239,8 +272,10 @@ impl FrameData {
     /// Bytes this frame holds beyond the decoded image (for the memory ledger).
     #[must_use]
     pub fn extra_bytes(&self) -> usize {
-        self.copy.as_ref().map_or(0, |c| c.len() * 2)
-            + self.qstep.as_ref().map_or(0, |q| q.len() * 4)
+        self.copy.as_ref().map_or(0, |c| match c {
+            Copied::U16(v) => v.len() * 2,
+            Copied::F32(v) => v.len() * 4,
+        }) + self.qstep.as_ref().map_or(0, |q| q.len() * 4)
     }
 }
 
@@ -278,14 +313,14 @@ pub fn generic_r1(frame: &FrameData) -> Result<(PhaseMosaic, ClipMask), RenderEr
             "This photo is not a mosaic of another repeat.".to_owned(),
         ));
     };
-    phases::normalize_phases(
-        frame.data(),
+    on_samples!(frame.data(), d => phases::normalize_phases(
+        d,
         frame.width,
         frame.height,
         map,
         levels,
         frame.qstep.as_deref(),
-    )
+    ))
     .map_err(RenderError::from_cpu)
 }
 
@@ -339,29 +374,32 @@ fn generic_buffer(
     levels: &PhaseLevels,
     list2: Option<&OpcodeStage>,
 ) -> Result<PhaseMosaic, RenderError> {
-    let data = frame.data();
-    let mut raw = Vec::with_capacity(region.w * region.h);
-    let mut q = frame
-        .qstep
-        .as_ref()
-        .map(|_| Vec::with_capacity(region.w * region.h));
-    for y in region.y..region.y + region.h {
-        let s = y * frame.width + region.x;
-        raw.extend_from_slice(&data[s..s + region.w]);
-        if let (Some(q), Some(src)) = (q.as_mut(), frame.qstep.as_ref()) {
-            q.extend_from_slice(&src[s..s + region.w]);
-        }
-    }
     let place = Placement {
         x0: region.x,
         y0: region.y,
         frame_width: frame.width,
         frame_height: frame.height,
     };
-    let mut buffer =
+    let mut q = frame
+        .qstep
+        .as_ref()
+        .map(|_| Vec::with_capacity(region.w * region.h));
+    for y in region.y..region.y + region.h {
+        let s = y * frame.width + region.x;
+        if let (Some(q), Some(src)) = (q.as_mut(), frame.qstep.as_ref()) {
+            q.extend_from_slice(&src[s..s + region.w]);
+        }
+    }
+    let mut buffer = on_samples!(frame.data(), data => {
+        let mut raw = Vec::with_capacity(region.w * region.h);
+        for y in region.y..region.y + region.h {
+            let s = y * frame.width + region.x;
+            raw.extend_from_slice(&data[s..s + region.w]);
+        }
         phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
-            .map(|(m, _)| m)
-            .map_err(RenderError::from_cpu)?;
+    })
+    .map(|(m, _)| m)
+    .map_err(RenderError::from_cpu)?;
     // The value opcodes of `OpcodeList2` act on the normalised mosaic, by absolute position, so every
     // tile buffer sees what the whole frame would (`docs/38` section 28).
     if let Some(stage) = list2 {
@@ -875,20 +913,28 @@ pub fn has_vignetting_profile(raw: &RawImage, lens_corrections: bool) -> bool {
 fn frame_has_clipped(frame: &FrameData, levels: &Levels) -> bool {
     let (w, h) = (frame.width, frame.height);
     let inv: [f32; 4] = std::array::from_fn(|i| 1.0 / (levels.white[i] - levels.black[i]));
-    let data = frame.data();
     let q = frame.qstep.as_deref();
-    (0..h).into_par_iter().any(|y| {
-        let row = &data[y * w..(y + 1) * w];
-        let qrow = q.map(|q| &q[y * w..(y + 1) * w]);
-        row.iter().enumerate().any(|(x, &raw)| {
-            let p = Cfa::position(x, y);
-            let v = f32::from(raw);
-            match qrow {
-                Some(q) => v >= levels.white[p] - normalize::QSTEP_MARGIN * q[x],
-                None => (v - levels.black[p]) * inv[p] >= normalize::CLIP_FRACTION,
-            }
+    fn any_clipped<T: normalize::RawSample>(
+        data: &[T],
+        (w, h): (usize, usize),
+        levels: &Levels,
+        inv: &[f32; 4],
+        q: Option<&[f32]>,
+    ) -> bool {
+        (0..h).into_par_iter().any(|y| {
+            let row = &data[y * w..(y + 1) * w];
+            let qrow = q.map(|q| &q[y * w..(y + 1) * w]);
+            row.iter().enumerate().any(|(x, &raw)| {
+                let p = Cfa::position(x, y);
+                let v = raw.to_f32();
+                match qrow {
+                    Some(q) => v >= levels.white[p] - normalize::QSTEP_MARGIN * q[x],
+                    None => (v - levels.black[p]) * inv[p] >= normalize::CLIP_FRACTION,
+                }
+            })
         })
-    })
+    }
+    on_samples!(frame.data(), d => any_clipped(d, (w, h), levels, &inv, q))
 }
 
 /// Rows of a band of [`reconstruct_banded`] (even).
@@ -1287,14 +1333,14 @@ pub fn sigma_plane(
         ));
     }
     // R1 and R4 (no vignetting): the signal the sensor really recorded, balanced.
-    let (mut m, _mask) = normalize::normalize(
-        frame.data(),
+    let (mut m, _mask) = on_samples!(frame.data(), d => normalize::normalize(
+        d,
         frame.width,
         frame.height,
         frame.cfa,
         &plan.levels,
         None,
-    )
+    ))
     .map_err(RenderError::from_cpu)?;
     ym_gpu::cpu::gains::apply_gains(&mut m, params.g0);
     cancel.check().map_err(|_| RenderError::Cancelled)?;
@@ -1647,14 +1693,14 @@ pub fn reduced_bayer(
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     debug_assert!(!frame.reduced && k >= 2);
-    let (mut m, mask) = normalize::normalize(
-        frame.data(),
+    let (mut m, mask) = on_samples!(frame.data(), d => normalize::normalize(
+        d,
         frame.width,
         frame.height,
         frame.cfa,
         &plan.levels,
         frame.qstep.as_deref(),
-    )
+    ))
     .map_err(RenderError::from_cpu)?;
     cancelled(cancel)?;
     ym_gpu::cpu::gains::apply_gains(&mut m, params.g0);
@@ -1776,6 +1822,47 @@ pub fn reduced_params(
     }))
 }
 
+/// Normalises, bins and balances the interleaved camera RGB `data` (`w` pixels wide) into `img`:
+/// every `k` by `k` block averaged with the negatives floored as R1 does, then the gains `g0`.
+/// `range` is the black level per channel and the inverse range.
+fn bin_rgb_samples<T: normalize::RawSample>(
+    data: &[T],
+    img: &mut RgbImage,
+    (w, k): (usize, usize),
+    (black, inv): ([f32; 3], f32),
+    g0: [f32; 3],
+) {
+    let ow = img.width;
+    let n = ow * img.height;
+    let (rp, rest) = img.data.split_at_mut(n);
+    let (gp, bp) = rest.split_at_mut(n);
+    let area = (k * k) as f32;
+    (
+        rp.par_chunks_mut(ow.max(1)),
+        gp.par_chunks_mut(ow.max(1)),
+        bp.par_chunks_mut(ow.max(1)),
+    )
+        .into_par_iter()
+        .enumerate()
+        .for_each(|(oy, (r, g, b))| {
+            for ox in 0..ow {
+                let mut s = [0.0f32; 3];
+                for y in oy * k..(oy + 1) * k {
+                    let row = &data[(y * w + ox * k) * 3..(y * w + ox * k + k) * 3];
+                    for px in row.chunks_exact(3) {
+                        for c in 0..3 {
+                            let v = (px[c].to_f32() - black[c]) * inv;
+                            s[c] += v.max(normalize::NEGATIVE_FLOOR);
+                        }
+                    }
+                }
+                r[ox] = s[0] / area * g0[0];
+                g[ox] = s[1] / area * g0[1];
+                b[ox] = s[2] / area * g0[2];
+            }
+        });
+}
+
 /// R1 to R8 for a camera-processed file at `1/k` (`k = 1` is full resolution): one range for the
 /// three channels, the gains, the light denoise and, at full resolution, R7 and R8.
 ///
@@ -1794,40 +1881,14 @@ pub fn reduced_rgb(
     let (w, h) = (frame.width, frame.height);
     let (ow, oh) = (w / k, h / k);
     let mut img = RgbImage::new(ow, oh);
-    let n = ow * oh;
-    let data = frame.data();
-    let inv = plan.rgb_inv_range;
-    let black = plan.rgb_black;
     let g0 = params.g0;
-    {
-        let (rp, rest) = img.data.split_at_mut(n);
-        let (gp, bp) = rest.split_at_mut(n);
-        let area = (k * k) as f32;
-        (
-            rp.par_chunks_mut(ow.max(1)),
-            gp.par_chunks_mut(ow.max(1)),
-            bp.par_chunks_mut(ow.max(1)),
-        )
-            .into_par_iter()
-            .enumerate()
-            .for_each(|(oy, (r, g, b))| {
-                for ox in 0..ow {
-                    let mut s = [0.0f32; 3];
-                    for y in oy * k..(oy + 1) * k {
-                        let row = &data[(y * w + ox * k) * 3..(y * w + ox * k + k) * 3];
-                        for px in row.chunks_exact(3) {
-                            for c in 0..3 {
-                                let v = (f32::from(px[c]) - black[c]) * inv;
-                                s[c] += v.max(normalize::NEGATIVE_FLOOR);
-                            }
-                        }
-                    }
-                    r[ox] = s[0] / area * g0[0];
-                    g[ox] = s[1] / area * g0[1];
-                    b[ox] = s[2] / area * g0[2];
-                }
-            });
-    }
+    on_samples!(frame.data(), d => bin_rgb_samples(
+        d,
+        &mut img,
+        (w, k),
+        (plan.rgb_black, plan.rgb_inv_range),
+        g0,
+    ));
     // A LinearRaw file's `OpcodeList2` acts on the image like its list 3 (there is no mosaic).
     if let Some(stage) = plan.vignette.as_ref().and_then(VignetteProfile::opcodes) {
         stage
@@ -2370,7 +2431,7 @@ impl GpuRoute {
                 frame.width,
                 frame.height,
                 frame.cfa,
-                frame.data(),
+                frame.data().as_u16().expect("16-bit"),
                 frame.qstep.as_deref(),
             )
             .map(Arc::new)
@@ -2613,7 +2674,7 @@ mod tests {
             let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
             assert_eq!(plan.has_clipped, clip);
             let (_, mask) = normalize::normalize(
-                frame.data(),
+                frame.data().as_u16().expect("16-bit"),
                 frame.width,
                 frame.height,
                 frame.cfa,
@@ -3335,7 +3396,7 @@ mod tests {
 
             // By hand: R1 and R4 over the whole frame, then one whole-frame `demosaic_with`.
             let (mut m, _) = normalize::normalize(
-                frame.data(),
+                frame.data().as_u16().expect("16-bit"),
                 frame.width,
                 frame.height,
                 frame.cfa,

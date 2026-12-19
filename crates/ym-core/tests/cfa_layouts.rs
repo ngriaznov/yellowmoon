@@ -356,7 +356,7 @@ fn a_quad_bayer_file_is_binned_to_a_bayer_frame_on_the_existing_path() {
     let m = quad();
     let raw = decode(&m, BlockCfa::Bin);
     assert!(matches!(raw.layout, Layout::Bayer { .. }));
-    assert_eq!((raw.data.width, raw.data.height), (16, 12));
+    assert_eq!((raw.data.width(), raw.data.height()), (16, 12));
     let frame = FrameData::new(&raw).expect("frame");
     // The ordinary 2 by 2 frame: nothing is held back and R1 is the Bayer one.
     assert!(frame.beyond.is_none() && !frame.reduced);
@@ -368,7 +368,7 @@ fn a_quad_bayer_file_is_binned_to_a_bayer_frame_on_the_existing_path() {
         .iter()
         .map(|(x, y)| u32::from(m.sample(*x, *y)))
         .sum();
-    assert_eq!(u32::from(frame.data()[0]), (block + 2) / 4);
+    assert_eq!(u32::from(frame.data().as_u16().expect("16-bit")[0]), (block + 2) / 4);
     assert_eq!(plan.levels.black, [256.0; 4]);
     assert_eq!(plan.levels.white, [3000.0, 3100.0, 3100.0, 3200.0]);
     // The stop does not apply to it.

@@ -56,17 +56,18 @@ use ym_color::wb::{self, SceneLight, WbError, WbReadout};
 use ym_gpu::cpu::detail::NoiseReduction;
 use ym_gpu::cpu::grid::{PixelGrid, Ratio, Shifts};
 use ym_gpu::cpu::lens::{LensSwitches, LensTags};
+use ym_gpu::cpu::normalize::RawSample;
 use ym_gpu::cpu::sharpen::auto_sharpen;
 use ym_gpu::cpu::vignette::VignetteProfile;
 use ym_noise::estimate::{
-    BatchPool, EstimateInput, EstimatorConfig, NoiseEstimate, PlaneSource, PoolKey, U16Mosaic,
+    BatchPool, EstimateInput, EstimatorConfig, NoiseEstimate, F32Mosaic, PlaneSource, PoolKey, U16Mosaic,
     estimate as estimate_noise_model,
 };
 use ym_noise::model::NoiseModel;
 use ym_noise::priors::{BodyClass, CameraContext, FileNoise, NoisePrior, PriorStore};
 use ym_profiles::profile::Profile;
 use ym_profiles::registry::ProfileStore;
-use ym_raw::decode::RawImage;
+use ym_raw::decode::{RawImage, Samples};
 use ym_raw::dng::{DngKind, PlaneColor};
 use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
@@ -530,6 +531,14 @@ impl Levels {
 ///
 /// [`AutoError::BadImage`] for an image smaller than 2 x 2 pixels or levels with no range.
 pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
+    match &raw.data {
+        Samples::U16(p) => preview_from(raw, &p.data),
+        Samples::F32(p) => preview_from(raw, &p.data),
+    }
+}
+
+/// [`build_preview`] over the samples `data` of `raw`, of either type.
+fn preview_from<T: RawSample>(raw: &RawImage, data: &[T]) -> Result<Preview, AutoError> {
     let area = image_area(raw);
     if area.width < 2 || area.height < 2 {
         return Err(AutoError::BadImage("the image is too small".to_owned()));
@@ -539,8 +548,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
     let ph = (area.height / PREVIEW_BLOCK_PX).max(1);
     let mut rgb = vec![0.0f32; pw * ph * 3];
     let mut clip = vec![0u8; pw * ph];
-    let stride = raw.data.width;
-    let data = &raw.data.data;
+    let stride = raw.data.width();
     let qstep = raw.qstep.as_ref();
     match &raw.layout {
         Layout::Bayer { pattern, .. } => {
@@ -567,7 +575,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
                             for (i, &v) in row.iter().enumerate() {
                                 let x = xs + i;
                                 let p = ((y & 1) << 1) | (x & 1);
-                                let v = f32::from(v);
+                                let v = v.to_f32();
                                 let c = color_of_pos[p];
                                 sum[c] += (v - levels.black[p]) * levels.inv_range[p];
                                 count[c] += 1;
@@ -603,7 +611,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
                             for px in row.chunks_exact(3) {
                                 for c in 0..3 {
                                     let p = channel_pos[c];
-                                    let v = f32::from(px[c]);
+                                    let v = px[c].to_f32();
                                     sum[c] += (v - levels.black[p]) * levels.inv_range[p];
                                     clipped |= v >= levels.clip_raw[p];
                                 }
@@ -654,7 +662,7 @@ pub fn build_preview(raw: &RawImage) -> Result<Preview, AutoError> {
                                 let (black, white) =
                                     (phase.black_at(x as u32, y as u32, 0), phase.white_of(plane));
                                 let range = white - black;
-                                let v = f32::from(v);
+                                let v = v.to_f32();
                                 clipped |= v >= black + CLIP_FRACTION * range;
                                 if let Some(c) = channel_of_plane[plane] {
                                     sum[c] += (v - black) / range;
@@ -1103,15 +1111,35 @@ pub fn estimate_noise_with_prior(
         return fallback(&prior, 0.0);
     }
     let area = image_area(raw);
-    let full_w = raw.data.width;
+    let full_w = raw.data.width();
     // Black and white are per raster position of the readout; rotate them to the position of the
     // area's origin (the identity when it is even).
     let rotate = |v: [f32; 4]| -> [f32; 4] {
         std::array::from_fn(|p| v[(((area.y + (p >> 1)) & 1) << 1) | ((area.x + (p & 1)) & 1)])
     };
     let (black, white) = (rotate(raw.black), rotate(raw.white));
-    let data = &raw.data.data[area.y * full_w + area.x..];
-    let mosaic = match U16Mosaic::with_stride(data, area.width, area.height, full_w, black, white) {
+    let origin = area.y * full_w + area.x;
+    let mosaic: Result<Box<dyn PlaneSource + '_>, _> = match &raw.data {
+        Samples::U16(p) => U16Mosaic::with_stride(
+            &p.data[origin..],
+            area.width,
+            area.height,
+            full_w,
+            black,
+            white,
+        )
+        .map(|m| Box::new(m) as Box<dyn PlaneSource + '_>),
+        Samples::F32(p) => F32Mosaic::with_stride(
+            &p.data[origin..],
+            area.width,
+            area.height,
+            full_w,
+            black,
+            white,
+        )
+        .map(|m| Box::new(m) as Box<dyn PlaneSource + '_>),
+    };
+    let mosaic = match mosaic {
         Ok(m) => m,
         Err(e) => {
             tracing::warn!(error = %e, "noise estimate skipped");
@@ -1128,7 +1156,7 @@ pub fn estimate_noise_with_prior(
     });
     let q_norm = f64::from(scale.iter().copied().fold(f32::MAX, f32::min));
     let input = EstimateInput {
-        mosaic: &mosaic,
+        mosaic: &*mosaic,
         qstep: qstep.as_ref().map(|q| q as &dyn PlaneSource),
         q_norm,
     };
@@ -1890,23 +1918,26 @@ pub fn pick_white_sample(raw: &RawImage, point: [f64; 2], g0: Vec3) -> Option<Ve
         return None;
     }
     let levels = Levels::new(raw).ok()?;
-    let stride = raw.data.width;
+    let stride = raw.data.width();
+    // The sample at index `i`, as `f32`, whatever the file's sample type.
+    let sample = |i: usize| -> f32 {
+        match &raw.data {
+            Samples::U16(p) => f32::from(p.data[i]),
+            Samples::F32(p) => p.data[i],
+        }
+    };
     let at = |x: usize, y: usize, c: usize| -> f64 {
         // Normalised value of channel `c` of the photosite or pixel at area coordinates.
         let (px, py) = (area.x + x, area.y + y);
         match &raw.layout {
             Layout::Bayer { .. } => {
                 let p = ((py & 1) << 1) | (px & 1);
-                f64::from(
-                    (f32::from(raw.data.data[py * stride + px]) - levels.black[p])
-                        * levels.inv_range[p],
-                )
+                f64::from((sample(py * stride + px) - levels.black[p]) * levels.inv_range[p])
             }
             _ => {
                 let p = [0usize, 1, 3][c];
                 f64::from(
-                    (f32::from(raw.data.data[py * stride + 3 * px + c]) - levels.black[p])
-                        * levels.inv_range[p],
+                    (sample(py * stride + 3 * px + c) - levels.black[p]) * levels.inv_range[p],
                 )
             }
         }

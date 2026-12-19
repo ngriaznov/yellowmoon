@@ -254,7 +254,7 @@ pub fn sidecar(file: &Path, image: &RawImage, bytes: &[u8]) -> Value {
         "width": image.pixel_width(),
         "height": image.pixel_height(),
         "channels": image.channels(),
-        "samples_per_row": image.data.width,
+        "samples_per_row": image.data.width(),
         "black_rggb": black,
         "white_rggb": white,
         "wb_as_shot_rggb": wb,
@@ -273,7 +273,7 @@ fn matching_rows<'a>(
     theirs: &'a [u16],
     row_samples: usize,
 ) -> Option<&'a [u16]> {
-    let height = ours.data.height;
+    let height = ours.data.height();
     if theirs_height == height {
         Some(theirs)
     } else if ours.meta.decode == DecodeKind::Arw1
@@ -364,11 +364,11 @@ fn against_libraw(
     });
 
     let mut outcome;
-    let rows = (width * channels == image.data.width)
-        .then(|| matching_rows(image, height, theirs, image.data.width))
+    let rows = (width * channels == image.data.width())
+        .then(|| matching_rows(image, height, theirs, image.data.width()))
         .flatten();
     if let Some(rows) = rows {
-        let d = diff(&image.data.data, rows, image.data.width);
+        let d = diff(&image.data.as_u16().expect("16-bit samples").data, rows, image.data.width());
         outcome = if d.mismatched == 0 {
             Outcome::Identical
         } else {
@@ -377,13 +377,13 @@ fn against_libraw(
         report["pixels"] = diff_json(&d);
         if rows.len() < theirs.len() {
             // ARW 1 files hold 8 rows beyond ImageLength; LibRaw returns them, we do not.
-            report["extra_rows_ignored"] = json!((theirs.len() - rows.len()) / image.data.width);
+            report["extra_rows_ignored"] = json!((theirs.len() - rows.len()) / image.data.width());
         }
     } else {
         outcome = Outcome::Mismatch;
         report["error"] = json!(format!(
             "size differs: ours {} x {} samples, LibRaw {} x {} x {}",
-            image.data.width, image.data.height, width, height, channels
+            image.data.width(), image.data.height(), width, height, channels
         ));
     }
 
@@ -450,17 +450,17 @@ fn against_libjpeg(ours: &RawImage, dump: &Dump) -> (Outcome, Value) {
         meta["height"].as_u64().unwrap_or(0) as usize,
     );
     let mut report = json!({ "libjpeg_width": width, "libjpeg_height": height });
-    if width != ours.data.width
-        || height != ours.data.height
-        || dump.pixels.len() != ours.data.data.len()
+    if width != ours.data.width()
+        || height != ours.data.height()
+        || dump.pixels.len() != ours.data.as_u16().expect("16-bit samples").data.len()
     {
         report["error"] = json!(format!(
             "size differs: ours {} x {}, libjpeg {} x {}",
-            ours.data.width, ours.data.height, width, height
+            ours.data.width(), ours.data.height(), width, height
         ));
         return (Outcome::Mismatch, report);
     }
-    let d = diff(&ours.data.data, &dump.pixels, ours.data.width);
+    let d = diff(&ours.data.as_u16().expect("16-bit samples").data, &dump.pixels, ours.data.width());
     report["pixels"] = diff_json(&d);
     (
         if d.mismatched == 0 {
@@ -540,13 +540,13 @@ fn against_rawler(
     let mut report = json!({
         "rawler_width": theirs.width, "rawler_height": theirs.height, "rawler_cpp": theirs.cpp,
     });
-    let rows = (theirs.width * theirs.cpp == image.data.width)
-        .then(|| matching_rows(image, theirs.height, &theirs.data, image.data.width))
+    let rows = (theirs.width * theirs.cpp == image.data.width())
+        .then(|| matching_rows(image, theirs.height, &theirs.data, image.data.width()))
         .flatten();
     let Some(rows) = rows else {
         report["error"] = json!(format!(
             "size differs: ours {} x {} samples, rawler {} x {} x {}",
-            image.data.width, image.data.height, theirs.width, theirs.height, theirs.cpp
+            image.data.width(), image.data.height(), theirs.width, theirs.height, theirs.cpp
         ));
         return (Outcome::Mismatch, false, report);
     };
@@ -596,15 +596,15 @@ fn against_rawler(
     }
     report["levels"] = levels;
 
-    let d = diff(&image.data.data, rows, image.data.width);
+    let d = diff(&image.data.as_u16().expect("16-bit samples").data, rows, image.data.width());
     report["pixels"] = diff_json(&d);
     let outcome = if reduced {
         // rawler's YCbCr matrix and chroma interpolation are not ours; the numbers are information.
         let mut sum = 0u64;
-        for (a, b) in image.data.data.iter().zip(rows) {
+        for (a, b) in image.data.as_u16().expect("16-bit samples").data.iter().zip(rows) {
             sum += u64::from(a.abs_diff(*b));
         }
-        report["mean_abs_diff"] = json!(sum as f64 / image.data.data.len().max(1) as f64);
+        report["mean_abs_diff"] = json!(sum as f64 / image.data.as_u16().expect("16-bit samples").data.len().max(1) as f64);
         Outcome::Informational
     } else if d.mismatched == 0 {
         Outcome::Identical
@@ -653,7 +653,7 @@ fn craw_dither_check(ours: &RawImage, theirs: &[u16]) -> (usize, f64) {
     let on_grid: Vec<u16> = (0..2048).map(|code| curve[2 * code]).collect();
     let mut outside = 0usize;
     let mut worst = 0f64;
-    for (&c, &t) in ours.data.data.iter().zip(theirs) {
+    for (&c, &t) in ours.data.as_u16().expect("16-bit samples").data.iter().zip(theirs) {
         let Ok(code) = on_grid.binary_search(&c) else {
             outside += 1;
             continue;

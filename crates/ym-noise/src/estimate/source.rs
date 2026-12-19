@@ -91,10 +91,37 @@ impl PlaneSource for F32Plane<'_> {
     }
 }
 
+/// A raw sample the estimator can normalise: the decoder's `u16` codes, or the `f32` values of a DNG
+/// with floating-point or wide-integer samples (`docs/38` section 32).
+pub trait RawSample: Copy + Sync {
+    /// The sample as `f32` (exact for `u16`).
+    fn to_f32(self) -> f32;
+}
+
+impl RawSample for u16 {
+    #[inline(always)]
+    fn to_f32(self) -> f32 {
+        f32::from(self)
+    }
+}
+
+impl RawSample for f32 {
+    #[inline(always)]
+    fn to_f32(self) -> f32 {
+        self
+    }
+}
+
 /// A raw `u16` mosaic normalised on the fly: `(raw - black[p]) / (white[p] - black[p])` per CFA
 /// position `p = 2 * (y & 1) + (x & 1)`, floored at -0.05 (R1).
-pub struct U16Mosaic<'a> {
-    data: &'a [u16],
+pub type U16Mosaic<'a> = RawMosaic<'a, u16>;
+
+/// A raw `f32` mosaic normalised on the fly, as [`U16Mosaic`] (a DNG with floating-point samples).
+pub type F32Mosaic<'a> = RawMosaic<'a, f32>;
+
+/// A raw mosaic of samples of type `T` normalised on the fly ([`U16Mosaic`], [`F32Mosaic`]).
+pub struct RawMosaic<'a, T: RawSample> {
+    data: &'a [T],
     width: usize,
     height: usize,
     stride: usize,
@@ -102,7 +129,7 @@ pub struct U16Mosaic<'a> {
     scale: [f32; 4],
 }
 
-impl<'a> U16Mosaic<'a> {
+impl<'a, T: RawSample> RawMosaic<'a, T> {
     /// Wraps a tightly packed mosaic with the per-position black and white levels.
     ///
     /// # Errors
@@ -110,7 +137,7 @@ impl<'a> U16Mosaic<'a> {
     /// Returns [`EstimateError::BadInput`] when the slice is too short or a level pair has
     /// `white <= black`.
     pub fn new(
-        data: &'a [u16],
+        data: &'a [T],
         width: usize,
         height: usize,
         black: [f32; 4],
@@ -126,7 +153,7 @@ impl<'a> U16Mosaic<'a> {
     /// Returns [`EstimateError::BadInput`] when the slice is too short or a level pair has
     /// `white <= black`.
     pub fn with_stride(
-        data: &'a [u16],
+        data: &'a [T],
         width: usize,
         height: usize,
         stride: usize,
@@ -155,7 +182,7 @@ impl<'a> U16Mosaic<'a> {
     }
 }
 
-impl PlaneSource for U16Mosaic<'_> {
+impl<T: RawSample> PlaneSource for RawMosaic<'_, T> {
     fn width(&self) -> usize {
         self.width
     }
@@ -169,7 +196,7 @@ impl PlaneSource for U16Mosaic<'_> {
             let py = ((y0 + r) & 1) << 1;
             for (c, (o, &raw)) in dst.iter_mut().zip(src).enumerate() {
                 let p = py | ((x0 + c) & 1);
-                *o = ((f32::from(raw) - self.black[p]) * self.scale[p]).max(NEGATIVE_CLAMP);
+                *o = ((raw.to_f32() - self.black[p]) * self.scale[p]).max(NEGATIVE_CLAMP);
             }
         }
     }
@@ -182,8 +209,14 @@ impl PlaneSource for U16Mosaic<'_> {
 /// block means of each plane ([`U16Phases::plane_block_means`]).
 ///
 /// The pattern and the levels start at the first pixel of the buffer.
-pub struct U16Phases<'a> {
-    data: &'a [u16],
+pub type U16Phases<'a> = RawPhases<'a, u16>;
+
+/// A raw `f32` mosaic of any repeat, as [`U16Phases`].
+pub type F32Phases<'a> = RawPhases<'a, f32>;
+
+/// A raw mosaic of any repeat of samples of type `T` ([`U16Phases`], [`F32Phases`]).
+pub struct RawPhases<'a, T: RawSample> {
+    data: &'a [T],
     width: usize,
     height: usize,
     stride: usize,
@@ -196,7 +229,7 @@ pub struct U16Phases<'a> {
     white: Vec<f32>,
 }
 
-impl<'a> U16Phases<'a> {
+impl<'a, T: RawSample> RawPhases<'a, T> {
     /// Wraps a mosaic whose rows are `stride` values apart. `plane_of` is the plane of each phase
     /// of a `rows` by `cols` repeat, row by row; `black` is the black level of each phase of a
     /// `black_rows` by `black_cols` repeat; `white` is the white level of each plane.
@@ -207,7 +240,7 @@ impl<'a> U16Phases<'a> {
     /// phase names a plane without a white level, or a black and white pair has no range.
     #[allow(clippy::too_many_arguments)]
     pub fn with_stride(
-        data: &'a [u16],
+        data: &'a [T],
         width: usize,
         height: usize,
         stride: usize,
@@ -263,7 +296,7 @@ impl<'a> U16Phases<'a> {
     }
 
     fn value(&self, x: usize, y: usize) -> f32 {
-        let raw = f32::from(self.data[y * self.stride + x]);
+        let raw = self.data[y * self.stride + x].to_f32();
         let black = self.black[(y % self.black_rows) * self.black_cols + x % self.black_cols];
         let white = self.white[self.plane_at(x, y)];
         ((raw - black) * (1.0 / (white - black))).max(NEGATIVE_CLAMP)
@@ -298,7 +331,7 @@ impl<'a> U16Phases<'a> {
     }
 }
 
-impl PlaneSource for U16Phases<'_> {
+impl<T: RawSample> PlaneSource for RawPhases<'_, T> {
     fn width(&self) -> usize {
         self.width
     }

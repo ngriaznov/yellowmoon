@@ -177,6 +177,11 @@ pub enum KernelId {
     Prep,
     /// The R1 clip bits of a rectangle (one bit per photosite) from the words and the steps.
     PrepMask,
+    /// [`KernelId::Prep`] for a DNG with floating-point or wide-integer samples: the resident words
+    /// are `f32` values in file units, in up to four slabs (`docs/38` section 32).
+    PrepF32,
+    /// [`KernelId::PrepMask`] for `f32` words.
+    PrepMaskF32,
     /// R5 highlight reconstruction, the superpixel planes of a rectangle.
     HighlightsSuper,
     /// R5 highlight reconstruction, applying the chroma offsets.
@@ -229,6 +234,8 @@ pub enum KernelId {
     LensReshapeFinal,
     /// The half-resolution noise sigma plane, from the resident raw words.
     Sigma,
+    /// [`KernelId::Sigma`] for `f32` words.
+    SigmaF32,
     /// The k x k mosaic binning of the fit view, with the vignetting gain at the binned pixels.
     Bin,
     /// The sigma of the binned image, from the half-resolution sigma plane.
@@ -319,7 +326,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 115] = [
+    pub const ALL: [KernelId; 118] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -437,6 +444,10 @@ impl KernelId {
         // A DNG's opcodes (`kernels::opcode`), standalone until the raw chain takes them.
         KernelId::Warp,
         KernelId::OpcodeStage,
+        // The raw front of a DNG with floating-point or wide-integer samples.
+        KernelId::PrepF32,
+        KernelId::PrepMaskF32,
+        KernelId::SigmaF32,
         // The export tail.
         KernelId::Resize,
         // No render uses these.
@@ -503,6 +514,9 @@ impl KernelId {
             KernelId::Face => "face",
             KernelId::Prep => "prep",
             KernelId::PrepMask => "prep_mask",
+            KernelId::PrepF32 => "prep_f32",
+            KernelId::PrepMaskF32 => "prep_mask_f32",
+            KernelId::SigmaF32 => "sigma_f32",
             KernelId::HighlightsSuper => "highlights_super",
             KernelId::Highlights => "highlights",
             KernelId::MosaicCa => "mosaic_ca",
@@ -774,7 +788,9 @@ impl KernelId {
             | KernelId::RlBlurColsRatio
             | KernelId::RlBlurColsUpdate
             | KernelId::RlOutput => super::richardson_lucy::body(self),
-            KernelId::Prep | KernelId::PrepMask => super::prep::body(self),
+            KernelId::Prep | KernelId::PrepMask | KernelId::PrepF32 | KernelId::PrepMaskF32 => {
+                super::prep::body(self)
+            }
             KernelId::HighlightsSuper
             | KernelId::Highlights
             | KernelId::Reduce
@@ -802,7 +818,7 @@ impl KernelId {
             | KernelId::LensReshapeTakeOut
             | KernelId::LensReshapeVGather
             | KernelId::LensReshapeFinal => super::lens_reshape::body(self),
-            KernelId::Sigma => super::sigma::body(),
+            KernelId::Sigma | KernelId::SigmaF32 => super::sigma::body(self),
             KernelId::Bin | KernelId::BinSigma => super::bin::body(self),
             KernelId::Resize => super::resize::body(),
             KernelId::Copy => super::copy::body(),

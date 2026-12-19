@@ -47,14 +47,19 @@ fn main() {
             failed += 1;
             continue;
         };
+        let Some(ours_data) = ours.data.as_u16() else {
+            println!("{name}: floating-point or wide samples (not compared here)");
+            failed += 1;
+            continue;
+        };
         let info = &ours.info;
         let spp = usize::from(info.samples_per_pixel);
         let mut line = format!("{name}: ");
         if (theirs.width, theirs.height, theirs.cpp)
             == (info.width as usize, info.height as usize, spp)
-            && data.len() == ours.data.len()
+            && data.len() == ours_data.len()
         {
-            let different = data.iter().zip(&ours.data).filter(|(a, b)| a != b).count();
+            let different = data.iter().zip(ours_data).filter(|(a, b)| a != b).count();
             line += &format!("compared {} differences {different}", data.len());
             if different > 0 {
                 // rawler dithers the output of a LinearizationTable (it adds noise of up to one
@@ -72,12 +77,12 @@ fn main() {
                 // overflow, not a difference in reading.
                 let wrapped = data
                     .iter()
-                    .zip(&ours.data)
+                    .zip(ours_data)
                     .filter(|(a, b)| **b == u16::MAX && u32::from(**a) <= widest.unwrap_or(0))
                     .count();
                 let off = data
                     .iter()
-                    .zip(&ours.data)
+                    .zip(ours_data)
                     .filter(|(a, b)| !(**b == u16::MAX && u32::from(**a) <= widest.unwrap_or(0)))
                     .map(|(a, b)| u32::from(a.abs_diff(*b)))
                     .max()

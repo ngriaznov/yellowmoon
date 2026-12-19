@@ -196,7 +196,7 @@ fn by_hand_with(
     r5b: bool,
 ) -> RgbImage {
     let (mut m, _) = normalize::normalize(
-        frame.data(),
+        frame.data().as_u16().expect("16-bit"),
         frame.width,
         frame.height,
         frame.cfa,

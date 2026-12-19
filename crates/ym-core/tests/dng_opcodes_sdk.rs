@@ -127,7 +127,7 @@ fn max_diff(planar: &[f32], interleaved: &[u16], mask: impl Fn(usize, usize) -> 
 fn source_of(bytes: &[u8]) -> (OpcodeSource, Vec<u16>) {
     let image = dng::decode_bytes(bytes).expect("the file decodes");
     let source = OpcodeSource::from_lists(&image.info.opcodes, (W, H), (0, 0), true, true);
-    (source, image.data)
+    (source, image.data.as_u16().expect("16-bit samples").to_vec())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -587,6 +587,7 @@ fn list_1_operations_match_the_sdk_sample_for_sample() {
         let (spp, sdk) = sdk_stage(&binary, &bytes, 2, "list1");
         assert_eq!(spp, 1);
         let ours = dng::decode_bytes(&bytes).expect("decodes").data;
+        let ours = ours.as_u16().expect("16-bit samples");
         let differing = ours.iter().zip(&sdk).filter(|(a, b)| a != b).count();
         println!("  {name:<28} {differing}");
         assert_eq!(differing, 0, "{name}");

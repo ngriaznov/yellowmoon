@@ -2884,8 +2884,8 @@ impl<'a> Job<'a> {
         diffraction_params(
             &raw.meta,
             self.src.sensor.as_ref(),
-            raw.data.width,
-            raw.data.height,
+            raw.data.width(),
+            raw.data.height(),
             raw.is_reduced(),
         )
     }

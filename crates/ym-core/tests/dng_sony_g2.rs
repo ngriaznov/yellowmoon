@@ -102,18 +102,18 @@ fn is_arw6(id: &str) -> bool {
 /// ARW with the DNG's crop and layout. The converter writes the area the camera shows
 /// (`DefaultCrop`) and drops the margins beyond it; everything else about the input is the ARW's.
 fn in_frame_of(arw: &RawImage, dng: &RawImage) -> RawImage {
-    let (w, h) = (dng.data.width, dng.data.height);
+    let (w, h) = (dng.data.width(), dng.data.height());
     assert!(
-        arw.data.width >= w && arw.data.height >= h,
+        arw.data.width() >= w && arw.data.height() >= h,
         "the ARW readout is smaller than the DNG's image"
     );
     let mut data = Vec::with_capacity(w * h);
     for y in 0..h {
-        let row = y * arw.data.width;
-        data.extend_from_slice(&arw.data.data[row..row + w]);
+        let row = y * arw.data.width();
+        data.extend_from_slice(&arw.data.u16_plane().data[row..row + w]);
     }
     let mut out = arw.clone();
-    out.data = Plane::from_vec(w, h, data).expect("a plane");
+    out.data = Plane::from_vec(w, h, data).expect("a plane").into();
     out.layout = dng.layout.clone();
     out.meta.width = dng.meta.width;
     out.meta.height = dng.meta.height;
@@ -125,9 +125,9 @@ fn in_frame_of(arw: &RawImage, dng: &RawImage) -> RawImage {
 /// Whether two decodes hand the pipeline the same input: the samples, the levels, the white
 /// balance, the lens tables, the layout and the identity.
 fn same_input(a: &RawImage, b: &RawImage) -> bool {
-    a.data.width == b.data.width
-        && a.data.height == b.data.height
-        && a.data.data == b.data.data
+    a.data.width() == b.data.width()
+        && a.data.height() == b.data.height()
+        && a.data.u16_plane().data == b.data.u16_plane().data
         && a.black == b.black
         && a.white == b.white
         && a.wb_as_shot == b.wb_as_shot
@@ -150,7 +150,7 @@ fn crop_rect(raw: &RawImage) -> (usize, usize, usize, usize) {
             c.width as usize,
             c.height as usize,
         ),
-        _ => (0, 0, raw.data.width, raw.data.height),
+        _ => (0, 0, raw.data.width(), raw.data.height()),
     }
 }
 
@@ -172,8 +172,8 @@ fn compare_samples(arw: &RawImage, dng: &RawImage) -> SampleReport {
     };
     for y in cy..cy + ch {
         for x in cx..cx + cw {
-            let a = i32::from(arw.data.data[y * arw.data.width + x]);
-            let d = i32::from(dng.data.data[y * dng.data.width + x]);
+            let a = i32::from(arw.data.u16_plane().data[y * arw.data.width() + x]);
+            let d = i32::from(dng.data.u16_plane().data[y * dng.data.width() + x]);
             if a != d {
                 report.clamped_overrange += u64::from(a > 16383 && d == 16383);
             }

@@ -656,7 +656,22 @@ fn decode_chunk(
         }
         // A 32-bit integer rounds to the nearest f32; up to 24 bits the conversion is exact.
         Samples::Wide(data) => ChunkPixels::F32(data.into_iter().map(|v| v as f32).collect()),
-        Samples::Float(data) => ChunkPixels::F32(data),
+        Samples::Float(mut data) => {
+            // A float file can hold NaN and infinities (dead pixels, overflow). One of them would
+            // poison every sum downstream, so they are replaced where they are read: NaN and minus
+            // infinity by the lowest black level, plus infinity by the highest white level
+            // (`docs/38` section 32). Finite values are untouched.
+            let low = info.levels.black.iter().copied().fold(f32::INFINITY, f32::min);
+            let high = info.levels.white.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let low = if low.is_finite() { low } else { 0.0 };
+            let high = if high.is_finite() { high } else { 1.0 };
+            for v in &mut data {
+                if !v.is_finite() {
+                    *v = if *v == f32::INFINITY { high } else { low };
+                }
+            }
+            ChunkPixels::F32(data)
+        }
     })
 }
 

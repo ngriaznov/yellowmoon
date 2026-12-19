@@ -12,7 +12,7 @@
 use bytemuck::{Pod, Zeroable};
 use ym_noise::sigma_map::{BOX_RADIUS, SigmaParams};
 
-use super::prep::{DeviceRaw, FrameU};
+use super::prep::{DeviceRaw, FrameU, RawFormat, front_raw};
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::normalize::{Levels, NEGATIVE_FLOOR};
@@ -97,15 +97,25 @@ pub fn encode_sigma_plane(
     };
     let bindings = raw.bindings();
     let ub = passes.uniform("sigma uniform", &u)?;
+    let is_f32 = raw.format() == RawFormat::F32;
+    let mut sigma_bindings = vec![
+        (0, ub.binding()),
+        (1, bindings[0].clone()),
+        (2, bindings[1].clone()),
+        (5, out.buf.binding()),
+    ];
+    if is_f32 {
+        sigma_bindings.push((3, bindings[2].clone()));
+        sigma_bindings.push((4, bindings[3].clone()));
+    }
     passes.dispatch(
-        KernelId::Sigma,
+        if is_f32 {
+            KernelId::SigmaF32
+        } else {
+            KernelId::Sigma
+        },
         "sigma plane",
-        &[
-            (0, ub.binding()),
-            (1, bindings[0].clone()),
-            (2, bindings[1].clone()),
-            (5, out.buf.binding()),
-        ],
+        &sigma_bindings,
         ((hw as u32).div_ceil(GROUP), (hh as u32).div_ceil(GROUP), 1),
     )?;
     Ok(out)
@@ -137,10 +147,10 @@ pub fn gains_by_position(cfa: Cfa, g0: [f32; 3]) -> [f32; 4] {
 }
 
 /// The WGSL of the sigma kernel.
-pub(super) fn body() -> String {
+pub(super) fn body(id: KernelId) -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
-    s.push_str(include_str!("../shaders/front_raw.wgsl"));
+    s.push_str(front_raw(id == KernelId::SigmaF32));
     s.push_str(include_str!("../shaders/sigma.wgsl"));
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\

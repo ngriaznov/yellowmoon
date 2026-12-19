@@ -78,7 +78,7 @@ fn analyse(path: &Path, store: Option<&PriorStore>, with_points: bool) -> Result
             "camera-processed YCbCr file (Lossless M or S): no mosaic to estimate from".into(),
         );
     };
-    let full = (raw.data.width, raw.data.height);
+    let full = (raw.data.width(), raw.data.height());
     let (x0, y0, w, h) = match active_area {
         Some(r) => (
             r.x as usize,
@@ -94,7 +94,7 @@ fn analyse(path: &Path, store: Option<&PriorStore>, with_points: bool) -> Result
         std::array::from_fn(|p| v[(((y0 + (p >> 1)) & 1) << 1) | ((x0 + (p & 1)) & 1)])
     };
     let (black, white) = (rotate(raw.black), rotate(raw.white));
-    let data = &raw.data.data[y0 * full.0 + x0..];
+    let data = &raw.data.as_u16().ok_or("16-bit samples only")?.data[y0 * full.0 + x0..];
     let mosaic =
         U16Mosaic::with_stride(data, w, h, full.0, black, white).map_err(|e| e.to_string())?;
     let scale: [f32; 4] = std::array::from_fn(|p| 1.0 / (white[p] - black[p]));

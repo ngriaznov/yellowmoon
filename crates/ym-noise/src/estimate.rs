@@ -36,7 +36,9 @@ pub use measure::BinInfo;
 pub use pool::{BatchPool, PoolKey};
 pub use refine::refine;
 pub use rownoise::RowNoiseInfo;
-pub use source::{F32Plane, PlaneSource, U16Mosaic, U16Phases};
+pub use source::{
+    F32Mosaic, F32Phases, F32Plane, PlaneSource, RawMosaic, RawPhases, RawSample, U16Mosaic, U16Phases,
+};
 
 use bins::{BinLayout, NUM_BINS};
 use fit::{FitPoint, fit_map};

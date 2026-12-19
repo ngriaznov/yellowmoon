@@ -31,6 +31,7 @@ use bytemuck::{Pod, Zeroable};
 
 use super::shader::KernelId;
 use super::util::GROUP;
+use crate::cpu::chain::RawData;
 use crate::cpu::normalize::{CLIP_FRACTION, Levels, NEGATIVE_FLOOR, QSTEP_MARGIN};
 use crate::cpu::tiling::Rect;
 use crate::cpu::vignette::{MIN_ATTENUATION, VignetteProfile};
@@ -43,6 +44,34 @@ use crate::tiles::DESIGN_BINDING_BYTES;
 
 /// The most samples one slab of raw words (or of steps) holds: a design binding of `u16`.
 pub const MAX_SLAB_SAMPLES: usize = (DESIGN_BINDING_BYTES / 2) as usize;
+
+/// The most `f32` samples one slab of a floating-point photo holds: a design binding of `f32`.
+pub const MAX_SLAB_SAMPLES_F32: usize = (DESIGN_BINDING_BYTES / 4) as usize;
+
+/// The most slabs a floating-point photo has: the four raw bindings of the shaders (a photo with no
+/// step plane has no use for the two step bindings). Four slabs of [`MAX_SLAB_SAMPLES_F32`] hold as
+/// many samples as two slabs of [`MAX_SLAB_SAMPLES`], so every readout the 16-bit path takes fits.
+pub const MAX_F32_SLABS: usize = 4;
+
+/// How the samples of a photo are stored on the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawFormat {
+    /// 16-bit codes, two to a word, in at most two slabs cut at a row (`front_raw.wgsl`).
+    U16,
+    /// `f32` values in file units, in at most four slabs cut by sample index
+    /// (`front_raw_f32.wgsl`; `docs/38` section 32).
+    F32,
+}
+
+/// The WGSL of the raw words' access functions for `format`. The 16-bit text is the file it always
+/// was (a test pins its hash).
+pub(super) fn front_raw(f32_samples: bool) -> &'static str {
+    if f32_samples {
+        include_str!("../shaders/front_raw_f32.wgsl")
+    } else {
+        include_str!("../shaders/front_raw.wgsl")
+    }
+}
 
 /// The most knots the vignetting table takes (the uniform holds 32).
 pub const MAX_VIGNETTE_KNOTS: usize = 32;
@@ -75,11 +104,16 @@ struct RawSlab {
     steps: Option<PooledBuffer>,
     first_row: usize,
     rows: usize,
+    /// Samples in the slab.
+    samples: usize,
 }
 
 /// The raw words of one photo on the device (see the module notes).
 pub struct DeviceRaw {
     slabs: Vec<RawSlab>,
+    format: RawFormat,
+    /// Samples a slab holds ([`RawFormat::F32`]: the last slab may hold fewer).
+    slab_samples: usize,
     width: usize,
     height: usize,
     cfa: Cfa,
@@ -93,6 +127,7 @@ impl std::fmt::Debug for DeviceRaw {
         f.debug_struct("DeviceRaw")
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("format", &self.format)
             .field("slabs", &self.slabs.len())
             .field("quant", &self.quant)
             .finish()
@@ -101,19 +136,22 @@ impl std::fmt::Debug for DeviceRaw {
 
 impl DeviceRaw {
     /// Uploads a `width x height` readout once. `qstep` is the cRAW step per photosite in raw units
-    /// (`f32` values that came from `f16`, as `FrameData` holds them).
+    /// (`f32` values that came from `f16`, as `FrameData` holds them). A readout of `f32` samples
+    /// (a DNG with floating-point or wide-integer samples) goes into up to four slabs and has no step
+    /// plane.
     ///
     /// # Errors
     ///
     /// [`GpuError::InvalidInput`] for an empty readout, data of the wrong length, a readout that does
-    /// not fit two slabs, or a step that is not an `f16` value; the pool's errors.
-    pub fn upload(
+    /// not fit the slabs, a step that is not an `f16` value, or a step plane with `f32` samples; the
+    /// pool's errors.
+    pub fn upload<'d>(
         ctx: &GpuContext,
         label: &str,
         width: usize,
         height: usize,
         cfa: Cfa,
-        data: &[u16],
+        data: impl Into<RawData<'d>>,
         qstep: Option<&[f32]>,
     ) -> Result<DeviceRaw, GpuError> {
         DeviceRaw::upload_in_slabs(
@@ -128,23 +166,38 @@ impl DeviceRaw {
         )
     }
 
-    /// [`upload`](Self::upload) with slabs of at most `max_slab_samples` samples (tests cut a small
-    /// frame in two this way).
+    /// [`upload`](Self::upload) with slabs of at most `max_slab_samples` 16-bit samples, which is
+    /// `max_slab_samples / 2` samples of `f32` (the same bytes; tests cut a small frame in two, or
+    /// in four, this way).
     ///
     /// # Errors
     ///
     /// As [`upload`](Self::upload).
     #[allow(clippy::too_many_arguments)]
-    pub fn upload_in_slabs(
+    pub fn upload_in_slabs<'d>(
         ctx: &GpuContext,
         label: &str,
         width: usize,
         height: usize,
         cfa: Cfa,
-        data: &[u16],
+        data: impl Into<RawData<'d>>,
         qstep: Option<&[f32]>,
         max_slab_samples: usize,
     ) -> Result<DeviceRaw, GpuError> {
+        let data = match data.into() {
+            RawData::U16(d) => d,
+            RawData::F32(d) => {
+                return DeviceRaw::upload_f32(
+                    ctx,
+                    label,
+                    (width, height),
+                    cfa,
+                    d,
+                    qstep,
+                    max_slab_samples / 2,
+                );
+            }
+        };
         if width == 0 || height == 0 || data.len() != width * height {
             return Err(GpuError::InvalidInput(format!(
                 "{label}: {} samples for a {width} x {height} readout",
@@ -248,17 +301,83 @@ impl DeviceRaw {
                 steps,
                 first_row: row,
                 rows,
+                samples: b - a,
             });
             row += rows;
         }
         Ok(DeviceRaw {
             slabs,
+            format: RawFormat::U16,
+            slab_samples: 0,
             width,
             height,
             cfa,
             quant,
             table,
         })
+    }
+
+    /// The upload of `f32` samples: up to [`MAX_F32_SLABS`] slabs of `per_slab` samples, cut by
+    /// sample index, with no step plane.
+    fn upload_f32(
+        ctx: &GpuContext,
+        label: &str,
+        (width, height): (usize, usize),
+        cfa: Cfa,
+        data: &[f32],
+        qstep: Option<&[f32]>,
+        per_slab: usize,
+    ) -> Result<DeviceRaw, GpuError> {
+        if width == 0 || height == 0 || data.len() != width * height {
+            return Err(GpuError::InvalidInput(format!(
+                "{label}: {} samples for a {width} x {height} readout",
+                data.len()
+            )));
+        }
+        if qstep.is_some() {
+            return Err(GpuError::InvalidInput(format!(
+                "{label}: a readout of f32 samples has no quantisation step plane"
+            )));
+        }
+        if per_slab == 0 || data.len() > MAX_F32_SLABS * per_slab {
+            return Err(GpuError::InvalidInput(format!(
+                "{label}: {width} x {height} samples need more than {MAX_F32_SLABS} slabs of {per_slab}"
+            )));
+        }
+        // The hook of the `upload@N` fault: a photo's words that find no room on the device.
+        ctx.inject_upload_fault(4 * data.len() as u64)?;
+        let mut slabs = Vec::new();
+        let mut first = 0usize;
+        for chunk in data.chunks(per_slab) {
+            let words = ctx
+                .pool()
+                .acquire(label, chunk.len() as u64 * 4, IMAGE_USAGE)?;
+            upload_bytes(ctx, &words, 0, bytemuck::cast_slice(chunk))?;
+            slabs.push(RawSlab {
+                words,
+                steps: None,
+                first_row: first / width,
+                rows: chunk.len().div_ceil(width),
+                samples: chunk.len(),
+            });
+            first += chunk.len();
+        }
+        Ok(DeviceRaw {
+            slabs,
+            format: RawFormat::F32,
+            slab_samples: per_slab,
+            width,
+            height,
+            cfa,
+            quant: QuantMode::None,
+            table: Vec::new(),
+        })
+    }
+
+    /// How the samples are stored.
+    #[must_use]
+    pub fn format(&self) -> RawFormat {
+        self.format
     }
 
     /// Width in photosites.
@@ -279,7 +398,7 @@ impl DeviceRaw {
         self.cfa
     }
 
-    /// How many slabs the words are in (1 or 2).
+    /// How many slabs the words are in (1 or 2 for 16-bit samples, 1 to 4 for `f32`).
     #[must_use]
     pub fn slab_count(&self) -> usize {
         self.slabs.len()
@@ -306,6 +425,11 @@ impl DeviceRaw {
     ///
     /// The errors of [`read_bytes`].
     pub fn read(&self, ctx: &GpuContext) -> Result<Vec<u16>, GpuError> {
+        if self.format != RawFormat::U16 {
+            return Err(GpuError::InvalidInput(
+                "the photo's samples are f32: use read_f32".into(),
+            ));
+        }
         let mut out = Vec::with_capacity(self.width * self.height);
         for s in &self.slabs {
             let n = s.rows * self.width;
@@ -319,13 +443,44 @@ impl DeviceRaw {
         Ok(out)
     }
 
-    /// The row where the second slab starts (the height for a photo in one slab).
+    /// Reads the `f32` samples back, for the tests.
+    ///
+    /// # Errors
+    ///
+    /// [`GpuError::InvalidInput`] for a photo of 16-bit samples; the errors of [`read_bytes`].
+    pub fn read_f32(&self, ctx: &GpuContext) -> Result<Vec<f32>, GpuError> {
+        if self.format != RawFormat::F32 {
+            return Err(GpuError::InvalidInput(
+                "the photo's samples are 16-bit: use read".into(),
+            ));
+        }
+        let mut out = Vec::with_capacity(self.width * self.height);
+        for s in &self.slabs {
+            let bytes = read_bytes(ctx, &s.words, 0, s.samples as u64 * 4)?;
+            out.extend(
+                bytes
+                    .chunks_exact(4)
+                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+            );
+        }
+        Ok(out)
+    }
+
+    /// The row where the second slab starts (the height for a photo in one slab); for `f32`
+    /// samples, the samples in a slab.
     fn split_row(&self) -> usize {
-        self.slabs.get(1).map_or(self.height, |s| s.first_row)
+        match self.format {
+            RawFormat::F32 => self.slab_samples,
+            RawFormat::U16 => self.slabs.get(1).map_or(self.height, |s| s.first_row),
+        }
     }
 
     /// The four bindings of the words and steps (`front_raw.wgsl` bindings 1 to 4).
     pub(crate) fn bindings(&self) -> [wgpu::BindingResource<'_>; 4] {
+        if self.format == RawFormat::F32 {
+            // The four slabs, in order; the slab that is not there is slab 0, which no index reaches.
+            return std::array::from_fn(|i| self.slabs.get(i).unwrap_or(&self.slabs[0]).words.binding());
+        }
         let first = &self.slabs[0];
         let second = self.slabs.get(1).unwrap_or(first);
         [
@@ -588,15 +743,27 @@ pub fn encode_prep(
     };
     let bindings = raw.bindings();
     let ub = passes.uniform("prep uniform", &u)?;
+    let is_f32 = raw.format == RawFormat::F32;
+    // A kernel binds the raw buffers it reads: the 16-bit one reads two slabs, the `f32` one four.
+    let (prep_id, mask_id) = if is_f32 {
+        (KernelId::PrepF32, KernelId::PrepMaskF32)
+    } else {
+        (KernelId::Prep, KernelId::PrepMask)
+    };
+    let mut prep_bindings = vec![
+        (0, ub.binding()),
+        (1, bindings[0].clone()),
+        (2, bindings[1].clone()),
+        (5, mosaic.buf.binding()),
+    ];
+    if is_f32 {
+        prep_bindings.push((3, bindings[2].clone()));
+        prep_bindings.push((4, bindings[3].clone()));
+    }
     passes.dispatch(
-        KernelId::Prep,
+        prep_id,
         "prep r1 r3 r4",
-        &[
-            (0, ub.binding()),
-            (1, bindings[0].clone()),
-            (2, bindings[1].clone()),
-            (5, mosaic.buf.binding()),
-        ],
+        &prep_bindings,
         (
             (rect.w as u32).div_ceil(GROUP),
             (rect.h as u32).div_ceil(GROUP),
@@ -610,7 +777,7 @@ pub fn encode_prep(
             IMAGE_USAGE,
         )?);
         passes.dispatch(
-            KernelId::PrepMask,
+            mask_id,
             "prep clip bits",
             &[
                 (0, ub.binding()),
@@ -689,11 +856,14 @@ pub(super) fn body(id: KernelId) -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/front_exact.wgsl"));
-    s.push_str(include_str!("../shaders/front_raw.wgsl"));
+    s.push_str(front_raw(matches!(
+        id,
+        KernelId::PrepF32 | KernelId::PrepMaskF32
+    )));
     s.push_str(include_str!("../shaders/front_vig.wgsl"));
     s.push_str(include_str!("../shaders/prep.wgsl"));
     let entry = match id {
-        KernelId::PrepMask => "prep_mask",
+        KernelId::PrepMask | KernelId::PrepMaskF32 => "prep_mask",
         _ => "prep_main",
     };
     s.push_str(&format!(

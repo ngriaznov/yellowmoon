@@ -460,6 +460,19 @@ fn floats_above_white_and_below_black_decode_exactly() {
 }
 
 #[test]
+fn non_finite_float_samples_are_replaced_where_they_are_read() {
+    // NaN and minus infinity become the lowest black level, plus infinity the highest white level.
+    let values = vec![0.25, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.5, 4.0];
+    let b = DngBuilder::cfa(6, 1, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .white_level(vec![1.0])
+        .samples(values);
+    let image = decode(&b);
+    let got = image.data.as_f32().expect("f32 samples");
+    assert_eq!(got, [0.25, 0.0, 1.0, 0.0, 0.5, 4.0]);
+}
+
+#[test]
 fn wide_integers_decode_to_f32() {
     // 24 bits are exact; 32 bits round to the nearest f32.
     let values = vec![0.0, 1.0, 16_777_215.0, 123_456.0];

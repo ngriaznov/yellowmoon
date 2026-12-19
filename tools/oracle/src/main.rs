@@ -129,6 +129,8 @@ fn dump(file: &Path, out: &Path, replicate: bool, keep_wb: bool) -> Result<()> {
     }
     let bytes: Vec<u8> = image
         .data
+        .as_u16()
+        .expect("16-bit samples")
         .data
         .iter()
         .flat_map(|v| v.to_le_bytes())

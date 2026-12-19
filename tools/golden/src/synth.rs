@@ -470,13 +470,13 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
             let payload = ms_payload(scene);
             let want = planes_rgb(&payload);
             ensure!(
-                stored.data.data.len() == want.len(),
+                stored.data.as_u16().expect("16-bit samples").data.len() == want.len(),
                 "decoded sample count differs"
             );
-            if let Some(i) = stored.data.data.iter().zip(&want).position(|(a, b)| a != b) {
+            if let Some(i) = stored.data.as_u16().expect("16-bit samples").data.iter().zip(&want).position(|(a, b)| a != b) {
                 bail!(
                     "Lossless M/S sample {i} decoded as {}, the planes say {}",
-                    stored.data.data[i],
+                    stored.data.as_u16().expect("16-bit samples").data[i],
                     want[i]
                 );
             }
@@ -496,10 +496,10 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
             )
             .map_err(|e| anyhow!("decode: {e}"))?;
             ensure!(
-                balanced_back.data.data.len() == expected.len(),
+                balanced_back.data.as_u16().expect("16-bit samples").data.len() == expected.len(),
                 "decoded sample count differs"
             );
-            let median = median_block_error(&balanced_back.data.data, &expected, wi, hi, 16);
+            let median = median_block_error(&balanced_back.data.as_u16().expect("16-bit samples").data, &expected, wi, hi, 16);
             ensure!(
                 median <= MS_BLOCK_MEDIAN_LIMIT_DN,
                 "Lossless M/S block-mean error {median:.1} DN exceeds {MS_BLOCK_MEDIAN_LIMIT_DN} DN"
@@ -508,13 +508,13 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                 verify: Verify::Reduced {
                     median_block_dn: median,
                 },
-                decoded_sha256: digest_samples(&stored.data.data),
+                decoded_sha256: digest_samples(&stored.data.as_u16().expect("16-bit samples").data),
             })
         }
         _ => {
             ensure!(!image.is_reduced(), "a mosaic variant decoded to RGB");
             ensure!(
-                image.data.data.len() == scene.mosaic.len(),
+                image.data.as_u16().expect("16-bit samples").data.len() == scene.mosaic.len(),
                 "decoded sample count differs"
             );
             ensure!(
@@ -533,7 +533,7 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                     .as_ref()
                     .ok_or_else(|| anyhow!("cRAW without a quantisation map"))?;
                 let mut worst = 0f64;
-                for (i, (decoded, truth)) in image.data.data.iter().zip(&scene.mosaic).enumerate() {
+                for (i, (decoded, truth)) in image.data.as_u16().expect("16-bit samples").data.iter().zip(&scene.mosaic).enumerate() {
                     let step = qstep.data[i].to_f32();
                     let err = 2.0 * (f32::from(*decoded) - f32::from(*truth)).abs();
                     ensure!(
@@ -546,11 +546,13 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                 }
                 Ok(Checked {
                     verify: Verify::WithinQstep { max_ratio: worst },
-                    decoded_sha256: digest_samples(&image.data.data),
+                    decoded_sha256: digest_samples(&image.data.as_u16().expect("16-bit samples").data),
                 })
             } else {
                 if let Some(i) = image
                     .data
+                    .as_u16()
+                    .expect("16-bit samples")
                     .data
                     .iter()
                     .zip(&scene.mosaic)
@@ -560,13 +562,13 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                         "{variant}: sample {i} (x {}, y {}) decoded as {}, the mosaic has {}",
                         i % m.width as usize,
                         i / m.width as usize,
-                        image.data.data[i],
+                        image.data.as_u16().expect("16-bit samples").data[i],
                         scene.mosaic[i]
                     );
                 }
                 Ok(Checked {
                     verify: Verify::Exact,
-                    decoded_sha256: digest_samples(&image.data.data),
+                    decoded_sha256: digest_samples(&image.data.as_u16().expect("16-bit samples").data),
                 })
             }
         }

@@ -57,7 +57,7 @@ use ym_looks::library::{Library, LookId};
 use ym_profiles::color_matrices::ColorMatrices;
 use ym_profiles::profile::Profile;
 use ym_profiles::registry::SensorGeometry;
-use ym_raw::decode::RawImage;
+use ym_raw::decode::{RawImage, Samples};
 
 use super::RenderError;
 use super::object::ObjectPlanes;
@@ -223,8 +223,8 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
         h ^= v;
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     };
-    mix(raw.data.width as u64);
-    mix(raw.data.height as u64);
+    mix(raw.data.width() as u64);
+    mix(raw.data.height() as u64);
     mix(u64::from(raw.is_reduced()));
     for v in raw.black.iter().chain(&raw.white) {
         mix(u64::from(v.to_bits()));
@@ -236,10 +236,22 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
     }
     mix(u64::from(raw.meta.iso.unwrap_or(0)));
     mix(u64::from(raw.meta.orientation));
-    let data = &raw.data.data;
-    let step = (data.len() / 4096).max(1);
-    for v in data.iter().step_by(step) {
-        mix(u64::from(*v));
+    match &raw.data {
+        // The 16-bit hash is the one every photo has always had.
+        Samples::U16(p) => {
+            let step = (p.data.len() / 4096).max(1);
+            for v in p.data.iter().step_by(step) {
+                mix(u64::from(*v));
+            }
+        }
+        // A float photo is tagged, so that it can never equal a 16-bit one, and hashes the bits.
+        Samples::F32(p) => {
+            mix(0xF32F_32F3_2F32_F32F);
+            let step = (p.data.len() / 4096).max(1);
+            for v in p.data.iter().step_by(step) {
+                mix(u64::from(v.to_bits()));
+            }
+        }
     }
     h
 }
