@@ -596,6 +596,8 @@ fn decode_chunk(
             let options = ljpeg::Options {
                 max_samples,
                 sony_420_quirk: false,
+                // DNG versions before 1.1.0.0 code the 16-bit difference with 16 more bits (`docs/38` section 21).
+                sixteen_extra_bits: info.dng_version < [1, 1, 0, 0],
             };
             let decoded = ljpeg::decode(&bytes, &options).map_err(|error| {
                 damaged(

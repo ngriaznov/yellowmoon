@@ -1,11 +1,13 @@
 //! The bound of G1 for a file with a `LinearizationTable` (`docs/38` sections 15 and 33).
 //!
 //! rawler adds noise to the output of the table (a dither), where LibRaw, the DNG specification and our reader do a
-//! plain lookup. So against rawler a sample is not asked to be equal. The gate as the owner worded it (2026-12-17) asks
-//! rawler's value to lie between the table's entry for our stored value and the next entry, both included
-//! ([`Standing::Above`]). Measured, rawler's window is centred on the entry and reaches below it as well
-//! ([`Standing::Below`]: between the entry before and ours), so about half of the samples of a table file fail the gate
-//! as worded; [`judge`] says which side each sample is on and the example reports both counts.
+//! plain lookup. So against rawler a sample is not asked to be equal. **The gate** (the owner, 2026-12-19:
+//! "Recommended option"): rawler's value lies between the table's entry before our stored value's entry and the entry
+//! after it, both included ([`Standing::Above`] and [`Standing::Below`]). The one-sided wording of 2026-12-17 (our
+//! entry to the next one) failed about half of the samples of a table file, because rawler's window is centred on the
+//! entry; [`judge`] tells the two sides apart so the example still prints that count for information. A dithered 65535
+//! that wrapped round to a small value ([`Standing::Wrapped`]) is rawler's 16-bit overflow, counted and reported apart.
+//! The tighter windows ([`midpoint_windows`], [`half_step_windows`]) are measurements, not gates.
 
 use std::collections::HashMap;
 

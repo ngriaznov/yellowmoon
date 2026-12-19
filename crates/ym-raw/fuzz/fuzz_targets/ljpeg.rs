@@ -12,6 +12,7 @@ fuzz_target!(|data: &[u8]| {
     let options = Options {
         max_samples: 1 << 20,
         sony_420_quirk: data.get(2).is_some_and(|b| b & 1 == 1),
+        sixteen_extra_bits: data.get(2).is_some_and(|b| b & 2 == 2),
     };
     let _ = parse_header(data);
     if let Ok(decoded) = decode(data, &options) {

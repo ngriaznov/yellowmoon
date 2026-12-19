@@ -10,12 +10,12 @@
 //! ours, and at the end one summary line per file (`G1-RAWLER`, tab separated).
 //!
 //! **The gate** (`docs/38` section 15, G1): 0 differences on a file without a `LinearizationTable`.
-//! rawler **dithers** the output of a table, so on a file with one the gate as the owner worded it
-//! (2026-12-17) is the table step: rawler's value must lie between the table's entry for our stored
-//! value and the next entry (inclusive). rawler's window is centred on the entry, so it reaches below
-//! it too; the run counts the samples on each side apart and says both numbers (`outside the gate as
-//! worded` and `outside both neighbours`). `--neighbours` takes the entry before and the entry after
-//! as the bound for the exit status (the gate as worded is the default). A dithered last entry (65535)
+//! rawler **dithers** the output of a table, so on a file with one the gate (the owner, 2026-12-19:
+//! "Recommended option") is: rawler's value lies between the table's entry before our stored value's
+//! entry and the entry after it (inclusive). rawler's window is centred on the entry, so about half of
+//! its samples are below ours; the run prints the old one-sided count (`outside the gate as worded`,
+//! our entry to the next) for information and the gate's count (`outside both neighbours`), and the
+//! tighter windows (midpoint, half-step) at tolerance 0, 1 and 2. A dithered last entry (65535)
 //! can wrap round to a small value in rawler's 16-bit arithmetic; those samples are counted apart and
 //! listed, because they are rawler's overflow and not a difference in reading.
 //!
@@ -209,14 +209,9 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
 }
 
 fn main() {
-    let mut neighbours = false;
     let mut files = Vec::new();
     for arg in std::env::args().skip(1) {
-        if arg == "--neighbours" {
-            neighbours = true;
-        } else {
-            files.push(PathBuf::from(arg));
-        }
+        files.push(PathBuf::from(arg));
     }
     let mut failed = 0;
     let mut summary = Vec::new();
@@ -253,7 +248,9 @@ fn main() {
                         ext[0], ext[1], ext[2]
                     );
                 }
-                let bound = if neighbours { outside_both } else { outside };
+                // The gate (docs/38 section 15, the owner 2026-12-19): rawler's value within the entry before to the entry
+                // after ours. `outside` (the old one-sided wording) is printed for information.
+                let bound = outside_both;
                 if bound > 0 {
                     failed += 1;
                 }
@@ -282,7 +279,7 @@ fn main() {
         summary.push(line);
     }
     println!(
-        "\nG1-RAWLER\tfile\tcompared\toutside the gate as worded\toutside both neighbours\tlinearization\twrapped (rawler's overflow)\toutside midpoint window at tolerance 0/1/2\tthe same, last neighbour extended"
+        "\nG1-RAWLER\tfile\tcompared\toutside our entry to the next (information)\toutside the gate (entry before to entry after)\tlinearization\twrapped (rawler's overflow)\toutside midpoint window at tolerance 0/1/2\tthe same, last neighbour extended"
     );
     for line in &summary {
         println!("G1-RAWLER\t{line}");

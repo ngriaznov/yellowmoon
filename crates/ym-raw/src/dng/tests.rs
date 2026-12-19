@@ -363,6 +363,10 @@ struct Spec {
     predictor: u16,
     /// Store the bits of each byte in reverse and say `FillOrder` 2.
     fill_reversed: bool,
+    /// `DNGVersion` of the file.
+    dng_version: [u8; 4],
+    /// Write the lossless JPEG category 16 with 16 more bits, as the writers of DNG versions before 1.1.0.0 did.
+    ssss16_extra_bits: bool,
     /// Bits of the generated image values when they are not `bits` (floating point and wide
     /// integers store a value derived from a small index).
     image_bits: Option<u16>,
@@ -395,6 +399,8 @@ impl Spec {
             kind: Kind::Uint,
             predictor: 1,
             fill_reversed: false,
+            dng_version: [1, 4, 0, 0],
+            ssss16_extra_bits: false,
             image_bits: None,
         }
     }
@@ -724,7 +730,7 @@ impl Spec {
             height: fh,
             sampling: vec![(1, 1); n],
         };
-        ljpeg_enc::encode(planes, &params)
+        ljpeg_enc::encode_with(planes, &params, self.ssss16_extra_bits)
     }
 
     fn build(&self) -> Vec<u8> {
@@ -808,7 +814,7 @@ impl Spec {
         let mut root = vec![
             fmt.ascii(tags::MAKE, &self.make),
             fmt.ascii(tags::MODEL, &self.model),
-            fmt.bytes(tags::DNG_VERSION, &[1, 4, 0, 0]),
+            fmt.bytes(tags::DNG_VERSION, &self.dng_version),
             fmt.bytes(tags::DNG_BACKWARD_VERSION, &[1, 1, 0, 0]),
         ];
         if let Some(n) = self.matrix_planes {
@@ -1026,6 +1032,56 @@ fn a_frame_whose_sample_count_differs_from_the_chunks_is_damaged() {
         damaged_of(decode_bytes(&spec.build()));
         spec.codec = Codec::LjpegFrame(2, 64, extra);
         damaged_of(decode_bytes(&spec.build()));
+    }
+}
+
+#[test]
+fn a_difference_of_category_16_follows_the_dng_version() {
+    // A 16-bit mosaic that jumps by exactly 32768 between neighbours, so that most differences are category 16.
+    for (version, extra) in [
+        ([1u8, 0, 0, 0], true),
+        ([1, 0, 9, 9], true),
+        ([1, 1, 0, 0], false),
+        ([1, 4, 0, 0], false),
+    ] {
+        for components in [1usize, 2] {
+            // Each component alternates between 100 and 32868, so its differences are all category 16.
+            let samples: Vec<u16> = (0..16 * 8)
+                .map(|i| {
+                    if (i / components) % 2 == 0 {
+                        100
+                    } else {
+                        32_868
+                    }
+                })
+                .collect();
+            for tile in [None, Some((8u32, 4u32))] {
+                let mut spec = Spec::bayer(FORMATS[1], 16, 8, 16);
+                spec.compression = 7;
+                spec.codec = Codec::Ljpeg(components);
+                spec.rows_per_strip = 4;
+                spec.tile = tile;
+                spec.samples = Some(samples.clone());
+                spec.dng_version = version;
+                // The stream written the way the version's writers wrote it reads back exactly.
+                spec.ssss16_extra_bits = extra;
+                assert_eq!(
+                    decode_bytes(&spec.build()).unwrap().data,
+                    spec.expected(),
+                    "version {version:?}, {components} components, {tile:?}"
+                );
+                // The other convention is never applied to the version: the same samples written the other way
+                // do not read back as they were (a wrong sample or a refusal), and never as the right ones.
+                spec.ssss16_extra_bits = !extra;
+                if let Ok(image) = decode_bytes(&spec.build()) {
+                    assert_ne!(
+                        image.data,
+                        spec.expected(),
+                        "version {version:?}, {components} components, {tile:?}: read both"
+                    );
+                }
+            }
+        }
     }
 }
 

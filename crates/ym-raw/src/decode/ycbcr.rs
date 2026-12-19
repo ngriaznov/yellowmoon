@@ -138,6 +138,7 @@ pub fn decode_tile(
     let options = LjpegOptions {
         max_samples: tile_width * tile_length * 3 + 64,
         sony_420_quirk: true,
+        sixteen_extra_bits: false,
     };
     let bad = |what: &str| RawError::corrupt(format!("Lossless M/S tile: {what}"));
     // Check the declared geometry before anything is allocated.
