@@ -8,6 +8,12 @@
       "height": 2268,
       "pipeline_version": "0.20.0"
     },
+    "dng-public/hdrmerge-fp32-deflate": {
+      "pixels_sha256": "98c46187120faec45988217590e65a14e291ab8471bfe9205fa12110f7dfc6ca",
+      "width": 5796,
+      "height": 3870,
+      "pipeline_version": "0.20.0"
+    },
     "dng-public/iphone-12-pro": {
       "pixels_sha256": "7743020a0f08c2ff9214c18a2ca08b206a3304d8988fd38eafbe8dd348403810",
       "width": 3024,
@@ -436,6 +442,36 @@
     },
     "synthetic/dng-layout__cygm": {
       "pixels_sha256": "24fe42dd49ffe1f24420631a428ec05eac63cc2f3dcf9fcfc1c725ccfdd316fe",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__float16": {
+      "pixels_sha256": "65f3000bde43ad04ab1bc7ae36cc4a3220b59f30b1b6b38b606e629f5fe2358e",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__float24-deflate": {
+      "pixels_sha256": "daaa2ed5a00c17cee645fe9467ddadbc069369b1136bc3e49bab2ee7749e3a48",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__float32": {
+      "pixels_sha256": "a393c6ca32a5cc0e4d4d9b51904bd2f7aba8dd0369422df4559771120a217534",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__float32-deflate": {
+      "pixels_sha256": "a393c6ca32a5cc0e4d4d9b51904bd2f7aba8dd0369422df4559771120a217534",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__int24": {
+      "pixels_sha256": "06a93f4951b05df333f553406067998bd60b71b1acedb916c44554e8815c9508",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.20.0"
@@ -880,6 +916,20 @@
       "note": "DN-13a: nine public integer DNGs (RawDB, CC0), one per route and layout the synthetic files cannot stand for",
       "changed": 0,
       "added": 9,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.20.0",
+      "note": "DN-13b: float and wide-integer entries added",
+      "changed": 0,
+      "added": 5,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.20.0",
+      "note": "DN-13b: one HDRMerge float file added",
+      "changed": 0,
+      "added": 1,
       "max_delta_e_2000": 0.0
     }
   ]

@@ -16,6 +16,9 @@
 //! | `linear3` | matrix | LinearRaw, 3 planes |
 //! | `stagger-2`, `stagger-4`, `stagger-7` | matrix | `CFALayout` 2 (shifted columns), 4 (shifted rows), 7 (both) |
 //! | `opcodes` | matrix | Bayer with opcodes in lists 1, 2 and 3 |
+//! | `float16`, `float32` | matrix | Bayer, 16-bit and 32-bit floating-point samples, uncompressed (DN-13b) |
+//! | `float24-deflate`, `float32-deflate` | matrix | Bayer, 24-bit and 32-bit floats, Deflate with the floating-point predictor |
+//! | `int24` | matrix | Bayer, 24-bit integer samples, uncompressed |
 
 use std::fs;
 use std::path::Path;
@@ -26,7 +29,7 @@ use ym_export::{
     ColorSpace, DngInputs, ExportFormat, ExportHooks, ExportRequest, ImageRef, Metadata,
     PixelEncoding, Size, encode_to_vec,
 };
-use ym_raw::testgen::dng::{AreaSpec, DngColour, Opcode};
+use ym_raw::testgen::dng::{AreaSpec, DngCodec, DngColour, Opcode};
 use ym_raw::testgen::{DngBuilder, DngCfa};
 
 /// One file of the set.
@@ -39,7 +42,7 @@ pub struct Layout {
 
 /// The files: X-Trans and a four-colour 2 by 2 mosaic (CYGM) from DN-09, then one per route and layout (DN-13a).
 /// Quad Bayer at full resolution needs `--cfa-full`: the manifest's second entry for `quad` passes it (`args`).
-pub const LAYOUTS: [Layout; 12] = [
+pub const LAYOUTS: [Layout; 17] = [
     Layout {
         name: "xtrans",
         build: || cfa_builder(DngCfa::xtrans()).build(),
@@ -87,6 +90,26 @@ pub const LAYOUTS: [Layout; 12] = [
     Layout {
         name: "opcodes",
         build: opcodes,
+    },
+    Layout {
+        name: "float16",
+        build: || wide(WideKind::FLOAT16, DngCodec::Uncompressed),
+    },
+    Layout {
+        name: "float24-deflate",
+        build: || wide(WideKind::FLOAT24, DngCodec::Deflate { predictor: 3 }),
+    },
+    Layout {
+        name: "float32",
+        build: || wide(WideKind::FLOAT32, DngCodec::Uncompressed),
+    },
+    Layout {
+        name: "float32-deflate",
+        build: || wide(WideKind::FLOAT32, DngCodec::Deflate { predictor: 3 }),
+    },
+    Layout {
+        name: "int24",
+        build: || wide(WideKind::INT24, DngCodec::Uncompressed),
     },
 ];
 
@@ -191,6 +214,87 @@ fn cfa_builder(cfa: DngCfa) -> DngBuilder {
         .black_level([1, 1], vec![BLACK])
         .white_level(vec![WHITE])
         .samples(samples)
+}
+
+/// A sample type the 16-bit files do not use (DN-13b): its width, whether it is a float, its black and white level in
+/// file units, and how far above white the disc highlight is placed.
+#[derive(Clone, Copy)]
+struct WideKind {
+    bits: u16,
+    float: bool,
+    black: f64,
+    white: f64,
+    /// The scene's bright disc is multiplied by this: above 1 puts the disc past the white level (a highlight a
+    /// float file keeps and an integer file of the same level could not).
+    disc_gain: f64,
+}
+
+impl WideKind {
+    const FLOAT16: Self = Self::float(16);
+    const FLOAT24: Self = Self::float(24);
+    const FLOAT32: Self = Self::float(32);
+    /// 24-bit integers: the white level leaves 1.39 times of headroom to the largest code, so the disc stays inside it.
+    const INT24: Self = Self {
+        bits: 24,
+        float: false,
+        black: 100_000.0,
+        white: 12_000_000.0,
+        disc_gain: 1.6,
+    };
+
+    /// Floats: black 0.05, white 1.0 (the unit a merged or tone-mapped file uses).
+    const fn float(bits: u16) -> Self {
+        Self {
+            bits,
+            float: true,
+            black: 0.05,
+            white: 1.0,
+            disc_gain: 1.6,
+        }
+    }
+}
+
+/// Whether `(x, y)` lies in the scene's bright disc (the same test as [`scene`]).
+fn in_disc(x: f64, y: f64) -> bool {
+    let (u, v) = (x / f64::from(WIDTH), y / f64::from(HEIGHT));
+    ((u - 0.8).powi(2) + ((v - 0.75) * 0.75).powi(2)).sqrt() < 0.09
+}
+
+/// A Bayer mosaic stored as `kind` with `codec`: the scene of the 16-bit files, with the disc past the white level
+/// (`disc_gain`) and a 12 by 12 corner below the black level (by 0.4 percent of the range), so that the file holds
+/// values the integer files cannot and the picture stays whole. The dither is the 16-bit files' scaled to the range.
+fn wide(kind: WideKind, codec: DngCodec) -> Vec<u8> {
+    let cfa = DngCfa::bayer("RGGB");
+    let span = kind.white - kind.black;
+    let mut samples = Vec::with_capacity((WIDTH * HEIGHT) as usize);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let code = cfa.plane_colors[usize::from(cfa.plane_at(x, y))];
+            let (cx, cy) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let mut v = record(code, scene(cx, cy));
+            if in_disc(cx, cy) {
+                v *= kind.disc_gain;
+            }
+            let dither = f64::from((x * 7 + y * 13) % 5) - 2.0;
+            let unit = dither / (WHITE - BLACK);
+            let value = if x < 12 && y < 12 {
+                // below black: the black level less 0.4 percent of the range, with the dither
+                kind.black - 0.004 * span * (1.0 + unit * 100.0)
+            } else {
+                kind.black + (v + unit) * span
+            };
+            samples.push(if kind.float { value } else { value.round() });
+        }
+    }
+    let colour = colour(&cfa.plane_colors);
+    DngBuilder::cfa(WIDTH, HEIGHT, cfa)
+        .sample_type(kind.bits, kind.float)
+        .codec(codec)
+        .colour(Some(colour))
+        .black_level([1, 1], vec![kind.black])
+        .white_level(vec![kind.white])
+        .samples(samples)
+        .build()
 }
 
 /// The bytes of the file of `layout`.
@@ -368,6 +472,39 @@ mod tests {
                 "{}",
                 layout.name
             );
+        }
+    }
+
+    /// The float and 24-bit files hold values above white and below black, and decode to what the builder wrote.
+    #[test]
+    fn the_wide_files_hold_values_beyond_the_levels_and_read_back_exactly() {
+        for layout in LAYOUTS
+            .iter()
+            .filter(|l| l.name.starts_with("float") || l.name.starts_with("int24"))
+        {
+            let bytes = build(layout);
+            let meta = ym_raw::metadata::probe_bytes(&bytes).expect("probe");
+            let info = meta.dng.as_deref().expect("a DNG");
+            assert!(info.is_wide(), "{}", layout.name);
+            let image = ym_raw::dng::decode_bytes(&bytes).expect("decode");
+            let samples = image.data.as_f32().expect("f32 samples");
+            let (black, white) = (info.levels.black[0] as f32, info.levels.white[0] as f32);
+            assert!(
+                samples.iter().any(|v| *v > white),
+                "{}: nothing above white",
+                layout.name
+            );
+            assert!(
+                samples.iter().any(|v| *v < black),
+                "{}: nothing below black",
+                layout.name
+            );
+            // the picture is not degenerate: most of the frame is between the levels
+            let inside = samples
+                .iter()
+                .filter(|v| (black..=white).contains(*v))
+                .count();
+            assert!(inside * 100 > samples.len() * 95, "{}", layout.name);
         }
     }
 

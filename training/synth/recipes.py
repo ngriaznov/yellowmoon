@@ -520,11 +520,17 @@ DNG_LAYOUTS = (
     ("stagger-4", "stagger-4", "Bayer RGGB, CFALayout 4", "matrix-route", ()),
     ("stagger-7", "stagger-7", "Bayer RGGB, CFALayout 7", "matrix-route", ()),
     ("opcodes", "opcodes", "Bayer RGGB, opcode lists 1 to 3", "matrix-route", ()),
+    # DN-13b: floating-point and wide-integer samples (file units, a disc past white, a corner below black)
+    ("float16", "float16", "Bayer RGGB, 16-bit float", "matrix-route-float", ()),
+    ("float24-deflate", "float24-deflate", "Bayer RGGB, 24-bit float, Deflate with the floating-point predictor", "matrix-route-float", ()),
+    ("float32", "float32", "Bayer RGGB, 32-bit float", "matrix-route-float", ()),
+    ("float32-deflate", "float32-deflate", "Bayer RGGB, 32-bit float, Deflate with the floating-point predictor", "matrix-route-float", ()),
+    ("int24", "int24", "Bayer RGGB, 24-bit integer", "matrix-route-float", ()),
 )
 
 # Real cameras' DNGs from testdata/dng (tools/fetch/dng-samples.sh), CC0 per file: the matrix route and the readers on real files. Tier and set
 # `dng-public`; an entry whose file is not on disk is skipped, so a machine without the download passes. Each row is (key, maker folder, file
-# name, what it covers). Float files are not here (DN-13b).
+# name, what it covers). One HDRMerge floating-point file stands for the float files (DN-13b); the generated float entries cover the rest.
 DNG_PUBLIC = (
     ("pixel-6-pro", "Google", "Pixel_6_pro.dng", "Bayer GBRG, lossless JPEG, gain maps and a warp"),
     ("leica-m8-8bit", "Leica", "Leica_M8_8bit_uncompressed_3x2.dng", "8 bit with a LinearizationTable"),
@@ -535,6 +541,7 @@ DNG_PUBLIC = (
     ("samsung-s24-jxl", "Samsung", "Samsung_Galaxy_S24_12_MB_T_16bit_jpegxl.dng", "LinearRaw 3 planes, lossless JPEG XL"),
     ("dji-mini-3-pro", "DJI", "DJI_Mini-3-Pro_small.dng", "Bayer, uncompressed, a lens opcode list 3"),
     ("leica-cl", "Leica", "Leica_CL_14bit_uncompressed_3x2.dng", "Bayer, uncompressed 14 bit, opcode lists 1 and 3"),
+    ("hdrmerge-fp32-deflate", "Canon", "hdrmerge-bayer-fp32-w-pred-deflate.dng", "Bayer, 32-bit float, Deflate with the floating-point predictor (HDRMerge)"),
 )
 
 

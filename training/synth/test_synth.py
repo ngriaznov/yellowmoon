@@ -811,10 +811,15 @@ class Recipes(unittest.TestCase):
         # Quad Bayer is one file read twice; only the full-resolution entry asks for every block
         quad = {e["id"]: e.get("args", []) for e in layout if e["file"].endswith("quad__synthetic-scene.dng")}
         self.assertEqual(quad, {"synthetic/dng-layout__quad-binned": [], "synthetic/dng-layout__quad-full": ["--cfa-full"]})
-        # a public entry points into testdata/dng/<maker>/ and never at a float file (DN-13b)
+        # a public entry points into testdata/dng/<maker>/; exactly one is a floating-point file (DN-13b), the HDRMerge one
         for e in public:
             self.assertTrue(e["file"].startswith("dng/"), e["file"])
-            self.assertNotIn("hdrmerge", e["file"])
+        self.assertEqual([e["id"] for e in public if "hdrmerge" in e["file"]], ["dng-public/hdrmerge-fp32-deflate"])
+        # the generated float entries: fp16, fp24 and fp32 (uncompressed and Deflate with the predictor) and a 24-bit integer
+        self.assertEqual(
+            sorted(e["id"].rsplit("__", 1)[1] for e in layout if e["variant"] == "matrix-route-float"),
+            ["float16", "float24-deflate", "float32", "float32-deflate", "int24"],
+        )
         # the default set is the 61 ARW files and nothing else
         self.assertTrue(all(e["tier"] == "synthetic" for e in rc.manifest(True)["entries"] if e["set"] == "default"))
 
