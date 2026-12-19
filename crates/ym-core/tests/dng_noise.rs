@@ -5,8 +5,11 @@
 //! test skips with a message when they are absent (`YM_REQUIRE_DNG_SAMPLES=1` makes that a failure).
 //! Files whose layout the reader does not build yet are skipped and named.
 //!
-//! The comparison (owner, 2026-12-18): the estimate seeded by the file's profile against the data-only
-//! estimate (`NoisePrior::none()`), for every file.
+//! The comparison (owner, 2026-12-18, question 51; narrowed 2026-12-19, question 54): the estimate
+//! seeded by the file's profile against the data-only estimate (`NoisePrior::none()`), for every file
+//! whose `NoiseProfile` seeds the estimate (`PriorSource::File`). A file without a profile is
+//! printed with how far its class prior sits from the data, marked "not gated: no profile", and
+//! the ones outside the spread are listed as a known limit.
 //!
 //! "Within the estimator's own spread": the estimator reports no standard error, so its spread is
 //! measured. The mosaic is cut into four quadrants, each is estimated on its own with the default
@@ -98,9 +101,11 @@ fn the_file_noise_profile_moves_the_estimate_less_than_the_estimators_own_spread
     }
     let store = priors();
     let mut compared = 0usize;
+    let mut gated = 0usize;
     let mut failures = Vec::new();
+    let mut no_profile_outside = Vec::new();
     println!(
-        "| file | profile seeds | class | ln-var change, file vs default (3 levels) | spread | file vs data only | default vs data only |"
+        "| file | profile seeds | class | ln-var change, file vs default (3 levels) | spread | file vs data only | default vs data only | gate |"
     );
     for file in &files {
         let name = file
@@ -148,22 +153,36 @@ fn the_file_noise_profile_moves_the_estimate_less_than_the_estimators_own_spread
         let gap = |a: &[f64; 3], b: &[f64; 3]| -> Vec<f64> {
             (0..3).map(|l| (a[l] - b[l]).abs()).collect()
         };
+        let has_profile = matches!(seeded.source, PriorSource::File(_));
         let (vs_default, vs_none, default_vs_none) = (gap(&f, &d), gap(&f, &n), gap(&d, &n));
         println!(
-            "| {name} | {} | {:?} | {vs_default:.3?} | {spread:.3?} | {vs_none:.3?} | {default_vs_none:.3?} |",
-            matches!(seeded.source, PriorSource::File(_)),
+            "| {name} | {has_profile} | {:?} | {vs_default:.3?} | {spread:.3?} | {vs_none:.3?} | {default_vs_none:.3?} | {} |",
             plain.source,
+            if has_profile {
+                "gated"
+            } else {
+                "not gated: no profile"
+            },
         );
         compared += 1;
         let within = |gaps: &[f64]| gaps.iter().zip(&spread).all(|(g, s)| g <= s);
-        // The owner's answer (STATUS question 51): the file-seeded estimate is held to the data-only
-        // estimate, for every file. The default prior's own offset stays in the table.
-        let ok = within(&vs_none);
-        if !ok {
-            failures.push(name);
+        if has_profile {
+            // The owner's answers (STATUS questions 51 and 54): the file-seeded estimate is held to
+            // the data-only estimate, for every file whose profile seeds it.
+            gated += 1;
+            if !within(&vs_none) {
+                failures.push(name);
+            }
+        } else if !within(&default_vs_none) {
+            no_profile_outside.push(name);
         }
     }
     assert!(compared > 0, "no public DNG with a mosaic opened");
+    assert!(gated > 0, "no public DNG with a NoiseProfile was compared");
+    println!("profile files gated: {gated} of {compared}");
+    println!(
+        "no-profile files whose class prior is outside the spread (known limit, not gated): {no_profile_outside:?}"
+    );
     assert!(
         failures.is_empty(),
         "outside the estimator's spread: {failures:?}"
