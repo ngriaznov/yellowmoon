@@ -168,23 +168,25 @@ mod tests {
 
     #[test]
     fn the_uniform_block_has_the_layout_of_its_rust_struct() {
-        let (fields, span) = uniform_layout(KernelId::Sigma, "pu");
-        let want = [
-            ("zero", offset_of!(SigmaU, zero)),
-            ("fr", offset_of!(SigmaU, fr)),
-            ("cells", offset_of!(SigmaU, cells)),
-            ("g0", offset_of!(SigmaU, g0)),
-            ("inv_g", offset_of!(SigmaU, inv_g)),
-            ("g_tot", offset_of!(SigmaU, g_tot)),
-            ("delta", offset_of!(SigmaU, delta)),
-            ("k", offset_of!(SigmaU, k)),
-            ("norm", offset_of!(SigmaU, norm)),
-        ];
-        assert_eq!(fields.len(), want.len());
-        for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
-            assert_eq!(name, want_name);
-            assert_eq!(*offset as usize, want_offset, "offset of {name}");
+        for id in [KernelId::Sigma, KernelId::SigmaF32] {
+            let (fields, span) = uniform_layout(id, "pu");
+            let want = [
+                ("zero", offset_of!(SigmaU, zero)),
+                ("fr", offset_of!(SigmaU, fr)),
+                ("cells", offset_of!(SigmaU, cells)),
+                ("g0", offset_of!(SigmaU, g0)),
+                ("inv_g", offset_of!(SigmaU, inv_g)),
+                ("g_tot", offset_of!(SigmaU, g_tot)),
+                ("delta", offset_of!(SigmaU, delta)),
+                ("k", offset_of!(SigmaU, k)),
+                ("norm", offset_of!(SigmaU, norm)),
+            ];
+            assert_eq!(fields.len(), want.len());
+            for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
+                assert_eq!(name, want_name);
+                assert_eq!(*offset as usize, want_offset, "offset of {name}");
+            }
+            assert_eq!(span as usize, size_of::<SigmaU>());
         }
-        assert_eq!(span as usize, size_of::<SigmaU>());
     }
 }

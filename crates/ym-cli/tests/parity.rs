@@ -517,6 +517,87 @@ fn every_format_is_byte_identical_through_the_app_path_and_the_binary_on_the_dev
     }
 }
 
+/// A floating-point DNG (`docs/38` section 32): 32-bit samples in file units, white level 1, with
+/// values above white in the left third. A small noisy scene, so the render is a real picture.
+fn float_dng(sb: &Sandbox, name: &str) -> PathBuf {
+    use ym_raw::testgen::{DngBuilder, DngCfa};
+    let (w, h) = (96u32, 72u32);
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut noise = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    let mut samples = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (f64::from(x) / f64::from(w), f64::from(y) / f64::from(h));
+            let c = [0.55, 0.8, 0.45][((x & 1) + (y & 1)) as usize];
+            let lum = c * (1.5 - 1.3 * fx) * (0.85 + 0.15 * (fy * 9.0).sin());
+            samples.push(lum * (1.0 + 0.004 * noise()) + 1e-4 * noise());
+        }
+    }
+    let bytes = DngBuilder::cfa(w, h, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .white_level(vec![1.0])
+        .samples(samples)
+        .build();
+    let path = sb.photos().join(name);
+    std::fs::create_dir_all(sb.photos()).expect("photos folder");
+    std::fs::write(&path, bytes).expect("write the float DNG");
+    path
+}
+
+/// A DNG with floating-point samples is the same file through the app path and the binary (JPEG, a
+/// 16-bit TIFF and a DNG; the CPU leg and the device leg).
+fn float_dng_leg(device: bool) {
+    let sb = Sandbox::new();
+    let dng = float_dng(&sb, "float.dng");
+    let app = if device {
+        let Some(app) = App::open_on_device(&[&dng]) else {
+            return;
+        };
+        app
+    } else {
+        App::open(&[&dng])
+    };
+    let env: &[(&str, &str)] = if device {
+        &[("YELLOWMOON_GPU", "on")]
+    } else {
+        &[]
+    };
+    for case in cases()
+        .into_iter()
+        .filter(|c| matches!(c.name, "jpeg" | "tiff-16-lzw" | "dng"))
+    {
+        let app_dir = sb.root().join("app").join(case.name);
+        let cli_dir = sb.root().join("cli").join(case.name);
+        let from_app = app.export(case.options.clone(), &app_dir);
+        let from_cli = if device {
+            cli_export_env(&sb, &[&dng], case.flags, &cli_dir, env)
+        } else {
+            cli_export(&sb, &[&dng], case.flags, &cli_dir)
+        };
+        assert_same_files(&from_app, &from_cli, &format!("float DNG, {}", case.name));
+        assert!(
+            bytes(&from_cli[0]).len() > 1000,
+            "{} is a picture",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn a_float_dng_is_byte_identical_through_the_app_path_and_the_binary() {
+    float_dng_leg(false);
+}
+
+#[test]
+fn a_float_dng_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    float_dng_leg(true);
+}
+
 /// The Apple Auto leg (`docs/19` section 7): the app's core with the test advisor and the binary with
 /// `YELLOWMOON_TEST_APPLE_AUTO=fake` ask the same question about the same picture, get the same
 /// answer and write the same bytes, for a finished picture, a 16-bit TIFF and a DNG, one photo and a

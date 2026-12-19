@@ -60,8 +60,8 @@ use ym_gpu::cpu::normalize::RawSample;
 use ym_gpu::cpu::sharpen::auto_sharpen;
 use ym_gpu::cpu::vignette::VignetteProfile;
 use ym_noise::estimate::{
-    BatchPool, EstimateInput, EstimatorConfig, NoiseEstimate, F32Mosaic, PlaneSource, PoolKey, U16Mosaic,
-    estimate as estimate_noise_model,
+    BatchPool, EstimateInput, EstimatorConfig, F32Mosaic, NoiseEstimate, PlaneSource, PoolKey,
+    U16Mosaic, estimate as estimate_noise_model,
 };
 use ym_noise::model::NoiseModel;
 use ym_noise::priors::{BodyClass, CameraContext, FileNoise, NoisePrior, PriorStore};
@@ -1070,6 +1070,18 @@ fn prior_only_model(prior: &NoisePrior, q_norm: f64) -> Option<NoiseModel> {
     Some(NoiseModel::new(a, prior.b_center().unwrap_or(0.0)).with_quantisation(q_norm))
 }
 
+/// The quantisation step in normalised units: `one_dn_norm`, one stored unit over the level range,
+/// for integer files. Float samples (and integers wider than 16 bits, which are held as `f32`) have no
+/// such step: it is at most 2^-24 of the range, the rounding of an `f32` (`docs/38` section 32). A
+/// float file with white level 1 would otherwise get a quantisation step of the whole range.
+fn norm_quantum(raw: &RawImage, one_dn_norm: f64) -> f64 {
+    if raw.data.is_float() {
+        one_dn_norm.min(f64::from(2.0f32.powi(-24)))
+    } else {
+        one_dn_norm
+    }
+}
+
 /// The per-photo noise estimate (`docs/06` Estimator), without pooling.
 fn estimate_noise(raw: &RawImage, priors: &PriorStore) -> Result<NoiseResult, AutoError> {
     let prior = priors.prior_for(&camera_context(&raw.meta, false));
@@ -1088,8 +1100,9 @@ pub fn estimate_noise_with_prior(
     // One DN in normalised units, as the estimator's `q_norm` (the widest level range).
     let widest = (0..4)
         .map(|p| raw.white[p] - raw.black[p])
-        .fold(1.0f32, f32::max);
-    let q_norm_default = 1.0 / f64::from(widest);
+        .fold(0.0f32, f32::max)
+        .max(f32::MIN_POSITIVE);
+    let q_norm_default = norm_quantum(raw, 1.0 / f64::from(widest));
     let fallback = |prior: &NoisePrior, q: f64| -> Result<NoiseResult, AutoError> {
         // With no ISO there is no prior; ask for the class prior of ISO 100 rather than leave the
         // photo without a noise model.
@@ -1154,7 +1167,10 @@ pub fn estimate_noise_with_prior(
         height: area.height,
         scale,
     });
-    let q_norm = f64::from(scale.iter().copied().fold(f32::MAX, f32::min));
+    let q_norm = norm_quantum(
+        raw,
+        f64::from(scale.iter().copied().fold(f32::MAX, f32::min)),
+    );
     let input = EstimateInput {
         mosaic: &*mosaic,
         qstep: qstep.as_ref().map(|q| q as &dyn PlaneSource),

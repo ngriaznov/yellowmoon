@@ -106,8 +106,15 @@ fn main() {
     let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
     let (fw, fh) = (frame.width, frame.height);
 
-    let (mut m, _) = normalize::normalize(frame.data().as_u16().expect("16-bit"), fw, fh, frame.cfa, &plan.levels, None)
-        .expect("normalize");
+    let (mut m, _) = normalize::normalize(
+        frame.data().as_u16().expect("16-bit"),
+        fw,
+        fh,
+        frame.cfa,
+        &plan.levels,
+        None,
+    )
+    .expect("normalize");
     gains::apply_gains(&mut m, g0);
     let img = demosaic::demosaic_whole_with(
         &m,

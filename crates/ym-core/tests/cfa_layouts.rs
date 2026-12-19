@@ -368,7 +368,10 @@ fn a_quad_bayer_file_is_binned_to_a_bayer_frame_on_the_existing_path() {
         .iter()
         .map(|(x, y)| u32::from(m.sample(*x, *y)))
         .sum();
-    assert_eq!(u32::from(frame.data().as_u16().expect("16-bit")[0]), (block + 2) / 4);
+    assert_eq!(
+        u32::from(frame.data().as_u16().expect("16-bit")[0]),
+        (block + 2) / 4
+    );
     assert_eq!(plan.levels.black, [256.0; 4]);
     assert_eq!(plan.levels.white, [3000.0, 3100.0, 3100.0, 3200.0]);
     // The stop does not apply to it.

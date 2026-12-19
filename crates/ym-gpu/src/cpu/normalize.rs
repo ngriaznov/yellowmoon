@@ -293,4 +293,102 @@ mod tests {
         assert!(normalize(&[0u16; 3], 2, 2, Cfa::RGGB, &lv, None).is_err());
         assert!(normalize(&[0u16; 4], 2, 2, Cfa::RGGB, &lv, Some(&[0.0])).is_err());
     }
+
+    /// Values from 2^-20 to 16 times white with black 0 and white 1 (`docs/38` section 32).
+    fn range_values() -> Vec<f32> {
+        let mut v: Vec<f32> = (-20..=4).map(|e| 2.0f32.powi(e)).collect();
+        v.extend([0.0, 0.994_999, 0.995, 1.0, 1.5, -0.01, -0.5, 3.0e-7, 0.7071]);
+        v
+    }
+
+    #[test]
+    fn a_float_sample_far_below_white_survives_and_one_far_above_passes() {
+        let lv = Levels::uniform(0.0, 1.0);
+        let raw = range_values();
+        let n = raw.len();
+        let (m, mask) = normalize(&raw, n, 1, Cfa::RGGB, &lv, None).unwrap();
+        for (i, v) in raw.iter().enumerate() {
+            // Black 0 and a span of 1: R1 is the identity above the floor, so the sample is kept to the bit.
+            let want = v.max(NEGATIVE_FLOOR);
+            assert_eq!(m.data[i], want, "sample {i} ({v})");
+        }
+        // 2^-18 is there, and 16 times white is not clamped.
+        assert_eq!(m.data[2], 2.0f32.powi(-18));
+        assert_eq!(m.data[24], 16.0);
+        // The clip rule is the 0.995 one, from below and above.
+        for (i, v) in raw.iter().enumerate() {
+            assert_eq!(mask.data[i] == 1, *v >= CLIP_FRACTION, "sample {i} ({v})");
+        }
+    }
+
+    #[test]
+    fn float_r1_is_the_f64_reference_rounded_to_f32() {
+        // Uneven fractional levels in file units: the f32 result stays within one unit of f32::EPSILON of the f64
+        // value (the span's reciprocal and the product each round once; the difference of a sample
+        // and its black is exact near black and rounds once elsewhere).
+        let lv = Levels {
+            black: [100.25, 102.5, 101.125, 99.75],
+            white: [16383.0, 16000.5, 16100.0, 15900.25],
+        };
+        let (w, h) = (37usize, 11usize);
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let raw: Vec<f32> = (0..w * h)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let u = (state >> 40) as f64 / (1u64 << 24) as f64;
+                // From 4 file units under black to 1.5 times white: the whole range, floored values included.
+                (u * 1.5 * 16383.0 - 4.0) as f32
+            })
+            .collect();
+        let (m, _) = normalize(&raw, w, h, Cfa::RGGB, &lv, None).unwrap();
+        let mut worst = 0.0f64;
+        for (i, v) in raw.iter().enumerate() {
+            let p = Cfa::position(i % w, i / w);
+            let want = ((f64::from(*v) - f64::from(lv.black[p]))
+                / (f64::from(lv.white[p]) - f64::from(lv.black[p])))
+            .max(f64::from(NEGATIVE_FLOOR));
+            let got = f64::from(m.data[i]);
+            let ulp = f64::from(f32::EPSILON) * want.abs().max(1e-30);
+            worst = worst.max((got - want).abs() / ulp);
+            assert!(
+                (got - want).abs() <= ulp + 1e-12 * (1.0 + want.abs())
+                    || want == f64::from(NEGATIVE_FLOOR),
+                "sample {i}: {got} against {want}"
+            );
+        }
+        eprintln!("float R1 against f64: worst {worst:.3} units of f32::EPSILON of the value");
+    }
+
+    #[test]
+    fn a_float_tile_equals_the_whole_frame() {
+        let lv = Levels {
+            black: [0.25, 0.0, 0.0, 0.125],
+            white: [1.0, 1.5, 1.25, 1.0],
+        };
+        let (w, h) = (13usize, 9usize);
+        let raw: Vec<f32> = (0..w * h)
+            .map(|i| (i as f32 * 0.37).sin() * 2.0 + 0.5 * 2.0f32.powi(-(i as i32 % 20)))
+            .collect();
+        let (whole, whole_mask) = normalize(&raw, w, h, Cfa::GBRG, &lv, None).unwrap();
+        let (x0, y0, tw, th) = (3usize, 2usize, 7usize, 5usize);
+        let tile: Vec<f32> = (y0..y0 + th)
+            .flat_map(|y| raw[y * w + x0..y * w + x0 + tw].to_vec())
+            .collect();
+        let place = Placement::whole(w, h).offset(x0, y0);
+        let (t, t_mask) =
+            normalize_tile(&tile, tw, th, place, Cfa::GBRG.shifted(x0, y0), &lv, None).unwrap();
+        for y in 0..th {
+            for x in 0..tw {
+                let a = t.data[y * tw + x];
+                let b = whole.data[(y + y0) * w + x + x0];
+                assert_eq!(a.to_bits(), b.to_bits(), "({x}, {y})");
+                assert_eq!(
+                    t_mask.data[y * tw + x],
+                    whole_mask.data[(y + y0) * w + x + x0]
+                );
+            }
+        }
+    }
 }

@@ -2431,7 +2431,7 @@ impl GpuRoute {
                 frame.width,
                 frame.height,
                 frame.cfa,
-                frame.data().as_u16().expect("16-bit"),
+                frame.data(),
                 frame.qstep.as_deref(),
             )
             .map(Arc::new)

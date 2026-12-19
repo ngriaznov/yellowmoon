@@ -127,7 +127,10 @@ fn max_diff(planar: &[f32], interleaved: &[u16], mask: impl Fn(usize, usize) -> 
 fn source_of(bytes: &[u8]) -> (OpcodeSource, Vec<u16>) {
     let image = dng::decode_bytes(bytes).expect("the file decodes");
     let source = OpcodeSource::from_lists(&image.info.opcodes, (W, H), (0, 0), true, true);
-    (source, image.data.as_u16().expect("16-bit samples").to_vec())
+    (
+        source,
+        image.data.as_u16().expect("16-bit samples").to_vec(),
+    )
 }
 
 // ---------------------------------------------------------------------------------------------

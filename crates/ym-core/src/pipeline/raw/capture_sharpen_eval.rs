@@ -385,7 +385,8 @@ fn capture_sharpen_real_files_ab() {
             raw.data.height(),
             false,
         );
-        let fallback_pitch = pixel_pitch(&raw.meta, None, raw.data.width(), raw.data.height(), false);
+        let fallback_pitch =
+            pixel_pitch(&raw.meta, None, raw.data.width(), raw.data.height(), false);
         let params = RawParams {
             g0: [g0[0] as f32, g0[1] as f32, g0[2] as f32],
             neural_demosaic: false,

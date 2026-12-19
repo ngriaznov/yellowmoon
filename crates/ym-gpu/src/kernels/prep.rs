@@ -479,7 +479,9 @@ impl DeviceRaw {
     pub(crate) fn bindings(&self) -> [wgpu::BindingResource<'_>; 4] {
         if self.format == RawFormat::F32 {
             // The four slabs, in order; the slab that is not there is slab 0, which no index reaches.
-            return std::array::from_fn(|i| self.slabs.get(i).unwrap_or(&self.slabs[0]).words.binding());
+            return std::array::from_fn(|i| {
+                self.slabs.get(i).unwrap_or(&self.slabs[0]).words.binding()
+            });
         }
         let first = &self.slabs[0];
         let second = self.slabs.get(1).unwrap_or(first);
@@ -911,7 +913,12 @@ pub(crate) mod tests {
 
     #[test]
     fn the_uniform_block_has_the_layout_of_its_rust_struct() {
-        for id in [KernelId::Prep, KernelId::PrepMask] {
+        for id in [
+            KernelId::Prep,
+            KernelId::PrepMask,
+            KernelId::PrepF32,
+            KernelId::PrepMaskF32,
+        ] {
             let (fields, span) = uniform_layout(id, "pu");
             let want = [
                 ("zero", offset_of!(PrepU, zero)),
@@ -930,46 +937,48 @@ pub(crate) mod tests {
             }
             assert_eq!(span as usize, size_of::<PrepU>(), "{id:?}");
         }
-        // The nested blocks.
-        let source = shader_source(StorageMode::F32, KernelId::Prep);
-        let module = naga::front::wgsl::parse_str(&source).expect("parse");
-        let find = |name: &str| {
-            module
-                .types
-                .iter()
-                .find_map(|(_, t)| match (&t.name, &t.inner) {
-                    (Some(n), naga::TypeInner::Struct { members, span }) if n == name => {
-                        Some((members.clone(), *span))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("no struct {name}"))
-        };
-        let (m, span) = find("RawFrame");
-        let want = [
-            offset_of!(FrameU, dims),
-            offset_of!(FrameU, black),
-            offset_of!(FrameU, inv),
-            offset_of!(FrameU, white),
-            offset_of!(FrameU, clip),
-            offset_of!(FrameU, qtab),
-        ];
-        assert_eq!(m.len(), want.len());
-        for (a, b) in m.iter().zip(want) {
-            assert_eq!(a.offset as usize, b);
+        // The nested blocks, in the 16-bit and the float front alike.
+        for id in [KernelId::Prep, KernelId::PrepF32] {
+            let source = shader_source(StorageMode::F32, id);
+            let module = naga::front::wgsl::parse_str(&source).expect("parse");
+            let find = |name: &str| {
+                module
+                    .types
+                    .iter()
+                    .find_map(|(_, t)| match (&t.name, &t.inner) {
+                        (Some(n), naga::TypeInner::Struct { members, span }) if n == name => {
+                            Some((members.clone(), *span))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("no struct {name}"))
+            };
+            let (m, span) = find("RawFrame");
+            let want = [
+                offset_of!(FrameU, dims),
+                offset_of!(FrameU, black),
+                offset_of!(FrameU, inv),
+                offset_of!(FrameU, white),
+                offset_of!(FrameU, clip),
+                offset_of!(FrameU, qtab),
+            ];
+            assert_eq!(m.len(), want.len());
+            for (a, b) in m.iter().zip(want) {
+                assert_eq!(a.offset as usize, b);
+            }
+            assert_eq!(span as usize, size_of::<FrameU>());
+            let (m, span) = find("VigU");
+            let want = [
+                offset_of!(VigU, info),
+                offset_of!(VigU, k),
+                offset_of!(VigU, att),
+            ];
+            assert_eq!(m.len(), want.len());
+            for (a, b) in m.iter().zip(want) {
+                assert_eq!(a.offset as usize, b);
+            }
+            assert_eq!(span as usize, size_of::<VigU>());
         }
-        assert_eq!(span as usize, size_of::<FrameU>());
-        let (m, span) = find("VigU");
-        let want = [
-            offset_of!(VigU, info),
-            offset_of!(VigU, k),
-            offset_of!(VigU, att),
-        ];
-        assert_eq!(m.len(), want.len());
-        for (a, b) in m.iter().zip(want) {
-            assert_eq!(a.offset as usize, b);
-        }
-        assert_eq!(span as usize, size_of::<VigU>());
     }
 
     #[test]

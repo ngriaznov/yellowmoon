@@ -127,7 +127,11 @@ fn our_own_export_keeps_its_pixels_through_the_reader() {
     // must return exactly those codes, every sample, in the order the writer wrote them (R, G, B per pixel).
     let inv_white = 1.0 / f64::from(x_white);
     let mut wrong = 0usize;
-    for (i, (&x, &got)) in raw.iter().zip(img.data.as_u16().expect("16-bit samples")).enumerate() {
+    for (i, (&x, &got)) in raw
+        .iter()
+        .zip(img.data.as_u16().expect("16-bit samples"))
+        .enumerate()
+    {
         let want = (f64::from(x) * inv_white).clamp(0.0, 1.0) * 65535.0;
         let want = want.round() as u16;
         if got != want {

@@ -46,6 +46,8 @@ fault-injection = []
 tail-probe = []
 
 [dev-dependencies]
+# The pin on the 16-bit shader sources (`tests/shaders_u16_pin.rs`, `docs/38` section 32).
+sha2.workspace = true
 # The Face Refinement node's CPU reference, the twin the parity tests of `kernels::face` compare with, and the plans it makes
 # for them (`docs/27` S-13). A dev-dependency only (ym-retouch can reach ym-ml, which depends on this crate): `ym-gpu` takes
 # plain data (`kernels::face::FacePlan`) and no `ym-retouch` type in its API.
