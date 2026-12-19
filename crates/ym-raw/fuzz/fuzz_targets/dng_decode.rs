@@ -31,8 +31,12 @@ fuzz_target!(|data: &[u8]| {
     // The pipeline's decode: the same file through the ARW-shaped types.
     match decode_bytes(data, &DecodeOptions::default()) {
         Ok(image) => {
-            assert_eq!(image.pixel_width(), image.meta.width as usize);
-            assert_eq!(image.pixel_height(), image.meta.height as usize);
+            // A block mosaic (Quad Bayer and larger) is binned by default (`docs/38` section 6.4): the image is
+            // the stored one divided, rounding down, by the block size (a repeat of at most 16 by 16).
+            let (w, h) = (image.pixel_width(), image.pixel_height());
+            let (mw, mh) = (image.meta.width as usize, image.meta.height as usize);
+            assert!(w >= 1 && w <= mw && mw / w <= 16);
+            assert!(h >= 1 && h <= mh && mh / h <= 16);
         }
         Err(error) => {
             let _ = error.to_string();

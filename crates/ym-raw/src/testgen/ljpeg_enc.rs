@@ -254,6 +254,18 @@ struct Coded {
 ///
 /// Panics on inconsistent parameters or plane sizes; this is test-support code.
 pub fn encode(planes: &[Vec<u16>], params: &EncodeParams) -> Vec<u8> {
+    encode_with(planes, params, false)
+}
+
+/// Like [`encode`]; with `sixteen_extra_bits` the category 16 is followed by 16 bits (as a difference of any other
+/// category is), which is what the writers of the DNG versions before 1.1.0.0 produced; ITU-T T.81 gives it none.
+///
+/// Panics on inconsistent parameters or plane sizes; this is test-support code.
+pub fn encode_with(
+    planes: &[Vec<u16>],
+    params: &EncodeParams,
+    sixteen_extra_bits: bool,
+) -> Vec<u8> {
     assert_eq!(planes.len(), params.sampling.len());
     let (mcus_x, mcus_y) = (params.mcus_x(), params.mcus_y());
     let total = mcus_x * mcus_y;
@@ -401,7 +413,7 @@ pub fn encode(planes: &[Vec<u16>], params: &EncodeParams) -> Vec<u8> {
                 tables[usize::from(item.component)].codes[usize::from(item.category)];
             assert!(length > 0, "category {} has no code", item.category);
             writer.put(code, length);
-            if item.category > 0 && item.category < 16 {
+            if item.category > 0 && (item.category < 16 || sixteen_extra_bits) {
                 writer.put(item.extra, u32::from(item.category));
             }
         }

@@ -52,11 +52,12 @@ fuzz_target!(|data: &[u8]| {
                 chroma,
                 undo_white_balance: select & 0x80 != 0,
             },
+            ..DecodeOptions::default()
         };
         if let Ok(image) = decode_bytes(&file, &options) {
             assert!(image.is_reduced());
-            assert_eq!(image.data.data.len(), image.data.width * image.data.height);
-            assert_eq!(image.data.width, 3 * image.pixel_width());
+            assert_eq!(image.data.len(), image.data.width() * image.data.height());
+            assert_eq!(image.data.width(), 3 * image.pixel_width());
         }
     }
 });

@@ -4,13 +4,20 @@
     cargo run -p ym-raw --release --example dng_dump -- --out /tmp/dng-out testdata/dng/*/*.dng*
     python3 -I tools/oracle/dng_compare.py /tmp/dng-out testdata/dng
 
-For every file it checks, against LibRaw: the stored samples (after the LinearizationTable,
-margins included), the visible window (ActiveArea and DefaultCrop), the colour of every
+For every file it checks, against LibRaw: the stored samples (after the LinearizationTable; the
+differences inside the visible crop are the gate, those in the margins and masked areas outside it are
+counted apart and listed), the visible window (ActiveArea and DefaultCrop), the colour of every
 visible pixel (the CFA phase), the orientation, the black and the white level. Prints one line
 per file with the number of values compared and the number of differences, and exits 1 when
-any difference or any unreadable file is found. LibRaw is a test oracle only.
+any difference is found. LibRaw is a test oracle only.
+
+Files that are not compared are listed with the reason and do not fail the run: a file our reader
+refuses (no dump was written), a file LibRaw cannot read, and a floating-point file (its samples are
+file units in LibRaw and codes in our dump; DN-13b compares them against an exact reader). The last
+lines are `G1-LIBRAW` summary lines, tab separated, one per file.
 """
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -20,29 +27,117 @@ import rawpy
 ORIENT = {1: 0, 3: 3, 6: 6, 8: 5, 2: 0, 4: 3, 5: 6, 7: 5}  # LibRaw flip codes: 0, 3, 5, 6
 
 
+class NotCompared(Exception):
+    """A file that is listed with its reason and not counted as a difference."""
+
+
+class UnreadByUs(Exception):
+    """A file LibRaw reads and our reader refuses: counted as a failure of G1."""
+
+
+def sample_format_of(path):
+    """SampleFormat (tag 339) of the largest IFD of a TIFF or BigTIFF file (1 integer, 3 float), read with the
+    standard library so that this script needs nothing beyond rawpy and numpy."""
+    with path.open("rb") as handle:
+        head = handle.read(16)
+        e = "<" if head[:2] == b"II" else ">"
+        big = struct.unpack(e + "H", head[2:4])[0] == 43
+
+        def read(off, n):
+            handle.seek(off)
+            return handle.read(n)
+
+        first = struct.unpack(e + "Q", head[8:16])[0] if big else struct.unpack(e + "I", head[4:8])[0]
+        best, seen, todo = (0, 1), set(), [first]
+        while todo and len(seen) < 32:
+            off = todo.pop()
+            if off in seen or off == 0:
+                continue
+            seen.add(off)
+            n = struct.unpack(e + ("Q" if big else "H"), read(off, 8 if big else 2))[0]
+            size = 20 if big else 12
+            body = read(off + (8 if big else 2), n * size + (8 if big else 4))
+            area, fmt = 0, 1
+            width = length = 0
+            for i in range(n):
+                entry = body[i * size:(i + 1) * size]
+                tag, typ = struct.unpack(e + "HH", entry[:4])
+                cnt, vb = (struct.unpack(e + "Q", entry[4:12])[0], entry[12:20]) if big else (struct.unpack(e + "I", entry[4:8])[0], entry[8:12])
+                width_of = {3: 2, 4: 4, 16: 8, 8: 2, 9: 4}.get(typ, 1)
+                if tag in (256, 257, 339) and cnt >= 1:
+                    # a value that does not fit the entry (SampleFormat of three planes) is stored where the entry points
+                    data = vb if cnt * width_of <= (8 if big else 4) else read(struct.unpack(e + ("Q" if big else "I"), vb)[0], width_of)
+                    value = struct.unpack(e + {2: "H", 4: "I", 8: "Q"}[width_of], data[:width_of])[0]
+                    if tag == 256:
+                        width = value
+                    elif tag == 257:
+                        length = value
+                    else:
+                        fmt = value
+                elif tag == 330:
+                    if cnt * (8 if typ == 16 else 4) <= (8 if big else 4):
+                        raw = vb
+                    else:
+                        raw = read(struct.unpack(e + ("Q" if big else "I"), vb)[0], cnt * (8 if typ == 16 else 4))
+                    todo += list(struct.unpack(e + str(cnt) + ("Q" if typ == 16 else "I"), raw[:cnt * (8 if typ == 16 else 4)]))
+            area = width * length
+            if area >= best[0]:
+                best = (area, fmt)
+            nxt = struct.unpack(e + ("Q" if big else "I"), body[n * size:n * size + (8 if big else 4)])[0]
+            todo.append(nxt)
+    return best[1]
+
+
 def compare(out_dir, path):
     stem = path.stem
+    if not (out_dir / f"{stem}.json").is_file():
+        # Ours refused it. If LibRaw reads it, that is a failure; if it cannot either, the file is only listed.
+        try:
+            probe = rawpy.imread(str(path))
+            try:
+                probe.raw_image  # noqa: B018 (decodes the pixels; raises when LibRaw cannot)
+            except Exception:  # noqa: BLE001
+                probe.postprocess(output_bps=16, no_auto_scale=True, use_camera_wb=False)
+            probe.close()
+        except Exception as exc:  # noqa: BLE001
+            raise NotCompared(f"our reader refused it, and LibRaw cannot decode it either ({type(exc).__name__})") from exc
+        raise UnreadByUs("our reader refuses a file LibRaw reads")
+    if sample_format_of(path) == 3:
+        raise NotCompared("floating-point samples (compared in DN-13b against an exact reader)")
     meta = json.loads((out_dir / f"{stem}.json").read_text())
     w, h, spp = meta["width"], meta["height"], meta["spp"]
     ours = np.fromfile(out_dir / f"{stem}.u16", dtype="<u2").reshape(h, w, spp)
-    raw = rawpy.imread(str(path))
-    result = {"compared": 0, "diff": 0, "geometry": 0, "notes": []}
+    try:
+        raw = rawpy.imread(str(path))
+    except Exception as exc:  # noqa: BLE001
+        raise NotCompared(f"LibRaw cannot read it ({type(exc).__name__}: {exc})") from exc
+    result = {"compared": 0, "diff": 0, "margin": 0, "geometry": 0, "notes": []}
     notes = result["notes"]
     sizes = raw.sizes
     layout = meta["layout"]
     mosaic = layout.startswith("Cfa(")
 
+    cx, cy, cw, ch = meta["crop"]
+
     def check(name, a, b):
-        """Counts the differences between two arrays of the same shape."""
+        """Counts the differences between two arrays of the same shape: inside the visible crop (what the picture is
+        made of; the gate) and outside it, in the margins and masked areas that no picture uses (listed, not counted)."""
         if a.shape != b.shape:
             result["diff"] += 1
             notes.append(f"{name}: shape {a.shape} vs LibRaw {b.shape}")
             return
         result["compared"] += a.size
-        bad = int((a.astype(np.int64) != b.astype(np.int64)).sum())
-        result["diff"] += bad
-        if bad:
-            notes.append(f"{name}: {bad} differences")
+        unequal = a.astype(np.int64) != b.astype(np.int64)
+        if unequal.ndim == 3:
+            unequal = unequal.any(axis=2)
+        inside = int(unequal[cy:cy + ch, cx:cx + cw].sum())
+        outside = int(unequal.sum()) - inside
+        result["diff"] += inside
+        result["margin"] += outside
+        if inside:
+            notes.append(f"{name}: {inside} differences inside the visible crop")
+        if outside:
+            notes.append(f"{name}: {outside} differences outside the visible crop (masked areas and margins; informational)")
 
     if spp == 1:
         # The stored samples, the whole image, after the LinearizationTable.
@@ -60,7 +155,6 @@ def compare(out_dir, path):
         except Exception as exc:  # noqa: BLE001
             notes.append(f"LinearRaw not comparable: {type(exc).__name__}: {exc}")
     # The crop rectangle, in the coordinates of the stored image.
-    cx, cy, cw, ch = meta["crop"]
     lib = (sizes.crop_left_margin, sizes.crop_top_margin, sizes.crop_width, sizes.crop_height)
     ax, ay, aw, ah = meta["active"]
     if lib == (0, 0, 0, 0):
@@ -113,17 +207,37 @@ def main():
     out_dir, tree = Path(sys.argv[1]), Path(sys.argv[2])
     files = sorted(p for p in tree.rglob("*") if p.suffix.lower() == ".dng")
     failed = 0
+    summary = []
     for path in files:
         try:
             r = compare(out_dir, path)
-        except Exception as exc:  # noqa: BLE001
-            print(f"{path.name}: ERROR {type(exc).__name__}: {exc}")
+        except rawpy.LibRawError as exc:
+            # LibRaw opened the file and failed to decode it (the lossless JPEG XL files)
+            print(f"{path.name}: not compared: LibRaw cannot decode it ({type(exc).__name__}: {exc})")
+            summary.append(f"{path.name}\t-\t-\tnot compared: LibRaw cannot decode it ({type(exc).__name__})")
+            continue
+        except UnreadByUs as why:
+            print(f"{path.name}: FAILED: {why}")
+            summary.append(f"{path.name}\t-\t-\tFAILED: {why}")
             failed += 1
             continue
-        print(f"{path.name}: compared {r['compared']} differences {r['diff']}")
+        except NotCompared as why:
+            print(f"{path.name}: not compared: {why}")
+            summary.append(f"{path.name}\t-\t-\tnot compared: {why}")
+            continue
+        except Exception as exc:  # noqa: BLE001
+            print(f"{path.name}: ERROR {type(exc).__name__}: {exc}")
+            summary.append(f"{path.name}\t-\t-\tERROR {type(exc).__name__}: {exc}")
+            failed += 1
+            continue
+        print(f"{path.name}: compared {r['compared']} differences {r['diff']}" + (f" (outside the crop: {r['margin']})" if r["margin"] else ""))
         for n in r["notes"]:
             print(f"    {n}")
+        summary.append(f"{path.name}\t{r['compared']}\t{r['diff']}\t" + (f"{r['margin']} differences outside the visible crop" if r["margin"] else ""))
         failed += r["diff"] > 0
+    print("\nG1-LIBRAW\tfile\tcompared\tdifferences\tnote")
+    for line in summary:
+        print(f"G1-LIBRAW\t{line}")
     print(f"{len(files)} files, {failed} with differences or errors")
     sys.exit(1 if failed else 0)
 

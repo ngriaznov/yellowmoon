@@ -279,11 +279,12 @@ fn render_picture_on(
     let input = ctx.testdata.join(&entry.file);
     let scratch = tempfile::tempdir().context("creating a scratch folder")?;
     let started = Instant::now();
-    let rendered = ctx.ym.render_on(
+    let rendered = ctx.ym.render_with(
         device,
         &input,
         &entry.settings,
         &entry.env,
+        &entry.args,
         output,
         &scratch.path().join("out"),
         scratch.path(),

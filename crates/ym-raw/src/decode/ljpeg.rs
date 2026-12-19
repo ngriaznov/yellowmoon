@@ -60,6 +60,10 @@ pub struct Options {
     pub max_samples: usize,
     /// Apply Sony's 4:2:0 first-column prediction (see the module documentation).
     pub sony_420_quirk: bool,
+    /// Read 16 more bits after the category SSSS = 16, as a difference like any other category. ITU-T T.81 (table H.2)
+    /// gives that category no extra bits (the difference is 32768), and that is the default; the DNG reader sets this
+    /// for a file whose `DNGVersion` is below 1.1.0.0, whose lossless JPEG writers coded it with 16 (`docs/38` §21).
+    pub sixteen_extra_bits: bool,
 }
 
 impl Default for Options {
@@ -67,6 +71,7 @@ impl Default for Options {
         Self {
             max_samples: DEFAULT_MAX_SAMPLES,
             sony_420_quirk: false,
+            sixteen_extra_bits: false,
         }
     }
 }
@@ -471,16 +476,19 @@ struct BitReader<'a> {
     bits: u64,
     nbits: u32,
     error: bool,
+    /// SSSS = 16 is followed by 16 bits ([`Options::sixteen_extra_bits`]).
+    sixteen_extra_bits: bool,
 }
 
 impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    fn new(data: &'a [u8], sixteen_extra_bits: bool) -> Self {
         Self {
             data,
             pos: 0,
             bits: 0,
             nbits: 0,
             error: false,
+            sixteen_extra_bits,
         }
     }
 
@@ -546,7 +554,7 @@ impl<'a> BitReader<'a> {
     fn difference(&mut self, category: u32) -> i32 {
         match category {
             0 => 0,
-            16 => 32768,
+            16 if !self.sixteen_extra_bits => 32768,
             n => {
                 if self.nbits < 16 {
                     self.refill();
@@ -750,7 +758,7 @@ pub fn decode_scan(header: &Header, data: &[u8], options: &Options) -> Result<De
     for (index, &(start, end)) in scan.segments.iter().take(needed).enumerate() {
         let mcu_start = index * interval;
         let mcu_end = (mcu_start + interval).min(total_mcus);
-        let mut reader = BitReader::new(&scan.bytes[start..]);
+        let mut reader = BitReader::new(&scan.bytes[start..], options.sixteen_extra_bits);
         let first_mcu_row = mcu_start / mcus_x;
         if let Some(tables) = unit_tables {
             decode_unit_rows(
@@ -919,6 +927,7 @@ pub fn decode_lossless_l(src: &dyn ByteSource, meta: &RawMetadata) -> Result<Pla
     let options = Options {
         max_samples: grid.tile_width * grid.tile_length * 2,
         sony_420_quirk: false,
+        sixteen_extra_bits: false,
     };
 
     // One task per tile row; inside it the tiles of the row decode in parallel and are copied into
@@ -998,7 +1007,7 @@ pub fn decode_l_tile(
 mod tests {
     use super::*;
     use crate::testgen::SplitMix64;
-    use crate::testgen::ljpeg_enc::{EncodeParams, HuffmanChoice, encode};
+    use crate::testgen::ljpeg_enc::{EncodeParams, HuffmanChoice, encode, encode_with};
 
     /// A smooth plane with noise, `precision` bits wide, whose samples are multiples of
     /// `1 << point_transform`.
@@ -1281,5 +1290,38 @@ mod tests {
         let mut cut = good[..rst].to_vec();
         cut.extend_from_slice(&[0xFF, 0xD9]);
         assert!(decode(&cut, &Options::default()).is_err());
+    }
+    #[test]
+    fn category_16_has_no_extra_bits_unless_asked_to() {
+        // Neighbours exactly 32768 apart: the differences are category 16 (T.81: no extra bits, the difference is 32768).
+        let plane: Vec<u16> = (0..64u16)
+            .map(|i| if i % 2 == 0 { 50 } else { 32_818 })
+            .collect();
+        let params = EncodeParams {
+            precision: 16,
+            predictor: 1,
+            point_transform: 0,
+            restart_interval: 0,
+            sony_420_quirk: false,
+            huffman: HuffmanChoice::Optimal,
+            width: 8,
+            height: 8,
+            sampling: vec![(1, 1)],
+        };
+        let standard = Options::default();
+        let old = Options {
+            sixteen_extra_bits: true,
+            ..Options::default()
+        };
+        let planes = [plane.clone()];
+        // Written as T.81 says: the default reads it, the other reading does not.
+        let t81 = encode(&planes, &params);
+        assert_eq!(decode(&t81, &standard).unwrap().planes[0].data, plane);
+        assert!(decode(&t81, &old).map_or(true, |d| d.planes[0].data != plane));
+        // Written with 16 more bits: the flag reads it, T.81's reading does not.
+        let with_bits = encode_with(&planes, &params, true);
+        assert_ne!(with_bits, t81);
+        assert_eq!(decode(&with_bits, &old).unwrap().planes[0].data, plane);
+        assert!(decode(&with_bits, &standard).map_or(true, |d| d.planes[0].data != plane));
     }
 }

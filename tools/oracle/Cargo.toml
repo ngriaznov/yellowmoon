@@ -9,6 +9,11 @@ rust-version.workspace = true
 authors.workspace = true
 publish = false
 
+[lib]
+# The checks the examples and the binary share (the table-step bound of G1); the name differs from the binary's so that the docs do not collide.
+name = "oracle_checks"
+path = "src/lib.rs"
+
 [dependencies]
 # rawler is LGPL-2.1: allowed here ONLY (docs/14-licensing.md). No shipped crate may depend on this one.
 rawler.workspace = true

@@ -2,6 +2,60 @@
   "schema_version": 1,
   "description": "Expected pixel hashes of the golden pictures (docs/13-testing.md, section Golden images). Written by `golden update`, which needs a --note for every change to an existing picture; the note is kept in `log`. The pictures themselves live in testdata/golden/refs (git-ignored).",
   "entries": {
+    "dng-public/dji-mini-3-pro": {
+      "pixels_sha256": "ce77837a64abc65ebde05ef4a9176f648b47f61592f651b7a323ab0ca9b5c9b3",
+      "width": 4032,
+      "height": 2268,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/iphone-12-pro": {
+      "pixels_sha256": "7743020a0f08c2ff9214c18a2ca08b206a3304d8988fd38eafbe8dd348403810",
+      "width": 3024,
+      "height": 4032,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/leica-cl": {
+      "pixels_sha256": "8557fbcb116b777c38b82a502f30b2bfde9bbbb99c942e63a9309a8da9e6f8d9",
+      "width": 6000,
+      "height": 4000,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/leica-m8-8bit": {
+      "pixels_sha256": "7a7c43815e32de8766b373594651a5bff15a108e99a1f5034e66c73a6a3eab1d",
+      "width": 3916,
+      "height": 2634,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/pentax-k-5": {
+      "pixels_sha256": "662e0b47b925b66858ec7c7d7050119b79081f12ad326bffe3b3b5d0624aeab6",
+      "width": 4928,
+      "height": 3264,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/pixel-6-pro": {
+      "pixels_sha256": "c163ddeb9e315538861251640b9ff96486af52f8a56616e95b6ac23e91f74d04",
+      "width": 4064,
+      "height": 3056,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/ricoh-gr-iv-mono": {
+      "pixels_sha256": "8f9e705e108eaa7e569a316da2d798ce39698d6ff50b008486dcb219c5d36578",
+      "width": 4128,
+      "height": 6192,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/samsung-s24-jxl": {
+      "pixels_sha256": "97b576ff7fae87a68b9e5107459f93dd445c7a80c47b1046bb02fcceb2ef6e72",
+      "width": 4000,
+      "height": 3000,
+      "pipeline_version": "0.20.0"
+    },
+    "dng-public/sigma-fp-2k-12bit": {
+      "pixels_sha256": "137825b3bedded988fce1ededf9b819d581b6412d1df147a89d1de9ac8c6628e",
+      "width": 1920,
+      "height": 1080,
+      "pipeline_version": "0.20.0"
+    },
     "synthetic/chart__D5500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "1208427291e7d8c19bffa3ec88f84642dad7a8d78ad56417e3da55ff1cba5abe",
       "width": 1248,
@@ -368,8 +422,74 @@
       "height": 832,
       "pipeline_version": "0.13.1"
     },
+    "synthetic/dng-layout__bayer-matrix": {
+      "pixels_sha256": "6ccf4ba852d45779ed7a9667fa786033246055555217812e5e66621e3986d139",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__bayer-sony": {
+      "pixels_sha256": "4ceaa9a779b596af9571606ea2e28f5008f2b8b16d6ccc4f0a92a8c460b047d3",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
     "synthetic/dng-layout__cygm": {
       "pixels_sha256": "24fe42dd49ffe1f24420631a428ec05eac63cc2f3dcf9fcfc1c725ccfdd316fe",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__linear3": {
+      "pixels_sha256": "0675ffdc26aeb015e4a75eeaf90ebedd1d5c4bca19a21bac69e9bf06943e9b17",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__mono": {
+      "pixels_sha256": "3ecdaf5d6e65d7250cd10f124120a5db5abea80a57524255d4802e118605cbde",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__opcodes": {
+      "pixels_sha256": "65decb181e2d6d1edd673bad32ddfb24060a428eb182cb54b92cdbe206eae4e2",
+      "width": 186,
+      "height": 140,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__own-export": {
+      "pixels_sha256": "bd360d88d50bc3d1597716eeb97cf44d147acacef8cc767ebee6c09da4026f00",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__quad-binned": {
+      "pixels_sha256": "dcdd21c5fa8aec20c58ee8b5f6ed413200d8280789ed1fc7ba7201a7c177e0ce",
+      "width": 96,
+      "height": 72,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__quad-full": {
+      "pixels_sha256": "ad49f68add57a78c412fc5b1c58131cbcfb86f1b02ed1feda0d04c64a2e4a25c",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__stagger-2": {
+      "pixels_sha256": "614e7f45cc55217a7f41d4e5f7399584e4ac59ead9a3a36aa9362b285afdef0b",
+      "width": 192,
+      "height": 288,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__stagger-4": {
+      "pixels_sha256": "ea5a19af33804757bd366484b4aa65ef3c297a98265c481fb9a097b33670f074",
+      "width": 384,
+      "height": 144,
+      "pipeline_version": "0.20.0"
+    },
+    "synthetic/dng-layout__stagger-7": {
+      "pixels_sha256": "f278ab56eb951cdca0e032928c2abeeb9f9ff78c1b73f3ee13063fabb53040e0",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.20.0"
@@ -746,6 +866,20 @@
       "note": "new pictures",
       "changed": 0,
       "added": 2,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.20.0",
+      "note": "DN-13a: eleven new dng-layout entries (routes Sony, matrix, own export; Bayer, four-colour, quad binned and full, mono, linear3, staggered 2/4/7, opcodes)",
+      "changed": 0,
+      "added": 11,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.20.0",
+      "note": "DN-13a: nine public integer DNGs (RawDB, CC0), one per route and layout the synthetic files cannot stand for",
+      "changed": 0,
+      "added": 9,
       "max_delta_e_2000": 0.0
     }
   ]

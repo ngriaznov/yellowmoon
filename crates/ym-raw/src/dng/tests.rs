@@ -280,6 +280,10 @@ enum Codec {
     Ljpeg(usize),
     /// Lossless JPEG with 4 components in the quad layout.
     LjpegQuad,
+    /// Lossless JPEG of `n` components in a frame `fw` samples wide (a frame shape the chunk does not have): the
+    /// chunk's samples in raster order, `n` to a frame pixel, as many frame rows as they fill, and this many rows more
+    /// (zeros) to make the count wrong.
+    LjpegFrame(usize, usize, usize),
     /// Deflate (zlib) over the bytes of the raw codec, with `Spec::predictor` applied first.
     Deflate,
     /// Baseline JPEG of 8-bit samples (lossy; one or three components), at this quality.
@@ -359,6 +363,10 @@ struct Spec {
     predictor: u16,
     /// Store the bits of each byte in reverse and say `FillOrder` 2.
     fill_reversed: bool,
+    /// `DNGVersion` of the file.
+    dng_version: [u8; 4],
+    /// Write the lossless JPEG category 16 with 16 more bits, as the writers of DNG versions before 1.1.0.0 did.
+    ssss16_extra_bits: bool,
     /// Bits of the generated image values when they are not `bits` (floating point and wide
     /// integers store a value derived from a small index).
     image_bits: Option<u16>,
@@ -391,6 +399,8 @@ impl Spec {
             kind: Kind::Uint,
             predictor: 1,
             fill_reversed: false,
+            dng_version: [1, 4, 0, 0],
+            ssss16_extra_bits: false,
             image_bits: None,
         }
     }
@@ -557,6 +567,17 @@ impl Spec {
                 }
                 self.ljpeg(&planes, fw, fh, n)
             }
+            Codec::LjpegFrame(n, fw, extra_rows) => {
+                let mut flat: Vec<u16> = rows.iter().flatten().copied().collect();
+                flat.resize(flat.len() + extra_rows * n * fw, 0);
+                assert_eq!(flat.len() % (n * fw), 0, "the frame has whole rows");
+                let fh = flat.len() / (n * fw);
+                let mut planes = vec![vec![0u16; fw * fh]; n];
+                for (i, v) in flat.iter().enumerate() {
+                    planes[i % n][i / n] = *v;
+                }
+                self.ljpeg(&planes, fw, fh, n)
+            }
             Codec::LjpegQuad => {
                 let (fw, fh) = (tw / 2, tl / 2);
                 let mut planes = vec![vec![0u16; fw * fh]; 4];
@@ -695,7 +716,7 @@ impl Spec {
             height: fh,
             sampling: vec![(1, 1); n],
         };
-        ljpeg_enc::encode(planes, &params)
+        ljpeg_enc::encode_with(planes, &params, self.ssss16_extra_bits)
     }
 
     fn build(&self) -> Vec<u8> {
@@ -779,7 +800,7 @@ impl Spec {
         let mut root = vec![
             fmt.ascii(tags::MAKE, &self.make),
             fmt.ascii(tags::MODEL, &self.model),
-            fmt.bytes(tags::DNG_VERSION, &[1, 4, 0, 0]),
+            fmt.bytes(tags::DNG_VERSION, &self.dng_version),
             fmt.bytes(tags::DNG_BACKWARD_VERSION, &[1, 1, 0, 0]),
         ];
         if let Some(n) = self.matrix_planes {
@@ -948,6 +969,138 @@ fn a_mosaic_in_two_and_four_components_is_put_back_in_column_order() {
                 spec.expected(),
                 "{n} {tile:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn a_frame_of_another_shape_with_the_chunks_sample_count_is_read_in_raster_order() {
+    // Mosaics: 32 by 16 as one component 64 wide, 16 wide, two components 32 and 8 wide, four components 32 and
+    // 4 wide (a four-component frame half the chunk's width and height is the quad layout, which wins), strips and tiles, 12 and 14 bits.
+    let shapes = [(1usize, 64usize), (1, 16), (2, 32), (2, 8), (4, 32), (4, 4)];
+    for (n, fw) in shapes {
+        for tile in [None, Some((16u32, 8u32))] {
+            for bits in [12u16, 14] {
+                let mut spec = Spec::bayer(FORMATS[1], 32, 16, bits);
+                spec.compression = 7;
+                spec.rows_per_strip = 8;
+                spec.tile = tile;
+                // A chunk holds tw * rows samples: 32 * 8 = 256 for a strip and 16 * 8 = 128 for a tile.
+                let chunk = if tile.is_some() { 128 } else { 256 };
+                if chunk % (n * fw) != 0 {
+                    continue;
+                }
+                spec.codec = Codec::LjpegFrame(n, fw, 0);
+                assert_eq!(
+                    decode_bytes(&spec.build()).unwrap().data,
+                    spec.expected(),
+                    "{n} components, frame {fw} wide, {tile:?}, {bits} bits"
+                );
+            }
+        }
+    }
+    // LinearRaw: three samples a pixel in a frame of one component.
+    let mut spec = Spec::linear(FORMATS[0], 24, 10, 12, 3);
+    spec.compression = 7;
+    spec.rows_per_strip = 5;
+    spec.codec = Codec::LjpegFrame(1, 40, 0);
+    assert_eq!(decode_bytes(&spec.build()).unwrap().data, spec.expected());
+}
+
+#[test]
+fn a_frame_whose_sample_count_differs_from_the_chunks_is_damaged() {
+    // One and three frame rows too many.
+    for extra in [1usize, 3] {
+        let mut spec = Spec::bayer(FORMATS[1], 32, 16, 12);
+        spec.compression = 7;
+        spec.rows_per_strip = 8;
+        spec.codec = Codec::LjpegFrame(1, 64, extra);
+        damaged_of(decode_bytes(&spec.build()));
+        spec.codec = Codec::LjpegFrame(2, 64, extra);
+        damaged_of(decode_bytes(&spec.build()));
+    }
+}
+
+#[test]
+fn a_strip_byte_count_below_the_geometry_is_resolved_for_floats_and_wide_integers() {
+    // The short-chunk rule (the geometry of an uncompressed strip decides, within the room the file has) holds for
+    // samples of 16, 24 and 32 bits as floats and of 24 and 32 bits as integers (`patch_long` edits a classic
+    // little-endian file, `FORMATS[0]`).
+    let cases = [
+        (16u16, Kind::Float),
+        (24, Kind::Float),
+        (32, Kind::Float),
+        (24, Kind::Wide),
+        (32, Kind::Wide),
+    ];
+    let fmt = FORMATS[0];
+    for (bits, kind) in cases {
+        let spec = Spec::valued(fmt, 8, 8, bits, kind);
+        let mut bytes = spec.build();
+        assert_eq!(
+            decode_bytes(&bytes).unwrap().data,
+            spec.expected_values(),
+            "{bits} bits, {kind:?}: the file as written"
+        );
+        patch_long(&mut bytes, tags::STRIP_BYTE_COUNTS, 4);
+        assert_eq!(
+            decode_bytes(&bytes).unwrap().data,
+            spec.expected_values(),
+            "{bits} bits, {kind:?}: a strip byte count of 4"
+        );
+        // The strip starts 10 bytes before the end of the file: the rows are not there.
+        let at = bytes.len() as u32 - 10;
+        patch_long(&mut bytes, tags::STRIP_OFFSETS, at);
+        damaged_of(decode_bytes(&bytes));
+    }
+}
+
+#[test]
+fn a_difference_of_category_16_follows_the_dng_version() {
+    // A 16-bit mosaic that jumps by exactly 32768 between neighbours, so that most differences are category 16.
+    for (version, extra) in [
+        ([1u8, 0, 0, 0], true),
+        ([1, 0, 9, 9], true),
+        ([1, 1, 0, 0], false),
+        ([1, 4, 0, 0], false),
+    ] {
+        for components in [1usize, 2] {
+            // Each component alternates between 100 and 32868, so its differences are all category 16.
+            let samples: Vec<u16> = (0..16 * 8)
+                .map(|i| {
+                    if (i / components) % 2 == 0 {
+                        100
+                    } else {
+                        32_868
+                    }
+                })
+                .collect();
+            for tile in [None, Some((8u32, 4u32))] {
+                let mut spec = Spec::bayer(FORMATS[1], 16, 8, 16);
+                spec.compression = 7;
+                spec.codec = Codec::Ljpeg(components);
+                spec.rows_per_strip = 4;
+                spec.tile = tile;
+                spec.samples = Some(samples.clone());
+                spec.dng_version = version;
+                // The stream written the way the version's writers wrote it reads back exactly.
+                spec.ssss16_extra_bits = extra;
+                assert_eq!(
+                    decode_bytes(&spec.build()).unwrap().data,
+                    spec.expected(),
+                    "version {version:?}, {components} components, {tile:?}"
+                );
+                // The other convention is never applied to the version: the same samples written the other way
+                // do not read back as they were (a wrong sample or a refusal), and never as the right ones.
+                spec.ssss16_extra_bits = !extra;
+                if let Ok(image) = decode_bytes(&spec.build()) {
+                    assert_ne!(
+                        image.data,
+                        spec.expected(),
+                        "version {version:?}, {components} components, {tile:?}: read both"
+                    );
+                }
+            }
         }
     }
 }
@@ -1256,9 +1409,14 @@ fn g7_damaged_files_are_refused_and_a_bad_pattern_is_never_rggb() {
     let mut bytes = spec.build();
     patch_long(&mut bytes, tags::STRIP_BYTE_COUNTS, 0x7fff_0000);
     damaged_of(probe_bytes(&bytes));
-    // A strip that holds fewer bytes than its rows need (the file is cut short).
+    // A strip whose byte count is below what its rows need while the file holds the rows: the geometry
+    // decides (TIFF 6.0 fixes the size of an uncompressed strip); the samples are the whole strip's.
     let mut bytes = spec.build();
     patch_long(&mut bytes, tags::STRIP_BYTE_COUNTS, 4);
+    assert_eq!(decode_bytes(&bytes).unwrap().data, spec.expected());
+    // The same count with the strip starting 10 bytes before the end of the file: the rows are not there.
+    let at = bytes.len() as u32 - 10;
+    patch_long(&mut bytes, tags::STRIP_OFFSETS, at);
     damaged_of(decode_bytes(&bytes));
 
     // No CFAPattern at all; an index with no plane; a pattern too short for its repeat.

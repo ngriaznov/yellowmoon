@@ -11,11 +11,11 @@ use ym_raw::decode::{DecodeOptions, decode_bytes};
 fuzz_target!(|data: &[u8]| {
     match decode_bytes(data, &DecodeOptions::default()) {
         Ok(image) => {
-            assert_eq!(image.data.data.len(), image.data.width * image.data.height);
+            assert_eq!(image.data.len(), image.data.width() * image.data.height());
             assert_eq!(image.pixel_height(), image.meta.height as usize);
             assert_eq!(image.pixel_width(), image.meta.width as usize);
             if let Some(qstep) = &image.qstep {
-                assert_eq!(qstep.data.len(), image.data.data.len());
+                assert_eq!(qstep.data.len(), image.data.len());
             }
         }
         Err(error) => {

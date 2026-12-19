@@ -1,5 +1,5 @@
 {
-  "about": "Public DNG files for the DNG input tests (docs/38 section 13, gate G1): other makers, uncompressed and lossless JPEG, CFA and LinearRaw, strips and tiles, ActiveArea and DefaultCrop. Every file is CC0 1.0 in RawDB's own per-file licence field. Never committed (testdata/ is git-ignored). tools/fetch/dng-samples.sh reads this table; the table, not the network, says what a file must be.",
+  "about": "Public DNG files for the DNG input tests (docs/38 section 13 and 33, gate G1): other makers, uncompressed, lossless JPEG, Deflate, lossy JPEG and JPEG XL, CFA and LinearRaw, strips and tiles, ActiveArea and DefaultCrop, a LinearizationTable, opcode lists 1 to 3. Every file is CC0 1.0 in RawDB's own per-file licence field (RawDB lists the licence of a set and of each file; the table keeps the file's). Never committed (testdata/ is git-ignored). tools/fetch/dng-samples.sh reads this table; the table, not the network, says what a file must be. 'covers' says what a file adds to the set (DN-13a, 2026-12-19); RawDB has no DNG with an X-Trans, Quad Bayer or four-colour CFA, none with a CFALayout other than 1 and none from Sony (docs/38 section 33).",
   "download_base": "https://rawdb.dnglab.org/api/download",
   "dest": "dng",
   "files": [
@@ -360,6 +360,297 @@
       "tags": [
         "16bits"
       ]
+    },
+    {
+      "id": "L2D-20c_4x3_16bit",
+      "maker": "Hasselblad",
+      "model": "L2D-20c",
+      "path": "raw_modes/L2D-20c_4x3_16bit.dng",
+      "name": "L2D-20c_4x3_16bit.dng",
+      "size": 43571200,
+      "sha256": "dbe98cb202f884ff11e0144899613b26d33cf9cddd9f1a62226f4352397f18e4",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits"
+      ],
+      "covers": "a maker not in the set; uncompressed 16 bit; a lens opcode list 3 of 12.5 kB",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Xiaoyi_YDXJ2_16bit_4x3",
+      "maker": "Xiaoyi",
+      "model": "YDXJ 2",
+      "path": "raw_modes/Xiaoyi_YDXJ2_16bit_4x3.dng",
+      "name": "Xiaoyi_YDXJ2_16bit_4x3.dng",
+      "size": 12704054,
+      "sha256": "7ad205d3328d4407a39432d9e17d42b7e31f4e60efcde2346db02ac3761bd894",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits"
+      ],
+      "covers": "a maker not in the set; an action camera, lossless JPEG 16 bit",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Xiaoyi_YIAC3_16bit_4x3",
+      "maker": "Xiaoyi",
+      "model": "YIAC 3",
+      "path": "raw_modes/Xiaoyi_YIAC3_16bit_4x3.dng",
+      "name": "Xiaoyi_YIAC3_16bit_4x3.dng",
+      "size": 16464979,
+      "sha256": "8161a97a0e98c3a0a7034ca14fdd611c7ec63034b25bfa1d3d7f0d6771538323",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits",
+        "dng-ssss-bug"
+      ],
+      "covers": "lossless JPEG written with the SSSS bug (RawDB tag dng-ssss-bug)",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "DJI_FC6310_3x2_16bit",
+      "maker": "DJI",
+      "model": "FC6310",
+      "path": "raw_modes/DJI_FC6310_3x2_16bit.dng",
+      "name": "DJI_FC6310_3x2_16bit.dng",
+      "size": 40196555,
+      "sha256": "6d10b59405200c84d0a7f1e317bfc2ef5a592f042ba3072b7208dc10da611bda",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits"
+      ],
+      "covers": "opcode lists 1 (an empty list) and 3; uncompressed 16 bit",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Leica_CL_14bit_uncompressed_3x2",
+      "maker": "Leica",
+      "model": "CL",
+      "path": "raw_modes/Leica_CL_14bit_uncompressed_3x2.dng",
+      "name": "Leica_CL_14bit_uncompressed_3x2.dng",
+      "size": 44546560,
+      "sha256": "1f4cfa565d176d85838d96bd3eb598bbeed719cac8acb9999d5823c527635950",
+      "license": "CC0 1.0",
+      "tags": [
+        "14bits",
+        "3x2",
+        "uncompressed"
+      ],
+      "covers": "opcode list 1 (28 bytes) and list 3; uncompressed 14 bit; no CFAPlaneColor",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Pixel_2_xl",
+      "maker": "Google",
+      "model": "Pixel 2 XL",
+      "path": "raw_modes/Pixel_2_xl.dng",
+      "name": "Pixel_2_xl.dng",
+      "size": 24479668,
+      "sha256": "5541093a369f0487fef92bcd1f5fef1be6e4e3cec2aa4d52ad38d2211f3309d7",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-gainmap",
+        "dng-opcodelist2"
+      ],
+      "covers": "uncompressed; an ActiveArea that starts 8 rows down; opcode lists 2 and 3",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Pixel_6_pro",
+      "maker": "Google",
+      "model": "Pixel 6 Pro",
+      "path": "raw_modes/Pixel_6_pro.dng",
+      "name": "Pixel_6_pro.dng",
+      "size": 11932956,
+      "sha256": "3a859e917a91698a3e15ce3b3721a48a1fb1296873e0697d3bf7c2793297200d",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-gainmap",
+        "dng-opcodelist2",
+        "dng-opcodelist3",
+        "dng-warprectilinear"
+      ],
+      "covers": "a GBRG phase; gain maps (list 2) and a warp (list 3)",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Google_Pixel_8_Pro",
+      "maker": "Google",
+      "model": "Pixel 8 Pro",
+      "path": "raw_modes/Google_Pixel 8 Pro.dng",
+      "name": "Google_Pixel 8 Pro.dng",
+      "size": 58031840,
+      "sha256": "610f99f7cb36984fa8651ec13c003e940ca01e02107b70b97f4539c5f8da01fb",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "a phone sensor at 50 megapixels (the vendor writes it as a 2 by 2 Bayer mosaic, not Quad Bayer); gain maps and a warp",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "iPhone_SE",
+      "maker": "Apple",
+      "model": "iPhone SE",
+      "path": "raw_modes/iPhone_SE.dng",
+      "name": "iPhone_SE.dng",
+      "size": 11115746,
+      "sha256": "7a2a9747a0cb1537007233ce7e8b7233c5ee641d683b7b3da29e22387994a0d7",
+      "license": "CC0 1.0",
+      "tags": [
+        "dng-fixvignetteradial",
+        "dng-opcodelist3"
+      ],
+      "covers": "a BGGR phase; FixVignetteRadial in list 3",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "PENTAX_K10D_RAW_ISO_100",
+      "maker": "Pentax",
+      "model": "K10D",
+      "path": "dng/PENTAX K10D_RAW_ISO_100.DNG",
+      "name": "PENTAX K10D_RAW_ISO_100.DNG",
+      "size": 16913175,
+      "sha256": "e7ea961edfea725ad2753f261d20da5e6addd5d641e5bcbc373999710f27941f",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "uncompressed 12 bit",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "PENTAX_K-3_RAW_ISO_100",
+      "maker": "Pentax",
+      "model": "K-3",
+      "path": "dng/PENTAX K-3_RAW_ISO_100.DNG",
+      "name": "PENTAX K-3_RAW_ISO_100.DNG",
+      "size": 31633373,
+      "sha256": "23adc89df282c3b09d6721cb4a6330b0c6ac8b2cb93e66526be2b2f86e01039d",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "lossless JPEG 14 bit; an ActiveArea with margins on every side",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "PENTAX_KP_RAW_ISO_400",
+      "maker": "Pentax",
+      "model": "KP",
+      "path": "dng/PENTAX KP_RAW_ISO_400.DNG",
+      "name": "PENTAX KP_RAW_ISO_400.DNG",
+      "size": 32655447,
+      "sha256": "16b09cb3032003989877659ae03cbb6985e3d7e84f1402863ccae8af10033c1c",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "lossless JPEG 14 bit; an ActiveArea 28 rows and 54 columns in",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "PENTAX_K-S1_RAW_ISO_200",
+      "maker": "Pentax",
+      "model": "K-S1",
+      "path": "dng/PENTAX K-S1_RAW_ISO_200.DNG",
+      "name": "PENTAX K-S1_RAW_ISO_200.DNG",
+      "size": 20474979,
+      "sha256": "58abc43a8e025dcab0053bcee173d20197aa2b7983e5e62097147a1e8545f111",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "lossless JPEG 12 bit",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "PENTAX_645D_RAW_ISO_200",
+      "maker": "Pentax",
+      "model": "645D",
+      "path": "dng/PENTAX 645D_RAW_ISO_200.DNG",
+      "name": "PENTAX 645D_RAW_ISO_200.DNG",
+      "size": 64286556,
+      "sha256": "7cfa4a6b3fc459157b0be94effaf98136027b1182dac7da0f91e29987ab6ae6c",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "a medium-format sensor, 40 megapixels",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Canon_5D_Mark_III_ML_compress",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/compress.dng",
+      "name": "compress.dng",
+      "size": 1538165,
+      "sha256": "1d77dcc6cdb839b10c1948f0b4471984ab48cf15e973fb77520584cee72b603e",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "Magic Lantern; lossless JPEG 14 bit; 1920 by 818",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Canon_5D_Mark_III_ML_M24-1221_000202",
+      "maker": "Canon",
+      "model": "EOS 5D Mark III",
+      "path": "dngset/M24-1221_000202.dng",
+      "name": "M24-1221_000202.dng",
+      "size": 1831164,
+      "sha256": "bc29ac8a37c800346749b9a5a1adc2722357f7f0e49df05a7104454881604b92",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "Magic Lantern; 16 bit; 1920 by 1080",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "SIGMA_FP_650_20240229_000001_4k_8bit",
+      "maker": "Sigma",
+      "model": "SIGMA fp",
+      "path": "cinemadng/SIGMA_FP_650_20240229_000001_4k_8bit.DNG",
+      "name": "SIGMA_FP_650_20240229_000001_4k_8bit.DNG",
+      "size": 8447488,
+      "sha256": "b7e44ca41c5c5a01324967b2bd86175c7534f3df98cc3724d02edd29adb1942b",
+      "license": "CC0 1.0",
+      "tags": [
+        "8bits"
+      ],
+      "covers": "a 256-entry LinearizationTable (8 bit)",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "SIGMA_FP_6k_14bit",
+      "maker": "Sigma",
+      "model": "SIGMA fp",
+      "path": "cinemadng/SIGMA_FP_6k_14bit.DNG",
+      "name": "SIGMA_FP_6k_14bit.DNG",
+      "size": 34676310,
+      "sha256": "0844bcf23a49e21b5c2f8489de55ce38fb7b594e3ed337d6b9af2dd9341354e9",
+      "license": "CC0 1.0",
+      "tags": [
+        "14bits"
+      ],
+      "covers": "lossless JPEG 14 bit; a gain map (list 2) and a warp (list 3)",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Samsung_Galaxy_S25",
+      "maker": "Samsung",
+      "model": "Galaxy S25",
+      "path": "raw_modes/Samsung_Galaxy_S25.dng",
+      "name": "Samsung_Galaxy_S25.dng",
+      "size": 141364724,
+      "sha256": "34d44eac381566ccc6554ea01718e2f4a894593bb7b94771fb7773dae18e7a98",
+      "license": "CC0 1.0",
+      "tags": [],
+      "covers": "LinearRaw, 3 planes, lossless JPEG 12 bit, 8160 by 6120; a gain map (list 2)",
+      "added_in": "DN-13a"
+    },
+    {
+      "id": "Parrot_Anafi_16bit_4x3",
+      "maker": "Parrot",
+      "model": "Anafi",
+      "path": "raw_modes/Parrot_Anafi_16bit_4x3.dng",
+      "name": "Parrot_Anafi_16bit_4x3.dng",
+      "size": 43001162,
+      "sha256": "a257a296047ff2d396109fd2e6947fa36aa7986695b6815f83979d59e98a84e6",
+      "license": "CC0 1.0",
+      "tags": [
+        "16bits",
+        "4x3"
+      ],
+      "covers": "uncompressed 16 bit; a 51 kB opcode list 2",
+      "added_in": "DN-13a"
     }
   ]
 }
