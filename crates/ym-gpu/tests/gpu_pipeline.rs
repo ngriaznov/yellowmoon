@@ -121,7 +121,7 @@ fn raw_to_display_matches_the_cpu_chain_tiled_in_every_storage_mode() {
                         width: w,
                         height: h,
                         cfa,
-                        data: &data2,
+                        data: (&data2).into(),
                         qstep: None,
                     };
                     let prepared = PreparedChain::new(ctx, &chain2)?;
@@ -207,7 +207,7 @@ fn tile_rows_stream_top_to_bottom_and_equal_the_whole_frame() {
                         width: w,
                         height: h,
                         cfa: Cfa::RGGB,
-                        data: &data,
+                        data: (&data).into(),
                         qstep: None,
                     };
                     let prepared = PreparedChain::new(ctx, &chain)?;
@@ -289,7 +289,7 @@ fn an_export_cut_into_row_jobs_lets_a_viewport_job_in_between_and_gives_the_same
                     width: w,
                     height: h,
                     cfa: Cfa::RGGB,
-                    data: &data,
+                    data: data.as_slice().into(),
                     qstep: None,
                 };
                 let prepared = PreparedChain::new(ctx, &chain)?;
@@ -340,7 +340,7 @@ fn an_export_cut_into_row_jobs_lets_a_viewport_job_in_between_and_gives_the_same
                         width: w,
                         height: h,
                         cfa: Cfa::RGGB,
-                        data: &data,
+                        data: data.as_slice().into(),
                         qstep: None,
                     };
                     let prepared = PreparedChain::new(ctx, &chain)?;
@@ -443,7 +443,7 @@ fn the_spike_rows_stream_the_same_way() {
                 width: w,
                 height: h,
                 cfa: Cfa::RGGB,
-                data: &data,
+                data: (&data).into(),
                 qstep: None,
             };
             let mut bands = Vec::new();

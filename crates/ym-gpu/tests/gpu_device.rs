@@ -1450,7 +1450,7 @@ mod existing_kernels {
                     width: w,
                     height: h,
                     cfa: params.cfa,
-                    data: &data,
+                    data: (&data).into(),
                     qstep: None,
                 };
                 let prepared = PreparedChain::new(ctx, &chain)?;

@@ -66,7 +66,7 @@ fn frame(data: &[u16], w: usize, h: usize, cfa: Cfa) -> RawFrame<'_> {
         width: w,
         height: h,
         cfa,
-        data,
+        data: data.into(),
         qstep: None,
     }
 }
@@ -99,7 +99,7 @@ fn minimal_chain(method: Method, gains: [f32; 3], noise: Option<NoiseDn>) -> Cha
 /// The chain's input by hand: R1 and R4 over the whole frame.
 fn balanced_mosaic(chain: &Chain, raw: &RawFrame<'_>) -> ym_gpu::cpu::Mosaic {
     let (mut m, _) = normalize::normalize(
-        raw.data,
+        raw.data.as_u16().expect("16-bit"),
         raw.width,
         raw.height,
         raw.cfa,

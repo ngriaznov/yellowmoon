@@ -97,10 +97,20 @@ fn main() {
                     let started = std::time::Instant::now();
                     match ym_raw::dng::decode(&file) {
                         Ok(image) => {
-                            let (min, max) = image
-                                .data
-                                .iter()
-                                .fold((u16::MAX, 0u16), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+                            let (min, max) = match &image.data {
+                                ym_raw::dng::DngPixels::U16(d) => {
+                                    let (lo, hi) =
+                                        d.iter().fold((u16::MAX, 0u16), |(lo, hi), v| {
+                                            (lo.min(*v), hi.max(*v))
+                                        });
+                                    (f64::from(lo), f64::from(hi))
+                                }
+                                ym_raw::dng::DngPixels::F32(d) => d
+                                    .iter()
+                                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                                        (lo.min(f64::from(*v)), hi.max(f64::from(*v)))
+                                    }),
+                            };
                             println!(
                                 "   decoded {} samples min {min} max {max} in {:?}",
                                 image.data.len(),
@@ -126,8 +136,11 @@ fn write_out(dir: &std::path::Path, file: &std::path::Path) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let bytes: Vec<u8> = image.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let _ = std::fs::write(dir.join(format!("{name}.u16")), bytes);
+    let (bytes, ext): (Vec<u8>, &str) = match &image.data {
+        ym_raw::dng::DngPixels::U16(d) => (d.iter().flat_map(|v| v.to_le_bytes()).collect(), "u16"),
+        ym_raw::dng::DngPixels::F32(d) => (d.iter().flat_map(|v| v.to_le_bytes()).collect(), "f32"),
+    };
+    let _ = std::fs::write(dir.join(format!("{name}.{ext}")), bytes);
     let info = &image.info;
     let json = serde_json::json!({
         "width": info.width,

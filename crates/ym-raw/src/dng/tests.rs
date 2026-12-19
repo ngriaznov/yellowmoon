@@ -433,26 +433,12 @@ impl Spec {
         }
     }
 
-    /// The codes the decoder must return for [`Spec::expected`] with this `WhiteLevel` and a
-    /// black level of 0 (the map of `docs/38` section 22).
-    fn expected_codes(&self) -> Vec<u16> {
-        let white = match self.kind {
-            Kind::Float => 4.0,
-            Kind::Wide => f64::from(2048 * 4099u32),
-            Kind::Uint => return self.expected(),
-        };
-        let scale = if self.kind == Kind::Float || white > 16_384.0 {
-            16_384.0 / white
-        } else {
-            1.0
-        };
+    /// The `f32` values the decoder must return for a float or wide-integer spec: the value
+    /// stored for each index, as `f32` (`docs/38` section 32).
+    fn expected_values(&self) -> Vec<f32> {
         self.expected()
             .iter()
-            .map(|i| {
-                (self.value(*i) * scale + 2048.0)
-                    .round()
-                    .clamp(0.0, 65535.0) as u16
-            })
+            .map(|i| self.value(*i) as f32)
             .collect()
     }
 
@@ -1502,7 +1488,7 @@ fn a_two_by_two_three_plane_mosaic_with_other_colours_is_relabelled_to_bayer() {
         }
     ));
     // The samples are the file's, untouched.
-    assert_eq!(raw.data.data, spec.expected());
+    assert_eq!(raw.data.u16_plane().data, spec.expected());
 
     // The doubled plane can be any plane, and the roles follow the planes: a mosaic of
     // red, blue / blue, green has the blue plane twice.
@@ -1551,8 +1537,8 @@ fn x_trans_reaches_the_pipeline_as_a_mosaic_with_the_phase_of_every_pixel() {
     };
     assert_eq!((cfa.rows, cfa.cols, cfa.planes), (6, 6, 3));
     assert_eq!((*active_area, *crop), (None, None));
-    assert_eq!((raw.data.width, raw.data.height), (24, 18));
-    assert_eq!(raw.data.data, spec.expected());
+    assert_eq!((raw.data.width(), raw.data.height()), (24, 18));
+    assert_eq!(raw.data.u16_plane().data, spec.expected());
     for y in 0..18u32 {
         for x in 0..24u32 {
             let want = XTRANS[((y % 6) * 6 + x % 6) as usize];
@@ -1618,7 +1604,7 @@ fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
     let at = |x: usize, y: usize| u32::from(img[y * 16 + x]);
 
     let binned = decode_dng(&bytes, bin());
-    assert_eq!((binned.data.width, binned.data.height), (8, 6));
+    assert_eq!((binned.data.width(), binned.data.height()), (8, 6));
     let Layout::Bayer {
         pattern,
         active_area,
@@ -1646,7 +1632,7 @@ fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
                 + at(2 * bx, 2 * by + 1)
                 + at(2 * bx + 1, 2 * by + 1);
             assert_eq!(
-                u32::from(binned.data.data[by * 8 + bx]),
+                u32::from(binned.data.u16_plane().data[by * 8 + bx]),
                 (sum + 2) / 4,
                 "block ({bx}, {by})"
             );
@@ -1667,8 +1653,8 @@ fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
     );
 
     let whole = decode_dng(&bytes, full());
-    assert_eq!((whole.data.width, whole.data.height), (16, 12));
-    assert_eq!(whole.data.data, img);
+    assert_eq!((whole.data.width(), whole.data.height()), (16, 12));
+    assert_eq!(whole.data.u16_plane().data, img);
     let Layout::Cfa { cfa, .. } = &whole.layout else {
         panic!("{:?}", whole.layout)
     };
@@ -1700,7 +1686,7 @@ fn a_block_mosaic_of_any_size_is_found_from_its_pattern_and_binned() {
     assert_eq!(cfa.block_factor(), Some(3));
     let raw = decode_dng(&bytes, bin());
     // 20 by 14 pixels hold 6 by 4 whole blocks.
-    assert_eq!((raw.data.width, raw.data.height), (6, 4));
+    assert_eq!((raw.data.width(), raw.data.height()), (6, 4));
     assert!(matches!(raw.layout, Layout::Bayer { .. }));
     assert_eq!(
         super::layout_line(&info, bin()).as_deref(),
@@ -1749,10 +1735,10 @@ fn a_monochrome_file_is_a_grey_image_of_three_equal_planes() {
     };
     assert_eq!((*planes, *gray), (3, true));
     assert!(raw.is_reduced());
-    assert_eq!((raw.data.width, raw.data.height), (30, 6));
+    assert_eq!((raw.data.width(), raw.data.height()), (30, 6));
     let img = spec.expected();
     for (i, v) in img.iter().enumerate() {
-        assert_eq!(raw.data.data[3 * i..3 * i + 3], [*v; 3]);
+        assert_eq!(raw.data.u16_plane().data[3 * i..3 * i + 3], [*v; 3]);
     }
     assert_eq!((raw.black, raw.white), ([50.0; 4], [4000.0; 4]));
     let info = raw.meta.dng.as_deref().unwrap();
@@ -1765,7 +1751,7 @@ fn a_monochrome_file_is_a_grey_image_of_three_equal_planes() {
     spec.matrix_planes = None;
     let raw = decode_dng(&spec.build(), bin());
     assert!(matches!(raw.layout, Layout::Linear { gray: true, .. }));
-    assert_eq!((raw.data.width, raw.data.height), (21, 5));
+    assert_eq!((raw.data.width(), raw.data.height()), (21, 5));
 }
 
 #[test]
@@ -1786,8 +1772,8 @@ fn linear_raw_keeps_its_planes_and_three_planes_take_the_camera_rgb_path() {
         }
     ));
     assert!(raw.is_reduced());
-    assert_eq!((raw.data.width, raw.data.height), (21, 5));
-    assert_eq!(raw.data.data, spec.expected());
+    assert_eq!((raw.data.width(), raw.data.height()), (21, 5));
+    assert_eq!(raw.data.u16_plane().data, spec.expected());
     // Red, green, green, blue.
     assert_eq!(raw.black, [10.0, 20.0, 20.0, 30.0]);
     assert_eq!(raw.white, [1000.0, 2000.0, 2000.0, 3000.0]);
@@ -1798,8 +1784,8 @@ fn linear_raw_keeps_its_planes_and_three_planes_take_the_camera_rgb_path() {
     let raw = decode_dng(&spec.build(), bin());
     assert!(matches!(raw.layout, Layout::Linear { planes: 4, .. }));
     assert!(!raw.is_reduced());
-    assert_eq!((raw.data.width, raw.channels()), (28, 4));
-    assert_eq!(raw.data.data, spec.expected());
+    assert_eq!((raw.data.width(), raw.channels()), (28, 4));
+    assert_eq!(raw.data.u16_plane().data, spec.expected());
 }
 
 #[test]
@@ -1825,7 +1811,7 @@ fn black_level_deltas_and_a_large_black_pattern_are_folded_into_the_samples() {
     for (y, v) in dv.iter().enumerate() {
         for (x, h) in dh.iter().enumerate() {
             let want = (500.0 - h - v).round() as u16;
-            assert_eq!(raw.data.data[y * 8 + x], want, "({x}, {y})");
+            assert_eq!(raw.data.u16_plane().data[y * 8 + x], want, "({x}, {y})");
         }
     }
     assert_eq!(raw.black, [100.0; 4]);
@@ -1847,7 +1833,7 @@ fn black_level_deltas_and_a_large_black_pattern_are_folded_into_the_samples() {
             let black = f32::from(blacks[(y % 4) * 4 + x % 4]);
             let reference = f32::from(blacks[(y % 2) * 4 + x % 2]);
             let want = (1000.0 - (black - reference)) as u16;
-            assert_eq!(raw.data.data[y * 8 + x], want, "({x}, {y})");
+            assert_eq!(raw.data.u16_plane().data[y * 8 + x], want, "({x}, {y})");
         }
     }
     assert_eq!(raw.black, [64.0, 64.0, 66.0, 66.0]);
@@ -1857,7 +1843,10 @@ fn black_level_deltas_and_a_large_black_pattern_are_folded_into_the_samples() {
         fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[2, 2]),
         fmt.short(tags::BLACK_LEVEL, &[10, 20, 30, 40]),
     ];
-    assert_eq!(decode_dng(&spec.build(), bin()).data.data, spec.expected());
+    assert_eq!(
+        decode_dng(&spec.build(), bin()).data.u16_plane().data,
+        spec.expected()
+    );
 }
 
 #[test]

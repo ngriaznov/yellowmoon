@@ -22,8 +22,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::samples::SampleMap;
-
 /// Opcode IDs of the specification.
 pub mod id {
     /// `WarpRectilinear` (DNG 1.3).
@@ -390,11 +388,11 @@ impl OpcodeLists {
         out
     }
 
-    /// Moves the list 1 value opcodes that cannot act on a file whose samples were mapped to codes
-    /// (floating point, wider than 16 bits: [`SampleMap`]) from the lists to the unapplied ones.
-    /// `FixBadPixelsConstant` and `FixBadPixelsList` still work there (the constant goes through
-    /// the map).
-    pub fn restrict_for_mapped_samples(&mut self) {
+    /// Moves the list 1 value opcodes that cannot act on a file whose samples are floating point or
+    /// wider than 16 bits (`f32` in file units, `docs/38` section 32) from the lists to the
+    /// unapplied ones. `FixBadPixelsConstant` and `FixBadPixelsList` still work there, on the
+    /// `f32` samples.
+    pub fn restrict_for_wide_samples(&mut self) {
         let mut kept = Vec::new();
         for e in std::mem::take(&mut self.lists[0]) {
             let value_op = !matches!(
@@ -941,7 +939,7 @@ pub fn list1_touches_samples(lists: &OpcodeLists) -> bool {
 
 /// What [`apply_list1`] needs to know about the samples.
 #[derive(Clone, Copy, Debug)]
-pub struct SampleGrid<'a> {
+pub struct SampleGrid {
     /// Width of the stored image in pixels.
     pub width: usize,
     /// Height of the stored image.
@@ -951,31 +949,69 @@ pub struct SampleGrid<'a> {
     /// The largest value a sample can hold on the scale the value opcodes use (65,535 for 16-bit
     /// data, 255 for 8-bit data).
     pub max_value: u32,
-    /// How the decoder mapped the file's samples to codes (the bad pixel constant goes through it).
-    pub map: &'a SampleMap,
 }
 
-/// Applies the opcodes of list 1 to the integer samples as stored, in file order, before the
-/// linearization table and the levels. A file whose samples were mapped to codes should have been
-/// through [`OpcodeLists::restrict_for_mapped_samples`] first.
-pub fn apply_list1(lists: &OpcodeLists, samples: &mut [u16], grid: SampleGrid<'_>) {
+/// Applies the opcodes of list 1 to the `f32` samples of a floating-point or wide-integer file, in
+/// file order. The lists have been through [`OpcodeLists::restrict_for_wide_samples`], so only the
+/// bad pixel opcodes are left: a sample equal to the constant, or listed, is replaced by the mean
+/// of its same-colour neighbours (summed in `f64` in a fixed order, rounded to `f32`).
+pub fn apply_list1_f32(lists: &OpcodeLists, samples: &mut [f32], grid: SampleGrid) {
     if samples.len() != grid.width * grid.height * grid.planes {
         return;
     }
-    let mapped = !grid.map.is_identity();
+    for e in lists.list(1) {
+        match &e.opcode {
+            Opcode::FixBadPixelsConstant {
+                constant,
+                bayer_phase,
+            } => fix_constant(samples, &grid, *constant as f32, *bayer_phase),
+            Opcode::FixBadPixelsList {
+                bayer_phase,
+                points,
+                rects,
+            } => fix_list(samples, &grid, *bayer_phase, points, rects),
+            _ => {}
+        }
+    }
+}
+
+/// A sample type the bad pixel opcodes repair: the mean of the good neighbours.
+trait Repair: Copy + PartialEq {
+    /// The mean of `values` (at least one), in the sample's own way of rounding.
+    fn mean(values: &[Self]) -> Self;
+}
+
+impl Repair for u16 {
+    fn mean(values: &[u16]) -> u16 {
+        let count = values.len() as u32;
+        let total: u32 = values.iter().map(|v| u32::from(*v)).sum();
+        ((total + count / 2) / count) as u16
+    }
+}
+
+impl Repair for f32 {
+    fn mean(values: &[f32]) -> f32 {
+        let total: f64 = values.iter().map(|v| f64::from(*v)).sum();
+        (total / values.len() as f64) as f32
+    }
+}
+
+/// Applies the opcodes of list 1 to the integer samples as stored, in file order, before the
+/// linearization table and the levels. Files with floating-point or wide samples take
+/// [`apply_list1_f32`] instead.
+pub fn apply_list1(lists: &OpcodeLists, samples: &mut [u16], grid: SampleGrid) {
+    if samples.len() != grid.width * grid.height * grid.planes {
+        return;
+    }
     for e in lists.list(1) {
         match &e.opcode {
             Opcode::FixBadPixelsConstant {
                 constant,
                 bayer_phase,
             } => {
-                let bad = if mapped {
-                    grid.map.code(f64::from(*constant))
-                } else {
-                    u16::try_from(*constant).unwrap_or(u16::MAX)
-                };
+                let bad = u16::try_from(*constant).unwrap_or(u16::MAX);
                 // A constant above the sample range marks nothing.
-                if mapped || u32::from(bad) == *constant {
+                if u32::from(bad) == *constant {
                     fix_constant(samples, &grid, bad, *bayer_phase);
                 }
             }
@@ -1062,7 +1098,7 @@ fn delta_code(v: u16, max: u32, delta: f32) -> u16 {
 }
 
 /// Calls `f(value, row, col, plane)` for every sample of `area` and stores what it returns.
-fn for_each_sample<F>(samples: &mut [u16], grid: &SampleGrid<'_>, area: &Area, mut f: F)
+fn for_each_sample<F>(samples: &mut [u16], grid: &SampleGrid, area: &Area, mut f: F)
 where
     F: FnMut(&u16, u32, u32, u32) -> u16,
 {
@@ -1098,7 +1134,7 @@ fn neighbour_steps(green: bool) -> [(isize, isize); 4] {
     }
 }
 
-fn fix_constant(samples: &mut [u16], grid: &SampleGrid<'_>, bad: u16, phase: u32) {
+fn fix_constant<T: Repair>(samples: &mut [T], grid: &SampleGrid, bad: T, phase: u32) {
     if grid.planes != 1 {
         return;
     }
@@ -1109,8 +1145,8 @@ fn fix_constant(samples: &mut [u16], grid: &SampleGrid<'_>, bad: u16, phase: u32
             if src[row * w + col] != bad {
                 continue;
             }
-            let mut count = 0u32;
-            let mut total = 0u32;
+            let mut good = [bad; 4];
+            let mut count = 0usize;
             for (dr, dc) in neighbour_steps(is_green(row, col, phase)) {
                 let (r, c) = (row as isize + dr, col as isize + dc);
                 if r < 0 || c < 0 || r as usize >= h || c as usize >= w {
@@ -1118,12 +1154,12 @@ fn fix_constant(samples: &mut [u16], grid: &SampleGrid<'_>, bad: u16, phase: u32
                 }
                 let v = src[r as usize * w + c as usize];
                 if v != bad {
+                    good[count] = v;
                     count += 1;
-                    total += u32::from(v);
                 }
             }
-            if let Some(mean) = (total + count / 2).checked_div(count) {
-                samples[row * w + col] = mean as u16;
+            if count > 0 {
+                samples[row * w + col] = T::mean(&good[..count]);
             }
         }
     }
@@ -1132,9 +1168,9 @@ fn fix_constant(samples: &mut [u16], grid: &SampleGrid<'_>, bad: u16, phase: u32
 /// How far a search for a good neighbour goes beyond a bad rectangle, in steps.
 const BAD_SEARCH_STEPS: isize = 64;
 
-fn fix_list(
-    samples: &mut [u16],
-    grid: &SampleGrid<'_>,
+fn fix_list<T: Repair>(
+    samples: &mut [T],
+    grid: &SampleGrid,
     phase: u32,
     points: &[(u32, u32)],
     rects: &[[u32; 4]],
@@ -1164,8 +1200,8 @@ fn fix_list(
     list.sort_unstable();
     let src = samples.to_vec();
     for (row, col) in list {
-        let mut count = 0u32;
-        let mut total = 0u32;
+        let mut good = [src[row * w + col]; 4];
+        let mut count = 0usize;
         for (dr, dc) in neighbour_steps(is_green(row, col, phase)) {
             // The nearest good pixel of the same colour in this direction.
             for k in 1..=BAD_SEARCH_STEPS {
@@ -1175,14 +1211,14 @@ fn fix_list(
                 }
                 let at = r as usize * w + c as usize;
                 if !bad[at] {
+                    good[count] = src[at];
                     count += 1;
-                    total += u32::from(src[at]);
                     break;
                 }
             }
         }
-        if let Some(mean) = (total + count / 2).checked_div(count) {
-            samples[row * w + col] = mean as u16;
+        if count > 0 {
+            samples[row * w + col] = T::mean(&good[..count]);
         }
     }
 }

@@ -1303,15 +1303,16 @@ pub struct DngTruth {
     pub height: u32,
     /// Samples per pixel.
     pub samples_per_pixel: usize,
-    /// The 16-bit codes, `width * height * samples_per_pixel`, row by row, interleaved by pixel.
+    /// The 16-bit samples of a file of integers of 16 bits or fewer (after the
+    /// `LinearizationTable`), `width * height * samples_per_pixel`, row by row, interleaved by
+    /// pixel. Empty when [`wide`](Self::wide).
     pub codes: Vec<u16>,
-    /// `scale` of the sample map: codes per unit of the file's values (1 when the samples are
-    /// integers of 16 bits or fewer).
-    pub scale: f64,
-    /// `offset` of the sample map: the code of the value 0.
-    pub offset: f64,
-    /// Whether the samples are mapped (floating point or wider than 16 bits).
-    pub mapped: bool,
+    /// The samples of a floating-point file or one of integers of more than 16 bits, in file
+    /// units, as `f32` (the rounding of the value the builder wrote; exact for fp16, fp24,
+    /// fp32 and integers up to 24 bits). Empty unless [`wide`](Self::wide).
+    pub values: Vec<f32>,
+    /// Whether the samples are kept as `f32` (floating point or wider than 16 bits).
+    pub wide: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1694,41 +1695,18 @@ impl DngBuilder {
         }
     }
 
-    /// What a reader must give back: the stored image as 16-bit codes, after the
-    /// `LinearizationTable` for integers and through the sample map for floating-point and wide
-    /// samples (`code = round(value * scale + offset)` clamped to 0 to 65,535; the span from the
-    /// lowest black level to the highest white level becomes 16,384 codes, black sits at code
-    /// 2,048; for integers of at most 14 bits of span the scale is 1).
+    /// What a reader must give back: the stored image as 16-bit samples after the
+    /// `LinearizationTable` for integers of 16 bits or fewer, and as `f32` values in file units
+    /// for floating-point and wider samples (`docs/38` section 32).
     pub fn truth(&self) -> DngTruth {
         let samples = self.stored_samples();
-        let mapped = self.float || self.bits > 16;
-        let planes = self.shape.planes();
-        let (scale, offset) = if mapped {
-            let lowest_black = self.black.iter().copied().fold(f64::INFINITY, f64::min);
-            let lowest_black = if lowest_black.is_finite() {
-                lowest_black
-            } else {
-                0.0
-            };
-            let highest_white = (0..planes)
-                .map(|p| self.white_value(p))
-                .fold(f64::NEG_INFINITY, f64::max);
-            let span = highest_white - lowest_black;
-            let scale = if self.float || span > 16_384.0 {
-                16_384.0 / span
-            } else {
-                1.0
-            };
-            (scale, 2_048.0 - lowest_black * scale)
+        let wide = self.float || self.bits > 16;
+        let (codes, values) = if wide {
+            (Vec::new(), samples.iter().map(|v| *v as f32).collect())
         } else {
-            (1.0, 0.0)
-        };
-        let codes = samples
-            .iter()
-            .map(|v| {
-                if mapped {
-                    (v * scale + offset).round().clamp(0.0, 65_535.0) as u16
-                } else {
+            let codes = samples
+                .iter()
+                .map(|v| {
                     let raw = *v as u16;
                     match &self.linearization {
                         Some(table) if !table.is_empty() => {
@@ -1736,17 +1714,17 @@ impl DngBuilder {
                         }
                         _ => raw,
                     }
-                }
-            })
-            .collect();
+                })
+                .collect();
+            (codes, Vec::new())
+        };
         DngTruth {
             width: self.width,
             height: self.height,
             samples_per_pixel: self.samples_per_pixel(),
             codes,
-            scale,
-            offset,
-            mapped,
+            values,
+            wide,
         }
     }
 

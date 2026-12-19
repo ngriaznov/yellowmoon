@@ -465,7 +465,7 @@ mod fully_clipped {
             width: W,
             height: H,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         chain(recovery).run(&raw).expect("run")

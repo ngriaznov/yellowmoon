@@ -121,7 +121,7 @@ fn spike_matches_the_cpu_reference_tiled_in_every_storage_mode_and_phase() {
                 width: w,
                 height: h,
                 cfa,
-                data: &data,
+                data: (&data).into(),
                 qstep: None,
             };
             let p = params(cfa);
@@ -142,7 +142,7 @@ fn spike_matches_the_cpu_reference_tiled_in_every_storage_mode_and_phase() {
                         width: w,
                         height: h,
                         cfa,
-                        data: &data2,
+                        data: (&data2).into(),
                         qstep: None,
                     };
                     let mut outs = Vec::new();
@@ -229,7 +229,7 @@ fn spike_matches_an_f16_aware_reference_to_rounding_noise() {
                             width: w,
                             height: h,
                             cfa,
-                            data: &data2,
+                            data: (&data2).into(),
                             qstep: None,
                         };
                         let mut v = Vec::new();
@@ -260,7 +260,7 @@ fn spike_matches_an_f16_aware_reference_to_rounding_noise() {
                         width: w,
                         height: h,
                         cfa,
-                        data: &data,
+                        data: (&data).into(),
                         qstep: None,
                     };
                     let plain = cpu_reference(&raw, &p, c).expect("cpu reference");
@@ -326,7 +326,7 @@ fn tiled_equals_whole_frame_across_seams() {
                         width: w,
                         height: h,
                         cfa: Cfa::RGGB,
-                        data: &data,
+                        data: (&data).into(),
                         qstep: None,
                     };
                     let mut full = vec![0.0f32; 3 * w * h];
@@ -383,7 +383,7 @@ fn output_formats_agree_with_the_float_output() {
                     width: w,
                     height: h,
                     cfa: Cfa::RGGB,
-                    data: &data2,
+                    data: (&data2).into(),
                     qstep: None,
                 };
                 let collect = |fmt| -> Result<Vec<_>, ym_gpu::device::GpuError> {
@@ -440,7 +440,7 @@ fn a_cancelled_run_stops_between_tiles() {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let token = CancelToken::new();
@@ -481,7 +481,7 @@ fn a_mismatched_plan_is_refused() {
                 width: 32,
                 height: 32,
                 cfa: Cfa::RGGB,
-                data: &data,
+                data: (&data).into(),
                 qstep: None,
             };
             run_spike(
@@ -517,7 +517,7 @@ fn spike_error(
                 width: w,
                 height: h,
                 cfa: frame_cfa,
-                data: &data,
+                data: (&data).into(),
                 qstep: None,
             };
             run_spike(
@@ -621,7 +621,7 @@ fn gpu_spike_50mp() {
                 width: w,
                 height: h,
                 cfa: Cfa::RGGB,
-                data: &data,
+                data: (&data).into(),
                 qstep: None,
             };
             let t = std::time::Instant::now();

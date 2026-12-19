@@ -22,6 +22,9 @@ fn decoded(spec: &Spec) -> Vec<u16> {
     decode_bytes(&bytes)
         .unwrap_or_else(|e| panic!("{e:?} {:?}", e.detail()))
         .data
+        .as_u16()
+        .expect("16-bit samples")
+        .to_vec()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -51,7 +54,7 @@ fn deflate_with_every_integer_predictor_decodes_the_samples_in_both_byte_orders(
                     );
                     let info = probe_bytes(&spec.build()).expect("probe");
                     assert_eq!(info.predictor, p);
-                    assert!(info.sample_map.is_identity());
+                    assert!(!info.is_wide());
                 }
             }
         }
@@ -78,7 +81,7 @@ fn deflate_with_a_predictor_steps_over_the_samples_of_a_pixel() {
 }
 
 #[test]
-fn deflate_and_uncompressed_floats_of_every_width_decode_to_the_mapped_codes() {
+fn deflate_and_uncompressed_floats_of_every_width_decode_to_the_values_written() {
     for fmt in FORMATS {
         for bits in [16u16, 24, 32] {
             for (codec, p) in [
@@ -98,13 +101,13 @@ fn deflate_and_uncompressed_floats_of_every_width_decode_to_the_mapped_codes() {
                         .unwrap_or_else(|e| panic!("{fmt:?} {bits} {p}: {e:?} {:?}", e.detail()));
                     assert_eq!(
                         image.data,
-                        spec.expected_codes(),
+                        spec.expected_values(),
                         "{fmt:?} {bits} bits {codec:?} predictor {p} tile {tile:?}"
                     );
                     assert_eq!(image.info.sample_format, SampleFormat::Float);
-                    // The white level is the code of the value 4.0, black the code 2048.
-                    assert!(image.info.levels.white.iter().all(|w| *w == 18_432.0));
-                    assert!(image.info.levels.black.iter().all(|b| *b == 2048.0));
+                    // The levels are the file's own, in file units.
+                    assert!(image.info.levels.white.iter().all(|w| *w == 4.0));
+                    assert!(image.info.levels.black.iter().all(|b| *b == 0.0));
                 }
             }
         }
@@ -112,32 +115,29 @@ fn deflate_and_uncompressed_floats_of_every_width_decode_to_the_mapped_codes() {
 }
 
 #[test]
-fn a_float_above_white_and_below_black_survive_within_the_headroom() {
-    // Index values map to value / 256; the map keeps values up to about 2.9 spans above white
-    // and one eighth of a span below black. Build samples by hand on a 1 by 4 image.
+fn a_float_above_white_and_below_black_keeps_its_value() {
+    // Index values are value / 256. Nothing is mapped or clamped: a value far above white and the
+    // smallest values come back as they were written.
     let fmt = FORMATS[0];
     let mut spec = Spec::valued(fmt, 4, 1, 32, Kind::Float);
-    spec.samples = Some(vec![0, 1023, 1023, 0]);
-    // Values: 0.0, 3.996, ...; check the exact codes at both ends first.
+    spec.samples = Some(vec![0, 1, 1023, 1023]);
     assert_eq!(
-        decoded(&spec),
-        vec![2048, 2048 + 16 * 1023, 2048 + 16 * 1023, 2048]
+        decode_bytes(&spec.build()).expect("decodes").data,
+        vec![0.0f32, 1.0 / 256.0, 1023.0 / 256.0, 1023.0 / 256.0]
     );
-    // Now write white 1.0 (span 1, scale 16384): index 1023 is 3.996, about 4 spans over white.
-    // It is above the top code, so it clamps; 0.5 stays exact.
+    // White 1.0: index 1023 is 3.996 times white, and it is kept.
     let mut over = Spec::valued(fmt, 4, 1, 32, Kind::Float);
     over.extra.retain(|e| e.tag != tags::WHITE_LEVEL);
     over.extra.push(fmt.rational(tags::WHITE_LEVEL, &[(1, 1)]));
     over.samples = Some(vec![0, 128, 256, 1023]);
-    let got = decoded(&over);
-    assert_eq!(got[0], 2048);
-    assert_eq!(got[1], 2048 + 8192);
-    assert_eq!(got[2], 2048 + 16384);
-    assert_eq!(got[3], 65_535, "values past the headroom clamp");
+    assert_eq!(
+        decode_bytes(&over.build()).expect("decodes").data,
+        vec![0.0f32, 0.5, 1.0, 1023.0 / 256.0]
+    );
 }
 
 #[test]
-fn wide_integers_are_scaled_by_their_levels() {
+fn wide_integers_keep_their_values_and_levels() {
     for fmt in FORMATS {
         for (bits, codec, p) in [
             (32u16, Codec::Raw, predictor::NONE),
@@ -151,14 +151,15 @@ fn wide_integers_are_scaled_by_their_levels() {
             spec.codec = codec;
             spec.compression = if codec == Codec::Raw { 1 } else { 8 };
             spec.predictor = p;
+            let image = decode_bytes(&spec.build()).expect("decodes");
             assert_eq!(
-                decoded(&spec),
-                spec.expected_codes(),
+                image.data,
+                spec.expected_values(),
                 "{fmt:?} {bits} bits {codec:?} predictor {p}"
             );
         }
     }
-    // A span that fits in 14 bits is not scaled: the value keeps its place above the black code.
+    // The levels stay in file units.
     let fmt = FORMATS[0];
     let mut small = Spec::valued(fmt, 4, 1, 32, Kind::Wide);
     small.extra.retain(|e| e.tag != tags::WHITE_LEVEL);
@@ -168,8 +169,8 @@ fn wide_integers_are_scaled_by_their_levels() {
     small.samples = Some(vec![0, 1, 2, 2]);
     // The samples are index * 4099; with white 10,000 the span is under 16,384 codes.
     let info = probe_bytes(&small.build()).expect("probe");
-    assert_eq!(info.sample_map.scale, 1.0);
-    assert!(info.levels.white.iter().all(|w| *w == 2048.0 + 10_000.0));
+    assert!(info.is_wide());
+    assert!(info.levels.white.iter().all(|w| *w == 10_000.0));
 }
 
 #[test]
@@ -242,7 +243,7 @@ fn a_deflate_bomb_is_read_only_as_far_as_the_strip_needs() {
     spec.compression = 8;
     spec.codec = Codec::Blob(Box::leak(bomb.into_boxed_slice()));
     let image = decode_bytes(&spec.build()).expect("the first bytes are enough");
-    assert!(image.data.iter().all(|v| *v == 0));
+    assert!(image.data.as_u16().expect("16-bit").iter().all(|v| *v == 0));
 }
 
 #[test]

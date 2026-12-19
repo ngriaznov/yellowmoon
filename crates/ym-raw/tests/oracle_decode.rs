@@ -133,14 +133,17 @@ fn assert_matches_libraw(path: &Path, scratch: &Path) {
     );
     assert_eq!(
         theirs.len(),
-        ours.data.data.len() + extra_rows * ours.data.width,
+        ours.data.u16_plane().data.len() + extra_rows * ours.data.width(),
         "{name}: sample count"
     );
-    let first = theirs.iter().zip(&ours.data.data).position(|(a, b)| a != b);
+    let first = theirs
+        .iter()
+        .zip(&ours.data.u16_plane().data)
+        .position(|(a, b)| a != b);
     assert!(
         first.is_none(),
         "{name}: first difference at sample {first:?} (ours {:?}, LibRaw {:?})",
-        first.map(|i| ours.data.data[i]),
+        first.map(|i| ours.data.u16_plane().data[i]),
         first.map(|i| theirs[i])
     );
 

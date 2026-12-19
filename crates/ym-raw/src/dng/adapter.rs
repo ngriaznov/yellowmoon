@@ -18,7 +18,8 @@
 //! position, or `BlackLevelDeltaH` and `V`) is **folded into the samples**: the sample becomes
 //! `round(sample - extra)` where `extra` is the black level beyond the position's reference, and the
 //! white level of the position drops by the largest extra so that a saturated sample still reads as
-//! saturated. For integer black levels the fold is exact; samples are clamped to 0 to 65,535. The
+//! saturated. For integer black levels the fold is exact; samples are clamped to 0 to 65,535. In a file with
+//! `f32` samples the fold is `sample - extra` in `f32`, rounded to nothing and clamped to nothing. The
 //! other layouts carry their levels per phase and fold only the row and column deltas.
 
 use rayon::prelude::*;
@@ -26,10 +27,10 @@ use rayon::prelude::*;
 use super::cfa::CfaLayout;
 use super::levels::PhaseLevels;
 use super::probe::{DngInfo, DngKind, RawLayout, probe_source};
-use super::read::decode_pixels;
+use super::read::{DngPixels, decode_pixels};
 use super::refusal::damaged;
 use super::sony;
-use crate::decode::{DecodeOptions, RawImage};
+use crate::decode::{DecodeOptions, RawImage, Samples};
 use crate::error::RawError;
 use crate::layout::{BlockCfa, CfaPattern, DecodeKind, Layout, Plane, Rect};
 use crate::metadata::{LevelSource, RawMetadata};
@@ -379,6 +380,33 @@ pub(crate) fn bin_blocks(data: &[u16], width: usize, height: usize, m: usize) ->
     }
 }
 
+/// [`bin_blocks`] for `f32` samples: the mean of each block, summed in `f64` row by row and left to
+/// right (a fixed order), then rounded to `f32`.
+pub(crate) fn bin_blocks_f32(data: &[f32], width: usize, height: usize, m: usize) -> Plane<f32> {
+    let (nw, nh) = (width / m, height / m);
+    let n = (m * m) as f64;
+    let mut out = vec![0f32; nw * nh];
+    out.par_chunks_mut(nw.max(1))
+        .enumerate()
+        .for_each(|(by, row)| {
+            for (bx, slot) in row.iter_mut().enumerate() {
+                let mut sum = 0f64;
+                for dy in 0..m {
+                    let start = (by * m + dy) * width + bx * m;
+                    for v in &data[start..start + m] {
+                        sum += f64::from(*v);
+                    }
+                }
+                *slot = (sum / n) as f32;
+            }
+        });
+    Plane {
+        width: nw,
+        height: nh,
+        data: out,
+    }
+}
+
 /// Subtracts from every sample the black level it has beyond the reference the layout holds:
 /// `extra(x, y, c)` is the extra black of channel `c` of pixel `(x, y)` (stored coordinates). A
 /// sample becomes `round(sample - extra)`, clamped to 0 to 65,535. A saturated sample then reads
@@ -398,6 +426,28 @@ fn fold_black(
                     let e = extra(x, y, c);
                     if e != 0.0 {
                         *sample = (f32::from(*sample) - e).round().clamp(0.0, 65_535.0) as u16;
+                    }
+                }
+            }
+        });
+}
+
+/// [`fold_black`] for `f32` samples: `sample - extra` in `f32`, with no rounding to an integer and
+/// no clamping (a sample below black stays negative).
+fn fold_black_f32(
+    data: &mut [f32],
+    width: usize,
+    channels: usize,
+    extra: &(dyn Fn(usize, usize, usize) -> f32 + Sync),
+) {
+    data.par_chunks_mut((width * channels).max(1))
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.chunks_exact_mut(channels).enumerate() {
+                for (c, sample) in px.iter_mut().enumerate() {
+                    let e = extra(x, y, c);
+                    if e != 0.0 {
+                        *sample -= e;
                     }
                 }
             }
@@ -438,7 +488,7 @@ pub(crate) fn decode(
     let Some(info) = meta.dng.as_deref() else {
         return Err(damaged("a DNG without its description"));
     };
-    let mut data = decode_pixels(source, info)?;
+    let mut pixels = decode_pixels(source, info)?;
     let shape = shape(info, options.block_cfa);
     let (w, h) = (info.width as usize, info.height as usize);
     let channels = match &info.layout {
@@ -448,13 +498,26 @@ pub(crate) fn decode(
     // `BlackLevelDeltaH` and `V` are added to the black level of every pixel of the active area.
     // The layouts hold levels per phase, not per row and column, so the samples take them.
     if !info.levels.black_delta_h.is_empty() || !info.levels.black_delta_v.is_empty() {
-        fold_black(&mut data, w, channels, &|x, y, _| delta_at(info, x, y));
+        let extra = |x: usize, y: usize, _: usize| delta_at(info, x, y);
+        match &mut pixels {
+            DngPixels::U16(data) => fold_black(data, w, channels, &extra),
+            DngPixels::F32(data) => fold_black_f32(data, w, channels, &extra),
+        }
     }
     // Block mosaics are averaged into one photosite.
     let (mut width, mut height) = (w, h);
     if shape.bin > 1 {
-        let binned = bin_blocks(&data, w, h, usize::from(shape.bin));
-        (width, height, data) = (binned.width, binned.height, binned.data);
+        let m = usize::from(shape.bin);
+        match &mut pixels {
+            DngPixels::U16(data) => {
+                let binned = bin_blocks(data, w, h, m);
+                (width, height, *data) = (binned.width, binned.height, binned.data);
+            }
+            DngPixels::F32(data) => {
+                let binned = bin_blocks_f32(data, w, h, m);
+                (width, height, *data) = (binned.width, binned.height, binned.data);
+            }
+        }
     }
     // A black pattern that the four numbers of a Bayer layout cannot hold.
     if matches!(shape.layout, Layout::Bayer { .. }) {
@@ -463,24 +526,41 @@ pub(crate) fn decode(
             phase = phase.binned(shape.bin);
         }
         if pattern_needs_fold(&phase) {
-            fold_black(&mut data, width, 1, &|x, y, _| {
+            let extra = |x: usize, y: usize, _: usize| {
                 phase.black_at(x as u32, y as u32, 0)
                     - phase.black_at((x & 1) as u32, (y & 1) as u32, 0)
-            });
+            };
+            match &mut pixels {
+                DngPixels::U16(data) => fold_black(data, width, 1, &extra),
+                DngPixels::F32(data) => fold_black_f32(data, width, 1, &extra),
+            }
         }
     }
     // The grey path: the plane copied to three.
-    let (plane_width, data) = if matches!(shape.layout, Layout::Linear { gray: true, .. }) {
+    let gray = matches!(shape.layout, Layout::Linear { gray: true, .. });
+    let plane_width = if gray { width * 3 } else { width * channels };
+    fn triple<T: Copy>(data: &[T]) -> Vec<T> {
         let mut rgb = Vec::with_capacity(data.len() * 3);
-        for v in &data {
+        for v in data {
             rgb.extend_from_slice(&[*v, *v, *v]);
         }
-        (width * 3, rgb)
-    } else {
-        (width * channels, data)
+        rgb
+    }
+    let corrupt = || damaged("the decoded samples do not fill the image");
+    let plane: Samples = match pixels {
+        DngPixels::U16(data) => {
+            let data = if gray { triple(&data) } else { data };
+            Plane::from_vec(plane_width, height, data)
+                .ok_or_else(corrupt)?
+                .into()
+        }
+        DngPixels::F32(data) => {
+            let data = if gray { triple(&data) } else { data };
+            Plane::from_vec(plane_width, height, data)
+                .ok_or_else(corrupt)?
+                .into()
+        }
     };
-    let plane = Plane::from_vec(plane_width, height, data)
-        .ok_or_else(|| damaged("the decoded samples do not fill the image"))?;
     Ok(RawImage {
         layout: shape.layout,
         data: plane,

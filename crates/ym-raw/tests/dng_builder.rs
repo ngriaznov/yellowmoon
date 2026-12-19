@@ -33,38 +33,44 @@ fn assert_round_trip(b: &DngBuilder) {
         truth.samples_per_pixel,
         "{b:?}"
     );
-    assert_eq!(image.data.len(), truth.codes.len(), "{b:?}");
+    assert_eq!(
+        image.data.len(),
+        truth.codes.len() + truth.values.len(),
+        "{b:?}"
+    );
+    assert_eq!(image.info.is_wide(), truth.wide, "{b:?}");
     // The List 1 opcodes act on the decoded samples (DN-10, `docs/38` section 25), so the samples of a
     // file that has some differ from the ones written; `dng_opcodes.rs` checks what they do.
     let list_1_acts = b.opcodes[0].iter().any(|e| e.opcode.id() != 6);
-    if !list_1_acts
-        && let Some(at) = image
-            .data
-            .iter()
-            .zip(&truth.codes)
-            .position(|(a, b)| a != b)
-    {
-        panic!(
-            "{b:?}: sample {at} is {} where {} was written",
-            image.data[at], truth.codes[at]
-        );
+    if !list_1_acts {
+        if truth.wide {
+            // Floats and wide integers decode to the value written, bit for bit (a 32-bit integer
+            // to its f32 rounding).
+            let ours = image.data.as_f32().expect("f32 samples");
+            if let Some(at) = ours
+                .iter()
+                .zip(&truth.values)
+                .position(|(a, b)| a.to_bits() != b.to_bits())
+            {
+                panic!(
+                    "{b:?}: sample {at} is {} where {} was written",
+                    ours[at], truth.values[at]
+                );
+            }
+        } else {
+            let ours = image.data.as_u16().expect("16-bit samples");
+            if let Some(at) = ours.iter().zip(&truth.codes).position(|(a, b)| a != b) {
+                panic!(
+                    "{b:?}: sample {at} is {} where {} was written",
+                    ours[at], truth.codes[at]
+                );
+            }
+        }
     }
     assert_eq!(image.info.little_endian, b.little_endian);
     assert_eq!(image.info.big_tiff, b.big_tiff);
     assert_eq!(image.info.planar, b.planar && b.samples_per_pixel() > 1);
     assert_eq!(image.info.bits_per_sample, b.bits);
-    let map = image.info.sample_map;
-    if truth.mapped {
-        assert!(
-            (map.scale - truth.scale).abs() <= 1e-12 * truth.scale.abs().max(1.0),
-            "{b:?}: scale {} against {}",
-            map.scale,
-            truth.scale
-        );
-        assert!((map.offset - truth.offset).abs() <= 1e-9, "{b:?}");
-    } else {
-        assert!(map.is_identity(), "{b:?}");
-    }
 }
 
 fn refusal(b: &DngBuilder) -> DngRefusal {
@@ -389,7 +395,7 @@ fn integers_of_every_width_in_every_codec_and_container() {
 }
 
 #[test]
-fn floats_of_16_24_and_32_bits_decode_through_the_sample_map() {
+fn floats_of_16_24_and_32_bits_decode_bit_exactly() {
     for (big, le) in [(false, true), (true, false)] {
         for bits in [16u16, 24, 32] {
             for codec in [
@@ -423,37 +429,61 @@ fn floats_of_16_24_and_32_bits_decode_through_the_sample_map() {
 }
 
 #[test]
-fn a_float_file_with_a_black_level_maps_black_to_its_code() {
+fn a_float_file_keeps_its_levels_in_file_units() {
     let b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB"))
         .sample_type(32, true)
         .black_level([2, 2], vec![0.0, 0.01, 0.01, 0.02])
         .white_level(vec![1.5]);
     assert_round_trip(&b);
     let info = probe(&b);
-    // The lowest black is the code 2048 and the white level the code 2048 + 16384.
     let phase = info.levels.per_phase(&info.layout);
-    assert!(phase.black.iter().all(|v| *v >= 2048.0));
-    assert!(
-        info.levels
-            .white
-            .iter()
-            .all(|w| (w - 18_432.0).abs() < 1e-3)
-    );
+    // BlackLevel is a RATIONAL, written with limited precision; the levels are not rescaled.
+    for (got, want) in phase.black.iter().zip([0.0f32, 0.01, 0.01, 0.02]) {
+        assert!((got - want).abs() < 1e-3, "{got} against {want}");
+    }
+    assert!(info.levels.white.iter().all(|w| *w == 1.5));
 }
 
 #[test]
-fn floats_above_white_and_below_black_survive_in_the_headroom() {
-    let values = vec![-0.1, 0.0, 0.5, 1.0, 1.5, 2.9, 3.9, 9.0];
-    let b = DngBuilder::cfa(8, 1, DngCfa::bayer("RGGB"))
+fn floats_above_white_and_below_black_decode_exactly() {
+    let values = vec![-0.1, 0.0, 0.5, 1.0, 1.5, 2.9, 3.9, 9.0, 1.0e-6, 1.0e6];
+    let b = DngBuilder::cfa(10, 1, DngCfa::bayer("RGGB"))
         .sample_type(32, true)
         .white_level(vec![1.0])
-        .samples(values);
+        .samples(values.clone());
     assert_round_trip(&b);
-    let t = b.truth();
-    assert_eq!(t.codes[0], 2048 - 1638);
-    assert_eq!(t.codes[1], 2048);
-    assert_eq!(t.codes[3], 2048 + 16_384);
-    assert_eq!(t.codes[7], 65_535);
+    let image = decode(&b);
+    let got = image.data.as_f32().expect("f32 samples");
+    for (g, v) in got.iter().zip(&values) {
+        assert_eq!(*g, *v as f32);
+    }
+}
+
+#[test]
+fn wide_integers_decode_to_f32() {
+    // 24 bits are exact; 32 bits round to the nearest f32.
+    let values = vec![0.0, 1.0, 16_777_215.0, 123_456.0];
+    let b = DngBuilder::cfa(4, 1, DngCfa::bayer("RGGB"))
+        .sample_type(24, false)
+        .white_level(vec![16_777_215.0])
+        .samples(values.clone());
+    assert_round_trip(&b);
+    let image = decode(&b);
+    let got = image.data.as_f32().expect("f32 samples");
+    assert_eq!(got, [0.0, 1.0, 16_777_215.0, 123_456.0]);
+    let big = vec![0.0, 4_294_967_295.0, 16_777_217.0, 3_000_000_001.0];
+    let b = DngBuilder::cfa(4, 1, DngCfa::bayer("RGGB"))
+        .sample_type(32, false)
+        .white_level(vec![4_294_967_295.0])
+        .samples(big.clone());
+    assert_round_trip(&b);
+    let image = decode(&b);
+    let got = image.data.as_f32().expect("f32 samples");
+    for (g, v) in got.iter().zip(&big) {
+        assert_eq!(*g, *v as f32);
+    }
+    // The rounding is to the nearest f32: 16,777,217 sits between 16,777,216 and 16,777,218.
+    assert_eq!(got[2], 16_777_216.0);
 }
 
 #[test]
@@ -927,11 +957,19 @@ fn the_pipeline_entry_holds_a_bayer_dng_and_names_what_it_cannot_hold_yet() {
                 let image =
                     decode_bytes(&bytes, &options).unwrap_or_else(|e| panic!("{name}: {e:?}"));
                 if image.channels() == 1 {
-                    assert_eq!(image.data.data.len(), (w * h) as usize, "{name}");
-                    assert_eq!(image.data.data, b.truth().codes, "{name}");
+                    assert_eq!(
+                        image.data.u16_plane().data.len(),
+                        (w * h) as usize,
+                        "{name}"
+                    );
+                    assert_eq!(image.data.u16_plane().data, b.truth().codes, "{name}");
                 } else {
                     // A monochrome file is a grey image of three equal planes.
-                    assert_eq!(image.data.data.len(), (w * h * 3) as usize, "{name}");
+                    assert_eq!(
+                        image.data.u16_plane().data.len(),
+                        (w * h * 3) as usize,
+                        "{name}"
+                    );
                 }
             }
             // A layout the pipeline cannot hold today is a typed `NotYet` (DN-08 builds them),

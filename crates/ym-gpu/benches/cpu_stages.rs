@@ -217,7 +217,7 @@ fn finish(
         width: w,
         height: h,
         cfa: Cfa::RGGB,
-        data: raw,
+        data: raw.into(),
         qstep: None,
     };
     let (res, t) = timed("Chain::run (R1 to R9, whole frame)", mp, || {

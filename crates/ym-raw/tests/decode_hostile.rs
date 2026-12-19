@@ -222,8 +222,8 @@ fn attempt(name: &str, what: &str, file: &[u8]) {
     match result {
         Ok(image) => {
             assert_eq!(
-                image.data.data.len(),
-                image.data.width * image.data.height,
+                image.data.u16_plane().data.len(),
+                image.data.width() * image.data.height(),
                 "{name} / {what}"
             );
             assert_eq!(
@@ -237,7 +237,11 @@ fn attempt(name: &str, what: &str, file: &[u8]) {
                 "{name} / {what}"
             );
             if let Some(q) = &image.qstep {
-                assert_eq!(q.data.len(), image.data.data.len(), "{name} / {what}");
+                assert_eq!(
+                    q.data.len(),
+                    image.data.u16_plane().data.len(),
+                    "{name} / {what}"
+                );
                 assert!(
                     q.data.iter().all(|v| v.to_f32().is_finite()),
                     "{name} / {what}"

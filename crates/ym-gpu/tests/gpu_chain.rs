@@ -126,7 +126,7 @@ impl Scene {
             width: self.width,
             height: self.height,
             cfa: self.cfa,
-            data: &self.data,
+            data: (&self.data).into(),
             qstep: self.qstep.as_deref(),
         }
     }

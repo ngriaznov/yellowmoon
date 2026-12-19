@@ -11,7 +11,7 @@ use super::util::{
     PixelData, STORAGE_IN, STORAGE_SCRATCH, bind, even, groups, sample_bytes, uniform_buffer,
 };
 use crate::cpu::Cfa;
-use crate::cpu::chain::RawFrame;
+use crate::cpu::chain::{RawData, RawFrame};
 use crate::cpu::demosaic::Method;
 use crate::cpu::normalize::Levels;
 use crate::cpu::tiling::Halo;
@@ -93,11 +93,18 @@ pub(crate) fn run_front(
     let stride = even(c.w);
     let plane = stride * c.h;
 
-    // Raw tile: u16 rows padded to the even stride.
+    // Raw tile: u16 rows padded to the even stride. This front end is the bilinear spike, which
+    // reads 16-bit codes; a float frame goes through `DeviceRaw` (`kernels::prep`).
+    let RawData::U16(data) = raw.data else {
+        return Err(GpuError::InvalidInput(
+            "the bilinear front end reads 16-bit samples; a floating-point frame needs the resident raw front"
+                .into(),
+        ));
+    };
     let mut words: Vec<u16> = vec![0; plane];
     for y in 0..c.h {
         let src = (c.y + y) * raw.width + c.x;
-        words[y * stride..y * stride + c.w].copy_from_slice(&raw.data[src..src + c.w]);
+        words[y * stride..y * stride + c.w].copy_from_slice(&data[src..src + c.w]);
     }
     let raw_buf = ctx
         .pool()

@@ -32,8 +32,11 @@ fn uncompressed_14_bit_words_come_back_as_written() {
     let file = ArwBuilder::new("ILCE-7RM4", w, h).build(&mosaic);
     let raw = must_decode(&file);
     assert_eq!(raw.meta.decode, DecodeKind::Uncompressed14);
-    assert_eq!(raw.data.data, mosaic);
-    assert_eq!((raw.data.width, raw.data.height), (w as usize, h as usize));
+    assert_eq!(raw.data.u16_plane().data, mosaic);
+    assert_eq!(
+        (raw.data.width(), raw.data.height()),
+        (w as usize, h as usize)
+    );
     assert!(matches!(raw.layout, Layout::Bayer { .. }));
     assert!(raw.qstep.is_none());
     assert!(!raw.is_reduced());
@@ -59,8 +62,8 @@ fn uncompressed_12_bit_words_stay_on_the_14_bit_scale() {
         .build(&mosaic);
     let raw = must_decode(&file);
     assert_eq!(raw.meta.decode, DecodeKind::Uncompressed12);
-    assert_eq!(raw.data.data, mosaic);
-    assert!(raw.data.data.iter().all(|v| v & 3 == 0));
+    assert_eq!(raw.data.u16_plane().data, mosaic);
+    assert!(raw.data.u16_plane().data.iter().all(|v| v & 3 == 0));
     assert_eq!(raw.black, [512.0; 4]);
     assert_eq!(raw.white, [16300.0; 4]);
 }
@@ -75,7 +78,7 @@ fn packed_12_bit_round_trips() {
     let raw = must_decode(&file);
     assert_eq!(raw.meta.decode, DecodeKind::Uncompressed12);
     assert_eq!(raw.meta.compression, 32767);
-    assert_eq!(raw.data.data, mosaic);
+    assert_eq!(raw.data.u16_plane().data, mosaic);
 }
 
 #[test]
@@ -87,8 +90,8 @@ fn arw1_huffman_samples_round_trip() {
         .build(&mosaic);
     let raw = must_decode(&file);
     assert_eq!(raw.meta.decode, DecodeKind::Arw1);
-    assert_eq!(raw.data.data, mosaic);
-    assert_eq!((raw.data.width, raw.data.height), (96, 64));
+    assert_eq!(raw.data.u16_plane().data, mosaic);
+    assert_eq!((raw.data.width(), raw.data.height()), (96, 64));
 }
 
 #[test]
@@ -102,7 +105,7 @@ fn lossless_l_round_trips_for_every_predictor() {
             .build(&mosaic);
         let raw = must_decode(&file);
         assert_eq!(raw.meta.decode, DecodeKind::LosslessL);
-        assert_eq!(raw.data.data, mosaic, "predictor {predictor}");
+        assert_eq!(raw.data.u16_plane().data, mosaic, "predictor {predictor}");
     }
 }
 
@@ -128,7 +131,8 @@ fn lossless_l_round_trips_with_restart_markers_and_other_tilings() {
             .build(&mosaic);
         let raw = must_decode(&file);
         assert_eq!(
-            raw.data.data, mosaic,
+            raw.data.u16_plane().data,
+            mosaic,
             "predictor {predictor}, restart rows {restart_rows}, tile {tile:?}"
         );
     }
@@ -148,11 +152,11 @@ fn lossless_l_quad_order_is_r_g1_g2_b_across_two_rows() {
         .payload(LosslessL::new().tile(64, 64))
         .build(&mosaic);
     let raw = must_decode(&file);
-    assert_eq!(raw.data.data, mosaic);
-    assert_eq!(raw.data.data[0], 1000);
-    assert_eq!(raw.data.data[1], 2000);
-    assert_eq!(raw.data.data[w as usize], 3000);
-    assert_eq!(raw.data.data[w as usize + 1], 4000);
+    assert_eq!(raw.data.u16_plane().data, mosaic);
+    assert_eq!(raw.data.u16_plane().data[0], 1000);
+    assert_eq!(raw.data.u16_plane().data[1], 2000);
+    assert_eq!(raw.data.u16_plane().data[w as usize], 3000);
+    assert_eq!(raw.data.u16_plane().data[w as usize + 1], 4000);
 }
 
 fn craw_mosaic(w: u32, h: u32, seed: u64, encoder: &CrawEncoder) -> Vec<u16> {
@@ -176,9 +180,9 @@ fn craw_decodes_to_the_curve_values_with_a_quantisation_map() {
     let qstep = raw.qstep.as_ref().expect("cRAW has a quantisation map");
     assert_eq!(
         (qstep.width, qstep.height),
-        (raw.data.width, raw.data.height)
+        (raw.data.width(), raw.data.height())
     );
-    for (i, (decoded, truth)) in raw.data.data.iter().zip(&mosaic).enumerate() {
+    for (i, (decoded, truth)) in raw.data.u16_plane().data.iter().zip(&mosaic).enumerate() {
         let step = qstep.data[i].to_f32();
         assert!(step >= 2.0, "pixel {i}: qstep {step}");
         assert!(
@@ -202,7 +206,7 @@ fn craw_decoding_is_deterministic_and_never_dithered() {
     // Every decoded value is a point of the curve (an even index).
     let curve = encoder.curve();
     let on_grid: std::collections::HashSet<u16> = (0..2048).map(|c| curve[2 * c]).collect();
-    assert!(a.data.data.iter().all(|v| on_grid.contains(v)));
+    assert!(a.data.u16_plane().data.iter().all(|v| on_grid.contains(v)));
 }
 
 #[test]
@@ -319,10 +323,16 @@ fn lossless_ms_decodes_to_exactly_what_the_planes_say() {
                 (raw.channels(), raw.pixel_width(), raw.pixel_height()),
                 (3, 200, 136)
             );
-            assert_eq!(raw.data.width, 600);
+            assert_eq!(raw.data.width(), 600);
             assert!(raw.qstep.is_none());
             let want = expected_rgb(&payload, mode);
-            let first_diff = raw.data.data.iter().zip(&want).position(|(a, b)| a != b);
+            let first_diff = raw
+                .data
+                .u16_plane()
+                .data
+                .iter()
+                .zip(&want)
+                .position(|(a, b)| a != b);
             assert!(
                 first_diff.is_none(),
                 "{sub:?} {mode:?}: first difference at sample {first_diff:?}"
@@ -357,7 +367,7 @@ fn lossless_ms_returns_unbalanced_camera_rgb() {
         };
         let mut worst = 0u16;
         let mut sum = 0u64;
-        for (got, want) in raw.data.data.iter().zip(&rgb) {
+        for (got, want) in raw.data.u16_plane().data.iter().zip(&rgb) {
             let d = got.abs_diff(*want);
             worst = worst.max(d);
             sum += u64::from(d);
@@ -444,7 +454,7 @@ fn damaged_tile_data_is_corrupt() {
     match result {
         Err(RawError::Corrupt { .. }) => {}
         // Noise can still be a valid (different) stream; then it must not equal the original.
-        Ok(raw) => assert_ne!(raw.data.data, mosaic),
+        Ok(raw) => assert_ne!(raw.data.u16_plane().data, mosaic),
         Err(other) => panic!("unexpected error {other:?}"),
     }
 }
@@ -664,7 +674,7 @@ fn the_shipped_default_returns_a_smooth_image_to_within_rounding() {
             .build(&[]);
         let raw = must_decode(&file);
         let mut worst = (0u16, 0usize);
-        for (i, (got, want)) in raw.data.data.iter().zip(&rgb).enumerate() {
+        for (i, (got, want)) in raw.data.u16_plane().data.iter().zip(&rgb).enumerate() {
             let d = got.abs_diff(*want);
             if d > worst.0 {
                 worst = (d, i);

@@ -34,6 +34,90 @@ use super::tiling::{Rect, Stage};
 use super::vignette::{self, VignetteProfile};
 use super::{Cfa, ClipMask, CpuError, Mosaic, NoiseDn, NoiseSigma, Placement, RgbImage};
 
+/// The samples of a [`RawFrame`]: the decoder's 16-bit codes, or `f32` values in file units from a
+/// DNG with floating-point or wide-integer samples (`docs/38` section 32).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RawData<'a> {
+    /// 16-bit codes (every ARW, every integer DNG of up to 16 bits).
+    U16(&'a [u16]),
+    /// Values in the units of the file's black and white levels.
+    F32(&'a [f32]),
+}
+
+impl RawData<'_> {
+    /// Number of samples.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            RawData::U16(d) => d.len(),
+            RawData::F32(d) => d.len(),
+        }
+    }
+
+    /// True for no samples.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The 16-bit samples, when that is what the frame holds.
+    #[must_use]
+    pub fn as_u16(&self) -> Option<&[u16]> {
+        match self {
+            RawData::U16(d) => Some(d),
+            RawData::F32(_) => None,
+        }
+    }
+
+    /// The `f32` samples, when that is what the frame holds.
+    #[must_use]
+    pub fn as_f32(&self) -> Option<&[f32]> {
+        match self {
+            RawData::F32(d) => Some(d),
+            RawData::U16(_) => None,
+        }
+    }
+}
+
+impl<'a> From<&'a [u16]> for RawData<'a> {
+    fn from(d: &'a [u16]) -> Self {
+        RawData::U16(d)
+    }
+}
+
+impl<'a> From<&'a Vec<u16>> for RawData<'a> {
+    fn from(d: &'a Vec<u16>) -> Self {
+        RawData::U16(d)
+    }
+}
+
+impl<'a, const N: usize> From<&'a [u16; N]> for RawData<'a> {
+    fn from(d: &'a [u16; N]) -> Self {
+        RawData::U16(d)
+    }
+}
+
+impl<'a> From<&'a [f32]> for RawData<'a> {
+    fn from(d: &'a [f32]) -> Self {
+        RawData::F32(d)
+    }
+}
+
+impl<'a> From<&'a Vec<f32>> for RawData<'a> {
+    fn from(d: &'a Vec<f32>) -> Self {
+        RawData::F32(d)
+    }
+}
+
+/// The rows of `rect` of a `width`-wide plane, copied one after the other.
+fn cut_rows<T: Copy>(data: &[T], width: usize, rect: Rect) -> Vec<T> {
+    let mut out = Vec::with_capacity(rect.area());
+    for y in rect.y..rect.y1() {
+        out.extend_from_slice(&data[y * width + rect.x..y * width + rect.x1()]);
+    }
+    out
+}
+
 /// A raw frame (the active area) as the decoder delivers it.
 #[derive(Clone, Copy, Debug)]
 pub struct RawFrame<'a> {
@@ -44,7 +128,7 @@ pub struct RawFrame<'a> {
     /// The pattern at the first photosite.
     pub cfa: Cfa,
     /// Raw values, row-major.
-    pub data: &'a [u16],
+    pub data: RawData<'a>,
     /// Quantisation step per photosite in raw units (cRAW), if any.
     pub qstep: Option<&'a [f32]>,
 }
@@ -267,24 +351,32 @@ impl Chain {
                 height: raw.height,
             });
         }
-        let mut tile = Vec::with_capacity(rect.area());
         let mut qtile = raw.qstep.map(|_| Vec::with_capacity(rect.area()));
-        for y in rect.y..rect.y1() {
-            tile.extend_from_slice(&raw.data[y * raw.width + rect.x..y * raw.width + rect.x1()]);
-            if let (Some(q), Some(qt)) = (raw.qstep, qtile.as_mut()) {
-                qt.extend_from_slice(&q[y * raw.width + rect.x..y * raw.width + rect.x1()]);
-            }
+        if let Some(qt) = qtile.as_mut() {
+            qt.extend(cut_rows(raw.qstep.unwrap_or_default(), raw.width, rect));
         }
         let place = Placement::whole(raw.width, raw.height).offset(rect.x, rect.y);
-        let (mut m, mask) = normalize::normalize_tile(
-            &tile,
-            rect.w,
-            rect.h,
-            place,
-            raw.cfa.shifted(rect.x, rect.y),
-            &self.levels,
-            qtile.as_deref(),
-        )?;
+        let cfa = raw.cfa.shifted(rect.x, rect.y);
+        let (mut m, mask) = match raw.data {
+            RawData::U16(d) => normalize::normalize_tile(
+                &cut_rows(d, raw.width, rect),
+                rect.w,
+                rect.h,
+                place,
+                cfa,
+                &self.levels,
+                qtile.as_deref(),
+            )?,
+            RawData::F32(d) => normalize::normalize_tile(
+                &cut_rows(d, raw.width, rect),
+                rect.w,
+                rect.h,
+                place,
+                cfa,
+                &self.levels,
+                qtile.as_deref(),
+            )?,
+        };
         if let Some(v) = &self.vignette {
             vignette::apply_vignette(&mut m, v);
         }
@@ -883,7 +975,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         for with_lens in [false, true] {
@@ -928,7 +1020,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data,
+            data: data.into(),
             qstep: None,
         }
     }
@@ -1089,7 +1181,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         for with_lens in [false, true] {
@@ -1128,7 +1220,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         for with_lens in [false, true] {
@@ -1173,7 +1265,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let chain = adaptive_chain(w, h, false);
@@ -1212,7 +1304,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let mut chain = test_chain(w, h, false);
@@ -1243,7 +1335,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep,
         };
         let chain = test_chain(w, h, false);
@@ -1270,7 +1362,7 @@ mod tests {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let chain = test_chain(w, h, false);

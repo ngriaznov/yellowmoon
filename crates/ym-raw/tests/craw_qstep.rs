@@ -131,7 +131,7 @@ proptest! {
         let file = ArwBuilder::new("ILCE-7M3", w, h).craw(encoder).build(&truth);
         let raw = decode_bytes(&file, &DecodeOptions::default()).expect("decodes");
         let qstep = raw.qstep.expect("cRAW has qstep");
-        for (i, ((t, d), q)) in truth.iter().zip(&raw.data.data).zip(&qstep.data).enumerate() {
+        for (i, ((t, d), q)) in truth.iter().zip(&raw.data.u16_plane().data).zip(&qstep.data).enumerate() {
             prop_assert!(
                 2.0 * (f32::from(*t) - f32::from(*d)).abs() <= q.to_f32(),
                 "pixel {i}: true {t} decoded {d} qstep {q}"

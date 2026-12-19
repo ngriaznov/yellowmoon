@@ -41,12 +41,11 @@ fn main() {
         }
     };
     let ms = started.elapsed().as_secs_f64() * 1000.0;
-    let bytes: Vec<u8> = image
-        .data
-        .data
-        .iter()
-        .flat_map(|v| v.to_le_bytes())
-        .collect();
+    // 16-bit codes as they are, or `f32` values in file units, little-endian.
+    let bytes: Vec<u8> = match &image.data {
+        ym_raw::decode::Samples::U16(p) => p.data.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        ym_raw::decode::Samples::F32(p) => p.data.iter().flat_map(|v| v.to_le_bytes()).collect(),
+    };
     std::fs::write(out, bytes).expect("write the samples");
     println!(
         "{}",
@@ -55,6 +54,7 @@ fn main() {
             "width": image.pixel_width(),
             "height": image.pixel_height(),
             "channels": image.channels(),
+            "samples": if image.data.is_float() { "f32" } else { "u16" },
             "black": image.black,
             "white": image.white,
             "wb_as_shot": image.wb_as_shot,

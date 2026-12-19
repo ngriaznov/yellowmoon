@@ -1071,7 +1071,7 @@ mod mosaic_ca {
         geo: &LensGeometry,
     ) -> RgbImage {
         let (mut m, _) = normalize::normalize(
-            raw.data,
+            raw.data.as_u16().expect("16-bit"),
             raw.width,
             raw.height,
             raw.cfa,
@@ -1109,7 +1109,7 @@ mod mosaic_ca {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let curves = full.ca_curves().expect("curves").expect("CA");
@@ -1196,7 +1196,7 @@ mod mosaic_ca {
             width: w,
             height: h,
             cfa: Cfa::RGGB,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let curves = full.ca_curves().expect("curves").expect("CA");
@@ -1209,7 +1209,7 @@ mod mosaic_ca {
         );
         let got = chain.run(&raw).expect("run");
         let (mut m, _) = normalize::normalize(
-            raw.data,
+            raw.data.as_u16().expect("16-bit"),
             raw.width,
             raw.height,
             raw.cfa,

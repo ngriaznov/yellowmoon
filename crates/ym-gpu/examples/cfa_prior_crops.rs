@@ -34,7 +34,7 @@ fn main() {
                 continue;
             }
         };
-        let (pw, ph) = (raw.data.width, raw.data.height);
+        let (pw, ph) = (raw.data.width(), raw.data.height());
         let (blk, wht) = (f64::from(raw.black[0]), f64::from(raw.white[0]));
         let wb = raw.wb_as_shot.unwrap_or([1024.0; 4]);
         let g = f64::from(wb[1]);
@@ -45,7 +45,10 @@ fn main() {
             .filter(|n| *n >= 1)
             .unwrap_or(1);
         let (bw, bh) = (pw / 2 / bin, ph / 2 / bin);
-        let at = |x: usize, y: usize| f64::from(raw.data.data[y * pw + x]);
+        let at = |x: usize, y: usize| match &raw.data {
+            ym_raw::decode::Samples::U16(p) => f64::from(p.data[y * pw + x]),
+            ym_raw::decode::Samples::F32(p) => f64::from(p.data[y * pw + x]),
+        };
         // A pixel of the binned picture, balanced and normalised.
         let pixel = |x: usize, y: usize| -> [f32; 3] {
             let (mut r, mut gg, mut b) = (0.0, 0.0, 0.0);

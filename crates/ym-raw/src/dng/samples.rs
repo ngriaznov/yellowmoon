@@ -4,16 +4,11 @@
 //!
 //! # Representation
 //!
-//! The decoder hands the pipeline unsigned 16-bit samples ([`crate::decode::RawImage`] holds
-//! nothing wider). Samples that do not fit are mapped with one affine map per file,
-//! [`SampleMap`]: `code = round(value * scale + offset)`, clamped to 0 to 65,535. The map is
-//! derived from the file's own black and white levels only (never from the pixels), so it is the
-//! same for every tile, every thread count and every run, and the levels the probe reports are
-//! already in the units of the codes. The span between the lowest black level and the highest
-//! white level gets [`SPAN_CODES`] codes (14 bits); black sits at code [`BLACK_CODE`], which keeps
-//! noise below black down to one eighth of the span, and the codes above white give
-//! about 2.9 spans of headroom. Integers of 16 bits or fewer are not mapped (the map is the
-//! identity).
+//! Integers of 16 bits or fewer are `u16` codes, the samples themselves. Floating-point samples
+//! and integers of 17 to 32 bits are kept at full precision as `f32` in the units of the file
+//! (`docs/38` section 32): fp16 and fp24 widen to `f32` exactly, integers up to 24 bits are exact,
+//! and a 32-bit integer rounds to the nearest `f32`. The file's black and white levels stay in the
+//! same units. Nothing maps or clamps them.
 //!
 //! # Predictors
 //!
@@ -23,16 +18,6 @@
 //! 34895 are the DNG variants that take the difference to the pixel two (X2) or four (X4) columns
 //! to the left, which keeps the differences within one colour of a mosaic.
 
-use super::levels::Levels;
-use super::refusal::damaged;
-use crate::error::RawError;
-
-/// Codes that the span from the lowest black level to the highest white level gets.
-pub const SPAN_CODES: f64 = 16_384.0;
-
-/// The code of the lowest black level.
-pub const BLACK_CODE: f64 = 2_048.0;
-
 /// Whether the samples are integers or IEEE floating-point numbers (`SampleFormat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,97 +26,6 @@ pub enum SampleFormat {
     UnsignedInt,
     /// IEEE floating-point numbers of 16 (half), 24 or 32 bits (`SampleFormat` 3).
     Float,
-}
-
-/// The affine map from the values of the file to the 16-bit codes the decoder returns.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SampleMap {
-    /// Codes per unit of the file's values.
-    pub scale: f64,
-    /// The code of the value 0.
-    pub offset: f64,
-}
-
-impl SampleMap {
-    /// The identity: samples are returned as they are stored.
-    pub const IDENTITY: Self = Self {
-        scale: 1.0,
-        offset: 0.0,
-    };
-
-    /// True for the identity.
-    pub fn is_identity(&self) -> bool {
-        *self == Self::IDENTITY
-    }
-
-    /// The code of `value`: rounded half away from zero and clamped to 0 to 65,535. NaN is code 0
-    /// and the infinities clamp.
-    pub fn code(&self, value: f64) -> u16 {
-        if value.is_nan() {
-            return 0;
-        }
-        (value * self.scale + self.offset)
-            .round()
-            .clamp(0.0, 65_535.0) as u16
-    }
-
-    /// The value a code stands for (the inverse of [`SampleMap::code`] up to rounding).
-    pub fn value(&self, code: u16) -> f64 {
-        (f64::from(code) - self.offset) / self.scale
-    }
-
-    /// The map for samples that are wider than 16 bits or floating point, from the levels as the
-    /// file states them. Rescales `levels` in place to the units of the codes: black and white
-    /// levels by scale and offset, the per-row and per-column black deltas by scale.
-    ///
-    /// Integer samples of 16 bits or fewer are not mapped (the identity, `levels` untouched).
-    pub fn for_levels(levels: &mut Levels, mapped: bool, float: bool) -> Result<Self, RawError> {
-        if !mapped {
-            return Ok(Self::IDENTITY);
-        }
-        if levels.linearization.is_some() {
-            return Err(damaged(
-                "a LinearizationTable on samples that are floating point or wider than 16 bits",
-            ));
-        }
-        let lowest_black = levels
-            .black
-            .iter()
-            .copied()
-            .map(f64::from)
-            .fold(f64::INFINITY, f64::min);
-        let lowest_black = if lowest_black.is_finite() {
-            lowest_black
-        } else {
-            0.0
-        };
-        let highest_white = levels
-            .white
-            .iter()
-            .copied()
-            .map(f64::from)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let span = highest_white - lowest_black;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(damaged("the white level is not above the black level"));
-        }
-        let scale = if float || span > SPAN_CODES {
-            SPAN_CODES / span
-        } else {
-            1.0
-        };
-        let map = Self {
-            scale,
-            offset: BLACK_CODE - lowest_black * scale,
-        };
-        let level = |v: &mut f32| *v = (f64::from(*v) * map.scale + map.offset) as f32;
-        levels.black.iter_mut().for_each(level);
-        levels.white.iter_mut().for_each(level);
-        let delta = |v: &mut f32| *v = (f64::from(*v) * map.scale) as f32;
-        levels.black_delta_h.iter_mut().for_each(delta);
-        levels.black_delta_v.iter_mut().for_each(delta);
-        Ok(map)
-    }
 }
 
 /// `Predictor` values that change the bytes of a Deflate stream.
@@ -308,88 +202,6 @@ mod tests {
         for (bits, pattern) in one {
             assert_eq!(float_value(bits, pattern), 1.0, "{bits}");
         }
-    }
-
-    #[test]
-    fn the_map_sends_black_and_white_to_known_codes() {
-        let map = SampleMap {
-            scale: 2.0,
-            offset: 10.0,
-        };
-        assert_eq!(map.code(0.0), 10);
-        assert_eq!(map.code(100.0), 210);
-        assert_eq!(map.code(-1e9), 0);
-        assert_eq!(map.code(1e9), 65_535);
-        assert_eq!(map.code(f64::NAN), 0);
-        assert_eq!(map.code(f64::INFINITY), 65_535);
-        assert_eq!(map.code(f64::NEG_INFINITY), 0);
-        assert_eq!(map.value(210), 100.0);
-    }
-
-    #[test]
-    fn float_levels_get_the_span_and_the_black_code() {
-        let mut levels = Levels {
-            black_repeat: [1, 1],
-            black: vec![0.0],
-            black_delta_h: vec![0.5],
-            black_delta_v: Vec::new(),
-            white: vec![1.0],
-            black_stated: false,
-            white_stated: false,
-            linearization: None,
-        };
-        let map = SampleMap::for_levels(&mut levels, true, true).expect("map");
-        assert_eq!(map.scale, SPAN_CODES);
-        assert_eq!(levels.black, vec![BLACK_CODE as f32]);
-        assert_eq!(levels.white, vec![(BLACK_CODE + SPAN_CODES) as f32]);
-        assert_eq!(levels.black_delta_h, vec![(0.5 * SPAN_CODES) as f32]);
-        // 1.0 lands on the white code, a value above white keeps its place.
-        assert_eq!(f32::from(map.code(1.0)), levels.white[0]);
-        assert!(map.code(2.0) > map.code(1.0));
-        // The headroom is about 2.9 spans above white; the floor is an eighth of a span below black.
-        assert_eq!(map.code(-0.125), 0);
-        assert_eq!(map.code(3.9), 65_535);
-    }
-
-    #[test]
-    fn wide_integers_keep_their_value_when_the_span_is_small() {
-        let mut levels = Levels {
-            black_repeat: [1, 1],
-            black: vec![1000.0],
-            black_delta_h: Vec::new(),
-            black_delta_v: Vec::new(),
-            white: vec![9000.0],
-            black_stated: true,
-            white_stated: true,
-            linearization: None,
-        };
-        let map = SampleMap::for_levels(&mut levels, true, false).expect("map");
-        assert_eq!(map.scale, 1.0);
-        assert_eq!(map.code(1000.0), BLACK_CODE as u16);
-        // A 24-bit file with a wide span is scaled down.
-        let mut wide = Levels {
-            white: vec![16_777_215.0],
-            black: vec![0.0],
-            ..levels
-        };
-        let map = SampleMap::for_levels(&mut wide, true, false).expect("map");
-        assert!(map.scale < 1.0);
-        assert_eq!(wide.white[0], (BLACK_CODE + SPAN_CODES) as f32);
-    }
-
-    #[test]
-    fn a_white_level_not_above_black_is_damage() {
-        let mut levels = Levels {
-            black_repeat: [1, 1],
-            black: vec![5.0],
-            black_delta_h: Vec::new(),
-            black_delta_v: Vec::new(),
-            white: vec![5.0],
-            black_stated: true,
-            white_stated: true,
-            linearization: None,
-        };
-        assert!(SampleMap::for_levels(&mut levels, true, true).is_err());
     }
 
     #[test]

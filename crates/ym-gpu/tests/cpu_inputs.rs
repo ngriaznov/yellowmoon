@@ -532,7 +532,7 @@ fn the_noise_field_of_the_chain_changes_nothing_yet() {
         width: w,
         height: h,
         cfa: Cfa::RGGB,
-        data: &data,
+        data: (&data).into(),
         qstep: None,
     };
     let rich = NoiseDn::from_model(&NoiseModel {

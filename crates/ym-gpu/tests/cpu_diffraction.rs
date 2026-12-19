@@ -1098,7 +1098,7 @@ fn frame<'a>(data: &'a [u16], w: usize, h: usize) -> RawFrame<'a> {
         width: w,
         height: h,
         cfa: Cfa::RGGB,
-        data,
+        data: data.into(),
         qstep: None,
     }
 }

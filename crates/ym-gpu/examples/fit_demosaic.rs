@@ -315,7 +315,7 @@ fn load_photo_crops(path: &PathBuf) -> Result<Vec<Scene>, String> {
         1.0,
         (f64::from(wb[3]) / g) as f32,
     ];
-    let (pw, ph) = (raw.data.width, raw.data.height);
+    let (pw, ph) = (raw.data.width(), raw.data.height());
     let mut out = Vec::new();
     for (fx, fy) in [(0.5, 0.5), (0.3, 0.7)] {
         let (w, h) = (1024usize, 768usize);
@@ -327,7 +327,10 @@ fn load_photo_crops(path: &PathBuf) -> Result<Vec<Scene>, String> {
         let mut data = vec![0f32; w * h];
         for y in 0..h {
             for x in 0..w {
-                let v = f64::from(raw.data.data[(y0 + y) * pw + x0 + x]);
+                let v = match &raw.data {
+                    ym_raw::decode::Samples::U16(p) => f64::from(p.data[(y0 + y) * pw + x0 + x]),
+                    ym_raw::decode::Samples::F32(p) => f64::from(p.data[(y0 + y) * pw + x0 + x]),
+                };
                 data[y * w + x] = ((v - blk) / (wht - blk)) as f32;
             }
         }

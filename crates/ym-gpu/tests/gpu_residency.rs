@@ -153,7 +153,7 @@ impl Photo {
             width,
             height,
             cfa,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let prepared = chain.prepare(&raw).expect("prepare");

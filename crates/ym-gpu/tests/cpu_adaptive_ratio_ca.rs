@@ -953,9 +953,15 @@ fn by_hand(
     ca: Option<&CaCurves>,
     noise: NoiseDn,
 ) -> RgbImage {
-    let (mut m, _) =
-        normalize::normalize(raw.data, raw.width, raw.height, raw.cfa, &levels(), None)
-            .expect("normalize");
+    let (mut m, _) = normalize::normalize(
+        raw.data.as_u16().expect("16-bit"),
+        raw.width,
+        raw.height,
+        raw.cfa,
+        &levels(),
+        None,
+    )
+    .expect("normalize");
     gains::apply_gains(&mut m, G0);
     let img = demosaic::demosaic_whole_with(
         &m,
@@ -987,7 +993,7 @@ fn the_chain_runs_the_ca_path_when_the_lens_has_ca_and_only_then() {
             width: w,
             height: h,
             cfa,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let noise = low_noise();
@@ -1079,7 +1085,7 @@ fn tiles_of_the_chain_equal_the_whole_frame_with_the_ca_path() {
             width: w,
             height: h,
             cfa,
-            data: &data,
+            data: (&data).into(),
             qstep: None,
         };
         let geo = LensGeometry::new(w, h, &strong_tags(true), LensSwitches::default())

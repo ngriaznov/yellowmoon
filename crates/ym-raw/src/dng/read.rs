@@ -2,10 +2,10 @@
 //! (Deflate with its predictors), 34892 (lossy JPEG) and 52546 (JPEG XL) for CFA and LinearRaw
 //! images (`docs/38-dng-input.md` sections 7.2 to 7.5).
 //!
-//! The result is the stored image, chunky (`SamplesPerPixel` samples per pixel, interleaved), as
-//! unsigned 16-bit codes: the samples themselves after the `LinearizationTable`, if there is one,
-//! for integers of 16 bits or fewer, and the codes of [`DngInfo::sample_map`] for floating-point
-//! and wider samples (see [`super::samples`]). Levels, the
+//! The result is the stored image, chunky (`SamplesPerPixel` samples per pixel, interleaved): as
+//! unsigned 16-bit codes, the samples themselves after the `LinearizationTable`, if there is one,
+//! for integers of 16 bits or fewer, and as `f32` in the units of the file for floating-point and
+//! wider samples (see [`super::samples`] and `docs/38` section 32). Levels, the
 //! `ActiveArea` and the default crop are **not** applied to the samples: they are described by
 //! [`DngInfo`] and applied by the pipeline, exactly as it does for an ARW.
 //!
@@ -46,9 +46,7 @@ use super::probe::{
     COMPRESSION_NONE, DngInfo, RawLayout, SAMPLE_CEILING,
 };
 use super::refusal::{damaged, refuse};
-use super::samples::{
-    SampleFormat, SampleMap, float_value, predictor, undo_float_row, undo_horizontal,
-};
+use super::samples::{SampleFormat, float_value, predictor, undo_float_row, undo_horizontal};
 use super::{jpeg, jxl};
 use crate::decode::ljpeg;
 use crate::error::{DngRefusal, RawError};
@@ -59,6 +57,59 @@ use crate::tiff::ByteSource;
 /// image itself.
 const BATCH: usize = 32;
 
+/// The stored samples of a DNG: 16-bit codes, or `f32` values in file units for floating-point and
+/// wider samples ([`DngInfo::is_wide`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DngPixels {
+    /// Integers of 16 bits or fewer, after the `LinearizationTable`.
+    U16(Vec<u16>),
+    /// Floating-point samples and integers of 17 to 32 bits, in file units.
+    F32(Vec<f32>),
+}
+
+impl DngPixels {
+    /// Number of samples.
+    pub fn len(&self) -> usize {
+        match self {
+            DngPixels::U16(v) => v.len(),
+            DngPixels::F32(v) => v.len(),
+        }
+    }
+
+    /// True for no samples.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The 16-bit samples, for a file that has them.
+    pub fn as_u16(&self) -> Option<&[u16]> {
+        match self {
+            DngPixels::U16(v) => Some(v),
+            DngPixels::F32(_) => None,
+        }
+    }
+
+    /// The `f32` samples, for a file that has them.
+    pub fn as_f32(&self) -> Option<&[f32]> {
+        match self {
+            DngPixels::F32(v) => Some(v),
+            DngPixels::U16(_) => None,
+        }
+    }
+}
+
+impl PartialEq<Vec<u16>> for DngPixels {
+    fn eq(&self, other: &Vec<u16>) -> bool {
+        self.as_u16() == Some(other.as_slice())
+    }
+}
+
+impl PartialEq<Vec<f32>> for DngPixels {
+    fn eq(&self, other: &Vec<f32>) -> bool {
+        self.as_f32() == Some(other.as_slice())
+    }
+}
+
 /// A decoded DNG: the description and the stored samples.
 #[derive(Clone, Debug)]
 pub struct DngImage {
@@ -66,7 +117,7 @@ pub struct DngImage {
     pub info: DngInfo,
     /// `width * height * samples_per_pixel` samples, row by row, interleaved by pixel, after the
     /// `LinearizationTable`. The whole stored image: margins and masked pixels included.
-    pub data: Vec<u16>,
+    pub data: DngPixels,
 }
 
 impl DngImage {
@@ -75,28 +126,41 @@ impl DngImage {
         usize::from(self.info.samples_per_pixel)
     }
 
-    /// The sample of plane `plane` at column `x`, row `y` of the stored image.
-    pub fn sample(&self, x: u32, y: u32, plane: usize) -> Option<u16> {
+    /// The index in [`DngImage::data`] of the sample of plane `plane` at column `x`, row `y`.
+    fn index(&self, x: u32, y: u32, plane: usize) -> Option<usize> {
         if x >= self.info.width || y >= self.info.height || plane >= self.samples_per_pixel() {
             return None;
         }
-        let at =
-            (y as usize * self.info.width as usize + x as usize) * self.samples_per_pixel() + plane;
-        self.data.get(at).copied()
+        Some(
+            (y as usize * self.info.width as usize + x as usize) * self.samples_per_pixel() + plane,
+        )
     }
 
-    /// The samples of the rectangle `area` (in the coordinates of the stored image), row by row.
-    /// `None` when the rectangle is not inside the image.
+    /// The 16-bit sample of plane `plane` at column `x`, row `y` of the stored image (`None` for a
+    /// file with `f32` samples, or outside the image).
+    pub fn sample(&self, x: u32, y: u32, plane: usize) -> Option<u16> {
+        self.data.as_u16()?.get(self.index(x, y, plane)?).copied()
+    }
+
+    /// The `f32` sample of plane `plane` at column `x`, row `y` (`None` for a file with 16-bit
+    /// samples, or outside the image).
+    pub fn sample_f32(&self, x: u32, y: u32, plane: usize) -> Option<f32> {
+        self.data.as_f32()?.get(self.index(x, y, plane)?).copied()
+    }
+
+    /// The 16-bit samples of the rectangle `area` (in the coordinates of the stored image), row by
+    /// row. `None` when the rectangle is not inside the image or the file has `f32` samples.
     pub fn rect(&self, area: crate::layout::Rect) -> Option<Vec<u16>> {
         if !area.fits_in(self.info.width, self.info.height) {
             return None;
         }
+        let data = self.data.as_u16()?;
         let spp = self.samples_per_pixel();
         let row_len = area.width as usize * spp;
         let mut out = Vec::with_capacity(row_len * area.height as usize);
         for y in area.y..area.y + area.height {
             let start = (y as usize * self.info.width as usize + area.x as usize) * spp;
-            out.extend_from_slice(self.data.get(start..start + row_len)?);
+            out.extend_from_slice(data.get(start..start + row_len)?);
         }
         Some(out)
     }
@@ -177,7 +241,7 @@ fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
     out
 }
 
-/// The samples of one chunk before they are put on the 16-bit scale of the result.
+/// The samples of one chunk as the decoders make them.
 enum Samples {
     /// Unsigned integers of 16 bits or fewer.
     Int(Vec<u16>),
@@ -185,6 +249,12 @@ enum Samples {
     Wide(Vec<u32>),
     /// Floating-point numbers (16, 24 or 32 bits in the file).
     Float(Vec<f32>),
+}
+
+/// One decoded chunk: 16-bit codes or `f32` values in file units.
+enum ChunkPixels {
+    U16(Vec<u16>),
+    F32(Vec<f32>),
 }
 
 /// Unpacks uncompressed samples of 1 to 16 bits. Rows start on a byte boundary; samples that are
@@ -498,7 +568,7 @@ fn decode_chunk(
     info: &DngInfo,
     chunk: &Chunk,
     defer_table: bool,
-) -> Result<Vec<u16>, RawError> {
+) -> Result<ChunkPixels, RawError> {
     let s = if info.planar {
         1
     } else {
@@ -582,20 +652,44 @@ fn decode_chunk(
                     *v = table[usize::from(*v).min(last)];
                 }
             }
-            data
+            ChunkPixels::U16(data)
         }
-        Samples::Wide(data) => to_codes(data.into_iter().map(f64::from), &info.sample_map),
-        Samples::Float(data) => to_codes(data.into_iter().map(f64::from), &info.sample_map),
+        // A 32-bit integer rounds to the nearest f32; up to 24 bits the conversion is exact.
+        Samples::Wide(data) => ChunkPixels::F32(data.into_iter().map(|v| v as f32).collect()),
+        Samples::Float(data) => ChunkPixels::F32(data),
     })
 }
 
-/// The 16-bit codes of values on the scale of the file.
-fn to_codes(values: impl Iterator<Item = f64>, map: &SampleMap) -> Vec<u16> {
-    values.map(|v| map.code(v)).collect()
+/// Copies the decoded chunks of a batch into the stored image `data` (`w` pixels wide, `spp`
+/// samples per pixel).
+fn place_chunks<T: Copy>(data: &mut [T], batch: &[Chunk], decoded: &[&[T]], w: usize, spp: usize) {
+    for (chunk, pixels) in batch.iter().zip(decoded) {
+        let s = if chunk.plane.is_some() { 1 } else { spp };
+        let copy_w = chunk.nominal_w.min(w - chunk.x0);
+        for r in 0..chunk.rows {
+            for c in 0..copy_w {
+                let dst = ((chunk.y0 + r) * w + chunk.x0 + c) * spp;
+                let from = (r * chunk.nominal_w + c) * s;
+                match chunk.plane {
+                    Some(plane) => data[dst + plane] = pixels[from],
+                    None => data[dst..dst + spp].copy_from_slice(&pixels[from..from + spp]),
+                }
+            }
+        }
+    }
+}
+
+/// Allocates the output once the first batch has decoded.
+fn reserve<T: Copy + Default>(total: usize) -> Result<Vec<T>, RawError> {
+    let mut data: Vec<T> = Vec::new();
+    data.try_reserve_exact(total)
+        .map_err(|_| refuse(DngRefusal::TooLarge))?;
+    data.resize(total, T::default());
+    Ok(data)
 }
 
 /// Decodes the raw samples of a probed DNG into the stored image (see the module documentation).
-pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, RawError> {
+pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, RawError> {
     let (w, h, spp) = (
         info.width as usize,
         info.height as usize,
@@ -614,7 +708,9 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
     // that claims an image of up to the sample ceiling (2 GiB) in a file that holds none of it
     // must fail on its first chunk without having touched the memory (fuzz finding, `docs/38`
     // section 24).
-    let mut data: Vec<u16> = Vec::new();
+    let mut data16: Vec<u16> = Vec::new();
+    let mut data32: Vec<f32> = Vec::new();
+    let wide = info.is_wide();
 
     // OpcodeList1 acts on the samples as stored, before the linearization table (DNG
     // specification chapter 6), so the table is deferred when the list has something to do.
@@ -622,56 +718,64 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<Vec<u16>, R
         info.levels.linearization.is_some() && opcodes::list1_touches_samples(&info.opcodes);
     let chunks = chunks_of(info);
     for batch in chunks.chunks(BATCH) {
-        let decoded: Vec<Result<Vec<u16>, RawError>> = batch
+        let decoded: Vec<Result<ChunkPixels, RawError>> = batch
             .par_iter()
             .map(|chunk| decode_chunk(src, info, chunk, defer_table))
             .collect();
         let decoded = decoded.into_iter().collect::<Result<Vec<_>, _>>()?;
-        if data.is_empty() {
-            data.try_reserve_exact(total as usize)
-                .map_err(|_| refuse(DngRefusal::TooLarge))?;
-            data.resize(total as usize, 0);
-        }
-        for (chunk, pixels) in batch.iter().zip(decoded) {
-            let s = if chunk.plane.is_some() { 1 } else { spp };
-            let copy_w = chunk.nominal_w.min(w - chunk.x0);
-            for r in 0..chunk.rows {
-                for c in 0..copy_w {
-                    let dst = ((chunk.y0 + r) * w + chunk.x0 + c) * spp;
-                    let from = (r * chunk.nominal_w + c) * s;
-                    match chunk.plane {
-                        Some(plane) => data[dst + plane] = pixels[from],
-                        None => data[dst..dst + spp].copy_from_slice(&pixels[from..from + spp]),
-                    }
-                }
+        if wide {
+            if data32.is_empty() {
+                data32 = reserve(total as usize)?;
             }
+            let parts = decoded
+                .iter()
+                .map(|c| match c {
+                    ChunkPixels::F32(v) => Ok(v.as_slice()),
+                    ChunkPixels::U16(_) => Err(damaged("a chunk of the wrong sample type")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            place_chunks(&mut data32, batch, &parts, w, spp);
+        } else {
+            if data16.is_empty() {
+                data16 = reserve(total as usize)?;
+            }
+            let parts = decoded
+                .iter()
+                .map(|c| match c {
+                    ChunkPixels::U16(v) => Ok(v.as_slice()),
+                    ChunkPixels::F32(_) => Err(damaged("a chunk of the wrong sample type")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            place_chunks(&mut data16, batch, &parts, w, spp);
         }
     }
-    apply_list1(info, &mut data, defer_table);
-    Ok(data)
-}
-
-/// OpcodeList1 on the stored samples, then the table that was held back for it.
-fn apply_list1(info: &DngInfo, data: &mut [u16], defer_table: bool) {
-    if opcodes::list1_touches_samples(&info.opcodes) {
-        // Value opcodes work on the scale of the sample type: 8-bit samples are 0 to 255, any other
-        // width up to 16 bits is 0 to 65,535 (the scale the DNG SDK's 16-bit buffers have).
-        let max_value = if info.bits_per_sample <= 8 {
+    let grid = opcodes::SampleGrid {
+        width: w,
+        height: h,
+        planes: spp,
+        // Value opcodes work on the scale of the sample type: 8-bit samples are 0 to 255, any
+        // other width up to 16 bits is 0 to 65,535 (the scale the DNG SDK's 16-bit buffers have).
+        max_value: if info.bits_per_sample <= 8 {
             255
         } else {
             65_535
-        };
-        opcodes::apply_list1(
-            &info.opcodes,
-            data,
-            opcodes::SampleGrid {
-                width: info.width as usize,
-                height: info.height as usize,
-                planes: usize::from(info.samples_per_pixel),
-                max_value,
-                map: &info.sample_map,
-            },
-        );
+        },
+    };
+    if wide {
+        if opcodes::list1_touches_samples(&info.opcodes) {
+            opcodes::apply_list1_f32(&info.opcodes, &mut data32, grid);
+        }
+        Ok(DngPixels::F32(data32))
+    } else {
+        apply_list1(info, &mut data16, defer_table, grid);
+        Ok(DngPixels::U16(data16))
+    }
+}
+
+/// OpcodeList1 on the stored samples, then the table that was held back for it.
+fn apply_list1(info: &DngInfo, data: &mut [u16], defer_table: bool, grid: opcodes::SampleGrid) {
+    if opcodes::list1_touches_samples(&info.opcodes) {
+        opcodes::apply_list1(&info.opcodes, data, grid);
     }
     if defer_table && let Some(table) = &info.levels.linearization {
         let last = table.len().saturating_sub(1);

@@ -56,8 +56,10 @@ pub struct RawImage {
     /// mosaics and LinearRaw).
     pub layout: Layout,
     /// Undithered sensor values, linear after the camera curve. For [`Layout::Ycbcr`], interleaved
-    /// camera RGB with `3 * pixel width` samples per row.
-    pub data: Plane<u16>,
+    /// camera RGB with `3 * pixel width` samples per row. Integers of up to 16 bits are `u16`; a
+    /// DNG with floating-point or wider integer samples keeps them at full precision as `f32` in
+    /// the units of the file ([`Samples`]).
+    pub data: Samples,
     /// Black level per CFA position (red, green, green, blue for [`Layout::Ycbcr`]).
     pub black: [f32; 4],
     /// White level per CFA position (red, green, green, blue for [`Layout::Ycbcr`]).
@@ -73,6 +75,101 @@ pub struct RawImage {
     pub tone_curve: Option<[u16; 4]>,
     /// Location of the embedded full-size JPEG preview.
     pub preview: Option<JpegRef>,
+}
+
+/// The samples of a [`RawImage`]: one plane of 16-bit codes or one plane of `f32` values.
+///
+/// Every ARW and every integer DNG of up to 16 bits is [`Samples::U16`]. A DNG with
+/// floating-point samples (16, 24 or 32 bits) or integers of 17 to 32 bits is [`Samples::F32`]: the
+/// values are the file's own, in the units its `BlackLevel` and `WhiteLevel` use (`docs/38`
+/// section 32). Half and 24-bit floats and integers up to 24 bits widen exactly; a 32-bit integer
+/// rounds to the nearest `f32`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Samples {
+    /// Unsigned 16-bit codes.
+    U16(Plane<u16>),
+    /// Single-precision values in file units.
+    F32(Plane<f32>),
+}
+
+impl Samples {
+    /// Samples per row.
+    pub fn width(&self) -> usize {
+        match self {
+            Samples::U16(p) => p.width,
+            Samples::F32(p) => p.width,
+        }
+    }
+
+    /// Rows.
+    pub fn height(&self) -> usize {
+        match self {
+            Samples::U16(p) => p.height,
+            Samples::F32(p) => p.height,
+        }
+    }
+
+    /// Number of samples.
+    pub fn len(&self) -> usize {
+        self.width() * self.height()
+    }
+
+    /// True for no samples.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// True for [`Samples::F32`].
+    pub fn is_float(&self) -> bool {
+        matches!(self, Samples::F32(_))
+    }
+
+    /// The 16-bit plane, for a file that has one.
+    pub fn as_u16(&self) -> Option<&Plane<u16>> {
+        match self {
+            Samples::U16(p) => Some(p),
+            Samples::F32(_) => None,
+        }
+    }
+
+    /// The `f32` plane, for a file that has one.
+    pub fn as_f32(&self) -> Option<&Plane<f32>> {
+        match self {
+            Samples::F32(p) => Some(p),
+            Samples::U16(_) => None,
+        }
+    }
+
+    /// The 16-bit plane of an image known to have one (every ARW, every integer DNG of up to 16
+    /// bits). For tests and tools that build such images; the pipeline matches on [`Samples`].
+    ///
+    /// # Panics
+    ///
+    /// For an image with `f32` samples.
+    #[cfg(feature = "testgen")]
+    pub fn u16_plane(&self) -> &Plane<u16> {
+        self.as_u16().expect("the image has 16-bit samples")
+    }
+
+    /// Bytes the samples occupy.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Samples::U16(p) => p.data.len() * 2,
+            Samples::F32(p) => p.data.len() * 4,
+        }
+    }
+}
+
+impl From<Plane<u16>> for Samples {
+    fn from(p: Plane<u16>) -> Self {
+        Samples::U16(p)
+    }
+}
+
+impl From<Plane<f32>> for Samples {
+    fn from(p: Plane<f32>) -> Self {
+        Samples::F32(p)
+    }
 }
 
 impl RawImage {
@@ -100,12 +197,12 @@ impl RawImage {
 
     /// Width of the image in pixels (`data.width / channels()`).
     pub fn pixel_width(&self) -> usize {
-        self.data.width / self.channels()
+        self.data.width() / self.channels()
     }
 
     /// Height of the image in pixels.
     pub fn pixel_height(&self) -> usize {
-        self.data.height
+        self.data.height()
     }
 }
 
@@ -220,7 +317,7 @@ pub fn decode_with_metadata(
     };
     Ok(RawImage {
         layout,
-        data,
+        data: data.into(),
         black,
         white,
         wb_as_shot: meta.wb_as_shot,

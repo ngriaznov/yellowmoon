@@ -36,6 +36,9 @@ fn decode(b: &DngBuilder) -> Vec<u16> {
     dng::decode_bytes(&b.build())
         .expect("the file decodes")
         .data
+        .as_u16()
+        .expect("16-bit samples")
+        .to_vec()
 }
 
 #[test]

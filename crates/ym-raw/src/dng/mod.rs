@@ -58,7 +58,7 @@ pub use probe::{
     ColourTags, DngExif, DngInfo, DngKind, FileKind, RawLayout, classify_kind,
     classify_kind_with_maker_note, is_sony_body, probe_source, sniff,
 };
-pub use read::{DngImage, decode_pixels};
+pub use read::{DngImage, DngPixels, decode_pixels};
 
 /// Reads what the DNG at `path` says about itself, without decoding pixels.
 pub fn probe(path: impl AsRef<Path>) -> Result<DngInfo, RawError> {

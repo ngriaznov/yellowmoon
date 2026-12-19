@@ -26,7 +26,7 @@ use super::lens::LensPlan;
 use super::levels::Levels;
 use super::opcodes;
 use super::refusal::{damaged, not_yet, refuse};
-use super::samples::{SampleFormat, SampleMap, predictor};
+use super::samples::{SampleFormat, predictor};
 use super::sony::{self, SonyPrivate};
 use crate::error::{DngRefusal, RawError};
 use crate::exif::{CaptureTime, IsoTags};
@@ -227,10 +227,6 @@ pub struct DngInfo {
     pub bits_per_sample: u16,
     /// `SampleFormat`: unsigned integers or floating-point numbers.
     pub sample_format: SampleFormat,
-    /// How the decoder maps the stored values to its 16-bit codes: the identity for integers of 16
-    /// bits or fewer, an affine map for floating-point and wider samples (see
-    /// [`mod@super::samples`]). [`DngInfo::levels`] are already in the units of the codes.
-    pub sample_map: SampleMap,
     /// `Predictor` of a Deflate image ([`predictor::NONE`] for every other compression).
     pub predictor: u16,
     /// True for `FillOrder` 2 (uncompressed samples with the bits of each byte reversed).
@@ -293,6 +289,12 @@ pub struct DngInfo {
 }
 
 impl DngInfo {
+    /// True when the samples are kept as `f32` in file units: floating point of any width, or
+    /// integers of more than 16 bits (`docs/38` section 32).
+    pub fn is_wide(&self) -> bool {
+        self.sample_format == SampleFormat::Float || self.bits_per_sample > 16
+    }
+
     /// The number of colour planes `N`.
     pub fn planes(&self) -> u8 {
         self.layout.planes()
@@ -658,6 +660,38 @@ fn read_storage(
         }
     }
     Ok(storage)
+}
+
+/// The checks a file with `f32` samples must pass: no `LinearizationTable` (a table indexes 16-bit
+/// codes), and a white level above the lowest black level.
+fn check_wide_levels(levels: &Levels) -> Result<(), RawError> {
+    if levels.linearization.is_some() {
+        return Err(damaged(
+            "a LinearizationTable on samples that are floating point or wider than 16 bits",
+        ));
+    }
+    let lowest_black = levels
+        .black
+        .iter()
+        .copied()
+        .map(f64::from)
+        .fold(f64::INFINITY, f64::min);
+    let lowest_black = if lowest_black.is_finite() {
+        lowest_black
+    } else {
+        0.0
+    };
+    let highest_white = levels
+        .white
+        .iter()
+        .copied()
+        .map(f64::from)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let span = highest_white - lowest_black;
+    if !span.is_finite() || span <= 0.0 {
+        return Err(damaged("the white level is not above the black level"));
+    }
+    Ok(())
 }
 
 fn read_levels(
@@ -1231,8 +1265,13 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
 
     let active_area = read_active_area(&views, width, height)?;
     let default_crop = read_default_crop(&views, active_area);
-    let mut levels = read_levels(&views, &layout, active_area, bits, float)?;
-    let sample_map = SampleMap::for_levels(&mut levels, float || bits > 16, float)?;
+    let levels = read_levels(&views, &layout, active_area, bits, float)?;
+    // Floating-point and wider samples are decoded to `f32` in file units (`docs/38` section 32);
+    // their levels stay in the same units.
+    let wide = float || bits > 16;
+    if wide {
+        check_wide_levels(&levels)?;
+    }
 
     // Colour: a colour file needs a matrix.
     let planes = usize::from(layout.planes());
@@ -1273,8 +1312,8 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
             colour_planes: u32::from(layout.planes()),
         },
     );
-    if !sample_map.is_identity() {
-        opcodes.restrict_for_mapped_samples();
+    if wide {
+        opcodes.restrict_for_wide_samples();
     }
     let default_crop = trimmed_crop(default_crop, active_area, &opcodes);
     let mut exif = read_exif(container);
@@ -1300,7 +1339,6 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         samples_per_pixel: samples,
         bits_per_sample: bits,
         sample_format,
-        sample_map,
         predictor,
         fill_order_reversed,
         planar,

@@ -103,27 +103,32 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
         }
         assert!(status.success(), "{name}: LibRaw could not read the file");
         let theirs = std::fs::read(&out).expect("LibRaw wrote its samples");
-        if image.info.sample_format == ym_raw::dng::samples::SampleFormat::Float {
+        if let Some(ours) = image.data.as_f32() {
             // LibRaw reads float samples as 16-bit integers in the file's own units, truncating in
-            // some paths; ours are codes of the affine map. Compare in the file's units: within
-            // 1.5 units (the map's half-code step is 0.41 units).
-            assert_eq!(theirs.len(), image.data.len() * 2, "{name}: counts differ");
-            let map = image.info.sample_map;
+            // some paths; ours are the file's `f32` values (docs/38 section 32). Compare in file
+            // units: within one LibRaw step (G1; the exact comparison is tifffile's, see
+            // tools/oracle/dng_compare.py).
+            assert_eq!(theirs.len(), ours.len() * 2, "{name}: counts differ");
             let mut worst = 0.0f64;
-            for (t, code) in theirs.chunks_exact(2).zip(&image.data) {
+            for (t, v) in theirs.chunks_exact(2).zip(ours) {
                 let theirs = f64::from(u16::from_le_bytes([t[0], t[1]]));
-                let ours = map.value(*code);
-                worst = worst.max((ours - theirs).abs());
+                worst = worst.max((f64::from(*v) - theirs).abs());
             }
             assert!(
-                worst <= 1.5,
+                worst <= 1.0,
                 "{name}: a float sample is {worst} units from LibRaw"
             );
             eprintln!("dng_public: {name}: float, worst difference {worst:.3} file units");
-            compared += image.data.len();
+            compared += ours.len();
             continue;
         }
-        let ours: Vec<u8> = image.data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let ours: Vec<u8> = image
+            .data
+            .as_u16()
+            .expect("16-bit samples")
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
         assert_eq!(theirs.len(), ours.len(), "{name}: the sample counts differ");
         let different = theirs
             .chunks_exact(2)
@@ -137,7 +142,7 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
         compared += ours.len() / 2;
     }
     eprintln!(
-        "dng_public: {} files, {compared} samples compared with LibRaw (floats within 1.5 file units), 0 differences otherwise",
+        "dng_public: {} files, {compared} samples compared with LibRaw (floats within 1 file unit), 0 differences otherwise",
         files.len()
     );
 }
@@ -159,7 +164,13 @@ fn jxl_file(name: &str, file: &Path, seen: &mut usize) {
     use sha2::{Digest, Sha256};
     match ym_raw::dng::decode(file) {
         Ok(image) => {
-            let bytes: Vec<u8> = image.data.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let bytes: Vec<u8> = image
+                .data
+                .as_u16()
+                .expect("16-bit samples")
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
             let hash: String = Sha256::digest(&bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
