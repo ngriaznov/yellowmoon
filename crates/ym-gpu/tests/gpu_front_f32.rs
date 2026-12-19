@@ -58,7 +58,7 @@ impl FloatScene {
             .map(|_| {
                 let e = rng.range(-20.0, 4.0);
                 let m = e.exp2();
-                if rng.next_u64() % 4 == 0 {
+                if rng.next_u64().is_multiple_of(4) {
                     -m * 0.05
                 } else {
                     m
@@ -444,4 +444,83 @@ fn slabs_give_the_bits_of_one() {
     });
     assert!(refused, "five slabs are not supported");
     eprintln!("[f32 front] 2, 3 and 4 slabs: bit-identical to one slab; 5 refused");
+}
+
+/// The public HDRMerge float files (`testdata/dng/Canon`, `tools/fetch`), when present: the
+/// uncompressed 32-bit one, 23.4 million samples (94 MB on the device), through the prep pass and the
+/// sigma plane against the CPU.
+#[test]
+fn a_public_float_file_has_the_cpus_bits_on_the_device() {
+    use ym_raw::layout::{CfaColor, Layout};
+    let Some(dev) = f32_device() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/dng/Canon");
+    let path = root.join("hdrmerge-bayer-fp32-uncompressed.dng");
+    if !path.exists() {
+        eprintln!(
+            "[f32 front] {} is not there, the public-file test is skipped",
+            path.display()
+        );
+        return;
+    }
+    let raw = ym_raw::decode::decode(&path).expect("decodes");
+    let data = raw.data.as_f32().expect("float samples");
+    let Layout::Bayer { pattern, .. } = &raw.layout else {
+        panic!("a Bayer file")
+    };
+    let c = |x: usize, y: usize| match pattern.color_at(x, y) {
+        CfaColor::Red => ym_gpu::cpu::CfaColor::Red,
+        CfaColor::Green => ym_gpu::cpu::CfaColor::Green,
+        CfaColor::Blue => ym_gpu::cpu::CfaColor::Blue,
+    };
+    let cfa = Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]]);
+    let levels = Levels {
+        black: raw.black,
+        white: raw.white,
+    };
+    let (w, h) = (data.width, data.height);
+    let scene = FloatScene {
+        width: w,
+        height: h,
+        cfa,
+        data: data.data.clone(),
+    };
+    let (cpu, cpu_mask) = cpu_front(&scene, &levels, false);
+    let rects = [
+        Rect::whole(w, h),
+        Rect::new(w / 2 - 301, h / 2 - 201, 602, 402),
+        Rect::new(w - 513, h - 257, 513, 257),
+    ];
+    for rect in rects {
+        let (gpu, mask) = run_prep(dev, &scene, levels, false, rect, MAX_SLAB_SAMPLES);
+        assert_bit_equal(&format!("public file {rect:?}"), &gpu, &crop(&cpu, w, rect));
+        assert_eq!(mask, rect_mask(&cpu_mask, w, rect), "clip bits {rect:?}");
+    }
+    // Sigma: a 1024 x 768 crop at an even origin (the plane of the whole file is 5.8 million cells).
+    let (cx, cy, cw, ch) = ((w / 2) & !1, (h / 2) & !1, 1024usize, 768usize);
+    let crop_data: Vec<f32> = (cy..cy + ch)
+        .flat_map(|y| scene.data[y * w + cx..y * w + cx + cw].to_vec())
+        .collect();
+    let part = FloatScene {
+        width: cw,
+        height: ch,
+        cfa,
+        data: crop_data,
+    };
+    let want = ref_sigma(&part, &levels);
+    let got = run_sigma(dev, &part, levels);
+    let worst = got
+        .iter()
+        .zip(&want)
+        .map(|(a, b)| {
+            if a == b {
+                0.0
+            } else {
+                (a - b).abs() / b.abs().max(1e-6)
+            }
+        })
+        .fold(0.0f32, f32::max);
+    eprintln!(
+        "[f32 front] public fp32 file {w} x {h}: prep bit-identical on 3 rectangles, sigma worst {worst:e}"
+    );
+    assert!(worst <= SIGMA_BOUND, "{worst:e}");
 }

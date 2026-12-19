@@ -596,3 +596,37 @@ fn bad_inputs_are_refused_with_the_reason() {
         );
     }
 }
+
+/// The same patches through the bilateral filter, with sigmas from 1e-3 down to 1e-9 (measured 1.8e-7).
+#[test]
+fn a_patch_far_below_white_next_to_bright_content_is_filtered_like_the_cpu() {
+    let Some(dev) = f32_device() else { return };
+    let (w, h) = (96usize, 96usize);
+    let mut worst = 0.0f32;
+    for sig in [1e-3f32, 1e-5, 1e-7, 1e-9] {
+        for exp in [-6, -14, -20] {
+            let mut img = noisy_scene(w, h, 3, 0.01);
+            for p in 0..3 {
+                for y in 40..48 {
+                    for x in 40..48 {
+                        img.data[p * w * h + y * w + x] = 2.0f32.powi(exp);
+                    }
+                }
+            }
+            let s = SigmaOwned::Scalar(sig);
+            let want = cpu_reference(&img, &s, 1.0, &BilateralParams::default());
+            let got = run_gpu(
+                dev,
+                &img,
+                Rect::whole(w, h),
+                s,
+                1.0,
+                BilateralParams::default(),
+            );
+            assert_all_finite(&format!("sigma {sig:e} exp {exp}"), &got.data);
+            worst = worst.max(compare(&got.data, &want.data).max);
+        }
+    }
+    eprintln!("[f32 front] a patch of 2^-6 .. 2^-20: bilateral worst {worst:e}");
+    assert!(worst <= 1e-6, "{worst:e}");
+}

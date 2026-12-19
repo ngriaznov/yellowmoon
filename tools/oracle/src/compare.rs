@@ -368,7 +368,11 @@ fn against_libraw(
         .then(|| matching_rows(image, height, theirs, image.data.width()))
         .flatten();
     if let Some(rows) = rows {
-        let d = diff(&image.data.as_u16().expect("16-bit samples").data, rows, image.data.width());
+        let d = diff(
+            &image.data.as_u16().expect("16-bit samples").data,
+            rows,
+            image.data.width(),
+        );
         outcome = if d.mismatched == 0 {
             Outcome::Identical
         } else {
@@ -383,7 +387,11 @@ fn against_libraw(
         outcome = Outcome::Mismatch;
         report["error"] = json!(format!(
             "size differs: ours {} x {} samples, LibRaw {} x {} x {}",
-            image.data.width(), image.data.height(), width, height, channels
+            image.data.width(),
+            image.data.height(),
+            width,
+            height,
+            channels
         ));
     }
 
@@ -456,11 +464,18 @@ fn against_libjpeg(ours: &RawImage, dump: &Dump) -> (Outcome, Value) {
     {
         report["error"] = json!(format!(
             "size differs: ours {} x {}, libjpeg {} x {}",
-            ours.data.width(), ours.data.height(), width, height
+            ours.data.width(),
+            ours.data.height(),
+            width,
+            height
         ));
         return (Outcome::Mismatch, report);
     }
-    let d = diff(&ours.data.as_u16().expect("16-bit samples").data, &dump.pixels, ours.data.width());
+    let d = diff(
+        &ours.data.as_u16().expect("16-bit samples").data,
+        &dump.pixels,
+        ours.data.width(),
+    );
     report["pixels"] = diff_json(&d);
     (
         if d.mismatched == 0 {
@@ -546,7 +561,11 @@ fn against_rawler(
     let Some(rows) = rows else {
         report["error"] = json!(format!(
             "size differs: ours {} x {} samples, rawler {} x {} x {}",
-            image.data.width(), image.data.height(), theirs.width, theirs.height, theirs.cpp
+            image.data.width(),
+            image.data.height(),
+            theirs.width,
+            theirs.height,
+            theirs.cpp
         ));
         return (Outcome::Mismatch, false, report);
     };
@@ -596,15 +615,35 @@ fn against_rawler(
     }
     report["levels"] = levels;
 
-    let d = diff(&image.data.as_u16().expect("16-bit samples").data, rows, image.data.width());
+    let d = diff(
+        &image.data.as_u16().expect("16-bit samples").data,
+        rows,
+        image.data.width(),
+    );
     report["pixels"] = diff_json(&d);
     let outcome = if reduced {
         // rawler's YCbCr matrix and chroma interpolation are not ours; the numbers are information.
         let mut sum = 0u64;
-        for (a, b) in image.data.as_u16().expect("16-bit samples").data.iter().zip(rows) {
+        for (a, b) in image
+            .data
+            .as_u16()
+            .expect("16-bit samples")
+            .data
+            .iter()
+            .zip(rows)
+        {
             sum += u64::from(a.abs_diff(*b));
         }
-        report["mean_abs_diff"] = json!(sum as f64 / image.data.as_u16().expect("16-bit samples").data.len().max(1) as f64);
+        report["mean_abs_diff"] = json!(
+            sum as f64
+                / image
+                    .data
+                    .as_u16()
+                    .expect("16-bit samples")
+                    .data
+                    .len()
+                    .max(1) as f64
+        );
         Outcome::Informational
     } else if d.mismatched == 0 {
         Outcome::Identical
@@ -653,7 +692,14 @@ fn craw_dither_check(ours: &RawImage, theirs: &[u16]) -> (usize, f64) {
     let on_grid: Vec<u16> = (0..2048).map(|code| curve[2 * code]).collect();
     let mut outside = 0usize;
     let mut worst = 0f64;
-    for (&c, &t) in ours.data.as_u16().expect("16-bit samples").data.iter().zip(theirs) {
+    for (&c, &t) in ours
+        .data
+        .as_u16()
+        .expect("16-bit samples")
+        .data
+        .iter()
+        .zip(theirs)
+    {
         let Ok(code) = on_grid.binary_search(&c) else {
             outside += 1;
             continue;

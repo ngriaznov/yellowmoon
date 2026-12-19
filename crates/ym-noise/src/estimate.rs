@@ -37,7 +37,8 @@ pub use pool::{BatchPool, PoolKey};
 pub use refine::refine;
 pub use rownoise::RowNoiseInfo;
 pub use source::{
-    F32Mosaic, F32Phases, F32Plane, PlaneSource, RawMosaic, RawPhases, RawSample, U16Mosaic, U16Phases,
+    F32Mosaic, F32Phases, F32Plane, PlaneSource, RawMosaic, RawPhases, RawSample, U16Mosaic,
+    U16Phases,
 };
 
 use bins::{BinLayout, NUM_BINS};

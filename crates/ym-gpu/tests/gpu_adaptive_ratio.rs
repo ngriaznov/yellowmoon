@@ -1758,3 +1758,33 @@ fn cpu_is_as_sensitive_as_the_gpu_is_different() {
         );
     }
 }
+
+/// A float DNG has samples far below white next to bright content (`docs/38` section 32). A patch of
+/// 2^-6 down to 2^-20 of white in a scene at about 0.3 gives the CPU's picture within 1e-6 and no
+/// non-finite sample (measured: 4.8e-7, the sensor-noise model of a real file and a noise-free one).
+#[test]
+fn a_patch_far_below_white_next_to_bright_content_matches_the_cpu() {
+    let Some(dev) = f32_device() else { return };
+    let mut worst = 0.0f32;
+    for (a, srow, q) in [(2e-9, 2.8e-7, 6e-8), (4e-4, 2e-4, 6e-5)] {
+        for exp in [-6, -10, -14, -17, -20] {
+            let mut m = scene(96, 96, Cfa::RGGB, 5, 0.5);
+            for y in 40..48 {
+                for x in 40..48 {
+                    m.data[y * 96 + x] = 2.0f32.powi(exp);
+                }
+            }
+            let case = Case::new(m, nz(a, 0.0, srow, q));
+            let cpu = case.cpu();
+            let gpu = case.gpu(dev);
+            for (x, y) in gpu.data.iter().zip(&cpu.data) {
+                assert!(x.is_finite(), "a={a:e} exp {exp}");
+                worst = worst.max((x - y).abs());
+            }
+        }
+    }
+    eprintln!(
+        "[f32 front] a patch of 2^-6 .. 2^-20 next to content at 0.5: demosaic worst {worst:e}"
+    );
+    assert!(worst <= 1e-6, "{worst:e}");
+}

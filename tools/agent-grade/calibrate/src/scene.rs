@@ -193,7 +193,11 @@ mod tests {
             (raw.data.width(), raw.data.height()),
             (WIDTH as usize, HEIGHT as usize)
         );
-        assert_eq!(raw.data.as_u16().expect("16-bit samples").data, mosaic(), "the decoder gives the mosaic back");
+        assert_eq!(
+            raw.data.as_u16().expect("16-bit samples").data,
+            mosaic(),
+            "the decoder gives the mosaic back"
+        );
         let again = dir.path().join("again.ARW");
         write_arw(&again).unwrap();
         assert_eq!(

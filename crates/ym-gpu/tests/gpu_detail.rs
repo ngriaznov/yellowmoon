@@ -648,3 +648,45 @@ fn bad_inputs_are_refused_with_the_reason() {
     );
     assert!(radius_px(1000.0) > MAX_RADIUS_PX);
 }
+
+/// The colour guided filter on smooth chroma with a patch of 2^-6 down to 2^-20 of white, with the
+/// regularisation at its floor (sigma 0) and above: the CPU's bits (`docs/38` section 32).
+#[test]
+fn a_patch_far_below_white_in_smooth_chroma_gives_the_cpus_bits() {
+    let Some(dev) = f32_device() else { return };
+    let (w, h) = (128usize, 128usize);
+    for sig in [0.0f32, 1e-4] {
+        for exp in [-6, -14, -20] {
+            let mut img = chroma_noisy_scene(w, h, 3, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+                    let tex = 0.8 + 0.2 * (fx * 23.0).sin() * (fy * 17.0).cos();
+                    let st = (0.5 - 6.0 * fx).exp2();
+                    for (p, c) in [0.55f32, 0.8, 0.45].into_iter().enumerate() {
+                        img.data[p * w * h + y * w + x] =
+                            c * tex * st * (1.0 + 0.1 * p as f32 * (fy * 9.0).sin());
+                    }
+                }
+            }
+            for p in 0..3 {
+                for y in 60..68 {
+                    for x in 20..28 {
+                        img.data[p * w * h + y * w + x] =
+                            2.0f32.powi(exp) * [0.55f32, 0.8, 0.45][p];
+                    }
+                }
+            }
+            let s = SigmaOwned::Scalar(sig);
+            let plane = s.plane(w * h);
+            let want = chroma_guided_whole(&img, &NoiseSigma::Plane(&plane), 0, 1.0);
+            let got = run_guided(dev, &img, Rect::whole(w, h), &s, 1.0);
+            assert_all_finite(&format!("sigma {sig:e} exp {exp}"), &got.data);
+            assert_eq!(
+                compare(&got.data, &want.data).max,
+                0.0,
+                "sigma {sig:e} exp {exp}"
+            );
+        }
+    }
+}

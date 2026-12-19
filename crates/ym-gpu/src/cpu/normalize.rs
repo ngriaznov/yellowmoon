@@ -297,7 +297,7 @@ mod tests {
     /// Values from 2^-20 to 16 times white with black 0 and white 1 (`docs/38` section 32).
     fn range_values() -> Vec<f32> {
         let mut v: Vec<f32> = (-20..=4).map(|e| 2.0f32.powi(e)).collect();
-        v.extend([0.0, 0.994_999, 0.995, 1.0, 1.5, -0.01, -0.5, 3.0e-7, 0.7071]);
+        v.extend([0.0, 0.994_999, 0.995, 1.0, 1.5, -0.01, -0.5, 3.0e-7, 0.7001]);
         v
     }
 

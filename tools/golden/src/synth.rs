@@ -473,7 +473,15 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                 stored.data.as_u16().expect("16-bit samples").data.len() == want.len(),
                 "decoded sample count differs"
             );
-            if let Some(i) = stored.data.as_u16().expect("16-bit samples").data.iter().zip(&want).position(|(a, b)| a != b) {
+            if let Some(i) = stored
+                .data
+                .as_u16()
+                .expect("16-bit samples")
+                .data
+                .iter()
+                .zip(&want)
+                .position(|(a, b)| a != b)
+            {
                 bail!(
                     "Lossless M/S sample {i} decoded as {}, the planes say {}",
                     stored.data.as_u16().expect("16-bit samples").data[i],
@@ -496,10 +504,22 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
             )
             .map_err(|e| anyhow!("decode: {e}"))?;
             ensure!(
-                balanced_back.data.as_u16().expect("16-bit samples").data.len() == expected.len(),
+                balanced_back
+                    .data
+                    .as_u16()
+                    .expect("16-bit samples")
+                    .data
+                    .len()
+                    == expected.len(),
                 "decoded sample count differs"
             );
-            let median = median_block_error(&balanced_back.data.as_u16().expect("16-bit samples").data, &expected, wi, hi, 16);
+            let median = median_block_error(
+                &balanced_back.data.as_u16().expect("16-bit samples").data,
+                &expected,
+                wi,
+                hi,
+                16,
+            );
             ensure!(
                 median <= MS_BLOCK_MEDIAN_LIMIT_DN,
                 "Lossless M/S block-mean error {median:.1} DN exceeds {MS_BLOCK_MEDIAN_LIMIT_DN} DN"
@@ -533,7 +553,15 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                     .as_ref()
                     .ok_or_else(|| anyhow!("cRAW without a quantisation map"))?;
                 let mut worst = 0f64;
-                for (i, (decoded, truth)) in image.data.as_u16().expect("16-bit samples").data.iter().zip(&scene.mosaic).enumerate() {
+                for (i, (decoded, truth)) in image
+                    .data
+                    .as_u16()
+                    .expect("16-bit samples")
+                    .data
+                    .iter()
+                    .zip(&scene.mosaic)
+                    .enumerate()
+                {
                     let step = qstep.data[i].to_f32();
                     let err = 2.0 * (f32::from(*decoded) - f32::from(*truth)).abs();
                     ensure!(
@@ -546,7 +574,9 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                 }
                 Ok(Checked {
                     verify: Verify::WithinQstep { max_ratio: worst },
-                    decoded_sha256: digest_samples(&image.data.as_u16().expect("16-bit samples").data),
+                    decoded_sha256: digest_samples(
+                        &image.data.as_u16().expect("16-bit samples").data,
+                    ),
                 })
             } else {
                 if let Some(i) = image
@@ -568,7 +598,9 @@ pub fn verify_round_trip(scene: &Scene, variant: Variant, file: &[u8]) -> Result
                 }
                 Ok(Checked {
                     verify: Verify::Exact,
-                    decoded_sha256: digest_samples(&image.data.as_u16().expect("16-bit samples").data),
+                    decoded_sha256: digest_samples(
+                        &image.data.as_u16().expect("16-bit samples").data,
+                    ),
                 })
             }
         }

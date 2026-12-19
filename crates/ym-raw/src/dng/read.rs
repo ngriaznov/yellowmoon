@@ -661,8 +661,18 @@ fn decode_chunk(
             // poison every sum downstream, so they are replaced where they are read: NaN and minus
             // infinity by the lowest black level, plus infinity by the highest white level
             // (`docs/38` section 32). Finite values are untouched.
-            let low = info.levels.black.iter().copied().fold(f32::INFINITY, f32::min);
-            let high = info.levels.white.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let low = info
+                .levels
+                .black
+                .iter()
+                .copied()
+                .fold(f32::INFINITY, f32::min);
+            let high = info
+                .levels
+                .white
+                .iter()
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max);
             let low = if low.is_finite() { low } else { 0.0 };
             let high = if high.is_finite() { high } else { 1.0 };
             for v in &mut data {
