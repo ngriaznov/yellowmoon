@@ -23,6 +23,7 @@ struct WarpU {
     geo: vec4<f32>,    // x and y offsets of position `i * scale` from the centre (full resolution), 1 / max_dist, max_dist
     grid: vec4<f32>,   // source pixels per grid pixel, its reciprocal, the grid column and row of the first output pixel (exact integers)
     par: array<vec4<f32>, 15>,   // per colour: radial 0..3 (k0 - 1), 4..7, 8..11, 12..14 + 0, then t0, t1, valid min, valid max
+    g: GridU,          // DefaultScale and the staggered layout (grid.wgsl); off for every other file
 };
 
 @group(0) @binding(0) var<uniform> pu: WarpU;
@@ -69,11 +70,12 @@ fn radial(c: u32, i: u32) -> f32 {
     return pu.par[c * 5u + (i >> 2u)][i & 3u];
 }
 
-// The displacement (source - destination) of colour `c` for the pixel steps (gx, gy), in pixels of the grid.
-fn displacement(c: u32, gx: u32, gy: u32) -> vec2<f32> {
+// The displacement (source - destination) of colour `c` for the pixel at the continuous grid index
+// (cx, cy) (the pixel's own index with a scaled output's fraction), in pixels of the grid.
+fn displacement(c: u32, cx: f32, cy: f32) -> vec2<f32> {
     // One rounding per pixel whatever the tile: an exact integer times the scale, plus a constant.
-    let px = (pu.grid.z + f32(gx)) * pu.grid.x + pu.geo.x;
-    let py = (pu.grid.w + f32(gy)) * pu.grid.x + pu.geo.y;
+    let px = cx * pu.grid.x + pu.geo.x;
+    let py = cy * pu.grid.x + pu.geo.y;
     let dx = px * pu.geo.z;
     let dy = py * pu.geo.z;
     let r2 = dx * dx + dy * dy;
@@ -113,11 +115,35 @@ fn warp_main(gid: vec3<u32>) {
     if (i32(gid.x) >= pu.out.z || i32(gid.y) >= pu.out.w) {
         return;
     }
-    let ix = pu.out.x + i32(gid.x);
-    let iy = pu.out.y + i32(gid.y);
     let o = gid.y * pu.dst.x + gid.x;
+    if (!grid_on(pu.g)) {
+        let ix = pu.out.x + i32(gid.x);
+        let iy = pu.out.y + i32(gid.y);
+        for (var c = 0u; c < 3u; c = c + 1u) {
+            let e = displacement(c, pu.grid.z + f32(gid.x), pu.grid.w + f32(gid.y));
+            dst[c * pu.dst.y + o] = sample(c, ix, iy, e.x, e.y);
+        }
+        return;
+    }
+    // The output pixel's position in stored pixels: an exact integer and a remainder per axis.
+    let ax = pu.g.first.x + i32(gid.x);
+    let ay = pu.g.first.y + i32(gid.y);
+    let bx = axis_base(ax, pu.g.scale.x, pu.g.scale.y);
+    let by = axis_base(ay, pu.g.scale.z, pu.g.scale.w);
+    let ix = pu.g.first.z - pu.g.src0.x + i32(bx.x);
+    let iy = pu.g.first.w - pu.g.src0.y + i32(by.x);
+    let cx = f32(pu.g.first.z + i32(bx.x)) + bx.y;
+    let cy = f32(pu.g.first.w + i32(by.x)) + by.y;
     for (var c = 0u; c < 3u; c = c + 1u) {
-        let e = displacement(c, gid.x, gid.y);
-        dst[c * pu.dst.y + o] = sample(c, ix, iy, e.x, e.y);
+        let e = displacement(c, cx, cy);
+        let ex = bx.y + e.x - pu.g.mean.x;
+        let ey = by.y + e.y - pu.g.mean.y;
+        var v: f32;
+        if (grid_staggered(pu.g)) {
+            v = sample_stagger(c, ix, iy, ex, ey, pu.g);
+        } else {
+            v = sample(c, ix, iy, ex, ey);
+        }
+        dst[c * pu.dst.y + o] = v;
     }
 }

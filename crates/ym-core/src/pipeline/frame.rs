@@ -4136,11 +4136,7 @@ impl Renderer {
         let s = oriented_to_sensor(geom.exif_orientation, o);
         let (bx, by) = (s[0] * plan.out_w as f64, s[1] * plan.out_h as f64);
         let (ax, ay) = match &plan.lens {
-            Some(lens) => {
-                let c = lens.crop();
-                let (px, py) = (bx + c.x as f64, by + c.y as f64);
-                lens.source_position(1, px, py)
-            }
+            Some(lens) => lens.output_point(1, bx, by),
             None => (bx, by),
         };
         let area = [

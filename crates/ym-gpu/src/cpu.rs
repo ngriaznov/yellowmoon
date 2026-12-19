@@ -65,6 +65,7 @@ pub mod filters;
 pub mod flat_regions;
 pub mod frame_denoise;
 pub mod gains;
+pub mod grid;
 pub mod highlights;
 pub mod lens;
 pub mod magnify;

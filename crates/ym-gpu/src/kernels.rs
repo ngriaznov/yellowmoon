@@ -67,6 +67,7 @@ pub mod face;
 pub mod false_color;
 pub mod film;
 pub mod film_stack;
+pub mod grid;
 pub mod guided;
 pub mod highlights;
 pub mod lens;

@@ -519,15 +519,19 @@ pub fn json_ok(
             "orientation": meta.orientation,
         }),
     );
-    obj.insert(
-        "dimensions",
-        json!({
-            "width": meta.width,
-            "height": meta.height,
-            "active_area": meta.active_area.map(rect_json),
-            "crop": meta.crop.map(rect_json),
-        }),
-    );
+    let mut dimensions = json!({
+        "width": meta.width,
+        "height": meta.height,
+        "active_area": meta.active_area.map(rect_json),
+        "crop": meta.crop.map(rect_json),
+    });
+    // Only a DNG with a staggered layout or a `DefaultScale` has an output size that is not its
+    // crop's size (`docs/38` section 31); every other file keeps the object it had.
+    if ym_core::auto::pixel_grid(meta, 0, 0).is_some() {
+        let (w, h) = ym_core::auto::meta_image_size(meta);
+        dimensions["output"] = json!({ "width": w, "height": h });
+    }
+    obj.insert("dimensions", dimensions);
     obj.insert(
         "raw",
         json!({
@@ -816,6 +820,13 @@ pub fn render_text(
     }
     if let Some(crop) = meta.crop {
         rows.push(("Camera crop", rect_text(crop)));
+    }
+    if ym_core::auto::pixel_grid(meta, 0, 0).is_some() {
+        let (w, h) = ym_core::auto::meta_image_size(meta);
+        rows.push((
+            "Output size",
+            format!("{w} x {h} (pixel shape and layout applied)"),
+        ));
     }
     rows.push((
         "Black level",

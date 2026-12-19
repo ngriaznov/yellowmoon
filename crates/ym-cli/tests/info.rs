@@ -814,3 +814,38 @@ fn a_dng_says_which_route_its_colour_takes() {
             .is_none()
     );
 }
+
+/// A DNG with a `DefaultScale` or a staggered layout says its output size; a plain DNG does not
+/// (`docs/38` section 31).
+#[test]
+fn a_dng_with_a_default_scale_says_its_output_size() {
+    use ym_raw::testgen::{DngBuilder, DngCfa};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut scaled = DngBuilder::cfa(64, 48, DngCfa::bayer("RGGB").with_layout(2));
+    scaled.default_scale = Some([1.0, 2.0]);
+    scaled.orientation = Some(6);
+    let scaled = write_dng(dir.path(), "scaled.dng", &scaled);
+    let plain = write_dng(
+        dir.path(),
+        "plain.dng",
+        &DngBuilder::cfa(64, 48, DngCfa::bayer("RGGB")),
+    );
+    let assert = ym()
+        .args(["info", "--json"])
+        .arg(&scaled)
+        .assert()
+        .success();
+    let v = &json_lines(&assert.get_output().stdout)[0];
+    assert_eq!(v["dimensions"]["width"], 64, "{v}");
+    assert_eq!(v["dimensions"]["output"]["width"], 96, "{v}");
+    assert_eq!(v["dimensions"]["output"]["height"], 64, "{v}");
+    let assert = ym().arg("info").arg(&scaled).assert().success();
+    let text = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    assert!(
+        text.contains("Output size") && text.contains("96 x 64"),
+        "{text}"
+    );
+    let assert = ym().args(["info", "--json"]).arg(&plain).assert().success();
+    let v = &json_lines(&assert.get_output().stdout)[0];
+    assert!(v["dimensions"].get("output").is_none(), "{v}");
+}

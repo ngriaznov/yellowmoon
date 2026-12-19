@@ -2901,3 +2901,77 @@ fn cfa_full_develops_a_quad_bayer_file_at_full_resolution_with_method_g() {
     let records = json_lines(&binned.get_output().stdout);
     assert_eq!(records[0]["status"], "ok", "{:?}", records[0]);
 }
+
+/// The size of a TIFF's first image, read from its first directory.
+fn tiff_size(path: &std::path::Path) -> (u32, u32) {
+    let bytes = std::fs::read(path).expect("read");
+    let be = &bytes[..2] == b"MM";
+    let u32_at = |i: usize| {
+        let b = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
+        if be {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        }
+    };
+    let u16_at = |i: usize| {
+        let b = [bytes[i], bytes[i + 1]];
+        if be {
+            u16::from_be_bytes(b)
+        } else {
+            u16::from_le_bytes(b)
+        }
+    };
+    let ifd = u32_at(4) as usize;
+    let mut size = (0u32, 0u32);
+    for e in 0..usize::from(u16_at(ifd)) {
+        let at = ifd + 2 + e * 12;
+        let value = if u16_at(at + 2) == 3 {
+            u32::from(u16_at(at + 8))
+        } else {
+            u32_at(at + 8)
+        };
+        match u16_at(at) {
+            256 => size.0 = value,
+            257 => size.1 = value,
+            _ => {}
+        }
+    }
+    size
+}
+
+/// A staggered DNG with a non-square `DefaultScale` and an orientation that swaps the sides
+/// exports at the scaled, oriented size, and `ym info` says the same (`docs/38` section 31).
+#[test]
+fn a_staggered_dng_with_a_scale_and_an_orientation_exports_at_the_scaled_size() {
+    use ym_raw::testgen::{DngBuilder, DngCfa};
+    let sb = Sandbox::new();
+    std::fs::create_dir_all(sb.photos()).expect("photos");
+    let path = sb.photos().join("stagger.dng");
+    let mut b = DngBuilder::cfa(64, 48, DngCfa::bayer("RGGB").with_layout(4));
+    b.default_scale = Some([2.0, 1.0]);
+    b.orientation = Some(6);
+    std::fs::write(&path, b.build()).expect("write");
+
+    let info = sb
+        .ym()
+        .args(["info", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let v = &json_lines(&info.get_output().stdout)[0];
+    // 64 x 48 stored, 128 x 48 at the scale, 48 x 128 turned.
+    assert_eq!(v["dimensions"]["output"]["width"], 48, "{v}");
+    assert_eq!(v["dimensions"]["output"]["height"], 128, "{v}");
+
+    let out = sb
+        .ym()
+        .args(["render", "--format", "tiff", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let records = json_lines(&out.get_output().stdout);
+    assert_eq!(records[0]["status"], "ok", "{:?}", records[0]);
+    let file = std::path::PathBuf::from(records[0]["output"].as_str().expect("output path"));
+    assert_eq!(tiff_size(&file), (48, 128));
+}

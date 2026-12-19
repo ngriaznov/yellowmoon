@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 
+use super::grid::GridU;
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::lens::LensGeometry;
@@ -48,6 +49,8 @@ struct LensU {
     dist: [[f32; 4]; 8],
     car: [[f32; 4]; 8],
     cab: [[f32; 4]; 8],
+    /// `DefaultScale` and the staggered layout of a DNG (zero for every other file).
+    g: GridU,
 }
 
 /// A lens geometry as the shader reads it.
@@ -108,7 +111,7 @@ impl LensTable {
     /// The size of the cropped output.
     #[must_use]
     pub fn output_size(&self) -> (usize, usize) {
-        (self.crop.w, self.crop.h)
+        self.geometry.output_size()
     }
 
     /// The rectangle of the source frame (clamped to it) that holds every source position of the part
@@ -172,6 +175,7 @@ pub fn encode_lens(
         )));
     }
     let (cw, ch) = table.output_size();
+    let grid = GridU::of(&table.geometry, src, out)?;
     if out.is_empty() || out.x1() > cw || out.y1() > ch {
         return Err(GpuError::InvalidInput(format!(
             "lens: the output {out:?} is empty or outside the {cw} x {ch} cropped image"
@@ -244,6 +248,7 @@ pub fn encode_lens(
         dist: pad(&table.dist),
         car,
         cab,
+        g: grid,
     };
     let ub = passes.uniform("lens uniform", &u)?;
     passes.dispatch(
@@ -301,6 +306,7 @@ pub(super) fn body() -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/lens.wgsl"));
+    s.push_str(super::grid::WGSL);
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\
          fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{ lens_main(gid); }}\n"
@@ -329,6 +335,7 @@ mod tests {
             ("dist", offset_of!(LensU, dist)),
             ("car", offset_of!(LensU, car)),
             ("cab", offset_of!(LensU, cab)),
+            ("g", offset_of!(LensU, g)),
         ];
         assert_eq!(fields.len(), want.len());
         for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {

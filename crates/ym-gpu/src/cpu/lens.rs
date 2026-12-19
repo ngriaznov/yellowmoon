@@ -40,6 +40,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use super::demosaic::{CaCurveError, CaCurves, RadialCurve};
+use super::grid::PixelGrid;
 use super::resample::sample_catmull_rom;
 use super::spline::LinearKnots;
 use super::warp::WarpModel;
@@ -156,6 +157,9 @@ pub struct LensGeometry {
     /// The warp's red and blue planes against its green one are the lateral CA (otherwise the Sony
     /// table is).
     warp_ca: bool,
+    /// `DefaultScale` and the staggered layout of a DNG ([`LensGeometry::with_grid`]); `None` for
+    /// square pixels on a rectangular layout (every ARW).
+    grid: Option<PixelGrid>,
 }
 
 impl LensGeometry {
@@ -213,6 +217,7 @@ impl LensGeometry {
             warp: None,
             warp_dist: false,
             warp_ca: false,
+            grid: None,
         })
     }
 
@@ -352,13 +357,34 @@ impl LensGeometry {
             warp: None,
             warp_dist: false,
             warp_ca: false,
+            grid: None,
         }
     }
 
     /// Whether the R9 resample of this geometry moves any pixel. With the CA moved to the mosaic
     /// ([`with_ca_on_mosaic`](Self::with_ca_on_mosaic)) only the distortion counts.
     pub fn is_identity(&self) -> bool {
+        self.lens_is_identity() && self.grid.is_none()
+    }
+
+    /// [`is_identity`](Self::is_identity) for the lens maps alone: the scale and the stagger of
+    /// the pixel grid move no pixel of the crop, so the auto crop ignores them.
+    fn lens_is_identity(&self) -> bool {
         self.distortion.is_none() && !self.warp_dist && (!self.has_ca() || !self.ca_in_r9)
+    }
+
+    /// The pixel grid of a DNG: `DefaultScale` and the staggered layout (`docs/38` section 31).
+    /// A trivial grid (square pixels, rectangular layout) is dropped, so a geometry without one
+    /// is bit for bit what it was. Call it before [`with_auto_crop`](Self::with_auto_crop): the
+    /// crop is the lens's, in stored pixels, and the scale then sizes the output.
+    pub fn with_grid(mut self, grid: PixelGrid) -> LensGeometry {
+        self.grid = (!grid.is_trivial()).then_some(grid);
+        self
+    }
+
+    /// The pixel grid, when the file has a scale or a staggered layout.
+    pub fn grid(&self) -> Option<&PixelGrid> {
+        self.grid.as_ref()
     }
 
     /// Moves the lateral CA out of the R9 resample: the chain corrects it on the mosaic before the
@@ -439,7 +465,10 @@ impl LensGeometry {
 
     /// Size of the cropped output.
     pub fn output_size(&self) -> (usize, usize) {
-        (self.crop.w, self.crop.h)
+        match &self.grid {
+            Some(g) => g.out_extent(self.crop.w, self.crop.h),
+            None => (self.crop.w, self.crop.h),
+        }
     }
 
     /// Applies [`auto_crop`](Self::auto_crop).
@@ -608,11 +637,55 @@ impl LensGeometry {
     /// Source position for the pixel `(x, y)` of the cropped output.
     #[inline]
     pub fn source_position_cropped(&self, c: usize, x: usize, y: usize) -> (f64, f64) {
-        self.source_position(
-            c,
-            (self.crop.x + x) as f64 + 0.5,
-            (self.crop.y + y) as f64 + 0.5,
-        )
+        self.output_positions(x, y)[c]
+    }
+
+    /// The source positions of the three colour channels for the pixel `(x, y)` of the cropped
+    /// output, in the stored array's coordinates (centre convention, physical for a staggered
+    /// layout, see [`grid`](Self::grid)). The maps in order: the output's `DefaultScale` back to
+    /// stored pixels, the lens maps, the mean offset of a binned staggered layout.
+    #[inline]
+    pub fn output_positions(&self, x: usize, y: usize) -> [(f64, f64); 3] {
+        let Some(g) = &self.grid else {
+            return self.source_positions(
+                (self.crop.x + x) as f64 + 0.5,
+                (self.crop.y + y) as f64 + 0.5,
+            );
+        };
+        let px = self.crop.x as f64 + g.scale[0].position(x);
+        let py = self.crop.y as f64 + g.scale[1].position(y);
+        self.shifted(g, self.source_positions(px, py))
+    }
+
+    /// The source position of channel `c` for the continuous output coordinate `(x, y)` (0 at the
+    /// cropped output's left and top edge; no half pixel): where a point of the finished image
+    /// lies in the stored array.
+    pub fn output_point(&self, c: usize, x: f64, y: f64) -> (f64, f64) {
+        let (px, py) = match &self.grid {
+            Some(g) => (
+                self.crop.x as f64 + g.scale[0].unscale(x),
+                self.crop.y as f64 + g.scale[1].unscale(y),
+            ),
+            None => (self.crop.x as f64 + x, self.crop.y as f64 + y),
+        };
+        let at = self.source_position(c, px, py);
+        match &self.grid {
+            Some(g) => {
+                let m = g.mean_shift();
+                (at.0 - m[0], at.1 - m[1])
+            }
+            None => at,
+        }
+    }
+
+    fn shifted(&self, g: &PixelGrid, mut p: [(f64, f64); 3]) -> [(f64, f64); 3] {
+        let m = g.mean_shift();
+        if m != [0.0, 0.0] {
+            for q in &mut p {
+                *q = (q.0 - m[0], q.1 - m[1]);
+            }
+        }
+        p
     }
 
     fn valid(&self, sx: f64, sy: f64) -> bool {
@@ -646,7 +719,7 @@ impl LensGeometry {
     /// (width and height rounded to even numbers, in uncropped output coordinates).
     pub fn auto_crop(&self) -> Rect {
         let whole = Rect::whole(self.frame_w, self.frame_h);
-        if self.is_identity() || self.rect_is_valid(whole) {
+        if self.lens_is_identity() || self.rect_is_valid(whole) {
             return whole;
         }
         let (w, h) = (self.frame_w, self.frame_h);
@@ -721,16 +794,23 @@ impl LensGeometry {
     pub fn max_displacement_px(&self) -> f64 {
         let mut worst = 0.0f64;
         let step = 16usize;
+        let (ow, oh) = self.output_size();
         let mut y = 0;
-        while y < self.crop.h {
+        while y < oh {
             let mut x = 0;
-            while x < self.crop.w {
+            while x < ow {
                 for c in 0..3 {
                     let (sx, sy) = self.source_position_cropped(c, x, y);
-                    let (ox, oy) = (
-                        (self.crop.x + x) as f64 + 0.5,
-                        (self.crop.y + y) as f64 + 0.5,
-                    );
+                    let (ox, oy) = match &self.grid {
+                        Some(g) => (
+                            self.crop.x as f64 + g.scale[0].position(x),
+                            self.crop.y as f64 + g.scale[1].position(y),
+                        ),
+                        None => (
+                            (self.crop.x + x) as f64 + 0.5,
+                            (self.crop.y + y) as f64 + 0.5,
+                        ),
+                    };
                     worst = worst.max((sx - ox).hypot(sy - oy));
                 }
                 x += step;

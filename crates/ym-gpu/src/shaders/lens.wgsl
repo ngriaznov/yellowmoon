@@ -26,6 +26,7 @@ struct LensU {
     dist: array<vec4<f32>, 8>,   // F_i - 1
     car: array<vec4<f32>, 8>,    // K_red,i - 1
     cab: array<vec4<f32>, 8>,    // K_blue,i - 1
+    g: GridU,          // DefaultScale and the staggered layout (grid.wgsl); off for every ARW
 };
 
 @group(0) @binding(0) var<uniform> pu: LensU;
@@ -103,12 +104,40 @@ fn lens_main(gid: vec3<u32>) {
     if (i32(gid.x) >= pu.out.z || i32(gid.y) >= pu.out.w) {
         return;
     }
-    let x2 = pu.fr.x + 2 * i32(gid.x);
-    let y2 = pu.fr.y + 2 * i32(gid.y);
-    let s2 = u32(abs(x2)) * u32(abs(x2)) + u32(abs(y2)) * u32(abs(y2));
-    let root = sqrt(f32(s2));
     let nd = u32(pu.fr.z);
     let nc = u32(pu.fr.w);
+    var root: f32;
+    var dx: f32;
+    var dy: f32;
+    var ix: i32;
+    var iy: i32;
+    var fx = 0.0;
+    var fy = 0.0;
+    if (!grid_on(pu.g)) {
+        let x2 = pu.fr.x + 2 * i32(gid.x);
+        let y2 = pu.fr.y + 2 * i32(gid.y);
+        let s2 = u32(abs(x2)) * u32(abs(x2)) + u32(abs(y2)) * u32(abs(y2));
+        root = sqrt(f32(s2));
+        dx = 0.5 * f32(x2);
+        dy = 0.5 * f32(y2);
+        ix = pu.out.x + i32(gid.x);
+        iy = pu.out.y + i32(gid.y);
+    } else {
+        // The output pixel's position in stored pixels: an exact integer and a remainder per axis.
+        let ax = pu.g.first.x + i32(gid.x);
+        let ay = pu.g.first.y + i32(gid.y);
+        let bx = axis_base(ax, pu.g.scale.x, pu.g.scale.y);
+        let by = axis_base(ay, pu.g.scale.z, pu.g.scale.w);
+        fx = bx.y;
+        fy = by.y;
+        ix = pu.g.first.z - pu.g.src0.x + i32(bx.x);
+        iy = pu.g.first.w - pu.g.src0.y + i32(by.x);
+        let x2 = f32(pu.g.src0.z + 2 * i32(bx.x)) + 2.0 * fx;
+        let y2 = f32(pu.g.src0.w + 2 * i32(by.x)) + 2.0 * fy;
+        root = sqrt(x2 * x2 + y2 * y2);
+        dx = 0.5 * x2;
+        dy = 0.5 * y2;
+    }
     let f1 = factor_minus_one(0u, nd, pu.k.x, root);
     var kr = 0.0;
     var kb = 0.0;
@@ -119,12 +148,23 @@ fn lens_main(gid: vec3<u32>) {
     // F K - 1 = (F - 1) + (K - 1) + (F - 1)(K - 1).
     let fr1 = opaque(opaque(f1 + kr) + opaque(f1 * kr));
     let fb1 = opaque(opaque(f1 + kb) + opaque(f1 * kb));
-    let dx = 0.5 * f32(x2);
-    let dy = 0.5 * f32(y2);
-    let ix = pu.out.x + i32(gid.x);
-    let iy = pu.out.y + i32(gid.y);
     let o = gid.y * pu.dst.x + gid.x;
-    dst[o] = sample(0u, ix, iy, opaque(dx * fr1), opaque(dy * fr1));
-    dst[pu.dst.y + o] = sample(1u, ix, iy, opaque(dx * f1), opaque(dy * f1));
-    dst[2u * pu.dst.y + o] = sample(2u, ix, iy, opaque(dx * fb1), opaque(dy * fb1));
+    if (!grid_on(pu.g)) {
+        dst[o] = sample(0u, ix, iy, opaque(dx * fr1), opaque(dy * fr1));
+        dst[pu.dst.y + o] = sample(1u, ix, iy, opaque(dx * f1), opaque(dy * f1));
+        dst[2u * pu.dst.y + o] = sample(2u, ix, iy, opaque(dx * fb1), opaque(dy * fb1));
+        return;
+    }
+    // The position is the output pixel's plus the displacement; a binned frame's mean stagger moves it.
+    let ex = array<f32, 3>(fx + dx * fr1 - pu.g.mean.x, fx + dx * f1 - pu.g.mean.x, fx + dx * fb1 - pu.g.mean.x);
+    let ey = array<f32, 3>(fy + dy * fr1 - pu.g.mean.y, fy + dy * f1 - pu.g.mean.y, fy + dy * fb1 - pu.g.mean.y);
+    for (var c = 0u; c < 3u; c = c + 1u) {
+        var v: f32;
+        if (grid_staggered(pu.g)) {
+            v = sample_stagger(c, ix, iy, ex[c], ey[c], pu.g);
+        } else {
+            v = sample(c, ix, iy, ex[c], ey[c]);
+        }
+        dst[c * pu.dst.y + o] = v;
+    }
 }

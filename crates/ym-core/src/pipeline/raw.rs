@@ -1114,6 +1114,12 @@ impl RawPlan {
             });
         let geometry = geometry_for(w, h, &tags, warp.as_ref(), switches)
             .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
+        // A DNG's `DefaultScale` and staggered layout are part of the same resample
+        // (`docs/38` section 31); every other file has none and the geometry is what it was.
+        let geometry = match crate::auto::pixel_grid(&raw.meta, area.x, area.y) {
+            Some(grid) => geometry.with_grid(grid),
+            None => geometry,
+        };
         let (lens, out_w, out_h) = if geometry.is_identity() {
             (None, w, h)
         } else {
@@ -1212,6 +1218,11 @@ impl RawPlan {
         });
         let geometry = geometry_for(w, h, &self.tags, warp.as_ref(), self.switches)
             .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
+        // The scale is a ratio and holds at any binning; the stagger becomes its mean offset.
+        let geometry = match full.grid() {
+            Some(g) => geometry.with_grid(g.binned_by(k)),
+            None => geometry,
+        };
         let c = full.crop();
         let kk = k as f64;
         let x = ((c.x as f64 / kk).round() as usize).min(w.saturating_sub(1));

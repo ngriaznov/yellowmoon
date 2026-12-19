@@ -10,6 +10,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use super::grid::GridU;
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::lens::LensGeometry;
@@ -354,6 +355,8 @@ struct WarpU {
     geo: [f32; 4],
     grid: [f32; 4],
     par: [[f32; 4]; 15],
+    /// `DefaultScale` and the staggered layout of a DNG (zero for every other file).
+    g: GridU,
 }
 
 /// A lens warp geometry as the shader reads it.
@@ -389,7 +392,7 @@ impl WarpTable {
     /// The size of the cropped output.
     #[must_use]
     pub fn output_size(&self) -> (usize, usize) {
-        (self.crop.w, self.crop.h)
+        self.geometry.output_size()
     }
 
     /// The window of the source that holds every source position of `out`
@@ -443,6 +446,7 @@ pub fn encode_warp(
     let Some((model, planes)) = table.geometry.warp_for_device() else {
         return Err(GpuError::InvalidInput("warp: no warp".into()));
     };
+    let grid = GridU::of(&table.geometry, src, out)?;
     let dst = GpuImage::alloc(
         ctx,
         "warp rgb",
@@ -493,6 +497,7 @@ pub fn encode_warp(
         first.0 as f32,
         first.1 as f32,
     ];
+    u.g = grid;
     let mut flat = [[0.0f32; 20]; 3];
     match model.kind() {
         WarpKind::Rectilinear {
@@ -585,6 +590,7 @@ pub(super) fn warp_body() -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/warp.wgsl"));
+    s.push_str(super::grid::WGSL);
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\
          fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{ warp_main(gid); }}\n"
@@ -631,6 +637,7 @@ mod tests {
             ("geo", offset_of!(WarpU, geo)),
             ("grid", offset_of!(WarpU, grid)),
             ("par", offset_of!(WarpU, par)),
+            ("g", offset_of!(WarpU, g)),
         ];
         assert_eq!(fields.len(), want.len());
         for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {

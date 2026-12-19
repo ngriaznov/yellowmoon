@@ -54,6 +54,7 @@ use ym_color::illum::{IllumError, IlluminantEstimate, IlluminantModel, RawPrevie
 use ym_color::spectral::{ClassProbabilities, LightClass};
 use ym_color::wb::{self, SceneLight, WbError, WbReadout};
 use ym_gpu::cpu::detail::NoiseReduction;
+use ym_gpu::cpu::grid::{PixelGrid, Ratio, Shifts};
 use ym_gpu::cpu::lens::{LensSwitches, LensTags};
 use ym_gpu::cpu::sharpen::auto_sharpen;
 use ym_gpu::cpu::vignette::VignetteProfile;
@@ -285,7 +286,40 @@ pub fn image_area_of(
     })
 }
 
-/// The size of the photo in pixels as the camera oriented it, from the probe alone.
+/// `DefaultScale` of a DNG as exact fractions (horizontal, vertical); `ONE` for every other file and
+/// for a file that has none. The one place the tag is read, so the size in the plan, the probe's
+/// estimate and the render agree (`docs/38` section 31).
+#[must_use]
+pub fn default_scale(meta: &RawMetadata) -> [Ratio; 2] {
+    meta.dng
+        .as_deref()
+        .and_then(|d| d.default_scale)
+        .and_then(|s| Some([Ratio::approx(s[0])?, Ratio::approx(s[1])?]))
+        .unwrap_or([Ratio::ONE; 2])
+}
+
+/// The pixel grid of a DNG's photo: its `DefaultScale` and the stagger of its `CFALayout`, with the
+/// frame's first column and row at `(x, y)` of the readout (`docs/38` section 31). `None` for every
+/// file whose pixels are square on a rectangular layout (every ARW).
+#[must_use]
+pub fn pixel_grid(meta: &RawMetadata, x: usize, y: usize) -> Option<PixelGrid> {
+    let dng = meta.dng.as_deref()?;
+    let shifts = match &dng.layout {
+        ym_raw::dng::RawLayout::Cfa(cfa) => Shifts::of_layout(cfa.stagger.code())?,
+        ym_raw::dng::RawLayout::Linear { .. } => Shifts::NONE,
+    };
+    // The layout's rows and columns are counted from the active area's corner, as the pattern is.
+    let parity = |at: usize, area: u32| ((at as i64 - i64::from(area)) & 1) as u8;
+    let grid = PixelGrid::new(
+        default_scale(meta),
+        shifts,
+        [parity(x, dng.active_area.x), parity(y, dng.active_area.y)],
+    );
+    (!grid.is_trivial()).then_some(grid)
+}
+
+/// The size of the photo in pixels as the camera oriented it, from the probe alone: the area
+/// (the camera's crop, else the active area) at `DefaultScale`, then the orientation.
 #[must_use]
 pub fn meta_image_size(meta: &RawMetadata) -> (usize, usize) {
     let reduced = matches!(meta.decode, DecodeKind::LosslessMS { .. });
@@ -299,7 +333,12 @@ pub fn meta_image_size(meta: &RawMetadata) -> (usize, usize) {
             meta.crop,
         )
     };
-    oriented_size(area.width, area.height, meta.orientation)
+    let [sx, sy] = default_scale(meta);
+    oriented_size(
+        sx.extent(area.width),
+        sy.extent(area.height),
+        meta.orientation,
+    )
 }
 
 /// Width and height of the photo as the camera oriented it (EXIF orientation 5 to 8 swap them).

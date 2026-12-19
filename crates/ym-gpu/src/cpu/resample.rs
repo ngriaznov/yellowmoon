@@ -11,6 +11,7 @@
 
 use rayon::prelude::*;
 
+use super::grid::sample_staggered;
 use super::lens::LensGeometry;
 use super::{CpuError, Placement, Rect, RgbImage, clamp_index};
 
@@ -96,19 +97,38 @@ pub fn resample_lens(src: &RgbImage, geo: &LensGeometry, out: Rect) -> Result<Rg
     let (r_plane, rest) = dst.data.split_at_mut(n);
     let (g_plane, b_plane) = rest.split_at_mut(n);
     let planes = [src.plane(0), src.plane(1), src.plane(2)];
+    // A staggered layout weighs each tap by the photosite's own position; the parity of the
+    // buffer's first column and row follows from where the buffer sits in the frame.
+    let stagger = geo.grid().filter(|g| g.is_staggered()).map(|g| {
+        let par = [
+            ((usize::from(g.origin[0]) + src.place.x0) & 1) as u8,
+            ((usize::from(g.origin[1]) + src.place.y0) & 1) as u8,
+        ];
+        (par, g.shifts)
+    });
     r_plane
         .par_chunks_mut(out.w)
         .zip(g_plane.par_chunks_mut(out.w))
         .zip(b_plane.par_chunks_mut(out.w))
         .enumerate()
         .for_each(|(j, ((rr, gg), bb))| {
-            let py = (geo.crop().y + out.y + j) as f64 + 0.5;
+            let y = out.y + j;
             for i in 0..out.w {
-                let px = (geo.crop().x + out.x + i) as f64 + 0.5;
-                let pos = geo.source_positions(px, py);
-                rr[i] = sample_catmull_rom(planes[0], sw, sh, pos[0].0 - ox, pos[0].1 - oy);
-                gg[i] = sample_catmull_rom(planes[1], sw, sh, pos[1].0 - ox, pos[1].1 - oy);
-                bb[i] = sample_catmull_rom(planes[2], sw, sh, pos[2].0 - ox, pos[2].1 - oy);
+                let pos = geo.output_positions(out.x + i, y);
+                let at = |c: usize| (pos[c].0 - ox, pos[c].1 - oy);
+                match &stagger {
+                    Some((par, shifts)) => {
+                        let (r, g, b) = (at(0), at(1), at(2));
+                        rr[i] = sample_staggered(planes[0], sw, sh, r.0, r.1, *par, shifts);
+                        gg[i] = sample_staggered(planes[1], sw, sh, g.0, g.1, *par, shifts);
+                        bb[i] = sample_staggered(planes[2], sw, sh, b.0, b.1, *par, shifts);
+                    }
+                    None => {
+                        rr[i] = sample_catmull_rom(planes[0], sw, sh, at(0).0, at(0).1);
+                        gg[i] = sample_catmull_rom(planes[1], sw, sh, at(1).0, at(1).1);
+                        bb[i] = sample_catmull_rom(planes[2], sw, sh, at(2).0, at(2).1);
+                    }
+                }
             }
         });
     Ok(dst)
