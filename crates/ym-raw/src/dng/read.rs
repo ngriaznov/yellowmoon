@@ -31,10 +31,18 @@
 //!   quad layout of the Sony files; component `c` of frame pixel `(j, i)` is the tile sample at
 //!   `(2j + (c & 1), 2i + (c >> 1))`.
 //!
+//! - any other frame (any shape and number of components) that holds exactly as many samples as
+//!   the chunk, `N * width * height = tile width * rows * samples per pixel`: the samples of the
+//!   frame in raster order (row by row, the components of a pixel in turn) are the samples of the
+//!   chunk in raster order. The DNG specification states no rule for such a frame; the frame is
+//!   then only the carrier of the sample sequence, and the only reading that does not move a
+//!   sample relative to its neighbours is the raster one. A count that differs is damage.
+//!
 //! Deflate, lossy JPEG and JPEG XL streams are cut the same way as the lossless JPEG ones; a JPEG
 //! XL stream is put back like a lossless JPEG stream of the same number of channels.
 //!
-//! Anything else is damage. Every size is checked before it allocates: a tile or strip may not
+//! A frame whose sample count differs from the chunk's, a subsampled component or a count that
+//! overflows is damage. Every size is checked before it allocates: a tile or strip may not
 //! decode to more samples than its nominal size (plus a small margin), and the whole image is held
 //! to [`super::probe::SAMPLE_CEILING`].
 
@@ -117,6 +125,9 @@ struct Chunk {
     plane: Option<usize>,
     offset: u64,
     len: u64,
+    /// The bytes from `offset` to the next chunk's offset (`u64::MAX` for the last one in the file's order): what an
+    /// uncompressed chunk may read past a `StripByteCounts` that is too small without touching another chunk.
+    room: u64,
 }
 
 fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
@@ -149,6 +160,7 @@ fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
                             plane: info.planar.then_some(plane),
                             offset: offsets[i],
                             len: counts[i],
+                            room: u64::MAX,
                         });
                     }
                 }
@@ -169,9 +181,19 @@ fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
                         plane: info.planar.then_some(plane),
                         offset: offsets[i],
                         len: counts[i],
+                        room: u64::MAX,
                     });
                 }
             }
+        }
+    }
+    // The room of each chunk: up to the nearest offset that follows it.
+    let mut starts: Vec<u64> = out.iter().map(|c| c.offset).collect();
+    starts.sort_unstable();
+    for chunk in &mut out {
+        let at = starts.partition_point(|&o| o <= chunk.offset);
+        if let Some(next) = starts.get(at) {
+            chunk.room = next - chunk.offset;
         }
     }
     out
@@ -358,14 +380,10 @@ fn reassemble<T: Copy + Default>(
         PerSample,
         Columns,
         Quad,
+        Raster,
     }
-    let way = if n == s {
+    let way = if n == s && fw == cw && fh >= rows {
         // One component per sample of a pixel.
-        if fw != cw || fh < rows {
-            return Err(damaged(
-                "a compressed stream does not match the size of its tile",
-            ));
-        }
         Way::PerSample
     } else if s == 1 && (n == 2 || n == 4) && fw * n == cw && fh >= rows {
         // Horizontal pairs (or quadruples) of mosaic samples.
@@ -373,6 +391,14 @@ fn reassemble<T: Copy + Default>(
     } else if s == 1 && n == 4 && fw * 2 == cw && fh * 2 >= rows {
         // A 2 by 2 quad per frame pixel.
         Way::Quad
+    } else if n
+        .checked_mul(fw)
+        .and_then(|v| v.checked_mul(fh))
+        .is_some_and(|frame| frame == cw * rows * s)
+    {
+        // A frame of another shape that holds exactly the tile's samples: the frame is only the
+        // carrier of the sample sequence, in raster order (see the module documentation).
+        Way::Raster
     } else {
         return Err(damaged(format!(
             "a compressed stream of {n} components and {fw} by {fh} does not fit a {cw} by {rows} tile of {s} samples per pixel"
@@ -396,6 +422,14 @@ fn reassemble<T: Copy + Default>(
                         out[y * cw + x * n + c] = comp(c, x, y);
                     }
                 }
+            }
+        }
+        Way::Raster => {
+            // Sample `i` of the frame in raster order (row by row, the components of a pixel in turn)
+            // is sample `i` of the tile in raster order.
+            for (i, slot) in out.iter_mut().enumerate() {
+                let (c, pixel) = (i % n, i / n);
+                *slot = comp(c, pixel % fw, pixel / fw);
             }
         }
         Way::Quad => {
@@ -513,7 +547,25 @@ fn decode_chunk(
             "a strip or tile claims more bytes than its size can hold",
         ));
     }
-    let mut bytes = vec![0u8; chunk.len as usize];
+    // An uncompressed chunk is as long as its geometry says (TIFF 6.0: `ImageWidth`, `BitsPerSample`,
+    // `SamplesPerPixel` and the rows). A `StripByteCounts` below that is a conflict between two tags; it is resolved
+    // by the geometry when the file holds those bytes between this chunk and the next one (or the end of the file),
+    // so another chunk's data is never read. Otherwise the chunk is short and unpack refuses it.
+    let mut len = chunk.len;
+    if info.compression == COMPRESSION_NONE {
+        let stored_rows = if matches!(info.storage, RawStorage::Tiles { .. }) {
+            chunk.nominal_h
+        } else {
+            chunk.rows
+        };
+        let row_bytes = (chunk.nominal_w * s * usize::from(info.bits_per_sample)).div_ceil(8);
+        let needed = (row_bytes as u64).saturating_mul(stored_rows as u64);
+        let room = chunk.room.min(src.len().saturating_sub(chunk.offset));
+        if len < needed && needed <= room && needed <= byte_limit {
+            len = needed;
+        }
+    }
+    let mut bytes = vec![0u8; len as usize];
     src.read_at(chunk.offset, &mut bytes).map_err(|error| {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
             damaged("a strip or tile lies beyond the end of the file (the file is cut short)")

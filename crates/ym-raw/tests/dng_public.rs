@@ -169,24 +169,15 @@ fn public_dngs_decode_to_the_samples_libraw_reads() {
     eprintln!("dng_public: {unread_seen} known-unread, {jxl_seen} JPEG XL decoded files");
 }
 
-/// Public files LibRaw reads and this reader refuses (DN-13a, G1). Each is a damaged or
-/// non-conforming file that LibRaw reads by ignoring what the file says; `docs/38` §33 gives the
+/// Public files LibRaw reads and this reader refuses (DN-13a, G1): a file that does not follow the standard it names,
+/// where reading it would be a rule of the writer's era and not of the standard; `docs/38` §33 gives the
 /// diagnosis of each. The test asserts the refusal, so a reader fix makes it fail with a message to
 /// remove the entry and compare the file with LibRaw like the others.
-const KNOWN_UNREAD: &[(&str, &str)] = &[
-    (
-        "compress.dng",
-        "the lossless JPEG stream's frame (409 lines of 3840 samples) is not the tile's 1920x818",
-    ),
-    (
-        "L2D-20c_4x3_16bit.dng",
-        "StripByteCounts is 5280 samples wide but the rows are 5376 wide",
-    ),
-    (
-        "Xiaoyi_YIAC3_16bit_4x3.dng",
-        "the lossless JPEG Huffman tables lack the categories its samples use",
-    ),
-];
+const KNOWN_UNREAD: &[(&str, &str)] = &[(
+    "Xiaoyi_YIAC3_16bit_4x3.dng",
+    "DNGVersion 1.0.0.0 and the lossless JPEG codes a 16-bit difference (SSSS 16) as 16 more bits, where ITU-T T.81 \
+     says none follow; a T.81 decoder loses sync at the first such code",
+)];
 
 fn known_unread(name: &str, file: &Path, why: &str, seen: &mut usize) {
     assert!(

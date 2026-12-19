@@ -81,6 +81,105 @@ pub fn judge(ours: u16, theirs: u16, steps: &HashMap<u16, Step>, widest: u32) ->
     }
 }
 
+/// The midpoint window of each value of the table: the real interval `[(t[s-1] + t[s]) / 2, (t[s] + t[s+1]) / 2]`
+/// for the stored code `s` whose entry is the value, as integers: the lower end rounded **up** and the upper end
+/// rounded **down** (the integers inside the real interval, `tolerance` 0). A missing neighbour at either end of the
+/// table is the entry itself (or, with `extend_last`, for the last entry only, one step above it: the entry plus the
+/// step below it, so the window reaches half a step above). A value that occurs at several codes (a flat table) takes the widest window of them.
+#[must_use]
+pub fn midpoint_windows(table: &[u16], extend_last: bool) -> HashMap<u16, (i32, i32)> {
+    let mut out: HashMap<u16, (i32, i32)> = HashMap::new();
+    for (i, &v) in table.iter().enumerate() {
+        let before = i32::from(if i > 0 { table[i - 1] } else { v });
+        let v_i = i32::from(v);
+        let after = match table.get(i + 1) {
+            Some(next) => i32::from(*next),
+            // the last entry: itself, or (extended) one step above, the step being the one below
+            None if extend_last => (2 * v_i - before).min(65_535),
+            None => v_i,
+        };
+        let v32 = i32::from(v);
+        let low = (before + v32 + 1).div_euclid(2); // ceil((before + v) / 2)
+        let high = (v32 + after).div_euclid(2); // floor((v + after) / 2)
+        let window = out.entry(v).or_insert((low, high));
+        window.0 = window.0.min(low);
+        window.1 = window.1.max(high);
+    }
+    out
+}
+
+/// Whether rawler's `theirs` lies inside the midpoint window of our value `ours`, widened by `tolerance` codes on each
+/// side. A dithered 65535 that wrapped to a small value is [`Midpoint::Wrapped`], as in [`judge`].
+#[must_use]
+pub fn midpoint(
+    ours: u16,
+    theirs: u16,
+    windows: &HashMap<u16, (i32, i32)>,
+    widest: u32,
+    tolerance: i32,
+) -> Midpoint {
+    let (low, high) = windows
+        .get(&ours)
+        .copied()
+        .unwrap_or((i32::from(ours), i32::from(ours)));
+    let t = i32::from(theirs);
+    if (low - tolerance..=high + tolerance).contains(&t) {
+        Midpoint::Inside
+    } else if ours == u16::MAX && u32::from(theirs) <= widest {
+        Midpoint::Wrapped
+    } else {
+        Midpoint::Outside
+    }
+}
+
+/// The symmetric half-step window of each value: `[v - h, v + h]`, `h` the step to the next entry halved and rounded up
+/// (the last entry takes the step below it). A value at several codes takes the widest. This is the window the
+/// Sigma tables showed (rawler's spread follows the step above the entry, not each side's midpoint).
+#[must_use]
+pub fn half_step_windows(table: &[u16]) -> HashMap<u16, (i32, i32)> {
+    let mut out: HashMap<u16, (i32, i32)> = HashMap::new();
+    for (i, &v) in table.iter().enumerate() {
+        let v32 = i32::from(v);
+        let step = match table.get(i + 1) {
+            Some(next) => i32::from(*next) - v32,
+            None if i > 0 => v32 - i32::from(table[i - 1]),
+            None => 0,
+        };
+        let h = (step.max(0) + 1) / 2;
+        let window = out.entry(v).or_insert((v32 - h, v32 + h));
+        window.0 = window.0.min(v32 - h);
+        window.1 = window.1.max(v32 + h);
+    }
+    out
+}
+
+/// How many codes `theirs` lies outside the midpoint window of `ours` (0 inside): the smallest tolerance that takes it
+/// in. A wrapped sample is 0.
+#[must_use]
+pub fn excess(ours: u16, theirs: u16, windows: &HashMap<u16, (i32, i32)>, widest: u32) -> i32 {
+    let (low, high) = windows
+        .get(&ours)
+        .copied()
+        .unwrap_or((i32::from(ours), i32::from(ours)));
+    let t = i32::from(theirs);
+    if ours == u16::MAX && u32::from(theirs) <= widest {
+        0
+    } else {
+        (low - t).max(t - high).max(0)
+    }
+}
+
+/// How a rawler sample stands against the midpoint window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Midpoint {
+    /// Inside the window (with the tolerance).
+    Inside,
+    /// rawler's 16-bit overflow of a dithered 65535, counted apart.
+    Wrapped,
+    /// Outside the window.
+    Outside,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +218,33 @@ mod tests {
         assert_eq!(judge(65535, 1, &s, widest), Standing::Wrapped);
         assert_eq!(judge(0, 5, &s, widest), Standing::Above);
         assert_eq!(judge(0, 1001, &s, widest), Standing::Outside);
+    }
+
+    #[test]
+    fn the_midpoint_window_rounds_inwards_and_uses_the_entry_at_the_ends() {
+        let table = [0u16, 10, 31, 100];
+        let w = midpoint_windows(&table, false);
+        let widest = widest_step(&table);
+        // 10: from (0 + 10) / 2 = 5 to (10 + 31) / 2 = 20.5, which floors to 20.
+        assert_eq!(w[&10], (5, 20));
+        // 31: (10 + 31) / 2 = 20.5 rounds up to 21; (31 + 100) / 2 = 65.5 rounds down to 65.
+        assert_eq!(w[&31], (21, 65));
+        // the ends: the missing neighbour is the entry itself
+        assert_eq!(w[&0], (0, 5));
+        assert_eq!(w[&100], (66, 100));
+        // extended: the last entry's neighbour is 100 + (100 - 31) = 169, so its window reaches 134
+        assert_eq!(midpoint_windows(&table, true)[&100], (66, 134));
+        assert_eq!(midpoint(31, 21, &w, widest, 0), Midpoint::Inside);
+        assert_eq!(midpoint(31, 20, &w, widest, 0), Midpoint::Outside);
+        assert_eq!(midpoint(31, 20, &w, widest, 1), Midpoint::Inside);
+        assert_eq!(midpoint(31, 66, &w, widest, 0), Midpoint::Outside);
+        assert_eq!(midpoint(100, 101, &w, widest, 0), Midpoint::Outside);
+        assert_eq!(midpoint(100, 101, &w, widest, 1), Midpoint::Inside);
+        let top = [0u16, 1000, 65535];
+        let wt = midpoint_windows(&top, false);
+        assert_eq!(
+            midpoint(65535, 7, &wt, widest_step(&top), 0),
+            Midpoint::Wrapped
+        );
     }
 }

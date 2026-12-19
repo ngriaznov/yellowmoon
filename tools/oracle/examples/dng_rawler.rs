@@ -24,9 +24,13 @@
 //! Exit status 1 when a sample is outside its bound. A file ours refuses, a file rawler cannot read and
 //! a floating-point file (compared in DN-13b) are listed with the reason and do not fail the run.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use oracle_checks::table_step::{Standing, judge, steps, widest_step};
+use oracle_checks::table_step::{
+    Midpoint, Standing, excess, half_step_windows, judge, midpoint, midpoint_windows, steps,
+    widest_step,
+};
 use rawler::RawImageData;
 
 /// What the comparison of one file found.
@@ -39,6 +43,8 @@ enum Outcome {
         /// Outside the entry before and the entry after (a file without a table: the same as `outside`).
         outside_both: usize,
         wrapped: usize,
+        /// Outside the midpoint window at tolerance 0, 1 and 2 (table files), and how many of those are at a table end.
+        mid: Option<([usize; 3], [usize; 3], [usize; 3])>,
         table: Option<usize>,
         worst: u32,
     },
@@ -86,6 +92,7 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
     let mut wrapped = 0usize;
     let mut worst = 0u32;
     let table = info.levels.linearization.as_deref();
+    let mut mid = None;
     match table {
         None => {
             for (a, b) in data.iter().zip(&ours.data) {
@@ -99,6 +106,60 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
         Some(table) => {
             let steps = steps(table);
             let widest = widest_step(table);
+            let windows = midpoint_windows(table, false);
+            let extended = midpoint_windows(table, true);
+            let halves = half_step_windows(table);
+            let (first, last) = (table.first().copied(), table.last().copied());
+            let mut counts = ([0usize; 3], [0usize; 3], [0usize; 3]);
+            for (a, b) in data.iter().zip(&ours.data) {
+                for tol in 0..3 {
+                    if midpoint(*b, *a, &windows, widest, tol as i32) == Midpoint::Outside {
+                        counts.0[tol] += 1;
+                        if Some(*b) == first || Some(*b) == last {
+                            counts.1[tol] += 1;
+                        }
+                    }
+                    if midpoint(*b, *a, &extended, widest, tol as i32) == Midpoint::Outside {
+                        counts.2[tol] += 1;
+                    }
+                }
+            }
+            // the smallest tolerance the data need, with the last neighbour extended
+            let needed = data
+                .iter()
+                .zip(&ours.data)
+                .map(|(a, b)| excess(*b, *a, &extended, widest))
+                .max()
+                .unwrap_or(0);
+            println!(
+                "    smallest tolerance that takes every sample in (last neighbour extended): {needed}, without extending: {}",
+                data.iter()
+                    .zip(&ours.data)
+                    .map(|(a, b)| excess(*b, *a, &windows, widest))
+                    .max()
+                    .unwrap_or(0)
+            );
+            let beyond = |windows: &HashMap<u16, (i32, i32)>, tol: i32| {
+                data.iter()
+                    .zip(&ours.data)
+                    .filter(|(a, b)| excess(**b, **a, windows, widest) > tol)
+                    .count()
+            };
+            println!(
+                "    outside the symmetric half-step window at tolerance 0, 1, 2: {}, {}, {}",
+                beyond(&halves, 0),
+                beyond(&halves, 1),
+                beyond(&halves, 2)
+            );
+            for (a, b) in data.iter().zip(&ours.data) {
+                if excess(*b, *a, &halves, widest) > 2 {
+                    println!(
+                        "    beyond the half-step window by more than 2: ours {b} rawler {a} window {:?}",
+                        halves.get(b)
+                    );
+                }
+            }
+            mid = Some(counts);
             for (i, (a, b)) in data.iter().zip(&ours.data).enumerate() {
                 match judge(*b, *a, &steps, widest) {
                     Standing::Above => {}
@@ -141,6 +202,7 @@ fn compare(path: &PathBuf, name: &str) -> Outcome {
         outside,
         outside_both,
         wrapped,
+        mid,
         table: table.map(<[u16]>::len),
         worst,
     }
@@ -169,6 +231,7 @@ fn main() {
                 outside,
                 outside_both,
                 wrapped,
+                mid,
                 table,
                 worst,
             } => {
@@ -180,13 +243,30 @@ fn main() {
                         "    compared {compared} against the {n}-entry table: outside the gate as worded (between our value and the next entry) {outside}, outside both neighbouring entries {outside_both}, rawler's wrapped 65535 {wrapped}, worst {worst}"
                     ),
                 }
+                if let Some((m, ends, ext)) = mid {
+                    println!(
+                        "    outside the midpoint window at tolerance 0, 1, 2: {}, {}, {} (of which at the first or last table entry: {}, {}, {})",
+                        m[0], m[1], m[2], ends[0], ends[1], ends[2]
+                    );
+                    println!(
+                        "    the same with the last entry's missing neighbour one step above it: {}, {}, {}",
+                        ext[0], ext[1], ext[2]
+                    );
+                }
                 let bound = if neighbours { outside_both } else { outside };
                 if bound > 0 {
                     failed += 1;
                 }
                 format!(
-                    "{name}\t{compared}\t{outside}\t{outside_both}\t{}\t{wrapped}",
-                    table.map_or_else(|| "none".to_owned(), |n| format!("table {n}"))
+                    "{name}\t{compared}\t{outside}\t{outside_both}\t{}\t{wrapped}\t{}",
+                    table.map_or_else(|| "none".to_owned(), |n| format!("table {n}")),
+                    mid.map_or_else(
+                        || "-\t-".to_owned(),
+                        |(m, _, e)| format!(
+                            "{}/{}/{}\t{}/{}/{}",
+                            m[0], m[1], m[2], e[0], e[1], e[2]
+                        )
+                    )
                 )
             }
             Outcome::Skipped(why) => {
@@ -202,7 +282,7 @@ fn main() {
         summary.push(line);
     }
     println!(
-        "\nG1-RAWLER\tfile\tcompared\toutside the gate as worded\toutside both neighbours\tlinearization\twrapped (rawler's overflow)"
+        "\nG1-RAWLER\tfile\tcompared\toutside the gate as worded\toutside both neighbours\tlinearization\twrapped (rawler's overflow)\toutside midpoint window at tolerance 0/1/2\tthe same, last neighbour extended"
     );
     for line in &summary {
         println!("G1-RAWLER\t{line}");
