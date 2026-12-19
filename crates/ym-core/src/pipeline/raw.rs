@@ -1820,7 +1820,7 @@ pub fn reduced_rgb(
     // A LinearRaw file's `OpcodeList2` acts on the image like its list 3 (there is no mosaic).
     if let Some(stage) = plan.vignette.as_ref().and_then(VignetteProfile::opcodes) {
         stage
-            .apply_rgb(&mut img, g0)
+            .apply_rgb_binned(&mut img, g0, k)
             .map_err(RenderError::from_cpu)?;
     }
     finish_single(img, plan, params, k, cancel)
@@ -1884,7 +1884,7 @@ fn finish_single(
         .and_then(VignetteProfile::after_demosaic)
     {
         stage
-            .apply_rgb(&mut img, params.g0)
+            .apply_rgb_binned(&mut img, params.g0, k)
             .map_err(RenderError::from_cpu)?;
     }
     let img = reduced_tail(img, params, k, cancel)?;

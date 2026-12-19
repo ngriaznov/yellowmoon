@@ -365,6 +365,47 @@ impl OpcodeStage {
         }
     }
 
+    /// The opcodes on an image binned by `k` (each pixel the mean of `k` by `k` photosites, `place` in
+    /// binned pixels). At `k = 1` it is [`apply_rgb`](Self::apply_rgb). At `k > 1` only the
+    /// vignetting kinds (`GainMap`, `FixVignetteRadial`) run, each evaluated at the full-resolution
+    /// position of the bin's centre, `(place + index) * k + k / 2`; the other kinds have no row, column
+    /// or single value to act on in a bin and are left out (`docs/38` section 28).
+    ///
+    /// # Errors
+    ///
+    /// [`CpuError::Mismatch`] for an image whose buffer is not `3 * width * height`.
+    pub fn apply_rgb_binned(
+        &self,
+        img: &mut RgbImage,
+        g0: [f32; 3],
+        k: usize,
+    ) -> Result<(), CpuError> {
+        if k <= 1 {
+            return self.apply_rgb(img, g0);
+        }
+        let Some(stage) = self.without_non_vignetting() else {
+            return Ok(());
+        };
+        let n = img.width * img.height;
+        if img.data.len() != 3 * n {
+            return Err(CpuError::Mismatch("an RGB image of the wrong size".into()));
+        }
+        let (x0, y0) = (img.place.x0, img.place.y0);
+        let w = img.width.max(1);
+        let (ox, oy) = (stage.offset[0], stage.offset[1]);
+        for (c, plane) in img.data.chunks_mut(n.max(1)).enumerate().take(3) {
+            let g = if g0[c] > 0.0 { g0[c] } else { 1.0 };
+            let inv = 1.0 / g;
+            for (i, v) in plane.iter_mut().enumerate() {
+                let (x, y) = (i % w, i / w);
+                let col = ((x0 + x) * k + k / 2 + ox) as u32;
+                let row = ((y0 + y) * k + k / 2 + oy) as u32;
+                *v = stage.apply_one(*v * inv, row, col, c as u32) * g;
+            }
+        }
+        Ok(())
+    }
+
     /// R6b: applies the opcodes to the demosaiced image, each plane multiplied by the reciprocal of
     /// its `g0` of R4 beforehand and by `g0` afterwards.
     ///
@@ -493,6 +534,51 @@ mod tests {
         assert!((m.data[0] - 0.1).abs() < 1e-6);
         assert!((m.data[1] - (0.1 + 0.25 + 0.1)).abs() < 1e-6);
         assert!((m.data[2] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_binned_image_gets_the_vignetting_kinds_at_the_bin_centres_only() {
+        let (w, h, k) = (64usize, 48usize, 4usize);
+        let stage = OpcodeStage::new(
+            vec![
+                ValueOp::ScalePerRow(whole(w, h, 3), vec![0.5; h]),
+                ValueOp::FixVignetteRadial {
+                    k: [0.4, -0.1, 0.0, 0.0, 0.0],
+                    centre: [0.5, 0.5],
+                },
+            ],
+            w,
+            h,
+            (0, 0),
+            true,
+        );
+        let (bw, bh) = (w / k, h / k);
+        let mut img = RgbImage::new(bw, bh);
+        img.data.iter_mut().for_each(|v| *v = 0.6);
+        let want = img.clone();
+        stage
+            .apply_rgb_binned(&mut img, [1.0; 3], k)
+            .expect("binned");
+        for y in 0..bh {
+            for x in 0..bw {
+                // The value the full-resolution image has at the bin's centre photosite, with the
+                // scale of the row left out.
+                let full = stage
+                    .without_non_vignetting()
+                    .expect("a vignetting opcode")
+                    .apply_one(0.6, (y * k + k / 2) as u32, (x * k + k / 2) as u32, 1);
+                assert!((img.data[bw * bh + y * bw + x] - full).abs() < 1e-6);
+            }
+        }
+        // The centre of the frame is nearly untouched, the corner is lifted: not a corner gradient.
+        let c = img.data[bw * bh + (bh / 2) * bw + bw / 2];
+        let corner = img.data[bw * bh + bw - 1];
+        assert!((c - 0.6).abs() < 0.02 && corner > 0.65, "{c} {corner}");
+        // k = 1 is `apply_rgb`.
+        let (mut a, mut b) = (want.clone(), want);
+        stage.apply_rgb_binned(&mut a, [1.0; 3], 1).expect("k 1");
+        stage.apply_rgb(&mut b, [1.0; 3]).expect("rgb");
+        assert_eq!(a.data, b.data);
     }
 
     #[test]

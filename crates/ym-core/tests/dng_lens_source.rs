@@ -403,3 +403,115 @@ fn on_the_sony_route_the_opcodes_serve_the_kinds_the_tables_lack() {
         "Lens corrections: from the file (vignetting, distortion, chromatic aberration)"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The vignetting opcodes at 1/k on the frames that are already a colour image
+// ---------------------------------------------------------------------------------------------
+
+/// The mean of every `k` by `k` block of each plane of `img`.
+fn box_bin(img: &ym_gpu::cpu::RgbImage, k: usize) -> ym_gpu::cpu::RgbImage {
+    let (ow, oh) = (img.width / k, img.height / k);
+    let mut out = ym_gpu::cpu::RgbImage::new(ow, oh);
+    let (n, on) = (img.width * img.height, ow * oh);
+    for c in 0..3 {
+        for y in 0..oh {
+            for x in 0..ow {
+                let mut s = 0.0f32;
+                for yy in 0..k {
+                    for xx in 0..k {
+                        s += img.data[c * n + (y * k + yy) * img.width + x * k + xx];
+                    }
+                }
+                out.data[c * on + y * ow + x] = s / (k * k) as f32;
+            }
+        }
+    }
+    out
+}
+
+fn largest_difference(a: &ym_gpu::cpu::RgbImage, b: &ym_gpu::cpu::RgbImage) -> f32 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    a.data
+        .iter()
+        .zip(&b.data)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+/// A bright vignetting lift that is large at the corners, so that an operation placed at the wrong
+/// pixel is far from right: `1 + 0.5 r^2` reaches 1.5 at the corner.
+fn lift() -> Opcode {
+    Opcode::FixVignetteRadial {
+        k: [0.5, 0.0, 0.0, 0.0, 0.0],
+        center: [0.5, 0.5],
+    }
+}
+
+#[test]
+fn a_method_g_frame_at_one_fourth_has_its_list_3_vignetting_where_the_full_frame_has_it() {
+    use ym_core::pipeline::raw::{generic_demosaic, mosaic_rgb};
+    use ym_gpu::queue::CancelToken;
+    let (w, h) = (192u32, 144u32);
+    let samples: Vec<f64> = (0..w * h)
+        .map(|i| 30000.0 + f64::from(i % 97) * 5.0)
+        .collect();
+    let b = DngBuilder::cfa(w, h, DngCfa::xtrans())
+        .samples(samples)
+        .opcodes(3, vec![lift()]);
+    let raw = decode(&b);
+    let params = params();
+    let raw = Arc::new(raw);
+    let frame = FrameData::new(&raw).expect("frame");
+    assert!(frame.beyond.is_some(), "X-Trans takes method G");
+    let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
+    let cancel = CancelToken::new();
+    let full = generic_demosaic(&frame, None, &cancel).expect("method G");
+    let one = mosaic_rgb(&full, &plan, &params, 1, &cancel).expect("k 1");
+    let four = mosaic_rgb(&full, &plan, &params, 4, &cancel).expect("k 4");
+    let want = box_bin(&one, 4);
+    let worst = largest_difference(&four, &want);
+    // The lift is 1.5 at the corner: at the wrong position the difference is of the lift itself (0.2
+    // here), 40 times the bound. What is left (measured 2.7e-3) is the lift's change over a bin times
+    // the texture inside it: the bin's mean is not the lift at its centre.
+    let plain = box_bin(&full, 4);
+    let lifted = largest_difference(&want, &plain);
+    eprintln!("method G, k 4 against k 1 binned: {worst:e} (the lift itself: {lifted:e})");
+    assert!(lifted > 0.1, "the opcode does something: {lifted}");
+    assert!(worst < 5e-3, "{worst}");
+}
+
+#[test]
+fn a_linear_frame_at_one_fourth_has_its_list_2_gain_map_where_the_full_frame_has_it() {
+    use ym_core::pipeline::raw::reduced_rgb;
+    use ym_gpu::queue::CancelToken;
+    let (w, h) = (96u32, 64u32);
+    let samples: Vec<f64> = (0..w * h * 3)
+        .map(|i| 20000.0 + f64::from(i % 89) * 3.0)
+        .collect();
+    let gains: Vec<f32> = (0..12).map(|i| 0.7 + 0.1 * (i % 5) as f32).collect();
+    let b = DngBuilder::linear(w, h, 3).samples(samples).opcodes(
+        2,
+        vec![Opcode::GainMap {
+            area: AreaSpec::whole(w, h, 3),
+            points: [3, 4],
+            spacing: [0.5, 1.0 / 3.0],
+            origin: [0.0, 0.0],
+            map_planes: 1,
+            gains,
+        }],
+    );
+    let raw = Arc::new(decode(&b));
+    let params = params();
+    let frame = FrameData::new(&raw).expect("frame");
+    assert!(frame.reduced, "LinearRaw is camera RGB here");
+    let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
+    let cancel = CancelToken::new();
+    let one = reduced_rgb(&frame, &plan, &params, 1, &cancel).expect("k 1");
+    let four = reduced_rgb(&frame, &plan, &params, 4, &cancel).expect("k 4");
+    let worst = largest_difference(&four, &box_bin(&one, 4));
+    eprintln!("linear, k 4 against k 1 binned: {worst:e}");
+    // The map's gains differ by up to 0.4 across the frame: at the wrong position the difference is of
+    // that order (the bound of 5e-3 is a tenth of the 0.05 it makes at the wrong position); measured
+    // 2.1e-3, the map's change over a bin times the texture inside it.
+    assert!(worst < 5e-3, "{worst}");
+}
