@@ -9,6 +9,37 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-20
+
+The first pre-release (a beta) of 0.3.0, for testing. It adds **DNG input**: Yellowmoon opens `.dng` files as well as ARW files. It has everything of 0.2.10. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.21.0 (0.2.10 had 0.20.0). An ARW photo comes out with the same pixels as in 0.2.10: all 80 pictures of the default golden set, which are made from ARW files, are identical. Settings files, presets and albums have the same format as in 0.2.10; nothing was added to them. An older build can't open the `.dng` photos that an album lists.
+
+### Added
+
+- **Open DNG files.** The open dialog, the drop zone and folders take `.dng` next to `.arw`, and a folder opens with both kinds in it. `ym render` and `ym info` take them too. Other raw formats (CR3, NEF, RAF and the rest) are still not opened.
+- **A DNG from a supported Sony body renders exactly as its ARW.** It takes the same profile, the same noise prior and the same lens tables. Where the file also carries lens opcodes, Sony's tables are used for the kinds they cover, so the picture matches the ARW's. A DNG made from a lossy compressed ARW has no quantisation-step plane, so it differs slightly from the ARW.
+- **Every other camera takes the matrix route.** The colours come from the matrices in the file, and the camera card says "{Make} {Model}. Colours come from the matrices in the file." There is no claim that this is as accurate as the spectral profiles of the Sony bodies. White balance comes from the file's `AsShotNeutral` and the light presets; Yellowmoon does not estimate the light of a file that is not from Sony.
+- **A DNG exported by Yellowmoon opens again** as a linear DNG, on the matrix route.
+- **Layouts.** Bayer; X-Trans and other repeating patterns; Quad Bayer and other block mosaics; four-colour sensors; monochrome; linear (LinearRaw) files of one or three planes; and staggered layouts (`CFALayout` 2 to 9) with `DefaultScale`. Everything that is not Bayer is demosaiced with a new generic method. A Quad Bayer file is binned to 12 MP by default; `ym render --cfa-full` keeps the full resolution. The camera card says "Quad Bayer: binned to 12 MP" for the default.
+- **Compressions.** Uncompressed, lossless JPEG, Deflate (with the predictors), lossy JPEG and lossless JPEG XL. A lossy JPEG XL file is refused with "This DNG uses a compression Yellowmoon can't read."
+- **Floating-point samples (16, 24 and 32 bits) and integers wider than 16 bits** are read at full precision, with no rounding to 14 bits.
+- **The file's opcodes are applied:** the three opcode lists, including `GainMap`, `FixVignetteRadial` and the warps, on the CPU and on the graphics card. The camera card has a line that says what corrects the lens: from the file, from Sony's tables, or "Lens data: none".
+- **Noise priors for DNG files.** A file's `NoiseProfile` seeds the noise estimate when it has one; otherwise the prior comes from the camera's sensor class (full frame, APS-C, 1-inch, compact).
+- **`ym info` has a Route row** for a DNG: Sony (registry), Sony (stand-in), Matrix or Own export.
+
+### Fixed
+
+- **A lens that records no aperture no longer shows "f/0"** in the photo's camera line, the Light tab or `ym info`. A field the file does not state is left out.
+
+### Known limits
+
+- The Mac checks are not done yet: the new graphics kernels on Metal (and four 128 MiB bindings for float files), the open dialog and drop zone with a `.dng`, and JPEG XL on Apple silicon and on Intel. They are the reason for this beta.
+- The public set has no X-Trans, Quad Bayer, four-colour or Sony DNG file, so those layouts are tested on files we generated, and the Sony route on files made by Adobe's converter.
+- A file without `NoiseProfile` uses the prior of its class. One Magic Lantern frame (Canon 5D Mark III) has a class prior outside the estimator's spread.
+- The neural demosaic has no trained weights; the generic method is classical.
+- A linear (LinearRaw) DNG with four colour planes, which a converter makes from a four-colour camera's file, does not open yet: it says "Yellowmoon can't read this kind of DNG yet." Lossy JPEG XL is refused.
+- No real file with a staggered layout or a `DefaultScale` other than 1 has been rendered; those are tested on generated files.
+- The known limits of 0.2.10 still apply (see its section below).
+
 ## [0.2.10] - 2026-12-16
 
 The stable release that follows three pre-releases (0.2.10-beta.1 to 0.2.10-beta.3), so the app's updater and Homebrew offer it. If you are updating from 0.2.9, this is everything that is new since then. It adds the **Object Removal** node. The pipeline version is 0.20.0 (0.2.9 had 0.19.0): a photo without an Object Removal node comes out with the same pixels as in 0.2.9. A settings file, preset or album that has an Object Removal node needs this version: an older build refuses it.
