@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run Adobe DNG Converter (macOS) over a folder of ARWs, once per option set. Test-time tool only (docs/38 s13, docs/14).
-#   convert.sh <arw-dir> <out-root> [extra option sets, each "name|options"]
+#   convert.sh <raw-dir> <out-root> [extra option sets, each "name|options"]
+# Every file in <raw-dir> is converted, whatever its extension (the converter needs the original one).
+# ONLY_SETS (semicolon-separated set names; empty or unset means all) limits the run to the named sets.
 # Output: <out-root>/<set>/<stem>.dng and <out-root>/convert.log (one line per conversion).
 set -uo pipefail
 in="$1"; out="$2"; shift 2
@@ -21,9 +23,14 @@ mkdir -p "$out"
 log="$out/convert.log"; : > "$log"
 for spec in "${sets[@]}"; do
   name="${spec%%|*}"; opts="${spec#*|}"
+  if [ -n "${ONLY_SETS:-}" ]; then
+    case ";${ONLY_SETS};" in *";${name};"*) ;; *) continue ;; esac
+  fi
   mkdir -p "$out/$name"
-  for f in "$in"/*.ARW; do
-    stem="$(basename "$f" .ARW)"
+  for f in "$in"/*; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    stem="${base%.*}"
     dng="$out/$name/$stem.dng"
     start=$(date +%s)
     # shellcheck disable=SC2086

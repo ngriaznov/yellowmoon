@@ -1,0 +1,46 @@
+{
+ "source": "https://rawdb.dnglab.org/api/sets/<maker>/<model>; download https://rawdb.dnglab.org/api/download/<maker>/<model>/<path>",
+ "note": "CC0 four-colour-filter raw files for the four-plane LinearRaw check (docs/38 s35). Never committed; fetched into the runner. Run the workflow with inputs_file=tools/dng-convert/inputs-four-colour.json and only_sets=default;linear. Each file keeps its own extension.",
+ "inputs": [
+  {
+   "id": "f828",
+   "maker": "Sony",
+   "model": "DSC-F828",
+   "path": "raw_modes/DSC-F828_ISO_64_14 14 14bits_Uncompressed.SRF",
+   "size": 17393344,
+   "sha256": "07739f94bcab0c7e198d418ac65172d0dce04bb84a7683ecffd0bfe4b32f6d79",
+   "license": "CC0 1.0",
+   "note": "RGBE colour filter (red, green, blue, emerald)"
+  },
+  {
+   "id": "e5700",
+   "maker": "Nikon",
+   "model": "E5700",
+   "path": "raw_modes/E5700_ISO_0_12bits_Uncompressed.NEF",
+   "size": 8023561,
+   "sha256": "6efeb5049cb4957f0586c47478caed2c5cfdce23eed6b65f5e65ab50ab7c1294",
+   "license": "CC0 1.0",
+   "note": "CYGM colour filter (cyan, yellow, green, magenta)"
+  },
+  {
+   "id": "g1",
+   "maker": "Canon",
+   "model": "PowerShot G1",
+   "path": "raw_modes/Canon PowerShot G1_ISO_50.CRW",
+   "size": 2300702,
+   "sha256": "f39be5acf14057ce04527fd8d0574e57ec8ed5fed082d7bfaff763075a44ee8a",
+   "license": "CC0 1.0",
+   "note": "CYGM colour filter"
+  },
+  {
+   "id": "pro70",
+   "maker": "Canon",
+   "model": "PowerShot Pro70",
+   "path": "raw_modes/PowerShot_Pro70.CRW",
+   "size": 1987400,
+   "sha256": "3e583286dd5e63b03aca3de6671b7921fc9fd814a7f4cbed50a20c028728c802",
+   "license": "CC0 1.0",
+   "note": "CYGM colour filter"
+  }
+ ]
+}

@@ -18,6 +18,14 @@ on:
         description: 'extra option sets, separated by semicolons, each "name|options" (for example "jxl|-c -jxl")'
         type: string
         default: ""
+      inputs_file:
+        description: "JSON file listing the raw files to convert (tools/dng-convert/inputs.json is the ten Sony ARWs; inputs-four-colour.json is four-colour cameras)"
+        type: string
+        default: "tools/dng-convert/inputs.json"
+      only_sets:
+        description: 'run only these option sets, by name, separated by semicolons (for example "default;linear"); empty runs all'
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -29,15 +37,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch the CC0 ARWs (SHA-256 checked)
+      - name: Fetch the CC0 raw files (SHA-256 checked)
+        env:
+          INPUTS_FILE: ${{ inputs.inputs_file || 'tools/dng-convert/inputs.json' }}
         run: |
           mkdir -p arw
           python3 -I - <<'PY'
-          import json, hashlib, subprocess, urllib.parse, sys
-          inputs = json.load(open("tools/dng-convert/inputs.json"))["inputs"]
+          import json, hashlib, os, subprocess, urllib.parse, sys
+          inputs = json.load(open(os.environ["INPUTS_FILE"]))["inputs"]
           for i in inputs:
-              url = "https://rawdb.dnglab.org/api/download/Sony/%s/%s" % (i["model"], urllib.parse.quote(i["path"]))
-              dest = "arw/%s.ARW" % i["id"]
+              # "maker" is Sony when the entry has none (inputs.json); the file keeps its own extension.
+              url = "https://rawdb.dnglab.org/api/download/%s/%s/%s" % (
+                  urllib.parse.quote(i.get("maker", "Sony")), urllib.parse.quote(i["model"]), urllib.parse.quote(i["path"]))
+              dest = "arw/%s%s" % (i["id"], os.path.splitext(i["path"])[1] or ".ARW")
               subprocess.run(["curl", "-sSL", "--retry", "4", "--retry-delay", "5", "-o", dest, url], check=True)
               h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
               ok = h == i["sha256"]
@@ -81,13 +93,15 @@ jobs:
       - name: Convert
         env:
           EXTRA: ${{ inputs.extra_sets || '' }}
+          ONLY_SETS: ${{ inputs.only_sets || '' }}
         run: |
           extra=()
           IFS=';' read -r -a extra <<< "$EXTRA"
           tools/dng-convert/convert.sh arw out "${extra[@]}"
           find out -name "*.dng" | wc -l
 
-      - name: Analyse
+      - name: Analyse (the Sony inputs only; the analyser reads Sony maker notes)
+        if: ${{ (inputs.inputs_file || 'tools/dng-convert/inputs.json') == 'tools/dng-convert/inputs.json' }}
         run: |
           python3 -I tools/dng-convert/analyze.py --dng-root out --arw-dir arw --out results
           cat convert.log 2>/dev/null || cat out/convert.log
