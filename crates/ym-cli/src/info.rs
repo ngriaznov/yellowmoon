@@ -798,6 +798,14 @@ pub fn render_text(
                 if *planes == 1 { "plane" } else { "planes" }
             )
         }
+        // A mosaic that is not a three-colour 2 by 2 Bayer one (X-Trans, four colours, Quad Bayer): `cfa` is only
+        // a placeholder there too.
+        (_, Some(ym_raw::dng::RawLayout::Cfa(cfa))) if cfa.reduced().bayer_roles().is_none() => {
+            format!(
+                "{} by {} mosaic, {} colours",
+                cfa.rows, cfa.cols, cfa.planes
+            )
+        }
         _ => meta.cfa.name(),
     };
     rows.push((

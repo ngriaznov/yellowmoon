@@ -3,9 +3,10 @@
 //! `BlackLevel` has a repeat of its own (`BlackLevelRepeatDim`, any size) and one value per plane;
 //! the mosaic has its repeat (`CFARepeatPatternDim`). A level for a pixel is found by the position
 //! in each repeat, so the two combine over the least common multiple of the repeats
-//! ([`Levels::per_phase`]). The repeat starts at the top-left pixel of the stored image, as the
-//! colour filter pattern does; a crop to the `ActiveArea` moves the phase with its corner
-//! ([`PhaseLevels::shifted`]).
+//! ([`Levels::per_phase`]). The file anchors the repeat at the top-left corner of the `ActiveArea`, as it
+//! does the colour filter pattern; the reader moves both to the stored image's corner once
+//! ([`Levels::from_active_corner`]), and a crop to the `ActiveArea` or the default crop moves the phase with
+//! its corner ([`PhaseLevels::shifted`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +62,32 @@ fn lcm(a: u32, b: u32) -> u32 {
 }
 
 impl Levels {
+    /// The levels with the black level repeat moved from the top-left corner `(left, top)` of the `ActiveArea`,
+    /// where the file anchors it, to the stored image's own corner (as [`super::cfa::CfaLayout::from_active_corner`] does for
+    /// the mosaic). `planes` is the number of values of one cell: 1 for a mosaic, the plane count for LinearRaw.
+    pub fn from_active_corner(&self, left: u32, top: u32, planes: usize, mosaic: bool) -> Self {
+        let (rows, cols) = (
+            u32::from(self.black_repeat[0]),
+            u32::from(self.black_repeat[1]),
+        );
+        let per_cell = if mosaic { 1 } else { planes };
+        let (dy, dx) = ((rows - top % rows) % rows, (cols - left % cols) % cols);
+        if (dx == 0 && dy == 0) || self.black.len() != (rows * cols) as usize * per_cell {
+            return self.clone();
+        }
+        let mut black = Vec::with_capacity(self.black.len());
+        for y in 0..rows {
+            for x in 0..cols {
+                let at = (((y + dy) % rows) * cols + (x + dx) % cols) as usize * per_cell;
+                black.extend_from_slice(&self.black[at..at + per_cell]);
+            }
+        }
+        Self {
+            black,
+            ..self.clone()
+        }
+    }
+
     /// The levels for `layout`, with the repeat of the mosaic and of the black level combined. For
     /// a mosaic the result has one plane and a repeat of the least common multiple; for LinearRaw
     /// it has the file's repeat and one entry per plane.

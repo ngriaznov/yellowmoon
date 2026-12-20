@@ -38,6 +38,15 @@ Results of task DN-H2 (`docs/38-dng-input.md` §4 and §13). The owner asked on 
 - A linear or lossy output of a Sony body is demosaiced by the converter and goes through the matrix route (§4.3).
 - ARW 6.0 bodies are reachable through a converter DNG.
 
+## Four-colour cameras, run 50604617902 (2026-12-20)
+
+`dng-convert.yml` takes two more inputs: `inputs_file` (the list of inputs; default `tools/dng-convert/inputs.json`) and `only_sets` (semicolon-separated option sets to run; default all). `tools/dng-convert/inputs-four-colour.json` lists four public CC0 files from RawDB (Sony DSC-F828 RGBE, Nikon E5700, Canon PowerShot G1 and Pro70, all CYGM). The run converted each with `-c` (four-colour mosaic) and `-l` (LinearRaw); all eight returned 0. Tag presence only, no matrix value:
+
+- **`-l`:** raw IFD Photometric 34892, four 16-bit samples, lossless JPEG in 128 by 128 tiles, `WhiteLevel` for each plane. Not written: `CFAPlaneColor`, `CFAPattern`, `BlackLevel`, `ActiveArea`, any opcode list, `NoiseProfile`. IFD0: 4 by 3 `ColorMatrix1` and `2`, 3 by 4 `ForwardMatrix1` and `2`, `AnalogBalance` (4), calibration illuminants 17 and 21, `DefaultCrop`, `DNGPrivateData`; `AsShotNeutral` only for the G1; an RGB preview.
+- **`-c`:** Photometric 32803, one sample, lossless JPEG; `CFAPlaneColor` and a `CFAPattern` of colour codes (not plane indices), the F828 with an `ActiveArea` whose left is odd.
+- The planes of `-l` follow the sensor's colour order (RGBE for the F828, confirmed by plane means).
+- The SDK (`dng_validate -2`) reads all four `-l` files; its stage 2 has four planes and our R1 equals it sample for sample.
+
 ## Limits
 
 - Pixel equality between our DNG decode and the ARW decode (gate G2) is not run here; it needs the decoder of DN-06.

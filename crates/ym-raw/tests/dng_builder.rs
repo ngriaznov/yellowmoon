@@ -277,16 +277,25 @@ fn mosaics_in_every_lossless_component_layout_decode() {
 }
 
 #[test]
-fn the_active_area_moves_the_phase_of_the_mosaic() {
+fn the_pattern_starts_at_the_active_corner_and_the_reader_moves_it_to_the_stored_origin() {
     for (left, top) in [(0u32, 0u32), (1, 0), (0, 1), (3, 5), (2, 2)] {
         let b = DngBuilder::cfa(24, 20, DngCfa::bayer("RGGB")).active_area([top, left, 20, 24]);
         let info = probe(&b);
         assert_eq!(info.active_area.x, left);
         assert_eq!(info.active_area.y, top);
         let cfa = DngCfa::bayer("RGGB");
+        // The file's pattern starts at the active corner (the DNG SDK's reading)...
         let active = info.active_layout().expect("a mosaic");
         for (x, y) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
-            assert_eq!(active.plane_at(x, y), cfa.plane_at(x + left, y + top));
+            assert_eq!(active.plane_at(x, y), cfa.plane_at(x, y));
+        }
+        // ...so the stored origin sees the pattern `left` columns and `top` rows before its start.
+        let stored = info.layout.cfa().expect("a mosaic");
+        for (x, y) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1), (7, 9)] {
+            assert_eq!(
+                stored.plane_at(x, y),
+                cfa.plane_at(x + 2 - left % 2, y + 2 - top % 2)
+            );
         }
         // The decoded image is the whole stored image, margins included.
         assert_round_trip(&b);
@@ -294,7 +303,9 @@ fn the_active_area_moves_the_phase_of_the_mosaic() {
     let xtrans = DngBuilder::cfa(30, 24, DngCfa::xtrans()).active_area([3, 1, 24, 30]);
     let info = probe(&xtrans);
     let active = info.active_layout().expect("a mosaic");
-    assert_eq!(active.plane_at(0, 0), DngCfa::xtrans().plane_at(1, 3));
+    assert_eq!(active.plane_at(0, 0), DngCfa::xtrans().plane_at(0, 0));
+    let stored = info.layout.cfa().expect("a mosaic");
+    assert_eq!(stored.plane_at(1, 3), DngCfa::xtrans().plane_at(0, 0));
 }
 
 #[test]

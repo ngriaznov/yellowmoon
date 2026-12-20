@@ -556,6 +556,59 @@ fn g3_the_colour_tags_of_public_dngs() {
     }
 }
 
+/// G14 on real four-plane files: the colour tags of the LinearRaw files Adobe DNG Converter made for four-colour
+/// cameras (`testdata/dng-converter-4c/linear`, see `dng_linear_planes_real.rs`) in a linear DNG of neutral and
+/// coloured patches, SDK against `M_route`; the same measure and threshold as G14 on synthetic matrices (median
+/// CIEDE2000 of the neutral ramp under 0.5). A file with no `AsShotNeutral` is lit at 5000 K, as the synthetic
+/// cameras are. Skipped when the files are absent.
+#[test]
+fn g14_the_colour_tags_of_converter_four_plane_files() {
+    let Some(tool) = validate_tool() else { return };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/dng-converter-4c/linear");
+    let mut files = Vec::new();
+    walk(&dir, &mut files);
+    files.sort();
+    if files.is_empty() {
+        assert!(
+            std::env::var_os("YM_REQUIRE_DNG_CONVERTER").is_none(),
+            "testdata/dng-converter-4c is required (YM_REQUIRE_DNG_CONVERTER) and missing"
+        );
+        eprintln!("SKIPPED: testdata/dng-converter-4c/linear is empty (dng_linear_planes_real.rs)");
+        return;
+    }
+    let mut worst = 0.0f64;
+    for f in &files {
+        let meta = ym_raw::metadata::probe(f).expect("probe");
+        let info = meta.dng.as_deref().expect("a DNG");
+        let input = ym_core::dng_route::color_input(info);
+        assert_eq!(input.planes, 4, "{}", f.display());
+        let has_neutral = input.as_shot_neutral.is_some();
+        let name = format!(
+            "converter-{}",
+            f.file_stem().and_then(|s| s.to_str()).unwrap_or("file")
+        );
+        let o = compare(&tool, &name, &input, has_neutral);
+        eprintln!(
+            "G14 {name} ({}): neutral median {:.4} (max {:.4}); colours median {:.3} (max {:.3})",
+            if has_neutral {
+                "the file's as-shot neutral"
+            } else {
+                "lit at 5000 K"
+            },
+            o.neutral_median,
+            o.neutral_max,
+            o.colour_median,
+            o.colour_max
+        );
+        worst = worst.max(o.neutral_median);
+        assert!(o.neutral_median < 0.5, "{name}: {}", o.neutral_median);
+    }
+    eprintln!(
+        "G14 converter files: {} files, worst neutral median {worst:.4}",
+        files.len()
+    );
+}
+
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;

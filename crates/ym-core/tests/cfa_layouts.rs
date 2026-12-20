@@ -102,7 +102,15 @@ impl Mosaic {
             long(278, &[self.height]),
             long(279, &[strip.len() as u32]),
             short(33421, &[self.rows, self.cols]),
-            bytes(33422, &self.pattern),
+            // The file holds colour codes (CFAPlaneColor maps them to planes); `pattern` is the plane index.
+            bytes(
+                33422,
+                &self
+                    .pattern
+                    .iter()
+                    .map(|p| self.plane_colors[usize::from(*p)])
+                    .collect::<Vec<u8>>(),
+            ),
             bytes(50706, &[1, 4, 0, 0]),
             bytes(50707, &[1, 1, 0, 0]),
             bytes(50710, &self.plane_colors),

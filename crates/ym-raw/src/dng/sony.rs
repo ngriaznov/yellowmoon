@@ -118,10 +118,12 @@ pub fn read_private(private: &[u8]) -> SonyPrivate {
 /// True when the file takes the Sony route: a Sony photo whose mosaic the camera recorded, stored
 /// uncompressed, as lossless JPEG or as Deflate (`docs/38` section 4.3). A LinearRaw file from a
 /// Sony body (the converter demosaiced it) is a Sony photo for its name and noise and takes the
-/// matrix route for its colour.
+/// matrix route for its colour. So does a mosaic that is not a three-colour Bayer one (the
+/// four-colour RGBE sensor of the DSC-F828): the Sony pipeline knows Bayer mosaics only, and a
+/// four-colour file's colour is in its matrices (`docs/38` section 35).
 pub fn takes_sony_route(info: &DngInfo) -> bool {
     info.kind == DngKind::Sony
-        && matches!(info.layout, RawLayout::Cfa(_))
+        && matches!(&info.layout, RawLayout::Cfa(cfa) if cfa.reduced().bayer_roles().is_some())
         && matches!(
             info.compression,
             COMPRESSION_NONE | COMPRESSION_LJPEG | COMPRESSION_DEFLATE
@@ -577,6 +579,20 @@ mod tests {
         // A mosaic in a compression the Sony route does not read.
         let mut info = crate::dng::probe_bytes(&dng).expect("probe");
         info.compression = 34892;
+        assert!(!takes_sony_route(&info));
+        // A four-colour mosaic (the DSC-F828's RGBE, which Adobe DNG Converter writes as a CFA with four
+        // planes): the Sony pipeline reads three-colour Bayer mosaics only, so the colour is the file's.
+        let mut info = crate::dng::probe_bytes(&dng).expect("probe");
+        info.layout = RawLayout::Cfa(
+            crate::dng::CfaLayout::parse(
+                Some(&[2, 2]),
+                Some(&[0, 3, 1, 2]),
+                Some(&[0, 1, 2, 3]),
+                None,
+            )
+            .expect("rgbe"),
+        );
+        assert_eq!(info.kind, DngKind::Sony);
         assert!(!takes_sony_route(&info));
     }
 }

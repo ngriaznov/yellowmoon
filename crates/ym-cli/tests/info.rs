@@ -853,6 +853,24 @@ fn a_four_plane_dng_opens_and_a_two_plane_dng_says_why_not() {
     let assert = ym().args(["info", "--json"]).arg(&four).assert().success();
     assert_eq!(json_lines(&assert.get_output().stdout)[0]["status"], "ok");
 
+    // A four-colour mosaic does not say "RGGB" either.
+    let mosaic = write_dng(
+        dir.path(),
+        "mosaic.dng",
+        &DngBuilder::cfa(32, 24, ym_raw::testgen::DngCfa::from_letters(2, 2, "GCMY")).colour(Some(
+            DngColour {
+                color_matrix: [Some(cm.to_vec()), None],
+                illuminant: [Some(21), None],
+                as_shot_neutral: None,
+                ..DngColour::default()
+            },
+        )),
+    );
+    let assert = ym().arg("info").arg(&mosaic).assert().success();
+    let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    assert!(out.contains("(2 by 2 mosaic, 4 colours)"), "{out}");
+    assert!(!out.contains("(RGGB)"), "{out}");
+
     let two = write_dng(dir.path(), "two.dng", &DngBuilder::linear(32, 24, 2));
     let assert = ym().arg("info").arg(&two).assert().success();
     let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();

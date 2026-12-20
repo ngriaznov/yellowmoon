@@ -2,9 +2,10 @@
 //! sections 6.1 to 6.3 and 6.6).
 //!
 //! A DNG describes its mosaic with `CFARepeatPatternDim` (rows, columns of the repeat),
-//! `CFAPattern` (a plane index for each pixel of the repeat, row by row), `CFAPlaneColor` (the
-//! colour of each plane: 0 red, 1 green, 2 blue, 3 cyan, 4 magenta, 5 yellow, 6 white; default 0,
-//! 1, 2) and `CFALayout` (1 rectangular, 2 to 9 staggered). [`CfaLayout::parse`] reads them and
+//! `CFAPattern` (a colour code for each pixel of the repeat, row by row: 0 red, 1 green, 2 blue,
+//! 3 cyan, 4 magenta, 5 yellow, 6 white), `CFAPlaneColor` (the colour of each plane, in plane
+//! order; default 0, 1, 2; it maps the codes of the pattern to plane numbers, as the DNG
+//! specification says, and the DNG SDK matches them the same way) and `CFALayout` (1 rectangular, 2 to 9 staggered). [`CfaLayout::parse`] reads them and
 //! refuses what is missing or inconsistent. **There is no fallback to RGGB**: a mosaic that cannot
 //! be read is damage, because every colour in the picture depends on it. (The ARW path keeps its
 //! own fallback in `metadata.rs`; it is not reachable for a DNG.)
@@ -42,6 +43,10 @@ pub enum PlaneColor {
     White,
     /// A single grey plane (a monochrome file with no colour code of its own).
     Gray,
+    /// A plane whose colour the file does not state: the planes of a four-plane LinearRaw file with no
+    /// `CFAPlaneColor` (Adobe DNG Converter writes none). Their colour is in the file's `ColorMatrix` rows,
+    /// which is all a LinearRaw file needs; a mosaic never has it.
+    Unstated,
 }
 
 impl PlaneColor {
@@ -59,7 +64,8 @@ impl PlaneColor {
         })
     }
 
-    /// The `CFAPlaneColor` code (7 for [`PlaneColor::Gray`], which no file stores).
+    /// The `CFAPlaneColor` code (7 for [`PlaneColor::Gray`], which no file stores, and 255 for
+    /// [`PlaneColor::Unstated`], the DNG SDK's own value for a plane with no colour).
     pub fn code(self) -> u8 {
         match self {
             Self::Red => 0,
@@ -70,6 +76,7 @@ impl PlaneColor {
             Self::Yellow => 5,
             Self::White => 6,
             Self::Gray => 7,
+            Self::Unstated => 255,
         }
     }
 
@@ -165,8 +172,11 @@ impl CfaLayout {
     /// Reads the layout from the values of `CFARepeatPatternDim`, `CFAPattern`, `CFAPlaneColor`
     /// and `CFALayout` (each `None` when the tag is absent).
     ///
-    /// Refusals: a missing or malformed repeat or pattern, an index outside the planes, a plane no
-    /// pixel uses, or an unknown colour or layout code is [`DngRefusal::Damaged`]; more than four
+    /// `pattern` holds colour codes; each is looked up in `plane_color` to give the pixel's plane
+    /// (so a pattern of 1, 4, 5, 3 with plane colours 1, 4, 3, 5 is the planes 0, 1, 3, 2).
+    ///
+    /// Refusals: a missing or malformed repeat or pattern, a colour the plane colours do not list,
+    /// a plane no pixel uses, or an unknown colour or layout code is [`DngRefusal::Damaged`]; more than four
     /// planes is [`DngRefusal::TooManyPlanes`]; a repeat above 16 by 16 is
     /// [`DngRefusal::PatternTooLarge`].
     pub fn parse(
@@ -211,14 +221,15 @@ impl CfaLayout {
         }
         let mut plane_of = Vec::with_capacity(pattern.len());
         let mut used = [false; MAX_PLANES as usize];
-        for index in pattern {
-            if *index >= u64::from(planes) {
+        for code in pattern {
+            // The pattern holds colour codes; the plane is the position of the code in `CFAPlaneColor`.
+            let Some(index) = colors.iter().position(|c| c == code) else {
                 return Err(damaged(format!(
-                    "the colour filter pattern names plane {index} of {planes}"
+                    "the colour filter pattern has colour {code}, which the plane colours do not list"
                 )));
-            }
-            used[*index as usize] = true;
-            plane_of.push(*index as u8);
+            };
+            used[index] = true;
+            plane_of.push(index as u8);
         }
         if used.iter().take(usize::from(planes)).any(|u| !u) {
             return Err(damaged("a colour plane does not appear in the pattern"));
@@ -273,6 +284,15 @@ impl CfaLayout {
             plane_of,
             ..self.clone()
         }
+    }
+
+    /// The mosaic a file states, moved to the stored image's own corner: the file anchors its pattern at the
+    /// top-left corner `(left, top)` of the `ActiveArea` (as the DNG SDK reads it), so the pixel at the stored
+    /// origin has the plane of the pattern's cell `(-left, -top)` modulo the repeat. The inverse of
+    /// [`CfaLayout::shifted`] by the same corner.
+    pub fn from_active_corner(&self, left: u32, top: u32) -> Self {
+        let (rows, cols) = (u32::from(self.rows), u32::from(self.cols));
+        self.shifted((cols - left % cols) % cols, (rows - top % rows) % rows)
     }
 
     /// True when the layout has one plane (a monochrome mosaic).
@@ -512,10 +532,61 @@ mod tests {
 
     #[test]
     fn ryyb_has_three_planes_but_is_not_the_rgb_bayer_type() {
-        let layout = CfaLayout::parse(Some(&[2, 2]), Some(&[0, 1, 1, 2]), Some(&[0, 5, 2]), None)
+        let layout = CfaLayout::parse(Some(&[2, 2]), Some(&[0, 5, 5, 2]), Some(&[0, 5, 2]), None)
             .expect("ryyb");
         assert_eq!(layout.plane_colors[1], PlaneColor::Yellow);
+        assert_eq!(layout.plane_of, vec![0, 1, 1, 2]);
         assert_eq!(layout.bayer_2x2(), None);
+    }
+
+    #[test]
+    fn the_pattern_holds_colour_codes_that_plane_colour_maps_to_planes() {
+        // A converter's CYGM file: the pattern is green, magenta, yellow, cyan (1, 4, 5, 3) and the planes are
+        // listed green, magenta, cyan, yellow (1, 4, 3, 5): the pixels' planes are 0, 1, 3, 2.
+        let layout = CfaLayout::parse(
+            Some(&[2, 2]),
+            Some(&[1, 4, 5, 3]),
+            Some(&[1, 4, 3, 5]),
+            None,
+        )
+        .expect("cygm");
+        assert_eq!(layout.plane_of, vec![0, 1, 3, 2]);
+        assert_eq!(layout.color_at(0, 0), PlaneColor::Green);
+        assert_eq!(layout.color_at(1, 0), PlaneColor::Magenta);
+        assert_eq!(layout.color_at(0, 1), PlaneColor::Yellow);
+        assert_eq!(layout.color_at(1, 1), PlaneColor::Cyan);
+        // A pattern colour that the plane colours do not list is damage.
+        let bad = CfaLayout::parse(
+            Some(&[2, 2]),
+            Some(&[1, 4, 5, 6]),
+            Some(&[1, 4, 3, 5]),
+            None,
+        );
+        assert!(matches!(refusal(bad), DngRefusal::Damaged { .. }));
+    }
+
+    #[test]
+    fn a_pattern_anchored_at_the_active_corner_moves_to_the_stored_origin() {
+        // RGGB from an active corner at an odd column: the stored origin is one column before the pattern's first
+        // pixel, so it is green, then red (GRBG... row 0 reads G R, row 1 reads B G).
+        let layout = parse(&[2, 2], &[0, 1, 1, 2]).expect("rggb");
+        assert_eq!(
+            layout.from_active_corner(1, 0).bayer_2x2(),
+            Some(CfaPattern::GRBG)
+        );
+        assert_eq!(
+            layout.from_active_corner(0, 1).bayer_2x2(),
+            Some(CfaPattern::GBRG)
+        );
+        assert_eq!(
+            layout.from_active_corner(1, 1).bayer_2x2(),
+            Some(CfaPattern::BGGR)
+        );
+        assert_eq!(layout.from_active_corner(2, 4), layout);
+        // Seen from the corner again, it is the file's pattern.
+        for (l, t) in [(1u32, 0u32), (3, 5), (5, 2)] {
+            assert_eq!(layout.from_active_corner(l, t).shifted(l, t), layout);
+        }
     }
 
     #[test]
@@ -529,7 +600,7 @@ mod tests {
 
     #[test]
     fn a_monochrome_mosaic_has_one_plane() {
-        let layout = CfaLayout::parse(Some(&[1, 1]), Some(&[0]), Some(&[1]), None).expect("mono");
+        let layout = CfaLayout::parse(Some(&[1, 1]), Some(&[1]), Some(&[1]), None).expect("mono");
         assert!(layout.is_monochrome());
         assert_eq!(layout.bayer_2x2(), None);
     }
@@ -575,7 +646,7 @@ mod tests {
         let result = CfaLayout::parse(Some(&[17, 17]), Some(&big), Some(&[1]), None);
         assert_eq!(refusal(result), DngRefusal::PatternTooLarge);
         // 16 by 16 is the ceiling and is read.
-        let ok = vec![0u64; 16 * 16];
+        let ok = vec![1u64; 16 * 16];
         assert!(CfaLayout::parse(Some(&[16, 16]), Some(&ok), Some(&[1]), None).is_ok());
     }
 

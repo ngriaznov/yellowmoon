@@ -307,7 +307,7 @@ impl DngInfo {
     }
 
     /// The mosaic as it looks from the corner of the active area: the pattern with the phase of
-    /// that corner (`docs/38` section 7.5).
+    /// that corner, which is the pattern as the file states it (`docs/38` section 7.5).
     pub fn active_layout(&self) -> Option<CfaLayout> {
         self.layout
             .cfa()
@@ -1235,6 +1235,10 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
             None => match samples {
                 1 => vec![PlaneColor::Gray],
                 3 => vec![PlaneColor::Red, PlaneColor::Green, PlaneColor::Blue],
+                // The specification's default is 0, 1, 2 and says nothing for four planes. Adobe DNG
+                // Converter writes four-plane LinearRaw with no `CFAPlaneColor` at all, and the file's
+                // `ColorMatrix` (four rows) is what places its colours, so the planes stay unnamed.
+                4 => vec![PlaneColor::Unstated; 4],
                 _ => return Err(damaged("the plane colours of the image are not stated")),
             },
         };
@@ -1266,6 +1270,20 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
     let active_area = read_active_area(&views, width, height)?;
     let default_crop = read_default_crop(&views, active_area);
     let levels = read_levels(&views, &layout, active_area, bits, float)?;
+    // The file anchors the colour filter pattern and the black level repeat at the top-left corner of the
+    // `ActiveArea`, as the DNG SDK reads them (its stage 2 image is the active area, and the pattern starts at its
+    // first pixel). Everything after the reader anchors them at the stored image's own corner, so they move here,
+    // once (`docs/38` section 35). The two are the same whenever the corner is a multiple of the repeat.
+    let layout = match layout {
+        RawLayout::Cfa(cfa) => RawLayout::Cfa(cfa.from_active_corner(active_area.x, active_area.y)),
+        other => other,
+    };
+    let levels = levels.from_active_corner(
+        active_area.x,
+        active_area.y,
+        usize::from(layout.planes()),
+        matches!(layout, RawLayout::Cfa(_)),
+    );
     // Floating-point and wider samples are decoded to `f32` in file units (`docs/38` section 32);
     // their levels stay in the same units.
     let wide = float || bits > 16;

@@ -1215,7 +1215,7 @@ fn levels_follow_the_phase_and_the_active_area_moves_the_cfa() {
         fmt.short(tags::BLACK_LEVEL_REPEAT_DIM, &[2, 2]),
         fmt.rational(tags::BLACK_LEVEL, &[(100, 1), (101, 1), (102, 1), (103, 1)]),
         fmt.short(tags::WHITE_LEVEL, &[16000]),
-        // An odd corner: the pattern moves with it.
+        // An odd corner: the file anchors the pattern and the black level repeat at it.
         fmt.long(tags::ACTIVE_AREA, &[3, 5, 21, 29]),
     ];
     let info = probe_bytes(&spec.build()).unwrap();
@@ -1231,24 +1231,26 @@ fn levels_follow_the_phase_and_the_active_area_moves_the_cfa() {
     let RawLayout::Cfa(cfa) = &info.layout else {
         panic!()
     };
-    // The pattern is anchored at the stored origin, whatever the active area.
-    assert_eq!(cfa.plane_at(0, 0), 0);
+    // The file's pattern (RGGB) starts at the active corner (5, 3), as the DNG SDK reads it: seen from the stored
+    // origin, one column and one row before it, the first pixel is blue and the next green.
+    assert_eq!(cfa.plane_at(0, 0), 2);
     assert_eq!(cfa.plane_at(1, 0), 1);
     let at_corner = cfa.shifted(5, 3);
-    // Pixel (5,3) is in an odd row and an odd column of the stored image: a blue pixel.
-    assert_eq!(at_corner.plane_at(0, 0), 2);
+    // Pixel (5, 3) is the file's first pixel: red.
+    assert_eq!(at_corner.plane_at(0, 0), 0);
+    // The black level repeat starts at the active corner too: the file's 100 is at (5, 3).
     let phase = info.levels.per_phase(&info.layout);
     assert_eq!(
         (phase.black_at(0, 0, 0), phase.black_at(1, 0, 0)),
-        (100.0, 101.0)
+        (103.0, 102.0)
     );
     assert_eq!(
         (phase.black_at(0, 1, 0), phase.black_at(1, 1, 0)),
-        (102.0, 103.0)
+        (101.0, 100.0)
     );
     assert_eq!(phase.white_of(0), 16000.0);
     let moved = phase.shifted(5, 3);
-    assert_eq!(moved.black_at(0, 0, 0), 103.0);
+    assert_eq!(moved.black_at(0, 0, 0), 100.0);
 }
 
 #[test]
@@ -1627,6 +1629,8 @@ fn a_two_by_two_three_plane_mosaic_with_other_colours_is_relabelled_to_bayer() {
     // RYYB (some phone sensors): the doubled plane is the green role, the others red and blue.
     let fmt = FORMATS[0];
     let mut spec = Spec::bayer(fmt, 8, 8, 12);
+    // The pattern holds colour codes: red, yellow, yellow, blue.
+    spec.cfa = Some((2, 2, vec![0, 5, 5, 2]));
     spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 5, 2])];
     let bytes = spec.build();
     let info = probe_bytes(&bytes).unwrap();
@@ -1771,7 +1775,8 @@ fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
     else {
         panic!("{:?}", binned.layout)
     };
-    assert_eq!(pattern, CfaPattern::RGGB);
+    // The file's RGGB blocks start at the active corner, one block in from the stored origin.
+    assert_eq!(pattern, CfaPattern::BGGR);
     assert_eq!(
         active_area,
         Some(Rect {
@@ -1819,7 +1824,11 @@ fn quad_bayer_is_binned_to_bayer_by_default_and_full_on_request() {
     assert_eq!((cfa.rows, cfa.cols), (4, 4));
     for y in 0..12u32 {
         for x in 0..16u32 {
-            assert_eq!(cfa.plane_at(x, y), QUAD[((y % 4) * 4 + x % 4) as usize]);
+            // The pattern starts at the active corner (2, 2).
+            assert_eq!(
+                cfa.plane_at(x, y),
+                QUAD[(((y + 2) % 4) * 4 + (x + 2) % 4) as usize]
+            );
         }
     }
 }
@@ -1879,7 +1888,7 @@ fn a_monochrome_file_is_a_grey_image_of_three_equal_planes() {
     let fmt = FORMATS[0];
     // A mosaic with one plane.
     let mut spec = Spec::bayer(fmt, 10, 6, 12);
-    spec.cfa = Some((1, 1, vec![0]));
+    spec.cfa = Some((1, 1, vec![1]));
     spec.extra = vec![
         fmt.bytes(tags::CFA_PLANE_COLOR, &[1]),
         fmt.short(tags::BLACK_LEVEL, &[50]),
@@ -1910,6 +1919,28 @@ fn a_monochrome_file_is_a_grey_image_of_three_equal_planes() {
     let raw = decode_dng(&spec.build(), bin());
     assert!(matches!(raw.layout, Layout::Linear { gray: true, .. }));
     assert_eq!((raw.data.width(), raw.data.height()), (21, 5));
+}
+
+#[test]
+fn a_four_plane_linear_file_with_no_plane_colours_is_read_with_unstated_planes() {
+    // Adobe DNG Converter writes four-plane LinearRaw for a four-colour camera with no `CFAPlaneColor`
+    // (the specification's default is 0, 1, 2 and says nothing for four planes). The file's `ColorMatrix`
+    // is what places its colours, so the planes are read as unstated, not refused.
+    let fmt = FORMATS[0];
+    let spec = Spec::linear(fmt, 7, 5, 12, 4);
+    let info = probe_bytes(&spec.build()).expect("opens");
+    let RawLayout::Linear {
+        planes,
+        plane_colors,
+    } = &info.layout
+    else {
+        panic!("{:?}", info.layout)
+    };
+    assert_eq!(*planes, 4);
+    assert_eq!(plane_colors, &vec![super::cfa::PlaneColor::Unstated; 4]);
+    // Two planes with no colours stay damage here (they are refused with their own sentence later, when the
+    // colour tags are known).
+    assert!(probe_bytes(&Spec::linear(fmt, 7, 5, 12, 2).build()).is_err());
 }
 
 #[test]
@@ -2057,7 +2088,7 @@ fn a_mosaic_is_never_read_as_rggb_when_it_is_not() {
     // a RYYB file is Bayer by role and its pattern comes from the tags.
     let fmt = FORMATS[0];
     let mut spec = Spec::bayer(fmt, 8, 8, 12);
-    spec.cfa = Some((2, 2, vec![2, 1, 1, 0]));
+    spec.cfa = Some((2, 2, vec![2, 5, 5, 0]));
     spec.extra = vec![fmt.bytes(tags::CFA_PLANE_COLOR, &[0, 5, 2])];
     let raw = decode_dng(&spec.build(), bin());
     assert!(matches!(

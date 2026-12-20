@@ -671,13 +671,23 @@ fn linear4_dng(sb: &Sandbox, name: &str, float: bool) -> PathBuf {
 fn linear4_leg(device: bool, float: bool) {
     let sb = Sandbox::new();
     let dng = linear4_dng(&sb, "linear4.dng", float);
+    dng_leg(
+        &sb,
+        &dng,
+        device,
+        &format!("four-plane DNG (float {float})"),
+    );
+}
+
+/// The three formats of one DNG through the app path and the binary, on the CPU or on the device.
+fn dng_leg(sb: &Sandbox, dng: &Path, device: bool, what: &str) {
     let app = if device {
-        let Some(app) = App::open_on_device(&[&dng]) else {
+        let Some(app) = App::open_on_device(&[dng]) else {
             return;
         };
         app
     } else {
-        App::open(&[&dng])
+        App::open(&[dng])
     };
     let env: &[(&str, &str)] = if device {
         &[("YELLOWMOON_GPU", "on")]
@@ -692,20 +702,37 @@ fn linear4_leg(device: bool, float: bool) {
         let cli_dir = sb.root().join("cli").join(case.name);
         let from_app = app.export(case.options.clone(), &app_dir);
         let from_cli = if device {
-            cli_export_env(&sb, &[&dng], case.flags, &cli_dir, env)
+            cli_export_env(sb, &[dng], case.flags, &cli_dir, env)
         } else {
-            cli_export(&sb, &[&dng], case.flags, &cli_dir)
+            cli_export(sb, &[dng], case.flags, &cli_dir)
         };
-        assert_same_files(
-            &from_app,
-            &from_cli,
-            &format!("four-plane DNG (float {float}), {}", case.name),
-        );
+        assert_same_files(&from_app, &from_cli, &format!("{what}, {}", case.name));
         assert!(
             bytes(&from_cli[0]).len() > 1000,
             "{} is a picture",
             case.name
         );
+    }
+}
+
+/// The converter's real files (`testdata/dng-converter-4c`, `crates/ym-core/tests/dng_linear_planes_real.rs`): a
+/// four-plane LinearRaw DNG and a four-colour mosaic DNG of the same photo, through the app path and the binary.
+/// Skipped when the files are absent.
+fn real_leg(device: bool) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/dng-converter-4c");
+    for (set, id) in [("linear", "pro70"), ("default", "pro70")] {
+        let dng = dir.join(set).join(format!("{id}.dng"));
+        if !dng.is_file() {
+            assert!(
+                std::env::var_os("YM_REQUIRE_DNG_CONVERTER").is_none(),
+                "{} is required (YM_REQUIRE_DNG_CONVERTER)",
+                dng.display()
+            );
+            eprintln!("SKIPPED: {} is absent", dng.display());
+            return;
+        }
+        let sb = Sandbox::new();
+        dng_leg(&sb, &dng, device, &format!("converter {set}/{id}"));
     }
 }
 
@@ -719,6 +746,17 @@ fn a_four_plane_dng_is_byte_identical_through_the_app_path_and_the_binary() {
 fn a_four_plane_dng_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
     linear4_leg(true, false);
     linear4_leg(true, true);
+}
+
+#[test]
+fn a_real_converter_four_colour_dng_is_byte_identical_through_the_app_path_and_the_binary() {
+    real_leg(false);
+}
+
+#[test]
+fn a_real_converter_four_colour_dng_is_byte_identical_through_the_app_path_and_the_binary_on_the_device()
+ {
+    real_leg(true);
 }
 
 /// The Apple Auto leg (`docs/19` section 7): the app's core with the test advisor and the binary with

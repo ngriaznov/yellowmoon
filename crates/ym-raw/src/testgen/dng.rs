@@ -2075,7 +2075,13 @@ impl DngBuilder {
                     t::CFA_REPEAT_PATTERN_DIM,
                     &[cfa.rows, cfa.cols],
                 ));
-                raw.push(Ent::bytes(t::CFA_PATTERN, &cfa.pattern));
+                // The file holds colour codes (DNG 1.7.1, CFAPlaneColor); `pattern` is the plane index.
+                let codes: Vec<u8> = cfa
+                    .pattern
+                    .iter()
+                    .map(|p| cfa.plane_colors[usize::from(*p)])
+                    .collect();
+                raw.push(Ent::bytes(t::CFA_PATTERN, &codes));
                 if cfa.plane_colors != [0, 1, 2] {
                     raw.push(Ent::bytes(t::CFA_PLANE_COLOR, &cfa.plane_colors));
                 }

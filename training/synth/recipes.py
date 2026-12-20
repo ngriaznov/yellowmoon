@@ -516,6 +516,9 @@ DNG_LAYOUTS = (
     ("quad-full", "quad", "Quad Bayer", "matrix-route-full", ("--cfa-full",)),
     ("mono", "mono", "Monochrome", "matrix-route", ()),
     ("linear3", "linear3", "LinearRaw 3 planes", "matrix-route", ()),
+    # DN-14: LinearRaw with four planes (16-bit integers; 32-bit floats)
+    ("linear4", "linear4", "LinearRaw 4 planes", "matrix-route", ()),
+    ("linear4-f32", "linear4-f32", "LinearRaw 4 planes, 32-bit float", "matrix-route", ()),
     ("stagger-2", "stagger-2", "Bayer RGGB, CFALayout 2", "matrix-route", ()),
     ("stagger-4", "stagger-4", "Bayer RGGB, CFALayout 4", "matrix-route", ()),
     ("stagger-7", "stagger-7", "Bayer RGGB, CFALayout 7", "matrix-route", ()),
