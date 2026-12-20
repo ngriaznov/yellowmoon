@@ -4919,3 +4919,247 @@ fn removal_graphs_are_the_same_bits_whatever_the_tiles_and_the_threads() {
         "no graph with an Object Removal node changed a pixel"
     );
 }
+
+// ---- the Mac diagnostic of seed 719, graph 1 ----------------------------------------------------------------
+
+/// FNV-1a of some bytes, for the hashes the diagnostic prints.
+fn g719_fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn g719_say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "[g719] {text}");
+}
+
+/// The graph the rotating seed 719 drew as graph 1 (Mac CI run 50628927209: a Film, a Film with a Linear row, a Lens Blur with a Brush
+/// and a Depth row, a Film with a Linear row), made as `graphs()` makes it: the 13th of its plan.
+fn g719_graph() -> Graph {
+    let nodes: Vec<NodeKind> = generated_nodes()
+        .into_iter()
+        .filter(|k| *k != NodeKind::Removal)
+        .collect();
+    let masks = generated_masks();
+    let n = FIXED_SEEDS.len() * GRAPHS_PER_SEED + 1;
+    generate(719, 1, nodes[n % nodes.len()], masks[n % masks.len()])
+}
+
+/// One process's measurements of seed 719 graph 1: the depth map each renderer made, the device's frame and the CPU's, where they
+/// differ, what the unstable-pixel rule of the sweeps says about them, the frames again (same renderer, new renderer, other tiles),
+/// and the graph with one part taken away at a time.
+fn g719_measure() {
+    let Some(gpu) = gpu() else { return };
+    let white = light("sony-ilce-7rm4", 4800.0);
+    let scene = Scene::new(640, 420, white, Layout::Patchwork, 0.5)
+        .noise(2e-4, 2e-6)
+        .seed(5);
+    let d = Developed::new(&scene, MODEL);
+    let g = g719_graph();
+    g719_say(&format!(
+        "pid {}: nodes {:?}, masks {:?}, settings {}",
+        std::process::id(),
+        g.nodes,
+        g.masks,
+        g719_fnv(g.json.to_string().into_bytes())
+    ));
+    g719_say(&format!("settings: {}", g.json));
+    let cpu = renderer(None, 256);
+    let device = renderer(Some(Arc::clone(&gpu)), 256);
+    let src = d.source().with_settings(g.settings.clone());
+    let st = view(false, false, None);
+    let fit = [("fit".to_owned(), st.clone())];
+    let _ = frame(&device, &src, &st);
+    settle_depth(&device, &src, &fit);
+    settle_depth(&cpu, &src, &fit);
+    for (who, r) in [("device", &device), ("CPU", &cpu)] {
+        match r.depth_map(&src, &CancelToken::new()) {
+            Ok(m) => g719_say(&format!(
+                "{who} depth map {}x{}: values {:016x}, ranks {:016x}",
+                m.width,
+                m.height,
+                g719_fnv(m.d.iter().flat_map(|v| v.to_bits().to_le_bytes())),
+                g719_fnv(m.k.iter().flat_map(|v| v.to_le_bytes()))
+            )),
+            Err(e) => g719_say(&format!("{who} depth map: {e:?}")),
+        }
+    }
+    let got = device
+        .viewport_frame(&src, &st, &FrameOptions::default(), &CancelToken::new())
+        .expect("frame");
+    let want = frame(&cpu, &src, &st);
+    let (worst, over) = frame_diff(&got, &want);
+    g719_say(&format!(
+        "{}x{}: device frame {:016x}, CPU frame {:016x}; against the CPU {worst} codes, {over} over 1 (the test's bound: 2 codes, under {})",
+        got.width,
+        got.height,
+        g719_fnv(got.rgba.iter().copied()),
+        g719_fnv(want.rgba.iter().copied()),
+        got.rgba.len() / 100
+    ));
+    let mut shown = 0;
+    for (i, (a, b)) in got.rgba.iter().zip(&want.rgba).enumerate() {
+        if a.abs_diff(*b) > 1 && shown < 40 {
+            shown += 1;
+            let (px, c) = (i / 4, i % 4);
+            g719_say(&format!(
+                "value {i} (x {}, y {}, channel {c}): device {a}, CPU {b}",
+                px % got.width,
+                px / got.width
+            ));
+        }
+    }
+    let mut judged = 0;
+    let verdict = judge_view(
+        &cpu,
+        &src,
+        &st,
+        &got,
+        &want,
+        "seed 719 graph 1",
+        &mut judged,
+    );
+    g719_say(&format!(
+        "the unstable-pixel rule of the sweeps (judge_view) says: {:?}",
+        verdict.failure
+    ));
+    // The same again: the same renderers, a new device renderer, a new CPU renderer, other tiles.
+    let again = device
+        .viewport_frame(&src, &st, &FrameOptions::default(), &CancelToken::new())
+        .expect("frame");
+    let fresh_device = renderer(Some(Arc::clone(&gpu)), 256);
+    let _ = frame(&fresh_device, &src, &st);
+    settle_depth(&fresh_device, &src, &fit);
+    let fresh = frame(&fresh_device, &src, &st);
+    let fresh_cpu = renderer(None, 256);
+    settle_depth(&fresh_cpu, &src, &fit);
+    let fresh_cpu_frame = frame(&fresh_cpu, &src, &st);
+    let tiled = renderer(None, 128);
+    settle_depth(&tiled, &src, &fit);
+    let tiled_frame = frame(&tiled, &src, &st);
+    for (what, f) in [
+        ("device, same renderer again", &again),
+        ("device, a new renderer", &fresh),
+        ("CPU, a new renderer", &fresh_cpu_frame),
+        ("CPU, tiles of 128", &tiled_frame),
+    ] {
+        g719_say(&format!(
+            "{what}: frame {:016x}; against the first device frame {:?}, against the first CPU frame {:?}",
+            g719_fnv(f.rgba.iter().copied()),
+            frame_diff(f, &got),
+            frame_diff(f, &want)
+        ));
+    }
+    // The mask rows of the Blur node, as the Show mask view draws them.
+    for row in 0..2u32 {
+        let mst = view(false, false, Some((4, MaskStyle::Overlay, Some(row))));
+        let a = frame(&device, &src, &mst);
+        let b = frame(&cpu, &src, &mst);
+        g719_say(&format!(
+            "Show mask row {row}: device {:016x}, CPU {:016x}, difference {:?}",
+            g719_fnv(a.rgba.iter().copied()),
+            g719_fnv(b.rgba.iter().copied()),
+            frame_diff(&a, &b)
+        ));
+    }
+    // The graph with one part taken away at a time: where does the difference start?
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let variants: [(&str, Edit); 5] = [
+        (
+            "the Blur node bypassed",
+            Box::new(|v| v["nodes"]["items"][3]["bypass"] = json!(true)),
+        ),
+        (
+            "the Blur node's Depth row removed",
+            Box::new(|v| {
+                if let Some(rows) = v["nodes"]["items"][3]["masks"]["items"].as_array_mut() {
+                    rows.retain(|r| r["kind"] != "depth");
+                }
+            }),
+        ),
+        (
+            "the Blur node's Brush row removed",
+            Box::new(|v| {
+                if let Some(rows) = v["nodes"]["items"][3]["masks"]["items"].as_array_mut() {
+                    rows.retain(|r| r["kind"] != "brush");
+                }
+            }),
+        ),
+        (
+            "respect_mask_edges off",
+            Box::new(|v| v["nodes"]["items"][3]["respect_mask_edges"] = json!(false)),
+        ),
+        (
+            "the Blur node's masks removed",
+            Box::new(|v| {
+                if let Some(o) = v["nodes"]["items"][3].as_object_mut() {
+                    o.remove("masks");
+                }
+            }),
+        ),
+    ];
+    for (what, edit) in variants {
+        let mut doc = g.json.clone();
+        edit(&mut doc);
+        let Some(valid) = serde_json::from_value::<DevelopSettings>(doc)
+            .ok()
+            .and_then(|s| s.validated().ok())
+        else {
+            g719_say(&format!("{what}: the settings are not valid"));
+            continue;
+        };
+        let vsrc = d.source().with_settings(valid.0);
+        let _ = frame(&device, &vsrc, &st);
+        settle_depth(&device, &vsrc, &fit);
+        settle_depth(&cpu, &vsrc, &fit);
+        let a = frame(&device, &vsrc, &st);
+        let b = frame(&cpu, &vsrc, &st);
+        g719_say(&format!(
+            "{what}: device {:016x}, CPU {:016x}, difference {:?}",
+            g719_fnv(a.rgba.iter().copied()),
+            g719_fnv(b.rgba.iter().copied()),
+            frame_diff(&a, &b)
+        ));
+    }
+}
+
+/// Diagnostic for the Mac GPU workflow's filtered dispatch (`filter` = `g719`, `tests` = `-p ym-core --test any_graph`): measures
+/// seed 719 graph 1 of the blur sweep, which failed on Metal in run 50628927209 (4 codes, 7 values over 1) and does not on lavapipe,
+/// in this process and in three more that this binary starts, so one job shows whether anything differs between processes. It checks
+/// nothing: the sweeps hold the bounds.
+#[test]
+fn g719_seed_719_graph_1_in_four_processes() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if std::env::var_os("YM_G719_CHILD").is_some() {
+        g719_measure();
+        return;
+    }
+    g719_measure();
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    for n in 1..=3 {
+        let out = std::process::Command::new(&exe)
+            .args([
+                "--test-threads=1",
+                "--nocapture",
+                "--exact",
+                "g719_seed_719_graph_1_in_four_processes",
+            ])
+            .env("YM_G719_CHILD", n.to_string())
+            .output();
+        match out {
+            Ok(o) => {
+                g719_say(&format!("---- process {n}: {}", o.status));
+                for line in String::from_utf8_lossy(&o.stderr).lines() {
+                    if line.starts_with("[g719]") {
+                        let _ = writeln!(std::io::stderr(), "{line}");
+                    }
+                }
+            }
+            Err(e) => g719_say(&format!("process {n} did not start: {e}")),
+        }
+    }
+}
