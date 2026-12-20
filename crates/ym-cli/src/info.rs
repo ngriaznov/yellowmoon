@@ -789,8 +789,15 @@ pub fn render_text(
     } else {
         format!(", {} bits", meta.bits_per_sample)
     };
-    let arrangement = match meta.decode {
-        DecodeKind::LosslessMS { subsampling } => subsampling.name().to_owned(),
+    let arrangement = match (meta.decode, meta.dng.as_deref().map(|d| &d.layout)) {
+        (DecodeKind::LosslessMS { subsampling }, _) => subsampling.name().to_owned(),
+        // A LinearRaw file has no mosaic; `cfa` is only a placeholder there.
+        (_, Some(ym_raw::dng::RawLayout::Linear { planes, .. })) => {
+            format!(
+                "LinearRaw, {planes} {}",
+                if *planes == 1 { "plane" } else { "planes" }
+            )
+        }
         _ => meta.cfa.name(),
     };
     rows.push((

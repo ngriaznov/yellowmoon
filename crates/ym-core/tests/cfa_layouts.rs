@@ -543,16 +543,29 @@ mod open {
         }
     }
 
+    /// DN-14: a four-plane LinearRaw file is no longer refused; it opens through `Media` and renders
+    /// (`tests/linear_planes.rs` has the colour, the opcodes and the device).
     #[test]
-    fn a_four_plane_linear_raw_file_is_still_refused_with_the_sentence() {
-        let bytes = DngBuilder::linear(32, 32, 4).build();
-        let err = match ym_raw::metadata::probe_bytes(&bytes) {
-            Err(e) => e,
-            Ok(meta) => ym_core::dng_route::check(&meta).expect_err("four planes"),
+    fn a_four_plane_linear_raw_file_opens_and_renders() {
+        // A sensor of four colours with a matrix that can place a white (the builder's default
+        // numbers are not a camera's; the four-colour route needs a neutral its matrices can use).
+        let colour = ym_raw::testgen::dng::DngColour {
+            color_matrix: [
+                Some(vec![
+                    1.0, -0.25, -0.1, -0.3, 1.05, 0.1, 0.02, -0.15, 0.9, -0.2, 0.6, 0.45,
+                ]),
+                None,
+            ],
+            illuminant: [Some(21), None],
+            as_shot_neutral: Some(vec![0.6573, 0.9708, 0.9433, 1.0]),
+            ..Default::default()
         };
-        assert_eq!(
-            err.to_string(),
-            "Yellowmoon can't read this kind of DNG yet."
-        );
+        let bytes = DngBuilder::linear(32, 32, 4).colour(Some(colour)).build();
+        let meta = ym_raw::metadata::probe_bytes(&bytes).expect("probe");
+        ym_core::dng_route::check(&meta).expect("four planes are not refused");
+        let picture = open_and_render("linear4", &bytes, None);
+        assert_eq!((picture.width, picture.height), (32, 32));
+        assert!(picture.rgb.iter().all(|v| v.is_finite()));
+        assert!(picture.rgb.iter().any(|v| *v > 0.0));
     }
 }

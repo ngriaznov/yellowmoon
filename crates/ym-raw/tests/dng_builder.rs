@@ -993,7 +993,7 @@ fn the_pipeline_entry_holds_a_bayer_dng_and_names_what_it_cannot_hold_yet() {
             Err(other) => panic!("{name}: {other:?}"),
         }
     }
-    // LinearRaw with three planes is held; with other counts it is `NotYet` today.
+    // LinearRaw with three planes is held; the reader holds any count (DN-14 opens four, refuses two).
     for planes in [1usize, 2, 3, 4] {
         let b = DngBuilder::linear(12, 8, planes);
         match probe_bytes(&b.build()) {

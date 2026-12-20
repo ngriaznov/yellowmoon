@@ -815,6 +815,53 @@ fn a_dng_says_which_route_its_colour_takes() {
     );
 }
 
+/// A four-plane LinearRaw DNG says its layout in `ym info` and opens; a two-plane one says why it
+/// does not (`docs/38` section 35).
+#[test]
+fn a_four_plane_dng_opens_and_a_two_plane_dng_says_why_not() {
+    use ym_raw::testgen::DngBuilder;
+    use ym_raw::testgen::dng::DngColour;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let cm = [
+        1.00, -0.25, -0.10, -0.30, 1.05, 0.10, 0.02, -0.15, 0.90, -0.20, 0.60, 0.45,
+    ];
+    let neutral: Vec<f64> = (0..4)
+        .map(|p| {
+            [0.9505, 1.0, 1.089]
+                .iter()
+                .enumerate()
+                .map(|(c, d)| cm[p * 3 + c] * d)
+                .sum::<f64>()
+        })
+        .collect();
+    let top = neutral.iter().copied().fold(0.0, f64::max);
+    let colour = DngColour {
+        color_matrix: [Some(cm.to_vec()), None],
+        illuminant: [Some(21), None],
+        as_shot_neutral: Some(neutral.iter().map(|n| n / top).collect()),
+        ..DngColour::default()
+    };
+    let four = write_dng(
+        dir.path(),
+        "four.dng",
+        &DngBuilder::linear(32, 24, 4).colour(Some(colour)),
+    );
+    let assert = ym().arg("info").arg(&four).assert().success();
+    let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    assert!(out.contains("LinearRaw, 4 planes"), "{out}");
+    assert!(!out.contains("not available"), "{out}");
+    let assert = ym().args(["info", "--json"]).arg(&four).assert().success();
+    assert_eq!(json_lines(&assert.get_output().stdout)[0]["status"], "ok");
+
+    let two = write_dng(dir.path(), "two.dng", &DngBuilder::linear(32, 24, 2));
+    let assert = ym().arg("info").arg(&two).assert().success();
+    let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    assert!(
+        out.contains("This DNG has two colour channels. Yellowmoon can't place its colours."),
+        "{out}"
+    );
+}
+
 /// A DNG with a `DefaultScale` or a staggered layout says its output size; a plain DNG does not
 /// (`docs/38` section 31).
 #[test]

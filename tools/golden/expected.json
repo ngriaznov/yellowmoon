@@ -482,6 +482,18 @@
       "height": 144,
       "pipeline_version": "0.20.0"
     },
+    "synthetic/dng-layout__linear4": {
+      "pixels_sha256": "74ed6ec1adc59088c6791e1fe81c59b447df5cc1220c87862b4efb04636b308b",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.21.0"
+    },
+    "synthetic/dng-layout__linear4-f32": {
+      "pixels_sha256": "a2edb6acea18596b6b74e23399a6bf524fbf131be9bbd93be25baa438794a45d",
+      "width": 192,
+      "height": 144,
+      "pipeline_version": "0.21.0"
+    },
     "synthetic/dng-layout__mono": {
       "pixels_sha256": "3ecdaf5d6e65d7250cd10f124120a5db5abea80a57524255d4802e118605cbde",
       "width": 192,
@@ -930,6 +942,13 @@
       "note": "DN-13b: one HDRMerge float file added",
       "changed": 0,
       "added": 1,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "DN-14: two four-plane LinearRaw entries (16-bit integer and 32-bit float) added",
+      "changed": 0,
+      "added": 2,
       "max_delta_e_2000": 0.0
     }
   ]

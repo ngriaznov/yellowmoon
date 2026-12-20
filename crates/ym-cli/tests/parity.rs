@@ -598,6 +598,129 @@ fn a_float_dng_is_byte_identical_through_the_app_path_and_the_binary_on_the_devi
     float_dng_leg(true);
 }
 
+/// A four-plane LinearRaw DNG (`docs/38` section 35): an RGBE-like sensor, one black and one white
+/// level per plane, a smooth scene with a little noise. `float` writes 32-bit samples in file units.
+fn linear4_dng(sb: &Sandbox, name: &str, float: bool) -> PathBuf {
+    use ym_raw::testgen::DngBuilder;
+    use ym_raw::testgen::dng::{DngColour, DngShape};
+    let (w, h) = (96u32, 72u32);
+    let cm: [[f64; 3]; 4] = [
+        [1.00, -0.25, -0.10],
+        [-0.30, 1.05, 0.10],
+        [0.02, -0.15, 0.90],
+        [-0.20, 0.60, 0.45],
+    ];
+    let d65 = [0.9505, 1.0, 1.089];
+    let neutral: Vec<f64> = cm
+        .iter()
+        .map(|r| r.iter().zip(d65).map(|(a, b)| a * b).sum())
+        .collect();
+    let top = neutral.iter().copied().fold(0.0, f64::max);
+    let colour = DngColour {
+        color_matrix: [Some(cm.iter().flatten().copied().collect()), None],
+        illuminant: [Some(21), None],
+        as_shot_neutral: Some(neutral.iter().map(|n| n / top).collect()),
+        ..DngColour::default()
+    };
+    let (black, white) = if float {
+        ([0.0; 4], [1.0; 4])
+    } else {
+        (
+            [256.0, 260.0, 264.0, 268.0],
+            [4000.0, 4020.0, 4040.0, 4060.0],
+        )
+    };
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut noise = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    let mut samples = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (f64::from(x) / f64::from(w), f64::from(y) / f64::from(h));
+            for p in 0..4 {
+                let v = (0.1 + 0.6 * fx * (1.0 - 0.3 * p as f64 * fy) + 0.05 * (fy * 7.0).sin())
+                    * (1.0 + 0.004 * noise());
+                let v = black[p] + v * (white[p] - black[p]);
+                samples.push(if float { v } else { v.round() });
+            }
+        }
+    }
+    let mut b = DngBuilder::linear(w, h, 4)
+        .samples(samples)
+        .black_level([1, 1], black.to_vec())
+        .white_level(white.to_vec())
+        .colour(Some(colour));
+    b.shape = DngShape::Linear {
+        colors: vec![0, 1, 2, 3],
+    };
+    if float {
+        b = b.sample_type(32, true);
+    }
+    let path = sb.photos().join(name);
+    std::fs::create_dir_all(sb.photos()).expect("photos folder");
+    std::fs::write(&path, b.build()).expect("write the four-plane DNG");
+    path
+}
+
+/// A four-plane LinearRaw DNG is the same file through the app path and the binary (JPEG, a 16-bit
+/// TIFF and a DNG; u16 and f32 samples; the CPU leg and the device leg).
+fn linear4_leg(device: bool, float: bool) {
+    let sb = Sandbox::new();
+    let dng = linear4_dng(&sb, "linear4.dng", float);
+    let app = if device {
+        let Some(app) = App::open_on_device(&[&dng]) else {
+            return;
+        };
+        app
+    } else {
+        App::open(&[&dng])
+    };
+    let env: &[(&str, &str)] = if device {
+        &[("YELLOWMOON_GPU", "on")]
+    } else {
+        &[]
+    };
+    for case in cases()
+        .into_iter()
+        .filter(|c| matches!(c.name, "jpeg" | "tiff-16-lzw" | "dng"))
+    {
+        let app_dir = sb.root().join("app").join(case.name);
+        let cli_dir = sb.root().join("cli").join(case.name);
+        let from_app = app.export(case.options.clone(), &app_dir);
+        let from_cli = if device {
+            cli_export_env(&sb, &[&dng], case.flags, &cli_dir, env)
+        } else {
+            cli_export(&sb, &[&dng], case.flags, &cli_dir)
+        };
+        assert_same_files(
+            &from_app,
+            &from_cli,
+            &format!("four-plane DNG (float {float}), {}", case.name),
+        );
+        assert!(
+            bytes(&from_cli[0]).len() > 1000,
+            "{} is a picture",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn a_four_plane_dng_is_byte_identical_through_the_app_path_and_the_binary() {
+    linear4_leg(false, false);
+    linear4_leg(false, true);
+}
+
+#[test]
+fn a_four_plane_dng_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    linear4_leg(true, false);
+    linear4_leg(true, true);
+}
+
 /// The Apple Auto leg (`docs/19` section 7): the app's core with the test advisor and the binary with
 /// `YELLOWMOON_TEST_APPLE_AUTO=fake` ask the same question about the same picture, get the same
 /// answer and write the same bytes, for a finished picture, a 16-bit TIFF and a DNG, one photo and a

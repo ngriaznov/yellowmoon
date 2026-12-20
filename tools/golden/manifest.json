@@ -4095,6 +4095,36 @@
       "reference": ""
     },
     {
+      "id": "synthetic/dng-layout__linear4",
+      "tier": "dng-layout",
+      "set": "dng-layout",
+      "group": "dng-layout",
+      "file": "synthetic/dng/linear4__synthetic-scene.dng",
+      "scene": "dng-layout",
+      "light": "scene",
+      "body": "DNG",
+      "cfa": "LinearRaw 4 planes",
+      "variant": "matrix-route",
+      "settings": {},
+      "expected_hash": "",
+      "reference": ""
+    },
+    {
+      "id": "synthetic/dng-layout__linear4-f32",
+      "tier": "dng-layout",
+      "set": "dng-layout",
+      "group": "dng-layout",
+      "file": "synthetic/dng/linear4-f32__synthetic-scene.dng",
+      "scene": "dng-layout",
+      "light": "scene",
+      "body": "DNG",
+      "cfa": "LinearRaw 4 planes, 32-bit float",
+      "variant": "matrix-route",
+      "settings": {},
+      "expected_hash": "",
+      "reference": ""
+    },
+    {
       "id": "synthetic/dng-layout__stagger-2",
       "tier": "dng-layout",
       "set": "dng-layout",

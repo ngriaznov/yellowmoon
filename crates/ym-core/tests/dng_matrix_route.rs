@@ -284,17 +284,17 @@ fn our_own_export_opens_through_media_and_renders() {
 }
 
 #[test]
-fn a_four_plane_linear_raw_file_waits_for_its_colour_route_with_the_not_yet_sentence() {
-    // A monochrome file and every mosaic render now (DN-08, DN-09); LinearRaw of four planes has no
-    // demosaic to run and no route to the three planes of the chain.
-    let bytes = DngBuilder::linear(32, 32, 4).build();
+fn a_two_plane_linear_raw_file_is_refused_with_its_own_sentence() {
+    // A monochrome file and every mosaic render (DN-08, DN-09), and four planes (DN-14); two planes
+    // have no colour meaning.
+    let bytes = DngBuilder::linear(32, 32, 2).build();
     let err = match ym_raw::metadata::probe_bytes(&bytes) {
         Err(e) => e,
-        Ok(meta) => ym_core::dng_route::check(&meta).expect_err("four planes"),
+        Ok(meta) => ym_core::dng_route::check(&meta).expect_err("two planes"),
     };
     assert_eq!(
         err.to_string(),
-        "Yellowmoon can't read this kind of DNG yet."
+        "This DNG has two colour channels. Yellowmoon can't place its colours."
     );
 }
 

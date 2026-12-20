@@ -52,6 +52,9 @@ pub enum DngRefusal {
     NotARaw,
     /// More than four colour planes (the specification's own ceiling).
     TooManyPlanes,
+    /// Two colour planes: the file's matrices (two rows of three) cannot place its colours in the
+    /// three dimensions of XYZ (`docs/38` sections 6.6 and 35).
+    TwoColourPlanes,
     /// A colour filter repeat larger than 16 by 16.
     PatternTooLarge,
     /// A compression code the specification does not define.
@@ -84,6 +87,9 @@ impl DngRefusal {
                 "This DNG holds a picture that is not a raw. Yellowmoon needs a raw file."
             }
             Self::TooManyPlanes => "This DNG has more colour channels than Yellowmoon can read.",
+            Self::TwoColourPlanes => {
+                "This DNG has two colour channels. Yellowmoon can't place its colours."
+            }
             Self::PatternTooLarge => {
                 "This photo uses a colour filter pattern Yellowmoon can't read."
             }

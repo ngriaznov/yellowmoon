@@ -16,7 +16,7 @@ use ym_color::dng_matrix::{
 };
 use ym_profiles::detect::CameraCopy;
 use ym_raw::dng::sony::takes_sony_route;
-use ym_raw::dng::{DngInfo, DngKind, RawLayout};
+use ym_raw::dng::{DngInfo, DngKind};
 use ym_raw::error::{DngRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
 
@@ -283,25 +283,24 @@ pub fn pipeline_route_of(meta: &RawMetadata) -> Result<Option<PipelineRoute>, Dn
 
 /// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
 /// route whose pixels the pipeline reads: a Bayer, X-Trans, RGBE, CYGM or other mosaic (demosaiced by
-/// method G, DN-09), a monochrome file, or a three-plane linear file. A LinearRaw file with four planes
-/// has no demosaic to run and no route to the three planes the chain carries yet; it is refused with
-/// [`DngRefusal::NotYet`].
+/// method G, DN-09), a monochrome file, or a linear file with three or four planes (DN-14: four planes
+/// are projected to three, `docs/38` section 35). A file with two colour planes is refused with
+/// [`DngRefusal::TwoColourPlanes`].
 ///
 /// # Errors
 ///
-/// [`RawError::Dng`] with [`DngRefusal::NotYet`] for a four-plane LinearRaw file, or for a matrix-route DNG
-/// whose colour tags cannot make a matrix.
+/// [`RawError::Dng`] with [`DngRefusal::TwoColourPlanes`] for a matrix-route file with two colour planes,
+/// and [`DngRefusal::NotYet`] for one whose colour tags cannot make a matrix.
 pub fn check(meta: &RawMetadata) -> Result<(), RawError> {
     match dng_route_of(meta) {
         None | Some(DngRoute::Sony) => Ok(()),
         Some(DngRoute::Matrix) => {
-            if let Some(info) = meta.dng.as_deref()
-                && let RawLayout::Linear { planes, .. } = &info.layout
-                && usize::from(*planes) > 3
+            if meta
+                .dng
+                .as_deref()
+                .is_some_and(|info| info.layout.planes() == 2)
             {
-                return Err(RawError::Dng(DngRefusal::NotYet {
-                    what: format!("a LinearRaw DNG with {planes} colour planes"),
-                }));
+                return Err(RawError::Dng(DngRefusal::TwoColourPlanes));
             }
             match pipeline_route_of(meta) {
                 Ok(_) => Ok(()),

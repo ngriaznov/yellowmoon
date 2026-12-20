@@ -8,7 +8,9 @@
 //! | 2 by 2 mosaic, three planes, one twice (RGGB in any order, RYYB, other plane colours) | [`Layout::Bayer`], the doubled plane in the green role | the existing path, bit for bit |
 //! | block mosaic (Quad Bayer, Nona, Hexadeca), by default | binned to the mosaic of its blocks (a Bayer image of `1/m` the size per side), then as above | the existing path |
 //! | any other repeat, four colours, a block mosaic at full resolution | [`Layout::Cfa`] with the levels per phase | R1, the clip mask and the tiling, then the demosaic stage (`DN-09`) |
-//! | LinearRaw, any number of planes | [`Layout::Linear`] | three planes: the camera-RGB path; others stop at the colour route (`DN-07`) |
+//! | LinearRaw, three planes | [`Layout::Linear`] | the camera-RGB path |
+//! | LinearRaw, four planes | [`Layout::Linear`] | R1 per plane, then the projection of the colour route to three planes (DN-14) |
+//! | LinearRaw, two planes | [`Layout::Linear`] | refused at the colour route: two planes cannot place colour (`docs/38` section 35) |
 //! | one plane (a monochrome mosaic or LinearRaw) | [`Layout::Linear`], `gray`: the plane copied to three | the camera-RGB path |
 //!
 //! # Levels
@@ -233,6 +235,11 @@ pub(crate) fn layout_line(info: &DngInfo, block: BlockCfa) -> Option<String> {
         }
         layout if layout.planes() == 1 => {
             Some("Black and white raw. Colour controls do not apply.".to_owned())
+        }
+        // A converter's four-colour output: the planes are full resolution, so no demosaic runs
+        // (`docs/38` section 35).
+        RawLayout::Linear { planes: 4, .. } => {
+            Some("Four colour planes, already demosaiced: no demosaic runs.".to_owned())
         }
         _ => None,
     }

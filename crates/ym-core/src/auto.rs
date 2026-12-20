@@ -677,9 +677,59 @@ fn preview_from<T: RawSample>(raw: &RawImage, data: &[T]) -> Result<Preview, Aut
                     }
                 });
         }
+        Layout::Linear {
+            planes: 4,
+            levels: phase,
+            ..
+        } => {
+            // A four-colour camera's LinearRaw file: each plane is normalised with the levels of its
+            // phase, and the block's mean planes go through the projection of the file's colour route,
+            // as the pixels do (`docs/38` section 35). A block is clipped when any plane of any of its
+            // pixels is at or above the clip fraction of its own range.
+            let route = crate::dng_route::pipeline_route_of(&raw.meta)?.ok_or_else(|| {
+                AutoError::BadImage("this LinearRaw file has no colour description".to_owned())
+            })?;
+            let p = route.projection;
+            let planes = phase.planes as usize;
+            let white: Vec<f32> = (0..4).map(|q| phase.white_of(q)).collect();
+            rgb.par_chunks_mut(pw * 3)
+                .zip(clip.par_chunks_mut(pw))
+                .enumerate()
+                .for_each(|(by, (rgb_row, clip_row))| {
+                    let ys = area.y + by * area.height / ph;
+                    let ye = area.y + (by + 1) * area.height / ph;
+                    for bx in 0..pw {
+                        let xs = area.x + bx * area.width / pw;
+                        let xe = area.x + (bx + 1) * area.width / pw;
+                        let mut sum = [0.0f64; 4];
+                        let mut clipped = false;
+                        for y in ys..ye {
+                            let row = &data[y * stride + planes * xs..y * stride + planes * xe];
+                            for (i, px) in row.chunks_exact(planes).enumerate() {
+                                let x = (xs + i) as u32;
+                                for (q, v) in px.iter().enumerate() {
+                                    let black = phase.black_at(x, y as u32, q);
+                                    let v = v.to_f32();
+                                    sum[q] += f64::from((v - black) / (white[q] - black));
+                                    clipped |= v >= black + CLIP_FRACTION * (white[q] - black);
+                                }
+                            }
+                        }
+                        let n = (((ye - ys) * (xe - xs)).max(1)) as f64;
+                        for (c, out) in rgb_row[3 * bx..3 * bx + 3].iter_mut().enumerate() {
+                            let mixed = p[c][0] * sum[0]
+                                + p[c][1] * sum[1]
+                                + p[c][2] * sum[2]
+                                + p[c][3] * sum[3];
+                            *out = (mixed / n) as f32;
+                        }
+                        clip_row[bx] = u8::from(clipped);
+                    }
+                });
+        }
         Layout::Linear { planes, .. } => {
             return Err(AutoError::BadImage(format!(
-                "LinearRaw with {planes} planes has no colour route yet"
+                "LinearRaw with {planes} planes has no colour route"
             )));
         }
     }
@@ -820,7 +870,8 @@ fn matrix_route_light(route: &MatrixRoute) -> Result<IlluminantResult, AutoError
     let sol = route.solve_white(&neutral)?;
     let white: Vec3 = match neutral.as_slice() {
         [r, g, b] => [*r, *g, *b],
-        // One or four planes cannot reach the pipeline (`DN-08` brings them); the chain refuses them.
+        // The route is the collapsed one (three planes), so this is the whole of it; a route of another
+        // plane count never gets here.
         _ => [1.0; 3],
     };
     let (source, confidence) = match source {
@@ -1120,7 +1171,9 @@ pub fn estimate_noise_with_prior(
             source: NoiseSource::PriorOnly,
         })
     };
-    if raw.is_reduced() {
+    // Camera RGB and LinearRaw planes are no mosaic: the noise follows the prior or the file's own
+    // noise profile, as for a camera-processed file (`docs/38` sections 7.9 and 35).
+    if raw.is_reduced() || matches!(raw.layout, Layout::Linear { .. }) {
         return fallback(&prior, 0.0);
     }
     let area = image_area(raw);

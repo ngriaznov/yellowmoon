@@ -110,10 +110,9 @@ fn an_apple_raw_says_apple_processed_it() {
 }
 
 /// DN-09 opens a one-plane (monochrome) file: it passes `require_built` and its card says so. A
-/// four-plane LinearRaw has no route to the three planes the chain carries, so it is still refused with
-/// the NotYet sentence, for the plane count, and no card is made.
+/// four-plane LinearRaw opens too (DN-14); a two-plane one is refused with its own sentence.
 #[test]
-fn a_monochrome_file_opens_with_its_card_and_a_four_plane_linear_raw_is_refused() {
+fn a_monochrome_file_opens_with_its_card_and_a_two_plane_linear_raw_is_refused() {
     for bytes in [
         DngBuilder::linear(16, 16, 1).build(),
         DngBuilder::cfa(16, 16, DngCfa::single(1, 1)).build(),
@@ -131,18 +130,15 @@ fn a_monochrome_file_opens_with_its_card_and_a_four_plane_linear_raw_is_refused(
         );
     }
 
-    let meta = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, 4).build())
+    let meta = ym_raw::metadata::probe_bytes(&DngBuilder::linear(16, 16, 2).build())
         .expect("the reader builds this layout");
-    let err = ym_core::dng_route::require_built(meta).expect_err("not opened yet");
+    let err = ym_core::dng_route::require_built(meta).expect_err("two planes are refused");
     assert_eq!(
         err.to_string(),
-        "Yellowmoon can't read this kind of DNG yet."
+        "This DNG has two colour channels. Yellowmoon can't place its colours."
     );
-    let ym_raw::error::RawError::Dng(ym_raw::error::DngRefusal::NotYet { what }) = &err else {
-        panic!("expected NotYet, got {err:?}");
-    };
-    assert!(
-        what.contains("4 colour planes"),
-        "refused for the plane count: {what}"
-    );
+    assert!(matches!(
+        err,
+        ym_raw::error::RawError::Dng(ym_raw::error::DngRefusal::TwoColourPlanes)
+    ));
 }

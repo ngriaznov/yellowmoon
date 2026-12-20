@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Added
+
+- Four-colour linear DNGs open. A DNG that stores four colour planes already demosaiced (RGBE, CMYG and the like) now opens and renders like any other photo. A DNG with two colour planes says it can't place its colours.
+
 ## [0.3.0-beta.1] - 2026-12-20
 
 The first pre-release (a beta) of 0.3.0, for testing. It adds **DNG input**: Yellowmoon opens `.dng` files as well as ARW files. It has everything of 0.2.10. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.21.0 (0.2.10 had 0.20.0). An ARW photo comes out with the same pixels as in 0.2.10: all 80 pictures of the default golden set, which are made from ARW files, are identical. Settings files, presets and albums have the same format as in 0.2.10; nothing was added to them. An older build can't open the `.dng` photos that an album lists.

@@ -154,8 +154,57 @@ pub enum Beyond {
         /// Method G's filters for this mosaic, made at file open from the file's own matrices.
         bank: Arc<FilterBank>,
     },
-    /// LinearRaw with this many planes (2 or 4): waits for the colour route (`DN-07`).
-    Planes(u8),
+    /// LinearRaw with four planes (a four-colour camera's file after a converter): already
+    /// demosaiced, so no demosaic runs; R1 and the file's opcodes act on the four planes and the
+    /// projection of the file's colour route takes them to the three the chain carries
+    /// ([`planes_image`], `docs/38` section 35).
+    Planes(Arc<LinearPlanes>),
+}
+
+/// What the stages need of a four-plane LinearRaw frame: its levels and the projection to three planes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearPlanes {
+    /// Black level per `(row, column, plane)` of the file's repeat and white level per plane, seen
+    /// from the frame's first pixel.
+    pub levels: ym_raw::dng::levels::PhaseLevels,
+    /// `P`, 3 by 4: the planes the chain carries from the file's four (`v = P u`), the projection of
+    /// [`ym_color::dng_matrix::PipelineRoute`] that a four-colour mosaic's method G folds into its filters.
+    pub projection: [[f64; 4]; 3],
+}
+
+impl LinearPlanes {
+    /// Checks that every phase of every plane has a black level below its white level, both finite.
+    ///
+    /// # Errors
+    ///
+    /// The detail for the person when a range is empty or a level is not a number.
+    pub fn validate(&self) -> Result<(), String> {
+        let l = &self.levels;
+        let planes = usize::from(l.planes);
+        if planes != 4 || l.rows == 0 || l.cols == 0 {
+            return Err("the levels of the planes are missing".to_owned());
+        }
+        for (i, b) in l.black.iter().enumerate() {
+            let w = l.white_of(i % planes);
+            if !(b.is_finite() && w.is_finite() && w > *b) {
+                return Err("white is not above black".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// The black level and `1 / (white - black)` of every phase and plane, `rows * cols * 4` each,
+    /// in the order of [`LinearPlanes::levels`]'s black table.
+    fn tables(&self) -> (Vec<f32>, Vec<f32>) {
+        let l = &self.levels;
+        let black = l.black.clone();
+        let inv = black
+            .iter()
+            .enumerate()
+            .map(|(i, b)| 1.0 / (l.white_of(i % 4) - b))
+            .collect();
+        (black, inv)
+    }
 }
 
 impl FrameData {
@@ -195,7 +244,20 @@ impl FrameData {
                 (Cfa::new([[c(0, 0), c(1, 0)], [c(0, 1), c(1, 1)]]), None)
             }
             Layout::Ycbcr { .. } | Layout::Linear { planes: 3, .. } => (Cfa::RGGB, None),
-            Layout::Linear { planes, .. } => (Cfa::RGGB, Some(Beyond::Planes(*planes))),
+            Layout::Linear {
+                planes: 4, levels, ..
+            } => {
+                let route = file_route(raw)?;
+                let planes = LinearPlanes {
+                    levels: levels.shifted(area.x as u32, area.y as u32),
+                    projection: route.projection,
+                };
+                (Cfa::RGGB, Some(Beyond::Planes(Arc::new(planes))))
+            }
+            // LinearRaw with another count has no colour route: `Media` refuses it before a frame is made.
+            Layout::Linear { .. } => {
+                return Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned()));
+            }
             Layout::Cfa { cfa, levels, .. } => {
                 // The pattern and the levels are anchored at the readout's origin; the frame starts
                 // at the area's corner.
@@ -279,15 +341,22 @@ impl FrameData {
     }
 }
 
+/// The route of the file's colour matrices collapsed to the three planes the chain carries
+/// ([`crate::dng_route::pipeline_route_of`]): for a four-colour mosaic it makes method G's filters, for
+/// a four-plane LinearRaw file its projection.
+fn file_route(raw: &RawImage) -> Result<ym_color::dng_matrix::PipelineRoute, RenderError> {
+    crate::dng_route::pipeline_route_of(&raw.meta)
+        .map_err(|e| RenderError::Image(format!("The colours in this file can't be read: {e}.")))?
+        .ok_or_else(|| {
+            RenderError::Image("This photo's pixels have no colour description.".to_owned())
+        })
+}
+
 /// Method G's filters for `map`, from the file's own colour matrices (`docs/38` section 6.4): the
 /// responses of the file's planes at the reference light, the projection to the three planes the
 /// chain carries, the window of [`DEFAULT_RADIUS`] and the fitted prior. `f64`, one fixed order.
 fn generic_bank(raw: &RawImage, map: &PhaseMap) -> Result<Arc<FilterBank>, RenderError> {
-    let route = crate::dng_route::pipeline_route_of(&raw.meta)
-        .map_err(|e| RenderError::Image(format!("The colours in this file can't be read: {e}.")))?
-        .ok_or_else(|| {
-            RenderError::Image("This photo's mosaic has no colour description.".to_owned())
-        })?;
+    let route = file_route(raw)?;
     let responses = opponent_responses(&route.xyz_to_camera, PRIOR_WHITE);
     FilterBank::synthesize(
         map,
@@ -494,20 +563,112 @@ pub fn generic_demosaic_device(
     Ok(out)
 }
 
+/// The parts of a [`Beyond::Planes`] frame the projection reads.
+fn planes_parts(frame: &FrameData) -> Result<&Arc<LinearPlanes>, RenderError> {
+    match &frame.beyond {
+        Some(Beyond::Planes(p)) => Ok(p),
+        _ => Err(RenderError::Image(
+            "This photo is not a LinearRaw file with four planes.".to_owned(),
+        )),
+    }
+}
+
+/// A four-plane LinearRaw frame as the three planes the chain carries, not yet balanced
+/// (`docs/38` section 35). No demosaic runs: the file's pixels are already full colour.
+///
+/// For every pixel and plane: R1 (`(v - black) / (white - black)` with the black level of the
+/// pixel's phase and the white level of the plane, floored at the negative floor), then the value
+/// opcodes of `list2` and `list3` on the four planes by position (they act on the file's own values,
+/// before any colour maths), then `v = P u` with the projection `P` of the file's colour route, one
+/// fixed order in `f64`, so a flat patch gets exactly what a four-colour mosaic's method G gives it.
+/// The work is per pixel, so the bits do not depend on the number of threads or the host or device
+/// that makes the rest of the picture.
+///
+/// # Errors
+///
+/// [`RenderError::Image`] for a frame that is not a four-plane LinearRaw frame or levels without a
+/// range; [`RenderError::Cancelled`].
+pub fn planes_image(
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    list3: Option<&OpcodeStage>,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
+    let planes = planes_parts(frame)?;
+    planes
+        .validate()
+        .map_err(|e| RenderError::Image(format!("The levels in the file are unusable: {e}.")))?;
+    cancelled(cancel)?;
+    let (w, h) = (frame.width, frame.height);
+    let (black, inv) = planes.tables();
+    let (rows, cols) = (
+        usize::from(planes.levels.rows),
+        usize::from(planes.levels.cols),
+    );
+    let p = planes.projection;
+    let stages: Vec<&OpcodeStage> = [list2, list3]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut out = RgbImage::new(w, h);
+    let n = w * h;
+    // One pass over the rows, three planes at a time (`RgbImage` is planar).
+    let mut rows_out: Vec<(&mut [f32], &mut [f32], &mut [f32])> = {
+        let (r, rest) = out.data.split_at_mut(n);
+        let (g, b) = rest.split_at_mut(n);
+        r.chunks_mut(w.max(1))
+            .zip(g.chunks_mut(w.max(1)))
+            .zip(b.chunks_mut(w.max(1)))
+            .map(|((r, g), b)| (r, g, b))
+            .collect()
+    };
+    on_samples!(frame.data(), d => {
+        rows_out
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(y, (r, g, b))| {
+                let row = &d[y * w * 4..(y + 1) * w * 4];
+                let rp = (y % rows) * cols;
+                for x in 0..w {
+                    let at = (rp + x % cols) * 4;
+                    let mut u = [0.0f32; 4];
+                    for (q, uq) in u.iter_mut().enumerate() {
+                        let mut v = ((normalize::RawSample::to_f32(row[x * 4 + q]) - black[at + q]) * inv[at + q])
+                            .max(normalize::NEGATIVE_FLOOR);
+                        for s in &stages {
+                            let [ox, oy] = s.offset();
+                            v = s.apply_one(v, (y + oy) as u32, (x + ox) as u32, q as u32);
+                        }
+                        *uq = v;
+                    }
+                    let mix = |c: usize| {
+                        (((p[c][0] * f64::from(u[0]) + p[c][1] * f64::from(u[1]))
+                            + p[c][2] * f64::from(u[2]))
+                            + p[c][3] * f64::from(u[3])) as f32
+                    };
+                    r[x] = mix(0);
+                    g[x] = mix(1);
+                    b[x] = mix(2);
+                }
+            });
+    });
+    Ok(out)
+}
+
 /// What a person is told for a photo the raw stages cannot develop yet.
 pub const NOT_YET_SENTENCE: &str =
     "Yellowmoon can't develop this kind of photo yet. Skip it and open the others.";
 
-/// The error for a frame that the 2 by 2 and camera-RGB stages cannot take and no stage here can
-/// either (LinearRaw with four planes), or `Ok` for any other. It does no work.
+/// Says whether a frame is one the stages here can take: every layout the pipeline holds is (the
+/// 2 by 2 mosaic, camera RGB, a mosaic of another repeat and four-plane LinearRaw). It does no work.
 ///
 /// # Errors
 ///
-/// [`RenderError::NotYet`] for a [`Beyond::Planes`] frame.
+/// None today; the signature stays so that a layout added later can say it has no route.
 pub fn require_known_layout(frame: &FrameData) -> Result<(), RenderError> {
     match frame.beyond {
-        None | Some(Beyond::Mosaic { .. }) => Ok(()),
-        Some(Beyond::Planes(_)) => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
+        None | Some(Beyond::Mosaic { .. } | Beyond::Planes(_)) => Ok(()),
     }
 }
 
@@ -525,16 +686,18 @@ pub fn require_two_by_two(frame: &FrameData) -> Result<(), RenderError> {
     }
 }
 
-/// The photo's mosaic demosaiced by method G on the host, as an image the reduced path's tail reads.
-/// A frame that is not such a mosaic is [`RenderError::NotYet`] (LinearRaw of four planes).
+/// The photo's pixels as the image the reduced path's tail reads, on the host: a mosaic of another
+/// repeat demosaiced by method G, or a four-plane LinearRaw frame projected to three planes
+/// ([`planes_image`]), with no opcodes. Any other frame is [`RenderError::NotYet`].
 ///
 /// # Errors
 ///
-/// As [`generic_demosaic`], and [`RenderError::NotYet`].
+/// As [`generic_demosaic`] and [`planes_image`], and [`RenderError::NotYet`].
 pub fn beyond_group(frame: &FrameData) -> Result<RgbImage, RenderError> {
     match &frame.beyond {
         Some(Beyond::Mosaic { .. }) => generic_demosaic(frame, None, &CancelToken::new()),
-        _ => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
+        Some(Beyond::Planes(_)) => planes_image(frame, None, None, &CancelToken::new()),
+        None => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
     }
 }
 
@@ -844,6 +1007,10 @@ pub struct RawPlan {
     pub warp: Option<WarpSource>,
     /// A mandatory opcode of the file is not applied (the lens card's sentence).
     pub opcodes_not_applied: bool,
+    /// The value opcodes of lists 2 and 3 were applied to the file's four planes already
+    /// ([`planes_image`]), before the projection to three: the stages after the gains do not run list 3
+    /// again.
+    pub opcodes_on_planes: bool,
 }
 
 /// The warp of a DNG's opcodes as the plan keeps it (`docs/38` section 8.3).
@@ -1029,7 +1196,7 @@ impl RawPlan {
         };
         // A camera-processed file and a mosaic of another repeat are both developed to a full image
         // first (`reduced_rgb`, `generic_demosaic`) and take the reduced path's stages from there.
-        let single = frame.reduced || matches!(frame.beyond, Some(Beyond::Mosaic { .. }));
+        let single = frame.reduced || frame.beyond.is_some();
         // Levels.
         let mut levels = Levels::uniform(0.0, 1.0);
         let mut rgb_black = [0.0f32; 3];
@@ -1050,8 +1217,9 @@ impl RawPlan {
             let shared = range.iter().copied().fold(0.0, f32::max);
             rgb_black = [raw.black[0], raw.black[1], raw.black[3]];
             rgb_inv_range = 1.0 / shared;
-        } else if frame.beyond.is_some() {
-            // LinearRaw of four planes waits for its colour route; the 2 by 2 levels do not apply.
+        } else if let Some(Beyond::Planes(planes)) = &frame.beyond {
+            // LinearRaw of four planes brings its levels per plane; R1 reads them in `planes_image`.
+            planes.validate().map_err(|e| bad(&e))?;
         } else {
             // The file's levels are indexed by the readout's parity; the frame starts at the area.
             for p in 0..4usize {
@@ -1205,6 +1373,7 @@ impl RawPlan {
             notes,
             warp,
             opcodes_not_applied: source.not_applied,
+            opcodes_on_planes: matches!(frame.beyond, Some(Beyond::Planes(_))),
         })
     }
 
@@ -1950,10 +2119,11 @@ fn finish_single(
     k: usize,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
-    if let Some(stage) = plan
-        .vignette
-        .as_ref()
-        .and_then(VignetteProfile::after_demosaic)
+    if !plan.opcodes_on_planes
+        && let Some(stage) = plan
+            .vignette
+            .as_ref()
+            .and_then(VignetteProfile::after_demosaic)
     {
         stage
             .apply_rgb_binned(&mut img, params.g0, k)

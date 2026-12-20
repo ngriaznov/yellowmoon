@@ -60,11 +60,11 @@ use super::color::{
 };
 use super::geometry::Geometry;
 use super::raw::{
-    CaptureMethod, DEVICE_RANGE, FRONT_RANGE, FrameData, FullChain, GpuRoute, RawParams,
+    Beyond, CaptureMethod, DEVICE_RANGE, FRONT_RANGE, FrameData, FullChain, GpuRoute, RawParams,
     RawParamsKey, RawPlan, SigmaPlane, diffraction_params, generic_demosaic,
     generic_demosaic_device, has_vignetting_profile, mosaic_rgb, noise_model_is_usable,
-    reduced_bayer, reduced_params, reduced_rgb, require_known_layout, require_two_by_two,
-    sigma_plane, usable_noise_model,
+    planes_image, reduced_bayer, reduced_params, reduced_rgb, require_known_layout,
+    require_two_by_two, sigma_plane, usable_noise_model,
 };
 use super::viewport::{MaskStyle, MaskView};
 use super::{FrameZoom, NeuralStatus, RenderError, RenderPath, RenderStats};
@@ -117,6 +117,11 @@ const DENOISE_NOT_ON_DEVICE_NOTE: &str =
 /// ([`RenderOptions::lens`] is `None`): the photo is developed with no lens effect.
 const LENS_UNAVAILABLE_NOTE: &str =
     "The lens data could not be loaded, so this photo has no lens effect.";
+
+/// The value opcodes a full-resolution image made before the gains was made with: the stages of lists 2
+/// and 3 (list 3 only for a four-plane LinearRaw file, whose projection to three planes comes after
+/// both; for a mosaic it is `None`).
+type OpcodeKey = (Option<OpcodeStage>, Option<OpcodeStage>);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -678,7 +683,7 @@ struct GraphState {
     sigma: Option<(Vec<u64>, Arc<SigmaPlane>, Option<Reservation>)>,
     /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains (so a
     /// change of gains or of the group's scale does not demosaic again), with its bytes in the ledger.
-    generic: Option<(Arc<RgbImage>, Option<Reservation>, Option<OpcodeStage>)>,
+    generic: Option<(Arc<RgbImage>, Option<Reservation>, OpcodeKey)>,
     /// The ledger's count of the prepared chain a graph keeps for the analysis reader ([`Job::keeping_chain`]).
     chain_hold: Option<Reservation>,
     groups: Option<ByteLru<(RawParamsKey, usize), Backing>>,
@@ -3105,13 +3110,16 @@ impl<'a> Job<'a> {
         Ok(made)
     }
 
-    /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains: the
-    /// cached image, else the device's (R1 on the host and the kernel per tile), else the CPU
-    /// reference's. A device error falls back to the CPU with a note, as for a tile ([`Job::group_gpu_failed`]).
+    /// A mosaic of another repeat demosaiced by method G at full resolution, or a four-plane LinearRaw
+    /// frame projected to three planes, before the gains: the cached image, else the device's (a
+    /// mosaic: R1 on the host and the kernel per tile), else the CPU reference's. A four-plane frame has
+    /// no kernel: R1, the opcodes and the projection are the host's one pass on both sides, so the
+    /// same bits come out with and without a device (`docs/38` section 35). A device error falls
+    /// back to the CPU with a note, as for a tile ([`Job::group_gpu_failed`]).
     ///
     /// # Errors
     ///
-    /// [`RenderError::NotYet`] for a layout that is not such a mosaic; [`RenderError::Cancelled`];
+    /// [`RenderError::NotYet`] for a layout that is neither; [`RenderError::Cancelled`];
     /// a strict policy's [`RenderError::Gpu`]; [`RenderError::Image`] for levels without a range.
     fn generic_full(
         &mut self,
@@ -3120,19 +3128,27 @@ impl<'a> Job<'a> {
     ) -> Result<Arc<RgbImage>, RenderError> {
         require_known_layout(frame)?;
         // The value opcodes of `OpcodeList2` are part of the image (they act before the demosaic), so
-        // a plan with other opcodes (the Before view, a lens switch) makes it again.
+        // a plan with other opcodes (the Before view, a lens switch) makes it again. Those of a
+        // four-plane file's `OpcodeList3` act on its planes too.
+        let planes = matches!(frame.beyond, Some(Beyond::Planes(_)));
         let list2: Option<OpcodeStage> = plan.vignette.as_ref().and_then(|v| v.opcodes().cloned());
-        if let Some((img, _, key)) = &lock(&self.g.state).generic
-            && *key == list2
+        let list3: Option<OpcodeStage> = plan
+            .vignette
+            .as_ref()
+            .and_then(|v| v.after_demosaic().cloned())
+            .filter(|_| planes);
+        let key: OpcodeKey = (list2, list3);
+        if let Some((img, _, k)) = &lock(&self.g.state).generic
+            && *k == key
         {
             return Ok(Arc::clone(img));
         }
         let t = Instant::now();
         let mut made = None;
-        if let Some(gpu) = self.raw_device(GpuStages::RAW_FRONT)? {
+        if !planes && let Some(gpu) = self.raw_device(GpuStages::RAW_FRONT)? {
             let route = self.device_route(gpu);
             let f = Arc::clone(frame);
-            let l2 = list2.clone();
+            let l2 = key.0.clone();
             match route
                 .run_job(move |ctx, token| generic_demosaic_device(ctx, token, &f, l2.as_ref()))
             {
@@ -3146,12 +3162,13 @@ impl<'a> Job<'a> {
         }
         let img = match made {
             Some(img) => img,
-            None => generic_demosaic(frame, list2.as_ref(), self.cancel)?,
+            None if planes => planes_image(frame, key.0.as_ref(), key.1.as_ref(), self.cancel)?,
+            None => generic_demosaic(frame, key.0.as_ref(), self.cancel)?,
         };
         self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
         let img = Arc::new(img);
         let held = self.g.ledger.try_reserve((img.data.len() * 4) as u64).ok();
-        lock(&self.g.state).generic = Some((Arc::clone(&img), held, list2));
+        lock(&self.g.state).generic = Some((Arc::clone(&img), held, key));
         Ok(img)
     }
 

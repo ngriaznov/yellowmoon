@@ -14,6 +14,7 @@
 //! | `quad` (two entries) | matrix | Quad Bayer, binned (the default) and at full resolution (`--cfa-full`) |
 //! | `mono` | matrix | monochrome |
 //! | `linear3` | matrix | LinearRaw, 3 planes |
+//! | `linear4`, `linear4-f32` (DN-14) | matrix | LinearRaw, 4 planes (green, cyan, magenta, yellow; 16-bit integers) and (red, green, blue, cyan; 32-bit floats) |
 //! | `stagger-2`, `stagger-4`, `stagger-7` | matrix | `CFALayout` 2 (shifted columns), 4 (shifted rows), 7 (both) |
 //! | `opcodes` | matrix | Bayer with opcodes in lists 1, 2 and 3 |
 //! | `float16`, `float32` | matrix | Bayer, 16-bit and 32-bit floating-point samples, uncompressed (DN-13b) |
@@ -29,7 +30,7 @@ use ym_export::{
     ColorSpace, DngInputs, ExportFormat, ExportHooks, ExportRequest, ImageRef, Metadata,
     PixelEncoding, Size, encode_to_vec,
 };
-use ym_raw::testgen::dng::{AreaSpec, DngCodec, DngColour, Opcode};
+use ym_raw::testgen::dng::{AreaSpec, DngCodec, DngColour, DngShape, Opcode};
 use ym_raw::testgen::{DngBuilder, DngCfa};
 
 /// One file of the set.
@@ -42,7 +43,7 @@ pub struct Layout {
 
 /// The files: X-Trans and a four-colour 2 by 2 mosaic (CYGM) from DN-09, then one per route and layout (DN-13a).
 /// Quad Bayer at full resolution needs `--cfa-full`: the manifest's second entry for `quad` passes it (`args`).
-pub const LAYOUTS: [Layout; 17] = [
+pub const LAYOUTS: [Layout; 19] = [
     Layout {
         name: "xtrans",
         build: || cfa_builder(DngCfa::xtrans()).build(),
@@ -74,6 +75,14 @@ pub const LAYOUTS: [Layout; 17] = [
     Layout {
         name: "linear3",
         build: linear3,
+    },
+    Layout {
+        name: "linear4",
+        build: || linear4(&[1, 3, 4, 5], false),
+    },
+    Layout {
+        name: "linear4-f32",
+        build: || linear4(&[0, 1, 2, 3], true),
     },
     Layout {
         name: "stagger-2",
@@ -398,6 +407,42 @@ fn linear3() -> Vec<u8> {
         .white_level(vec![WHITE])
         .samples(samples)
         .build()
+}
+
+/// A LinearRaw file of four planes (DN-14): the scene seen through four colour filters, one black and one white
+/// level per plane. `float` writes 32-bit floats in file units (black 0, white 1), else 16-bit integers.
+fn linear4(plane_colors: &[u8; 4], float: bool) -> Vec<u8> {
+    let blacks = [BLACK, BLACK + 8.0, BLACK + 16.0, BLACK + 24.0];
+    let whites = [WHITE, WHITE - 40.0, WHITE - 80.0, WHITE - 120.0];
+    let (blacks, whites) = if float {
+        ([0.0; 4], [1.0; 4])
+    } else {
+        (blacks, whites)
+    };
+    let mut samples = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let rgb = scene(f64::from(x) + 0.5, f64::from(y) + 0.5);
+            for (p, &code) in plane_colors.iter().enumerate() {
+                let span = whites[p] - blacks[p];
+                let dither = f64::from((x * 7 + y * 13 + p as u32) % 5) - 2.0;
+                let v = blacks[p] + record(code, rgb) * span;
+                samples.push(if float { v } else { (v + dither).round() });
+            }
+        }
+    }
+    let mut b = DngBuilder::linear(WIDTH, HEIGHT, 4)
+        .colour(Some(colour(plane_colors)))
+        .black_level([1, 1], blacks.to_vec())
+        .white_level(whites.to_vec())
+        .samples(samples);
+    b.shape = DngShape::Linear {
+        colors: plane_colors.to_vec(),
+    };
+    if float {
+        b = b.sample_type(32, true);
+    }
+    b.build()
 }
 
 /// Our own export, as the real writer makes it (`ym_export`, the identity profile): the scene as scene-linear AWG4
