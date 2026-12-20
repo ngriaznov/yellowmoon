@@ -202,10 +202,11 @@ jobs:
 
   # M0-07: WGSL kernels against their CPU references on Mesa lavapipe (software Vulkan): correctness
   # only, speed means nothing here. Metal behaviour and timings are checked on a Mac (HUMAN M0-H4).
+  # The ym-gpu suites and the renderer's device suites. The node suites, parity_gpu and the Object steps run in gpu-lavapipe-parity, in parallel.
   gpu-lavapipe:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 150   # about 55 minutes on 2026-10-26 (the lens kernels' suites; 60 cancelled it), 81 minutes with the Blur suites on 2026-11-19, and a slow runner (every step about 40 % longer) was cancelled at 100
+    timeout-minutes: 130   # about 84 minutes on 2026-12-20 on a slow runner (steps: ym-gpu 46, faults 3, spike 0, renderer 35); the job held everything until then: about 55 minutes on 2026-10-26, 81 with the Blur suites on 2026-11-19, 155 or more on 2026-12-20 (cancelled twice at 150), so it was split into this job and gpu-lavapipe-parity
     env:
       YM_REQUIRE_GPU: "1"
       YM_REQUIRE_SAM2: "1"   # the Object tests of the last steps need SAM 2.1's weights, fetched below
@@ -257,6 +258,61 @@ jobs:
       # the runner opens no Metal adapter. YM_REQUIRE_GPU (above) makes a missing adapter a failure.
       - name: Renderer on the GPU against the CPU reference, with device faults injected
         run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions
+      - name: Crash artifact (the core, gzipped, and the test binary that crashed)
+        if: ${{ failure() && inputs.crash_diagnostics }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lavapipe-crash-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cores/keep
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The other half of the lavapipe device tests (split from gpu-lavapipe on 2026-12-20, which no longer fitted its 150 minutes): the node, mask and
+  # policy suites, the app against ym on the GPU, and the Object mask device steps. Same setup as gpu-lavapipe.
+  gpu-lavapipe-parity:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110   # about 71 minutes on 2026-12-20 on a slow runner (steps: node suites 18, parity_gpu 45, Object masks about 8); this job builds its own copy of ym-core and ym-cli, so its first run is slower
+    env:
+      YM_REQUIRE_GPU: "1"
+      YM_REQUIRE_SAM2: "1"   # the Object tests of the last steps need SAM 2.1's weights, fetched below
+      WGPU_BACKEND: vulkan
+      # Release test builds have no debug fallback to the workspace data/ folder (ym-core data_dir.rs).
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/checkout@v4
+      # SAM 2.1 small's weights (about 77 MB, our own release asset, tools/fetch/sam2.sh): the same download as the sam2 job's, without
+      # its fixtures, and cached on its own key (the sam2 job's entry holds the 490 MB of fixtures too).
+      - name: SAM 2.1 weights (cached by their pin)
+        uses: actions/cache@v4
+        with:
+          path: data/models/sam2/sam2.1_hiera_small.f16.safetensors
+          key: sam2-weights-${{ hashFiles('data/models/sam2/SHA256SUMS') }}
+      - run: tools/fetch/sam2.sh
+      - name: Mesa lavapipe (software Vulkan)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+      - name: Show the adapter
+        run: |
+          vulkaninfo --summary || true
+          grep -m1 'model name' /proc/cpuinfo || true
+          if grep -q -m1 -w avx512f /proc/cpuinfo; then echo "CPU avx512f: yes"; else echo "CPU avx512f: no"; fi || true
+      # Only with the dispatch input `crash_diagnostics`; skipped otherwise, and then nothing below differs from a normal run.
+      - name: Crash diagnostics (core dumps, gdb, backtraces)
+        if: ${{ inputs.crash_diagnostics }}
+        run: |
+          sudo apt-get install -y gdb
+          mkdir -p "$RUNNER_TEMP/cores/keep"
+          sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/cores/core.%e.%p"
+          sudo systemctl stop apport.service 2>/dev/null || true
+          {
+            echo "YM_CORE_DIR=$RUNNER_TEMP/cores"
+            echo "DEBUGINFOD_URLS=https://debuginfod.ubuntu.com"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/tools/ci/crash-runner.sh"
+          } >> "$GITHUB_ENV"
+          cat /proc/sys/kernel/core_pattern
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
       # N-20: the device suites of the node work that only skipped on `ci.yml` until now (the macOS `rust` job opens no Metal adapter). Measured on
       # lavapipe in release on 2026-11-03 (a four-core machine): mask_raster 54 s, mask_background 20 s, render_before 13 s, render_nodes 11 s,
       # tile_lights 9 s, mask_view 7 s, node_thumbs 4 s, range_pick 3 s, gpu_policy 1 s, gpu_residency 20 to 34 s (five runs); about 3 minutes with the
@@ -278,7 +334,7 @@ jobs:
         if: ${{ failure() && inputs.crash_diagnostics }}
         uses: actions/upload-artifact@v4
         with:
-          name: lavapipe-crash-${{ github.run_id }}-${{ github.run_attempt }}
+          name: lavapipe-parity-crash-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cores/keep
           if-no-files-found: warn
           retention-days: 14
