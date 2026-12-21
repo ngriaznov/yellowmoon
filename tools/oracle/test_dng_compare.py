@@ -77,6 +77,27 @@ class FloatG1(unittest.TestCase):
         ours[6, 6] = np.nextafter(ours[6, 6], np.float32(np.inf))
         self.assertEqual(self.run_case(ours)["diff"], 1)
 
+    def test_samples_stored_in_the_other_byte_order_are_read_in_it(self):
+        """A darktable 3.x HDR merge (DN-15): the header says one order and the floats are in the other. The exact reader's samples
+        are swapped by the plain test, so ours (the true values) have no difference; LibRaw's reading is listed, not counted."""
+        true = (np.random.default_rng(3).random((H, W)) * 0.9 + 0.05).astype(np.float32)
+        stored = true.view(np.uint32).byteswap().view(np.float32)  # the file's bytes are the true values the other way round
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "float.dng"
+            tifffile.imwrite(path, stored, photometric=tifffile.PHOTOMETRIC.CFA)
+            true.astype("<f4").tofile(Path(tmp) / "float.f32")
+            (Path(tmp) / "float.json").write_text(json.dumps({"width": W, "height": H, "spp": 1, "crop": CROP}))
+            meta = json.loads((Path(tmp) / "float.json").read_text())
+            result = dng_compare.compare_float(Path(tmp), path, meta)
+        self.assertEqual(result["diff"], 0, result["notes"])
+        self.assertTrue(any("other byte order" in n for n in result["notes"]), result["notes"])
+
+    def test_plausible_samples_are_not_swapped(self):
+        """A file whose header order is plausible keeps it: the swap is only for a file that is not."""
+        ours = samples()
+        ours[4, 4] += 1.0  # a real difference must not be hidden by a swap attempt
+        self.assertEqual(self.run_case(ours)["diff"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

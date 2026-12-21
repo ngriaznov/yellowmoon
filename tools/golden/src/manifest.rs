@@ -120,6 +120,12 @@ pub enum SetChoice {
     /// Public DNGs of real cameras (tier `dng-public`, `testdata/dng`, fetched by `tools/fetch/dng-samples.sh`; an entry
     /// whose file is not on disk is skipped).
     DngPublic,
+    /// Openly licensed real DNGs (tier `dng-open`, `testdata/dng-open`, fetched by `tools/fetch/dng-open.sh`; an entry whose
+    /// file is not on disk is skipped).
+    DngOpen,
+    /// Adobe DNG Converter output of CC0 raws (tier `dng-converted`, `testdata/dng-converted`, made by
+    /// `tools/dng-convert/ci-files.sh` in CI; an entry whose file is not on disk is skipped).
+    DngConverted,
     /// The CC0 tier (RawDB and raw.pixls.us files).
     Cc0,
     /// The free-licence tier (Play Raw files, with attribution).
@@ -142,6 +148,8 @@ impl SetChoice {
             Self::SyntheticEval => entry.tier == "synthetic-eval",
             Self::DngLayout => entry.tier == "dng-layout",
             Self::DngPublic => entry.tier == "dng-public",
+            Self::DngOpen => entry.tier == "dng-open",
+            Self::DngConverted => entry.tier == "dng-converted",
             Self::Cc0 => entry.tier == "cc0",
             Self::Tier2 => entry.tier == "free",
             Self::Tier3 => entry.tier == "eval",
@@ -194,6 +202,8 @@ mod tests {
                 entry("e", "free", ""),
                 entry("f", "eval", ""),
                 entry("g", "dng-public", ""),
+                entry("h", "dng-open", ""),
+                entry("i", "dng-converted", ""),
             ],
         };
         let ids = |s: SetChoice| {
@@ -207,10 +217,12 @@ mod tests {
         assert_eq!(ids(SetChoice::SyntheticEval), ["c"]);
         assert_eq!(ids(SetChoice::DngLayout).len(), 0);
         assert_eq!(ids(SetChoice::DngPublic), ["g"]);
+        assert_eq!(ids(SetChoice::DngOpen), ["h"]);
+        assert_eq!(ids(SetChoice::DngConverted), ["i"]);
         assert_eq!(ids(SetChoice::Cc0), ["d"]);
         assert_eq!(ids(SetChoice::Tier2), ["e"]);
         assert_eq!(ids(SetChoice::Tier3), ["f"]);
-        assert_eq!(ids(SetChoice::All).len(), 7);
+        assert_eq!(ids(SetChoice::All).len(), 9);
     }
 
     #[test]

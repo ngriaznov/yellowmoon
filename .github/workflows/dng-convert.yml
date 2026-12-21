@@ -1,6 +1,7 @@
 # Makes DNG test files from public CC0 Sony ARWs with Adobe DNG Converter on a macOS runner, then reports what a
 # converter DNG keeps of the ARW (maker note, levels, matrices present, opcodes). docs/38 s13, research/dng-converter-files-2026-12-16.md.
-# By hand only. Adobe DNG Converter is a TEST-TIME tool: never shipped, never a dependency of a shipped crate (docs/14).
+# By hand only. The fetch and install steps are the scripts that ci.yml's `dng-converted` job runs too (tools/dng-convert/fetch_inputs.py,
+# install-converter.sh). Adobe DNG Converter is a TEST-TIME tool: never shipped, never a dependency of a shipped crate (docs/14).
 # The DNGs are uploaded as an artifact with short retention; nothing is committed. Adobe's command line documentation:
 # https://helpx.adobe.com/content/dam/help/en/photoshop/pdf/dng_commandline.pdf
 name: DNG convert (test files)
@@ -40,52 +41,12 @@ jobs:
       - name: Fetch the CC0 raw files (SHA-256 checked)
         env:
           INPUTS_FILE: ${{ inputs.inputs_file || 'tools/dng-convert/inputs.json' }}
-        run: |
-          mkdir -p arw
-          python3 -I - <<'PY'
-          import json, hashlib, os, subprocess, urllib.parse, sys
-          inputs = json.load(open(os.environ["INPUTS_FILE"]))["inputs"]
-          for i in inputs:
-              # "maker" is Sony when the entry has none (inputs.json); the file keeps its own extension.
-              url = "https://rawdb.dnglab.org/api/download/%s/%s/%s" % (
-                  urllib.parse.quote(i.get("maker", "Sony")), urllib.parse.quote(i["model"]), urllib.parse.quote(i["path"]))
-              dest = "arw/%s%s" % (i["id"], os.path.splitext(i["path"])[1] or ".ARW")
-              subprocess.run(["curl", "-sSL", "--retry", "4", "--retry-delay", "5", "-o", dest, url], check=True)
-              h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
-              ok = h == i["sha256"]
-              print(i["id"], i["model"], i["size"], "sha256", "ok" if ok else "MISMATCH " + h)
-              if not ok:
-                  sys.exit(1)
-          PY
+        run: python3 -I tools/dng-convert/fetch_inputs.py arw "$INPUTS_FILE"
 
       - name: Install Adobe DNG Converter
         env:
           CONVERTER: ${{ inputs.converter || '19_0' }}
-        run: |
-          set -x
-          curl -sSL --retry 4 --retry-delay 10 -o dngconv.dmg "https://download.adobe.com/pub/adobe/dng/mac/DNGConverter_${CONVERTER:-19_0}.dmg"
-          ls -l dngconv.dmg
-          hdiutil attach dngconv.dmg -nobrowse -mountpoint /Volumes/dngconv
-          find /Volumes/dngconv -maxdepth 3 | head -50
-          pkg=$(find /Volumes/dngconv -maxdepth 2 -name "*.pkg" | head -1)
-          if [ -n "$pkg" ]; then
-            sudo installer -pkg "$pkg" -target / -verbose
-          else
-            app=$(find /Volumes/dngconv -maxdepth 2 -name "*.app" | head -1)
-            sudo cp -R "$app" /Applications/
-          fi
-          # What licence text does the package carry? (printed for the record; nothing is kept)
-          pkgutil --expand "$pkg" /tmp/pkgx || true
-          find /tmp/pkgx -maxdepth 4 \( -iname '*licen*' -o -iname '*eula*' -o -iname 'readme*' -o -iname 'Resources' \) | head -20
-          find "/Applications/Adobe DNG Converter.app/Contents" -maxdepth 3 \( -iname '*licen*' -o -iname '*eula*' -o -iname '*.txt' \) | head -20
-          hdiutil detach /Volumes/dngconv || true
-          ls -la /Applications | grep -i dng || true
-          APP="/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter"
-          ls -l "$APP"
-          defaults read "/Applications/Adobe DNG Converter.app/Contents/Info" CFBundleShortVersionString || true
-          # Which option words does this build know? (documented ones plus whatever newer builds added)
-          strings -a "$APP" | grep -E '^-(c|u|l|e|x|d|o|fl|p[0-9]|lossy|side|count|cr[0-9.]+|dng[0-9.]+|jxl|[a-z]+)$' | sort -u | head -80 || true
-          strings -a "$APP" | grep -iE 'jpeg ?xl|jxl|dng ?1\.7|1\.7\.' | sort -u | head -30 || true
+        run: DNG_CONVERTER_DIAGNOSTICS=1 tools/dng-convert/install-converter.sh "${CONVERTER:-19_0}"
 
       - name: Install ExifTool
         run: brew install exiftool && exiftool -ver

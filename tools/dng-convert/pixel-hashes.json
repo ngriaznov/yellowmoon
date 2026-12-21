@@ -1,0 +1,30 @@
+{
+ "about": "SHA-256 over the stored image bytes (strips or tiles, in tag order) of the main raw IFD of each Adobe DNG Converter output that CI makes (tools/dng-convert/pixel_hash.py; docs/38 section 36). Converter output differs from run to run in about 120 bytes of metadata, never in the image data, so the whole file cannot be pinned and this can. The hashes are fingerprints of image data, not colour numbers. Key: <option set>/<input id>. The layout files are the same in two runs (workflow run of 2026-12-21, twice); the four-colour files were made by one run (50604617902). Remake this table with `pixel_hash.py write` only when the converter version or an input changes, and say why in the commit.",
+ "converter": "19_0",
+ "files": {
+  "default/d1x": "4d31038966323ccba0ba50261eb585786073b73808b5715432474e4801c08ddb",
+  "default/d1xlossy": "553f36bdda2c78536968e665a5e5e998c4be56677622b49b119247aba6b5eff5",
+  "default/e5700": "edd840982f8e67aa91c65ffa9b645198f7c5a635c97d3cc4e4276bc8e161b8e5",
+  "default/f550": "63a4483a06481385d66343c1d7bb62a3f6098a3013f5dde0a197006c6e10669b",
+  "default/f828": "6775595c0de01ca41aad0cdf9b56c25afd4ad46eefc543b55b0482514d2fe4c9",
+  "default/g1": "0ebfb09dfc8eb0ad7a7b4d5021d89adfec625fbe7261de1cca3d005f050f296a",
+  "default/pro70": "67e13659c8fdbb17775b2a50d98b01618ba42437df85fd9774e08a189d69e907",
+  "default/s2pro": "524d0fa7356ef7d7e7339cde30d74baa38182f72abf5c0d29cde5527f1721010",
+  "default/s3pro": "5598099d249379456b8168adf68939ccc4713d9bc579a6370be2849b6779d228",
+  "default/s5pro": "6fff38d552203a6bbefe176cac622072dcfcf9735099e56ddd993564e32a7279",
+  "default/x20": "1cbdfe104d213fd7fecd77a7d2c42f759c37d1e7c8221bfe906cfa37b7947298",
+  "default/xpro1": "dd76a0d4d1849bfe89e1c7db7d9ed058a76d634ddf2bae44522472b3b32ee0b7",
+  "linear/d1x": "80b02a8cddff245dec5c63c1264de3b623e2092ea98a785429950e3cd0c7e3c9",
+  "linear/d1xlossy": "c20651b733984731a1f3a8a4e337170fd6ea58b11d559bbf75986fa7ecbb2671",
+  "linear/e5700": "2b3af3a1b1b9c5c307615f1198040cbd7ea98e4cbcb4c330e7e393b30e6eb66c",
+  "linear/f550": "e44708fe6bc0dcf13720c396306d2aed097496d0690502fb7a314b3b57454901",
+  "linear/f828": "eb827a6b6ec86f76f10f8b4f33b3cb1c41e2c4ada84586593b836f0758bed21a",
+  "linear/g1": "3e906bf0f27efe3b770d2fd5834fcb6491dd25deb53e8bd02ae495ad17dd145c",
+  "linear/pro70": "8aba7c4b7ce9127e5c12faa593531ded130056ebc066e65087fd3044f2fe73ac",
+  "linear/s2pro": "22580b02e4dc7a8fa4e1eecb8f1b590a962a50478f114dfb6a01a7b8025b6351",
+  "linear/s3pro": "d84058a551802c2b015278af1006370f7efc7de2d84f83c5dd1b2f5d1f493895",
+  "linear/s5pro": "d789d3fd3526a611ef493a2013adc512742cf096f21b1aadea0b8a5aa8217ffe",
+  "linear/x20": "1e41131814d7a18eb673308844d2fc00357a23f37590ec0beb06c213b2e4ba30",
+  "linear/xpro1": "a767af9f38494ee2532e3096caa2db3b916dac3052888c5c02754580c2246670"
+ }
+}

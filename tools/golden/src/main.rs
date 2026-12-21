@@ -47,7 +47,7 @@ enum Command {
 /// What every runner command shares.
 #[derive(Debug, clap::Args)]
 struct Common {
-    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, dng-layout, dng-public, cc0, tier2, tier3 or all.
+    /// Which entries: synthetic (the default set), synthetic-full, synthetic-eval, dng-layout, dng-public, dng-open, dng-converted, cc0, tier2, tier3 or all.
     #[arg(long, value_enum, default_value = "synthetic")]
     set: SetChoice,
     /// Only entries whose id contains this text (repeatable; all of them must match).

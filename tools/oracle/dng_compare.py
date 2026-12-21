@@ -160,6 +160,15 @@ def compare_float(out_dir, path, meta):
     ref, reader = exact_reference(path, w, h, spp)
     if ref.shape != ours.shape:
         raise NotCompared(f"{reader}: shape {ref.shape} against ours {ours.shape}")
+    # A float file whose samples are not plausible in the byte order of its header but are in the other (a darktable 3.x HDR merge
+    # writes its floats the other way round, DN-15): the exact reader's samples are swapped the same way, by the same plain test
+    # (no non-finite value and nothing beyond 1e10 in the other order, while the header's order has one), and LibRaw, which reads the
+    # header's order, is then listed and not counted.
+    swapped = False
+    if not np.isfinite(ref).all() or float(np.abs(np.nan_to_num(ref, nan=0.0, posinf=0.0, neginf=0.0)).max()) > 1e10:
+        other = ref.byteswap()
+        if np.isfinite(other).all() and float(np.abs(other).max()) <= 1e10:
+            ref, reader, swapped = other, reader + ", samples in the other byte order", True
     cx, cy, cw, ch = meta["crop"]
     result = {"compared": 0, "diff": 0, "margin": 0, "geometry": 0, "notes": []}
     notes = result["notes"]
@@ -187,7 +196,9 @@ def compare_float(out_dir, path, meta):
                 d = np.abs(ours[:, :, 0].astype(np.float64) - theirs.astype(np.float64))
                 worst = float(d[cy:cy + ch, cx:cx + cw].max())
                 result["compared"] += d[cy:cy + ch, cx:cx + cw].size
-                if worst > 1.0:
+                if worst > 1.0 and swapped:
+                    notes.append(f"LibRaw reads the header's byte order and is {worst:.3f} file units from ours here; not counted (see above)")
+                elif worst > 1.0:
                     result["diff"] += 1
                     notes.append(f"LibRaw: a sample is {worst:.3f} file units from ours (bound 1.0)")
                 else:
@@ -256,6 +267,10 @@ def compare(out_dir, path):
     if spp == 1:
         # The stored samples, the whole image, after the LinearizationTable.
         check("samples", ours[:, :, 0], raw.raw_image)
+    elif mosaic:
+        # A mosaic with two samples per pixel (Fujifilm Super CCD SR and EXR): the reader opens it from the first sample, the main
+        # photodiode (DN-15), and LibRaw's raw_image is one sample per pixel.
+        check("samples (the first of each pixel's samples)", ours[:, :, 0], raw.raw_image)
     else:
         try:
             theirs = raw.postprocess(
@@ -264,8 +279,13 @@ def compare(out_dir, path):
                 output_color=rawpy.ColorSpace.raw, highlight_mode=rawpy.HighlightMode.Clip,
             )
             notes.append(f"LinearRaw through LibRaw postprocess: {theirs.shape}")
-            # Postprocess output covers the visible area (LibRaw's margins), not the whole image.
-            check("samples (visible area)", ours[sizes.top_margin:sizes.top_margin + theirs.shape[0], sizes.left_margin:sizes.left_margin + theirs.shape[1], :3], theirs)
+            # Postprocess output covers the visible area (LibRaw's margins), not the whole image. It has as many channels as the
+            # file has planes (three or four), and LibRaw subtracts the black level of each channel (clipped at 0; `user_black=0`
+            # does not stop it, DN-15), so ours get the same subtraction: a file with black level 0 is compared as it is.
+            channels = theirs.shape[2]
+            lib_black = np.array(list(raw.black_level_per_channel)[:channels], dtype=np.int64)
+            visible = ours[sizes.top_margin:sizes.top_margin + theirs.shape[0], sizes.left_margin:sizes.left_margin + theirs.shape[1], :channels]
+            check("samples (visible area)", np.clip(visible.astype(np.int64) - lib_black, 0, 65535), theirs)
         except Exception as exc:  # noqa: BLE001
             notes.append(f"LinearRaw not comparable: {type(exc).__name__}: {exc}")
     # The crop rectangle, in the coordinates of the stored image.
@@ -286,8 +306,19 @@ def compare(out_dir, path):
         if rows == 2 and cols == 2:
             yy, xx = np.mgrid[0:h, 0:w]
             mine = np.array(plane_of)[(yy % 2) * 2 + (xx % 2)]
-            theirs = np.where(raw.raw_colors == 3, 1, raw.raw_colors)
-            check("cfa colours", mine, theirs)
+            planes = int(layout.split("planes: ")[1].split(",")[0])
+            if planes == 4:
+                # Four colours (RGBE, CYGM, CMYG): LibRaw numbers them its own way, so the check is that both split the pixels
+                # into the same four groups (one of our planes is one of LibRaw's colours and the other way round).
+                pairs = set(zip(mine.ravel().tolist(), raw.raw_colors.ravel().tolist()))
+                same = len(pairs) == len(set(mine.ravel().tolist())) == len(set(raw.raw_colors.ravel().tolist()))
+                result["compared"] += mine.size
+                if not same:
+                    result["diff"] += 1
+                    notes.append("cfa groups (four colours): our planes and LibRaw's colours do not split the pixels the same way")
+            else:
+                theirs = np.where(raw.raw_colors == 3, 1, raw.raw_colors)
+                check("cfa colours", mine, theirs)
             # Black levels: ours per raster position, LibRaw's per colour channel.
             lib_black = list(raw.black_level_per_channel)
             colours = raw.raw_colors
