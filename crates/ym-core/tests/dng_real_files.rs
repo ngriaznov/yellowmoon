@@ -883,7 +883,8 @@ fn cpu_renders_the_converter_files() {
 /// (`docs/38` section 36.7, DN-15c: F550EXR, 723 values over 2e-3 on its stored grid, no border fault). Method A is checked
 /// on its own (`gpu_bm_dct`, `gpu_bm_dct_borders`, with their documented bounds), and the whole pipeline at the default
 /// settings is gated by `golden device-check` (`GpuGate::CALIBRATED`) in the `golden-gpu` CI job on these same files. The
-/// share at the default settings is logged here (`[DN-15] ... defaults`), not asserted.
+/// default-settings comparison is `golden device-check`'s; the shares measured at the defaults on 2026-12-21 are in
+/// `docs/38` section 36.7.
 const DEVICE_SHARE_BOUND: f64 = 2e-5;
 /// The step of [`DEVICE_SHARE_BOUND`]: the largest difference of the other DNG device tests, which render generated scenes.
 const DEVICE_STEP: f32 = 2e-3;
@@ -897,22 +898,6 @@ fn check_device(src: Src) {
     for (row, path) in rows {
         if mean_range_of(&row).is_none() {
             continue;
-        }
-        // Default settings: logged only (see `DEVICE_SHARE_BOUND`).
-        {
-            let (h, d) = (render(&path, None), render(&path, Some(&gpu)));
-            let over = h
-                .rgb
-                .iter()
-                .zip(&d.rgb)
-                .filter(|(a, b)| (**a - **b).abs() > DEVICE_STEP)
-                .count();
-            let _ = writeln!(
-                std::io::stderr(),
-                "[DN-15] {}: defaults, {over} values over {DEVICE_STEP:e}, share {:.2e}",
-                row.path,
-                over as f64 / h.rgb.len() as f64
-            );
         }
         let host = render_with(&path, None, None, true);
         let device = render_with(&path, Some(&gpu), None, true);
