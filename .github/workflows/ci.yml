@@ -12,6 +12,8 @@
 # YM_REQUIRE_PARITY_BIN and YM_REQUIRE_FORCE_DEMOSAIC (parity), YM_REQUIRE_SAM2 (sam2, gpu-lavapipe, parity: SAM 2.1's weights are
 # fetched there and every Object test runs in one of them), YM_REQUIRE_DEPTH (depth: Depth Anything's weights and oracle fixtures), YM_REQUIRE_MEDIAPIPE (mediapipe: BlazeFace's weights and photos, once the release exists), YM_REQUIRE_EOMT (eomt: the scene segmenter's weights, release models-eomt-small-1), YM_REQUIRE_INPAINT (inpaint: Big-LaMa's weights and oracle fixtures, release models-big-lama-1) and YM_REQUIRE_SELFIE (eomt: the skin network of the scene test, once models-mediapipe-faces-1 is published), and YM_REQUIRE_VISION (the macOS `rust` job's two Vision steps: the runner is
 # a Mac that runs Vision's requests, so "not supported" there is a failure). The rest of the macOS `rust` job sets none of them.
+# The real DNG files of DN-15 (docs/38 section 36) use two folder variables instead: YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR are set by the
+# composite action .github/actions/dng-files (jobs dng-real, oracle, golden, gpu-lavapipe-parity); with one set, a missing file fails a test.
 name: CI
 
 on:
@@ -189,7 +191,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: shellcheck
-        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/eval/ab/ab.sh
+        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/eval/ab/ab.sh tools/dng-convert/*.sh
       - name: fetch tool tests
         run: python3 -I -m unittest discover -s tools/fetch -p 'test_*.py' -v
       - name: oracle, looks, golden, dev and blind A/B tool tests (stdlib only)
@@ -197,8 +199,59 @@ jobs:
           python3 -I -m unittest discover -s tools/oracle -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/looks -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/golden -p 'test_*.py' -v
+          python3 -I -m unittest discover -s tools/dng-convert -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/dev -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/eval/ab -p 'test_*.py' -v
+
+  # DN-15 (docs/38 section 36): the files Adobe DNG Converter makes from the CC0 RawDB raws of tools/dng-convert/inputs-layouts.json and
+  # inputs-four-colour.json, with `-c` (default) and `-l` (linear). They are never published or committed (they carry Adobe's camera matrices,
+  # AGENTS.md, docs/14): this job makes them on a Mac, checks the pixel hash of every file against tools/dng-convert/pixel-hashes.json (the
+  # converter's output differs between runs only in about 120 bytes of metadata, never in the image data, so the file's own hash cannot be
+  # pinned) and keeps them in an Actions cache that the Linux jobs below restore (enableCrossOsArchive). The key is the hash of the inputs
+  # files, of the two scripts that fix the option sets, and the converter version. A miss converts (about 10 minutes), a hit only verifies.
+  # A cache entry that GitHub evicted (seven days unused) is made again by the next run; a job that needs the files fails when the entry is not
+  # there, it never converts itself.
+  dng-converted:
+    # (No `if` on the nightly schedule: the `oracle` and `golden` jobs run then too and need these files.)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CONVERTER: "19_0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Converter files (cached; made by Adobe DNG Converter on a miss)
+        id: files
+        uses: actions/cache@v4
+        with:
+          path: testdata/dng-converted
+          key: dng-converted-${{ env.CONVERTER }}-${{ hashFiles('tools/dng-convert/inputs-layouts.json', 'tools/dng-convert/inputs-four-colour.json', 'tools/dng-convert/ci-files.sh', 'tools/dng-convert/convert.sh') }}
+          enableCrossOsArchive: true
+      - name: Make them (fetch the CC0 raws, install Adobe DNG Converter, convert, check the pixel hashes)
+        if: steps.files.outputs.cache-hit != 'true'
+        run: tools/dng-convert/ci-files.sh testdata/dng-converted "$CONVERTER"
+      - name: Pixel hashes against the committed table
+        run: python3 -I tools/dng-convert/pixel_hash.py verify tools/dng-convert/pixel-hashes.json testdata/dng-converted "$CONVERTER"
+
+  # DN-15: the real files (the openly licensed ones fetched with their SHA-256, the converter ones restored from the cache above) open as the table
+  # of crates/ym-core/tests/dng_real_files.rs says and render on the CPU with finite values and a mean level in a stated range; the converter's
+  # mosaics agree with the converter's own linear renderings. The device half runs in gpu-lavapipe-parity, G1 against LibRaw in oracle, the
+  # golden pictures in golden. YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR (set by the action) turn a missing file from a skip into a failure.
+  dng-real:
+    if: github.event_name != 'schedule'
+    needs: dng-converted
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Release test builds have no debug fallback to the workspace data/ folder (ym-core data_dir.rs).
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dng-files
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Open, render on the CPU, and the mosaic against the linear rendering (the device legs run in gpu-lavapipe-parity)
+        run: cargo test -p ym-core --release --test dng_real_files -- --skip device_ --test-threads=2 --nocapture
 
   # M0-07: WGSL kernels against their CPU references on Mesa lavapipe (software Vulkan): correctness
   # only, speed means nothing here. Metal behaviour and timings are checked on a Mac (HUMAN M0-H4).
@@ -271,8 +324,9 @@ jobs:
   # policy suites, the app against ym on the GPU, and the Object mask device steps. Same setup as gpu-lavapipe.
   gpu-lavapipe-parity:
     if: github.event_name != 'schedule'
+    needs: dng-converted
     runs-on: ubuntu-latest
-    timeout-minutes: 110   # about 71 minutes on 2026-12-20 on a slow runner (steps: node suites 18, parity_gpu 45, Object masks about 8); this job builds its own copy of ym-core and ym-cli, so its first run is slower
+    timeout-minutes: 140   # about 71 minutes on 2026-12-20 on a slow runner (steps: node suites 18, parity_gpu 45, Object masks about 8), 110 minutes allowed; DN-15 adds the real DNG files on the device (dng_real_files, device_ tests), 30 more minutes; this job builds its own copy of ym-core and ym-cli, so its first run is slower
     env:
       YM_REQUIRE_GPU: "1"
       YM_REQUIRE_SAM2: "1"   # the Object tests of the last steps need SAM 2.1's weights, fetched below
@@ -281,6 +335,7 @@ jobs:
       YELLOWMOON_DATA: ${{ github.workspace }}/data
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/dng-files   # DN-15: the real DNG files for the device legs of dng_real_files
       # SAM 2.1 small's weights (about 77 MB, our own release asset, tools/fetch/sam2.sh): the same download as the sam2 job's, without
       # its fixtures, and cached on its own key (the sam2 job's entry holds the 490 MB of fixtures too).
       - name: SAM 2.1 weights (cached by their pin)
@@ -324,6 +379,11 @@ jobs:
         env:
           YELLOWMOON_GPU: "on"
         run: cargo test -p ym-cli --release --test parity_gpu
+      # DN-15 (docs/38 section 36.7): every real DNG file of both kinds on the device with no fallback, and fewer than 2e-5 of the display-linear
+      # values more than 2e-3 from the CPU picture (a share, measured on ARWs too; the real-photo gate is golden device-check in golden-gpu).
+      # The files come from the dng-files action (YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR set).
+      - name: The real DNG files on the device against the CPU
+        run: cargo test -p ym-core --release --test dng_real_files -- device_ --test-threads=1 --nocapture
       # N-18, the Object tests that need a device (the CPU ones run in the macOS `sam2` job; parity_gpu's Object test ran in the step
       # above). SAM's encoder takes seconds in release and minutes in the dev profile, so `--release` is not optional here.
       - name: Object masks on the device against the CPU, and the app against ym on the device
@@ -344,10 +404,12 @@ jobs:
   # CC0 corpus is fetchable (tools/fetch/samples.sh) this runs on the synthetic corpus every variant
   # writes through the test-only encoders; the real corpus joins automatically once it exists.
   oracle:
+    needs: dng-converted
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/dng-files   # DN-15: the real DNG files; sets YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -362,6 +424,14 @@ jobs:
           key: testdata-${{ hashFiles('tools/fetch/manifest.json') }}
       - run: tools/fetch/samples.sh --allow-empty
       - run: ORACLE_OUT="$RUNNER_TEMP/oracle" tools/oracle/ci.sh
+      # DN-15, G1 on the real DNG files: our decode against LibRaw (rawpy) on every file of both kinds, 0 differences inside the crop; floats
+      # against tifffile with imagecodecs (the exact reader). tools/oracle/dng_real_g1.py states the outcome of every file; a missing file fails.
+      - name: G1 against LibRaw on the real DNG files (open and converter)
+        run: |
+          pip install tifffile imagecodecs
+          cargo build -p ym-raw --release --example dng_dump
+          python3 -I tools/oracle/dng_real_g1.py --dump-bin target/release/examples/dng_dump | tee "$RUNNER_TEMP/g1-real.txt"
+          mkdir -p "$RUNNER_TEMP/oracle" && cp "$RUNNER_TEMP/g1-real.txt" "$RUNNER_TEMP/oracle/"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -471,6 +541,7 @@ jobs:
   #  - `golden truth` (end-to-end colour against the ground truth of the synthetic scenes) is a report with no threshold.
   #  - The auto-exposure gate (G3, `tools/eval/autoexp.py --gate`) runs on the same `ym` and the same synthetic set; see the step.
   golden:
+    needs: dng-converted
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -478,6 +549,7 @@ jobs:
       YELLOWMOON_DATA: ${{ github.workspace }}/data
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/dng-files   # DN-15: the real DNG files (sets dng-open and dng-converted below)
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -500,6 +572,10 @@ jobs:
         run: target/release/golden check --ym target/release/ym --require-all --write-missing-refs --report golden-report.json
       - name: Golden check, the synthetic DNG mosaics (X-Trans and CYGM, method G; DN-09)
         run: target/release/golden check --set dng-layout --ym target/release/ym --require-all --write-missing-refs --report golden-dng-layout-report.json
+      - name: Golden check, the openly licensed real DNGs (DN-15; testdata/dng-open)
+        run: target/release/golden check --set dng-open --ym target/release/ym --require-all --write-missing-refs --report golden-dng-open-report.json
+      - name: Golden check, the converter files (DN-15; testdata/dng-converted, made by the dng-converted job)
+        run: target/release/golden check --set dng-converted --ym target/release/ym --require-all --write-missing-refs --report golden-dng-converted-report.json
       - name: End-to-end colour against the ground truth (a report, no gate)
         if: ${{ !cancelled() }}   # also after a failed check: the numbers help to see what moved
         shell: bash
@@ -543,7 +619,7 @@ jobs:
   # camera-processed, the highest ISO); the nightly run takes all 61. One public Sony A1 photo (Play Raw 60282,
   # CC BY-SA, pinned in tools/fetch/white-scale-photos.json, downloaded and cached here) goes through the same comparison at a long edge of 1500 px.
   golden-gpu:
-    needs: golden
+    needs: [golden, dng-converted]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -609,6 +685,17 @@ jobs:
           target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-report.json \
             testdata/ci-photo/60282_DSC00636.ARW | tee device-check.txt
           { echo '### golden device-check, 60282_DSC00636.ARW (lavapipe)'; echo '```text'; tail -n 4 device-check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The real DNG files (DN-15b, cached or fetched)
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/dng-files
+      - name: The real DNG files, the device against the CPU (golden metric, docs/38 section 36)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mapfile -t files < <(find "$YM_DNG_OPEN_DIR" -name '*.dng' | sort; find "$YM_DNG_CONVERTED_DIR/default" -name '*.dng' | sort)
+          target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-dng-report.json \
+            "${files[@]}" | tee device-check-dng.txt
+          { echo '### golden device-check, the real DNG files (lavapipe)'; echo '```text'; tail -n 4 device-check-dng.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -618,6 +705,8 @@ jobs:
             golden-gpu.txt
             device-check-report.json
             device-check.txt
+            device-check-dng-report.json
+            device-check-dng.txt
           if-no-files-found: ignore
 
   # M3-12: every exported DNG passes Adobe's dng_validate, and its render is within a median ΔE00 of 1.5 of our unsharpened JPEG (docs/09

@@ -1,0 +1,47 @@
+# The real DNG files of DN-15 (docs/38 section 36) for a Linux job: the openly licensed files fetched by tools/fetch/dng-open.sh (cached by
+# their table) and the converter files made by the `dng-converted` job of ci.yml (restored from its Actions cache, never rebuilt here:
+# a miss fails). Both are checked (SHA-256, and the pixel hash of the converter files) and the folders are put in YM_DNG_OPEN_DIR and
+# YM_DNG_CONVERTED_DIR, which the tests read: with them set, a missing file fails a test instead of skipping it.
+# The caller runs actions/checkout first, and `needs: dng-converted` when it asks for the converter files.
+name: DNG test files
+description: Fetch the openly licensed DNG files and restore the converter files, and set YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR
+inputs:
+  open:
+    description: "Fetch the openly licensed files (true or false)"
+    default: "true"
+  converted:
+    description: "Restore the converter files (true or false)"
+    default: "true"
+  converter:
+    description: "Adobe DNG Converter version the cache key names (the dng-converted job's)"
+    default: "19_0"
+runs:
+  using: composite
+  steps:
+    - name: The openly licensed DNG files (cached by their table)
+      if: inputs.open == 'true'
+      uses: actions/cache@v4
+      with:
+        path: testdata/dng-open
+        key: dng-open-${{ hashFiles('tools/fetch/dng-open.json') }}
+    - name: Fetch and verify them (SHA-256)
+      if: inputs.open == 'true'
+      shell: bash
+      run: |
+        tools/fetch/dng-open.sh
+        tools/fetch/dng-open.sh --list
+        echo "YM_DNG_OPEN_DIR=$GITHUB_WORKSPACE/testdata/dng-open" >> "$GITHUB_ENV"
+    - name: The converter files (the dng-converted job's cache; a miss is a failure)
+      if: inputs.converted == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: testdata/dng-converted
+        key: dng-converted-${{ inputs.converter }}-${{ hashFiles('tools/dng-convert/inputs-layouts.json', 'tools/dng-convert/inputs-four-colour.json', 'tools/dng-convert/ci-files.sh', 'tools/dng-convert/convert.sh') }}
+        enableCrossOsArchive: true
+        fail-on-cache-miss: true
+    - name: Pixel hashes of the converter files
+      if: inputs.converted == 'true'
+      shell: bash
+      run: |
+        python3 -I tools/dng-convert/pixel_hash.py verify tools/dng-convert/pixel-hashes.json testdata/dng-converted "${{ inputs.converter }}"
+        echo "YM_DNG_CONVERTED_DIR=$GITHUB_WORKSPACE/testdata/dng-converted" >> "$GITHUB_ENV"

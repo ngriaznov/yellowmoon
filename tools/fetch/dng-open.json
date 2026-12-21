@@ -1,0 +1,139 @@
+{
+ "about": "Openly licensed real DNG files for the edge cases of the DNG input (docs/38 sections 13 and 36, DN-15): CC0 1.0, CC BY (any version) and CC BY-SA (any version), Tier 2 of docs/test-photo-sources.md. Each entry records the licence as its source states it (license_statement), the author and the page, and what the file covers. CC BY and CC BY-SA files need attribution and are test data only: they never ship in the app. Never committed (testdata/ is git-ignored). tools/fetch/dng-open.sh reads this table; the table, not the network, says what a file must be.",
+ "script": "tools/fetch/dng-open.sh",
+ "dest": "dng-open",
+ "budget_mb": 400,
+ "files": [
+  {
+   "id": "gopro-hero6-gpr",
+   "maker": "GoPro",
+   "model": "HERO6 Black",
+   "name": "HERO6 Black_16bit_4x3.GPR",
+   "original_name": "HERO6 Black_16bit_4x3.GPR",
+   "url": "https://rawdb.dnglab.org/api/download/GoPro/HERO6%20Black/raw_modes/HERO6%20Black_16bit_4x3.GPR",
+   "size": 3622730,
+   "sha256": "17a24d42735464525773048172c888ea24d13ba4b907e64580b63c3bab987ae5",
+   "license": "CC0-1.0",
+   "license_statement": "CC0 1.0 (the `license` field of the RawDB set and of the file)",
+   "author": "RawDB contributor (no name recorded; uploaded_by is empty)",
+   "page": "https://rawdb.dnglab.org/api/sets/GoPro/HERO6%20Black",
+   "covers": "A GoPro .GPR whose one tile (4000 by 3000) uses Compression 9 (VC-5), a code the DNG specification does not define: refused with its sentence. Also Orientation 2 and a unit DefaultScale written as 4000/4000 and 3000/3000.",
+   "tags": [
+    "refusal"
+   ]
+  },
+  {
+   "id": "insta360-one-x2",
+   "maker": "Insta360",
+   "model": "ONE X2",
+   "name": "IMG_20230306_130259_00_105.dng",
+   "original_name": "IMG_20230306_130259_00_105.dng",
+   "url": "https://zenodo.org/api/records/15470689/files/IMG_20230306_130259_00_105.dng/content",
+   "size": 37078510,
+   "sha256": "ce0b3badf1b2f7e46d8221c26a16dba325fd433edfa8920623136411b22fc5e8",
+   "license": "CC-BY-4.0",
+   "license_statement": "cc-by-4.0 (metadata.license.id of the Zenodo record 15470689)",
+   "author": "Zweigel, Robin Benjamin",
+   "page": "https://zenodo.org/records/15470689",
+   "covers": "Maker 'Arashi Vision' with SampleFormat written out, a portrait 3040 by 6080 frame in one strip, GRBG, no DefaultScale, ActiveArea or crop, a large opcode list 2, DNG 1.3.",
+   "tags": [
+    "bayer"
+   ]
+  },
+  {
+   "id": "olympus-em5ii",
+   "maker": "Olympus",
+   "model": "E-M5 Mark II",
+   "name": "2018-11-23_B230142.dng",
+   "original_name": "2018-11-23_B230142.dng",
+   "url": "https://zenodo.org/api/records/6263467/files/2018-11-23_B230142.dng/content",
+   "size": 31943550,
+   "sha256": "7d1247c7e4f680e42df4851fab5463573bc5897bb7fb4f94ce5078c174ea4bcd",
+   "license": "CC-BY-4.0",
+   "license_statement": "cc-by-4.0 (metadata.license.id of the Zenodo record 6263467)",
+   "author": "Dikow, Torsten",
+   "page": "https://zenodo.org/records/6263467",
+   "covers": "DNG 1.1 conventions: no CFAPlaneColor, no BlackLevelRepeatDim, no WhiteLevel (the default of 65535), one row per strip (3,456 strips), uncompressed.",
+   "tags": [
+    "bayer",
+    "dng-1.1"
+   ]
+  },
+  {
+   "id": "fuji-xpro2-hdr",
+   "maker": "Fujifilm",
+   "model": "X-Pro2",
+   "name": "danyelle-north-vancouver-20200815-9376-hdr.dng",
+   "original_name": "danyelle-north-vancouver-20200815-9376-hdr.dng",
+   "url": "https://discuss.pixls.us/uploads/short-url/h0Kfw40xlvTd272EvOHpNoe8woM.dng",
+   "size": 97286518,
+   "sha256": "9631546c6598a6038530f3d392bee9795e1e5c648e661b2078720d76f05d3d07",
+   "license": "CC-BY-SA",
+   "license_statement": "This file is licensed Creative Commons, By-Attribution, Share-Alike . (post 1 of the topic, read 2026-12-21)",
+   "author": "foto (discuss.pixls.us)",
+   "page": "https://discuss.pixls.us/t/19964",
+   "covers": "The only real X-Trans DNG: a 6 by 6 repeat, 32-bit floating-point samples, uncompressed, written by darktable 3.2.1 from an HDR merge; the integer WhiteLevel holds the bit pattern of a float.",
+   "tags": [
+    "x-trans",
+    "float"
+   ]
+  },
+  {
+   "id": "sony-rx10m4",
+   "maker": "Sony",
+   "model": "DSC-RX10M4",
+   "name": "ASG09672.dng",
+   "original_name": "ASG09672.dng",
+   "url": "https://discuss.pixls.us/uploads/short-url/t1mOI56WUD0kHfBR3AkL7SUU1q9.dng",
+   "size": 22567650,
+   "sha256": "84c3951c1b5e031d3e73036b8a22d4705fe3322784d6c7fdd6b24c66b8d43b6a",
+   "license": "CC-BY-SA",
+   "license_statement": "This file is licensed Creative Commons, By-Attribution, Share-Alike . (post 1 of the topic, read 2026-12-21)",
+   "author": "Ashok_Sengupta (discuss.pixls.us)",
+   "page": "https://discuss.pixls.us/t/47453",
+   "covers": "A real Adobe DNG Converter file of a Sony body: Make SONY, lossless JPEG in 256 by 256 tiles, opcode list 3, DNGPrivateData with the MakN and SR2 blocks (the Sony route).",
+   "tags": [
+    "sony",
+    "converter"
+   ]
+  },
+  {
+   "id": "sony-a700",
+   "maker": "Sony",
+   "model": "DSLR-A700",
+   "name": "DSC02357.dng",
+   "original_name": "DSC02357.dng",
+   "url": "https://discuss.pixls.us/uploads/short-url/2LdGJQlzCjZhpAXi2jaG0mMq4X3.dng",
+   "size": 10332482,
+   "sha256": "6e642be4906789b7914685d9bda43be846ac3354d18736195d3b07505805ce14",
+   "license": "CC-BY-SA",
+   "license_statement": "This file is licensed Creative Commons, By-Attribution, Share-Alike . (post 1 of the topic, read 2026-12-21)",
+   "author": "mino (discuss.pixls.us)",
+   "page": "https://discuss.pixls.us/t/57905",
+   "covers": "A Sony DNG of an old body, 12 megapixels: Make SONY, lossless JPEG, the SR2 maker note path.",
+   "tags": [
+    "sony",
+    "converter"
+   ]
+  },
+  {
+   "id": "olympus-epl5",
+   "maker": "Olympus",
+   "model": "E-PL5",
+   "name": "2017-12-29_10.33.16.dng",
+   "original_name": "2017-12-29 10.33.16.dng",
+   "url": "https://discuss.pixls.us/uploads/short-url/y4HNYs6a4PFMy3Woos7mc5QWaIg.dng",
+   "size": 28892224,
+   "sha256": "d48b80fe49a14c0c16375a049132a00f5397b362e04fc135ac0625a975835e55",
+   "license": "CC-BY-SA",
+   "license_statement": "This file is licensed Creative Commons, By-Attribution, Share-Alike . (post 1 of the topic, read 2026-12-21)",
+   "author": "EmerS (discuss.pixls.us)",
+   "page": "https://discuss.pixls.us/t/50905",
+   "covers": "Adobe's fast-load data: two reduced-size LinearRaw IFDs (NewSubfileType 1, three 8-bit planes, Compression 34892) beside the full lossless-JPEG mosaic that must be the one read.",
+   "tags": [
+    "bayer",
+    "reduced-size-ifds"
+   ]
+  }
+ ]
+}

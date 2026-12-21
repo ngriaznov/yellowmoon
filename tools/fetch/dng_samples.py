@@ -121,7 +121,9 @@ def status_of(path: Path, entry: Dict[str, Any]) -> str:
 
 
 def file_url(table: Dict[str, Any], entry: Dict[str, Any]) -> str:
-    """The download address of one file."""
+    """The download address of one file (an entry with its own ``url``, as in ``dng-open.json``, uses that)."""
+    if entry.get("url"):
+        return entry["url"]
     base = (table.get("download_base") or DEFAULT_BASE).rstrip("/")
     return base + "/" + "/".join(urllib.parse.quote(part) for part in [entry["maker"], entry["model"], *entry["path"].split("/")])
 
@@ -175,7 +177,7 @@ def list_files(table: Dict[str, Any], entries: List[Dict[str, Any]]) -> int:
     if bad:
         print("not verified: " + ", ".join(bad))
     if ok == 0:
-        print("Nothing found. Run tools/fetch/dng-samples.sh to download the files.")
+        print(f"Nothing found. Run {table.get('script', 'tools/fetch/dng-samples.sh')} to download the files.")
         return EXIT_NOTHING
     return EXIT_MISMATCH if bad else EXIT_OK
 

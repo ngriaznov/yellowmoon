@@ -1,0 +1,1052 @@
+//! DN-15 (`docs/38-dng-input.md` section 36): real DNG files of the edge cases, of two kinds.
+//!
+//! * **Open files**, fetched by `tools/fetch/dng-open.sh` (CC0, CC BY and CC BY-SA, each with its author and page in
+//!   `tools/fetch/dng-open.json`): a GoPro `.GPR`, an Insta360, two Olympus, a Fujifilm X-Pro2 HDR merge (X-Trans, 32-bit
+//!   float), two Sony. The folder is `$YM_DNG_OPEN_DIR` (`testdata/dng-open`), laid out `<maker>/<name>`.
+//! * **Converter files**, made in CI by Adobe DNG Converter from the CC0 RawDB raws of
+//!   `tools/dng-convert/inputs-layouts.json` and `inputs-four-colour.json` (`default` is `-c`, `linear` is `-l`) and
+//!   never published (`tools/dng-convert/ci-files.sh`, pixel hashes in `tools/dng-convert/pixel-hashes.json`). The folder is
+//!   `$YM_DNG_CONVERTED_DIR` (`testdata/dng-converted`), laid out `<set>/<id>.dng`.
+//!
+//! **Skip or fail.** With the variable unset a kind is skipped with a notice (a developer without the files); with it set
+//! (CI sets both) a missing folder or file fails the test. `tools/ci` jobs set them.
+//!
+//! What is checked, per file of the tables below:
+//!
+//! * `opens_*`: the reader's account of the file (kind, route, mosaic repeat, colours, stagger, samples per pixel, bits,
+//!   compression, size, `DefaultScale`), or the exact sentence of a refusal (the `.GPR`).
+//! * `cpu_*`: the file renders on the CPU, every value finite, the mean display-linear level inside a stated range.
+//! * `device_*` (the lavapipe job): the device renders it with no fallback, and fewer than 2e-5 of the values differ from the
+//!   CPU picture by more than 2e-3 in display-linear light (`DEVICE_SHARE_BOUND`; why a share and not a largest difference:
+//!   its doc comment and `docs/38` section 36). The established real-photo device gate is `golden device-check`.
+//! * `mosaic_against_linear`: for each converter raw, our render of the `default` file against our render of its `linear`
+//!   file, block means on a 16 by 16 grid in linear light after one exposure scale, the median and the 95th percentile of
+//!   the relative difference. A new check: the numbers are printed and the bounds below guard against regressions.
+//!
+//! G1 against LibRaw is `tools/oracle/dng_real_g1.py` (the oracle job); the golden entries are `tools/golden` (sets
+//! `dng-open` and `dng-converted`).
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use common::{base_env, profiles, settle};
+use ym_color::display::OutputTarget;
+use ym_core::app::gpu::GpuStages;
+use ym_core::camera::PhotoCamera;
+use ym_core::dng_route::{require_built, route_name};
+use ym_core::pipeline::{
+    FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
+};
+use ym_core::session::{OpenOptions, Session};
+use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
+use ym_gpu::queue::CancelToken;
+use ym_raw::dng::samples::SampleFormat;
+use ym_raw::dng::{DngKind, RawLayout, Stagger};
+
+/// Where a file lives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Src {
+    /// `$YM_DNG_OPEN_DIR/<path>`.
+    Open,
+    /// `$YM_DNG_CONVERTED_DIR/<path>`.
+    Converted,
+}
+
+/// The mosaic or the planes of a file.
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    /// `rows` by `cols` repeat, `planes` colours, the `CFALayout`.
+    Cfa(u8, u8, u8, Stagger),
+    /// LinearRaw with this many planes.
+    Linear(u8),
+}
+
+/// What a file must be.
+#[derive(Clone, Copy, Debug)]
+enum Expect {
+    /// Refused with exactly this sentence.
+    Refused(&'static str),
+    /// Opens as described, and renders with a mean display-linear level in `mean`.
+    Opens {
+        kind: DngKind,
+        /// `matrix`, `sony_registry` or `sony_stand_in` (`ym info`'s route id).
+        route: &'static str,
+        shape: Shape,
+        /// `SamplesPerPixel` of the stored image.
+        spp: u16,
+        bits: u16,
+        float: bool,
+        compression: u16,
+        /// The whole stored image.
+        size: (u32, u32),
+        scale: Option<[f64; 2]>,
+        mean: (f64, f64),
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    src: Src,
+    path: &'static str,
+    expect: Expect,
+}
+
+const CFA22: Shape = Shape::Cfa(2, 2, 3, Stagger::Rectangular);
+const NOT_READ: &str = "This DNG uses a compression Yellowmoon can't read.";
+const U: Option<[f64; 2]> = Some([1.0, 1.0]);
+
+/// Shorthand for the many rows that differ in a few fields.
+#[allow(clippy::too_many_arguments)]
+const fn opens(
+    kind: DngKind,
+    route: &'static str,
+    shape: Shape,
+    spp: u16,
+    bits: u16,
+    float: bool,
+    compression: u16,
+    size: (u32, u32),
+    scale: Option<[f64; 2]>,
+    mean: (f64, f64),
+) -> Expect {
+    Expect::Opens {
+        kind,
+        route,
+        shape,
+        spp,
+        bits,
+        float,
+        compression,
+        size,
+        scale,
+        mean,
+    }
+}
+
+const fn open(path: &'static str, expect: Expect) -> Row {
+    Row {
+        src: Src::Open,
+        path,
+        expect,
+    }
+}
+
+const fn conv(path: &'static str, expect: Expect) -> Row {
+    Row {
+        src: Src::Converted,
+        path,
+        expect,
+    }
+}
+
+use DngKind::{Other, Sony};
+use Stagger::{A, Rectangular};
+
+/// Every file of both kinds. The `mean` ranges are the measured mean display-linear level (all three channels) widened
+/// to a factor of 0.6 below and 1.6 above: they fail a black, white or non-finite picture, not a small change.
+///
+/// Four ranges were set before the reader fixes of DN-15 (two samples per pixel opened from the first; floats in the other
+/// byte order; a `WhiteLevel` that is a float's bit pattern) were merged and are provisional: the X-Pro2 HDR merge (0.0060 on a
+/// copy of the file with its samples swapped and its `WhiteLevel` written as 1, which is what the reader fix does) and the
+/// `default` files of `s3pro`, `s5pro` and `f550`, whose ranges are wide on purpose. The coordinator narrows them to the first
+/// measured level after the merge.
+const ROWS: &[Row] = &[
+    // ---- open files -----------------------------------------------------------------------------------------------
+    open("GoPro/HERO6 Black_16bit_4x3.GPR", Expect::Refused(NOT_READ)),
+    open(
+        "Insta360/IMG_20230306_130259_00_105.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 3, Rectangular),
+            1,
+            16,
+            false,
+            1,
+            (3040, 6080),
+            None,
+            (0.017, 0.046),
+        ),
+    ),
+    open(
+        "Olympus/2018-11-23_B230142.dng",
+        opens(
+            Other,
+            "matrix",
+            CFA22,
+            1,
+            16,
+            false,
+            1,
+            (4608, 3456),
+            None,
+            (0.14, 0.38),
+        ),
+    ),
+    open(
+        "Olympus/2017-12-29_10.33.16.dng",
+        opens(
+            Other,
+            "matrix",
+            CFA22,
+            1,
+            16,
+            false,
+            7,
+            (4640, 3472),
+            U,
+            (0.082, 0.22),
+        ),
+    ),
+    open(
+        "Fujifilm/danyelle-north-vancouver-20200815-9376-hdr.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(6, 6, 3, Rectangular),
+            1,
+            32,
+            true,
+            1,
+            (6032, 4032),
+            None,
+            (0.0036, 0.0096),
+        ),
+    ),
+    open(
+        "Sony/ASG09672.dng",
+        opens(
+            Sony,
+            "sony_stand_in",
+            CFA22,
+            1,
+            16,
+            false,
+            7,
+            (5504, 3672),
+            U,
+            (0.042, 0.112),
+        ),
+    ),
+    open(
+        "Sony/DSC02357.dng",
+        opens(
+            Sony,
+            "sony_stand_in",
+            CFA22,
+            1,
+            16,
+            false,
+            7,
+            (4288, 2856),
+            U,
+            (0.21, 0.556),
+        ),
+    ),
+    // ---- converter files (Adobe DNG Converter 19.0; `default` is -c, `linear` is -l) ---------------------------------
+    conv(
+        "default/xpro1.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(6, 6, 3, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (4952, 3288),
+            Some([1.0, 1.0]),
+            (0.15, 0.41),
+        ),
+    ),
+    conv(
+        "default/x20.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(6, 6, 3, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (4032, 3012),
+            Some([1.0, 1.0]),
+            (0.082, 0.218),
+        ),
+    ),
+    conv(
+        "default/s2pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 4, 3, A),
+            1,
+            16,
+            false,
+            7,
+            (2880, 2144),
+            Some([0.7105263157894737, 1.4210526315789473]),
+            (0.187, 0.5),
+        ),
+    ),
+    conv(
+        "default/s3pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 4, 3, A),
+            2,
+            16,
+            false,
+            7,
+            (4288, 1440),
+            Some([0.7148936170212766, 1.4297872340425532]),
+            (0.003, 0.4),
+        ),
+    ),
+    conv(
+        "default/s5pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 4, 3, A),
+            2,
+            16,
+            false,
+            7,
+            (4288, 1440),
+            Some([0.7148936170212766, 1.4297872340425532]),
+            (0.001, 0.4),
+        ),
+    ),
+    conv(
+        "default/f550.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 3, Rectangular),
+            2,
+            16,
+            false,
+            7,
+            (3262, 2464),
+            Some([1.4187192118226601, 1.4187192118226601]),
+            (0.05, 0.5),
+        ),
+    ),
+    conv(
+        "default/d1x.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 3, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (4024, 1324),
+            Some([0.75, 1.5]),
+            (0.084, 0.224),
+        ),
+    ),
+    conv(
+        "default/d1xlossy.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 3, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (4024, 1324),
+            Some([0.75, 1.5]),
+            (0.087, 0.233),
+        ),
+    ),
+    conv(
+        "default/f828.dng",
+        opens(
+            Sony,
+            "matrix",
+            Shape::Cfa(2, 2, 4, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (3360, 2460),
+            Some([1.0, 1.0]),
+            (0.109, 0.291),
+        ),
+    ),
+    conv(
+        "default/e5700.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 4, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (2576, 1924),
+            Some([1.0, 1.0]),
+            (0.133, 0.355),
+        ),
+    ),
+    conv(
+        "default/g1.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(2, 2, 4, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (2144, 1560),
+            Some([1.0, 1.0]),
+            (0.148, 0.396),
+        ),
+    ),
+    conv(
+        "default/pro70.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Cfa(8, 2, 4, Rectangular),
+            1,
+            16,
+            false,
+            7,
+            (1552, 1024),
+            Some([1.0, 1.0]),
+            (0.207, 0.551),
+        ),
+    ),
+    conv(
+        "linear/xpro1.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4952, 3288),
+            Some([1.0, 1.0]),
+            (0.155, 0.414),
+        ),
+    ),
+    conv(
+        "linear/x20.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4032, 3012),
+            Some([1.0, 1.0]),
+            (0.082, 0.218),
+        ),
+    ),
+    conv(
+        "linear/s2pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (2880, 4288),
+            Some([0.7105263157894737, 0.7105263157894737]),
+            (0.187, 0.5),
+        ),
+    ),
+    conv(
+        "linear/s3pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4287, 2880),
+            Some([0.7148936170212766, 0.7148936170212766]),
+            (0.012, 0.032),
+        ),
+    ),
+    conv(
+        "linear/s5pro.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4287, 2880),
+            Some([0.7148936170212766, 0.7148936170212766]),
+            (0.0025, 0.0067),
+        ),
+    ),
+    conv(
+        "linear/f550.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (6524, 4928),
+            Some([0.7093596059113301, 0.7093596059113301]),
+            (0.11, 0.294),
+        ),
+    ),
+    conv(
+        "linear/d1x.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4024, 2648),
+            Some([0.75, 0.75]),
+            (0.084, 0.224),
+        ),
+    ),
+    conv(
+        "linear/d1xlossy.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(3),
+            3,
+            16,
+            false,
+            7,
+            (4024, 2648),
+            Some([0.75, 0.75]),
+            (0.088, 0.233),
+        ),
+    ),
+    conv(
+        "linear/f828.dng",
+        opens(
+            Sony,
+            "matrix",
+            Shape::Linear(4),
+            4,
+            16,
+            false,
+            7,
+            (3288, 2460),
+            Some([1.0, 1.0]),
+            (0.109, 0.292),
+        ),
+    ),
+    conv(
+        "linear/e5700.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(4),
+            4,
+            16,
+            false,
+            7,
+            (2576, 1924),
+            Some([1.0, 1.0]),
+            (0.133, 0.356),
+        ),
+    ),
+    conv(
+        "linear/g1.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(4),
+            4,
+            16,
+            false,
+            7,
+            (2088, 1550),
+            Some([1.0, 1.0]),
+            (0.148, 0.396),
+        ),
+    ),
+    conv(
+        "linear/pro70.dng",
+        opens(
+            Other,
+            "matrix",
+            Shape::Linear(4),
+            4,
+            16,
+            false,
+            7,
+            (1552, 1024),
+            Some([1.0, 1.0]),
+            (0.207, 0.551),
+        ),
+    ),
+];
+
+fn dir_of(src: Src) -> Option<PathBuf> {
+    let (var, hint) = match src {
+        Src::Open => ("YM_DNG_OPEN_DIR", "tools/fetch/dng-open.sh"),
+        Src::Converted => (
+            "YM_DNG_CONVERTED_DIR",
+            "the dng-converted job of ci.yml (tools/dng-convert/ci-files.sh)",
+        ),
+    };
+    match std::env::var_os(var) {
+        None => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "\n* SKIPPED in dng_real_files: {var} is not set ({hint} makes the files; CI sets it)\n"
+            );
+            None
+        }
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            assert!(
+                dir.is_dir(),
+                "{var} is set to {} but that is not a folder",
+                dir.display()
+            );
+            Some(dir)
+        }
+    }
+}
+
+/// `YM_DNG_REAL_ONLY=text` runs only the files whose table path contains `text` (to look at one file; unset in CI).
+fn only(path: &str) -> bool {
+    std::env::var("YM_DNG_REAL_ONLY").map_or(true, |t| path.contains(&t))
+}
+
+/// The rows of a source whose folder is set, with their full paths; a missing file fails here.
+fn rows_of(src: Src) -> Vec<(Row, PathBuf)> {
+    let Some(dir) = dir_of(src) else {
+        return Vec::new();
+    };
+    ROWS.iter()
+        .filter(|r| r.src == src && only(r.path))
+        .map(|r| {
+            let path = dir.join(r.path);
+            assert!(
+                path.is_file(),
+                "{} is missing: the set variable says the files are there",
+                path.display()
+            );
+            (*r, path)
+        })
+        .collect()
+}
+
+fn mean_rgb(img: &FullImage) -> f64 {
+    img.rgb.iter().map(|v| f64::from(*v)).sum::<f64>() / img.rgb.len().max(1) as f64
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opening
+// ---------------------------------------------------------------------------------------------
+
+fn check_opens(src: Src) {
+    for (row, path) in rows_of(src) {
+        let name = row.path;
+        let probed = ym_raw::metadata::probe(&path);
+        match row.expect {
+            Expect::Refused(sentence) => {
+                let err = probed.expect_err(&format!("{name} must be refused"));
+                assert_eq!(err.to_string(), sentence, "{name}");
+                let _ = writeln!(std::io::stderr(), "[DN-15] {name}: refused, \"{err}\"");
+            }
+            Expect::Opens {
+                kind,
+                route,
+                shape,
+                spp,
+                bits,
+                float,
+                compression,
+                size,
+                scale,
+                ..
+            } => {
+                let meta = probed.unwrap_or_else(|e| panic!("{name}: {e} {:?}", e.detail()));
+                let info = meta.dng.as_deref().expect("a DNG");
+                assert_eq!(info.kind, kind, "{name}");
+                match (&info.layout, shape) {
+                    (RawLayout::Cfa(cfa), Shape::Cfa(rows, cols, planes, stagger)) => {
+                        assert_eq!(
+                            (cfa.rows, cfa.cols, cfa.planes, cfa.stagger),
+                            (rows, cols, planes, stagger),
+                            "{name}: repeat, planes, CFALayout"
+                        );
+                    }
+                    (RawLayout::Linear { planes, .. }, Shape::Linear(want)) => {
+                        assert_eq!(*planes, want, "{name}");
+                    }
+                    (got, want) => panic!("{name}: layout {got:?}, expected {want:?}"),
+                }
+                assert_eq!(info.samples_per_pixel, spp, "{name}: samples per pixel");
+                assert_eq!(info.bits_per_sample, bits, "{name}: bits");
+                assert_eq!(
+                    info.sample_format == SampleFormat::Float,
+                    float,
+                    "{name}: float"
+                );
+                assert_eq!(info.compression, compression, "{name}: compression");
+                assert_eq!((info.width, info.height), size, "{name}: size");
+                match (info.default_scale, scale) {
+                    (None, None) => {}
+                    (Some(g), Some(w)) => assert!(
+                        (g[0] - w[0]).abs() < 1e-9 && (g[1] - w[1]).abs() < 1e-9,
+                        "{name}: DefaultScale {g:?}, expected {w:?}"
+                    ),
+                    (g, w) => panic!("{name}: DefaultScale {g:?}, expected {w:?}"),
+                }
+                let meta = require_built(meta).unwrap_or_else(|e| panic!("{name} refused: {e}"));
+                let stand_in = PhotoCamera::new(&profiles(), &meta, None).card().stand_in;
+                let got = route_name(&meta, stand_in).expect("a DNG has a route").id;
+                assert_eq!(got, route, "{name}: route");
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "[DN-15] {name}: {kind:?}, route {got}, {shape:?}, spp {spp}, {bits} bits, compression {compression}, {}x{}",
+                    size.0,
+                    size.1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn opens_the_open_files() {
+    check_opens(Src::Open);
+}
+
+#[test]
+fn opens_the_converter_files() {
+    check_opens(Src::Converted);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rendering on the CPU and on the device
+// ---------------------------------------------------------------------------------------------
+
+fn render(path: &Path, gpu: Option<&Arc<Gpu>>) -> FullImage {
+    let session = Session::new(base_env());
+    let out = session.open(&[path.to_path_buf()], OpenOptions::default());
+    assert_eq!(out.added.len(), 1, "{} opens", path.display());
+    settle(&session);
+    let id = out.added[0];
+    let view = session.view(id).expect("view");
+    let raw = session.raw_image(id).expect("raw");
+    let source = PhotoSource::from_view(&view, raw);
+    let renderer = Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            gpu: gpu.map(Arc::clone),
+            gpu_stages: GpuStages::ALL,
+            gpu_strict: gpu.is_some(),
+            full_tile_px: 1024,
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread");
+    renderer
+        .render_full(
+            &source,
+            &FullRequest {
+                target: FullTarget::DisplayLinear(OutputTarget::Srgb),
+            },
+            &CancelToken::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn gpu() -> Option<Arc<Gpu>> {
+    match Gpu::start(GpuConfig::default()) {
+        Ok(g) => Some(Arc::new(g)),
+        Err(e) => {
+            assert!(
+                !gpu_required_by_env(),
+                "YM_REQUIRE_GPU is set but no GPU adapter could be opened: {e}"
+            );
+            let _ = writeln!(
+                std::io::stderr(),
+                "\n* GPU TESTS SKIPPED in dng_real_files: {e}\n"
+            );
+            None
+        }
+    }
+}
+
+fn mean_range_of(row: &Row) -> Option<(f64, f64)> {
+    match row.expect {
+        Expect::Opens { mean, .. } => Some(mean),
+        Expect::Refused(_) => None,
+    }
+}
+
+fn check_cpu(src: Src) {
+    for (row, path) in rows_of(src) {
+        let Some((lo, hi)) = mean_range_of(&row) else {
+            continue;
+        };
+        let img = render(&path, None);
+        assert!(
+            img.rgb.iter().all(|v| v.is_finite()),
+            "{}: a value is not finite",
+            row.path
+        );
+        let mean = mean_rgb(&img);
+        let _ = writeln!(
+            std::io::stderr(),
+            "[DN-15] {}: CPU render {}x{}, mean display-linear {:.4} (range {lo} to {hi})",
+            row.path,
+            img.width,
+            img.height,
+            mean
+        );
+        assert!(
+            (lo..=hi).contains(&mean),
+            "{}: the mean level {mean:.4} is outside {lo} to {hi}",
+            row.path
+        );
+    }
+}
+
+#[test]
+fn cpu_renders_the_open_files() {
+    check_cpu(Src::Open);
+}
+
+#[test]
+fn cpu_renders_the_converter_files() {
+    check_cpu(Src::Converted);
+}
+
+/// The share of values (r, g, b of every pixel) on which the device picture differs from the CPU picture by more than
+/// [`DEVICE_STEP`] (display-linear). A real photograph has a few such values at sharp edges on the ordinary mosaic path, for
+/// an ARW as for a DNG (lavapipe, measured 2026-12-21, docs/38 section 36): ARW 1.9e-6 (A7 III), 1.6e-6 (A9 III), 1.2e-5
+/// (RX100 VII, the worst), 0 (A6000); the DNGs in this test 3e-8 to 7.4e-7. A largest-difference bound would only
+/// restate the worst edge pixel (0.091 on the RX100 VII ARW), so the bound is on the share. 2e-5 is 1.7 times the worst ARW.
+const DEVICE_SHARE_BOUND: f64 = 2e-5;
+/// The step of [`DEVICE_SHARE_BOUND`]: the largest difference of the other DNG device tests, which render generated scenes.
+const DEVICE_STEP: f32 = 2e-3;
+
+fn check_device(src: Src) {
+    let rows = rows_of(src);
+    if rows.is_empty() {
+        return;
+    }
+    let Some(gpu) = gpu() else { return };
+    for (row, path) in rows {
+        if mean_range_of(&row).is_none() {
+            continue;
+        }
+        let host = render(&path, None);
+        let device = render(&path, Some(&gpu));
+        assert!(
+            !device.fell_back_to_cpu,
+            "{}: {:?}",
+            row.path, device.report.notes
+        );
+        assert_eq!(
+            (device.width, device.height),
+            (host.width, host.height),
+            "{}",
+            row.path
+        );
+        let worst = host
+            .rgb
+            .iter()
+            .zip(&device.rgb)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        let over = host
+            .rgb
+            .iter()
+            .zip(&device.rgb)
+            .filter(|(a, b)| (**a - **b).abs() > DEVICE_STEP)
+            .count();
+        let _ = writeln!(
+            std::io::stderr(),
+            "[DN-15] {}: device against CPU, max |d| = {worst:.3e}; device groups {}",
+            row.path,
+            device.report.runs.device_groups
+        );
+        let share = over as f64 / host.rgb.len() as f64;
+        let _ = writeln!(
+            std::io::stderr(),
+            "[DN-15] {}: {over} values over {DEVICE_STEP:e}, share {share:.2e} (bound {DEVICE_SHARE_BOUND:e})",
+            row.path
+        );
+        assert!(
+            share < DEVICE_SHARE_BOUND,
+            "{}: {over} values differ by more than {DEVICE_STEP:e}",
+            row.path
+        );
+    }
+}
+
+#[test]
+fn device_renders_the_open_files_like_the_cpu() {
+    check_device(Src::Open);
+}
+
+#[test]
+fn device_renders_the_converter_files_like_the_cpu() {
+    check_device(Src::Converted);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The converter's mosaic against the converter's own linear rendering of the same raw
+// ---------------------------------------------------------------------------------------------
+
+/// Cells per side of the grid the two pictures are compared on.
+const GRID: usize = 16;
+
+/// Mean colour of each cell of a `GRID` by `GRID` grid laid over the whole picture, row by row.
+fn grid_means(img: &FullImage) -> Vec<[f64; 3]> {
+    let mut out = Vec::with_capacity(GRID * GRID);
+    for gy in 0..GRID {
+        for gx in 0..GRID {
+            let (x0, x1) = (gx * img.width / GRID, (gx + 1) * img.width / GRID);
+            let (y0, y1) = (gy * img.height / GRID, (gy + 1) * img.height / GRID);
+            let mut sum = [0.0f64; 3];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = 3 * (y * img.width + x);
+                    for (c, v) in sum.iter_mut().enumerate() {
+                        *v += f64::from(img.rgb[at + c]);
+                    }
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)).max(1) as f64;
+            out.push(sum.map(|v| v / n));
+        }
+    }
+    out
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+}
+
+/// `(median, 95th percentile)` of the relative difference of the cell means of `a` and `b` after the one exposure scale
+/// that makes their total equal: `|a - s b| / max(a, s b, FLOOR)` over every cell and channel.
+fn mosaic_against_linear_numbers(a: &FullImage, b: &FullImage) -> (f64, f64, f64) {
+    /// Display-linear light below which a relative difference means nothing (deep shadow).
+    const FLOOR: f64 = 0.02;
+    let (ma, mb) = (grid_means(a), grid_means(b));
+    let total_a: f64 = ma.iter().flatten().sum();
+    let total_b: f64 = mb.iter().flatten().sum();
+    let scale = total_a / total_b;
+    let mut rel: Vec<f64> = ma
+        .iter()
+        .zip(&mb)
+        .flat_map(|(p, q)| (0..3).map(move |c| (p[c], scale * q[c])))
+        .map(|(x, y)| (x - y).abs() / x.max(y).max(FLOOR))
+        .collect();
+    rel.sort_by(f64::total_cmp);
+    (percentile(&rel, 0.5), percentile(&rel, 0.95), scale)
+}
+
+/// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
+/// The bounds are the measured numbers (DN-15, `docs/38` section 36) with a margin of 1.5 on the median and 1.3 on the
+/// 95th percentile; they guard against regressions and are not loosened without the owner. `s3pro`, `s5pro` and
+/// `f550` (two samples per pixel) were set before the reader that opens them was merged and are provisional: the
+/// coordinator replaces them with 1.5 and 1.3 times the numbers of the first run after the merge.
+const PAIRS: &[(&str, f64, f64)] = &[
+    ("xpro1", 0.027, 0.26),
+    ("x20", 0.003, 0.02),
+    ("s2pro", 0.001, 0.009),
+    ("s3pro", 0.25, 0.6),
+    ("s5pro", 0.25, 0.6),
+    ("f550", 0.1, 0.4),
+    ("d1x", 0.003, 0.022),
+    ("d1xlossy", 0.002, 0.01),
+    ("f828", 0.013, 0.052),
+    ("e5700", 0.004, 0.075),
+    ("g1", 0.003, 0.012),
+    ("pro70", 0.0015, 0.021),
+];
+
+#[test]
+fn mosaic_against_linear() {
+    let Some(dir) = dir_of(Src::Converted) else {
+        return;
+    };
+    let mut seen = BTreeMap::new();
+    for (id, median_bound, p95_bound) in PAIRS {
+        if !only(id) {
+            continue;
+        }
+        let (d, l) = (
+            dir.join(format!("default/{id}.dng")),
+            dir.join(format!("linear/{id}.dng")),
+        );
+        assert!(
+            d.is_file() && l.is_file(),
+            "{id}: default or linear missing"
+        );
+        let (a, b) = (render(&d, None), render(&l, None));
+        let (median, p95, scale) = mosaic_against_linear_numbers(&a, &b);
+        let _ = writeln!(
+            std::io::stderr(),
+            "[DN-15] {id}: mosaic {}x{} against linear {}x{}: exposure scale {scale:.4}, median relative difference {median:.4}, p95 {p95:.4} (bounds {median_bound} and {p95_bound})",
+            a.width,
+            a.height,
+            b.width,
+            b.height
+        );
+        seen.insert(*id, (median, p95));
+        assert!(
+            median <= *median_bound,
+            "{id}: median {median:.4} over {median_bound}"
+        );
+        assert!(p95 <= *p95_bound, "{id}: p95 {p95:.4} over {p95_bound}");
+    }
+    assert!(!seen.is_empty(), "no pair was checked");
+}
+
+/// Every row of the converter set is in the table (the 12 inputs in both option sets) and nothing else is.
+#[test]
+fn the_tables_cover_the_converter_inputs() {
+    let have: Vec<&str> = ROWS
+        .iter()
+        .filter(|r| r.src == Src::Converted)
+        .map(|r| r.path)
+        .collect();
+    for (id, _, _) in PAIRS {
+        for set in ["default", "linear"] {
+            let want = format!("{set}/{id}.dng");
+            assert!(have.iter().any(|p| *p == want), "{want} has no row");
+        }
+    }
+    assert_eq!(have.len(), PAIRS.len() * 2);
+    let open_rows = ROWS.iter().filter(|r| r.src == Src::Open).count();
+    assert_eq!(open_rows, 7, "the seven files of tools/fetch/dng-open.json");
+}

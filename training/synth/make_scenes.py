@@ -444,6 +444,8 @@ MANIFEST_HEADER = {
         "synthetic-eval": "generated from CIE data (CC BY-SA 4.0); local only, never committed or cached",
         "dng-layout": "synthetic DNGs of every route and layout (X-Trans, CYGM, Bayer on the Sony and the matrix route, our own export, Quad Bayer binned and full, monochrome, LinearRaw, staggered layouts, opcodes), written by `golden synth`; ours, CI-safe (`golden check --set dng-layout`)",
         "dng-public": "public DNGs of real cameras (CC0 per file) from testdata/dng; local and nightly only: an entry whose file is not on disk is skipped (`golden check --set dng-public`)",
+        "dng-open": "openly licensed real DNGs (CC0, CC BY, CC BY-SA with attribution; tools/fetch/dng-open.json) from testdata/dng-open; CI and local, an entry whose file is not on disk is skipped (`golden check --set dng-open`); never shipped",
+        "dng-converted": "Adobe DNG Converter output of CC0 RawDB raws (`default` is -c, `linear` is -l; tools/dng-convert/ci-files.sh) from testdata/dng-converted, made in CI and kept in an Actions cache, never published (`golden check --set dng-converted`); an entry whose file is not on disk is skipped",
     },
     "sets": {
         "default": "written by a plain tools/fetch/synthetic.sh run (37 mosaics, 61 ARW files)",
@@ -451,6 +453,8 @@ MANIFEST_HEADER = {
         "eval": "written only with --full, tier synthetic-eval",
         "dng-layout": "written by every `golden synth` run (tier dng-layout, testdata/synthetic/dng)",
         "dng-public": "fetched by tools/fetch/dng-samples.sh (tier dng-public, testdata/dng)",
+        "dng-open": "fetched by tools/fetch/dng-open.sh (tier dng-open, testdata/dng-open)",
+        "dng-converted": "made by tools/dng-convert/ci-files.sh (tier dng-converted, testdata/dng-converted)",
     },
     "paths_relative_to": "testdata/",
 }
