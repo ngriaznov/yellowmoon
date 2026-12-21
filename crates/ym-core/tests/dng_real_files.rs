@@ -753,6 +753,11 @@ fn opens_the_converter_files() {
 // ---------------------------------------------------------------------------------------------
 
 fn render(path: &Path, gpu: Option<&Arc<Gpu>>) -> FullImage {
+    render_at(path, gpu, None)
+}
+
+/// [`render`] with the exposure set to `ev` stops (absolute, Auto off) when given.
+fn render_at(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>) -> FullImage {
     let session = Session::new(base_env());
     let out = session.open(&[path.to_path_buf()], OpenOptions::default());
     assert_eq!(out.added.len(), 1, "{} opens", path.display());
@@ -760,7 +765,12 @@ fn render(path: &Path, gpu: Option<&Arc<Gpu>>) -> FullImage {
     let id = out.added[0];
     let view = session.view(id).expect("view");
     let raw = session.raw_image(id).expect("raw");
-    let source = PhotoSource::from_view(&view, raw);
+    let mut source = PhotoSource::from_view(&view, raw);
+    if let Some(ev) = ev {
+        let mut settings = source.settings.clone();
+        settings.input_mut().exposure = ym_core::settings::ExposureSetting::manual_ev(ev);
+        source = source.with_settings(settings);
+    }
     let renderer = Renderer::new(
         Arc::new(NeutralOnly),
         RenderOptions {
@@ -953,18 +963,27 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * p).round() as usize]
 }
 
-/// `(median, 95th percentile)` of the relative difference of the cell means of `a` and `b` after the one exposure scale
-/// that makes their total equal: `|a - s b| / max(a, s b, FLOOR)` over every cell and channel.
-fn mosaic_against_linear_numbers(a: &FullImage, b: &FullImage) -> (f64, f64, f64) {
+/// `(median, 95th percentile, scale)` of the relative difference of the cell means of `a` and `b` after the one exposure
+/// scale that makes their total equal: `|a - s b| / max(a, s b, FLOOR)` over every cell and channel, leaving out the
+/// cells marked in `excluded` (row by row, `GRID` by `GRID`).
+fn mosaic_against_linear_numbers(
+    a: &FullImage,
+    b: &FullImage,
+    excluded: &[bool],
+) -> (f64, f64, f64) {
     /// Display-linear light below which a relative difference means nothing (deep shadow).
     const FLOOR: f64 = 0.02;
     let (ma, mb) = (grid_means(a), grid_means(b));
-    let total_a: f64 = ma.iter().flatten().sum();
-    let total_b: f64 = mb.iter().flatten().sum();
+    let kept = |i: &usize| !excluded[*i];
+    let total_a: f64 = (0..ma.len()).filter(kept).flat_map(|i| ma[i]).sum();
+    let total_b: f64 = (0..mb.len()).filter(kept).flat_map(|i| mb[i]).sum();
     let scale = total_a / total_b;
     let mut rel: Vec<f64> = ma
         .iter()
         .zip(&mb)
+        .enumerate()
+        .filter(|(i, _)| !excluded[*i])
+        .map(|(_, pq)| pq)
         .flat_map(|(p, q)| (0..3).map(move |c| (p[c], scale * q[c])))
         .map(|(x, y)| (x - y).abs() / x.max(y).max(FLOOR))
         .collect();
@@ -972,34 +991,121 @@ fn mosaic_against_linear_numbers(a: &FullImage, b: &FullImage) -> (f64, f64, f64
     (percentile(&rel, 0.5), percentile(&rel, 0.95), scale)
 }
 
-/// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
-/// The bounds are the measured numbers (DN-15, `docs/38` section 36) with a margin of 1.5 on the median and 1.3 on the
-/// 95th percentile; they guard against regressions and are not loosened without the owner. `f550` (two samples per
-/// pixel, opened by the DN-15 reader): median 0.0280 and p95 0.2428 measured after the merge, bounds 1.5 and 1.3 times
-/// those; the 95th percentile is driven by the highlight cells, where Adobe's linear file merges the second sample.
+/// The gain of a converter pair and the cells to leave out, from the decoded samples (no per-file number).
 ///
-/// `s3pro` and `s5pro` are **not in the table**: one exposure scale cannot relate their two renders. The linear file is
-/// 3.69 and 3.89 EV darker in the raw (`BaselineExposure`, which we do not apply), the pipeline then tone-maps the two
-/// pictures from different levels, and the ratio of the cell means falls with the level (S3 Pro: 58.6 at the darkest
-/// eighth of the cells to 9.8 at the brightest; S5 Pro: 102 to 14.6). Measured with the total-equalising scale: S3 Pro
-/// scale 15.2, median 0.326, p95 0.947; S5 Pro scale 32.7, median 0.666, p95 0.902 (with a scale from the median ratio,
-/// 0.344 and 0.942, 0.439 and 0.854). A bound at 1.5 and 1.3 times those would be above 1 for the 95th percentile (the
-/// measure cannot exceed 1), so it would guard nothing. Their guard is the sample-0 comparison with LinearRaw in
-/// scene-linear light (`docs/38` section 36.6, `crates/ym-raw/tests/dng_real_files.rs`) and the G1 run.
-/// The two inputs with no pair bound (see above): their rows exist, `mosaic_against_linear` does not compare them.
-const NOT_PAIRED: &[&str] = &["s3pro", "s5pro"];
+/// The gain is the median, over the blocks of a 16 by 16 grid of the stored array, of the sum of the block means of the
+/// LinearRaw channels over the sum of the block means of the CFA planes, each normalised by its own black and white level.
+/// The sums do not depend on which plane is which colour. Only blocks below the knee count (below). It is 1 within a few
+/// percent for a file whose two renderings Adobe made alike, and `2^-3.7` to `2^-3.9` for the S3 Pro and S5 Pro, whose
+/// LinearRaw is darker by their `BaselineExposure`, which Yellowmoon does not apply (`docs/38` section 36.6).
+///
+/// **The knee.** A file with a second sample per pixel (S3 Pro, S5 Pro, F550EXR) is merged by Adobe above the knee of the
+/// main photodiode: the highlight comes from sample 1 scaled by the ratio of the two photodiodes, which is not linear in
+/// sample 0, and reading sample 0 alone does not reproduce it (section 36.6: S5 Pro from about 30 % of white, S3 Pro from
+/// about 60 %). The cells whose block holds a sample 0 above [`KNEE`] of white are left out of the comparison (`true` in the
+/// second value) for such a file; a file with one sample per pixel has no merge and leaves nothing out.
+fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
+    /// The level of sample 0, in white, from which a block counts as above the knee.
+    const KNEE: f64 = 0.2;
+    let info = ym_raw::dng::probe(default).expect("probe default");
+    let cfa = info.layout.cfa().cloned().expect("a mosaic");
+    let two_samples = info.samples_per_pixel > 1;
+    let (d, l) = (
+        ym_raw::dng::decode(default).expect("decode default"),
+        ym_raw::dng::decode(linear).expect("decode linear"),
+    );
+    let (dw, dh) = (d.info.width as usize, d.info.height as usize);
+    let (lw, lh) = (l.info.width as usize, l.info.height as usize);
+    let (db, dwh) = (
+        f64::from(d.info.levels.black[0]),
+        f64::from(d.info.levels.white[0]),
+    );
+    let (lb, lwh) = (
+        f64::from(l.info.levels.black[0]),
+        f64::from(l.info.levels.white[0]),
+    );
+    let (dd, ld) = (
+        d.data.as_u16().expect("16-bit default"),
+        l.data.as_u16().expect("16-bit linear"),
+    );
+    let planes = usize::from(cfa.planes);
+    let (rows, cols) = (usize::from(cfa.rows), usize::from(cfa.cols));
+    let lin_planes = usize::from(l.info.samples_per_pixel);
+    let mut ratios = Vec::new();
+    let mut excluded = vec![false; GRID * GRID];
+    for by in 0..GRID {
+        for bx in 0..GRID {
+            let (x0, x1) = (bx * dw / GRID, (bx + 1) * dw / GRID);
+            let (y0, y1) = (by * dh / GRID, (by + 1) * dh / GRID);
+            let mut sum = vec![0.0f64; planes];
+            let mut count = vec![0usize; planes];
+            let mut top = 0.0f64;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let v = (f64::from(dd[y * dw + x]) - db) / (dwh - db);
+                    let p = usize::from(cfa.plane_of[(y % rows) * cols + x % cols]);
+                    sum[p] += v;
+                    count[p] += 1;
+                    top = top.max(v);
+                }
+            }
+            let cfa_sum: f64 = sum
+                .iter()
+                .zip(&count)
+                .map(|(s, n)| s / (*n).max(1) as f64)
+                .sum();
+            let (lx0, lx1) = (bx * lw / GRID, (bx + 1) * lw / GRID);
+            let (ly0, ly1) = (by * lh / GRID, (by + 1) * lh / GRID);
+            let mut lsum = 0.0f64;
+            for y in ly0..ly1 {
+                for x in lx0..lx1 {
+                    for c in 0..lin_planes {
+                        lsum += (f64::from(ld[(y * lw + x) * lin_planes + c]) - lb) / (lwh - lb);
+                    }
+                }
+            }
+            let lin_sum = lsum / ((lx1 - lx0) * (ly1 - ly0)).max(1) as f64;
+            let above = two_samples && top >= KNEE;
+            excluded[by * GRID + bx] = above;
+            if !above && cfa_sum > 0.002 * planes as f64 && lin_sum > 1e-4 {
+                ratios.push(lin_sum / cfa_sum);
+            }
+        }
+    }
+    assert!(
+        ratios.len() >= 12,
+        "{}: only {} blocks to take the gain from",
+        default.display(),
+        ratios.len()
+    );
+    ratios.sort_by(f64::total_cmp);
+    (ratios[ratios.len() / 2], excluded)
+}
 
+/// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
+/// The bounds are 1.5 times the measured median and 1.3 times the measured 95th percentile (DN-15, `docs/38` section 36.7);
+/// they guard against regressions and are not loosened without the owner. Measured (median, p95): X-Pro1 0.0162 and
+/// 0.0556, X20 0.0012 and 0.0088, S2 Pro 0.0006 and 0.0066, S3 Pro 0.0032 and 0.0106, S5 Pro 0.0108 and 0.0404, F550EXR
+/// 0.0488 and 0.2232, D1X 0.0015 and 0.0154, D1X lossy 0.0010 and 0.0087, F828 0.0058 and 0.0382, E5700 0.0055 and
+/// 0.0457, G1 0.0028 and 0.0110, Pro70 0.0012 and 0.0114.
+///
+/// The two renders are tone-mapped from the same level (`gain_and_knee`): the mosaic at 0 EV, the linear file at minus the
+/// log of its gain from the samples (3.69 and 3.89 EV for the S3 Pro and S5 Pro, 0.14 EV for the X-Pro1, about 0 for the
+/// rest), and the cells above the knee of a two-sample file are left out (Adobe's merge of the second sample). The
+/// F550EXR's linear file is twice the size and demosaiced by Adobe, which is what its 95th percentile shows.
 const PAIRS: &[(&str, f64, f64)] = &[
-    ("xpro1", 0.027, 0.26),
-    ("x20", 0.003, 0.02),
-    ("s2pro", 0.001, 0.009),
-    ("f550", 0.042, 0.316),
-    ("d1x", 0.003, 0.022),
-    ("d1xlossy", 0.002, 0.01),
-    ("f828", 0.013, 0.052),
-    ("e5700", 0.004, 0.075),
-    ("g1", 0.003, 0.012),
-    ("pro70", 0.0015, 0.021),
+    ("xpro1", 0.0243, 0.0723),
+    ("x20", 0.0018, 0.0115),
+    ("s2pro", 0.0009, 0.0086),
+    ("s3pro", 0.0048, 0.0138),
+    ("s5pro", 0.0162, 0.0525),
+    ("f550", 0.0732, 0.29),
+    ("d1x", 0.0023, 0.0201),
+    ("d1xlossy", 0.0015, 0.0113),
+    ("f828", 0.0087, 0.0497),
+    ("e5700", 0.0083, 0.0594),
+    ("g1", 0.0042, 0.0143),
+    ("pro70", 0.0018, 0.0148),
 ];
 
 #[test]
@@ -1020,15 +1126,23 @@ fn mosaic_against_linear() {
             d.is_file() && l.is_file(),
             "{id}: default or linear missing"
         );
-        let (a, b) = (render(&d, None), render(&l, None));
-        let (median, p95, scale) = mosaic_against_linear_numbers(&a, &b);
+        // Both are tone-mapped from the same level: the mosaic at 0 EV, the linear file at the EV that undoes its gain.
+        let (gain, excluded) = gain_and_knee(&d, &l);
+        let ev = -gain.log2();
+        let (a, b) = (
+            render_at(&d, None, Some(0.0)),
+            render_at(&l, None, Some(ev)),
+        );
+        let (median, p95, scale) = mosaic_against_linear_numbers(&a, &b, &excluded);
         let _ = writeln!(
             std::io::stderr(),
-            "[DN-15] {id}: mosaic {}x{} against linear {}x{}: exposure scale {scale:.4}, median relative difference {median:.4}, p95 {p95:.4} (bounds {median_bound} and {p95_bound})",
+            "[DN-15] {id}: mosaic {}x{} against linear {}x{}: gain {:.3} EV, {} of 256 cells left out above the knee, exposure scale {scale:.4}, median relative difference {median:.4}, p95 {p95:.4} (bounds {median_bound} and {p95_bound})",
             a.width,
             a.height,
             b.width,
-            b.height
+            b.height,
+            gain.log2(),
+            excluded.iter().filter(|e| **e).count()
         );
         seen.insert(*id, (median, p95));
         assert!(
@@ -1048,14 +1162,13 @@ fn the_tables_cover_the_converter_inputs() {
         .filter(|r| r.src == Src::Converted)
         .map(|r| r.path)
         .collect();
-    let ids = PAIRS.iter().map(|p| p.0).chain(NOT_PAIRED.iter().copied());
-    for id in ids {
+    for (id, _, _) in PAIRS {
         for set in ["default", "linear"] {
             let want = format!("{set}/{id}.dng");
             assert!(have.iter().any(|p| *p == want), "{want} has no row");
         }
     }
-    assert_eq!(have.len(), (PAIRS.len() + NOT_PAIRED.len()) * 2);
+    assert_eq!(have.len(), PAIRS.len() * 2);
     let open_rows = ROWS.iter().filter(|r| r.src == Src::Open).count();
     assert_eq!(open_rows, 7, "the seven files of tools/fetch/dng-open.json");
 }
