@@ -1,0 +1,86 @@
+{
+ "source": "https://rawdb.dnglab.org/api/sets/<maker>/<model>; download https://rawdb.dnglab.org/api/download/<maker>/<model>/<path>",
+ "note": "CC0 raw files whose converter DNG may have a layout the public DNG set lacks: X-Trans (6 by 6), Super CCD and EXR (CFALayout 2 to 9) and the D1X's non-square pixels (DefaultScale). DN-15 (docs/38 s13). Never committed; fetched into the runner. Run the workflow with inputs_file=tools/dng-convert/inputs-layouts.json. Each file keeps its own extension.",
+ "inputs": [
+  {
+   "id": "xpro1",
+   "maker": "Fujifilm",
+   "model": "X-Pro1",
+   "path": "raw_modes/X-Pro1_ISO_200.RAF",
+   "size": 26146816,
+   "sha256": "0b1046c299d9eb222a8f003bd047f2a34f507da0d1704ac32cefbc82f799d121",
+   "license": "CC0 1.0",
+   "note": "X-Trans I (6 by 6 pattern)"
+  },
+  {
+   "id": "x20",
+   "maker": "Fujifilm",
+   "model": "X20",
+   "path": "raw_modes/X20_ISO_200.RAF",
+   "size": 19453440,
+   "sha256": "ccb4fad836f1561b52859c3ee01db0fef7db770980d4a84e95595da1eda72b2a",
+   "license": "CC0 1.0",
+   "note": "X-Trans II, 2/3 inch"
+  },
+  {
+   "id": "s2pro",
+   "maker": "Fujifilm",
+   "model": "FinePix S2Pro",
+   "path": "raw_modes/FinePixS2Pro_ISO_100.RAF",
+   "size": 13211656,
+   "sha256": "9fe1bf1361f015d9db862228e4a26b23d69e81015ed4a032eaefb8242ae9ad42",
+   "license": "CC0 1.0",
+   "note": "Super CCD, rotated 45 degrees (CFALayout?)"
+  },
+  {
+   "id": "s3pro",
+   "maker": "Fujifilm",
+   "model": "FinePix S3Pro",
+   "path": "raw_modes/FinePix S3Pro_ISO_100.RAF",
+   "size": 25760952,
+   "sha256": "038e5a13a22513f53d143e328a66e2de8071809565db696ecac84b4364fcb75b",
+   "license": "CC0 1.0",
+   "note": "Super CCD SR II (CFALayout?)"
+  },
+  {
+   "id": "s5pro",
+   "maker": "Fujifilm",
+   "model": "FinePix S5Pro",
+   "path": "raw_modes/FinePix S5Pro_ISO_100.RAF",
+   "size": 25616736,
+   "sha256": "aca2b2ebcf90d248b4f822ed78bfeb73e79f1b64164a87dc2051a96726cdfa0c",
+   "license": "CC0 1.0",
+   "note": "Super CCD SR II (CFALayout?)"
+  },
+  {
+   "id": "f550",
+   "maker": "Fujifilm",
+   "model": "FinePix F550EXR",
+   "path": "raw_modes/FinePix F550EXR_ISO_400.RAF",
+   "size": 25320656,
+   "sha256": "95b6c8a9d5d885f60bbc965ddfd899d325f2225c99ab087d02739543a3ff7dd6",
+   "license": "CC0 1.0",
+   "note": "EXR (rotated pairs)"
+  },
+  {
+   "id": "d1x",
+   "maker": "Nikon",
+   "model": "D1X",
+   "path": "raw_modes/NIKON D1X_ISO_200_12bits_Uncompressed.NEF",
+   "size": 8089188,
+   "sha256": "9fabb93479b17c6de96ec5e5247de3b0a0a6e90101a8c8fc03356937af5d7014",
+   "license": "CC0 1.0",
+   "note": "non-square pixels (DefaultScale?)"
+  },
+  {
+   "id": "d1xlossy",
+   "maker": "Nikon",
+   "model": "D1X",
+   "path": "raw_modes/NIKON D1X_ISO_125_12bits_Lossy (type 1).NEF",
+   "size": 3886374,
+   "sha256": "ff80b83537a909e6adabeb091a12e4d5c83993e011672705366e7de39601695b",
+   "license": "CC0 1.0",
+   "note": "non-square pixels, lossy NEF"
+  }
+ ]
+}
