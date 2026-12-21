@@ -618,7 +618,7 @@ jobs:
   # camera-processed, the highest ISO); the nightly run takes all 61. One public Sony A1 photo (Play Raw 60282,
   # CC BY-SA, pinned in tools/fetch/white-scale-photos.json, downloaded and cached here) goes through the same comparison at a long edge of 1500 px.
   golden-gpu:
-    needs: golden
+    needs: [golden, dng-converted]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -684,6 +684,17 @@ jobs:
           target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-report.json \
             testdata/ci-photo/60282_DSC00636.ARW | tee device-check.txt
           { echo '### golden device-check, 60282_DSC00636.ARW (lavapipe)'; echo '```text'; tail -n 4 device-check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The real DNG files (DN-15b, cached or fetched)
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/dng-files
+      - name: The real DNG files, the device against the CPU (golden metric, docs/38 section 36)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mapfile -t files < <(find "$YM_DNG_OPEN_DIR" -name '*.dng' | sort; find "$YM_DNG_CONVERTED_DIR/default" -name '*.dng' | sort)
+          target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-dng-report.json \
+            "${files[@]}" | tee device-check-dng.txt
+          { echo '### golden device-check, the real DNG files (lavapipe)'; echo '```text'; tail -n 4 device-check-dng.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -693,6 +704,8 @@ jobs:
             golden-gpu.txt
             device-check-report.json
             device-check.txt
+            device-check-dng-report.json
+            device-check-dng.txt
           if-no-files-found: ignore
 
   # M3-12: every exported DNG passes Adobe's dng_validate, and its render is within a median ΔE00 of 1.5 of our unsharpened JPEG (docs/09

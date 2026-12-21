@@ -16,8 +16,9 @@
 //! * `opens_*`: the reader's account of the file (kind, route, mosaic repeat, colours, stagger, samples per pixel, bits,
 //!   compression, size, `DefaultScale`), or the exact sentence of a refusal (the `.GPR`).
 //! * `cpu_*`: the file renders on the CPU, every value finite, the mean display-linear level inside a stated range.
-//! * `device_*` (the lavapipe job): the device renders it with no fallback within the bound of the CPU picture in display-linear
-//!   light, the bound of the other DNG device tests (`dng_linear_planes_real.rs`, `dng_staggered_gpu.rs`).
+//! * `device_*` (the lavapipe job): the device renders it with no fallback, and fewer than 2e-5 of the values differ from the
+//!   CPU picture by more than 2e-3 in display-linear light (`DEVICE_SHARE_BOUND`; why a share and not a largest difference:
+//!   its doc comment and `docs/38` section 36). The established real-photo device gate is `golden device-check`.
 //! * `mosaic_against_linear`: for each converter raw, our render of the `default` file against our render of its `linear`
 //!   file, block means on a 16 by 16 grid in linear light after one exposure scale, the median and the 95th percentile of
 //!   the relative difference. A new check: the numbers are printed and the bounds below guard against regressions.
@@ -846,14 +847,14 @@ fn cpu_renders_the_converter_files() {
     check_cpu(Src::Converted);
 }
 
-/// Largest absolute difference of the device picture from the CPU picture,
-/// display-linear, per file. Open files (matrix route and Sony stand-in, lavapipe):
-/// measured 1.7e-3 to 3.8e-3, bound 5e-3. Converter files: see `CONVERTED_DEVICE_BOUND`.
-const DEVICE_BOUND: f32 = 5e-3;
-/// The same for the converter files: measured 8e-7 to 2.1e-5 where the device runs the
-/// mosaic (`device groups 1`), 2.4e-3 to 2.5e-3 for the staggered D1X files (host demosaic
-/// path, `device groups 0`), exactly 0 for LinearRaw (the whole render is on the host).
-const CONVERTED_DEVICE_BOUND: f32 = 5e-3;
+/// The share of values (r, g, b of every pixel) on which the device picture differs from the CPU picture by more than
+/// [`DEVICE_STEP`] (display-linear). A real photograph has a few such values at sharp edges on the ordinary mosaic path, for
+/// an ARW as for a DNG (lavapipe, measured 2026-12-21, docs/38 section 36): ARW 1.9e-6 (A7 III), 1.6e-6 (A9 III), 1.2e-5
+/// (RX100 VII, the worst), 0 (A6000); the DNGs in this test 3e-8 to 7.4e-7. A largest-difference bound would only
+/// restate the worst edge pixel (0.091 on the RX100 VII ARW), so the bound is on the share. 2e-5 is 1.7 times the worst ARW.
+const DEVICE_SHARE_BOUND: f64 = 2e-5;
+/// The step of [`DEVICE_SHARE_BOUND`]: the largest difference of the other DNG device tests, which render generated scenes.
+const DEVICE_STEP: f32 = 2e-3;
 
 fn check_device(src: Src) {
     let rows = rows_of(src);
@@ -884,17 +885,29 @@ fn check_device(src: Src) {
             .zip(&device.rgb)
             .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
+        let over = host
+            .rgb
+            .iter()
+            .zip(&device.rgb)
+            .filter(|(a, b)| (**a - **b).abs() > DEVICE_STEP)
+            .count();
         let _ = writeln!(
             std::io::stderr(),
             "[DN-15] {}: device against CPU, max |d| = {worst:.3e}; device groups {}",
             row.path,
             device.report.runs.device_groups
         );
-        let bound = match src {
-            Src::Open => DEVICE_BOUND,
-            Src::Converted => CONVERTED_DEVICE_BOUND,
-        };
-        assert!(worst < bound, "{}: {worst:e}", row.path);
+        let share = over as f64 / host.rgb.len() as f64;
+        let _ = writeln!(
+            std::io::stderr(),
+            "[DN-15] {}: {over} values over {DEVICE_STEP:e}, share {share:.2e} (bound {DEVICE_SHARE_BOUND:e})",
+            row.path
+        );
+        assert!(
+            share < DEVICE_SHARE_BOUND,
+            "{}: {over} values differ by more than {DEVICE_STEP:e}",
+            row.path
+        );
     }
 }
 

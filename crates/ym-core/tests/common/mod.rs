@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod dng_looks;
+pub mod nudge;
 pub mod rich;
 pub mod tiffmini;
 
