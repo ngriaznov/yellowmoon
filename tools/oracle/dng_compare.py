@@ -231,7 +231,12 @@ def compare(out_dir, path):
     if sample_format_of(path) == 3:
         raise UnreadByUs("a floating-point file whose dump is not f32 (an old dump?)")
     w, h, spp = meta["width"], meta["height"], meta["spp"]
-    ours = np.fromfile(out_dir / f"{stem}.u16", dtype="<u2").reshape(h, w, spp)
+    ours = np.fromfile(out_dir / f"{stem}.u16", dtype="<u2")
+    if spp > 1 and ours.size == h * w:
+        # The reader keeps sample 0 of a two-sample mosaic (docs/38 section 36.6): the dump holds one sample per pixel.
+        ours = ours.reshape(h, w, 1)
+    else:
+        ours = ours.reshape(h, w, spp)
     try:
         raw = rawpy.imread(str(path))
     except Exception as exc:  # noqa: BLE001

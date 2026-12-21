@@ -817,6 +817,30 @@
       "width": 5472,
       "height": 3648,
       "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-f550": {
+      "pixels_sha256": "983404d20d6b7db018d47b6a4457fbf3bd81f7cdd28a6de582b0b494117cc655",
+      "width": 4608,
+      "height": 3456,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-s3pro": {
+      "pixels_sha256": "10aea2142c76a09cc91d73c4837af4b17e416dfedb23e6236f4e609089b63799",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-s5pro": {
+      "pixels_sha256": "21b8a35750d81269dfc78ffd8f47500a9d89737504b74bcea6e3bd45ffe9cf48",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/fuji-xpro2-hdr": {
+      "pixels_sha256": "8702c391aecbc157d2246404efdd4564ce9302a90db560fdbd64c3ba58a977eb",
+      "width": 6032,
+      "height": 4032,
+      "pipeline_version": "0.21.0"
     }
   },
   "log": [
@@ -1105,6 +1129,13 @@
       "note": "DN-14: two four-plane LinearRaw entries (16-bit integer and 32-bit float) added",
       "changed": 0,
       "added": 2,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "DN-15 first fill after the reader fixes: the X-Pro2 HDR float file and the S3 Pro, S5 Pro and F550EXR default files (4 entries)",
+      "changed": 0,
+      "added": 4,
       "max_delta_e_2000": 0.0
     }
   ]

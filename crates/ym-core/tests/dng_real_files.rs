@@ -149,11 +149,9 @@ use Stagger::{A, Rectangular};
 /// Every file of both kinds. The `mean` ranges are the measured mean display-linear level (all three channels) widened
 /// to a factor of 0.6 below and 1.6 above: they fail a black, white or non-finite picture, not a small change.
 ///
-/// Four ranges were set before the reader fixes of DN-15 (two samples per pixel opened from the first; floats in the other
-/// byte order; a `WhiteLevel` that is a float's bit pattern) were merged and are provisional: the X-Pro2 HDR merge (0.0060 on a
-/// copy of the file with its samples swapped and its `WhiteLevel` written as 1, which is what the reader fix does) and the
-/// `default` files of `s3pro`, `s5pro` and `f550`, whose ranges are wide on purpose. The coordinator narrows them to the first
-/// measured level after the merge.
+/// Four ranges were set before the reader fixes of DN-15 were merged and were narrowed to the first run after the merge:
+/// the X-Pro2 HDR merge (0.0060, as measured on a patched copy before the merge) and the `default` files of `s3pro`
+/// (0.3089), `s5pro` (0.1360) and `f550` (0.1904).
 const ROWS: &[Row] = &[
     // ---- open files -----------------------------------------------------------------------------------------------
     open("GoPro/HERO6 Black_16bit_4x3.GPR", Expect::Refused(NOT_READ)),
@@ -305,7 +303,7 @@ const ROWS: &[Row] = &[
             7,
             (4288, 1440),
             Some([0.7148936170212766, 1.4297872340425532]),
-            (0.003, 0.4),
+            (0.185, 0.494),
         ),
     ),
     conv(
@@ -320,7 +318,7 @@ const ROWS: &[Row] = &[
             7,
             (4288, 1440),
             Some([0.7148936170212766, 1.4297872340425532]),
-            (0.001, 0.4),
+            (0.082, 0.218),
         ),
     ),
     conv(
@@ -335,7 +333,7 @@ const ROWS: &[Row] = &[
             7,
             (3262, 2464),
             Some([1.4187192118226601, 1.4187192118226601]),
-            (0.05, 0.5),
+            (0.114, 0.305),
         ),
     ),
     conv(
@@ -976,16 +974,26 @@ fn mosaic_against_linear_numbers(a: &FullImage, b: &FullImage) -> (f64, f64, f64
 
 /// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
 /// The bounds are the measured numbers (DN-15, `docs/38` section 36) with a margin of 1.5 on the median and 1.3 on the
-/// 95th percentile; they guard against regressions and are not loosened without the owner. `s3pro`, `s5pro` and
-/// `f550` (two samples per pixel) were set before the reader that opens them was merged and are provisional: the
-/// coordinator replaces them with 1.5 and 1.3 times the numbers of the first run after the merge.
+/// 95th percentile; they guard against regressions and are not loosened without the owner. `f550` (two samples per
+/// pixel, opened by the DN-15 reader): median 0.0280 and p95 0.2428 measured after the merge, bounds 1.5 and 1.3 times
+/// those; the 95th percentile is driven by the highlight cells, where Adobe's linear file merges the second sample.
+///
+/// `s3pro` and `s5pro` are **not in the table**: one exposure scale cannot relate their two renders. The linear file is
+/// 3.69 and 3.89 EV darker in the raw (`BaselineExposure`, which we do not apply), the pipeline then tone-maps the two
+/// pictures from different levels, and the ratio of the cell means falls with the level (S3 Pro: 58.6 at the darkest
+/// eighth of the cells to 9.8 at the brightest; S5 Pro: 102 to 14.6). Measured with the total-equalising scale: S3 Pro
+/// scale 15.2, median 0.326, p95 0.947; S5 Pro scale 32.7, median 0.666, p95 0.902 (with a scale from the median ratio,
+/// 0.344 and 0.942, 0.439 and 0.854). A bound at 1.5 and 1.3 times those would be above 1 for the 95th percentile (the
+/// measure cannot exceed 1), so it would guard nothing. Their guard is the sample-0 comparison with LinearRaw in
+/// scene-linear light (`docs/38` section 36.6, `crates/ym-raw/tests/dng_real_files.rs`) and the G1 run.
+/// The two inputs with no pair bound (see above): their rows exist, `mosaic_against_linear` does not compare them.
+const NOT_PAIRED: &[&str] = &["s3pro", "s5pro"];
+
 const PAIRS: &[(&str, f64, f64)] = &[
     ("xpro1", 0.027, 0.26),
     ("x20", 0.003, 0.02),
     ("s2pro", 0.001, 0.009),
-    ("s3pro", 0.25, 0.6),
-    ("s5pro", 0.25, 0.6),
-    ("f550", 0.1, 0.4),
+    ("f550", 0.042, 0.316),
     ("d1x", 0.003, 0.022),
     ("d1xlossy", 0.002, 0.01),
     ("f828", 0.013, 0.052),
@@ -1040,13 +1048,14 @@ fn the_tables_cover_the_converter_inputs() {
         .filter(|r| r.src == Src::Converted)
         .map(|r| r.path)
         .collect();
-    for (id, _, _) in PAIRS {
+    let ids = PAIRS.iter().map(|p| p.0).chain(NOT_PAIRED.iter().copied());
+    for id in ids {
         for set in ["default", "linear"] {
             let want = format!("{set}/{id}.dng");
             assert!(have.iter().any(|p| *p == want), "{want} has no row");
         }
     }
-    assert_eq!(have.len(), PAIRS.len() * 2);
+    assert_eq!(have.len(), (PAIRS.len() + NOT_PAIRED.len()) * 2);
     let open_rows = ROWS.iter().filter(|r| r.src == Src::Open).count();
     assert_eq!(open_rows, 7, "the seven files of tools/fetch/dng-open.json");
 }
