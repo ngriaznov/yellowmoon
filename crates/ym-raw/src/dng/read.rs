@@ -51,7 +51,7 @@ use rayon::prelude::*;
 use super::opcodes;
 use super::probe::{
     COMPRESSION_DEFLATE, COMPRESSION_JPEG_XL, COMPRESSION_LJPEG, COMPRESSION_LOSSY_JPEG,
-    COMPRESSION_NONE, DngInfo, RawLayout, SAMPLE_CEILING,
+    COMPRESSION_NONE, DngInfo, SAMPLE_CEILING,
 };
 use super::refusal::{damaged, refuse};
 use super::samples::{SampleFormat, float_value, predictor, undo_float_row, undo_horizontal};
@@ -123,15 +123,15 @@ impl PartialEq<Vec<f32>> for DngPixels {
 pub struct DngImage {
     /// What the probe found.
     pub info: DngInfo,
-    /// `width * height * samples_per_pixel` samples, row by row, interleaved by pixel, after the
+    /// `width * height * used_samples` samples, row by row, interleaved by pixel, after the
     /// `LinearizationTable`. The whole stored image: margins and masked pixels included.
     pub data: DngPixels,
 }
 
 impl DngImage {
-    /// Samples per pixel of [`DngImage::data`].
+    /// Samples per pixel of [`DngImage::data`] ([`DngInfo::used_samples`]).
     pub fn samples_per_pixel(&self) -> usize {
-        usize::from(self.info.samples_per_pixel)
+        usize::from(self.info.used_samples())
     }
 
     /// The index in [`DngImage::data`] of the sample of plane `plane` at column `x`, row `y`.
@@ -196,8 +196,10 @@ struct Chunk {
 
 fn chunks_of(info: &DngInfo) -> Vec<Chunk> {
     let (w, h) = (info.width as usize, info.height as usize);
+    // A planar mosaic with several samples per pixel is read from plane 0 only: the other planes' chunks are never
+    // touched.
     let planes = if info.planar {
-        usize::from(info.samples_per_pixel)
+        usize::from(info.used_samples())
     } else {
         1
     };
@@ -379,20 +381,9 @@ fn unpack(
     })
 }
 
-/// Inflates a Deflate (zlib) chunk to exactly the bytes its size needs, undoes the predictor and
-/// unpacks the samples.
-fn decode_deflate(
-    info: &DngInfo,
-    bytes: &[u8],
-    row_samples: usize,
-    rows: usize,
-    spp: usize,
-) -> Result<Samples, RawError> {
+/// Inflates a zlib stream to exactly `expected` bytes.
+fn inflate(bytes: &[u8], expected: usize) -> Result<Vec<u8>, RawError> {
     use std::io::Read;
-    let row_bytes = (row_samples * usize::from(info.bits_per_sample)).div_ceil(8);
-    let expected = row_bytes
-        .checked_mul(rows)
-        .ok_or_else(|| damaged("a strip or tile is too large"))?;
     let mut inflated = Vec::new();
     // Deflate cannot expand a stream by more than 1032 times, so a header that claims a huge
     // strip over a few bytes does not get its memory reserved; a stream that does expand grows
@@ -410,6 +401,23 @@ fn decode_deflate(
             "a Deflate stream holds fewer bytes than its strip or tile needs",
         ));
     }
+    Ok(inflated)
+}
+
+/// Inflates a Deflate (zlib) chunk to exactly the bytes its size needs, undoes the predictor and
+/// unpacks the samples.
+fn decode_deflate(
+    info: &DngInfo,
+    bytes: &[u8],
+    row_samples: usize,
+    rows: usize,
+    spp: usize,
+) -> Result<Samples, RawError> {
+    let row_bytes = (row_samples * usize::from(info.bits_per_sample)).div_ceil(8);
+    let expected = row_bytes
+        .checked_mul(rows)
+        .ok_or_else(|| damaged("a strip or tile is too large"))?;
+    let mut inflated = inflate(bytes, expected)?;
     let bps = usize::from(info.bits_per_sample / 8);
     let step_columns = predictor::column_step(info.predictor);
     if predictor::is_float(info.predictor) {
@@ -429,7 +437,13 @@ fn decode_deflate(
             undo_horizontal(row, bps, info.little_endian, spp * step_columns);
         }
     }
-    unpack(info, &inflated, info.little_endian, row_samples, rows)
+    unpack(
+        info,
+        &inflated,
+        info.sample_little_endian(),
+        row_samples,
+        rows,
+    )
 }
 
 /// Puts the `n` components of a decoded stream (each `fw` by `fh`, read through `comp(c, x, y)`)
@@ -657,7 +671,7 @@ fn decode_chunk(
         COMPRESSION_NONE => unpack(
             info,
             &bytes,
-            info.little_endian,
+            info.sample_little_endian(),
             chunk.nominal_w * s,
             stored_rows,
         )?,
@@ -741,9 +755,17 @@ fn decode_chunk(
 
 /// Copies the decoded chunks of a batch into the stored image `data` (`w` pixels wide, `spp`
 /// samples per pixel).
-fn place_chunks<T: Copy>(data: &mut [T], batch: &[Chunk], decoded: &[&[T]], w: usize, spp: usize) {
+fn place_chunks<T: Copy>(
+    data: &mut [T],
+    batch: &[Chunk],
+    decoded: &[&[T]],
+    w: usize,
+    spp: usize,
+    stored: usize,
+) {
     for (chunk, pixels) in batch.iter().zip(decoded) {
-        let s = if chunk.plane.is_some() { 1 } else { spp };
+        // `stored` samples per pixel are in the chunk (1 for a planar one); `spp` of them are kept, the first ones.
+        let s = if chunk.plane.is_some() { 1 } else { stored };
         let copy_w = chunk.nominal_w.min(w - chunk.x0);
         for r in 0..chunk.rows {
             for c in 0..copy_w {
@@ -772,16 +794,11 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
     let (w, h, spp) = (
         info.width as usize,
         info.height as usize,
-        usize::from(info.samples_per_pixel),
+        usize::from(info.used_samples()),
     );
     let total = w as u64 * h as u64 * spp as u64;
     if total > SAMPLE_CEILING {
         return Err(refuse(DngRefusal::TooLarge));
-    }
-    if matches!(info.layout, RawLayout::Cfa(_)) && spp != 1 {
-        return Err(damaged(
-            "a colour filter array image has more than one sample per pixel",
-        ));
     }
     // The output is allocated once the first batch of chunks has decoded, not before: a header
     // that claims an image of up to the sample ceiling (2 GiB) in a file that holds none of it
@@ -790,6 +807,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
     let mut data16: Vec<u16> = Vec::new();
     let mut data32: Vec<f32> = Vec::new();
     let wide = info.is_wide();
+    let stored = usize::from(info.samples_per_pixel);
 
     // OpcodeList1 acts on the samples as stored, before the linearization table (DNG
     // specification chapter 6), so the table is deferred when the list has something to do.
@@ -813,7 +831,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
                     ChunkPixels::U16(_) => Err(damaged("a chunk of the wrong sample type")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            place_chunks(&mut data32, batch, &parts, w, spp);
+            place_chunks(&mut data32, batch, &parts, w, spp, stored);
         } else {
             if data16.is_empty() {
                 data16 = reserve(total as usize)?;
@@ -825,7 +843,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
                     ChunkPixels::F32(_) => Err(damaged("a chunk of the wrong sample type")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            place_chunks(&mut data16, batch, &parts, w, spp);
+            place_chunks(&mut data16, batch, &parts, w, spp, stored);
         }
     }
     let grid = opcodes::SampleGrid {
@@ -862,6 +880,74 @@ fn apply_list1(info: &DngInfo, data: &mut [u16], defer_table: bool, grid: opcode
             *v = table[usize::from(*v).min(last)];
         }
     }
+}
+
+/// How many samples the byte-order check reads from a float image (`docs/38` section 36.2).
+pub(crate) const FLOAT_PROBE_SAMPLES: usize = 4096;
+/// At most this many strips or tiles are visited for it.
+const FLOAT_PROBE_CHUNKS: usize = 64;
+
+/// A fixed, deterministic sample of the raw bytes of the floating-point samples of an image whose byte order comes
+/// from the header (uncompressed, or Deflate without the floating-point predictor): up to
+/// [`FLOAT_PROBE_SAMPLES`] groups of `bits / 8` bytes, in the order of the file, taken at evenly spaced places of
+/// evenly spaced strips or tiles. Strips that cannot be read are skipped; the result may be short or empty.
+pub(crate) fn float_byte_groups(src: &dyn ByteSource, info: &DngInfo) -> Vec<[u8; 4]> {
+    let bps = usize::from(info.bits_per_sample / 8);
+    if !(2..=4).contains(&bps) || info.sample_format != SampleFormat::Float {
+        return Vec::new();
+    }
+    let chunks = chunks_of(info);
+    let deflate = info.compression == COMPRESSION_DEFLATE;
+    // Deflate chunks are inflated whole, so fewer of them are visited.
+    let visits = chunks
+        .len()
+        .min(if deflate { 2 } else { FLOAT_PROBE_CHUNKS });
+    if visits == 0 {
+        return Vec::new();
+    }
+    let per_chunk = FLOAT_PROBE_SAMPLES / visits;
+    let mut out = Vec::with_capacity(FLOAT_PROBE_SAMPLES);
+    for j in 0..visits {
+        let chunk = &chunks[j * chunks.len() / visits];
+        if deflate {
+            let s = if info.planar {
+                1
+            } else {
+                usize::from(info.samples_per_pixel)
+            };
+            let rows = if matches!(info.storage, RawStorage::Tiles { .. }) {
+                chunk.nominal_h
+            } else {
+                chunk.rows
+            };
+            let expected = (chunk.nominal_w * s * bps).saturating_mul(rows);
+            let mut bytes = vec![0u8; chunk.len.min(1 << 28) as usize];
+            if expected == 0 || expected > 1 << 28 || src.read_at(chunk.offset, &mut bytes).is_err()
+            {
+                continue;
+            }
+            let Ok(inflated) = inflate(&bytes, expected) else {
+                continue;
+            };
+            let count = inflated.len() / bps;
+            for k in 0..per_chunk.min(count) {
+                let at = k * count / per_chunk.min(count) * bps;
+                let mut group = [0u8; 4];
+                group[..bps].copy_from_slice(&inflated[at..at + bps]);
+                out.push(group);
+            }
+        } else {
+            let count = (chunk.len / bps as u64) as usize;
+            for k in 0..per_chunk.min(count) {
+                let at = (k * count / per_chunk.min(count)) as u64 * bps as u64;
+                let mut group = [0u8; 4];
+                if src.read_at(chunk.offset + at, &mut group[..bps]).is_ok() {
+                    out.push(group);
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

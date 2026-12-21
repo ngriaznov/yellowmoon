@@ -221,7 +221,8 @@ pub struct DngInfo {
     pub width: u32,
     /// Height of the raw image in rows.
     pub height: u32,
-    /// `SamplesPerPixel`.
+    /// `SamplesPerPixel` as the file states it. A mosaic with more than one is read from sample 0
+    /// only ([`DngInfo::used_samples`], `docs/38` section 36.1).
     pub samples_per_pixel: u16,
     /// `BitsPerSample` (the same for every sample).
     pub bits_per_sample: u16,
@@ -286,6 +287,14 @@ pub struct DngInfo {
     pub sony: SonyPrivate,
     /// Which source corrects each kind of lens error (`docs/38` section 8.3).
     pub lens: LensPlan,
+    /// True when the floating-point samples are stored in the byte order opposite to the header's
+    /// (`docs/38` section 36.2).
+    #[serde(default)]
+    pub float_order_swapped: bool,
+    /// True when the integer `WhiteLevel` was the bit pattern of a float and is read as that float
+    /// (`docs/38` section 36.3).
+    #[serde(default)]
+    pub white_from_float_bits: bool,
 }
 
 impl DngInfo {
@@ -298,6 +307,28 @@ impl DngInfo {
     /// The number of colour planes `N`.
     pub fn planes(&self) -> u8 {
         self.layout.planes()
+    }
+
+    /// Samples per pixel of the pixels the reader returns: the file's `SamplesPerPixel`, except for a
+    /// mosaic with several, which is read from sample 0 only (`docs/38` section 36.1).
+    pub fn used_samples(&self) -> u16 {
+        if matches!(self.layout, RawLayout::Cfa(_)) {
+            1
+        } else {
+            self.samples_per_pixel
+        }
+    }
+
+    /// True when the file has several samples per pixel and the reader keeps the first only.
+    pub fn drops_samples(&self) -> bool {
+        self.used_samples() < self.samples_per_pixel
+    }
+
+    /// The byte order of multi-byte samples whose order comes from the header: the header's, except for
+    /// floating-point samples found to be in the other order ([`DngInfo::float_order_swapped`]).
+    pub fn sample_little_endian(&self) -> bool {
+        self.little_endian
+            != (self.float_order_swapped && self.sample_format == SampleFormat::Float)
     }
 
     /// The default crop relative to the corner of the stored image, as a rectangle: the area the
@@ -664,7 +695,7 @@ fn read_storage(
 
 /// The checks a file with `f32` samples must pass: no `LinearizationTable` (a table indexes 16-bit
 /// codes), and a white level above the lowest black level.
-fn check_wide_levels(levels: &Levels) -> Result<(), RawError> {
+pub(super) fn check_wide_levels(levels: &Levels) -> Result<(), RawError> {
     if levels.linearization.is_some() {
         return Err(damaged(
             "a LinearizationTable on samples that are floating point or wider than 16 bits",
@@ -700,13 +731,14 @@ fn read_levels(
     active: Rect,
     bits: u16,
     float: bool,
+    samples: u16,
 ) -> Result<Levels, RawError> {
     let planes = usize::from(layout.planes());
-    let blacks_per_pixel = if matches!(layout, RawLayout::Cfa(_)) {
-        1
-    } else {
-        planes
-    };
+    // A mosaic with several samples per pixel states its levels per sample; only sample 0 is read
+    // (`docs/38` section 36.1).
+    let is_cfa = matches!(layout, RawLayout::Cfa(_));
+    let stored_samples = if is_cfa { usize::from(samples) } else { 1 };
+    let blacks_per_pixel = if is_cfa { 1 } else { planes };
     // The repeat of the black level.
     let repeat = match views
         .image_view(tags::BLACK_LEVEL_REPEAT_DIM)
@@ -729,14 +761,20 @@ fn read_levels(
         }
     };
     let expected = usize::from(repeat[0]) * usize::from(repeat[1]) * blacks_per_pixel;
+    // The file's order is row, column, sample: sample 0 of each phase is every `stored_samples`-th value.
     let black = floats_exact(
         views.image_view(tags::BLACK_LEVEL),
         tags::BLACK_LEVEL,
-        expected,
+        expected * stored_samples,
     )?
     .map_or_else(
         || vec![0.0f32; expected],
-        |v| v.into_iter().map(|b| b as f32).collect(),
+        |v| {
+            v.into_iter()
+                .step_by(stored_samples)
+                .map(|b| b as f32)
+                .collect()
+        },
     );
     let deltas = |tag: u16, n: u32| -> Result<Vec<f32>, RawError> {
         Ok(floats_exact(views.image_view(tag), tag, n as usize)?
@@ -781,7 +819,11 @@ fn read_levels(
             }
             match values.len() {
                 1 => vec![values[0] as f32; planes],
-                n if n == planes => values.into_iter().map(|v| v as f32).collect(),
+                // One white level per sample of a pixel: sample 0 is the one read.
+                n if stored_samples > 1 && n == stored_samples => vec![values[0] as f32; planes],
+                n if n == planes && stored_samples == 1 => {
+                    values.into_iter().map(|v| v as f32).collect()
+                }
                 n => {
                     return Err(damaged(format!(
                         "WhiteLevel has {n} values for {planes} planes"
@@ -1091,10 +1133,14 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         return Err(refuse(DngRefusal::TooManyPlanes));
     }
     let samples = samples as u16;
-    if photometric == PHOTOMETRIC_CFA && samples != 1 {
-        return Err(damaged(
-            "a colour filter array image has more than one sample per pixel",
-        ));
+    // A mosaic with several samples per pixel (Fujifilm Super CCD SR and EXR: a main and a secondary photodiode) is
+    // read from sample 0, the main one (`docs/38` section 36.1). Compressions whose streams carry one or three
+    // components only cannot hold them.
+    if photometric == PHOTOMETRIC_CFA
+        && samples > 1
+        && !matches!(raw.uint(tags::COMPRESSION), Some(1 | 7 | 8))
+    {
+        return Err(refuse(DngRefusal::SeveralSamples));
     }
     if photometric == PHOTOMETRIC_BLACK_IS_ZERO && samples != 1 {
         return Err(damaged("a grey image has more than one sample per pixel"));
@@ -1269,7 +1315,19 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
 
     let active_area = read_active_area(&views, width, height)?;
     let default_crop = read_default_crop(&views, active_area);
-    let levels = read_levels(&views, &layout, active_area, bits, float)?;
+    let levels = read_levels(&views, &layout, active_area, bits, float, samples)?;
+    // The stated WhiteLevel values when the tag is an integer type (SHORT or LONG), exactly.
+    let white_integers: Option<Vec<f64>> = views
+        .image_view(tags::WHITE_LEVEL)
+        .dir
+        .get(tags::WHITE_LEVEL)
+        .filter(|e| {
+            matches!(
+                e.ty,
+                super::container::field_type::SHORT | super::container::field_type::LONG
+            )
+        })
+        .and_then(|e| container.floats(e, 8).ok());
     // The file anchors the colour filter pattern and the black level repeat at the top-left corner of the
     // `ActiveArea`, as the DNG SDK reads them (its stage 2 image is the active area, and the pattern starts at its
     // first pixel). Everything after the reader anchors them at the stored image's own corner, so they move here,
@@ -1326,7 +1384,11 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcodes::ListSpaces {
             list1: (width, height),
             active: (active_area.width, active_area.height),
-            raw_planes: u32::from(samples),
+            raw_planes: u32::from(if photometric == PHOTOMETRIC_CFA {
+                1
+            } else {
+                samples
+            }),
             colour_planes: u32::from(layout.planes()),
         },
     );
@@ -1386,7 +1448,12 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         private_data,
         sony: sony_private,
         lens: LensPlan::default(),
+        float_order_swapped: false,
+        white_from_float_bits: false,
     };
+    if float {
+        super::floats::resolve(container.source(), &mut info, white_integers.as_deref());
+    }
     info.lens = LensPlan::of(&info, info.sony.sr2.as_ref().and_then(|s| s.lens.as_ref()));
     Ok(info)
 }

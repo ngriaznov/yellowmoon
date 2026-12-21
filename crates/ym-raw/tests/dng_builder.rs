@@ -1021,3 +1021,240 @@ fn shapes_report_their_planes() {
     assert_eq!(DngShape::Cfa(DngCfa::rgbe()).planes(), 4);
     assert_eq!(DngShape::Cfa(DngCfa::xtrans()).samples_per_pixel(), 1);
 }
+
+// ---------------------------------------------------------------------------------------------
+// DN-15a: several samples per pixel, floats in the wrong byte order, an integer white that is a float
+// (`docs/38` section 36)
+// ---------------------------------------------------------------------------------------------
+
+/// Sample `k` of every pixel of the interleaved `values`, `spp` samples per pixel.
+fn nth_sample<T: Copy>(values: &[T], spp: usize, k: usize) -> Vec<T> {
+    values.chunks(spp).map(|p| p[k]).collect()
+}
+
+/// A smooth gradient from 0 to a little over 1 with some zeros, as linear light.
+fn gradient(w: usize, h: usize, spp: usize) -> Vec<f64> {
+    (0..w * h * spp)
+        .map(|i| {
+            let (p, c) = (i / spp, i % spp);
+            let (x, y) = (p % w, p / w);
+            if (x + y) % 17 == 0 {
+                0.0
+            } else {
+                ((x * 3 + y * 5 + c * 7) % 61) as f64 / 40.0 + 0.002
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_mosaic_with_two_samples_per_pixel_is_read_from_its_first_sample() {
+    let stagger_2x4 = DngCfa::from_letters(2, 4, "RGBGGRGB").with_layout(2);
+    let cases = [
+        (DngCfa::bayer("RGGB"), [2u16, 2]),
+        (DngCfa::bayer("GRBG").with_layout(2), [2, 2]),
+        (stagger_2x4, [2, 4]),
+    ];
+    for (cfa, repeat) in cases {
+        for codec in [
+            DngCodec::Uncompressed,
+            DngCodec::Deflate { predictor: 1 },
+            DngCodec::Deflate { predictor: 2 },
+            DngCodec::Ljpeg {
+                predictor: 1,
+                components: LjpegComponents::PerSample,
+            },
+        ] {
+            for (planar, tiles) in [(false, false), (false, true), (true, false), (true, true)] {
+                let cells = usize::from(repeat[0]) * usize::from(repeat[1]);
+                // Two values per phase, ordered row, column, sample; sample 1 is far from sample 0.
+                let black: Vec<f64> = (0..cells * 2)
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            100.0 + (i / 2) as f64
+                        } else {
+                            900.0
+                        }
+                    })
+                    .collect();
+                let mut b = DngBuilder::cfa(37, 21, cfa.clone())
+                    .cfa_samples(2)
+                    .codec(codec.clone())
+                    .planar(planar)
+                    .black_level(repeat, black)
+                    .white_level(vec![15_000.0, 3_000.0]);
+                if tiles {
+                    b = b.tiles(16, 8);
+                }
+                let image = decode(&b);
+                let truth = b.truth();
+                assert_eq!(image.info.samples_per_pixel, 2, "{b:?}");
+                assert_eq!(image.info.used_samples(), 1, "{b:?}");
+                assert!(image.info.drops_samples());
+                assert_eq!(image.samples_per_pixel(), 1);
+                let want = nth_sample(&truth.codes, 2, 0);
+                assert_eq!(image.data.as_u16().expect("16-bit"), &want[..], "{b:?}");
+                assert_eq!(
+                    image.info.levels.black,
+                    (0..cells).map(|i| 100.0 + i as f32).collect::<Vec<_>>(),
+                    "{b:?}"
+                );
+                assert_eq!(image.info.levels.white, vec![15_000.0; 3], "{b:?}");
+            }
+        }
+    }
+    // A single white level stated for the mosaic applies to the first sample, and floats work too.
+    let b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB"))
+        .cfa_samples(2)
+        .sample_type(32, true)
+        .samples(gradient(16, 8, 2))
+        .white_level(vec![1.0]);
+    let image = decode(&b);
+    let want = nth_sample(&b.truth().values, 2, 0);
+    assert_eq!(image.data.as_f32().expect("f32"), &want[..]);
+    assert_eq!(image.info.levels.white, vec![1.0; 3]);
+}
+
+#[test]
+fn a_mosaic_with_several_samples_in_a_stream_that_cannot_hold_them_is_refused_in_words() {
+    for compression in [34_892u16, 52_546] {
+        let b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB"))
+            .cfa_samples(2)
+            .raw_tag(0x0103, TagValue::Short(vec![compression]));
+        assert_eq!(refusal(&b), DngRefusal::SeveralSamples, "{compression}");
+    }
+    assert_eq!(
+        DngRefusal::SeveralSamples.sentence(),
+        "This DNG stores several samples per pixel in a way Yellowmoon can't read."
+    );
+    // A sample count that does not match BitsPerSample is still damage.
+    let b = DngBuilder::cfa(16, 8, DngCfa::bayer("RGGB"))
+        .cfa_samples(2)
+        .raw_tag(0x0102, TagValue::Short(vec![16, 16, 16]));
+    assert!(matches!(refusal(&b), DngRefusal::Damaged { .. }));
+}
+
+#[test]
+fn floats_in_the_other_byte_order_are_read_in_it() {
+    for bits in [16u16, 24, 32] {
+        for (big, le) in [(false, true), (true, false)] {
+            for codec in [DngCodec::Uncompressed, DngCodec::Deflate { predictor: 1 }] {
+                for tiles in [false, true] {
+                    let (w, h) = (96usize, 64usize);
+                    let mut b = DngBuilder::cfa(w as u32, h as u32, DngCfa::bayer("RGGB"))
+                        .sample_type(bits, true)
+                        .container(big, le)
+                        .codec(codec.clone())
+                        .samples(gradient(w, h, 1))
+                        .white_level(vec![1.0])
+                        .float_order_opposite(true);
+                    if tiles {
+                        b = b.tiles(32, 16);
+                    }
+                    let info = probe(&b);
+                    assert!(info.float_order_swapped, "{b:?}");
+                    assert_round_trip(&b);
+                    // The same samples in the header's own order are left alone.
+                    let right = b.clone().float_order_opposite(false);
+                    assert!(!probe(&right).float_order_swapped, "{right:?}");
+                    assert_round_trip(&right);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_byte_order_rule_never_touches_integers_floats_in_order_or_flat_images() {
+    // Integer files in both orders, with any values: never swapped, and `float_order_swapped` is a float fact.
+    for (big, le) in [(false, true), (true, false)] {
+        let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB")).container(big, le);
+        assert!(!probe(&b).float_order_swapped);
+        assert_round_trip(&b);
+        assert!(
+            decode(&b.clone().sample_type(32, false))
+                .data
+                .as_f32()
+                .is_some()
+        );
+    }
+    // An all-zero float image reads the same in both orders: not swapped.
+    let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .samples(vec![0.0; 64 * 64])
+        .white_level(vec![1.0]);
+    assert!(!probe(&b).float_order_swapped);
+    // Floats with values over many magnitudes (HDR radiance) in the right order are never swapped.
+    let wide: Vec<f64> = (0..64 * 64)
+        .map(|i| 2f64.powi(i % 30 - 12) * (1.0 + f64::from(i % 7) / 8.0))
+        .collect();
+    for bits in [24u16, 32] {
+        let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB"))
+            .sample_type(bits, true)
+            .samples(wide.clone())
+            .white_level(vec![1.0]);
+        assert!(!probe(&b).float_order_swapped, "{bits}");
+        assert_round_trip(&b);
+    }
+    // Float samples that are not floats at all (noise) are plausible in neither order: unchanged.
+    let noise: Vec<f64> = (0..64 * 64)
+        .map(|i| f64::from(i as u32).sin() * 3.0e38)
+        .collect();
+    let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .samples(noise)
+        .white_level(vec![1.0]);
+    assert!(!probe(&b).float_order_swapped);
+}
+
+#[test]
+fn an_integer_white_level_that_is_the_bits_of_a_float_is_read_as_the_float() {
+    let one = f64::from(1.0f32.to_bits());
+    assert_eq!(one, 1_065_353_216.0);
+    for bits in [16u16, 24, 32] {
+        for opposite in [false, true] {
+            let b = DngBuilder::cfa(96, 64, DngCfa::bayer("RGGB"))
+                .sample_type(bits, true)
+                .container(true, false)
+                .samples(gradient(96, 64, 1))
+                .white_level(vec![one])
+                .float_order_opposite(opposite);
+            let info = probe(&b);
+            assert!(info.white_from_float_bits, "{bits} {opposite}");
+            assert_eq!(info.levels.white, vec![1.0; 3]);
+            assert_eq!(info.float_order_swapped, opposite);
+            assert_round_trip(&b);
+        }
+    }
+    // 2.5 as bits, with one value per plane of LinearRaw, floats in order.
+    let bits_2_5 = f64::from(2.5f32.to_bits());
+    let b = DngBuilder::linear(32, 32, 3)
+        .sample_type(32, true)
+        .samples(gradient(32, 32, 3))
+        .white_level(vec![bits_2_5, bits_2_5, bits_2_5]);
+    let info = probe(&b);
+    assert_eq!(info.levels.white, vec![2.5; 3]);
+    // Integer whites that are what they say stay: 65535 over samples that reach it, small whites, and a pattern that
+    // is not a plausible float.
+    let up: Vec<f64> = (0..64 * 64).map(|i| (i % 65_536) as f64).collect();
+    for white in [65_535.0, 1.0, 4.0, 4_000_000_000.0] {
+        let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB"))
+            .sample_type(32, true)
+            .samples(up.clone())
+            .white_level(vec![white]);
+        let info = probe(&b);
+        assert!(!info.white_from_float_bits, "{white}");
+        assert_eq!(info.levels.white, vec![white as f32; 3], "{white}");
+    }
+    // A white that is a float's bits but far from the data (the data is huge) stays.
+    let b = DngBuilder::cfa(64, 64, DngCfa::bayer("RGGB"))
+        .sample_type(32, true)
+        .samples(up)
+        .white_level(vec![one]);
+    assert!(!probe(&b).white_from_float_bits);
+    // Integer files never take the rule.
+    let b = DngBuilder::cfa(16, 16, DngCfa::bayer("RGGB"))
+        .sample_type(32, false)
+        .white_level(vec![one]);
+    assert!(!probe(&b).white_from_float_bits);
+}

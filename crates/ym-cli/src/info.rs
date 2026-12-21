@@ -789,7 +789,7 @@ pub fn render_text(
     } else {
         format!(", {} bits", meta.bits_per_sample)
     };
-    let arrangement = match (meta.decode, meta.dng.as_deref().map(|d| &d.layout)) {
+    let mut arrangement = match (meta.decode, meta.dng.as_deref().map(|d| &d.layout)) {
         (DecodeKind::LosslessMS { subsampling }, _) => subsampling.name().to_owned(),
         // A LinearRaw file has no mosaic; `cfa` is only a placeholder there.
         (_, Some(ym_raw::dng::RawLayout::Linear { planes, .. })) => {
@@ -808,6 +808,15 @@ pub fn render_text(
         }
         _ => meta.cfa.name(),
     };
+    // A mosaic with several samples per pixel (Fujifilm Super CCD) is read from the first one.
+    if let Some(dng) = meta.dng.as_deref()
+        && dng.drops_samples()
+    {
+        arrangement = format!(
+            "{arrangement}, {} samples per pixel: the first is used",
+            dng.samples_per_pixel
+        );
+    }
     rows.push((
         "Image",
         format!(

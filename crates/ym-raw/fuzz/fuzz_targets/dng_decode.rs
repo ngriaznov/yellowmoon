@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
             let info = &image.info;
             assert_eq!(
                 image.data.len() as u64,
-                u64::from(info.width) * u64::from(info.height) * u64::from(info.samples_per_pixel)
+                u64::from(info.width) * u64::from(info.height) * u64::from(info.used_samples())
             );
             let _ = image.sample(0, 0, 0);
             let _ = image.rect(info.active_area);

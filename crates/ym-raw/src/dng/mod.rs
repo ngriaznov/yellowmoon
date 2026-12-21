@@ -39,6 +39,7 @@ use crate::tiff::{FileSource, MemSource};
 pub(crate) mod adapter;
 pub mod cfa;
 pub mod container;
+mod floats;
 mod jpeg;
 mod jxl;
 pub mod lens;

@@ -1336,8 +1336,14 @@ pub struct DngBuilder {
     pub codec: DngCodec,
     /// Strips or tiles.
     pub storage: DngStorage,
-    /// `PlanarConfiguration` 2 (LinearRaw with more than one plane).
+    /// `PlanarConfiguration` 2 (LinearRaw with more than one plane, or a mosaic with several
+    /// samples per pixel).
     pub planar: bool,
+    /// Samples per pixel of a mosaic (1 is the specification's; Fujifilm Super CCD files have 2).
+    pub cfa_samples: usize,
+    /// Write floating-point samples in the byte order opposite to the header's (uncompressed
+    /// and Deflate without the floating-point predictor).
+    pub float_order_opposite: bool,
     /// `RowInterleaveFactor` (1 writes no tag).
     pub row_interleave: u32,
     /// `FillOrder` 2: the bits of each byte stored in reverse (uncompressed only).
@@ -1420,6 +1426,8 @@ impl DngBuilder {
             codec: DngCodec::Uncompressed,
             storage: DngStorage::Strips { rows: height },
             planar: false,
+            cfa_samples: 1,
+            float_order_opposite: false,
             row_interleave: 1,
             fill_reversed: false,
             sub_tile_block: [1, 1],
@@ -1522,6 +1530,18 @@ impl DngBuilder {
     pub fn container(mut self, big_tiff: bool, little_endian: bool) -> Self {
         self.big_tiff = big_tiff;
         self.little_endian = little_endian;
+        self
+    }
+
+    /// A mosaic with `n` samples per pixel.
+    pub fn cfa_samples(mut self, n: usize) -> Self {
+        self.cfa_samples = n;
+        self
+    }
+
+    /// Writes the floating-point samples in the byte order opposite to the header's.
+    pub fn float_order_opposite(mut self, yes: bool) -> Self {
+        self.float_order_opposite = yes;
         self
     }
 
@@ -1639,7 +1659,10 @@ impl DngBuilder {
 
     /// Samples per pixel of the image.
     pub fn samples_per_pixel(&self) -> usize {
-        self.shape.samples_per_pixel()
+        match self.shape {
+            DngShape::Cfa(_) => self.cfa_samples.max(1),
+            _ => self.shape.samples_per_pixel(),
+        }
     }
 
     /// The sample values as they are stored: the given or generated ones, quantised to the stored
@@ -1809,7 +1832,7 @@ impl DngBuilder {
             };
             let be = pattern.to_be_bytes();
             let mut group = be[4 - n..].to_vec();
-            if fmt.le {
+            if fmt.le != (self.float && self.float_order_opposite) {
                 group.reverse();
             }
             out.extend(group);

@@ -67,6 +67,9 @@ pub enum DngRefusal {
     },
     /// An image larger than the sample ceiling.
     TooLarge,
+    /// A mosaic with several samples per pixel in a compression whose streams cannot hold them
+    /// (lossy JPEG, JPEG XL).
+    SeveralSamples,
     /// A kind of DNG the specification allows and a later task of milestone DN builds (for example
     /// Deflate, floating-point samples or a layout the pipeline cannot hold yet). Typed so that
     /// the task that adds it removes the case.
@@ -96,6 +99,9 @@ impl DngRefusal {
             Self::UnknownCompression => "This DNG uses a compression Yellowmoon can't read.",
             Self::Damaged { .. } => "This DNG is damaged. Yellowmoon can't read it.",
             Self::TooLarge => "This DNG is too large for Yellowmoon.",
+            Self::SeveralSamples => {
+                "This DNG stores several samples per pixel in a way Yellowmoon can't read."
+            }
             Self::NotYet { .. } => "Yellowmoon can't read this kind of DNG yet.",
         }
     }
