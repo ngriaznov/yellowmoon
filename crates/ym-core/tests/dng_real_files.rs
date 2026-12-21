@@ -42,6 +42,7 @@ use ym_core::pipeline::{
     FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
 };
 use ym_core::session::{OpenOptions, Session};
+use ym_core::settings::{AutoOr, NoiseReductionValue};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
 use ym_raw::dng::samples::SampleFormat;
@@ -758,6 +759,11 @@ fn render(path: &Path, gpu: Option<&Arc<Gpu>>) -> FullImage {
 
 /// [`render`] with the exposure set to `ev` stops (absolute, Auto off) when given.
 fn render_at(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>) -> FullImage {
+    render_with(path, gpu, ev, false)
+}
+
+/// [`render_at`], with Luminance, Colour and Detail all at 0 (no noise reduction) when `nr_off`.
+fn render_with(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>, nr_off: bool) -> FullImage {
     let session = Session::new(base_env());
     let out = session.open(&[path.to_path_buf()], OpenOptions::default());
     assert_eq!(out.added.len(), 1, "{} opens", path.display());
@@ -769,6 +775,15 @@ fn render_at(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>) -> FullImage 
     if let Some(ev) = ev {
         let mut settings = source.settings.clone();
         settings.input_mut().exposure = ym_core::settings::ExposureSetting::manual_ev(ev);
+        source = source.with_settings(settings);
+    }
+    if nr_off {
+        let mut settings = source.settings.clone();
+        settings.input_mut().noise_reduction = AutoOr::Manual(NoiseReductionValue {
+            luminance: 0.0,
+            color: 0.0,
+            detail: 0.0,
+        });
         source = source.with_settings(settings);
     }
     let renderer = Renderer::new(
@@ -860,6 +875,15 @@ fn cpu_renders_the_converter_files() {
 /// an ARW as for a DNG (lavapipe, measured 2026-12-21, docs/38 section 36): ARW 1.9e-6 (A7 III), 1.6e-6 (A9 III), 1.2e-5
 /// (RX100 VII, the worst), 0 (A6000); the DNGs in this test 3e-8 to 7.4e-7. A largest-difference bound would only
 /// restate the worst edge pixel (0.091 on the RX100 VII ARW), so the bound is on the share. 2e-5 is 1.7 times the worst ARW.
+///
+/// **The device tests render with noise reduction at 0 on both sides, for every row** (Luminance, Colour and Detail 0), so
+/// that they check the DNG-specific stages (the reader, the matrix route, the mosaic layouts, R9's `DefaultScale`) at this
+/// bound. Why not the default settings: method A's hard DCT thresholds flip between f32 on the device and f64 on the CPU on
+/// noisy content, and the same map of flips appears on the CPU alone under an input perturbation of one f32 ulp
+/// (`docs/38` section 36.7, DN-15c: F550EXR, 723 values over 2e-3 on its stored grid, no border fault). Method A is checked
+/// on its own (`gpu_bm_dct`, `gpu_bm_dct_borders`, with their documented bounds), and the whole pipeline at the default
+/// settings is gated by `golden device-check` (`GpuGate::CALIBRATED`) in the `golden-gpu` CI job on these same files. The
+/// share at the default settings is logged here (`[DN-15] ... defaults`), not asserted.
 const DEVICE_SHARE_BOUND: f64 = 2e-5;
 /// The step of [`DEVICE_SHARE_BOUND`]: the largest difference of the other DNG device tests, which render generated scenes.
 const DEVICE_STEP: f32 = 2e-3;
@@ -874,8 +898,24 @@ fn check_device(src: Src) {
         if mean_range_of(&row).is_none() {
             continue;
         }
-        let host = render(&path, None);
-        let device = render(&path, Some(&gpu));
+        // Default settings: logged only (see `DEVICE_SHARE_BOUND`).
+        {
+            let (h, d) = (render(&path, None), render(&path, Some(&gpu)));
+            let over = h
+                .rgb
+                .iter()
+                .zip(&d.rgb)
+                .filter(|(a, b)| (**a - **b).abs() > DEVICE_STEP)
+                .count();
+            let _ = writeln!(
+                std::io::stderr(),
+                "[DN-15] {}: defaults, {over} values over {DEVICE_STEP:e}, share {:.2e}",
+                row.path,
+                over as f64 / h.rgb.len() as f64
+            );
+        }
+        let host = render_with(&path, None, None, true);
+        let device = render_with(&path, Some(&gpu), None, true);
         assert!(
             !device.fell_back_to_cpu,
             "{}: {:?}",
@@ -901,7 +941,7 @@ fn check_device(src: Src) {
             .count();
         let _ = writeln!(
             std::io::stderr(),
-            "[DN-15] {}: device against CPU, max |d| = {worst:.3e}; device groups {}",
+            "[DN-15] {}: noise reduction 0, device against CPU, max |d| = {worst:.3e}; device groups {}",
             row.path,
             device.report.runs.device_groups
         );
