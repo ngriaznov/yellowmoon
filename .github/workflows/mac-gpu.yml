@@ -7,13 +7,17 @@
 # physical Mac (tools/dev/mac-gpu-check.sh). Runs on every push except work-in-progress checkpoint commits, on pull
 # requests, and by hand.
 #
-# The job below also runs the large tests that are #[ignore]d by default (a 50 MP and a 70 MP frame through the raw front,
-# the reduced path, the chain's corner tiles, the export tail and the spike), the encode-split bench (print only), the GPU
-# golden subset (`golden check --device gpu`, the device against the CPU of the same machine), one of the owner's photos
-# through the same comparison, and the determinism and fault suites (tests/gpu_determinism.rs and tests/gpu_faults.rs run
-# with every other ym-core test). The Rust cache: one key for both runners (both are arm64), saved also when a test fails,
-# and only from the branches that are worth a cache (a pull request must not push the macOS caches out of the repository's
-# 10 GB; a failing run used to save nothing, so the next run found no cache either).
+# Two jobs run side by side on separate runners (split on 2026-12-22, see the comment above `timeout-minutes` of `metal`):
+#   renderer  every ym-core test with fault-injection (determinism and fault suites included), the GPU ones against the CPU
+#             reference; about 4 hours.
+#   metal     everything else: ym doctor and the Metal limit, every ym-gpu test, the fault and ML suites, parity_gpu, the large
+#             tests that are #[ignore]d by default (a 50 MP and a 70 MP frame through the raw front, the reduced path, the
+#             chain's corner tiles, the export tail and the spike), the encode-split bench (print only), the GPU golden subset
+#             (`golden check --device gpu`, the device against the CPU of the same machine) and one public photo through the
+#             same comparison; about 1 hour 30 minutes. A diagnostic dispatch (one with a filter) runs only the diagnostic step of `metal`.
+# The Rust cache: one key for both jobs (both are arm64), saved by `metal` also when a test fails, and only from the branches
+# that are worth a cache (a pull request must not push the macOS caches out of the repository's 10 GB; a failing run used
+# to save nothing, so the next run found no cache either).
 name: Mac GPU (Metal)
 
 on:
@@ -37,8 +41,8 @@ on:
 permissions:
   contents: read
 
-# One group per commit: a later push never cancels a run that is under way (a run takes about 25 minutes and the
-# branch is pushed more often than that), so every pushed commit gets its Metal result.
+# One group per commit: a later push never cancels a run that is under way (the renderer job takes about 4 hours, the
+# other about 1 hour 30 minutes, and the branch is pushed more often than that), so every pushed commit gets its Metal result.
 concurrency:
   group: mac-gpu-${{ github.sha }}
   cancel-in-progress: false
@@ -64,12 +68,13 @@ jobs:
       matrix:
         runner: [macos-15]   # Apple silicon (arm64); macos-14 was dropped, its image no longer starts (2026-11-18)
     runs-on: ${{ matrix.runner }}
-    # The run of 4c5939f took 50 minutes with a warm dependency cache (ym-gpu 16, ym-core 28); the steps added after it (the 50 and
-    # 70 MP tests, the encode split, the synthetic set and the golden subset, one 50 MP photo twice, the bench) are another
-    # 30 to 45 by estimate, and the first run of a new cache key is cold. The numbers of the first runs go to docs/13.
-    # Run 42157540711 (macos-15) hit 150: ym-gpu 38 min, faults/ML 3, ym-core 98, parity_gpu 6; the 50 and 70 MP step was cancelled and the rest skipped.
-    # 360 is the most GitHub allows for a hosted runner: run 44291792741 (2026-11-18) hit 240 in the golden step: ym-gpu 43 min, ym-core 2 h 47 min.
-    timeout-minutes: 360
+    # History of the limit: run 42157540711 hit 150 (ym-gpu 38 min, faults/ML 3, ym-core 98, parity_gpu 6). Run 44291792741
+    # (2026-11-18) hit 240 in the golden step (ym-gpu 43 min, ym-core 2 h 47 min). The limit went to 360, the most GitHub allows
+    # for a hosted runner. Green runs 50765006197, 50821339119 and 50841446644 took 5 h 23 min to 5 h 35 min, of which the
+    # ym-core step was 3 h 56 min to 4 h 02 min. Run 50911215374 (main, fed8bc5f) hit 360 on a slow runner (ym-core 4 h 35 min)
+    # during the 50 MP and 70 MP step, with no failing test. The ym-core step moved to the `renderer` job. What is left here
+    # took about 1 h 30 min (setup 6, ym-gpu 33 to 50, faults and ML 3, parity_gpu 17 to 19, 50 MP and 70 MP 9 to 10, the rest 10 to 15).
+    timeout-minutes: 180
     env:
       WGPU_BACKEND: metal
       # A release build finds data/ only inside an app bundle (docs/01, "Finding data/"); point it at the repository's.
@@ -127,7 +132,9 @@ jobs:
           DIAG_TESTS: ${{ inputs.tests }}
           DIAG_FILTER: ${{ inputs.filter }}
         # shell is bash -eo pipefail (defaults.run), so a failing cargo test fails the step through `tee`.
-        run: cargo test $DIAG_TESTS --release -- --test-threads=1 --nocapture "$DIAG_FILTER" 2>&1 | tee diag-${{ matrix.runner }}.log
+        run: |
+          # shellcheck disable=SC2086  # DIAG_TESTS is several arguments, split on purpose
+          cargo test $DIAG_TESTS --release -- --test-threads=1 --nocapture "$DIAG_FILTER" 2>&1 | tee diag-${{ matrix.runner }}.log
       # YM_REQUIRE_GPU turns "no adapter, skipped" into a failure, so a runner without Metal cannot pass silently.
       - name: Every GPU kernel against its CPU reference on Metal (ym-gpu)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
@@ -139,11 +146,6 @@ jobs:
         env:
           YM_REQUIRE_GPU: "1"
         run: cargo test -p ym-gpu --release --features fault-injection,ml --lib --test gpu_device --test gpu_chain 2>&1 | tee ym-gpu-features-${{ matrix.runner }}.log
-      - name: The renderer on Metal (ym-core, every test, determinism and faults included; the GPU ones against the CPU reference)
-        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
-        env:
-          YM_REQUIRE_GPU: "1"
-        run: cargo test -p ym-core --release --features fault-injection --no-fail-fast -- --test-threads=2 2>&1 | tee ym-core-${{ matrix.runner }}.log
       - name: The app and ym give the same exports on Metal (ym-cli parity_gpu)
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
         env:
@@ -246,7 +248,6 @@ jobs:
             system-${{ matrix.runner }}.txt
             doctor-${{ matrix.runner }}.json
             ym-gpu-${{ matrix.runner }}.log
-            ym-core-${{ matrix.runner }}.log
             ym-gpu-features-${{ matrix.runner }}.log
             ym-cli-parity-gpu-${{ matrix.runner }}.log
             ym-gpu-large-${{ matrix.runner }}.log
@@ -258,6 +259,49 @@ jobs:
             device-check-${{ matrix.runner }}.txt
             bench-${{ matrix.runner }}.txt
             diag-*.log
+          if-no-files-found: warn
+
+  # The ym-core tests alone take about 4 hours (4 h 35 min on a slow runner), so they run in a job of their own, beside `metal`.
+  renderer:
+    name: Renderer on Metal (${{ matrix.runner }})
+    # Checkpoint commits snapshot work in progress and are not expected to build; skip them. A dispatch with a filter is a
+    # diagnostic run of the `metal` job only.
+    if: ${{ (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Checkpoint')) && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15]   # Apple silicon (arm64), as in `metal`
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360   # the most GitHub allows for a hosted runner; the tests take about 4 hours, 4 h 35 min on a slow runner
+    env:
+      WGPU_BACKEND: metal
+      # A release build finds data/ only inside an app bundle (docs/01, "Finding data/"); point it at the repository's.
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Restore only. `metal` builds a superset of these dependencies (ym-cli and golden depend on ym-core) and saves the
+          # key; two jobs saving the same key would race, and a second 3 GB entry would cost the repository's 10 GB budget.
+          shared-key: metal-arm64
+          cache-on-failure: true
+          save-if: false
+      - name: The machine's GPU as macOS reports it
+        run: system_profiler SPDisplaysDataType SPHardwareDataType | tee system-renderer-${{ matrix.runner }}.txt
+      - name: The renderer on Metal (ym-core, every test, determinism and faults included; the GPU ones against the CPU reference)
+        env:
+          YM_REQUIRE_GPU: "1"
+        run: cargo test -p ym-core --release --features fault-injection --no-fail-fast -- --test-threads=2 2>&1 | tee ym-core-${{ matrix.runner }}.log
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metal-renderer-${{ matrix.runner }}
+          path: |
+            system-renderer-${{ matrix.runner }}.txt
+            ym-core-${{ matrix.runner }}.log
           if-no-files-found: warn
 
   app:
