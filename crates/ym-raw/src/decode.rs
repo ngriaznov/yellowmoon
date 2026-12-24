@@ -304,6 +304,7 @@ pub fn decode_with_metadata(
             }
         }
         DecodeKind::Dng => return crate::dng::decode_dng_image(source, meta, options),
+        DecodeKind::Raf { .. } => return crate::raf::decode_image(source, meta, options),
         DecodeKind::Unknown { .. } => {
             return Err(RawError::Unsupported {
                 camera: if meta.model.is_empty() {

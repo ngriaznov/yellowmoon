@@ -328,6 +328,11 @@ pub struct RawMetadata {
     /// and the opcode lists are only here (`docs/38-dng-input.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dng: Option<Box<crate::dng::DngInfo>>,
+    /// What the RAF reader found, for a Fujifilm RAF (`None` for every other file). The fields
+    /// above are filled from it in the ARW shape; the mosaic, the levels per phase and the lens
+    /// tables are only here (`docs/39-fuji-raf.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raf: Option<Box<crate::raf::RafInfo>>,
 }
 
 /// A readable name for the ARW version bytes of maker note tag 0xB000, for example `ARW 2.3.2`
@@ -370,6 +375,9 @@ impl RawMetadata {
                     crop: self.crop,
                 },
             },
+            DecodeKind::Raf { .. } if let Some(info) = self.raf.as_deref() => {
+                crate::raf::layout_of(info)
+            }
             _ => Layout::Bayer {
                 pattern: self.cfa,
                 active_area: self.active_area,
@@ -396,6 +404,10 @@ pub fn probe_bytes(bytes: &[u8]) -> Result<RawMetadata, RawError> {
 
 /// Reads the metadata of an ARW from any [`ByteSource`].
 pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
+    // A RAF is known by its first bytes, not by its name.
+    if crate::raf::is_raf(source) {
+        return crate::raf::probe_metadata(source);
+    }
     // The ARW reader reads classic TIFF only: a BigTIFF can only be a DNG (or nothing we read).
     if crate::dng::container::looks_like_tiff(source) == Some(true) {
         return crate::dng::probe_dng_metadata(source);
@@ -588,6 +600,7 @@ pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
         focus: maker.as_ref().and_then(|m| m.focus),
         af_area_setting: maker.as_ref().and_then(|m| m.af_area_setting),
         dng: None,
+        raf: None,
     };
     quirks::apply(&mut meta);
     Ok(meta)

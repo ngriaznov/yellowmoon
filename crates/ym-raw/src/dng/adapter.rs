@@ -346,6 +346,7 @@ pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
         gps: None,
         focus: sony_maker.and_then(|m| m.focus),
         af_area_setting: sony_maker.and_then(|m| m.af_area_setting),
+        raf: None,
         dng: Some(Box::new(info)),
     })
 }
