@@ -821,6 +821,8 @@ Yellowmoon opens the raw files of Fujifilm's X and GFX cameras, with colour from
 
 **RF-02 · The reader and uncompressed files** (RF-01). `ym_raw::raf`: header, tag block, private directory, EXIF from the JPEG, mosaic, levels, white, crop, orientation, exposure offset; uncompressed 12, 14 and 16 bits; the refusals; the white-level rule. *Done when:* RF-G1 and RF-G2 on the uncompressed files, RF-G3.
 
+**RF-02 as built (2026-12-24, branch `rf-02-reader`).** `ym_raw::raf` reads the header, tags, private directory and EXIF and decodes the three uncompressed packings; compressed files probe and give a typed error at the seam `raf::compressed::decode`; `ym-core` and `ym info` refuse every RAF until RF-05. RF-G1 and RF-G2: 0 differences against LibRaw on the uncompressed public files (`tools/oracle/raf_compare.py`). RF-G3 is in `crates/ym-raw/tests/raf.rs`. Findings, and where they differ from the plan (14-bit files can be packed; X10, X-S1 and XF1 are read at their 6 MP readout), are in `docs/39` §2.1a.
+
 **RF-03 · The compressed decoder** (RF-01). Lossless and lossy, X-Trans and Bayer, from the written description of `docs/39` §2.2. *Done when:* RF-G1 on every compressed file, and the speed is reported (a 40 MP file well under a second on a Mac, measured here on Linux).
 
 **RF-04 · Fetch set, builder, fuzzing** (RF-02, RF-03). `tools/fetch/raf-samples.sh`, `RafBuilder` with encoders for both modes, fuzz targets, the oracle job in CI. *Done when:* RF-G7, and RF-G1 to RF-G3 run in CI.
