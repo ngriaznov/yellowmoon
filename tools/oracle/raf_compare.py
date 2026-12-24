@@ -4,7 +4,7 @@ only (docs/39 gates RF-G1 and RF-G2).
 
     python3 -I raf_compare.py <raf_dump binary> <file.RAF>...
 
-Per file: samples (where ym-raw decodes), black levels, as-shot white, the X-Trans or Bayer phase,
+Per file: samples, black levels, as-shot white, the X-Trans or Bayer phase,
 the crop and the orientation. LibRaw rounds the crop's origin up to the period of the mosaic (6 or
 2) and keeps the far edges; that is the rule applied here. On the X-Trans crop-mode files LibRaw's
 colour index is not consistent with itself (values above 3); those are reported as "phase n/a".
@@ -34,6 +34,13 @@ def compare(dump: str, path: str) -> list[str]:
     raw = rawpy.imread(path)
     sizes = raw.sizes
     problems = []
+    mosaic = "X-Trans" if "x_trans" in info["mosaic"] else "Bayer"
+    print(
+        f"  {Path(path).name}: {info['width']}x{info['height']}, {info['bits']} bits, "
+        f"{info['compression']}, {mosaic}, {data.size if data is not None else 0} samples, "
+        f"black {sorted(set(info['black']))}, white balance {info['as_shot_grb']}, "
+        f"crop {info['crop']['x']},{info['crop']['y']} {info['crop']['width']}x{info['crop']['height']}"
+    )
     if (info["width"], info["height"]) != (sizes.raw_width, sizes.raw_height):
         problems.append(f"size {info['width']}x{info['height']} vs {sizes.raw_width}x{sizes.raw_height}")
         return problems
@@ -42,7 +49,7 @@ def compare(dump: str, path: str) -> list[str]:
         differences = int((data != theirs.ravel()).sum())
         if differences:
             problems.append(f"{differences} samples differ")
-    elif info["compression"] == "uncompressed":
+    else:
         problems.append(f"not decoded: {ours['decode_error']}")
 
     # Black: LibRaw lists one per colour index; ours are per position at raw (0, 0).
