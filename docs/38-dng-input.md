@@ -21,7 +21,7 @@ Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG f
 **Why it matters.**
 
 - Many photographers keep DNGs: a converter's output, a Leica, Pentax, Ricoh, Hasselblad, DJI, Fujifilm or Pixel file.
-- `docs/00` listed "Non-Sony raw files" as out of scope. DNG input is now in scope; other raw formats (CR3, NEF, RAF and the rest) stay out.
+- `docs/00` listed "Non-Sony raw files" as out of scope. DNG input is now in scope; other raw formats (CR3, NEF and the rest) stay out. (Fujifilm RAF came into scope on 2026-12-24, `docs/39`, and with it Fujifilm DNGs that hold a mosaic move from the matrix route to the Fujifilm profiles, `docs/39` §3.1.)
 
 **What does not change.** The look of a Sony photo, the registry, the spectral profiles, the sensor map and the ARRI matrices. A DNG from a Sony body is the same bits in the pipeline as its ARW (§4.4). The product sentence, README, About and cask text stay as they are (§19, answer 6).
 
@@ -539,6 +539,7 @@ The owner accepted the gate numbers of the plan on 2026-12-16 (answer 12). Numbe
 | G14 | the four-colour matrix route (§5.11) against the DNG SDK's rendering of a synthetic four-plane DNG, neutral patches | median CIEDE2000 of the neutral axis under 0.5 (proposed, new) |
 | G15 | our own export re-opened (§10.2): route is Matrix, label as specified, `M_route` is the identity, decoded pixels equal the exported samples | `M_route` within 1e-6 of identity; pixels exact (proposed, new) |
 | G16 | kernel parity: matrix route, `cfa_demosaic`, the opcode kernels, each against its CPU reference; tile equals frame | bounds stated in the tests, proposed 2e-5 absolute (proposed, new) |
+| G17 | method G in **linear light**, as the app runs it (DN-16): Kodak and McMaster (42 images) linearised, mosaicked to X-Trans, demosaiced, encoded to sRGB, border 10 | mean PSNR at least that of LibRaw's 3-pass X-Trans demosaic on the same mosaics (32.87 dB), mean and 99th percentile CIEDE2000 no worse than its (2.36 and 12.7); the other patterns reported, none worse than 0.3.0 (proposed, new) |
 
 ## 16. The experiment (2026-12-16)
 

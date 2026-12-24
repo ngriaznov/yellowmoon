@@ -799,11 +799,43 @@ Tasks (the *Done when* of each is the gate of `docs/38` §15 that it names): **D
 
 **DN-15 · Real, openly licensed DNG files for the edge cases** (the owner, 2026-12-21: "For edge cases we want tests that load DNG we can find with open license"; branch `dn-15-open-dngs`, `docs/38` §36). The layouts that the public set of DN-13a lacks are tested on real files with an open licence, not only on generated ones. **Files:** (1) fetched files with a SHA-256 pin and their licence and attribution per file (CC0, CC BY, or CC BY-SA as Tier 2 of `docs/test-photo-sources.md` allows): a Fujifilm X-Pro2 HDR merge (6 by 6, 32-bit float, written by darktable 3.2.1), a Sony DSC-RX10M4 converter DNG and a Sony DSLR-A700 DNG (`MakN` and `SR2 ` private data), a GoPro HERO6 `.GPR` (VC-5 compression), an Insta360 ONE X2 and an Olympus E-M5 II (DNG 1.1 defaults), and an Olympus E-PL5 with Adobe's reduced-size lossy-JPEG IFDs; (2) converter files made in CI by Adobe DNG Converter from CC0 RawDB raws (`tools/dng-convert/inputs-layouts.json`): X-Trans (X-Pro1, X20), `CFALayout` 2 (S2 Pro; S3 Pro and S5 Pro with two samples per pixel), two samples per pixel (F550EXR) and a `DefaultScale` other than 1 (D1X), each also with `-l`; and the four-colour files of DN-14b. **Product changes the files showed (the owner, 2026-12-21):** a CFA DNG with two samples per pixel (Fujifilm Super CCD SR and EXR) opens from the first sample, the main photodiode, with that sample's levels; the second is not used (it was refused as damaged). A float DNG whose samples are not plausible in the byte order of its header but are in the other is read in the other order, and an integer `WhiteLevel` of a float file that lies far above every sample but is the bit pattern of a plausible float is read as that float (darktable 3.x HDR merges rendered black; LibRaw misreads them too). Both rules are general, not tied to a writer, and leave every file of the existing sets as it was. *Done when:* CI loads every file of both kinds and fails, not skips, when one is missing; each opens with the layout, route and size `docs/38` §36 lists, or is refused with its sentence (the `.GPR`); each renders on the CPU with finite values and a mean level inside a stated range, and on the device within the stated error of the CPU; the integer files of the converter agree with LibRaw sample for sample wherever LibRaw reads them (G1), and each mosaic file's render agrees with the render of the same raw as the converter's LinearRaw (`-l`) within a stated bound; the golden sets keep every existing hash; the licence and attribution of every fetched file are in its table and checked by a test.
 
+**DN-16 · Method G in linear light: the dotted edges** (after DN-15; the owner, 2026-12-24: "1 - yes"; branch `dn-16-18-xtrans`; for 0.3.1). In 0.3.0 the demosaic of every mosaic that is not Bayer leaves dots and dashes along high-contrast edges and dark or coloured dots at small bright reflections (`research/fuji-raf-2026-12-24.md` §1): it filters linear light, and G13 measured display-encoded images against bilinear only. The filters run on a companded mosaic and the curve is undone afterwards, or a better generic remedy is found and measured; four-colour and block mosaics included. *Done when:* the new gate G17 passes on the CPU and the device, G13 still passes, a flat colour stays exact on every pattern, the mean of a noisy flat patch does not move (bound stated in the test), real X-Trans photos of at least eight bodies over all generations show no dots beside a reference demosaic, and no Bayer or ARW hash moves. If thin lines still break up, the adaptive three-table step of `docs/38` §6.4 follows in the same task.
+
+**DN-17 · Highlights of mosaics that are not Bayer** (with DN-16). Blown highlights turn magenta when darkened, because R5 does not run there. R5's opposed-channel recovery for any repeat, through the phase table. *Done when:* the generic form on a Bayer mosaic agrees with R5 within a stated bound; a clipped neutral patch on X-Trans, Quad Bayer at full resolution, RGBE and CYGM is as neutral as on Bayer at 0 and at -2.5 EV; the highlight switch works; real blown X-Trans photos are looked at; `docs/38` §6.4 and its settings text say so.
+
+**DN-18 · The noise estimate reads the real mosaic** (with DN-16). `ym-core` hands every mosaic to the 2 by 2 reader; `U16Phases` exists and has no caller. *Done when:* on synthetic patches of known noise the fit on X-Trans is as close to the truth as on Bayer, in 16-bit and float files; the estimate on real X-Trans files at several ISO values is reported before and after; `ym info --json` names the mosaic of a file that is not Bayer.
+
 **[HUMAN] DN-H3 · The Mac check.** The new kernels (`cfa_demosaic`, the opcode kernels, the matrix flag) on Metal, the open dialog and drop zone with a `.dng`, and a look at one X-Trans, one Quad Bayer and one converter DNG on screen (M0-H4 style). An optional legal look at layout patents (`docs/38` §12). **Blocks the release, not the work.** Done in part 2026-12-21 (the owner): "I’ve checked a DNG and it works. For edge cases we want tests that load DNG we can find with open license"; the edge cases are DN-15's tests instead of checks by hand.
 
 **Order.** DN-01b done. DN-02, then DN-03, then DN-04, DN-05, DN-06, DN-07 and DN-08 in parallel (DN-06 and DN-07 touch different crates); DN-10 after DN-05; DN-09 after DN-08; DN-11 after DN-09; DN-12 and DN-13 last. **The first DNG release has every task, DN-02 to DN-13, every layout included** (the owner, 2026-12-16; `docs/38` §17, §21). About 92 agent-days in all (range 60 to 125).
 
 **Gate DN:** the gates of `docs/38` §15 pass or are reported; a failed gate is reported, never hidden or loosened.
+
+---
+
+## RF · Fujifilm RAF input (decided by the owner 2026-12-24)
+
+Yellowmoon opens the raw files of Fujifilm's X and GFX cameras, with colour from published Fujifilm curves. The spec is `docs/39-fuji-raf.md`, the measurements `research/fuji-raf-2026-12-24.md`. RF starts beside DN-16 to DN-18 and is released after them.
+
+**RF-01 · Spec and plan** (done 2026-12-24, docs only).
+
+**RF-02 · The reader and uncompressed files** (RF-01). `ym_raw::raf`: header, tag block, private directory, EXIF from the JPEG, mosaic, levels, white, crop, orientation, exposure offset; uncompressed 12, 14 and 16 bits; the refusals; the white-level rule. *Done when:* RF-G1 and RF-G2 on the uncompressed files, RF-G3.
+
+**RF-03 · The compressed decoder** (RF-01). Lossless and lossy, X-Trans and Bayer, from the written description of `docs/39` §2.2. *Done when:* RF-G1 on every compressed file, and the speed is reported (a 40 MP file well under a second on a Mac, measured here on Linux).
+
+**RF-04 · Fetch set, builder, fuzzing** (RF-02, RF-03). `tools/fetch/raf-samples.sh`, `RafBuilder` with encoders for both modes, fuzz targets, the oracle job in CI. *Done when:* RF-G7, and RF-G1 to RF-G3 run in CI.
+
+**RF-05 · Colour** (RF-02, DN-16). The three profiles, the registry with makers, detection and the maker default, the white scale from the file, the profile route for mosaics that are not Bayer, the baseline exposure, the card. *Done when:* RF-G4, and every ARW hash is unchanged.
+
+**RF-06 · Fujifilm DNGs on the profiles** (RF-05). *Done when:* RF-G5.
+
+**RF-07 · The lens tables** (RF-02). *Done when:* the format is confirmed by two independent checks, the residual distortion and CA on real files are reported, and the device equals the CPU. If the format cannot be confirmed, the card says "Lens data: none" and the task stays open.
+
+**RF-08 · Entry points, copy, gates** (all). The extension list, `ym info`, the user docs, the changelog, golden entries, RF-G1 to RF-G8 reported. *Done when:* the gates are reported in `docs/STATUS.md`.
+
+**RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves.
+
+**[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX. **[HUMAN] RF-H2 · The wording** of README, About and the cask, which name Sony today.
 
 ---
 
