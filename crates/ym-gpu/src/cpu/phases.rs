@@ -14,7 +14,8 @@
 //! ([`PhaseMap::aligned_tile`]).
 //!
 //! The demosaic that reads these (method G, `DN-09`) is not here. The noise estimator's reader of
-//! the same tables is `ym_noise::estimate::U16Phases`.
+//! the same tables is `ym_noise::estimate::U16Phases`, read by the estimator as a
+//! `ym_noise::estimate::CompactPhases`.
 
 use rayon::prelude::*;
 

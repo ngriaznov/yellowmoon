@@ -53,6 +53,7 @@ use ym_gpu::kernels::prep::DeviceRaw;
 use ym_gpu::queue::{CancelToken, JobHandle, JobSpec, Priority};
 use ym_lens::{CameraResponse, LensLibrary, LensPlanes, ReshapeReport};
 use ym_ml::bokeh_net::BokehNet;
+use ym_noise::model::NoiseModel;
 
 use super::color::{
     ColorKey, ColorPlan, GradeKey, GradePlan, GradeRequest, LookProvider, PhotoSource, color_key,
@@ -61,10 +62,10 @@ use super::color::{
 use super::geometry::Geometry;
 use super::raw::{
     Beyond, CaptureMethod, DEVICE_RANGE, FRONT_RANGE, FrameData, FullChain, GpuRoute, RawParams,
-    RawParamsKey, RawPlan, SigmaPlane, diffraction_params, generic_demosaic,
-    generic_demosaic_device, has_vignetting_profile, mosaic_rgb, noise_model_is_usable,
-    planes_image, reduced_bayer, reduced_params, reduced_rgb, require_known_layout,
-    require_two_by_two, sigma_plane, usable_noise_model,
+    RawParamsKey, RawPlan, SigmaPlane, diffraction_params, generic_demosaic_device_recovered,
+    generic_demosaic_recovered, generic_recovery, has_vignetting_profile, mosaic_rgb,
+    noise_model_is_usable, planes_image, reduced_bayer, reduced_params, reduced_rgb,
+    require_known_layout, require_two_by_two, sigma_plane, usable_noise_model,
 };
 use super::viewport::{MaskStyle, MaskView};
 use super::{FrameZoom, NeuralStatus, RenderError, RenderPath, RenderStats};
@@ -122,6 +123,11 @@ const LENS_UNAVAILABLE_NOTE: &str =
 /// and 3 (list 3 only for a four-plane LinearRaw file, whose projection to three planes comes after
 /// both; for a mosaic it is `None`).
 type OpcodeKey = (Option<OpcodeStage>, Option<OpcodeStage>);
+/// What the cached full image of a mosaic of another repeat or a four-plane file depends on: its
+/// value opcodes; the bits of the gains `g0` R5 balances with, when R5 runs (the switch is on and
+/// the mosaic has clipped photosites); and the bits of the shot and read noise its demosaic
+/// corrects for.
+type GenericKey = (OpcodeKey, Option<[u32; 3]>, [u64; 2]);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -683,7 +689,7 @@ struct GraphState {
     sigma: Option<(Vec<u64>, Arc<SigmaPlane>, Option<Reservation>)>,
     /// A mosaic of another repeat demosaiced by method G at full resolution, before the gains (so a
     /// change of gains or of the group's scale does not demosaic again), with its bytes in the ledger.
-    generic: Option<(Arc<RgbImage>, Option<Reservation>, OpcodeKey)>,
+    generic: Option<(Arc<RgbImage>, Option<Reservation>, GenericKey)>,
     /// The ledger's count of the prepared chain a graph keeps for the analysis reader ([`Job::keeping_chain`]).
     chain_hold: Option<Reservation>,
     groups: Option<ByteLru<(RawParamsKey, usize), Backing>>,
@@ -3076,7 +3082,7 @@ impl<'a> Job<'a> {
         let plan = self.plan()?;
         let made = if frame.beyond.is_some() {
             // Another repeat: method G (`docs/38` section 6.4), then the reduced path's stages.
-            let full = self.generic_full(&frame, &plan)?;
+            let full = self.generic_full(&frame, &plan, &params)?;
             let t = Instant::now();
             let img = mosaic_rgb(&full, &plan, &params, k, self.cancel)?;
             self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
@@ -3125,6 +3131,7 @@ impl<'a> Job<'a> {
         &mut self,
         frame: &Arc<FrameData>,
         plan: &RawPlan,
+        params: &RawParams,
     ) -> Result<Arc<RgbImage>, RenderError> {
         require_known_layout(frame)?;
         // The value opcodes of `OpcodeList2` are part of the image (they act before the demosaic), so
@@ -3137,21 +3144,36 @@ impl<'a> Job<'a> {
             .as_ref()
             .and_then(|v| v.after_demosaic().cloned())
             .filter(|_| planes);
-        let key: OpcodeKey = (list2, list3);
+        let opcodes: OpcodeKey = (list2, list3);
+        // R5 runs on a mosaic before the demosaic; a four-plane file has none (`docs/38` 6.4).
+        let recover = params.highlight_recovery && plan.mosaic_clipped;
+        // A four-plane file is not demosaiced, so the noise is no part of its image.
+        let noise = if planes {
+            NoiseModel::new(0.0, 0.0)
+        } else {
+            params.noise
+        };
+        let key: GenericKey = (
+            opcodes,
+            recover.then(|| params.g0.map(f32::to_bits)),
+            [noise.a.to_bits(), noise.b.to_bits()],
+        );
         if let Some((img, _, k)) = &lock(&self.g.state).generic
             && *k == key
         {
             return Ok(Arc::clone(img));
         }
         let t = Instant::now();
+        let recovery = generic_recovery(frame, recover, params.g0, key.0.0.as_ref(), self.cancel)?;
         let mut made = None;
         if !planes && let Some(gpu) = self.raw_device(GpuStages::RAW_FRONT)? {
             let route = self.device_route(gpu);
             let f = Arc::clone(frame);
-            let l2 = key.0.clone();
-            match route
-                .run_job(move |ctx, token| generic_demosaic_device(ctx, token, &f, l2.as_ref()))
-            {
+            let l2 = key.0.0.clone();
+            let r = recovery.clone();
+            match route.run_job(move |ctx, token| {
+                generic_demosaic_device_recovered(ctx, token, &f, l2.as_ref(), r.as_ref(), &noise)
+            }) {
                 Ok(img) => {
                     self.runs.device_groups += 1;
                     made = Some(img);
@@ -3162,8 +3184,14 @@ impl<'a> Job<'a> {
         }
         let img = match made {
             Some(img) => img,
-            None if planes => planes_image(frame, key.0.as_ref(), key.1.as_ref(), self.cancel)?,
-            None => generic_demosaic(frame, key.0.as_ref(), self.cancel)?,
+            None if planes => planes_image(frame, key.0.0.as_ref(), key.0.1.as_ref(), self.cancel)?,
+            None => generic_demosaic_recovered(
+                frame,
+                key.0.0.as_ref(),
+                recovery.as_ref(),
+                &noise,
+                self.cancel,
+            )?,
         };
         self.timings.raw_ms += t.elapsed().as_secs_f64() * 1000.0;
         let img = Arc::new(img);

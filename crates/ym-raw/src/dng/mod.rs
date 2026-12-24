@@ -110,6 +110,40 @@ pub fn layout_of(info: &DngInfo, block: crate::layout::BlockCfa) -> crate::layou
     adapter::layout_of(info, block)
 }
 
+/// The mosaic of a DNG that is not a 2 by 2 Bayer mosaic, for `ym info` (`docs/10`): the colour
+/// letters (R, G, B, C, M, Y, W) of its smallest repeat, row by row with `/` between the rows
+/// (X-Trans is six rows of six), `mono` for one plane and `none` for LinearRaw, which has no
+/// mosaic. `None` for a Bayer mosaic, whose [`CfaPattern`](crate::layout::CfaPattern) says it.
+#[must_use]
+pub fn mosaic_name(info: &DngInfo) -> Option<String> {
+    let probe::RawLayout::Cfa(layout) = &info.layout else {
+        return Some("none".to_owned());
+    };
+    if layout.planes == 1 {
+        return Some("mono".to_owned());
+    }
+    let repeat = layout.reduced();
+    if repeat.bayer_roles().is_some() {
+        return None;
+    }
+    let letter = |plane: &u8| match repeat.plane_colors.get(usize::from(*plane)) {
+        Some(cfa::PlaneColor::Red) => 'R',
+        Some(cfa::PlaneColor::Green) => 'G',
+        Some(cfa::PlaneColor::Blue) => 'B',
+        Some(cfa::PlaneColor::Cyan) => 'C',
+        Some(cfa::PlaneColor::Magenta) => 'M',
+        Some(cfa::PlaneColor::Yellow) => 'Y',
+        Some(cfa::PlaneColor::White) => 'W',
+        _ => '?',
+    };
+    let rows: Vec<String> = repeat
+        .plane_of
+        .chunks(usize::from(repeat.cols).max(1))
+        .map(|row| row.iter().map(letter).collect())
+        .collect();
+    Some(rows.join("/"))
+}
+
 /// The line the camera card adds for the layout of a DNG ("Quad Bayer: binned to 12 MP", "Black and
 /// white raw. Colour controls do not apply."), or `None` when the layout needs no word.
 pub fn layout_line(info: &DngInfo, block: crate::layout::BlockCfa) -> Option<String> {

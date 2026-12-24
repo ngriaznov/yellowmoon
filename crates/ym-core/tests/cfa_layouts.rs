@@ -86,9 +86,16 @@ impl Mosaic {
 
     /// A classic little-endian TIFF with one uncompressed 16-bit strip.
     fn dng(&self) -> Vec<u8> {
-        let samples = self.samples();
-        let strip: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
         let n = self.plane_colors.len();
+        let matrix: Vec<i32> = (0..3 * n)
+            .map(|i| if i % 4 == 0 { 1000 } else { 100 })
+            .collect();
+        self.dng_with(&self.samples(), &matrix)
+    }
+
+    /// The file with these samples and this `ColorMatrix1` (thousandths, `planes` rows of 3).
+    fn dng_with(&self, samples: &[u16], matrix: &[i32]) -> Vec<u8> {
+        let strip: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
         let mut entries = vec![
             long(256, &[self.width]),
             long(257, &[self.height]),
@@ -117,12 +124,7 @@ impl Mosaic {
             short(50713, &[self.black_repeat, self.black_repeat]),
             short(50714, &self.black),
             long(50717, &self.white),
-            srational(
-                50721,
-                &(0..3 * n)
-                    .map(|i| if i % 4 == 0 { 1000 } else { 100 })
-                    .collect::<Vec<_>>(),
-            ),
+            srational(50721, matrix),
         ];
         entries.sort_by_key(|e| e.0);
         let mut file = b"II*\0\0\0\0\0".to_vec();
@@ -284,9 +286,13 @@ fn reaches_the_demosaic_with_the_right_phases(m: &Mosaic, planes: usize) {
         (frame.width, frame.height),
         (m.width as usize, m.height as usize)
     );
-    // The plan has its levels checked and does not run R5 or R5b.
+    // The plan has its levels checked and does not run the Bayer R5 or R5b (R5 for this mosaic is
+    // `generic_recovery`).
     let plan = RawPlan::new(&raw, &frame, &params()).expect("plan");
-    assert!(!plan.has_clipped, "R5 does not run for this mosaic");
+    assert!(
+        !plan.has_clipped,
+        "the Bayer R5 does not run for this mosaic"
+    );
     levels.validate(map).expect("levels");
 
     // R1 gives every pixel the level of its own phase, and the clip mask follows the rule of R1.
@@ -551,6 +557,47 @@ mod open {
         }
     }
 
+    /// A blown X-Trans area (green past the white level) through the whole chain, beside a darker
+    /// patch of the same colour: the blown area stays the brighter one, and the device gives the CPU's
+    /// picture. (The file's made-up matrix does not render the patches neutral; neutrality is held by
+    /// `highlights`.)
+    #[test]
+    fn a_blown_x_trans_area_renders_alike_on_the_cpu_and_the_device() {
+        let m = x_trans();
+        let (w, h) = (m.width, m.height);
+        // Green clips in the right half (1.3 of white); red and blue stay below it.
+        let samples: Vec<u16> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let phase = (y % u32::from(m.rows)) * u32::from(m.cols) + x % u32::from(m.cols);
+                let neutral = [0.5, 1.0, 0.625][usize::from(m.pattern[phase as usize])];
+                let light: f32 = if x < w / 2 { 0.4 } else { 1.3 };
+                let (black, white) = (f32::from(m.black[0]), m.white[0] as f32);
+                (black + (light * neutral).min(1.0) * (white - black)).round() as u16
+            })
+            .collect();
+        let bytes = m.dng_with(&samples, &[1000, 100, 100, 100, 1000, 100, 100, 100, 1000]);
+        let at = |p: &FullImage, x: usize| -> [f32; 3] {
+            let i = (p.height / 2 * p.width + x) * 3;
+            [p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]]
+        };
+        let host = open_and_render("blown", &bytes, None);
+        let (grey, blown) = (at(&host, host.width / 4), at(&host, host.width * 3 / 4));
+        eprintln!("[DN-17] blown X-Trans through the chain: grey {grey:?}, blown {blown:?}");
+        assert!(blown[1] > grey[1], "{grey:?} {blown:?}");
+        let Some(gpu) = gpu() else { return };
+        let device = open_and_render("blown", &bytes, Some(&gpu));
+        assert!(!device.fell_back_to_cpu, "{:?}", device.report.notes);
+        let worst = host
+            .rgb
+            .iter()
+            .zip(&device.rgb)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!("[DN-17] blown X-Trans: device against host picture, max |d| = {worst:.3e}");
+        assert!(worst < 2e-3, "{worst}");
+    }
+
     /// DN-14: a four-plane LinearRaw file is no longer refused; it opens through `Media` and renders
     /// (`tests/linear_planes.rs` has the colour, the opcodes and the device).
     #[test]
@@ -577,3 +624,6 @@ mod open {
         assert!(picture.rgb.iter().any(|v| *v > 0.0));
     }
 }
+
+#[path = "cfa_layouts/highlights.rs"]
+mod highlights;

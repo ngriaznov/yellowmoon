@@ -60,8 +60,8 @@ use ym_gpu::cpu::normalize::RawSample;
 use ym_gpu::cpu::sharpen::auto_sharpen;
 use ym_gpu::cpu::vignette::VignetteProfile;
 use ym_noise::estimate::{
-    BatchPool, EstimateInput, EstimatorConfig, F32Mosaic, NoiseEstimate, PlaneSource, PoolKey,
-    U16Mosaic, estimate as estimate_noise_model,
+    BatchPool, EstimateInput, EstimatorConfig, F32Mosaic, F32Phases, NoiseEstimate, PlaneSource,
+    PoolKey, U16Mosaic, U16Phases, estimate as estimate_noise_model,
 };
 use ym_noise::model::NoiseModel;
 use ym_noise::priors::{BodyClass, CameraContext, FileNoise, NoisePrior, PriorStore};
@@ -1178,6 +1178,72 @@ pub fn estimate_noise_with_prior(
     }
     let area = image_area(raw);
     let full_w = raw.data.width();
+    // A mosaic of another repeat is read through its phase table (DN-18).
+    if let Layout::Cfa { cfa, levels, .. } = &raw.layout {
+        let range = (0..usize::from(cfa.planes))
+            .flat_map(|p| {
+                levels
+                    .black
+                    .iter()
+                    .map(move |&black| levels.white_of(p) - black)
+            })
+            .fold(0.0f32, f32::max)
+            .max(f32::MIN_POSITIVE);
+        let q_norm = norm_quantum(raw, 1.0 / f64::from(range));
+        let input = |mosaic: &dyn PlaneSource| {
+            estimate_noise_model(
+                &EstimateInput {
+                    mosaic,
+                    qstep: None,
+                    q_norm,
+                },
+                &prior,
+                &EstimatorConfig::default(),
+            )
+        };
+        let origin = area.y * full_w + area.x;
+        let (ax, ay) = (area.x as u32, area.y as u32);
+        let (pattern, levels) = (cfa.shifted(ax, ay), levels.shifted(ax, ay));
+        let repeat = (usize::from(pattern.rows), usize::from(pattern.cols));
+        let black_repeat = (usize::from(levels.rows), usize::from(levels.cols));
+        let estimated = match &raw.data {
+            Samples::U16(p) => U16Phases::with_stride(
+                &p.data[origin..],
+                area.width,
+                area.height,
+                full_w,
+                repeat,
+                &pattern.plane_of,
+                black_repeat,
+                &levels.black,
+                &levels.white,
+            )
+            .and_then(|m| input(&m.compact())),
+            Samples::F32(p) => F32Phases::with_stride(
+                &p.data[origin..],
+                area.width,
+                area.height,
+                full_w,
+                repeat,
+                &pattern.plane_of,
+                black_repeat,
+                &levels.black,
+                &levels.white,
+            )
+            .and_then(|m| input(&m.compact())),
+        };
+        return match estimated {
+            Ok(est) => Ok(NoiseResult {
+                model: est.model,
+                estimate: Some(Arc::new(est)),
+                source: NoiseSource::Image,
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, "noise estimate failed; using the prior");
+                fallback(&prior, q_norm)
+            }
+        };
+    }
     // Black and white are per raster position of the readout; rotate them to the position of the
     // area's origin (the identity when it is even).
     let rotate = |v: [f32; 4]| -> [f32; 4] {

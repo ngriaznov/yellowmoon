@@ -67,6 +67,7 @@ pub mod frame_denoise;
 pub mod gains;
 pub mod grid;
 pub mod highlights;
+pub mod highlights_phases;
 pub mod lens;
 pub mod magnify;
 pub mod metrics;
