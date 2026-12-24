@@ -26,6 +26,7 @@ pub enum Packing {
 impl Packing {
     /// The packing of a strip of `length` bytes for `pixels` samples of `bits` bits, or `None`
     /// when no packing has that length.
+    #[must_use]
     pub fn of(length: u64, pixels: u64, bits: u16) -> Option<Self> {
         if length == pixels * 2 {
             return Some(Self::Words16);

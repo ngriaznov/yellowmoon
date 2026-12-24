@@ -43,6 +43,7 @@ pub enum RafCompression {
 
 impl RafCompression {
     /// The mode for the header value, or `None` for a value no file has.
+    #[must_use]
     pub fn from_header(value: u32) -> Option<Self> {
         Some(match value {
             0 => Self::Uncompressed,
@@ -53,6 +54,7 @@ impl RafCompression {
     }
 
     /// The header value.
+    #[must_use]
     pub fn header_value(self) -> u32 {
         match self {
             Self::Uncompressed => 0,

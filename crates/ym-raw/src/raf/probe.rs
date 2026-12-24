@@ -20,7 +20,7 @@
 //!
 //! # Refusals
 //!
-//! A model that does not begin with `X` or `GFX` (FinePix, EXR, Super CCD, the GX680 back) is
+//! A model that does not begin with `X` or `GFX` (`FinePix`, EXR, Super CCD, the GX680 back) is
 //! [`RafRefusal::Camera`]; so is a colour filter layout the reader does not know. A file that is
 //! cut short or inconsistent is [`RawError::Corrupt`].
 
@@ -74,11 +74,13 @@ pub enum RafMosaic {
 
 impl RafMosaic {
     /// True for X-Trans.
+    #[must_use]
     pub fn is_xtrans(&self) -> bool {
         matches!(self, Self::XTrans { .. })
     }
 
     /// The colour of the photosite at raw column `x`, row `y`.
+    #[must_use]
     pub fn color_at(&self, x: usize, y: usize) -> CfaColor {
         match self {
             Self::XTrans { table } => {

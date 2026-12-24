@@ -45,7 +45,7 @@ A strip that fits none is `Corrupt`.
 - **White** is `2^bits - 1`. Public files pile up at 4094 and 4095 (12 bits: X-Pro1, X-A1, X20), and at 16382 and 16383 (14 bits: X-H1, X100F, X-T200, X70, GFX 50S II, GFX100RF). The one code of shortfall is far inside the pipeline's clip threshold. Not proven: 16-bit GFX files and the 14-bit 102 MP bodies, none of which clips. (LibRaw reports 15872 for 14-bit GFX; the data go to 16383.)
 - **Compressed files** are decoded by `raf::codec` (section 2.2), reached through `raf::compressed::decode`. An X-Trans table at another phase than the two the codec knows (X-T1, X-T10, X70, X20: seen only in uncompressed files) stays refused when compressed, as `Corrupt`.
 - **Not opened yet.** `ym-core` (and so the app and `ym`) refuses every RAF with "Yellowmoon can't open Fujifilm RAF files yet." until RF-05 and RF-08. `raf` is not in `RAW_EXTENSIONS`.
-- **Checks.** `tools/oracle/raf_compare.py` (LibRaw), `cargo run -p oracle --release --example raf_rawler`, `crates/ym-raw/tests/raf.rs` (synthetic) and `raf_real.rs` (real files when present).
+- **Checks.** `tools/oracle/raf_compare.py` (LibRaw), `cargo run -p oracle --release --example raf_rawler`, `crates/ym-raw/tests/raf.rs` (synthetic) and `raf_real.rs` (real files when present). On 32 public files (the survey set of 24 and 8 more, all three modes, 12, 14 and 16 bits): every sample through `decode` equals LibRaw and rawler; black, as-shot white, pattern and crop (by the rule above) equal LibRaw.
 
 ### 2.2 Compressed: our own decoder
 

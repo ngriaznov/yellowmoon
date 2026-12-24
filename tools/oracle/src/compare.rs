@@ -188,6 +188,7 @@ pub fn variant_name(image: &RawImage) -> &'static str {
         DecodeKind::LosslessMS { .. } => "lossless_ms",
         DecodeKind::Arw6 => "arw6",
         DecodeKind::Dng => "dng",
+        DecodeKind::Raf { .. } => "raf",
         DecodeKind::Unknown { .. } => "unknown",
     }
 }

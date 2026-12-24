@@ -339,6 +339,21 @@ pub fn require_built(meta: RawMetadata) -> Result<RawMetadata, RawError> {
 mod tests {
     use super::*;
 
+    /// Until a RAF has colour, every way into the core refuses it with one plain sentence.
+    #[test]
+    fn a_raf_is_refused_before_it_can_take_another_profile() {
+        let raf =
+            ym_raw::testgen::raf::RafBuilder::bayer(48, 24, 12, &vec![600u16; 48 * 24]).build();
+        let meta = ym_raw::metadata::probe_bytes(&raf).expect("probe");
+        for result in [check(&meta), require_built(meta.clone()).map(drop)] {
+            let error = result.expect_err("refused");
+            assert_eq!(
+                error.to_string(),
+                "Yellowmoon can't open Fujifilm RAF files yet."
+            );
+        }
+    }
+
     #[test]
     fn an_arw_has_no_route_and_passes() {
         let arw =
