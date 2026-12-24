@@ -91,21 +91,32 @@ pub(super) struct BandQuant {
     pick: [u8; 16],
 }
 
+/// Which quantizer a sample of activity 0 to 8 uses in a band of quantizer `q` (section 7.2).
+fn pick_of(q: u8) -> [u8; 16] {
+    let mut pick = [MAIN; 16];
+    for (activity, slot) in (0u8..8).zip(&mut pick) {
+        // Activity 0 to 5 takes fine 0, 6 fine 1, 7 fine 2, when `q` is above that.
+        let table = activity.saturating_sub(5);
+        if q > table {
+            *slot = table;
+        }
+    }
+    pick
+}
+
 impl BandQuant {
     pub(super) fn new(bits: u16, q: u8) -> Self {
         let fine = |u: u8| Quant::new(bits, u, 3, MAIN_CELLS + usize::from(u) * FINE_CELLS);
-        let mut pick = [MAIN; 16];
-        for (activity, slot) in (0u8..8).zip(&mut pick) {
-            // Activity 0 to 5 takes fine 0, 6 fine 1, 7 fine 2, when `q` is above that.
-            let table = activity.saturating_sub(5);
-            if q > table {
-                *slot = table;
-            }
-        }
         Self {
             quants: [fine(0), fine(1), fine(2), Quant::new(bits, q, 9, 0)],
-            pick,
+            pick: pick_of(q),
         }
+    }
+
+    /// Takes the quantizer of another band. The fine ones and their tables stay.
+    pub(super) fn change(&mut self, bits: u16, q: u8) {
+        self.quants[usize::from(MAIN)] = Quant::new(bits, q, 9, 0);
+        self.pick = pick_of(q);
     }
 
     /// The initial sums of the main table and the three fine ones.
@@ -249,6 +260,22 @@ mod tests {
         assert_eq!(first(&[0, 0, 0, 0, 0, 0x79, 0xae]), (9000, false));
         assert!(first(&[0, 0, 0, 0, 0, 0x7f, 0xff]).1);
         assert!(first(&[0; 7]).1, "a prefix that never ends");
+    }
+
+    #[test]
+    fn a_change_of_quantizer_is_a_new_band() {
+        let mut changed = BandQuant::new(14, 4);
+        for q in [0, 2, 255, 1] {
+            changed.change(14, q);
+            let new = BandQuant::new(14, q);
+            assert_eq!(changed.pick, new.pick, "q {q}");
+            assert_eq!(changed.initial_sums(), new.initial_sums(), "q {q}");
+            for d in -3000..3000 {
+                for (a, b) in changed.quants.iter().zip(&new.quants) {
+                    assert_eq!(a.level(d), b.level(d), "q {q}, d {d}");
+                }
+            }
+        }
     }
 
     #[test]
