@@ -41,9 +41,12 @@ impl LensLine {
 
     /// The line of a DNG: per kind of correction, the file's opcodes when they carry it (the
     /// one-source rule), else Sony's table when the file has one. `None` for a file that is not a
-    /// DNG.
+    /// DNG. A RAF names what its own tables correct.
     #[must_use]
     pub fn of(meta: &RawMetadata) -> Option<LensLine> {
+        if meta.raf.is_some() {
+            return Some(Self::of_raf(meta));
+        }
         let dng = meta.dng.as_ref()?;
         // One rule, `ym_raw::dng::lens` (section 8.3): the source of each kind.
         let plan = ym_raw::dng::lens::LensPlan::of(dng, meta.lens_corrections.as_ref());
@@ -85,6 +88,36 @@ impl LensLine {
         };
         Some(LensLine { label, value, note })
     }
+
+    /// The line of a RAF: the corrections its tables carry ([`crate::dng_route::file_lens_tables`]),
+    /// or "none" for a file that has no table or whose tables were dropped.
+    fn of_raf(meta: &RawMetadata) -> LensLine {
+        let carried: Vec<&str> = crate::dng_route::file_lens_tables(meta)
+            .map(|t| {
+                [
+                    ("vignetting", t.vignetting.is_some()),
+                    ("distortion", t.distortion.is_some()),
+                    ("chromatic aberration", t.chromatic_aberration.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(name, has)| has.then_some(name))
+                .collect()
+            })
+            .unwrap_or_default();
+        let (label, value) = if carried.is_empty() {
+            ("Lens data", "none".to_owned())
+        } else {
+            (
+                "Lens corrections",
+                format!("from the file ({})", carried.join(", ")),
+            )
+        };
+        LensLine {
+            label,
+            value,
+            note: None,
+        }
+    }
 }
 
 /// The camera of one photo: who the body is, which profile it gets and why, and how its raw data
@@ -101,7 +134,7 @@ pub struct PhotoCamera {
     pub stand_in: bool,
     /// The display copy of the Camera and Automatic cards.
     pub copy: CameraCopy,
-    /// Where a DNG's lens corrections come from (`None` for an ARW).
+    /// Where a DNG's or a RAF's lens corrections come from (`None` for an ARW).
     pub lens: Option<LensLine>,
     /// What the card says about the file's layout when it needs a word: "Quad Bayer: binned to 12 MP",
     /// "Black and white raw. Colour controls do not apply." (`docs/38` sections 6.4 and 6.5). Only
@@ -186,12 +219,18 @@ impl PhotoCamera {
     #[must_use]
     pub fn new(store: &ProfileStore, meta: &RawMetadata, forced_profile: Option<&str>) -> Self {
         let detected = store.detect(&meta.make, &meta.model, meta.model_id);
-        let matched = match forced_profile {
+        let mut matched = match forced_profile {
             Some(id) => store
                 .detect_forced(&meta.make, &meta.model, meta.model_id, id)
                 .unwrap_or(detected),
             None => detected,
         };
+        // The white scale of a borrowed Fujifilm profile is in the photo's own file, not the registry.
+        if let Some(scale) =
+            crate::dng_route::file_white_scale(meta, &matched, store.resolve(&matched))
+        {
+            matched.white_scale = scale;
+        }
         let mut copy = store.camera_copy(&matched);
         let mut stand_in = matched.is_stand_in();
         // A DNG on the matrix route is labelled as such, and no profile stands in for its body.

@@ -304,6 +304,10 @@ pub struct Profile {
     pub decode: DecodeSection,
     /// Where the numbers came from.
     pub provenance: Provenance,
+    /// The XYZ-to-camera matrices beside `profile.json` (`xyz_to_camera.json`), for the profiles of
+    /// bodies found by name; set by [`ProfileStore::load`](crate::registry::ProfileStore::load).
+    #[serde(skip)]
+    pub camera_matrices: Option<crate::camera_matrix::CameraMatrixTable>,
 }
 
 fn invalid(id: &ProfileId, reason: impl Into<String>) -> ProfileError {

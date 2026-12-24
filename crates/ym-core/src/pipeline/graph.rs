@@ -30,6 +30,7 @@
 //! keys hold the numbers the group reads, so a burst median that moves only the exposure recomputes
 //! the colour group and leaves the raw group alone.
 
+use crate::dng_route::ProfileColor;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -2978,7 +2979,11 @@ impl<'a> Job<'a> {
             return Ok(Arc::clone(f));
         }
         let t = Instant::now();
-        let frame = Arc::new(FrameData::new(&self.src.raw)?);
+        let color = ProfileColor {
+            profile: &self.src.profile,
+            white_scale: self.src.estimates.color.white_scale,
+        };
+        let frame = Arc::new(FrameData::with_color(&self.src.raw, Some(color))?);
         self.runs.frame_data += 1;
         self.timings.frame_data_ms += t.elapsed().as_secs_f64() * 1000.0;
         self.frame = Some(Arc::clone(&frame));

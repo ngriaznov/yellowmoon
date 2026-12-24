@@ -131,6 +131,12 @@ pub fn camera_json(camera: &PhotoCamera, meta: &RawMetadata) -> Value {
             obj.insert("lens_note".into(), json!(note));
         }
     }
+    // A Fujifilm card says whose colour data a borrowed profile is (`docs/39` section 3).
+    if meta.raf.is_some()
+        && let (Some(note), Some(obj)) = (&camera.copy.note, out.as_object_mut())
+    {
+        obj.insert("note".into(), json!(note));
+    }
     out
 }
 

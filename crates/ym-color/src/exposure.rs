@@ -314,9 +314,24 @@ pub fn auto_exposure(
     preview: &PreviewRgb<'_>,
     matrix_ev0: &Mat3,
 ) -> Result<AutoExposure, ExposureError> {
+    auto_exposure_from(preview, matrix_ev0, CAMERA_GAIN_EV)
+}
+
+/// [`auto_exposure`] with the camera's gain `gain_ev` in place of [`CAMERA_GAIN_EV`]: the baseline
+/// exposure a file states for itself (a Fujifilm RAF, `docs/39-fuji-raf.md` section 3). The highlight
+/// guard is the same.
+///
+/// # Errors
+///
+/// As [`auto_exposure`].
+pub fn auto_exposure_from(
+    preview: &PreviewRgb<'_>,
+    matrix_ev0: &Mat3,
+    gain_ev: f64,
+) -> Result<AutoExposure, ExposureError> {
     preview.validate()?;
     // Step 4: the camera's gain, whatever the scene.
-    let ev_before_guard = CAMERA_GAIN_EV.clamp(-EV_LIMIT, EV_LIMIT);
+    let ev_before_guard = gain_ev.clamp(-EV_LIMIT, EV_LIMIT);
     let luminances = preview.luminances(matrix_ev0);
     let mut sorted: Vec<f64> = luminances
         .iter()

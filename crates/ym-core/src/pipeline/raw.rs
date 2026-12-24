@@ -49,6 +49,10 @@ use ym_gpu::cpu::detail::{self, NoiseReduction};
 use ym_gpu::cpu::frame_denoise::{DEFAULT_DENOISE, DenoiseMethod, FrameDenoise};
 use ym_gpu::cpu::highlights::{self, OffsetAccumulator};
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches, LensTags};
+use ym_raw::raf::FujiLensCorrection;
+
+use super::fuji_lens::fuji_lens_stages;
+use crate::dng_route::{ProfileColor, mosaic_responses};
 use ym_gpu::cpu::normalize::{self, Levels};
 use ym_gpu::cpu::opcode::OpcodeStage;
 use ym_gpu::cpu::phases::{self, PhaseLevels, PhaseMap, PhaseMosaic};
@@ -216,8 +220,22 @@ impl FrameData {
     ///
     /// # Errors
     ///
-    /// [`RenderError::Image`] for an area that does not fit the data.
+    /// [`RenderError::Image`] for an area that does not fit the data, and for a RAF whose mosaic is
+    /// not Bayer: its demosaic needs a profile ([`FrameData::with_color`]).
     pub fn new(raw: &Arc<RawImage>) -> Result<Self, RenderError> {
+        Self::with_color(raw, None)
+    }
+
+    /// [`FrameData::new`] for a photo developed with `color`: what a RAF's demosaic reads in place
+    /// of the matrices a DNG brings.
+    ///
+    /// # Errors
+    ///
+    /// As [`FrameData::new`].
+    pub fn with_color(
+        raw: &Arc<RawImage>,
+        color: Option<ProfileColor<'_>>,
+    ) -> Result<Self, RenderError> {
         let area = image_area(raw);
         let reduced = raw.is_reduced();
         let channels = raw.channels();
@@ -281,7 +299,7 @@ impl FrameData {
                     moved.white.clone(),
                 )
                 .map_err(RenderError::from_cpu)?;
-                let bank = generic_bank(raw, &map)?;
+                let bank = generic_bank(raw, &map, color)?;
                 (Cfa::RGGB, Some(Beyond::Mosaic { map, levels, bank }))
             }
         };
@@ -355,11 +373,16 @@ fn file_route(raw: &RawImage) -> Result<ym_color::dng_matrix::PipelineRoute, Ren
         })
 }
 
-/// Method G's filters for `map`, from the file's own colour matrices (`docs/38` section 6.4): the
+/// Method G's filters for `map`, from the file's own colour matrices (`docs/38` section 6.4), or for a RAF
+/// from the profile's ([`crate::dng_route::mosaic_responses`]): the
 /// responses of the file's planes at the reference light, the as-shot neutral they are balanced
 /// by, the projection to the three planes the chain carries, the window of [`DEFAULT_RADIUS`] and the fitted prior. `f64`, one fixed order.
-fn generic_bank(raw: &RawImage, map: &PhaseMap) -> Result<Arc<FilterBank>, RenderError> {
-    let route = file_route(raw)?;
+fn generic_bank(
+    raw: &RawImage,
+    map: &PhaseMap,
+    color: Option<ProfileColor<'_>>,
+) -> Result<Arc<FilterBank>, RenderError> {
+    let route = mosaic_responses(&raw.meta, color).map_err(RenderError::Image)?;
     let responses = opponent_responses(&route.xyz_to_camera, PRIOR_WHITE);
     FilterBank::synthesize(
         map,
@@ -1063,6 +1086,8 @@ pub struct RawPlan {
     /// The lens warp of a DNG's opcodes with the kinds it carries and the switches it was built
     /// with, for the frames binned by `k` ([`RawPlan::lens_at`]); `None` for the Sony tables.
     pub warp: Option<WarpSource>,
+    /// The lens tables of a RAF, for the frames binned by `k`; `None` for every other file.
+    pub file_lens: Option<Arc<FujiLensCorrection>>,
     /// A mandatory opcode of the file is not applied (the lens card's sentence).
     pub opcodes_not_applied: bool,
     /// The value opcodes of lists 2 and 3 were applied to the file's four planes already
@@ -1125,6 +1150,9 @@ pub fn has_vignetting_profile(raw: &RawImage, lens_corrections: bool) -> bool {
         .as_ref()
         .is_some_and(|d| d.opcodes.lens_kinds().vignetting)
     {
+        return true;
+    }
+    if crate::dng_route::file_lens_tables(&raw.meta).is_some_and(|t| t.vignetting.is_some()) {
         return true;
     }
     let lens = raw.lens.as_ref().or(raw.meta.lens_corrections.as_ref());
@@ -1386,6 +1414,23 @@ impl RawPlan {
             });
         let geometry = geometry_for(w, h, &tags, warp.as_ref(), switches)
             .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
+        // A RAF brings its own tables (`docs/39` section 4), for the 2 by 2 mosaic and for any other:
+        // the frame is the crop they are written over, and a table that cannot be used is left out.
+        let file_lens = crate::dng_route::file_lens_tables(&raw.meta).map(Arc::new);
+        let (vignette, geometry) = match file_lens
+            .as_deref()
+            .map(|t| fuji_lens_stages(t, w, h, switches))
+        {
+            Some(Ok(stages)) => (
+                stages.vignette.filter(|_| params.vignetting),
+                stages.geometry,
+            ),
+            Some(Err(e)) => {
+                notes.push(format!("Lens tables ignored: {e}."));
+                (vignette, geometry)
+            }
+            None => (vignette, geometry),
+        };
         // A DNG's `DefaultScale` and staggered layout are part of the same resample
         // (`docs/38` section 31); every other file has none and the geometry is what it was.
         let geometry = match crate::auto::pixel_grid(&raw.meta, area.x, area.y) {
@@ -1432,6 +1477,7 @@ impl RawPlan {
             switches,
             notes,
             warp,
+            file_lens,
             opcodes_not_applied: source.not_applied,
             opcodes_on_planes: matches!(frame.beyond, Some(Beyond::Planes(_))),
         })
@@ -1491,8 +1537,11 @@ impl RawPlan {
             model: s.model.binned(k),
             ..s.clone()
         });
-        let geometry = geometry_for(w, h, &self.tags, warp.as_ref(), self.switches)
-            .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
+        let geometry = match &self.file_lens {
+            Some(tables) => fuji_lens_stages(tables, w, h, self.switches).map(|s| s.geometry),
+            None => geometry_for(w, h, &self.tags, warp.as_ref(), self.switches),
+        }
+        .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;
         // The scale is a ratio and holds at any binning; the stagger becomes its mean offset.
         let geometry = match full.grid() {
             Some(g) => geometry.with_grid(g.binned_by(k)),
@@ -2189,7 +2238,14 @@ fn finish_single(
             .apply_rgb_binned(&mut img, params.g0, k)
             .map_err(RenderError::from_cpu)?;
     }
-    let img = reduced_tail(img, params, k, cancel)?;
+    // R3 from a lens table, for the frames that are not the 2 by 2 mosaic (a RAF's X-Trans: every
+    // other frame of this path has no table of its own, its profile is flat).
+    let gains = plan
+        .vignette
+        .as_ref()
+        .filter(|v| !v.is_flat())
+        .and_then(|_| gain_plane(plan, k, img.width, img.height));
+    let img = reduced_tail(img, gains.as_deref(), params, k, cancel)?;
     finish_lens(img, plan, k)
 }
 
@@ -2198,13 +2254,28 @@ fn finish_single(
 /// capture sharpening.
 fn reduced_tail(
     mut img: RgbImage,
+    gains: Option<&[f32]>,
     params: &RawParams,
     k: usize,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     let g0 = params.g0;
     cancelled(cancel)?;
-    let sigma = luma_sigma_rgb(&img, &params.noise, g0, (k * k) as f64);
+    let mut sigma = luma_sigma_rgb(&img, &params.noise, g0, (k * k) as f64);
+    // The sigma is that of what the sensor recorded; the gain scales signal and noise alike.
+    if let Some(g) = gains {
+        let n = img.plane_len();
+        for plane in img.data.chunks_mut(n.max(1)) {
+            plane
+                .par_iter_mut()
+                .zip(g.par_iter())
+                .for_each(|(v, g)| *v *= *g);
+        }
+        sigma
+            .par_iter_mut()
+            .zip(g.par_iter())
+            .for_each(|(s, g)| *s *= *g);
+    }
     let scale = detail::network_sigma_scale(params.noise_reduction.luminance, params.iso);
     let classical = (k == 1 && params.noise_reduction.needs_classical()).then(|| img.clone());
     if scale > 0.0 {

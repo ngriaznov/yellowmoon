@@ -724,7 +724,6 @@ pub struct ProfileStore {
     registry: Registry,
     target: Target,
     profiles: BTreeMap<ProfileId, Arc<Profile>>,
-    camera_matrices: BTreeMap<ProfileId, CameraMatrixTable>,
 }
 
 impl ProfileStore {
@@ -762,7 +761,6 @@ impl ProfileStore {
             profiles.insert(entry.id.clone(), Arc::new(profile));
         }
         // The profiles of bodies found by name come with their mosaic matrices: their files carry none.
-        let mut camera_matrices = BTreeMap::new();
         for body in &registry.named_bodies {
             if body.match_kind != BodyMatch::Exact {
                 continue;
@@ -780,7 +778,9 @@ impl ProfileStore {
                 }
                 .into());
             }
-            camera_matrices.insert(body.profile.clone(), table);
+            if let Some(profile) = profiles.get_mut(&body.profile) {
+                Arc::make_mut(profile).camera_matrices = Some(table);
+            }
         }
         let target = Target::from_path(data_root.join("alexa").join("target.json"))?;
         Ok(Self {
@@ -788,7 +788,6 @@ impl ProfileStore {
             registry,
             target,
             profiles,
-            camera_matrices,
         })
     }
 
@@ -850,7 +849,7 @@ impl ProfileStore {
     /// or a `mired` that is not a number.
     #[must_use]
     pub fn xyz_to_camera(&self, id: &ProfileId, mired: f64) -> Option<Mat3> {
-        self.camera_matrices.get(id)?.at(mired)
+        self.profiles.get(id)?.camera_matrices.as_ref()?.at(mired)
     }
 
     /// Number of Sony cameras with a profile of their own (the "Eleven Sony cameras have their own" of the

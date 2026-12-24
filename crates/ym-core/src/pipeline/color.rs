@@ -49,6 +49,7 @@ use ym_color::plan::{
     self, JoinInput, JoinKind, PictureSource, Plan, PlanGraph, PlanJoin, PlanNode, Stop,
 };
 
+use crate::dng_route::{ColorRoute, camera_gain_ev, color_route_of};
 use ym_color::blur::{BlurKind, BlurParams};
 use ym_color::tone::ToneParams;
 use ym_color::uniform::{Amounts, Target};
@@ -236,6 +237,21 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
     }
     mix(u64::from(raw.meta.iso.unwrap_or(0)));
     mix(u64::from(raw.meta.orientation));
+    // What a RAF states beside its pixels changes the picture: two files with the same pixels that
+    // differ in it must not share a cached image.
+    if let Some(raf) = raw.meta.raf.as_deref() {
+        let facts = (
+            &raf.lens,
+            &raf.standard_whites,
+            raf.exposure_offset_ev.map(f64::to_bits),
+            raf.crop,
+            &raf.mosaic,
+        );
+        // Serializing plain numbers and tables cannot fail.
+        for v in serde_json::to_vec(&facts).unwrap_or_default() {
+            mix(u64::from(v));
+        }
+    }
     match &raw.data {
         // The 16-bit hash is the one every photo has always had.
         Samples::U16(p) => {
@@ -446,6 +462,7 @@ pub struct ColorPlan {
 }
 
 /// The Before view's camera default of a photo (`docs/02`, The Before view): the body's D65 colour matrix
+/// (for a RAF the profile's, and the file's baseline exposure in place of the camera gain)
 /// (looked up by the file's Sony model ID, or by its Model string when the file has no ID; an ID that is not
 /// listed gives the A7R IV entry, as in the profile registry), the
 /// camera's as-shot white balance read from the file (our initial gains `g0` when the file has none),
@@ -461,9 +478,24 @@ pub fn camera_default_of(src: &PhotoSource, g0: Vec3) -> CameraDefault {
             .unwrap_or_else(|_| CameraDefault::neutral());
     }
     let meta = &src.raw.meta;
-    let body = ColorMatrices::shipped().lookup(&meta.make, &meta.model, meta.model_id);
     let gs = as_shot_gains(as_shot_rggb(&src.raw)).unwrap_or(g0);
-    CameraDefault::new(&body.body.xyz_d65_to_camera, gs, g0)
+    // A Fujifilm body has no published D65 matrix here: its profile's curves give one. The white
+    // scale scales whole rows, which the normalisation of the matrix takes out again.
+    let cm = match color_route_of(meta) {
+        ColorRoute::Fujifilm => src
+            .profile
+            .camera_matrices
+            .as_ref()
+            .and_then(|t| t.at(1e6 / D65_CCT_K)),
+        ColorRoute::Sony | ColorRoute::Matrix => None,
+    };
+    let cm = cm.unwrap_or_else(|| {
+        ColorMatrices::shipped()
+            .lookup(&meta.make, &meta.model, meta.model_id)
+            .body
+            .xyz_d65_to_camera
+    });
+    CameraDefault::with_gain(&cm, gs, g0, camera_gain_ev(meta))
         .unwrap_or_else(|_| CameraDefault::neutral())
 }
 
@@ -494,6 +526,9 @@ pub fn matrix_route_camera_default(
     let m = ym_color::consts::linalg::mul(&m, &ym_color::consts::linalg::diag(balance));
     CameraDefault::from_matrix(&m, route.baseline_exposure_ev()).map_err(|e| e.to_string())
 }
+
+/// The correlated colour temperature of D65.
+const D65_CCT_K: f64 = 6504.0;
 
 /// Builds the colour plan of a photo.
 ///

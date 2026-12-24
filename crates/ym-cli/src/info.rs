@@ -449,7 +449,7 @@ fn probe_file(path: &Path) -> Result<RawMetadata, RawError> {
         // A folder is not a photo; the catalogue has no sentence for it, so it is "not an ARW file".
         return Err(RawError::NotArw);
     }
-    probe(path).and_then(|meta| ym_core::dng_route::refuse_raf(&meta).map(|()| meta))
+    probe(path)
 }
 
 /// The `status: "error"` object for a file that could not be read.
@@ -545,6 +545,7 @@ pub fn json_ok(
                 .dng
                 .as_deref()
                 .and_then(ym_raw::dng::mosaic_name)
+                .or_else(|| raf_mosaic_name(meta))
                 .unwrap_or_else(|| meta.cfa.name().to_owned()),
             // Lossless M and S are camera-processed YCbCr: no mosaic, no demosaic, a REDUCED tag.
             "reduced": is_reduced(meta.decode),
@@ -593,17 +594,37 @@ pub fn json_ok(
     obj
 }
 
+/// The mosaic of a RAF that is not a 2 by 2 Bayer one: `meta.cfa` is only a placeholder there.
+fn raf_mosaic_name(meta: &RawMetadata) -> Option<String> {
+    let ym_raw::raf::RafMosaic::XTrans { table } = &meta.raf.as_deref()?.mosaic else {
+        return None;
+    };
+    let rows: Vec<String> = table
+        .chunks(6)
+        .map(|row| {
+            row.iter()
+                .map(|&plane| ['R', 'G', 'B'][usize::from(plane.min(2))])
+                .collect()
+        })
+        .collect();
+    Some(rows.join("/"))
+}
+
 /// The Profile row: the short name of the profile and how it was chosen.
 fn profile_text(camera: &PhotoCamera, meta: &RawMetadata) -> String {
     // A DNG on the matrix route has no profile of a body: the colours are the file's own.
     if matches!(
         ym_core::dng_route::dng_route_of(meta),
-        Some(ym_core::dng_route::DngRoute::Matrix)
+        Some(ym_core::dng_route::ColorRoute::Matrix)
     ) {
         return camera.copy.profile.clone();
     }
     let m = &camera.matched;
     let how = match &m.how {
+        // Fujifilm's families are by published colour data, which is what the card says too.
+        ym_profiles::detect::MatchKind::SensorFamily { via } if meta.raf.is_some() => {
+            format!("stand-in: same colour data as {via}")
+        }
         ym_profiles::detect::MatchKind::Exact => "measured on this body".to_owned(),
         ym_profiles::detect::MatchKind::SensorFamily { via } => {
             format!("stand-in: same sensor as {via}")
@@ -748,6 +769,18 @@ pub fn render_text(
     if let Some(route) = ym_core::dng_route::route_name(meta, camera.stand_in) {
         rows.push(("Route", route.text.to_owned()));
     }
+    // The card's sentence, and what a RAF states beside its pixels (`docs/39` section 3).
+    if let Some(raf) = meta.raf.as_deref() {
+        if let Some(note) = &camera.copy.note {
+            rows.push(("Card", note.clone()));
+        }
+        if let Some(percent) = raf.dynamic_range {
+            rows.push(("Dynamic range", format!("{percent} %")));
+        }
+        if let Some(ev) = raf.exposure_offset_ev {
+            rows.push(("Exposure offset", format!("{ev:+.2} EV")));
+        }
+    }
     if let Some(software) = &meta.software {
         let version = meta
             .arw_version_name()
@@ -811,7 +844,7 @@ pub fn render_text(
                 cfa.rows, cfa.cols, cfa.planes
             )
         }
-        _ => meta.cfa.name(),
+        _ => raf_mosaic_name(meta).unwrap_or_else(|| meta.cfa.name()),
     };
     // A mosaic with several samples per pixel (Fujifilm Super CCD) is read from the first one.
     if let Some(dng) = meta.dng.as_deref()
@@ -880,7 +913,10 @@ pub fn render_text(
             format!("{}  (as shot, {source})", numbers_text(&wb)),
         ));
     }
-    rows.push(("Lens data", lens_text(meta.lens_corrections.as_ref())));
+    // A RAF names its own tables in the row above.
+    if meta.raf.is_none() {
+        rows.push(("Lens data", lens_text(meta.lens_corrections.as_ref())));
+    }
     rows.push((
         "Preview",
         match meta.preview {

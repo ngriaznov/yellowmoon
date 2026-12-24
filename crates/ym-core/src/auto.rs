@@ -48,7 +48,7 @@ use ym_color::chain::{ChainError, ColorEstimates, FusedChain, ProfileTables};
 use ym_color::consts::Vec3;
 use ym_color::dng_matrix::{AsShotSource, DngColorError, MatrixRoute};
 use ym_color::exposure::{
-    AutoExposure, BurstFrame, ExposureError, PreviewRgb, ShotSettings, auto_exposure,
+    AutoExposure, BurstFrame, ExposureError, PreviewRgb, ShotSettings, auto_exposure_from,
 };
 use ym_color::illum::{IllumError, IlluminantEstimate, IlluminantModel, RawPreview, ShotInfo};
 use ym_color::spectral::{ClassProbabilities, LightClass};
@@ -73,6 +73,7 @@ use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
 use crate::apple_auto::{AppleAuto, AppleValues, AutoSteps};
 use crate::auto_provider::AutoProvider;
+use crate::pipeline::fuji_lens::fuji_lens_stages;
 use ym_raw::metadata::RawMetadata;
 
 use crate::settings::{DevelopSettings, NoiseReductionValue, SharpenValue};
@@ -444,6 +445,18 @@ impl Preview {
     }
 }
 
+/// R3's profile from Sony's tag, when the file has one the render would use.
+fn sony_vignette(raw: &RawImage) -> Option<VignetteProfile> {
+    let stored = raw
+        .lens
+        .as_ref()
+        .or(raw.meta.lens_corrections.as_ref())?
+        .vignetting
+        .as_ref()?;
+    let tags = LensTags::from_stored(Some(stored.raw.as_slice()), None, None).ok()?;
+    VignetteProfile::from_tags(&tags, LensSwitches::default()).ok()?
+}
+
 /// The R3 gain `1 / G(r)` at the centre of each block of a `pw` x `ph` preview of `raw`'s image
 /// area, `None` when the file has no vignetting table the render would use: none stored, a table
 /// the render ignores, or a camera-processed file (Lossless M and S).
@@ -457,14 +470,14 @@ fn vignette_gains(raw: &RawImage, area: &ImageArea, pw: usize, ph: usize) -> Opt
     if raw.is_reduced() {
         return None;
     }
-    let stored = raw
-        .lens
-        .as_ref()
-        .or(raw.meta.lens_corrections.as_ref())?
-        .vignetting
-        .as_ref()?;
-    let tags = LensTags::from_stored(Some(stored.raw.as_slice()), None, None).ok()?;
-    let profile = VignetteProfile::from_tags(&tags, LensSwitches::default()).ok()??;
+    let profile = match crate::dng_route::file_lens_tables(&raw.meta) {
+        Some(tables) => {
+            let stages =
+                fuji_lens_stages(&tables, area.width, area.height, LensSwitches::default());
+            stages.ok()?.vignette?
+        }
+        None => sony_vignette(raw)?,
+    };
     let (w, h) = (area.width as f64, area.height as f64);
     let inv_half_diagonal = 1.0 / (0.5 * w.hypot(h));
     // The mean of the photosite centres `x + 0.5` over the block `[xs, xe)` is `(xs + xe) / 2`.
@@ -1014,6 +1027,7 @@ pub fn pool_key(meta: &RawMetadata) -> PoolKey {
         model: noise_key(meta),
         iso: meta.iso.unwrap_or(0),
         bit_depth: match meta.decode {
+            DecodeKind::Raf { .. } => meta.bits_per_sample as _,
             DecodeKind::Uncompressed12 | DecodeKind::Arw1 => 12,
             _ => 14,
         },
@@ -1027,6 +1041,9 @@ pub fn pool_key(meta: &RawMetadata) -> PoolKey {
 /// model together (`"Google Pixel 4a"`), so its key never meets a Sony model's. Our own export
 /// is "Yellowmoon export": its `Make` and `Model` are those of the photo it came from.
 fn noise_maker(meta: &RawMetadata) -> Option<String> {
+    if meta.raf.is_some() {
+        return Some(meta.make.clone());
+    }
     let info = meta.dng.as_deref()?;
     match info.kind {
         DngKind::Sony => None,
@@ -1059,6 +1076,22 @@ fn crop_class(meta: &RawMetadata) -> Option<BodyClass> {
     BodyClass::from_crop_factor(focal_35mm / focal)
 }
 
+/// The sensor class of a Fujifilm body from its model string: the format of the family, as published.
+/// The GFX sensors are larger than full frame, which is the nearest class the prior has.
+fn fuji_class(model: &str) -> BodyClass {
+    let model: String = model
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    match model.as_str() {
+        "X10" | "X20" | "X30" | "XQ1" | "XQ2" | "XF1" | "X-S1" => BodyClass::Compact,
+        "XHALF" => BodyClass::OneInch,
+        m if m.starts_with("GFX") => BodyClass::FullFrame,
+        _ => BodyClass::ApsC,
+    }
+}
+
 /// The file's `NoiseProfile` in the estimator's units, for a DNG that is not a Sony photo.
 fn file_noise(meta: &RawMetadata) -> Option<FileNoise> {
     let info = meta.dng.as_deref()?;
@@ -1080,7 +1113,11 @@ fn camera_context(meta: &RawMetadata, assume_iso: bool) -> CameraContext {
         model_id: meta.model_id.map(u32::from),
         model: Some(meta.model.clone()),
         iso: meta.iso.or(assume_iso.then_some(100)),
-        class: if other_dng { crop_class(meta) } else { None },
+        class: match &meta.raf {
+            Some(_) => Some(fuji_class(&meta.model)),
+            None if other_dng => crop_class(meta),
+            None => None,
+        },
         make,
         file_noise: file_noise(meta),
     }
@@ -1775,7 +1812,11 @@ impl AutoEstimates {
             rgb: &balanced,
             clip_mask: Some(&preview.clip),
         };
-        let meter = auto_exposure(&preview_rgb, metering.matrix())?;
+        let meter = auto_exposure_from(
+            &preview_rgb,
+            metering.matrix(),
+            crate::dng_route::camera_gain_ev(meta),
+        )?;
         color.ev_auto = meter.ev_auto;
         let noise = estimate_noise(raw, inputs.priors)?;
         let (sharpen, noise_reduction) =

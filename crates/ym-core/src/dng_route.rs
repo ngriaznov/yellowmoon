@@ -8,17 +8,27 @@
 //! **matrix route** turns the file's matrices into the matrix that takes the camera values to AWG4 in place
 //! of the spectral profile (`ym_color::dng_matrix`, DN-07).
 //!
-//! This module is the one switch. [`dng_route_of`] answers from the file's metadata and nothing else, so
-//! the estimates, the Before view, the camera card and the gate of [`check`] all agree.
+//! A Fujifilm RAF takes a **profile** too, one of the Fujifilm ones, and states a few things of its own
+//! beside the pixels that no other file does: the camera's whites for two lights (the white scale of a body
+//! without curves), an exposure offset and lens tables (`docs/39-fuji-raf.md` sections 3 and 4).
+//!
+//! This module is the one switch. [`color_route_of`] answers from the file's metadata and nothing else, so
+//! the estimates, the Before view, the camera card, `ym info` and the render all agree.
 
+use ym_color::consts::Vec3;
 use ym_color::dng_matrix::{
     AsShotSource, DngColorError, DngColorInput, MatrixRoute, PipelineRoute,
 };
-use ym_profiles::detect::CameraCopy;
+use ym_color::exposure::CAMERA_GAIN_EV;
+use ym_profiles::color_matrices::ColorMatrices;
+use ym_profiles::detect::{CameraCopy, CameraMatch, MatchKind};
+use ym_profiles::file_white::{self, FileWhites};
+use ym_profiles::profile::Profile;
 use ym_raw::dng::sony::takes_sony_route;
 use ym_raw::dng::{DngInfo, DngKind};
-use ym_raw::error::{DngRefusal, RafRefusal, RawError};
+use ym_raw::error::{DngRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
+use ym_raw::raf::FujiLensCorrection;
 
 /// The camera card's second line of a Before view that is not a body's own rendering.
 pub const BEFORE_NOTE: &str = "Before shows a generic camera rendering.";
@@ -43,58 +53,191 @@ pub const PRORAW_NOTE: &str =
 /// What the Profile row says for a photo on the matrix route.
 pub const PROFILE_ROW: &str = "Matrices in the file";
 
-/// The route of a DNG.
+/// How a file's colour is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DngRoute {
-    /// The registry's profile of the body: a Sony photo with the camera's mosaic.
+pub enum ColorRoute {
+    /// The registry's profile of the body: an ARW, or a Sony photo's DNG with the camera's mosaic.
     Sony,
-    /// The colour tags of the file.
+    /// A Fujifilm profile, with what the file states beside its pixels: a RAF.
+    Fujifilm,
+    /// The colour tags of the file: every other DNG.
     Matrix,
 }
 
-/// How a DNG's colour is made, for `ym info` (`docs/38` section 11): the id for JSON and the words for
-/// the text row. `stand_in` says whether the Sony route uses a body's own profile or another's.
+/// How a file's colour is made, for `ym info` (`docs/38` section 11, `docs/39` section 5): the id for
+/// JSON and the words for the text row. `stand_in` says whether the profile is a body's own or
+/// another's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteName {
-    /// `sony_registry`, `sony_stand_in`, `matrix` or `own_export`.
+    /// `sony_registry`, `sony_stand_in`, `fujifilm_registry`, `fujifilm_stand_in`, `matrix` or
+    /// `own_export`.
     pub id: &'static str,
-    /// `Sony (registry)`, `Sony (stand-in)`, `Matrix` or `Own export`.
+    /// `Sony (registry)`, `Fujifilm (stand-in)`, `Matrix`, `Own export`, ...
     pub text: &'static str,
 }
 
-/// The route of a DNG named for `ym info`; `None` for an ARW.
+/// The route named for `ym info`; `None` for an ARW.
 #[must_use]
 pub fn route_name(meta: &RawMetadata, stand_in: bool) -> Option<RouteName> {
-    let info = meta.dng.as_deref()?;
-    Some(match dng_route_of(meta)? {
-        DngRoute::Sony if stand_in => RouteName {
-            id: "sony_stand_in",
-            text: "Sony (stand-in)",
-        },
-        DngRoute::Sony => RouteName {
-            id: "sony_registry",
-            text: "Sony (registry)",
-        },
-        DngRoute::Matrix if info.kind == DngKind::OwnExport => RouteName {
-            id: "own_export",
-            text: "Own export",
-        },
-        DngRoute::Matrix => RouteName {
-            id: "matrix",
-            text: "Matrix",
-        },
+    let name = |id, text| RouteName { id, text };
+    let own = meta
+        .dng
+        .as_ref()
+        .is_some_and(|d| d.kind == DngKind::OwnExport);
+    Some(match color_route_of(meta) {
+        ColorRoute::Sony if meta.dng.is_none() => return None,
+        ColorRoute::Sony if stand_in => name("sony_stand_in", "Sony (stand-in)"),
+        ColorRoute::Sony => name("sony_registry", "Sony (registry)"),
+        ColorRoute::Fujifilm if stand_in => name("fujifilm_stand_in", "Fujifilm (stand-in)"),
+        ColorRoute::Fujifilm => name("fujifilm_registry", "Fujifilm (registry)"),
+        ColorRoute::Matrix if own => name("own_export", "Own export"),
+        ColorRoute::Matrix => name("matrix", "Matrix"),
     })
 }
 
-/// The route of `meta`'s file: `None` for an ARW (not a DNG).
+/// The one switch: how the colour of `meta`'s file is made.
 #[must_use]
-pub fn dng_route_of(meta: &RawMetadata) -> Option<DngRoute> {
-    let info = meta.dng.as_deref()?;
-    Some(if takes_sony_route(info) {
-        DngRoute::Sony
-    } else {
-        DngRoute::Matrix
+pub fn color_route_of(meta: &RawMetadata) -> ColorRoute {
+    match meta.dng.as_deref() {
+        // A Fujifilm mosaic DNG takes `Fujifilm` here once it takes the profiles (`docs/39` section
+        // 3.1, RF-06); `uses_matrix_route` then has to say the same.
+        Some(info) if uses_matrix_route(info) => ColorRoute::Matrix,
+        Some(_) => ColorRoute::Sony,
+        None if meta.raf.is_some() => ColorRoute::Fujifilm,
+        None => ColorRoute::Sony,
+    }
+}
+
+/// The white scale a body's file gives for `profile` (`docs/39` section 3): for a Fujifilm body that
+/// borrows a profile, the file's own daylight white against the profile's. `None` for a body with its
+/// own curves (the scale is 1, 1, 1), for a file without the pair and for every other maker.
+#[must_use]
+pub fn file_white_scale(
+    meta: &RawMetadata,
+    matched: &CameraMatch,
+    profile: &Profile,
+) -> Option<Vec3> {
+    if color_route_of(meta) != ColorRoute::Fujifilm || matched.how == MatchKind::Exact {
+        return None;
+    }
+    let tags = &meta.raf.as_deref()?.standard_whites;
+    let values: Vec<u32> = tags
+        .iter()
+        .flat_map(|w| [w.grb[0], w.grb[1], w.grb[2], w.illuminant])
+        .collect();
+    let whites = FileWhites::from_tag(&values)?;
+    file_white::white_scale(&whites, profile).map(|s| s.scale)
+}
+
+/// The largest exposure offset read from a file, in stops; a larger one is taken as damage.
+const MAX_EXPOSURE_OFFSET_EV: f64 = 5.0;
+
+/// The camera's gain for a photo on a profile, in stops: where auto exposure starts and what the Before
+/// view applies. It is the file's own baseline exposure for a Fujifilm file (minus its exposure offset,
+/// which moves with the dynamic range setting), else the constant measured on the Sony engines.
+#[must_use]
+pub fn camera_gain_ev(meta: &RawMetadata) -> f64 {
+    meta.raf
+        .as_deref()
+        .and_then(|raf| raf.exposure_offset_ev)
+        .filter(|v| v.is_finite() && v.abs() <= MAX_EXPOSURE_OFFSET_EV)
+        .map_or(CAMERA_GAIN_EV, |offset| -offset)
+}
+
+/// The lens tables of a file that brings them outside the Sony tags and the DNG opcodes (a RAF's).
+#[must_use]
+pub fn file_lens_tables(meta: &RawMetadata) -> Option<FujiLensCorrection> {
+    meta.raf.as_deref()?.lens_correction()
+}
+
+/// What a demosaic of a mosaic that is not Bayer reads of the camera's colour (`docs/38` section 6.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MosaicResponses {
+    /// The planes' response to XYZ, one row per plane.
+    pub xyz_to_camera: Vec<[f64; 3]>,
+    /// What the planes record of the as-shot white; empty when it cannot be placed.
+    pub neutral: Vec<f64>,
+    /// The planes the chain carries from the file's planes.
+    pub projection: [[f64; 4]; 3],
+}
+
+/// The profile a photo is developed with, for [`mosaic_responses`].
+#[derive(Clone, Copy, Debug)]
+pub struct ProfileColor<'a> {
+    /// The camera profile.
+    pub profile: &'a Profile,
+    /// The body's white scale (`CameraMatch::white_scale`).
+    pub white_scale: Vec3,
+}
+
+/// The as-shot white of a RAF when it states none, on the profile's scale.
+const FALLBACK_WHITE_K: f64 = 5500.0;
+
+/// The mosaic responses of a photo: the file's matrices for a DNG, and for a RAF the least squares
+/// XYZ-to-camera matrix of the profile at the photo's as-shot light, in the body's own raw scale
+/// (`docs/39` section 3).
+///
+/// A profile without such matrices (only `--profile` with a Sony profile gets here) gives the A7R IV's
+/// D65 matrix, which shapes the demosaic filters and nothing else.
+///
+/// # Errors
+///
+/// What is missing, in words: a DNG whose tags make no matrix, or a RAF without a profile.
+pub fn mosaic_responses(
+    meta: &RawMetadata,
+    colour: Option<ProfileColor<'_>>,
+) -> Result<MosaicResponses, String> {
+    const IDENTITY: [[f64; 4]; 3] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    if color_route_of(meta) != ColorRoute::Fujifilm {
+        let route = pipeline_route_of(meta)
+            .map_err(|e| format!("The colours in this file can't be read: {e}."))?
+            .ok_or_else(|| "This photo's pixels have no colour description.".to_owned())?;
+        return Ok(MosaicResponses {
+            xyz_to_camera: route.xyz_to_camera,
+            neutral: route.neutral,
+            projection: route.projection,
+        });
+    }
+    let ProfileColor {
+        profile,
+        white_scale,
+    } = colour.ok_or_else(|| "This photo's pixels have no colour description.".to_owned())?;
+    let body_white = meta
+        .raf
+        .as_deref()
+        .map(|raf| raf.as_shot_grb.map(f64::from))
+        .filter(|grb| grb.iter().all(|v| *v > 0.0))
+        .map(|[g, r, b]| [g / r, 1.0, g / b]);
+    let white = body_white.map_or_else(
+        || profile.locus.rgb_at(FALLBACK_WHITE_K),
+        |w| std::array::from_fn(|c| w[c] * white_scale[c]),
+    );
+    let cct_k = profile
+        .locus
+        .rgb_to_cct_duv(white)
+        .map_or(FALLBACK_WHITE_K, |r| r.cct_k);
+    let matrix = profile
+        .camera_matrices
+        .as_ref()
+        .and_then(|t| t.at(1e6 / cct_k))
+        .unwrap_or_else(|| ColorMatrices::shipped().fallback().xyz_d65_to_camera);
+    Ok(MosaicResponses {
+        xyz_to_camera: (0..3)
+            .map(|c| matrix[c].map(|v| v / white_scale[c]))
+            .collect(),
+        neutral: body_white.map_or_else(Vec::new, Vec::from),
+        projection: IDENTITY,
     })
+}
+
+/// The route of a DNG; `None` for every other file.
+#[must_use]
+pub fn dng_route_of(meta: &RawMetadata) -> Option<ColorRoute> {
+    meta.dng.as_ref().map(|_| color_route_of(meta))
 }
 
 /// Whether this DNG's colour comes from its own matrices: every DNG the Sony route does not take.
@@ -281,19 +424,7 @@ pub fn pipeline_route_of(meta: &RawMetadata) -> Result<Option<PipelineRoute>, Dn
     route_of(meta)?.map(|r| r.three_plane()).transpose()
 }
 
-/// Refuses a Fujifilm RAF: the reader reads it, but no colour is wired for it yet, so nothing may
-/// show or render it (it would take another maker's profile). RF-05 and RF-08 remove this.
-///
-/// # Errors
-///
-/// [`RawError::Raf`] with [`RafRefusal::NotOpenedYet`] for a RAF.
-pub fn refuse_raf(meta: &RawMetadata) -> Result<(), RawError> {
-    meta.raf
-        .as_ref()
-        .map_or(Ok(()), |_| Err(RawError::Raf(RafRefusal::NotOpenedYet)))
-}
-
-/// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
+/// Says whether `meta`'s file can be developed now: an ARW, a RAF, a DNG on the Sony route, or a DNG on the matrix
 /// route whose pixels the pipeline reads: a Bayer, X-Trans, RGBE, CYGM or other mosaic (demosaiced by
 /// method G, DN-09), a monochrome file, or a linear file with three or four planes (DN-14: four planes
 /// are projected to three, `docs/38` section 35). A file with two colour planes is refused with
@@ -304,10 +435,9 @@ pub fn refuse_raf(meta: &RawMetadata) -> Result<(), RawError> {
 /// [`RawError::Dng`] with [`DngRefusal::TwoColourPlanes`] for a matrix-route file with two colour planes,
 /// and [`DngRefusal::NotYet`] for one whose colour tags cannot make a matrix.
 pub fn check(meta: &RawMetadata) -> Result<(), RawError> {
-    refuse_raf(meta)?;
-    match dng_route_of(meta) {
-        None | Some(DngRoute::Sony) => Ok(()),
-        Some(DngRoute::Matrix) => {
+    match color_route_of(meta) {
+        ColorRoute::Sony | ColorRoute::Fujifilm => Ok(()),
+        ColorRoute::Matrix => {
             if meta
                 .dng
                 .as_deref()
@@ -338,21 +468,6 @@ pub fn require_built(meta: RawMetadata) -> Result<RawMetadata, RawError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Until a RAF has colour, every way into the core refuses it with one plain sentence.
-    #[test]
-    fn a_raf_is_refused_before_it_can_take_another_profile() {
-        let raf =
-            ym_raw::testgen::raf::RafBuilder::bayer(48, 24, 12, &vec![600u16; 48 * 24]).build();
-        let meta = ym_raw::metadata::probe_bytes(&raf).expect("probe");
-        for result in [check(&meta), require_built(meta.clone()).map(drop)] {
-            let error = result.expect_err("refused");
-            assert_eq!(
-                error.to_string(),
-                "Yellowmoon can't open Fujifilm RAF files yet."
-            );
-        }
-    }
 
     #[test]
     fn an_arw_has_no_route_and_passes() {

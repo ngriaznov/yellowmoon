@@ -208,6 +208,26 @@ impl CameraDefault {
         as_shot_gains: Vec3,
         initial_gains: Vec3,
     ) -> Result<Self, CameraDefaultError> {
+        Self::with_gain(
+            xyz_d65_to_camera,
+            as_shot_gains,
+            initial_gains,
+            CAMERA_GAIN_EV,
+        )
+    }
+
+    /// [`CameraDefault::new`] with the camera's gain `gain_ev` in place of [`CAMERA_GAIN_EV`]: the
+    /// baseline exposure a file states for itself (a Fujifilm RAF).
+    ///
+    /// # Errors
+    ///
+    /// As [`CameraDefault::new`], and [`CameraDefaultError::BadMatrix`] for a gain that is not finite.
+    pub fn with_gain(
+        xyz_d65_to_camera: &Mat3,
+        as_shot_gains: Vec3,
+        initial_gains: Vec3,
+        gain_ev: f64,
+    ) -> Result<Self, CameraDefaultError> {
         for g in [as_shot_gains, initial_gains] {
             if !g.iter().all(|v| v.is_finite() && *v > 0.0) {
                 return Err(CameraDefaultError::BadGains(g));
@@ -221,7 +241,7 @@ impl CameraDefault {
             as_shot_gains[1] / initial_gains[1],
             as_shot_gains[2] / initial_gains[2],
         ]);
-        let gain = CAMERA_GAIN_EV.exp2();
+        let gain = gain_ev.exp2();
         let to_rec709 = linalg::mul(&matrices().xyz_to_rec709, &camera_to_xyz);
         let matrix = linalg::mul(&to_rec709, &balance).map(|row| row.map(|v| v * gain));
         if matrix.iter().flatten().any(|v| !v.is_finite()) {
