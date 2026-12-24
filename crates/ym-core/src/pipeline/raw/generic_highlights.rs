@@ -13,12 +13,12 @@ const BAND_ROWS: usize = 128;
 
 /// The part of the range from black to white above which R5 takes a photosite for saturated, in a
 /// frame that has clipped photosites by the rule of R1. R1's 0.995 assumes that every photosite
-/// saturates at the white level. Cameras of these mosaics do not: in two public X-Trans III files
-/// (X100F, X-H1) saturated photosites pile up on a ladder of levels whose lowest rungs lie at
-/// 0.992 to 0.995. Left unflagged, each of them stays behind as a dot when its neighbours are
+/// saturates at the white level. Cameras of these mosaics do not: in public X-Trans files
+/// saturated photosites stop at several levels, the lowest seen at 0.9878 of the range (X70,
+/// code 16196 of 16383 over black 1020; X100F 0.9941). Left unflagged, each of them stays behind as a dot when its neighbours are
 /// rebuilt above the clip level. R5's `max(original, estimate)` never lowers a photosite, so a
 /// photosite that was in truth measured just below white can only move towards its neighbours.
-const SATURATED_FRACTION: f32 = 0.99;
+const SATURATED_FRACTION: f32 = 0.985;
 
 /// [`masked_buffer`] with the mask of R5: R1's, and every photosite from [`SATURATED_FRACTION`] up
 /// by the file's own value (before the opcodes, whose gains would move it).

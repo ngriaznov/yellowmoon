@@ -316,11 +316,7 @@ fn blob(l: &Layout) -> FrameData {
         let level = (2.6 - 1.6 * d).max(0.2) + 0.004 * ((x * 7 + y * 13) % 29) as f32;
         let v = level * l.neutral[c] * [1.1, 0.95, 1.0, 1.05][c];
         // Nothing between R1's threshold and R5's, so that R1's mask is the whole-frame reference.
-        if (0.985..0.995).contains(&v) {
-            0.984
-        } else {
-            v
-        }
+        if (0.98..0.995).contains(&v) { 0.979 } else { v }
     })
 }
 
