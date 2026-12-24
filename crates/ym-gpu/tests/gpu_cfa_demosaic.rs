@@ -6,6 +6,9 @@
 //! order. On a mosaic in `0..1` the two agree within [`PARITY`] = 2e-5 absolute (the number the
 //! spec proposes); the measured worst case is printed.
 //!
+//! The mosaics reach below black and above white and carry a noise model, so both halves of the
+//! curve and the correction are compared.
+//!
 //! **Tile equals frame.** A device tile is the same per-photosite computation with the same
 //! inputs, so it equals the device's frame exactly: the bound is 0.
 
@@ -20,10 +23,24 @@ use ym_gpu::cpu::synth;
 use ym_gpu::cpu::tiling::Rect;
 use ym_gpu::kernels::cfa_demosaic::{DeviceTaps, run_cfa_demosaic};
 use ym_gpu::queue::{JobSpec, Priority};
+use ym_noise::model::NoiseModel;
 
 /// The stated bound of the parity test: absolute, on a mosaic in the unit range.
 const PARITY: f32 = 2e-5;
 const RADIUS: usize = 5;
+
+/// A noisy file's model: about ISO 12800.
+fn noise() -> NoiseModel {
+    NoiseModel::new(1.5e-3, 1.5e-5)
+}
+
+/// `mosaic` shifted a little below black and stretched above white.
+fn past_the_ends(mut mosaic: PhaseMosaic) -> PhaseMosaic {
+    for v in &mut mosaic.data {
+        *v = *v * 1.1 - 0.05;
+    }
+    mosaic
+}
 
 fn job() -> JobSpec {
     JobSpec::new(Priority::Export)
@@ -37,15 +54,15 @@ fn the_kernel_is_the_cpu_reference_within_the_stated_bound_for_every_pattern() {
     for dev in gpus() {
         for pat in patterns() {
             let bank = pat.bank(RADIUS, &Prior::FITTED).expect("bank");
-            let m = mosaic_from_image(&img, &pat.map(), &pat.mix);
+            let m = past_the_ends(mosaic_from_image(&img, &pat.map(), &pat.mix));
             let core = Rect::whole(w, h);
-            let want = cfa_demosaic(&m, &bank, core).expect("reference");
+            let want = cfa_demosaic(&m, &bank, &noise(), core).expect("reference");
             let (bank_d, m_d) = (bank.clone(), m.clone());
             let got = dev
                 .gpu
                 .run(job(), move |ctx, _| {
                     let taps = DeviceTaps::upload(ctx, &bank_d)?;
-                    run_cfa_demosaic(ctx, &m_d, &taps, core)
+                    run_cfa_demosaic(ctx, &m_d, &taps, &noise(), core)
                 })
                 .expect("device");
             let worst = got.max_abs_diff(&want);
@@ -69,13 +86,13 @@ fn a_device_tile_is_the_device_frame_exactly() {
     for pat in patterns() {
         let bank = pat.bank(RADIUS, &Prior::FITTED).expect("bank");
         let map = pat.map();
-        let m = mosaic_from_image(&img, &map, &pat.mix);
+        let m = past_the_ends(mosaic_from_image(&img, &map, &pat.mix));
         let taps_frame = |core: Rect, mosaic: &PhaseMosaic| {
             let (bank, mosaic) = (bank.clone(), mosaic.clone());
             dev.gpu
                 .run(job(), move |ctx, _| {
                     let taps = DeviceTaps::upload(ctx, &bank)?;
-                    run_cfa_demosaic(ctx, &mosaic, &taps, core)
+                    run_cfa_demosaic(ctx, &mosaic, &taps, &noise(), core)
                 })
                 .expect("device")
         };

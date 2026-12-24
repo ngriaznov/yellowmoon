@@ -465,7 +465,7 @@ fn a_method_g_frame_at_one_fourth_has_its_list_3_vignetting_where_the_full_frame
     assert!(frame.beyond.is_some(), "X-Trans takes method G");
     let plan = RawPlan::new(&raw, &frame, &params).expect("plan");
     let cancel = CancelToken::new();
-    let full = generic_demosaic(&frame, None, &cancel).expect("method G");
+    let full = generic_demosaic(&frame, None, &params.noise, &cancel).expect("method G");
     let one = mosaic_rgb(&full, &plan, &params, 1, &cancel).expect("k 1");
     let four = mosaic_rgb(&full, &plan, &params, 4, &cancel).expect("k 4");
     let want = box_bin(&one, 4);

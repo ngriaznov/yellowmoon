@@ -441,10 +441,10 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__cygm": {
-      "pixels_sha256": "24fe42dd49ffe1f24420631a428ec05eac63cc2f3dcf9fcfc1c725ccfdd316fe",
+      "pixels_sha256": "f75a14ed54f196aa821367044e9512559b8fd636795e035fb49e1d66ada61c2e",
       "width": 192,
       "height": 144,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__float16": {
       "pixels_sha256": "65f3000bde43ad04ab1bc7ae36cc4a3220b59f30b1b6b38b606e629f5fe2358e",
@@ -519,34 +519,34 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__quad-full": {
-      "pixels_sha256": "ad49f68add57a78c412fc5b1c58131cbcfb86f1b02ed1feda0d04c64a2e4a25c",
+      "pixels_sha256": "731c88d403c288c0fc2c2c719f5ae7f07264f0453f978666940cb0e1729ef03b",
       "width": 192,
       "height": 144,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-2": {
-      "pixels_sha256": "614e7f45cc55217a7f41d4e5f7399584e4ac59ead9a3a36aa9362b285afdef0b",
+      "pixels_sha256": "4c8f6ace4f4d121133b2cd266c841eadf0bfcddf39ae32bf004a6a2272e9b3bc",
       "width": 192,
       "height": 288,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-4": {
-      "pixels_sha256": "ea5a19af33804757bd366484b4aa65ef3c297a98265c481fb9a097b33670f074",
+      "pixels_sha256": "f29901e118f0a59869086024d84a8021ffd0933112f90c2d361980d89bf9572d",
       "width": 384,
       "height": 144,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-7": {
-      "pixels_sha256": "f278ab56eb951cdca0e032928c2abeeb9f9ff78c1b73f3ee13063fabb53040e0",
+      "pixels_sha256": "a9b85b37876e66a522dadd9f2bf056dfc1ea2a45acbb0ad89102923a0c62d503",
       "width": 192,
       "height": 144,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__xtrans": {
-      "pixels_sha256": "e7cf312ecee9e9fdb90fbb08ff7853a19ea7bfec2bd0fa5453f8dd96f62d8773",
+      "pixels_sha256": "83e86b27375a98197a730a490b04d4bee2bfbf6652ab98c1034e77a5ba501239",
       "width": 192,
       "height": 144,
-      "pipeline_version": "0.20.0"
+      "pipeline_version": "0.21.0"
     },
     "synthetic/node-agent-grade__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "6c1faead433f937cbc525b7857d2efd5b0ea8eb6e5d53d8c9fae5be0f06a4758",
@@ -1137,6 +1137,13 @@
       "changed": 0,
       "added": 4,
       "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "DN-16: method G runs on a balanced, square-root companded mosaic with direction-adaptive filters; the six DNG mosaic layouts that are not Bayer move, every Bayer, linear, monochrome and ARW picture is identical",
+      "changed": 6,
+      "added": 0,
+      "max_delta_e_2000": 1.0655895764589411
     }
   ]
 }

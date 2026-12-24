@@ -12,6 +12,12 @@ Training pictures: `cargo run -p ym-gpu --release --example cfa_prior_crops -- O
 
     python3 -I training/cfa_prior/fit.py CROPS_DIR [--radius 5] [--encode linear|srgb] [--evaluate]
 
+The filters run on a balanced mosaic companded by a square root (`compand`, task DN-16), and every plane has a
+mean level of its own in the prior. This script fits the filter set of no direction; the three numbers of the four
+directional sets (`edge_along`, `edge_across`, `edge_chroma_ratio`) were chosen from a short grid against real
+photos with lateral chromatic aberration (`docs/38` section 6.4, as built), and the blend of the sets is not repeated
+here.
+
 The Rust code is the reference: after a change here, check the numbers with
 `cargo run -p ym-gpu --release --example cfa_gate`.
 """
@@ -70,13 +76,27 @@ def projection(mix):
     return np.linalg.solve(mix.T @ mix, mix.T)
 
 
+CURVE_OFFSET = 0.004
+
+
+def compand(v):
+    """cpu::cfa_demosaic::compand."""
+    root = np.sqrt(CURVE_OFFSET)
+    return np.where(v >= 0, v / (np.sqrt(np.maximum(v, 0) + CURVE_OFFSET) + root), v / (2 * root))
+
+
+def expand(y):
+    root = np.sqrt(CURVE_OFFSET)
+    return np.where(y >= 0, y * (y + 2 * root), y * 2 * root)
+
+
 def synthesize(plane_of, mix, radius, prior):
     """The taps `[phase][out][tap]` for the prior (chroma_ratio, luma_len, chroma_len, noise, dc)."""
     chroma_ratio, luma_len, chroma_len, noise, dc = prior
     rows, cols = plane_of.shape
     s = 2 * radius + 1
     g = responses(mix)
-    proj = projection(mix)
+    g = g / g[:, :1]  # the balanced planes: a grey reads alike in all of them
     var = np.array([1.0, chroma_ratio**2, chroma_ratio**2])
     lens = np.array([luma_len, chroma_len, chroma_len])
     mean_var = np.mean(np.sum(g * g * var, axis=1))
@@ -84,20 +104,18 @@ def synthesize(plane_of, mix, radius, prior):
     kx, ky = kx.ravel(), ky.ravel()
     dist = np.hypot(kx[:, None] - kx[None, :], ky[:, None] - ky[None, :])
     d0 = np.hypot(kx, ky)
-    # Output o's response to component c: sum_q P[o, q] G[q, c].
-    out_resp = proj @ g  # 3 x 3
-    taps = np.zeros((rows * cols, 3, s * s))
+    n_planes = len(mix)
+    taps = np.zeros((rows * cols, n_planes, s * s))
     for py in range(rows):
         for px in range(cols):
             planes = plane_of[(py + ky) % rows, (px + kx) % cols]
             gp = g[planes]  # n x 3
-            c_mat = np.zeros((s * s, s * s))
-            b = np.zeros((s * s, 3))
+            c_mat = dc * mean_var * (planes[:, None] == planes[None, :])
+            b = dc * mean_var * np.eye(n_planes)[planes]
             for c in range(3):
-                spatial = var[c] * (np.exp(-dist / lens[c]) + dc)
-                c_mat += np.outer(gp[:, c], gp[:, c]) * spatial
-                s0 = var[c] * (np.exp(-d0 / lens[c]) + dc)
-                b += (gp[:, c] * s0)[:, None] * out_resp[:, c][None, :]
+                c_mat += np.outer(gp[:, c], gp[:, c]) * var[c] * np.exp(-dist / lens[c])
+                s0 = var[c] * np.exp(-d0 / lens[c])
+                b += (gp[:, c] * s0)[:, None] * g[:, c][None, :]
             c_mat += noise * mean_var * np.eye(s * s)
             w = np.linalg.solve(c_mat, b)  # n x 3
             taps[py * cols + px] = w.T
@@ -110,7 +128,7 @@ def demosaic_interior(m, plane_of, taps, radius):
     s = 2 * radius + 1
     h, w = m.shape
     patches = sliding_window_view(m, (s, s))  # (h - 2R, w - 2R, s, s)
-    out = np.zeros((h - 2 * radius, w - 2 * radius, 3))
+    out = np.zeros((h - 2 * radius, w - 2 * radius, taps.shape[1]))
     ys, xs = np.mgrid[radius : h - radius, radius : w - radius]
     phase = (ys % rows) * cols + (xs % cols)
     for p in range(rows * cols):
@@ -154,8 +172,10 @@ def score(prior, crops, radius, border=10):
         taps = synthesize(plane_of, mix, radius, prior)
         vals = []
         for img in crops:
+            # The crops are white balanced, so the gains of the balance are 1 for these mixes.
             m = mosaic(img, plane_of, mix)
-            out = demosaic_interior(m, plane_of, taps, radius)
+            u = expand(demosaic_interior(compand(m), plane_of, taps, radius))
+            out = u @ projection(mix).T
             cut = border - radius
             truth = img[:, radius:-radius, radius:-radius]
             vals.append(psnr(np.moveaxis(out, 2, 0)[:, cut:-cut, cut:-cut], truth[:, cut:-cut, cut:-cut]))

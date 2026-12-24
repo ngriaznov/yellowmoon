@@ -1,12 +1,15 @@
-//! Gate G13 of `docs/38-dng-input.md` (task DN-09): method G against bilinear interpolation on
-//! Kodak and McMaster mosaicked to X-Trans, RGBE, CYGM and Quad Bayer (full resolution), noise
-//! free; and on Bayer against the adaptive ratio demosaic.
+//! Gates G13 and G17 of `docs/38-dng-input.md` (tasks DN-09 and DN-16), noise free, on Kodak and
+//! McMaster mosaicked to X-Trans, RGBE, CYGM, Quad Bayer (full resolution) and Bayer. G13: method G
+//! against bilinear interpolation, and on Bayer against the adaptive ratio demosaic. G17: method G on
+//! the pictures in **linear light**, as the app runs it, scored after sRGB encoding (PSNR, mean and
+//! 99th percentile CIEDE2000); the X-Trans line is the gate, against LibRaw's 3-pass demosaic of the
+//! same mosaics.
 //!
 //! ```text
 //! cargo run -p ym-gpu --release --example cfa_gate
 //! ```
 //!
-//! Environment (for the fit and for exploring the prior): `CFA_PRIOR=chroma,luma_len,chroma_len,noise,dc`
+//! Environment (for the fit and for exploring the prior): `CFA_PRIOR=chroma,luma_len,chroma_len,noise,dc,edge_along,edge_across,edge_chroma`
 //! replaces `Prior::FITTED`, `CFA_RADIUS` the window radius, `CFA_LINEAR=1` converts the pictures from
 //! sRGB to linear light before they are mosaicked, `CFA_SET=kodak|mcmaster` takes one set,
 //! `CFA_PATTERNS=bayer,xtrans,...` a subset. The sets are read from `testdata/demosaic` (override with
@@ -18,7 +21,7 @@ use std::path::{Path, PathBuf};
 use ym_gpu::cpu::cfa_demosaic::eval::patterns;
 use ym_gpu::cpu::cfa_demosaic::{Prior, cfa_demosaic, mosaic_from_image};
 use ym_gpu::cpu::demosaic::{self, DemosaicInputs, Method};
-use ym_gpu::cpu::metrics::psnr;
+use ym_gpu::cpu::metrics::{delta_e_2000, lab_from_xyz, psnr};
 use ym_gpu::cpu::tiling::Rect;
 use ym_gpu::cpu::{Cfa, Mosaic, NoiseDn, RgbImage};
 use ym_noise::model::NoiseModel;
@@ -77,6 +80,95 @@ fn load_tiff(path: &Path) -> RgbImage {
     RgbImage::from_interleaved(w as usize, h as usize, &rgb).expect("image")
 }
 
+/// G17's bounds on X-Trans: LibRaw's 3-pass demosaic of the same 42 mosaics (`docs/38`, G17):
+/// PSNR at least this, mean and 99th percentile CIEDE2000 at most these.
+const G17_PSNR_DB: f64 = 32.87;
+const G17_MEAN_DE00: f64 = 2.36;
+const G17_P99_DE00: f64 = 12.7;
+
+/// Linear light to sRGB (display), clipped to `0..1`.
+fn encode(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Linear Rec. 709 to CIE L*a*b*.
+fn lab(rgb: [f32; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb.map(|v| f64::from(v.clamp(0.0, 1.0)));
+    lab_from_xyz([
+        0.412_456_4 * r + 0.357_576_1 * g + 0.180_437_5 * b,
+        0.212_672_9 * r + 0.715_152_2 * g + 0.072_175_0 * b,
+        0.019_333_9 * r + 0.119_192_0 * g + 0.950_304_1 * b,
+    ])
+}
+
+/// PSNR after sRGB encoding, and the mean and 99th percentile CIEDE2000, inside a border of 10.
+fn score_linear(out: &RgbImage, truth: &RgbImage) -> [f64; 3] {
+    let encoded = |img: &RgbImage| {
+        let mut e = img.clone();
+        e.data.iter_mut().for_each(|v| *v = encode(*v));
+        e
+    };
+    let mut differences: Vec<f64> = (10..out.height.saturating_sub(10))
+        .flat_map(|y| (10..out.width.saturating_sub(10)).map(move |x| (x, y)))
+        .map(|(x, y)| delta_e_2000(lab(out.pixel(x, y)), lab(truth.pixel(x, y))))
+        .collect();
+    let n = differences.len().max(1);
+    let mean = differences.iter().sum::<f64>() / n as f64;
+    differences.sort_by(f64::total_cmp);
+    let p99 = differences.get((n * 99) / 100).copied().unwrap_or(0.0);
+    [psnr(&encoded(out), &encoded(truth), 10, 1.0), mean, p99]
+}
+
+/// Gate G17 over `images` (stored sRGB values): prints one line per pattern, returns whether the
+/// X-Trans line meets the bounds.
+fn gate_g17(images: &[(String, RgbImage)], radius: usize, prior: &Prior) -> bool {
+    let linear: Vec<RgbImage> = images
+        .iter()
+        .map(|(_, img)| {
+            let mut l = img.clone();
+            l.data.iter_mut().for_each(|v| *v = linearise(*v));
+            l
+        })
+        .collect();
+    println!(
+        "\nG17: linear light, scored after sRGB encoding ({} images)",
+        linear.len()
+    );
+    println!(
+        "{:<8} {:>9} {:>9} {:>9}",
+        "pattern", "PSNR", "dE00", "dE00 p99"
+    );
+    let mut pass = true;
+    for pat in patterns() {
+        let map = pat.map();
+        let bank = pat.bank(radius, prior).expect("bank");
+        let mut sum = [0.0f64; 3];
+        for truth in &linear {
+            let m = mosaic_from_image(truth, &map, &pat.mix);
+            let core = Rect::whole(m.width, m.height);
+            let out = cfa_demosaic(&m, &bank, &NoiseModel::new(0.0, 0.0), core).expect("method G");
+            for (s, v) in sum.iter_mut().zip(score_linear(&out, truth)) {
+                *s += v;
+            }
+        }
+        let [db, mean, p99] = sum.map(|s| s / linear.len() as f64);
+        println!("{:<8} {db:9.2} {mean:9.2} {p99:9.2}", pat.name);
+        if pat.name == "xtrans" {
+            pass = db >= G17_PSNR_DB && mean <= G17_MEAN_DE00 && p99 <= G17_P99_DE00;
+            println!(
+                "G17 (X-Trans: PSNR >= {G17_PSNR_DB}, dE00 <= {G17_MEAN_DE00}, p99 <= {G17_P99_DE00}): {}",
+                if pass { "pass" } else { "FAIL" }
+            );
+        }
+    }
+    pass
+}
+
 fn main() {
     let root = std::env::var_os("YM_TESTDATA")
         .map(PathBuf::from)
@@ -94,6 +186,9 @@ fn main() {
             chroma_len: v[2],
             noise: v[3],
             dc: v.get(4).copied().unwrap_or(prior.dc),
+            edge_along: v.get(5).copied().unwrap_or(prior.edge_along),
+            edge_across: v.get(6).copied().unwrap_or(prior.edge_across),
+            edge_chroma_ratio: v.get(7).copied().unwrap_or(prior.edge_chroma_ratio),
         };
     }
     let radius: usize = std::env::var("CFA_RADIUS")
@@ -158,8 +253,10 @@ fn main() {
                 let _ = name;
                 let m = mosaic_from_image(truth, &map, &pat.mix);
                 let core = Rect::whole(m.width, m.height);
-                let og = cfa_demosaic(&m, &bank, core).expect("method G");
-                let ob = cfa_demosaic(&m, &bilinear, core).expect("bilinear");
+                let og =
+                    cfa_demosaic(&m, &bank, &NoiseModel::new(0.0, 0.0), core).expect("method G");
+                let ob = cfa_demosaic(&m, &bilinear, &NoiseModel::new(0.0, 0.0), core)
+                    .expect("bilinear");
                 g += psnr(&og, truth, 10, 1.0);
                 b += psnr(&ob, truth, 10, 1.0);
                 if pat.name == "bayer" {
@@ -196,5 +293,11 @@ fn main() {
                 adaptive
             );
         }
+    }
+    if std::env::var_os("CFA_LINEAR").is_none()
+        && only.is_none()
+        && !gate_g17(&images, radius, &prior)
+    {
+        std::process::exit(1);
     }
 }
