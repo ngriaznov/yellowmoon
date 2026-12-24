@@ -62,8 +62,6 @@ fn every_listed_body_is_found_under_its_model_string_and_never_takes_the_a7r_iv(
             assert_eq!(m.model, b.model);
             assert!(m.profile.as_str().starts_with("fujifilm-"), "{model}");
         }
-        let open = ["X10", "X-S1", "XF1"].contains(&b.model.as_str());
-        assert_eq!(b.open.is_some(), open, "{}", b.model);
     }
     assert!(n > 55, "{n}");
 }

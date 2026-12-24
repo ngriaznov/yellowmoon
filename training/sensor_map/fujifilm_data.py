@@ -55,23 +55,20 @@ class NamedBody:
     model: str      # as the camera writes it; "X half" has no public file, so it is unconfirmed
     profile: str
     match: str      # "exact" | "sensor_family" | "default"
-    open: str | None = None  # set while it is not decided that the file can be read
 
     @property
     def body(self) -> str:
         return f"Fujifilm {self.model}"
 
 
-def _default(model: str, open_note: str | None = None) -> NamedBody:
+def _default(model: str) -> NamedBody:
     gfx = model.startswith("GFX")
-    return NamedBody(model, GFX_DEFAULT if gfx else X_DEFAULT, "default", open_note)
+    return NamedBody(model, GFX_DEFAULT if gfx else X_DEFAULT, "default")
 
 
 def _family(model: str, profile: str) -> NamedBody:
     return NamedBody(model, profile, "sensor_family")
 
-
-_OPEN = "open: RF-02 decides whether this camera's raw files can be read"
 
 BODIES: tuple[NamedBody, ...] = (
     NamedBody("X-T3", "fujifilm-x-t3", "exact"),
@@ -90,5 +87,6 @@ BODIES: tuple[NamedBody, ...] = (
         "X20", "X30", "XQ1", "XQ2", "X half",
         "GFX 50S", "GFX 50R", "GFX50S II", "GFX100 II", "GFX100S II", "GFX100RF",
     )),
-    *(_default(m, _OPEN) for m in ("X10", "X-S1", "XF1")),
+    # EXR sensors whose files hold a plain BGGR 6 MP readout (docs/39 section 2.1a).
+    *(_default(m) for m in ("X10", "X-S1", "XF1")),
 )

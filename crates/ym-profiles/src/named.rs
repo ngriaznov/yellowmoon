@@ -26,9 +26,6 @@ pub struct NamedBody {
     pub via: Option<String>,
     /// Where the choice comes from.
     pub notes: String,
-    /// Set while it is not decided that the camera's raw files can be read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open: Option<String>,
 }
 
 /// The stand-in of a model that is not listed, by make and model prefix.

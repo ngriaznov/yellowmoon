@@ -1808,8 +1808,7 @@
       "profile": "fujifilm-x-t3",
       "match": "default",
       "via": null,
-      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
-      "open": "open: RF-02 decides whether this camera's raw files can be read"
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
     },
     {
       "make": "FUJIFILM",
@@ -1818,8 +1817,7 @@
       "profile": "fujifilm-x-t3",
       "match": "default",
       "via": null,
-      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
-      "open": "open: RF-02 decides whether this camera's raw files can be read"
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
     },
     {
       "make": "FUJIFILM",
@@ -1828,8 +1826,7 @@
       "profile": "fujifilm-x-t3",
       "match": "default",
       "via": null,
-      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
-      "open": "open: RF-02 decides whether this camera's raw files can be read"
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
     }
   ]
 }
