@@ -44,7 +44,7 @@ fn load(id: &str) -> Profile {
 
 fn all_profiles() -> Vec<Profile> {
     let profiles: Vec<Profile> = profile_ids().iter().map(|id| load(id)).collect();
-    assert_eq!(profiles.len(), 11);
+    assert_eq!(profiles.len(), 14);
     profiles
 }
 
@@ -269,7 +269,7 @@ fn kelvin_rounding_costs_at_most_a_percent_and_a_half_of_red_blue_balance() {
     // The Kelvin shown is rounded to 50 K (up to 25 K away from the scene CCT): the red/blue balance of
     // `Manual` at the shown pair is off by the colour of that difference. A fixed number of kelvin is a
     // bigger step in colour at the warm end (6 mired at 2000 K, 1.6 mired at 4000 K), so the bound is
-    // stated per band, over the whole range (every 3 K, all 11 profiles, lights on the locus):
+    // stated per band, over the whole range (every 3 K, all 14 profiles, lights on the locus):
     // 2000-2300 K 1.6 %, 2300-4000 K 1.3 % (the 4000 K junction included), above 4000 K 0.5 %. With the
     // ALEXA estimate pushed 4.5 degrees (the owner's decision of 2026-10-26, docs/03) the `w_A` step at the
     // 4000 K junction grew and 2300-4000 K measures 1.65 % (the RX100 IV at 3986 K): its bound is 1.7 %, raised

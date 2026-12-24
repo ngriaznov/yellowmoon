@@ -55,7 +55,7 @@ fn all_profiles() -> Vec<Profile> {
             }
         })
         .collect();
-    assert_eq!(profiles.len(), 11);
+    assert_eq!(profiles.len(), 14);
     profiles
 }
 

@@ -66,7 +66,7 @@ fn load(id: &str) -> Profile {
 
 fn all_profiles() -> Vec<Profile> {
     let profiles: Vec<Profile> = profile_ids().iter().map(|id| load(id)).collect();
-    assert_eq!(profiles.len(), 11);
+    assert_eq!(profiles.len(), 14);
     profiles
 }
 

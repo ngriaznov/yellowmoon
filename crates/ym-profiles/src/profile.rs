@@ -29,6 +29,12 @@ pub use target::Target;
 /// Errors from loading, validating and looking up camera data.
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
+    /// A camera matrix table is empty, has no rising grid or holds a value that is not finite.
+    #[error("{path}: not a usable table of camera matrices")]
+    CameraMatrix {
+        /// The table file.
+        path: std::path::PathBuf,
+    },
     /// A data file could not be read.
     #[error("cannot read {path}: {source}")]
     Io {

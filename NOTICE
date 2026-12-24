@@ -78,11 +78,11 @@ UNDISCLOSED.
    licence, see 1) with a spectral prior built from rawtoaces-data (see 3).
    It is an estimate, not a measurement.
 
-3. rawtoaces-data (data/cameras/sony/)
-   Sony camera spectral sensitivity measurements by Weta Digital and the
-   190-patch training reflectance set, from
+3. rawtoaces-data (data/cameras/sony/, data/cameras/fujifilm/)
+   Sony and Fujifilm camera spectral sensitivity measurements (the Sony ones
+   by Weta Digital) and the 190-patch training reflectance set, from
    https://github.com/AcademySoftwareFoundation/rawtoaces-data,
-   Apache License 2.0 (data/cameras/sony/LICENSE-rawtoaces-data).
+   Apache License 2.0 (LICENSE-rawtoaces-data in each of the two folders).
 
 4. Figtree typeface
    Copyright 2022 The Figtree Project Authors

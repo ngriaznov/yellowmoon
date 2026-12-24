@@ -19,7 +19,7 @@ under 9 held-out lights. For each profile:
    balanced to the light). Both go through ARRI's matrix at ``cct_k``. ΔE00, ACES white.
 
 Gate: per light median <= 0.5 and p95 <= 1.2 for the A7R IV profile, never loosened. The other ten
-profiles are reported.
+Sony profiles and the three Fujifilm profiles (``docs/39``) are reported.
 
 The fit objective is the shipped one, the Lab-optimal white-preserving 3x3 (``fit.fit_map_lab``,
 decision 2026-10-12), in the gate refit and in the "fitted at the light" and "shipped" columns alike.
@@ -58,13 +58,14 @@ import numpy as np
 
 from training.common import paths
 from training.sensor_map import evaluate as ev
-from training.sensor_map import fit
+from training.sensor_map import fit, fujifilm, fujifilm_data
 from training.sensor_map import lights as lt
-from training.sensor_map.registry_data import PROFILES
+from training.sensor_map.registry_data import PROFILES as SONY_PROFILES
 
 MEDIAN_MAX = 0.5
 P95_MAX = 1.2
 GATE_PROFILE = "sony-ilce-7rm4"
+PROFILES = (*SONY_PROFILES, *fujifilm_data.PROFILES)
 
 
 def _stats(d: np.ndarray) -> dict[str, float]:
@@ -82,7 +83,7 @@ def run_profile(profile_id: str, ctx: ev.EvalContext | None = None, objective: s
     """Gate numbers for one profile: {light: {...}} plus pass/fail."""
     ctx = ev.context() if ctx is None else ctx
     prof = next(p for p in PROFILES if p.id == profile_id)
-    S_P = fit.sony_curves()[prof.curves_name]
+    S_P = {**fit.sony_curves(), **fujifilm.curves()}[prof.curves_name]
     gate_tables = fit.fit_tables(S_P, exclude=lt.GATE_LED, objective=objective)
     shipped_tables = fit.fit_tables(S_P, objective=objective)
 
@@ -140,7 +141,7 @@ def format_table(res: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--profile", help="only this profile id (default: all 11)")
+    ap.add_argument("--profile", help="only this profile id (default: all 14)")
     ap.add_argument("--json", type=Path, default=paths.OUT / "sensor_map" / "gate.json", help="write results here")
     ap.add_argument("--objective", choices=fit.OBJECTIVES, default=fit.OBJECTIVE_LAB,
                     help="fit objective of every fit in the run (default: the shipped Lab objective)")

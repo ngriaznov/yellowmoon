@@ -31,7 +31,7 @@ import numpy as np
 
 from training.alexa import ssf_core as s
 from training.common import paths
-from training.sensor_map import fit
+from training.sensor_map import fit, fujifilm
 
 REF_CAMERA = "Sony ILCE-7RM4"
 RESEARCH_CSV = paths.REPO_ROOT / "research" / "alexa-ssf" / "out" / "sony_profiles.csv"
@@ -125,6 +125,48 @@ def sony_profiles_rows(ctx: EvalContext | None = None) -> list[dict]:
     return rows
 
 
+#: ``docs/39`` section 3, "What it costs": CIEDE2000 median / p95 / max. "borrowed" is the range over the
+#: six pairs of the three measured bodies.
+FUJIFILM_PUBLISHED = {
+    "own": (0.57, 2.01, 3.97),
+    "borrowed_low": (0.63, 1.89, 3.56),
+    "borrowed_high": (0.88, 2.37, 4.32),
+    "a7r_iv": (1.61, 3.86, 6.10),
+}
+FUJIFILM_TOL = 0.05
+
+
+def pooled(results: list[dict[str, np.ndarray]]) -> tuple[float, float, float]:
+    """(median, p95, max) over every colour of every light of every result."""
+    v = np.concatenate([e for res in results for e in res.values()])
+    return float(np.median(v)), float(np.percentile(v, 95)), float(v.max())
+
+
+def fujifilm_rows(ctx: EvalContext | None = None) -> dict[str, tuple[float, float, float]]:
+    """The table of ``docs/39`` section 3 from the shipped curve files (RF-G4)."""
+    ctx = context() if ctx is None else ctx
+    curves = fujifilm.curves()
+    ref = s.load_cameras()[REF_CAMERA]
+    names = list(curves)
+    rows = {
+        "own": pooled([map_error(curves[n], curves[n], ctx) for n in names]),
+        "a7r_iv": pooled([map_error(curves[n], ref, ctx) for n in names]),
+    }
+    for lender in names:
+        for body in names:
+            if body != lender:
+                rows[f"{body} with {lender}"] = pooled([map_error(curves[body], curves[lender], ctx)])
+    pairs = [v for k, v in rows.items() if " with " in k]
+    rows["borrowed_low"] = tuple(min(v[i] for v in pairs) for i in range(3))
+    rows["borrowed_high"] = tuple(max(v[i] for v in pairs) for i in range(3))
+    return rows
+
+
+def check_fujifilm(rows: dict) -> float:
+    """The largest difference to the published table."""
+    return max(abs(rows[k][i] - v[i]) for k, v in FUJIFILM_PUBLISHED.items() for i in range(3))
+
+
 NUMERIC = ("rfse_vs_7RM4_%", "own_median", "own_p95", "7RM4_median", "7RM4_p95", "7RM4_worst_median")
 
 
@@ -191,7 +233,15 @@ def main(argv: list[str] | None = None) -> int:
     ok = max(cmp["max_abs_diff"].values()) <= args.tol and not cmp["worst_light_mismatches"]
     print("wrote", args.out)
     print("PASS" if ok else "FAIL", f"(tolerance {args.tol})")
-    return 0 if ok else 1
+
+    fuji = fujifilm_rows()
+    print("\nFujifilm (docs/39 section 3), median / p95 / max")
+    for name, v in fuji.items():
+        print(f"  {name:<22} {v[0]:5.3f} / {v[1]:5.3f} / {v[2]:5.3f}")
+    worst = check_fujifilm(fuji)
+    ok_fuji = worst <= FUJIFILM_TOL
+    print(f"max |difference| to docs/39: {worst:.3f}", "PASS" if ok_fuji else "FAIL", f"(tolerance {FUJIFILM_TOL})")
+    return 0 if ok and ok_fuji else 1
 
 
 if __name__ == "__main__":

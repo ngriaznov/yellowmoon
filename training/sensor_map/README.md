@@ -308,3 +308,11 @@ BLAS differences between machines can change the last digit of a matrix; `--chec
 The Lab fit adds a solver: `provenance.fit_solver` records scipy and numpy versions and the fixed options (`fit.LAB_SOLVER`,
 `LAB_POLISH_*`); the fit is bit-identical on repeat and independent of the start to ~1e-14 (`fit --stability`), so another BLAS or
 scipy moves coefficients by far less than the 5e-9 tolerance of `--check`, which ignores the version string.
+
+## Fujifilm (`docs/39` section 3)
+
+    python3 -m training.sensor_map.fujifilm            # profiles fujifilm-x-t3, -x-t4, -gfx-100 and their xyz_to_camera.json
+    python3 -m training.sensor_map.fujifilm --check
+
+Same fit, lights, tables and rules as Sony: `fujifilm.py` points `build_profiles` at `data/cameras/fujifilm/`. The camera list is `fujifilm_data.py`. The Sony scripts that are hashed into `provenance.fit_sources_sha256` are not edited, so the 11 Sony profiles are unchanged. `gate.py` covers all 14 profiles; `evaluate.py` also reproduces the table of `docs/39` within 0.05.
+

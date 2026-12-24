@@ -63,7 +63,7 @@ fn profile_files() -> Vec<std::path::PathBuf> {
 fn every_shipped_profile_validates_against_the_schema() {
     let v = validator("profile.schema.json");
     let files = profile_files();
-    assert_eq!(files.len(), 11);
+    assert_eq!(files.len(), 14, "11 Sony, 3 Fujifilm");
     for file in files {
         let doc = read_json(&file);
         assert_valid(&v, &doc, &file.display().to_string());
@@ -232,8 +232,8 @@ fn the_store_loads_everything_once() {
         s.profiles().count(),
         started.elapsed().as_secs_f64() * 1e3
     );
-    assert_eq!(s.profiles().count(), 11);
-    assert_eq!(s.own_profile_count(), 11);
+    assert_eq!(s.profiles().count(), 14);
+    assert_eq!(s.own_profile_count(), 11, "the card counts Sony cameras");
     assert_eq!(s.default_profile().id.as_str(), "sony-ilce-7rm4");
     assert_eq!(s.default_profile().display_name, "A7R IV");
     assert_eq!(s.registry().default_profile, s.default_profile().id);
@@ -305,7 +305,12 @@ fn registry_round_trip() {
             .bodies
             .iter()
             .filter(|b| b.profile == entry.id && b.match_kind == BodyMatch::Exact)
-            .count();
+            .count()
+            + reg
+                .named_bodies
+                .iter()
+                .filter(|b| b.profile == entry.id && b.match_kind == BodyMatch::Exact)
+                .count();
         assert_eq!(exact, 1, "{}", entry.id);
     }
     // Defaults are present: the default profile is listed and loaded, and every `default` body uses it.
@@ -385,8 +390,18 @@ fn files_named_by_the_profiles_exist_and_match_their_provenance() {
         // The curve file is the body's own measurement: its model matches the profile.
         let curves = p.load_curves(&root).unwrap();
         assert_eq!(curves.len(), 81);
-        let exact = s.registry().exact_body(&p.id).unwrap();
-        assert_eq!(curves.model(), exact.model, "{}", p.id);
+        let reg = s.registry();
+        let model = reg.exact_body(&p.id).map_or_else(
+            || {
+                &reg.named_bodies
+                    .iter()
+                    .find(|b| b.profile == p.id && b.match_kind == BodyMatch::Exact)
+                    .unwrap()
+                    .model
+            },
+            |b| &b.model,
+        );
+        assert_eq!(curves.model(), model, "{}", p.id);
         assert_eq!(p.version, semver::Version::new(1, 2, 0));
     }
     // The target's files exist and match the hashes it records.
@@ -1148,7 +1163,11 @@ fn copy_data(dest: &Path) {
         let entry = entry.unwrap();
         let to = dest.join("cameras/profiles").join(entry.file_name());
         std::fs::create_dir_all(&to).unwrap();
-        std::fs::copy(entry.path().join("profile.json"), to.join("profile.json")).unwrap();
+        for name in ["profile.json", "xyz_to_camera.json"] {
+            if entry.path().join(name).is_file() {
+                std::fs::copy(entry.path().join(name), to.join(name)).unwrap();
+            }
+        }
     }
 }
 

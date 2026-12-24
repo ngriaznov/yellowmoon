@@ -828,6 +828,7 @@ Yellowmoon opens the raw files of Fujifilm's X and GFX cameras, with colour from
 **RF-04 · Fetch set, builder, fuzzing** (RF-02, RF-03). `tools/fetch/raf-samples.sh`, `RafBuilder` with encoders for both modes, fuzz targets, the oracle job in CI. *Done when:* RF-G7, and RF-G1 to RF-G3 run in CI. Done so far (2026-12-24, branch `rf-04-samples-fuzz`): the fetch script and table (7 files for CI, 264 MB; 24 nightly, 1.4 GB) and the `raf_codec` fuzz target in the nightly matrix. Open until RF-02 is joined: `RafBuilder` for all modes, the `raf_probe` and `raf_decode` targets, the oracle job.
 
 **RF-05 · Colour** (RF-02, DN-16). The three profiles, the registry with makers, detection and the maker default, the white scale from the file, the profile route for mosaics that are not Bayer, the baseline exposure, the card. *Done when:* RF-G4, and every ARW hash is unchanged.
+First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, detection, white-scale function, mosaic matrices; RF-G4 passes; the sensor-map gate fails for the three profiles (`docs/03`). Left: the render path in `ym-core`, the baseline exposure, the card in place.
 
 **RF-06 · Fujifilm DNGs on the profiles** (RF-05). *Done when:* RF-G5.
 

@@ -6,6 +6,8 @@
 //! * Without an ID, the registry's Model-string aliases are tried.
 //! * Any other Sony body, and any ARW whose Make is not Sony (the rebadged Hasselblad Lunar and
 //!   Stellar), gets the default profile. **A file is never refused for lack of a profile.**
+//! * A maker with a list of its own (Fujifilm, `docs/39` section 3) is found by Make and Model
+//!   ([`crate::named`]); a model that is not listed takes that maker's stand-in, never the A7R IV.
 //! * `--profile <id>` forces a profile ([`ProfileStore::detect_forced`]).
 //!
 //! [`CameraMatch`] does not carry the decoder's `DecodeKind` (it lives in `ym_raw::RawMetadata`);
@@ -28,7 +30,7 @@ pub enum MatchKind {
         /// Display name of the profile's measured body.
         via: String,
     },
-    /// No profile of its own or a sibling's: the default (A7R IV) stand-in.
+    /// No profile of its own or a sibling's: a stand-in (the A7R IV; for Fujifilm, a Fujifilm profile).
     Default,
     /// The profile was forced on the command line (`--profile`), and is not the one detection chose.
     ///
@@ -149,12 +151,16 @@ fn display_body(make: &str, model: &str) -> String {
     }
 }
 
-/// The body name without the maker: `Sony A1` becomes `A1`.
+/// The body name without the maker: `Sony A1` becomes `A1`, `Fujifilm X-T3` becomes `X-T3`.
 fn short_name(body: &str) -> &str {
-    match body.get(..5) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("sony ") => &body[5..],
-        _ => body,
-    }
+    ["sony ", "fujifilm "]
+        .iter()
+        .find_map(|maker| {
+            body.get(..maker.len())
+                .filter(|start| start.eq_ignore_ascii_case(maker))
+                .map(|_| &body[maker.len()..])
+        })
+        .unwrap_or(body)
 }
 
 /// `Eleven` for 11; digits above twenty.
@@ -229,7 +235,10 @@ impl ProfileStore {
     /// `make` and `model` are IFD0 Make (0x010F) and Model (0x0110); `model_id` is Sony's maker-note
     /// model ID (0xB001) when the file has one. Rules, in order:
     ///
-    /// 1. A Make other than Sony (Hasselblad's rebadged bodies): default profile.
+    /// 1. A Make with a list of named bodies (Fujifilm): the listed body, else that maker's stand-in by the
+    ///    start of the model string. The model ID is Sony's and is ignored. The white scale of such a body
+    ///    is in its file, not here ([`crate::file_white`]).
+    ///    Any other Make than Sony (Hasselblad's rebadged bodies): default profile.
     /// 2. A model ID: the registry body with that ID. An ID the registry does not list is a body we
     ///    have not seen: default profile, even if the Model string looks familiar (the ID wins).
     /// 3. No ID: the registry body the Model string names (case and spacing ignored). An unknown string:
@@ -241,6 +250,9 @@ impl ProfileStore {
         let make = clean(make);
         let model = clean(model);
         let registry = self.registry();
+        if registry.named_maker(&make).is_some() {
+            return self.detect_named(make, model);
+        }
         let known: Option<&Body> = if is_sony(&make) {
             match model_id {
                 Some(id) => registry.body_by_model_id(id),
@@ -281,6 +293,35 @@ impl ProfileStore {
                 self.camera_match(make, model, model_id, body, &default, MatchKind::Default)
             }
         }
+    }
+
+    /// The rule for a maker whose bodies are found by name.
+    fn detect_named(&self, make: String, model: String) -> CameraMatch {
+        let registry = self.registry();
+        if let Some(known) = registry.named_body(&make, &model) {
+            let how = match known.match_kind {
+                BodyMatch::Exact => MatchKind::Exact,
+                BodyMatch::SensorFamily => MatchKind::SensorFamily {
+                    via: known.via.clone().unwrap_or_default(),
+                },
+                BodyMatch::Default => MatchKind::Default,
+            };
+            return self.camera_match(
+                make,
+                known.model.clone(),
+                None,
+                known.body.clone(),
+                &known.profile,
+                how,
+            );
+        }
+        let body = display_body(&make, &model);
+        // `validate` holds every listed maker to a default for any model.
+        let profile = registry
+            .maker_default(&make, &model)
+            .unwrap_or(&registry.default_profile)
+            .clone();
+        self.camera_match(make, model, None, body, &profile, MatchKind::Default)
     }
 
     /// Detects the body like [`ProfileStore::detect`], then forces `profile_id` (the CLI's
@@ -333,6 +374,9 @@ impl ProfileStore {
     /// * Default: "The A1 has no measured profile yet, so it borrows the A7R IV. Eleven Sony cameras
     ///   have their own, and cameras that share their sensors use them."
     /// * Sensor family: "The A7C shares its sensor with the A7 III, so it uses that profile."
+    /// * Fujifilm sensor family: "Uses the X-T3 profile, a camera with the same published colour data."
+    /// * Fujifilm stand-in: "No measured profile for this camera. Its colours are borrowed from the Fujifilm
+    ///   X-T3, so they are an estimate."
     /// * Forced: a sentence for the command-line comparison.
     /// * Exact: no note.
     #[must_use]
@@ -352,8 +396,21 @@ impl ProfileStore {
         } else {
             format!("{} ({})", found.body, found.model)
         };
+        let named = self.registry().named_maker(&found.make).is_some();
         let note = match &found.how {
             MatchKind::Exact => None,
+            MatchKind::SensorFamily { .. } if named => Some(format!(
+                "Uses the {profile_name} profile, a camera with the same published colour data."
+            )),
+            MatchKind::Default if named => {
+                let lender = self
+                    .registry()
+                    .measured_body_name(&found.profile)
+                    .unwrap_or(&profile_name);
+                Some(format!(
+                    "No measured profile for this camera. Its colours are borrowed from the {lender}, so they are an estimate."
+                ))
+            }
             MatchKind::SensorFamily { via } => Some(format!(
                 "The {short} shares its sensor with the {}, so it uses that profile.",
                 short_name(via)

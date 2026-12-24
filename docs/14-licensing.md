@@ -8,7 +8,7 @@ This file lists every input, dataset and dependency with its licence and how it 
 |---|---|---|
 | ARRI 17-CCT ALEXA matrices (aces-dev v1.3.1) | AMPAS licence; notice retained | **Ship** in `data/arri/` with `AMPAS-LICENSE.md` and the notice in `NOTICE` |
 | Our ALEXA curve estimate | ours, Apache-2.0; derived from AMPAS and Apache data | **Ship**, labelled as an estimate, with `NOTICE` |
-| Weta Sony curves and 190 training patches (rawtoaces-data) | Apache-2.0 | **Ship** (curves) / use in fitting (patches) |
+| Weta Sony curves, the Fujifilm X-T3, X-T4 and GFX 100 curves, and 190 training patches (rawtoaces-data) | Apache-2.0 | **Ship** (curves) / use in fitting (patches) |
 | LogC3/LogC4, AWG3/AWG4 formulas and constants | published specs, no licence text; functional facts | implement from spec |
 | ARRI Look Library files | all rights reserved, no grant | user imports at runtime; never bundled, hosted, auto-downloaded, committed or used to fit shipped tables. The one allowance is rule 9: the shipped constants of the cine rendering (`docs/02` C12, 57 numbers) may be tuned by comparison with ARRI's display rendering, with none of its data kept |
 | ARRI Look File formats (ALF4 / ALF4c / ALF2 `.aml`) | file-format facts | the byte layouts come from ARRI's public PDFs and from our own tests on look files (the free Look Library downloads and files written from our own LUTs). No ARRI code or data is used or shipped. Users import their own files at runtime. The reader is `ym_color::alf`, written from the layouts; the CRC-32 is our own (a table, no crate). Tests use files from our own writer, never an ARRI file |

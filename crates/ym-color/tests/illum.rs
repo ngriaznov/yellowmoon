@@ -465,7 +465,11 @@ fn load_locus(id: &str) -> Locus {
 
 #[test]
 fn every_profile_has_a_valid_model_under_the_size_limit() {
-    let ids = profile_ids();
+    // The Sony profiles. The Fujifilm ones get their models in RF-09 (`docs/39` section 3).
+    let ids: Vec<String> = profile_ids()
+        .into_iter()
+        .filter(|id| !id.starts_with("fujifilm-"))
+        .collect();
     assert_eq!(ids.len(), 11);
     for id in &ids {
         let path = repo_root().join(format!("data/models/illum/{id}.json"));
