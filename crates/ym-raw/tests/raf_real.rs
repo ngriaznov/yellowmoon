@@ -6,9 +6,7 @@
 use std::path::PathBuf;
 
 use ym_raw::decode::decode;
-use ym_raw::error::{RafRefusal, RawError};
 use ym_raw::metadata::probe;
-use ym_raw::raf::RafCompression;
 
 fn files() -> Vec<PathBuf> {
     let dir = std::env::var_os("YM_RAF_DIR").map_or_else(
@@ -29,7 +27,7 @@ fn files() -> Vec<PathBuf> {
 }
 
 #[test]
-fn real_files_probe_and_the_uncompressed_ones_decode() {
+fn real_files_probe_and_decode() {
     let files = files();
     if files.is_empty() {
         eprintln!("skipped: no RAF files (set YM_RAF_DIR)");
@@ -42,8 +40,8 @@ fn real_files_probe_and_the_uncompressed_ones_decode() {
         assert!(info.crop.fits_in(meta.width, meta.height), "{name}");
         assert!(meta.wb_as_shot.is_some(), "{name}");
         assert!(meta.preview.is_some(), "{name}");
-        match (info.compression, decode(&path)) {
-            (RafCompression::Uncompressed, Ok(image)) => {
+        match decode(&path) {
+            Ok(image) => {
                 let plane = image.data.as_u16().expect("u16");
                 assert_eq!(
                     (plane.width, plane.height),
@@ -52,12 +50,7 @@ fn real_files_probe_and_the_uncompressed_ones_decode() {
                 let top = plane.data.iter().copied().max().unwrap_or(0);
                 assert!(u32::from(top) <= info.white, "{name}: {top} above white");
             }
-            (RafCompression::Uncompressed, Err(e)) => panic!("{name}: {e}"),
-            // RF-03 replaces this arm with a decode.
-            (_, result) => assert!(
-                matches!(result, Err(RawError::Raf(RafRefusal::CompressedNotYet))),
-                "{name}"
-            ),
+            Err(e) => panic!("{name}: {e}"),
         }
     }
 }

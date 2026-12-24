@@ -3,10 +3,12 @@
 
 use proptest::prelude::*;
 use ym_raw::decode::{DecodeOptions, decode_bytes};
-use ym_raw::error::{RafRefusal, RawError};
+use ym_raw::error::RawError;
 use ym_raw::layout::{CfaColor, CfaPattern, DecodeKind, Layout, Rect};
 use ym_raw::metadata::{self, probe_bytes};
+use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::raf::{self, RafCompression, RafMosaic, compressed, uncompressed::Packing};
+use ym_raw::testgen::RafCodecEncoder;
 use ym_raw::testgen::raf::{LAYOUT_BGGR, RafBuilder, XTRANS_STORED, pack};
 
 const W: u32 = 48;
@@ -147,7 +149,7 @@ fn a_raf_is_known_by_its_bytes_and_not_by_its_name() {
 }
 
 #[test]
-fn a_compressed_file_probes_in_full_and_is_refused_at_decode() {
+fn a_compressed_file_probes_in_full_and_its_stream_is_checked() {
     for (mode, kind) in [
         (RafCompression::Lossless, "raf_lossless"),
         (RafCompression::Lossy, "raf_lossy"),
@@ -159,9 +161,9 @@ fn a_compressed_file_probes_in_full_and_is_refused_at_decode() {
         let meta = probe_bytes(&file).expect("probe");
         assert_eq!(meta.decode.id(), kind);
         assert_eq!(meta.raf.as_deref().map(|i| i.compression), Some(mode));
+        // The strip is no stream at all.
         let error = error_of(&file);
-        assert!(matches!(error, RawError::Raf(RafRefusal::CompressedNotYet)));
-        assert_eq!(error.kind(), "unsupported");
+        assert!(matches!(error, RawError::Corrupt { .. }), "{error:?}");
 
         let params = compressed::StripParams {
             width: W as usize,
@@ -171,6 +173,32 @@ fn a_compressed_file_probes_in_full_and_is_refused_at_decode() {
             compression: mode,
         };
         assert!(compressed::decode(&builder.strip, &params).is_err());
+    }
+}
+
+/// Real encoded streams in a container, through the public entry point, both mosaics.
+#[test]
+fn compressed_files_decode_through_the_container() {
+    let (width, height) = (768u32, 12u32);
+    let values: Vec<u16> = (0..width * height)
+        .map(|i| (1000 + i % 977) as u16)
+        .collect();
+    let xtrans: [CfaColor; 36] =
+        std::array::from_fn(|i| CfaColor::from_tiff_code(XTRANS_STORED[35 - i]).expect("a colour"));
+    for (mut builder, mosaic) in [
+        (
+            RafBuilder::bayer(width, height, 14, &values),
+            CodecMosaic::Bayer(CfaPattern::RGGB),
+        ),
+        (
+            RafBuilder::xtrans(width, height, 14, &values),
+            CodecMosaic::XTrans(xtrans),
+        ),
+    ] {
+        let encoded = RafCodecEncoder::new(768, 12, 14, mosaic).encode(&values);
+        builder.compression = RafCompression::Lossless;
+        builder.strip = encoded.strip;
+        assert_eq!(decoded(&builder.build()), values, "{mosaic:?}");
     }
 }
 

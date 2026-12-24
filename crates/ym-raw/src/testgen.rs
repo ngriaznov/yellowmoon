@@ -53,11 +53,13 @@ pub mod dng;
 pub mod ljpeg_enc;
 pub mod lossless;
 pub mod raf;
+pub mod raf_codec;
 
 pub use craw_enc::{CrawEncoder, Rounding};
 pub use dng::{DngBuilder, DngCfa};
 pub use ljpeg_enc::HuffmanChoice;
 pub use lossless::{LosslessL, LosslessMs};
+pub use raf_codec::{EncodedStrip, RafCodecEncoder};
 
 /// A small deterministic random number generator (SplitMix64) for test content.
 #[derive(Clone, Debug)]

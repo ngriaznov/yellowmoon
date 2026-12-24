@@ -55,8 +55,6 @@ pub enum RafRefusal {
         /// The model of the header, for the log.
         model: String,
     },
-    /// A compressed strip. RF-03 removes this case.
-    CompressedNotYet,
     /// The reader reads the file, but no colour is wired yet. RF-05 and RF-08 remove this case.
     NotOpenedYet,
 }
@@ -67,9 +65,6 @@ impl RafRefusal {
         match self {
             Self::Camera { .. } => {
                 "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras."
-            }
-            Self::CompressedNotYet => {
-                "Yellowmoon can't read compressed RAF files yet. Save the photo as uncompressed raw in the camera, or wait for an update."
             }
             Self::NotOpenedYet => "Yellowmoon can't open Fujifilm RAF files yet.",
         }

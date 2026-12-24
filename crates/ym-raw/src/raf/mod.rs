@@ -7,7 +7,8 @@
 //! |---|---|
 //! | [`mod@probe`] | header, tag block, private TIFF directory, EXIF through the APP1 of the embedded JPEG: [`RafInfo`] |
 //! | [`uncompressed`] | the 12-bit packed, 14-bit packed and 16-bit word strips |
-//! | [`compressed`] | the seam for the compressed stream (RF-03) |
+//! | [`compressed`] | the compressed strip, handed to [`codec`] |
+//! | [`codec`] | the decoder of the compressed stream |
 //! | the adapter (private) | [`RafInfo`] as [`crate::metadata::RawMetadata`] and [`Layout`](crate::layout::Layout) |
 //!
 //! # Entry points
@@ -16,6 +17,7 @@
 //! [`crate::decode::decode`] take a RAF as they take an ARW.
 
 mod adapter;
+pub mod codec;
 pub mod compressed;
 pub mod probe;
 pub mod uncompressed;
