@@ -81,7 +81,99 @@ A DNG whose make is Fujifilm, that holds a mosaic and whose model is in scope ta
 
 ## 4. Lens
 
-The three tables are signed rationals over the image radius: 0xF00B distortion, 0xF00F lateral chromatic aberration, 0xF010 vignetting (23, 31 and 23 values up to X-Trans III; 19, 29 and 19 on later bodies). Layout as read so far: one leading value, the knot radii, then the values at the knots. The meaning of the leading value and the units are confirmed before anything is applied: against the camera's JPEG geometry of the same file, and against darktable-cli run as a separate program, as for Sony (`docs/05` R9). Until then the card says "Lens data: none". The tables become a `LensGeometry` (`docs/38` §8), on the CPU and the device alike.
+The CFA block's private directory holds three tables of signed rationals: 0xF00B distortion, 0xF00F lateral chromatic aberration (CA), 0xF010 vignetting. `ym_raw::raf::FujiLensCorrection` reads them (`RafInfo::lens_correction`). **Nothing applies them yet**: until the render path does (below), the card says "Lens data: none".
+
+### 4.1 Format
+
+`r` is the distance from the centre of the image over the half-diagonal of the camera's crop (the whole image). `x[k]` are knot radii.
+
+| Tag | Layout | Meaning |
+|---|---|---|
+| 0xF00B | `c, x[n], d[n]` | distortion in percent: the raw holds at radius `r` what belongs at `r / (1 + d(r)/100)` in the corrected image. Negative is barrel |
+| 0xF00F | `c, x[m], red[m], blue[m]` (`c` again at the end when `m` = 9) | a fraction: red (blue) holds at `(1 + v(r)) r` what green holds at `r` |
+| 0xF010 | `c, x[n], v[n]` | percent of light reaching radius `r` of the raw; the gain is `100 / v` |
+
+| Bodies seen | n / m | counts | knots | between knots |
+|---|---|---|---|---|
+| up to X-Trans III, X-A, X-T100, X-T200 | 11 / 10 | 23, 31, 23 | 0, 0.1 to 1 (CA from 0.1) | linear in `r` |
+| X-Trans IV and 5, GFX 50S II, GFX 100 | 9 / 9 | 19, 29, 19 | `sqrt(k/8)`, k = 1 to 9 | linear in `r²`, from no distortion and full light at the centre |
+| GFX 50S, 50R | 8 / 8 | 17, 25, 17 | `sqrt(k/8)`, k = 1 to 8 | the same |
+
+Beyond the last knot the value is held. `c` is a half-diagonal in pixels over the number of knots.
+
+- **Crop modes.** The radii are the whole sensor's: an X-T5 1.25x crop states the full image's half-diagonal, and is corrected with its radii scaled by crop over stated. **The 26 MP bodies of the X-Processor 5** (X-S20, X-M5, X-T30 III) state the 40 MP half-diagonal on their full image; their tables are relative to their own. So a crop at least 0.9 of the readout's width is taken as the whole image, and so is one whose half-diagonal is the stated one (GFX 50S, whose image is narrower than 0.9 of its readout). A crop mode of those 26 MP bodies gets no correction: the one file seen (X-M5, 16:9) cannot say what its radii are.
+- **Shape.** Only 3:2 and 4:3 images are corrected. No file surveyed had another shape: the aspect settings did not change the raw's crop.
+- **Refused** (that table is dropped, never the photo): a count not in the table above, a zero denominator, a value that is not finite, knot radii off their layout, distortion over 40 %, CA over 0.02, light outside 5 to 200 %, a warp that folds back. A table that corrects nothing reads as none.
+
+### 4.2 Evidence
+
+Every table has two independent kinds. The estimators are the study's (not in the repository) and `crates/ym-raw/tests/raf_lens_real.rs` (in it). No converter or darktable output is committed.
+
+**Adobe DNG Converter as a black box** (X-Pro1 with the XF10-24 at 24 mm, X20). Its `WarpRectilinear` equals `s (1 + d(r))` with `s` about 0.98, relative rms residual 0.00012 to 0.00023; the other sign gives 0.012 to 0.015. Its vignetting gain (X-Pro1; the X20's table is all 100 and it writes none) equals `100 / v` within 0.45 %. It writes no CA.
+
+**darktable 4.6.1 as a separate program** (as `docs/05` R9), rms difference between its source coordinates and ours:
+
+| File | distortion | CA red, blue (before → after) | vignetting exponent |
+|---|---|---|---|
+| X-A1, XC16-50 at 16 mm | 0.10 px (4.3 with the radius taken as the corrected one) | 0.16 → 0.04, 1.18 → 0.06 px | 1.00 |
+| X-T3, XF35 F2 | 0.18 px (3.8) | 2.55 → 0.11, 2.88 → 0.12 px | table all 100 |
+| X-H2S, XF16-80 at 27.5 mm | 0.05 px (0.68) | 1.05 → 0.07, 0.44 → 0.07 px | 0.98 |
+| X70 | table all 0 | 0.77 → 0.10, 0.81 → 0.07 px | 1.00 |
+
+It disagrees on the X-T5 crop mode (it does not scale the radii as the camera does), has no effect on the GFX 50S (8 knots) and cannot decode the X-S20 lossy file.
+
+**The camera's JPEG, distortion** (`raf_lens_real.rs`; median distance in raw pixels between JPEG patches and the raw, after a fitted zoom and centre, with the table and without):
+
+| File, lens, focal length | table, at most | with | without |
+|---|---|---|---|
+| X-A1, XC16-50, 16 mm | 10.2 % | 4.15 | 42.95 |
+| X-S20, XF16-80, 16 mm | 8.6 % | 2.21 | 27.87 |
+| X-T5, XF18 F2 (lossless / lossy) | 6.7 % | 0.93 / 1.20 | 18.8 / 38.9 |
+| X-T4, XF16-55, 16 mm | 6.3 % | 1.53 | 31.83 |
+| X-T3, XF35 F2 | 6.3 % | 1.57 | 10.00 |
+| X-Pro3, XF35 F2 | 6.3 % | 0.44 | 4.06 |
+| X-H2S, XF16-80, 27.5 mm | 3.7 % | 0.97 | 13.34 |
+| GFX100S, GF45 | 3.2 % | 0.17 | 28.09 |
+| GFX100 II, GF63 | 3.1 % | 0.26 | 3.39 |
+| GFX 50S, GF63 | 2.8 % | 0.63 | 16.27 |
+| X-Pro1, XF10-24, 24 mm | 1.9 % | 1.62 | 6.73 |
+| X20 | 1.8 % | 0.16 | 4.37 |
+| X-E3, XF50 F2 | 1.0 % | 0.25 | 2.37 |
+| X-Pro2, XF50 F2 | 1.0 % | 0.21 | 4.51 |
+| X-T200, XC15-45, 26 mm | 1.0 % | 0.15 | 0.99 |
+| GFX 50S II, GF110 | 0.1 % | 0.08 | 0.52 |
+| X-T10, XF18-55, 26.5 mm | 0.5 % | 0.18 | 0.15 (too little to judge) |
+| X10 | 5.1 % | 5.72 | 5.66 (**not judged**: the matching fails) |
+
+The part left over in the wide files is mostly the estimator (a free polynomial leaves about the same). A finer matcher also puts the radius at the raw position: on the X-A1 2.1 px against 6.1 with the corrected one, on the X30 (7.1 mm) 0.48 px against 2.33. The X-H2S is the one file whose JPEG prefers the corrected radius (0.17 against 0.37 px, trimmed rms); darktable says the raw radius there. The X-S20, X-T30 III and X-T5 crop files tell the scale of `r` apart (4.1): X-S20 0.34 px at its own half-diagonal against 5.9 at the stated one.
+
+**The camera's JPEG, vignetting** (fit of the raw's log against the JPEG's tone and `alpha ln(100/v)`; 1 confirms, 0 is no correction, -1 the inverse): `alpha` 0.95 to 1.05 on X70, X-Pro2, X-T10, X100F, X-T4, X-T5, X-S20, X-A1, GFX 50S II, GFX 100S, GFX 50S, X-H1 and X-T200; 1.14 on the X-Pro1. On the X-T5 crop mode 0.955 with the whole sensor's radius and 0.60 with the crop's.
+
+**CA in the raw itself** (median radial shift of red or blue patches against green, raw px, before → after sampling where the table says; `raf_lens_real.rs`). Summed over 24 files and both colours, 34.6 → 17.6 px; the floor of the estimator is about 0.1 to 0.4 px. Where the table is 2 px or more:
+
+| File, lens | red | blue |
+|---|---|---|
+| X-T3, XF35 F2 | 2.44 → 0.45 | 3.30 → 0.78 |
+| X-S20, XF16-80 at 16 mm | 1.74 → 0.13 | (small) |
+| X-T4, XF16-55 at 16 mm | (small) | 1.57 → 0.32 |
+| X-T5, XF18 F2 | 1.49 → 0.39 | **0.54 → 1.54** |
+
+- **The XF18's blue does not agree**: the table says 2.7 px at 0.7 of the radius, the raw shows about a third of that at most, and applying it makes this scene worse (both files are of one camera and lens; one scene). The same column is confirmed elsewhere and the layout leaves no other reading, so it is read as written; why it differs is not known.
+- Small shifts (under 1 px) are mixed: several files lose a few tenths, among them the small sensors and the X-T200's blue. The camera's JPEG cannot judge CA (its chroma shows no shift even where the raw and the table agree on one).
+
+### 4.3 What the render path has to do
+
+`meta.raf.as_deref()?.lens_correction()` gives `FujiLensCorrection { distortion, chromatic_aberration: [red, blue], vignetting }`, each an optional `RadialTable` (radii, values, linear in `r` or `r²`, held beyond the ends):
+
+- `source_factor(r_out)` is the `F` of `LensGeometry` (source = centre + `d F(r_out)`); `source_table()` is the same as a table of at most 21 knots over the output radius, within 0.12 px of it on every surveyed table.
+- `chromatic_aberration` and `vignetting` are taken at the **raw** radius. The mosaic CA step (R5b) needs nothing new: its curves are radial shifts over the source radius, `r_px (v(r) - 1)`. The front vignetting step takes the gain `1 / v`.
+
+**The existing types cannot hold these tables exactly**: `LinearKnots::sony` and `VignetteProfile` have their knots at `(i + 0.5)/(n - 1)`, linear in `r`. Resampling onto 32 such knots is off by up to 3.2 px on distortion, so it was not done. The smallest addition, in `ym-gpu`:
+
+1. `LinearKnots` gains a constructor from knot radii, values and a "linear in `r²`" flag (Sony's unchanged); `LensGeometry` and `VignetteProfile` take such tables.
+2. `lens.wgsl` and `front_vig.wgsl` upload the knot radii and the flag. Sony's arithmetic stays as it is, so no existing render changes.
+
+Then RF-07's "device equals the CPU" is tested there.
 
 ## 5. Entry points and copy
 

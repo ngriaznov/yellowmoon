@@ -9,6 +9,7 @@
 //! | [`uncompressed`] | the 12-bit packed, 14-bit packed and 16-bit word strips |
 //! | [`compressed`] | the compressed strip, handed to [`codec`] |
 //! | [`codec`] | the decoder of the compressed stream |
+//! | [`lens`] | the lens-correction tables, typed |
 //! | the adapter (private) | [`RafInfo`] as [`crate::metadata::RawMetadata`] and [`Layout`](crate::layout::Layout) |
 //!
 //! # Entry points
@@ -19,10 +20,12 @@
 mod adapter;
 pub mod codec;
 pub mod compressed;
+pub mod lens;
 pub mod probe;
 pub mod uncompressed;
 
 pub(crate) use adapter::{decode_image, layout_of, probe_metadata};
+pub use lens::{FujiLensCorrection, RadialTable};
 pub use probe::{
     RafInfo, RafLensTables, RafMosaic, StandardWhite, is_raf, probe_bytes, probe_source,
 };
