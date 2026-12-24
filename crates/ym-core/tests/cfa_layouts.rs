@@ -557,6 +557,51 @@ mod open {
         }
     }
 
+    /// A blown X-Trans area through the whole chain, with a grey of the same colour beside it: what
+    /// R5 rebuilds above the clip level passes the demosaic and the rest of the chain, the blown
+    /// area is brighter than the grey and no more coloured, and the device gives the CPU's picture.
+    #[test]
+    fn a_blown_x_trans_area_renders_neutral_on_the_cpu_and_the_device() {
+        let m = x_trans();
+        let (w, h) = (m.width, m.height);
+        // Green clips in the right half (1.3 of white); red and blue stay below it.
+        let samples: Vec<u16> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let phase = (y % u32::from(m.rows)) * u32::from(m.cols) + x % u32::from(m.cols);
+                let neutral = [0.5, 1.0, 0.625][usize::from(m.pattern[phase as usize])];
+                let light: f32 = if x < w / 2 { 0.4 } else { 1.3 };
+                let (black, white) = (f32::from(m.black[0]), m.white[0] as f32);
+                (black + (light * neutral).min(1.0) * (white - black)).round() as u16
+            })
+            .collect();
+        let bytes = m.dng_with(&samples, &[1000, 100, 100, 100, 1000, 100, 100, 100, 1000]);
+        let at = |p: &FullImage, x: usize| -> [f32; 3] {
+            let i = (p.height / 2 * p.width + x) * 3;
+            [p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]]
+        };
+        let spread = |v: [f32; 3]| {
+            let hi = v.into_iter().fold(f32::MIN, f32::max);
+            (hi - v.into_iter().fold(f32::MAX, f32::min)) / hi
+        };
+        let host = open_and_render("blown", &bytes, None);
+        let (grey, blown) = (at(&host, host.width / 4), at(&host, host.width * 3 / 4));
+        eprintln!("[DN-17] blown X-Trans through the chain: grey {grey:?}, blown {blown:?}");
+        assert!(blown[1] > grey[1], "{grey:?} {blown:?}");
+        assert!(spread(blown) <= spread(grey) + 0.02, "{grey:?} {blown:?}");
+        let Some(gpu) = gpu() else { return };
+        let device = open_and_render("blown", &bytes, Some(&gpu));
+        assert!(!device.fell_back_to_cpu, "{:?}", device.report.notes);
+        let worst = host
+            .rgb
+            .iter()
+            .zip(&device.rgb)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!("[DN-17] blown X-Trans: device against host picture, max |d| = {worst:.3e}");
+        assert!(worst < 2e-3, "{worst}");
+    }
+
     /// DN-14: a four-plane LinearRaw file is no longer refused; it opens through `Media` and renders
     /// (`tests/linear_planes.rs` has the colour, the opcodes and the device).
     #[test]

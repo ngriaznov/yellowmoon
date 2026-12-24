@@ -104,6 +104,21 @@ fn plane_gains(frame: &FrameData, g0: [f32; 3]) -> Result<[f32; MAX_PLANES], Ren
     }))
 }
 
+/// True when `frame` is a mosaic of another repeat with a photosite that R1 flags as clipped.
+pub(super) fn mosaic_has_clipped(frame: &FrameData) -> bool {
+    let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
+        return false;
+    };
+    on_samples!(frame.data(), d => phases::has_clipped(
+        d,
+        frame.width,
+        frame.height,
+        map,
+        levels,
+        frame.qstep.as_deref(),
+    ))
+}
+
 /// Prepares R5 for a mosaic of another repeat, or `None` when there is nothing to do: the switch
 /// `decode.highlight_recovery` is off, the frame is not such a mosaic, or nothing is clipped. With
 /// `None` the demosaic reads the bits of R1.
@@ -124,15 +139,7 @@ pub fn generic_recovery(
     let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
         return Ok(None);
     };
-    let clipped = on_samples!(frame.data(), d => phases::has_clipped(
-        d,
-        frame.width,
-        frame.height,
-        map,
-        levels,
-        frame.qstep.as_deref(),
-    ));
-    if !clipped {
+    if !mosaic_has_clipped(frame) {
         return Ok(None);
     }
     let gains = plane_gains(frame, g0)?;

@@ -221,7 +221,8 @@ fn render(spec: &Spec, k: usize, shift: bool) -> Rendered {
     let img = if frame.reduced {
         reduced_rgb(&frame, &plan, &params, k, &cancel).expect("render")
     } else {
-        let full = generic_demosaic(&frame, None, &cancel).expect("method G");
+        let full =
+            generic_demosaic(&frame, None, &NoiseModel::new(0.0, 0.0), &cancel).expect("method G");
         mosaic_rgb(&full, &plan, &params, k, &cancel).expect("render")
     };
     Rendered { img, plan, raw }

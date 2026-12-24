@@ -10,6 +10,7 @@ use ym_gpu::cpu::cfa_demosaic::cfa_demosaic;
 use ym_gpu::cpu::highlights_phases;
 use ym_gpu::cpu::{Cfa, ClipMask, Mosaic as Bayer, Rect, RgbImage, highlights};
 use ym_gpu::queue::CancelToken;
+use ym_noise::model::NoiseModel;
 use ym_raw::decode::{DecodeOptions, decode_bytes};
 use ym_raw::layout::BlockCfa;
 
@@ -148,11 +149,17 @@ fn frame(l: &Layout, light: impl Fn(u32, u32, usize) -> f32) -> FrameData {
     FrameData::new(&Arc::new(raw)).expect("frame")
 }
 
+/// No noise: the demosaic's curve takes the samples as they are.
+fn quiet() -> NoiseModel {
+    NoiseModel::new(0.0, 0.0)
+}
+
 /// The demosaiced image with the gains, as the chain sees it.
 fn render(frame: &FrameData, recovery: bool) -> RgbImage {
     let cancel = CancelToken::new();
     let r = generic_recovery(frame, recovery, G0, None, &cancel).expect("recovery");
-    let mut img = generic_demosaic_recovered(frame, None, r.as_ref(), &cancel).expect("method G");
+    let mut img =
+        generic_demosaic_recovered(frame, None, r.as_ref(), &quiet(), &cancel).expect("method G");
     let n = img.width * img.height;
     for (i, v) in img.data.iter_mut().enumerate() {
         *v *= G0[i / n];
@@ -299,7 +306,7 @@ fn an_unclipped_photo_is_untouched_bit_for_bit() {
             generic_recovery(&f, true, G0, None, &cancel).expect("recovery"),
             None
         );
-        let a = generic_demosaic(&f, None, &cancel).expect("method G");
+        let a = generic_demosaic(&f, None, &quiet(), &cancel).expect("method G");
         let n = a.width * a.height;
         let b = render(&f, true);
         for (i, (a, b)) in a.data.iter().zip(&b.data).enumerate() {
@@ -326,8 +333,9 @@ fn tiles_equal_the_whole_frame_and_any_thread_count() {
         let f = blob(&l);
         let cancel = CancelToken::new();
         let r = generic_recovery(&f, true, G0, None, &cancel).expect("recovery");
-        let tiled = generic_demosaic_recovered(&f, None, r.as_ref(), &cancel).expect("method G");
-        let plain = generic_demosaic(&f, None, &cancel).expect("method G");
+        let tiled =
+            generic_demosaic_recovered(&f, None, r.as_ref(), &quiet(), &cancel).expect("method G");
+        let plain = generic_demosaic(&f, None, &quiet(), &cancel).expect("method G");
         assert_ne!(
             tiled.data, plain.data,
             "{}: something was recovered",
@@ -340,7 +348,7 @@ fn tiles_equal_the_whole_frame_and_any_thread_count() {
             .expect("pool");
         let again = one.install(|| {
             let r = generic_recovery(&f, true, G0, None, &cancel).expect("recovery");
-            generic_demosaic_recovered(&f, None, r.as_ref(), &cancel).expect("method G")
+            generic_demosaic_recovered(&f, None, r.as_ref(), &quiet(), &cancel).expect("method G")
         });
         assert_eq!(again.data, tiled.data, "{}: one thread", l.name);
 
@@ -351,8 +359,8 @@ fn tiles_equal_the_whole_frame_and_any_thread_count() {
             let Some(ym_core::pipeline::raw::Beyond::Mosaic { bank, .. }) = &f.beyond else {
                 panic!()
             };
-            let whole =
-                cfa_demosaic(&mosaic, bank, Rect::new(0, 0, f.width, f.height)).expect("method G");
+            let whole = cfa_demosaic(&mosaic, bank, &quiet(), Rect::new(0, 0, f.width, f.height))
+                .expect("method G");
             let worst = |a: &[f32], b: &[f32]| {
                 a.iter()
                     .zip(b)
@@ -360,7 +368,8 @@ fn tiles_equal_the_whole_frame_and_any_thread_count() {
                     .fold(0.0, f32::max)
             };
             let (r1, _) = generic_r1(&f).expect("R1");
-            let base = cfa_demosaic(&r1, bank, Rect::new(0, 0, f.width, f.height)).expect("G");
+            let base =
+                cfa_demosaic(&r1, bank, &quiet(), Rect::new(0, 0, f.width, f.height)).expect("G");
             println!(
                 "{}: without recovery {}, with {}",
                 l.name,
@@ -393,7 +402,8 @@ fn the_device_route_agrees_with_the_cpu() {
         let f = Arc::new(blob(&l));
         let cancel = CancelToken::new();
         let r = generic_recovery(&f, true, G0, None, &cancel).expect("recovery");
-        let cpu = generic_demosaic_recovered(&f, None, r.as_ref(), &cancel).expect("method G");
+        let cpu =
+            generic_demosaic_recovered(&f, None, r.as_ref(), &quiet(), &cancel).expect("method G");
         let frame = Arc::clone(&f);
         let dev = gpu
             .run(JobSpec::new(Priority::Export), move |ctx, token| {
@@ -403,6 +413,7 @@ fn the_device_route_agrees_with_the_cpu() {
                     &frame,
                     None,
                     r.as_ref(),
+                    &quiet(),
                 )
             })
             .expect("device");

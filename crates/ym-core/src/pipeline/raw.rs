@@ -356,14 +356,15 @@ fn file_route(raw: &RawImage) -> Result<ym_color::dng_matrix::PipelineRoute, Ren
 }
 
 /// Method G's filters for `map`, from the file's own colour matrices (`docs/38` section 6.4): the
-/// responses of the file's planes at the reference light, the projection to the three planes the
-/// chain carries, the window of [`DEFAULT_RADIUS`] and the fitted prior. `f64`, one fixed order.
+/// responses of the file's planes at the reference light, the as-shot neutral they are balanced
+/// by, the projection to the three planes the chain carries, the window of [`DEFAULT_RADIUS`] and the fitted prior. `f64`, one fixed order.
 fn generic_bank(raw: &RawImage, map: &PhaseMap) -> Result<Arc<FilterBank>, RenderError> {
     let route = file_route(raw)?;
     let responses = opponent_responses(&route.xyz_to_camera, PRIOR_WHITE);
     FilterBank::synthesize(
         map,
         &responses,
+        &route.neutral,
         &route.projection,
         DEFAULT_RADIUS,
         &Prior::FITTED,
@@ -521,7 +522,8 @@ fn mosaic_parts(
 
 /// The demosaic of a mosaic of another repeat on the CPU reference path: method G over the whole
 /// frame, tile by tile (`docs/38` section 6.4). R1 runs on each tile's buffer; the image is the
-/// camera's planes projected to the three the chain carries, not yet balanced.
+/// camera's planes projected to the three the chain carries, not yet balanced. `noise` is the
+/// photo's noise model, for the mean the demosaic's curve takes from noisy samples.
 ///
 /// # Errors
 ///
@@ -529,9 +531,10 @@ fn mosaic_parts(
 pub fn generic_demosaic(
     frame: &FrameData,
     list2: Option<&OpcodeStage>,
+    noise: &NoiseModel,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
-    generic_demosaic_recovered(frame, list2, None, cancel)
+    generic_demosaic_recovered(frame, list2, None, noise, cancel)
 }
 
 /// [`generic_demosaic`] with R5 on the mosaic before it ([`generic_recovery`]).
@@ -543,6 +546,7 @@ pub fn generic_demosaic_recovered(
     frame: &FrameData,
     list2: Option<&OpcodeStage>,
     recovery: Option<&GenericRecovery>,
+    noise: &NoiseModel,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     let (map, levels, bank) = mosaic_parts(frame)?;
@@ -556,7 +560,7 @@ pub fn generic_demosaic_recovered(
             t.core.w,
             t.core.h,
         );
-        let tile = cfa_demosaic(&buffer, bank, core).map_err(RenderError::from_cpu)?;
+        let tile = cfa_demosaic(&buffer, bank, noise, core).map_err(RenderError::from_cpu)?;
         paste(&mut out, &tile, t.core.x, t.core.y);
     }
     Ok(out)
@@ -573,8 +577,9 @@ pub fn generic_demosaic_device(
     token: &CancelToken,
     frame: &FrameData,
     list2: Option<&OpcodeStage>,
+    noise: &NoiseModel,
 ) -> Result<RgbImage, GpuError> {
-    generic_demosaic_device_recovered(ctx, token, frame, list2, None)
+    generic_demosaic_device_recovered(ctx, token, frame, list2, None, noise)
 }
 
 /// [`generic_demosaic_device`] with R5 on the host before the kernel, as on the CPU route.
@@ -588,6 +593,7 @@ pub fn generic_demosaic_device_recovered(
     frame: &FrameData,
     list2: Option<&OpcodeStage>,
     recovery: Option<&GenericRecovery>,
+    noise: &NoiseModel,
 ) -> Result<RgbImage, GpuError> {
     let bad = |e: RenderError| GpuError::InvalidInput(e.to_string());
     let (map, levels, bank) = mosaic_parts(frame).map_err(bad)?;
@@ -604,7 +610,7 @@ pub fn generic_demosaic_device_recovered(
             t.core.w,
             t.core.h,
         );
-        let tile = run_cfa_demosaic(ctx, &buffer, &taps, core)?;
+        let tile = run_cfa_demosaic(ctx, &buffer, &taps, noise, core)?;
         paste(&mut out, &tile, t.core.x, t.core.y);
     }
     Ok(out)
@@ -742,7 +748,9 @@ pub fn require_two_by_two(frame: &FrameData) -> Result<(), RenderError> {
 /// As [`generic_demosaic`] and [`planes_image`], and [`RenderError::NotYet`].
 pub fn beyond_group(frame: &FrameData) -> Result<RgbImage, RenderError> {
     match &frame.beyond {
-        Some(Beyond::Mosaic { .. }) => generic_demosaic(frame, None, &CancelToken::new()),
+        Some(Beyond::Mosaic { .. }) => {
+            generic_demosaic(frame, None, &NoiseModel::new(0.0, 0.0), &CancelToken::new())
+        }
         Some(Beyond::Planes(_)) => planes_image(frame, None, None, &CancelToken::new()),
         None => Err(RenderError::NotYet(NOT_YET_SENTENCE.to_owned())),
     }
@@ -1043,6 +1051,9 @@ pub struct RawPlan {
     /// Whether any photosite of the frame is clipped (the clip rule of R1). When none is, R5 changes
     /// nothing and is skipped.
     pub has_clipped: bool,
+    /// True when a mosaic of another repeat has a clipped photosite by the rule of R1, so that R5
+    /// runs on it before its demosaic ([`generic_recovery`]).
+    pub mosaic_clipped: bool,
     /// The usable lens tags (an empty vector is an absent tag).
     pub tags: LensTags,
     /// The RAW-tab lens switches the plan was built with.
@@ -1403,11 +1414,13 @@ impl RawPlan {
         // R5 for another mosaic is `generic_recovery`, which looks for clipped photosites itself.
         let has_clipped =
             !frame.reduced && frame.beyond.is_none() && frame_has_clipped(frame, &levels);
+        let mosaic_clipped = generic_highlights::mosaic_has_clipped(frame);
         Ok(Self {
             width: w,
             height: h,
             reduced: single,
             has_clipped,
+            mosaic_clipped,
             levels,
             rgb_black,
             rgb_inv_range,

@@ -591,6 +591,10 @@ pub struct PipelineRoute {
     /// The file's planes' response to XYZ at the reference CCT (`N` rows of 3), for the demosaic's
     /// prior; empty for a monochrome file.
     pub xyz_to_camera: Vec<[f64; 3]>,
+    /// What the file's planes record of its as-shot neutral ([`MatrixRoute::as_shot`], `N` values),
+    /// for the demosaic's balance; empty for a monochrome file and for a neutral that cannot be
+    /// placed.
+    pub neutral: Vec<f64>,
 }
 
 /// One calibration illuminant's tags.
@@ -1218,6 +1222,7 @@ impl MatrixRoute {
             fm: None,
             rm: None,
         };
+        let neutral_of_file = || self.as_shot().map(|(n, _)| n).unwrap_or_default();
         match self.planes {
             3 => {
                 let t_ref = self.reference_cct();
@@ -1225,6 +1230,7 @@ impl MatrixRoute {
                     route: self.clone(),
                     projection: identity,
                     xyz_to_camera: self.xyz_to_camera(t_ref)?,
+                    neutral: neutral_of_file(),
                 })
             }
             1 => Ok(PipelineRoute {
@@ -1240,6 +1246,7 @@ impl MatrixRoute {
                 },
                 projection: identity,
                 xyz_to_camera: Vec::new(),
+                neutral: Vec::new(),
             }),
             _ => {
                 let t_ref = self.reference_cct();
@@ -1285,6 +1292,7 @@ impl MatrixRoute {
                     route,
                     projection,
                     xyz_to_camera: self.xyz_to_camera(t_ref)?,
+                    neutral: neutral_of_file(),
                 })
             }
         }
