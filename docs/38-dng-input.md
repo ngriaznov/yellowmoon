@@ -303,7 +303,7 @@ Quality is the open question, so it is measured before it is shipped (G13, §15)
 
 **Staggered layouts.** Decoded as the stored rectangular array with its phase table; method G runs on that grid; the shifted rows or columns are then moved by half a pixel in the final resample (the R9 resample already is a bicubic one). `DefaultScale` (non-square pixels) is applied in the same resample.
 
-**What the other stages do for non-Bayer mosaics.** R1 uses per-phase levels (§7.5). R5 (opposed-channel highlight recovery) and R5b (lateral CA on the mosaic) are written for the 2 by 2 superpixel and **do not run** for other mosaics in the first release: clipped photosites stay at their clip value (the `decode.highlight_recovery` switch has no effect on them, and the CA of an opcode runs in R9, §8). R6's denoise, R7 to R9 and everything after work on demosaiced planes and are unchanged. The noise estimator reads planes through the phase table; for a non-Bayer file it fits on `P` by `P` block means per plane.
+**What the other stages do for non-Bayer mosaics.** R1 uses per-phase levels (§7.5). R5 (opposed-channel highlight recovery) runs on them in its generic form, through the phase table (§37; DN-17), under the same `decode.highlight_recovery` switch. R5b (lateral CA on the mosaic) is written for the 2 by 2 superpixel and **does not run**: the CA of an opcode runs in R9 (§8). R6's denoise, R7 to R9 and everything after work on demosaiced planes and are unchanged. The noise estimator reads planes through the phase table; for a non-Bayer file it fits on `P` by `P` block means per plane.
 
 **New work, in tasks.** The CPU reference `ym_gpu::cpu::cfa_demosaic` and its `Placement` handling; the WGSL kernel `shaders/cfa_demosaic.wgsl`; a parity test with a stated bound (CPU `f64` accumulation against device `f32`, proposed 2e-5 absolute on a unit-range tile) and a tile-equals-frame test; golden entries for X-Trans and a four-colour synthetic file; the prior fit script in `training/` (Python is allowed for fitting; the fit's output is constants in Rust); the evaluation harness for G13. DN-09 in `docs/15`.
 
@@ -1273,3 +1273,24 @@ All rows of `crates/ym-core/tests/dng_real_files.rs` pass on the CPU, and on the
 #### Decisions the spec did not settle
 
 (1) The G1 reference for float files is the exact reader, not LibRaw. (2) Mean ranges are 0.6 to 1.6 times the measure, bounds 1.5 times, so a change of the colour route shows and run-to-run noise does not. (3) The converter files stay in a cache, not in a release or a repository (`AGENTS.md` and the converter's licence).
+
+## 37. As built: DN-17, highlight recovery for any mosaic (2026-12-24)
+
+Up to 0.3.0 R5 did not run on a mosaic that is not 2 by 2 Bayer, so a blown neutral area turned magenta when darkened. `ym_gpu::cpu::highlights_phases` is R5 for any repeat and any number of planes; `ym_core::pipeline::raw::generic_recovery` runs it after R1 and before the demosaic, on the host for the CPU and the device route alike (R1 runs there for these mosaics). No shader was added.
+
+* **Cells.** A cell is the smallest `m` by `m` block of the grid that holds every plane: 2 for Bayer and four colours, 3 for X-Trans and Quad Bayer. The rest is R5: per cell the mean of the unclipped photosites of each plane, balanced by the white balance; a clipped photosite is estimated from the cube-root mean of the other planes over the 3 by 3 cells around it, plus a chroma offset per plane taken over the unclipped cells beside clipped ones; it keeps the larger of the estimate and its own value; a fully clipped neighbourhood is raised to the brightest clip bound. On a 2 by 2 Bayer mosaic it gives the bits of R5 with unit gains, and values within 1e-6 (relative) of it with other gains (the gains are applied after the demosaic here, so the module divides them out again).
+* **Gains of four planes.** The balance per plane is `X (P X)^-1 (1 / g0)` (the matrix route's `XYZ -> camera` and projection), so that a neutral is equal in all planes.
+* **The clip level.** R1 flags a photosite at 0.995 of black to white. Fujifilm X-Trans III sensors saturate on a ladder of codes from 16292 to 16383 (white 16383, black 1023), of which 16292 and 16300 lie under that threshold; rebuilding only the flagged ones left a regular pattern of dots. In a frame that has flagged photosites, R5 alone therefore also treats a photosite at 0.99 or more of black to white (by the value in the file) as clipped. R1, the Bayer path and unclipped frames are unchanged.
+* **The staircase.** R5 gives one estimate per cell, so a rebuilt ramp climbs in steps with the cell's period. On a synthetic ramp of 1 % per pixel a pixel is within 4.3 % of the clip level of the ramp on X-Trans (2.8 Quad Bayer, 1.5 RGBE, 3.2 CYGM), and neighbours differ by up to 7.8 steps upwards and 3.2 downwards. This is the largest where the last plane clips. It was not seen in the real photos looked at, but it is not zero.
+* **Measured on real photos.** Four unclipped X-Trans files with the white level cut to 60 % and 30 % of it, recovered and compared with the original over the pixels the cut reaches (mean error relative to green, and mean chromaticity error):
+
+| file, cut | photosites over | error | chromaticity |
+|---|---|---|---|
+| X-T3, 30 % | 14.7 % | 0.106 to 0.028 | 0.0515 to 0.0103 |
+| X-T5, 60 % | 0.42 % | 0.015 to 0.006 | 0.0053 to 0.0014 |
+| X-T5, 30 % | 10.1 % | 0.119 to 0.060 | 0.0389 to 0.0135 |
+| X-E3, 60 % | 1.5 % | 0.013 to 0.012 | 0.0039 to 0.0037 |
+| X-E3, 30 % | 9.1 % | 0.127 to 0.120 | 0.0532 to 0.0325 |
+
+X-E3 gains little: R5 cannot invent detail or colour where every plane is gone or where the clipped colour differs from the chroma around it, the same limit as on Bayer.
+

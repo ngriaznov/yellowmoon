@@ -86,9 +86,16 @@ impl Mosaic {
 
     /// A classic little-endian TIFF with one uncompressed 16-bit strip.
     fn dng(&self) -> Vec<u8> {
-        let samples = self.samples();
-        let strip: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
         let n = self.plane_colors.len();
+        let matrix: Vec<i32> = (0..3 * n)
+            .map(|i| if i % 4 == 0 { 1000 } else { 100 })
+            .collect();
+        self.dng_with(&self.samples(), &matrix)
+    }
+
+    /// The file with these samples and this `ColorMatrix1` (thousandths, `planes` rows of 3).
+    fn dng_with(&self, samples: &[u16], matrix: &[i32]) -> Vec<u8> {
+        let strip: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
         let mut entries = vec![
             long(256, &[self.width]),
             long(257, &[self.height]),
@@ -117,12 +124,7 @@ impl Mosaic {
             short(50713, &[self.black_repeat, self.black_repeat]),
             short(50714, &self.black),
             long(50717, &self.white),
-            srational(
-                50721,
-                &(0..3 * n)
-                    .map(|i| if i % 4 == 0 { 1000 } else { 100 })
-                    .collect::<Vec<_>>(),
-            ),
+            srational(50721, matrix),
         ];
         entries.sort_by_key(|e| e.0);
         let mut file = b"II*\0\0\0\0\0".to_vec();
@@ -284,9 +286,13 @@ fn reaches_the_demosaic_with_the_right_phases(m: &Mosaic, planes: usize) {
         (frame.width, frame.height),
         (m.width as usize, m.height as usize)
     );
-    // The plan has its levels checked and does not run R5 or R5b.
+    // The plan has its levels checked and does not run the Bayer R5 or R5b (R5 for this mosaic is
+    // `generic_recovery`).
     let plan = RawPlan::new(&raw, &frame, &params()).expect("plan");
-    assert!(!plan.has_clipped, "R5 does not run for this mosaic");
+    assert!(
+        !plan.has_clipped,
+        "the Bayer R5 does not run for this mosaic"
+    );
     levels.validate(map).expect("levels");
 
     // R1 gives every pixel the level of its own phase, and the clip mask follows the rule of R1.
@@ -577,3 +583,6 @@ mod open {
         assert!(picture.rgb.iter().any(|v| *v > 0.0));
     }
 }
+
+#[path = "cfa_layouts/highlights.rs"]
+mod highlights;

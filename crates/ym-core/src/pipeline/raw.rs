@@ -130,6 +130,9 @@ macro_rules! on_samples {
     };
 }
 
+mod generic_highlights;
+pub use generic_highlights::{GenericRecovery, generic_recovery};
+
 /// The rows of `area` of a readout `stride` samples wide with `channels` samples per pixel, copied
 /// one after the other.
 fn copy_area<T: Copy>(data: &[T], stride: usize, channels: usize, area: &ImageArea) -> Vec<T> {
@@ -435,14 +438,30 @@ fn generic_tiles(frame: &FrameData, map: &PhaseMap, halo: usize) -> Vec<GenericT
     tiles
 }
 
-/// R1 over `region` of the frame: the normalised buffer method G reads for a tile.
+/// R1 (and R5, when `recovery` is given) over `region` of the frame: the normalised buffer method G
+/// reads for a tile.
 fn generic_buffer(
     frame: &FrameData,
     region: Rect,
     map: &PhaseMap,
     levels: &PhaseLevels,
     list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
 ) -> Result<PhaseMosaic, RenderError> {
+    match recovery {
+        Some(r) => generic_highlights::recovered_buffer(frame, region, map, levels, list2, r),
+        None => masked_buffer(frame, region, map, levels, list2).map(|(buffer, _)| buffer),
+    }
+}
+
+/// R1 and the value opcodes of `OpcodeList2` over `region` of the frame, with the clip mask.
+fn masked_buffer(
+    frame: &FrameData,
+    region: Rect,
+    map: &PhaseMap,
+    levels: &PhaseLevels,
+    list2: Option<&OpcodeStage>,
+) -> Result<(PhaseMosaic, ClipMask), RenderError> {
     let place = Placement {
         x0: region.x,
         y0: region.y,
@@ -459,7 +478,7 @@ fn generic_buffer(
             q.extend_from_slice(&src[s..s + region.w]);
         }
     }
-    let mut buffer = on_samples!(frame.data(), data => {
+    let (mut buffer, mask) = on_samples!(frame.data(), data => {
         let mut raw = Vec::with_capacity(region.w * region.h);
         for y in region.y..region.y + region.h {
             let s = y * frame.width + region.x;
@@ -467,14 +486,13 @@ fn generic_buffer(
         }
         phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
     })
-    .map(|(m, _)| m)
     .map_err(RenderError::from_cpu)?;
     // The value opcodes of `OpcodeList2` act on the normalised mosaic, by absolute position, so every
     // tile buffer sees what the whole frame would (`docs/38` section 28).
     if let Some(stage) = list2 {
         stage.apply_samples(&mut buffer.data, buffer.width, buffer.place);
     }
-    Ok(buffer)
+    Ok((buffer, mask))
 }
 
 /// Copies the planes of `tile` into `dst` with its corner at `(x, y)`.
@@ -513,11 +531,25 @@ pub fn generic_demosaic(
     list2: Option<&OpcodeStage>,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
+    generic_demosaic_recovered(frame, list2, None, cancel)
+}
+
+/// [`generic_demosaic`] with R5 on the mosaic before it ([`generic_recovery`]).
+///
+/// # Errors
+///
+/// As [`generic_demosaic`].
+pub fn generic_demosaic_recovered(
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
     let (map, levels, bank) = mosaic_parts(frame)?;
     let mut out = RgbImage::new(frame.width, frame.height);
     for t in generic_tiles(frame, map, bank.halo()) {
         cancelled(cancel)?;
-        let buffer = generic_buffer(frame, t.region, map, levels, list2)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -542,6 +574,21 @@ pub fn generic_demosaic_device(
     frame: &FrameData,
     list2: Option<&OpcodeStage>,
 ) -> Result<RgbImage, GpuError> {
+    generic_demosaic_device_recovered(ctx, token, frame, list2, None)
+}
+
+/// [`generic_demosaic_device`] with R5 on the host before the kernel, as on the CPU route.
+///
+/// # Errors
+///
+/// As [`generic_demosaic_device`].
+pub fn generic_demosaic_device_recovered(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
+) -> Result<RgbImage, GpuError> {
     let bad = |e: RenderError| GpuError::InvalidInput(e.to_string());
     let (map, levels, bank) = mosaic_parts(frame).map_err(bad)?;
     let taps = DeviceTaps::upload(ctx, bank)?;
@@ -550,7 +597,7 @@ pub fn generic_demosaic_device(
         if token.is_cancelled() {
             return Err(GpuError::Cancelled);
         }
-        let buffer = generic_buffer(frame, t.region, map, levels, list2).map_err(bad)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery).map_err(bad)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -1353,7 +1400,7 @@ impl RawPlan {
             };
             (Some(g), ow, oh)
         };
-        // R5 does not run for another mosaic either: its clipped photosites stay at their clip value.
+        // R5 for another mosaic is `generic_recovery`, which looks for clipped photosites itself.
         let has_clipped =
             !frame.reduced && frame.beyond.is_none() && frame_has_clipped(frame, &levels);
         Ok(Self {
