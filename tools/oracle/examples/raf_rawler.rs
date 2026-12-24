@@ -11,7 +11,10 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use oracle_checks::rawler_side;
+// The rawler wrapper of the oracle binary; this example uses only part of it.
+#[allow(dead_code)]
+#[path = "../src/rawler_side.rs"]
+mod rawler_side;
 
 fn main() -> ExitCode {
     let mut failed = false;
