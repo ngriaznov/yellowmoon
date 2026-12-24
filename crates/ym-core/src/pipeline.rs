@@ -49,6 +49,7 @@ pub mod color;
 pub mod depth;
 pub mod faces;
 pub mod frame;
+pub mod fuji_lens;
 pub mod geometry;
 pub mod grade_elements;
 pub mod grade_pictures;
