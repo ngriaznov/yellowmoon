@@ -38,6 +38,7 @@ use ym_color::display::OutputTarget;
 use ym_core::app::gpu::GpuStages;
 use ym_core::camera::PhotoCamera;
 use ym_core::dng_route::{require_built, route_name};
+use ym_core::pipeline::opcode_source::OpcodeSource;
 use ym_core::pipeline::{
     FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
 };
@@ -1020,8 +1021,10 @@ fn mosaic_against_linear_numbers(
 ///
 /// The gain is the median, over the blocks of a 16 by 16 grid of the stored array, of the sum of the block means of the
 /// LinearRaw channels over the sum of the block means of the CFA planes, each normalised by its own black and white level.
-/// The sums do not depend on which plane is which colour. Only blocks below the knee count (below). It is 1 within a few
-/// percent for a file whose two renderings Adobe made alike, and `2^-3.7` to `2^-3.9` for the S3 Pro and S5 Pro, whose
+/// The sums do not depend on which plane is which colour. The mosaic's samples first take the file's own gain opcodes
+/// (`GainMap`, `FixVignetteRadial` of `OpcodeList2`), through the code the renderer uses: Adobe's linear file has them
+/// baked in, and a render applies them, so a gain read without them would count them twice. Only blocks below the knee
+/// count (below). It is 1 within a few percent for a file whose two renderings Adobe made alike, and `2^-3.7` to `2^-3.9` for the S3 Pro and S5 Pro, whose
 /// LinearRaw is darker by their `BaselineExposure`, which Yellowmoon does not apply (`docs/38` section 36.6).
 ///
 /// **The knee.** A file with a second sample per pixel (S3 Pro, S5 Pro, F550EXR) is merged by Adobe above the knee of the
@@ -1053,6 +1056,29 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
         d.data.as_u16().expect("16-bit default"),
         l.data.as_u16().expect("16-bit linear"),
     );
+    // The gain opcodes of `OpcodeList2`, on the active area they act on.
+    let active = d.info.active_area;
+    let gains = OpcodeSource::from_lists(
+        &d.info.opcodes,
+        (active.width as usize, active.height as usize),
+        (0, 0),
+        true,
+        true,
+    )
+    .list2
+    .and_then(|stage| stage.without_non_vignetting());
+    let with_gains = |v: f64, x: usize, y: usize| {
+        let (col, row) = (
+            (x as u32).checked_sub(active.x),
+            (y as u32).checked_sub(active.y),
+        );
+        match (&gains, col, row) {
+            (Some(stage), Some(col), Some(row)) if col < active.width && row < active.height => {
+                f64::from(stage.apply_one(v as f32, row, col, 0))
+            }
+            _ => v,
+        }
+    };
     let planes = usize::from(cfa.planes);
     let (rows, cols) = (usize::from(cfa.rows), usize::from(cfa.cols));
     let lin_planes = usize::from(l.info.samples_per_pixel);
@@ -1069,7 +1095,7 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
                 for x in x0..x1 {
                     let v = (f64::from(dd[y * dw + x]) - db) / (dwh - db);
                     let p = usize::from(cfa.plane_of[(y % rows) * cols + x % cols]);
-                    sum[p] += v;
+                    sum[p] += with_gains(v, x, y);
                     count[p] += 1;
                     top = top.max(v);
                 }
@@ -1109,17 +1135,22 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
 
 /// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
 /// The bounds are 1.5 times the measured median and 1.3 times the measured 95th percentile (DN-15, `docs/38` section 36.7);
-/// they guard against regressions and are not loosened without the owner. Measured (median, p95): X-Pro1 0.0162 and
-/// 0.0556, X20 0.0012 and 0.0088, S2 Pro 0.0006 and 0.0066, S3 Pro 0.0032 and 0.0106, S5 Pro 0.0108 and 0.0404, F550EXR
+/// they guard against regressions and are not loosened without the owner. Measured (median, p95): X-Pro1 0.0027 and
+/// 0.0205 (2026-12-24; 0.0162 and 0.0556 before, see below), X20 0.0012 and 0.0088, S2 Pro 0.0006 and 0.0066, S3 Pro 0.0032 and 0.0106, S5 Pro 0.0108 and 0.0404, F550EXR
 /// 0.0488 and 0.2232, D1X 0.0015 and 0.0154, D1X lossy 0.0010 and 0.0087, F828 0.0058 and 0.0382, E5700 0.0055 and
 /// 0.0457, G1 0.0028 and 0.0110, Pro70 0.0012 and 0.0114.
 ///
 /// The two renders are tone-mapped from the same level (`gain_and_knee`): the mosaic at 0 EV, the linear file at minus the
-/// log of its gain from the samples (3.69 and 3.89 EV for the S3 Pro and S5 Pro, 0.14 EV for the X-Pro1, about 0 for the
+/// log of its gain from the samples (3.69 and 3.89 EV for the S3 Pro and S5 Pro, about 0 for the
 /// rest), and the cells above the knee of a two-sample file are left out (Adobe's merge of the second sample). The
 /// F550EXR's linear file is twice the size and demosaiced by Adobe, which is what its 95th percentile shows.
+///
+/// The X-Pro1's `default` file is the one of the set with a gain opcode (`FixVignetteRadial`). Until 2026-12-24 the gain
+/// was read from the samples before that opcode and came out as 0.14 EV: the vignetting correction, counted twice
+/// (the render applies it and Adobe's linear file has it baked in). The 0.0162 measured then was that error against a
+/// second one in the shadows, which the noise estimate of DN-18 removed.
 const PAIRS: &[(&str, f64, f64)] = &[
-    ("xpro1", 0.0243, 0.0723),
+    ("xpro1", 0.0041, 0.0267),
     ("x20", 0.0018, 0.0115),
     ("s2pro", 0.0009, 0.0086),
     ("s3pro", 0.0048, 0.0138),
