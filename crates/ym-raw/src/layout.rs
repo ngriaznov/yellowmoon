@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dng::{CfaLayout, PhaseLevels, PlaneColor};
 use crate::error::RawError;
+use crate::raf::RafCompression;
 
 /// The largest image the container parser accepts, in pixels (120 MP, `docs/04` section Tests).
 /// Declared dimensions above this are treated as corrupt before anything is allocated.
@@ -369,6 +370,12 @@ pub enum DecodeKind {
     /// A DNG: uncompressed or lossless JPEG samples of a mosaic or a LinearRaw image, read by
     /// [`crate::dng`] (`docs/38-dng-input.md`). The details are in `RawMetadata::dng`.
     Dng,
+    /// A Fujifilm RAF, uncompressed or compressed, read by [`crate::raf`]
+    /// (`docs/39-fuji-raf.md`). The details are in `RawMetadata::raf`.
+    Raf {
+        /// The compression mode of the header.
+        compression: RafCompression,
+    },
     /// A raw layout this crate recognises as a Sony raw file but cannot classify (for example the
     /// A100's ARW 1 Huffman coding).
     Unknown {
@@ -391,6 +398,11 @@ impl DecodeKind {
             Self::LosslessMS { .. } => "Lossless M or S".to_owned(),
             Self::Arw6 => "ARW 6.0 compressed".to_owned(),
             Self::Dng => "DNG".to_owned(),
+            Self::Raf { compression } => match compression {
+                RafCompression::Uncompressed => "uncompressed RAF".to_owned(),
+                RafCompression::Lossless => "lossless compressed RAF".to_owned(),
+                RafCompression::Lossy => "lossy compressed RAF".to_owned(),
+            },
             Self::Unknown { compression, bits } => {
                 format!("unrecognised (compression {compression}, {bits} bits)")
             }
@@ -409,6 +421,11 @@ impl DecodeKind {
             Self::LosslessMS { .. } => "lossless_ms",
             Self::Arw6 => "arw6",
             Self::Dng => "dng",
+            Self::Raf { compression } => match compression {
+                RafCompression::Uncompressed => "raf_uncompressed",
+                RafCompression::Lossless => "raf_lossless",
+                RafCompression::Lossy => "raf_lossy",
+            },
             Self::Unknown { .. } => "unknown",
         }
     }
@@ -522,6 +539,15 @@ mod tests {
             },
             DecodeKind::Arw6,
             DecodeKind::Dng,
+            DecodeKind::Raf {
+                compression: RafCompression::Uncompressed,
+            },
+            DecodeKind::Raf {
+                compression: RafCompression::Lossless,
+            },
+            DecodeKind::Raf {
+                compression: RafCompression::Lossy,
+            },
             DecodeKind::Unknown {
                 compression: 9,
                 bits: 3,

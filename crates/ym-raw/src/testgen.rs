@@ -52,6 +52,7 @@ pub mod damage;
 pub mod dng;
 pub mod ljpeg_enc;
 pub mod lossless;
+pub mod raf;
 pub mod raf_codec;
 
 pub use craw_enc::{CrawEncoder, Rounding};

@@ -449,7 +449,7 @@ fn probe_file(path: &Path) -> Result<RawMetadata, RawError> {
         // A folder is not a photo; the catalogue has no sentence for it, so it is "not an ARW file".
         return Err(RawError::NotArw);
     }
-    probe(path)
+    probe(path).and_then(|meta| ym_core::dng_route::refuse_raf(&meta).map(|()| meta))
 }
 
 /// The `status: "error"` object for a file that could not be read.

@@ -6,23 +6,46 @@ Status: **decided by the owner 2026-12-24**, not built. The owner's answers to t
 
 Yellowmoon opens `.raf` files of Fujifilm's X and GFX cameras, next to `.arw` and `.dng`. A RAF is rendered the way an ARW is: through spectral sensor curves and a sensor map, not through colour matrices, because X and GFX files carry none. Three bodies have published curves (X-T3, X-T4, GFX 100; rawtoaces-data, Apache-2.0). Every other body borrows one of them and the photo says so.
 
-**In scope:** every X and GFX body since 2012 (X-Pro, X-T, X-E, X-H, X-S, X-M, X-A, X100S and later, X70, XF10, X10/X20/X30, XQ, XF1, GFX), X-Trans and Bayer, 12, 14 and 16 bits; uncompressed, lossless compressed and lossy compressed. **Refused:** FinePix, EXR and Super CCD bodies and the GX680 back. `docs/00` and the V1 data rule of `AGENTS.md` are amended; the rule's substance (published measurements only, none of our own) is unchanged.
+**In scope:** every X and GFX body since 2012 (X-Pro, X-T, X-E, X-H, X-S, X-M, X-A, X100S and later, X70, XF10, X10/X20/X30, XQ, XF1, X-S1, GFX), X-Trans and Bayer, 12, 14 and 16 bits; uncompressed, lossless compressed and lossy compressed. **Refused:** FinePix, EXR and Super CCD bodies and the GX680 back. `docs/00` and the V1 data rule of `AGENTS.md` are amended; the rule's substance (published measurements only, none of our own) is unchanged.
 
 ## 2. The reader (`ym_raw::raf`)
 
 Everything here is our own reading of public CC0 files (`research/nikon-fuji-raw/fuji_raf_xtrans.md` sections 1 and 6; the survey of 121 files in the 2026-12-24 note). Copyleft decoders are not a source for code (`AGENTS.md` hard rule 1).
 
 - **Header, big-endian.** Bytes 0 to 15 `FUJIFILMCCD-RAW `; the model is NUL-padded ASCII at byte 28 (32 bytes); at byte 84 six `u32`: offset and length of the JPEG, of the tag block and of the CFA block; at byte 108 the compression mode (0 uncompressed, 2 lossless, 3 lossy). The mode is read from here, never guessed from the pixel data.
-- **Tag block, big-endian.** A `u32` count, then `u16` tag, `u16` length, payload. Used: 0x0100 full size (height, width), 0x0110 crop origin (top, left), 0x0111 crop size, 0x0115 aspect, 0x0131 X-Trans table (36 bytes), 0x9650 exposure offset (two `i16`: numerator, denominator).
+- **Tag block, big-endian.** A `u32` count, then `u16` tag, `u16` length, payload. Used: 0x0100 full size (height, width), 0x0110 crop origin (top, left), 0x0111 crop size, 0x0115 aspect, 0x0130 colour filter layout (4 bytes), 0x0131 X-Trans table (36 bytes), 0x9650 exposure offset (two `i16`: numerator, denominator).
 - **CFA block: a little-endian TIFF** whose tag 0xF000 points to the private directory. Used: 0xF001 and 0xF002 full width and height, 0xF003 bits, 0xF007 and 0xF008 strip offset (from the start of the CFA block) and length, 0xF00A black level (36 values on X-Trans, 4 on Bayer), 0xF00C the camera's whites for two standard lights, 0xF00E as-shot white (green, red, blue), 0xF00B, 0xF00F and 0xF010 the lens tables. A file with no such TIFF, or without 0xF00E, is refused.
-- **The mosaic.** X-Trans: the colour at raw `(y, x)` is entry `35 - ((y mod 6) * 6 + x mod 6)` of 0x0131, with 0 red, 1 green, 2 blue. Bayer: from 0x0130; `0a 0b 09 08` is RGGB at raw (0, 0); the second Bayer layout seen in the survey is confirmed against the oracles in RF-02 before it is accepted. Geometry, crop and phase change per file (compression mode, aspect), so nothing is taken from a camera table.
+- **The mosaic.** X-Trans: the colour at raw `(y, x)` is entry `35 - ((y mod 6) * 6 + x mod 6)` of 0x0131, with 0 red, 1 green, 2 blue. Bayer: from 0x0130; `0a 0b 09 08` is RGGB at raw (0, 0); `08 09 0b 0a` is BGGR at raw (0, 0), accepted only for a stored image under 8 megapixels (see *As built*); X-Trans files carry `0c 0c 0c 0c`. Any other layout is refused. Geometry, crop and phase change per file (compression mode, aspect), so nothing is taken from a camera table.
 - **EXIF and maker note** come from the embedded JPEG (offset 148): the JPEG's APP1 is walked and handed to the existing EXIF reader. The JPEG is also the preview (`JpegRef`). Dynamic range: 0x1403 when 0x1402 is 1 (manual), otherwise 0x140B; shown in `ym info`, not used for the pixels.
-- **White level** is in no tag. `2^bits - 1` is the nominal value; RF-02 measures where public files clip, per bit depth and family, from our own decode of CC0 files, and keeps the smallest rule that fits (a margin below the nominal value, if one is needed). GFX is open: no surveyed GFX file clips.
+- **White level** is in no tag: `2^bits - 1` for every body and depth (the evidence is in *As built*).
 - **Output.** `Layout::Cfa` for X-Trans (the path of `docs/38` §6 and §30, with the levels per phase) and `Layout::Bayer` for the rest, so the pipeline sees nothing new. `DecodeKind` gets one RAF variant with its mode. `RawMetadata` gets a `raf` part beside `dng`.
 
 ### 2.1 Uncompressed
 
-12-bit files are packed; 14 and 16-bit files are little-endian 16-bit words. The packing is decided by the strip length against `width * height * bits`, and a strip that fits neither is `Corrupt`.
+The packing is decided by the strip length against the image size, not by the camera:
+
+| Strip length | Samples | Seen on |
+|---|---|---|
+| `width * height * 2` | little-endian 16-bit words | 14-bit X-Trans, 16-bit GFX |
+| `width * height * 12 / 8` (12 bits) | little-endian bit stream, first sample in the low bits | X-Pro1, X-A1, X10, X20, XF1, X-S1 |
+| `width * height * 14 / 8` (14 bits) | 32-bit little-endian words, read from the top bit down | X-T200 |
+
+A strip that fits none is `Corrupt`.
+
+### 2.1a As built (RF-02)
+
+`ym_raw::raf` (`probe`, `uncompressed`, `compressed`, the adapter). Settled from public CC0 files and the oracles:
+
+- **Models.** A header model that does not begin with `X` or `GFX` is refused (FinePix, which includes the first X100, EXR, Super CCD, `DBP for GX680`).
+- **X10, X-S1, XF1.** Their sensors are EXR types, but the files surveyed hold the half-resolution readout (2944 x 2144), which is a plain BGGR mosaic: the two green positions agree to 0.4%, the diagonal neighbours are closer than those two apart, and the colour agrees with the camera's JPEG (correlation 0.6 to 0.96; RGGB gives a negative one). They are read. A larger readout with these layout bytes is refused: no such file was seen, and it would not be a Bayer mosaic.
+- **Phase.** The X-Trans formula above gives the same colour as LibRaw at every photosite on every X-Trans file except the two 16:9 crop-mode files (X-T5, X-M5), where LibRaw's own colour index is inconsistent; there the camera's JPEG confirms the formula.
+- **Crop.** The tags' crop is both the active area and the crop (the borders hold zeros). LibRaw rounds the origin up to the period (6 or 2) and keeps the far edges; that is the only difference.
+- **Orientation** is the EXIF orientation of the embedded JPEG.
+- **Black** is 0xF00A in raster order at raw (0, 0). All 36 X-Trans values are equal on every file seen, so their order is not verified.
+- **White** is `2^bits - 1`. Public files pile up at 4094 and 4095 (12 bits: X-Pro1, X-A1, X20), and at 16382 and 16383 (14 bits: X-H1, X100F, X-T200, X70, GFX 50S II, GFX100RF). The one code of shortfall is far inside the pipeline's clip threshold. Not proven: 16-bit GFX files and the 14-bit 102 MP bodies, none of which clips. (LibRaw reports 15872 for 14-bit GFX; the data go to 16383.)
+- **Compressed files** are decoded by `raf::codec` (section 2.2), reached through `raf::compressed::decode`. An X-Trans table at another phase than the two the codec knows (X-T1, X-T10, X70, X20: seen only in uncompressed files) stays refused when compressed, as `Corrupt`.
+- **Not opened yet.** `ym-core` (and so the app and `ym`) refuses every RAF with "Yellowmoon can't open Fujifilm RAF files yet." until RF-05 and RF-08. `raf` is not in `RAW_EXTENSIONS`.
+- **Checks.** `tools/oracle/raf_compare.py` (LibRaw), `cargo run -p oracle --release --example raf_rawler`, `crates/ym-raw/tests/raf.rs` (synthetic) and `raf_real.rs` (real files when present). On 32 public files (the survey set of 24 and 8 more, all three modes, 12, 14 and 16 bits): every sample through `decode` equals LibRaw and rawler; black, as-shot white, pattern and crop (by the rule above) equal LibRaw.
 
 ### 2.2 Compressed: our own decoder
 

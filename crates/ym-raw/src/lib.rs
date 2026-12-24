@@ -1,4 +1,4 @@
-//! Sony ARW decoding: our own Apache-2.0 decoder.
+//! Raw decoding (Sony ARW, DNG, Fujifilm RAF): our own Apache-2.0 decoder.
 //!
 //! Walks the TIFF container, reads EXIF, the Sony maker note and the enciphered SR2 private data,
 //! and decodes every raw variant (uncompressed, cRAW, lossless L, the reduced M/S path and, behind

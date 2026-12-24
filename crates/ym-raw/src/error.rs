@@ -40,6 +40,35 @@ pub enum RawError {
     /// G7), or reads in a way a later task of milestone DN has not built yet.
     #[error("{}", .0.sentence())]
     Dng(DngRefusal),
+    /// A Fujifilm RAF that Yellowmoon refuses (`docs/39-fuji-raf.md`).
+    #[error("{}", .0.sentence())]
+    Raf(RafRefusal),
+}
+
+/// Why a RAF is refused (`docs/39-fuji-raf.md`). `Display` of [`RawError::Raf`] prints
+/// [`RafRefusal::sentence`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RafRefusal {
+    /// A FinePix, EXR, Super CCD or GX680 camera, or a colour filter layout the reader does not
+    /// know (section 5).
+    Camera {
+        /// The model of the header, for the log.
+        model: String,
+    },
+    /// The reader reads the file, but no colour is wired yet. RF-05 and RF-08 remove this case.
+    NotOpenedYet,
+}
+
+impl RafRefusal {
+    /// The sentence the person sees.
+    pub fn sentence(&self) -> &'static str {
+        match self {
+            Self::Camera { .. } => {
+                "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras."
+            }
+            Self::NotOpenedYet => "Yellowmoon can't open Fujifilm RAF files yet.",
+        }
+    }
 }
 
 /// Why a DNG is refused (`docs/38-dng-input.md` section 6.6). `Display` of [`RawError::Dng`] prints
@@ -164,6 +193,7 @@ impl RawError {
             Self::Io(error) => Some(error.to_string()),
             Self::Dng(DngRefusal::Damaged { detail }) => Some(detail.clone()),
             Self::Dng(DngRefusal::NotYet { what }) => Some(what.clone()),
+            Self::Raf(RafRefusal::Camera { model }) => Some(model.clone()),
             _ => None,
         }
     }
@@ -185,7 +215,7 @@ impl RawError {
             Self::Arq => "arq",
             Self::Corrupt { .. } | Self::Dng(DngRefusal::Damaged { .. }) => "corrupt",
             Self::Io(_) => "io",
-            Self::Dng(_) => "unsupported",
+            Self::Dng(_) | Self::Raf(_) => "unsupported",
         }
     }
 }

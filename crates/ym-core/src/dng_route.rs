@@ -17,7 +17,7 @@ use ym_color::dng_matrix::{
 use ym_profiles::detect::CameraCopy;
 use ym_raw::dng::sony::takes_sony_route;
 use ym_raw::dng::{DngInfo, DngKind};
-use ym_raw::error::{DngRefusal, RawError};
+use ym_raw::error::{DngRefusal, RafRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
 
 /// The camera card's second line of a Before view that is not a body's own rendering.
@@ -281,6 +281,18 @@ pub fn pipeline_route_of(meta: &RawMetadata) -> Result<Option<PipelineRoute>, Dn
     route_of(meta)?.map(|r| r.three_plane()).transpose()
 }
 
+/// Refuses a Fujifilm RAF: the reader reads it, but no colour is wired for it yet, so nothing may
+/// show or render it (it would take another maker's profile). RF-05 and RF-08 remove this.
+///
+/// # Errors
+///
+/// [`RawError::Raf`] with [`RafRefusal::NotOpenedYet`] for a RAF.
+pub fn refuse_raf(meta: &RawMetadata) -> Result<(), RawError> {
+    meta.raf
+        .as_ref()
+        .map_or(Ok(()), |_| Err(RawError::Raf(RafRefusal::NotOpenedYet)))
+}
+
 /// Says whether `meta`'s file can be developed now: an ARW, a DNG on the Sony route, or a DNG on the matrix
 /// route whose pixels the pipeline reads: a Bayer, X-Trans, RGBE, CYGM or other mosaic (demosaiced by
 /// method G, DN-09), a monochrome file, or a linear file with three or four planes (DN-14: four planes
@@ -292,6 +304,7 @@ pub fn pipeline_route_of(meta: &RawMetadata) -> Result<Option<PipelineRoute>, Dn
 /// [`RawError::Dng`] with [`DngRefusal::TwoColourPlanes`] for a matrix-route file with two colour planes,
 /// and [`DngRefusal::NotYet`] for one whose colour tags cannot make a matrix.
 pub fn check(meta: &RawMetadata) -> Result<(), RawError> {
+    refuse_raf(meta)?;
     match dng_route_of(meta) {
         None | Some(DngRoute::Sony) => Ok(()),
         Some(DngRoute::Matrix) => {
@@ -325,6 +338,21 @@ pub fn require_built(meta: RawMetadata) -> Result<RawMetadata, RawError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Until a RAF has colour, every way into the core refuses it with one plain sentence.
+    #[test]
+    fn a_raf_is_refused_before_it_can_take_another_profile() {
+        let raf =
+            ym_raw::testgen::raf::RafBuilder::bayer(48, 24, 12, &vec![600u16; 48 * 24]).build();
+        let meta = ym_raw::metadata::probe_bytes(&raf).expect("probe");
+        for result in [check(&meta), require_built(meta.clone()).map(drop)] {
+            let error = result.expect_err("refused");
+            assert_eq!(
+                error.to_string(),
+                "Yellowmoon can't open Fujifilm RAF files yet."
+            );
+        }
+    }
 
     #[test]
     fn an_arw_has_no_route_and_passes() {
