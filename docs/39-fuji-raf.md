@@ -75,6 +75,18 @@ The stream is big-endian: a 16-byte header (signature, lossless flag, X-Trans fl
 
 **As built, first half (RF-05, 2026-12-24).** Curves, the three profiles, the registry's `named_bodies` and `maker_defaults`, detection, card sentences, the white-scale function and the mosaic matrices are in; `docs/03` "Fujifilm bodies" has the list and the numbers. RF-G4 passes (largest difference 0.019). The three profiles fail the sensor-map gate (8, 8 and 9 of 9 lights). The white under code 21 is read as **D55**, not D65, because on the three measured bodies D65 gives a scale of about 0.92 / 1.09 where 1 is true and D55 gives 1 within 2 %. Borrowed bodies: the X-Trans and GFX ones come out between 0.80 and 1.14 and the two lights agree within 7 %; the Bayer X-A bodies, X-T100, X-T200, XF10 and the small-sensor ones disagree between the two lights by up to 21 %, so for them the scale is rough. The render path, the exposure offset and the card's place in the app are the second half.
 
+**As built, second half (RF-05b, 2026-12-24).** A RAF renders.
+
+- **One switch.** `ym_core::dng_route::color_route_of` gives `Sony`, `Fujifilm` or `Matrix`; the estimates, the Before view, the card, `ym info` and the render read it. RF-06 adds one arm to it (and makes `uses_matrix_route` agree).
+- **Path.** Bayer RAFs take the Bayer path. X-Trans RAFs run method G with `mosaic_responses`: the profile's XYZ-to-camera matrix at the as-shot light, rows divided by the white scale; the planes' projection is the identity. After the demosaic they take the spectral profile path. `--profile` with a profile that has no matrices shapes the filters with the A7R IV's D65 matrix.
+- **White scale.** `PhotoCamera::new` fills `CameraMatch::white_scale` from tag 0xF00C for a body that borrows a profile.
+- **Exposure.** `camera_gain_ev` is minus the offset for a RAF (else `CAMERA_GAIN_EV`); it starts auto exposure and is the Before view's gain. A DNG's `BaselineExposure` still does not start auto exposure (`docs/38` §5.7).
+- **Noise.** No model ID, so the sensor class comes from the model name (GFX as full frame, the nearest class; the small-sensor X bodies compact; X half one inch; other X APS-C); base ISO stays the default 100.
+- **Lens.** See §4.3.
+- **Caches.** The raw fingerprint of a RAF covers its lens tables, whites, exposure offset, crop and mosaic.
+
+**Open, found on the 31 files (2026-12-24).** At the camera JPEG's middle grey our default picture is about 1.1 stops darker (0.7 to 1.5; X-T100 and X-T200 about 2, which write an offset of 0). The gap does not follow the offset (DR200 and DR400 files are as far off as DR100), so the offset is right about the dynamic range and is not the whole gain: `CAMERA_GAIN_EV - offset` would close it for all but the two bodies that write 0. Changing this is a change of this section and waits for a decision. The XF35 F2's blue CA table overcorrects (raw 3.1 px, after -1.8; red 3.3 to 0.4). Our pictures are framed 4 % tighter than the camera's on the XC16-50 at 16 mm and 1.5 % on the XF35 F2 (the auto crop keeps inside the crop; the camera can use the margin).
+
 ### 3.1 Fujifilm DNGs
 
 A DNG whose make is Fujifilm, that holds a mosaic and whose model is in scope takes the profile route: same profile, same light, the DNG's own levels, `AsShotNeutral` and `BaselineExposure`. This changes the owner's answer of 2026-12-16 (every non-Sony DNG by its matrices) for Fujifilm only. A Fujifilm LinearRaw keeps the matrix route, as a Sony LinearRaw does: a converter may already have changed its colour. The gate is the pair test: a RAF and the DNG made from it by Adobe's converter render alike (RF-G5).
@@ -171,7 +183,7 @@ Sony's knots are at `(i + 0.5)/(n - 1)`, linear in `r`, so these tables did not 
 
 Against the f64 evaluation at 102 MP, the three layouts, 8 % barrel: distortion within 0.072 px (test bound 0.15; 0.12 px on the surveyed tables), red and blue against green 0.001 px (0.01), the mosaic CA curves 0.12 px (0.2); the gain is the file's to 1e-12. Device against CPU on lavapipe, with the Sony path's bounds (`ym-gpu/tests/gpu_lens_knots.rs`): vignetting, binning and binned sigma bit-equal; the resample 5.4e-7 on small frames (bound 6e-6), 3.5e-5 at the corner of 102 MP with 3.5 % of distortion and 4.5e-5 at 40 MP with 9 % (6e-5). The error follows the displacement in pixels: at 9 % of 102 MP, which no surveyed lens has, it is 8e-5, and 6.5e-5 on Sony's path.
 
-**Still to wire (RF-05b).** Nothing calls `fuji_lens_stages`. The render plan takes `vignette` for R3 and `geometry.with_auto_crop().with_ca_on_mosaic()` for R5b and R9; a binned view calls the function again with `(w/k, h/k)` and scales the crop (`RawPlan::lens_at` builds from Sony tags today); then the camera card says what the file has.
+**Wired (RF-05b).** `RawPlan` keeps the file's tables (`file_lens`) and takes its R3 profile and geometry from `fuji_lens_stages`; `lens_at` calls it again for the binned frame. CA moves to the mosaic for Bayer only. On X-Trans the vignetting gain is applied once, to the demosaiced (and binned) image and its noise sigma, on the host, for the CPU and device paths alike. The card reads "Lens corrections: from the file (...)" or "Lens data: none".
 
 ## 5. Entry points and copy
 

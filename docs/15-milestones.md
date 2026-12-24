@@ -836,6 +836,8 @@ Yellowmoon opens the raw files of Fujifilm's X and GFX cameras, with colour from
 **RF-05 · Colour** (RF-02, DN-16). The three profiles, the registry with makers, detection and the maker default, the white scale from the file, the profile route for mosaics that are not Bayer, the baseline exposure, the card. *Done when:* RF-G4, and every ARW hash is unchanged.
 First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, detection, white-scale function, mosaic matrices; RF-G4 passes; the sensor-map gate fails for the three profiles (`docs/03`). Left: the render path in `ym-core`, the baseline exposure, the card in place.
 
+*As built (2026-12-24, branch `rf-05b-render`):* RAFs render (`docs/39` sections 3 and 4.3, "As built, second half"); every ARW and DNG golden is identical. **Open:** the default exposure is about 1.1 stops darker than the camera's JPEG (`docs/39` section 3); `raf` is not in the extensions yet (RF-08).
+
 **RF-06 · Fujifilm DNGs on the profiles** (RF-05). *Done when:* RF-G5.
 
 **RF-07 · The lens tables** (RF-02). *Done when:* the format is confirmed by two independent checks, the residual distortion and CA on real files are reported, and the device equals the CPU. If the format cannot be confirmed, the card says "Lens data: none" and the task stays open.

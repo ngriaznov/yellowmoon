@@ -134,7 +134,9 @@ const MAX_EXPOSURE_OFFSET_EV: f64 = 5.0;
 
 /// The camera's gain for a photo on a profile, in stops: where auto exposure starts and what the Before
 /// view applies. It is the file's own baseline exposure for a Fujifilm file (minus its exposure offset,
-/// which moves with the dynamic range setting), else the constant measured on the Sony engines.
+/// which moves with the dynamic range setting), else the constant measured on the Sony engines. An
+/// offset of exactly 0 counts as not stated: the X-T100 and X-T200 write it while their own JPEGs are
+/// about a stop and a half brighter than the raw (`docs/39` section 3).
 #[must_use]
 pub fn camera_gain_ev(meta: &RawMetadata) -> f64 {
     meta.raf
