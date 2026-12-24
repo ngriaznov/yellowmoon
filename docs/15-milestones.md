@@ -821,7 +821,7 @@ Yellowmoon opens the raw files of Fujifilm's X and GFX cameras, with colour from
 
 **RF-02 · The reader and uncompressed files** (RF-01). `ym_raw::raf`: header, tag block, private directory, EXIF from the JPEG, mosaic, levels, white, crop, orientation, exposure offset; uncompressed 12, 14 and 16 bits; the refusals; the white-level rule. *Done when:* RF-G1 and RF-G2 on the uncompressed files, RF-G3.
 
-**RF-03 · The compressed decoder** (RF-01). Lossless and lossy, X-Trans and Bayer, from the written description of `docs/39` §2.2. *Done when:* RF-G1 on every compressed file, and the speed is reported (a 40 MP file well under a second on a Mac, measured here on Linux). Step 1 of the two-person process is done (2026-12-24): the description is `docs/39a-raf-codec.md`; the decoder itself is not written.
+**RF-03 · The compressed decoder** (RF-01). Lossless and lossy, X-Trans and Bayer, from the written description of `docs/39` §2.2. *Done when:* RF-G1 on every compressed file, and the speed is reported (a 40 MP file well under a second on a Mac, measured here on Linux). Step 1 of the two-person process is done (2026-12-24): the description is `docs/39a-raf-codec.md`. Step 2 is done (2026-12-24, branch `rf-03-decoder`): `ym_raw::raf::codec`, 0 differences against LibRaw on all 16 compressed files; speed in `docs/39` §2.2 "As built" (measured on a loaded Linux machine, not on a Mac). Open: wiring into `raf::compressed::decode` when RF-02 is joined.
 
 **RF-04 · Fetch set, builder, fuzzing** (RF-02, RF-03). `tools/fetch/raf-samples.sh`, `RafBuilder` with encoders for both modes, fuzz targets, the oracle job in CI. *Done when:* RF-G7, and RF-G1 to RF-G3 run in CI.
 
