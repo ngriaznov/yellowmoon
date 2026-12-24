@@ -1305,23 +1305,36 @@ Method G of 0.3.0 filtered linear light. The filters have negative taps, so arou
 
 Up to 0.3.0 R5 did not run on a mosaic that is not 2 by 2 Bayer, so a blown neutral area turned magenta when darkened. `ym_gpu::cpu::highlights_phases` is R5 for any repeat and any number of planes; `ym_core::pipeline::raw::generic_recovery` runs it after R1 and before the demosaic, on the host for the CPU and the device route alike (R1 runs there for these mosaics). No shader was added.
 
-* **Cells.** A cell is the smallest `m` by `m` block of the grid that holds every plane: 2 for Bayer and four colours, 3 for X-Trans and Quad Bayer. The rest is R5: per cell the mean of the unclipped photosites of each plane, balanced by the white balance; a clipped photosite is estimated from the cube-root mean of the other planes over the 3 by 3 cells around it, plus a chroma offset per plane taken over the unclipped cells beside clipped ones; it keeps the larger of the estimate and its own value; a fully clipped neighbourhood is raised to the brightest clip bound. On a 2 by 2 Bayer mosaic it gives the bits of R5 with unit gains, and values within 1e-6 (relative) of it with other gains (the gains are applied after the demosaic here, so the module divides them out again).
+* **One window per photosite.** The window is the smallest square centred on a photosite that holds every plane at every phase of the repeat: 3 by 3 for Bayer, X-Trans, four colours and Quad Bayer. A clipped photosite gets an opposed estimate (per other plane the tent-weighted mean, weights 1, 2, 4, of the cube roots of the unclipped photosites in the window; the planes averaged alike; cubed) plus a chroma offset per plane, taken the same way over the unclipped photosites that have a clipped one of their own plane in the window. When clipped photosites of **every** plane lie in the window it is also raised to the brightest of their balanced values. It keeps the largest of the three. Unclipped photosites are never touched. On a Bayer mosaic this is not R5 bit for bit (R5 works on superpixels): on a synthetic blown scene the clipped photosites differ by at most 0.09 and 0.019 on average (clip = 1; test bounds 0.12 and 0.025). The Bayer and ARW path is unchanged.
+* **Why not a cell grid.** The first form (2026-12-24, replaced the same day) took one estimate per cell of the grid and set the floor only when every photosite of a cell was clipped. At a hard edge one dark photosite switched the floor off, which left a dashed pink line beside blown sky, and a smooth ramp became a staircase that the demosaic turned into a crosshatch. Also tried on the measures below: windows of 5 by 5 and 7 by 7, a tent tilted so that its weighted centre is the photosite (no measurable difference), a floor radius of 2 and a floor from the nearest photosite of each plane. The 3 by 3 tent with the floor over the same window was best or equal on nearly all of them.
 * **Gains of four planes.** The balance per plane is `X (P X)^-1 (1 / g0)` (the matrix route's `XYZ -> camera` and projection), so that a neutral is equal in all planes.
 * **The clip level.** R1 flags a photosite at 0.995 of black to white. Fujifilm X-Trans sensors stop at several codes: on an X70 saturated greens sit at 16196, 16226, 16256 and so on up to 16383 (black 1020), on an X100F from 16292 up (black 1023), and on an X-H1 the blue ones stop from 16142 up (black 1023), the lowest seen, at 0.984 of the range. Rebuilding only the flagged ones left a regular pattern of dots, and with a threshold of 0.985 an X-H1 sky still kept blocks of them. In a frame that has flagged photosites, R5 alone therefore also treats a photosite at 0.98 or more of black to white (by the value in the file) as clipped. R1, the Bayer path and unclipped frames are unchanged.
-* **The staircase.** R5 gives one estimate per cell, so a rebuilt ramp climbs in steps with the cell's period, and method G filters across them. On a synthetic ramp of 1 % per pixel, with the demosaic of §37, a pixel is within 4.2 % of the clip level of the ramp on all four patterns and neighbours differ by up to 6.2 steps upwards and 1.2 downwards (with the demosaic of 0.3.0 it was 4.3, 7.8 and 3.2). At the one column where the first plane of CYGM clips the channels differ by 3.3 %.
-* **Measured on real photos.** Four unclipped X-Trans files with the white level cut to 60 % and 30 % of it, recovered and compared with the original over the pixels the cut reaches (mean error relative to green, and mean chromaticity error; measured with the demosaic of 0.3.0 and a threshold of 0.99, not repeated after the merge of §37):
+* **Ramps** (five angles; 0.3, 1 and 3 % of the clip per photosite; X-Trans, Quad Bayer, RGBE, CYGM). Largest error 5.7, 6.7, 5.7, 6.2 % of the clip level (cell form: 11.4, 14.9, 7.2, 11.8); largest channel spread 2.7, 4.0, 4.6, 8.3 % (7.3, 10.0, 10.7, 13.9). At 1 % per photosite neighbours differ by up to 3.1, 3.6, 2.5, 3.0 steps upwards and 2.0, 1.4, 0.7, 0.6 downwards. A small ripple remains. On one row of a 1 % ramp along the grid it is within 1.3 steps of the ramp and the channels within 0.7 %.
+* **Blown area against a dark ground** (0.02 of the clip; six angles, six offsets, two white balances; channel spread within 6 px of the edge after method G, 99th percentile, of the clip level; in each cell: cell form, centred, the same scene unclipped):
 
-| file, cut | photosites over | error | chromaticity |
-|---|---|---|---|
-| X-T3, 30 % | 14.7 % | 0.106 to 0.028 | 0.0515 to 0.0103 |
-| X-T5, 60 % | 0.42 % | 0.015 to 0.006 | 0.0053 to 0.0014 |
-| X-T5, 30 % | 10.1 % | 0.119 to 0.060 | 0.0389 to 0.0135 |
-| X-E3, 60 % | 1.5 % | 0.013 to 0.012 | 0.0039 to 0.0037 |
-| X-E3, 30 % | 9.1 % | 0.127 to 0.120 | 0.0532 to 0.0325 |
+| edge | X-Trans | Quad Bayer | RGBE | CYGM |
+|---|---|---|---|---|
+| hard | 0.55, 0.41, 0.29 | 0.58, 0.43, 0.40 | 0.73, 0.43, 0.29 | 1.00, 0.96, 0.61 |
+| 1 px blur | 0.48, 0.34, 0.12 | 0.50, 0.31, 0.21 | 0.72, 0.20, 0.14 | 0.67, 0.55, 0.25 |
+| 2 px blur | 0.46, 0.18, 0.05 | 0.51, 0.38, 0.11 | 0.64, 0.25, 0.09 | 0.63, 0.46, 0.14 |
 
-X-E3 gains little: R5 cannot invent detail or colour where every plane is gone or where the clipped colour differs from the chroma around it, the same limit as on Bayer.
+The centred form is well ahead of the cell form and still well behind the demosaic's own fringe.
+* **Coloured lamps** (red, green, blue, blown in the middle): the hue error is the same with recovery and without (green very slightly better).
+* **Measured on real photos.** Four unclipped X-Trans files with the white level cut to 60 % and 30 % of it, compared with the original over the pixels the cut reaches (mean error relative to green, then mean chromaticity error; method G of §37, clip level 0.98):
 
-**Looked at after the merge of §37** (0.3.0, this build and LibRaw side by side at 0 and -2 EV). The magenta of blown sky (X-H1, X100F) and the violet of a lit clock face (X70) are gone. What remains: a faint row of pinkish dots along some hard dark edges against blown sky (X-H1, fainter on X100F), a faint crosshatch and a slight pink cast inside the X70 clock face, and small pinkish spots on specular car roofs (X-Pro1, as in 0.3.0). The X-T1 snow crops and the X-T10 window hold next to nothing clipped (one photosite on the X-T10).
+| file, cut | photosites over | not recovered | cell form | centred |
+|---|---|---|---|---|
+| X-T3, 30 % | 14.7 % | 0.105, 0.0515 | 0.030, 0.0112 | 0.030, 0.0119 |
+| X-T5, 60 % | 0.42 % | 0.0144, 0.0053 | 0.0064, 0.0015 | 0.0071, 0.0017 |
+| X-T5, 30 % | 10.1 % | 0.119, 0.0389 | 0.060, 0.0138 | 0.059, 0.0133 |
+| X-Pro2, 30 % | 0.01 % | 0.055, 0.0149 | 0.046, 0.0100 | 0.029, 0.0046 |
+| X-E3, 60 % | 1.5 % | 0.0124, 0.0040 | 0.0120, 0.0038 | 0.0079, 0.0018 |
+| X-E3, 30 % | 9.1 % | 0.124, 0.0535 | 0.113, 0.0319 | 0.081, 0.0193 |
+
+Better or equal except X-T3 at 30 % (chromaticity) and X-T5 at 60 %, both slightly worse.
+* **Cost.** The R5 step on a 40-megapixel X-Trans mosaic takes 0.8 to 1.0 s on 4 loaded cores (cell form 0.4 to 0.6 s), about 2 % of a CPU render. Tiles equal the frame and the result does not depend on the thread count.
+
+**Looked at** (0.3.0, the cell form, this form and LibRaw side by side at 0 and -2 EV, six files). The dashed pink line beside blown sky (X-H1, X100F) and the crosshatch inside the X70 clock face are gone, and so are the magenta sky and violet clock face of 0.3.0. What remains: a one-pixel dark line between blown sky and a dark edge (X-H1; both forms; LibRaw has none); a reddish-brown fringe on the dark side of hard edges (X-H1, X100F; LibRaw shows a purple one there too); a faint cool grey-green tone in the blown panes of the X70 face at -2 EV, warm pinkish at their rims; small pinkish spots on specular car roofs (X-Pro1, as in 0.3.0). The X-T1 and X-T10 crops hold next to nothing clipped.
 
 ## 39. As built: DN-18, the noise estimate reads the real mosaic (2026-12-24)
 

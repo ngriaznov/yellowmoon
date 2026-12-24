@@ -1,59 +1,53 @@
 //! R5 highlight reconstruction for a mosaic of any repeat and any number of planes (DN-17,
-//! `docs/38-dng-input.md` section 6.4): the opposed-channel method of [`super::highlights`], driven by
-//! the phase table.
+//! `docs/38-dng-input.md` section 38): the opposed-channel idea of [`super::highlights`], taken
+//! around **each photosite** and driven by the phase table.
 //!
-//! Where R5 works on 2 by 2 superpixels, this works on **cells**: the smallest square of side `m`
-//! such that every `m` by `m` block of the grid (anchored at the frame's first photosite) holds every
-//! plane of the mosaic ([`cell_size`]): 2 for Bayer, RGBE and CYGM, 3 for X-Trans and for a Quad
-//! Bayer mosaic at full resolution. A cell has one value per plane (the mean of that plane's
-//! photosites, clipped ones included) and one clipped flag per plane (any of them clipped). From there
-//! on the steps are R5's: the opposed estimate over the 3 by 3 cells around (the cube-root mean of the
-//! unclipped other planes), one global chroma offset per plane from the unclipped cells that border
-//! clipped ones, `max(original, estimate + offset)`, and a cell whose photosites are all clipped is
-//! raised to its largest, a neutral. On a Bayer mosaic with unit gains it gives the bits of R5.
+//! The window of a photosite is the smallest square centred on it that holds every plane of the
+//! mosaic at every phase of the repeat ([`reach`]): 3 by 3 for Bayer, X-Trans, four colours and
+//! a Quad Bayer mosaic at full resolution. A clipped photosite of plane `c` gets:
+//!
+//! * the **opposed estimate**: per other plane the tent-weighted mean of the cube roots of its
+//!   unclipped photosites in the window, the planes averaged alike, cubed; plus the plane's global
+//!   chroma offset, taken the same way over the unclipped photosites that have a clipped one of
+//!   their own plane in the window;
+//! * the **floor**: when clipped photosites of *every* plane lie in the window, the light there is
+//!   at least the brightest of their balanced values;
+//! * and keeps the largest of its own value, the estimate and the floor.
+//!
+//! One window per photosite, not one estimate per cell of the grid: a ramp stays a ramp, and a dark
+//! photosite beside a blown one does not switch the floor off.
 //!
 //! **Balance.** R5 works on a mosaic that R4 has balanced. These mosaics are balanced after the
 //! demosaic, so this module takes the gain of every plane, works in balanced values and writes
 //! `value / gain` back. A photosite it does not raise keeps its bits.
 //!
-//! Full cells only are counted. A photosite in the remainder at the right or bottom edge (a frame side
-//! that `m` does not divide) takes the estimate of the last full cell, so a blown edge is rebuilt too.
-//!
-//! The grid is anchored at frame `(0, 0)`, so a buffer must start on a multiple of the cell; for a
-//! tile to equal the frame it holds two more cells on every side than the rows and columns that are
-//! read from it. Everything is deterministic on any thread count.
+//! A buffer may start anywhere; for a tile to equal the frame it holds [`reach`] more photosites on
+//! every side than are read from it. Everything is deterministic on any thread count.
 
 use rayon::prelude::*;
 
 use super::phases::{MAX_PLANES, PhaseMap, PhaseMosaic};
 use super::{ClipMask, CpuError, split_range};
 
-/// Fixed band height (in cell rows) of the reduction, as in R5.
-const BAND_ROWS: usize = 64;
+/// Fixed band height (in photosite rows) of the reduction.
+const BAND_ROWS: usize = 128;
 
-/// The side of a cell of `map`: the smallest `m` for which every `m` by `m` block of the grid holds
-/// every plane that the mosaic has.
-pub fn cell_size(map: &PhaseMap) -> usize {
+/// The radius of the window: the smallest at which the window of every phase of `map` holds every
+/// plane that the mosaic has.
+pub fn reach(map: &PhaseMap) -> usize {
     let (rows, cols) = (map.rows(), map.cols());
-    let present = map
-        .plane_table()
-        .iter()
-        .fold(0u8, |a, &p| a | (1 << (p & 7)));
+    let all = map.plane_table().iter().fold(0u16, |a, &p| a | (1 << p));
     let largest = rows.max(cols);
     (1..largest)
-        .find(|&m| {
-            // Every block start modulo the repeat that a multiple of `m` can take.
-            (0..rows).all(|by| {
-                (0..cols).all(|bx| {
-                    let (y0, x0) = (by * m, bx * m);
-                    let mut held = 0u8;
-                    for y in y0..y0 + m {
-                        for x in x0..x0 + m {
-                            held |= 1 << (map.plane_at(x, y) & 7);
-                        }
-                    }
-                    held == present
-                })
+        .find(|&r| {
+            (0..rows * cols).all(|phase| {
+                // A window that starts `r` before the phase, shifted by whole repeats into the grid.
+                let x0 = phase % cols + cols * r - r;
+                let y0 = phase / cols + rows * r - r;
+                let held = (y0..=y0 + 2 * r)
+                    .flat_map(|y| (x0..=x0 + 2 * r).map(move |x| (x, y)))
+                    .fold(0u16, |a, (x, y)| a | (1 << map.plane_at(x, y)));
+                held == all
             })
         })
         .unwrap_or(largest)
@@ -62,9 +56,9 @@ pub fn cell_size(map: &PhaseMap) -> usize {
 /// Running sums for the global chroma correction, mergeable across bands.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PhaseOffsetAccumulator {
-    /// Sum of `x_c - y_c` per plane over the reference cells.
+    /// Sum of `x_c - y_c` per plane over the reference photosites.
     pub sum: [f64; MAX_PLANES],
-    /// Number of reference cells per plane.
+    /// Number of reference photosites per plane.
     pub count: [u64; MAX_PLANES],
 }
 
@@ -77,7 +71,7 @@ impl PhaseOffsetAccumulator {
         }
     }
 
-    /// The offset of every plane; 0 for a plane without reference cells.
+    /// The offset of every plane; 0 for a plane without reference photosites.
     pub fn offsets(&self) -> [f64; MAX_PLANES] {
         std::array::from_fn(|c| {
             if self.count[c] > 0 {
@@ -89,194 +83,233 @@ impl PhaseOffsetAccumulator {
     }
 }
 
-/// The cell image of a buffer.
-struct Cells {
-    m: usize,
-    sw: usize,
-    sh: usize,
-    planes: usize,
-    /// `planes` values per cell, balanced.
-    value: Vec<f32>,
-    cbrt: Vec<f32>,
-    /// Bit `c` set when plane `c` of the cell has a clipped photosite (or no photosite).
-    clipped: Vec<u8>,
-    /// Bit `c` set when plane `c` of the cell has a clipped photosite.
-    own: Vec<u8>,
-    /// `own` over the 3 by 3 cells around.
-    near: Vec<u8>,
-    /// The largest balanced value of a cell whose photosites are all clipped, else -infinity.
-    floor: Vec<f32>,
+/// One photosite of a window: where it is from the centre, and its weight.
+#[derive(Clone, Copy, Debug)]
+struct Tap {
+    dx: isize,
+    dy: isize,
+    w: f32,
 }
 
-impl Cells {
+/// The window of every phase of the repeat: per plane, its photosites with their weights.
+struct Windows {
+    cols: usize,
+    rows: usize,
+    taps: Vec<[Vec<Tap>; MAX_PLANES]>,
+}
+
+impl Windows {
+    fn new(map: &PhaseMap, radius: usize) -> Windows {
+        let (rows, cols) = (map.rows(), map.cols());
+        let r = radius as isize;
+        let taps = (0..rows * cols)
+            .map(|phase| {
+                // A phase well inside the grid, so that no coordinate is negative.
+                let x0 = (phase % cols + cols * radius) as isize;
+                let y0 = (phase / cols + rows * radius) as isize;
+                std::array::from_fn(|k| {
+                    let at: Vec<(isize, isize)> = (-r..=r)
+                        .flat_map(|dy| (-r..=r).map(move |dx| (dx, dy)))
+                        .filter(|&(dx, dy)| {
+                            map.plane_at((x0 + dx) as usize, (y0 + dy) as usize) == k
+                        })
+                        .collect();
+                    // A tent: full weight at the centre, falling off along both axes.
+                    let tent = |d: isize| (radius + 1 - d.unsigned_abs()) as f32;
+                    at.iter()
+                        .map(|&(dx, dy)| Tap {
+                            dx,
+                            dy,
+                            w: tent(dx) * tent(dy),
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        Windows { cols, rows, taps }
+    }
+}
+
+/// For every photosite, bit `c` set when a clipped photosite of plane `c` lies within `radius`.
+fn dilate(bits: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    let mut rows = vec![0u8; w * h];
+    rows.par_chunks_mut(w)
+        .zip(bits.par_chunks(w))
+        .for_each(|(out, row)| {
+            for (x, o) in out.iter_mut().enumerate() {
+                *o = row[x.saturating_sub(radius)..(x + radius + 1).min(w)]
+                    .iter()
+                    .fold(0, |a, &b| a | b);
+            }
+        });
+    let mut out = vec![0u8; w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        for row in rows[y.saturating_sub(radius) * w..(y + radius + 1).min(h) * w].chunks_exact(w) {
+            out.iter_mut().zip(row).for_each(|(o, v)| *o |= v);
+        }
+    });
+    out
+}
+
+/// A buffer prepared for the estimate.
+struct Field<'a> {
+    w: usize,
+    h: usize,
+    x0: usize,
+    y0: usize,
+    planes: usize,
+    map: &'a PhaseMap,
+    mask: &'a [u8],
+    /// Balanced values and their cube roots.
+    value: Vec<f32>,
+    root: Vec<f32>,
+    windows: Windows,
+    radius: usize,
+    near: Vec<u8>,
+}
+
+impl<'a> Field<'a> {
     fn build(
-        mosaic: &PhaseMosaic,
-        mask: &ClipMask,
+        mosaic: &'a PhaseMosaic,
+        mask: &'a ClipMask,
         gains: &[f32; MAX_PLANES],
-    ) -> Result<Cells, CpuError> {
+    ) -> Result<Option<Field<'a>>, CpuError> {
         if (mosaic.width, mosaic.height) != (mask.width, mask.height) {
             return Err(CpuError::Mismatch(format!(
                 "mosaic {}x{} and clip mask {}x{} differ",
                 mosaic.width, mosaic.height, mask.width, mask.height
             )));
         }
-        let m = cell_size(&mosaic.map);
-        if !mosaic.place.x0.is_multiple_of(m) || !mosaic.place.y0.is_multiple_of(m) {
-            return Err(CpuError::Mismatch(format!(
-                "highlight reconstruction needs a tile on the {m} px grid, got origin ({}, {})",
-                mosaic.place.x0, mosaic.place.y0
-            )));
+        let (w, h) = (mosaic.width, mosaic.height);
+        if w == 0 || h == 0 {
+            return Ok(None);
         }
-        let (sw, sh) = (mosaic.width / m, mosaic.height / m);
-        let n = sw * sh;
-        let planes = mosaic.map.planes();
-        let mut value = vec![0.0f32; planes * n];
-        let mut clipped = vec![0u8; n];
-        let mut own = vec![0u8; n];
-        let mut floor = vec![f32::NEG_INFINITY; n];
+        let (x0, y0) = (mosaic.place.x0, mosaic.place.y0);
+        let map = &mosaic.map;
+        let mut value = vec![0.0f32; w * h];
+        let mut bits = vec![0u8; w * h];
         value
-            .par_chunks_mut((planes * sw).max(1))
-            .zip(clipped.par_chunks_mut(sw.max(1)))
-            .zip(own.par_chunks_mut(sw.max(1)))
-            .zip(floor.par_chunks_mut(sw.max(1)))
+            .par_chunks_mut(w)
+            .zip(bits.par_chunks_mut(w))
             .enumerate()
-            .for_each(|(j, (((value, clipped), own), floor))| {
-                for i in 0..sw {
-                    let mut sum = [0.0f32; MAX_PLANES];
-                    let mut cnt = [0u32; MAX_PLANES];
-                    let mut clip = 0u8;
-                    let mut all = true;
-                    let mut top = f32::NEG_INFINITY;
-                    for y in j * m..(j + 1) * m {
-                        for x in i * m..(i + 1) * m {
-                            let c = mosaic.plane_at(x, y);
-                            let v = mosaic.data[y * mosaic.width + x] * gains[c];
-                            sum[c] += v;
-                            cnt[c] += 1;
-                            top = top.max(v);
-                            if mask.data[y * mosaic.width + x] != 0 {
-                                clip |= 1 << c;
-                            } else {
-                                all = false;
-                            }
-                        }
-                    }
-                    let mut absent = 0u8;
-                    for c in 0..planes {
-                        if cnt[c] == 0 {
-                            absent |= 1 << c;
-                        } else {
-                            value[i * planes + c] = sum[c] / cnt[c] as f32;
-                        }
-                    }
-                    own[i] = clip;
-                    clipped[i] = clip | absent;
-                    if all {
-                        floor[i] = top;
+            .for_each(|(y, (value, bits))| {
+                for (x, (v, b)) in value.iter_mut().zip(bits).enumerate() {
+                    let c = map.plane_at(x0 + x, y0 + y);
+                    *v = mosaic.data[y * w + x] * gains[c];
+                    if mask.data[y * w + x] != 0 {
+                        *b = 1 << c;
                     }
                 }
             });
-        let cbrt: Vec<f32> = value.par_iter().map(|v| v.cbrt()).collect();
-        // 3 by 3 dilation of `own`, separably.
-        let mut tmp = vec![0u8; n];
-        tmp.par_chunks_mut(sw.max(1))
-            .enumerate()
-            .for_each(|(j, row)| {
-                for (i, r) in row.iter_mut().enumerate() {
-                    let lo = i.saturating_sub(1);
-                    let hi = (i + 1).min(sw - 1);
-                    *r = (lo..=hi).fold(0, |a, k| a | own[j * sw + k]);
-                }
-            });
-        let mut near = vec![0u8; n];
-        near.par_chunks_mut(sw.max(1))
-            .enumerate()
-            .for_each(|(j, row)| {
-                let lo = j.saturating_sub(1);
-                let hi = (j + 1).min(sh - 1);
-                for (i, r) in row.iter_mut().enumerate() {
-                    *r = (lo..=hi).fold(0, |a, k| a | tmp[k * sw + i]);
-                }
-            });
-        Ok(Cells {
-            m,
-            sw,
-            sh,
-            planes,
+        let root = value.par_iter().map(|v| v.cbrt()).collect();
+        let radius = reach(map);
+        let near = dilate(&bits, w, h, radius);
+        Ok(Some(Field {
+            w,
+            h,
+            x0,
+            y0,
+            planes: map.planes(),
+            map,
+            mask: &mask.data,
             value,
-            cbrt,
-            clipped,
-            own,
+            root,
+            windows: Windows::new(map, radius),
+            radius,
             near,
-            floor,
-        })
+        }))
     }
 
-    /// Opposed estimate for plane `c` at cell `(i, j)`; `None` without usable neighbours.
-    #[inline]
-    fn opposed(&self, i: usize, j: usize, c: usize) -> Option<f32> {
-        let (i0, i1) = (i.saturating_sub(1), (i + 1).min(self.sw - 1));
-        let (j0, j1) = (j.saturating_sub(1), (j + 1).min(self.sh - 1));
+    /// The opposed estimate of plane `c` at `(x, y)`: the mean over the other planes of the cube
+    /// root of their unclipped photosites around, cubed. `None` without any.
+    fn opposed(&self, x: usize, y: usize, c: usize) -> Option<f32> {
+        let w = &self.windows;
+        let taps = &w.taps[(self.y0 + y) % w.rows * w.cols + (self.x0 + x) % w.cols];
         let mut sum = 0.0f32;
-        let mut cnt = 0u32;
-        for jj in j0..=j1 {
-            for ii in i0..=i1 {
-                let idx = jj * self.sw + ii;
-                for k in 0..self.planes {
-                    if k != c && self.clipped[idx] & (1 << k) == 0 {
-                        sum += self.cbrt[idx * self.planes + k];
-                        cnt += 1;
-                    }
+        let mut count = 0u32;
+        for (k, plane) in taps.iter().enumerate().take(self.planes) {
+            if k == c {
+                continue;
+            }
+            let (mut s, mut n) = (0.0f32, 0.0f32);
+            for t in plane {
+                let (xx, yy) = (x as isize + t.dx, y as isize + t.dy);
+                if xx < 0 || yy < 0 || xx >= self.w as isize || yy >= self.h as isize {
+                    continue;
+                }
+                let i = yy as usize * self.w + xx as usize;
+                if self.mask[i] == 0 {
+                    s += t.w * self.root[i];
+                    n += t.w;
                 }
             }
+            if n > 1e-6 {
+                sum += s / n;
+                count += 1;
+            }
         }
-        (cnt > 0).then(|| {
-            let mean = sum / cnt as f32;
+        (count > 0).then(|| {
+            let mean = sum / count as f32;
             mean * mean * mean
         })
     }
+
+    /// The brightest clip bound around `(x, y)` when clipped photosites of every plane are there.
+    fn floor(&self, x: usize, y: usize) -> Option<f32> {
+        let all = (1u16 << self.planes) - 1;
+        if u16::from(self.near[y * self.w + x]) != all {
+            return None;
+        }
+        let r = self.radius;
+        let mut top = f32::NEG_INFINITY;
+        for yy in y.saturating_sub(r)..(y + r + 1).min(self.h) {
+            for xx in x.saturating_sub(r)..(x + r + 1).min(self.w) {
+                let i = yy * self.w + xx;
+                if self.mask[i] != 0 {
+                    top = top.max(self.value[i]);
+                }
+            }
+        }
+        Some(top)
+    }
 }
 
-/// The chroma sums over the full cells whose first row lies in the buffer rows `rows`. Cells outside
-/// them still feed the neighbourhoods.
+/// The chroma sums over the photosites of the buffer rows `rows`: every unclipped one with a
+/// clipped photosite of its own plane around. Rows outside them still feed the windows.
 ///
 /// # Errors
 ///
-/// [`CpuError::Mismatch`] for a buffer off the cell grid or a mask of another size.
+/// [`CpuError::Mismatch`] for a mask of another size.
 pub fn accumulate(
     mosaic: &PhaseMosaic,
     mask: &ClipMask,
     gains: &[f32; MAX_PLANES],
     rows: std::ops::Range<usize>,
 ) -> Result<PhaseOffsetAccumulator, CpuError> {
-    let cells = Cells::build(mosaic, mask, gains)?;
     let mut total = PhaseOffsetAccumulator::default();
-    if cells.sw == 0 || cells.sh == 0 {
+    let Some(field) = Field::build(mosaic, mask, gains)? else {
         return Ok(total);
-    }
-    let j_lo = rows.start.div_ceil(cells.m);
-    let j_hi = rows.end.div_ceil(cells.m).min(cells.sh);
-    let count = j_hi.saturating_sub(j_lo);
+    };
+    let (lo, hi) = (rows.start, rows.end.min(field.h));
+    let count = hi.saturating_sub(lo);
     let bands = split_range(count, count.div_ceil(BAND_ROWS));
     let parts: Vec<PhaseOffsetAccumulator> = bands
         .par_iter()
         .map(|band| {
             let mut acc = PhaseOffsetAccumulator::default();
-            for j in (j_lo + band.start)..(j_lo + band.end) {
-                for i in 0..cells.sw {
-                    let idx = j * cells.sw + i;
-                    if cells.own[idx] != 0 || cells.near[idx] == 0 {
+            for y in lo + band.start..lo + band.end {
+                for x in 0..field.w {
+                    let i = y * field.w + x;
+                    if field.mask[i] != 0 || field.near[i] == 0 {
                         continue;
                     }
-                    for c in 0..cells.planes {
-                        if cells.near[idx] & (1 << c) == 0 || cells.clipped[idx] & (1 << c) != 0 {
-                            continue;
-                        }
-                        if let Some(y) = cells.opposed(i, j, c) {
-                            acc.sum[c] +=
-                                f64::from(cells.value[idx * cells.planes + c]) - f64::from(y);
-                            acc.count[c] += 1;
-                        }
+                    let c = field.map.plane_at(field.x0 + x, field.y0 + y);
+                    if field.near[i] & (1 << c) == 0 {
+                        continue;
+                    }
+                    if let Some(e) = field.opposed(x, y, c) {
+                        acc.sum[c] += f64::from(field.value[i]) - f64::from(e);
+                        acc.count[c] += 1;
                     }
                 }
             }
@@ -300,43 +333,37 @@ pub fn apply(
     gains: &[f32; MAX_PLANES],
     offsets: &[f64; MAX_PLANES],
 ) -> Result<(), CpuError> {
-    let cells = Cells::build(mosaic, mask, gains)?;
-    if cells.sw == 0 || cells.sh == 0 {
-        return Ok(());
-    }
-    let (width, place, map) = (mosaic.width, mosaic.place, mosaic.map.clone());
-    mosaic
-        .data
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let j = (y / cells.m).min(cells.sh - 1);
-            let flags = &mask.data[y * width..(y + 1) * width];
-            let mut last = usize::MAX;
-            let mut estimate = [None::<f32>; MAX_PLANES];
-            for (x, v) in row.iter_mut().enumerate() {
-                if flags[x] == 0 {
-                    continue;
-                }
-                let i = (x / cells.m).min(cells.sw - 1);
-                if i != last {
-                    last = i;
-                    for (c, e) in estimate.iter_mut().enumerate().take(cells.planes) {
-                        *e = cells.opposed(i, j, c).map(|y| y + offsets[c] as f32);
+    let width = mosaic.width;
+    let raised: Vec<(usize, f32)> = {
+        let Some(field) = Field::build(mosaic, mask, gains)? else {
+            return Ok(());
+        };
+        (0..field.h)
+            .into_par_iter()
+            .flat_map_iter(|y| {
+                let field = &field;
+                (0..field.w).filter_map(move |x| {
+                    let i = y * field.w + x;
+                    if field.mask[i] == 0 {
+                        return None;
                     }
-                }
-                let c = map.plane_at(place.x0 + x, place.y0 + y);
-                let balanced = *v * gains[c];
-                let mut raised = balanced;
-                if let Some(e) = estimate[c] {
-                    raised = raised.max(e);
-                }
-                raised = raised.max(cells.floor[j * cells.sw + i]);
-                if raised > balanced {
-                    *v = raised / gains[c];
-                }
-            }
-        });
+                    let c = field.map.plane_at(field.x0 + x, field.y0 + y);
+                    let balanced = field.value[i];
+                    let mut to = balanced;
+                    if let Some(e) = field.opposed(x, y, c) {
+                        to = to.max(e + offsets[c] as f32);
+                    }
+                    if let Some(f) = field.floor(x, y) {
+                        to = to.max(f);
+                    }
+                    (to > balanced).then(|| (y * width + x, to / gains[c]))
+                })
+            })
+            .collect()
+    };
+    for (i, v) in raised {
+        mosaic.data[i] = v;
+    }
     Ok(())
 }
 
@@ -371,16 +398,6 @@ mod tests {
         1, 0, 1, 1, 2, 1,
     ];
 
-    #[test]
-    fn the_cell_is_the_smallest_that_holds_every_plane() {
-        let size = |r, c, p, t: &[u8]| cell_size(&PhaseMap::new(r, c, p, t.to_vec()).unwrap());
-        assert_eq!(size(2, 2, 3, &[0, 1, 1, 2]), 2);
-        assert_eq!(size(2, 2, 4, &[0, 1, 2, 3]), 2);
-        assert_eq!(size(6, 6, 3, &XTRANS), 3);
-        let quad = [0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 2, 2, 1, 1, 2, 2];
-        assert_eq!(size(4, 4, 3, &quad), 3);
-    }
-
     /// A blown object on a textured ground, one plane after the other clipping.
     fn scene(w: usize, h: usize, cfa: Cfa, gains: [f32; 3]) -> (Mosaic, ClipMask) {
         let mut m = Mosaic::new(w, h, cfa);
@@ -399,7 +416,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bayer_mosaic_gives_the_bits_of_r5_for_all_four_orders() {
+    fn the_window_is_the_smallest_that_holds_every_plane_at_every_phase() {
+        let radius = |r, c, p, t: &[u8]| reach(&PhaseMap::new(r, c, p, t.to_vec()).unwrap());
+        assert_eq!(radius(2, 2, 3, &[0, 1, 1, 2]), 1);
+        assert_eq!(radius(2, 2, 4, &[0, 1, 2, 3]), 1);
+        assert_eq!(radius(6, 6, 3, &XTRANS), 1);
+        let quad = [0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 2, 2, 1, 1, 2, 2];
+        assert_eq!(radius(4, 4, 3, &quad), 1);
+    }
+
+    /// The opposed idea on a Bayer pattern, centred on the photosite instead of R5's superpixel.
+    #[test]
+    fn a_bayer_mosaic_stays_within_a_bound_of_r5_for_all_four_orders() {
         for cfa in Cfa::ALL {
             let (w, h) = (64, 48);
             let gains = [2.1f32, 1.0, 1.7];
@@ -423,22 +451,19 @@ mod tests {
                 map: PhaseMap::bayer(codes),
                 data: balanced.clone(),
             };
-            let acc = reconstruct(&mut got, &mask, &[1.0; 4]).unwrap();
-            assert_eq!(acc.offsets()[..3], off.offset, "{cfa:?}");
-            assert_eq!(got.data, want.data, "{cfa:?}");
-            // With the gains inside the module the raw mosaic ends within one rounding of R5.
-            let mut own = PhaseMosaic {
-                data: raw.data.clone(),
-                ..got.clone()
-            };
-            reconstruct(&mut own, &mask, &[gains[0], gains[1], gains[2], 1.0]).unwrap();
-            for y in 0..h {
-                for x in 0..w {
-                    let g = gains[cfa.color_at(x, y).plane()];
-                    let (a, b) = (own.data[y * w + x] * g, want.data[y * w + x]);
-                    assert!((a - b).abs() <= 1e-6 * b.abs().max(1.0), "{a} {b}");
+            reconstruct(&mut got, &mask, &[1.0; 4]).unwrap();
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0);
+            for (i, (&a, &b)) in got.data.iter().zip(&want.data).enumerate() {
+                if mask.data[i] != 0 {
+                    worst = worst.max((a - b).abs());
+                    sum += (a - b).abs();
+                    n += 1;
+                } else {
+                    assert_eq!(a, b, "an unclipped photosite");
                 }
             }
+            println!("{cfa:?}: worst {worst}, mean {}", sum / n as f32);
+            assert!(worst < 0.12 && sum / (n as f32) < 0.025, "{cfa:?} {worst}");
         }
     }
 
@@ -457,7 +482,5 @@ mod tests {
         let acc = reconstruct(&mut m, &mask, &[1.9, 1.0, 1.6, 1.0]).unwrap();
         assert_eq!(acc.count, [0; 4]);
         assert_eq!(m.data, data);
-        m.place = Placement::whole(60, 60).offset(1, 0);
-        assert!(reconstruct(&mut m, &mask, &[1.0; 4]).is_err());
     }
 }

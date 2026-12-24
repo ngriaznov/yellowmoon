@@ -8,7 +8,7 @@ use ym_gpu::cpu::phases::{MAX_PLANES, PhaseMosaic};
 
 use super::*;
 
-/// Rows of a band of the offset pass, before it is rounded up to the cell.
+/// Rows of a band of the offset pass.
 const BAND_ROWS: usize = 128;
 
 /// The part of the range from black to white above which R5 takes a photosite for saturated, in a
@@ -143,16 +143,16 @@ pub fn generic_recovery(
         return Ok(None);
     }
     let gains = plane_gains(frame, g0)?;
-    let m = highlights_phases::cell_size(map);
+    let reach = highlights_phases::reach(map);
     let (w, h) = (frame.width, frame.height);
-    let step = BAND_ROWS.next_multiple_of(m);
+    let step = BAND_ROWS;
     let parts: Vec<Result<PhaseOffsetAccumulator, RenderError>> = (0..h)
         .into_par_iter()
         .step_by(step)
         .map(|y0| {
             cancelled(cancel)?;
-            let top = y0.saturating_sub(2 * m);
-            let bottom = (y0 + step + 2 * m).min(h);
+            let top = y0.saturating_sub(reach);
+            let bottom = (y0 + step + reach).min(h);
             let region = Rect::new(0, top, w, bottom - top);
             let (buffer, mask) = saturation_buffer(frame, region, map, levels, list2)?;
             if !mask.data.contains(&1) {
@@ -173,8 +173,8 @@ pub fn generic_recovery(
     }))
 }
 
-/// [`generic_buffer`] with R5: the buffer of `region`, made from one that is two cells larger on
-/// every side and starts on the cell grid, so that a tile has the values of the whole frame.
+/// [`generic_buffer`] with R5: the buffer of `region`, made from one that is larger by R5's reach on
+/// every side, so that a tile has the values of the whole frame.
 pub(super) fn recovered_buffer(
     frame: &FrameData,
     region: Rect,
@@ -183,15 +183,13 @@ pub(super) fn recovered_buffer(
     list2: Option<&OpcodeStage>,
     recovery: &GenericRecovery,
 ) -> Result<PhaseMosaic, RenderError> {
-    let m = highlights_phases::cell_size(map);
-    let x0 = region.x.saturating_sub(2 * m) / m * m;
-    let y0 = region.y.saturating_sub(2 * m) / m * m;
-    let x1 = (region.x + region.w + 2 * m)
-        .next_multiple_of(m)
-        .min(frame.width);
-    let y1 = (region.y + region.h + 2 * m)
-        .next_multiple_of(m)
-        .min(frame.height);
+    let reach = highlights_phases::reach(map);
+    let (x0, y0) = (
+        region.x.saturating_sub(reach),
+        region.y.saturating_sub(reach),
+    );
+    let x1 = (region.x + region.w + reach).min(frame.width);
+    let y1 = (region.y + region.h + reach).min(frame.height);
     let grown = Rect::new(x0, y0, x1 - x0, y1 - y0);
     let (mut buffer, mask) = saturation_buffer(frame, grown, map, levels, list2)?;
     if mask.data.contains(&1) {
