@@ -284,6 +284,8 @@ fn a_ramp_into_clipping_has_no_colour_and_stays_on_the_ramp() {
         for x in 9..184 {
             let p = pixel(&img, x, 18);
             let truth = (from + step * x as f32).min(top);
+            // The bound of this new test, not an old gate: 3.3 % at the one column where the first
+            // plane of CYGM clips, under 1.7 % everywhere else.
             assert!(spread(p) < 0.035, "{} x {x}: {p:?}", l.name);
             for (v, before) in p.into_iter().zip(last) {
                 assert!((v - truth).abs() < 4.5 * step, "{} x {x}: {p:?}", l.name);
