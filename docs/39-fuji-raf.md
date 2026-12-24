@@ -26,6 +26,8 @@ Everything here is our own reading of public CC0 files (`research/nikon-fuji-raw
 
 ### 2.2 Compressed: our own decoder
 
+The description of step 1 is [`docs/39a-raf-codec.md`](39a-raf-codec.md) (written 2026-12-24). Step 2 works from it.
+
 The stream is big-endian: a 16-byte header (signature, lossless flag, X-Trans flag, bits, height, padded width, width, block width 768, blocks per row, number of six-row lines), a table of block sizes padded to 16 bytes, for lossy files a table of one quantiser byte per block and line, then one independent adaptive-Rice stream per block. The sources for the algorithm are the prose record `crates/raw/docs/raf-compression.md` of github.com/storytold/craft-libs (MIT or Apache-2.0), Fabian's post on capnfabs.net (read for understanding), and sample files.
 
 **Process: two people.** (1) One agent writes the description of the format into this section, in our own words: bit reader, line and column order, predictors, contexts, adaptation, escapes, the lossy quantiser. It may read any source to understand the format (hard rule 1 allows that) and copies no code, names or comments. (2) A different agent, who has seen no decoder source, writes the decoder from this section and sample files only. If the text is not enough, it asks, and the text is corrected. (3) No code of craft-libs, LibRaw, rawspeed or rawler is copied, translated or used as a template, and none of them is a dependency. (4) LibRaw and rawler run in CI only (`tools/oracle`). The codec is integer arithmetic, so the gate is equality of every sample. Blocks decode in parallel; every offset, size and count from the file is checked; damaged data is an error, never a panic.
