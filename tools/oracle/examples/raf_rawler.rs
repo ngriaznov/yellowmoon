@@ -6,7 +6,9 @@
 //! ```
 //!
 //! One tab-separated line per file. Exit status 1 when samples differ; a file ours cannot decode
-//! and a file rawler cannot read are listed with the reason and do not fail the run.
+//! and a file rawler cannot read are listed with the reason and do not fail the run. With
+//! `YM_REQUIRE_RAF` set (the CI job) a file ours cannot decode fails it, and so does a run that
+//! compared nothing.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,13 +19,16 @@ use std::process::ExitCode;
 mod rawler_side;
 
 fn main() -> ExitCode {
+    let required = std::env::var_os("YM_REQUIRE_RAF").is_some();
     let mut failed = false;
+    let mut compared = 0;
     for path in std::env::args_os().skip(1).map(PathBuf::from) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let ours = match ym_raw::decode::decode(&path) {
             Ok(image) => image,
             Err(error) => {
                 println!("{name}\tskipped (ym-raw: {error})");
+                failed |= required;
                 continue;
             }
         };
@@ -54,6 +59,9 @@ fn main() -> ExitCode {
             .count();
         println!("{name}\t{} samples\t{different} differ", plane.data.len());
         failed |= different > 0;
+        compared += 1;
     }
+    println!("{compared} files compared");
+    failed |= required && compared == 0;
     ExitCode::from(u8::from(failed))
 }

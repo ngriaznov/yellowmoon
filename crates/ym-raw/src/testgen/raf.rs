@@ -1,9 +1,13 @@
-//! A minimal writer of synthetic RAF files for the reader's tests (the full builder with the
-//! compressed encoders is RF-04). The layout follows `docs/39-fuji-raf.md` section 2: the
-//! header, a JPEG with an EXIF APP1, the tag block and the CFA block with its private directory.
+//! A writer of synthetic RAF files, uncompressed and compressed, sound and damaged, for tests and
+//! fuzz seeds. The layout follows `docs/39-fuji-raf.md` section 2: the header, a JPEG with an EXIF
+//! APP1, the tag block and the CFA block with its private directory. The compressed strips are those
+//! of [`RafCodecEncoder`].
 
-use crate::raf::RafCompression;
+use super::raf_codec::{EncodedStrip, RafCodecEncoder};
+use crate::layout::{CfaColor, CfaPattern};
+use crate::raf::codec::CodecMosaic;
 use crate::raf::uncompressed::Packing;
+use crate::raf::{RafCompression, RafLensTables};
 
 /// The X-Trans table of the X-T3 and most bodies as the file stores it (reversed raster).
 pub const XTRANS_STORED: [u8; 36] = [
@@ -70,6 +74,13 @@ pub struct RafBuilder {
     pub black: Vec<u32>,
     /// As-shot white: green, red, blue.
     pub as_shot: [u32; 3],
+    /// The camera's whites for standard lights (tag 0xF00C): green, red, blue and the EXIF light
+    /// code, per light.
+    pub whites: Vec<u32>,
+    /// The lens tables (tags 0xF00B, 0xF00F and 0xF010); a table that is `None` is not written.
+    pub lens: RafLensTables,
+    /// Tag 0x0115.
+    pub aspect: (u16, u16),
     /// Exposure offset `(numerator, denominator)`.
     pub exposure: (i16, i16),
     /// EXIF orientation.
@@ -111,11 +122,97 @@ impl RafBuilder {
             crop_size: ((height - 4) as u16, (width - 8) as u16),
             black: vec![256; 4],
             as_shot: [302, 600, 450],
+            whites: vec![302, 390, 810, 17, 302, 658, 473, 21],
+            lens: RafLensTables {
+                distortion: Some(vec![[1, 1], [0, 100], [5, 10]]),
+                chromatic_aberration: None,
+                vignetting: None,
+            },
+            aspect: (2, 3),
             exposure: (-72, 100),
             orientation: 1,
             dynamic_range: 200,
             strip: pack(samples, packing),
         }
+    }
+
+    /// Moves the X-Trans table by `(dx, dy)` photosites: the new colour at `(x, y)` is the old one
+    /// at `(x + dx, y + dy)`. Does nothing to a Bayer file.
+    pub fn shift_xtrans(&mut self, dx: usize, dy: usize) {
+        if let Some(stored) = &mut self.xtrans
+            && stored.len() == 36
+        {
+            // The file stores the raster of the table in reverse.
+            let old: Vec<u8> = stored.iter().rev().copied().collect();
+            *stored = (0..36)
+                .rev()
+                .map(|i| old[(i / 6 + dy) % 6 * 6 + (i % 6 + dx) % 6])
+                .collect();
+        }
+    }
+
+    /// Narrows the crop to the largest centred 16:9 rectangle of even numbers inside it, and says
+    /// so in tag 0x0115.
+    pub fn crop_16_9(&mut self) {
+        let (top, left) = self.crop_origin;
+        let (height, width) = self.crop_size;
+        let wide = u32::from(width).min(u32::from(height) * 16 / 9) & !1;
+        let high = (wide * 9 / 16) & !1;
+        // Both are at most the old sizes, so they fit 16 bits.
+        let (wide, high) = (wide as u16, high as u16);
+        self.crop_origin = (
+            top + (((height - high) / 2) & !1),
+            left + (((width - wide) / 2) & !1),
+        );
+        self.crop_size = (high, wide);
+        self.aspect = (9, 16);
+    }
+
+    /// The colour filter array as the codec takes it.
+    ///
+    /// # Panics
+    ///
+    /// When the builder's table or layout bytes are not those of a mosaic.
+    #[must_use]
+    pub fn codec_mosaic(&self) -> CodecMosaic {
+        match &self.xtrans {
+            Some(stored) => {
+                let colors: Vec<CfaColor> = stored
+                    .iter()
+                    .rev()
+                    .map(|&c| CfaColor::from_tiff_code(c).expect("a colour code"))
+                    .collect();
+                CodecMosaic::XTrans(colors.try_into().expect("36 entries"))
+            }
+            None => CodecMosaic::Bayer(match self.layout {
+                LAYOUT_RGGB => CfaPattern::RGGB,
+                LAYOUT_BGGR => CfaPattern::BGGR,
+                other => panic!("no Bayer layout: {other:?}"),
+            }),
+        }
+    }
+
+    /// Replaces the strip by the compressed stream of `samples`, lossless without `quantizers`, and
+    /// sets the compression mode. The result says what decoding must give.
+    ///
+    /// # Panics
+    ///
+    /// As [`RafCodecEncoder::encode`] and [`Self::codec_mosaic`].
+    pub fn compress(&mut self, samples: &[u16], quantizers: Option<&[u8]>) -> EncodedStrip {
+        let mut encoder = RafCodecEncoder::new(
+            self.width as usize,
+            self.height as usize,
+            u16::try_from(self.bits).expect("12, 14 or 16"),
+            self.codec_mosaic(),
+        );
+        self.compression = RafCompression::Lossless;
+        if let Some(quantizers) = quantizers {
+            encoder = encoder.lossy(quantizers);
+            self.compression = RafCompression::Lossy;
+        }
+        let encoded = encoder.encode(samples);
+        self.strip.clone_from(&encoded.strip);
+        encoded
     }
 
     /// The bytes of the file.
@@ -202,7 +299,7 @@ impl RafBuilder {
         tags.push((0x0100, pair(self.height as u16, self.width as u16)));
         tags.push((0x0110, pair(self.crop_origin.0, self.crop_origin.1)));
         tags.push((0x0111, pair(self.crop_size.0, self.crop_size.1)));
-        tags.push((0x0115, pair(2, 3)));
+        tags.push((0x0115, pair(self.aspect.0, self.aspect.1)));
         tags.push((0x0130, self.layout.to_vec()));
         if let Some(table) = &self.xtrans {
             tags.push((0x0131, table.clone()));
@@ -220,7 +317,6 @@ impl RafBuilder {
     fn cfa_block(&self) -> Vec<u8> {
         const STRIP_AT: u32 = 2048;
         let [g, r, b] = self.as_shot;
-        let whites = vec![302, 390, 810, 17, 302, 658, 473, 21];
         let longs: Vec<(u16, Vec<u32>)> = vec![
             (0xF001, vec![self.width]),
             (0xF002, vec![self.height]),
@@ -228,13 +324,20 @@ impl RafBuilder {
             (0xF007, vec![STRIP_AT]),
             (0xF008, vec![self.strip.len() as u32]),
             (0xF00A, self.black.clone()),
-            (0xF00C, whites),
+            (0xF00C, self.whites.clone()),
             (0xF00E, vec![g, r, b]),
         ];
-        let lens: Vec<u32> = [(1u32, 1u32), (0, 100), (5, 10)]
-            .iter()
-            .flat_map(|&(n, d)| [n, d])
-            .collect();
+        let tables: Vec<(u16, Vec<u32>)> = [
+            (0xF00B, &self.lens.distortion),
+            (0xF00F, &self.lens.chromatic_aberration),
+            (0xF010, &self.lens.vignetting),
+        ]
+        .into_iter()
+        .filter_map(|(tag, table)| {
+            let words = table.as_ref()?.iter().flatten();
+            Some((tag, words.map(|&v| v.cast_unsigned()).collect()))
+        })
+        .collect();
 
         let mut out = b"II*\0".to_vec();
         out.extend(8u32.to_le_bytes());
@@ -247,7 +350,7 @@ impl RafBuilder {
         out.extend((private_at as u32).to_le_bytes());
         out.extend(0u32.to_le_bytes());
 
-        let count = longs.len() + 1;
+        let count = longs.len() + tables.len();
         let mut values_at = private_at + 2 + count * 12 + 4;
         let mut values: Vec<u8> = Vec::new();
         out.extend((count as u16).to_le_bytes());
@@ -266,11 +369,215 @@ impl RafBuilder {
         for (tag, words) in &longs {
             entry(&mut out, *tag, 4, words.len() as u32, words);
         }
-        entry(&mut out, 0xF00B, 10, 3, &lens);
+        for (tag, words) in &tables {
+            entry(&mut out, *tag, 10, words.len() as u32 / 2, words);
+        }
         out.extend(0u32.to_le_bytes());
         out.extend(values);
+        assert!(
+            out.len() <= STRIP_AT as usize,
+            "the lens tables are too long"
+        );
         out.resize(STRIP_AT as usize, 0);
         out.extend(&self.strip);
         out
+    }
+}
+
+/// Where the stream header of a compressed strip holds its fields (`docs/39a` section 2): offset and
+/// width in bytes.
+const STREAM_FIELDS: [(&str, usize, usize); 9] = [
+    ("signature", 0, 2),
+    ("lossless flag", 2, 1),
+    ("mosaic flag", 3, 1),
+    ("bits", 4, 1),
+    ("height", 5, 2),
+    ("padded width", 7, 2),
+    ("width", 9, 2),
+    ("block width", 11, 2),
+    ("blocks per row", 13, 1),
+];
+
+/// A damaged file and what a reader may make of it.
+#[derive(Clone, Debug)]
+pub struct DamagedRaf {
+    /// What was done to it.
+    pub name: String,
+    /// The bytes.
+    pub file: Vec<u8>,
+    /// True when no decode may succeed. False for damage that only moves the bits of a stream,
+    /// which may still decode to (wrong) samples.
+    pub refused: bool,
+}
+
+impl RafBuilder {
+    /// Damaged variants of this file: cut off, offsets outside the file, counts too large, sizes
+    /// that disagree and, for a compressed strip, every block cut short or moved. The builder
+    /// must be a sound one.
+    ///
+    /// # Panics
+    ///
+    /// When the builder's own file does not have the layout [`Self::build`] writes.
+    #[must_use]
+    pub fn damaged(&self) -> Vec<DamagedRaf> {
+        let good = self.build();
+        let mut out = Vec::new();
+        let mut add = |name: String, file: Vec<u8>, refused: bool| {
+            out.push(DamagedRaf {
+                name,
+                file,
+                refused,
+            });
+        };
+        let word = |at: usize| {
+            u32::from_be_bytes(*good[at..].first_chunk().expect("in the header")) as usize
+        };
+        let (jpeg_at, tags_at, cfa_at) = (word(84), word(92), word(100));
+        let private_at = cfa_at + 26;
+        let strip_at = cfa_at + 2048;
+        let patch = |at: usize, bytes: &[u8]| {
+            let mut file = good.clone();
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+            file
+        };
+
+        for (what, keep) in [
+            ("the header", 100),
+            ("the preview", jpeg_at + 20),
+            ("the tag block", tags_at + 9),
+            ("the raw directory", private_at + 20),
+            ("the middle of the strip", strip_at + self.strip.len() / 2),
+            ("the last byte", good.len() - 1),
+        ] {
+            add(format!("cut in {what}"), good[..keep].to_vec(), true);
+        }
+        for at in [84, 88, 92, 96, 100, 104, 108] {
+            add(
+                format!("header word at {at} too large"),
+                patch(at, &u32::MAX.to_be_bytes()),
+                true,
+            );
+        }
+
+        for count in [500u32, 513, u32::MAX] {
+            add(
+                format!("{count} tags"),
+                patch(tags_at, &count.to_be_bytes()),
+                true,
+            );
+        }
+        for (what, at) in [("IFD0", cfa_at + 8), ("the private directory", private_at)] {
+            add(
+                format!("65535 entries in {what}"),
+                patch(at, &u16::MAX.to_le_bytes()),
+                true,
+            );
+        }
+        // The value of a private entry with one number.
+        let private = |tag: u16| {
+            let count = u16::from_le_bytes(*good[private_at..].first_chunk().expect("a count"));
+            (0..usize::from(count))
+                .map(|i| private_at + 2 + 12 * i)
+                .find(|&at| good[at..at + 2] == tag.to_le_bytes())
+                .expect("the entry")
+                + 8
+        };
+        for (what, length) in [
+            ("past the raw data block", self.strip.len() as u32 + 1),
+            ("far too large", u32::MAX),
+            ("16 bytes short", self.strip.len() as u32 - 16),
+            ("zero", 0),
+        ] {
+            add(
+                format!("strip length {what}"),
+                patch(private(0xF008), &length.to_le_bytes()),
+                true,
+            );
+        }
+        add(
+            "strip offset outside the block".to_owned(),
+            patch(private(0xF007), &u32::MAX.to_le_bytes()),
+            true,
+        );
+
+        // Sizes that disagree with each other, the strip or the limits.
+        add(
+            "the width tags disagree".to_owned(),
+            patch(private(0xF001), &(self.width + 6).to_le_bytes()),
+            true,
+        );
+        let mut changed = |name: &str, edit: &dyn Fn(&mut Self)| {
+            let mut builder = self.clone();
+            edit(&mut builder);
+            add(name.to_owned(), builder.build(), true);
+        };
+        changed("wider than the strip", &|b| b.width += 24);
+        changed("taller than the strip", &|b| b.height += 6);
+        changed("above 120 megapixels", &|b| {
+            (b.width, b.height) = (60_000, 60_000)
+        });
+        changed("crop outside", &|b| b.crop_size.1 = u16::MAX);
+
+        if self.compression != RafCompression::Uncompressed {
+            self.damaged_stream(&mut add);
+        }
+        out
+    }
+
+    /// The variants that damage the compressed stream.
+    fn damaged_stream(&self, add: &mut impl FnMut(String, Vec<u8>, bool)) {
+        let strip = &self.strip;
+        let mut with = |name: String, strip: Vec<u8>, refused: bool| {
+            let mut builder = self.clone();
+            builder.strip = strip;
+            add(name, builder.build(), refused);
+        };
+        let patched = |at: usize, bytes: &[u8]| {
+            let mut out = strip.clone();
+            out[at..at + bytes.len()].copy_from_slice(bytes);
+            out
+        };
+        for (what, at, len) in STREAM_FIELDS {
+            let mut out = strip.clone();
+            out[at + len - 1] ^= if what == "lossless flag" { 1 } else { 0x40 };
+            with(format!("stream {what} disagrees"), out, true);
+        }
+        with("255 blocks".to_owned(), patched(13, &[0xFF]), true);
+        with("65535 bands".to_owned(), patched(14, &[0xFF, 0xFF]), true);
+
+        let blocks = usize::from(strip[13]);
+        let size = |i: usize| {
+            u32::from_be_bytes(*strip[16 + 4 * i..].first_chunk().expect("the size table"))
+        };
+        let sizes: Vec<u32> = (0..blocks).map(size).collect();
+        let streams: u32 = sizes.iter().sum();
+        let first = strip.len() - streams as usize;
+        let mut start = first;
+        for (i, &length) in sizes.iter().enumerate() {
+            let entry = 16 + 4 * i;
+            let end = start + length as usize;
+            with(
+                format!("block {i} larger than the strip"),
+                patched(entry, &u32::MAX.to_be_bytes()),
+                true,
+            );
+            with(format!("block {i} empty"), patched(entry, &[0; 4]), true);
+            // Half the block is gone, and the table says so.
+            let kept = length / 2;
+            let mut cut = patched(entry, &kept.to_be_bytes());
+            cut.drain(start + kept as usize..end);
+            with(format!("block {i} truncated"), cut, true);
+            // The block begins 16 bytes late, or (the first one) 16 bytes early.
+            let mut moved = strip.clone();
+            if i == 0 {
+                moved.splice(start..start, [0; 16]);
+                moved[entry..entry + 4].copy_from_slice(&(length + 16).to_be_bytes());
+            } else {
+                moved[entry - 4..entry].copy_from_slice(&(sizes[i - 1] + 16).to_be_bytes());
+                moved[entry..entry + 4].copy_from_slice(&(length - 16).to_be_bytes());
+            }
+            with(format!("block {i} moved"), moved, false);
+            start = end;
+        }
     }
 }

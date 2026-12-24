@@ -11,6 +11,12 @@ const XTRANS_ARRANGEMENTS: [&[u8; 36]; 2] = [
     b"GBGGRGGRGGBGBGBRGRGRGGBGGBGGRGRGRBGB",
 ];
 
+/// Whether the compressed data can hold this 6 by 6 repeat.
+pub(crate) fn holds_xtrans(table: &[CfaColor; 36]) -> bool {
+    let letters = table.map(|c| c.letter() as u8);
+    XTRANS_ARRANGEMENTS.contains(&&letters)
+}
+
 /// Where one place of a mosaic row comes from.
 #[derive(Clone, Copy)]
 struct Place {
@@ -34,8 +40,7 @@ impl Plan {
     pub(super) fn new(mosaic: &CodecMosaic) -> Result<Self, RawError> {
         let (period, stride, slots) = match mosaic {
             CodecMosaic::XTrans(table) => {
-                let letters = table.map(|c| c.letter() as u8);
-                if !XTRANS_ARRANGEMENTS.contains(&&letters) {
+                if !holds_xtrans(table) {
                     return Err(RawError::corrupt(
                         "the X-Trans arrangement is not one the compressed data can hold",
                     ));

@@ -73,6 +73,20 @@ cargo build -p ym-cli
 python3 tools/oracle/compare_metadata.py --report /tmp/report.json /tmp/a.ARW   # --ym PATH selects the binary (default target/debug/ym)
 ```
 
+## The RAF oracle (docs/39, RF-G1 and RF-G2)
+
+`tools/oracle/raf_ci.sh [ci|all]` runs on the public files of `tools/fetch/raf-samples.sh`, which must be there: it verifies their
+SHA-256 (a missing file fails), compares every sample, black level, white balance, mosaic, crop and orientation with LibRaw
+(`raf_compare.py` with `examples/raf_dump` of `ym-raw`), the samples with rawler (`examples/raf_rawler.rs`) and runs
+`ym-raw`'s `raf_real` test with `YM_REQUIRE_RAF=1`. The `oracle` CI job runs it with the set `ci` on every push and pull request
+and with `all` on the nightly schedule. `raf_compare.py` covers the compressed files that `tests/raf_codec_files.rs` compares,
+so the job does not write that test's reference files.
+
+```
+tools/fetch/raf-samples.sh
+tools/oracle/raf_ci.sh
+```
+
 ## Real files without the corpus
 
 While `testdata/arw` is empty (the corpus hosts are unreachable from the build machine), nine real ARW

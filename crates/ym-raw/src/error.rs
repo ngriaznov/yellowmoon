@@ -55,6 +55,9 @@ pub enum RafRefusal {
         /// The model of the header, for the log.
         model: String,
     },
+    /// A compressed file whose X-Trans table is at a phase the compressed data cannot hold. The
+    /// camera's uncompressed files are read.
+    CompressedMosaic,
     /// The reader reads the file, but no colour is wired yet. RF-05 and RF-08 remove this case.
     NotOpenedYet,
 }
@@ -65,6 +68,9 @@ impl RafRefusal {
         match self {
             Self::Camera { .. } => {
                 "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras."
+            }
+            Self::CompressedMosaic => {
+                "Yellowmoon can't read this compressed Fujifilm file. It reads this camera's uncompressed files."
             }
             Self::NotOpenedYet => "Yellowmoon can't open Fujifilm RAF files yet.",
         }

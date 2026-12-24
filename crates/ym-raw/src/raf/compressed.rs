@@ -4,7 +4,7 @@
 use super::RafCompression;
 use super::codec::{self, CodecMosaic, CodecParams};
 use super::probe::RafMosaic;
-use crate::error::RawError;
+use crate::error::{RafRefusal, RawError};
 use crate::layout::{CfaColor, Plane};
 
 /// What the decoder of a compressed strip needs to know, besides the strip itself (which begins
@@ -27,8 +27,9 @@ pub struct StripParams {
 ///
 /// # Errors
 ///
-/// [`RawError::Corrupt`] for a damaged stream, a stream that disagrees with `params`, an X-Trans
-/// arrangement the format cannot hold, or `params` of an uncompressed file.
+/// [`RafRefusal::CompressedMosaic`] for an X-Trans arrangement the compressed data cannot hold.
+/// [`RawError::Corrupt`] for a damaged stream or table, a stream that disagrees with `params`, or
+/// `params` of an uncompressed file.
 pub fn decode(strip: &[u8], params: &StripParams) -> Result<Plane<u16>, RawError> {
     let lossless = match params.compression {
         RafCompression::Lossless => true,
@@ -44,10 +45,14 @@ pub fn decode(strip: &[u8], params: &StripParams) -> Result<Plane<u16>, RawError
                 .iter()
                 .map(|&code| CfaColor::from_tiff_code(code))
                 .collect();
-            colors
+            let table = colors
                 .and_then(|c| <[CfaColor; 36]>::try_from(c).ok())
-                .map(CodecMosaic::XTrans)
-                .ok_or_else(|| RawError::corrupt("the X-Trans table is damaged"))?
+                .ok_or_else(|| RawError::corrupt("the X-Trans table is damaged"))?;
+            // A sound table of a camera that is read: not a damaged file.
+            if !codec::holds_xtrans(&table) {
+                return Err(RawError::Raf(RafRefusal::CompressedMosaic));
+            }
+            CodecMosaic::XTrans(table)
         }
     };
     codec::decode(

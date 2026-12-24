@@ -191,7 +191,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: shellcheck
-        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/eval/ab/ab.sh tools/dng-convert/*.sh
+        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/oracle/raf_ci.sh tools/eval/ab/ab.sh tools/dng-convert/*.sh
       - name: fetch tool tests
         run: python3 -I -m unittest discover -s tools/fetch -p 'test_*.py' -v
       - name: oracle, looks, golden, dev and blind A/B tool tests (stdlib only)
@@ -432,6 +432,20 @@ jobs:
           cargo build -p ym-raw --release --example dng_dump
           python3 -I tools/oracle/dng_real_g1.py --dump-bin target/release/examples/dng_dump | tee "$RUNNER_TEMP/g1-real.txt"
           mkdir -p "$RUNNER_TEMP/oracle" && cp "$RUNNER_TEMP/g1-real.txt" "$RUNNER_TEMP/oracle/"
+      # docs/39 RF-G1 and RF-G2 on public CC0 RAF files (tools/fetch/raf-samples.sh, SHA-256 pinned): every sample, black, white balance,
+      # mosaic, crop and orientation against LibRaw, the samples against rawler, and the reader's real-file test. The set of every change is
+      # 7 files (264 MB); the nightly run adds 24 more (1.4 GB). A missing or changed file fails; nothing is skipped.
+      - name: Which RAF files
+        run: echo "RAF_SET=${{ github.event_name == 'schedule' && 'all' || 'ci' }}" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: testdata/raf
+          key: raf-${{ env.RAF_SET }}-${{ hashFiles('tools/fetch/raf-samples.json') }}
+          restore-keys: raf-
+      - name: Fetch the RAF files and verify them (SHA-256)
+        run: tools/fetch/raf-samples.sh --set "$RAF_SET"
+      - name: RF-G1 and RF-G2 on the RAF files
+        run: ORACLE_OUT="$RUNNER_TEMP/oracle" tools/oracle/raf_ci.sh "$RAF_SET"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1276,6 +1290,9 @@ jobs:
           - { crate: ym-raw, target: dng_probe, dict: fuzz/dictionaries/dng.dict }
           - { crate: ym-raw, target: dng_decode, dict: fuzz/dictionaries/dng.dict }
           - { crate: ym-raw, target: raf_codec, dict: fuzz/dictionaries/raf.dict, threads: 1 }
+          # malloc_mb: one allocation above this fails the run. A small file cannot fill a large image, so none may be made for it.
+          - { crate: ym-raw, target: raf_probe, dict: fuzz/dictionaries/raf.dict, threads: 1, malloc_mb: 64 }
+          - { crate: ym-raw, target: raf_decode, dict: fuzz/dictionaries/raf.dict, threads: 1, malloc_mb: 64 }
           - { crate: ym-color, target: cube_parse }
           - { crate: ym-color, target: alf_parse }
           - { crate: ym-color, target: look_json }
@@ -1308,9 +1325,11 @@ jobs:
           DICT: ${{ matrix.dict }}
           # Empty (the default: one per core) unless the entry says otherwise.
           RAYON_NUM_THREADS: ${{ matrix.threads }}
+          MALLOC_MB: ${{ matrix.malloc_mb }}
         run: |
           args=(-max_total_time=600 -rss_limit_mb=2048 -timeout=20)
           if [ -n "$DICT" ]; then args+=("-dict=$DICT"); fi
+          if [ -n "$MALLOC_MB" ]; then args+=("-malloc_limit_mb=$MALLOC_MB"); fi
           cargo +nightly fuzz run "$TARGET" -- "${args[@]}"
       - name: Keep the corpus
         if: always()

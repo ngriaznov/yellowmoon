@@ -8,14 +8,17 @@
 //!
 //! The first form writes the files for one corpus folder. The second fills the corpus folders of
 //! every target (`probe`, `tiff_walker`, `decode_any`, `ljpeg`, `craw`, `ycbcr`, `dng_probe`,
-//! `dng_decode`, `raf_codec`). The DNG seeds are files of `testgen::dng::DngBuilder`: every layout, codec,
+//! `dng_decode`, `raf_codec`, `raf_probe`, `raf_decode`). The RAF seeds are files of
+//! `testgen::raf::RafBuilder`. The DNG seeds are files of `testgen::dng::DngBuilder`: every layout, codec,
 //! sample type and storage it writes, a lossy JPEG and a JPEG XL file, and a Sony file with the
 //! `MakN` block.
 
 use ym_raw::layout::{CfaColor, CfaPattern, ChromaSubsampling};
 use ym_raw::metadata::probe_bytes;
 use ym_raw::raf::codec::CodecMosaic;
+use ym_raw::raf::uncompressed::Packing;
 use ym_raw::testgen::ljpeg_enc::{EncodeParams, HuffmanChoice, encode};
+use ym_raw::testgen::raf::{LAYOUT_BGGR, RafBuilder, pack};
 use ym_raw::testgen::{
     ArwBuilder, ContainerOnly, CrawEncoder, GpsSpec, LosslessL, LosslessMs, Packed12,
     RafCodecEncoder, RawPayload, SonyIsoTable, Sr2Variant, ThumbnailIfd, gradient_mosaic,
@@ -139,6 +142,64 @@ fn raf_codec_seeds() -> Vec<(String, Vec<u8>)> {
             }
         }
     }
+    out
+}
+
+/// Whole RAF files: every packing and mosaic uncompressed, both compressed modes, a refused
+/// camera, a compressed file with another phase of the table and some damaged ones.
+fn raf_seeds() -> Vec<(String, Vec<u8>)> {
+    let (w, h) = (48u32, 24u32);
+    let small = |bits: u16| gradient_mosaic(w, h, 0, ((1u32 << bits) - 1) as u16, u64::from(bits));
+    let mut out = Vec::new();
+    let mut add = |name: &str, builder: &RafBuilder| {
+        out.push((format!("{name}.raf"), builder.build()));
+    };
+
+    add("xtrans_12", &RafBuilder::xtrans(w, h, 12, &small(12)));
+    add("bayer_16", &RafBuilder::bayer(w, h, 16, &small(16)));
+    let values = small(14);
+    let mut packed = RafBuilder::bayer(w, h, 14, &values);
+    packed.strip = pack(&values, Packing::High14);
+    add("bayer_14_packed", &packed);
+    let mut bggr = RafBuilder::bayer(w, h, 12, &small(12));
+    bggr.model = "X10".to_owned();
+    bggr.layout = LAYOUT_BGGR;
+    bggr.crop_16_9();
+    bggr.lens.chromatic_aberration = Some(vec![[1, 1000], [2, 1000]]);
+    bggr.lens.vignetting = Some(vec![[100, 1], [90, 1]]);
+    add("bggr_16_9_lens", &bggr);
+    let mut old = RafBuilder::bayer(w, h, 12, &small(12));
+    old.model = "FinePix S5Pro".to_owned();
+    add("refused", &old);
+
+    let values = gradient_mosaic(768, 6, 0, 16_000, 9);
+    for (name, mut builder) in [
+        ("xtrans", RafBuilder::xtrans(768, 6, 14, &values)),
+        ("bayer", RafBuilder::bayer(768, 6, 14, &values)),
+    ] {
+        // The default crop is for a taller image.
+        builder.crop_origin = (0, 4);
+        builder.crop_size = (6, 760);
+        builder.compress(&values, None);
+        add(&format!("{name}_lossless"), &builder);
+        builder.compress(&values, Some(&[3, 0, 40]));
+        add(&format!("{name}_lossy"), &builder);
+        builder.shift_xtrans(1, 0);
+        add(&format!("{name}_lossy_shifted"), &builder);
+    }
+    let values = gradient_mosaic(816, 6, 0, 4000, 11);
+    let mut two = RafBuilder::xtrans(816, 6, 12, &values);
+    two.crop_origin = (0, 4);
+    two.crop_size = (6, 800);
+    two.compress(&values, None);
+    add("two_blocks", &two);
+    out.extend(
+        two.damaged()
+            .into_iter()
+            .step_by(7)
+            .enumerate()
+            .map(|(i, case)| (format!("damaged_{i}.raf"), case.file)),
+    );
     out
 }
 
@@ -423,5 +484,9 @@ fn main() {
         write_all(&format!("{root}/craw"), &craw_seeds());
         write_all(&format!("{root}/ycbcr"), &ycbcr_seeds());
         write_all(&format!("{root}/raf_codec"), &raf_codec_seeds());
+        let rafs = raf_seeds();
+        for target in ["raf_probe", "raf_decode"] {
+            write_all(&format!("{root}/{target}"), &rafs);
+        }
     }
 }
