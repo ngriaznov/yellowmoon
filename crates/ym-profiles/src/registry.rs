@@ -14,6 +14,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use ym_color::consts::Mat3;
+
+use crate::camera_matrix::CameraMatrixTable;
+use crate::named::{MakerDefault, NamedBody};
 use crate::profile::{Profile, ProfileError, ProfileId, Target};
 
 /// Why a registry (or its agreement with the profile files) was refused.
@@ -115,6 +119,9 @@ pub enum RegistryError {
         /// What is wrong.
         reason: String,
     },
+    /// A maker default or a named body breaks the list's rules.
+    #[error("named bodies: {0}")]
+    BadNamedBody(String),
     /// A profile file's own id differs from the registry's.
     #[error("{path} holds profile {found}, the registry lists it as {expected}")]
     IdMismatch {
@@ -295,6 +302,8 @@ pub struct WhiteScaleSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Body {
+    /// The maker (`SONY`).
+    pub make: String,
     /// Sony maker-note model ID (tag 0xB001).
     pub model_id: u16,
     /// IFD0 Model string, as the camera writes it (`ILCE-7RM4`).
@@ -523,6 +532,10 @@ pub struct Registry {
     pub bodies: Vec<Body>,
     /// Model string to model ID, for files without a usable maker-note ID.
     pub model_strings: BTreeMap<String, u16>,
+    /// The stand-ins of the makers whose bodies are found by name ([`crate::named`]).
+    pub maker_defaults: Vec<MakerDefault>,
+    /// The bodies found by make and model string.
+    pub named_bodies: Vec<NamedBody>,
 }
 
 /// Normalises a Model string for comparison: trimmed of whitespace and NULs, a leading `Sony ` removed,
@@ -611,18 +624,24 @@ impl Registry {
             b.validate_white_scale()?;
         }
         for p in &self.profiles {
-            let exact: Vec<&Body> = self
+            let exact = self
                 .bodies
                 .iter()
                 .filter(|b| b.profile == p.id && b.match_kind == BodyMatch::Exact)
-                .collect();
-            if exact.len() != 1 {
+                .count()
+                + self
+                    .named_bodies
+                    .iter()
+                    .filter(|b| b.profile == p.id && b.match_kind == BodyMatch::Exact)
+                    .count();
+            if exact != 1 {
                 return Err(RegistryError::ExactBodies {
                     profile: p.id.to_string(),
-                    count: exact.len(),
+                    count: exact,
                 });
             }
         }
+        self.validate_named(listed)?;
         for b in &self.bodies {
             let expected = if b.match_kind == BodyMatch::SensorFamily {
                 self.exact_body(&b.profile).map(|e| e.body.clone())
@@ -705,6 +724,7 @@ pub struct ProfileStore {
     registry: Registry,
     target: Target,
     profiles: BTreeMap<ProfileId, Arc<Profile>>,
+    camera_matrices: BTreeMap<ProfileId, CameraMatrixTable>,
 }
 
 impl ProfileStore {
@@ -741,12 +761,34 @@ impl ProfileStore {
             }
             profiles.insert(entry.id.clone(), Arc::new(profile));
         }
+        // The profiles of bodies found by name come with their mosaic matrices: their files carry none.
+        let mut camera_matrices = BTreeMap::new();
+        for body in &registry.named_bodies {
+            if body.match_kind != BodyMatch::Exact {
+                continue;
+            }
+            let path = cameras
+                .join("profiles")
+                .join(body.profile.as_str())
+                .join("xyz_to_camera.json");
+            let table = CameraMatrixTable::from_path(&path)?;
+            if table.profile != body.profile {
+                return Err(RegistryError::IdMismatch {
+                    path: path.display().to_string(),
+                    expected: body.profile.to_string(),
+                    found: table.profile.to_string(),
+                }
+                .into());
+            }
+            camera_matrices.insert(body.profile.clone(), table);
+        }
         let target = Target::from_path(data_root.join("alexa").join("target.json"))?;
         Ok(Self {
             data_root: data_root.to_path_buf(),
             registry,
             target,
             profiles,
+            camera_matrices,
         })
     }
 
@@ -802,11 +844,24 @@ impl ProfileStore {
         self.profiles.keys()
     }
 
-    /// Number of cameras with a profile of their own (the "Eleven Sony cameras have their own" of the
+    /// The matrix from scene XYZ (`Y = 1`) to camera values (green `= 1`) of a profile for a light of
+    /// `mired`: rows red, green, blue. It is what [`crate::camera_matrix`] describes, for the profiles of the
+    /// bodies found by name (Fujifilm); `None` for any other profile (a Sony DNG brings its own matrices)
+    /// or a `mired` that is not a number.
+    #[must_use]
+    pub fn xyz_to_camera(&self, id: &ProfileId, mired: f64) -> Option<Mat3> {
+        self.camera_matrices.get(id)?.at(mired)
+    }
+
+    /// Number of Sony cameras with a profile of their own (the "Eleven Sony cameras have their own" of the
     /// camera card): one per profile, since each has exactly one `exact` body.
     #[must_use]
     pub fn own_profile_count(&self) -> usize {
-        self.profiles.len()
+        self.registry
+            .bodies
+            .iter()
+            .filter(|b| b.match_kind == BodyMatch::Exact)
+            .count()
     }
 }
 
@@ -818,6 +873,7 @@ mod tests {
         let id = |s: &str| ProfileId::new(s).unwrap();
         let body =
             |model_id, model: &str, name: &str, profile: &str, kind, via: Option<&str>| Body {
+                make: "SONY".to_string(),
                 model_id,
                 model: model.to_string(),
                 body: name.to_string(),
@@ -868,6 +924,8 @@ mod tests {
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v))
                 .collect(),
+            maker_defaults: Vec::new(),
+            named_bodies: Vec::new(),
         }
     }
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "default_profile": "sony-ilce-7rm4",
   "sources": {
     "model_ids": "Sony SonyModelID values (maker-note tag 0xB001) and Model strings as the cameras write them; each pair cross-checked against independent tools (numbers only)",
@@ -50,10 +50,23 @@
     {
       "id": "sony-dsc-rx100m4",
       "path": "profiles/sony-dsc-rx100m4/profile.json"
+    },
+    {
+      "id": "fujifilm-x-t3",
+      "path": "profiles/fujifilm-x-t3/profile.json"
+    },
+    {
+      "id": "fujifilm-x-t4",
+      "path": "profiles/fujifilm-x-t4/profile.json"
+    },
+    {
+      "id": "fujifilm-gfx-100",
+      "path": "profiles/fujifilm-gfx-100/profile.json"
     }
   ],
   "bodies": [
     {
+      "make": "SONY",
       "model_id": 363,
       "model": "ILCE-7M3",
       "body": "Sony A7 III",
@@ -73,6 +86,7 @@
       "sensor_source": "Sony specification as restated by: en.wikipedia.org/wiki/Sony_%CE%B17_III (35.6 x 23.8 mm, 6000 x 4000); store.sony.co.th ILCE-7M3 specifications (35mm full frame, 24.2 MP effective)"
     },
     {
+      "make": "SONY",
       "model_id": 381,
       "model": "ILCE-7C",
       "body": "Sony A7C",
@@ -92,6 +106,7 @@
       "sensor_source": "Sony specification page(s): sony.co.th/en/interchangeable-lens-cameras/products/ilce-7c/spec (L 6000 x 4000 (24M)); store.sony.com.sg/blogs/6821926863003_40202286170267/6821926863003__specifications (35.6 x 23.8 mm)"
     },
     {
+      "make": "SONY",
       "model_id": 388,
       "model": "ILCE-7M4",
       "body": "Sony A7 IV",
@@ -111,6 +126,7 @@
       "sensor_source": "Sony specification as restated by: bhphotovideo.com Sony a7 IV (35.9 x 23.9 mm, 7008 x 4672); imaging-resource.com Sony a7 IV (35.90 x 23.90 mm, 7008 x 4672)"
     },
     {
+      "make": "SONY",
       "model_id": 397,
       "model": "ILCE-7CM2",
       "body": "Sony A7C II",
@@ -130,6 +146,7 @@
       "sensor_source": "Sony specification as restated by: bhphotovideo.com Sony a7C II (35.9 x 23.9 mm, 7008 x 4672)"
     },
     {
+      "make": "SONY",
       "model_id": 347,
       "model": "ILCE-7RM2",
       "body": "Sony A7R II",
@@ -149,6 +166,7 @@
       "sensor_source": "Sony specification page(s): sony.co.id/en/electronics/interchangeable-lens-cameras/ilce-7rm2/specifications (35.9 x 24.0 mm, L 7952 x 5304 (42M))"
     },
     {
+      "make": "SONY",
       "model_id": 362,
       "model": "ILCE-7RM3",
       "body": "Sony A7R III",
@@ -168,6 +186,7 @@
       "sensor_source": "Sony specification page(s): sony.com.tw/en/electronics/interchangeable-lens-cameras/ilce-7rm3/specifications (35.9 x 24.0 mm, L 7952 x 5304 (42M))"
     },
     {
+      "make": "SONY",
       "model_id": 386,
       "model": "ILCE-7RM3A",
       "body": "Sony A7R IIIA",
@@ -187,6 +206,7 @@
       "sensor_source": "Sony specification page(s): sony.ca/en/electronics/interchangeable-lens-cameras/ilce-7rm3a/specifications (35.9 x 24.0 mm, L 7952 x 5304 (42M))"
     },
     {
+      "make": "SONY",
       "model_id": 375,
       "model": "ILCE-7RM4",
       "body": "Sony A7R IV",
@@ -206,6 +226,7 @@
       "sensor_source": "Sony specification page(s): sony.com.tw/en/electronics/interchangeable-lens-cameras/ilce-7rm4/specifications (35.7 x 23.8 mm, L 9504 x 6336 (60M))"
     },
     {
+      "make": "SONY",
       "model_id": 387,
       "model": "ILCE-7RM4A",
       "body": "Sony A7R IVA",
@@ -225,6 +246,7 @@
       "sensor_source": "Sony specification page(s): sony.ca/en/electronics/interchangeable-lens-cameras/ilce-7rm4a/specifications (35.7 x 23.8 mm, L 9504 x 6336 (60M))"
     },
     {
+      "make": "SONY",
       "model_id": 390,
       "model": "ILCE-7RM5",
       "body": "Sony A7R V",
@@ -244,6 +266,7 @@
       "sensor_source": "Sony specification page(s): sony.co.th/en/interchangeable-lens-cameras/products/ilce-7rm5/spec (35.7 x 23.8 mm, L 9504 x 6336 (60M))"
     },
     {
+      "make": "SONY",
       "model_id": 396,
       "model": "ILCE-7CR",
       "body": "Sony A7CR",
@@ -263,6 +286,7 @@
       "sensor_source": "Sony specification page(s): sony.com.my/electronics/interchangeable-lens-cameras/ilce-7cr/specifications (35.7 x 23.8 mm, L 9504 x 6336 (60 M))"
     },
     {
+      "make": "SONY",
       "model_id": 350,
       "model": "ILCE-7SM2",
       "body": "Sony A7S II",
@@ -282,6 +306,7 @@
       "sensor_source": "Sony specification page(s): sony.co.id/en/electronics/interchangeable-lens-cameras/ilce-7sm2/specifications (35mm full frame 35.6 x 23.8 mm, L 4240 x 2832 (12M))"
     },
     {
+      "make": "SONY",
       "model_id": 383,
       "model": "ILCE-7SM3",
       "body": "Sony A7S III",
@@ -301,6 +326,7 @@
       "sensor_source": "Sony specification as restated by: bhphotovideo.com Sony a7S III (12.1 MP, 4240 x 2832); en.wikipedia.org/wiki/Sony_%CE%B17S_III (35.6 x 23.8 mm; Sony product page: 35mm full frame (35.6x23.8mm))"
     },
     {
+      "make": "SONY",
       "model_id": 385,
       "model": "ILME-FX3",
       "body": "Sony FX3",
@@ -316,6 +342,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 393,
       "model": "ZV-E1",
       "body": "Sony ZV-E1",
@@ -335,6 +362,7 @@
       "sensor_source": "Sony specification page(s): sony-mea.com/en/electronics/support/e-mount-body-zv-e-series/zv-e1/specifications (35.6 x 23.8 mm, L 4240 x 2832 (12 M))"
     },
     {
+      "make": "SONY",
       "model_id": 358,
       "model": "ILCE-9",
       "body": "Sony A9",
@@ -354,6 +382,7 @@
       "sensor_source": "Sony specification page(s): sony.com.tw/en/electronics/interchangeable-lens-cameras/ilce-9/specifications (35mm full frame 35.6 x 23.8 mm, 24.2 MP effective; 16:9 L 6000 x 3376); en.wikipedia.org/wiki/Sony_%CE%B19 (6000 x 4000 at 3:2)"
     },
     {
+      "make": "SONY",
       "model_id": 376,
       "model": "ILCE-9M2",
       "body": "Sony A9 II",
@@ -373,6 +402,7 @@
       "sensor_source": "Sony specification page(s): sony.co.in/electronics/interchangeable-lens-cameras/ilce-9m2/specifications; sony.com.sg/electronics/interchangeable-lens-cameras/ilce-9m2/specifications (35.6 x 23.8 mm; L 6000 x 4000 (24M))"
     },
     {
+      "make": "SONY",
       "model_id": 371,
       "model": "ILCE-6400",
       "body": "Sony A6400",
@@ -392,6 +422,7 @@
       "sensor_source": "Sony specification page(s): store.sony.co.th ILCE-6400 specifications (APS-C type 23.5 x 15.6 mm, L 6000 x 4000 (24M))"
     },
     {
+      "make": "SONY",
       "model_id": 379,
       "model": "ILCE-6100",
       "body": "Sony A6100",
@@ -411,6 +442,7 @@
       "sensor_source": "Sony specification page(s): sony.co.id/en/electronics/interchangeable-lens-cameras/ilce-6100/specifications (APS-C type 23.5 x 15.6 mm, 24.2 MP, L 6000 x 4000)"
     },
     {
+      "make": "SONY",
       "model_id": 378,
       "model": "ILCE-6600",
       "body": "Sony A6600",
@@ -430,6 +462,7 @@
       "sensor_source": "Sony specification page(s): sony.com.sg/electronics/interchangeable-lens-cameras/ilce-6600/specifications (APS-C type 23.5 x 15.6 mm, L 6000 x 4000 (24M))"
     },
     {
+      "make": "SONY",
       "model_id": 402,
       "model": "ILCE-6400A",
       "body": "Sony A6400A",
@@ -449,6 +482,7 @@
       "sensor_source": "Sony specification page(s): sonylatvija.com/electronics/interchangeable-lens-cameras/ilce-6400a/specifications (APS-C type 23.5 x 15.6 mm, L 6000 x 4000 (24M))"
     },
     {
+      "make": "SONY",
       "model_id": 403,
       "model": "ILCE-6100A",
       "body": "Sony A6100A",
@@ -468,6 +502,7 @@
       "sensor_source": "Sony specification page(s): sony.fr/electronics/appareils-photo-a-objectifs-interchangeables/ilce-6100a/specifications (APS-C 23.5 x 15.6 mm, 24.2 MP effective, 3:2 L 24M); the 6000 px width is the ILCE-6100 page's (sony.ca/en/electronics/interchangeable-lens-cameras/ilce-6100/specifications)"
     },
     {
+      "make": "SONY",
       "model_id": 341,
       "model": "DSC-RX100M4",
       "body": "Sony RX100 IV",
@@ -487,6 +522,7 @@
       "sensor_source": "Sony specification page(s): sony-asia.com/electronics/support/compact-cameras-dsc-rx-series/dsc-rx100m4/specifications (1.0-type 13.2 x 8.8 mm); sony.co.in/electronics/support/compact-cameras-dsc-rx-series/dsc-rx100m4/specifications (5,472 x 3,648 (20M))"
     },
     {
+      "make": "SONY",
       "model_id": 384,
       "model": "ILCE-1",
       "body": "Sony A1",
@@ -552,6 +588,7 @@
       "sensor_source": "Sony specification as restated by: en.wikipedia.org/wiki/Sony_%CE%B11 (35.9 x 24.0 mm, 8640 x 5760); imaging-resource.com Sony a1 (35.9 x 24.0 mm, 8640 x 5760); sony.co.th/en/interchangeable-lens-cameras/products/ilce-1/spec (50.1 MP effective)"
     },
     {
+      "make": "SONY",
       "model_id": 400,
       "model": "ILCE-1M2",
       "body": "Sony A1 II",
@@ -571,6 +608,7 @@
       "sensor_source": "Sony specification page(s): sony.com.tw/en/electronics/interchangeable-lens-cameras/ilce-1m2/specifications (35.9 x 24.0 mm, L 8640 x 5760 (50 M))"
     },
     {
+      "make": "SONY",
       "model_id": 392,
       "model": "ILCE-9M3",
       "body": "Sony A9 III",
@@ -590,6 +628,7 @@
       "sensor_source": "Sony specification page(s): sony.com.sg/electronics/interchangeable-lens-cameras/ilce-9m3/specifications (L 6000 x 4000 (24M)); store.sony.com.sg/blogs/7805100327067_43884466143387 (35.6 x 23.8 mm)"
     },
     {
+      "make": "SONY",
       "model_id": 407,
       "model": "ILCE-7M5",
       "body": "Sony A7 V",
@@ -609,6 +648,7 @@
       "sensor_source": "Sony specification page(s): sony.com.au/electronics/interchangeable-lens-cameras/ilce-7m5/specifications (35.9 x 23.9 mm, L 7008 x 4672 (33 M))"
     },
     {
+      "make": "SONY",
       "model_id": 410,
       "model": "ILCE-7RM6",
       "body": "Sony A7R VI",
@@ -628,6 +668,7 @@
       "sensor_source": "Sony specification page(s): sony.co.th/en/electronics/interchangeable-lens-cameras/ilce-7rm6/specifications (35.9 x 24.0 mm, L 9984 x 6656 (66 M))"
     },
     {
+      "make": "SONY",
       "model_id": 306,
       "model": "ILCE-7",
       "body": "Sony A7",
@@ -674,6 +715,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 311,
       "model": "ILCE-7R",
       "body": "Sony A7R",
@@ -705,6 +747,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 318,
       "model": "ILCE-7S",
       "body": "Sony A7S",
@@ -736,6 +779,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 313,
       "model": "ILCE-5000",
       "body": "Sony A5000",
@@ -751,6 +795,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 394,
       "model": "ILCE-6700",
       "body": "Sony A6700",
@@ -779,6 +824,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 382,
       "model": "ZV-E10",
       "body": "Sony ZV-E10",
@@ -817,6 +863,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 288,
       "model": "NEX-5N",
       "body": "Sony NEX-5N",
@@ -832,6 +879,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 296,
       "model": "NEX-5R",
       "body": "Sony NEX-5R",
@@ -868,6 +916,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 289,
       "model": "NEX-7",
       "body": "Sony NEX-7",
@@ -883,6 +932,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 261,
       "model": "DSLR-A300",
       "body": "Sony A300",
@@ -898,6 +948,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 274,
       "model": "DSLR-A500",
       "body": "Sony A500",
@@ -913,6 +964,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 297,
       "model": "DSC-RX100",
       "body": "Sony RX100",
@@ -941,6 +993,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 308,
       "model": "DSC-RX100M2",
       "body": "Sony RX100 II",
@@ -969,6 +1022,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 374,
       "model": "DSC-RX100M7",
       "body": "Sony RX100 VII",
@@ -997,6 +1051,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 365,
       "model": "DSC-RX10M4",
       "body": "Sony RX10 IV",
@@ -1025,6 +1080,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 312,
       "model": "ILCE-6000",
       "body": "Sony A6000",
@@ -1091,6 +1147,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 357,
       "model": "ILCE-6300",
       "body": "Sony A6300",
@@ -1142,6 +1199,7 @@
       }
     },
     {
+      "make": "SONY",
       "model_id": 360,
       "model": "ILCE-6500",
       "body": "Sony A6500",
@@ -1225,5 +1283,553 @@
     "NEX-7": 289,
     "ZV-E1": 393,
     "ZV-E10": 382
-  }
+  },
+  "maker_defaults": [
+    {
+      "make": "FUJIFILM",
+      "model_prefix": "GFX",
+      "profile": "fujifilm-gfx-100"
+    },
+    {
+      "make": "FUJIFILM",
+      "model_prefix": "",
+      "profile": "fujifilm-x-t3"
+    }
+  ],
+  "named_bodies": [
+    {
+      "make": "FUJIFILM",
+      "model": "X-T3",
+      "body": "Fujifilm X-T3",
+      "profile": "fujifilm-x-t3",
+      "match": "exact",
+      "via": null,
+      "notes": "Measured by Weta (rawtoaces-data): fujifilm/Fujifilm_X-T3_380_780_5.json."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T4",
+      "body": "Fujifilm X-T4",
+      "profile": "fujifilm-x-t4",
+      "match": "exact",
+      "via": null,
+      "notes": "Measured by Weta (rawtoaces-data): fujifilm/Fujifilm_X-T4_380_780_5.json."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX 100",
+      "body": "Fujifilm GFX 100",
+      "profile": "fujifilm-gfx-100",
+      "match": "exact",
+      "via": null,
+      "notes": "Measured by Weta (rawtoaces-data): fujifilm/Fujifilm_GFX_100_380_780_5.json."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T30",
+      "body": "Fujifilm X-T30",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T30 II",
+      "body": "Fujifilm X-T30 II",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-Pro3",
+      "body": "Fujifilm X-Pro3",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-S10",
+      "body": "Fujifilm X-S10",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E4",
+      "body": "Fujifilm X-E4",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100V",
+      "body": "Fujifilm X100V",
+      "profile": "fujifilm-x-t3",
+      "match": "sensor_family",
+      "via": "Fujifilm X-T3",
+      "notes": "Same published colour data as the X-T3; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX100S",
+      "body": "Fujifilm GFX100S",
+      "profile": "fujifilm-gfx-100",
+      "match": "sensor_family",
+      "via": "Fujifilm GFX 100",
+      "notes": "Same published colour data as the GFX 100; shares its profile. Chosen once by comparing published colour matrices; only the choice is recorded (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-Pro1",
+      "body": "Fujifilm X-Pro1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-Pro2",
+      "body": "Fujifilm X-Pro2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T1",
+      "body": "Fujifilm X-T1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T2",
+      "body": "Fujifilm X-T2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T5",
+      "body": "Fujifilm X-T5",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T10",
+      "body": "Fujifilm X-T10",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T20",
+      "body": "Fujifilm X-T20",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T30 III",
+      "body": "Fujifilm X-T30 III",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T50",
+      "body": "Fujifilm X-T50",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T100",
+      "body": "Fujifilm X-T100",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-T200",
+      "body": "Fujifilm X-T200",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E1",
+      "body": "Fujifilm X-E1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E2",
+      "body": "Fujifilm X-E2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E2S",
+      "body": "Fujifilm X-E2S",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E3",
+      "body": "Fujifilm X-E3",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-E5",
+      "body": "Fujifilm X-E5",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-H1",
+      "body": "Fujifilm X-H1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-H2",
+      "body": "Fujifilm X-H2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-H2S",
+      "body": "Fujifilm X-H2S",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-S20",
+      "body": "Fujifilm X-S20",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-M1",
+      "body": "Fujifilm X-M1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-M5",
+      "body": "Fujifilm X-M5",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A1",
+      "body": "Fujifilm X-A1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A2",
+      "body": "Fujifilm X-A2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A3",
+      "body": "Fujifilm X-A3",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A5",
+      "body": "Fujifilm X-A5",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A7",
+      "body": "Fujifilm X-A7",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A10",
+      "body": "Fujifilm X-A10",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-A20",
+      "body": "Fujifilm X-A20",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100S",
+      "body": "Fujifilm X100S",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100T",
+      "body": "Fujifilm X100T",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100F",
+      "body": "Fujifilm X100F",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100VI",
+      "body": "Fujifilm X100VI",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X70",
+      "body": "Fujifilm X70",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "XF10",
+      "body": "Fujifilm XF10",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X20",
+      "body": "Fujifilm X20",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X30",
+      "body": "Fujifilm X30",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "XQ1",
+      "body": "Fujifilm XQ1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "XQ2",
+      "body": "Fujifilm XQ2",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X half",
+      "body": "Fujifilm X half",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX 50S",
+      "body": "Fujifilm GFX 50S",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX 50R",
+      "body": "Fujifilm GFX 50R",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX50S II",
+      "body": "Fujifilm GFX50S II",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX100 II",
+      "body": "Fujifilm GFX100 II",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX100S II",
+      "body": "Fujifilm GFX100S II",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "GFX100RF",
+      "body": "Fujifilm GFX100RF",
+      "profile": "fujifilm-gfx-100",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm GFX 100 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X10",
+      "body": "Fujifilm X10",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
+      "open": "open: RF-02 decides whether this camera's raw files can be read"
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X-S1",
+      "body": "Fujifilm X-S1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
+      "open": "open: RF-02 decides whether this camera's raw files can be read"
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "XF1",
+      "body": "Fujifilm XF1",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3).",
+      "open": "open: RF-02 decides whether this camera's raw files can be read"
+    }
+  ]
 }

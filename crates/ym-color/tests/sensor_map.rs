@@ -2,7 +2,7 @@
 //!
 //! * `M_map = sum_k p_k M_k(mired)` against `runtime_ref.sensor_map` / `fit.blend_map` through the
 //!   reference file (1e-12);
-//! * white preservation to 1e-12 over random class probabilities and mireds, on all 11 profiles;
+//! * white preservation to 1e-12 over random class probabilities and mireds, on all 14 profiles;
 //! * entries are reproduced exactly at their own mired, the blend is continuous and stays inside the
 //!   range of the stored matrices;
 //! * empty classes.

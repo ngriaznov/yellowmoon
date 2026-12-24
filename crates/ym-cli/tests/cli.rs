@@ -342,7 +342,7 @@ fn doctor_json_has_the_same_parts() {
     for model in v["illuminant_models"].as_array().expect("models") {
         assert_eq!(model["sha256"].as_str().expect("hash").len(), 64);
     }
-    assert_eq!(v["profiles"].as_array().expect("profiles").len(), 11);
+    assert_eq!(v["profiles"].as_array().expect("profiles").len(), 14);
     assert_eq!(v["looks"]["built_in"], 2);
     assert_eq!(v["looks"]["imported"], 0);
 }

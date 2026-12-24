@@ -24,7 +24,7 @@
     "spectral_curves": {
       "description": "Measured curves, path relative to data/cameras/ (rawtoaces-data JSON format, Weta, Apache-2.0).",
       "type": "string",
-      "pattern": "^sony/Sony_[A-Za-z0-9-]+_380_780_5\\.json$"
+      "pattern": "^(sony/Sony_[A-Za-z0-9-]+|fujifilm/Fujifilm_[A-Za-z0-9_-]+)_380_780_5\\.json$"
     },
     "sensor_map": {
       "description": "Per-light white-preserving 3x3 maps from white-balanced camera RGB to white-balanced ALEXA RGB (docs/02 C2). Runtime: M_map = sum_k p_k M_k(mired); M_k interpolates linearly in mired between the two bracketing entries of class k and clamps at the ends.",

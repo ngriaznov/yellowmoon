@@ -77,7 +77,7 @@ impl Eval {
         }
     }
 
-    /// A Sony body's curves as the research scripts use them: noise below zero clipped, peak 1.
+    /// A measured body's curves as the research scripts use them: noise below zero clipped, peak 1.
     fn sony(profile: &Profile) -> SpectralCurves {
         let curves = profile.load_curves(&data_root()).expect("curves load");
         peak_normalized(curves.clipped_at_zero())
@@ -267,7 +267,10 @@ fn own_and_stand_in_numbers_reproduce_sony_profiles_csv() {
     let mut max_csv: BTreeMap<&str, f64> = BTreeMap::new();
     let mut max_py = 0.0_f64;
     let started = std::time::Instant::now();
-    for p in s.profiles() {
+    for p in s
+        .profiles()
+        .filter(|p| s.registry().exact_body(&p.id).is_some())
+    {
         let own_curves = Eval::sony(p);
         let key = format!("{} {}", "Sony", own_curves.model());
         let row = csv
@@ -325,6 +328,76 @@ fn own_and_stand_in_numbers_reproduce_sony_profiles_csv() {
         max_py <= 1e-6,
         "the Rust port drifted from the Python evaluation: {max_py:e}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fujifilm: the colour table of docs/39 section 3 (gate RF-G4)
+// ---------------------------------------------------------------------------------------------
+
+/// Median, p95 and max over every colour of every light of the results.
+fn pooled(results: &[BTreeMap<String, Vec<f64>>]) -> [f64; 3] {
+    let all: Vec<f64> = results
+        .iter()
+        .flat_map(|r| r.values().flatten().copied())
+        .collect();
+    let s = Summary::of(&all).unwrap();
+    [s.median, s.p95, s.max]
+}
+
+/// Each measured Fujifilm body with its own curves, with each of the other two (six pairs, given as the
+/// range) and with the A7R IV, through the shipped profiles and their curve files, within 0.05 of the table.
+#[test]
+fn fujifilm_borrowing_costs_reproduce_docs_39() {
+    let Some(fx) = Fixtures::load_or_skip() else {
+        return;
+    };
+    let ev = Eval::new(fx);
+    let s = store();
+    let fuji: Vec<SpectralCurves> = ["fujifilm-x-t3", "fujifilm-x-t4", "fujifilm-gfx-100"]
+        .iter()
+        .map(|id| Eval::sony(s.profile_by_name(id).unwrap()))
+        .collect();
+    let a7r4 = Eval::sony(s.default_profile());
+
+    let own: Vec<_> = fuji.iter().map(|c| ev.map_error(c, c)).collect();
+    let sony: Vec<_> = fuji.iter().map(|c| ev.map_error(c, &a7r4)).collect();
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [0.0_f64; 3];
+    for (i, body) in fuji.iter().enumerate() {
+        for (j, lender) in fuji.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let v = pooled(&[ev.map_error(body, lender)]);
+            eprintln!(
+                "  {} with the {}: {:.3} / {:.3} / {:.3}",
+                body.model(),
+                lender.model(),
+                v[0],
+                v[1],
+                v[2]
+            );
+            low = std::array::from_fn(|k| low[k].min(v[k]));
+            high = std::array::from_fn(|k| high[k].max(v[k]));
+        }
+    }
+    for (name, ours, published) in [
+        ("own curves", pooled(&own), [0.57, 2.01, 3.97]),
+        ("borrowed, lowest", low, [0.63, 1.89, 3.56]),
+        ("borrowed, highest", high, [0.88, 2.37, 4.32]),
+        ("A7R IV", pooled(&sony), [1.61, 3.86, 6.10]),
+    ] {
+        eprintln!(
+            "{name}: median {:.3}, p95 {:.3}, max {:.3}",
+            ours[0], ours[1], ours[2]
+        );
+        for k in 0..3 {
+            assert!(
+                (ours[k] - published[k]).abs() <= 0.05,
+                "{name}: {ours:?} against {published:?}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -765,7 +838,7 @@ fn the_gate_with_a_rust_refit_reproduces_the_gate_numbers() {
         }
     }
     eprintln!(
-        "gate with the Rust refit, 11 bodies x 9 lights ({:.1} s): max |difference| to gate.json {max_diff:.2e}",
+        "gate with the Rust refit, every profile x 9 lights ({:.1} s): max |difference| to gate.json {max_diff:.2e}",
         started.elapsed().as_secs_f64()
     );
     for r in &a7r4 {

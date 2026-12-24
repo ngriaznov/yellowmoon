@@ -16,6 +16,11 @@ Layout (schema: ``crates/ym-profiles/schema/registry.schema.json``):
                      0xB001. Model strings are the ones the cameras write for each ID.
 ``default_profile``  the stand-in for every other Sony file (A7R IV).
 ``profiles``         profile id -> path relative to ``data/cameras/``.
+``named_bodies``     the Fujifilm bodies, found by make and model string instead of an ID:
+                     ``{make, model, body, profile, match, via, notes}`` (and ``open`` where it is not
+                     decided that the file can be read). Their white scale comes from the photo itself.
+``maker_defaults``   make and model prefix -> the stand-in for a model not in ``named_bodies``;
+                     the longest prefix wins.
 
 Lookup (docs/03): exact model ID -> sensor family -> default. A model ID not in ``bodies``
 gets ``default_profile`` with ``match = "default"``.
@@ -29,11 +34,13 @@ import sys
 from pathlib import Path
 
 from training.common import jsonfmt, paths
+from training.sensor_map import fujifilm_data as fd
 from training.sensor_map import registry_data as rd
 
 #: 1.1.0 added the sensor geometry, 1.2.0 the white scale, 1.3.0 the stand-in bodies that carry a scale fitted on their
-#: own files (15 more ``default`` bodies) and the pinned ``files`` / ``file_spread_percent`` of a ``presets`` source.
-REGISTRY_VERSION = "1.3.0"
+#: own files (15 more ``default`` bodies) and the pinned ``files`` / ``file_spread_percent`` of a ``presets`` source;
+#: 1.4.0 added ``make`` to every body, ``maker_defaults`` and the Fujifilm ``named_bodies`` (``docs/39`` section 3).
+REGISTRY_VERSION = "1.4.0"
 WHITE_SCALE_JSON = Path(__file__).resolve().parents[1] / "white_scale" / "white_scale.json"
 
 
@@ -77,11 +84,33 @@ def _white_scale_fields(b: rd.Body, table: dict) -> dict:
     return {"white_scale": entry["white_scale"], "white_scale_source": source}
 
 
+def _named_body(b: fd.NamedBody) -> dict:
+    prof = fd.PROFILE_BY_ID[b.profile]
+    if b.match == "exact":
+        notes = f"Measured by Weta (rawtoaces-data): {prof.spectral_curves}."
+    elif b.match == "sensor_family":
+        notes = (f"Same published colour data as the {prof.model}; shares its profile. Chosen once by comparing "
+                 "published colour matrices; only the choice is recorded (docs/39 section 3).")
+    else:
+        notes = f"No measured profile; uses the {prof.body} stand-in. Its colours are an estimate (docs/39 section 3)."
+    return {
+        "make": fd.MAKE,
+        "model": b.model,
+        "body": b.body,
+        "profile": b.profile,
+        "match": b.match,
+        "via": prof.body if b.match == "sensor_family" else None,
+        "notes": notes,
+        **({"open": b.open} if b.open else {}),
+    }
+
+
 def build() -> dict:
     table = json.loads(WHITE_SCALE_JSON.read_text())
     bodies = []
     for b in rd.BODIES:
         bodies.append({
+            "make": "SONY",
             "model_id": b.model_id,
             "model": b.model,
             "body": b.body,
@@ -105,10 +134,15 @@ def build() -> dict:
                        "'restated' when a retailer or reference site restated the Sony specification.",
         },
         "profiles": [
-            {"id": p.id, "path": f"profiles/{p.id}/profile.json"} for p in rd.PROFILES
+            {"id": p.id, "path": f"profiles/{p.id}/profile.json"} for p in (*rd.PROFILES, *fd.PROFILES)
         ],
         "bodies": bodies,
         "model_strings": model_strings,
+        "maker_defaults": [
+            {"make": fd.MAKE, "model_prefix": "GFX", "profile": fd.GFX_DEFAULT},
+            {"make": fd.MAKE, "model_prefix": "", "profile": fd.X_DEFAULT},
+        ],
+        "named_bodies": [_named_body(b) for b in fd.BODIES],
     }
 
 

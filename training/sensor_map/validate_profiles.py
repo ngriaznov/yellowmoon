@@ -229,16 +229,18 @@ def check_registry(rep: Report, reg: dict, profile_ids: set[str]) -> None:
     for p in reg["profiles"]:
         rep.check((paths.CAMERAS_DIR / p["path"]).exists(), f"registry: {p['path']} not found")
     by_profile: dict[str, list[dict]] = {pid: [] for pid in listed}
-    for b in reg["bodies"]:
+    for b in [*reg["bodies"], *reg["named_bodies"]]:
         rep.check(b["profile"] in listed, f"registry: {b['model']}: unknown profile {b['profile']}")
-        if b["match"] == "default":
-            rep.check(b["profile"] == reg["default_profile"], f"registry: {b['model']}: default body must use default_profile")
         if b["match"] == "exact":
             by_profile.setdefault(b["profile"], []).append(b)
     for pid, exact in by_profile.items():
         rep.check(len(exact) == 1, f"registry: profile {pid} has {len(exact)} exact bodies, expected 1")
-    exact_body = {b["profile"]: b["body"] for b in reg["bodies"] if b["match"] == "exact"}
     for b in reg["bodies"]:
+        if b["match"] == "default":
+            rep.check(b["profile"] == reg["default_profile"], f"registry: {b['model']}: default body must use default_profile")
+    exact_body = {b["profile"]: b["body"] for b in [*reg["bodies"], *reg["named_bodies"]] if b["match"] == "exact"}
+    check_named(rep, reg)
+    for b in [*reg["bodies"], *reg["named_bodies"]]:
         if b["match"] == "sensor_family":
             rep.check(b["via"] == exact_body.get(b["profile"]), f"registry: {b['model']}: via {b['via']!r} is not the measured body of {b['profile']}")
     by_model = {b["model"]: b["model_id"] for b in reg["bodies"]}
@@ -257,6 +259,37 @@ def check_registry(rep: Report, reg: dict, profile_ids: set[str]) -> None:
         rep.check(ours == table, f"registry: differs from docs/03: only in registry {sorted(set(ours.items()) - set(table.items()))}, "
                                  f"only in docs {sorted(set(table.items()) - set(ours.items()))}")
         rep.check(len(table) >= 25, f"docs/03 table parse found only {len(table)} model IDs")
+
+
+NAMED_ROW = re.compile(r"^\|(?P<models>[^|]+)\|\s*(?P<profile>fujifilm-[a-z0-9-]+)\s*\|\s*(?P<match>exact|same colour data|stand-in)\s*\|\s*$")
+
+
+def named_docs_table() -> dict[str, tuple[str, str]]:
+    """model -> (profile, match) from docs/03's Fujifilm table."""
+    out = {}
+    for line in (paths.REPO_ROOT / "docs" / "03-camera-profiles.md").read_text().splitlines():
+        m = NAMED_ROW.match(line)
+        if m:
+            match = {"same colour data": "sensor_family", "stand-in": "default"}.get(m["match"], m["match"])
+            for model in m["models"].split(","):
+                out[model.strip()] = (m["profile"], match)
+    return out
+
+
+def check_named(rep: Report, reg: dict) -> None:
+    named = reg["named_bodies"]
+    keys = [(b["make"], re.sub(r"\s", "", b["model"]).lower()) for b in named]
+    rep.check(len(keys) == len(set(keys)), "registry: duplicate named body")
+    defaults = {d["model_prefix"]: d["profile"] for d in reg["maker_defaults"]}
+    for b in named:
+        if b["match"] == "default":
+            want = defaults["GFX" if b["model"].startswith("GFX") else ""]
+            rep.check(b["profile"] == want, f"registry: {b['model']}: stand-in must use {want}")
+    ours = {b["model"]: (b["profile"], b["match"]) for b in named}
+    table = named_docs_table()
+    rep.check(ours == table, f"registry: named bodies differ from docs/03: only in registry "
+                             f"{sorted(set(ours.items()) - set(table.items()))}, only in docs "
+                             f"{sorted(set(table.items()) - set(ours.items()))}")
 
 
 def check_pairings(rep: Report, reg: dict, docs: dict[str, dict]) -> None:
@@ -288,7 +321,7 @@ def check_target(rep: Report) -> None:
 def main() -> int:
     rep = Report()
     profile_files = sorted(paths.PROFILES_DIR.glob("*/profile.json"))
-    rep.check(len(profile_files) == 11, f"expected 11 profile files, found {len(profile_files)}")
+    rep.check(len(profile_files) == 14, f"expected 14 profile files (11 Sony, 3 Fujifilm), found {len(profile_files)}")
     ids = set()
     docs: dict[str, dict] = {}
     for pf in profile_files:

@@ -218,7 +218,7 @@ fn every_shipped_profile_has_valid_spectral_tables() {
         white.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
         n += 1;
     }
-    assert_eq!(n, 11);
+    assert_eq!(n, 14);
 }
 
 /// Which tolerance of the file applies to an off-grid temperature of a table.
@@ -478,7 +478,7 @@ fn locus_round_trips_over_the_whole_range_on_every_profile() {
         }
     }
     eprintln!(
-        "locus round trip over 11 profiles x 300 temperatures: blackbody max {:.3e} K / {:.3e} Duv, daylight max {:.3e} K / {:.3e} Duv",
+        "locus round trip over 14 profiles x 300 temperatures: blackbody max {:.3e} K / {:.3e} Duv, daylight max {:.3e} K / {:.3e} Duv",
         worst_bb.0, worst_bb.1, worst_dy.0, worst_dy.1
     );
 }
@@ -720,7 +720,7 @@ fn duv_has_the_right_size_and_sign_on_every_profile() {
         }
     }
     eprintln!(
-        "Duv size on 11 profiles, 11 temperatures, 4 tints: worst |ratio - 1| {worst_ratio:.2e}, worst |CCT/T - 1| {worst_cct:.2e}"
+        "Duv size on 14 profiles, 11 temperatures, 4 tints: worst |ratio - 1| {worst_ratio:.2e}, worst |CCT/T - 1| {worst_cct:.2e}"
     );
 }
 
