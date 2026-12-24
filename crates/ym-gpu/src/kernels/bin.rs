@@ -266,14 +266,28 @@ pub fn encode_bin(
     // The output rows are written at their own row index less the destination's first row: the
     // dispatch starts at `rows.start`.
     let ub = passes.uniform("bin uniform", &u)?;
+    let radii = params
+        .vignette
+        .as_ref()
+        .and_then(VignetteTable::radii_uniform);
+    let knot_radii = radii
+        .as_ref()
+        .map(|r| passes.uniform("bin knot radii", r))
+        .transpose()?;
+    let mut bindings = vec![
+        (0, ub.binding()),
+        (1, slab.buf.binding()),
+        (2, out.buf.binding()),
+    ];
+    let mut kernel = KernelId::Bin;
+    if let Some(r) = &knot_radii {
+        kernel = KernelId::BinRadii;
+        bindings.push((7, r.binding()));
+    }
     passes.dispatch(
-        KernelId::Bin,
+        kernel,
         "bin",
-        &[
-            (0, ub.binding()),
-            (1, slab.buf.binding()),
-            (2, out.buf.binding()),
-        ],
+        &bindings,
         (
             (params.out_w() as u32).div_ceil(GROUP),
             ((rows.end - rows.start) as u32).div_ceil(GROUP),
@@ -318,14 +332,28 @@ pub fn encode_bin_sigma(
     u.flags[2] = sigma.height as u32;
     u.out = [0, oh as u32, out.stride as u32, out.plane_len() as u32];
     let ub = passes.uniform("bin sigma uniform", &u)?;
+    let radii = params
+        .vignette
+        .as_ref()
+        .and_then(VignetteTable::radii_uniform);
+    let knot_radii = radii
+        .as_ref()
+        .map(|r| passes.uniform("bin sigma knot radii", r))
+        .transpose()?;
+    let mut bindings = vec![
+        (0, ub.binding()),
+        (1, sigma.buf.binding()),
+        (2, out.buf.binding()),
+    ];
+    let mut kernel = KernelId::BinSigma;
+    if let Some(r) = &knot_radii {
+        kernel = KernelId::BinSigmaRadii;
+        bindings.push((7, r.binding()));
+    }
     passes.dispatch(
-        KernelId::BinSigma,
+        kernel,
         "bin sigma",
-        &[
-            (0, ub.binding()),
-            (1, sigma.buf.binding()),
-            (2, out.buf.binding()),
-        ],
+        &bindings,
         ((ow as u32).div_ceil(GROUP), (oh as u32).div_ceil(GROUP), 1),
     )?;
     Ok(out)
@@ -396,9 +424,13 @@ pub(super) fn body(id: KernelId) -> String {
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/front_exact.wgsl"));
     s.push_str(include_str!("../shaders/front_vig.wgsl"));
+    s.push_str(super::prep::vig_gain_wgsl(matches!(
+        id,
+        KernelId::BinRadii | KernelId::BinSigmaRadii
+    )));
     s.push_str(include_str!("../shaders/bin.wgsl"));
     let entry = match id {
-        KernelId::BinSigma => "bin_sigma_main",
+        KernelId::BinSigma | KernelId::BinSigmaRadii => "bin_sigma_main",
         _ => "bin_main",
     };
     s.push_str(&format!(

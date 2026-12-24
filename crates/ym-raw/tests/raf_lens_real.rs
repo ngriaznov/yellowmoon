@@ -11,7 +11,10 @@
 //! The estimators are small and coarse (block matching on a plain interpolation of the mosaic), so
 //! the bounds are loose; the figures are printed (`--nocapture`).
 
-use std::path::PathBuf;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
 
 use ym_raw::decode::decode;
 use ym_raw::raf::{FujiLensCorrection, RafInfo};
@@ -70,18 +73,25 @@ fn plane(info: &RafInfo, data: &[u16], colour: u8) -> Image {
     let crop = info.crop;
     let (w, h) = (crop.width as usize, crop.height as usize);
     let black = info.black.iter().sum::<u32>() as f32 / info.black.len() as f32;
+    // The mosaic repeats every six photosites (Bayer's two divide six).
+    let own: [[bool; 6]; 6] = std::array::from_fn(|y| {
+        std::array::from_fn(|x| {
+            info.mosaic
+                .color_at(x + crop.x as usize, y + crop.y as usize) as u8
+                == colour
+        })
+    });
     let value = |x: usize, y: usize| {
         let (rx, ry) = (x + crop.x as usize, y + crop.y as usize);
-        let own = info.mosaic.color_at(rx, ry) as u8 == colour;
-        own.then(|| {
+        own[y % 6][x % 6].then(|| {
             (f32::from(data[ry * info.width as usize + rx]) - black)
                 .max(0.0)
                 .sqrt()
         })
     };
     let mut out = vec![0.0; w * h];
-    for y in 0..h {
-        for x in 0..w {
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, to) in row.iter_mut().enumerate() {
             let (mut sum, mut weight) = (0.0, 0.0);
             for yy in y.saturating_sub(2)..(y + 3).min(h) {
                 for xx in x.saturating_sub(2)..(x + 3).min(w) {
@@ -93,9 +103,9 @@ fn plane(info: &RafInfo, data: &[u16], colour: u8) -> Image {
                     }
                 }
             }
-            out[y * w + x] = if weight > 0.0 { sum / weight } else { 0.0 };
+            *to = if weight > 0.0 { sum / weight } else { 0.0 };
         }
-    }
+    });
     Image {
         width: w,
         height: h,
@@ -161,22 +171,30 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// Median radial shift of `other` against `green` in pixels, taken as positive outwards, over
 /// patches from 0.45 to 0.95 of the half-diagonal; `factor(r)` moves the sampling of `other`
 /// outwards. Returns the median of `|shift|`.
-fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64) -> f64 {
+fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64 + Sync) -> f64 {
     const P: usize = 48;
     const REACH: i32 = 12;
     const STEP: f64 = 0.5;
     let (cx, cy) = (green.width as f64 / 2.0, green.height as f64 / 2.0);
     let half = cx.hypot(cy);
-    let mut found = Vec::new();
-    for gy in (16..green.height - P - 16).step_by(P * 5) {
-        for gx in (16..green.width - P - 16).step_by(P * 5) {
+    let patches: Vec<(usize, usize)> = (16..green.height - P - 16)
+        .step_by(P * 5)
+        .flat_map(|gy| {
+            (16..green.width - P - 16)
+                .step_by(P * 5)
+                .map(move |gx| (gx, gy))
+        })
+        .collect();
+    let found: Vec<f64> = patches
+        .par_iter()
+        .filter_map(|&(gx, gy)| {
             let (px, py) = (
                 gx as f64 + P as f64 / 2.0 - cx,
                 gy as f64 + P as f64 / 2.0 - cy,
             );
             let rr = px.hypot(py);
             if !(0.45..0.95).contains(&(rr / half)) {
-                continue;
+                return None;
             }
             let (ux, uy) = (px / rr, py / rr);
             let patch = |image: &Image, shift: f64, scale: bool| {
@@ -205,31 +223,25 @@ fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64) -> f64 {
                 })
                 .sum();
             if contrast(&reference) < 0.3 || radial < 100.0 {
-                continue;
+                return None;
             }
             let score = |k: i32| correlation(&reference, &patch(other, f64::from(k) * STEP, true));
             // Whole pixels first, then the two half steps beside the best.
-            let Some((coarse, _)) = (-REACH..=REACH)
+            let (coarse, _) = (-REACH..=REACH)
                 .step_by(2)
                 .map(|k| (k, score(k)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-            else {
-                continue;
-            };
+                .max_by(|a, b| a.1.total_cmp(&b.1))?;
             let around: Vec<f32> = (coarse - 2..=coarse + 2).map(score).collect();
-            let Some((best, &value)) = around[1..4]
+            let (best, &value) = around[1..4]
                 .iter()
                 .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-            else {
-                continue;
-            };
-            if value > 0.6 && coarse.abs() < REACH {
+                .max_by(|a, b| a.1.total_cmp(b.1))?;
+            (value > 0.6 && coarse.abs() < REACH).then(|| {
                 let sub = peak(around[best], value, around[best + 2]);
-                found.push((f64::from(coarse + best as i32 - 1) + sub) * STEP);
-            }
-        }
-    }
+                (f64::from(coarse + best as i32 - 1) + sub) * STEP
+            })
+        })
+        .collect();
     median(found.iter().map(|s| s.abs()).collect())
 }
 
@@ -389,9 +401,13 @@ impl Matcher<'_> {
                 .map(|(value, _)| (value - 0.3).max(0.0))
                 .sum()
         };
-        (0..=24)
+        let scores: Vec<(f64, f32)> = (0..=24)
+            .into_par_iter()
             .map(|i| 0.94 + 0.005 * f64::from(i))
             .map(|zoom| (zoom, score(zoom)))
+            .collect();
+        scores
+            .into_iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(1.0, |best| best.0)
     }
@@ -406,14 +422,18 @@ impl Matcher<'_> {
         for _ in 0..2 {
             pairs.clear();
             points.clear();
-            for k in 0..13 * 9 {
-                let (x0, y0) = self.corner(k % 13, k / 13, 13, 9);
-                if let Some((value, pair)) = self.find(x0, y0, zoom, centre)
-                    && value >= 0.55
-                {
-                    pairs.push(pair);
-                    points.push((x0 as f64 + P as f64 / 2.0, y0 as f64 + P as f64 / 2.0));
-                }
+            let found: Vec<_> = (0..13 * 9)
+                .into_par_iter()
+                .filter_map(|k| {
+                    let (x0, y0) = self.corner(k % 13, k / 13, 13, 9);
+                    let (value, pair) = self.find(x0, y0, zoom, centre)?;
+                    let at = (x0 as f64 + P as f64 / 2.0, y0 as f64 + P as f64 / 2.0);
+                    (value >= 0.55).then_some((pair, at))
+                })
+                .collect();
+            for (pair, at) in found {
+                pairs.push(pair);
+                points.push(at);
             }
             if pairs.len() >= 10 {
                 let (s, c, _) = zoom_fit(&pairs);
@@ -431,6 +451,93 @@ impl Matcher<'_> {
     }
 }
 
+/// What one file says: its lines, its failures and its CA sums.
+#[derive(Default)]
+struct Report {
+    text: String,
+    failures: Vec<String>,
+    before: f64,
+    after: f64,
+}
+
+fn check(path: &Path) -> Report {
+    let mut report = Report::default();
+    let name = path
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    let image = decode(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let info = image.meta.raf.as_deref().expect("a RAF");
+    let Some(lens) = info.lens_correction() else {
+        let _ = writeln!(report.text, "{name}: no correction");
+        return report;
+    };
+    let data = &image.data.as_u16().expect("u16").data;
+    let green = plane(info, data, 1);
+    let half = (f64::from(info.crop.width)).hypot(f64::from(info.crop.height)) / 2.0;
+
+    if lens.distortion.is_some() {
+        let jpeg = jpeg_green(path, info);
+        let matcher = Matcher {
+            green: &green,
+            jpeg: &jpeg,
+            lens: &lens,
+        };
+        let (with, without, n) = matcher.residual();
+        let amplitude = (0..=20)
+            .map(|i| (lens.source_factor(f64::from(i) / 20.0) - 1.0).abs())
+            .fold(0.0, f64::max);
+        let _ = writeln!(
+            report.text,
+            "{name}: distortion {:.1} % at most, {n} patches, median left {with:.2} px with, {without:.2} px without",
+            100.0 * amplitude
+        );
+        // A table of one per cent or more moves the corner by tens of pixels. Small-sensor
+        // files with soft patches find too few or poor matches to be judged.
+        let pixel = f64::from(info.crop.width) / jpeg.width as f64;
+        if amplitude > 0.01 && n >= 40 && !(with < 0.35 * without && with < 2.0 * pixel) {
+            report
+                .failures
+                .push(format!("{name}: distortion {with:.2} against {without:.2}"));
+        }
+    }
+
+    if let Some(tables) = &lens.chromatic_aberration {
+        for (colour, table, label) in [(0, &tables[0], "red"), (2, &tables[1], "blue")] {
+            let other = plane(info, data, colour);
+            // The table is at green's raw radius: exactly where the mosaic correction reads it.
+            let before = ca_shift(&green, &other, |_| 1.0);
+            let after = ca_shift(&green, &other, |r| table.eval(r));
+            let predicted = (table.eval(0.7) - 1.0).abs() * 0.7 * half;
+            let _ = writeln!(
+                report.text,
+                "{name}: CA {label}, table {predicted:.2} px at 0.7: median shift {before:.2} px before, {after:.2} px after"
+            );
+            if before.is_finite() && after.is_finite() {
+                report.before += before;
+                report.after += after;
+            }
+            // Where the table is large, each file must gain. One known exception: the blue of
+            // the XF18mmF2, whose raw shows a third of what its table says (docs/39).
+            let exception = label == "blue"
+                && image
+                    .meta
+                    .lens_model
+                    .as_deref()
+                    .is_some_and(|l| l.starts_with("XF18mmF2"));
+            let gained = after < 0.9 * before;
+            if predicted >= 2.0 && !exception && !gained {
+                report
+                    .failures
+                    .push(format!("{name}: CA {label} {after:.2} against {before:.2}"));
+            }
+        }
+    }
+
+    report
+}
+
 #[test]
 fn the_tables_of_real_files_agree_with_their_pixels() {
     let files = files();
@@ -440,72 +547,15 @@ fn the_tables_of_real_files_agree_with_their_pixels() {
     }
     let mut failures = Vec::new();
     let (mut before_sum, mut after_sum) = (0.0, 0.0);
-    for path in files {
-        let name = path
-            .file_name()
-            .expect("name")
-            .to_string_lossy()
-            .into_owned();
-        let image = decode(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let info = image.meta.raf.as_deref().expect("a RAF");
-        let Some(lens) = info.lens_correction() else {
-            eprintln!("{name}: no correction");
-            continue;
-        };
-        let data = &image.data.as_u16().expect("u16").data;
-        let green = plane(info, data, 1);
-        let half = (f64::from(info.crop.width)).hypot(f64::from(info.crop.height)) / 2.0;
-
-        if lens.distortion.is_some() {
-            let jpeg = jpeg_green(&path, info);
-            let matcher = Matcher {
-                green: &green,
-                jpeg: &jpeg,
-                lens: &lens,
-            };
-            let (with, without, n) = matcher.residual();
-            let amplitude = (0..=20)
-                .map(|i| (lens.source_factor(f64::from(i) / 20.0) - 1.0).abs())
-                .fold(0.0, f64::max);
-            eprintln!(
-                "{name}: distortion {:.1} % at most, {n} patches, median left {with:.2} px with, {without:.2} px without",
-                100.0 * amplitude
-            );
-            // A table of one per cent or more moves the corner by tens of pixels. Small-sensor
-            // files with soft patches find too few or poor matches to be judged.
-            let pixel = f64::from(info.crop.width) / jpeg.width as f64;
-            if amplitude > 0.01 && n >= 40 && !(with < 0.35 * without && with < 2.0 * pixel) {
-                failures.push(format!("{name}: distortion {with:.2} against {without:.2}"));
-            }
-        }
-
-        if let Some(tables) = &lens.chromatic_aberration {
-            for (colour, table, label) in [(0, &tables[0], "red"), (2, &tables[1], "blue")] {
-                let other = plane(info, data, colour);
-                // The table is at green's raw radius: exactly where the mosaic correction reads it.
-                let before = ca_shift(&green, &other, |_| 1.0);
-                let after = ca_shift(&green, &other, |r| table.eval(r));
-                let predicted = (table.eval(0.7) - 1.0).abs() * 0.7 * half;
-                eprintln!(
-                    "{name}: CA {label}, table {predicted:.2} px at 0.7: median shift {before:.2} px before, {after:.2} px after"
-                );
-                if before.is_finite() && after.is_finite() {
-                    before_sum += before;
-                    after_sum += after;
-                }
-                // Where the table is large, each file must gain. One known exception: the blue of
-                // the XF18mmF2, whose raw shows a third of what its table says (docs/39).
-                let exception = label == "blue"
-                    && image
-                        .meta
-                        .lens_model
-                        .as_deref()
-                        .is_some_and(|l| l.starts_with("XF18mmF2"));
-                let gained = after < 0.9 * before;
-                if predicted >= 2.0 && !exception && !gained {
-                    failures.push(format!("{name}: CA {label} {after:.2} against {before:.2}"));
-                }
-            }
+    // As many files at once as there are cores, and no more than three: a 102 MP file takes more
+    // than 1 GB. The reports come in the order of the files.
+    for batch in files.chunks(rayon::current_num_threads().min(3)) {
+        let reports: Vec<Report> = batch.par_iter().map(|path| check(path)).collect();
+        for report in reports {
+            eprint!("{}", report.text);
+            failures.extend(report.failures);
+            before_sum += report.before;
+            after_sum += report.after;
         }
     }
     eprintln!(

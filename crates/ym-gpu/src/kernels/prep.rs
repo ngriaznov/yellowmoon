@@ -507,6 +507,9 @@ impl DeviceRaw {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VignetteTable {
     att: Vec<f64>,
+    /// For knots at radii of their own: what the table is linear in at each knot (the radius or
+    /// its square), and whether that is the square. `None` for Sony's even spacing.
+    radii: Option<(Vec<f64>, bool)>,
 }
 
 impl VignetteTable {
@@ -523,7 +526,36 @@ impl VignetteTable {
                 ys.len()
             )));
         }
-        Ok(VignetteTable { att: ys.to_vec() })
+        let table = profile.table();
+        Ok(VignetteTable {
+            att: ys.to_vec(),
+            radii: table.radii_in_square().map(|square| {
+                let at = table.xs().into_iter();
+                (at.map(|r| if square { r * r } else { r }).collect(), square)
+            }),
+        })
+    }
+
+    /// The knot radii as the shader reads them (`VigR`), for knots that have their own: the
+    /// kernels with `front_vig_radii.wgsl` then run.
+    pub(crate) fn radii_uniform(&self) -> Option<VigR> {
+        let (at, _) = self.radii.as_ref()?;
+        let mut u = VigR {
+            at: [[0.0; 4]; 16],
+            inv: [[0.0; 4]; 16],
+        };
+        let put = |to: &mut [[f32; 4]; 16], i: usize, v: f64| {
+            let (hi, lo) = split_f64(v);
+            to[i / 2][2 * (i % 2)] = hi;
+            to[i / 2][2 * (i % 2) + 1] = lo;
+        };
+        for (i, &x) in at.iter().enumerate() {
+            put(&mut u.at, i, x);
+            if let Some(&next) = at.get(i + 1) {
+                put(&mut u.inv, i, 1.0 / (next - x));
+            }
+        }
+        Some(u)
     }
 
     /// The number of knots.
@@ -575,6 +607,14 @@ pub(crate) struct VigU {
     att: [[f32; 4]; 16],
 }
 
+/// The shader's `VigR` block (`front_vig_radii.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct VigR {
+    at: [[f32; 4]; 16],
+    inv: [[f32; 4]; 16],
+}
+
 /// `v` as a pair of `f32` whose sum is `v` to 48 bits.
 fn split_f64(v: f64) -> (f32, f32) {
     let hi = v as f32;
@@ -621,10 +661,17 @@ impl VigU {
             att[i / 2][2 * (i % 2) + 1] = lo;
         }
         // r = sqrt(X^2 + Y^2) / sqrt(w^2 + h^2) for the doubled offsets X, Y; u = r (n - 1) - 0.5.
-        let diag = ((width as f64).powi(2) + (height as f64).powi(2)).sqrt();
-        let (scale_hi, scale_lo) = split_f64((t.att.len() - 1) as f64 / diag);
+        // With knots at their own radii the shader wants r itself, or r^2.
+        let diag2 = (width as f64).powi(2) + (height as f64).powi(2);
+        let diag = diag2.sqrt();
+        let (scale, square) = match t.radii {
+            None => ((t.att.len() - 1) as f64 / diag, false),
+            Some((_, false)) => (1.0 / diag, false),
+            Some((_, true)) => (1.0 / diag2, true),
+        };
+        let (scale_hi, scale_lo) = split_f64(scale);
         VigU {
-            info: [t.att.len() as u32, 0, 0, 0],
+            info: [t.att.len() as u32, u32::from(square), 0, 0],
             k: [scale_hi, scale_lo, MIN_ATTENUATION as f32, 0.0],
             att,
         }
@@ -746,11 +793,32 @@ pub fn encode_prep(
     let bindings = raw.bindings();
     let ub = passes.uniform("prep uniform", &u)?;
     let is_f32 = raw.format == RawFormat::F32;
+    let radii = params
+        .vignette
+        .as_ref()
+        .and_then(VignetteTable::radii_uniform);
+    // Float words are a DNG's, whose vignetting is its opcodes'.
+    if is_f32 && radii.is_some() {
+        return Err(GpuError::InvalidInput(
+            "prep: a vignetting table at its own radii needs 16-bit words".into(),
+        ));
+    }
+    let knot_radii = radii
+        .as_ref()
+        .map(|r| passes.uniform("prep knot radii", r))
+        .transpose()?;
     // A kernel binds the raw buffers it reads: the 16-bit one reads two slabs, the `f32` one four.
     let (prep_id, mask_id) = if is_f32 {
         (KernelId::PrepF32, KernelId::PrepMaskF32)
     } else {
-        (KernelId::Prep, KernelId::PrepMask)
+        (
+            if radii.is_some() {
+                KernelId::PrepRadii
+            } else {
+                KernelId::Prep
+            },
+            KernelId::PrepMask,
+        )
     };
     let mut prep_bindings = vec![
         (0, ub.binding()),
@@ -761,6 +829,9 @@ pub fn encode_prep(
     if is_f32 {
         prep_bindings.push((3, bindings[2].clone()));
         prep_bindings.push((4, bindings[3].clone()));
+    }
+    if let Some(r) = &knot_radii {
+        prep_bindings.push((7, r.binding()));
     }
     passes.dispatch(
         prep_id,
@@ -853,6 +924,15 @@ fn unpack_mask(bytes: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+/// The `vig_gain` of a module: for Sony's evenly spaced knots, or for knots at their own radii.
+pub(super) fn vig_gain_wgsl(radii: bool) -> &'static str {
+    if radii {
+        include_str!("../shaders/front_vig_radii.wgsl")
+    } else {
+        include_str!("../shaders/front_vig_even.wgsl")
+    }
+}
+
 /// The WGSL of a prep-module kernel: the shared blocks, the shader file and the kernel's `main`.
 pub(super) fn body(id: KernelId) -> String {
     let mut s = String::new();
@@ -863,6 +943,7 @@ pub(super) fn body(id: KernelId) -> String {
         KernelId::PrepF32 | KernelId::PrepMaskF32
     )));
     s.push_str(include_str!("../shaders/front_vig.wgsl"));
+    s.push_str(vig_gain_wgsl(id == KernelId::PrepRadii));
     s.push_str(include_str!("../shaders/prep.wgsl"));
     let entry = match id {
         KernelId::PrepMask | KernelId::PrepMaskF32 => "prep_mask",

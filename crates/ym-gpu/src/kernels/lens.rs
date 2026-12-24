@@ -18,6 +18,7 @@ use super::grid::GridU;
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::lens::LensGeometry;
+use crate::cpu::spline::LinearKnots;
 use crate::cpu::tiling::Rect;
 use crate::cpu::{Placement, RgbImage};
 use crate::device::{GpuContext, GpuError};
@@ -67,6 +68,52 @@ pub struct LensTable {
     /// `K_red,i - 1` and `K_blue,i - 1` when the geometry has a CA table.
     ca: Option<(Vec<f32>, Vec<f32>)>,
     ca_in_r9: bool,
+    /// The knot radii, when a table has radii of its own; the kernel is then `LensRadii`.
+    radii: Option<LensR>,
+}
+
+/// The uniform block of the knot radii (`lens_radii.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct LensR {
+    square: [u32; 4],
+    dist: [[f32; 4]; 8],
+    car: [[f32; 4]; 8],
+    cab: [[f32; 4]; 8],
+}
+
+impl LensR {
+    /// The radii of all three tables, when any table of `geo` has radii of its own (an evenly
+    /// spaced one beside it then gives its radii too).
+    fn of(geo: &LensGeometry) -> Option<LensR> {
+        let ca = geo.ca_tables();
+        let tables = [
+            geo.distortion_table(),
+            ca.map(|(red, _)| red),
+            ca.map(|(_, blue)| blue),
+        ];
+        tables
+            .iter()
+            .flatten()
+            .any(|t| t.radii_in_square().is_some())
+            .then(|| {
+                let square =
+                    |i: usize| tables[i].and_then(LinearKnots::radii_in_square) == Some(true);
+                let at = |i: usize| {
+                    let radii = tables[i].map(LinearKnots::xs).unwrap_or_default();
+                    pad(&radii
+                        .iter()
+                        .map(|&r| (if square(i) { r * r } else { r }) as f32)
+                        .collect::<Vec<_>>())
+                };
+                LensR {
+                    square: [square(0).into(), square(1).into(), square(2).into(), 0],
+                    dist: at(0),
+                    car: at(1),
+                    cab: at(2),
+                }
+            })
+    }
 }
 
 impl LensTable {
@@ -105,6 +152,7 @@ impl LensTable {
                 .map(|(r, b)| Ok::<_, GpuError>((minus_one(r)?, minus_one(b)?)))
                 .transpose()?,
             ca_in_r9: geo.ca_in_r9(),
+            radii: LensR::of(geo),
         })
     }
 
@@ -250,15 +298,28 @@ pub fn encode_lens(
         cab,
         g: grid,
     };
+    let mut u = u;
+    let mut kernel = KernelId::Lens;
+    let mut radii = None;
+    if let Some(r) = &table.radii {
+        // The shader takes the radius itself, not the knot index.
+        u.k = [(1.0 / diag) as f32, (1.0 / diag) as f32, 0.0, 0.0];
+        kernel = KernelId::LensRadii;
+        radii = Some(passes.uniform("lens knot radii", r)?);
+    }
     let ub = passes.uniform("lens uniform", &u)?;
+    let mut bindings = vec![
+        (0, ub.binding()),
+        (1, src.buf.binding()),
+        (2, dst.buf.binding()),
+    ];
+    if let Some(r) = &radii {
+        bindings.push((3, r.binding()));
+    }
     passes.dispatch(
-        KernelId::Lens,
+        kernel,
         "lens r9",
-        &[
-            (0, ub.binding()),
-            (1, src.buf.binding()),
-            (2, dst.buf.binding()),
-        ],
+        &bindings,
         (
             (out.w as u32).div_ceil(GROUP),
             (out.h as u32).div_ceil(GROUP),
@@ -302,10 +363,16 @@ pub fn lens(
 }
 
 /// The WGSL of the lens kernel.
-pub(super) fn body() -> String {
+pub(super) fn body(id: KernelId) -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/lens.wgsl"));
+    s.push_str(if id == KernelId::LensRadii {
+        include_str!("../shaders/lens_radii.wgsl")
+    } else {
+        include_str!("../shaders/lens_even.wgsl")
+    });
+    s.push_str(include_str!("../shaders/lens_main.wgsl"));
     s.push_str(super::grid::WGSL);
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\

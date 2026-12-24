@@ -221,6 +221,24 @@ impl LensGeometry {
         })
     }
 
+    /// A geometry from tables of factors over the output radius: `distortion` is `F`, `ca` is
+    /// `[K_red, K_blue]`. For makers whose knots are not Sony's (`docs/39-fuji-raf.md` section
+    /// 4.3); the switches are the caller's, who leaves a table out. The crop is the whole frame.
+    pub fn from_knots(
+        frame_w: usize,
+        frame_h: usize,
+        distortion: Option<LinearKnots>,
+        ca: Option<[LinearKnots; 2]>,
+    ) -> LensGeometry {
+        let (ca_red, ca_blue) = ca.map(|[r, b]| (r, b)).unzip();
+        LensGeometry {
+            distortion,
+            ca_red,
+            ca_blue,
+            ..LensGeometry::identity(frame_w, frame_h)
+        }
+    }
+
     /// The geometry of a file whose opcodes carry a lens warp (`docs/38` section 8.3, the one-source
     /// rule). `use_distortion` takes the distortion from the warp's green plane and `use_ca` takes
     /// the lateral CA from the difference of its red and blue planes to the green one; a kind the
@@ -434,6 +452,16 @@ impl LensGeometry {
             (Some(r), Some(b)) => Some((r.ys(), b.ys())),
             _ => None,
         }
+    }
+
+    /// The distortion table, knots and all.
+    pub fn distortion_table(&self) -> Option<&LinearKnots> {
+        self.distortion.as_ref()
+    }
+
+    /// The red and blue CA tables, knots and all.
+    pub fn ca_tables(&self) -> Option<(&LinearKnots, &LinearKnots)> {
+        self.ca_red.as_ref().zip(self.ca_blue.as_ref())
     }
 
     /// Whether the R9 resample applies the lateral CA (`true`, the default) or the chain has taken

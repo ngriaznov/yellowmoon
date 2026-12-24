@@ -161,19 +161,17 @@ The part left over in the wide files is mostly the estimator (a free polynomial 
 - **The XF18's blue does not agree**: the table says 2.7 px at 0.7 of the radius, the raw shows about a third of that at most, and applying it makes this scene worse (both files are of one camera and lens; one scene). The same column is confirmed elsewhere and the layout leaves no other reading, so it is read as written; why it differs is not known.
 - Small shifts (under 1 px) are mixed: several files lose a few tenths, among them the small sensors and the X-T200's blue. The camera's JPEG cannot judge CA (its chroma shows no shift even where the raw and the table agree on one).
 
-### 4.3 What the render path has to do
+### 4.3 The types of the lens stages (as built, 2026-12-24)
 
-`meta.raf.as_deref()?.lens_correction()` gives `FujiLensCorrection { distortion, chromatic_aberration: [red, blue], vignetting }`, each an optional `RadialTable` (radii, values, linear in `r` or `r²`, held beyond the ends):
+Sony's knots are at `(i + 0.5)/(n - 1)`, linear in `r`, so these tables did not fit (resampled onto 32 such knots the distortion is off by up to 3.2 px). Added:
 
-- `source_factor(r_out)` is the `F` of `LensGeometry` (source = centre + `d F(r_out)`); `source_table()` is the same as a table of at most 21 knots over the output radius, within 0.12 px of it on every surveyed table.
-- `chromatic_aberration` and `vignetting` are taken at the **raw** radius. The mosaic CA step (R5b) needs nothing new: its curves are radial shifts over the source radius, `r_px (v(r) - 1)`. The front vignetting step takes the gain `1 / v`.
+- **CPU.** `LinearKnots::at_radii(radii, values, linear_in_square)` beside `LinearKnots::sony`; `LensGeometry::from_knots(w, h, distortion, [red, blue])` and `VignetteProfile::from_table`. The Sony and DNG constructors and their arithmetic are as before.
+- **Device.** The kernels `PrepRadii`, `BinRadii`, `BinSigmaRadii` and `LensRadii` (`front_vig_radii.wgsl`, `lens_radii.wgsl`) upload the knot radii beside the values. They are chosen from the table itself, so the chain is unchanged. The other kernels' WGSL is byte for byte what it was, in all three storage modes (the shader files were split for that). `PrepRadii` takes 16-bit words only.
+- **Conversion.** `ym_core::pipeline::fuji_lens::fuji_lens_stages(&lens, w, h, switches)` gives `FujiStages { vignette, geometry }`. Vignetting is the file's table at the raw radius. Distortion and CA are tabulated over the output radius (`FujiLensCorrection::over_output`, at most 21 knots); the mosaic CA curves come from the geometry as for Sony.
 
-**The existing types cannot hold these tables exactly**: `LinearKnots::sony` and `VignetteProfile` have their knots at `(i + 0.5)/(n - 1)`, linear in `r`. Resampling onto 32 such knots is off by up to 3.2 px on distortion, so it was not done. The smallest addition, in `ym-gpu`:
+Against the f64 evaluation at 102 MP, the three layouts, 8 % barrel: distortion within 0.072 px (test bound 0.15; 0.12 px on the surveyed tables), red and blue against green 0.001 px (0.01), the mosaic CA curves 0.12 px (0.2); the gain is the file's to 1e-12. Device against CPU on lavapipe, with the Sony path's bounds (`ym-gpu/tests/gpu_lens_knots.rs`): vignetting, binning and binned sigma bit-equal; the resample 5.4e-7 on small frames (bound 6e-6), 3.5e-5 at the corner of 102 MP with 3.5 % of distortion and 4.5e-5 at 40 MP with 9 % (6e-5). The error follows the displacement in pixels: at 9 % of 102 MP, which no surveyed lens has, it is 8e-5, and 6.5e-5 on Sony's path.
 
-1. `LinearKnots` gains a constructor from knot radii, values and a "linear in `r²`" flag (Sony's unchanged); `LensGeometry` and `VignetteProfile` take such tables.
-2. `lens.wgsl` and `front_vig.wgsl` upload the knot radii and the flag. Sony's arithmetic stays as it is, so no existing render changes.
-
-Then RF-07's "device equals the CPU" is tested there.
+**Still to wire (RF-05b).** Nothing calls `fuji_lens_stages`. The render plan takes `vignette` for R3 and `geometry.with_auto_crop().with_ca_on_mosaic()` for R5b and R9; a binned view calls the function again with `(w/k, h/k)` and scales the crop (`RawPlan::lens_at` builds from Sony tags today); then the camera card says what the file has.
 
 ## 5. Entry points and copy
 

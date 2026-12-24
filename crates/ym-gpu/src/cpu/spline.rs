@@ -1,7 +1,8 @@
 //! Interpolation of the lens knots (`docs/05-raw-processing.md` sections R3 and R9).
 //!
 //! The vignetting gain `G(r)`, the distortion factor `F(r)` and the two CA factors `K(r)` are all
-//! given as a handful of knots at evenly spaced radii.
+//! given as a handful of knots: evenly spaced radii in Sony's tags, radii of their own in
+//! Fujifilm's tables (`docs/39-fuji-raf.md` section 4).
 //!
 //! * [`LinearKnots`] is what the lens stages use: piecewise-linear interpolation with the knots at
 //!   `(i + 0.5) / (n - 1)`, which is exactly how darktable 4.6.1 (the oracle of the lens gate in
@@ -135,13 +136,26 @@ fn end_slope(h0: f64, h1: f64, d0: f64, d1: f64) -> f64 {
     d
 }
 
-/// A function given at `n >= 2` knots with uniform spacing, read by linear interpolation and held
-/// at the end values outside the first and last knot.
+/// A function given at `n >= 2` knots, read by linear interpolation and held at the end values
+/// outside the first and last knot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearKnots {
-    first: f64,
-    step: f64,
+    spacing: Spacing,
     ys: Vec<f64>,
+}
+
+/// Where the knots of a [`LinearKnots`] lie.
+#[derive(Clone, Debug, PartialEq)]
+enum Spacing {
+    /// Knot `i` at `first + i step` ([`LinearKnots::sony`]).
+    Even { first: f64, step: f64 },
+    /// Knot `i` at `radii[i]` ([`LinearKnots::at_radii`]). `at` is what the value is linear in:
+    /// the radius, or its square.
+    Radii {
+        radii: Vec<f64>,
+        at: Vec<f64>,
+        square: bool,
+    },
 }
 
 impl LinearKnots {
@@ -155,17 +169,58 @@ impl LinearKnots {
         }
         let step = 1.0 / (n - 1) as f64;
         Ok(LinearKnots {
-            first: 0.5 * step,
-            step,
+            spacing: Spacing::Even {
+                first: 0.5 * step,
+                step,
+            },
             ys: ys.to_vec(),
         })
     }
 
-    /// The knot abscissae.
+    /// Knot `i` at the normalised radius `radii[i]`, the value linear in the radius between knots,
+    /// or in its square with `linear_in_square`. Needs at least two knots, the radii finite, not
+    /// negative and strictly increasing.
+    ///
+    /// # Errors
+    ///
+    /// [`CpuError::Mismatch`] for knots that are not so.
+    pub fn at_radii(
+        radii: &[f64],
+        ys: &[f64],
+        linear_in_square: bool,
+    ) -> Result<LinearKnots, CpuError> {
+        let at: Vec<f64> = radii
+            .iter()
+            .map(|&r| if linear_in_square { r * r } else { r })
+            .collect();
+        let ordered = radii.first().is_some_and(|&r| r >= 0.0)
+            && at.iter().all(|x| x.is_finite())
+            && at.is_sorted_by(|a, b| a < b);
+        if radii.len() < 2 || radii.len() != ys.len() || !ordered {
+            return Err(CpuError::Mismatch(format!(
+                "knots at radii need >= 2 finite, increasing radii from 0 up (got {} radii, {} values)",
+                radii.len(),
+                ys.len()
+            )));
+        }
+        Ok(LinearKnots {
+            spacing: Spacing::Radii {
+                radii: radii.to_vec(),
+                at,
+                square: linear_in_square,
+            },
+            ys: ys.to_vec(),
+        })
+    }
+
+    /// The knot abscissae (radii).
     pub fn xs(&self) -> Vec<f64> {
-        (0..self.ys.len())
-            .map(|i| self.first + self.step * i as f64)
-            .collect()
+        match &self.spacing {
+            Spacing::Even { first, step } => (0..self.ys.len())
+                .map(|i| first + step * i as f64)
+                .collect(),
+            Spacing::Radii { radii, .. } => radii.clone(),
+        }
     }
 
     /// The knot values.
@@ -173,19 +228,43 @@ impl LinearKnots {
         &self.ys
     }
 
-    /// Evaluates the interpolant at `x`; a NaN gives the first knot value.
+    /// For knots given [at radii](Self::at_radii): whether the value is linear in the squared
+    /// radius. `None` for the evenly spaced layout.
+    pub fn radii_in_square(&self) -> Option<bool> {
+        match &self.spacing {
+            Spacing::Even { .. } => None,
+            Spacing::Radii { square, .. } => Some(*square),
+        }
+    }
+
+    /// Evaluates the interpolant at the radius `x`; a NaN gives the first knot value.
     #[inline]
     pub fn eval(&self, x: f64) -> f64 {
         let n = self.ys.len();
-        let u = (x - self.first) / self.step;
-        if u.is_nan() || u <= 0.0 {
-            return self.ys[0];
-        }
-        if u >= (n - 1) as f64 {
-            return self.ys[n - 1];
-        }
-        let i = u as usize;
-        let t = u - i as f64;
+        let (i, t) = match &self.spacing {
+            Spacing::Even { first, step } => {
+                let u = (x - first) / step;
+                if u.is_nan() || u <= 0.0 {
+                    return self.ys[0];
+                }
+                if u >= (n - 1) as f64 {
+                    return self.ys[n - 1];
+                }
+                let i = u as usize;
+                (i, u - i as f64)
+            }
+            Spacing::Radii { at, square, .. } => {
+                let v = if *square { x * x } else { x };
+                if x.is_nan() || x <= 0.0 || v <= at[0] {
+                    return self.ys[0];
+                }
+                if v >= at[n - 1] {
+                    return self.ys[n - 1];
+                }
+                let i = at.partition_point(|&a| a <= v) - 1;
+                (i, (v - at[i]) / (at[i + 1] - at[i]))
+            }
+        };
         self.ys[i] + (self.ys[i + 1] - self.ys[i]) * t
     }
 }
@@ -232,6 +311,48 @@ mod tests {
         assert_eq!(k.eval(5.0), 8.0);
         assert_eq!(k.eval(f64::NAN), 1.0);
         assert!(LinearKnots::sony(&[1.0]).is_err());
+    }
+
+    #[test]
+    fn knots_at_radii_are_read_in_the_radius_or_its_square() {
+        let radii = [0.0, 0.5, 1.0];
+        let ys = [1.0, 2.0, 4.0];
+        let linear = LinearKnots::at_radii(&radii, &ys, false).unwrap();
+        let square = LinearKnots::at_radii(&radii, &ys, true).unwrap();
+        for (r, y) in radii.iter().zip(ys) {
+            assert_eq!(linear.eval(*r), y);
+            assert_eq!(square.eval(*r), y);
+        }
+        assert_eq!(linear.eval(0.75), 3.0);
+        // 0.75^2 lies 5/12 of the way from 0.25 to 1.
+        assert!((square.eval(0.75) - (2.0 + 2.0 * 0.3125 / 0.75)).abs() < 1e-12);
+        assert_eq!((linear.eval(-1.0), linear.eval(f64::NAN)), (1.0, 1.0));
+        assert_eq!(square.eval(3.0), 4.0);
+        assert_eq!(square.xs(), radii);
+        assert_eq!(square.radii_in_square(), Some(true));
+        for (radii, ys) in [
+            (&[0.0][..], &[1.0][..]),
+            (&[0.0, 0.0], &[1.0, 1.0]),
+            (&[-0.1, 1.0], &[1.0, 1.0]),
+            (&[0.0, f64::INFINITY], &[1.0, 1.0]),
+            (&[0.0, 1.0], &[1.0]),
+        ] {
+            assert!(
+                LinearKnots::at_radii(radii, ys, false).is_err(),
+                "{radii:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sony_table_given_at_its_radii_is_the_same_function() {
+        let sony = LinearKnots::sony(&[1.0, 1.001, 0.98, 1.03, 1.07, 1.1]).unwrap();
+        let radii = LinearKnots::at_radii(&sony.xs(), sony.ys(), false).unwrap();
+        assert_eq!(sony.radii_in_square(), None);
+        for i in 0..=1200 {
+            let x = f64::from(i) / 1000.0;
+            assert!((sony.eval(x) - radii.eval(x)).abs() < 1e-15, "{x}");
+        }
     }
 
     #[test]

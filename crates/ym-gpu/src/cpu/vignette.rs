@@ -70,6 +70,23 @@ impl VignetteProfile {
         })
     }
 
+    /// A profile from a table of `G(r)`, the share of the light that reaches the radius, for
+    /// makers whose tables are not Sony's tag 0x7032 (`docs/39-fuji-raf.md` section 4.3).
+    #[must_use]
+    pub fn from_table(attenuation: LinearKnots) -> VignetteProfile {
+        VignetteProfile {
+            attenuation,
+            opcodes: None,
+            after_demosaic: None,
+        }
+    }
+
+    /// The table of `G(r)`, knots and all.
+    #[must_use]
+    pub fn table(&self) -> &LinearKnots {
+        &self.attenuation
+    }
+
     /// A profile that only carries the opcodes of a DNG: `list2` runs with R1/R3 on the mosaic,
     /// `list3` at R6b on the demosaiced image. It has no Sony table (the attenuation is 1
     /// everywhere), so the file's opcodes are the only source of the vignetting
