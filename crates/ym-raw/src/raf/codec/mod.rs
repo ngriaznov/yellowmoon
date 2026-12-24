@@ -14,14 +14,12 @@
 //! plane; the only other memory per block is its tracks and statistics (about 40 KB). The result
 //! and the error do not depend on the number of threads.
 
-// The per-sample functions are forced into the pass, which keeps the bit reader in registers
-// (docs/39 section 2.2, "As built"). Their casts are between values the format bounds: samples
-// and predictions are at most 2^16 - 1, a read is at most 16 bits.
+// The casts of the hot path are between values the format bounds: samples and predictions are at
+// most 2^16 - 1 and one read is at most 16 bits.
 #![allow(
-    clippy::inline_always,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "hot path, measured; value ranges bounded by the format"
+    reason = "value ranges bounded by the format"
 )]
 
 mod bits;

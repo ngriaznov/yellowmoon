@@ -17,23 +17,29 @@ const HALVE_AT: u32 = 64;
 /// The most low bits of a code.
 const MAX_LOW_BITS: u32 = 15;
 
+/// Entries of a level table: differences `-4096 ..= 4095`, clamped. A power of two, and wider
+/// than the largest threshold (2061).
+const LEVELS: usize = 8192;
+const ZERO: usize = LEVELS / 2;
+
+/// The level (section 7.1) of every difference, so that two loads stand for eight comparisons.
+type Levels = [i8; LEVELS];
+
 /// Everything a quantizer value fixes, and the table that goes with it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct Quant {
     u: i32,
     step: i32,
     range: u32,
     code_bits: u32,
     limit: u32,
-    t1: u32,
-    t2: u32,
-    t3: u32,
     pub(super) initial_sum: u32,
     largest: i32,
     /// The signed context is `weight * a + b`.
     weight: i32,
     /// Where its table starts in a group.
     base: usize,
+    levels: Levels,
 }
 
 impl Quant {
@@ -49,27 +55,32 @@ impl Quant {
             range,
             code_bits,
             limit: 4 * u32::from(bits) - code_bits - 1,
-            t1: 3 * q + 18,
-            t2: 5 * q + 67,
-            t3: 7 * q + 276,
             initial_sum: ((range + 32) / 64).max(2),
             largest: largest.cast_signed(),
             weight,
             base,
+            levels: levels_of(q as usize, [3 * q + 18, 5 * q + 67, 7 * q + 276]),
         }
     }
 
-    /// The level of a difference (section 7.1), with its sign.
-    #[inline(always)]
+    /// The level of a difference, with its sign.
+    #[inline]
     fn level(&self, d: i32) -> i32 {
-        let m = d.unsigned_abs();
-        let level = i32::from(m > self.u.cast_unsigned())
-            + i32::from(m >= self.t1)
-            + i32::from(m >= self.t2)
-            + i32::from(m >= self.t3);
-        let sign = d >> 31;
-        (level ^ sign) - sign
+        let at = d.clamp(-(ZERO as i32), ZERO as i32 - 1) + ZERO as i32;
+        i32::from(self.levels[at as usize & (LEVELS - 1)])
     }
+}
+
+/// The level table of quantizer `q`: 0 up to `q`, then 1 to 4 from each of the thresholds on.
+fn levels_of(q: usize, thresholds: [u32; 3]) -> Levels {
+    let mut levels = [0; LEVELS];
+    let [t1, t2, t3] = thresholds.map(|t| t as usize);
+    for (level, start, end) in [(1, q + 1, t1), (2, t1, t2), (3, t2, t3), (4, t3, ZERO)] {
+        levels[ZERO + start..ZERO + end].fill(level);
+        levels[ZERO - end + 1..=ZERO - start].fill(-level);
+    }
+    levels[0] = -4; // -4096
+    levels
 }
 
 /// The quantizers in force in a band (section 7.2).
@@ -120,7 +131,7 @@ impl Cell {
     }
 
     /// The smallest `n <= 15` with `count * 2^n >= sum`.
-    #[inline(always)]
+    #[inline]
     fn low_bits(self) -> u32 {
         // The difference of the bit lengths is the answer or one below it.
         let n = self
@@ -134,7 +145,7 @@ impl Cell {
 /// Decodes one sample: `da` and `db` are the two differences its context is made of (their
 /// absolute values add up to its activity), `predicted` its prediction. A code out of range or a
 /// prefix that never ends sets `damaged`.
-#[inline(always)]
+#[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sample<const LOSSY: bool>(
     bits: &mut Bits<'_>,
@@ -198,11 +209,13 @@ mod tests {
             let got = (quant.range, quant.code_bits, quant.limit, quant.initial_sum);
             assert_eq!(got, (range, code_bits, limit, sum), "{bits} bits, q {q}");
         }
+        // q = 4: step 9, thresholds 30, 87 and 304.
         let quant = Quant::new(14, 4, 9, 0);
-        assert_eq!((quant.step, quant.t1, quant.t2, quant.t3), (9, 30, 87, 304));
-        let levels = [0, 4, 5, 29, 30, 86, 87, 303, 304].map(|d| quant.level(d));
-        assert_eq!(levels, [0, 0, 1, 1, 2, 2, 3, 3, 4]);
-        assert_eq!(quant.level(-30), -2);
+        assert_eq!(quant.step, 9);
+        let differences = [0, 4, 5, 29, 30, 86, 87, 303, 304, 65_535];
+        let levels = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
+        assert_eq!(differences.map(|d| quant.level(d)), levels);
+        assert_eq!(differences.map(|d| quant.level(-d)), levels.map(|l| -l));
     }
 
     #[test]

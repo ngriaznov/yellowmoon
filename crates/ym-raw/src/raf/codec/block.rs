@@ -103,14 +103,14 @@ impl Set {
 
 /// What a pass shares between its two tracks.
 struct Pass<'a, 'd> {
-    bits: &'a mut Bits<'d>,
+    bits: Bits<'d>,
     set: &'a mut Set,
     band: &'a BandQuant,
     damaged: bool,
 }
 
-impl Pass<'_, '_> {
-    #[inline(always)]
+impl<'d> Pass<'_, 'd> {
+    #[inline]
     fn even<const LOSSY: bool>(&mut self, lane: &mut Lane<'_>, p: usize) {
         let i = p + 1;
         let north_west = i32::from(lane.previous[(i - 1) & MASK]);
@@ -132,7 +132,7 @@ impl Pass<'_, '_> {
             predicted as u16
         } else {
             sample::<LOSSY>(
-                self.bits,
+                &mut self.bits,
                 &mut self.set.even,
                 self.band,
                 predicted,
@@ -143,7 +143,7 @@ impl Pass<'_, '_> {
         };
     }
 
-    #[inline(always)]
+    #[inline]
     fn odd<const LOSSY: bool>(&mut self, lane: &mut Lane<'_>, p: usize) {
         let i = p + 1;
         let west = i32::from(lane.this[(i - 1) & MASK]);
@@ -160,7 +160,7 @@ impl Pass<'_, '_> {
             (west + east) >> 1
         };
         lane.this[i & MASK] = sample::<LOSSY>(
-            self.bits,
+            &mut self.bits,
             &mut self.set.odd,
             self.band,
             predicted,
@@ -171,7 +171,12 @@ impl Pass<'_, '_> {
     }
 
     /// The `N / 2 + 4` steps of a pass: the even slots run four steps ahead of the odd ones.
-    fn run<const N: usize, const LOSSY: bool>(&mut self, mut a: Lane<'_>, mut b: Lane<'_>) {
+    /// Gives back the reader and whether the data was damaged.
+    fn run<const N: usize, const LOSSY: bool>(
+        mut self,
+        mut a: Lane<'_>,
+        mut b: Lane<'_>,
+    ) -> (Bits<'d>, bool) {
         for step in 0..4 {
             self.even::<LOSSY>(&mut a, 2 * step);
             self.even::<LOSSY>(&mut b, 2 * step);
@@ -186,6 +191,7 @@ impl Pass<'_, '_> {
             self.odd::<LOSSY>(&mut a, 2 * step - 7);
             self.odd::<LOSSY>(&mut b, 2 * step - 7);
         }
+        (self.bits, self.damaged)
     }
 }
 
@@ -230,14 +236,15 @@ fn band<const N: usize, const LOSSY: bool>(
                 Lane::new::<N>(&mut tracks.blue, 2 + third, second_mask),
             )
         };
-        let mut pass = Pass {
-            bits: &mut *bits,
+        let pass = Pass {
+            bits: *bits,
             set: &mut sets[index % 3],
             band: quant,
             damaged: false,
         };
-        pass.run::<N, LOSSY>(a, b);
-        damaged |= pass.damaged;
+        let (after, bad) = pass.run::<N, LOSSY>(a, b);
+        *bits = after;
+        damaged |= bad;
     }
     !damaged
 }

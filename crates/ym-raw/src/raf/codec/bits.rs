@@ -6,6 +6,10 @@
 /// that may follow.
 const SHORT_PREFIX: u32 = 40;
 
+///
+/// The reader is a small `Copy` value, and its cold paths take it and give it back, so that its
+/// address never escapes the pass that owns it and it lives in registers.
+#[derive(Clone, Copy)]
 pub(super) struct Bits<'a> {
     data: &'a [u8],
     /// The next byte to load.
@@ -27,7 +31,7 @@ impl<'a> Bits<'a> {
     }
 
     /// Loads at least 56 bits.
-    #[inline(always)]
+    #[inline]
     fn refill(&mut self) {
         match self
             .data
@@ -41,22 +45,24 @@ impl<'a> Bits<'a> {
                 self.next += ((63 - self.loaded) >> 3) as usize;
                 self.loaded |= 0x38; // 56 and the bits that were over
             }
-            None => self.refill_at_end(),
+            None => *self = self.refill_at_end(),
         }
     }
 
     #[cold]
-    fn refill_at_end(&mut self) {
+    #[inline(never)]
+    fn refill_at_end(mut self) -> Self {
         while self.loaded <= 56 {
             let byte = self.data.get(self.next).copied().unwrap_or(0);
             self.window |= u64::from(byte) << (56 - self.loaded);
             self.next += 1;
             self.loaded += 8;
         }
+        self
     }
 
     /// The next `n` bits (at most 16, and no more than are loaded).
-    #[inline(always)]
+    #[inline]
     fn take(&mut self, n: u32) -> u32 {
         // Two shifts so that `n = 0` gives 0.
         let value = ((self.window >> 1) >> (63 - n)) as u32;
@@ -66,7 +72,7 @@ impl<'a> Bits<'a> {
     }
 
     /// Reads a unary prefix and its closing 1; `None` when the stream ends first.
-    #[inline(always)]
+    #[inline]
     fn prefix(&mut self) -> Option<u32> {
         self.refill();
         let zeros = self.window.leading_zeros();
@@ -75,12 +81,15 @@ impl<'a> Bits<'a> {
             self.loaded -= zeros + 1;
             Some(zeros)
         } else {
-            self.long_prefix()
+            let (bits, zeros) = self.long_prefix();
+            *self = bits;
+            zeros
         }
     }
 
     #[cold]
-    fn long_prefix(&mut self) -> Option<u32> {
+    #[inline(never)]
+    fn long_prefix(mut self) -> (Self, Option<u32>) {
         let mut total = 0u32;
         loop {
             self.refill();
@@ -90,20 +99,20 @@ impl<'a> Bits<'a> {
                 self.window = (self.window << zeros) << 1;
                 self.loaded -= zeros + 1;
                 self.refill();
-                return Some(total.saturating_add(zeros));
+                return (self, Some(total.saturating_add(zeros)));
             }
             total = total.saturating_add(self.loaded);
             self.window = 0;
             self.loaded = 0;
             if self.next > self.data.len() {
-                return None;
+                return (self, None);
             }
         }
     }
 
     /// One code: `z * 2^n + low`, or the escape `x + 1` of `escape_bits` bits when the prefix has
     /// `limit` zeros or more. `n` is at most 15, `escape_bits` at most 16, `limit` at most 63.
-    #[inline(always)]
+    #[inline]
     pub(super) fn code(&mut self, n: u32, limit: u32, escape_bits: u32) -> Option<u32> {
         let zeros = self.prefix()?;
         Some(if zeros < limit {
