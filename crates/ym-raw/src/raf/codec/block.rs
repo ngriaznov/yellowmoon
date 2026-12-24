@@ -277,7 +277,7 @@ pub(super) fn decode(
         let next = block.quantizer(index);
         if next != q {
             q = next;
-            quant = BandQuant::new(stream.bits, q);
+            quant.change(stream.bits, q);
             let (main, _) = quant.initial_sums();
             for set in &mut sets {
                 set.reset_main(main);

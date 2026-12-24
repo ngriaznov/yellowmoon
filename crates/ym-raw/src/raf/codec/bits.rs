@@ -6,6 +6,7 @@
 /// that may follow.
 const SHORT_PREFIX: u32 = 40;
 
+/// The bit stream of one block, read from the most significant bit of each byte.
 ///
 /// The reader is a small `Copy` value, and its cold paths take it and give it back, so that its
 /// address never escapes the pass that owns it and it lives in registers.

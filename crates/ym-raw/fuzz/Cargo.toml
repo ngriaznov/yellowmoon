@@ -83,3 +83,10 @@ path = "fuzz_targets/dng_decode.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "raf_codec"
+path = "fuzz_targets/raf_codec.rs"
+test = false
+doc = false
+bench = false

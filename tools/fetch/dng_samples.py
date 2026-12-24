@@ -107,8 +107,9 @@ def testdata_root() -> Path:
 
 
 def target_of(table: Dict[str, Any], entry: Dict[str, Any]) -> Path:
-    """Where a file goes: ``testdata/dng/<maker>/<name>``."""
-    return testdata_root() / table["dest"] / entry["maker"] / entry["name"]
+    """Where a file goes: ``testdata/dng/<maker>/<name>``; ``testdata/<dest>/<name>`` for a table marked ``flat``."""
+    folder = testdata_root() / table["dest"]
+    return folder / entry["name"] if table.get("flat") else folder / entry["maker"] / entry["name"]
 
 
 def status_of(path: Path, entry: Dict[str, Any]) -> str:
