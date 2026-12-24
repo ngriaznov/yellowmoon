@@ -147,7 +147,7 @@ def export_expected(out: Path) -> dict:
                 "per_light": {k: {"median": float(np.median(v)), "p95": float(np.percentile(v, 95))} for k, v in res.items()},
             }
         bodies[prof.id] = entry
-    gate_doc = {p.id: gate.run_profile(p.id, ctx) for p in PROFILES}
+    gate_doc = {p.id: gate.run_profile(p.id, ctx) for p in gate.PROFILES}
     doc = {
         "sony_profiles": {
             "tolerance": 0.02,
