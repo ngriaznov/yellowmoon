@@ -836,6 +836,8 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 *As built, first part (2026-12-24, branch `rf-07-lens`):* the format of all three tables is confirmed (`docs/39` section 4: converter, darktable, the camera's JPEG, the raw's own CA), `ym_raw::raf::FujiLensCorrection` reads them, and residuals on real files are reported. **Open:** the knots differ from Sony's, so `ym-gpu` needs the addition of section 4.3 before the render path, the device comparison and the card; until then "Lens data: none". One table disagrees with its raw (the XF18 F2's blue).
 
+*As built, second part (2026-12-24, branch `rf-07-lens-knots`):* the lens stages take tables with knots at their own radii, on the CPU and the device (`docs/39` section 4.3, with the parity numbers), and `fuji_lens_stages` converts a RAF's tables. No Sony or DNG arithmetic changed. **Open:** wiring into the render path and the card (RF-05b).
+
 **RF-08 · Entry points, copy, gates** (all). The extension list, `ym info`, the user docs, the changelog, golden entries, RF-G1 to RF-G8 reported. *Done when:* the gates are reported in `docs/STATUS.md`.
 
 **RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves.
