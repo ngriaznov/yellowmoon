@@ -331,6 +331,107 @@ impl<'a, T: RawSample> RawPhases<'a, T> {
     }
 }
 
+impl<'a, T: RawSample> RawPhases<'a, T> {
+    /// The mosaic as the estimator can fit it: see [`CompactPhases`].
+    pub fn compact(self) -> CompactPhases<'a, T> {
+        CompactPhases::new(self)
+    }
+}
+
+/// A mosaic of any repeat read as a **2 by 2 mosaic of single colours**, which is what the estimator
+/// takes: it splits its tiles into four planes by the parity of the position, and on a repeat that
+/// is not 2 by 2 such a plane mixes colours, whose differences it then takes for noise (read noise
+/// came out 3.6 times too high on X-Trans).
+///
+/// Every **cell** of the mosaic, the smallest `m` by `m` block of the grid that holds every plane
+/// (3 for X-Trans and Quad Bayer, 2 for a four-colour mosaic), gives the four values of one 2 by 2
+/// quad: each is one photosite of the cell, unaveraged, so its noise is the noise of a photosite
+/// and the fitted model needs no scaling. Three planes are taken as first, second, second, third
+/// (R, G, G, B), four as one each. The two places of the doubled plane take its first and last
+/// photosite in the cell. A 2 by 2 mosaic in that order is read as it is.
+pub struct CompactPhases<'a, T: RawSample> {
+    mosaic: RawPhases<'a, T>,
+    cell: usize,
+    /// The `(dx, dy)` of the four places inside a cell, for every cell of `rows` by `cols` cells
+    /// (the offsets repeat with the mosaic).
+    sites: Vec<[(usize, usize); 4]>,
+}
+
+impl<'a, T: RawSample> CompactPhases<'a, T> {
+    fn new(mosaic: RawPhases<'a, T>) -> Self {
+        let (rows, cols) = (mosaic.rows, mosaic.cols);
+        let held = |m: usize, x0: usize, y0: usize| {
+            let mut planes = 0u64;
+            for y in y0..y0 + m {
+                for x in x0..x0 + m {
+                    planes |= 1 << (mosaic.plane_at(x, y) % 64);
+                }
+            }
+            planes
+        };
+        let largest = rows.max(cols);
+        let all = held(largest, 0, 0)
+            | mosaic
+                .plane_of
+                .iter()
+                .fold(0, |a, p| a | 1 << (u32::from(*p) % 64));
+        let cell = (1..largest)
+            .find(|&m| (0..rows).all(|y| (0..cols).all(|x| held(m, x * m, y * m) == all)))
+            .unwrap_or(largest);
+        let present: Vec<usize> = (0..64).filter(|p| all & (1 << p) != 0).collect();
+        let roles: [usize; 4] = match present.len() {
+            1 => [0; 4],
+            2 => [0, 1, 1, 0],
+            3 => [0, 1, 1, 2],
+            _ => [0, 1, 2, 3],
+        };
+        let sites = (0..rows)
+            .flat_map(|cy| (0..cols).map(move |cx| (cx * cell, cy * cell)))
+            .map(|(x0, y0)| {
+                std::array::from_fn(|place| {
+                    let plane = present.get(roles[place]).copied().unwrap_or(0);
+                    let own: Vec<(usize, usize)> = (0..cell)
+                        .flat_map(|dy| (0..cell).map(move |dx| (dx, dy)))
+                        .filter(|&(dx, dy)| mosaic.plane_at(x0 + dx, y0 + dy) == plane)
+                        .collect();
+                    let uses = roles.iter().filter(|&&r| r == roles[place]).count();
+                    let before = roles[..place]
+                        .iter()
+                        .filter(|&&r| r == roles[place])
+                        .count();
+                    let at = before * own.len().saturating_sub(1) / (uses - 1).max(1);
+                    own.get(at).copied().unwrap_or((0, 0))
+                })
+            })
+            .collect();
+        Self {
+            mosaic,
+            cell,
+            sites,
+        }
+    }
+}
+
+impl<T: RawSample> PlaneSource for CompactPhases<'_, T> {
+    fn width(&self) -> usize {
+        2 * (self.mosaic.width / self.cell)
+    }
+    fn height(&self) -> usize {
+        2 * (self.mosaic.height / self.cell)
+    }
+    fn read_rect(&self, x0: usize, y0: usize, w: usize, h: usize, out: &mut [f32]) {
+        let (rows, cols) = (self.mosaic.rows, self.mosaic.cols);
+        for (y, row) in (y0..y0 + h).zip(out.chunks_mut(w.max(1))) {
+            let cy = y / 2;
+            for (x, o) in (x0..).zip(row) {
+                let cx = x / 2;
+                let (dx, dy) = self.sites[(cy % rows) * cols + cx % cols][(y & 1) * 2 + (x & 1)];
+                *o = self.mosaic.value(cx * self.cell + dx, cy * self.cell + dy);
+            }
+        }
+    }
+}
+
 impl<T: RawSample> PlaneSource for RawPhases<'_, T> {
     fn width(&self) -> usize {
         self.width
@@ -494,6 +595,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn compact_phases_give_every_place_one_colour_and_leave_rggb_as_it_is() {
+        #[rustfmt::skip]
+        let xtrans: [u8; 36] = [
+            1, 2, 1, 1, 0, 1,
+            0, 1, 0, 2, 1, 2,
+            1, 2, 1, 1, 0, 1,
+            1, 0, 1, 1, 2, 1,
+            2, 1, 2, 0, 1, 0,
+            1, 0, 1, 1, 2, 1,
+        ];
+        let (w, h) = (19, 13);
+        // The sample is the plane, so a place that reads another colour shows.
+        let data: Vec<f32> = (0..w * h)
+            .map(|i| f32::from(xtrans[((i / w) % 6) * 6 + (i % w) % 6]))
+            .collect();
+        let m = F32Phases::with_stride(&data, w, h, w, (6, 6), &xtrans, (1, 1), &[0.0], &[4.0; 3])
+            .unwrap()
+            .compact();
+        assert_eq!((m.width(), m.height()), (12, 8));
+        let mut out = vec![0.0; 96];
+        m.read_rect(0, 0, 12, 8, &mut out);
+        for (i, v) in out.iter().enumerate() {
+            let want = [0.0, 0.25, 0.25, 0.5][((i / 12) & 1) * 2 + (i & 1)];
+            assert_eq!(*v, want, "{i}");
+        }
+        let rggb: Vec<u16> = (0..8 * 6).map(|i| 100 + i * 7).collect();
+        let bayer = U16Phases::with_stride(
+            &rggb,
+            8,
+            6,
+            8,
+            (2, 2),
+            &[0, 1, 1, 2],
+            (1, 1),
+            &[100.0],
+            &[1000.0; 3],
+        )
+        .unwrap();
+        let (mut a, mut b) = (vec![0.0; 48], vec![0.0; 48]);
+        bayer.read_rect(0, 0, 8, 6, &mut a);
+        bayer.compact().read_rect(0, 0, 8, 6, &mut b);
+        assert_eq!(a, b);
     }
 
     #[test]
