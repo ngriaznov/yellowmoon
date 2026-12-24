@@ -171,7 +171,8 @@ fn encode_cfa_demosaic(
 ///
 /// # Errors
 ///
-/// As [`encode_cfa_demosaic`], plus the readback's errors.
+/// [`GpuError::InvalidInput`] for a mosaic or a core that does not fit the taps, and the errors of
+/// the upload, the dispatch and the readback.
 pub fn run_cfa_demosaic(
     ctx: &GpuContext,
     mosaic: &PhaseMosaic,
