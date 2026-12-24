@@ -27,6 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::RafCompression;
+use super::lens::FujiLensCorrection;
 use crate::error::{CUT_SHORT, EMPTY, RafRefusal, RawError};
 use crate::exif::{self, ExifInfo};
 use crate::layout::{CfaColor, CfaPattern, MAX_DIMENSION, MAX_PIXELS, MIN_DIMENSION, Rect};
@@ -101,7 +102,7 @@ pub struct StandardWhite {
 }
 
 /// The lens-correction tables as stored (`docs/39` section 4): signed rationals
-/// `[numerator, denominator]`. They are not applied yet (RF-07).
+/// `[numerator, denominator]`. [`RafInfo::lens_correction`] reads them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RafLensTables {
     /// Tag 0xF00B.
@@ -161,6 +162,15 @@ pub struct RafInfo {
     pub orientation: u16,
     /// The embedded JPEG.
     pub jpeg: JpegRef,
+}
+
+impl RafInfo {
+    /// The lens corrections of the file's tables, or `None` when they give none
+    /// ([`FujiLensCorrection::read`]).
+    #[must_use]
+    pub fn lens_correction(&self) -> Option<FujiLensCorrection> {
+        FujiLensCorrection::read(&self.lens, self.width, self.crop)
+    }
 }
 
 /// True when `source` begins with the RAF magic.
