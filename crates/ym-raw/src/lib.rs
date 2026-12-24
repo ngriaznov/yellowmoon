@@ -18,6 +18,7 @@ pub mod layout;
 pub mod makernote;
 pub mod metadata;
 pub mod quirks;
+pub mod raf;
 pub mod sr2;
 #[cfg(any(test, feature = "testgen"))]
 pub mod testgen;
