@@ -317,7 +317,7 @@ The clamped `v` is the value of the slot, both for later predictions and for the
 
 ## 11. 12, 14 and 16 bits
 
-Only `M` changes, and with it `R`, `B`, `L` and the initial sums (section 7). Track lengths, thresholds, the halving point 64, the limit 15 of `n` and all the rules are the same. (Camera files have been checked at 14 bits, lossless and lossy, and at 16 bits, lossy. No compressed 12-bit file and no 16-bit lossless file has been checked: those two follow from the rules and need a test file.)
+Only `M` changes, and with it `R`, `B`, `L` and the initial sums (section 7). Track lengths, thresholds, the halving point 64, the limit 15 of `n` and all the rules are the same. (Camera files have been checked at 14 and 16 bits, lossless and lossy; the 16-bit lossless ones are GFX 100 and GFX100 II files, checked with the decoder written from this text, 0 differences against LibRaw. No compressed 12-bit file has been checked: it follows from the rules and needs a test file.)
 
 ## 12. What a robust decoder must check
 

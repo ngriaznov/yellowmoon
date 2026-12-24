@@ -15,6 +15,8 @@ Openly licensed A1 photos are scarce, so the set mixes three tiers. The A1 II (I
 
 These are mostly test scenes at one ISO: good for decoding and regression, thin for colour and light variety.
 
+**Fujifilm RAF (`tools/fetch/raf-samples.sh`, `docs/39` section 7).** raw.pixls.us files that its listing states as CC0, pinned by SHA-256 in `tools/fetch/raf-samples.json`: 7 files for every change (X-Trans and Bayer; uncompressed 12 and 14 bits, lossless, lossy, 16 bits, an X-Trans table at another phase, a BGGR X10) and 24 more for the nightly run, one per sensor generation and mode, among them the 16-bit lossless GFX files. No 12-bit compressed file is known. The listing's CC BY-NC-SA FinePix files are not used, and the bodies it serves only through `getfile.php` are left out. The files were not chosen for colour or light.
+
 ## Tier 2 · Freely licensed (mostly CC BY-SA or CC0), usable in CI with attribution
 
 | Source | What | How |
