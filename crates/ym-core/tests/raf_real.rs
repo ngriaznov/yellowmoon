@@ -99,7 +99,13 @@ fn real_files_render_in_every_view() {
             "{name}: {}",
             estimates.color.ev_auto
         );
-        assert!(view.camera.matched.profile.as_str().starts_with("fujifilm-"));
+        assert!(
+            view.camera
+                .matched
+                .profile
+                .as_str()
+                .starts_with("fujifilm-")
+        );
 
         let mut state = ViewportState::new(ViewportRect::cell(1200.0, 900.0, 1.0));
         let render = |src: &PhotoSource, state: &ViewportState| {
