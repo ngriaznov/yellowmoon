@@ -8,16 +8,18 @@
 //!
 //! The first form writes the files for one corpus folder. The second fills the corpus folders of
 //! every target (`probe`, `tiff_walker`, `decode_any`, `ljpeg`, `craw`, `ycbcr`, `dng_probe`,
-//! `dng_decode`). The DNG seeds are files of `testgen::dng::DngBuilder`: every layout, codec,
+//! `dng_decode`, `raf_codec`). The DNG seeds are files of `testgen::dng::DngBuilder`: every layout, codec,
 //! sample type and storage it writes, a lossy JPEG and a JPEG XL file, and a Sony file with the
 //! `MakN` block.
 
-use ym_raw::layout::ChromaSubsampling;
+use ym_raw::layout::{CfaColor, CfaPattern, ChromaSubsampling};
 use ym_raw::metadata::probe_bytes;
+use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::testgen::ljpeg_enc::{EncodeParams, HuffmanChoice, encode};
 use ym_raw::testgen::{
-    ArwBuilder, ContainerOnly, CrawEncoder, GpsSpec, LosslessL, LosslessMs, Packed12, RawPayload,
-    SonyIsoTable, Sr2Variant, ThumbnailIfd, gradient_mosaic, gradient_rgb,
+    ArwBuilder, ContainerOnly, CrawEncoder, GpsSpec, LosslessL, LosslessMs, Packed12,
+    RafCodecEncoder, RawPayload, SonyIsoTable, Sr2Variant, ThumbnailIfd, gradient_mosaic,
+    gradient_rgb,
 };
 
 /// Valid synthetic DNGs: the builder's random configurations (every layout, codec, sample type and
@@ -90,6 +92,53 @@ fn dng_seeds() -> Vec<(String, Vec<u8>)> {
             })
             .build(),
     ));
+    out
+}
+
+/// Seeds for the compressed RAF target: the seven bytes that say what the container says
+/// (`fuzz_targets/raf_codec.rs`), then a strip of the test encoder, one for each mosaic family,
+/// depth and mode, among them escapes, a narrow last block and changing quantizers.
+fn raf_codec_seeds() -> Vec<(String, Vec<u8>)> {
+    let xtrans: [CfaColor; 36] = {
+        let letters = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+        letters.map(|c| match c {
+            b'R' => CfaColor::Red,
+            b'G' => CfaColor::Green,
+            _ => CfaColor::Blue,
+        })
+    };
+    let mut out = Vec::new();
+    for (bits_choice, bits) in [12u16, 14, 16].into_iter().enumerate() {
+        for (colors, mosaic) in [
+            (0u8, CodecMosaic::XTrans(xtrans)),
+            (2, CodecMosaic::Bayer(CfaPattern::RGGB)),
+        ] {
+            for lossless in [true, false] {
+                // One block, or two with the second 48 columns wide.
+                let (blocks, width) = if bits == 14 { (1u8, 816) } else { (0, 768) };
+                let mut encoder = RafCodecEncoder::new(width, 6, bits, mosaic);
+                if !lossless {
+                    encoder = encoder.lossy(&[3, 0, 40]);
+                }
+                encoder.escape_every = 97;
+                let top = (1u32 << bits) - 1;
+                let mosaic = gradient_mosaic(width as u32, 6, 0, top as u16, u64::from(bits));
+                let mode = [
+                    1,
+                    bits_choice as u8,
+                    colors,
+                    u8::from(lossless),
+                    blocks,
+                    1,
+                    0,
+                ];
+                let mut seed = mode.to_vec();
+                seed.extend(encoder.encode(&mosaic).strip);
+                let name = format!("raf_{bits}_{colors}_{}.bin", u8::from(lossless));
+                out.push((name, seed));
+            }
+        }
+    }
     out
 }
 
@@ -373,5 +422,6 @@ fn main() {
         write_all(&format!("{root}/ljpeg"), &ljpeg_seeds());
         write_all(&format!("{root}/craw"), &craw_seeds());
         write_all(&format!("{root}/ycbcr"), &ycbcr_seeds());
+        write_all(&format!("{root}/raf_codec"), &raf_codec_seeds());
     }
 }

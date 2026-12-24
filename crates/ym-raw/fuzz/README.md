@@ -15,6 +15,7 @@ any input.
 | `decode_any` | `decode::decode_bytes` on arbitrary bytes: container, probe and every pixel decoder; a success has consistent sizes, a failure a typed error |
 | `dng_probe` | the DNG probe (`dng::probe_bytes`, `dng::sniff`) and the ARW-shaped probe a DNG enters through: classic TIFF and BigTIFF walker, raw IFD choice, `CfaLayout`, levels, storage lists, colour tags, opcode and private-data blobs; a success describes a consistent file (gate G9 of `docs/38`) |
 | `dng_decode` | `dng::decode_bytes` and `decode::decode_bytes` on a DNG: every decoder (uncompressed, lossless JPEG, Deflate and its predictors, lossy JPEG, JPEG XL) for every layout; a success has exactly `width * height * samples` samples (gate G9) |
+| `raf_codec` | the decoder of the compressed RAF stream (`docs/39a`): either the input is the strip as it is, or the harness writes a sound header and size table and feeds the rest to the quantizers and bit streams, repeated to length; both mosaics, lossless and lossy (gate G7 of `docs/39`) |
 
 ```
 rustup toolchain install nightly --profile minimal
@@ -36,6 +37,8 @@ cargo +nightly fuzz run ycbcr      -- -max_total_time=600
 cargo +nightly fuzz run decode_any -- -max_total_time=600 -dict=fuzz/dictionaries/tiff.dict
 cargo +nightly fuzz run dng_probe  -- -max_total_time=600 -dict=fuzz/dictionaries/dng.dict
 cargo +nightly fuzz run dng_decode -- -max_total_time=600 -dict=fuzz/dictionaries/dng.dict
+# one thread: the pool's own work is not under test, and runs are about three times as fast
+RAYON_NUM_THREADS=1 cargo +nightly fuzz run raf_codec -- -max_total_time=600 -dict=fuzz/dictionaries/raf.dict
 ```
 
 The DNG seeds are files of `testgen::dng::DngBuilder` (`gen_seeds` writes 48 random configurations, one file per layout of `docs/38` section 6.2, a Sony file with the `MakN` block, a lossy JPEG and a JPEG XL file; nothing is committed). The allocation ceiling is `-rss_limit_mb=2048`, as for every target. `cargo test -p ym-raw --test dng_mutation` is the same property on the stable toolchain: mutations of builder files through the same entry points, a counting allocator that fails a case that has 512 MiB requested at once, a watchdog that fails a case over 10 seconds (`YM_MUTATION_SECONDS` lengthens the run).
