@@ -441,7 +441,7 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__cygm": {
-      "pixels_sha256": "f75a14ed54f196aa821367044e9512559b8fd636795e035fb49e1d66ada61c2e",
+      "pixels_sha256": "f05e025de30942e00a54f7a91f261ca7dec8b28bdd49461b4d09aa0d32c15087",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
@@ -519,31 +519,31 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__quad-full": {
-      "pixels_sha256": "731c88d403c288c0fc2c2c719f5ae7f07264f0453f978666940cb0e1729ef03b",
+      "pixels_sha256": "d492e4bcea4ab08b40df7a2573266dfcf6f846bd39385092b071e355421776e4",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-2": {
-      "pixels_sha256": "4c8f6ace4f4d121133b2cd266c841eadf0bfcddf39ae32bf004a6a2272e9b3bc",
+      "pixels_sha256": "39bedd40b4a489d751b27aeb10fbcd03ca66867e58798c27f82466bb6720fafa",
       "width": 192,
       "height": 288,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-4": {
-      "pixels_sha256": "f29901e118f0a59869086024d84a8021ffd0933112f90c2d361980d89bf9572d",
+      "pixels_sha256": "f4500682f7d64acaef57a1069bad0c77a8c6a143c2caa464f83328325d574640",
       "width": 384,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-7": {
-      "pixels_sha256": "a9b85b37876e66a522dadd9f2bf056dfc1ea2a45acbb0ad89102923a0c62d503",
+      "pixels_sha256": "363c801412667ac51bad9ceda81ad70472a96f22460f9c49aa44e6ecad60217b",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__xtrans": {
-      "pixels_sha256": "83e86b27375a98197a730a490b04d4bee2bfbf6652ab98c1034e77a5ba501239",
+      "pixels_sha256": "3c6a3a75ff1d05f759f9521325de8a14b91d6af1c63f5759f418f79fd56ecc77",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"

@@ -52,7 +52,7 @@ struct CfaU {
 #[derive(Debug)]
 pub struct DeviceTaps {
     taps: PooledBuffer,
-    planes: PooledBuffer,
+    grams: PooledBuffer,
     bank: FilterBank,
 }
 
@@ -63,13 +63,15 @@ impl DeviceTaps {
     ///
     /// The pool's errors.
     pub fn upload(ctx: &GpuContext, bank: &FilterBank) -> Result<Self, GpuError> {
+        // The bilinear bank has no sums and its kernel reads none; a binding cannot be empty.
+        let none = [0.0f32; 4];
+        let grams = match bank.grams() {
+            [] => &none[..],
+            grams => grams,
+        };
         Ok(Self {
             taps: storage_buffer(ctx, "cfa taps", bytemuck::cast_slice(bank.taps()))?,
-            planes: storage_buffer(
-                ctx,
-                "cfa tap planes",
-                bytemuck::cast_slice(bank.tap_planes()),
-            )?,
+            grams: storage_buffer(ctx, "cfa grams", bytemuck::cast_slice(grams))?,
             bank: bank.clone(),
         })
     }
@@ -152,7 +154,7 @@ fn encode_cfa_demosaic(
             (1, mosaic.buf.binding()),
             (2, taps.taps.binding()),
             (3, out.buf.binding()),
-            (4, taps.planes.binding()),
+            (4, taps.grams.binding()),
             (5, shares.binding()),
         ],
         (

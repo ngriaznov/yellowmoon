@@ -7,8 +7,8 @@
 // same tables, the same row-major order, the same fold of a window that leaves the frame.
 //
 // Bindings: 0 uniform, 1 the samples (one plane), 2 the taps [phase][set][tap] of vec4 (one weight
-// per output), 3 the output (three planes), 4 the plane each tap reads [phase][tap], 5 the shares of
-// the four directions per output pixel.
+// per output), 3 the output (three planes), 4 the sums of products of taps [phase][set pair][plane]
+// of vec4 (one per output), 5 the shares of the four directions per output pixel.
 
 struct CfaU {
     src: vec4<u32>,    // the mosaic's row stride, width, height, the window radius R
@@ -25,7 +25,7 @@ struct CfaU {
 @group(0) @binding(1) var<storage, read> mosaic: array<f32>;
 @group(0) @binding(2) var<storage, read> taps: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> outp: array<f32>;
-@group(0) @binding(4) var<storage, read> tap_planes: array<u32>;
+@group(0) @binding(4) var<storage, read> grams: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> shares: array<vec4<f32>>;
 
 // ym_gpu::cpu::cfa_demosaic::fold_index: the index mirrored into 0..n, then moved to the nearest
@@ -105,14 +105,19 @@ fn cfa_main(gid: vec3<u32>) {
     let n = u32(side * side);
     let sets = pu.mode.y;
     let base = u32(phase) * sets * n;
-    let planes_base = u32(phase) * n;
     var share = vec4<f32>(0.0);
     if (sets > 1u) {
         share = shares[gid.y * pu.core.z + gid.x];
     }
-    let part0 = 1.0 - (share.x + share.y + share.z + share.w);
-    var acc = vec4<f32>(0.0);
-    var squares = array<vec4<f32>, 4>();
+    var part = array<f32, 5>(
+        1.0 - (share.x + share.y + share.z + share.w),
+        share.x,
+        share.y,
+        share.z,
+        share.w,
+    );
+    // Each set's sum, then the sums in their shares.
+    var sum = array<vec4<f32>, 5>();
     var t = 0u;
     for (var ty = 0; ty < side; ty = ty + 1) {
         let yy = clamp(fold_index(fy + ty - radius, fh, rows) - i32(pu.frame.y), 0, height - 1);
@@ -120,21 +125,32 @@ fn cfa_main(gid: vec3<u32>) {
         for (var tx = 0; tx < side; tx = tx + 1) {
             let xx = clamp(fold_index(fx + tx - radius, fw, cols) - i32(pu.frame.x), 0, width - 1);
             let v = mosaic[line + u32(xx)];
-            var w = taps[base + t] * part0;
+            sum[0] = sum[0] + taps[base + t] * v;
             if (sets > 1u) {
-                w = w + taps[base + n + t] * share.x
-                    + taps[base + 2u * n + t] * share.y
-                    + taps[base + 3u * n + t] * share.z
-                    + taps[base + 4u * n + t] * share.w;
+                sum[1] = sum[1] + taps[base + n + t] * v;
+                sum[2] = sum[2] + taps[base + 2u * n + t] * v;
+                sum[3] = sum[3] + taps[base + 3u * n + t] * v;
+                sum[4] = sum[4] + taps[base + 4u * n + t] * v;
             }
-            acc = acc + w * v;
-            let plane = tap_planes[planes_base + t];
-            squares[plane] = squares[plane] + w * w;
             t = t + 1u;
         }
     }
+    let acc = sum[0] * part[0] + sum[1] * part[1] + sum[2] * part[2] + sum[3] * part[3]
+        + sum[4] * part[4];
     var rgb = acc.xyz;
     if (pu.mode.x != 0u) {
+        // The squares of the blended filter's taps: 15 pairs of sets, 4 planes each.
+        var squares = array<vec4<f32>, 4>();
+        var at = u32(phase) * 60u;
+        for (var a = 0; a < 5; a = a + 1) {
+            for (var b = a; b < 5; b = b + 1) {
+                let both = part[a] * part[b];
+                for (var q = 0; q < 4; q = q + 1) {
+                    squares[q] = squares[q] + grams[at] * both;
+                    at = at + 1u;
+                }
+            }
+        }
         rgb = finish(acc, squares);
     }
     let at = gid.y * pu.rep.z + gid.x;

@@ -75,6 +75,9 @@ use super::{CpuError, Placement, RgbImage};
 /// The largest window radius: a 13 by 13 window.
 pub const MAX_RADIUS: usize = 6;
 
+/// The taps of the largest window.
+const MAX_TAPS: usize = (2 * MAX_RADIUS + 1) * (2 * MAX_RADIUS + 1);
+
 /// The white the opponent components of the prior are measured against (D65): the white the fit used.
 pub const PRIOR_WHITE: [f64; 3] = [0.95047, 1.0, 1.08883];
 
@@ -139,6 +142,10 @@ const GRADIENT_FLOOR: f32 = 1e-3;
 
 /// The number of filter sets of a directional bank: no direction, then [`DIRECTIONS`].
 const BANKS: usize = 1 + DIRECTIONS.len();
+
+/// The unordered pairs of filter sets, `(a, b)` with `a <= b`, in the order of
+/// [`FilterBank::grams`].
+const SET_PAIRS: usize = BANKS * (BANKS + 1) / 2;
 
 /// The fitted numbers of the prior (`training/cfa_prior/fit.py`, `docs/38` section 30).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,8 +216,10 @@ pub struct FilterBank {
     banks: usize,
     /// `[phase][bank][tap][out]`, [`MAX_PLANES`] outputs (the unused ones zero), window row-major.
     taps: Vec<f32>,
-    /// `[phase][tap]`: the plane of the photosite a tap reads.
-    tap_planes: Vec<u32>,
+    /// `[phase][set pair][plane][out]`: for two sets, the sum over the photosites of a plane of the
+    /// products of their taps (twice it for two different sets), so that the squares of a blended
+    /// filter cost [`SET_PAIRS`] terms instead of one per tap. Empty for the bilinear bank.
+    grams: Vec<f32>,
     /// What [`synthesize`](Self::synthesize) adds around the filters. `None` for the bilinear bank,
     /// whose taps run on the linear samples and give the three output planes themselves.
     balance: Option<Balance>,
@@ -306,9 +315,9 @@ impl FilterBank {
         &self.taps
     }
 
-    /// `[phase][tap]`: the plane of the photosite a tap reads.
-    pub(crate) fn tap_planes(&self) -> &[u32] {
-        &self.tap_planes
+    /// `[phase][set pair][plane][out]`, the sums of products of taps.
+    pub(crate) fn grams(&self) -> &[f32] {
+        &self.grams
     }
 
     pub(crate) fn balance(&self) -> Option<&Balance> {
@@ -471,13 +480,14 @@ impl FilterBank {
         if !taps.iter().all(|v| v.is_finite()) {
             return Err(bad("a tap is not finite"));
         }
+        let grams = grams(&taps, &tap_planes, n);
         let (pairs, usable) = gradient_pairs(map);
         Ok(Self {
             radius,
             map: map.clone(),
             banks: BANKS,
             taps,
-            tap_planes,
+            grams,
             balance: Some(Balance {
                 gains: gains.map(|v| v as f32),
                 projection: projection.map(|row| row.map(|v| v as f32)),
@@ -518,7 +528,6 @@ impl FilterBank {
         let n = s * s;
         let r = radius as isize;
         let mut taps = vec![0.0f32; rows * cols * n * MAX_PLANES];
-        let mut tap_planes = Vec::with_capacity(rows * cols * n);
         for py in 0..rows {
             for px in 0..cols {
                 let phase = py * cols + px;
@@ -550,8 +559,6 @@ impl FilterBank {
                     for (v, row) in tap.iter_mut().zip(projection) {
                         *v = (0..planes).map(|q| row[q] * per_plane[q][i]).sum::<f64>() as f32;
                     }
-                    let (kx, ky) = ((i % s) as isize - r, (i / s) as isize - r);
-                    tap_planes.push(plane_at(px, py, kx, ky) as u32);
                 }
             }
         }
@@ -560,7 +567,7 @@ impl FilterBank {
             map: map.clone(),
             banks: 1,
             taps,
-            tap_planes,
+            grams: Vec::new(),
             balance: None,
         })
     }
@@ -604,6 +611,31 @@ fn cholesky_solve(a: &mut [f64], n: usize, b: &mut [f64], m: usize) -> Result<()
         }
     }
     Ok(())
+}
+
+/// [`FilterBank::grams`] of the `taps` of a directional bank whose phases each have `n` taps.
+fn grams(taps: &[f32], tap_planes: &[u32], n: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(tap_planes.len() / n * SET_PAIRS * MAX_PLANES * MAX_PLANES);
+    for (sets, planes) in taps
+        .chunks_exact(BANKS * n * MAX_PLANES)
+        .zip(tap_planes.chunks_exact(n))
+    {
+        for a in 0..BANKS {
+            for b in a..BANKS {
+                let mut sums = [[0.0f64; MAX_PLANES]; MAX_PLANES];
+                let first = sets[a * n * MAX_PLANES..][..n * MAX_PLANES].chunks_exact(MAX_PLANES);
+                let second = sets[b * n * MAX_PLANES..][..n * MAX_PLANES].chunks_exact(MAX_PLANES);
+                for ((x, y), &plane) in first.zip(second).zip(planes) {
+                    for ((sum, &x), &y) in sums[plane as usize].iter_mut().zip(x).zip(y) {
+                        *sum += f64::from(x) * f64::from(y);
+                    }
+                }
+                let times = if a == b { 1.0 } else { 2.0 };
+                out.extend(sums.iter().flatten().map(|&v| (times * v) as f32));
+            }
+        }
+    }
+    out
 }
 
 /// For every phase the neighbours of its plane within [`GRADIENT_REACH`], each with its part in the
@@ -739,36 +771,45 @@ pub(crate) fn direction_weights(
         down,
         (place.y0, mosaic.height),
     )?;
-    let neighbour = |at: usize, d: isize, (n, period): (usize, usize), origin, held: usize| {
-        fold_index((origin + at) as isize + d, n, period)
-            .checked_sub(origin)
-            .filter(|v| *v < held)
-    };
+    // Where the neighbours within the gradients' reach of each position lie, along one axis.
+    let neighbours =
+        |positions: &[usize], (n, period): (usize, usize), origin: usize, held: usize| {
+            positions
+                .iter()
+                .map(|&at| {
+                    let mut near = [0usize; 2 * GRADIENT_REACH as usize + 1];
+                    for (d, v) in (-GRADIENT_REACH..).zip(&mut near) {
+                        *v = fold_index((origin + at) as isize + d, n, period)
+                            .checked_sub(origin)
+                            .filter(|v| *v < held)
+                            .ok_or_else(|| {
+                                CpuError::Mismatch("a gradient reads outside the buffer".to_owned())
+                            })?;
+                    }
+                    Ok(near)
+                })
+                .collect::<Result<Vec<_>, CpuError>>()
+        };
+    let x_near = neighbours(&xs, across, place.x0, mosaic.width)?;
+    let y_near = neighbours(&ys, down, place.y0, mosaic.height)?;
     let width = xs.len();
     let mut raw = vec![[0.0f32; 4]; width * ys.len()];
     raw.par_chunks_mut(width.max(1))
-        .zip(ys.par_iter())
-        .try_for_each(|(row, &y)| {
-            for (g, &x) in row.iter_mut().zip(&xs) {
+        .zip(ys.par_iter().zip(&y_near))
+        .for_each(|(row, (&y, y_near))| {
+            for ((g, &x), x_near) in row.iter_mut().zip(&xs).zip(&x_near) {
                 let here = samples[y * mosaic.width + x];
                 let phase = mosaic.map.phase(place.x0 + x, place.y0 + y);
                 for pair in &balance.pairs[phase] {
-                    let (Some(xx), Some(yy)) = (
-                        neighbour(x, pair.dx, across, place.x0, mosaic.width),
-                        neighbour(y, pair.dy, down, place.y0, mosaic.height),
-                    ) else {
-                        return Err(CpuError::Mismatch(
-                            "a gradient reads outside the buffer".to_owned(),
-                        ));
-                    };
+                    let xx = x_near[(pair.dx + GRADIENT_REACH) as usize];
+                    let yy = y_near[(pair.dy + GRADIENT_REACH) as usize];
                     let difference = (samples[yy * mosaic.width + xx] - here).abs();
                     for (g, w) in g.iter_mut().zip(pair.weight) {
                         *g += w * difference;
                     }
                 }
             }
-            Ok(())
-        })?;
+        });
     let mut kernel: [f32; 2 * SMOOTH_RADIUS + 1] = std::array::from_fn(|i| {
         let d = i as f64 - SMOOTH_RADIUS as f64;
         (-d * d / (2.0 * SMOOTH_SIGMA * SMOOTH_SIGMA)).exp() as f32
@@ -827,6 +868,25 @@ fn shares(g: [f32; 4], usable: [bool; 4]) -> [f32; 4] {
         share.iter_mut().for_each(|s| *s *= scale);
     }
     share
+}
+
+/// The squares of the taps of the filter blended in the shares `part` at `phase`: `[q][o]`, output
+/// `o` over the photosites of plane `q`.
+fn squares(grams: &[f32], phase: usize, part: [f32; BANKS]) -> [[f64; MAX_PLANES]; MAX_PLANES] {
+    let per_phase = SET_PAIRS * MAX_PLANES * MAX_PLANES;
+    let shares = (0..BANKS)
+        .flat_map(|a| (a..BANKS).map(move |b| (a, b)))
+        .map(|(a, b)| f64::from(part[a]) * f64::from(part[b]));
+    let mut out = [[0.0f64; MAX_PLANES]; MAX_PLANES];
+    for (pair, share) in grams[phase * per_phase..][..per_phase]
+        .chunks_exact(MAX_PLANES * MAX_PLANES)
+        .zip(shares)
+    {
+        for (o, v) in out.iter_mut().flatten().zip(pair) {
+            *o += share * f64::from(*v);
+        }
+    }
+    out
 }
 
 /// The planes the chain carries at one photosite, from the filtered companded planes `acc` and the
@@ -952,34 +1012,33 @@ pub fn cfa_demosaic(
                 let mut part = [0.0f32; BANKS];
                 part[0] = 1.0 - share.iter().sum::<f32>();
                 part[1..].copy_from_slice(&share);
-                let per_set = n * MAX_PLANES;
-                let sets = &bank.taps[phase * bank.banks * per_set..][..bank.banks * per_set];
-                let planes = &bank.tap_planes[phase * n..][..n];
+                let mut window = [0.0f64; MAX_TAPS];
+                let lines = ys[..s]
+                    .iter()
+                    .map(|&yy| &samples[yy * mosaic.width..][..mosaic.width]);
+                for (held, line) in window[..n].chunks_exact_mut(s).zip(lines) {
+                    for (v, &xx) in held.iter_mut().zip(&xs[..s]) {
+                        *v = f64::from(line[xx]);
+                    }
+                }
+                // Each set's sum, then the sums in their shares.
                 let mut acc = [0.0f64; MAX_PLANES];
-                let mut squares = [[0.0f64; MAX_PLANES]; MAX_PLANES];
-                let mut t = 0;
-                for &yy in &ys[..s] {
-                    let line = &samples[yy * mosaic.width..(yy + 1) * mosaic.width];
-                    for &xx in &xs[..s] {
-                        let v = f64::from(line[xx]);
-                        // The filter of this photosite: the sets in their shares.
-                        let mut w = [0.0f32; MAX_PLANES];
-                        for (set, part) in sets.chunks_exact(per_set).zip(part) {
-                            for (w, tap) in w.iter_mut().zip(&set[t * MAX_PLANES..]) {
-                                *w += part * tap;
-                            }
+                let sets = &bank.taps[phase * bank.banks * n * MAX_PLANES..];
+                for (set, part) in sets.chunks_exact(n * MAX_PLANES).zip(part).take(bank.banks) {
+                    let mut sum = [0.0f64; MAX_PLANES];
+                    for (tap, &v) in set.chunks_exact(MAX_PLANES).zip(&window[..n]) {
+                        for (a, &w) in sum.iter_mut().zip(tap) {
+                            *a += f64::from(w) * v;
                         }
-                        let square = &mut squares[planes[t] as usize];
-                        for ((a, q), w) in acc.iter_mut().zip(square).zip(w) {
-                            let w = f64::from(w);
-                            *a += w * v;
-                            *q += w * w;
-                        }
-                        t += 1;
+                    }
+                    for (a, sum) in acc.iter_mut().zip(sum) {
+                        *a += f64::from(part) * sum;
                     }
                 }
                 let rgb = match bank.balance() {
-                    Some(balance) => finish(acc, &squares, balance, noise),
+                    Some(balance) => {
+                        finish(acc, &squares(bank.grams(), phase, part), balance, noise)
+                    }
                     None => [acc[0], acc[1], acc[2]],
                 };
                 for (c, v) in rgb.into_iter().enumerate() {
