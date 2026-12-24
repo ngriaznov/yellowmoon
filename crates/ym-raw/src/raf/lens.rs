@@ -186,14 +186,28 @@ impl FujiLensCorrection {
     }
 
     /// [`source_factor`](Self::source_factor) as a table over the output radius, for a resampler
-    /// that reads knots: each knot of the file at the radius it has in the corrected image, and
-    /// one more between each pair. At the file's knots it is exact; between them it is within
-    /// 0.12 px of `source_factor` on every table surveyed (102 MP included).
+    /// that reads knots ([`over_output`](Self::over_output) of the distortion).
     #[must_use]
     pub fn source_table(&self) -> Option<RadialTable> {
-        let table = self.distortion.as_ref()?;
-        let square = table.linear_in_square;
-        let corrected: Vec<f64> = table.radii.iter().map(|&r| r / table.eval(r)).collect();
+        self.distortion.as_ref().map(|d| self.over_output(d))
+    }
+
+    /// `table`, a function of the raw radius, as a table over the output (corrected) radius: the
+    /// knots of the distortion at the radii they have in the corrected image, and one more
+    /// between each pair. At the file's knots it is exact; between them it is within 0.12 px of
+    /// the f64 evaluation on every distortion table surveyed (102 MP included). Without
+    /// distortion the two radii are one, and this is `table`.
+    #[must_use]
+    pub fn over_output(&self, table: &RadialTable) -> RadialTable {
+        let Some(distortion) = &self.distortion else {
+            return table.clone();
+        };
+        let square = distortion.linear_in_square;
+        let corrected: Vec<f64> = distortion
+            .radii
+            .iter()
+            .map(|&r| r / distortion.eval(r))
+            .collect();
         let mut radii = Vec::with_capacity(2 * corrected.len());
         for (i, &r) in corrected.iter().enumerate() {
             if let Some(&before) = i.checked_sub(1).and_then(|j| corrected.get(j)) {
@@ -205,12 +219,15 @@ impl FujiLensCorrection {
             }
             radii.push(r);
         }
-        let values = radii.iter().map(|&r| self.source_factor(r)).collect();
-        Some(RadialTable {
+        let values = radii
+            .iter()
+            .map(|&r| table.eval(self.raw_radius(r)))
+            .collect();
+        RadialTable {
             radii,
             values,
             linear_in_square: square,
-        })
+        }
     }
 }
 
