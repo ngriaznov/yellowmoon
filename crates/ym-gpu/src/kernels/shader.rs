@@ -182,6 +182,15 @@ pub enum KernelId {
     PrepF32,
     /// [`KernelId::PrepMask`] for `f32` words.
     PrepMaskF32,
+    /// [`KernelId::Prep`] with a vignetting table whose knots have radii of their own
+    /// (`front_vig_radii.wgsl`, `docs/39` section 4.3).
+    PrepRadii,
+    /// [`KernelId::Bin`] with such a table.
+    BinRadii,
+    /// [`KernelId::BinSigma`] with such a table.
+    BinSigmaRadii,
+    /// [`KernelId::Lens`] with distortion or CA tables whose knots have radii of their own.
+    LensRadii,
     /// R5 highlight reconstruction, the superpixel planes of a rectangle.
     HighlightsSuper,
     /// R5 highlight reconstruction, applying the chroma offsets.
@@ -326,7 +335,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 118] = [
+    pub const ALL: [KernelId; 122] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -448,6 +457,12 @@ impl KernelId {
         KernelId::PrepF32,
         KernelId::PrepMaskF32,
         KernelId::SigmaF32,
+        // Lens knots at their own radii (Fujifilm, `docs/39` 4.3): nothing renders them yet, and no
+        // other photo waits for them.
+        KernelId::PrepRadii,
+        KernelId::BinRadii,
+        KernelId::BinSigmaRadii,
+        KernelId::LensRadii,
         // The export tail.
         KernelId::Resize,
         // No render uses these.
@@ -512,6 +527,7 @@ impl KernelId {
             KernelId::Relight => "relight",
             KernelId::Removal => "removal",
             KernelId::Face => "face",
+            KernelId::PrepRadii => "prep_radii",
             KernelId::Prep => "prep",
             KernelId::PrepMask => "prep_mask",
             KernelId::PrepF32 => "prep_f32",
@@ -520,6 +536,7 @@ impl KernelId {
             KernelId::HighlightsSuper => "highlights_super",
             KernelId::Highlights => "highlights",
             KernelId::MosaicCa => "mosaic_ca",
+            KernelId::LensRadii => "lens_radii",
             KernelId::Lens => "lens",
             KernelId::Warp => "warp",
             KernelId::OpcodeStage => "opcode_stage",
@@ -543,7 +560,9 @@ impl KernelId {
             KernelId::LensReshapeVGather => "lens_reshape_vgather",
             KernelId::LensReshapeFinal => "lens_reshape_final",
             KernelId::Sigma => "sigma",
+            KernelId::BinRadii => "bin_radii",
             KernelId::Bin => "bin",
+            KernelId::BinSigmaRadii => "bin_sigma_radii",
             KernelId::BinSigma => "bin_sigma",
             KernelId::Reduce => "reduce",
             KernelId::ReduceFold => "reduce_fold",
@@ -788,15 +807,17 @@ impl KernelId {
             | KernelId::RlBlurColsRatio
             | KernelId::RlBlurColsUpdate
             | KernelId::RlOutput => super::richardson_lucy::body(self),
-            KernelId::Prep | KernelId::PrepMask | KernelId::PrepF32 | KernelId::PrepMaskF32 => {
-                super::prep::body(self)
-            }
+            KernelId::Prep
+            | KernelId::PrepRadii
+            | KernelId::PrepMask
+            | KernelId::PrepF32
+            | KernelId::PrepMaskF32 => super::prep::body(self),
             KernelId::HighlightsSuper
             | KernelId::Highlights
             | KernelId::Reduce
             | KernelId::ReduceFold => super::highlights::body(self),
             KernelId::MosaicCa => super::mosaic_ca::body(),
-            KernelId::Lens => super::lens::body(),
+            KernelId::Lens | KernelId::LensRadii => super::lens::body(self),
             KernelId::Warp => super::opcode::warp_body(),
             KernelId::OpcodeStage => super::opcode::stage_body(),
             KernelId::LensFieldPyramid | KernelId::LensFieldGather | KernelId::LensFieldFinish => {
@@ -819,7 +840,9 @@ impl KernelId {
             | KernelId::LensReshapeVGather
             | KernelId::LensReshapeFinal => super::lens_reshape::body(self),
             KernelId::Sigma | KernelId::SigmaF32 => super::sigma::body(self),
-            KernelId::Bin | KernelId::BinSigma => super::bin::body(self),
+            KernelId::Bin | KernelId::BinSigma | KernelId::BinRadii | KernelId::BinSigmaRadii => {
+                super::bin::body(self)
+            }
             KernelId::Resize => super::resize::body(),
             KernelId::Copy => super::copy::body(),
             KernelId::FilmColourIn
