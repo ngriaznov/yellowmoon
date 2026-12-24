@@ -82,6 +82,44 @@ Measured curves for the 11 exact bodies are Weta's (rawtoaces-data, Apache-2.0),
 
 **Colour matrices.** `data/cameras/color-matrices.json` holds the published D65 colour matrix (XYZ to camera RGB) of 44 bodies, numbers only (`docs/14` rule 8). The Before view uses them (`docs/02` The Before view); the ILCE-1M2 (model ID 400) carries the ILCE-1's numbers and the ILCE-3000 (model ID 302, which Sony writes for the ILCE-3500 as well) the generic E-mount matrix, each with a note in the file. `data/cameras/camera-default-tone.json` holds the tone response of the camera's own JPEG engine, also for the Before view.
 
+## Fujifilm bodies
+
+Spec: `docs/39-fuji-raf.md` section 3 (RF-05). A Fujifilm file is found by Make and Model, not by an ID: the Make starts with `FUJIFILM` in any case; the Model is compared without spaces and case and without a leading `FinePix`. The list is `named_bodies` of `registry.json` (source: `training/sensor_map/fujifilm_data.py`), the one list of supported Fujifilm bodies; `Registry::named_bodies_of` gives it to the reader and the UI. A model that is not listed is a stand-in by its name: `GFX...` takes the GFX 100, everything else the X-T3. **A Fujifilm file never takes the A7R IV.** Every other maker, Sony included, is matched as before.
+
+| Models | Profile | Match |
+|---|---|---|
+| X-T3 | fujifilm-x-t3 | exact |
+| X-T4 | fujifilm-x-t4 | exact |
+| GFX 100 | fujifilm-gfx-100 | exact |
+| X-T30, X-T30 II, X-Pro3, X-S10, X-E4, X100V | fujifilm-x-t3 | same colour data |
+| GFX100S | fujifilm-gfx-100 | same colour data |
+| X-Pro1, X-Pro2, X-T1, X-T2, X-T5, X-T10, X-T20, X-T30 III, X-T50, X-T100, X-T200 | fujifilm-x-t3 | stand-in |
+| X-E1, X-E2, X-E2S, X-E3, X-E5, X-H1, X-H2, X-H2S, X-S20, X-M1, X-M5 | fujifilm-x-t3 | stand-in |
+| X-A1, X-A2, X-A3, X-A5, X-A7, X-A10, X-A20 | fujifilm-x-t3 | stand-in |
+| X100S, X100T, X100F, X100VI, X70, XF10, X20, X30, XQ1, XQ2, X half | fujifilm-x-t3 | stand-in |
+| GFX 50S, GFX 50R, GFX50S II, GFX100 II, GFX100S II, GFX100RF | fujifilm-gfx-100 | stand-in |
+| X10, X-S1, XF1 | fujifilm-x-t3 | stand-in |
+
+**Open:** X10, X-S1 and XF1 are listed but marked `open` until RF-02 has decided whether their files can be read. The model string of the X half is not confirmed (no public file); another string starting with `X` takes the same stand-in. FinePix, EXR and Super CCD bodies are not listed; the reader refuses them.
+
+The "same colour data" list was chosen once by comparing published colour matrices; only the choice is in the repository. The camera card says: exact, as for Sony; same colour data, "Uses the X-T3 profile, a camera with the same published colour data."; stand-in, "No measured profile for this camera. Its colours are borrowed from the Fujifilm X-T3, so they are an estimate." (GFX 100 where that is used).
+
+**Cost** (CIEDE2000 median / p95 / max; 138 colours, 9 lights, map fitted at each light, research objective), through the shipped profiles and their curves (gate RF-G4, `training/sensor_map/evaluate.py` and `crates/ym-profiles/tests/sensor_map_eval.rs`): own curves 0.573 / 2.015 / 3.972; a borrowed Fujifilm profile 0.633 to 0.883 / 1.909 to 2.372 / 3.564 to 4.323 (six pairs); the A7R IV 1.614 / 3.864 / 6.101. No figure is claimed for a body without curves.
+
+**Sensor-map gate** (`docs/02` C2; median 0.5, p95 1.2, unchanged). The three profiles **fail** it. With the gate refit, lights over:
+
+| Profile | Worst median / p95 (LED-V2) | Lights over |
+|---|---|---|
+| fujifilm-x-t3 | 1.66 / 4.36 | 8 of 9: all but FL3.1 |
+| fujifilm-x-t4 | 1.80 / 4.47 | 8 of 9: all but FL3.1 |
+| fujifilm-gfx-100 | 1.92 / 4.93 | 9 of 9 |
+
+Through the shipped tables (all reference lights on the grid) LED-B3 and LED-RGB1 pass on the X-T3 and X-T4 (6 of 9 over), and LED-RGB1 on the GFX 100 (8 of 9 over). As for Sony, the gate is scored against the ALEXA estimate with its push of 4.5 degrees. The gate is decided on the A7R IV; these rows are reported, as for the other Sony profiles.
+
+**White scale from the file.** A RAF's tag 0xF00C holds green, red, blue and an illuminant code, twice: code 17 and code 21. The camera white with green 1 is `[G/R, 1, G/B]`; the white scale is the profile's white of that light over it (`ym_profiles::file_white`). Code 21 is D65 in EXIF, but the stored white of the three measured bodies is that of a daylight of 5510 to 5640 K: read as D65 their own scale is about `[0.92, 1, 1.09]`; read as D55 (5503 K) it is within 2 % of 1 (X-T3 1.008 / 0.993, X-T4 1.013 / 1.010, GFX 100 1.017 / 0.987). So the daylight white is read as D55, a departure from `docs/39` as first written. Code 17 against illuminant A agrees within 3 % on these three. A file without the pair, or with a factor outside 0.25 to 4, uses `[1, 1, 1]`. Nothing renders with it yet (the second half of RF-05).
+
+**The mosaic matrices.** A DNG has colour matrices for method G and the mosaic white balance; a RAF has none. Each Fujifilm profile folder holds `xyz_to_camera.json`: least squares XYZ-to-camera over the 190 training reflectances with the light's white held exact, mired 40 to 500 in steps of 20; `ProfileStore::xyz_to_camera(profile, mired)`.
+
 ## White scale of stand-in bodies
 
 *DNG input (decided 2026-12-16, `docs/38-dng-input.md`):* a DNG from a Sony body is detected as its ARW is (Model string, or the model ID in the maker note that Adobe's converter keeps in `DNGPrivateData`) and takes the registry row as it is; Yellowmoon's own DNG export is never read as a Sony file even though its `Make` says so. A DNG from another maker is **not** a registry body: it takes the matrix route (`docs/38` §5): no profile, no sensor map, no white scale. The owner chose this over the A7R IV stand-in with a white scale from the file's D65 matrix (reference (b) below), which the experiment of 2026-12-16 measured as the better colour for ordinary Bayer bodies (`docs/38` §5.10); the stand-in is not built.
@@ -258,7 +296,7 @@ The target of every sensor map is an **estimate** of the ALEXA ALEV III's spectr
 
 ## Lookup
 
-`exact model ID → sensor family → default (A7R IV)`. A Sony file is never refused for lack of a profile. The CLI's `--profile <id>` forces a profile (for comparing a new one against the default); the app has no override.
+`exact model ID → sensor family → default (A7R IV)`; for Fujifilm, `listed model → the stand-in of its name` (above). A Sony file is never refused for lack of a profile. The CLI's `--profile <id>` forces a profile (for comparing a new one against the default); the app has no override.
 
 In order: (1) a Make other than Sony (a non-empty Make that does not start with "sony", ignoring case; the rebadged Hasselblad bodies) gets the default profile whatever the model ID says; (2) with a model ID, the registry body with that ID, and an ID the registry does not list is a body we have not seen, so it gets the default profile even when the Model string looks familiar (the ID wins); (3) without an ID, the body the Model string names through `model_strings`, compared ignoring case, surrounding whitespace and NULs and a leading "Sony "; (4) anything else gets the default profile. A missing Make counts as Sony.
 
