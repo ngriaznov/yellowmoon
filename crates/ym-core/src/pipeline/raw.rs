@@ -2124,7 +2124,7 @@ pub fn reduced_rgb(
             .apply_rgb_binned(&mut img, g0, k)
             .map_err(RenderError::from_cpu)?;
     }
-    finish_single(img, plan, params, k, cancel)
+    finish_single(img, plan, params, k, false, cancel)
 }
 
 /// The demosaiced image of a mosaic of another repeat at 1/`k`, balanced: every `k` by `k` block
@@ -2166,7 +2166,9 @@ pub fn mosaic_rgb(
                 }
             });
     }
-    finish_single(img, plan, params, k, cancel)
+    // Only a mosaic has a second route to it (the device's demosaic); four planes of a linear file do
+    // not, and keep the picture they had.
+    finish_single(img, plan, params, k, !plan.opcodes_on_planes, cancel)
 }
 
 /// What follows the gains for a frame that is already a colour image (camera-processed or method G):
@@ -2177,6 +2179,7 @@ fn finish_single(
     plan: &RawPlan,
     params: &RawParams,
     k: usize,
+    wide: bool,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     if !plan.opcodes_on_planes
@@ -2189,7 +2192,7 @@ fn finish_single(
             .apply_rgb_binned(&mut img, params.g0, k)
             .map_err(RenderError::from_cpu)?;
     }
-    let img = reduced_tail(img, params, k, cancel)?;
+    let img = reduced_tail(img, params, k, wide, cancel)?;
     finish_lens(img, plan, k)
 }
 
@@ -2200,6 +2203,7 @@ fn reduced_tail(
     mut img: RgbImage,
     params: &RawParams,
     k: usize,
+    wide: bool,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     let g0 = params.g0;
@@ -2216,7 +2220,11 @@ fn reduced_tail(
     if k == 1 {
         let ns = NoiseSigma::Plane(&sigma);
         if params.noise_reduction.color > 0.0 {
-            img = detail::chroma_guided_filter(&img, &ns, params.noise_reduction.color);
+            img = if wide {
+                detail::chroma_guided_filter_wide(&img, &ns, params.noise_reduction.color)
+            } else {
+                detail::chroma_guided_filter(&img, &ns, params.noise_reduction.color)
+            };
         }
         if let Some(c) = &classical {
             img = detail::inject_detail(&img, c, params.noise_reduction.beta())
