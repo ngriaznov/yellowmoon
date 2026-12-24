@@ -28,6 +28,8 @@ mod gather;
 mod header;
 mod quant;
 
+pub(crate) use gather::holds_xtrans;
+
 use rayon::prelude::*;
 
 use crate::error::RawError;

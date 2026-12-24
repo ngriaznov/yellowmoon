@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 use ym_raw::decode::{DecodeOptions, decode_bytes};
-use ym_raw::error::RawError;
+use ym_raw::error::{RafRefusal, RawError};
 use ym_raw::layout::{CfaColor, CfaPattern, DecodeKind, Layout, Rect};
 use ym_raw::metadata::{self, probe_bytes};
 use ym_raw::raf::codec::CodecMosaic;
@@ -176,6 +176,162 @@ fn a_compressed_file_probes_in_full_and_its_stream_is_checked() {
     }
 }
 
+/// Every mode, depth and mosaic of the builder through the public entry point.
+#[test]
+fn the_builder_writes_every_mode_and_depth() {
+    let (width, height) = (768u32, 12u32);
+    for bits in [12, 14, 16] {
+        let values: Vec<u16> = (0..width * height)
+            .map(|i| ((i * 31 + i / 768 * 101) % (1 << bits)) as u16)
+            .collect();
+        for builder in [
+            RafBuilder::xtrans(width, height, bits, &values),
+            RafBuilder::bayer(width, height, bits, &values),
+        ] {
+            for quantizers in [None, Some(&[0u8, 3, 1][..])] {
+                let mut builder = builder.clone();
+                let encoded = builder.compress(&values, quantizers);
+                assert_eq!(
+                    decoded(&builder.build()),
+                    encoded.decoded.data,
+                    "{bits} bits {:?}",
+                    builder.compression
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_phase_of_the_xtrans_table_probes_and_the_codec_holds_two() {
+    let (width, height) = (768u32, 12u32);
+    let values: Vec<u16> = (0..width * height)
+        .map(|i| (1000 + i % 977) as u16)
+        .collect();
+    let base = RafBuilder::xtrans(width, height, 14, &values);
+    let base_info = raf::probe_bytes(&base.build()).expect("probe");
+    let mut held = Vec::new();
+    for (dx, dy) in (0..6).flat_map(|dy| (0..6).map(move |dx| (dx, dy))) {
+        let mut builder = base.clone();
+        builder.shift_xtrans(dx, dy);
+        let file = builder.build();
+        let info = raf::probe_bytes(&file).expect("probe");
+        for (x, y) in (0..6).flat_map(|y| (0..6).map(move |x| (x, y))) {
+            assert_eq!(
+                info.mosaic.color_at(x, y),
+                base_info.mosaic.color_at(x + dx, y + dy),
+                "shift {dx},{dy}"
+            );
+        }
+        assert_eq!(decoded(&file), values);
+
+        // The same table on a compressed file: refused as not supported, or one of the two that
+        // round trip. A stream that is nothing but a phase says which.
+        let mut compressed = builder.clone();
+        compressed.compression = RafCompression::Lossless;
+        match error_of(&compressed.build()) {
+            RawError::Raf(RafRefusal::CompressedMosaic) => {}
+            RawError::Corrupt { .. } => {
+                compressed.compress(&values, None);
+                assert_eq!(decoded(&compressed.build()), values, "shift {dx},{dy}");
+                if !held.contains(&info.mosaic) {
+                    held.push(info.mosaic);
+                }
+            }
+            other => panic!("shift {dx},{dy}: {other:?}"),
+        }
+    }
+    assert_eq!(held.len(), 2);
+}
+
+/// X-T1, X-T10, X70 and X20 have a table the compressed data cannot hold. The camera is read, so
+/// the sentence must not say otherwise, and the file is not damaged.
+#[test]
+fn a_compressed_file_with_another_phase_is_refused_as_not_supported() {
+    let values = samples(14);
+    let mut builder = RafBuilder::xtrans(W, H, 14, &values);
+    builder.model = "X-T1".to_owned();
+    builder.compression = RafCompression::Lossless;
+    builder.shift_xtrans(1, 0);
+    let file = builder.build();
+    assert!(probe_bytes(&file).is_ok());
+    let error = error_of(&file);
+    assert!(
+        matches!(error, RawError::Raf(RafRefusal::CompressedMosaic)),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Yellowmoon can't read this compressed Fujifilm file. It reads this camera's uncompressed files."
+    );
+    assert_eq!(error.kind(), "unsupported");
+}
+
+#[test]
+fn the_tags_the_builder_varies_are_read_back() {
+    let values = samples(14);
+    let mut builder = RafBuilder::xtrans(W, H, 14, &values);
+    builder.crop_16_9();
+    builder.orientation = 6;
+    builder.exposure = (-200, 100);
+    builder.dynamic_range = 400;
+    builder.whites = vec![302, 400, 700, 17, 302, 600, 500, 21];
+    builder.lens.chromatic_aberration = Some(vec![[-1, 1000], [2, 1000]]);
+    builder.lens.vignetting = Some(vec![[100, 1], [90, 1], [80, 1], [70, 1]]);
+    let file = builder.build();
+    let info = raf::probe_bytes(&file).expect("probe");
+    assert_eq!(info.aspect, Some([9, 16]));
+    assert!(info.crop.fits_in(W, H));
+    let ratio = f64::from(info.crop.width) / f64::from(info.crop.height);
+    assert!((ratio - 16.0 / 9.0).abs() < 0.15, "{:?}", info.crop);
+    assert_eq!(info.orientation, 6);
+    assert_eq!(info.exposure_offset_ev, Some(-2.0));
+    assert_eq!(info.dynamic_range, Some(400));
+    assert_eq!(info.standard_whites[0].grb, [302, 400, 700]);
+    assert_eq!(info.standard_whites[1].grb, [302, 600, 500]);
+    assert_eq!(info.lens, builder.lens);
+    assert_eq!(decoded(&file), values);
+}
+
+/// Every damaged variant: a typed error, or (when only the bits of a stream moved) an image of the
+/// right size. Never a panic.
+#[test]
+fn every_damaged_variant_of_the_builder_is_handled() {
+    let (width, height) = (1536u32, 24u32);
+    let values: Vec<u16> = (0..width * height)
+        .map(|i| ((i * 7919 + i / 1536) % 16384) as u16)
+        .collect();
+    let plain = [
+        RafBuilder::xtrans(width, height, 14, &values),
+        RafBuilder::bayer(width, height, 14, &values),
+    ];
+    let mut builders = plain.to_vec();
+    for quantizers in [None, Some(&[2u8, 0][..])] {
+        for mut builder in plain.clone() {
+            builder.compress(&values, quantizers);
+            builders.push(builder);
+        }
+    }
+    for builder in builders {
+        assert!(decode_bytes(&builder.build(), &DecodeOptions::default()).is_ok());
+        let damaged = builder.damaged();
+        assert!(damaged.len() > 25);
+        for case in damaged {
+            let what = format!("{:?} {}", builder.compression, case.name);
+            match decode_bytes(&case.file, &DecodeOptions::default()) {
+                Ok(image) => {
+                    assert!(!case.refused, "{what}: decoded");
+                    assert_eq!(image.data.len(), values.len(), "{what}");
+                }
+                Err(error) => assert!(
+                    matches!(error, RawError::Corrupt { .. }),
+                    "{what}: {error:?}"
+                ),
+            }
+        }
+    }
+}
+
 /// Real encoded streams in a container, through the public entry point, both mosaics.
 #[test]
 fn compressed_files_decode_through_the_container() {
@@ -202,6 +358,43 @@ fn compressed_files_decode_through_the_container() {
     }
 }
 
+/// The header models of the public files of every body that is refused: FinePix, EXR, Super CCD
+/// and the GX680 back (none of those files is fetched).
+const REFUSED_MODELS: [&str; 32] = [
+    "DBP for GX680",
+    "FinePix E550",
+    "FinePix E900",
+    "FinePix F550EXR",
+    "FinePix F600EXR",
+    "FinePix F700",
+    "FinePix F770EXR",
+    "FinePix F900EXR",
+    "FinePix HS10 HS11",
+    "FinePix HS20EXR",
+    "FinePix HS30EXR",
+    "FinePix HS33EXR",
+    "FinePix HS50EXR",
+    "FinePix S1",
+    "FinePix S100FS",
+    "FinePix S200EXR",
+    "FinePix S2Pro",
+    "FinePix S3Pro",
+    "FinePix S5000",
+    "FinePix S5200",
+    "FinePix S5500",
+    "FinePix S5600",
+    "FinePix S5Pro",
+    "FinePix S6000fd",
+    "FinePix S6500fd",
+    "FinePix S7000",
+    "FinePix S9500",
+    "FinePix S9600",
+    "FinePix SL1000",
+    "FinePix X10",
+    "FinePix X100",
+    "",
+];
+
 #[test]
 fn old_bodies_and_unknown_layouts_are_refused_with_the_sentence() {
     let sentence = "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras.";
@@ -211,17 +404,17 @@ fn old_bodies_and_unknown_layouts_are_refused_with_the_sentence() {
         assert_eq!(error.kind(), "unsupported");
     };
     let base = RafBuilder::bayer(W, H, 12, &samples(12));
-    for model in [
-        "FinePix X100",
-        "FinePix HS50EXR",
-        "FinePix S5Pro",
-        "FinePixS2Pro",
-        "DBP for GX680",
-        "",
-    ] {
+    for model in REFUSED_MODELS {
         let mut builder = base.clone();
         builder.model = model.to_owned();
         refused(&builder);
+        // Many of these bodies have no TIFF in the CFA block; the camera is judged first.
+        let mut file = builder.build();
+        let cfa = u32::from_be_bytes(*file[100..].first_chunk().expect("header")) as usize;
+        file[cfa..cfa + 8].fill(0);
+        let error = probe_bytes(&file).expect_err("refused");
+        assert_eq!(error.to_string(), sentence, "{model} without a TIFF");
+        assert_eq!(error_of(&file).to_string(), sentence, "{model}");
     }
     for layout in [[128, 129, 130, 131], [0, 1, 2, 1], [1, 2, 1, 0]] {
         let mut builder = base.clone();

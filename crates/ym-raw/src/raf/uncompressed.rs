@@ -56,14 +56,15 @@ pub fn decode(
     height: usize,
     bits: u16,
 ) -> Result<Plane<u16>, RawError> {
-    let mut plane = Plane::<u16>::try_new(width, height)?;
-    let pixels = width as u64 * height as u64;
+    // The length is checked first: a strip that cannot fill the image allocates nothing.
+    let pixels = (width as u64).saturating_mul(height as u64);
     let packing = Packing::of(strip.len() as u64, pixels, bits).ok_or_else(|| {
         RawError::corrupt(format!(
             "the raw data holds {} bytes, which fits no packing of {width} x {height} at {bits} bits",
             strip.len()
         ))
     })?;
+    let mut plane = Plane::<u16>::try_new(width, height)?;
     plane
         .data
         .par_chunks_mut(width)

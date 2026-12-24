@@ -90,3 +90,17 @@ path = "fuzz_targets/raf_codec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "raf_probe"
+path = "fuzz_targets/raf_probe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raf_decode"
+path = "fuzz_targets/raf_decode.rs"
+test = false
+doc = false
+bench = false

@@ -43,7 +43,7 @@ A strip that fits none is `Corrupt`.
 - **Orientation** is the EXIF orientation of the embedded JPEG.
 - **Black** is 0xF00A in raster order at raw (0, 0). All 36 X-Trans values are equal on every file seen, so their order is not verified.
 - **White** is `2^bits - 1`. Public files pile up at 4094 and 4095 (12 bits: X-Pro1, X-A1, X20), and at 16382 and 16383 (14 bits: X-H1, X100F, X-T200, X70, GFX 50S II, GFX100RF). The one code of shortfall is far inside the pipeline's clip threshold. Not proven: 16-bit GFX files and the 14-bit 102 MP bodies, none of which clips. (LibRaw reports 15872 for 14-bit GFX; the data go to 16383.)
-- **Compressed files** are decoded by `raf::codec` (section 2.2), reached through `raf::compressed::decode`. An X-Trans table at another phase than the two the codec knows (X-T1, X-T10, X70, X20: seen only in uncompressed files) stays refused when compressed, as `Corrupt`.
+- **Compressed files** are decoded by `raf::codec` (section 2.2), reached through `raf::compressed::decode`. An X-Trans table at another phase than the two the codec knows (X-T1, X-T10, X70, X20: seen only in uncompressed files) stays refused when compressed, with the second sentence of section 5 (RF-04; it was `Corrupt`, which called a sound file damaged).
 - **Not opened yet.** `ym-core` (and so the app and `ym`) refuses every RAF with "Yellowmoon can't open Fujifilm RAF files yet." until RF-05 and RF-08. `raf` is not in `RAW_EXTENSIONS`.
 - **Checks.** `tools/oracle/raf_compare.py` (LibRaw), `cargo run -p oracle --release --example raf_rawler`, `crates/ym-raw/tests/raf.rs` (synthetic) and `raf_real.rs` (real files when present). On 32 public files (the survey set of 24 and 8 more, all three modes, 12, 14 and 16 bits): every sample through `decode` equals LibRaw and rawler; black, as-shot white, pattern and crop (by the rule above) equal LibRaw.
 
@@ -85,7 +85,7 @@ The three tables are signed rationals over the image radius: 0xF00B distortion, 
 
 ## 5. Entry points and copy
 
-`raf` joins `RAW_EXTENSIONS`; every entry point follows. `ym info` shows the compression mode, the mosaic and the profile route. The refusal: "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras." README, About and the cask name Sony today; their wording for the RAF release is asked of the owner before the release.
+`raf` joins `RAW_EXTENSIONS`; every entry point follows. `ym info` shows the compression mode, the mosaic and the profile route. The refusal: "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras." A compressed file of a camera that is read, with an X-Trans table the compressed data cannot hold: "Yellowmoon can't read this compressed Fujifilm file. It reads this camera's uncompressed files." README, About and the cask name Sony today; their wording for the RAF release is asked of the owner before the release.
 
 ## 6. Gates
 
@@ -105,3 +105,10 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 ## 7. Test files
 
 CC0 files of raw.pixls.us with their SHA-256 (`tools/fetch/raf-samples.sh`), at least one per sensor generation and mode, Bayer and X-Trans, 12, 14 and 16 bits, chosen for different scenes; the CC BY-NC-SA FinePix files are not used. Synthetic RAFs come from a `RafBuilder` in `testgen`, with an encoder for both compressed modes. No RAF is committed.
+
+### 7.1 As built (RF-04)
+
+- **Builder.** `testgen::raf::RafBuilder` writes both compressed modes (through `RafCodecEncoder`), 12, 14 and 16 bits, every shift of the X-Trans table, exposure offset, dynamic range, the three lens tables, the whites, orientation and a 16:9 crop; `damaged()` gives cut, inconsistent and over-counted variants, and every block of a compressed strip truncated or moved.
+- **RF-G3** runs on synthetic files in `tests/raf.rs`: the header models of the survey (FinePix, EXR, Super CCD, GX680), with and without a readable CFA directory, and the damaged variants. No FinePix file is fetched.
+- **RF-G1 and RF-G2 in CI:** `tools/oracle/raf_ci.sh` in the `oracle` job, set `ci` on every push and pull request, both sets nightly. On the 31 files of both sets: 0 differences against LibRaw and rawler.
+- **RF-G7:** `raf_codec`, `raf_probe` and `raf_decode` in the nightly fuzz job; the last two fail on any single allocation above 64 MB.

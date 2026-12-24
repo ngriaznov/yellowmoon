@@ -1,6 +1,6 @@
 //! The RAF reader on real public files, when they are there (`docs/39-fuji-raf.md`, RF-02). Set
 //! `YM_RAF_DIR` to a folder of `.RAF` files, or put them in `testdata/raf/`; without any, the test
-//! says so and passes. The comparison with LibRaw is `tools/oracle/raf_compare.py`, with rawler
+//! says so and passes, unless `YM_REQUIRE_RAF` is set (the CI oracle job). The comparison with LibRaw is `tools/oracle/raf_compare.py`, with rawler
 //! `cargo run -p oracle --release --example raf_rawler`.
 
 use std::path::PathBuf;
@@ -30,6 +30,10 @@ fn files() -> Vec<PathBuf> {
 fn real_files_probe_and_decode() {
     let files = files();
     if files.is_empty() {
+        assert!(
+            std::env::var_os("YM_REQUIRE_RAF").is_none(),
+            "YM_REQUIRE_RAF is set and there are no RAF files"
+        );
         eprintln!("skipped: no RAF files (set YM_RAF_DIR)");
         return;
     }
