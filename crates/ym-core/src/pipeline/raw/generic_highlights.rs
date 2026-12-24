@@ -18,7 +18,7 @@ const BAND_ROWS: usize = 128;
 /// code 16196 of 16383 over black 1020; X100F 0.9941). Left unflagged, each of them stays behind as a dot when its neighbours are
 /// rebuilt above the clip level. R5's `max(original, estimate)` never lowers a photosite, so a
 /// photosite that was in truth measured just below white can only move towards its neighbours.
-const SATURATED_FRACTION: f32 = 0.985;
+const SATURATED_FRACTION: f32 = 0.98;
 
 /// [`masked_buffer`] with the mask of R5: R1's, and every photosite from [`SATURATED_FRACTION`] up
 /// by the file's own value (before the opcodes, whose gains would move it).

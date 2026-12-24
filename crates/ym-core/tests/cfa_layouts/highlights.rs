@@ -266,8 +266,8 @@ fn a_clipped_coloured_patch_is_what_r5_makes_of_it_on_bayer() {
 /// A neutral ramp through the clip points of every plane stays neutral and on the ramp. R5 gives one
 /// estimate to a cell, so the rebuilt planes climb in a staircase with the cell's period (as R5 does
 /// on Bayer with its 2 by 2 cells), and method G filters across it. Measured with the companded
-/// demosaic of DN-16: a pixel within 3.4 ramp steps of the ramp, neighbours at most 4.9 steps up
-/// and 1.0 down, and the three channels within 3.3 % of each other (the one column where the first
+/// demosaic of DN-16: a pixel within 4.2 ramp steps of the ramp, neighbours at most 6.2 steps up
+/// and 1.2 down, and the three channels within 3.3 % of each other (the one column where the first
 /// plane of CYGM clips; 7 % with the switch off). A step here is 1 % of the clip level or less.
 #[test]
 fn a_ramp_into_clipping_has_no_colour_and_stays_on_the_ramp() {
@@ -286,9 +286,9 @@ fn a_ramp_into_clipping_has_no_colour_and_stays_on_the_ramp() {
             let truth = (from + step * x as f32).min(top);
             assert!(spread(p) < 0.035, "{} x {x}: {p:?}", l.name);
             for (v, before) in p.into_iter().zip(last) {
-                assert!((v - truth).abs() < 4.0 * step, "{} x {x}: {p:?}", l.name);
+                assert!((v - truth).abs() < 4.5 * step, "{} x {x}: {p:?}", l.name);
                 let rise = (v - before) / step;
-                assert!((-2.0..6.0).contains(&rise), "{} x {x}: {rise}", l.name);
+                assert!((-2.0..7.0).contains(&rise), "{} x {x}: {rise}", l.name);
             }
             last = p;
         }
@@ -323,7 +323,11 @@ fn blob(l: &Layout) -> FrameData {
         let level = (2.6 - 1.6 * d).max(0.2) + 0.004 * ((x * 7 + y * 13) % 29) as f32;
         let v = level * l.neutral[c] * [1.1, 0.95, 1.0, 1.05][c];
         // Nothing between R1's threshold and R5's, so that R1's mask is the whole-frame reference.
-        if (0.98..0.995).contains(&v) { 0.979 } else { v }
+        if (0.965..0.995).contains(&v) {
+            0.979
+        } else {
+            v
+        }
     })
 }
 
