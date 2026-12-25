@@ -813,6 +813,8 @@ Tasks (the *Done when* of each is the gate of `docs/38` §15 that it names): **D
 
 *DN-18 as built (2026-12-24, branch `dn-17-mosaic-highlights`, `docs/38` §39):* `CompactPhases` gives the estimator one photosite of each colour per cell; synthetic fits on X-Trans are within 5.5 % of the truth, as on Bayer (the old reader: up to 10 times off); 16 real X-Trans files are reported in §39; `ym info --json` names the mosaic.
 
+**DN-16 to DN-18: done (2026-12-25).** The version step is done: `PIPELINE_VERSION` is `0.21.1` (only the pixels of DNGs with an X-Trans, block or four-colour mosaic change; an ARW, a Bayer DNG and a linear DNG keep every pixel, and no settings field changes). They are released in 0.3.1.
+
 **[HUMAN] DN-H3 · The Mac check.** The new kernels (`cfa_demosaic`, the opcode kernels, the matrix flag) on Metal, the open dialog and drop zone with a `.dng`, and a look at one X-Trans, one Quad Bayer and one converter DNG on screen (M0-H4 style). An optional legal look at layout patents (`docs/38` §12). **Blocks the release, not the work.** Done in part 2026-12-21 (the owner): "I’ve checked a DNG and it works. For edge cases we want tests that load DNG we can find with open license"; the edge cases are DN-15's tests instead of checks by hand.
 
 **Order.** DN-01b done. DN-02, then DN-03, then DN-04, DN-05, DN-06, DN-07 and DN-08 in parallel (DN-06 and DN-07 touch different crates); DN-10 after DN-05; DN-09 after DN-08; DN-11 after DN-09; DN-12 and DN-13 last. **The first DNG release has every task, DN-02 to DN-13, every layout included** (the owner, 2026-12-16; `docs/38` §17, §21). About 92 agent-days in all (range 60 to 125).
