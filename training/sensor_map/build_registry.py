@@ -17,8 +17,8 @@ Layout (schema: ``crates/ym-profiles/schema/registry.schema.json``):
 ``default_profile``  the stand-in for every other Sony file (A7R IV).
 ``profiles``         profile id -> path relative to ``data/cameras/``.
 ``named_bodies``     the Fujifilm bodies, found by make and model string instead of an ID:
-                     ``{make, model, body, profile, match, via, notes}`` (and ``open`` where it is not
-                     decided that the file can be read). Their white scale comes from the photo itself.
+                     ``{make, model, body, profile, match, via, notes}``. Their white scale comes from the
+                     photo itself.
 ``maker_defaults``   make and model prefix -> the stand-in for a model not in ``named_bodies``;
                      the longest prefix wins.
 
@@ -101,7 +101,6 @@ def _named_body(b: fd.NamedBody) -> dict:
         "match": b.match,
         "via": prof.body if b.match == "sensor_family" else None,
         "notes": notes,
-        **({"open": b.open} if b.open else {}),
     }
 
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "default_profile": "sony-ilce-7rm4",
   "sources": {
     "model_ids": "Sony SonyModelID values (maker-note tag 0xB001) and Model strings as the cameras write them; each pair cross-checked against independent tools (numbers only)",
@@ -1643,6 +1643,15 @@
       "make": "FUJIFILM",
       "model": "X-A20",
       "body": "Fujifilm X-A20",
+      "profile": "fujifilm-x-t3",
+      "match": "default",
+      "via": null,
+      "notes": "No measured profile; uses the Fujifilm X-T3 stand-in. Its colours are an estimate (docs/39 section 3)."
+    },
+    {
+      "make": "FUJIFILM",
+      "model": "X100",
+      "body": "Fujifilm X100",
       "profile": "fujifilm-x-t3",
       "match": "default",
       "via": null,
