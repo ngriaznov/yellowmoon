@@ -18,6 +18,7 @@
 //! [`crate::decode::decode`] take a RAF as they take an ARW.
 
 mod adapter;
+pub(crate) mod block;
 pub mod codec;
 pub mod compressed;
 pub mod lens;

@@ -416,6 +416,24 @@ impl OpcodeLists {
         self.lists[0] = kept;
     }
 
+    /// Removes the lens warps and the radial vignetting, applied or not: the camera's own tables take their
+    /// place (`docs/39` section 3.2). Every other opcode stays.
+    pub(crate) fn remove_lens_corrections(&mut self) {
+        let lens = |op: u32| {
+            [
+                id::WARP_RECTILINEAR,
+                id::WARP_FISHEYE,
+                id::FIX_VIGNETTE_RADIAL,
+                id::WARP_RECTILINEAR_2,
+            ]
+            .contains(&op)
+        };
+        for list in &mut self.lists {
+            list.retain(|e| !lens(e.id));
+        }
+        self.not_applied.retain(|n| !lens(n.id));
+    }
+
     /// True when the file has no opcode at all (applied or not).
     #[must_use]
     pub fn is_empty(&self) -> bool {

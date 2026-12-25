@@ -17,8 +17,9 @@ use ym_gpu::queue::CancelToken;
 use ym_raw::layout::CfaColor;
 use ym_raw::metadata::{RawMetadata, probe_bytes};
 use ym_raw::raf::codec::CodecMosaic;
+use ym_raw::testgen::dng::Opcode;
 use ym_raw::testgen::dng::{DngBuilder, DngCfa, DngColour};
-use ym_raw::testgen::raf::RafBuilder;
+use ym_raw::testgen::raf::{CameraBlockSpec, RafBuilder};
 
 const W: u32 = 1200;
 const H: u32 = 804;
@@ -170,6 +171,11 @@ fn tag_block(offset: Option<(i16, i16)>) -> Vec<u8> {
         let value = [num.to_be_bytes(), den.to_be_bytes()].concat();
         tags.push((0x9650, value));
     }
+    encode_tags(tags)
+}
+
+/// The bytes of a tag block.
+fn encode_tags(tags: Vec<(u16, Vec<u8>)>) -> Vec<u8> {
     let mut block = u32::try_from(tags.len())
         .expect("few")
         .to_be_bytes()
@@ -451,4 +457,282 @@ fn a_dng_renders_as_the_raf_of_the_same_samples() {
         let most = difference[difference.len() - difference.len() / 1000 - 1];
         assert!(most < 1e-3, "xtrans {xtrans}: 99.9th percentile {most}");
     }
+}
+
+/// The camera's frame of the synthetic RAF, `(x, y, width, height)`.
+const FRAME: [u32; 4] = [4, 2, W - 8, H - 4];
+
+/// The private data of a converted file with the camera's block: the size, the frame and the block.
+fn with_block(block: &[u8]) -> Vec<u8> {
+    let pair = |a: u32, b: u32| {
+        [a, b]
+            .into_iter()
+            .flat_map(|v| u16::try_from(v).expect("small").to_be_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let [x, y, w, h] = FRAME;
+    private_data(&encode_tags(vec![
+        (0x0100, pair(H, W)),
+        (0x0110, pair(y, x)),
+        (0x0111, pair(h, w)),
+        (0xC000, block.to_vec()),
+    ]))
+}
+
+/// A converted X-Trans file with the frame of the RAF and, when given, the camera's block.
+fn converted(make: &str, block: Option<&[u8]>, opcodes: bool) -> DngBuilder {
+    let mut b = dng(make, "X-T3", true, Some(0.15));
+    let [x, y, w, h] = FRAME;
+    b.default_crop = Some(([x, y], [w, h]));
+    b.private_data = block.map(with_block);
+    if opcodes {
+        b = b.opcodes(
+            3,
+            vec![
+                Opcode::WarpRectilinear {
+                    planes: vec![[0.97, 0.03, 0.0, 0.0, 0.0, 0.0]],
+                    center: [0.5; 2],
+                },
+                Opcode::FixVignetteRadial {
+                    k: [0.3, 0.1, 0.0, 0.0, 0.0],
+                    center: [0.5; 2],
+                },
+            ],
+        );
+    }
+    b
+}
+
+fn render(b: &DngBuilder) -> Vec<f32> {
+    linear(&open("DSCF0001.DNG", &b.build())).rgb
+}
+
+fn lens_line(m: &RawMetadata) -> String {
+    let line = ym_core::camera::LensLine::of(m).expect("a line");
+    format!("{}: {}", line.label, line.value)
+}
+
+/// The RAF of the same samples with `tables`.
+fn raf_of(tables: ym_raw::raf::RafLensTables) -> Vec<u8> {
+    let (data, white) = samples(true);
+    let mut raf = RafBuilder::xtrans(W, H, 14, &data);
+    raf.strip = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+    raf.black = vec![BLACK as u32; raf.black.len()];
+    raf.as_shot = gains(white);
+    raf.lens = tables;
+    raf.build()
+}
+
+/// The public tables the camera writes beside `spec`'s block, worked out here: a knot at every third
+/// sample, percent cut towards zero.
+fn public_tables(spec: &CameraBlockSpec) -> ym_raw::raf::RafLensTables {
+    let half_diagonal = f64::from(W).hypot(f64::from(H)) / 2.0;
+    let first = [half_diagonal as i32, 9];
+    let radii: Vec<[i32; 2]> = (1..=9)
+        .map(|k| {
+            let r = 1420.0 * (f64::from(k) / 8.0).sqrt();
+            [r.round() as i32, 1420]
+        })
+        .collect();
+    let at = |of: &dyn Fn(usize) -> [i32; 2]| (1..=9).map(|k| of(3 * k)).collect::<Vec<_>>();
+    let table = |values: Vec<[i32; 2]>| {
+        let mut out = vec![first];
+        out.extend(&radii);
+        out.extend(values);
+        out
+    };
+    let distortion = at(&|i| {
+        let percent = (i64::from(spec.distortion[i]) - 65_536) * 10_000 / 95;
+        [percent as i32, 65_536]
+    });
+    let vignetting = at(&|i| {
+        let light = 2048_i64 * 2048 * 100 / i64::from(spec.vignetting[i]);
+        [light as i32, 2048]
+    });
+    let mut ca = table(at(&|i| [i32::from(spec.red[i]), 65_536]));
+    ca.extend(at(&|i| [i32::from(spec.blue[i]), 65_536]));
+    ca.push(first);
+    ym_raw::raf::RafLensTables {
+        distortion: Some(table(distortion)),
+        chromatic_aberration: Some(ca),
+        vignetting: Some(table(vignetting)),
+    }
+}
+
+fn file_tables(m: &RawMetadata) -> Option<ym_raw::raf::FujiLensCorrection> {
+    ym_core::dng_route::file_lens_tables(m)
+}
+
+#[test]
+fn the_cameras_block_corrects_a_dng_as_the_raf_tables_correct_the_raf() {
+    let spec = CameraBlockSpec::typical((W, H));
+    let raf = raf_of(public_tables(&spec));
+    let dng = converted("FUJIFILM", Some(&spec.build()), true);
+    let (of_raf, of_dng) = (probe_bytes(&raf).expect("probe"), meta(&dng));
+    assert!(file_tables(&of_raf).is_some());
+    assert_eq!(file_tables(&of_dng), file_tables(&of_raf));
+    assert_eq!(lens_line(&of_dng), lens_line(&of_raf));
+    // The file's own warp and vignetting are gone, so they are applied no second time.
+    assert!(of_dng.dng.as_deref().expect("a DNG").opcodes.is_empty());
+    let with = render(&dng);
+    assert_eq!(
+        with,
+        render(&converted("FUJIFILM", Some(&spec.build()), false))
+    );
+    let raf = linear(&open("DSCF0001.ARW", &raf)).rgb;
+    assert_eq!(raf.len(), with.len());
+    let mut difference: Vec<f32> = raf.iter().zip(&with).map(|(a, b)| (a - b).abs()).collect();
+    difference.sort_by(f32::total_cmp);
+    let most = difference[difference.len() - difference.len() / 1000 - 1];
+    assert!(most < 1e-3, "99.9th percentile {most}");
+}
+
+#[test]
+fn a_camera_that_states_no_correction_is_not_corrected_by_the_files_opcodes() {
+    let none = CameraBlockSpec {
+        sensor: Some((W, H)),
+        ..CameraBlockSpec::default()
+    };
+    let dng = converted("FUJIFILM", Some(&none.build()), true);
+    assert_eq!(file_tables(&meta(&dng)), Some(Default::default()));
+    assert_eq!(lens_line(&meta(&dng)), "Lens data: none");
+    assert_eq!(render(&dng), render(&converted("FUJIFILM", None, false)));
+    // One table of zeros leaves the others in use.
+    for (kind, change) in [
+        (
+            "distortion",
+            (|s| s.distortion = [0; 31]) as fn(&mut CameraBlockSpec),
+        ),
+        ("vignetting", |s| s.vignetting = [0; 28]),
+        ("chromatic aberration", |s| {
+            (s.red, s.blue) = ([0; 28], [0; 28])
+        }),
+    ] {
+        let mut spec = CameraBlockSpec::typical((W, H));
+        change(&mut spec);
+        let dng = converted("FUJIFILM", Some(&spec.build()), true);
+        let line = lens_line(&meta(&dng));
+        assert!(
+            line.starts_with("Lens corrections") && !line.contains(kind),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_block_that_cannot_be_used_leaves_the_file_as_it_is() {
+    let good = CameraBlockSpec::typical((W, H));
+    let mut damaged = good.clone();
+    damaged.vignetting[0] = 100;
+    // A table the rules of a RAF's tables refuse: a factor that folds the image over.
+    let mut folded = good.clone();
+    folded.distortion[24] = 45_000;
+    folded.distortion[21] = 90_000;
+    let plain = converted("FUJIFILM", None, true);
+    let as_is = meta(&plain).dng.expect("a DNG");
+    assert!(as_is.raf_lens.is_none() && !as_is.opcodes.is_empty());
+    let want = render(&plain);
+    for block in [damaged.build(), folded.build(), vec![0; 4096], Vec::new()] {
+        let b = converted("FUJIFILM", Some(&block), true);
+        let info = meta(&b).dng.expect("a DNG");
+        assert_eq!(info.raf_lens, None);
+        assert_eq!(info.opcodes, as_is.opcodes);
+        assert_eq!(render(&b), want);
+    }
+    // A file cut to another size than the camera's frame.
+    let mut cut = converted("FUJIFILM", Some(&good.build()), true);
+    cut.default_crop = Some(([FRAME[0], FRAME[1]], [FRAME[2] / 2, FRAME[3] / 2]));
+    assert_eq!(meta(&cut).dng.expect("a DNG").raf_lens, None);
+    assert_ne!(
+        render(&converted("FUJIFILM", Some(&good.build()), true)),
+        want
+    );
+}
+
+#[test]
+fn a_file_of_another_make_never_reads_the_block() {
+    let mut spec = CameraBlockSpec::typical((W, H));
+    spec.black = Some(1020);
+    let other = meta(&converted("Leica", Some(&spec.build()), true))
+        .dng
+        .expect("a DNG");
+    assert_eq!(other.raf_lens, None);
+    assert!(!other.opcodes.is_empty());
+    assert!(other.levels.black.iter().all(|&b| f64::from(b) == BLACK));
+}
+
+#[test]
+fn the_cameras_black_takes_the_place_of_the_files() {
+    let black = |value| CameraBlockSpec {
+        black: Some(value),
+        ..CameraBlockSpec::default()
+    };
+    let b = converted("FUJIFILM", Some(&black(1020).build()), false);
+    let levels = meta(&b).dng.expect("a DNG").levels;
+    assert!(levels.black.iter().all(|&v| v == 1020.0));
+    let mut stated = converted("FUJIFILM", None, false);
+    stated = stated.black_level([1, 1], vec![1020.0]);
+    assert_eq!(render(&b), render(&stated));
+    // Too far from the file's to be the same level.
+    let far = converted("FUJIFILM", Some(&black(900).build()), false);
+    let levels = meta(&far).dng.expect("a DNG").levels;
+    assert!(levels.black.iter().all(|&v| f64::from(v) == BLACK));
+}
+
+#[test]
+fn a_block_without_a_distortion_table_takes_the_distortion_of_the_files_warp() {
+    let spec = CameraBlockSpec {
+        old_shape: true,
+        sensor: None,
+        ..CameraBlockSpec::typical((W, H))
+    };
+    let with_warp = |tangential: f64| {
+        converted("FUJIFILM", Some(&spec.build()), false).opcodes(
+            3,
+            vec![Opcode::WarpRectilinear {
+                planes: vec![[0.97, 0.03, 0.0, 0.0, tangential, 0.0]],
+                center: [0.5; 2],
+            }],
+        )
+    };
+    let read = file_tables(&meta(&with_warp(0.0))).expect("tables");
+    assert!(read.vignetting.is_some() && read.chromatic_aberration.is_some());
+    // The warp takes a corrected radius r to r (0.97 + 0.03 r^2) of the half-diagonal of the whole image;
+    // the table states the factor over 0.97 at the raw radius of the frame.
+    let frame = f64::from(FRAME[2]).hypot(f64::from(FRAME[3]));
+    let scale = frame / f64::from(W).hypot(f64::from(H));
+    let table = read.distortion.expect("distortion");
+    for r in [0.5, 0.8, 1.0] {
+        let corrected: f64 = r * scale;
+        let factor = 0.97 + 0.03 * corrected * corrected;
+        let raw = corrected * factor / scale;
+        let got = table.eval(raw);
+        assert!((got - factor / 0.97).abs() < 5e-4, "r {r}: {got}");
+    }
+    // A warp that a radial table cannot state leaves the file as it is.
+    let info = meta(&with_warp(0.01)).dng.expect("a DNG");
+    assert_eq!(info.raf_lens, None);
+    assert!(!info.opcodes.is_empty());
+}
+
+#[test]
+fn a_dng_with_two_samples_per_photosite_is_read_from_the_frame_the_raf_holds() {
+    let (data, _) = samples(true);
+    let two = |make: &str| {
+        let values = data
+            .iter()
+            .flat_map(|v| [f64::from(*v / 2), f64::from(*v)])
+            .collect();
+        dng(make, "X10", true, Some(0.15))
+            .cfa_samples(2)
+            .samples(values)
+            .black_level([1, 1], vec![BLACK; 2])
+    };
+    let one = dng("FUJIFILM", "X10", true, Some(0.15));
+    let info = meta(&two("FUJIFILM")).dng.expect("a DNG");
+    assert_eq!((info.samples_per_pixel, info.mosaic_sample()), (2, 1));
+    assert_eq!(render(&two("FUJIFILM")), render(&one));
+    // Another maker's file, and a FinePix one, keep the first sample.
+    let other = meta(&two("Leica")).dng.expect("a DNG");
+    assert_eq!(other.mosaic_sample(), 0);
 }

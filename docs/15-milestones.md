@@ -858,6 +858,8 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 *As built, second part (RF-08b, 2026-12-25, branch `rf-08b-golden`):* golden sets `raf-layout` and `raf-public` and their CI steps (`docs/39` section 7.2), pipeline 0.22.0, the first X100 in the body list and the nightly set, the gate report (`docs/39` section 6.1). **RF-G5 fails**, and the three profiles miss the sensor-map gate. Left: the changelog.
 
+**RF-10 · A converter's DNG renders like its RAF** (the owner, 2026-12-25: "no, full support", on RF-G5). The camera's block in the DNG (tag 0xC000 of the copied tag block) gives the lens tables and the black level (`docs/39` section 3.2). *Done when:* RF-G5 holds on every measured pair, or each miss is traced to what the file does not contain; no ARW, RAF or other DNG render changes.
+
 **RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves.
 
 **[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX. **[HUMAN] RF-H2 · The wording** of README, About and the cask: accepted by the owner 2026-12-25 and applied.

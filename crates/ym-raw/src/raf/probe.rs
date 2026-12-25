@@ -492,7 +492,7 @@ fn mosaic_of(tags: &Tags, model: &str, width: u32, height: u32) -> Result<RafMos
 }
 
 /// The crop of tags 0x0110 (top, left) and 0x0111 (height, width).
-fn crop_of(tags: &Tags, width: u32, height: u32) -> Result<Rect, RawError> {
+pub(crate) fn crop_of(tags: &Tags, width: u32, height: u32) -> Result<Rect, RawError> {
     let [top, left] = tags
         .pair(0x0110)
         .ok_or_else(|| RawError::corrupt("the crop origin is missing"))?;
@@ -543,7 +543,7 @@ impl Tags {
     }
 
     /// Two big-endian `u16` as `u32`.
-    fn pair(&self, tag: u16) -> Option<[u32; 2]> {
+    pub(crate) fn pair(&self, tag: u16) -> Option<[u32; 2]> {
         self.pair16(tag).map(|p| p.map(u32::from))
     }
 

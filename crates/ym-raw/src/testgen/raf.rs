@@ -67,6 +67,104 @@ pub fn lens_tables(knots: usize, crop: (u16, u16)) -> RafLensTables {
     }
 }
 
+/// The camera's block of parameters (tag 0xC000, `docs/39` section 3.2), in its 21984 byte shape unless
+/// [`CameraBlockSpec::old_shape`] is set. Everything that is not a table is zero, as is a table left at its default.
+#[derive(Clone, Debug)]
+pub struct CameraBlockSpec {
+    /// The generation byte: 0x5d and above read as knots at `sqrt(k / 8)`.
+    pub generation: u8,
+    /// The second placing of the tables (the `u16` at 21236 is 0x0100).
+    pub shifted: bool,
+    /// The sensor's whole image `(width, height)`, written with the section mark; `None` leaves the
+    /// mark out.
+    pub sensor: Option<(u32, u32)>,
+    /// Vignetting gains, 2048 is 1.
+    pub vignetting: [u16; 28],
+    /// CA of red, minus one, over 65536.
+    pub red: [i16; 28],
+    /// CA of blue.
+    pub blue: [i16; 28],
+    /// Distortion factors, 65536 is 1.
+    pub distortion: [i32; 31],
+    /// The camera's black, written as the run of eight equal 16-bit words.
+    pub black: Option<u16>,
+    /// The 58648 byte shape instead, which has no place for a distortion table.
+    pub old_shape: bool,
+}
+
+impl Default for CameraBlockSpec {
+    fn default() -> Self {
+        Self {
+            generation: 0x60,
+            shifted: false,
+            sensor: None,
+            vignetting: [0; 28],
+            red: [0; 28],
+            blue: [0; 28],
+            distortion: [0; 31],
+            black: None,
+            old_shape: false,
+        }
+    }
+}
+
+impl CameraBlockSpec {
+    /// Tables like [`lens_tables`]'s, in the block's form: barrel distortion, lateral CA and vignetting that
+    /// grow with the square of the radius.
+    #[must_use]
+    pub fn typical(sensor: (u32, u32)) -> Self {
+        let square = |i: usize| i as f64 / 24.0;
+        Self {
+            sensor: Some(sensor),
+            vignetting: std::array::from_fn(|i| (2048.0 / (1.0 - 0.38 * square(i))) as u16),
+            red: std::array::from_fn(|i| (13.0 + 20.0 * square(i)) as i16),
+            blue: std::array::from_fn(|i| (-7.0 - 26.0 * square(i)) as i16),
+            distortion: std::array::from_fn(|i| 65_536 - (3300.0 * square(i)) as i32),
+            ..Self::default()
+        }
+    }
+
+    /// The bytes of the block.
+    #[must_use]
+    pub fn build(&self) -> Vec<u8> {
+        let mut out = vec![0u8; if self.old_shape { 58_648 } else { 21_984 }];
+        let mut put = |at: usize, bytes: &[u8]| out[at..at + bytes.len()].copy_from_slice(bytes);
+        put(2, &[self.generation]);
+        if let Some((width, height)) = self.sensor {
+            put(4, b"WRTS");
+            put(20, &width.to_le_bytes());
+            put(24, &height.to_le_bytes());
+        }
+        if let Some(black) = self.black {
+            for i in 0..8 {
+                put(4500 + 2 * i, &black.to_le_bytes());
+            }
+        }
+        let (vignetting, red, blue, distortion) = if self.old_shape {
+            put(39_718, &[1, 1]);
+            (21_186, 39_722, 39_778, None)
+        } else if self.shifted {
+            put(21_236, &[0x00, 0x01]);
+            (21_180, 21_244, 21_300, Some(21_380))
+        } else {
+            (21_178, 21_246, 21_302, Some(21_376))
+        };
+        for (i, gain) in self.vignetting.iter().enumerate() {
+            put(vignetting + 2 * i, &gain.to_le_bytes());
+        }
+        for (i, (r, b)) in self.red.iter().zip(&self.blue).enumerate() {
+            put(red + 2 * i, &r.to_le_bytes());
+            put(blue + 2 * i, &b.to_le_bytes());
+        }
+        if let Some(at) = distortion {
+            for (i, factor) in self.distortion.iter().enumerate() {
+                put(at + 4 * i, &factor.to_le_bytes());
+            }
+        }
+        out
+    }
+}
+
 /// Lens tables that no reader may apply: a distortion table with too few numbers, and no other.
 #[must_use]
 pub fn invalid_lens_tables() -> RafLensTables {

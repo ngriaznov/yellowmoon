@@ -63,16 +63,16 @@
       "pipeline_version": "0.21.0"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "8ca943c165c85e2acbf759ed5359e2e9df289b989bf431844df122d4cfd5dbd1",
-      "width": 4000,
-      "height": 3000,
-      "pipeline_version": "0.21.0"
+      "pixels_sha256": "068df1b1891f6d84489cf744323478ceb769c17ac1c80aefcda9963a2c0d8cb0",
+      "width": 3924,
+      "height": 2944,
+      "pipeline_version": "0.22.0"
     },
     "dng-converted/default-xpro1": {
-      "pixels_sha256": "3c8c5f810c3aaafb5521b78b866226000d04917f01b90f6abea420d9ff84a111",
-      "width": 4894,
-      "height": 3262,
-      "pipeline_version": "0.21.0"
+      "pixels_sha256": "f29a89c6c19deb60755fd2bd65a0cd4e9e8c8c7ab174ef4837ccbeba8c818de5",
+      "width": 4796,
+      "height": 3198,
+      "pipeline_version": "0.22.0"
     },
     "dng-converted/linear-d1x": {
       "pixels_sha256": "d71d4bfbf7720917b94e98d024ccec97e107039b3ac1376fcc7a7b7ad1cdb251",
@@ -1301,6 +1301,20 @@
       "note": "RF-08b: the public RAFs",
       "changed": 0,
       "added": 7,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-10: the DNG takes its lens tables and black level from the camera block, as its RAF does (docs/39 section 3.2).",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-10: the DNG takes its lens tables and black level from the camera block, as its RAF does (docs/39 section 3.2).",
+      "changed": 1,
+      "added": 0,
       "max_delta_e_2000": 0.0
     }
   ]

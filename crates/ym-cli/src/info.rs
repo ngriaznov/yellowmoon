@@ -865,13 +865,14 @@ pub fn render_text(
         }
         _ => raf_mosaic_name(meta).unwrap_or_else(|| meta.cfa.name()),
     };
-    // A mosaic with several samples per pixel (Fujifilm Super CCD) is read from the first one.
+    // A mosaic with several samples per pixel (Fujifilm Super CCD and EXR) is read from one of them.
     if let Some(dng) = meta.dng.as_deref()
         && dng.drops_samples()
     {
         arrangement = format!(
-            "{arrangement}, {} samples per pixel: the first is used",
-            dng.samples_per_pixel
+            "{arrangement}, {} samples per pixel: the {} is used",
+            dng.samples_per_pixel,
+            ["first", "second"][dng.mosaic_sample()]
         );
     }
     rows.push((

@@ -48,6 +48,17 @@ impl LensLine {
             return Some(Self::of_raf(meta));
         }
         let dng = meta.dng.as_ref()?;
+        // A Fujifilm DNG with the camera's tables is corrected as its RAF is.
+        if dng.raf_lens.is_some() {
+            let note = dng
+                .opcodes
+                .has_not_applied()
+                .then_some(OPCODE_NOT_APPLIED_NOTE);
+            return Some(LensLine {
+                note,
+                ..Self::of_raf(meta)
+            });
+        }
         // One rule, `ym_raw::dng::lens` (section 8.3): the source of each kind.
         let plan = ym_raw::dng::lens::LensPlan::of(dng, meta.lens_corrections.as_ref());
         use ym_raw::dng::lens::LensSource;

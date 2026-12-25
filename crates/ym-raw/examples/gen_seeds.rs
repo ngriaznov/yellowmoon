@@ -18,7 +18,7 @@ use ym_raw::metadata::probe_bytes;
 use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::raf::uncompressed::Packing;
 use ym_raw::testgen::ljpeg_enc::{EncodeParams, HuffmanChoice, encode};
-use ym_raw::testgen::raf::{LAYOUT_BGGR, RafBuilder, pack};
+use ym_raw::testgen::raf::{CameraBlockSpec, LAYOUT_BGGR, RafBuilder, pack};
 use ym_raw::testgen::{
     ArwBuilder, ContainerOnly, CrawEncoder, GpsSpec, LosslessL, LosslessMs, Packed12,
     RafCodecEncoder, RawPayload, SonyIsoTable, Sr2Variant, ThumbnailIfd, gradient_mosaic,
@@ -59,6 +59,7 @@ fn dng_seeds() -> Vec<(String, Vec<u8>)> {
             .maker_note_block(&arw, 1006, &[(*b"SR2 ", vec![0; 24])])
             .build(),
     ));
+    out.push(("dng_fuji_block.dng".to_owned(), fuji_block_dng()));
     // Lossy JPEG (compression 34892): 8-bit LinearRaw, three planes, one baseline JPEG per strip.
     let jpeg: ym_raw::testgen::dng::ChunkEncoder = Arc::new(|chunk| {
         let data: Vec<u8> = chunk.samples.iter().map(|v| *v as u8).collect();
@@ -96,6 +97,39 @@ fn dng_seeds() -> Vec<(String, Vec<u8>)> {
             .build(),
     ));
     out
+}
+
+/// A converted Fujifilm file: the private data holds the RAF's tag block with the sizes and the camera's
+/// block of parameters.
+fn fuji_block_dng() -> Vec<u8> {
+    use ym_raw::testgen::dng::{DngBuilder, DngCfa};
+
+    let pair = |a: u16, b: u16| [a.to_be_bytes(), b.to_be_bytes()].concat();
+    let block = CameraBlockSpec::typical((240, 160)).build();
+    let tags: [(u16, Vec<u8>); 4] = [
+        (0x0100, pair(160, 240)),
+        (0x0110, pair(0, 0)),
+        (0x0111, pair(160, 240)),
+        (0xC000, block),
+    ];
+    let mut directory = (tags.len() as u32).to_be_bytes().to_vec();
+    for (tag, value) in tags {
+        directory.extend(tag.to_be_bytes());
+        directory.extend((value.len() as u16).to_be_bytes());
+        directory.extend(value);
+    }
+    let mut record = b"MM".to_vec();
+    record.extend(0u32.to_be_bytes());
+    record.extend((directory.len() as u32).to_be_bytes());
+    record.extend(directory);
+    let mut private = b"Adobe\0RAF ".to_vec();
+    private.extend((record.len() as u32).to_be_bytes());
+    private.extend(record);
+    let mut dng = DngBuilder::cfa(240, 160, DngCfa::xtrans()).sample_type(14, false);
+    dng.make = "FUJIFILM".to_owned();
+    dng.model = "X-T3".to_owned();
+    dng.private_data = Some(private);
+    dng.build()
 }
 
 /// Seeds for the compressed RAF target: the seven bytes that say what the container says
