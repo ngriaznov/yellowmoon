@@ -95,6 +95,39 @@ fn the_app_gets_the_stand_in_tag_of_each_kind_of_photo() {
     }
 }
 
+/// The Look tab names no profile for a matrix-route DNG, also when its body matches one exactly.
+#[test]
+fn the_app_is_told_which_photos_are_on_the_matrix_route() {
+    use ym_profiles::detect::MatchKind;
+    let info = |file: Vec<u8>| {
+        let meta = ym_raw::metadata::probe_bytes(&file).expect("probe");
+        PhotoCamera::new(&common::profiles(), &meta, None).info()
+    };
+    let mut canon = DngBuilder::cfa(32, 32, DngCfa::bayer("RGGB"));
+    canon.make = "Canon".into();
+    canon.model = "Canon EOS 5D Mark III".into();
+    assert!(info(canon.build()).matrix_route);
+
+    let linear = info(DngBuilder::linear(16, 16, 3).sony("ILCE-7RM4").build());
+    assert_eq!(linear.match_kind, MatchKind::Exact);
+    assert!(linear.matrix_route);
+
+    let data = vec![600_u16; 64 * 48];
+    let arw = ym_raw::testgen::ArwBuilder::new("ILCE-7M4", 64, 48).build(&data);
+    assert!(!info(arw).matrix_route);
+
+    let mut fuji = DngBuilder::cfa(32, 32, DngCfa::bayer("RGGB"));
+    fuji.make = "FUJIFILM".into();
+    fuji.model = "X-T3".into();
+    let fuji = info(fuji.build());
+    assert!(
+        fuji.profile_id.starts_with("fujifilm-"),
+        "{}",
+        fuji.profile_id
+    );
+    assert!(!fuji.matrix_route);
+}
+
 #[test]
 fn a_file_with_no_make_shows_its_model_and_one_with_neither_shows_dng() {
     let mut b = DngBuilder::cfa(32, 32, DngCfa::bayer("RGGB"));

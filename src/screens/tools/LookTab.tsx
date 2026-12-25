@@ -372,8 +372,13 @@ export const LookTab = memo(function LookTab({ store, photo, rs, onOpenTab }: Lo
   const openLight = (): void => onOpenTab("light");
   const openColor = (): void => onOpenTab("color");
   const whiteAuto = auto.input.white_balance && auto.input.light_source && inputOf(settings).white_pick === null;
-  const profileText =
-    photo.camera.match_kind.kind === "exact" ? `${shortBody(photo.camera.body)} · measured profile` : `${shortBody(photo.camera.body)} · ${photo.camera.profile} profile`;
+  // A DNG on the matrix route uses no profile, even when its body matches a measured one.
+  const profileSource = photo.camera.matrix_route
+    ? "matrices in the file"
+    : photo.camera.match_kind.kind === "exact"
+      ? "measured profile"
+      : `${photo.camera.profile} profile`;
+  const profileText = `${shortBody(photo.camera.body)} · ${profileSource}`;
 
   return (
     <>

@@ -487,6 +487,17 @@ describe("the RAW tab's camera card", () => {
     expect(camera().queryByText("Stand-in") !== null).toBe(stand_in);
   });
 
+  it.each([
+    ["a matrix-route DNG with no match", "Canon EOS 5D Mark III", "Matrices in the file", { kind: "default" } as const, true, "Canon EOS 5D Mark III · matrices in the file"],
+    ["a matrix-route DNG of a measured body", "Sony A7R IV", "Matrices in the file", { kind: "exact" } as const, true, "A7R IV · matrices in the file"],
+    ["a measured body", "Sony A7R IV", "A7R IV", { kind: "exact" } as const, false, "A7R IV · measured profile"],
+    ["a borrowed profile", "Sony A1", "A7R IV", { kind: "default" } as const, false, "A1 · A7R IV profile"],
+  ])("names the Look tab's camera line for %s", async (_name, body, profile, match_kind, matrix_route, line) => {
+    await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body, profile, match_kind, matrix_route } } } });
+    await openTab(h!, "Look");
+    expect(screen.getByRole("button", { name: `Camera ${line}, Auto. Open RAW` })).toBeInTheDocument();
+  });
+
   it("has no STAND-IN tag for a body with its own measured profile", async () => {
     await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body: "Sony A7R IV", model: "ILCE-7RM4", profile: "A7R IV", match_kind: { kind: "exact" }, stand_in: false } } } });
     await openTab(h!, "RAW");

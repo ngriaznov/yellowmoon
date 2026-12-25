@@ -1105,6 +1105,8 @@ export type CameraInfo = {
 	match_kind: MatchKind,
 	/**  Show the stand-in tag next to the profile. */
 	stand_in: boolean,
+	/**  A DNG whose colours come from the matrices in the file. */
+	matrix_route: boolean,
 	/**  The sentence under the card where the app's own would not be true (Fujifilm, a matrix-route DNG). */
 	note?: string | null,
 	/**  The lens corrections line of such a camera. */
