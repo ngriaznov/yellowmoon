@@ -2938,8 +2938,8 @@
       "sha256": "46f9ff474b357dadc9f463d15ee6be81535da494ea195510e94a873ff8175f2a",
       "note": "ALEV III spectral sensitivity ESTIMATE (not a measurement), data/alexa/target.json"
     },
-    "fit_script": "training/sensor_map/fit.py@9fb9f7526a5fb614348c4b09a426d7e80c405b0e",
-    "fit_sources_sha256": "0bc3bda674efb4043f7903d17b9d1accc45ca2b26bce64c1a4dcb481e85dc7fe",
+    "fit_script": "training/sensor_map/fit.py@bb9a971e6056b724afabff65538787c55094d86a",
+    "fit_sources_sha256": "cb6462059791d036c03bd15fc63d0c265c37ae67128bca5079d6cca70158a6e5",
     "sensor_map_objective": "lab-optimal white-preserving 3x3 (docs/02 §C2, decision 2026-10-12)",
     "fit_solver": "scipy 1.18.1 optimize.least_squares(method='lm', analytic Jacobian, xtol=1e-15, ftol=1e-15, gtol=1e-15, max_nfev=500) from the Y^(-2/3) weighted-RGB solution, then up to 8 Gauss-Newton steps (stop below 1e-13); numpy 2.5.3",
     "colour_science": "0.4.7",
