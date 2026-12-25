@@ -2,6 +2,186 @@
   "schema_version": 1,
   "description": "Expected pixel hashes of the golden pictures (docs/13-testing.md, section Golden images). Written by `golden update`, which needs a --note for every change to an existing picture; the note is kept in `log`. The pictures themselves live in testdata/golden/refs (git-ignored).",
   "entries": {
+    "dng-converted/default-d1x": {
+      "pixels_sha256": "85dd9973b022e56a6d6f17f3c42992ec929f41bd41621e26e0a9590a66012bd7",
+      "width": 3008,
+      "height": 1961,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-d1xlossy": {
+      "pixels_sha256": "ebd21af582b2547c16d027899592fd3fa4ae3c8b94e7bc4aab715fa43082b83d",
+      "width": 3008,
+      "height": 1961,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-e5700": {
+      "pixels_sha256": "148dfe75d8b01550343108b3b7ef8790f8fb9d86a0ccd755fac1c950189fdad4",
+      "width": 2560,
+      "height": 1920,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-f550": {
+      "pixels_sha256": "983404d20d6b7db018d47b6a4457fbf3bd81f7cdd28a6de582b0b494117cc655",
+      "width": 4608,
+      "height": 3456,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-f828": {
+      "pixels_sha256": "3b93b49ab0c954d78444b5a0f1c5ab39c53927fea7471dde863a44df8bca14ab",
+      "width": 3264,
+      "height": 2448,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-g1": {
+      "pixels_sha256": "c2be24b7c708a335eaa03d2d95dc54dadd3c59f409cb9841db0046184a72b2e4",
+      "width": 2048,
+      "height": 1536,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-pro70": {
+      "pixels_sha256": "2942617df891cd353270eaa4b8d664eb6bdc20c8cf32c1a2698a205670d50664",
+      "width": 1536,
+      "height": 1024,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-s2pro": {
+      "pixels_sha256": "f3df06201563b074e02efe7f270bd8cf211f515454b966684fe7bbc7a4709b5d",
+      "width": 3024,
+      "height": 2024,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-s3pro": {
+      "pixels_sha256": "f322133c21680abf1b03e26b08eb62daedb0ee77bea7ce31c31e441796653570",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-s5pro": {
+      "pixels_sha256": "6cc45fde342ca918eb42a9a4d98d6a4f899506b04160383d3098936b6d76055f",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-x20": {
+      "pixels_sha256": "890d41c96f17f8879653c9e6c65ceb75d1fd430e1efc65ef724ccee80c5782fe",
+      "width": 4000,
+      "height": 3000,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/default-xpro1": {
+      "pixels_sha256": "311978db10f1026df9058d54193c95b2cb43f8b84d3b0c7f93fd27f833e1f225",
+      "width": 4894,
+      "height": 3262,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-d1x": {
+      "pixels_sha256": "d71d4bfbf7720917b94e98d024ccec97e107039b3ac1376fcc7a7b7ad1cdb251",
+      "width": 3008,
+      "height": 1960,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-d1xlossy": {
+      "pixels_sha256": "eb2a03abbc297e4440a4e3cc8e0420742c1ad7d90d83d6436361aaf24b78c2d0",
+      "width": 3008,
+      "height": 1960,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-e5700": {
+      "pixels_sha256": "9958dd5c6366130a3ea7e54347ee891ccf38cff71759056044439c6210d9d8ea",
+      "width": 2560,
+      "height": 1920,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-f550": {
+      "pixels_sha256": "500e55d09367ca5756e1bf10f095094460e86459c9e25f85d51f502f77047d24",
+      "width": 4608,
+      "height": 3456,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-f828": {
+      "pixels_sha256": "5d5d5ece19da5b3d9d6390157303532fa848a24fa6e81aada0af2357c2d0a646",
+      "width": 3264,
+      "height": 2448,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-g1": {
+      "pixels_sha256": "41cb5f9284f7eea012757f62ed4c775e2de6658919f3825545c29a34d3f2a55b",
+      "width": 2048,
+      "height": 1536,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-pro70": {
+      "pixels_sha256": "b1b1c60895e45cebb8621d326c87c8ae9f4b10b90862e48670349587ce71a47e",
+      "width": 1536,
+      "height": 1024,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-s2pro": {
+      "pixels_sha256": "192a6bc520c0c9f55918c275e89741ebbde71dd839455e98aac8efccb59e772b",
+      "width": 3024,
+      "height": 2024,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-s3pro": {
+      "pixels_sha256": "d18f0a80b16296f2feeb4682532f68c50ecf79fcc602bec794d51f041005b9c2",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-s5pro": {
+      "pixels_sha256": "a9613cd901c02ec3f2d3686f0a4b42dc097ab7997e7f30c8ac6c67a83b43ae6e",
+      "width": 3043,
+      "height": 2036,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-x20": {
+      "pixels_sha256": "ce889ca2c4cc235e19a3abf75054349a2e3e53e32a580d4ff9cdf1912b210ac2",
+      "width": 4000,
+      "height": 3000,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-converted/linear-xpro1": {
+      "pixels_sha256": "62a6c49cb584c1f56c9a78fb3fef38bd63bf11f63e5204956e5b04f94c775a64",
+      "width": 4896,
+      "height": 3264,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/fuji-xpro2-hdr": {
+      "pixels_sha256": "ea9bb4eea483f1c1dd2a62153744f4e71676181c9bd81a1ec67d0bd3a645c0d1",
+      "width": 6032,
+      "height": 4032,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/insta360-one-x2": {
+      "pixels_sha256": "699c5b01cd9d132716b5c6df9b9dc7e8eb8c454dd0ba27bb7d48f787e2cef659",
+      "width": 3040,
+      "height": 6080,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/olympus-em5ii": {
+      "pixels_sha256": "6478ae554e2fd8cbd90aa0aeae65745e88d0f9efa7e922dbb89a7c331049833a",
+      "width": 4608,
+      "height": 3456,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/olympus-epl5": {
+      "pixels_sha256": "c1f6ec54fb262ca7f2857a7acb21bf40ac3dcc1dd8649155e213c607b1f53daf",
+      "width": 4608,
+      "height": 3456,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/sony-a700": {
+      "pixels_sha256": "3dc2983cbb66198b2a24a3bd60702af0440b506f0496d2769124fe7d23dc9ea6",
+      "width": 4272,
+      "height": 2848,
+      "pipeline_version": "0.21.0"
+    },
+    "dng-open/sony-rx10m4": {
+      "pixels_sha256": "01aa3f060b06543a4a338bb70800e2358b1df621ddafa30d4f50e2da0429b683",
+      "width": 5472,
+      "height": 3648,
+      "pipeline_version": "0.21.0"
+    },
     "dng-public/dji-mini-3-pro": {
       "pixels_sha256": "ce77837a64abc65ebde05ef4a9176f648b47f61592f651b7a323ab0ca9b5c9b3",
       "width": 4032,
@@ -441,7 +621,7 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__cygm": {
-      "pixels_sha256": "f05e025de30942e00a54f7a91f261ca7dec8b28bdd49461b4d09aa0d32c15087",
+      "pixels_sha256": "d435c348aa3d0f19d8d9340cd82f3dee6a270eef8a66224e5c10b07edb064f7b",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
@@ -519,31 +699,31 @@
       "pipeline_version": "0.20.0"
     },
     "synthetic/dng-layout__quad-full": {
-      "pixels_sha256": "d492e4bcea4ab08b40df7a2573266dfcf6f846bd39385092b071e355421776e4",
+      "pixels_sha256": "a8fc41220f2aee6bd1b664c50e1d9d4dac3d68b92853a057c31814748a9da96e",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-2": {
-      "pixels_sha256": "39bedd40b4a489d751b27aeb10fbcd03ca66867e58798c27f82466bb6720fafa",
+      "pixels_sha256": "61239db027d477b51556919450cb9afe501afb00972d22e71fb620c35e0fd2f7",
       "width": 192,
       "height": 288,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-4": {
-      "pixels_sha256": "f4500682f7d64acaef57a1069bad0c77a8c6a143c2caa464f83328325d574640",
+      "pixels_sha256": "8d3f91f204bce80d4301091799c890a1191a586556059f75fbb0b00753a1b973",
       "width": 384,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__stagger-7": {
-      "pixels_sha256": "363c801412667ac51bad9ceda81ad70472a96f22460f9c49aa44e6ecad60217b",
+      "pixels_sha256": "e1a36876fa8bb6ef57f6c0e3887ea3aa378d24ddf90596292dd420f6e0a64449",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
     },
     "synthetic/dng-layout__xtrans": {
-      "pixels_sha256": "3c6a3a75ff1d05f759f9521325de8a14b91d6af1c63f5759f418f79fd56ecc77",
+      "pixels_sha256": "372fef2d3697781d8fc0ec79dbec6a1778d672dfca170e98defe526dbe6e0e3d",
       "width": 192,
       "height": 144,
       "pipeline_version": "0.21.0"
@@ -661,186 +841,6 @@
       "width": 1248,
       "height": 832,
       "pipeline_version": "0.13.1"
-    },
-    "dng-converted/default-d1x": {
-      "pixels_sha256": "85dd9973b022e56a6d6f17f3c42992ec929f41bd41621e26e0a9590a66012bd7",
-      "width": 3008,
-      "height": 1961,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-d1xlossy": {
-      "pixels_sha256": "ebd21af582b2547c16d027899592fd3fa4ae3c8b94e7bc4aab715fa43082b83d",
-      "width": 3008,
-      "height": 1961,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-e5700": {
-      "pixels_sha256": "b34f10b2da33e42bd853114c5e110ff5b233dd3f8c3cf7232e9a9d41bfb238e8",
-      "width": 2560,
-      "height": 1920,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-f828": {
-      "pixels_sha256": "43ce4693b26c3da2e37064d8f464651d2bc22667c63477288aa46ad38c8ef3d7",
-      "width": 3264,
-      "height": 2448,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-g1": {
-      "pixels_sha256": "8c84e31d65f5b068f1bdbd8fa8ceba3b8d8aff444bbca18270df91c0ccb52884",
-      "width": 2048,
-      "height": 1536,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-pro70": {
-      "pixels_sha256": "83f52a2f3e470c29d1d3ffe7dc7cb2563293805913ae6965c0a21ad9c3f8d936",
-      "width": 1536,
-      "height": 1024,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-s2pro": {
-      "pixels_sha256": "2604913e1e14cc8f604425f376c6b500b5e4d88cc20d05d0c41e09cb96f06e1f",
-      "width": 3024,
-      "height": 2024,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-x20": {
-      "pixels_sha256": "071330f641ff184b8293a862071150c9040a1a0d2ee5ddd513c4535c772d42d6",
-      "width": 4000,
-      "height": 3000,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-xpro1": {
-      "pixels_sha256": "503896c64dcbe70b2375279af3fe715d471588fc1aced55f0c5f1722da0ae532",
-      "width": 4894,
-      "height": 3262,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-d1x": {
-      "pixels_sha256": "d71d4bfbf7720917b94e98d024ccec97e107039b3ac1376fcc7a7b7ad1cdb251",
-      "width": 3008,
-      "height": 1960,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-d1xlossy": {
-      "pixels_sha256": "eb2a03abbc297e4440a4e3cc8e0420742c1ad7d90d83d6436361aaf24b78c2d0",
-      "width": 3008,
-      "height": 1960,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-e5700": {
-      "pixels_sha256": "9958dd5c6366130a3ea7e54347ee891ccf38cff71759056044439c6210d9d8ea",
-      "width": 2560,
-      "height": 1920,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-f550": {
-      "pixels_sha256": "500e55d09367ca5756e1bf10f095094460e86459c9e25f85d51f502f77047d24",
-      "width": 4608,
-      "height": 3456,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-f828": {
-      "pixels_sha256": "5d5d5ece19da5b3d9d6390157303532fa848a24fa6e81aada0af2357c2d0a646",
-      "width": 3264,
-      "height": 2448,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-g1": {
-      "pixels_sha256": "41cb5f9284f7eea012757f62ed4c775e2de6658919f3825545c29a34d3f2a55b",
-      "width": 2048,
-      "height": 1536,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-pro70": {
-      "pixels_sha256": "b1b1c60895e45cebb8621d326c87c8ae9f4b10b90862e48670349587ce71a47e",
-      "width": 1536,
-      "height": 1024,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-s2pro": {
-      "pixels_sha256": "192a6bc520c0c9f55918c275e89741ebbde71dd839455e98aac8efccb59e772b",
-      "width": 3024,
-      "height": 2024,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-s3pro": {
-      "pixels_sha256": "d18f0a80b16296f2feeb4682532f68c50ecf79fcc602bec794d51f041005b9c2",
-      "width": 3043,
-      "height": 2036,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-s5pro": {
-      "pixels_sha256": "a9613cd901c02ec3f2d3686f0a4b42dc097ab7997e7f30c8ac6c67a83b43ae6e",
-      "width": 3043,
-      "height": 2036,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-x20": {
-      "pixels_sha256": "ce889ca2c4cc235e19a3abf75054349a2e3e53e32a580d4ff9cdf1912b210ac2",
-      "width": 4000,
-      "height": 3000,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/linear-xpro1": {
-      "pixels_sha256": "62a6c49cb584c1f56c9a78fb3fef38bd63bf11f63e5204956e5b04f94c775a64",
-      "width": 4896,
-      "height": 3264,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/insta360-one-x2": {
-      "pixels_sha256": "699c5b01cd9d132716b5c6df9b9dc7e8eb8c454dd0ba27bb7d48f787e2cef659",
-      "width": 3040,
-      "height": 6080,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/olympus-em5ii": {
-      "pixels_sha256": "6478ae554e2fd8cbd90aa0aeae65745e88d0f9efa7e922dbb89a7c331049833a",
-      "width": 4608,
-      "height": 3456,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/olympus-epl5": {
-      "pixels_sha256": "c1f6ec54fb262ca7f2857a7acb21bf40ac3dcc1dd8649155e213c607b1f53daf",
-      "width": 4608,
-      "height": 3456,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/sony-a700": {
-      "pixels_sha256": "3dc2983cbb66198b2a24a3bd60702af0440b506f0496d2769124fe7d23dc9ea6",
-      "width": 4272,
-      "height": 2848,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/sony-rx10m4": {
-      "pixels_sha256": "01aa3f060b06543a4a338bb70800e2358b1df621ddafa30d4f50e2da0429b683",
-      "width": 5472,
-      "height": 3648,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-f550": {
-      "pixels_sha256": "983404d20d6b7db018d47b6a4457fbf3bd81f7cdd28a6de582b0b494117cc655",
-      "width": 4608,
-      "height": 3456,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-s3pro": {
-      "pixels_sha256": "10aea2142c76a09cc91d73c4837af4b17e416dfedb23e6236f4e609089b63799",
-      "width": 3043,
-      "height": 2036,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-converted/default-s5pro": {
-      "pixels_sha256": "21b8a35750d81269dfc78ffd8f47500a9d89737504b74bcea6e3bd45ffe9cf48",
-      "width": 3043,
-      "height": 2036,
-      "pipeline_version": "0.21.0"
-    },
-    "dng-open/fuji-xpro2-hdr": {
-      "pixels_sha256": "8702c391aecbc157d2246404efdd4564ce9302a90db560fdbd64c3ba58a977eb",
-      "width": 6032,
-      "height": 4032,
-      "pipeline_version": "0.21.0"
     }
   },
   "log": [
@@ -1144,6 +1144,13 @@
       "changed": 6,
       "added": 0,
       "max_delta_e_2000": 1.0655895764589411
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "DN-16 to DN-18 (0.3.1): method G on a companded mosaic, highlight recovery on mosaics that are not Bayer, the noise estimate on the real mosaic, and f64 statistics in the colour guided filter of that path. Only X-Trans, block and four-colour mosaics moved (six dng-layout files by ΔE00 0.000 in this step, dng-open/fuji-xpro2-hdr, nine dng-converted default files); ARW, Bayer and linear entries did not.",
+      "changed": 16,
+      "added": 0,
+      "max_delta_e_2000": 32.97589276066934
     }
   ]
 }

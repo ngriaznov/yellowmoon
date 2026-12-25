@@ -47,8 +47,12 @@ fn base(rows: u16, pattern: &[u8], plane_colors: &[u8], width: u32, height: u32)
 
 /// `X (P X)^-1 (1 / g0)` for the four-colour matrices, where `P` is the route's own projection.
 fn neutral_of(m: &Mosaic, matrix: &[i32]) -> Vec<f32> {
+    neutral_at(m, matrix, G0)
+}
+
+fn neutral_at(m: &Mosaic, matrix: &[i32], g0: [f32; 3]) -> Vec<f32> {
     if m.plane_colors.len() == 3 {
-        return G0.iter().map(|g| 1.0 / g).collect();
+        return g0.iter().map(|g| 1.0 / g).collect();
     }
     let raw = Arc::new(
         decode_bytes(&m.dng_with(&m.samples(), matrix), &DecodeOptions::default()).expect("decode"),
@@ -66,7 +70,7 @@ fn neutral_of(m: &Mosaic, matrix: &[i32]) -> Vec<f32> {
                 .map(|(x, p)| p * x[c])
                 .sum();
         }
-        row[3] = 1.0 / f64::from(G0[r]);
+        row[3] = 1.0 / f64::from(g0[r]);
     }
     // Gauss-Jordan.
     for i in 0..3 {
@@ -263,12 +267,10 @@ fn a_clipped_coloured_patch_is_what_r5_makes_of_it_on_bayer() {
     }
 }
 
-/// A neutral ramp through the clip points of every plane stays neutral and on the ramp. R5 gives one
-/// estimate to a cell, so the rebuilt planes climb in a staircase with the cell's period (as R5 does
-/// on Bayer with its 2 by 2 cells), and method G filters across it. Measured with the companded
-/// demosaic of DN-16: a pixel within 3.4 ramp steps of the ramp, neighbours at most 4.9 steps up
-/// and 1.0 down, and the three channels within 3.3 % of each other (the one column where the first
-/// plane of CYGM clips; 7 % with the switch off). A step here is 1 % of the clip level or less.
+/// A neutral ramp through the clip points of every plane stays neutral and on the ramp. Measured
+/// with the companded demosaic of DN-16: a pixel within 1.3 ramp steps of the ramp, neighbours at
+/// most 3.0 steps up and 0.3 down, and the three channels within 0.7 % of each other. A step here
+/// is 1 % of the clip level or less.
 #[test]
 fn a_ramp_into_clipping_has_no_colour_and_stays_on_the_ramp() {
     for l in layouts(192, 36) {
@@ -284,11 +286,11 @@ fn a_ramp_into_clipping_has_no_colour_and_stays_on_the_ramp() {
         for x in 9..184 {
             let p = pixel(&img, x, 18);
             let truth = (from + step * x as f32).min(top);
-            assert!(spread(p) < 0.035, "{} x {x}: {p:?}", l.name);
+            assert!(spread(p) < 0.01, "{} x {x}: {p:?}", l.name);
             for (v, before) in p.into_iter().zip(last) {
-                assert!((v - truth).abs() < 4.0 * step, "{} x {x}: {p:?}", l.name);
+                assert!((v - truth).abs() < 1.6 * step, "{} x {x}: {p:?}", l.name);
                 let rise = (v - before) / step;
-                assert!((-2.0..6.0).contains(&rise), "{} x {x}: {rise}", l.name);
+                assert!((-0.5..3.5).contains(&rise), "{} x {x}: {rise}", l.name);
             }
             last = p;
         }
@@ -323,7 +325,11 @@ fn blob(l: &Layout) -> FrameData {
         let level = (2.6 - 1.6 * d).max(0.2) + 0.004 * ((x * 7 + y * 13) % 29) as f32;
         let v = level * l.neutral[c] * [1.1, 0.95, 1.0, 1.05][c];
         // Nothing between R1's threshold and R5's, so that R1's mask is the whole-frame reference.
-        if (0.98..0.995).contains(&v) { 0.979 } else { v }
+        if (0.965..0.995).contains(&v) {
+            0.979
+        } else {
+            v
+        }
     })
 }
 
@@ -428,5 +434,207 @@ fn the_device_route_agrees_with_the_cpu() {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst <= 2e-5, "{}: {worst}", l.name);
+    }
+}
+
+/// [`layouts`] under other as-shot gains.
+fn layouts_at(width: u32, height: u32, g0: [f32; 3]) -> Vec<Layout> {
+    layouts(width, height)
+        .into_iter()
+        .map(|mut l| {
+            l.neutral = neutral_at(&l.mosaic, &l.matrix, g0);
+            l
+        })
+        .collect()
+}
+
+/// [`render`] with recovery, under other as-shot gains.
+fn render_at(frame: &FrameData, g0: [f32; 3]) -> RgbImage {
+    let cancel = CancelToken::new();
+    let r = generic_recovery(frame, true, g0, None, &cancel).expect("recovery");
+    let mut img =
+        generic_demosaic_recovered(frame, None, r.as_ref(), &quiet(), &cancel).expect("method G");
+    let n = img.width * img.height;
+    for (i, v) in img.data.iter_mut().enumerate() {
+        *v *= g0[i / n];
+    }
+    img
+}
+
+/// The normal distribution's cumulative function (Abramowitz and Stegun 7.1.26).
+fn normal_cdf(x: f32) -> f32 {
+    let t = 1.0 / (1.0 + 0.327_591 * (x.abs() / std::f32::consts::SQRT_2));
+    let poly = [
+        1.061_405_4,
+        -1.453_152,
+        1.421_413_8,
+        -0.284_496_74,
+        0.254_829_6,
+    ]
+    .into_iter()
+    .fold(0.0, |a, c| a * t + c)
+        * t;
+    0.5 * (1.0 + (1.0 - poly * (-x * x / 2.0).exp()).copysign(x))
+}
+
+/// A neutral blown area against a dark ground (0.02 of the clip), with a hard edge and with edges
+/// blurred by 1 and 2 px, at six angles, six sub-cell offsets and two white balances: the channel
+/// spread within 6 px of the edge after method G, of the clip. The bounds are a little above what
+/// was measured; the same scenes without clipping measure from 0.05 to 0.98 (hard edges) as the
+/// demosaic's own fringe.
+#[test]
+fn a_blown_area_against_a_dark_ground_keeps_a_bounded_fringe() {
+    // Per blur, per layout: (99th percentile, mean).
+    let bounds: [[(f32, f32); 4]; 3] = [
+        [(0.46, 0.048), (0.47, 0.075), (0.47, 0.074), (1.05, 0.123)],
+        [(0.38, 0.043), (0.34, 0.060), (0.23, 0.043), (0.60, 0.081)],
+        [(0.21, 0.032), (0.41, 0.056), (0.29, 0.044), (0.50, 0.077)],
+    ];
+    for (blur, per_layout) in [0.0f32, 1.0, 2.0].into_iter().zip(bounds) {
+        for (l, (p99_bound, mean_bound)) in per_layout.into_iter().enumerate() {
+            let mut spreads = Vec::new();
+            let mut name = "";
+            for g0 in [[1.3, 1.0, 2.4], [2.4, 1.0, 1.4]] {
+                let lay = &layouts_at(48, 48, g0)[l];
+                name = lay.name;
+                let low = lay.neutral.iter().copied().fold(f32::MAX, f32::min);
+                let bright = 1.3 / low;
+                let dark = bright * 0.02 / 1.3;
+                for deg in [0.0f32, 7.0, 30.0, 45.0, 63.0, 90.0] {
+                    for k in 0..6u8 {
+                        let (s, c) = deg.to_radians().sin_cos();
+                        let dist = move |x: u32, y: u32| {
+                            (x as f32 - 23.0) * c + (y as f32 - 23.0) * s + f32::from(k)
+                        };
+                        let f = frame(lay, |x, y, p| {
+                            let d = dist(x, y);
+                            let cover = if blur == 0.0 {
+                                (d + 0.5).clamp(0.0, 1.0)
+                            } else {
+                                normal_cdf(d / blur)
+                            };
+                            (dark + (bright - dark) * cover) * lay.neutral[p]
+                        });
+                        let img = render_at(&f, g0);
+                        for y in 8..40u32 {
+                            for x in (8..40u32).filter(|&x| dist(x, y).abs() <= 6.0) {
+                                let p = pixel(&img, x as usize, y as usize);
+                                let hi = p.iter().copied().fold(f32::MIN, f32::max);
+                                let lo = p.iter().copied().fold(f32::MAX, f32::min);
+                                spreads.push((hi - lo) * low);
+                            }
+                        }
+                    }
+                }
+            }
+            spreads.sort_by(f32::total_cmp);
+            let p99 = spreads[spreads.len() * 99 / 100];
+            let mean = spreads.iter().sum::<f32>() / spreads.len() as f32;
+            println!("blur {blur} {name}: p99 {p99:.3}, mean {mean:.4}");
+            assert!(p99 < p99_bound, "blur {blur} {name}: p99 {p99}");
+            assert!(mean < mean_bound, "blur {blur} {name}: mean {mean}");
+        }
+    }
+}
+
+/// Neutral ramps through the clip levels at five angles and 0.3, 1 and 3 % of the clip per
+/// photosite stay smooth and neutral.
+#[test]
+fn neutral_ramps_at_any_angle_and_slope_stay_smooth() {
+    // The largest channel spread per layout.
+    let spreads = [0.035, 0.05, 0.06, 0.10];
+    for (l, spread_bound) in layouts(192, 192).into_iter().zip(spreads) {
+        let low = l.neutral.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = l.neutral.iter().copied().fold(0.0, f32::max);
+        let top = 1.0 / low;
+        let (mut err, mut up, mut down, mut spr) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for slope in [0.003f32, 0.01, 0.03] {
+            for deg in [0.0f32, 17.0, 45.0, 71.0, 90.0] {
+                let (s, c) = deg.to_radians().sin_cos();
+                let step = slope * top;
+                let mid = 0.5 * (1.0 / high + top);
+                let level = move |x: f32, y: f32| mid + step * ((x - 96.0) * c + (y - 96.0) * s);
+                let f = frame(&l, |x, y, p| {
+                    level(x as f32, y as f32).max(0.0) * l.neutral[p]
+                });
+                let img = render(&f, true);
+                for y in 10..180usize {
+                    for x in 10..180usize {
+                        let truth = level(x as f32, y as f32);
+                        if truth < 0.7 / high || truth > 1.3 * top {
+                            continue;
+                        }
+                        let t = truth.min(top);
+                        let tq = level(x as f32 + 1.0, y as f32).min(top);
+                        let (p, q) = (pixel(&img, x, y), pixel(&img, x + 1, y));
+                        spr = spr.max(spread(p));
+                        for i in 0..3 {
+                            err = err.max((p[i] - t).abs() / top);
+                            let extra = ((q[i] - p[i]) - (tq - t)) / top;
+                            up = up.max(extra);
+                            down = down.min(extra);
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "{}: error {err:.4}, extra step +{up:.4} {down:.4} of the clip, spread {spr:.4}",
+            l.name
+        );
+        assert!(err < 0.08, "{}: error {err}", l.name);
+        assert!(up < 0.10 && down > -0.07, "{}: steps {up} {down}", l.name);
+        assert!(spr < spread_bound, "{}: spread {spr}", l.name);
+    }
+}
+
+/// A red, a green and a blue lamp blown in the middle: recovery leaves the hue no further from
+/// that of the same lamp unclipped than clipping alone does.
+#[test]
+fn a_coloured_lamp_keeps_its_hue() {
+    for l in layouts(96, 96) {
+        for colour in [[3.0f32, 0.15, 0.1], [0.1, 2.2, 0.3], [0.08, 0.2, 2.8]] {
+            let distance = |x: u32, y: u32| (x as f32 - 47.3).hypot(y as f32 - 46.8);
+            let lamp = |strength: f32| {
+                frame(&l, |x, y, p| {
+                    let k = (1.6 - distance(x, y) / 18.0).clamp(0.01, 1.0) * strength;
+                    if l.mosaic.plane_colors.len() == 3 {
+                        k * colour[p] / G0[p]
+                    } else {
+                        k * colour[p.min(2)] * l.neutral[p]
+                    }
+                })
+            };
+            let truth = render(&lamp(0.25), true);
+            let on = render(&lamp(1.0), true);
+            let off = render(&lamp(1.0), false);
+            let chroma = |p: [f32; 3]| {
+                let s = p.iter().sum::<f32>();
+                p.map(|v| v / s)
+            };
+            let (mut with, mut without) = (0.0f32, 0.0f32);
+            let mut n = 0u16;
+            for y in 20..76 {
+                for x in 20..76 {
+                    if distance(x, y) > 24.0 {
+                        continue;
+                    }
+                    let want = chroma(pixel(&truth, x as usize, y as usize));
+                    let error = |img: &RgbImage| {
+                        let got = chroma(pixel(img, x as usize, y as usize));
+                        (0..3).map(|i| (got[i] - want[i]).abs()).sum::<f32>()
+                    };
+                    with += error(&on);
+                    without += error(&off);
+                    n += 1;
+                }
+            }
+            let (with, without) = (with / f32::from(n), without / f32::from(n));
+            assert!(
+                with < without + 0.001,
+                "{} {colour:?}: {with} against {without}",
+                l.name
+            );
+        }
     }
 }

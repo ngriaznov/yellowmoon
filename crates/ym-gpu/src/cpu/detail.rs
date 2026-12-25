@@ -20,7 +20,7 @@
 //! * The guided filter applies two box filters in series (statistics, then the smoothed `a`, `b`),
 //!   so its receptive field is `2 * radius`, not `radius`: [`guided_halo_px`].
 
-use super::filters::{self, BAND_ROWS, box_mean};
+use super::filters::{self, BAND_ROWS, Sample, box_mean};
 use super::{CpuError, LUMA, NoiseSigma, RgbImage};
 
 /// The Auto luminance strength for an ISO: `clamp(10 * (1 + log2(ISO / 100)), 10, 90)`.
@@ -86,33 +86,50 @@ pub const fn guided_halo_px(radius_px: usize) -> usize {
 }
 
 /// Guided filter (He et al.) of the planes `ps` with the shared guide `i` (all `w x h`), box
-/// radius `r`, per-pixel `eps`. The guide statistics are computed once for all planes. Sequential:
-/// the band runner provides the parallelism.
-fn guided<const N: usize>(
+/// radius `r`, per-pixel `eps`, with its window statistics in `S`. The guide statistics are computed
+/// once for all planes. Sequential: the band runner provides the parallelism.
+///
+/// The variance of a window is the difference of two means that agree in most of their digits: in
+/// `f32` it is uncertain by about `6e-8 · mean²`, far above the `eps` of a photo with next to no
+/// noise, so that the slope `cov / (var + eps)` is made of rounding and two inputs that differ by
+/// one part in a million give pictures forty times further apart. Hence `S = f64` where the input
+/// carries another route's rounding.
+fn guided<S, const N: usize>(
     i: &[f32],
     ps: [&[f32]; N],
     eps: &[f32],
     w: usize,
     h: usize,
     r: usize,
-) -> [Vec<f32>; N] {
+) -> [Vec<f32>; N]
+where
+    S: Sample + std::ops::Div<Output = S> + PartialOrd,
+{
     let n = w * h;
-    let (mut tmp, mut mean_i, mut corr_i) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
-    box_mean(i, w, h, r, &mut mean_i, &mut tmp);
-    let ii: Vec<f32> = i.iter().map(|v| v * v).collect();
+    let zero = S::default();
+    let samples = |v: &[f32]| v.iter().map(|&v| S::from(v)).collect::<Vec<S>>();
+    let i = samples(i);
+    let (mut tmp, mut mean_i, mut corr_i) = (vec![zero; n], vec![zero; n], vec![zero; n]);
+    box_mean(&i, w, h, r, &mut mean_i, &mut tmp);
+    let ii: Vec<S> = i.iter().map(|&v| v * v).collect();
     box_mean(&ii, w, h, r, &mut corr_i, &mut tmp);
     drop(ii);
-    let inv_denominator: Vec<f32> = (0..n)
-        .map(|k| 1.0 / ((corr_i[k] - mean_i[k] * mean_i[k]).max(0.0) + eps[k]))
+    let inv_denominator: Vec<S> = (0..n)
+        .map(|k| {
+            let var = corr_i[k] - mean_i[k] * mean_i[k];
+            let var = if var > zero { var } else { zero };
+            S::from(1.0) / (var + S::from(eps[k]))
+        })
         .collect();
     drop(corr_i);
     ps.map(|p| {
-        let (mut mean_p, mut corr_ip) = (vec![0.0; n], vec![0.0; n]);
-        box_mean(p, w, h, r, &mut mean_p, &mut tmp);
-        let ip: Vec<f32> = i.iter().zip(p).map(|(a, b)| a * b).collect();
+        let p = samples(p);
+        let (mut mean_p, mut corr_ip) = (vec![zero; n], vec![zero; n]);
+        box_mean(&p, w, h, r, &mut mean_p, &mut tmp);
+        let ip: Vec<S> = i.iter().zip(&p).map(|(&a, &b)| a * b).collect();
         box_mean(&ip, w, h, r, &mut corr_ip, &mut tmp);
-        let mut a = vec![0.0f32; n];
-        let mut b = vec![0.0f32; n];
+        let mut a = vec![zero; n];
+        let mut b = vec![zero; n];
         for k in 0..n {
             let cov = corr_ip[k] - mean_i[k] * mean_p[k];
             a[k] = cov * inv_denominator[k];
@@ -121,7 +138,12 @@ fn guided<const N: usize>(
         let (mut mean_a, mut mean_b) = (corr_ip, mean_p); // reuse the buffers
         box_mean(&a, w, h, r, &mut mean_a, &mut tmp);
         box_mean(&b, w, h, r, &mut mean_b, &mut tmp);
-        (0..n).map(|k| mean_a[k] * i[k] + mean_b[k]).collect()
+        (0..n)
+            .map(|k| {
+                let v: f64 = (mean_a[k] * i[k] + mean_b[k]).into();
+                v as f32
+            })
+            .collect()
     })
 }
 
@@ -132,6 +154,19 @@ pub fn chroma_guided_whole(
     sigma_est: &NoiseSigma,
     sigma_row0: usize,
     color: f32,
+) -> RgbImage {
+    guided_colour(img, sigma_est, sigma_row0, color, guided::<f32, 2>)
+}
+
+/// A guided filter of two planes: guide, planes, `eps`, width, height, radius.
+type Guided = fn(&[f32], [&[f32]; 2], &[f32], usize, usize, usize) -> [Vec<f32>; 2];
+
+fn guided_colour(
+    img: &RgbImage,
+    sigma_est: &NoiseSigma,
+    sigma_row0: usize,
+    color: f32,
+    filter: Guided,
 ) -> RgbImage {
     if color <= 0.0 {
         return img.clone();
@@ -155,7 +190,7 @@ pub fn chroma_guided_whole(
             (s * s * k).max(1e-10)
         })
         .collect();
-    let [fcr, fcb] = guided(&y, [&cr, &cb], &eps, w, h, r);
+    let [fcr, fcb] = filter(&y, [&cr, &cb], &eps, w, h, r);
     let mut out = img.clone();
     for i in 0..n {
         let red = fcr[i] + y[i];
@@ -169,6 +204,17 @@ pub fn chroma_guided_whole(
 
 /// The colour guided filter in parallel bands (halo [`guided_halo_px`]).
 pub fn chroma_guided_filter(img: &RgbImage, sigma_est: &NoiseSigma, color: f32) -> RgbImage {
+    banded(img, sigma_est, color, guided::<f32, 2>)
+}
+
+/// [`chroma_guided_filter`] with `f64` window statistics, for a chain whose input carries another
+/// route's rounding (a mosaic of another repeat, demosaiced on the device or the CPU).
+#[must_use]
+pub fn chroma_guided_filter_wide(img: &RgbImage, sigma_est: &NoiseSigma, color: f32) -> RgbImage {
+    banded(img, sigma_est, color, guided::<f64, 2>)
+}
+
+fn banded(img: &RgbImage, sigma_est: &NoiseSigma, color: f32, filter: Guided) -> RgbImage {
     if color <= 0.0 {
         return img.clone();
     }
@@ -180,7 +226,7 @@ pub fn chroma_guided_filter(img: &RgbImage, sigma_est: &NoiseSigma, color: f32) 
     .chroma_radius_px();
     let base_y0 = img.place.y0;
     filters::run_rgb_bands(img, guided_halo_px(r), BAND_ROWS, |band| {
-        chroma_guided_whole(band, sigma_est, band.place.y0 - base_y0, color)
+        guided_colour(band, sigma_est, band.place.y0 - base_y0, color, filter)
     })
 }
 
@@ -234,6 +280,47 @@ pub fn apply(
 mod tests {
     use super::*;
     use crate::cpu::synth;
+
+    #[test]
+    fn the_wide_filter_does_not_amplify_a_rounding_of_its_input() {
+        // A smooth colour ramp with next to no noise: the variance of a window is far below what
+        // f32 means can resolve.
+        let (w, h) = (64, 48);
+        let ramp = |nudge: f32| {
+            let mut img = RgbImage::new(w, h);
+            for c in 0..3 {
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = 0.5 + 3e-5 * x as f32 + 1e-5 * (c * y) as f32;
+                        let sign = if (x * 7 + y * 13 + c) % 5 < 2 {
+                            nudge
+                        } else {
+                            -nudge
+                        };
+                        img.data[(c * h + y) * w + x] = v + sign;
+                    }
+                }
+            }
+            img
+        };
+        let apart = |f: fn(&RgbImage, &NoiseSigma, f32) -> RgbImage| {
+            let sigma = NoiseSigma::Scalar(1e-5);
+            let (a, b) = (f(&ramp(0.0), &sigma, 50.0), f(&ramp(5e-7), &sigma, 50.0));
+            a.data
+                .iter()
+                .zip(&b.data)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max)
+        };
+        assert!(apart(chroma_guided_filter_wide) < 2e-6);
+        // What the stage did before: more than ten times its input's difference.
+        println!(
+            "apart {} {}",
+            apart(chroma_guided_filter_wide),
+            apart(chroma_guided_filter)
+        );
+        assert!(apart(chroma_guided_filter) > 5e-6);
+    }
 
     #[test]
     fn auto_values_match_the_spec_examples() {
