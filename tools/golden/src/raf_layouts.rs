@@ -263,8 +263,8 @@ mod tests {
                 ym_raw::decode::decode_bytes(&bytes, &ym_raw::decode::DecodeOptions::default())
                     .expect("decode");
             assert_eq!(
-                (image.width, image.height),
-                (WIDTH as usize, HEIGHT as usize),
+                (image.meta.width, image.meta.height),
+                (WIDTH, HEIGHT),
                 "{}",
                 layout.name
             );
