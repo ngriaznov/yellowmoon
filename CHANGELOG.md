@@ -9,6 +9,29 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+Yellowmoon opens Fujifilm raw files. The pipeline version is 0.22.0 (0.3.1 had 0.21.1). **ARW photos, and DNGs of every camera that is not a Fujifilm X or GFX, come out with the same pixels as in 0.3.1.** Settings files, presets and albums have the same format as before.
+
+### Added
+
+- **Fujifilm RAF files.** Every X and GFX camera since the first X100: X-Trans and Bayer sensors, 12, 14 and 16 bits, uncompressed, lossless compressed and compressed files. Open them, drop them, put them in albums and render them with `ym`, like ARW and DNG files. The samples were compared with two independent decoders on 31 public files, with no difference.
+- **Fujifilm colour profiles.** The X-T3, X-T4 and GFX 100 have profiles from published spectral measurements. The X-T30, X-T30 II, X-Pro3, X-S10, X-E4, X100V and GFX100S use the profile of a camera with the same published colour data. Every other X and GFX camera borrows the X-T3 or GFX 100 profile, and the Camera card says that its colours are an estimate.
+- **Lens corrections from the RAF file.** Distortion, colour fringing and dark corners are corrected with the numbers the camera wrote. They follow the same switches as for Sony lenses.
+- **`ym info` shows a RAF file's** compression, mosaic, colour profile, lens corrections, dynamic range setting and exposure offset.
+
+### Changed
+
+- **DNGs made from Fujifilm X and GFX raw files use the new profiles.** 0.3.1 used the matrices in the file, so these photos get different colour, and often a different automatic exposure. A DNG that is already demosaiced is not affected.
+- **HDR merges of Fujifilm files that state no white balance no longer have a green cast.**
+
+### Known limits
+
+- Fujifilm's film simulations are not applied. Yellowmoon uses its own looks.
+- Fujifilm's FinePix cameras other than the first X100, its EXR and Super CCD cameras and the GX680 back are not supported.
+- A RAF file and the DNG made from it can look different when the DNG converter leaves out lens data. Of twelve pairs that were compared, five were further apart than our limit (a median ΔE00 of 0.5) with lens corrections on, and one with them off.
+- On a few lenses the camera's own numbers for blue fringing are too strong, so a slight blue or yellow edge can remain (seen with the XF18mmF2 and the XF35mmF2).
+- The X-T100 and the XF1 crop their JPEG 4 to 5 % tighter than Yellowmoon crops the raw file.
+- A stand-in profile is less certain on the small-sensor X cameras and on the X-A and X-T100 series. Adjust the white balance by eye if a photo looks off.
+
 ## [0.3.1] - 2026-12-25
 
 A fix release for DNG files. It corrects three faults in how 0.3.0 renders the DNGs of Fujifilm X-Trans cameras and of other cameras whose sensor is not a plain Bayer mosaic, and it opens some DNGs that 0.3.0 refused or rendered black. The pipeline version is 0.21.1 (0.3.0 had 0.21.0). **ARW photos and Bayer DNGs come out with the same pixels as in 0.3.0.** DNGs with an X-Trans, block or four-colour mosaic look different. Settings files, presets and albums have the same format as in 0.3.0.
