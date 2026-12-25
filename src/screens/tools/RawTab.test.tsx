@@ -11,6 +11,7 @@ const fuji = (model: string, over: Partial<CameraInfo>): CameraInfo => ({
   profile_version: "1.0.0",
   match_kind: { kind: "exact" },
   stand_in: false,
+  matrix_route: false,
   ...over,
 });
 
