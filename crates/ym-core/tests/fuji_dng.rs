@@ -79,11 +79,11 @@ fn dng(make: &str, model: &str, xtrans: bool, baseline: Option<f64>) -> DngBuild
         CfaColor::Blue => 'B',
         _ => 'G',
     };
-    let empty = [0u16; 36];
+    let empty = [0u16; 12 * 12];
     let pattern = if xtrans {
-        RafBuilder::xtrans(6, 6, 14, &empty).codec_mosaic()
+        RafBuilder::xtrans(12, 12, 14, &empty).codec_mosaic()
     } else {
-        RafBuilder::bayer(6, 6, 14, &empty).codec_mosaic()
+        RafBuilder::bayer(12, 12, 14, &empty).codec_mosaic()
     };
     let cfa = match pattern {
         CodecMosaic::XTrans(t) => {
