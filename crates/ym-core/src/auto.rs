@@ -73,7 +73,7 @@ use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
 use crate::apple_auto::{AppleAuto, AppleValues, AutoSteps};
 use crate::auto_provider::AutoProvider;
-use crate::pipeline::fuji_lens::fuji_lens_stages;
+use crate::pipeline::fuji_lens::fuji_vignette;
 use ym_raw::metadata::RawMetadata;
 
 use crate::settings::{DevelopSettings, NoiseReductionValue, SharpenValue};
@@ -471,11 +471,7 @@ fn vignette_gains(raw: &RawImage, area: &ImageArea, pw: usize, ph: usize) -> Opt
         return None;
     }
     let profile = match crate::dng_route::file_lens_tables(&raw.meta) {
-        Some(tables) => {
-            let stages =
-                fuji_lens_stages(&tables, area.width, area.height, LensSwitches::default());
-            stages.ok()?.vignette?
-        }
+        Some(tables) => fuji_vignette(&tables, LensSwitches::default()).ok()??,
         None => sony_vignette(raw)?,
     };
     let (w, h) = (area.width as f64, area.height as f64);

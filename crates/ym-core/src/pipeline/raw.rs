@@ -51,7 +51,7 @@ use ym_gpu::cpu::highlights::{self, OffsetAccumulator};
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches, LensTags};
 use ym_raw::raf::FujiLensCorrection;
 
-use super::fuji_lens::fuji_lens_stages;
+use super::fuji_lens::{fuji_lens_stages, fuji_lens_stages_at};
 use crate::dng_route::{ProfileColor, mosaic_responses};
 use ym_gpu::cpu::normalize::{self, Levels};
 use ym_gpu::cpu::opcode::OpcodeStage;
@@ -1088,6 +1088,8 @@ pub struct RawPlan {
     pub warp: Option<WarpSource>,
     /// The lens tables of a RAF, for the frames binned by `k`; `None` for every other file.
     pub file_lens: Option<Arc<FujiLensCorrection>>,
+    /// The zoom of `file_lens`, searched on the full frame and used for the binned ones too.
+    pub file_zoom: f64,
     /// A mandatory opcode of the file is not applied (the lens card's sentence).
     pub opcodes_not_applied: bool,
     /// The value opcodes of lists 2 and 3 were applied to the file's four planes already
@@ -1417,14 +1419,18 @@ impl RawPlan {
         // A RAF brings its own tables (`docs/39` section 4), for the 2 by 2 mosaic and for any other:
         // the frame is the crop they are written over, and a table that cannot be used is left out.
         let file_lens = crate::dng_route::file_lens_tables(&raw.meta).map(Arc::new);
+        let mut file_zoom = 1.0;
         let (vignette, geometry) = match file_lens
             .as_deref()
             .map(|t| fuji_lens_stages(t, w, h, switches))
         {
-            Some(Ok(stages)) => (
-                stages.vignette.filter(|_| params.vignetting),
-                stages.geometry,
-            ),
+            Some(Ok(stages)) => {
+                file_zoom = stages.zoom;
+                (
+                    stages.vignette.filter(|_| params.vignetting),
+                    stages.geometry,
+                )
+            }
             Some(Err(e)) => {
                 notes.push(format!("Lens tables ignored: {e}."));
                 (vignette, geometry)
@@ -1478,6 +1484,7 @@ impl RawPlan {
             notes,
             warp,
             file_lens,
+            file_zoom,
             opcodes_not_applied: source.not_applied,
             opcodes_on_planes: matches!(frame.beyond, Some(Beyond::Planes(_))),
         })
@@ -1538,7 +1545,9 @@ impl RawPlan {
             ..s.clone()
         });
         let geometry = match &self.file_lens {
-            Some(tables) => fuji_lens_stages(tables, w, h, self.switches).map(|s| s.geometry),
+            Some(tables) => {
+                fuji_lens_stages_at(tables, w, h, self.switches, self.file_zoom).map(|s| s.geometry)
+            }
             None => geometry_for(w, h, &self.tags, warp.as_ref(), self.switches),
         }
         .map_err(|e| RenderError::Image(format!("The lens tables are unusable: {e}.")))?;

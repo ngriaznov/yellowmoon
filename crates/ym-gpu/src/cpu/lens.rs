@@ -746,7 +746,19 @@ impl LensGeometry {
     /// Whether every output pixel of the whole, uncropped frame samples inside the source in all
     /// three channels: then [`auto_crop`](Self::auto_crop) takes nothing away.
     pub fn frame_is_valid(&self) -> bool {
-        self.rect_is_valid(Rect::whole(self.frame_w, self.frame_h))
+        // The maps are radial about the frame's centre, so a border pixel and its mirror images
+        // are valid together: one quarter of the border answers for all of it.
+        let valid = |x: usize, y: usize| {
+            (0..3).all(|c| {
+                let (sx, sy) = self.source_position(c, x as f64 + 0.5, y as f64 + 0.5);
+                self.valid(sx, sy)
+            })
+        };
+        if self.warp.is_some() {
+            return self.rect_is_valid(Rect::whole(self.frame_w, self.frame_h));
+        }
+        (0..self.frame_w.div_ceil(2)).all(|x| valid(x, 0))
+            && (0..self.frame_h.div_ceil(2)).all(|y| valid(0, y))
     }
 
     /// The largest centred rectangle of valid output pixels with the aspect ratio of the frame

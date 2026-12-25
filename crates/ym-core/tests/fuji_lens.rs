@@ -2,7 +2,7 @@
 //! evaluation of `ym_raw::raf::FujiLensCorrection` for the three layouts, on a 102 MP frame
 //! (`docs/39-fuji-raf.md` section 4.3).
 
-use ym_core::pipeline::fuji_lens::{FujiStages, fuji_lens_stages};
+use ym_core::pipeline::fuji_lens::{FujiStages, fuji_lens_stages, fuji_lens_stages_at};
 use ym_gpu::cpu::Rect as Rect2;
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches};
 use ym_raw::layout::Rect;
@@ -213,5 +213,37 @@ fn pincushion_distortion_is_not_zoomed() {
         let got = stages(&lens, LensSwitches::default());
         assert!((got.zoom - 1.0).abs() < f64::EPSILON, "{n}: {}", got.zoom);
         assert!(got.geometry.auto_crop().w < W, "{n}");
+    }
+}
+
+#[test]
+fn a_binned_frame_keeps_the_zoom_of_the_full_one() {
+    for n in [11, 9, 8] {
+        let lens = correction(n);
+        let start = std::time::Instant::now();
+        let full = stages(&lens, LensSwitches::default());
+        eprintln!("{n} knots at 102 MP: zoom search {:?}", start.elapsed());
+        for k in [2, 4, 8] {
+            // 11648 x 8736 divides by 8.
+            let binned =
+                fuji_lens_stages_at(&lens, W / k, H / k, LensSwitches::default(), full.zoom)
+                    .expect("stages");
+            let scale = k as f64;
+            let mut worst = 0.0f64;
+            for i in 0..=64 {
+                for j in 0..=48 {
+                    let x = f64::from(i) * (W / k) as f64 / 64.0;
+                    let y = f64::from(j) * (H / k) as f64 / 48.0;
+                    let got = binned.geometry.source_positions(x, y);
+                    let want = full.geometry.source_positions(x * scale, y * scale);
+                    for (g, w) in got.iter().zip(want) {
+                        worst = worst
+                            .max((g.0 * scale - w.0).abs())
+                            .max((g.1 * scale - w.1).abs());
+                    }
+                }
+            }
+            assert!(worst < 1e-8, "{n} knots, k = {k}: {worst} px");
+        }
     }
 }

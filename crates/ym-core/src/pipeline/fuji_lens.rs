@@ -3,7 +3,10 @@
 //! frame and again for a binned one.
 //!
 //! The tables are functions of the radius over the half-diagonal of the crop, so the geometry
-//! holds at any binning: call [`fuji_lens_stages`] again with the binned frame's size.
+//! holds at any binning: [`fuji_lens_stages`] searches the zoom on the full frame, and
+//! [`fuji_lens_stages_at`] builds the binned frame's geometry with that same zoom (a binned
+//! frame's own border lies further inside, and a search on it would frame the preview
+//! differently from the export).
 //!
 //! * Vignetting is read at the raw radius, where R3 runs: the table is taken as it is.
 //! * [`LensGeometry`] wants its factors over the output radius, so distortion and CA are
@@ -49,9 +52,9 @@ fn knots(table: &RadialTable, zoom: f64, gain: f64) -> Result<LinearKnots, CpuEr
     LinearKnots::at_radii(&radii, &values, table.linear_in_square())
 }
 
-/// The stages of `lens` for a `frame_w x frame_h` mosaic (the RAF's crop, or a binning of it).
-/// The switches work as for Sony: `lens_corrections` covers distortion and vignetting,
-/// `chromatic_aberration` the CA.
+/// The stages of `lens` for the full `frame_w x frame_h` mosaic (the RAF's crop), with the zoom
+/// searched on it. The switches work as for Sony: `lens_corrections` covers distortion and
+/// vignetting, `chromatic_aberration` the CA.
 ///
 /// # Errors
 ///
@@ -62,6 +65,58 @@ pub fn fuji_lens_stages(
     frame_h: usize,
     switches: LensSwitches,
 ) -> Result<FujiStages, CpuError> {
+    let unscaled = fuji_lens_stages_at(lens, frame_w, frame_h, switches, 1.0)?;
+    // The source radius grows with the zoom (the reader refuses a table that folds), so the
+    // largest zoom that stays inside the frame is found by bisection.
+    if unscaled.geometry.distortion_table().is_none() || !unscaled.geometry.frame_is_valid() {
+        return Ok(unscaled);
+    }
+    let (mut zoom, mut beyond) = (1.0, MAX_ZOOM);
+    for _ in 0..ZOOM_BISECTIONS {
+        let middle = 0.5 * (zoom + beyond);
+        if fuji_lens_stages_at(lens, frame_w, frame_h, switches, middle)?
+            .geometry
+            .frame_is_valid()
+        {
+            zoom = middle;
+        } else {
+            beyond = middle;
+        }
+    }
+    fuji_lens_stages_at(lens, frame_w, frame_h, switches, zoom)
+}
+
+/// The vignetting stage of `lens`: a function of the raw radius, the same for every frame size
+/// and zoom.
+///
+/// # Errors
+///
+/// As [`fuji_lens_stages`].
+pub fn fuji_vignette(
+    lens: &FujiLensCorrection,
+    switches: LensSwitches,
+) -> Result<Option<VignetteProfile>, CpuError> {
+    lens.vignetting
+        .as_ref()
+        .filter(|_| switches.lens_corrections)
+        .map(|t| knots(t, 1.0, 1.0).map(VignetteProfile::from_table))
+        .transpose()
+}
+
+/// The stages with a zoom already known, for a `frame_w x frame_h` mosaic that is the RAF's crop
+/// or a binning of it.
+///
+/// # Errors
+///
+/// As [`fuji_lens_stages`].
+pub fn fuji_lens_stages_at(
+    lens: &FujiLensCorrection,
+    frame_w: usize,
+    frame_h: usize,
+    switches: LensSwitches,
+    zoom: f64,
+) -> Result<FujiStages, CpuError> {
+    let vignette = fuji_vignette(lens, switches)?;
     let lens = FujiLensCorrection {
         distortion: lens
             .distortion
@@ -71,52 +126,25 @@ pub fn fuji_lens_stages(
             .chromatic_aberration
             .clone()
             .filter(|_| switches.chromatic_aberration),
-        vignetting: lens
-            .vignetting
-            .clone()
-            .filter(|_| switches.lens_corrections),
+        vignetting: None,
     };
-    let distortion = lens.source_table();
+    let distortion = lens
+        .source_table()
+        .map(|t| knots(&t, zoom, zoom))
+        .transpose()?;
     let ca = lens
         .chromatic_aberration
         .as_ref()
-        .map(|[red, blue]| [lens.over_output(red), lens.over_output(blue)]);
-    let geometry = |zoom: f64| -> Result<LensGeometry, CpuError> {
-        Ok(LensGeometry::from_knots(
-            frame_w,
-            frame_h,
-            distortion
-                .as_ref()
-                .map(|t| knots(t, zoom, zoom))
-                .transpose()?,
-            ca.as_ref()
-                .map(|[red, blue]| {
-                    Ok::<_, CpuError>([knots(red, zoom, 1.0)?, knots(blue, zoom, 1.0)?])
-                })
-                .transpose()?,
-        ))
-    };
-    // The source radius grows with the zoom (the reader refuses a table that folds), so the
-    // largest zoom that stays inside the frame is found by bisection.
-    let mut zoom = 1.0;
-    if distortion.is_some() && geometry(zoom)?.frame_is_valid() {
-        let mut beyond = MAX_ZOOM;
-        for _ in 0..ZOOM_BISECTIONS {
-            let middle = 0.5 * (zoom + beyond);
-            if geometry(middle)?.frame_is_valid() {
-                zoom = middle;
-            } else {
-                beyond = middle;
-            }
-        }
-    }
+        .map(|[red, blue]| {
+            Ok::<_, CpuError>([
+                knots(&lens.over_output(red), zoom, 1.0)?,
+                knots(&lens.over_output(blue), zoom, 1.0)?,
+            ])
+        })
+        .transpose()?;
     Ok(FujiStages {
-        vignette: lens
-            .vignetting
-            .as_ref()
-            .map(|t| knots(t, 1.0, 1.0).map(VignetteProfile::from_table))
-            .transpose()?,
-        geometry: geometry(zoom)?,
+        vignette,
+        geometry: LensGeometry::from_knots(frame_w, frame_h, distortion, ca),
         zoom,
     })
 }
