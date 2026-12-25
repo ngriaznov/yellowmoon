@@ -103,8 +103,17 @@ impl RafBuilder {
     }
 
     /// An uncompressed RGGB file of `samples`. A 12 or 14-bit file is packed when its width and
-    /// height allow it, else stored in words.
+    /// height allow it, else stored in words. The crop leaves a border of 4 columns and 2 rows on
+    /// each side, so the readout is at least 9 by 5 (also for [`Self::xtrans`]).
+    ///
+    /// # Panics
+    ///
+    /// When `width` is under 9 or `height` under 5.
     pub fn bayer(width: u32, height: u32, bits: u32, samples: &[u16]) -> Self {
+        assert!(
+            width > 8 && height > 4,
+            "a readout of {width} by {height} leaves no crop"
+        );
         let pixels = u64::from(width) * u64::from(height);
         let packing = match bits {
             12 if pixels * 12 % 8 == 0 => Packing::Low12,
