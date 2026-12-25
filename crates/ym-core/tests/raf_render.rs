@@ -295,11 +295,11 @@ fn the_exposure_offset_starts_auto_exposure_and_the_before_view() {
         };
         let (a, b) = (open((-72, 100)), open((-172, 100)));
         let (sa, sb) = (a.source(), b.source());
-        assert!((camera_gain_ev(&sa.raw.meta) - 0.72).abs() < 1e-12);
-        assert!((camera_gain_ev(&sb.raw.meta) - 1.72).abs() < 1e-12);
+        assert!((camera_gain_ev(&sa.raw.meta) - 0.96).abs() < 1e-12);
+        assert!((camera_gain_ev(&sb.raw.meta) - 1.96).abs() < 1e-12);
         let ev = |s: &PhotoSource| s.estimates.exposure.meter.ev_before_guard;
-        assert!((ev(&sa) - 0.72).abs() < 1e-9, "{}", ev(&sa));
-        assert!((ev(&sb) - 1.72).abs() < 1e-9, "{}", ev(&sb));
+        assert!((ev(&sa) - 0.96).abs() < 1e-9, "{}", ev(&sa));
+        assert!((ev(&sb) - 1.96).abs() < 1e-9, "{}", ev(&sb));
         assert_ne!(
             sa.fingerprint, sb.fingerprint,
             "a cached image must not be shared"
@@ -311,6 +311,26 @@ fn the_exposure_offset_starts_auto_exposure_and_the_before_view() {
         let ratio = mean(&ib, 500, 300, 100, 1) / mean(&ia, 500, 300, 100, 1);
         assert!(ratio > 1.5, "{mosaic:?}: {ratio}");
     }
+}
+
+#[test]
+fn an_offset_that_is_not_stated_is_read_as_the_dr100_one() {
+    let gain = |exposure| {
+        let mut shot = Shot::new(BOTH[0], "X-T3");
+        shot.exposure = exposure;
+        camera_gain_ev(&shot.open().source().raw.meta)
+    };
+    // Stated: -offset + 0.24.
+    assert!((gain((-72, 100)) - 0.96).abs() < 1e-12);
+    assert!((gain((-172, 100)) - 1.96).abs() < 1e-12);
+    // Zero, a zero denominator and an offset out of range are not stated.
+    for exposure in [(0, 100), (-72, 0), (-900, 100)] {
+        assert!((gain(exposure) - 0.96).abs() < 1e-12, "{exposure:?}");
+    }
+    // A file without the tag.
+    let mut meta = Shot::new(BOTH[0], "X-T3").open().source().raw.meta.clone();
+    meta.raf.as_mut().expect("a RAF").exposure_offset_ev = None;
+    assert!((camera_gain_ev(&meta) - 0.96).abs() < 1e-12);
 }
 
 // ---------------------------------------------------------------------------------------------

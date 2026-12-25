@@ -19,7 +19,7 @@ use ym_color::consts::Vec3;
 use ym_color::dng_matrix::{
     AsShotSource, DngColorError, DngColorInput, MatrixRoute, PipelineRoute,
 };
-use ym_color::exposure::CAMERA_GAIN_EV;
+use ym_color::exposure::{CAMERA_GAIN_EV, FUJI_ENGINE_GAIN_EV};
 use ym_profiles::color_matrices::ColorMatrices;
 use ym_profiles::detect::{CameraCopy, CameraMatch, MatchKind};
 use ym_profiles::file_white::{self, FileWhites};
@@ -132,18 +132,24 @@ pub fn file_white_scale(
 /// The largest exposure offset read from a file, in stops; a larger one is taken as damage.
 const MAX_EXPOSURE_OFFSET_EV: f64 = 5.0;
 
+/// The exposure offset read for a RAF that states none: what the X bodies write at DR100.
+const UNSTATED_OFFSET_EV: f64 = -0.72;
+
 /// The camera's gain for a photo on a profile, in stops: where auto exposure starts and what the Before
-/// view applies. It is the file's own baseline exposure for a Fujifilm file (minus its exposure offset,
-/// which moves with the dynamic range setting), else the constant measured on the Sony engines. An
-/// offset of exactly 0 counts as not stated: the X-T100 and X-T200 write it while their own JPEGs are
-/// about a stop and a half brighter than the raw (`docs/39` section 3).
+/// view applies. For a Fujifilm file it is minus its exposure offset, which moves with the dynamic range
+/// setting, plus [`FUJI_ENGINE_GAIN_EV`]; else it is the constant measured on the Sony engines. An offset
+/// that is missing, damaged or exactly 0 is not stated (the X-T100 and X-T200 write 0 while their own JPEGs
+/// are as far above the raw as other bodies') and is read as -0.72 (`docs/39` section 3).
 #[must_use]
 pub fn camera_gain_ev(meta: &RawMetadata) -> f64 {
-    meta.raf
-        .as_deref()
-        .and_then(|raf| raf.exposure_offset_ev)
-        .filter(|v| v.is_finite() && v.abs() <= MAX_EXPOSURE_OFFSET_EV)
-        .map_or(CAMERA_GAIN_EV, |offset| -offset)
+    let Some(raf) = meta.raf.as_deref() else {
+        return CAMERA_GAIN_EV;
+    };
+    let offset = raf
+        .exposure_offset_ev
+        .filter(|v| *v != 0.0 && v.abs() <= MAX_EXPOSURE_OFFSET_EV)
+        .unwrap_or(UNSTATED_OFFSET_EV);
+    FUJI_ENGINE_GAIN_EV - offset
 }
 
 /// The lens tables of a file that brings them outside the Sony tags and the DNG opcodes (a RAF's).

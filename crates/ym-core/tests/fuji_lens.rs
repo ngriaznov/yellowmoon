@@ -3,7 +3,8 @@
 //! (`docs/39-fuji-raf.md` section 4.3).
 
 use ym_core::pipeline::fuji_lens::{FujiStages, fuji_lens_stages};
-use ym_gpu::cpu::lens::LensSwitches;
+use ym_gpu::cpu::Rect as Rect2;
+use ym_gpu::cpu::lens::{LensGeometry, LensSwitches};
 use ym_raw::layout::Rect;
 use ym_raw::raf::{FujiLensCorrection, RafLensTables};
 
@@ -27,6 +28,11 @@ fn rational(v: f64) -> [i32; 2] {
 /// Tables of the layout with `n` distortion knots, about as strong as the strongest surveyed
 /// wide-angle lenses: 8 % of barrel, CA of 1e-3, a corner at 55 % of the light.
 fn tables(n: usize) -> RafLensTables {
+    tables_with(n, &|r| -11.0 * r * r + 3.0 * r * r * r * r)
+}
+
+/// [`tables`] with the distortion `d` in percent.
+fn tables_with(n: usize, d: &dyn Fn(f64) -> f64) -> RafLensTables {
     let radii: Vec<f64> = match n {
         11 => (0..11).map(|k| f64::from(k) / 10.0).collect(),
         _ => (1..=n).map(|k| (k as f64 / 8.0).sqrt()).collect(),
@@ -60,20 +66,24 @@ fn tables(n: usize) -> RafLensTables {
         chromatic.push(rational(lead));
     }
     RafLensTables {
-        distortion: Some(with(&radii, &[&|r| -11.0 * r * r + 3.0 * r * r * r * r])),
+        distortion: Some(with(&radii, &[d])),
         chromatic_aberration: Some(chromatic),
         vignetting: Some(with(&radii, &[&|r| 100.0 - 45.0 * r * r])),
     }
 }
 
 fn correction(n: usize) -> FujiLensCorrection {
+    read(&tables(n))
+}
+
+fn read(tables: &RafLensTables) -> FujiLensCorrection {
     let crop = Rect {
         x: 0,
         y: 0,
         width: W as u32,
         height: H as u32,
     };
-    FujiLensCorrection::read(&tables(n), W as u32, crop).expect("a correction")
+    FujiLensCorrection::read(tables, W as u32, crop).expect("a correction")
 }
 
 fn stages(lens: &FujiLensCorrection, switches: LensSwitches) -> FujiStages {
@@ -97,10 +107,11 @@ fn the_geometry_and_the_gain_follow_the_f64_evaluation_at_102_mp() {
                 .geometry
                 .source_positions(W as f64 / 2.0 + r * hd, H as f64 / 2.0);
             let green = at_green.0 - W as f64 / 2.0;
-            let want = r * hd * lens.source_factor(r);
+            let zoomed = got.zoom * r;
+            let want = hd * zoomed * lens.source_factor(zoomed);
             distortion = distortion.max((green - want).abs());
             // Red and blue against green, at green's raw radius.
-            let raw = lens.raw_radius(r);
+            let raw = lens.raw_radius(zoomed);
             for (got, table) in [(at_red, &red), (at_blue, &blue)] {
                 let shift = got.0 - W as f64 / 2.0 - green;
                 ca = ca.max((shift - want * (table.eval(raw) - 1.0)).abs());
@@ -167,4 +178,40 @@ fn the_switches_leave_out_their_kind() {
     );
     assert!(no_ca.geometry.ca_tables().is_none());
     assert!(no_ca.geometry.distortion_table().is_some() && no_ca.vignette.is_some());
+}
+
+/// How far inside the frame's edge (pixel centres) the three colours of the output's border
+/// pixels are sampled at the closest; negative when one of them is outside.
+fn margin(geometry: &LensGeometry) -> f64 {
+    let (w, h) = (W as f64, H as f64);
+    let across = (0..W).flat_map(|x| [(x as f64 + 0.5, 0.5), (x as f64 + 0.5, h - 0.5)]);
+    let down = (0..H).flat_map(|y| [(0.5, y as f64 + 0.5), (w - 0.5, y as f64 + 0.5)]);
+    across
+        .chain(down)
+        .flat_map(|(x, y)| geometry.source_positions(x, y))
+        .map(|(x, y)| (x - 0.5).min(w - 0.5 - x).min(y - 0.5).min(h - 0.5 - y))
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn barrel_distortion_is_zoomed_out_to_the_edge_of_the_raw_and_no_further() {
+    for n in [11, 9, 8] {
+        let got = stages(&correction(n), LensSwitches::default());
+        assert!(got.zoom > 1.02, "{n}: {}", got.zoom);
+        let inside = margin(&got.geometry);
+        // Nothing outside, and the frame reaches the edge.
+        assert!((-1e-6..0.01).contains(&inside), "{n}: {inside} px");
+        // The output keeps the frame's size.
+        assert_eq!(got.geometry.auto_crop(), Rect2::whole(W, H), "{n}");
+    }
+}
+
+#[test]
+fn pincushion_distortion_is_not_zoomed() {
+    for n in [11, 9, 8] {
+        let lens = read(&tables_with(n, &|r| 4.0 * r * r));
+        let got = stages(&lens, LensSwitches::default());
+        assert!((got.zoom - 1.0).abs() < f64::EPSILON, "{n}: {}", got.zoom);
+        assert!(got.geometry.auto_crop().w < W, "{n}");
+    }
 }

@@ -743,6 +743,12 @@ impl LensGeometry {
         true
     }
 
+    /// Whether every output pixel of the whole, uncropped frame samples inside the source in all
+    /// three channels: then [`auto_crop`](Self::auto_crop) takes nothing away.
+    pub fn frame_is_valid(&self) -> bool {
+        self.rect_is_valid(Rect::whole(self.frame_w, self.frame_h))
+    }
+
     /// The largest centred rectangle of valid output pixels with the aspect ratio of the frame
     /// (width and height rounded to even numbers, in uncropped output coordinates).
     pub fn auto_crop(&self) -> Rect {

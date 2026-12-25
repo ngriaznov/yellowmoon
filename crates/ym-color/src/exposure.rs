@@ -77,6 +77,15 @@ use crate::gamut::awg4_luminance_row;
 /// The scene does not move it and neither does the camera's exposure compensation: the raw data already holds
 /// that compensation, so it reaches the picture in full.
 pub const CAMERA_GAIN_EV: f64 = 1.11;
+
+/// The gain of a Fujifilm engine above minus the file's exposure offset, in stops: a RAF's camera gain is
+/// `-offset + FUJI_ENGINE_GAIN_EV` (`docs/39-fuji-raf.md` section 3).
+///
+/// It is measured as [`CAMERA_GAIN_EV`] was (`tools/eval/autoexp.py`, the raw-to-JPEG tone curve of public CC0
+/// files): the camera gain minus `-offset`, median over 16 bodies that state an offset, 0.235 EV (range -0.05 to
+/// +0.53). The X-T100 and X-T200 state none (they write 0); with the offset read for them their gains (0.75,
+/// 0.79) are within 0.21 EV of the rule.
+pub const FUJI_ENGINE_GAIN_EV: f64 = 0.24;
 /// Scene-linear middle grey: the reference of the reported key statistic ([`AutoExposure::mean_luminance`]) and
 /// of the camera gain ([`CAMERA_GAIN_EV`] is measured against it).
 pub const TARGET_GREY: f64 = 0.18;
