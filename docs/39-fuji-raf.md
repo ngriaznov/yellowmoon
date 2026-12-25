@@ -265,7 +265,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 
 ### 6.1 Report (RF-08b, 2026-12-25)
 
-"Here" is a 4-core Linux machine with Mesa lavapipe. CI has not run this branch; "CI" in the last column names the job that runs the check once it does.
+"Here" is a 4-core Linux machine with Mesa lavapipe; every check named passed or failed there unless the row says otherwise. CI has not run this branch; "CI" in the last column names the job that runs the check once it does.
 
 | Gate | Result | Number | Command |
 |---|---|---|---|
@@ -300,4 +300,5 @@ CC0 files of raw.pixls.us with their SHA-256 (`tools/fetch/raf-samples.sh`), at 
 
 - **`raf-layout`:** ten synthetic RAFs of 768 x 516 written by `golden synth` into `testdata/synthetic/raf` (X-Trans uncompressed, lossless, lossy and at another phase; Bayer 14 bit, 12 bit BGGR, GFX 16 bit, GFX 50S, lossy 16 bit; one with an orientation). Between them: an exact body, a family body and stand-ins with the white scale, the exposure offset stated and not, the three lens layouts and a refused table. The scenes have no dither: with it, the X-Trans renders showed a faint weave in blue that was the dither's, not the render's.
 - **`raf-public`:** the seven `ci` files at full size (about 6 minutes of one-core time here; up to 3.3 GB of memory for the 102 MP file).
+- **Size and time:** the reference pictures of `raf-public` are about 1 GB, so the golden job's cache grows from about 280 MB. By the times measured here the `golden` job grows by about 8 minutes (13 on the last run, limit 90) and `golden-gpu` by about 4 (20, limit 120).
 - **CI:** `golden` checks both sets, `golden-gpu` checks `raf-layout` and compares three real files (device against CPU). The `oracle`, `golden` and `golden-gpu` jobs share `.github/actions/raf-files`.
