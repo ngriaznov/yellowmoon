@@ -75,7 +75,7 @@ enum Expect {
     /// Opens as described, and renders with a mean display-linear level in `mean`.
     Opens {
         kind: DngKind,
-        /// `matrix`, `sony_registry` or `sony_stand_in` (`ym info`'s route id).
+        /// `matrix`, `sony_registry`, `sony_stand_in` or `fujifilm_stand_in` (`ym info`'s route id).
         route: &'static str,
         shape: Shape,
         /// `SamplesPerPixel` of the stored image.
@@ -153,7 +153,8 @@ use Stagger::{A, Rectangular};
 ///
 /// Four ranges were set before the reader fixes of DN-15 were merged and were narrowed to the first run after the merge:
 /// the X-Pro2 HDR merge (0.0060, as measured on a patched copy before the merge) and the `default` files of `s3pro`
-/// (0.3089), `s5pro` (0.1360) and `f550` (0.1904).
+/// (0.3089), `s5pro` (0.1360) and `f550` (0.1904). The HDR merge and `default/x20` were measured again on the profile
+/// route (RF-06, 2026-12-25).
 const ROWS: &[Row] = &[
     // ---- open files -----------------------------------------------------------------------------------------------
     open("GoPro/HERO6 Black_16bit_4x3.GPR", Expect::Refused(NOT_READ)),
@@ -202,11 +203,12 @@ const ROWS: &[Row] = &[
             (0.082, 0.22),
         ),
     ),
+    // A Fujifilm X mosaic takes the profiles (`docs/39` section 3.1); this X-Pro2 has none of its own.
     open(
         "Fujifilm/danyelle-north-vancouver-20200815-9376-hdr.dng",
         opens(
             Other,
-            "matrix",
+            "fujifilm_stand_in",
             Shape::Cfa(6, 6, 3, Rectangular),
             1,
             32,
@@ -214,7 +216,8 @@ const ROWS: &[Row] = &[
             1,
             (6032, 4032),
             None,
-            (0.0036, 0.0096),
+            // 0.0095 on the profile route (0.0060 by its matrices).
+            (0.0057, 0.0152),
         ),
     ),
     open(
@@ -248,11 +251,12 @@ const ROWS: &[Row] = &[
         ),
     ),
     // ---- converter files (Adobe DNG Converter 19.0; `default` is -c, `linear` is -l) ---------------------------------
+    // A Fujifilm X mosaic takes the profiles (`docs/39` section 3.1); its `linear` file keeps the matrices.
     conv(
         "default/xpro1.dng",
         opens(
             Other,
-            "matrix",
+            "fujifilm_stand_in",
             Shape::Cfa(6, 6, 3, Rectangular),
             1,
             16,
@@ -263,11 +267,12 @@ const ROWS: &[Row] = &[
             (0.15, 0.41),
         ),
     ),
+    // A Fujifilm X mosaic takes the profiles, as `xpro1`. The FinePix files below keep the matrices.
     conv(
         "default/x20.dng",
         opens(
             Other,
-            "matrix",
+            "fujifilm_stand_in",
             Shape::Cfa(6, 6, 3, Rectangular),
             1,
             16,
@@ -275,7 +280,8 @@ const ROWS: &[Row] = &[
             7,
             (4032, 3012),
             Some([1.0, 1.0]),
-            (0.082, 0.218),
+            // 0.1986 on the profile route, with its exposure offset (0.136 by its matrices, as the linear file).
+            (0.119, 0.317),
         ),
     ),
     conv(
@@ -1181,6 +1187,11 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
 /// samples (the E5700's blown snow is neutral with R5 and pink without, as in Adobe's linear file, seen at -2 EV). R5 has
 /// its own tests in `tests/cfa_layouts/highlights.rs`.
 ///
+/// **Fujifilm pairs (`xpro1`, `x20`): both sides by the matrices.** A Fujifilm X mosaic takes a camera profile and its
+/// linear file the file's matrices (`docs/39` section 3.1), so the two differ in colour by design. The mosaic side is
+/// therefore rendered from a copy whose make names no maker ([`without_maker`]), which takes the matrix route as its linear
+/// file does; the bounds measure what they did before. The routes of the files as they are stay in [`ROWS`].
+///
 /// The X-Pro1's `default` file is the one of the set with a gain opcode (`FixVignetteRadial`). Until 2026-12-24 the gain
 /// was read from the samples before that opcode and came out as 0.14 EV: the vignetting correction, counted twice
 /// (the render applies it and Adobe's linear file has it baked in). The 0.0162 measured then was that error against a
@@ -1200,12 +1211,42 @@ const PAIRS: &[(&str, f64, f64)] = &[
     ("pro70", 0.0008, 0.0115),
 ];
 
+/// A copy of a Fujifilm DNG in `dir` whose `Make` is one nobody has, the same length, so that every offset stays. A
+/// file of another maker is returned as it is.
+fn without_maker(dng: &Path, dir: &Path) -> PathBuf {
+    const MAKE: &[u8] = b"FUJIFILM\0";
+    const OTHER: &[u8] = b"NOMAKER-\0";
+    let info = ym_raw::dng::probe(dng).expect("probe");
+    if !ym_raw::dng::fuji::takes_fuji_route(&info) {
+        return dng.to_path_buf();
+    }
+    let mut bytes = std::fs::read(dng).expect("read");
+    let found: Vec<usize> = bytes
+        .windows(MAKE.len())
+        .enumerate()
+        .filter_map(|(at, w)| (w == MAKE).then_some(at))
+        .collect();
+    for at in found {
+        bytes[at..at + OTHER.len()].copy_from_slice(OTHER);
+    }
+    let copy = dir.join(dng.file_name().expect("a file"));
+    std::fs::write(&copy, bytes).expect("write");
+    let info = ym_raw::dng::probe(&copy).expect("probe the copy");
+    assert!(
+        !ym_raw::dng::fuji::takes_fuji_route(&info),
+        "{}: the copy still takes the profiles",
+        dng.display()
+    );
+    copy
+}
+
 #[test]
 fn mosaic_against_linear() {
     let Some(dir) = dir_of(Src::Converted) else {
         return;
     };
     let mut seen = BTreeMap::new();
+    let copies = tempfile::tempdir().expect("a temporary folder");
     let recovery_off = Edit {
         recovery_off: true,
         ..Edit::default()
@@ -1225,8 +1266,9 @@ fn mosaic_against_linear() {
         // Both are tone-mapped from the same level: the mosaic at 0 EV, the linear file at the EV that undoes its gain.
         let (gain, excluded) = gain_and_knee(&d, &l);
         let ev = -gain.log2();
+        let mosaic = without_maker(&d, copies.path());
         let (a, b) = (
-            render_with(&d, None, Some(0.0), recovery_off),
+            render_with(&mosaic, None, Some(0.0), recovery_off),
             render_with(&l, None, Some(ev), recovery_off),
         );
         let (median, p95, scale) = mosaic_against_linear_numbers(&a, &b, &excluded);

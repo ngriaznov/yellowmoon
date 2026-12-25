@@ -1277,6 +1277,8 @@ All rows of `crates/ym-core/tests/dng_real_files.rs` pass on the CPU, and on the
 
 (1) The G1 reference for float files is the exact reader, not LibRaw. (2) Mean ranges are 0.6 to 1.6 times the measure, bounds 1.5 times, so a change of the colour route shows and run-to-run noise does not. (3) The converter files stay in a cache, not in a release or a repository (`AGENTS.md` and the converter's licence).
 
+**Fujifilm mosaics on the profiles (RF-06, 2026-12-25).** The X-Pro1, X20 and X-Pro2 HDR mosaics now open on the `fujifilm_stand_in` route (`docs/39` §3.1); the X20's and the HDR merge's mean ranges were set again by the same 0.6 and 1.6 rule. The mosaic-against-linear pair renders the Fujifilm mosaic from a copy whose `Make` names no maker, so that both sides take the matrices; its bounds are unchanged.
+
 ## 37. As built: DN-16, method G without the dotted edges (2026-12-24, branch `dn-16-linear-demosaic`)
 
 Method G of 0.3.0 filtered linear light. The filters have negative taps, so around anything bright beside something dark they overshot, and on real X-Trans photos this showed as dots along edges, beads on thin lines and dark or coloured dots at glints. G13 did not see it: it measured pictures as stored. **Bayer files and ARWs take the code they took before.**
