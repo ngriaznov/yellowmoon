@@ -13,7 +13,14 @@
 //! Vignetting is 28 gains (`u16`, 2048 is 1), CA 28 factors minus one per colour (`i16` over 65536),
 //! distortion 31 factors (`i32`, 65536 is 1), all little-endian. Sample `i` is at `r = sqrt(i / 24)`, `r`
 //! the radius of the public tables. A table of zeros says that the camera states no correction of that
-//! kind. Every other length holds no tables that are known.
+//! kind.
+//!
+//! The 4096 byte block (X-A3, X-A5, X-A7, X-A10, X-T100, X-T200, XF10) holds another form: at 2248,
+//! 19 `u16` (32768 is 1), each the corrected radius over the raw radius at raw radius `(i - 1) / 16`,
+//! the camera's framing included. So sample 1 is the centre's magnification `a`, the camera's zoom
+//! is `1 / a`, and the distortion is `a / sample - 1`. Its CA tables are not read.
+//!
+//! Every other length holds no tables that are known.
 
 use super::probe::RafLensTables;
 
@@ -38,6 +45,17 @@ const GAINS: std::ops::RangeInclusive<u16> = 1024..=40_960;
 const MAX_CA: u16 = 1310;
 /// The factors of distortion read: 38 % either way.
 const FACTORS: std::ops::RangeInclusive<i32> = 40_632..=90_440;
+
+/// The length of the block with one radial table.
+const RADIAL_BLOCK: usize = 4096;
+/// Where its table is, and its samples.
+const RADIAL_AT: usize = 2248;
+const RADIAL: usize = 19;
+/// The sample at `r = 0` and the samples per unit radius.
+const CENTRE: usize = 1;
+const PER_UNIT: f64 = 16.0;
+/// The samples read: 40 % down, 50 % up.
+const RATIOS: std::ops::RangeInclusive<u16> = 19_661..=49_152;
 
 /// Where the tables are in a block.
 struct Places {
@@ -135,6 +153,51 @@ impl CameraBlock<'_> {
             d == [0; LONG] || (d[0] == 65_536 && d.iter().all(|f| FACTORS.contains(f)))
         });
         (gains && ca && distortion).then_some(fine)
+    }
+
+    /// The radial table of the 4096 byte block, checked.
+    fn radial(self) -> Option<[u16; RADIAL]> {
+        let marked = self.0.len() == RADIAL_BLOCK
+            && self.u16(RADIAL_AT - 4)? == 2048
+            && self.u16(RADIAL_AT + 2 * RADIAL)? == 0
+            && self.u16(RADIAL_AT + 2 * RADIAL + 2)? == 2048;
+        if !marked {
+            return None;
+        }
+        let table: [u16; RADIAL] = self.numbers(RADIAL_AT, u16::from_le_bytes)?;
+        // The corrected radius must rise with the raw radius, or the picture folds over.
+        let mut before = -1.0;
+        let sound = table.iter().all(|v| RATIOS.contains(v))
+            && table.iter().enumerate().skip(CENTRE).all(|(i, &v)| {
+                let corrected = (i - CENTRE) as f64 / PER_UNIT * f64::from(v);
+                let rises = corrected > before;
+                before = corrected;
+                rises
+            });
+        sound.then_some(table)
+    }
+
+    /// The camera's zoom as a rational, from the 4096 byte block.
+    pub(crate) fn stated_zoom(self) -> Option<[i32; 2]> {
+        self.radial().map(|t| [32_768, i32::from(t[CENTRE])])
+    }
+
+    /// The distortion of the 4096 byte block in percent at the raw radii `0, 0.1, .. 1`.
+    pub(crate) fn radial_distortion(self) -> Option<[f64; 11]> {
+        let table = self.radial()?.map(f64::from);
+        let mut percent = [0.0; 11];
+        for (k, value) in percent.iter_mut().enumerate() {
+            let at = k as f64 / 10.0 * PER_UNIT + CENTRE as f64;
+            let below = (at.floor() as usize).min(RADIAL - 2);
+            let ratio = table[below] + (table[below + 1] - table[below]) * (at - below as f64);
+            *value = (table[CENTRE] / ratio - 1.0) * 100.0;
+        }
+        Some(percent)
+    }
+
+    /// Whether the block has sampled tables that pass the checks.
+    pub(crate) fn has_sampled_tables(self) -> bool {
+        self.fine().is_some()
     }
 
     /// Whether the block has tables but no place for a distortion table, so that the file's own warp is
@@ -275,6 +338,7 @@ fn square_knots(fine: &Fine, half_diagonal: f64, unit: i32) -> RafLensTables {
         distortion,
         chromatic_aberration,
         vignetting,
+        zoom: None,
     }
 }
 
@@ -346,6 +410,7 @@ fn linear_knots(
         distortion: (!flat(&distortion, 0)).then(|| table(0, distortion)),
         chromatic_aberration,
         vignetting: (!flat(&vignetting, 100 * 100)).then(|| table(0, vignetting)),
+        zoom: None,
     }
 }
 
@@ -354,7 +419,7 @@ mod tests {
     use super::*;
     use crate::layout::Rect;
     use crate::raf::FujiLensCorrection;
-    use crate::testgen::raf::CameraBlockSpec;
+    use crate::testgen::raf::{CameraBlockSpec, radial_block, radial_samples};
 
     const SENSOR: (u32, u32) = (6240, 4160);
     const CROP: Rect = Rect {
@@ -481,6 +546,52 @@ mod tests {
     }
 
     #[test]
+    fn the_radial_block_states_the_zoom_and_the_distortion() {
+        for (percent, centre) in [(-9.61, 1.0), (4.9, 1.0 / 0.953), (1.02, 1.0103), (0.0, 1.0)] {
+            let bytes = radial_block(radial_samples(percent, centre));
+            let block = CameraBlock(&bytes);
+            assert!(!block.has_sampled_tables());
+            let [n, d] = block.stated_zoom().expect("a zoom");
+            assert!((f64::from(n) / f64::from(d) - 1.0 / centre).abs() < 1e-4);
+            let got = block.radial_distortion().expect("distortion");
+            assert_eq!(got[0], 0.0);
+            for (k, value) in got.iter().enumerate() {
+                let r = k as f64 / 10.0;
+                // The samples are steps of 1/16: linear between them.
+                assert!((value - percent * r * r).abs() < 0.03, "r {r}: {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_or_cut_radial_block_states_nothing() {
+        let good = radial_block(radial_samples(-9.61, 1.0));
+        let states = |bytes: &[u8]| {
+            let block = CameraBlock(bytes);
+            block.stated_zoom().is_some() || block.radial_distortion().is_some()
+        };
+        assert!(states(&good));
+        // Each mark, a sample out of range, and a table that folds the picture over.
+        for (at, value) in [
+            (2244, 0_u16),
+            (2286, 1),
+            (2288, 0),
+            (2248, 100),
+            (2250, 65_535),
+            (2270, 20_000),
+        ] {
+            let mut bytes = good.clone();
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            assert!(!states(&bytes), "{at}: {value}");
+        }
+        for length in (0..good.len()).chain([4097, 8192]) {
+            let mut bytes = good.clone();
+            bytes.resize(length, 0);
+            assert!(!states(&bytes), "length {length}");
+        }
+    }
+
+    #[test]
     fn no_bytes_of_any_kind_panic() {
         for length in [0, 1, 3, 4096, 21_952, 21_984, 58_648] {
             for byte in [0x00, 0x01, 0x80, 0xff] {
@@ -491,6 +602,7 @@ mod tests {
                 let block = CameraBlock(&bytes);
                 let _ = block.lens_tables(&frame(true), Some([f64::NAN; 11]));
                 let _ = block.black(u32::MAX);
+                let _ = (block.stated_zoom(), block.radial_distortion());
                 let _ = block.black(u32::from(byte));
             }
         }

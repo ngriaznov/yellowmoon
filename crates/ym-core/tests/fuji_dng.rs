@@ -19,7 +19,7 @@ use ym_raw::metadata::{RawMetadata, probe_bytes};
 use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::testgen::dng::Opcode;
 use ym_raw::testgen::dng::{DngBuilder, DngCfa, DngColour};
-use ym_raw::testgen::raf::{CameraBlockSpec, RafBuilder};
+use ym_raw::testgen::raf::{CameraBlockSpec, RafBuilder, radial_block, radial_samples};
 
 const W: u32 = 1200;
 const H: u32 = 804;
@@ -556,6 +556,7 @@ fn public_tables(spec: &CameraBlockSpec) -> ym_raw::raf::RafLensTables {
         distortion: Some(table(distortion)),
         chromatic_aberration: Some(ca),
         vignetting: Some(table(vignetting)),
+        zoom: None,
     }
 }
 
@@ -735,4 +736,108 @@ fn a_dng_with_two_samples_per_photosite_is_read_from_the_frame_the_raf_holds() {
     // Another maker's file, and a FinePix one, keep the first sample.
     let other = meta(&two("Leica")).dng.expect("a DNG");
     assert_eq!(other.mosaic_sample(), 0);
+}
+
+/// A converted file with the 4096 byte block and the warp a converter writes: three planes.
+fn radial_dng(block: &[u8]) -> DngBuilder {
+    converted("FUJIFILM", Some(block), false).opcodes(
+        3,
+        vec![
+            Opcode::WarpRectilinear {
+                planes: vec![
+                    [0.9695, 0.0302, 0.0, 0.0, 0.0, 0.0],
+                    [0.97, 0.03, 0.0, 0.0, 0.0, 0.0],
+                    [0.9706, 0.0298, 0.0, 0.0, 0.0, 0.0],
+                ],
+                center: [0.5; 2],
+            },
+            Opcode::FixVignetteRadial {
+                k: [0.3, 0.1, 0.0, 0.0, 0.0],
+                center: [0.5; 2],
+            },
+        ],
+    )
+}
+
+#[test]
+fn the_radial_block_gives_a_dng_its_distortion_and_framing() {
+    let block = radial_block(radial_samples(-6.0, 1.02));
+    let b = radial_dng(&block);
+    let info = meta(&b).dng.expect("a DNG");
+    let read = info.raf_lens.as_ref().expect("tables");
+    // The zoom is the block's, the distortion its table (not the warp's), the CA the warp's.
+    assert!((read.zoom.expect("a zoom") - 1.0 / 1.02).abs() < 1e-4);
+    let distortion = read.distortion.as_ref().expect("distortion");
+    assert!((distortion.eval(1.0) - 0.94).abs() < 1e-4);
+    let [red, blue] = read.chromatic_aberration.as_ref().expect("CA");
+    assert!(red.eval(1.0) < 1.0 && blue.eval(1.0) > 1.0);
+    assert!(read.vignetting.is_none());
+    // The warp is gone, the vignetting opcode stays and is named.
+    assert_eq!(info.opcodes.list(3).len(), 1);
+    assert_eq!(
+        lens_line(&meta(&b)),
+        "Lens corrections: from the file (vignetting, distortion, chromatic aberration)"
+    );
+    // A block that states no distortion and no framing leaves the warp's CA.
+    let flat = radial_dng(&radial_block(radial_samples(0.0, 1.0)));
+    let read = meta(&flat).dng.expect("a DNG").raf_lens.expect("tables");
+    assert!(read.distortion.is_none() && read.zoom.is_none());
+    assert!(read.chromatic_aberration.is_some());
+}
+
+#[test]
+fn a_raf_and_its_dng_are_framed_by_the_stated_zoom() {
+    use ym_core::pipeline::fuji_lens::fuji_lens_stages;
+    let switches = ym_gpu::cpu::lens::LensSwitches::default();
+    // Unscaled, smaller than the whole raw (as the cameras do), and pincushion framed to the corner.
+    for (percent, zoom, within) in [
+        (-6.0, 1.0, true),
+        (-6.0, 0.99, true),
+        (5.0, 1.0 / 1.05, true),
+        (-6.0, 1.3, false),
+    ] {
+        let block = radial_block(radial_samples(percent, 1.0 / zoom));
+        let (data, white) = samples(true);
+        let mut raf = RafBuilder::xtrans(W, H, 14, &data);
+        raf.strip = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        raf.black = vec![BLACK as u32; raf.black.len()];
+        raf.as_shot = gains(white);
+        raf.lens = stated_public_tables(percent);
+        raf.camera_block = Some(block.clone());
+        let of_raf = file_tables(&probe_bytes(&raf.build()).expect("probe")).expect("tables");
+        let of_dng = file_tables(&meta(&radial_dng(&block))).expect("tables");
+        let stated = of_raf.zoom.expect("a zoom");
+        assert!((stated - zoom).abs() < 1e-4);
+        assert_eq!(of_dng.zoom, of_raf.zoom);
+        let [w, h] = [FRAME[2] as usize, FRAME[3] as usize];
+        for lens in [&of_raf, &of_dng] {
+            let stages = fuji_lens_stages(lens, w, h, switches).expect("stages");
+            assert!(stages.geometry.frame_is_valid() || percent > 0.0);
+            if within {
+                assert!(
+                    (stages.zoom - stated).abs() < 2e-3,
+                    "{percent} {zoom}: {}",
+                    stages.zoom
+                );
+            } else {
+                // Past the raw: lowered to the largest that stays inside.
+                assert!(stages.zoom < 1.2, "{}", stages.zoom);
+            }
+        }
+    }
+}
+
+/// The public tables of a RAF whose distortion is `percent r^2`.
+fn stated_public_tables(percent: f64) -> ym_raw::raf::RafLensTables {
+    let half_diagonal = f64::from(FRAME[2]).hypot(f64::from(FRAME[3])) / 2.0;
+    let mut distortion = vec![[half_diagonal as i32, 11]];
+    distortion.extend((0..=10).map(|k| [k, 10]));
+    distortion.extend((0..=10).map(|k| {
+        let r = f64::from(k) / 10.0;
+        [(percent * r * r * 1000.0).round() as i32, 1000]
+    }));
+    ym_raw::raf::RafLensTables {
+        distortion: Some(distortion),
+        ..Default::default()
+    }
 }

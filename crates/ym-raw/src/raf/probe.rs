@@ -28,6 +28,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::RafCompression;
+use super::block::CameraBlock;
 use super::lens::FujiLensCorrection;
 use crate::error::{CUT_SHORT, EMPTY, RafRefusal, RawError};
 use crate::exif::{self, ExifInfo};
@@ -135,6 +136,9 @@ pub struct RafLensTables {
     pub chromatic_aberration: Option<Vec<[i32; 2]>>,
     /// Tag 0xF010.
     pub vignetting: Option<Vec<[i32; 2]>>,
+    /// The framing the camera's block states for its own pictures, as a zoom `[n, d]` of the output
+    /// radius (`docs/39` section 4.3): the 4096 byte block only.
+    pub zoom: Option<[i32; 2]>,
 }
 
 /// Everything the probe learns about a RAF without decoding pixels.
@@ -378,6 +382,9 @@ pub(super) fn probe_full(source: &dyn ByteSource) -> Result<(RafInfo, ExifInfo),
         distortion: private.rationals(0xF00B),
         chromatic_aberration: private.rationals(0xF00F),
         vignetting: private.rationals(0xF010),
+        zoom: tags
+            .get(0xC000)
+            .and_then(|block| CameraBlock(block).stated_zoom()),
     };
 
     let (exif, dynamic_range) = read_exif(source, jpeg)?;

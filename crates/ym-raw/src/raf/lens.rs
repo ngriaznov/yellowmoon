@@ -39,6 +39,8 @@ const MAX_DISTORTION_PERCENT: f64 = 40.0;
 const MAX_CA: f64 = 0.02;
 /// The range of the vignetting values accepted, percent.
 const VIGNETTING_PERCENT: (f64, f64) = (5.0, 200.0);
+/// The stated zooms that are believed (the surveyed ones are 0.95 to 1.0).
+const STATED_ZOOMS: (f64, f64) = (0.6, 1.6);
 /// How far a stored knot radius may be from its nominal value (files round to four digits).
 const KNOT_TOLERANCE: f64 = 2e-3;
 /// A crop at least this share of the readout's width is the sensor's whole image.
@@ -105,6 +107,10 @@ pub struct FujiLensCorrection {
     pub chromatic_aberration: Option<[RadialTable; 2]>,
     /// The share of the centre's light at raw radius `r` (the correction divides by it).
     pub vignetting: Option<RadialTable>,
+    /// The zoom the camera states for the corrected picture; without it the renderer takes the
+    /// largest that stays inside the raw. Only beside a distortion table.
+    #[serde(default)]
+    pub zoom: Option<f64>,
 }
 
 impl FujiLensCorrection {
@@ -147,11 +153,18 @@ impl FujiLensCorrection {
         } else {
             return None;
         };
-        let out = Self {
+        let mut out = Self {
             distortion: distortion.and_then(|s| s.distortion(share)),
             chromatic_aberration: ca.and_then(|s| s.chromatic_tables(share)),
             vignetting: vignetting.and_then(|s| s.vignetting(share)),
+            zoom: None,
         };
+        if out.distortion.is_some() {
+            out.zoom = tables
+                .zoom
+                .and_then(|[n, d]| (d > 0).then(|| f64::from(n) / f64::from(d)))
+                .filter(|z| (STATED_ZOOMS.0..=STATED_ZOOMS.1).contains(z));
+        }
         (out != Self::default()).then_some(out)
     }
 
@@ -415,6 +428,7 @@ mod tests {
             distortion: Some(rationals(&block(&x, &d))),
             chromatic_aberration: Some(rationals(&chroma)),
             vignetting: Some(rationals(&block(&x, &v))),
+            zoom: None,
         }
     }
 
@@ -552,6 +566,7 @@ mod tests {
                     distortion: Some(tag.clone()),
                     chromatic_aberration: Some(tag.clone()),
                     vignetting: Some(tag),
+                    zoom: None,
                 };
                 let _ = FujiLensCorrection::read(&t, WIDTH, CROP);
                 let _ = FujiLensCorrection::read(&t, u32::MAX, CROP);

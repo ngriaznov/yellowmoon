@@ -64,7 +64,32 @@ pub fn lens_tables(knots: usize, crop: (u16, u16)) -> RafLensTables {
         distortion: Some(table(&radii, &[&|r| -5.4 * r * r])),
         chromatic_aberration: Some(chromatic_aberration),
         vignetting: Some(table(&radii, &[&|r| 100.0 - 38.0 * r * r])),
+        zoom: None,
     }
+}
+
+/// The 4096 byte camera block (`docs/39` section 3.2): one radial table of 19 samples, the corrected
+/// radius over the raw radius at raw radius `(i - 1) / 16` times 32768, between its marks.
+#[must_use]
+pub fn radial_block(samples: [u16; 19]) -> Vec<u8> {
+    let mut out = vec![0u8; 4096];
+    let mut put = |at: usize, v: u16| out[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    put(2244, 2048);
+    for (i, v) in samples.iter().enumerate() {
+        put(2248 + 2 * i, *v);
+    }
+    put(2288, 2048);
+    out
+}
+
+/// The samples of [`radial_block`] for a distortion of `percent_at_1 r^2` percent, magnified by
+/// `centre` at the middle.
+#[must_use]
+pub fn radial_samples(percent_at_1: f64, centre: f64) -> [u16; 19] {
+    std::array::from_fn(|i| {
+        let r = (i as f64 - 1.0) / 16.0;
+        (32_768.0 * centre / (1.0 + percent_at_1 / 100.0 * r * r)).round() as u16
+    })
 }
 
 /// The camera's block of parameters (tag 0xC000, `docs/39` section 3.2), in its 21984 byte shape unless
@@ -172,6 +197,7 @@ pub fn invalid_lens_tables() -> RafLensTables {
         distortion: Some(vec![[1, 1], [0, 100], [5, 10]]),
         chromatic_aberration: None,
         vignetting: None,
+        zoom: None,
     }
 }
 
@@ -242,6 +268,8 @@ pub struct RafBuilder {
     pub dynamic_range: u16,
     /// The CFA strip.
     pub strip: Vec<u8>,
+    /// Tag 0xC000, the camera's block of parameters; `None` leaves it out.
+    pub camera_block: Option<Vec<u8>>,
 }
 
 impl RafBuilder {
@@ -293,6 +321,7 @@ impl RafBuilder {
             orientation: 1,
             dynamic_range: 200,
             strip: pack(samples, packing),
+            camera_block: None,
         }
     }
 
@@ -465,6 +494,9 @@ impl RafBuilder {
             tags.push((0x0131, table.clone()));
         }
         tags.push((0x9650, pair(self.exposure.0 as u16, self.exposure.1 as u16)));
+        if let Some(block) = &self.camera_block {
+            tags.push((0xC000, block.clone()));
+        }
         let mut out = (tags.len() as u32).to_be_bytes().to_vec();
         for (tag, payload) in tags {
             out.extend(tag.to_be_bytes());

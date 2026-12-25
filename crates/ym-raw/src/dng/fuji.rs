@@ -3,6 +3,7 @@
 use super::cfa::PlaneColor;
 use super::opcodes::Opcode;
 use super::probe::{DngInfo, DngKind, RawLayout};
+use crate::layout::Rect;
 use crate::raf::block::{CameraBlock, Frame};
 use crate::raf::probe::{TAG_EXPOSURE_OFFSET, Tags, crop_of};
 use crate::raf::{FujiLensCorrection, RafLensTables, is_x_or_gfx};
@@ -71,12 +72,14 @@ pub(crate) fn recorded_exposure_offset(private: &[u8]) -> Option<f64> {
     Some(tags.exposure_offset_ev().unwrap_or(0.0))
 }
 
-/// Takes from the camera's block (tag 0xC000 of the copied tag block) what a RAF takes from the CFA
-/// directory the DNG does not carry: the lens tables and the black level (`docs/39` section 3.2).
+/// Takes for a converter's DNG what its RAF would give and the DNG does not state: the lens tables and the
+/// black level (`docs/39` section 3.2).
 ///
-/// Only for a file that takes the Fujifilm route. With lens tables, the file's own warp and radial
-/// vignetting opcodes are removed: the camera's statement is the one source, also where it states no
-/// correction. A block that is missing or does not pass the checks changes nothing.
+/// Only for a file that takes the Fujifilm route and carries the RAF record. The tables come from the camera's
+/// block (tag 0xC000 of the copied tag block) where it has them; then the file's own warp and radial
+/// vignetting opcodes are removed, also where the camera states no correction. Without them in the block the
+/// distortion and CA of the file's warp are restated as tables, so that the picture is framed as a RAF is, and
+/// the vignetting opcode stays. A block with sampled tables that fail the checks changes nothing of the lens.
 pub(crate) fn apply_camera_block(info: &mut DngInfo) {
     if !takes_fuji_route(info) {
         return;
@@ -84,12 +87,17 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
     let Some(tags) = recorded_tags(&info.private_data) else {
         return;
     };
-    let Some(block) = tags.get(TAG_CAMERA_BLOCK).map(CameraBlock) else {
-        return;
-    };
+    let block = CameraBlock(tags.get(TAG_CAMERA_BLOCK).unwrap_or_default());
     apply_black(info, block);
-    if let Some(lens) = block_lens(info, &tags, block) {
-        info.opcodes.remove_lens_corrections();
+    if block.has_sampled_tables() {
+        if let Some(lens) = block_lens(info, &tags, block) {
+            info.opcodes.remove_lens_corrections();
+            info.raf_lens = Some(lens);
+        }
+    } else if block.stated_zoom().is_some()
+        && let Some(lens) = warp_lens(info, &tags, block)
+    {
+        info.opcodes.remove_lens_warps();
         info.raf_lens = Some(lens);
     }
 }
@@ -115,42 +123,132 @@ fn apply_black(info: &mut DngInfo, block: CameraBlock<'_>) {
     }
 }
 
-/// The lens correction the block states, read by the same rules as a RAF's tables. `None` leaves the
-/// file as it is: no tables, a crop these rules refuse, or a table they do not accept.
-fn block_lens(info: &DngInfo, tags: &Tags, block: CameraBlock<'_>) -> Option<FujiLensCorrection> {
+/// The frame the tables are written over, and the readout's width: the RAF's crop. `None` for a file that
+/// another program has cut or scaled, which is not that image.
+fn table_frame(info: &DngInfo, tags: &Tags) -> Option<(u32, Rect)> {
     let [height, width] = tags.pair(TAG_FULL_SIZE)?;
     let crop = crop_of(tags, width, height).ok()?;
-    // A file that another program has cut or scaled is not the image the tables are written over.
     let near = |a: u32, b: u32| a.abs_diff(b) <= b / 64;
-    if !near(info.default_crop.width, crop.width) || !near(info.default_crop.height, crop.height) {
-        return None;
-    }
-    let frame = Frame {
-        gfx: trimmed(&info.model).starts_with("GFX"),
-        half_diagonal: f64::from(crop.width).hypot(f64::from(crop.height)) / 2.0,
-    };
-    let warp = if block.lacks_distortion() {
-        warp_distortion(info, frame.half_diagonal)?
-    } else {
-        None
-    };
-    let stated: RafLensTables = block.lens_tables(&frame, warp)?;
+    (near(info.default_crop.width, crop.width) && near(info.default_crop.height, crop.height))
+        .then_some((width, crop))
+}
+
+fn half_diagonal(crop: Rect) -> f64 {
+    f64::from(crop.width).hypot(f64::from(crop.height)) / 2.0
+}
+
+/// Reads `stated` as a RAF's tables are read. `None` when a table it states is not accepted.
+fn accept(stated: &RafLensTables, width: u32, crop: Rect) -> Option<FujiLensCorrection> {
     // A camera that states nothing of any kind is a statement too.
-    let read = FujiLensCorrection::read(&stated, width, crop).unwrap_or_default();
+    let read = FujiLensCorrection::read(stated, width, crop).unwrap_or_default();
     let accepted = (stated.distortion.is_none() || read.distortion.is_some())
         && (stated.chromatic_aberration.is_none() || read.chromatic_aberration.is_some())
         && (stated.vignetting.is_none() || read.vignetting.is_some());
     accepted.then_some(read)
 }
 
-/// The distortion of the file's own warp as percent at the radii `0, 0.1, .. 1` of the crop, for a block
-/// without a distortion table: the warp takes a corrected radius `r` to the raw radius `r f(r)`, and the
-/// table states `f(r) / f(0) - 1` at the raw radius (the zoom `f(0)` is chosen again by the renderer).
-///
-/// The outer `None` refuses the block: the file has a warp that cannot be stated this way. The inner one is
-/// a file without a warp.
-#[allow(clippy::option_option)]
-fn warp_distortion(info: &DngInfo, half_diagonal: f64) -> Option<Option<[f64; 11]>> {
+/// The lens correction a block with sampled tables states. `None` leaves the file as it is: a crop these
+/// rules refuse, a warp that would be needed and cannot be restated, or a table they do not accept.
+fn block_lens(info: &DngInfo, tags: &Tags, block: CameraBlock<'_>) -> Option<FujiLensCorrection> {
+    let (width, crop) = table_frame(info, tags)?;
+    let frame = Frame {
+        gfx: trimmed(&info.model).starts_with("GFX"),
+        half_diagonal: half_diagonal(crop),
+    };
+    let warp = if block.lacks_distortion() {
+        match warp_tables(info, frame.half_diagonal) {
+            Restated::Refused => return None,
+            Restated::NoWarp => None,
+            Restated::Tables(t) => Some(t.distortion),
+        }
+    } else {
+        None
+    };
+    accept(&block.lens_tables(&frame, warp)?, width, crop)
+}
+
+/// The correction of a file whose block has no sampled tables: the distortion of the block's radial table
+/// (4096 bytes) or else of the file's warp, and the CA of the warp. `None` leaves the file as it is.
+fn warp_lens(info: &DngInfo, tags: &Tags, block: CameraBlock<'_>) -> Option<FujiLensCorrection> {
+    let (width, crop) = table_frame(info, tags)?;
+    let half = half_diagonal(crop);
+    let warp = match warp_tables(info, half) {
+        Restated::Refused => return None,
+        Restated::NoWarp => None,
+        Restated::Tables(t) => Some(t),
+    };
+    let radial = block.radial_distortion();
+    if warp.is_none() && radial.is_none() {
+        return None;
+    }
+    let zoom = block.stated_zoom();
+    let distortion = radial.or_else(|| warp.as_ref().map(|w| w.distortion));
+    let stated = stated_tables(
+        half,
+        distortion,
+        warp.and_then(|w| w.chromatic_aberration),
+        zoom,
+    );
+    accept(&stated, width, crop)
+}
+
+/// Distortion in percent at `0, 0.1, .. 1` and CA factors minus one at `0.1, .. 1`, in the form of a RAF's
+/// tags. A table that corrects nothing is left out.
+fn stated_tables(
+    half_diagonal: f64,
+    distortion: Option<[f64; 11]>,
+    chromatic_aberration: Option<[[f64; 10]; 2]>,
+    zoom: Option<[i32; 2]>,
+) -> RafLensTables {
+    let first = [half_diagonal as i32, 11];
+    let table = |from: i32, values: &mut dyn Iterator<Item = [i32; 2]>| {
+        let mut out = vec![first];
+        out.extend((from..=10).map(|k| [k, 10]));
+        out.extend(values);
+        out
+    };
+    let distortion = distortion
+        .map(|d| d.map(|p| [(p * 1000.0).round() as i32, 1000]))
+        .filter(|d| d.iter().any(|v| v[0] != 0))
+        .map(|d| table(0, &mut d.into_iter()));
+    let chromatic_aberration = chromatic_aberration
+        .map(|c| c.map(|c| c.map(|v| [(v * 1e6).round() as i32, 1_000_000])))
+        .filter(|c| c.iter().flatten().any(|v| v[0] != 0))
+        .map(|c| table(1, &mut c.into_iter().flatten()));
+    RafLensTables {
+        distortion,
+        chromatic_aberration,
+        vignetting: None,
+        zoom,
+    }
+}
+
+/// A file's warp restated at the radii of the camera's tables.
+struct Warp {
+    /// Percent at the raw radii `0, 0.1, .. 1` of the crop.
+    distortion: [f64; 11],
+    /// Red and blue against green, minus one, at `0.1, .. 1`; `None` for a warp of one plane.
+    chromatic_aberration: Option<[[f64; 10]; 2]>,
+}
+
+/// What [`warp_tables`] finds.
+enum Restated {
+    /// The file has a warp that cannot be stated this way.
+    Refused,
+    /// The file has no warp.
+    NoWarp,
+    Tables(Box<Warp>),
+}
+
+/// The steps in which a warp is checked to rise, up to the radius it is read at.
+const MONOTONE_STEPS: u32 = 200;
+
+/// The file's own warp as tables. The warp takes a corrected radius `r` to the raw radius `r f(r)`, and the
+/// distortion table states `f(r) / f(0) - 1` of the green plane at the raw radius (the zoom `f(0)` is chosen
+/// again by the renderer); CA is each other plane's raw radius against green's. A table reaches past the
+/// radius the polynomial was fitted over where the lens has barrel distortion, so the raw radius must rise
+/// all the way to the radius read.
+fn warp_tables(info: &DngInfo, half_diagonal: f64) -> Restated {
     let warps: Vec<&Opcode> = info
         .opcodes
         .list(3)
@@ -159,41 +257,73 @@ fn warp_distortion(info: &DngInfo, half_diagonal: f64) -> Option<Option<[f64; 11
         .filter(|o| matches!(o, Opcode::WarpRectilinear(_) | Opcode::WarpFisheye(_)))
         .collect();
     let warp = match warps.as_slice() {
-        [] => return Some(None),
+        [] => return Restated::NoWarp,
         [Opcode::WarpRectilinear(warp)] => warp,
-        _ => return None,
+        _ => return Restated::Refused,
     };
-    let plane = match warp.planes.as_slice() {
-        [plane] | [_, plane, _] => plane,
-        _ => return None,
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        return Restated::Refused;
+    };
+    let Some([red, green, blue]) = plane_order(&cfa.plane_colors) else {
+        return Restated::Refused;
+    };
+    let planes = warp.planes.as_slice();
+    let chosen = match planes {
+        [plane] => [plane, plane, plane],
+        _ if planes.len() == 3 => [&planes[red], &planes[green], &planes[blue]],
+        _ => return Restated::Refused,
     };
     let centred = warp.center.iter().all(|c| (c - 0.5).abs() < 0.01);
-    if !centred || warp.reciprocal || plane.tangential != [0.0; 2] {
-        return None;
+    if !centred || warp.reciprocal || chosen.iter().any(|p| p.tangential != [0.0; 2]) {
+        return Restated::Refused;
     }
-    let factor = |r: f64| plane.radial.iter().rev().fold(0.0, |sum, k| sum * r + k);
-    let zoom = factor(0.0);
+    let factors =
+        chosen.map(|plane| move |r: f64| plane.radial.iter().rev().fold(0.0, |sum, k| sum * r + k));
+    let zoom = factors[1](0.0);
     // The warp's radius is 1 at the farthest corner of the active area.
     let area = info.active_area;
     let scale = half_diagonal / (f64::from(area.width).hypot(f64::from(area.height)) / 2.0);
-    let mut percent = [0.0; 11];
-    for (k, value) in percent.iter_mut().enumerate() {
+    let mut distortion = [0.0; 11];
+    let mut ca = [[0.0; 10]; 2];
+    for (k, percent) in distortion.iter_mut().enumerate() {
         let raw = k as f64 / 10.0 * scale;
         let (mut low, mut high) = (0.0, 2.0 * raw);
         for _ in 0..60 {
             let middle = 0.5 * (low + high);
-            if middle * factor(middle) < raw {
+            if middle * factors[1](middle) < raw {
                 low = middle;
             } else {
                 high = middle;
             }
         }
-        *value = (factor(0.5 * (low + high)) / zoom - 1.0) * 100.0;
+        let corrected = 0.5 * (low + high);
+        let rises = factors.iter().all(|f| {
+            let mut before = -1.0;
+            (0..=MONOTONE_STEPS).all(|i| {
+                let r = corrected * f64::from(i) / f64::from(MONOTONE_STEPS);
+                let out = r * f(r);
+                let rises = out > before || (corrected == 0.0 && out >= before);
+                before = out;
+                rises
+            })
+        });
+        let reached = (corrected * factors[1](corrected) - raw).abs() < 1e-6;
+        if !rises || !reached {
+            return Restated::Refused;
+        }
+        *percent = (factors[1](corrected) / zoom - 1.0) * 100.0;
+        if let Some(i) = k.checked_sub(1) {
+            ca[0][i] = factors[0](corrected) / factors[1](corrected) - 1.0;
+            ca[1][i] = factors[2](corrected) / factors[1](corrected) - 1.0;
+        }
     }
-    percent
-        .iter()
-        .all(|p| p.abs() <= 40.0)
-        .then_some(Some(percent))
+    if !distortion.iter().all(|p| p.abs() <= 40.0) {
+        return Restated::Refused;
+    }
+    Restated::Tables(Box::new(Warp {
+        distortion,
+        chromatic_aberration: (planes.len() == 3).then_some(ca),
+    }))
 }
 
 /// The tag block inside the body of a `RAF ` record.

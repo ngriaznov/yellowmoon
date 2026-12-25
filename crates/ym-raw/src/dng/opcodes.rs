@@ -434,6 +434,23 @@ impl OpcodeLists {
         self.not_applied.retain(|n| !lens(n.id));
     }
 
+    /// Removes the lens warps, applied or not, where tables made from them take their place
+    /// (`docs/39` section 3.2). The vignetting opcodes stay.
+    pub(crate) fn remove_lens_warps(&mut self) {
+        let warp = |op: u32| {
+            [
+                id::WARP_RECTILINEAR,
+                id::WARP_FISHEYE,
+                id::WARP_RECTILINEAR_2,
+            ]
+            .contains(&op)
+        };
+        for list in &mut self.lists {
+            list.retain(|e| !warp(e.id));
+        }
+        self.not_applied.retain(|n| !warp(n.id));
+    }
+
     /// True when the file has no opcode at all (applied or not).
     #[must_use]
     pub fn is_empty(&self) -> bool {
