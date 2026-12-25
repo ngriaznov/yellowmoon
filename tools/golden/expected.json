@@ -841,6 +841,66 @@
       "width": 1248,
       "height": 832,
       "pipeline_version": "0.13.1"
+    },
+    "synthetic/raf-layout__bayer-12-bggr": {
+      "pixels_sha256": "f08840e5a976ecacfa02379f0803459e8bf99237c30cedc060688f3a18479d9d",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__bayer-14": {
+      "pixels_sha256": "e16e64db205f1d443a7f13b0b1ba116c8269950d0a9c111c65d12bb8d746a402",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-16": {
+      "pixels_sha256": "741d5e7771e24af78a1300c8559194adcb8a6d1e2452da078a22ed36d9f8b964",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-50s": {
+      "pixels_sha256": "14a00d41cf7e1d30f05cdb6575404ce3e7eb9874572a662c92f6dc9c5b52fead",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-lossy-16": {
+      "pixels_sha256": "d7ed0cd9097475a157df988cc68129b59964efdd4b12c572c6635b7576f8e2f6",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__orientation": {
+      "pixels_sha256": "34fd318efc23096dbff281879838764de53540fbebe16def17aa15d507b07a41",
+      "width": 512,
+      "height": 760,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-lossless": {
+      "pixels_sha256": "96ee865a55d4191950887405eee1d5ad00e3397d4d93b94bc9eb9de1e8179baa",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-lossy": {
+      "pixels_sha256": "472067f5760f57becd800007b8dc513ab5e8a9251333771fca5cd0511f8b54da",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-phase": {
+      "pixels_sha256": "f95e69acdf8ef1b57d1103c838f4a98baa6c4e0b75491959a8d97b0d62ff613e",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-uncompressed": {
+      "pixels_sha256": "b46a85dd71fdf2ff5b0188e66a13f4927c743fbfb9e09cb4da9e99f1e0fbf9e1",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
     }
   },
   "log": [
@@ -1186,6 +1246,13 @@
       "changed": 1,
       "added": 0,
       "max_delta_e_2000": 44.0248709383704
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-08b: the synthetic RAFs",
+      "changed": 0,
+      "added": 10,
+      "max_delta_e_2000": 0.0
     }
   ]
 }
