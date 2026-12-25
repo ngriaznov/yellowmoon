@@ -476,8 +476,30 @@ describe("the RAW tab's camera card", () => {
     expect(camera().getByText("Stand-in")).toBeInTheDocument();
   });
 
+  it.each([
+    ["a Sony stand-in", "Sony A1", "A7R IV", { kind: "default" } as const, true],
+    ["a Fujifilm stand-in", "Fujifilm X-A5", "X-T3", { kind: "default" } as const, true],
+    ["a measured body", "Fujifilm X-T3", "X-T3", { kind: "exact" } as const, false],
+    ["a matrix-route DNG", "Canon EOS 5D Mark III", "Matrices in the file", { kind: "default" } as const, false],
+  ])("takes the STAND-IN tag from the core for %s", async (_name, body, profile, match_kind, stand_in) => {
+    await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body, profile, match_kind, stand_in } } } });
+    await openTab(h!, "RAW");
+    expect(camera().queryByText("Stand-in") !== null).toBe(stand_in);
+  });
+
+  it.each([
+    ["a matrix-route DNG with no match", "Canon EOS 5D Mark III", "Matrices in the file", { kind: "default" } as const, true, "Canon EOS 5D Mark III · matrices in the file"],
+    ["a matrix-route DNG of a measured body", "Sony A7R IV", "Matrices in the file", { kind: "exact" } as const, true, "A7R IV · matrices in the file"],
+    ["a measured body", "Sony A7R IV", "A7R IV", { kind: "exact" } as const, false, "A7R IV · measured profile"],
+    ["a borrowed profile", "Sony A1", "A7R IV", { kind: "default" } as const, false, "A1 · A7R IV profile"],
+  ])("names the Look tab's camera line for %s", async (_name, body, profile, match_kind, matrix_route, line) => {
+    await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body, profile, match_kind, matrix_route } } } });
+    await openTab(h!, "Look");
+    expect(screen.getByRole("button", { name: `Camera ${line}, Auto. Open RAW` })).toBeInTheDocument();
+  });
+
   it("has no STAND-IN tag for a body with its own measured profile", async () => {
-    await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body: "Sony A7R IV", model: "ILCE-7RM4", profile: "A7R IV", match_kind: { kind: "exact" } } } } });
+    await setup({ ...MOCKUP, photoOverrides: { DSC04204: { camera: { body: "Sony A7R IV", model: "ILCE-7RM4", profile: "A7R IV", match_kind: { kind: "exact" }, stand_in: false } } } });
     await openTab(h!, "RAW");
     expect(camera().queryByText("Stand-in")).toBeNull();
     expect(camera().getByText("The A7R IV has its own measured profile.")).toBeInTheDocument();

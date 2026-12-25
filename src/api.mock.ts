@@ -3697,6 +3697,8 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         profile_id: "sony-ilce-7rm4",
         profile_version: "1.0.0",
         match_kind: { kind: "default" },
+        stand_in: true,
+        matrix_route: false,
       },
       iso: 400,
       shutter_s: 1 / 125,

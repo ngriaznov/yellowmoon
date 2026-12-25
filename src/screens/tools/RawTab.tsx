@@ -52,7 +52,7 @@ export const RawTab = memo(function RawTab({ store, photo, rs }: TabProps) {
       <Card title="Camera">
         <Rows>
           <InfoRow label="Detected" value={detectedLabel(camera)} />
-          <InfoRow label="Profile" value={camera.profile} tag={camera.match_kind.kind === "exact" ? undefined : "stand-in"} />
+          <InfoRow label="Profile" value={camera.profile} tag={camera.stand_in ? "stand-in" : undefined} />
           {photo.reduced ? <InfoRow label="Saved as" value="Lossless M or S" tag="reduced" /> : null}
         </Rows>
         <RowNote>{cameraNote(camera)}</RowNote>

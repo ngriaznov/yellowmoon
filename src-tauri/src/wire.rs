@@ -234,6 +234,10 @@ pub struct CameraInfo {
     pub profile_version: String,
     /// How the profile was chosen.
     pub match_kind: MatchKind,
+    /// Show the stand-in tag next to the profile.
+    pub stand_in: bool,
+    /// A DNG whose colours come from the matrices in the file.
+    pub matrix_route: bool,
     /// The sentence under the card where the app's own would not be true (Fujifilm, a matrix-route DNG).
     #[serde(default)]
     pub note: Option<String>,
