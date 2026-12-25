@@ -20,14 +20,14 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 HERE = Path(__file__).resolve().parent
-TIER_TEXT = {"synthetic": "ours (generated)", "synthetic-eval": "ours (generated, CIE data: local only)", "dng-layout": "ours (generated DNG)", "dng-public": "public CC0 DNG (RawDB)", "dng-open": "open-licence DNG (CC0, CC BY, CC BY-SA)", "dng-converted": "converter DNG of a CC0 raw (made in CI)"}
+TIER_TEXT = {"synthetic": "ours (generated)", "synthetic-eval": "ours (generated, CIE data: local only)", "dng-layout": "ours (generated DNG)", "dng-public": "public CC0 DNG (RawDB)", "dng-open": "open-licence DNG (CC0, CC BY, CC BY-SA)", "dng-converted": "converter DNG of a CC0 raw (made in CI)", "raf-layout": "ours (generated RAF)", "raf-public": "public CC0 RAF (raw.pixls.us)"}
 
 
 def select(manifest: Dict[str, Any], set_name: str) -> List[Dict[str, Any]]:
     """The entries of one set (``all`` = every entry), in manifest order. An entry with settings (the Colour Uniform entries of
     docs/32, CU-06) renders a file another entry renders: it is not another file, so the table leaves it out. The synthetic DNG
-    mosaics (tiers ``dng-layout``, ``dng-public``, ``dng-open`` and ``dng-converted``, DN-09, DN-13a and DN-15) are not Sony bodies with an ISO and a bit depth; the table is of the ARW files."""
-    return [e for e in manifest["entries"] if (set_name == "all" or e["set"] == set_name) and not e.get("settings") and e["tier"] not in ("dng-layout", "dng-public", "dng-open", "dng-converted")]
+    mosaics (tiers ``dng-layout``, ``dng-public``, ``dng-open`` and ``dng-converted``, DN-09, DN-13a and DN-15) and the RAFs (``raf-layout``, ``raf-public``, RF-08b) are not Sony bodies with an ISO and a bit depth; the table is of the ARW files."""
+    return [e for e in manifest["entries"] if (set_name == "all" or e["set"] == set_name) and not e.get("settings") and e["tier"] not in ("dng-layout", "dng-public", "dng-open", "dng-converted", "raf-layout", "raf-public")]
 
 
 def per_file(entries: List[Dict[str, Any]]) -> str:

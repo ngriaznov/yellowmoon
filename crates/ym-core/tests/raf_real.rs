@@ -115,7 +115,10 @@ fn real_files_render_in_every_view() {
             f
         };
         let fit = render(&src, &state);
-        let before = render(&src.for_before_view(), &state);
+        // The renderer makes the Before view's own source when the state asks for that view.
+        state.before = true;
+        let before = render(&src, &state);
+        state.before = false;
         let full = src.raw.meta.raf.as_ref().map(|r| r.crop).expect("a RAF");
         let image = if fit.width >= fit.height {
             (full.width as usize, full.height as usize)

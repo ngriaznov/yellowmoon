@@ -9,7 +9,9 @@ use ym_raw::metadata::{self, probe_bytes};
 use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::raf::{self, RafCompression, RafMosaic, compressed, uncompressed::Packing};
 use ym_raw::testgen::RafCodecEncoder;
-use ym_raw::testgen::raf::{LAYOUT_BGGR, RafBuilder, XTRANS_STORED, pack};
+use ym_raw::testgen::raf::{
+    LAYOUT_BGGR, RafBuilder, XTRANS_STORED, invalid_lens_tables, lens_tables, pack,
+};
 
 const W: u32 = 48;
 const H: u32 = 24;
@@ -46,7 +48,7 @@ fn an_xtrans_file_probes_and_decodes() {
     assert_eq!(info.exposure_offset_ev, Some(-0.72));
     assert_eq!(info.dynamic_range, Some(200));
     assert_eq!(info.aspect, Some([2, 3]));
-    assert_eq!(info.lens.distortion.as_deref().map(<[_]>::len), Some(3));
+    assert_eq!(info.lens.distortion.as_deref().map(<[_]>::len), Some(19));
     assert_eq!(
         info.crop,
         Rect {
@@ -392,6 +394,27 @@ const REFUSED_MODELS: [&str; 30] = [
     "FinePix SL1000",
     "",
 ];
+
+#[test]
+fn the_builders_lens_tables_are_applied_and_the_invalid_ones_are_not() {
+    let base = RafBuilder::xtrans(768, 516, 14, &vec![0; 768 * 516]);
+    for knots in [8, 9, 11] {
+        let mut builder = base.clone();
+        builder.lens = lens_tables(knots, builder.crop_size);
+        let info = raf::probe_bytes(&builder.build()).expect("probe");
+        let lens = info.lens_correction().expect("tables");
+        assert!(
+            lens.distortion.is_some()
+                && lens.chromatic_aberration.is_some()
+                && lens.vignetting.is_some(),
+            "{knots} knots: {lens:?}"
+        );
+    }
+    let mut builder = base;
+    builder.lens = invalid_lens_tables();
+    let info = raf::probe_bytes(&builder.build()).expect("probe");
+    assert!(info.lens_correction().is_none());
+}
 
 #[test]
 fn a_finepix_name_of_an_x_body_is_read() {

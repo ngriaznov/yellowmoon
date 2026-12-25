@@ -242,6 +242,48 @@
       "height": 1080,
       "pipeline_version": "0.20.0"
     },
+    "raf-public/gfx-50s": {
+      "pixels_sha256": "48c4a28a217f1e40448d545296c8ce8eebf0f68fef0af3c2226c4ddc26a0665f",
+      "width": 8256,
+      "height": 6192,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/gfx100-ii": {
+      "pixels_sha256": "23e82d9843ac9b0e2fcc31b05f34d7ad286923653ad0bc5447cae8e094d3e98a",
+      "width": 11648,
+      "height": 8736,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/x-s10": {
+      "pixels_sha256": "572479e57dd8310820b72d38914ed0ed568bb61c4f3dc37756316d063e3eb1e6",
+      "width": 5932,
+      "height": 3954,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/x-t10": {
+      "pixels_sha256": "ca37642be24d997aa5adfd954611f6a1c28c7fae9dfac07a589c5239855fa92f",
+      "width": 4866,
+      "height": 3244,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/x-t200": {
+      "pixels_sha256": "fbc63ea92522ddcc4f802bde632ef6978c6b2ba57681ca1963b03cb01d0f64e7",
+      "width": 5932,
+      "height": 3954,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/x-t3": {
+      "pixels_sha256": "f0b2334e69f4c8f19d2d1f4dd0688dda5167beccac9c3013734694fc8116a4ff",
+      "width": 6240,
+      "height": 4160,
+      "pipeline_version": "0.22.0"
+    },
+    "raf-public/x10": {
+      "pixels_sha256": "4cd0b3e1176941dd4bcd7dc9858007fb4d3e0fec4ef580f4c83fd09bfa6e55c5",
+      "width": 2816,
+      "height": 2116,
+      "pipeline_version": "0.22.0"
+    },
     "synthetic/chart__D5500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "1208427291e7d8c19bffa3ec88f84642dad7a8d78ad56417e3da55ff1cba5abe",
       "width": 1248,
@@ -841,6 +883,66 @@
       "width": 1248,
       "height": 832,
       "pipeline_version": "0.13.1"
+    },
+    "synthetic/raf-layout__bayer-12-bggr": {
+      "pixels_sha256": "f08840e5a976ecacfa02379f0803459e8bf99237c30cedc060688f3a18479d9d",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__bayer-14": {
+      "pixels_sha256": "e16e64db205f1d443a7f13b0b1ba116c8269950d0a9c111c65d12bb8d746a402",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-16": {
+      "pixels_sha256": "741d5e7771e24af78a1300c8559194adcb8a6d1e2452da078a22ed36d9f8b964",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-50s": {
+      "pixels_sha256": "14a00d41cf7e1d30f05cdb6575404ce3e7eb9874572a662c92f6dc9c5b52fead",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__gfx-lossy-16": {
+      "pixels_sha256": "d7ed0cd9097475a157df988cc68129b59964efdd4b12c572c6635b7576f8e2f6",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__orientation": {
+      "pixels_sha256": "34fd318efc23096dbff281879838764de53540fbebe16def17aa15d507b07a41",
+      "width": 512,
+      "height": 760,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-lossless": {
+      "pixels_sha256": "96ee865a55d4191950887405eee1d5ad00e3397d4d93b94bc9eb9de1e8179baa",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-lossy": {
+      "pixels_sha256": "472067f5760f57becd800007b8dc513ab5e8a9251333771fca5cd0511f8b54da",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-phase": {
+      "pixels_sha256": "f95e69acdf8ef1b57d1103c838f4a98baa6c4e0b75491959a8d97b0d62ff613e",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
+    },
+    "synthetic/raf-layout__xtrans-uncompressed": {
+      "pixels_sha256": "b46a85dd71fdf2ff5b0188e66a13f4927c743fbfb9e09cb4da9e99f1e0fbf9e1",
+      "width": 760,
+      "height": 512,
+      "pipeline_version": "0.22.0"
     }
   },
   "log": [
@@ -1186,6 +1288,20 @@
       "changed": 1,
       "added": 0,
       "max_delta_e_2000": 44.0248709383704
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-08b: the synthetic RAFs",
+      "changed": 0,
+      "added": 10,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-08b: the public RAFs",
+      "changed": 0,
+      "added": 7,
+      "max_delta_e_2000": 0.0
     }
   ]
 }

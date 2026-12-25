@@ -1,0 +1,20 @@
+# The public CC0 RAF files of docs/39 section 7 for a Linux job (oracle, golden, golden-gpu), one cache for all of them.
+# tools/fetch/raf-samples.sh downloads what the cache lacks and verifies every file (SHA-256); a missing or changed file fails.
+# The caller runs actions/checkout first.
+name: RAF test files
+description: Fetch and verify the public RAF files into testdata/raf
+inputs:
+  set:
+    description: "ci (7 files, 264 MB) or all (with the nightly files)"
+    default: "ci"
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: testdata/raf
+        key: raf-${{ inputs.set }}-${{ hashFiles('tools/fetch/raf-samples.json') }}
+        restore-keys: raf-
+    - name: Fetch the RAF files and verify them (SHA-256)
+      shell: bash
+      run: tools/fetch/raf-samples.sh --set "${{ inputs.set }}"

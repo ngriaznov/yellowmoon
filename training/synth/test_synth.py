@@ -794,6 +794,19 @@ class Recipes(unittest.TestCase):
         self.assertEqual(by_set["default"] | by_set["full"] | by_set["eval"], {f for r in rc.recipes(True) for f in r.arw_names()})
         self.assertTrue(all((e["tier"] == "synthetic-eval") == (e["set"] == "eval") for e in entries))
 
+    def test_the_raf_entries_name_the_files_of_golden_synth_and_of_the_fetch_table(self):
+        import json
+        import re
+
+        layout = rc.raf_layout_entries()
+        public = rc.raf_public_entries()
+        source = (paths.REPO_ROOT / "tools" / "golden" / "src" / "raf_layouts.rs").read_text()
+        written = set(re.findall(r'^\s+name: "([a-z0-9-]+)",$', source, flags=re.M))
+        self.assertEqual(written, {e["file"].rsplit("/", 1)[1].removesuffix("__synthetic-scene.raf") for e in layout})
+        table = json.loads((paths.REPO_ROOT / "tools" / "fetch" / "raf-samples.json").read_text())
+        ci = {f"raf/{f['name']}" for f in table["files"] if f["set"] == "ci"}
+        self.assertEqual({e["file"] for e in public}, ci)
+
     def test_the_dng_entries_stay_out_of_the_default_set_and_name_the_files_golden_synth_writes(self):
         import re
 

@@ -595,6 +595,76 @@ def dng_public_entries() -> list[dict]:
     ]
 
 
+# The golden entries of the synthetic RAFs (docs/39 section 7; RF-08b), written by `golden synth` (tools/golden/src/raf_layouts.rs) with
+# no scene and no sidecar. Each row is (key, what the cfa field says, the route).
+RAF_LAYOUTS = (
+    ("xtrans-uncompressed", "X-Trans, X-T3", "fujifilm-exact"),
+    ("xtrans-lossless", "X-Trans, X-T4, lossless", "fujifilm-exact"),
+    ("xtrans-lossy", "X-Trans, X-T30, lossy, no exposure offset, refused lens tables", "fujifilm-family"),
+    ("xtrans-phase", "X-Trans at another phase, X-T10", "fujifilm-stand-in"),
+    ("bayer-14", "Bayer RGGB, X-A5, 14 bit, 11-knot lens tables", "fujifilm-stand-in"),
+    ("bayer-12-bggr", "Bayer BGGR, X10, 12 bit", "fujifilm-stand-in"),
+    ("gfx-16", "Bayer RGGB, GFX 100, 16 bit, lossless", "fujifilm-exact"),
+    ("gfx-50s", "Bayer RGGB, GFX 50S, 8-knot lens tables", "fujifilm-stand-in"),
+    ("gfx-lossy-16", "Bayer RGGB, GFX100 II, 16 bit, lossy", "fujifilm-stand-in"),
+    ("orientation", "X-Trans, X-T3, lossless, EXIF orientation 6", "fujifilm-exact"),
+)
+
+# The files of the set "ci" of tools/fetch/raf-samples.json, CC0 per file, in testdata/raf/. Each row is (key, file name, camera, what it covers).
+RAF_PUBLIC = (
+    ("x10", "X10_uncompressed_12.RAF", "X10", "Bayer BGGR, 12 bit"),
+    ("x-t10", "X-T10_uncompressed_14.RAF", "X-T10", "X-Trans at another phase, uncompressed"),
+    ("x-t200", "X-T200_uncompressed_14.RAF", "X-T200", "Bayer RGGB, uncompressed"),
+    ("x-t3", "X-T3_lossless_14.RAF", "X-T3", "X-Trans, lossless"),
+    ("x-s10", "X-S10_lossy_14.RAF", "X-S10", "X-Trans, lossy"),
+    ("gfx-50s", "GFX_50S_lossless_14.RAF", "GFX 50S", "Bayer RGGB, lossless"),
+    ("gfx100-ii", "GFX100_II_lossy_16.RAF", "GFX100 II", "Bayer RGGB, 16 bit, lossy"),
+)
+
+
+def raf_layout_entries() -> list[dict]:
+    """One entry per row of ``RAF_LAYOUTS``: a synthetic RAF under the default Auto settings (tier and set ``raf-layout``)."""
+    return [
+        {
+            "id": f"synthetic/raf-layout__{key}",
+            "tier": "raf-layout",
+            "set": "raf-layout",
+            "group": "raf-layout",
+            "file": f"synthetic/raf/{key}__synthetic-scene.raf",
+            "scene": "raf-layout",
+            "light": "scene",
+            "body": "RAF",
+            "cfa": name,
+            "variant": variant,
+            "settings": {},
+            "expected_hash": "",
+            "reference": "",
+        }
+        for key, name, variant in RAF_LAYOUTS
+    ]
+
+
+def raf_public_entries() -> list[dict]:
+    """One entry per row of ``RAF_PUBLIC``: a public RAF under the default Auto settings (tier and set ``raf-public``)."""
+    return [
+        {
+            "id": f"raf-public/{key}",
+            "tier": "raf-public",
+            "set": "raf-public",
+            "group": "raf-public",
+            "file": f"raf/{name}",
+            "light": "scene",
+            "body": body,
+            "cfa": covers,
+            "variant": "raf",
+            "settings": {},
+            "expected_hash": "",
+            "reference": "",
+        }
+        for key, name, body, covers in RAF_PUBLIC
+    ]
+
+
 def removal_entries(entries: list[dict]) -> list[dict]:
     """The golden entries with an Object Removal node on, a Heal one and a Fill one. No sidecar (a node moves the picture
     from the scene's truth on purpose). ``env`` names the analytic double of the Fill."""

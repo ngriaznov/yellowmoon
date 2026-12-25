@@ -234,7 +234,7 @@ pub struct CameraInfo {
     pub profile_version: String,
     /// How the profile was chosen.
     pub match_kind: MatchKind,
-    /// The sentence under the card for a camera whose words are not Sony's (Fujifilm).
+    /// The sentence under the card where the app's own would not be true (Fujifilm, a matrix-route DNG).
     #[serde(default)]
     pub note: Option<String>,
     /// The lens corrections line of such a camera.

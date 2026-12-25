@@ -1103,7 +1103,7 @@ export type CameraInfo = {
 	profile_version: string,
 	/**  How the profile was chosen. */
 	match_kind: MatchKind,
-	/**  The sentence under the card for a camera whose words are not Sony's (Fujifilm). */
+	/**  The sentence under the card where the app's own would not be true (Fujifilm, a matrix-route DNG). */
 	note?: string | null,
 	/**  The lens corrections line of such a camera. */
 	lens_line?: string | null,

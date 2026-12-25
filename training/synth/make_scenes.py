@@ -445,6 +445,8 @@ MANIFEST_HEADER = {
         "dng-layout": "synthetic DNGs of every route and layout (X-Trans, CYGM, Bayer on the Sony and the matrix route, our own export, Quad Bayer binned and full, monochrome, LinearRaw, staggered layouts, opcodes), written by `golden synth`; ours, CI-safe (`golden check --set dng-layout`)",
         "dng-public": "public DNGs of real cameras (CC0 per file) from testdata/dng; local and nightly only: an entry whose file is not on disk is skipped (`golden check --set dng-public`)",
         "dng-open": "openly licensed real DNGs (CC0, CC BY, CC BY-SA with attribution; tools/fetch/dng-open.json) from testdata/dng-open; CI and local, an entry whose file is not on disk is skipped (`golden check --set dng-open`); never shipped",
+        "raf-layout": "synthetic RAFs of every route and layout (X-Trans uncompressed, lossless, lossy and at another phase, Bayer 12, 14 and 16 bit, exact, family and stand-in bodies, the lens tables, an orientation), written by `golden synth`; ours, CI-safe (`golden check --set raf-layout`)",
+        "raf-public": "public RAFs of real cameras (CC0 per file, the set ci of tools/fetch/raf-samples.json) from testdata/raf; an entry whose file is not on disk is skipped (`golden check --set raf-public`)",
         "dng-converted": "Adobe DNG Converter output of CC0 RawDB raws (`default` is -c, `linear` is -l; tools/dng-convert/ci-files.sh) from testdata/dng-converted, made in CI and kept in an Actions cache, never published (`golden check --set dng-converted`); an entry whose file is not on disk is skipped",
     },
     "sets": {
@@ -455,6 +457,8 @@ MANIFEST_HEADER = {
         "dng-public": "fetched by tools/fetch/dng-samples.sh (tier dng-public, testdata/dng)",
         "dng-open": "fetched by tools/fetch/dng-open.sh (tier dng-open, testdata/dng-open)",
         "dng-converted": "made by tools/dng-convert/ci-files.sh (tier dng-converted, testdata/dng-converted)",
+        "raf-layout": "written by every `golden synth` run (tier raf-layout, testdata/synthetic/raf)",
+        "raf-public": "fetched by tools/fetch/raf-samples.sh (tier raf-public, testdata/raf)",
     },
     "paths_relative_to": "testdata/",
 }
@@ -465,12 +469,12 @@ def write_manifest(path: Path, check: bool = False) -> bool:
     existing: dict = {}
     if path.exists():
         existing = json.loads(path.read_text())
-    others = [e for e in existing.get("entries", []) if not str(e.get("tier", "")).startswith(("synthetic", "dng-layout", "dng-public"))]
+    others = [e for e in existing.get("entries", []) if not str(e.get("tier", "")).startswith(("synthetic", "dng-layout", "dng-public", "raf-layout", "raf-public"))]
     doc = {**MANIFEST_HEADER}
     for key, value in existing.items():
         if key not in doc and key != "entries":
             doc[key] = value
-    doc["entries"] = rc.manifest(full=True)["entries"] + rc.dng_layout_entries() + rc.dng_public_entries() + others
+    doc["entries"] = rc.manifest(full=True)["entries"] + rc.dng_layout_entries() + rc.dng_public_entries() + rc.raf_layout_entries() + rc.raf_public_entries() + others
     text = json.dumps(doc, indent=2) + "\n"
     if check:
         return path.exists() and path.read_text() == text

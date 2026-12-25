@@ -17,8 +17,8 @@ Layout (schema: ``crates/ym-profiles/schema/registry.schema.json``):
 ``default_profile``  the stand-in for every other Sony file (A7R IV).
 ``profiles``         profile id -> path relative to ``data/cameras/``.
 ``named_bodies``     the Fujifilm bodies, found by make and model string instead of an ID:
-                     ``{make, model, body, profile, match, via, notes}`` (and ``open`` where it is not
-                     decided that the file can be read). Their white scale comes from the photo itself.
+                     ``{make, model, body, profile, match, via, notes}``. Their white scale comes from the
+                     photo itself.
 ``maker_defaults``   make and model prefix -> the stand-in for a model not in ``named_bodies``;
                      the longest prefix wins.
 
@@ -39,8 +39,8 @@ from training.sensor_map import registry_data as rd
 
 #: 1.1.0 added the sensor geometry, 1.2.0 the white scale, 1.3.0 the stand-in bodies that carry a scale fitted on their
 #: own files (15 more ``default`` bodies) and the pinned ``files`` / ``file_spread_percent`` of a ``presets`` source;
-#: 1.4.0 added ``make`` to every body, ``maker_defaults`` and the Fujifilm ``named_bodies`` (``docs/39`` section 3).
-REGISTRY_VERSION = "1.4.0"
+#: 1.4.0 added ``make`` to every body, ``maker_defaults`` and the Fujifilm ``named_bodies`` (``docs/39`` section 3); 1.5.0 added the first X100 to them.
+REGISTRY_VERSION = "1.5.0"
 WHITE_SCALE_JSON = Path(__file__).resolve().parents[1] / "white_scale" / "white_scale.json"
 
 
@@ -101,7 +101,6 @@ def _named_body(b: fd.NamedBody) -> dict:
         "match": b.match,
         "via": prof.body if b.match == "sensor_family" else None,
         "notes": notes,
-        **({"open": b.open} if b.open else {}),
     }
 
 

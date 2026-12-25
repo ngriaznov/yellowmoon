@@ -22,6 +22,61 @@ pub const LAYOUT_RGGB: [u8; 4] = [10, 11, 9, 8];
 /// BGGR at raw (0, 0).
 pub const LAYOUT_BGGR: [u8; 4] = [8, 9, 11, 10];
 
+/// Lens tables as real files have them, for an image of `crop` pixels `(height, width)`: barrel
+/// distortion up to 6 % at the corner, lateral CA of a few ten-thousandths and vignetting down to
+/// 58 % of the light. `knots` picks the layout of `docs/39` section 4.1: 11 (bodies up to
+/// X-Trans III), 9 (X-Trans IV and 5) or 8 (GFX 50S and 50R).
+///
+/// # Panics
+///
+/// When `knots` is not 8, 9 or 11.
+#[must_use]
+pub fn lens_tables(knots: usize, crop: (u16, u16)) -> RafLensTables {
+    assert!(matches!(knots, 8 | 9 | 11), "no layout with {knots} knots");
+    const SCALE: i32 = 1_000_000;
+    let rational = |v: f64| [(v * f64::from(SCALE)).round() as i32, SCALE];
+    let half_diagonal = f64::from(crop.0).hypot(f64::from(crop.1)) / 2.0;
+    let first = half_diagonal / knots as f64;
+    let radii: Vec<f64> = (0..knots)
+        .map(|i| match knots {
+            11 => i as f64 / 10.0,
+            _ => ((i + 1) as f64 / 8.0).sqrt(),
+        })
+        .collect();
+    // With 11 knots the colour table leaves the knot at the centre out.
+    let ca_radii = &radii[usize::from(knots == 11)..];
+    let table = |radii: &[f64], values: &[&dyn Fn(f64) -> f64]| -> Vec<[i32; 2]> {
+        let blocks = values.iter().flat_map(|f| radii.iter().map(|&r| f(r)));
+        std::iter::once(first)
+            .chain(radii.iter().copied())
+            .chain(blocks)
+            .map(rational)
+            .collect()
+    };
+    let mut chromatic_aberration = table(
+        ca_radii,
+        &[&|r| 2.0e-4 + 3.0e-4 * r * r, &|r| -1.0e-4 - 4.0e-4 * r * r],
+    );
+    if ca_radii.len() == 9 {
+        chromatic_aberration.push(rational(first));
+    }
+    RafLensTables {
+        distortion: Some(table(&radii, &[&|r| -5.4 * r * r])),
+        chromatic_aberration: Some(chromatic_aberration),
+        vignetting: Some(table(&radii, &[&|r| 100.0 - 38.0 * r * r])),
+    }
+}
+
+/// Lens tables that no reader may apply: a distortion table with too few numbers, and no other.
+#[must_use]
+pub fn invalid_lens_tables() -> RafLensTables {
+    RafLensTables {
+        distortion: Some(vec![[1, 1], [0, 100], [5, 10]]),
+        chromatic_aberration: None,
+        vignetting: None,
+    }
+}
+
 /// Packs samples into a strip.
 pub fn pack(samples: &[u16], packing: Packing) -> Vec<u8> {
     match packing {
@@ -92,19 +147,21 @@ pub struct RafBuilder {
 }
 
 impl RafBuilder {
-    /// An uncompressed X-Trans file of `samples`.
+    /// An uncompressed X-Trans file of `samples`, with the lens tables of 9 knots.
     pub fn xtrans(width: u32, height: u32, bits: u32, samples: &[u16]) -> Self {
         let mut b = Self::bayer(width, height, bits, samples);
         b.model = "X-T3".to_owned();
         b.layout = LAYOUT_XTRANS;
         b.xtrans = Some(XTRANS_STORED.to_vec());
         b.black = vec![1022; 36];
+        b.lens = lens_tables(9, b.crop_size);
         b
     }
 
     /// An uncompressed RGGB file of `samples`. A 12 or 14-bit file is packed when its width and
-    /// height allow it, else stored in words. The crop leaves a border of 4 columns and 2 rows on
-    /// each side, so the readout is at least 9 by 5 (also for [`Self::xtrans`]).
+    /// height allow it, else stored in words. It has the lens tables of 11 knots. The crop leaves a
+    /// border of 4 columns and 2 rows on each side, so the readout is at least 9 by 5 (also for
+    /// [`Self::xtrans`]).
     ///
     /// # Panics
     ///
@@ -132,11 +189,7 @@ impl RafBuilder {
             black: vec![256; 4],
             as_shot: [302, 600, 450],
             whites: vec![302, 390, 810, 17, 302, 658, 473, 21],
-            lens: RafLensTables {
-                distortion: Some(vec![[1, 1], [0, 100], [5, 10]]),
-                chromatic_aberration: None,
-                vignetting: None,
-            },
+            lens: lens_tables(11, ((height - 4) as u16, (width - 8) as u16)),
             aspect: (2, 3),
             exposure: (-72, 100),
             orientation: 1,

@@ -85,6 +85,7 @@ fn model_strings_as_cameras_write_them() {
     check("FUJIFILM", "FinePix X10", "fujifilm-x-t3", true);
     let x100 = check("FUJIFILM", "FinePix X100", "fujifilm-x-t3", true);
     assert_eq!(x100.how, MatchKind::Default);
+    assert_eq!(x100.body, "Fujifilm X100");
     // Unknown models, by their names.
     assert_eq!(
         check("FUJIFILM", "GFX 200", "fujifilm-gfx-100", true).body,

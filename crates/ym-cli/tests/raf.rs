@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use common::{Sandbox, json_lines, lines, text};
 use serde_json::Value;
-use ym_raw::testgen::raf::RafBuilder;
+use ym_raw::testgen::raf::{RafBuilder, invalid_lens_tables};
 
 const W: u32 = 768;
 const H: u32 = 516;
@@ -15,6 +15,9 @@ const H: u32 = 516;
 const CAMERA_SENTENCE: &str =
     "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras.";
 const MOSAIC_SENTENCE: &str = "Yellowmoon can't read this compressed Fujifilm file. It reads this camera's uncompressed files.";
+
+const LENS_LINE: &str =
+    "Lens corrections: from the file (vignetting, distortion, chromatic aberration)";
 
 #[derive(Clone, Copy, Debug)]
 enum Mode {
@@ -124,9 +127,11 @@ fn info_says_the_compression_the_mosaic_and_the_route() {
             assert_eq!(v["raf"]["exposure_offset_ev"], -0.72);
             assert_eq!(row(&out, "Dynamic range"), Some("200 %"));
             assert_eq!(row(&out, "Exposure offset"), Some("-0.72 EV"));
-            // The builder's table has too few knots, so it is dropped (`docs/39` section 4.1).
-            assert_eq!(v["camera"]["lens_corrections"], "Lens data: none");
-            assert_eq!(row(&out, "Lens data"), Some("none"));
+            assert_eq!(v["camera"]["lens_corrections"], LENS_LINE);
+            assert_eq!(
+                row(&out, "Lens corrections"),
+                LENS_LINE.strip_prefix("Lens corrections: ")
+            );
             // A borrowed profile says whose colour data it is, in both forms.
             let note = v["camera"]["note"].as_str();
             assert_eq!(note.is_some(), !xtrans, "{note:?}");
@@ -140,6 +145,17 @@ fn info_says_the_compression_the_mosaic_and_the_route() {
             }
         }
     }
+}
+
+#[test]
+fn info_says_none_for_lens_tables_that_are_refused() {
+    let sb = Sandbox::new();
+    let mut raf = builder(true, Mode::Uncompressed);
+    // Too few knots, so the table is dropped (`docs/39` section 4.1).
+    raf.lens = invalid_lens_tables();
+    let (out, v) = info(&sb, &write(&sb, "DSCF0001.RAF", &raf));
+    assert_eq!(v["camera"]["lens_corrections"], "Lens data: none");
+    assert_eq!(row(&out, "Lens data"), Some("none"));
 }
 
 /// Rounds every non-integer number to four significant digits, as the ARW snapshot does.
