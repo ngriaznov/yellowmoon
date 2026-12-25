@@ -3,7 +3,7 @@
 # (tools/fetch/raf-samples.json).
 #
 #   tools/fetch/raf-samples.sh              download (or verify) the set for every change (7 files, 264 MB)
-#   tools/fetch/raf-samples.sh --set all    also the nightly set (--set nightly: only that one; 24 files, 1.4 GB)
+#   tools/fetch/raf-samples.sh --set all    also the nightly set (--set nightly: only that one; 25 files, 1.4 GB)
 #   tools/fetch/raf-samples.sh --list       verify what is already in testdata/raf against the table; no network
 #   tools/fetch/raf-samples.sh --id ID      one file (repeatable); --max-mb N skips the big ones
 #   tools/fetch/raf-samples.sh --force      also replace a file whose content differs from the pinned one

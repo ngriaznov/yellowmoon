@@ -311,7 +311,7 @@ jobs:
       # `-p ym-gpu` was run here; the one other place was the macOS `rust` job, where the test skips itself and passes when
       # the runner opens no Metal adapter. YM_REQUIRE_GPU (above) makes a missing adapter a failure.
       - name: Renderer on the GPU against the CPU reference, with device faults injected
-        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions
+        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions --test raf_render
       - name: Crash artifact (the core, gzipped, and the test binary that crashed)
         if: ${{ failure() && inputs.crash_diagnostics }}
         uses: actions/upload-artifact@v4
@@ -435,7 +435,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/oracle" && cp "$RUNNER_TEMP/g1-real.txt" "$RUNNER_TEMP/oracle/"
       # docs/39 RF-G1 and RF-G2 on public CC0 RAF files (tools/fetch/raf-samples.sh, SHA-256 pinned): every sample, black, white balance,
       # mosaic, crop and orientation against LibRaw, the samples against rawler, and the reader's real-file test. The set of every change is
-      # 7 files (264 MB); the nightly run adds 24 more (1.4 GB). A missing or changed file fails; nothing is skipped.
+      # 7 files (264 MB); the nightly run adds 25 more (1.4 GB). A missing or changed file fails; nothing is skipped.
       - name: Which RAF files
         run: echo "RAF_SET=${{ github.event_name == 'schedule' && 'all' || 'ci' }}" >> "$GITHUB_ENV"
       - uses: ./.github/actions/raf-files
