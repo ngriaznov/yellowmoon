@@ -195,6 +195,11 @@ impl CameraBlock<'_> {
         Some(percent)
     }
 
+    /// Whether the block has the length and marks of one with sampled tables, sound or not.
+    pub(crate) fn has_sampled_shape(self) -> bool {
+        self.places().is_some()
+    }
+
     /// Whether the block has sampled tables that pass the checks.
     pub(crate) fn has_sampled_tables(self) -> bool {
         self.fine().is_some()
@@ -550,7 +555,7 @@ mod tests {
         for (percent, centre) in [(-9.61, 1.0), (4.9, 1.0 / 0.953), (1.02, 1.0103), (0.0, 1.0)] {
             let bytes = radial_block(radial_samples(percent, centre));
             let block = CameraBlock(&bytes);
-            assert!(!block.has_sampled_tables());
+            assert!(!block.has_sampled_shape() && !block.has_sampled_tables());
             let [n, d] = block.stated_zoom().expect("a zoom");
             assert!((f64::from(n) / f64::from(d) - 1.0 / centre).abs() < 1e-4);
             let got = block.radial_distortion().expect("distortion");

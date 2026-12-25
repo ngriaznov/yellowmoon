@@ -94,7 +94,7 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
             info.opcodes.remove_lens_corrections();
             info.raf_lens = Some(lens);
         }
-    } else if block.stated_zoom().is_some()
+    } else if !block.has_sampled_shape()
         && let Some(lens) = warp_lens(info, &tags, block)
     {
         info.opcodes.remove_lens_warps();

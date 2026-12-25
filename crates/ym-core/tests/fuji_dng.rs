@@ -633,7 +633,7 @@ fn a_block_that_cannot_be_used_leaves_the_file_as_it_is() {
     let as_is = meta(&plain).dng.expect("a DNG");
     assert!(as_is.raf_lens.is_none() && !as_is.opcodes.is_empty());
     let want = render(&plain);
-    for block in [damaged.build(), folded.build(), vec![0; 4096], Vec::new()] {
+    for block in [damaged.build(), folded.build()] {
         let b = converted("FUJIFILM", Some(&block), true);
         let info = meta(&b).dng.expect("a DNG");
         assert_eq!(info.raf_lens, None);
@@ -840,4 +840,122 @@ fn stated_public_tables(percent: f64) -> ym_raw::raf::RafLensTables {
         distortion: Some(distortion),
         ..Default::default()
     }
+}
+
+/// A converted file whose record has no camera block at all.
+fn without_block(b: &mut DngBuilder) {
+    let [x, y, w, h] = FRAME;
+    let pair = |a: u32, b: u32| {
+        [a, b]
+            .into_iter()
+            .flat_map(|v| u16::try_from(v).expect("small").to_be_bytes())
+            .collect::<Vec<u8>>()
+    };
+    b.private_data = Some(private_data(&encode_tags(vec![
+        (0x0100, pair(H, W)),
+        (0x0110, pair(y, x)),
+        (0x0111, pair(h, w)),
+    ])));
+}
+
+/// The warp a converter writes, plane by plane, and a vignetting opcode.
+fn warped(block: Option<&[u8]>, planes: Vec<[f64; 6]>, center: f64) -> DngBuilder {
+    let mut b = converted("FUJIFILM", block, false);
+    if block.is_none() {
+        without_block(&mut b);
+    }
+    b.opcodes(
+        3,
+        vec![
+            Opcode::WarpRectilinear {
+                planes,
+                center: [center, 0.5],
+            },
+            Opcode::FixVignetteRadial {
+                k: [0.3, 0.1, 0.0, 0.0, 0.0],
+                center: [0.5; 2],
+            },
+        ],
+    )
+}
+
+const BARREL: [[f64; 6]; 3] = [
+    [0.9395, 0.0602, 0.0, 0.0, 0.0, 0.0],
+    [0.94, 0.06, 0.0, 0.0, 0.0, 0.0],
+    [0.9406, 0.0598, 0.0, 0.0, 0.0, 0.0],
+];
+
+#[test]
+fn a_dng_without_tables_in_the_block_is_framed_as_a_raf_from_its_warp() {
+    // No block, a length that holds no tables, and the lengths of the bodies that have none.
+    let blocks = [
+        None,
+        Some(vec![0; 4096]),
+        Some(vec![0; 22_192]),
+        Some(vec![0; 24_176]),
+        Some(vec![0; 77]),
+    ];
+    for block in blocks {
+        let b = warped(block.as_deref(), BARREL.to_vec(), 0.5);
+        let info = meta(&b).dng.expect("a DNG");
+        let read = info.raf_lens.as_ref().expect("tables");
+        assert!(read.zoom.is_none() && read.vignetting.is_none());
+        let distortion = read.distortion.as_ref().expect("distortion");
+        let [red, blue] = read.chromatic_aberration.as_ref().expect("CA");
+        // The warp takes a corrected radius r to r f(r) of the whole image's half-diagonal; the tables
+        // state green's factor over its centre's, and the other planes against green.
+        let scale =
+            f64::from(FRAME[2]).hypot(f64::from(FRAME[3])) / f64::from(W).hypot(f64::from(H));
+        let at = |plane: [f64; 6], r: f64| r * (plane[0] + plane[1] * r * r);
+        for corrected in [0.5, 0.8, 1.0] {
+            let corrected = corrected * scale;
+            let raw = at(BARREL[1], corrected) / scale;
+            let f = at(BARREL[1], corrected) / corrected / 0.94;
+            assert!((distortion.eval(raw) - f).abs() < 5e-4);
+            let ratio = at(BARREL[0], corrected) / at(BARREL[1], corrected);
+            assert!((red.eval(raw) - ratio).abs() < 3e-5);
+            let ratio = at(BARREL[2], corrected) / at(BARREL[1], corrected);
+            assert!((blue.eval(raw) - ratio).abs() < 3e-5);
+        }
+        // The warp is replaced, the vignetting opcode stays.
+        assert_eq!(info.opcodes.list(3).len(), 1);
+        assert_eq!(
+            lens_line(&meta(&b)),
+            "Lens corrections: from the file (vignetting, distortion, chromatic aberration)"
+        );
+    }
+    // One plane states no CA.
+    let one = warped(None, vec![BARREL[1]], 0.5);
+    let read = meta(&one).dng.expect("a DNG").raf_lens.expect("tables");
+    assert!(read.distortion.is_some() && read.chromatic_aberration.is_none());
+}
+
+#[test]
+fn a_warp_that_tables_cannot_state_stays_the_files() {
+    let tangential = [0.94, 0.06, 0.0, 0.0, 0.01, 0.0];
+    // It folds over inside the radius the table would read it at.
+    let folds = [1.0, 0.0, -0.6, 0.0, 0.0, 0.0];
+    for (planes, center) in [
+        (vec![tangential; 3], 0.5),
+        (BARREL.to_vec(), 0.55),
+        (BARREL[..2].to_vec(), 0.5),
+        (vec![BARREL[1], folds, BARREL[1]], 0.5),
+        (vec![folds, BARREL[1], BARREL[1]], 0.5),
+    ] {
+        let b = warped(None, planes.clone(), center);
+        let info = meta(&b).dng.expect("a DNG");
+        assert_eq!(info.raf_lens, None, "{planes:?} {center}");
+        // What another maker's file reads: nothing was taken out.
+        let mut other = b.clone();
+        other.make = "Leica".to_owned();
+        assert_eq!(
+            info.opcodes,
+            meta(&other).dng.expect("a DNG").opcodes,
+            "{planes:?}"
+        );
+    }
+    // Without a warp there is nothing to restate.
+    let mut none = converted("FUJIFILM", None, false);
+    without_block(&mut none);
+    assert_eq!(meta(&none).dng.expect("a DNG").raf_lens, None);
 }
