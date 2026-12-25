@@ -171,7 +171,7 @@ A mask of the kinds `object`, `subject`, `people`, `background` and `depth` is f
 
 ## Licence and credits
 
-Apache-2.0. Model weights in `data/models/` carry the licence their model card states (a model trained on ShareAlike data is CC BY-SA 4.0, with its own `LICENSE` file). See `NOTICE` for third-party data and credits, including Meta's SAM 2.1 small weights for Object masks (Apache-2.0), the Depth Anything V2-Small weights for Depth masks (Apache-2.0), ARRI's published ALEXA colour matrices (via the Academy's aces-dev, AMPAS licence) and Weta's Sony sensor measurements (rawtoaces-data, Apache-2.0).
+Apache-2.0. Model weights in `data/models/` carry the licence their model card states (a model trained on ShareAlike data is CC BY-SA 4.0, with its own `LICENSE` file). See `NOTICE` for third-party data and credits, including Meta's SAM 2.1 small weights for Object masks (Apache-2.0), the Depth Anything V2-Small weights for Depth masks (Apache-2.0), ARRI's published ALEXA colour matrices (via the Academy's aces-dev, AMPAS licence) and Weta's Sony and Fujifilm sensor measurements (rawtoaces-data, Apache-2.0).
 
 This product includes DNG technology under license by Adobe.
 
