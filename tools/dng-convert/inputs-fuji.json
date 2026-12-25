@@ -1,0 +1,116 @@
+{
+ "source": "https://raw.pixls.us/ (each entry has its url)",
+ "note": "CC0 Fujifilm RAFs for the RAF against converter DNG pairs (docs/39 section 3.1, RF-G5), beside xpro1 and x20 of inputs-layouts.json. Never committed; fetched into the runner.",
+ "inputs": [
+  {
+   "id": "xt3",
+   "maker": "Fujifilm",
+   "model": "X-T3",
+   "path": "X-T3_lossless.RAF",
+   "size": 27313968,
+   "sha256": "95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T3/AFXT2721.RAF",
+   "license": "CC0 1.0",
+   "note": "exact body"
+  },
+  {
+   "id": "xt4",
+   "maker": "Fujifilm",
+   "model": "X-T4",
+   "path": "X-T4_lossy.RAF",
+   "size": 26971008,
+   "sha256": "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T4/DSCF0268.RAF",
+   "license": "CC0 1.0",
+   "note": "exact body"
+  },
+  {
+   "id": "xpro3",
+   "maker": "Fujifilm",
+   "model": "X-Pro3",
+   "path": "X-Pro3_lossless.RAF",
+   "size": 30529744,
+   "sha256": "151353de58fa3a1d29e9840e7db6415dff178c2d6faadf362a8130f793507531",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-Pro3/_DSF2385.RAF",
+   "license": "CC0 1.0",
+   "note": "family body"
+  },
+  {
+   "id": "gfx100s",
+   "maker": "Fujifilm",
+   "model": "GFX100S",
+   "path": "GFX100S_lossy.RAF",
+   "size": 64267568,
+   "sha256": "1be3e443b42a1ed2a5607eb25013bd06bc6da2bb86bac0a1220cbe82338dac50",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX100S/Fujifilm-GFX100S-14bits-compress-4_3.RAF",
+   "license": "CC0 1.0",
+   "note": "family body"
+  },
+  {
+   "id": "xt1",
+   "maker": "Fujifilm",
+   "model": "X-T1",
+   "path": "X-T1_unc.RAF",
+   "size": 33806336,
+   "sha256": "e994a1fd6e87e392432fe146a35b0b88584dc2bd50bee2c8c7e886ac2b59fcde",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T1/20171229_110916.RAF",
+   "license": "CC0 1.0",
+   "note": "stand-in"
+  },
+  {
+   "id": "x70",
+   "maker": "Fujifilm",
+   "model": "X70",
+   "path": "X70_unc.RAF",
+   "size": 33852416,
+   "sha256": "4f9c33fde578addebda991c37d26551b46fab8f592c74f7192560a05ec08d577",
+   "url": "https://raw.pixls.us/data/Fujifilm/X70/DSCF8848.RAF",
+   "license": "CC0 1.0",
+   "note": "stand-in"
+  },
+  {
+   "id": "xh2s",
+   "maker": "Fujifilm",
+   "model": "X-H2S",
+   "path": "X-H2S_lossless.RAF",
+   "size": 30812112,
+   "sha256": "6738634a3d7256a9d05f943a78f4f0f1e08d8f1730d8964c7a9cfdbf113654f5",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-H2S/IMG-20221005-0665.raf",
+   "license": "CC0 1.0",
+   "note": "stand-in"
+  },
+  {
+   "id": "gfx50s",
+   "maker": "Fujifilm",
+   "model": "GFX 50S",
+   "path": "GFX_50S_lossless.RAF",
+   "size": 50106976,
+   "sha256": "a7124d13910e0241a6b035154bc1fcdb7be4439371d043b1e1950a0251feb51e",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX%2050S/20170525_0037TEST.RAF",
+   "license": "CC0 1.0",
+   "note": "stand-in"
+  },
+  {
+   "id": "xt200",
+   "maker": "Fujifilm",
+   "model": "X-T200",
+   "path": "X-T200_unc.RAF",
+   "size": 43072512,
+   "sha256": "8fc8dfa5b4741246287c430010d9699fe6f1e512ac03e14abea72e63cb022051",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T200/DSCF0074.RAF",
+   "license": "CC0 1.0",
+   "note": "Bayer stand-in, writes an exposure offset of 0"
+  },
+  {
+   "id": "xa1",
+   "maker": "Fujifilm",
+   "model": "X-A1",
+   "path": "X-A1_unc.RAF",
+   "size": 26160640,
+   "sha256": "b2ddb5fe31a3b976d12961c72a2689de8742739df3d8f757614eca65f8df2a61",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-A1/DSCF2482.RAF",
+   "license": "CC0 1.0",
+   "note": "Bayer stand-in"
+  }
+ ]
+}
