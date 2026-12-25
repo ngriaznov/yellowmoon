@@ -315,7 +315,7 @@ They reuse the look tiles' machinery and its numbers, not a copy of the code (`s
 
 ### 9.7 Dropping a preset
 
-A `.ympreset` file dropped on **Start or Photos** (the whole window accepts drops: `useWindowDrop`) is added: `presets_import(paths, false)` and the notice **"Added the preset Warm evening."** Other files in the same drop are handled as before (ARW files are opened). On Start, which has no notice bar, the line sits under the drop zone's text. A drop of presets only does not start a session and does not say "No ARW files in what you dropped." (`docs/11` *Start*). The Export panel takes the drop too, as it takes photos.
+A `.ympreset` file dropped on **Start or Photos** (the whole window accepts drops: `useWindowDrop`) is added: `presets_import(paths, false)` and the notice **"Added the preset Warm evening."** Other files in the same drop are handled as before (ARW files are opened). On Start, which has no notice bar, the line sits under the drop zone's text. A drop of presets only does not start a session and does not say "No ARW, DNG or RAF files in what you dropped." (`docs/11` *Start*). The Export panel takes the drop too, as it takes photos.
 
 ### 9.8 The Looks menu
 

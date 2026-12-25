@@ -229,7 +229,7 @@ pub fn run(path: &Path, repeat: u32) -> Result<Value, Failure> {
         .open(&[path.to_path_buf()], OpenOptions::default());
     let Some(&id) = outcome.added.first() else {
         return Err(Failure::failed(
-            "That file is not a photo Yellowmoon can open. Try an ARW file.".to_owned(),
+            "That file is not a photo Yellowmoon can open. Try an ARW, DNG or RAF file.".to_owned(),
         ));
     };
     if !rt.wait_developed(|_| {}) {

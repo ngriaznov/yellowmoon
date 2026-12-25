@@ -342,7 +342,7 @@ fn run_to(args: &InfoArgs, console: &mut Console, out: &mut dyn Write) -> Result
                 );
                 let developed = match entry.photo {
                     Some(id) => develop(rt, id),
-                    None => Err("Only ARW and DNG files are developed.".to_owned()),
+                    None => Err("Only ARW, DNG and RAF files are developed.".to_owned()),
                 };
                 let shown: Result<Developed<'_>, &str> = match &developed {
                     Ok((view, resolved)) => Ok((view, resolved)),
@@ -557,6 +557,16 @@ pub fn json_ok(
             "supported": is_supported(meta.decode),
         }),
     );
+    // What a RAF states beside its pixels, as in the text; other files have no such key.
+    if let Some(raf) = meta.raf.as_deref() {
+        obj.insert(
+            "raf",
+            json!({
+                "dynamic_range_percent": raf.dynamic_range,
+                "exposure_offset_ev": raf.exposure_offset_ev,
+            }),
+        );
+    }
     obj.insert("black", json!(meta.black));
     obj.insert("white", json!(meta.white));
     obj.insert("wb_as_shot", json!(meta.wb_as_shot));

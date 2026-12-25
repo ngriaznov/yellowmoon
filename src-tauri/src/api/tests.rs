@@ -326,7 +326,7 @@ fn a_drop_without_arw_files_says_so_and_a_missing_file_is_named() {
         .open_paths(&[txt.to_string_lossy().into_owned()])
         .expect_err("no ARW");
     assert_eq!(err.scope, ErrorScope::Open);
-    assert_eq!(err.message, "No ARW files in what you dropped.");
+    assert_eq!(err.message, "No ARW, DNG or RAF files in what you dropped.");
     let err = h
         .api
         .open_paths(&[h
@@ -6673,7 +6673,7 @@ fn is_damage_sentence(reason: &str) -> bool {
         MESSAGE_EMPTY,
         MESSAGE_CUT_SHORT,
         MESSAGE_DAMAGED,
-        "This isn't an ARW file. Yellowmoon opens Sony ARW files only.",
+        "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files.",
     ]
     .contains(&reason)
         || reason.contains("aren't supported yet")

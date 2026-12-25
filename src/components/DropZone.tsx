@@ -10,9 +10,9 @@ import { domDropSource } from "./useWindowDrop";
 export interface DropZoneProps {
   /** Headline: "Drop files or a folder", "Or drop the zip here". */
   title: string;
-  /** Under it: "ARW and DNG files, as many as you like". */
+  /** Under it: "ARW, DNG and RAF files, as many as you like". */
   hint?: string;
-  /** A problem with the last drop, in a peach box: "No ARW files in what you dropped." */
+  /** A problem with the last drop, in a peach box: "No ARW, DNG or RAF files in what you dropped." */
   notice?: string;
   /**
    * `large` is the Start screen's dashed box with the download icon. `compact` is the

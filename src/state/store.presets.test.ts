@@ -287,7 +287,7 @@ describe("importing and dropping presets", () => {
     await store.load();
     await store.openPaths(["/x/a.ympreset", "/x/DSC04201.ARW"]);
     expect(store.getState().session?.photos.length).toBeGreaterThan(0);
-    expect(store.getState().dropNotice).not.toBe("No ARW files in what you dropped.");
+    expect(store.getState().dropNotice).not.toBe("No ARW, DNG or RAF files in what you dropped.");
   });
 
   it("Looks › Import Presets… with a cancelled panel does nothing", async () => {

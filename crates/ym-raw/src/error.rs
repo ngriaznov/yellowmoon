@@ -18,7 +18,7 @@ pub enum RawError {
         variant: DecodeKind,
     },
     /// SRF, SR2 or a file that is not an ARW at all (not a TIFF, not a Sony raw).
-    #[error("This isn't an ARW file. Yellowmoon opens Sony ARW files only.")]
+    #[error("This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files.")]
     NotArw,
     /// A pixel-shift ARQ file (four samples per pixel).
     #[error("Pixel-shift ARQ files aren't supported. Open the individual ARW frames instead.")]
@@ -274,7 +274,7 @@ mod tests {
     fn not_arw_and_arq_messages_are_the_ones_in_the_spec() {
         assert_eq!(
             RawError::NotArw.to_string(),
-            "This isn't an ARW file. Yellowmoon opens Sony ARW files only."
+            "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."
         );
         assert_eq!(
             RawError::Arq.to_string(),

@@ -295,7 +295,7 @@ test.describe("shortcuts and drops in a real browser", () => {
     await expect(demo.locator(".dev-output")).toContainText("window drop: 2 to open, 0 ignored");
     await dispatch("window", ["notes.txt", "photo.jpg"]);
     await expect(demo.locator(".dev-output")).toContainText("window drop: 0 to open, 2 ignored");
-    await expect(demo.locator(".dev-output")).toContainText("No ARW files in what you dropped.");
+    await expect(demo.locator(".dev-output")).toContainText("No ARW, DNG or RAF files in what you dropped.");
   });
 
   test("focus rings are 3 px: outside a switch (2 px offset), inside a tab and a segment (inset)", async ({ page }) => {

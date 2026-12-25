@@ -6,7 +6,7 @@ import { useUpdater } from "../updater";
 export interface HeaderProps {
   /** Folder cell, large line: "Yellowmoon" or the folder name. */
   title: string;
-  /** Folder cell, small caps line: "Drop ARW files to start", "2026-10-04 · 12 photos". */
+  /** Folder cell, small caps line: "Drop raw files to start", "2026-10-04 · 12 photos". */
   subline: string;
   /** `h1` makes the title the screen's heading (Photos: the folder name). Start has its own `h1`, so it keeps a plain span. */
   titleAs?: "span" | "h1";

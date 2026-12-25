@@ -55,7 +55,7 @@ export function StartReplica({ initialProgress, skippedIndex }: StartReplicaProp
             <MoonMark />
             {busy ? "Lisbon" : "Yellowmoon"}
           </span>
-          <span className="ym-brand-sub">{busy ? `2026-10-04 · ${n} photos` : "Drop ARW files to start"}</span>
+          <span className="ym-brand-sub">{busy ? `2026-10-04 · ${n} photos` : "Drop raw files to start"}</span>
         </div>
         <nav aria-label="Open" className="rp-nav">
           <Button variant="header" shortcut="⌘O" onClick={() => setProg(0)}>
@@ -104,7 +104,7 @@ export function StartReplica({ initialProgress, skippedIndex }: StartReplicaProp
 
       <section aria-label="Drop files" className="rs-drop">
         {!busy ? (
-          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like">
+          <DropZone title="Drop files or a folder" hint="ARW, DNG and RAF files, as many as you like">
             <Button onClick={() => setProg(0)}>Open files…</Button>
             <Button variant="secondary" onClick={() => setProg(0)}>
               Open folder…

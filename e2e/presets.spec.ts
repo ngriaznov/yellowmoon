@@ -139,7 +139,7 @@ test.describe("the Presets card", () => {
     await dropFiles(page, ["Warm evening.ympreset"]);
     await expect(page.getByText("Added the preset Warm evening.")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
-    await expect(page.getByText("No ARW files in what you dropped.")).toHaveCount(0);
+    await expect(page.getByText("No ARW, DNG or RAF files in what you dropped.")).toHaveCount(0);
   });
 
   test("a tile is a tab stop and Return applies it", async ({ page }) => {

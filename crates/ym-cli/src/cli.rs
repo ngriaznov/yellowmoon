@@ -94,7 +94,7 @@ const H_RUN: &str = "Run";
 )]
 pub struct RenderArgs {
     /// Files or folders to render; `-` reads file paths from stdin, one per line. Folders are walked
-    /// for `*.ARW` and `*.DNG` (any case).
+    /// for `*.ARW`, `*.DNG` and `*.RAF` (any case).
     #[arg(required = true, value_name = "FILES_OR_FOLDERS", help_heading = H_INPUT)]
     pub inputs: Vec<PathBuf>,
     /// Walk the subfolders of folders too.
@@ -697,7 +697,7 @@ fn bits(text: &str) -> Result<BitDepth, String> {
     after_help = "Examples:\n  ym grade DSC04204.ARW --reference still.jpg --auto-provider claude --out-settings grade.json\n  ym render DSC04204.ARW --settings grade.json --out ~/Exports\n  ym grade DSC04204.ARW --reference still.jpg --auto-provider agy --settings look.json --node 3\n\nThe photo's settings come out as a document that `ym render --settings` reads: with --node the container of that number holds the grade, without it a Reference Grade is added after Main. The rounds are printed on stderr as they happen. Exit codes: 0 the grade ended done or at a limit of rounds or minutes, 1 an error (the last good round is still written), 2 usage error, 4 no usable GPU, 5 no photo, 130 interrupted (the last good round is written)."
 )]
 pub struct GradeArgs {
-    /// The photo to grade: one raw file (ARW or DNG).
+    /// The photo to grade: one raw file (ARW, DNG or RAF).
     #[arg(required = true, value_name = "PHOTO")]
     pub photo: PathBuf,
     /// The picture to match: a JPEG, PNG or TIFF file. It is only read, and held in memory for this run.
@@ -744,7 +744,7 @@ pub struct GradeArgs {
 /// Arguments of `ym info`.
 #[derive(Debug, Clone, Args)]
 pub struct InfoArgs {
-    /// ARW or DNG files to inspect, or one album (`.ymalbum`) to list.
+    /// ARW, DNG or RAF files to inspect, or one album (`.ymalbum`) to list.
     #[arg(required = true, value_name = "FILES")]
     pub files: Vec<PathBuf>,
     /// Print one JSON object per file instead of text (the shape of `render --json` without
@@ -1002,7 +1002,7 @@ pub struct LooksBakeArgs {
     /// The parametric look file to bake (for example `signature.json`).
     #[arg(value_name = "LOOK_JSON")]
     pub look: PathBuf,
-    /// Raw files (ARW or DNG) to render into a contact sheet: each row shows Neutral on the left and the baked
+    /// Raw files (ARW, DNG or RAF) to render into a contact sheet: each row shows Neutral on the left and the baked
     /// look on the right.
     #[arg(long, num_args = 1.., value_name = "RAW")]
     pub preview: Vec<PathBuf>,

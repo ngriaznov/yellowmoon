@@ -207,7 +207,7 @@ fn a_mixed_folder_opens_with_per_file_errors_that_block_nothing() {
     );
     assert_eq!(
         reason("h_corrupt.ARW"),
-        "This isn't an ARW file. Yellowmoon opens Sony ARW files only."
+        "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."
     );
     assert_eq!(
         reason("i_truncated.ARW"),
@@ -270,7 +270,7 @@ fn a_drop_without_arw_files_says_so() {
     assert!(outcome.no_arw());
     assert_eq!(
         outcome.message().as_deref(),
-        Some("No ARW files in what you dropped.")
+        Some("No ARW, DNG or RAF files in what you dropped.")
     );
     assert_eq!(outcome.ignored, 2);
     assert!(session.state().photos.is_empty());
@@ -2462,4 +2462,62 @@ fn statuses_scopes_and_events_have_the_wire_shapes_of_the_typescript_types() {
     assert_eq!(camera["model_id"], json!(375));
     assert_eq!(camera["profile"], json!("A7R IV"));
     assert_eq!(camera["profile_id"], json!("sony-ilce-7rm4"));
+}
+
+/// A RAF of `model` in `dir` (`docs/39` section 5): an uncompressed Bayer file unless changed.
+fn write_raf(dir: &Path, name: &str, model: &str) -> PathBuf {
+    let values: Vec<u16> = (0..96 * 72).map(|i| 1500 + (i % 700) as u16).collect();
+    let mut builder = ym_raw::testgen::raf::RafBuilder::bayer(96, 72, 14, &values);
+    model.clone_into(&mut builder.model);
+    let path = dir.join(name);
+    std::fs::write(&path, builder.build()).unwrap();
+    path
+}
+
+/// A folder with RAFs opens them whatever the case of the extension; a refused one is skipped with
+/// its sentence, and a Fujifilm photo carries its own card words (`docs/39` sections 3 and 5).
+#[test]
+fn raf_files_open_and_a_refused_one_is_skipped_with_its_sentence() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let good = write_raf(d, "DSCF0001.RAF", "X-A5");
+    write_raf(d, "dscf0002.raf", "X-T3");
+    write_raf(d, "DSCF0003.RAF", "FinePix S5Pro");
+    write_plain(d, "DSC00004.ARW", 0.3);
+    let before = std::fs::read(&good).unwrap();
+    let (session, _rx) = session_with_events();
+    let outcome = session.open(&[d.to_path_buf()], OpenOptions::default());
+    assert_eq!((outcome.added.len(), outcome.ignored), (4, 0));
+    settle(&session);
+    let photos = session.state().photos;
+    let photo = |name: &str| photos.iter().find(|p| p.file_name == name).unwrap();
+    assert_eq!(
+        photo("DSCF0003.RAF").status,
+        PhotoStatus::Skipped {
+            reason: "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras."
+                .to_owned()
+        }
+    );
+    for name in ["DSCF0001.RAF", "dscf0002.raf", "DSC00004.ARW"] {
+        assert_eq!(photo(name).status, PhotoStatus::Ready, "{name}");
+    }
+
+    let borrowed = &photo("DSCF0001.RAF").camera;
+    assert_eq!(borrowed.body, "Fujifilm X-A5");
+    assert_eq!(
+        borrowed.note.as_deref(),
+        Some(
+            "No measured profile for this camera. Its colours are borrowed from the Fujifilm X-T3, so they are an estimate."
+        )
+    );
+    assert!(borrowed.lens_line.is_some());
+    let measured = &photo("dscf0002.raf").camera;
+    assert_eq!((&measured.note, measured.profile.as_str()), (&None, "X-T3"));
+    let sony = &photo("DSC00004.ARW").camera;
+    assert_eq!((&sony.note, &sony.lens_line), (&None, &None));
+    assert_eq!(
+        std::fs::read(&good).unwrap(),
+        before,
+        "the original is only read"
+    );
 }

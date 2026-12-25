@@ -1,0 +1,357 @@
+---
+source: crates/ym-cli/tests/raf.rs
+expression: v
+---
+{
+  "apple_auto": {
+    "state": "off"
+  },
+  "auto": {
+    "apple": {
+      "state": "off"
+    },
+    "apple_steps": null,
+    "input": {
+      "exposure_ev": 0.96,
+      "kelvin": 5750.0,
+      "noise_reduction": {
+        "color": 50.0,
+        "detail": 50.0,
+        "luminance": 30.0
+      },
+      "sharpen": {
+        "amount": 102.9,
+        "radius_px": 0.8
+      },
+      "tint": -7.076
+    },
+    "light_class": "daylight",
+    "light_confidence": 0.5,
+    "main": {
+      "balance_highlights": [
+        0.0,
+        0.0
+      ],
+      "balance_shadows": [
+        0.0,
+        0.0
+      ],
+      "black": 0.0,
+      "contrast": 0.0,
+      "highlights": 0.0,
+      "saturation": 0.0,
+      "shadows": 0.0
+    },
+    "noise": {
+      "a": 0.0001543,
+      "b": 0.0000002381
+    },
+    "provider": "yellowmoon",
+    "source": "rule"
+  },
+  "auto_advisor": {
+    "api": null,
+    "image": null,
+    "instructions": null,
+    "instructions_sha256": null,
+    "model": null,
+    "os": null,
+    "prompt": null,
+    "provider": "yellowmoon",
+    "reason": null,
+    "reproducible": null,
+    "schema": null,
+    "state": "off",
+    "table": null,
+    "tool_version": null
+  },
+  "auto_source": "rule",
+  "black": [
+    1022.0,
+    1022.0,
+    1022.0,
+    1022.0
+  ],
+  "camera": {
+    "arw_version": null,
+    "body": "Fujifilm X-T3",
+    "firmware": null,
+    "lens_corrections": "Lens data: none",
+    "make": "FUJIFILM",
+    "match": "exact",
+    "model": "X-T3",
+    "model_id": null,
+    "profile": "fujifilm-x-t3",
+    "profile_name": "X-T3",
+    "profile_version": "1.2.0",
+    "reduced": false,
+    "stand_in": false
+  },
+  "dimensions": {
+    "active_area": {
+      "height": 512,
+      "width": 760,
+      "x": 4,
+      "y": 2
+    },
+    "crop": {
+      "height": 512,
+      "width": 760,
+      "x": 4,
+      "y": 2
+    },
+    "height": 516,
+    "width": 768
+  },
+  "error": null,
+  "exposure": {
+    "aperture": null,
+    "captured": null,
+    "exposure_comp_ev": null,
+    "focal_length_35mm": null,
+    "focal_length_mm": null,
+    "iso": 400,
+    "iso_source": "exif_iso_speed_ratings",
+    "lens_model": null,
+    "orientation": 1,
+    "shutter_s": null
+  },
+  "gps": null,
+  "input": "[path]",
+  "lens_corrections": null,
+  "levels_source": {
+    "black": "raw_ifd",
+    "wb": "raw_ifd",
+    "white": "default"
+  },
+  "look": {
+    "id": "builtin:signature",
+    "intensity": 100
+  },
+  "notes": [],
+  "pipeline_version": "0.21.0",
+  "preview": "[preview location]",
+  "raf": {
+    "dynamic_range_percent": 200,
+    "exposure_offset_ev": -0.72
+  },
+  "raw": {
+    "bits_per_sample": 14,
+    "cfa": "GGRGGB/GGBGGR/BRGRBG/GGBGGR/GGRGGB/RBGBRG",
+    "compression": 2,
+    "decode": "raf_lossless",
+    "description": "lossless compressed RAF",
+    "reduced": false,
+    "samples_per_pixel": 1,
+    "subsampling": null,
+    "supported": true
+  },
+  "route": "fujifilm_registry",
+  "settings": {
+    "nodes": {
+      "items": [
+        {
+          "crop": null,
+          "decode": {
+            "chromatic_aberration": true,
+            "highlight_recovery": true,
+            "lens_corrections": true,
+            "neural_demosaic": true
+          },
+          "exposure": {
+            "ev": 0.96,
+            "kind": "manual"
+          },
+          "id": "input",
+          "kind": "input",
+          "lens": {
+            "anamorphic": 0.0,
+            "edges": 0.0,
+            "flares": 0.0,
+            "kind": "default"
+          },
+          "light_source": "auto",
+          "noise_reduction": {
+            "color": 50.0,
+            "detail": 50.0,
+            "kind": "manual",
+            "luminance": 30.0
+          },
+          "orientation": 0,
+          "pos": [
+            -1.0,
+            0.0
+          ],
+          "rolloff": {
+            "highlights": 0.6,
+            "low_light": 0.5
+          },
+          "sharpen": {
+            "amount": 102.9,
+            "kind": "manual",
+            "radius_px": 0.8
+          },
+          "white_balance": {
+            "kind": "auto"
+          },
+          "white_pick": null
+        },
+        {
+          "bypass": false,
+          "grade": {
+            "black": {
+              "kind": "manual",
+              "value": 0.0
+            },
+            "brightness": 0.0,
+            "color_balance": {
+              "highlights": {
+                "kind": "manual",
+                "point": [
+                  0.0,
+                  0.0
+                ]
+              },
+              "midtones": [
+                0.0,
+                0.0
+              ],
+              "shadows": {
+                "kind": "manual",
+                "point": [
+                  0.0,
+                  0.0
+                ]
+              }
+            },
+            "color_warp": {
+              "pins": []
+            },
+            "contrast": {
+              "kind": "manual",
+              "value": 0.0
+            },
+            "curve": {
+              "blue": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "green": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "luma": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "red": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ]
+            },
+            "highlights": {
+              "kind": "manual",
+              "value": 0.0
+            },
+            "saturation": {
+              "kind": "manual",
+              "value": 0.0
+            },
+            "shadows": {
+              "kind": "manual",
+              "value": 0.0
+            },
+            "white": 0.0
+          },
+          "id": 1,
+          "kind": "corrector",
+          "masks": {
+            "invert": false,
+            "items": []
+          },
+          "name": "Main",
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "trim": {
+            "exposure_ev": 0.0,
+            "temperature": 0.0,
+            "tint": 0.0
+          }
+        },
+        {
+          "id": "output",
+          "kind": "output",
+          "look": "builtin:signature",
+          "look_intensity": 100.0,
+          "output_sharpening": 100.0,
+          "pos": [
+            1.0,
+            0.0
+          ]
+        }
+      ],
+      "links": [
+        {
+          "from": {
+            "node": "input",
+            "port": "picture"
+          },
+          "to": {
+            "node": 1,
+            "port": "picture"
+          }
+        },
+        {
+          "from": {
+            "node": 1,
+            "port": "picture"
+          },
+          "to": {
+            "node": "output",
+            "port": "picture"
+          }
+        }
+      ]
+    }
+  },
+  "status": "ok",
+  "tone_curve": null,
+  "wb_as_shot": [
+    600.0,
+    302.0,
+    302.0,
+    450.0
+  ],
+  "white": [
+    16380.0,
+    16380.0,
+    16380.0,
+    16380.0
+  ]
+}

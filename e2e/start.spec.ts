@@ -27,14 +27,14 @@ test.describe("idle", () => {
 
   test("shows the copy of the mockup", async ({ page }) => {
     await openApp(page, { mockLooks: 0 });
-    await expect(page.getByText("Drop ARW files to start")).toBeVisible();
+    await expect(page.getByText("Drop raw files to start")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
     await expect(page.getByText("Every photo is developed automatically: exposure, white balance, noise and cinema colour.")).toBeVisible();
     await expect(page.getByText("Any Sony camera · every kind of ARW")).toBeVisible();
     await expect(page.getByText("Not imported yet")).toBeVisible();
     await expect(page.getByRole("button", { name: "Import →" })).toBeVisible();
     await expect(page.getByText("Drop files or a folder")).toBeVisible();
-    await expect(page.getByText("ARW and DNG files, as many as you like")).toBeVisible();
+    await expect(page.getByText("ARW, DNG and RAF files, as many as you like")).toBeVisible();
     for (const text of ["Open", "Adjust, if you want", "Export"]) await expect(page.getByRole("region", { name: "How it works" }).getByText(text, { exact: true })).toBeVisible();
     // Export is there but disabled until photos are open.
     await expect(page.getByRole("button", { name: /Export/ })).toHaveAttribute("aria-disabled", "true");
@@ -135,7 +135,7 @@ test.describe("opening photos", () => {
     await page.getByRole("button", { name: "Open files…" }).click();
     await page.getByRole("button", { name: "Start over" }).click();
     await expect(page.getByRole("group", { name: "Drop files or a folder" })).toBeVisible();
-    await expect(page.getByText("Drop ARW files to start")).toBeVisible();
+    await expect(page.getByText("Drop raw files to start")).toBeVisible();
   });
 
   test("⌘O opens files and ⇧⌘O a folder", async ({ page }) => {
@@ -167,7 +167,7 @@ test.describe("dropping files on the window", () => {
   test("a drop of non-ARW files says so and opens nothing", async ({ page }) => {
     await openApp(page);
     await dropFiles(page, ["holiday.jpg", "notes.txt"]);
-    await expect(page.getByRole("alert")).toHaveText("No ARW files in what you dropped.");
+    await expect(page.getByRole("alert")).toHaveText("No ARW, DNG or RAF files in what you dropped.");
     await expect(page.getByRole("group", { name: "Drop files or a folder" })).toBeVisible();
     // Non-ARW files in a mixed drop are ignored and not listed.
     await dropFiles(page, ["holiday.jpg", "DSC04201.ARW"]);

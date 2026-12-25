@@ -203,7 +203,7 @@ fn a_failed_file_has_status_error_no_output_and_the_exit_code_is_1() {
     assert_eq!(bad["error"]["kind"], "not_arw");
     assert_eq!(
         bad["error"]["message"],
-        "This isn't an ARW file. Yellowmoon opens Sony ARW files only."
+        "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."
     );
     let good = objects
         .iter()
@@ -227,7 +227,9 @@ fn text_mode_reports_a_failed_file_on_stderr_and_still_exports_the_rest() {
         .assert()
         .code(1)
         .stdout(predicate::str::contains("good_signature.jpg"))
-        .stderr(predicate::str::contains("bad.ARW: This isn't an ARW file."))
+        .stderr(predicate::str::contains(
+            "bad.ARW: This isn't a raw file Yellowmoon can open.",
+        ))
         .stderr(predicate::str::contains("1 photo failed."));
 }
 
@@ -1750,7 +1752,7 @@ fn exit_code_5_when_there_is_nothing_to_render() {
         .arg(&empty)
         .assert()
         .code(5)
-        .stderr(predicate::str::contains("No ARW files were found"));
+        .stderr(predicate::str::contains("No raw files were found"));
     sb.ym()
         .args(["render", "does-not-exist.ARW"])
         .assert()
@@ -1823,7 +1825,7 @@ fn a_named_file_that_is_not_an_arw_is_a_failure_next_to_the_photos_that_worked()
         .code(1)
         .stdout(predicate::str::contains("a_signature.jpg"))
         .stderr(predicate::str::contains(
-            "notes.txt: This isn't an ARW file.",
+            "notes.txt: This isn't a raw file Yellowmoon can open.",
         ));
 }
 

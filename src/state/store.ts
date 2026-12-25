@@ -314,7 +314,7 @@ interface PresetApplyReportLike {
 }
 
 /** Said when a drop holds nothing the app can open. */
-export const NO_ARW_NOTICE = "No ARW files in what you dropped.";
+export const NO_ARW_NOTICE = "No ARW, DNG or RAF files in what you dropped.";
 
 /** Said when files are added to a session and every one of them is open already. */
 export const ALREADY_OPEN_NOTICE = "These photos are already open.";
@@ -487,7 +487,7 @@ export interface AppState {
    * list goes to disk); it outlives a session and starts empty (every section open) the next time the app starts.
    */
   collapsedLookLibraries: readonly LookLibrary[];
-  /** A problem with the last drop, in words ("No ARW files in what you dropped."). */
+  /** A problem with the last drop, in words ("No ARW, DNG or RAF files in what you dropped."). */
   dropNotice: string | null;
   /** The last error from the core, until dismissed. */
   error: AppError | null;
@@ -2534,11 +2534,11 @@ export class AppStore {
    * Opens dropped or chosen paths. Anything that isn't an ARW file or a folder is ignored.
    *
    * In the app the paths are real and the core sorts them out (it opens a folder and keeps the ARW files in it, whatever the folder is
-   * called) and answers "No ARW files in what you dropped." itself, which shows in the drop zone. In a browser the names stand in for
+   * called) and answers "No ARW, DNG or RAF files in what you dropped." itself, which shows in the drop zone. In a browser the names stand in for
    * paths, so a name that looks like a file of another kind is left out here.
    *
    * With a session open this adds to it: the new photos go after the others, the current photo stays and the others are not touched.
-   * On Photos the answer is said in a notice ("Added 3 photos. 2 were already open.", `openedNotice`), and the "No ARW files" sentence
+   * On Photos the answer is said in a notice ("Added 3 photos. 2 were already open.", `openedNotice`), and the no-files sentence
    * goes there too, since only Start has a drop zone to show it in.
    */
   async openPaths(given: string[]): Promise<void> {
@@ -2671,12 +2671,12 @@ export class AppStore {
     return this.state.screen === "photos" && this.state.session !== null;
   }
 
-  /** "No ARW files in what you dropped.": in the drop zone on Start, in the notice bar where there is no drop zone. */
+  /** "No ARW, DNG or RAF files in what you dropped.": in the drop zone on Start, in the notice bar where there is no drop zone. */
   private sayNoArw(onPhotos: boolean): void {
     this.sayDropProblem(NO_ARW_NOTICE, onPhotos);
   }
 
-  /** What was wrong with a drop or a dialog's choice ("No ARW files…", "Yellowmoon can't read the folder …"), where the person is looking. */
+  /** What was wrong with a drop or a dialog's choice ("No ARW, DNG or RAF files…", "Yellowmoon can't read the folder …"), where the person is looking. */
   private sayDropProblem(message: string, onPhotos: boolean): void {
     if (onPhotos)
       this.set({ dropNotice: null, notice: message, noticeAction: null });

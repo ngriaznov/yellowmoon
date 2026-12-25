@@ -17,7 +17,7 @@ describe("App", () => {
     h = renderApp();
     expect(current(h.container)).toBe("start");
     expect(screen.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
-    expect(screen.getByText("Drop ARW files to start")).toBeInTheDocument();
+    expect(screen.getByText("Drop raw files to start")).toBeInTheDocument();
   });
 
   it("shows the moon mark next to the name, hidden from assistive technology", () => {

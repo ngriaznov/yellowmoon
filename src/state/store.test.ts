@@ -186,7 +186,7 @@ describe("opening photos", () => {
       expect(store.getState().dropNotice).toBeNull();
     });
 
-    it("shows the core's \"No ARW files\" answer as the drop notice, not as an error", async () => {
+    it("shows the core's \"No raw files\" answer as the drop notice, not as an error", async () => {
       inApp();
       const { api, store } = await connected();
       api.failNext("openPaths", { scope: "open", message: NO_ARW_NOTICE });
@@ -198,7 +198,7 @@ describe("opening photos", () => {
       expect(store.getState().opening).toBe(false);
     });
 
-    it("shows the core's \"can't read the folder\" answer as the drop notice, not as an error and not as \"No ARW files\"", async () => {
+    it("shows the core's \"can't read the folder\" answer as the drop notice, not as an error and not as \"No raw files\"", async () => {
       inApp();
       const { api, store } = await connected();
       const message = "Yellowmoon can't read the folder Desktop. Check that it is still there and that you may open it, then try again.";

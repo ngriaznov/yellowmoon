@@ -429,7 +429,7 @@ fn contact_sheet(
         {
             Some(id) => ids.push((file.clone(), *id)),
             None => console.error(&format!(
-                "{}: not an ARW file, left out of the contact sheet.",
+                "{}: not a raw file, left out of the contact sheet.",
                 path_text(file)
             )),
         }

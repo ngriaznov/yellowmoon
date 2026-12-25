@@ -155,7 +155,7 @@ Two more copies exist and are **not** read. The Sony maker note (the tags `Disto
 Every failure returns a typed error with a plain message:
 
 - `Unsupported { camera, variant }`: a known variant the decoder does not handle (ARW 6.0 until gated).
-- `NotArw`: SRF, SR2, ARQ, or not a TIFF ("This isn't an ARW file. Yellowmoon opens Sony ARW files only."). ARQ gets its own message: "Pixel-shift ARQ files aren't supported. Open the individual ARW frames instead."
+- `NotArw`: SRF, SR2, ARQ, or not a TIFF ("This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."). ARQ gets its own message: "Pixel-shift ARQ files aren't supported. Open the individual ARW frames instead."
 - `Corrupt { detail }`: truncated or malformed. Fail that file and keep the session going; never show partially decoded pixels.
 - `Io`: the file could not be opened or read.
 

@@ -44,7 +44,7 @@ A strip that fits none is `Corrupt`.
 - **Black** is 0xF00A in raster order at raw (0, 0). All 36 X-Trans values are equal on every file seen, so their order is not verified.
 - **White** is `2^bits - 1`. Public files pile up at 4094 and 4095 (12 bits: X-Pro1, X-A1, X20), and at 16382 and 16383 (14 bits: X-H1, X100F, X-T200, X70, GFX 50S II, GFX100RF). The one code of shortfall is far inside the pipeline's clip threshold. Checked on 55 files (2026-12-24): every file with a clipped area clips at 0.98 of `2^bits - 1` or more (X-A1, X-Pro1, XF1, X20, X-T100, X-T200, X100F, X-H1, X-Pro3, X-S20, X100VI, X70, GFX 50S II, GFX 50R). Not proven: the 16-bit GFX files and the 102 MP bodies, which have no clipped area in the set. (LibRaw reports 15872 for 14-bit GFX; the data go to 16383.)
 - **Compressed files** are decoded by `raf::codec` (section 2.2), reached through `raf::compressed::decode`. An X-Trans table at another phase than the two the codec knows (X-T1, X-T10, X70, X20: seen only in uncompressed files) stays refused when compressed, with the second sentence of section 5 (RF-04; it was `Corrupt`, which called a sound file damaged).
-- **Not opened yet.** `ym-core` (and so the app and `ym`) refuses every RAF with "Yellowmoon can't open Fujifilm RAF files yet." until RF-05 and RF-08. `raf` is not in `RAW_EXTENSIONS`.
+- **Opened** by every entry point since RF-08a (section 5).
 - **Checks.** `tools/oracle/raf_compare.py` (LibRaw), `cargo run -p oracle --release --example raf_rawler`, `crates/ym-raw/tests/raf.rs` (synthetic) and `raf_real.rs` (real files when present). On 32 public files (the survey set of 24 and 8 more, all three modes, 12, 14 and 16 bits): every sample through `decode` equals LibRaw and rawler; black, as-shot white, pattern and crop (by the rule above) equal LibRaw.
 
 ### 2.2 Compressed: our own decoder
@@ -202,6 +202,11 @@ Against the f64 evaluation at 102 MP, the three layouts, 8 % barrel: distortion 
 ## 5. Entry points and copy
 
 `raf` joins `RAW_EXTENSIONS`; every entry point follows. `ym info` shows the compression mode, the mosaic and the profile route. The refusal: "This Fujifilm camera's raw files are not supported. Yellowmoon reads the X and GFX cameras." A compressed file of a camera that is read, with an X-Trans table the compressed data cannot hold: "Yellowmoon can't read this compressed Fujifilm file. It reads this camera's uncompressed files." README, About and the cask name Sony today; their wording for the RAF release is asked of the owner before the release.
+
+**As built (RF-08a, 2026-12-25).** `RAW_EXTENSIONS` has `raf` (any case), so the session, folder walk, drop zone, the open dialog (filter name unchanged: "Photos and albums"), albums, settings keys and `ym` take RAFs. No file type is registered with macOS. Lines that say what is accepted name RAF; the wrong-type sentence is "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files." and the drop notice "No ARW, DNG or RAF files in what you dropped."
+- **The app's card.** `CameraInfo` carries `note` and `lens_line` for a maker with words of its own (Fujifilm); Sony photos carry neither. The RAW tab shows them, strips "Fujifilm" from the short name and does not print "Fujifilm X-T3 (X-T3)".
+- **`ym info`** shows the compression in the Image row (and `raw.decode`), the mosaic (`raw.cfa`), the route (`fujifilm_registry` or `fujifilm_stand_in`), the card sentence, the lens line, dynamic range and exposure offset (`--json`: `raf.dynamic_range_percent`, `raf.exposure_offset_ev`).
+- **Tests.** `ym-cli/tests/raf.rs` (three modes, X-Trans and Bayer, snapshot, refusals, originals untouched), `ym-core/tests/session.rs` and `album.rs`, `src-tauri/tests/app_cli_parity.rs` (a lossless X-Trans and a lossy Bayer RAF, eleven formats, byte for byte), `RawTab.test.tsx`, `DropZone.test.tsx`.
 
 ## 6. Gates
 

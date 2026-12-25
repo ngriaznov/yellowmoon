@@ -698,9 +698,9 @@ fn run_checked(args: &RenderArgs, console: &mut Console) -> Result<u8, Failure> 
             return Ok(exit::SOME_FAILED);
         }
         console.error(if ignored > 0 || !problems.is_empty() {
-            "No ARW files were found. Give ARW files, or folders that hold them."
+            "No raw files were found. Give ARW, DNG or RAF files, or folders that hold them."
         } else {
-            "There are no files to render. Give ARW files, or folders that hold them."
+            "There are no files to render. Give ARW, DNG or RAF files, or folders that hold them."
         });
         return Ok(exit::NO_INPUT);
     }

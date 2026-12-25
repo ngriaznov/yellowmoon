@@ -750,7 +750,7 @@ impl AppApi {
     ///
     /// # Errors
     ///
-    /// [`AppError`] with "No ARW files in what you dropped." when nothing is an ARW file, with
+    /// [`AppError`] with "No ARW, DNG or RAF files in what you dropped." when nothing is an ARW file, with
     /// "Yellowmoon can't read the folder {name}. …" when a folder could not be read (`docs/26`
     /// H-02), or when what was given is not there.
     pub fn open_paths(&self, paths: &[String]) -> Result<SessionState, AppError> {

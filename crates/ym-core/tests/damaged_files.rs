@@ -45,7 +45,7 @@ fn catalogue() -> BTreeSet<&'static str> {
         MESSAGE_DENIED,
         MESSAGE_MACOS_BLOCKED,
         MESSAGE_UNREADABLE,
-        "This isn't an ARW file. Yellowmoon opens Sony ARW files only.",
+        "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files.",
         "Pixel-shift ARQ files aren't supported. Open the individual ARW frames instead.",
     ])
 }
@@ -178,7 +178,11 @@ fn every_damaged_file_is_skipped_with_a_catalogue_sentence_or_ready_and_the_good
     for sentence in [MESSAGE_EMPTY, MESSAGE_CUT_SHORT, MESSAGE_DAMAGED] {
         assert!(sentences.contains(sentence), "never produced {sentence:?}");
     }
-    assert!(sentences.contains("This isn't an ARW file. Yellowmoon opens Sony ARW files only."));
+    assert!(
+        sentences.contains(
+            "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."
+        )
+    );
     assert!(ready > 0, "some damage lies in pixel values only");
 
     // No panic anywhere: not in the hook, not in the log, and no photo says "didn't expect".

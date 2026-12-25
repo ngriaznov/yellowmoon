@@ -87,8 +87,7 @@ fn real_files_render_in_every_view() {
             .to_string_lossy()
             .into_owned();
         let dir = tempfile::tempdir().expect("temp dir");
-        // The session takes files by name; the reader knows a RAF by its first bytes.
-        let link = dir.path().join("DSCF0001.ARW");
+        let link = dir.path().join("DSCF0001.RAF");
         std::os::unix::fs::symlink(path.canonicalize().expect("the file"), &link).expect("link");
         let d = Developed::open(dir);
         let view = d.session.view(d.id).expect("view");

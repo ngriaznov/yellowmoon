@@ -72,7 +72,7 @@ test.describe("Add photos", () => {
     await expect(notice(page)).toHaveText("Added 1 photo.");
     await expect(page.getByText(/^4 of 13 · /)).toBeVisible();
     await dropFiles(page, ["holiday.jpg"]);
-    await expect(notice(page)).toHaveText("No ARW files in what you dropped.");
+    await expect(notice(page)).toHaveText("No ARW, DNG or RAF files in what you dropped.");
     await expect(strip(page).getByRole("button")).toHaveCount(13);
   });
 

@@ -76,7 +76,7 @@
    */
   async function dropPaths(paths) {
     // (An error in the bar at the foot of the window is a reaction too: sending the same drop again would not change it.)
-    const reacts = () => /^Developing \d+ photos?$|photos? ready$|^No ARW files/.test(textOf("[data-screen=start] h2")) || !!q(".ym-error-bar");
+    const reacts = () => /^Developing \d+ photos?$|photos? ready$|^No ARW, DNG or RAF files/.test(textOf("[data-screen=start] h2")) || !!q(".ym-error-bar");
     for (let attempt = 0; attempt < 10 && !reacts(); attempt++) {
       await emit("tauri://drag-drop", { paths, position: { x: 10, y: 10 } });
       const until = Date.now() + 4000;

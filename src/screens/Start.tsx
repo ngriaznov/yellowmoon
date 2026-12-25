@@ -105,7 +105,7 @@ export function Start() {
       <Aurora className="ym-aurora" animate={false} />
       <Header
         title={busy && session ? folderTitle(session) : "Yellowmoon"}
-        subline={busy && session ? folderSubline(session) : "Drop ARW files to start"}
+        subline={busy && session ? folderSubline(session) : "Drop raw files to start"}
         export={<ExportCell label="Export" disabled title="Open photos to export" />}
       >
         <Button variant="header" shortcut="⌘O" disabled={opening} onClick={() => void store.openDialog("files")}>
@@ -155,7 +155,7 @@ export function Start() {
 
       <main aria-label="Drop files" className="ym-drop">
         {!busy ? (
-          <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like" notice={notice ?? undefined} active={dragging}>
+          <DropZone title="Drop files or a folder" hint="ARW, DNG and RAF files, as many as you like" notice={notice ?? undefined} active={dragging}>
             {reading ? (
               <OpenReading />
             ) : (

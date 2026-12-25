@@ -541,6 +541,44 @@ fn the_same_session_is_the_same_bytes_and_a_saved_album_opened_exports_the_same_
     );
 }
 
+/// An album with RAF photos saves their paths and settings and opens to the same session; the
+/// originals are only read.
+#[test]
+fn an_album_with_raf_photos_saves_and_opens_again() {
+    let a = rig();
+    let dir = a.root.path().join("Fuji");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let files: Vec<(PathBuf, Vec<u8>)> = [("DSCF0001.RAF", "X-T3"), ("dscf0002.raf", "X-A5")]
+        .into_iter()
+        .map(|(name, model)| {
+            let values: Vec<u16> = (0..96 * 72).map(|i| 1500 + (i % 700) as u16).collect();
+            let mut builder = ym_raw::testgen::raf::RafBuilder::bayer(96, 72, 14, &values);
+            model.clone_into(&mut builder.model);
+            let path = dir.join(name);
+            let bytes = builder.build();
+            std::fs::write(&path, &bytes).expect("write");
+            (path, bytes)
+        })
+        .collect();
+    let ids = a.open(&dir);
+    assert_eq!(ids.len(), 2);
+    a.patch(ids[1], &SettingsPatch::exposure_ev(0.5));
+    let before = a.stored();
+    let path = a.root.path().join("Fuji.ymalbum");
+    a.core.album_save(&path).expect("saved");
+
+    let b = rig();
+    b.core
+        .album_open(&path, OpenOptions::default())
+        .expect("opened");
+    b.settle();
+    assert_eq!(b.stored(), before);
+    assert_eq!(b.names(), ["DSCF0001.RAF", "dscf0002.raf"]);
+    for (path, bytes) in files {
+        assert_eq!(std::fs::read(&path).expect("read"), bytes, "{path:?}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The provider's answers
 // ---------------------------------------------------------------------------------------------

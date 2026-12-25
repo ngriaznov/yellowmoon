@@ -400,9 +400,9 @@
     }
 
     await dropPaths(config.paths);
-    await waitFor("the Start screen reacts to the drop", () => /^Developing \d+ photos?$|photos? ready$|^No ARW files/.test(textOf("[data-screen=start] h2")) || q(".ym-error-bar"), 30000);
+    await waitFor("the Start screen reacts to the drop", () => /^Developing \d+ photos?$|photos? ready$|^No ARW, DNG or RAF files/.test(textOf("[data-screen=start] h2")) || q(".ym-error-bar"), 30000);
     if (q(".ym-error-bar")) throw new Error("the app said: " + textOf(".ym-error-bar").replace(/Dismiss$/, "").trim());
-    if (/^No ARW files/.test(textOf("[data-screen=start] h2"))) throw new Error("the app found no ARW files in what was dropped");
+    if (/^No ARW, DNG or RAF files/.test(textOf("[data-screen=start] h2"))) throw new Error("the app found no ARW files in what was dropped");
     await waitFor("every photo developed", () => /^\d+ photos? ready$|^No photos ready$/.test(textOf("[data-screen=start] h2")), config.developTimeoutMs);
     if (/^No photos ready/.test(textOf("[data-screen=start] h2"))) throw new Error("no photo could be developed: " + textOf("[data-screen=start] main").replace(/\s+/g, " ").slice(0, 300));
     const skipped = qa("[data-screen=start] li").map((li) => li.textContent.replace(/\s+/g, " ")).filter((t) => /skipped/i.test(t));

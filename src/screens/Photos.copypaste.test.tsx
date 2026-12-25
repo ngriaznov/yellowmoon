@@ -127,7 +127,7 @@ describe("Add photos", () => {
     await setup();
     const spy = vi.spyOn(h!.api, "openPaths");
     dropOnWindow("holiday.jpg");
-    expect(await screen.findByRole("status")).toHaveTextContent("No ARW files in what you dropped.");
+    expect(await screen.findByRole("status")).toHaveTextContent("No ARW, DNG or RAF files in what you dropped.");
     expect(spy).not.toHaveBeenCalled();
   });
 

@@ -18,7 +18,7 @@ test("shows the Start screen", async ({ page }) => {
   await expect(title).toHaveCSS("font-weight", "800");
 
   // The sub-line is written in sentence case and drawn in capitals, as in the mockup.
-  const subline = page.getByText("Drop ARW files to start");
+  const subline = page.getByText("Drop raw files to start");
   await expect(subline).toBeVisible();
   await expect(subline).toHaveCSS("text-transform", "uppercase");
 

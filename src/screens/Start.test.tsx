@@ -26,14 +26,14 @@ describe("Start, nothing open", () => {
   it("shows the header, the yellow block, the drop zone and the steps of the mockup", () => {
     h = renderApp({ looksImported: false });
     expect(screen.getByText("Yellowmoon")).toBeInTheDocument();
-    expect(screen.getByText("Drop ARW files to start")).toBeInTheDocument();
+    expect(screen.getByText("Drop raw files to start")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files ⌘O" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open folder ⇧⌘O" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
     expect(screen.getByText(/Every photo is developed automatically/)).toBeInTheDocument();
     expect(screen.getByText("Any Sony camera · every kind of ARW")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
-    expect(screen.getByText("ARW and DNG files, as many as you like")).toBeInTheDocument();
+    expect(screen.getByText("ARW, DNG and RAF files, as many as you like")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files…" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open folder…" })).toBeInTheDocument();
     const steps = within(screen.getByRole("region", { name: "How it works" }));
@@ -144,20 +144,20 @@ describe("Start, nothing open", () => {
     h = renderApp();
     const spy = vi.spyOn(h.api, "openPaths");
     dropOnWindow("holiday.jpg", "notes.txt");
-    expect(await screen.findByRole("alert")).toHaveTextContent("No ARW files in what you dropped.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("No ARW, DNG or RAF files in what you dropped.");
     expect(spy).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
   });
 });
 
 describe("Start, a folder that cannot be read", () => {
-  it("names the folder in the drop zone, not \"No ARW files\", and starts no session (docs/26 H-02)", async () => {
+  it("names the folder in the drop zone, not \"No raw files\", and starts no session (docs/26 H-02)", async () => {
     h = renderApp({ unreadable: "Desktop" });
     await h.user.click(await screen.findByRole("button", { name: "Open folder…" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Yellowmoon can't read the folder Desktop. Check that it is still there and that you may open it, then try again.",
     );
-    expect(screen.queryByText("No ARW files in what you dropped.")).toBeNull();
+    expect(screen.queryByText("No ARW, DNG or RAF files in what you dropped.")).toBeNull();
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
   });
 

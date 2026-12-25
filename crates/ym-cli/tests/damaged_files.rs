@@ -15,7 +15,7 @@ use serde_json::Value;
 use ym_raw::error::{MESSAGE_CUT_SHORT, MESSAGE_DAMAGED, MESSAGE_EMPTY};
 use ym_raw::testgen::damage::{MatrixFile, valid_files, write_matrix};
 
-const NOT_ARW: &str = "This isn't an ARW file. Yellowmoon opens Sony ARW files only.";
+const NOT_ARW: &str = "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files.";
 
 /// The sentences a failed file may show in `ym render`: the catalogue of `ym_raw::error` for a
 /// damaged file, the fixed one of a file that is not ARW, and the two forms of "not supported".

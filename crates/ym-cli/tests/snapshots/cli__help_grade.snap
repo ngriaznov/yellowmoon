@@ -7,7 +7,7 @@ Grade a photo against a reference picture with Claude Code or Antigravity (Refer
 Usage: ym grade [OPTIONS] --reference <PICTURE> <PHOTO>
 
 Arguments:
-  <PHOTO>  The photo to grade: one raw file (ARW or DNG)
+  <PHOTO>  The photo to grade: one raw file (ARW, DNG or RAF)
 
 Options:
   -q, --quiet                       Print only errors on stderr

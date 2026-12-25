@@ -100,8 +100,7 @@ impl Shot {
 
     fn open(&self) -> Developed {
         let dir = tempfile::tempdir().expect("temp dir");
-        // The session takes files by name; the reader knows a RAF by its first bytes.
-        std::fs::write(dir.path().join("DSCF0001.ARW"), self.builder().build()).expect("write");
+        std::fs::write(dir.path().join("DSCF0001.RAF"), self.builder().build()).expect("write");
         Developed::open(dir)
     }
 }

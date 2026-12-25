@@ -151,7 +151,7 @@ fn run_checked(args: &GradeArgs, console: &mut Console) -> Result<u8, Failure> {
     let Some(photo_path) = expanded.files.first().cloned() else {
         return Err(Failure::new(
             exit::NO_INPUT,
-            "There is no photo to grade. Give a raw file (ARW or DNG).",
+            "There is no photo to grade. Give a raw file (ARW, DNG or RAF).",
         ));
     };
 

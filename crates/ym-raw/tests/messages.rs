@@ -27,7 +27,7 @@ const CATALOGUE: [&str; 7] = [
     MESSAGE_UNREADABLE,
 ];
 
-const NOT_ARW: &str = "This isn't an ARW file. Yellowmoon opens Sony ARW files only.";
+const NOT_ARW: &str = "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files.";
 const ARQ: &str = "Pixel-shift ARQ files aren't supported. Open the individual ARW frames instead.";
 
 const BANNED: [&str; 8] = [

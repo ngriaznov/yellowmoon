@@ -273,7 +273,7 @@ test.describe("text is not selectable, except where people copy it", () => {
   test("the notice of a drop with no ARW files can be selected and copied", async ({ page }) => {
     await openApp(page);
     await dropFiles(page, ["notes.txt"]);
-    await expectCopyable(page, ".ym-drop-zone__notice", "No ARW files in what you dropped.");
+    await expectCopyable(page, ".ym-drop-zone__notice", "No ARW, DNG or RAF files in what you dropped.");
   });
 
   test("the same notice while photos are developing can be selected and copied too", async ({ page }) => {
@@ -282,7 +282,7 @@ test.describe("text is not selectable, except where people copy it", () => {
     await page.getByRole("button", { name: "Open files…" }).click();
     await expect(page.getByRole("heading", { level: 2, name: /^Developing 12 photos/ })).toBeVisible();
     await dropFiles(page, ["notes.txt"]);
-    await expectCopyable(page, ".ym-develop__notice", "No ARW files in what you dropped.");
+    await expectCopyable(page, ".ym-develop__notice", "No ARW, DNG or RAF files in what you dropped.");
     expect(await page.locator(".ym-develop__notice").evaluate((el) => getComputedStyle(el).cursor)).toBe("text");
   });
 

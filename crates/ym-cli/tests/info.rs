@@ -287,7 +287,7 @@ fn several_files_with_one_failure_exit_1_and_still_report_every_file() {
         assert_eq!(line["error"]["kind"], "not_arw");
         assert_eq!(
             line["error"]["message"],
-            "This isn't an ARW file. Yellowmoon opens Sony ARW files only."
+            "This isn't a raw file Yellowmoon can open. It opens ARW, DNG and RAF files."
         );
         assert!(line.get("camera").is_none());
     }
@@ -312,7 +312,7 @@ fn text_mode_reports_failures_on_stderr_and_successes_on_stdout() {
         .code(1)
         .stdout(predicate::str::contains("ILCE-7RM4"))
         .stderr(predicate::str::contains(
-            "notes.txt: This isn't an ARW file.",
+            "notes.txt: This isn't a raw file Yellowmoon can open.",
         ));
 }
 
@@ -323,7 +323,9 @@ fn a_folder_is_reported_as_an_error_not_read() {
         .arg(dir.path())
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("This isn't an ARW file."));
+        .stderr(predicate::str::contains(
+            "This isn't a raw file Yellowmoon can open.",
+        ));
 }
 
 #[test]

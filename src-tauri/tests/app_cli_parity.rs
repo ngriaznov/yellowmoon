@@ -1,7 +1,7 @@
 //! App and CLI parity across separate builds (`docs/13` "App/CLI parity", `AGENTS.md` rule 6).
 //!
-//! The same synthetic ARW is exported in every format through the app's export path and through a `ym` binary, and the
-//! files must be byte for byte the same.
+//! The same synthetic ARW, and synthetic RAFs, are exported in every format through the app's export path and through a `ym`
+//! binary, and the files must be byte for byte the same.
 //!
 //! * The app side is `ym_core::app::Core::export_start`, what the Tauri commands call, compiled here in the dependency
 //!   graph of `yellowmoon-app` (cargo unifies the features of a shared crate within one build, so this graph can differ from
@@ -49,6 +49,7 @@ use ym_export::{
 };
 use ym_gpu::cpu::demosaic::{DEFAULT_METHOD, Method};
 use ym_gpu::device::gpu_required_by_env;
+use ym_raw::testgen::raf::RafBuilder;
 use ym_raw::testgen::{ArwBuilder, gradient_mosaic};
 
 /// The `ym` binary under test, or `None` (with a message) when `YM_BIN` is not set.
@@ -374,6 +375,44 @@ fn every_format_is_byte_identical_between_the_app_graph_and_a_separately_built_y
     let (dir, arw) = sandbox();
     let (core, _app_home) = open_core_on(&arw, DEFAULT_METHOD, Some(&slot));
     assert_every_format_is_identical(&core, &ym, &arw, dir.path(), &[("YELLOWMOON_GPU", "on")]);
+}
+
+/// A sandbox with one synthetic RAF (`docs/39`): X-Trans lossless or Bayer lossy.
+fn raf_sandbox(xtrans: bool) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("photos")).expect("photos");
+    std::fs::create_dir_all(root.join("cli-home")).expect("cli home");
+    let values: Vec<u16> = (0..768 * 120)
+        .map(|i| (1200 + (i * 11) % 9000) as u16)
+        .collect();
+    let mut builder = if xtrans {
+        RafBuilder::xtrans(768, 120, 14, &values)
+    } else {
+        RafBuilder::bayer(768, 120, 14, &values)
+    };
+    builder.compress(&values, (!xtrans).then_some(&[2u8][..]));
+    let raf = root.join("photos").join("DSCF0001.RAF");
+    std::fs::write(&raf, builder.build()).expect("write a synthetic RAF");
+    (dir, raf)
+}
+
+/// The same for a Fujifilm RAF (`docs/39` section 6, RF-G6), which is only read.
+#[test]
+fn every_format_of_a_raf_is_byte_identical_between_the_app_graph_and_ym() {
+    let Some(ym) = command_line_tool() else {
+        return;
+    };
+    for xtrans in [true, false] {
+        let (dir, raf) = raf_sandbox(xtrans);
+        let before = std::fs::read(&raf).expect("read the RAF");
+        let (core, _app_home) = open_core(&raf, DEFAULT_METHOD);
+        assert_every_format_is_identical(&core, &ym, &raf, dir.path(), &[]);
+        assert!(
+            std::fs::read(&raf).expect("read the RAF") == before,
+            "the original is not written to"
+        );
+    }
 }
 
 /// The same with Menon, the previous default, forced on both sides; and the switch itself: forcing the

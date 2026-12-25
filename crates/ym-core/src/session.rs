@@ -140,7 +140,7 @@ use crate::settings::{
 pub const MOSAIC_CACHE_LEN: usize = 3;
 
 /// The message of the Start screen when a drop holds no ARW file (`docs/11` section Start).
-pub const NO_ARW_MESSAGE: &str = "No ARW files in what you dropped.";
+pub const NO_ARW_MESSAGE: &str = "No ARW, DNG or RAF files in what you dropped.";
 
 /// The bytes of a decoded mosaic of `width` x `height` photosites: two bytes each (`docs/26` H-13).
 fn mosaic_bytes(width: u32, height: u32) -> u64 {

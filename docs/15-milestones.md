@@ -848,6 +848,8 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 **RF-08 · Entry points, copy, gates** (all). The extension list, `ym info`, the user docs, the changelog, golden entries, RF-G1 to RF-G8 reported. *Done when:* the gates are reported in `docs/STATUS.md`.
 
+*As built, first part (RF-08a, 2026-12-25, branch `rf-08-entry`):* every entry point takes `.raf`, `ym info` and the app's Camera card say the Fujifilm sentences (`docs/39` section 5). **Open:** the changelog, golden entries, the gate report, and the wording of RF-H2.
+
 **RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves.
 
 **[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX. **[HUMAN] RF-H2 · The wording** of README, About and the cask, which name Sony today.

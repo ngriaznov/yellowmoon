@@ -12,19 +12,19 @@ const files = (...names: string[]) => ({
 
 describe("DropZone", () => {
   it("is a glasscn Card, with an Item for its notice", () => {
-    render(<DropZone title="Drop files or a folder" notice="No ARW files in what you dropped." />);
+    render(<DropZone title="Drop files or a folder" notice="No ARW, DNG or RAF files in what you dropped." />);
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toHaveAttribute("data-slot", "card");
     expect(screen.getByRole("alert")).toHaveAttribute("data-slot", "item");
   });
 
   it("is a named group with a title, a hint and actions", () => {
     render(
-      <DropZone title="Drop files or a folder" hint="ARW and DNG files, as many as you like">
+      <DropZone title="Drop files or a folder" hint="ARW, DNG and RAF files, as many as you like">
         <button type="button">Open files…</button>
       </DropZone>,
     );
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
-    expect(screen.getByText("ARW and DNG files, as many as you like")).toBeInTheDocument();
+    expect(screen.getByText("ARW, DNG and RAF files, as many as you like")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files…" })).toBeInTheDocument();
   });
 
@@ -44,8 +44,8 @@ describe("DropZone", () => {
   });
 
   it("announces a notice about the last drop", () => {
-    render(<DropZone title="Drop" notice="No ARW files in what you dropped." />);
-    expect(screen.getByRole("alert")).toHaveTextContent("No ARW files in what you dropped.");
+    render(<DropZone title="Drop" notice="No ARW, DNG or RAF files in what you dropped." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("No ARW, DNG or RAF files in what you dropped.");
   });
 
   it("accepts files dropped on it and reports their names", () => {
@@ -98,13 +98,16 @@ describe("paths from a drop", () => {
     expect(isArwPath("DSC04201.ARW")).toBe(true);
     expect(isArwPath("/x/dsc.arw")).toBe(true);
     expect(isArwPath("/x/dsc.DNG")).toBe(true);
+    expect(isArwPath("/x/DSCF0001.RAF")).toBe(true);
+    expect(isArwPath("/x/dscf.raf")).toBe(true);
+    expect(isArwPath("/x/a.draf")).toBe(false);
     expect(isArwPath("photo.jpg")).toBe(false);
     expect(isArwPath("DSC.ARW.zip")).toBe(false);
   });
 
   it("keeps ARW files and possible folders and ignores everything else", () => {
-    expect(filterArwPaths(["a.ARW", "b.jpg", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw", "e.sr2"])).toEqual({
-      accepted: ["a.ARW", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw"],
+    expect(filterArwPaths(["a.ARW", "b.jpg", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw", "f.RAF", "e.sr2"])).toEqual({
+      accepted: ["a.ARW", "Lisbon", "/Users/me/Lisbon trip", "c.dng", "d.arw", "f.RAF"],
       ignored: ["b.jpg", "e.sr2"],
     });
     expect(filterArwPaths(["a.jpg", "b.png"]).accepted).toEqual([]);
