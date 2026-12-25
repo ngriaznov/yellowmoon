@@ -425,6 +425,8 @@ fn a_dng_renders_as_the_raf_of_the_same_samples() {
         raf.black = vec![BLACK as u32; raf.black.len()];
         raf.as_shot = gains(white);
         raf.exposure = (-72, 100);
+        // The DNG below states no lens correction, so the RAF has no lens tables either.
+        raf.lens = Default::default();
         let raf = raf.build();
         // A converter keeps the camera's frame as the default crop.
         let crop = probe_bytes(&raf)
