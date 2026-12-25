@@ -35,7 +35,7 @@ Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG f
 6. **Our own export re-opens as a linear DNG with no make (owner, answer 2).** §10.
 7. **The file's opcodes are applied, lens ones included (owner, answer 3).** §8.
 8. **Bradford** is the chromatic adaptation of the matrix route (owner, answer 11).
-9. **Auto exposure uses the constant** `CAMERA_GAIN_EV` (+1.11 EV); `BaselineExposure` is read only in the Before view (owner, answer 5).
+9. **Auto exposure uses the constant** `CAMERA_GAIN_EV` (+1.11 EV); `BaselineExposure` is read only in the Before view (owner, answer 5); a Fujifilm X or GFX mosaic takes its exposure from the RAF record, `BaselineExposure` as the fallback (`docs/39` §3.1).
 10. **No illuminant estimate for non-Sony files** (owner, answer 8): `AsShotNeutral` and the light presets only.
 11. **One list of supported extensions** in `ym-core`, used by the session, the CLI, the app's dialog and the webview (§11).
 
@@ -47,7 +47,7 @@ The probe reads, from the DNG:
 
 - `Make`, `Model`, `UniqueCameraModel` (tag 0xC614), `DNGVersion`, `DNGBackwardVersion`, `ProfileName` (0xC6F8), `NewSubFileType`;
 - the raw IFD: of all IFDs reached through IFD0 and `SubIFDs`, the one with `NewSubFileType` 0 (full resolution, not a reduced picture, mask or depth map) and the largest area whose `PhotometricInterpretation` is 32803 (CFA), 34892 (LinearRaw) or, for a monochrome file, 1 (§6.5);
-- `DNGPrivateData` (0xC634) for the Sony block (§4.1);
+- `DNGPrivateData` (0xC634) for the Sony block (§4.1) and, in a Fujifilm file, the exposure offset of the RAF record (`docs/39` §3.1);
 - the XMP packet (tag 700) for `ym:PipelineVersion`.
 
 **Order of the checks.**

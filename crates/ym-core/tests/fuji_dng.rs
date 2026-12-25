@@ -127,14 +127,15 @@ fn open(name: &str, bytes: &[u8]) -> Developed {
 #[test]
 fn only_a_fujifilm_mosaic_of_the_x_and_gfx_bodies_takes_the_profiles() {
     for xtrans in [true, false] {
-        for model in ["X-T3", "GFX 50S", "X100V"] {
+        // The first X100 writes "FinePix X100", and a body nobody has listed goes by its name.
+        for model in ["X-T3", "GFX 50S", "X100V", "X100S", "FinePix X100", "X-T9"] {
             let m = meta(&dng("FUJIFILM", model, xtrans, Some(0.15)));
             assert_eq!(color_route_of(&m), ColorRoute::Fujifilm, "{model}");
             assert!(!uses_matrix_route(m.dng.as_deref().expect("a DNG")));
         }
         for (make, model) in [
             ("FUJIFILM", "FinePix S5Pro"),
-            ("FUJIFILM", "FinePix X100"),
+            ("FUJIFILM", "FinePix S3Pro"),
             ("Leica", "X2"),
         ] {
             let m = meta(&dng(make, model, xtrans, Some(0.15)));
@@ -160,6 +161,126 @@ fn baseline_exposure_is_read_as_the_offset_it_stands_for() {
     for b in [None, Some(0.0), Some(-0.57), Some(-0.575), Some(20.0)] {
         near(gain(b), FUJI_ENGINE_GAIN_EV + 0.72);
     }
+}
+
+/// A tag block of a RAF: the exposure offset (when given) beside one other tag of odd length.
+fn tag_block(offset: Option<(i16, i16)>) -> Vec<u8> {
+    let mut tags: Vec<(u16, Vec<u8>)> = vec![(0x2000, vec![7; 3])];
+    if let Some((num, den)) = offset {
+        let value = [num.to_be_bytes(), den.to_be_bytes()].concat();
+        tags.push((0x9650, value));
+    }
+    let mut block = u32::try_from(tags.len())
+        .expect("few")
+        .to_be_bytes()
+        .to_vec();
+    for (tag, value) in tags {
+        block.extend(tag.to_be_bytes());
+        block.extend(u16::try_from(value.len()).expect("short").to_be_bytes());
+        block.extend(value);
+    }
+    block
+}
+
+/// The private data as the converter lays it out: a maker note of odd length, padded, then the RAF
+/// record.
+fn private_data(block: &[u8]) -> Vec<u8> {
+    let header = [9u8; 132];
+    let mut record = b"MM".to_vec();
+    record.extend(132u32.to_be_bytes());
+    record.extend(header);
+    record.extend(u32::try_from(block.len()).expect("small").to_be_bytes());
+    record.extend(block);
+    // Four bytes follow the tag block in real files.
+    record.extend([0; 4]);
+    let mut out = b"Adobe\0".to_vec();
+    for (name, body) in [(b"MakN", vec![1u8; 11]), (b"RAF ", record)] {
+        out.extend(name);
+        out.extend(u32::try_from(body.len()).expect("small").to_be_bytes());
+        out.extend(&body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+    }
+    out
+}
+
+/// Where the `RAF ` record's name starts in [`private_data`].
+const RECORD_AT: usize = 6 + 8 + 11 + 1;
+
+fn recorded(private: Vec<u8>, baseline: f64) -> RawMetadata {
+    let mut b = dng("FUJIFILM", "X-T3", true, Some(baseline));
+    b.private_data = Some(private);
+    meta(&b)
+}
+
+#[test]
+fn the_offset_in_the_raf_record_goes_before_baseline_exposure() {
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} against {b}");
+    let gain = |offset| camera_gain_ev(&recorded(private_data(&tag_block(Some(offset))), 0.15));
+    near(gain((-158, 100)), FUJI_ENGINE_GAIN_EV + 1.58);
+    // As in a RAF: 0, a zero denominator and more than 5 EV read as -0.72.
+    for offset in [(0, 100), (-72, 0), (-600, 100)] {
+        near(gain(offset), FUJI_ENGINE_GAIN_EV + 0.72);
+    }
+    // The same value in a RAF gives the same gain.
+    let (data, _) = samples(true);
+    for offset in [(-158, 100), (0, 100)] {
+        let mut raf = RafBuilder::xtrans(W, H, 14, &data);
+        raf.model = "X-T3".to_owned();
+        raf.exposure = offset;
+        let raf = probe_bytes(&raf.build()).expect("probe");
+        near(camera_gain_ev(&raf), gain(offset));
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_read_falls_back_to_baseline_exposure() {
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} against {b}");
+    // `BaselineExposure` 1.00 stands for an offset of -1.57.
+    let fallback = FUJI_ENGINE_GAIN_EV + 1.57;
+    let gain = |private: Vec<u8>| camera_gain_ev(&recorded(private, 1.0));
+    let block = tag_block(Some((-72, 100)));
+    let whole = private_data(&block);
+    near(gain(whole.clone()), FUJI_ENGINE_GAIN_EV + 0.72);
+    near(gain(Vec::new()), fallback);
+    near(gain(private_data(&tag_block(None))), fallback);
+    // Cut at every length up to the end of the tag block (four spare bytes and a pad byte follow).
+    let end = whole.len() - 4 - (whole.len() % 2);
+    for length in 0..end - 1 {
+        near(gain(whole[..length].to_vec()), fallback);
+    }
+    // Each length and count made too large, and a byte order the converter does not write.
+    let header = RECORD_AT + 8 + 2;
+    let dir = header + 4 + 132;
+    for at in [6 + 4, RECORD_AT + 4, header, dir, dir + 4] {
+        let mut damaged = whole.clone();
+        damaged[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        near(gain(damaged), fallback);
+    }
+    let mut little = whole.clone();
+    little[RECORD_AT + 8..RECORD_AT + 10].copy_from_slice(b"II");
+    near(gain(little), fallback);
+    // A count one above the entries that are there.
+    let mut count = block.clone();
+    count[3] += 1;
+    near(gain(private_data(&count)), fallback);
+    // Another maker's file is not read at all.
+    let mut other = dng("Leica", "X2", true, Some(1.0));
+    other.private_data = Some(whole);
+    assert_eq!(
+        meta(&other).dng.expect("a DNG").raf_exposure_offset_ev,
+        None
+    );
+}
+
+#[test]
+fn a_file_without_an_as_shot_white_takes_no_white_scale() {
+    let mut b = dng("FUJIFILM", "X-T5", true, Some(0.15));
+    b.colour.as_mut().expect("colour").as_shot_neutral = None;
+    let d = open("DSCF0001.DNG", &b.build());
+    let view = d.session.view(d.id).expect("view");
+    assert_eq!(view.camera.matched.white_scale, [1.0; 3]);
 }
 
 #[test]

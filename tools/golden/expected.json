@@ -63,7 +63,7 @@
       "pipeline_version": "0.21.0"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "7d3e2a6c9c3cc96737ef27c5470bded09b6b6636f5b39ad3aa66a3b2802ef596",
+      "pixels_sha256": "8ca943c165c85e2acbf759ed5359e2e9df289b989bf431844df122d4cfd5dbd1",
       "width": 4000,
       "height": 3000,
       "pipeline_version": "0.21.0"
@@ -147,7 +147,7 @@
       "pipeline_version": "0.21.0"
     },
     "dng-open/fuji-xpro2-hdr": {
-      "pixels_sha256": "1a6b5c18019840b27bff2dba3b5127c6270f4270d4696099da44d0854227bf5f",
+      "pixels_sha256": "6d4376884498c4fa1035d4ffbe033d5346627c47bce667ee4545c8ab508a14fd",
       "width": 6032,
       "height": 4032,
       "pipeline_version": "0.21.0"
@@ -1171,7 +1171,21 @@
       "note": "RF-06: a Fujifilm X or GFX mosaic DNG takes the Fujifilm profiles instead of the matrices in the file (docs/39 section 3.1). This file's matrix for D65 is XYZ to sRGB and it states no as-shot white, so the white scale read from it is wrong: open",
       "changed": 1,
       "added": 0,
-      "max_delta_e_2000": 15.915172857708013
+      "max_delta_e_2000": 15.915172857708011
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "RF-06 round 2: a Fujifilm DNG takes its exposure offset from the RAF record in its private data (-1.58, not the -1.57 that BaselineExposure implies)",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 0.2598921863954856
+    },
+    {
+      "pipeline_version": "0.21.0",
+      "note": "RF-06 round 2: a DNG without AsShotNeutral takes no white scale; this HDR merge's D65 matrix is XYZ to sRGB",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 44.0248709383704
     }
   ]
 }

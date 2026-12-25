@@ -126,7 +126,11 @@ pub fn file_white_scale(
         return None;
     }
     if let Some(info) = meta.dng.as_deref() {
-        if matches!(matched.how, MatchKind::SensorFamily { .. }) {
+        // A file that does not state its as-shot white does not state its body's colour either: an HDR
+        // merge can hold a placeholder matrix.
+        if matches!(matched.how, MatchKind::SensorFamily { .. })
+            || fuji::neutral_rgb(info).is_none()
+        {
             return None;
         }
         return dng_white_scale(info, profile);
@@ -193,11 +197,15 @@ const ADOBE_FUJI_BASELINE_EV: f64 = 0.57;
 /// wrote 0.
 const MIN_IMPLIED_OFFSET_EV: f64 = 0.01;
 
-/// The exposure offset of a Fujifilm file, `None` when it states none. A RAF writes it; in a DNG it is
-/// what `BaselineExposure` implies.
+/// The exposure offset of a Fujifilm file, `None` when it states none. A RAF writes it, and a converter's
+/// DNG keeps it in its private data; a DNG without that record gives what `BaselineExposure` implies.
 fn fuji_exposure_offset_ev(meta: &RawMetadata) -> Option<f64> {
-    let offset = if let Some(raf) = meta.raf.as_deref() {
-        raf.exposure_offset_ev.filter(|v| *v != 0.0)?
+    let recorded = match meta.raf.as_deref() {
+        Some(raf) => Some(raf.exposure_offset_ev.unwrap_or(0.0)),
+        None => meta.dng.as_deref()?.raf_exposure_offset_ev,
+    };
+    let offset = if let Some(recorded) = recorded {
+        Some(recorded).filter(|v| *v != 0.0)?
     } else {
         let baseline = meta
             .dng

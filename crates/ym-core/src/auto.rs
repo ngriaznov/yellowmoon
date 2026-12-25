@@ -1076,11 +1076,7 @@ fn crop_class(meta: &RawMetadata) -> Option<BodyClass> {
 /// The sensor class of a Fujifilm body from its model string: the format of the family, as published.
 /// The GFX sensors are larger than full frame, which is the nearest class the prior has.
 fn fuji_class(model: &str) -> BodyClass {
-    let model: String = model
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let model = ym_raw::raf::model_key(model);
     match model.as_str() {
         "X10" | "X20" | "X30" | "XQ1" | "XQ2" | "XF1" | "X-S1" => BodyClass::Compact,
         "XHALF" => BodyClass::OneInch,

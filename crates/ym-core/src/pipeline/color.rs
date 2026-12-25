@@ -259,6 +259,7 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
         let tags = &dng.colour;
         let facts = (
             dng.baseline_exposure.map(f64::to_bits),
+            dng.raf_exposure_offset_ev.map(f64::to_bits),
             &tags.color_matrix,
             &tags.calibration_illuminant,
             &tags.camera_calibration,

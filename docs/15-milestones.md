@@ -840,7 +840,7 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 **RF-06 · Fujifilm DNGs on the profiles** (RF-05). *Done when:* RF-G5.
 
-*As built (2026-12-25, branch `rf-06-fuji-dng`):* the route, exposure, white scale and as-shot white are in (`docs/39` section 3.1). **RF-G5 fails** (2 of 12 pairs under 0.5 by default, 4 with lens corrections off): the converter's `BaselineExposure`, the opcodes it writes and, on the X70, its black level differ from the RAF. RF-G8 holds: three Fujifilm DNG goldens moved.
+*As built (2026-12-25, branch `rf-06-fuji-dng`):* the route, exposure (the RAF record in `DNGPrivateData`), white scale (only with `AsShotNeutral`) and as-shot white are in (`docs/39` section 3.1); the first X100 is read. **RF-G5 fails:** 7 of 12 pairs under 0.5 by default, 11 with lens off. The misses are what the converter wrote: no vignetting or distortion (GFX100S, X-H2S), no or different CA and distortion (X-Pro1, X-A1), black 1024 for 1020 and no CA (X70).
 
 **RF-07 · The lens tables** (RF-02). *Done when:* the format is confirmed by two independent checks, the residual distortion and CA on real files are reported, and the device equals the CPU. If the format cannot be confirmed, the card says "Lens data: none" and the task stays open.
 
