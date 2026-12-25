@@ -129,7 +129,7 @@ expression: v
     "intensity": 100
   },
   "notes": [],
-  "pipeline_version": "0.21.1",
+  "pipeline_version": "0.22.0",
   "preview": "[preview location]",
   "raf": {
     "dynamic_range_percent": 200,
