@@ -542,7 +542,7 @@ jobs:
   #    under test. (`cargo tree -p ym-cli -p golden -e normal -i ym-raw` shows it.) tools/fetch/synthetic.sh builds golden too,
   #    and that is another invocation again.
   #  - `--require-all`: a file that is not on disk fails the run instead of being skipped, so a half generated set cannot pass.
-  #  - The reference pictures (testdata/golden/refs, about 280 MB) live in a cache keyed on expected.json. `--write-missing-refs`
+  #  - The reference pictures (testdata/golden/refs, about 280 MB, and about 1 GB more for the full-size pictures of raf-public) live in a cache keyed on expected.json. `--write-missing-refs`
   #    gives every identical picture without a reference file one, so a green run fills the cache; a changed picture is
   #    measured against its reference (a change above ΔE00 0.5 fails). GitHub evicts a cache that nobody has used for seven days,
   #    which is why this job also runs on the nightly schedule.
