@@ -1264,9 +1264,11 @@ fn mosaic_against_linear() {
             "{id}: default or linear missing"
         );
         // Both are tone-mapped from the same level: the mosaic at 0 EV, the linear file at the EV that undoes its gain.
-        let (gain, excluded) = gain_and_knee(&d, &l);
-        let ev = -gain.log2();
+        // The levels are read from the file that is rendered: a Fujifilm DNG takes its black level and lens tables from the
+        // camera's block in place of the file's opcodes, which its copy does not.
         let mosaic = without_maker(&d, copies.path());
+        let (gain, excluded) = gain_and_knee(&mosaic, &l);
+        let ev = -gain.log2();
         let (a, b) = (
             render_with(&mosaic, None, Some(0.0), recovery_off),
             render_with(&l, None, Some(ev), recovery_off),
