@@ -15,7 +15,7 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
-use super::prep::{VigU, VignetteTable};
+use super::prep::{VigR, VigU, VignetteTable};
 use super::shader::KernelId;
 use super::util::GROUP;
 use crate::cpu::tiling::Rect;
@@ -54,6 +54,14 @@ struct BinU {
     /// The four weight arrays, three vec4s each.
     wts: [[f32; 4]; 12],
     vig: VigU,
+}
+
+/// The uniform block of `BinRadii` and `BinSigmaRadii`: `BinU` and the knot radii after it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BinRadiiU {
+    base: BinU,
+    vr: VigR,
 }
 
 /// What the binning needs to know about the frame.
@@ -265,25 +273,22 @@ pub fn encode_bin(
     u.band[0] = out_row0 as u32;
     // The output rows are written at their own row index less the destination's first row: the
     // dispatch starts at `rows.start`.
-    let ub = passes.uniform("bin uniform", &u)?;
     let radii = params
         .vignette
         .as_ref()
         .and_then(VignetteTable::radii_uniform);
-    let knot_radii = radii
-        .as_ref()
-        .map(|r| passes.uniform("bin knot radii", r))
-        .transpose()?;
-    let mut bindings = vec![
+    let (kernel, ub) = match radii {
+        Some(vr) => (
+            KernelId::BinRadii,
+            passes.uniform("bin uniform", &BinRadiiU { base: u, vr })?,
+        ),
+        None => (KernelId::Bin, passes.uniform("bin uniform", &u)?),
+    };
+    let bindings = [
         (0, ub.binding()),
         (1, slab.buf.binding()),
         (2, out.buf.binding()),
     ];
-    let mut kernel = KernelId::Bin;
-    if let Some(r) = &knot_radii {
-        kernel = KernelId::BinRadii;
-        bindings.push((7, r.binding()));
-    }
     passes.dispatch(
         kernel,
         "bin",
@@ -331,25 +336,22 @@ pub fn encode_bin_sigma(
     u.flags[1] = sigma.width as u32;
     u.flags[2] = sigma.height as u32;
     u.out = [0, oh as u32, out.stride as u32, out.plane_len() as u32];
-    let ub = passes.uniform("bin sigma uniform", &u)?;
     let radii = params
         .vignette
         .as_ref()
         .and_then(VignetteTable::radii_uniform);
-    let knot_radii = radii
-        .as_ref()
-        .map(|r| passes.uniform("bin sigma knot radii", r))
-        .transpose()?;
-    let mut bindings = vec![
+    let (kernel, ub) = match radii {
+        Some(vr) => (
+            KernelId::BinSigmaRadii,
+            passes.uniform("bin sigma uniform", &BinRadiiU { base: u, vr })?,
+        ),
+        None => (KernelId::BinSigma, passes.uniform("bin sigma uniform", &u)?),
+    };
+    let bindings = [
         (0, ub.binding()),
         (1, sigma.buf.binding()),
         (2, out.buf.binding()),
     ];
-    let mut kernel = KernelId::BinSigma;
-    if let Some(r) = &knot_radii {
-        kernel = KernelId::BinSigmaRadii;
-        bindings.push((7, r.binding()));
-    }
     passes.dispatch(
         kernel,
         "bin sigma",
@@ -424,11 +426,13 @@ pub(super) fn body(id: KernelId) -> String {
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
     s.push_str(include_str!("../shaders/front_exact.wgsl"));
     s.push_str(include_str!("../shaders/front_vig.wgsl"));
-    s.push_str(super::prep::vig_gain_wgsl(matches!(
-        id,
-        KernelId::BinRadii | KernelId::BinSigmaRadii
-    )));
-    s.push_str(include_str!("../shaders/bin.wgsl"));
+    let radii = matches!(id, KernelId::BinRadii | KernelId::BinSigmaRadii);
+    s.push_str(super::prep::vig_gain_wgsl(radii));
+    s.push_str(&super::prep::with_radii_tail(
+        include_str!("../shaders/bin.wgsl"),
+        "BinU",
+        radii.then_some("vr: VigR"),
+    ));
     let entry = match id {
         KernelId::BinSigma | KernelId::BinSigmaRadii => "bin_sigma_main",
         _ => "bin_main",
@@ -449,9 +453,14 @@ mod tests {
 
     #[test]
     fn the_uniform_block_has_the_layout_of_its_rust_struct() {
-        for id in [KernelId::Bin, KernelId::BinSigma] {
+        for id in [
+            KernelId::Bin,
+            KernelId::BinSigma,
+            KernelId::BinRadii,
+            KernelId::BinSigmaRadii,
+        ] {
             let (fields, span) = uniform_layout(id, "pu");
-            let want = [
+            let mut want = vec![
                 ("zero", offset_of!(BinU, zero)),
                 ("dims", offset_of!(BinU, dims)),
                 ("frame", offset_of!(BinU, frame)),
@@ -465,12 +474,17 @@ mod tests {
                 ("wts", offset_of!(BinU, wts)),
                 ("vig", offset_of!(BinU, vig)),
             ];
+            let mut size = size_of::<BinU>();
+            if matches!(id, KernelId::BinRadii | KernelId::BinSigmaRadii) {
+                want.push(("vr", offset_of!(BinRadiiU, vr)));
+                size = size_of::<BinRadiiU>();
+            }
             assert_eq!(fields.len(), want.len(), "{id:?}");
             for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
                 assert_eq!(name, want_name);
                 assert_eq!(*offset as usize, want_offset, "{id:?}: offset of {name}");
             }
-            assert_eq!(span as usize, size_of::<BinU>(), "{id:?}");
+            assert_eq!(span as usize, size, "{id:?}");
         }
     }
 

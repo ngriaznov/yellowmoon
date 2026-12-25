@@ -4,13 +4,13 @@
 // (`pu.vig.info.y`); `x` below is that variable, from the exact integer `X^2 + Y^2` of the doubled
 // offset: `sqrt(X^2 + Y^2) / hypot(width, height)`, or `(X^2 + Y^2) / (width^2 + height^2)`. The
 // scale is `pu.vig.k.xy`.
+//
+// The positions are `pu.vr`, the tail of the kernel's one uniform block (K3 of `docs/17-gpu.md`).
 
 struct VigR {
     at: array<vec4<f32>, 16>,    // the knot positions in `x` as pairs, packed as `VigU::att`
     inv: array<vec4<f32>, 16>,   // 1 / (at[i + 1] - at[i]) as pairs
 }
-
-@group(0) @binding(7) var<uniform> vr: VigR;
 
 fn vig_pair(v: vec4<f32>, i: u32) -> vec2<f32> {
     if ((i & 1u) == 0u) {
@@ -35,9 +35,9 @@ fn vig_gain(dx2: i32, dy2: i32) -> f32 {
     let last = pu.vig.info.x - 1u;
     // The last knot at or below `x`.
     var i = 0u;
-    var past = df_add(x, df_neg(vig_pair(vr.at[0], 0u)));
+    var past = df_add(x, df_neg(vig_pair(pu.vr.at[0], 0u)));
     for (var k = 1u; k <= last; k = k + 1u) {
-        let d = df_add(x, df_neg(vig_pair(vr.at[k >> 1u], k)));
+        let d = df_add(x, df_neg(vig_pair(pu.vr.at[k >> 1u], k)));
         if (d.x < 0.0) {
             break;
         }
@@ -46,7 +46,7 @@ fn vig_gain(dx2: i32, dy2: i32) -> f32 {
     }
     var att = vig_att(i);
     if (i < last && past.x > 0.0) {
-        let t = df_mul(past, vig_pair(vr.inv[i >> 1u], i));
+        let t = df_mul(past, vig_pair(pu.vr.inv[i >> 1u], i));
         att = df_add(att, df_mul(df_add(vig_att(i + 1u), df_neg(att)), t));
     }
     if (att.x < pu.vig.k.z) {

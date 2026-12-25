@@ -1,6 +1,6 @@
 // The tables of `lens_even.wgsl` for knots at radii of their own (`cpu::spline::LinearKnots::at_radii`):
-// the same `factor_minus_one`, the knot radii from their own uniform. `scale` is `1 / hypot(width,
-// height)`, so that `root * scale` is the radius.
+// the same `factor_minus_one`, the knot radii from `pu.kr`, the tail of the kernel's one uniform block
+// (K3 of `docs/17-gpu.md`). `scale` is `1 / hypot(width, height)`, so that `root * scale` is the radius.
 
 struct LensR {
     square: vec4<u32>,          // linear in the squared radius: distortion, red, blue, 0
@@ -8,8 +8,6 @@ struct LensR {
     car: array<vec4<f32>, 8>,
     cab: array<vec4<f32>, 8>,
 }
-
-@group(0) @binding(3) var<uniform> kr_: LensR;
 
 fn knot(tab: u32, i: u32) -> f32 {
     if (tab == 0u) {
@@ -23,12 +21,12 @@ fn knot(tab: u32, i: u32) -> f32 {
 
 fn knot_at(tab: u32, i: u32) -> f32 {
     if (tab == 0u) {
-        return kr_.dist[i >> 2u][i & 3u];
+        return pu.kr.dist[i >> 2u][i & 3u];
     }
     if (tab == 1u) {
-        return kr_.car[i >> 2u][i & 3u];
+        return pu.kr.car[i >> 2u][i & 3u];
     }
-    return kr_.cab[i >> 2u][i & 3u];
+    return pu.kr.cab[i >> 2u][i & 3u];
 }
 
 fn factor_minus_one(tab: u32, n: u32, scale: f32, root: f32) -> f32 {
@@ -37,7 +35,7 @@ fn factor_minus_one(tab: u32, n: u32, scale: f32, root: f32) -> f32 {
     }
     let r = root * scale;
     var x = r;
-    if (kr_.square[tab] != 0u) {
+    if (pu.kr.square[tab] != 0u) {
         x = r * r;
     }
     if (!(x > knot_at(tab, 0u))) {

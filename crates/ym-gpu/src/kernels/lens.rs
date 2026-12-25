@@ -54,6 +54,14 @@ struct LensU {
     g: GridU,
 }
 
+/// The uniform block of `LensRadii`: `LensU` and the knot radii after it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LensRadiiU {
+    base: LensU,
+    kr: LensR,
+}
+
 /// A lens geometry as the shader reads it.
 #[derive(Clone, Debug)]
 pub struct LensTable {
@@ -72,7 +80,7 @@ pub struct LensTable {
     radii: Option<LensR>,
 }
 
-/// The uniform block of the knot radii (`lens_radii.wgsl`).
+/// The knot radii as the shader reads them (`LensR` of `lens_radii.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct LensR {
@@ -299,23 +307,22 @@ pub fn encode_lens(
         g: grid,
     };
     let mut u = u;
-    let mut kernel = KernelId::Lens;
-    let mut radii = None;
-    if let Some(r) = &table.radii {
-        // The shader takes the radius itself, not the knot index.
-        u.k = [(1.0 / diag) as f32, (1.0 / diag) as f32, 0.0, 0.0];
-        kernel = KernelId::LensRadii;
-        radii = Some(passes.uniform("lens knot radii", r)?);
-    }
-    let ub = passes.uniform("lens uniform", &u)?;
-    let mut bindings = vec![
+    let (kernel, ub) = match table.radii {
+        Some(kr) => {
+            // The shader takes the radius itself, not the knot index.
+            u.k = [(1.0 / diag) as f32, (1.0 / diag) as f32, 0.0, 0.0];
+            (
+                KernelId::LensRadii,
+                passes.uniform("lens uniform", &LensRadiiU { base: u, kr })?,
+            )
+        }
+        None => (KernelId::Lens, passes.uniform("lens uniform", &u)?),
+    };
+    let bindings = [
         (0, ub.binding()),
         (1, src.buf.binding()),
         (2, dst.buf.binding()),
     ];
-    if let Some(r) = &radii {
-        bindings.push((3, r.binding()));
-    }
     passes.dispatch(
         kernel,
         "lens r9",
@@ -366,7 +373,11 @@ pub fn lens(
 pub(super) fn body(id: KernelId) -> String {
     let mut s = String::new();
     s.push_str(include_str!("../shaders/front_opaque.wgsl"));
-    s.push_str(include_str!("../shaders/lens.wgsl"));
+    s.push_str(&super::prep::with_radii_tail(
+        include_str!("../shaders/lens.wgsl"),
+        "LensU",
+        (id == KernelId::LensRadii).then_some("kr: LensR"),
+    ));
     s.push_str(if id == KernelId::LensRadii {
         include_str!("../shaders/lens_radii.wgsl")
     } else {
@@ -390,25 +401,32 @@ mod tests {
 
     #[test]
     fn the_uniform_block_has_the_layout_of_its_rust_struct() {
-        let (fields, span) = uniform_layout(KernelId::Lens, "pu");
-        let want = [
-            ("zero", offset_of!(LensU, zero)),
-            ("src", offset_of!(LensU, src)),
-            ("out", offset_of!(LensU, out)),
-            ("dst", offset_of!(LensU, dst)),
-            ("fr", offset_of!(LensU, fr)),
-            ("flags", offset_of!(LensU, flags)),
-            ("k", offset_of!(LensU, k)),
-            ("dist", offset_of!(LensU, dist)),
-            ("car", offset_of!(LensU, car)),
-            ("cab", offset_of!(LensU, cab)),
-            ("g", offset_of!(LensU, g)),
-        ];
-        assert_eq!(fields.len(), want.len());
-        for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
-            assert_eq!(name, want_name);
-            assert_eq!(*offset as usize, want_offset, "offset of {name}");
+        for id in [KernelId::Lens, KernelId::LensRadii] {
+            let (fields, span) = uniform_layout(id, "pu");
+            let mut want = vec![
+                ("zero", offset_of!(LensU, zero)),
+                ("src", offset_of!(LensU, src)),
+                ("out", offset_of!(LensU, out)),
+                ("dst", offset_of!(LensU, dst)),
+                ("fr", offset_of!(LensU, fr)),
+                ("flags", offset_of!(LensU, flags)),
+                ("k", offset_of!(LensU, k)),
+                ("dist", offset_of!(LensU, dist)),
+                ("car", offset_of!(LensU, car)),
+                ("cab", offset_of!(LensU, cab)),
+                ("g", offset_of!(LensU, g)),
+            ];
+            let mut size = size_of::<LensU>();
+            if id == KernelId::LensRadii {
+                want.push(("kr", offset_of!(LensRadiiU, kr)));
+                size = size_of::<LensRadiiU>();
+            }
+            assert_eq!(fields.len(), want.len(), "{id:?}");
+            for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
+                assert_eq!(name, want_name);
+                assert_eq!(*offset as usize, want_offset, "{id:?}: offset of {name}");
+            }
+            assert_eq!(span as usize, size, "{id:?}");
         }
-        assert_eq!(span as usize, size_of::<LensU>());
     }
 }

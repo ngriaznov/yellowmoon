@@ -25,6 +25,7 @@
 //! and `cpu::gains::apply_gains`; a tile of any rectangle equals the whole frame bit for bit (the
 //! stage is pointwise and positions are integers, D4/D5).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -615,6 +616,26 @@ pub(crate) struct VigR {
     inv: [[f32; 4]; 16],
 }
 
+/// `shader` with `member` added at the end of its struct `block`, or as it is for `None`: a kernel
+/// for knots at their own radii keeps them in the tail of its one uniform block (K3 of
+/// `docs/17-gpu.md`). The other kernels' text stays byte for byte (`tests/shaders_u16_pin.rs`).
+pub(super) fn with_radii_tail<'a>(
+    shader: &'a str,
+    block: &str,
+    member: Option<&str>,
+) -> Cow<'a, str> {
+    let Some(member) = member else {
+        return Cow::Borrowed(shader);
+    };
+    // Invariant: the shader is compiled in and declares `block`; the layout tests read the member back.
+    let start = shader
+        .find(&format!("struct {block} {{"))
+        .expect("the uniform struct is declared");
+    let end = start + shader[start..].find("\n};").expect("the struct ends") + 1;
+    let (head, rest) = shader.split_at(end);
+    Cow::Owned(format!("{head}    {member},\n{rest}"))
+}
+
 /// `v` as a pair of `f32` whose sum is `v` to 48 bits.
 fn split_f64(v: f64) -> (f32, f32) {
     let hi = v as f32;
@@ -696,6 +717,14 @@ struct PrepU {
     gain: [f32; 4],
     /// The floor of R1.
     k: [f32; 4],
+}
+
+/// The uniform block of `PrepRadii`: `PrepU` and the knot radii after it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PrepRadiiU {
+    base: PrepU,
+    vr: VigR,
 }
 
 /// The clip bits of a rectangle, one bit per photosite, row after row (see `prep.wgsl`).
@@ -791,7 +820,6 @@ pub fn encode_prep(
         k: [NEGATIVE_FLOOR, 0.0, 0.0, 0.0],
     };
     let bindings = raw.bindings();
-    let ub = passes.uniform("prep uniform", &u)?;
     let is_f32 = raw.format == RawFormat::F32;
     let radii = params
         .vignette
@@ -803,10 +831,11 @@ pub fn encode_prep(
             "prep: a vignetting table at its own radii needs 16-bit words".into(),
         ));
     }
-    let knot_radii = radii
-        .as_ref()
-        .map(|r| passes.uniform("prep knot radii", r))
-        .transpose()?;
+    // With knot radii the block is longer; the mask kernel reads the part it has always read.
+    let ub = match radii {
+        Some(vr) => passes.uniform("prep uniform", &PrepRadiiU { base: u, vr })?,
+        None => passes.uniform("prep uniform", &u)?,
+    };
     // A kernel binds the raw buffers it reads: the 16-bit one reads two slabs, the `f32` one four.
     let (prep_id, mask_id) = if is_f32 {
         (KernelId::PrepF32, KernelId::PrepMaskF32)
@@ -829,9 +858,6 @@ pub fn encode_prep(
     if is_f32 {
         prep_bindings.push((3, bindings[2].clone()));
         prep_bindings.push((4, bindings[3].clone()));
-    }
-    if let Some(r) = &knot_radii {
-        prep_bindings.push((7, r.binding()));
     }
     passes.dispatch(
         prep_id,
@@ -944,7 +970,11 @@ pub(super) fn body(id: KernelId) -> String {
     )));
     s.push_str(include_str!("../shaders/front_vig.wgsl"));
     s.push_str(vig_gain_wgsl(id == KernelId::PrepRadii));
-    s.push_str(include_str!("../shaders/prep.wgsl"));
+    s.push_str(&with_radii_tail(
+        include_str!("../shaders/prep.wgsl"),
+        "PrepU",
+        (id == KernelId::PrepRadii).then_some("vr: VigR"),
+    ));
     let entry = match id {
         KernelId::PrepMask | KernelId::PrepMaskF32 => "prep_mask",
         _ => "prep_main",
@@ -999,9 +1029,10 @@ pub(crate) mod tests {
             KernelId::PrepMask,
             KernelId::PrepF32,
             KernelId::PrepMaskF32,
+            KernelId::PrepRadii,
         ] {
             let (fields, span) = uniform_layout(id, "pu");
-            let want = [
+            let mut want = vec![
                 ("zero", offset_of!(PrepU, zero)),
                 ("fr", offset_of!(PrepU, fr)),
                 ("vig", offset_of!(PrepU, vig)),
@@ -1011,12 +1042,17 @@ pub(crate) mod tests {
                 ("gain", offset_of!(PrepU, gain)),
                 ("k", offset_of!(PrepU, k)),
             ];
+            let mut size = size_of::<PrepU>();
+            if id == KernelId::PrepRadii {
+                want.push(("vr", offset_of!(PrepRadiiU, vr)));
+                size = size_of::<PrepRadiiU>();
+            }
             assert_eq!(fields.len(), want.len(), "{id:?}");
             for ((name, offset), (want_name, want_offset)) in fields.iter().zip(want) {
                 assert_eq!(name, want_name);
                 assert_eq!(*offset as usize, want_offset, "{id:?}: offset of {name}");
             }
-            assert_eq!(span as usize, size_of::<PrepU>(), "{id:?}");
+            assert_eq!(span as usize, size, "{id:?}");
         }
         // The nested blocks, in the 16-bit and the float front alike.
         for id in [KernelId::Prep, KernelId::PrepF32] {
@@ -1060,6 +1096,21 @@ pub(crate) mod tests {
             }
             assert_eq!(span as usize, size_of::<VigU>());
         }
+        let source = shader_source(StorageMode::F32, KernelId::PrepRadii);
+        let module = naga::front::wgsl::parse_str(&source).expect("parse");
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, t)| match (&t.name, &t.inner) {
+                (Some(n), naga::TypeInner::Struct { members, span }) if n == "VigR" => {
+                    Some((members, *span))
+                }
+                _ => None,
+            })
+            .expect("struct VigR");
+        let offsets: Vec<usize> = members.iter().map(|m| m.offset as usize).collect();
+        assert_eq!(offsets, [offset_of!(VigR, at), offset_of!(VigR, inv)]);
+        assert_eq!(span as usize, size_of::<VigR>());
     }
 
     #[test]
