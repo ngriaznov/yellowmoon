@@ -280,7 +280,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 
 **RF-G6.** Device against CPU: `golden check --device gpu --set raf-layout` (10 of 10 on the device, worst median 0.0000, p99 0.0048, maximum 0.42 against gates 0.00022, 0.069, 6.5); `golden device-check --long-edge 1500` on X-T3 (lossless X-Trans), X-T200 (Bayer) and X-T10 (X-Trans with lens tables): maximum 0.030, 6.3e-5 of samples more than 8 codes off against 4e-2; `cargo test -p ym-core --test raf_render` and `-p ym-gpu --test gpu_lens_knots` with `YM_REQUIRE_GPU=1` pass. Tile against frame: `raf_render` `a_tile_is_the_frame` and the knot tiles of `gpu_lens_knots`. `ym` against the app, byte for byte: `cargo test -p yellowmoon-app --test app_cli_parity` (CI: the parity job).
 
-**The sensor-map gate of `docs/03` fails** for `fujifilm-x-t3`, `fujifilm-x-t4` and `fujifilm-gfx-100`: 8 of 9 lights over on the X-T3 and X-T4, 9 of 9 on the GFX 100 (RF-05). The threshold stands.
+**The sensor-map gate of `docs/03` fails** for `fujifilm-x-t3`, `fujifilm-x-t4` and `fujifilm-gfx-100`: 8 of 9 lights over on the X-T3 and X-T4, 9 of 9 on the GFX 100 (RF-05). The threshold stands. The owner, 2026-12-25: these misses do not hold the release (asked "should they hold it?", answer "no"). The gate stays reported as failed.
 
 **Not proven by any gate:** 12-bit compressed files (no camera file known), the white level of 16-bit GFX and 102 MP files, the X-T100 and XF1 framing (section 4.3), anything on a Mac (RF-H1).
 
