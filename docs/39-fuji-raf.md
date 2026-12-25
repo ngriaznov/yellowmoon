@@ -127,7 +127,7 @@ Exposure gains are equal in every pair. By default 7 of 12 pass; with lens off 1
 - **X-A1.** The converter wrote its own CA and distortion as one warp. CA only 0.89 (the two CA corrections zoom the frame differently), CA off 0.62, against 0.27 with lens off.
 - **X70.** The converter writes a black level of 1024 where the RAF says 1020, and no warp at all, so no CA correction. With 1020 patched into the DNG: lens off 0.02, CA off 0.23, CA only 0.76, default 1.33.
 
-Black level and lens data came from the DNG when this was measured. Since RF-10 they come from the camera's own block where the file has one (section 3.2); the table of section 6.2 replaces the one above.
+Black level, white level and lens data came from the DNG when this was measured. Since RF-10 they are read as section 3.2 says; the table of section 6.2 replaces the one above.
 
 **HDR merges.** The public HDRMerge X-Pro2 file holds XYZ to sRGB as its matrix for D65 and no `AsShotNeutral`. It takes no white scale and renders neutral; 0.3.0 (matrix route) rendered it cyan-green.
 
@@ -155,13 +155,21 @@ Older bodies (public knots at 0, 0.1, .. 1) are resampled linear in `r^2`. This 
 
 The three over 3 px are zoom compacts with strong barrel distortion (the XQ1's table reaches 12.6 %), which a sample every 0.2 of the radius near the centre cannot follow. **X-Pro1 and X-E1 have no distortion table in the block.** Where the DNG's warp has one plane or three, is centred and has no tangential term, its distortion (the green plane, without the zoom `f(0)`) is read into the table: on the X-Pro1 pair it lies **1.5 px** (of 2944) from the RAF's. A warp that cannot be stated this way leaves the file as it is.
 
-**Not read.** The blocks of 24176 (X10, XF1, X-S1), 22192 (the first X100) and 4096 bytes (X-A3, X-A5, X-A7, X-A10, X-T100, X-T200, XF10) have no table that was found. Those DNGs keep their own opcodes, as before RF-10. A second, different set of values sits elsewhere in the block of each body (inside the `STDR` section, raw distortion only); it is not used, so there is no cross-check of one copy against another.
+**The 4096 byte block** (X-A3, X-A5, X-A7, X-A10, X-T100, X-T200, XF10) holds one radial table in another form: `u16` 2048 at 2244, 19 `u16` at 2248 (32768 = 1), `u16` 0 and `u16` 2048 at 2286 and 2288. Sample `i` is the **corrected radius over the raw radius** at raw radius `(i - 1) / 16`, the camera's framing included. So sample 1, the centre, is the magnification `a` the camera frames with (its zoom is `1 / a`: 1 on the X-T100 and X-A5, 0.9899 X-T200, 0.9985 X-A3, 0.9530 X-A7), and `a / sample - 1` is the distortion. Against the public tables of the six bodies with distortion the largest difference, linear between the samples, is **0.024 %**; the XF10's table is all ones, as its public one. The framing is checked against the cameras' own JPEGs (section 4.3). The table that follows it (at 2292, the inverse over the corrected radius) is not read.
+
+**CA of this block is not read.** Two tables of 19 `i32` at 2340 and 2416 follow red and blue (roughly `-4096 * r * ca(r)` in pixels) on six bodies, but with a scale that wanders (1.2e7 to 1.5e7 where the pixel count predicts 1.5e7), residuals up to a quarter of the value on the X-A7, and nothing of the kind on the XF10. Vignetting: eight `u16` at 2492 look like the gain minus one over 1024 at `r = k / 8`, but they disagree with the public table (X-T100: 85 % of the light at the corner against 82.7 %) and the XF10's last value does not fit. Both are left to the file.
+
+**No tables in the block.** The blocks of 24176 (X10, XF1, X-S1), 22192 (the first X100), any unknown length, and a record without a block: the distortion and CA of the file's own `WarpRectilinear` are restated as tables (below), so that the RAF's framing rule applies. A 4096 byte block gives the distortion and the framing and takes the CA from the warp. The vignetting opcode stays. The warp must have one plane or three, be centred and have no tangential term, and every plane's raw radius must rise all the way to the radius read, which with barrel distortion lies beyond the one the polynomial was fitted over; otherwise the file renders as before. Green's `f(r) / f(0) - 1` is the distortion at the raw radius, and each other plane's radius against green's is its CA. A block with sampled tables that fail their checks changes nothing of the lens.
+
+A second, different set of values sits elsewhere in the block of each body (inside the `STDR` section, raw distortion only); it is not used, so there is no cross-check of one copy against another.
+
+**White.** No RAF tag states it (section 2); a converter states 4000, 4094 or 16383 for the same sensor. For a file of this route with the RAF's record, integer samples, no linearization table and one white for all, the white is the RAF reader's `2^n - 1`: the smallest that is not below the stated one. The XF1 clips near 4037; rendering its clipped highlights both ways gave the same neutral picture.
 
 **Black.** The block holds the camera's black as a run of exactly eight equal words, of 16 or of 32 bits, on the older and middle bodies. It is taken where the DNG states one whole number for every photosite and there is **one single** such run within 8 codes of it, either way (twice the largest difference seen between a converter's `BlackLevel` and 0xF00A, 4 on the X70 and X-T10; symmetric, since the converter is above the camera on the X70 and below on the X-T10). Over the 122 files against 0xF00A: **found and right 23, found and wrong 0, not found 99**; with the stated black moved from -8 to +8 codes, never wrong. Runs of other lengths are not read: the X-Pro1's block has many runs of 256 (true black 255), most of them longer, several of eight, so none is taken. No word before the run is common to the bodies, so there is no anchor. A file with two black values (GFX 100: 62 and 63) is left alone.
 
 **The camera's whites (0xF00C) are not in the block** in any order or width searched; the white scale stays the rule of section 3.1.
 
-**In a DNG.** With a block that passes, the DNG takes its lens correction from it, and the file's `WarpRectilinear`, `WarpFisheye` and `FixVignetteRadial` opcodes are dropped, also where the camera states no correction (the DNG then renders like the RAF). Other opcodes stay. The card says "Lens corrections: from the file (...)" or "Lens data: none" as for a RAF. A block passes when its length is known, gains start at 2048 and lie in 1024 to 40960, CA is within 0.02, factors start at 65536 and lie within 38 %, the DNG's default crop is the tag block's crop within 1/64, and every stated table passes the rules of section 4.1. Otherwise (and on a crop these rules do not correct) the file renders as before RF-10.
+**In a DNG.** With sampled tables that pass, the DNG takes its lens correction from it, and the file's `WarpRectilinear`, `WarpFisheye` and `FixVignetteRadial` opcodes are dropped, also where the camera states no correction (the DNG then renders like the RAF). Other opcodes stay. The card says "Lens corrections: from the file (...)" or "Lens data: none" as for a RAF. A sampled block passes when its length is known, gains start at 2048 and lie in 1024 to 40960, CA is within 0.02, factors start at 65536 and lie within 38 %, the DNG's default crop is the tag block's crop within 1/64, and every stated table passes the rules of section 4.1. Otherwise (and on a crop these rules do not correct) the file renders as before RF-10.
 
 ## 4. Lens
 
@@ -267,7 +275,7 @@ Sony's knots are at `(i + 0.5)/(n - 1)`, linear in `r`, so these tables did not 
 
 Against the f64 evaluation at 102 MP, the three layouts, 8 % barrel: distortion within 0.072 px (test bound 0.15; 0.12 px on the surveyed tables), red and blue against green 0.001 px (0.01), the mosaic CA curves 0.12 px (0.2); the gain is the file's to 1e-12. Device against CPU on lavapipe, with the Sony path's bounds (`ym-gpu/tests/gpu_lens_knots.rs`): vignetting, binning and binned sigma bit-equal; the resample 5.4e-7 on small frames (bound 6e-6), 3.5e-5 at the corner of 102 MP with 3.5 % of distortion and 4.5e-5 at 40 MP with 9 % (6e-5). The error follows the displacement in pixels: at 9 % of 102 MP, which no surveyed lens has, it is 8e-5, and 6.5e-5 on Sony's path.
 
-**The frame holds the whole corrected raw (2026-12-25).** A Fujifilm table has no zoom, and with barrel distortion the corrected raw is larger than the frame. `fuji_lens_stages` scales the output radius, `F'(r) = s F(s r)` and `K'(r) = K(s r)`, by the largest `s >= 1` at which no border pixel of any colour is sampled outside the frame (`FujiStages::zoom`; 1 for pincushion, where the auto crop shrinks as before). Vignetting stays at the raw radius; the output keeps the crop's size; Sony and DNG geometry are unchanged. Framing against the camera's JPEG, ours tighter when positive: X-A1 +0.01 %, X-T3 +0.12 %, X-T4 +0.04 % (before 4.2, 1.5, 2.8 %). **Two cameras do not do this:** the X-T100 (XC15-45 at 15 mm) and the XF1 frame their JPEG as the unscaled correction did (before +0.02 and -0.07 %), so we now show 4.1 and 5.1 % more than they do. What the camera goes by is not known.
+**The frame holds the whole corrected raw (2026-12-25).** A Fujifilm table has no zoom, and with barrel distortion the corrected raw is larger than the frame. `fuji_lens_stages` scales the output radius, `F'(r) = s F(s r)` and `K'(r) = K(s r)`, by the largest `s >= 1` at which no border pixel of any colour is sampled outside the frame (`FujiStages::zoom`; 1 for pincushion, where the auto crop shrinks as before). Vignetting stays at the raw radius; the output keeps the crop's size; Sony and DNG geometry are unchanged. Framing against the camera's JPEG, ours tighter when positive: X-A1 +0.01 %, X-T3 +0.12 %, X-T4 +0.04 % (before 4.2, 1.5, 2.8 %). **Some cameras do not do this.** The seven bodies with the 4096 byte block state their framing in it (section 3.2), and it is taken as the zoom, for a RAF and its DNG; where that would reach past the raw it is lowered to the largest that does not (below 1 for pincushion). No other RAF changes. Against the camera's own JPEG, the share by which the JPEG shows more than ours, before and after: X-T100 -3.99 to +0.03 %, X-A5 -3.98 to +0.04 %, X-A3 -0.44 to +0.05 %, X-A7 +0.10 to +0.07 %, XF10 +0.13 to +0.13 %, X-T200 to +0.10 %, X-A10 to -0.1 % (too few corners to match, so a sweep of scales, with a weak peak). The XF1, XQ1 and XQ2 also frame their JPEG as the unscaled correction (we show 5.1, 4.2 and 0.9 % more), and no statement of it was found in their files.
 
 **Wired (RF-05b).** `RawPlan` keeps the file's tables (`file_lens`) and takes its R3 profile and geometry from `fuji_lens_stages`; The zoom is searched on the full frame only, kept in the plan, and `lens_at` builds the binned geometry with it (`fuji_lens_stages_at`): binned source positions times `k` equal the full ones within 1e-8 px where the frame divides by `k`. CA moves to the mosaic for Bayer only. On X-Trans the vignetting gain is applied once, to the demosaiced (and binned) image and its noise sigma, on the host, for the CPU and device paths alike. The card reads "Lens corrections: from the file (...)" or "Lens data: none".
 
@@ -305,7 +313,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | RF-G2 | pass | pattern, black, as-shot white, crop and orientation equal LibRaw on the same 32 files | the same |
 | RF-G3 | pass | FinePix, EXR, Super CCD, GX680 and damaged synthetic files give the sentence of section 5, no panic | `cargo test -p ym-raw --test raf`; `-p ym-cli --test raf` |
 | RF-G4 | pass | the table of section 3 within 0.05 (largest difference 0.019) | `cargo test -p ym-profiles --test sensor_map_eval` |
-| RF-G5 | **fail** | with RF-10: 26 of 28 pairs under median CIEDE2000 0.5 by default, 27 with lens off (section 6.2) | as section 6.2; not in CI |
+| RF-G5 | **fail** | with RF-10: 27 of 28 pairs under median CIEDE2000 0.5 by default (the XF1 0.71), 28 with lens off (section 6.2) | as section 6.2; not in CI |
 | RF-G6 | pass | see below | see below |
 | RF-G7 | pass here | RF-03 and RF-04: 5 to 10 minutes per target, no crash, timeout or allocation above 64 MB; not run again here | `cargo fuzz run raf_probe` (also `raf_decode`, `raf_codec`); CI: nightly `fuzz`, not yet run |
 | RF-G8 | pass | every hash identical: `synthetic` 80, `dng-layout` 20, `dng-public` 10, `dng-open` 6, `dng-converted` 16 of 24 (the other 8 files are not on this machine; CI makes them). The Fujifilm DNG hashes are those RF-06 logged; RF-10 moves two, `dng-converted/default-xpro1` and `default-x20` | `golden check --set <set> --require-all` (CI: `golden`) |
@@ -318,7 +326,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 
 ### 6.2 RF-G5 with the camera's block (RF-10, 2026-12-25)
 
-28 pairs: the twelve of section 3.1 and sixteen more bodies (`tools/dng-convert/inputs-fuji-2.json`), converter 19.0, `ym` on the CPU, 1600 px, median CIEDE2000. "Before" is the build without RF-10 (for the first twelve, the table of section 3.1). Bold is a miss. The RAF renders are bit for bit what they were (compared on the X-T10).
+28 pairs: the twelve of section 3.1 and sixteen more bodies (`tools/dng-convert/inputs-fuji-2.json`), converter 19.0, `ym` on the CPU, 1600 px, median CIEDE2000. "Before" is the build without RF-10 (for the first twelve, the table of section 3.1). Bold is a miss. Only the RAFs of the seven bodies with the 4096 byte block render differently (their framing, section 4.3).
 
 | Body | Default before | Default after | Lens off before | Lens off after |
 |---|---|---|---|---|
@@ -327,15 +335,15 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | X-T1 | 0.19 | 0.17 | 0.18 | 0.17 |
 | X-Pro3 | 0.28 | 0.03 | 0.03 | 0.03 |
 | X-Pro1 | **0.91** | 0.30 | 0.22 | 0.21 |
-| X20 | 0.38 | 0.29 | 0.17 | 0.17 |
+| X20 | 0.38 | 0.30 | 0.17 | 0.17 |
 | X70 | **1.86** | 0.06 | **0.65** | 0.02 |
 | X-A1 | **0.72** | 0.42 | 0.27 | 0.27 |
-| X-T200 | 0.46 | 0.46 | 0.02 | 0.02 |
+| X-T200 | 0.46 | 0.06 | 0.02 | 0.02 |
 | GFX 50S | 0.23 | 0.10 | 0.09 | 0.09 |
 | GFX100S | **3.61** | 0.02 | 0.03 | 0.03 |
 | X-H2S | **5.95** | 0.04 | 0.05 | 0.05 |
 | X-T10 | **0.59** | 0.16 | **0.52** | 0.16 |
-| X10 | **0.81** | 0.493 | **0.83** | 0.496 |
+| X10 | **0.81** | 0.34 | **0.83** | 0.35 |
 | X-T5 | **3.16** | 0.24 | 0.24 | 0.24 |
 | X100F | **1.14** | 0.04 | 0.02 | 0.02 |
 | X-H1 | 0.12 | 0.09 | 0.08 | 0.08 |
@@ -346,17 +354,16 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | GFX100 II | **0.69** | 0.16 | 0.16 | 0.16 |
 | X-Pro2 | **1.59** | 0.23 | 0.15 | 0.15 |
 | X-S10 | **3.47** | 0.05 | 0.05 | 0.05 |
-| X-T100 | **3.60** | **3.60** | 0.21 | 0.21 |
-| XF1 | **3.03** | **2.46** | **1.98** | **0.65** |
+| X-T100 | **3.60** | 0.29 | 0.21 | 0.21 |
+| XF1 | **3.03** | **0.71** | **1.98** | 0.46 |
 | GFX 50R | 0.32 | 0.22 | 0.22 | 0.22 |
 | GFX 100 | 0.43 | 0.09 | 0.10 | 0.10 |
 
-**Default: 11 of 28 before, 26 after. Lens off: 24 before, 27 after.** RF-G5 still **fails**, on two bodies, both without a table in the block:
+**Default: 11 of 28 before, 27 after. Lens off: 24 before, 28 after.** RF-G5 still **fails**, on one body.
 
-- **X-T100** (default 3.6; lens off 0.21). The block is the 4096 byte one: no table was found in it, so the DNG keeps the converter's own warp. With CA corrections off it is still 3.9, with lens corrections off and CA on 1.17: both parts differ from the RAF's tables, and the RAF frames the corrected raw about 4 % wider than the converter does (section 4.3); the difference of 16 px block means is 1.2.
-- **XF1** (default 2.46; lens off 0.65). The same for the lens (24176 byte block, no table; 2.5 with CA off; the framing of section 4.3). With lens off the rest is the white level: the DNG states 4000, the RAF states none and is read as 4095 (0.46 with 4095 written into the DNG). The block was not found to state either.
+- **XF1** (default 0.71; lens off 0.46). Its block has no table, so distortion and CA are the converter's warp restated, and the converter's fit differs from the camera's table by up to 0.7 % at `r = 0.8`; with the 0.46 that the pair differs by before any lens correction, that is over the limit. The file holds nothing closer. The two renders also differ in size by two rows (their CA tables crop differently), and the measurement lays them corner to corner: laid centre to centre the XF1 reads 0.49. The method is as for the other rows and was not changed.
 
-Two more are close to the line: the X10 (0.49; the white level again, 0.36 with 4095) and the X-T200 (0.46; no block tables either).
+The X-T100, the other miss of the first build of RF-10 (3.60), passes at 0.29 with its framing and distortion from the 4096 byte block (section 3.2); the X-T200 went from 0.46 to 0.06. The X10 went from 0.49 to 0.34 and the XF1's lens-off figure from 0.65 to 0.46 with the white read as the RAF's.
 
 **Found on the way, and fixed.** The DNGs of the X10 and XF1 hold two samples per photosite. Sample 1, not sample 0, is value for value the frame the RAF starts with (`docs/38` section 36.1); reading it took the X10 from 0.83 to 0.50 and the XF1 from 1.98 to 0.65 with lens off.
 

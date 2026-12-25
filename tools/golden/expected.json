@@ -63,13 +63,13 @@
       "pipeline_version": "0.21.0"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "068df1b1891f6d84489cf744323478ceb769c17ac1c80aefcda9963a2c0d8cb0",
+      "pixels_sha256": "b79603d62cdc78fa85afeef91dbde1fb9c5a8b8630c04fed369fbcbd41301bcf",
       "width": 3924,
       "height": 2944,
       "pipeline_version": "0.22.0"
     },
     "dng-converted/default-xpro1": {
-      "pixels_sha256": "f29a89c6c19deb60755fd2bd65a0cd4e9e8c8c7ab174ef4837ccbeba8c818de5",
+      "pixels_sha256": "ef3a5264f8f240867c58d89849ef08ec3b14ca3d02ce200b9f5d80e0f643c19d",
       "width": 4796,
       "height": 3198,
       "pipeline_version": "0.22.0"
@@ -267,9 +267,9 @@
       "pipeline_version": "0.22.0"
     },
     "raf-public/x-t200": {
-      "pixels_sha256": "fbc63ea92522ddcc4f802bde632ef6978c6b2ba57681ca1963b03cb01d0f64e7",
-      "width": 5932,
-      "height": 3954,
+      "pixels_sha256": "2a9309af2b65cdeac6e5e953c30a492de871b408aec1b11504a0a0570743161b",
+      "width": 6000,
+      "height": 4000,
       "pipeline_version": "0.22.0"
     },
     "raf-public/x-t3": {
@@ -1313,6 +1313,20 @@
     {
       "pipeline_version": "0.22.0",
       "note": "RF-10: the DNG takes its lens tables and black level from the camera block, as its RAF does (docs/39 section 3.2).",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-10: the DNG's white level is read as the RAF's, 4095 for a stated 4094 (docs/39 section 3.2).",
+      "changed": 2,
+      "added": 0,
+      "max_delta_e_2000": 0.406238885923577
+    },
+    {
+      "pipeline_version": "0.22.0",
+      "note": "RF-10: the X-T200 is framed by the zoom its camera block states, as its own JPEG is (docs/39 section 4.3).",
       "changed": 1,
       "added": 0,
       "max_delta_e_2000": 0.0
