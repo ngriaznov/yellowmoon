@@ -1,6 +1,6 @@
 # 39 · Fujifilm RAF input
 
-Status: **decided by the owner 2026-12-24**, not built. The owner's answers to the four questions of `research/fuji-raf-2026-12-24.md`: fix the X-Trans faults now as 0.3.1 ("1 - yes"; tasks DN-16 to DN-18 of `docs/15`), RAF comes into scope with our own colour profiles for Fujifilm ("2 - yes"), the decoder is our own ("3 - own"), Fujifilm DNGs use the same profiles ("4 - yes"). Tasks: milestone RF of `docs/15`. The measurements behind this spec are in the research note.
+Status: **decided by the owner 2026-12-24**; built (RF-01 to RF-08, pipeline 0.22.0), not yet released. Gate results in section 6: **RF-G5 fails**, and the three profiles miss the sensor-map gate. The owner's answers to the four questions of `research/fuji-raf-2026-12-24.md`: fix the X-Trans faults now as 0.3.1 ("1 - yes"; tasks DN-16 to DN-18 of `docs/15`), RAF comes into scope with our own colour profiles for Fujifilm ("2 - yes"), the decoder is our own ("3 - own"), Fujifilm DNGs use the same profiles ("4 - yes"). Tasks: milestone RF of `docs/15`. The measurements behind this spec are in the research note.
 
 ## 1. What and why
 
@@ -55,7 +55,7 @@ The stream is big-endian: a 16-byte header (signature, lossless flag, X-Trans fl
 
 **Process: two people.** (1) One agent writes the description of the format into this section, in our own words: bit reader, line and column order, predictors, contexts, adaptation, escapes, the lossy quantiser. It may read any source to understand the format (hard rule 1 allows that) and copies no code, names or comments. (2) A different agent, who has seen no decoder source, writes the decoder from this section and sample files only. If the text is not enough, it asks, and the text is corrected. (3) No code of craft-libs, LibRaw, rawspeed or rawler is copied, translated or used as a template, and none of them is a dependency. (4) LibRaw and rawler run in CI only (`tools/oracle`). The codec is integer arithmetic, so the gate is equality of every sample. Blocks decode in parallel; every offset, size and count from the file is checked; damaged data is an error, never a panic.
 
-**As built (RF-03, 2026-12-24).** `ym_raw::raf::codec` is the decoder of step 2, written from `docs/39a` and the sample files; its author opened no other decoder's source. The text of 39a needed no change. The module stands alone (`decode(strip, &CodecParams)`); the reader's `raf::compressed::decode` calls it when the branches are joined.
+**As built (RF-03, 2026-12-24).** `ym_raw::raf::codec` is the decoder of step 2, written from `docs/39a` and the sample files; its author opened no other decoder's source. The text of 39a needed no change. The module stands alone (`decode(strip, &CodecParams)`); the reader's `raf::compressed::decode` calls it.
 - **RF-G1, compressed modes:** 0 differences against LibRaw 0.22.2 on every sample of all 16 compressed files (`tools/oracle/raf_reference.py` writes the references, `tests/raf_codec_files.rs` compares and skips without them). No 12-bit compressed camera file is known: round trips with the test encoder (`testgen::RafCodecEncoder`) are the only evidence for it, and both sides are our reading of the text. 16-bit lossless had the same gap until RF-04 pinned GFX 100 and GFX100 II files of that kind: 0 differences there too (with all 19 compressed files of the fetch sets).
 - **Beyond section 12 of 39a:** a block stream shorter than 4608 bits per band cannot fill its columns (a band decodes 4608 samples of at least one bit each), so it is refused before the image is allocated. The image is also held to the reader's 120 MP limit. The header allows a width up to 16896 and at most 16 blocks, so no width above 12288 can pass.
 - **Memory:** the blocks write straight into their columns of the one output plane; each adds about 40 KB of tracks and statistics, and four level tables of 8 KB.
@@ -133,7 +133,7 @@ Black level and lens data stay as the DNG states them: no value from outside the
 
 ## 4. Lens
 
-The CFA block's private directory holds three tables of signed rationals: 0xF00B distortion, 0xF00F lateral chromatic aberration (CA), 0xF010 vignetting. `ym_raw::raf::FujiLensCorrection` reads them (`RafInfo::lens_correction`). **Nothing applies them yet**: until the render path does (below), the card says "Lens data: none".
+The CFA block's private directory holds three tables of signed rationals: 0xF00B distortion, 0xF00F lateral chromatic aberration (CA), 0xF010 vignetting. `ym_raw::raf::FujiLensCorrection` reads them (`RafInfo::lens_correction`), and the render path applies them (section 4.3).
 
 ### 4.1 Format
 
@@ -263,6 +263,27 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | RF-G7 | fuzzing of probe and decoder for the CI budget | no panic, hang or oversized allocation |
 | RF-G8 | every existing golden hash | unchanged, except Fujifilm DNGs (§3.1) |
 
+### 6.1 Report (RF-08b, 2026-12-25)
+
+"Here" is a 4-core Linux machine with Mesa lavapipe. CI has not run this branch; "CI" in the last column names the job that runs the check once it does.
+
+| Gate | Result | Number | Command |
+|---|---|---|---|
+| RF-G1 | pass | 0 differences against LibRaw and rawler on all 32 files of both fetch sets | `tools/oracle/raf_ci.sh all` (CI: `oracle`; the set `ci` on a push) |
+| RF-G2 | pass | pattern, black, as-shot white, crop and orientation equal LibRaw on the same 32 files | the same |
+| RF-G3 | pass | FinePix, EXR, Super CCD, GX680 and damaged synthetic files give the sentence of section 5, no panic | `cargo test -p ym-raw --test raf`; `-p ym-cli --test raf` |
+| RF-G4 | pass | the table of section 3 within 0.05 (largest difference 0.019) | `cargo test -p ym-profiles --test sensor_map_eval` |
+| RF-G5 | **fail** | 7 of 12 pairs under median CIEDE2000 0.5 by default, 11 of 12 with lens off (section 3.1; measured in RF-06, not again) | as section 3.1; not in CI |
+| RF-G6 | pass | see below | see below |
+| RF-G7 | pass here | RF-03 and RF-04: 5 to 10 minutes per target, no crash, timeout or allocation above 64 MB; not run again here | `cargo fuzz run raf_probe` (also `raf_decode`, `raf_codec`); CI: nightly `fuzz`, not yet run |
+| RF-G8 | pass | every hash identical: `synthetic` 80, `dng-layout` 20, `dng-public` 10, `dng-open` 6, `dng-converted` 16 of 24 (the other 8 files are not on this machine; CI makes them). The Fujifilm DNG hashes are those RF-06 logged | `golden check --set <set> --require-all` (CI: `golden`) |
+
+**RF-G6.** Device against CPU: `golden check --device gpu --set raf-layout` (10 of 10 on the device, worst median 0.0000, p99 0.0048, maximum 0.42 against gates 0.00022, 0.069, 6.5); `golden device-check --long-edge 1500` on X-T3 (lossless X-Trans), X-T200 (Bayer) and X-T10 (X-Trans with lens tables): maximum 0.030, 6.3e-5 of samples more than 8 codes off against 4e-2; `cargo test -p ym-core --test raf_render` and `-p ym-gpu --test gpu_lens_knots` with `YM_REQUIRE_GPU=1` pass. Tile against frame: `raf_render` `a_tile_is_the_frame` and the knot tiles of `gpu_lens_knots`. `ym` against the app, byte for byte: `cargo test -p yellowmoon-app --test app_cli_parity` (CI: the parity job).
+
+**The sensor-map gate of `docs/03` fails** for `fujifilm-x-t3`, `fujifilm-x-t4` and `fujifilm-gfx-100`: 8 of 9 lights over on the X-T3 and X-T4, 9 of 9 on the GFX 100 (RF-05). The threshold stands.
+
+**Not proven by any gate:** 12-bit compressed files (no camera file known), the white level of 16-bit GFX and 102 MP files, the X-T100 and XF1 framing (section 4.3), anything on a Mac (RF-H1).
+
 ## 7. Test files
 
 CC0 files of raw.pixls.us with their SHA-256 (`tools/fetch/raf-samples.sh`), at least one per sensor generation and mode, Bayer and X-Trans, 12, 14 and 16 bits, chosen for different scenes; the CC BY-NC-SA FinePix files are not used. Synthetic RAFs come from a `RafBuilder` in `testgen`, with an encoder for both compressed modes. No RAF is committed.
@@ -273,3 +294,10 @@ CC0 files of raw.pixls.us with their SHA-256 (`tools/fetch/raf-samples.sh`), at 
 - **RF-G3** runs on synthetic files in `tests/raf.rs`: the header models of the survey (FinePix, EXR, Super CCD, GX680), with and without a readable CFA directory, and the damaged variants. No FinePix file is fetched.
 - **RF-G1 and RF-G2 in CI:** `tools/oracle/raf_ci.sh` in the `oracle` job, set `ci` on every push and pull request, both sets nightly. On the 31 files of both sets: 0 differences against LibRaw and rawler.
 - **RF-G7:** `raf_codec`, `raf_probe` and `raf_decode` in the nightly fuzz job; the last two fail on any single allocation above 64 MB.
+- **The first X100** (`FinePix X100`, CC0 on raw.pixls.us, 2026-12-25) is in the nightly set, which is now 25 files (1.4 GB).
+
+### 7.2 Golden entries (RF-08b)
+
+- **`raf-layout`:** ten synthetic RAFs of 768 x 516 written by `golden synth` into `testdata/synthetic/raf` (X-Trans uncompressed, lossless, lossy and at another phase; Bayer 14 bit, 12 bit BGGR, GFX 16 bit, GFX 50S, lossy 16 bit; one with an orientation). Between them: an exact body, a family body and stand-ins with the white scale, the exposure offset stated and not, the three lens layouts and a refused table. The scenes have no dither: with it, the X-Trans renders showed a faint weave in blue that was the dither's, not the render's.
+- **`raf-public`:** the seven `ci` files at full size (about 6 minutes of one-core time here; up to 3.3 GB of memory for the 102 MP file).
+- **CI:** `golden` checks both sets, `golden-gpu` checks `raf-layout` and compares three real files (device against CPU). The `oracle`, `golden` and `golden-gpu` jobs share `.github/actions/raf-files`.
