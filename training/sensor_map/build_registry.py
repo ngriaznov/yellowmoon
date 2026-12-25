@@ -39,8 +39,8 @@ from training.sensor_map import registry_data as rd
 
 #: 1.1.0 added the sensor geometry, 1.2.0 the white scale, 1.3.0 the stand-in bodies that carry a scale fitted on their
 #: own files (15 more ``default`` bodies) and the pinned ``files`` / ``file_spread_percent`` of a ``presets`` source;
-#: 1.4.0 added ``make`` to every body, ``maker_defaults`` and the Fujifilm ``named_bodies`` (``docs/39`` section 3).
-REGISTRY_VERSION = "1.4.0"
+#: 1.4.0 added ``make`` to every body, ``maker_defaults`` and the Fujifilm ``named_bodies`` (``docs/39`` section 3); 1.5.0 added the first X100 to them.
+REGISTRY_VERSION = "1.5.0"
 WHITE_SCALE_JSON = Path(__file__).resolve().parents[1] / "white_scale" / "white_scale.json"
 
 

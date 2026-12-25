@@ -96,7 +96,7 @@ Spec: `docs/39-fuji-raf.md` section 3 (RF-05). A Fujifilm file is found by Make 
 | X-Pro1, X-Pro2, X-T1, X-T2, X-T5, X-T10, X-T20, X-T30 III, X-T50, X-T100, X-T200 | fujifilm-x-t3 | stand-in |
 | X-E1, X-E2, X-E2S, X-E3, X-E5, X-H1, X-H2, X-H2S, X-S20, X-M1, X-M5 | fujifilm-x-t3 | stand-in |
 | X-A1, X-A2, X-A3, X-A5, X-A7, X-A10, X-A20 | fujifilm-x-t3 | stand-in |
-| X100S, X100T, X100F, X100VI, X70, XF10, X20, X30, XQ1, XQ2, X half | fujifilm-x-t3 | stand-in |
+| X100, X100S, X100T, X100F, X100VI, X70, XF10, X20, X30, XQ1, XQ2, X half | fujifilm-x-t3 | stand-in |
 | GFX 50S, GFX 50R, GFX50S II, GFX100 II, GFX100S II, GFX100RF | fujifilm-gfx-100 | stand-in |
 | X10, X-S1, XF1 | fujifilm-x-t3 | stand-in |
 

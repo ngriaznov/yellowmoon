@@ -83,7 +83,7 @@ BODIES: tuple[NamedBody, ...] = (
         "X-H1", "X-H2", "X-H2S",
         "X-S20", "X-M1", "X-M5",
         "X-A1", "X-A2", "X-A3", "X-A5", "X-A7", "X-A10", "X-A20",
-        "X100S", "X100T", "X100F", "X100VI", "X70", "XF10",
+        "X100", "X100S", "X100T", "X100F", "X100VI", "X70", "XF10",
         "X20", "X30", "XQ1", "XQ2", "X half",
         "GFX 50S", "GFX 50R", "GFX50S II", "GFX100 II", "GFX100S II", "GFX100RF",
     )),
