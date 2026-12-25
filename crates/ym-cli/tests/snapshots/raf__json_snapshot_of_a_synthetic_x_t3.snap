@@ -76,7 +76,7 @@ expression: v
     "arw_version": null,
     "body": "Fujifilm X-T3",
     "firmware": null,
-    "lens_corrections": "Lens data: none",
+    "lens_corrections": "Lens corrections: from the file (vignetting, distortion, chromatic aberration)",
     "make": "FUJIFILM",
     "match": "exact",
     "model": "X-T3",
@@ -129,7 +129,7 @@ expression: v
     "intensity": 100
   },
   "notes": [],
-  "pipeline_version": "0.21.1",
+  "pipeline_version": "0.22.0",
   "preview": "[preview location]",
   "raf": {
     "dynamic_range_percent": 200,

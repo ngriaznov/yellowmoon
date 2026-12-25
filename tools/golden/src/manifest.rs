@@ -126,6 +126,11 @@ pub enum SetChoice {
     /// Adobe DNG Converter output of CC0 raws (tier `dng-converted`, `testdata/dng-converted`, made by
     /// `tools/dng-convert/ci-files.sh` in CI; an entry whose file is not on disk is skipped).
     DngConverted,
+    /// The synthetic RAFs of every route and layout (tier `raf-layout`, written by `golden synth`).
+    RafLayout,
+    /// Public RAFs of real cameras (tier `raf-public`, `testdata/raf`, fetched by `tools/fetch/raf-samples.sh`; an entry
+    /// whose file is not on disk is skipped).
+    RafPublic,
     /// The CC0 tier (RawDB and raw.pixls.us files).
     Cc0,
     /// The free-licence tier (Play Raw files, with attribution).
@@ -150,6 +155,8 @@ impl SetChoice {
             Self::DngPublic => entry.tier == "dng-public",
             Self::DngOpen => entry.tier == "dng-open",
             Self::DngConverted => entry.tier == "dng-converted",
+            Self::RafLayout => entry.tier == "raf-layout",
+            Self::RafPublic => entry.tier == "raf-public",
             Self::Cc0 => entry.tier == "cc0",
             Self::Tier2 => entry.tier == "free",
             Self::Tier3 => entry.tier == "eval",
@@ -204,6 +211,8 @@ mod tests {
                 entry("g", "dng-public", ""),
                 entry("h", "dng-open", ""),
                 entry("i", "dng-converted", ""),
+                entry("j", "raf-layout", ""),
+                entry("k", "raf-public", ""),
             ],
         };
         let ids = |s: SetChoice| {
@@ -219,10 +228,12 @@ mod tests {
         assert_eq!(ids(SetChoice::DngPublic), ["g"]);
         assert_eq!(ids(SetChoice::DngOpen), ["h"]);
         assert_eq!(ids(SetChoice::DngConverted), ["i"]);
+        assert_eq!(ids(SetChoice::RafLayout), ["j"]);
+        assert_eq!(ids(SetChoice::RafPublic), ["k"]);
         assert_eq!(ids(SetChoice::Cc0), ["d"]);
         assert_eq!(ids(SetChoice::Tier2), ["e"]);
         assert_eq!(ids(SetChoice::Tier3), ["f"]);
-        assert_eq!(ids(SetChoice::All).len(), 9);
+        assert_eq!(ids(SetChoice::All).len(), 11);
     }
 
     #[test]

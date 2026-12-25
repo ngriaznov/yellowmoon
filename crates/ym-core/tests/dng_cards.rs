@@ -39,6 +39,20 @@ fn a_dng_from_another_maker_says_where_its_colours_come_from() {
     assert_eq!(card.raw_mode, "DNG");
 }
 
+/// The app words its own sentence for a camera that sends none, and those speak of Sony's profiles.
+#[test]
+fn the_app_gets_the_sentence_of_a_matrix_route_photo() {
+    for (make, model) in [("Canon", "Canon EOS 5D Mark III"), ("Google", "Pixel 4a")] {
+        let mut b = DngBuilder::cfa(32, 32, DngCfa::bayer("RGGB"));
+        b.make = make.into();
+        b.model = model.into();
+        let meta = ym_raw::metadata::probe_bytes(&b.build()).expect("probe a synthetic DNG");
+        let camera = PhotoCamera::new(&common::profiles(), &meta, None);
+        let note = camera.card().note.expect("a sentence");
+        assert_eq!(camera.info().note.as_deref(), Some(note.as_str()), "{make}");
+    }
+}
+
 #[test]
 fn a_file_with_no_make_shows_its_model_and_one_with_neither_shows_dng() {
     let mut b = DngBuilder::cfa(32, 32, DngCfa::bayer("RGGB"));

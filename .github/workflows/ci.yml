@@ -14,6 +14,7 @@
 # a Mac that runs Vision's requests, so "not supported" there is a failure). The rest of the macOS `rust` job sets none of them.
 # The real DNG files of DN-15 (docs/38 section 36) use two folder variables instead: YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR are set by the
 # composite action .github/actions/dng-files (jobs dng-real, oracle, golden, gpu-lavapipe-parity); with one set, a missing file fails a test.
+# The RAF files have .github/actions/raf-files (jobs oracle, golden, golden-gpu).
 name: CI
 
 on:
@@ -310,7 +311,7 @@ jobs:
       # `-p ym-gpu` was run here; the one other place was the macOS `rust` job, where the test skips itself and passes when
       # the runner opens no Metal adapter. YM_REQUIRE_GPU (above) makes a missing adapter a failure.
       - name: Renderer on the GPU against the CPU reference, with device faults injected
-        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions
+        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions --test raf_render
       - name: Crash artifact (the core, gzipped, and the test binary that crashed)
         if: ${{ failure() && inputs.crash_diagnostics }}
         uses: actions/upload-artifact@v4
@@ -434,16 +435,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/oracle" && cp "$RUNNER_TEMP/g1-real.txt" "$RUNNER_TEMP/oracle/"
       # docs/39 RF-G1 and RF-G2 on public CC0 RAF files (tools/fetch/raf-samples.sh, SHA-256 pinned): every sample, black, white balance,
       # mosaic, crop and orientation against LibRaw, the samples against rawler, and the reader's real-file test. The set of every change is
-      # 7 files (264 MB); the nightly run adds 24 more (1.4 GB). A missing or changed file fails; nothing is skipped.
+      # 7 files (264 MB); the nightly run adds 25 more (1.4 GB). A missing or changed file fails; nothing is skipped.
       - name: Which RAF files
         run: echo "RAF_SET=${{ github.event_name == 'schedule' && 'all' || 'ci' }}" >> "$GITHUB_ENV"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/raf-files
         with:
-          path: testdata/raf
-          key: raf-${{ env.RAF_SET }}-${{ hashFiles('tools/fetch/raf-samples.json') }}
-          restore-keys: raf-
-      - name: Fetch the RAF files and verify them (SHA-256)
-        run: tools/fetch/raf-samples.sh --set "$RAF_SET"
+          set: ${{ env.RAF_SET }}
       - name: RF-G1 and RF-G2 on the RAF files
         run: ORACLE_OUT="$RUNNER_TEMP/oracle" tools/oracle/raf_ci.sh "$RAF_SET"
       - uses: actions/upload-artifact@v4
@@ -545,7 +542,7 @@ jobs:
   #    under test. (`cargo tree -p ym-cli -p golden -e normal -i ym-raw` shows it.) tools/fetch/synthetic.sh builds golden too,
   #    and that is another invocation again.
   #  - `--require-all`: a file that is not on disk fails the run instead of being skipped, so a half generated set cannot pass.
-  #  - The reference pictures (testdata/golden/refs, about 280 MB) live in a cache keyed on expected.json. `--write-missing-refs`
+  #  - The reference pictures (testdata/golden/refs, about 280 MB, and about 1 GB more for the full-size pictures of raf-public) live in a cache keyed on expected.json. `--write-missing-refs`
   #    gives every identical picture without a reference file one, so a green run fills the cache; a changed picture is
   #    measured against its reference (a change above ΔE00 0.5 fails). GitHub evicts a cache that nobody has used for seven days,
   #    which is why this job also runs on the nightly schedule.
@@ -591,6 +588,13 @@ jobs:
         run: target/release/golden check --set dng-open --ym target/release/ym --require-all --write-missing-refs --report golden-dng-open-report.json
       - name: Golden check, the converter files (DN-15; testdata/dng-converted, made by the dng-converted job)
         run: target/release/golden check --set dng-converted --ym target/release/ym --require-all --write-missing-refs --report golden-dng-converted-report.json
+      # docs/39 section 6: the synthetic RAFs (written by `golden synth` above), then the seven public RAFs of the set ci at full size
+      # (about 6 minutes of CPU time on one core, up to 3.3 GB of memory for the 102 MP file, so two at a time).
+      - name: Golden check, the synthetic RAFs (RF-08)
+        run: target/release/golden check --set raf-layout --ym target/release/ym --require-all --write-missing-refs --report golden-raf-layout-report.json
+      - uses: ./.github/actions/raf-files
+      - name: Golden check, the public RAFs (RF-08; testdata/raf)
+        run: target/release/golden check --set raf-public --jobs 2 --ym target/release/ym --require-all --write-missing-refs --report golden-raf-public-report.json
       - name: End-to-end colour against the ground truth (a report, no gate)
         if: ${{ !cancelled() }}   # also after a failed check: the numbers help to see what moved
         shell: bash
@@ -676,6 +680,19 @@ jobs:
           { echo '### golden check --device gpu (lavapipe)'; echo '```text'; tail -n 4 golden-gpu.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Golden check on the device, the synthetic DNG mosaics (DN-09)
         run: target/release/golden check --device gpu --set dng-layout --ym target/release/ym --require-all --report golden-gpu-dng-layout-report.json
+      - name: Golden check on the device, the synthetic RAFs (RF-08)
+        run: target/release/golden check --device gpu --set raf-layout --ym target/release/ym --require-all --report golden-gpu-raf-layout-report.json
+      - name: The public RAF files (cached or fetched)
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/raf-files
+      # RF-G6 on real files: X-Trans, Bayer, and a second X-Trans body with all three lens tables.
+      - name: Real RAF files, the device against the CPU (golden metric)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          target/release/golden device-check --ym target/release/ym --long-edge 1500 --report device-check-raf-report.json \
+            testdata/raf/X-T3_lossless_14.RAF testdata/raf/X-T200_uncompressed_14.RAF testdata/raf/X-T10_uncompressed_14.RAF | tee device-check-raf.txt
+          { echo '### golden device-check, the real RAF files (lavapipe)'; echo '```text'; tail -n 4 device-check-raf.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Public A1 photo (Play Raw 60282, cached)
         if: ${{ !cancelled() }}
         id: photo
