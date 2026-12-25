@@ -76,7 +76,7 @@ expression: v
     "arw_version": null,
     "body": "Fujifilm X-T3",
     "firmware": null,
-    "lens_corrections": "Lens data: none",
+    "lens_corrections": "Lens corrections: from the file (vignetting, distortion, chromatic aberration)",
     "make": "FUJIFILM",
     "match": "exact",
     "model": "X-T3",
