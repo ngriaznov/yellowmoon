@@ -9,6 +9,32 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-25
+
+A fix release for DNG files. It corrects three faults in how 0.3.0 renders the DNGs of Fujifilm X-Trans cameras and of other cameras whose sensor is not a plain Bayer mosaic, and it opens some DNGs that 0.3.0 refused or rendered black. The pipeline version is 0.21.1 (0.3.0 had 0.21.0). **ARW photos and Bayer DNGs come out with the same pixels as in 0.3.0.** DNGs with an X-Trans, block or four-colour mosaic look different. Settings files, presets and albums have the same format as in 0.3.0.
+
+### Fixed
+
+- **Dotted edges on X-Trans photos are gone.** Lettering, branches, wires and other fine contrasty edges had a pattern of dots and dashes along them. The demosaic for mosaics that are not Bayer now works on white-balanced values on a square-root scale and follows the direction of an edge. On 42 test images mosaicked to X-Trans, the colour error falls from ΔE00 2.90 to 2.08.
+- **Blown highlights no longer turn magenta when you darken an X-Trans photo.** Highlight recovery did not run on these mosaics. It now does, on X-Trans, four-colour and block mosaics alike, and a blown neutral area stays neutral at every exposure. The highlight recovery switch works for them too.
+- **Noise is measured correctly on mosaics that are not Bayer.** The estimate mixed the colours of an X-Trans mosaic, so noise reduction started from a wrong value. These photos get a different amount of noise reduction in Auto.
+- **DNGs with two samples per pixel open.** Fujifilm's Super CCD SR and EXR cameras (S3 Pro, S5 Pro, F550EXR) store two photodiodes per pixel, and 0.3.0 called their DNGs damaged. Yellowmoon reads the main photodiode.
+- **HDR merges from darktable no longer render black.** Yellowmoon now recognises floating-point samples stored in the other byte order, and a white level stored as the bits of a floating-point number.
+
+### Changed
+
+- **`ym info` names the mosaic** of a DNG that is not Bayer.
+- **X-Trans and other non-Bayer DNGs take longer to render.** On the processor, a 40 MP X-Trans photo needs about 70 % more processor time than in 0.3.0 (124 s against 73 s, shared by the cores of a four-core test machine). The time on a graphics card has not been measured. ARW and Bayer photos take the same time as before.
+
+### Known limits
+
+- Small, strongly coloured spots in an X-Trans photo (the stamens of a flower, a blue point of light) can show faint dots at 100 % and closer.
+- Where a blown area meets a hard dark edge, a slight reddish fringe can remain. A very smooth ramp into a blown area can show a faint ripple.
+- In DNGs of the Fujifilm S3 Pro and S5 Pro, a blown sky still turns violet when you darken the photo. Their sensors clip a little below the white level that the file states, and highlight recovery does not notice it.
+- Only the main photodiode of a two-sample file is read, so the extra highlight range of the second one is not used.
+- Fujifilm's own `.raf` files are still not opened.
+- The known limits of 0.3.0 still apply (see its section below).
+
 ## [0.3.0] - 2026-12-21
 
 The stable release that follows one pre-release (0.3.0-beta.1), so the app's updater and Homebrew offer it. If you are updating from 0.2.10, this is everything that is new since then. It adds **DNG input**: Yellowmoon opens `.dng` files as well as ARW files. The pipeline version is 0.21.0 (0.2.10 had 0.20.0). An ARW photo comes out with the same pixels as in 0.2.10: all 80 pictures of the default golden set, which are made from ARW files, are identical. Settings files, presets and albums have the same format as in 0.2.10; nothing was added to them. An older build can't open the `.dng` photos that an album lists.
