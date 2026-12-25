@@ -8,7 +8,7 @@ function photo(id: number, patch: Partial<PhotoSummary> = {}): PhotoSummary {
   return {
     id,
     file_name: `DSC0420${id}.ARW`,
-    camera: { body: "Sony A1", model: "ILCE-1", model_id: 384, profile: "A7R IV", profile_id: "sony-ilce-7rm4", profile_version: "1.0.0", match_kind: { kind: "default" } },
+    camera: { body: "Sony A1", model: "ILCE-1", model_id: 384, profile: "A7R IV", profile_id: "sony-ilce-7rm4", profile_version: "1.0.0", match_kind: { kind: "default" }, stand_in: true },
     iso: 400,
     shutter_s: 0.008,
     aperture_f: 2.8,

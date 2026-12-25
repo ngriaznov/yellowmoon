@@ -70,6 +70,8 @@ export interface CameraInfo {
   profile_version: string;
   /** How the profile was chosen; anything but `exact` gets the STAND-IN tag. */
   match_kind: MatchKind;
+  /** Show the stand-in tag next to the profile; a matrix-route DNG has none, whatever its match. */
+  stand_in: boolean;
   /** The sentence under the card where the app's own would not be true (Fujifilm, a matrix-route DNG); absent or null otherwise. */
   note?: string | null;
   /** The lens corrections line of such a camera: "Lens data: none". */

@@ -10,7 +10,7 @@ import { LightHistogram } from "./LightTab";
 const photo = (over: Partial<PhotoSummary>): PhotoSummary => ({
   id: 4,
   file_name: "DSC04204.ARW",
-  camera: { body: "Sony A1", model: "ILCE-1", model_id: 384, profile: "A7R IV", profile_id: "sony-ilce-7rm4", profile_version: "1.0.0", match_kind: { kind: "default" } },
+  camera: { body: "Sony A1", model: "ILCE-1", model_id: 384, profile: "A7R IV", profile_id: "sony-ilce-7rm4", profile_version: "1.0.0", match_kind: { kind: "default" }, stand_in: true },
   iso: 400,
   shutter_s: 1 / 125,
   aperture_f: 2.8,

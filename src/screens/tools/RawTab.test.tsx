@@ -10,6 +10,7 @@ const fuji = (model: string, over: Partial<CameraInfo>): CameraInfo => ({
   profile_id: "fujifilm-x-t3",
   profile_version: "1.0.0",
   match_kind: { kind: "exact" },
+  stand_in: false,
   ...over,
 });
 
