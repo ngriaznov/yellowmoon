@@ -959,3 +959,30 @@ fn a_warp_that_tables_cannot_state_stays_the_files() {
     without_block(&mut none);
     assert_eq!(meta(&none).dng.expect("a DNG").raf_lens, None);
 }
+
+#[test]
+fn a_converters_white_is_read_as_the_rafs() {
+    let white = |make: &str, record: bool, stated: f64| {
+        let mut b = converted(make, None, false);
+        if record {
+            without_block(&mut b);
+        }
+        let levels = meta(&b.white_level(vec![stated]))
+            .dng
+            .expect("a DNG")
+            .levels;
+        levels.white[0]
+    };
+    for (stated, read) in [
+        (4000.0, 4095.0),
+        (4094.0, 4095.0),
+        (4095.0, 4095.0),
+        (15_871.0, 16_383.0),
+        (16_383.0, 16_383.0),
+    ] {
+        assert_eq!(white("FUJIFILM", true, stated), read, "{stated}");
+    }
+    // Without the RAF's record, or for another maker, the file's white stands.
+    assert_eq!(white("FUJIFILM", false, 4000.0), 4000.0);
+    assert_eq!(white("Leica", true, 4000.0), 4000.0);
+}

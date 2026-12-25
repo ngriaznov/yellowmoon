@@ -3,6 +3,7 @@
 use super::cfa::PlaneColor;
 use super::opcodes::Opcode;
 use super::probe::{DngInfo, DngKind, RawLayout};
+use super::samples::SampleFormat;
 use crate::layout::Rect;
 use crate::raf::block::{CameraBlock, Frame};
 use crate::raf::probe::{TAG_EXPOSURE_OFFSET, Tags, crop_of};
@@ -72,8 +73,8 @@ pub(crate) fn recorded_exposure_offset(private: &[u8]) -> Option<f64> {
     Some(tags.exposure_offset_ev().unwrap_or(0.0))
 }
 
-/// Takes for a converter's DNG what its RAF would give and the DNG does not state: the lens tables and the
-/// black level (`docs/39` section 3.2).
+/// Takes for a converter's DNG what its RAF would give and the DNG does not state: the lens tables, the black
+/// level and the white level (`docs/39` section 3.2).
 ///
 /// Only for a file that takes the Fujifilm route and carries the RAF record. The tables come from the camera's
 /// block (tag 0xC000 of the copied tag block) where it has them; then the file's own warp and radial
@@ -88,6 +89,7 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
         return;
     };
     let block = CameraBlock(tags.get(TAG_CAMERA_BLOCK).unwrap_or_default());
+    apply_white(info);
     apply_black(info, block);
     if block.has_sampled_tables() {
         if let Some(lens) = block_lens(info, &tags, block) {
@@ -100,6 +102,24 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
         info.opcodes.remove_lens_warps();
         info.raf_lens = Some(lens);
     }
+}
+
+/// The white of the RAF reader instead of the converter's: no tag of a RAF holds it, so it is `2^bits - 1`,
+/// which here is the smallest such number that is not below the stated white (4000 and 4094 give 4095). Only
+/// for integer samples with one white for all and no linearization table.
+fn apply_white(info: &mut DngInfo) {
+    if info.sample_format != SampleFormat::UnsignedInt || info.levels.linearization.is_some() {
+        return;
+    }
+    let Some(&stated) = info.levels.white.first() else {
+        return;
+    };
+    let uniform = info.levels.white.iter().all(|&w| w == stated);
+    if !uniform || stated.fract() != 0.0 || !(1.0..65_536.0).contains(&stated) {
+        return;
+    }
+    let full = (stated as u32 + 1).next_power_of_two() - 1;
+    info.levels.white.fill(full as f32);
 }
 
 /// The camera's black instead of the file's, where the file states one whole number for every photosite
