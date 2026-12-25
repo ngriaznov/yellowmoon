@@ -28,7 +28,7 @@ pub const OPEN_FILTER_NAME: &str = "Photos and albums";
 /// The extensions of [`OPEN_FILTER_NAME`].
 ///
 /// The raw extensions are those of `ym_core::raw_files::RAW_EXTENSIONS`, in both cases because the dialog's match may be case-sensitive.
-pub const OPEN_FILTER_EXTENSIONS: [&str; 5] = ["arw", "ARW", "dng", "DNG", "ymalbum"];
+pub const OPEN_FILTER_EXTENSIONS: [&str; 7] = ["arw", "ARW", "dng", "DNG", "raf", "RAF", "ymalbum"];
 
 /// The extension of an album file.
 const ALBUM_EXTENSION: &str = "ymalbum";
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(OPEN_FILTER_NAME, "Photos and albums");
         assert_eq!(
             OPEN_FILTER_EXTENSIONS,
-            ["arw", "ARW", "dng", "DNG", "ymalbum"]
+            ["arw", "ARW", "dng", "DNG", "raf", "RAF", "ymalbum"]
         );
         for raw in ym_core::raw_files::RAW_EXTENSIONS {
             assert!(OPEN_FILTER_EXTENSIONS.contains(&raw));

@@ -1,13 +1,13 @@
 //! The one list of raw file extensions Yellowmoon opens (`docs/38` section 11).
 //!
 //! The folder walk of the session, the CLI inputs, `ym info`, the settings keys of `ym render` and the open dialog of the app all ask
-//! here. A name is a supported raw when its extension is `arw` or `dng`, in any case. Being accepted at an entry point does not mean
+//! here. A name is a supported raw when its extension is `arw`, `dng` or `raf`, in any case. Being accepted at an entry point does not mean
 //! the file decodes: the decoder says that, and its error kind stays `not_arw` on the wire for compatibility.
 
 use std::path::Path;
 
 /// The supported raw extensions, lower case, without the dot.
-pub const RAW_EXTENSIONS: [&str; 2] = ["arw", "dng"];
+pub const RAW_EXTENSIONS: [&str; 3] = ["arw", "dng", "raf"];
 
 /// Whether `ext` (without the dot, any case) is a supported raw extension.
 pub fn is_raw_extension(ext: &str) -> bool {
@@ -31,8 +31,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arw_and_dng_in_any_case_are_raw() {
-        for name in ["a.ARW", "a.arw", "a.Dng", "A.DNG", "/x/y/z.dng"] {
+    fn arw_dng_and_raf_in_any_case_are_raw() {
+        for name in [
+            "a.ARW",
+            "a.arw",
+            "a.Dng",
+            "A.DNG",
+            "/x/y/z.dng",
+            "a.raf",
+            "DSCF0001.RAF",
+            "a.Raf",
+        ] {
             assert!(is_raw_path(Path::new(name)), "{name}");
             assert!(is_raw_name(name), "{name}");
         }
@@ -47,6 +56,8 @@ mod tests {
             "a.",
             ".arw.txt",
             "a.dngx",
+            "a.rafx",
+            "a.draf",
             "dng",
             "a.sr2",
             "a.arw.bak",
