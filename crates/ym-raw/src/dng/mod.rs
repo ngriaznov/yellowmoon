@@ -40,6 +40,7 @@ pub(crate) mod adapter;
 pub mod cfa;
 pub mod container;
 mod floats;
+pub mod fuji;
 mod jpeg;
 mod jxl;
 pub mod lens;

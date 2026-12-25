@@ -88,10 +88,11 @@ impl Shot {
         b.model = self.model.to_owned();
         b.black = vec![BLACK as u32; b.black.len()];
         let green = 1000.0;
+        // A RAF states gains, green first: the inverse of the light's camera values.
         b.as_shot = [
             green as u32,
-            (green * white[0]).round() as u32,
-            (green * white[2]).round() as u32,
+            (green / white[0]).round() as u32,
+            (green / white[2]).round() as u32,
         ];
         b.exposure = self.exposure;
         b.lens = self.lens.clone();
