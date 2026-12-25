@@ -4,16 +4,19 @@ import type { CameraInfo, DecodeOptions } from "../../api/types";
 import { inputOf, inputPatch } from "../../state/settingsGraph";
 import type { TabProps } from "./shared";
 
-/** "Sony A1" gives "A1", the name the camera card's sentences use. */
-export const shortBody = (body: string): string => body.replace(/^Sony\s+/i, "");
+/** "Sony A1" gives "A1" and "Fujifilm X-T3" gives "X-T3", the name the camera card's sentences use. */
+export const shortBody = (body: string): string => body.replace(/^(Sony|Fujifilm)\s+/i, "");
 
 /** "Sony A1 (ILCE-1)": the body and, when the file says it, the model code. */
 export function detectedLabel(camera: CameraInfo): string {
-  return camera.model && camera.model !== camera.body ? `${camera.body} (${camera.model})` : camera.body;
+  // A Fujifilm body name ends in its model string: "Fujifilm X-T3", not "Fujifilm X-T3 (X-T3)".
+  const said = camera.body === camera.model || (/^Fujifilm\s/i.test(camera.body) && camera.body.includes(camera.model));
+  return camera.model && !said ? `${camera.body} (${camera.model})` : camera.body;
 }
 
 /** The sentence under the Camera card's rows (`docs/11-ui.md` §Photos, "Camera card copy"). */
 export function cameraNote(camera: CameraInfo): string {
+  if (camera.note) return camera.note;
   const body = shortBody(camera.body);
   switch (camera.match_kind.kind) {
     case "default":
@@ -53,6 +56,7 @@ export const RawTab = memo(function RawTab({ store, photo, rs }: TabProps) {
           {photo.reduced ? <InfoRow label="Saved as" value="Lossless M or S" tag="reduced" /> : null}
         </Rows>
         <RowNote>{cameraNote(camera)}</RowNote>
+        {camera.lens_line ? <RowNote>{camera.lens_line}</RowNote> : null}
         {photo.reduced ? <RowNote>{REDUCED_NOTE}</RowNote> : null}
       </Card>
       <Card title="Decode">

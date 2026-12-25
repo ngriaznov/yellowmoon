@@ -70,6 +70,10 @@ export interface CameraInfo {
   profile_version: string;
   /** How the profile was chosen; anything but `exact` gets the STAND-IN tag. */
   match_kind: MatchKind;
+  /** The sentence under the card for a camera whose words are not Sony's (Fujifilm); absent or null otherwise. */
+  note?: string | null;
+  /** The lens corrections line of such a camera: "Lens data: none". */
+  lens_line?: string | null;
 }
 
 /** A photo's place in the development pipeline (the Start screen's list, `docs/11` §Start). */

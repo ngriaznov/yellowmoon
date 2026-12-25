@@ -134,6 +134,8 @@ pub struct PhotoCamera {
     pub stand_in: bool,
     /// The display copy of the Camera and Automatic cards.
     pub copy: CameraCopy,
+    /// The maker has sentences of its own (Fujifilm): [`CameraInfo`] carries them to the app.
+    pub named_maker: bool,
     /// Where a DNG's or a RAF's lens corrections come from (`None` for an ARW).
     pub lens: Option<LensLine>,
     /// What the card says about the file's layout when it needs a word: "Quad Bayer: binned to 12 MP",
@@ -159,6 +161,13 @@ pub struct CameraInfo {
     pub profile_version: String,
     /// How the profile was chosen; anything but `exact` gets the STAND-IN tag.
     pub match_kind: MatchKind,
+    /// The sentence under the card, for a camera whose words are not Sony's (Fujifilm, `docs/39`
+    /// section 3). `None` leaves the app's own sentence for the match.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The lens corrections line of such a camera (`docs/39` section 4.3): "Lens data: none".
+    #[serde(default)]
+    pub lens_line: Option<String>,
 }
 
 impl CameraInfo {
@@ -173,6 +182,8 @@ impl CameraInfo {
             profile_id: String::new(),
             profile_version: String::new(),
             match_kind: MatchKind::Default,
+            note: None,
+            lens_line: None,
         }
     }
 }
@@ -244,6 +255,7 @@ impl PhotoCamera {
             decode: meta.decode,
             reduced: matches!(meta.decode, DecodeKind::LosslessMS { .. }),
             stand_in,
+            named_maker: store.registry().named_maker(&matched.make).is_some(),
             matched,
             copy,
             lens: LensLine::of(meta),
@@ -264,6 +276,12 @@ impl PhotoCamera {
             profile_id: self.matched.profile.to_string(),
             profile_version: self.matched.profile_version.to_string(),
             match_kind: self.matched.how.clone(),
+            note: self.copy.note.clone().filter(|_| self.named_maker),
+            lens_line: self
+                .lens
+                .as_ref()
+                .filter(|_| self.named_maker)
+                .map(LensLine::text),
         }
     }
 
