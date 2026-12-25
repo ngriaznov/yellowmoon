@@ -15,17 +15,19 @@
 //! This module is the one switch. [`color_route_of`] answers from the file's metadata and nothing else, so
 //! the estimates, the Before view, the camera card, `ym info` and the render all agree.
 
-use ym_color::consts::Vec3;
+use ym_color::consts::{D65_XY, Vec3, xy_to_xyz};
 use ym_color::dng_matrix::{
-    AsShotSource, DngColorError, DngColorInput, MatrixRoute, PipelineRoute,
+    AsShotSource, DngColorError, DngColorInput, MatrixRoute, PipelineRoute, illuminant_cct_k,
 };
 use ym_color::exposure::{CAMERA_GAIN_EV, FUJI_ENGINE_GAIN_EV};
 use ym_profiles::color_matrices::ColorMatrices;
 use ym_profiles::detect::{CameraCopy, CameraMatch, MatchKind};
-use ym_profiles::file_white::{self, FileWhites};
+use ym_profiles::file_white::{self, FILE_DAYLIGHT_K, FileWhites};
 use ym_profiles::profile::Profile;
+use ym_profiles::registry::WHITE_SCALE_RANGE;
+use ym_raw::dng::fuji::{self, takes_fuji_route};
 use ym_raw::dng::sony::takes_sony_route;
-use ym_raw::dng::{DngInfo, DngKind};
+use ym_raw::dng::{DngInfo, DngKind, RawLayout};
 use ym_raw::error::{DngRefusal, RawError};
 use ym_raw::metadata::RawMetadata;
 use ym_raw::raf::FujiLensCorrection;
@@ -99,8 +101,8 @@ pub fn route_name(meta: &RawMetadata, stand_in: bool) -> Option<RouteName> {
 #[must_use]
 pub fn color_route_of(meta: &RawMetadata) -> ColorRoute {
     match meta.dng.as_deref() {
-        // A Fujifilm mosaic DNG takes `Fujifilm` here once it takes the profiles (`docs/39` section
-        // 3.1, RF-06); `uses_matrix_route` then has to say the same.
+        // A Fujifilm mosaic DNG takes the profiles, as its RAF does (`docs/39` section 3.1).
+        Some(info) if takes_fuji_route(info) => ColorRoute::Fujifilm,
         Some(info) if uses_matrix_route(info) => ColorRoute::Matrix,
         Some(_) => ColorRoute::Sony,
         None if meta.raf.is_some() => ColorRoute::Fujifilm,
@@ -108,9 +110,12 @@ pub fn color_route_of(meta: &RawMetadata) -> ColorRoute {
     }
 }
 
-/// The white scale a body's file gives for `profile` (`docs/39` section 3): for a Fujifilm body that
-/// borrows a profile, the file's own daylight white against the profile's. `None` for a body with its
-/// own curves (the scale is 1, 1, 1), for a file without the pair and for every other maker.
+/// The white scale a body's file gives for `profile` (`docs/39` sections 3 and 3.1): for a Fujifilm body
+/// that borrows a profile, the file's own daylight white against the profile's. `None` for a body with its
+/// own curves (the scale is 1, 1, 1), for a file without the data and for every other maker.
+///
+/// A RAF states the white itself. A DNG states a matrix for D65 instead, so only a stand-in takes its
+/// scale from it: a body of the profile's own sensor family is closer to 1, 1, 1 than to its matrix.
 #[must_use]
 pub fn file_white_scale(
     meta: &RawMetadata,
@@ -119,6 +124,16 @@ pub fn file_white_scale(
 ) -> Option<Vec3> {
     if color_route_of(meta) != ColorRoute::Fujifilm || matched.how == MatchKind::Exact {
         return None;
+    }
+    if let Some(info) = meta.dng.as_deref() {
+        // A file that does not state its as-shot white does not state its body's colour either: an HDR
+        // merge can hold a placeholder matrix.
+        if matches!(matched.how, MatchKind::SensorFamily { .. })
+            || fuji::neutral_rgb(info).is_none()
+        {
+            return None;
+        }
+        return dng_white_scale(info, profile);
     }
     let tags = &meta.raf.as_deref()?.standard_whites;
     let values: Vec<u32> = tags
@@ -129,27 +144,90 @@ pub fn file_white_scale(
     file_white::white_scale(&whites, profile).map(|s| s.scale)
 }
 
+/// The `CalibrationIlluminant` code of D65.
+const ILLUMINANT_D65: u16 = 21;
+
+/// The white scale from a DNG's matrix for D65, with its `CameraCalibration` and `AnalogBalance`: the
+/// profile's white at [`FILE_DAYLIGHT_K`] over the body's white for D65. The matrices for Fujifilm bodies
+/// call that light D65 where the body's own daylight white is the profile's D55 one (`docs/39` section
+/// 3.1). `None` without such a matrix, or for a scale outside [`WHITE_SCALE_RANGE`].
+fn dng_white_scale(info: &DngInfo, profile: &Profile) -> Option<Vec3> {
+    let input = color_input(info);
+    let stated = input
+        .calibration_illuminant
+        .iter()
+        .zip(&input.color_matrix)
+        .any(|(code, matrix)| *code == Some(ILLUMINANT_D65) && matrix.is_some());
+    let RawLayout::Cfa(cfa) = &info.layout else {
+        return None;
+    };
+    let order = fuji::plane_order(&cfa.plane_colors)?;
+    if !stated {
+        return None;
+    }
+    let route = MatrixRoute::new(&input).ok()?;
+    let matrix = route
+        .xyz_to_camera(illuminant_cct_k(ILLUMINANT_D65)?)
+        .ok()?;
+    let white = xy_to_xyz(D65_XY);
+    let dot = |plane: usize| -> Option<f64> {
+        let row = matrix.get(plane)?;
+        Some((0..3).map(|k| row[k] * white[k]).sum())
+    };
+    let [r, g, b] = [dot(order[0])?, dot(order[1])?, dot(order[2])?];
+    let curves = profile.locus.rgb_at(FILE_DAYLIGHT_K);
+    let scale = [curves[0] * g / r, 1.0, curves[2] * g / b];
+    scale
+        .iter()
+        .all(|v| WHITE_SCALE_RANGE.contains(v))
+        .then_some(scale)
+}
+
 /// The largest exposure offset read from a file, in stops; a larger one is taken as damage.
 const MAX_EXPOSURE_OFFSET_EV: f64 = 5.0;
 
 /// The exposure offset read for a RAF that states none: what the X bodies write at DR100.
 const UNSTATED_OFFSET_EV: f64 = -0.72;
 
+/// What Adobe's converter writes as `BaselineExposure` for a Fujifilm body whose exposure offset is 0:
+/// the offset is `-(BaselineExposure + 0.57)`.
+const ADOBE_FUJI_BASELINE_EV: f64 = 0.57;
+
+/// The smallest offset a DNG's `BaselineExposure` can imply and still count as stated: less is a RAF that
+/// wrote 0.
+const MIN_IMPLIED_OFFSET_EV: f64 = 0.01;
+
+/// The exposure offset of a Fujifilm file, `None` when it states none. A RAF writes it, and a converter's
+/// DNG keeps it in its private data; a DNG without that record gives what `BaselineExposure` implies.
+fn fuji_exposure_offset_ev(meta: &RawMetadata) -> Option<f64> {
+    let recorded = match meta.raf.as_deref() {
+        Some(raf) => Some(raf.exposure_offset_ev.unwrap_or(0.0)),
+        None => meta.dng.as_deref()?.raf_exposure_offset_ev,
+    };
+    let offset = if let Some(recorded) = recorded {
+        Some(recorded).filter(|v| *v != 0.0)?
+    } else {
+        let baseline = meta
+            .dng
+            .as_deref()?
+            .baseline_exposure
+            .filter(|v| *v != 0.0)?;
+        Some(-(baseline + ADOBE_FUJI_BASELINE_EV)).filter(|v| v.abs() > MIN_IMPLIED_OFFSET_EV)?
+    };
+    Some(offset).filter(|v| v.abs() <= MAX_EXPOSURE_OFFSET_EV)
+}
+
 /// The camera's gain for a photo on a profile, in stops: where auto exposure starts and what the Before
 /// view applies. For a Fujifilm file it is minus its exposure offset, which moves with the dynamic range
 /// setting, plus [`FUJI_ENGINE_GAIN_EV`]; else it is the constant measured on the Sony engines. An offset
 /// that is missing, damaged or exactly 0 is not stated (the X-T100 and X-T200 write 0 while their own JPEGs
-/// are as far above the raw as other bodies') and is read as -0.72 (`docs/39` section 3).
+/// are as far above the raw as other bodies') and is read as -0.72 (`docs/39` sections 3 and 3.1).
 #[must_use]
 pub fn camera_gain_ev(meta: &RawMetadata) -> f64 {
-    let Some(raf) = meta.raf.as_deref() else {
+    if color_route_of(meta) != ColorRoute::Fujifilm {
         return CAMERA_GAIN_EV;
-    };
-    let offset = raf
-        .exposure_offset_ev
-        .filter(|v| *v != 0.0 && v.abs() <= MAX_EXPOSURE_OFFSET_EV)
-        .unwrap_or(UNSTATED_OFFSET_EV);
-    FUJI_ENGINE_GAIN_EV - offset
+    }
+    FUJI_ENGINE_GAIN_EV - fuji_exposure_offset_ev(meta).unwrap_or(UNSTATED_OFFSET_EV)
 }
 
 /// The lens tables of a file that brings them outside the Sony tags and the DNG opcodes (a RAF's).
@@ -214,12 +292,16 @@ pub fn mosaic_responses(
         profile,
         white_scale,
     } = colour.ok_or_else(|| "This photo's pixels have no colour description.".to_owned())?;
-    let body_white = meta
-        .raf
-        .as_deref()
-        .map(|raf| raf.as_shot_grb.map(f64::from))
-        .filter(|grb| grb.iter().all(|v| *v > 0.0))
-        .map(|[g, r, b]| [g / r, 1.0, g / b]);
+    // The body's as-shot white, green at 1: a RAF's green, red and blue levels, or a DNG's neutral.
+    let body_white = match meta.dng.as_deref() {
+        Some(info) => fuji::neutral_rgb(info).map(|[r, g, b]| [r / g, 1.0, b / g]),
+        None => meta
+            .raf
+            .as_deref()
+            .map(|raf| raf.as_shot_grb.map(f64::from))
+            .filter(|grb| grb.iter().all(|v| *v > 0.0))
+            .map(|[g, r, b]| [g / r, 1.0, g / b]),
+    };
     let white = body_white.map_or_else(
         || profile.locus.rgb_at(FALLBACK_WHITE_K),
         |w| std::array::from_fn(|c| w[c] * white_scale[c]),
@@ -248,10 +330,11 @@ pub fn dng_route_of(meta: &RawMetadata) -> Option<ColorRoute> {
     meta.dng.as_ref().map(|_| color_route_of(meta))
 }
 
-/// Whether this DNG's colour comes from its own matrices: every DNG the Sony route does not take.
+/// Whether this DNG's colour comes from its own matrices: every DNG that neither the Sony route nor the
+/// Fujifilm profiles take.
 #[must_use]
 pub fn uses_matrix_route(info: &DngInfo) -> bool {
-    !takes_sony_route(info)
+    !takes_sony_route(info) && !takes_fuji_route(info)
 }
 
 /// The colour tags of a DNG in the shape the maths takes, with the file's baseline exposure
@@ -403,7 +486,7 @@ fn matrix_note(name: &str, facts: &NoteFacts) -> String {
 #[must_use]
 pub fn is_proraw(info: &DngInfo) -> bool {
     info.kind == DngKind::Other
-        && matches!(info.layout, ym_raw::dng::RawLayout::Linear { .. })
+        && matches!(info.layout, RawLayout::Linear { .. })
         && info
             .make
             .trim_matches(|c: char| c.is_whitespace() || c == '\0')

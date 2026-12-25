@@ -20,7 +20,8 @@
 //!
 //! # Refusals
 //!
-//! A model that does not begin with `X` or `GFX` (`FinePix`, EXR, Super CCD, the GX680 back) is
+//! A model that is not an X or a GFX ([`is_x_or_gfx`]: the other `FinePix`, EXR and Super CCD bodies,
+//! the GX680 back) is
 //! [`RafRefusal::Camera`]; so is a colour filter layout the reader does not know. A file that is
 //! cut short or inconsistent is [`RawError::Corrupt`].
 
@@ -55,6 +56,29 @@ const LAYOUT_XTRANS: [u8; 4] = [12, 12, 12, 12];
 const LAYOUT_RGGB: [u8; 4] = [10, 11, 9, 8];
 /// The layout bytes of a BGGR mosaic (at raw (0, 0)): X10, X-S1, XF1.
 const LAYOUT_BGGR: [u8; 4] = [8, 9, 11, 10];
+
+/// A Fujifilm model as bodies are compared (`docs/03`): without blanks, without case and without a
+/// leading `FinePix`.
+#[must_use]
+pub fn model_key(model: &str) -> String {
+    let key: String = model
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\0')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    match key.strip_prefix("FINEPIX") {
+        Some(rest) => rest.to_owned(),
+        None => key,
+    }
+}
+
+/// Whether the model is an X or a GFX body: the one rule for which RAFs are read and which Fujifilm
+/// mosaic DNGs take the profiles. The first X100 writes `FinePix X100` and is one.
+#[must_use]
+pub fn is_x_or_gfx(model: &str) -> bool {
+    let key = model_key(model);
+    key.starts_with('X') || key.starts_with("GFX")
+}
 
 /// The colour filter array of a RAF.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,7 +255,7 @@ impl Header {
         let mut head = [0u8; HEADER_LEN];
         source.read_at(0, &mut head)?;
         let model = text(&head[28..60]);
-        if !(model.starts_with('X') || model.starts_with("GFX")) {
+        if !is_x_or_gfx(&model) {
             return Err(RawError::Raf(RafRefusal::Camera { model }));
         }
 
@@ -357,9 +381,7 @@ pub(super) fn probe_full(source: &dyn ByteSource) -> Result<(RafInfo, ExifInfo),
     };
 
     let (exif, dynamic_range) = read_exif(source, jpeg)?;
-    let exposure_offset_ev = tags
-        .signed_pair(0x9650)
-        .and_then(|[num, den]| (den != 0).then(|| f64::from(num) / f64::from(den)));
+    let exposure_offset_ev = tags.exposure_offset_ev();
 
     let info = RafInfo {
         model,
@@ -489,11 +511,14 @@ fn crop_of(tags: &Tags, width: u32, height: u32) -> Result<Rect, RawError> {
     Ok(crop)
 }
 
-/// The tag block: tag to payload.
-struct Tags(Vec<(u16, Vec<u8>)>);
+/// The tag of the exposure offset.
+pub(crate) const TAG_EXPOSURE_OFFSET: u16 = 0x9650;
+
+/// The tag block: tag to payload. A converter's DNG carries a copy of it (`docs/39` section 3.1).
+pub(crate) struct Tags(Vec<(u16, Vec<u8>)>);
 
 impl Tags {
-    fn read(block: &[u8]) -> Result<Self, RawError> {
+    pub(crate) fn read(block: &[u8]) -> Result<Self, RawError> {
         let cut = || RawError::corrupt("the tag block is cut off");
         let count = ByteOrder::Big.u32(block, 0).ok_or_else(cut)?;
         if count > MAX_TAGS {
@@ -513,7 +538,7 @@ impl Tags {
         Ok(Self(tags))
     }
 
-    fn get(&self, tag: u16) -> Option<&[u8]> {
+    pub(crate) fn get(&self, tag: u16) -> Option<&[u8]> {
         self.0.iter().find(|(t, _)| *t == tag).map(|(_, p)| &p[..])
     }
 
@@ -529,6 +554,12 @@ impl Tags {
 
     fn signed_pair(&self, tag: u16) -> Option<[i16; 2]> {
         self.pair16(tag).map(|p| p.map(u16::cast_signed))
+    }
+
+    /// The exposure offset in EV; `None` when the tag is absent or damaged.
+    pub(crate) fn exposure_offset_ev(&self) -> Option<f64> {
+        self.signed_pair(TAG_EXPOSURE_OFFSET)
+            .and_then(|[num, den]| (den != 0).then(|| f64::from(num) / f64::from(den)))
     }
 }
 

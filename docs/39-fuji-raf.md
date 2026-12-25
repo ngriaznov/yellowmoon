@@ -6,7 +6,7 @@ Status: **decided by the owner 2026-12-24**, not built. The owner's answers to t
 
 Yellowmoon opens `.raf` files of Fujifilm's X and GFX cameras, next to `.arw` and `.dng`. A RAF is rendered the way an ARW is: through spectral sensor curves and a sensor map, not through colour matrices, because X and GFX files carry none. Three bodies have published curves (X-T3, X-T4, GFX 100; rawtoaces-data, Apache-2.0). Every other body borrows one of them and the photo says so.
 
-**In scope:** every X and GFX body since 2012 (X-Pro, X-T, X-E, X-H, X-S, X-M, X-A, X100S and later, X70, XF10, X10/X20/X30, XQ, XF1, X-S1, GFX), X-Trans and Bayer, 12, 14 and 16 bits; uncompressed, lossless compressed and lossy compressed. **Refused:** FinePix, EXR and Super CCD bodies and the GX680 back. `docs/00` and the V1 data rule of `AGENTS.md` are amended; the rule's substance (published measurements only, none of our own) is unchanged.
+**In scope:** every X and GFX body since 2012 (X-Pro, X-T, X-E, X-H, X-S, X-M, X-A, X100 and later, X70, XF10, X10/X20/X30, XQ, XF1, X-S1, GFX), X-Trans and Bayer, 12, 14 and 16 bits; uncompressed, lossless compressed and lossy compressed. **Refused:** FinePix, EXR and Super CCD bodies and the GX680 back. `docs/00` and the V1 data rule of `AGENTS.md` are amended; the rule's substance (published measurements only, none of our own) is unchanged.
 
 ## 2. The reader (`ym_raw::raf`)
 
@@ -36,7 +36,7 @@ A strip that fits none is `Corrupt`.
 
 `ym_raw::raf` (`probe`, `uncompressed`, `compressed`, the adapter). Settled from public CC0 files and the oracles:
 
-- **Models.** A header model that does not begin with `X` or `GFX` is refused (FinePix, which includes the first X100, EXR, Super CCD, `DBP for GX680`).
+- **Models.** A header model that does not begin with `X` or `GFX`, compared without blanks, case and a leading `FinePix`, is refused (the other FinePix, EXR and Super CCD bodies, `DBP for GX680`). The first X100 writes `FinePix X100` and is read (RF-06, 2026-12-25; one rule, `ym_raw::raf::is_x_or_gfx`, for the RAF reader and the DNG route). Its public 12-bit file renders; its samples are not compared with LibRaw.
 - **X10, X-S1, XF1.** Their sensors are EXR types, but the files surveyed hold the half-resolution readout (2944 x 2144), which is a plain BGGR mosaic: the two green positions agree to 0.4%, the diagonal neighbours are closer than those two apart, and the colour agrees with the camera's JPEG (correlation 0.6 to 0.96; RGGB gives a negative one). They are read. A larger readout with these layout bytes is refused: no such file was seen, and it would not be a Bayer mosaic.
 - **Phase.** The X-Trans formula above gives the same colour as LibRaw at every photosite on every X-Trans file except the two 16:9 crop-mode files (X-T5, X-M5), where LibRaw's own colour index is inconsistent; there the camera's JPEG confirms the formula.
 - **Crop.** The tags' crop is both the active area and the crop (the borders hold zeros). LibRaw rounds the origin up to the period (6 or 2) and keeps the far edges; that is the only difference.
@@ -77,10 +77,10 @@ The stream is big-endian: a 16-byte header (signature, lossless flag, X-Trans fl
 
 **As built, second half (RF-05b, 2026-12-24).** A RAF renders.
 
-- **One switch.** `ym_core::dng_route::color_route_of` gives `Sony`, `Fujifilm` or `Matrix`; the estimates, the Before view, the card, `ym info` and the render read it. RF-06 adds one arm to it (and makes `uses_matrix_route` agree).
+- **One switch.** `ym_core::dng_route::color_route_of` gives `Sony`, `Fujifilm` or `Matrix`; the estimates, the Before view, the card, `ym info` and the render read it.
 - **Path.** Bayer RAFs take the Bayer path. X-Trans RAFs run method G with `mosaic_responses`: the profile's XYZ-to-camera matrix at the as-shot light, rows divided by the white scale; the planes' projection is the identity. After the demosaic they take the spectral profile path. `--profile` with a profile that has no matrices shapes the filters with the A7R IV's D65 matrix.
 - **White scale.** `PhotoCamera::new` fills `CameraMatch::white_scale` from tag 0xF00C for a body that borrows a profile.
-- **Exposure.** `camera_gain_ev` is the rule above (a file that is not a RAF keeps `CAMERA_GAIN_EV`). A DNG's `BaselineExposure` still does not start auto exposure (`docs/38` §5.7). G3 (our exposure against the camera's) on four files: X-T3 +0.09, X-T200 +0.17, X-H2S -0.09, GFX 50S II -0.12 EV. The default render still sits under the camera's JPEG (G2, median -0.72 EV on those four) by what the cine rendering puts Sony photos under theirs (`research/auto-exposure-2026-10-14.md`).
+- **Exposure.** `camera_gain_ev` is the rule above (a file off the Fujifilm profiles keeps `CAMERA_GAIN_EV`). A DNG off the Fujifilm profiles keeps `CAMERA_GAIN_EV` (`docs/38` §5.7); on them, §3.1. G3 (our exposure against the camera's) on four files: X-T3 +0.09, X-T200 +0.17, X-H2S -0.09, GFX 50S II -0.12 EV. The default render still sits under the camera's JPEG (G2, median -0.72 EV on those four) by what the cine rendering puts Sony photos under theirs (`research/auto-exposure-2026-10-14.md`).
 - **Noise.** No model ID, so the sensor class comes from the model name (GFX as full frame, the nearest class; the small-sensor X bodies compact; X half one inch; other X APS-C); base ISO stays the default 100.
 - **Lens.** See §4.3.
 - **Caches.** The raw fingerprint of a RAF covers its lens tables, whites, exposure offset, crop and mosaic.
@@ -89,7 +89,47 @@ The stream is big-endian: a 16-byte header (signature, lossless flag, X-Trans fl
 
 ### 3.1 Fujifilm DNGs
 
-A DNG whose make is Fujifilm, that holds a mosaic and whose model is in scope takes the profile route: same profile, same light, the DNG's own levels, `AsShotNeutral` and `BaselineExposure`. This changes the owner's answer of 2026-12-16 (every non-Sony DNG by its matrices) for Fujifilm only. A Fujifilm LinearRaw keeps the matrix route, as a Sony LinearRaw does: a converter may already have changed its colour. The gate is the pair test: a RAF and the DNG made from it by Adobe's converter render alike (RF-G5).
+A DNG whose make is Fujifilm, that holds a mosaic of red, green and blue and whose model is an X or GFX (the rule of section 2) takes the profile route: same profile, same light, the DNG's own levels and `AsShotNeutral`. This changes the owner's answer of 2026-12-16 (every non-Sony DNG by its matrices) for Fujifilm only. A Fujifilm LinearRaw keeps the matrix route, as a Sony LinearRaw does: a converter may already have changed its colour. The other FinePix models keep it too. The gate is the pair test: a RAF and the DNG made from it by Adobe's converter render alike (RF-G5).
+
+**Exposure.** Adobe's converter keeps the RAF's tag block in `DNGPrivateData`: `Adobe\0`, then records of a 4-character name, a big-endian length and the body, padded to even. The body of `RAF ` is `MM`, a length and the start of the RAF header, then a length and the tag block, read by the RAF reader's own parser. Only 0x9650 is taken from it, and it goes into the rule of section 3 as a RAF's does (0, damaged or over 5 EV reads as -0.72). All twelve converter DNGs of RF-G5 hold their RAF's value. Without a record, or one that cannot be read, or one without the tag, `BaselineExposure` is read back as the offset, `-(BaselineExposure + 0.57)`; a value that is absent or 0, implies an offset within 0.01 of 0, or is out of range is not stated. That fallback is inexact: the converter adds a constant per body (0.57, 0.65, 0.50, 0.78 and 0.15 seen). Another maker's private data is not read.
+
+**White scale.** A DNG has no 0xF00C. A stand-in (and a profile forced with `--profile`) reads the matrix of calibration illuminant 21, with `CameraCalibration` and `AnalogBalance`, against the profile's D55 white: scale = profile's white at 5503 K over the body's white for D65. Exact and family bodies use 1, 1, 1 (a family body has the profile's own sensor; the X-Pro3's own scale is 1.030 / 0.995 and its matrix would give about 1.02 / 0.91). Without `AsShotNeutral` (a file that does not say what its white is does not say what its body's colour is either), without a matrix for illuminant 21, or outside the registry's range, 1, 1, 1. No number per model is stored: the photo's own matrix works for bodies nobody has seen. Why D55: the published matrices call that light D65, as code 21 of 0xF00C does. Compared on 19 bodies with LibRaw's copy of the matrices (local evaluation only), read as D65 the matrix scale is off by a median of 0.93 in red and 1.07 in blue, the measured X-T3 and X-T4 included (0.930 / 1.008), so it is a shift in the matrices. Worst-channel error against the camera's own 0xF00C on 16 borrowed bodies:
+
+| Rule | Median | Largest | Over 5 % |
+|---|---|---|---|
+| 1, 1, 1 | 7.3 % | 19 % (X70) | 10 of 16 |
+| matrix at D65 | 8.9 % | 22 % (X-T200) | 14 of 16 |
+| matrix at D55 | 4.7 % | 14 % (X-T200) | 7 of 16 |
+
+**As built (RF-06, 2026-12-25).** `ym_raw::dng::fuji` says which files these are and reads `AsShotNeutral`; `color_route_of` has its Fujifilm arm; noise takes the sensor class of the model name, as for a RAF, and keeps the file's `NoiseProfile`. PIPELINE_VERSION is unchanged (RF-08).
+
+**RF-G5 fails.** Twelve RAFs against their DNGs from Adobe DNG Converter 19.0, 1600 px, CPU, median CIEDE2000 (measured 2026-12-25 with the exposure offset from the RAF record). "Default" is every setting as `ym` sets it; "lens off" is `--no-lens --no-ca`.
+
+| Body | White scale RAF / DNG (red, blue) | Default | Lens off | Default passes | Lens off passes |
+|---|---|---|---|---|---|
+| X-T3 | 1 1 / 1 1 | 0.13 | 0.00 | yes | yes |
+| X-T4 | 1 1 / 1 1 | 0.11 | 0.00 | yes | yes |
+| X-T1 | 1.078 0.869 / 1.130 0.871 | 0.19 | 0.18 | yes | yes |
+| GFX 50S | 0.974 0.925 / 1.011 0.885 | 0.23 | 0.09 | yes | yes |
+| X-Pro3 | 1.029 0.995 / 1 1 | 0.28 | 0.03 | yes | yes |
+| X20 | 0.974 1.024 / 0.993 1.056 | 0.38 | 0.17 | yes | yes |
+| X-T200 | 1.074 1.035 / 1.014 0.932 | 0.46 | 0.02 | yes | yes |
+| X-A1 | 0.992 0.978 / 1.066 0.966 | 0.72 | 0.27 | no | yes |
+| X-Pro1 | 1.076 0.941 / 1.111 0.907 | 0.91 | 0.22 | no | yes |
+| X70 | 1.135 0.824 / 1.175 0.822 | 1.86 | 0.65 | no | no |
+| GFX100S | 1.009 0.991 / 1 1 | 3.61 | 0.03 | no | yes |
+| X-H2S | 1.034 1.013 / 1.045 0.982 | 5.95 | 0.05 | no | yes |
+
+Exposure gains are equal in every pair. By default 7 of 12 pass; with lens off 11 of 12. The threshold stands. What the converter left out or wrote differently, on the five that miss ("CA off" leaves vignetting and distortion; "CA only" is `--no-lens`):
+
+- **GFX100S and X-H2S.** The DNG carries a chromatic-aberration warp only: no vignetting and no distortion, both of which the RAF's tables give. CA off 3.65 and 5.60; CA only 0.03 and 0.05.
+- **X-Pro1.** The DNG has a one-plane warp: distortion and no CA correction. The RAF's CA correction also zooms the frame (up to 0.8 px at 1600 px). CA only 0.86. Its distortion differs from the table as well: CA off 0.76, against 0.22 with lens off.
+- **X-A1.** The converter wrote its own CA and distortion as one warp. CA only 0.89 (the two CA corrections zoom the frame differently), CA off 0.62, against 0.27 with lens off.
+- **X70.** The converter writes a black level of 1024 where the RAF says 1020, and no warp at all, so no CA correction. With 1020 patched into the DNG: lens off 0.02, CA off 0.23, CA only 0.76, default 1.33.
+
+Black level and lens data stay as the DNG states them: no value from outside the file is added.
+
+**HDR merges.** The public HDRMerge X-Pro2 file holds XYZ to sRGB as its matrix for D65 and no `AsShotNeutral`. It takes no white scale and renders neutral; 0.3.0 (matrix route) rendered it cyan-green.
 
 ## 4. Lens
 

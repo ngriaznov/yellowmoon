@@ -27,6 +27,7 @@
 use rayon::prelude::*;
 
 use super::cfa::CfaLayout;
+use super::fuji;
 use super::levels::PhaseLevels;
 use super::probe::{DngInfo, DngKind, RawLayout, probe_source};
 use super::read::{DngPixels, decode_pixels};
@@ -294,6 +295,20 @@ pub(crate) fn raw_metadata(info: DngInfo) -> Result<RawMetadata, RawError> {
         }
         let tables = info.sony.sr2.as_ref().and_then(|s| s.lens.as_ref());
         lens_corrections = info.lens.tables_to_use(tables);
+    }
+    // A Fujifilm mosaic on the profiles reads the as-shot white too (`docs/39` section 3.1).
+    if fuji::takes_fuji_route(&info) {
+        let bayer =
+            matches!(&info.layout, RawLayout::Cfa(c) if c.reduced().bayer_roles().is_some());
+        let gains = if bayer {
+            sony::as_shot_gains(&info, cfa).map(|(gains, _)| gains)
+        } else {
+            fuji::as_shot_rggb_gains(&info).map(|g| cfa.rggb_to_positions(g))
+        };
+        if let Some(gains) = gains {
+            wb_as_shot = Some(gains);
+            wb_source = Some(LevelSource::RawIfd);
+        }
     }
     let stated = |on: bool| {
         if on {

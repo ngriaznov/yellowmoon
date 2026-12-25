@@ -844,6 +844,8 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 **RF-06 · Fujifilm DNGs on the profiles** (RF-05). *Done when:* RF-G5.
 
+*As built (2026-12-25, branch `rf-06-fuji-dng`):* the route, exposure (the RAF record in `DNGPrivateData`), white scale (only with `AsShotNeutral`) and as-shot white are in (`docs/39` section 3.1); the first X100 is read. **RF-G5 fails:** 7 of 12 pairs under 0.5 by default, 11 with lens off. The misses are what the converter wrote: no vignetting or distortion (GFX100S, X-H2S), no or different CA and distortion (X-Pro1, X-A1), black 1024 for 1020 and no CA (X70).
+
 **RF-07 · The lens tables** (RF-02). *Done when:* the format is confirmed by two independent checks, the residual distortion and CA on real files are reported, and the device equals the CPU. If the format cannot be confirmed, the card says "Lens data: none" and the task stays open.
 
 *As built, first part (2026-12-24, branch `rf-07-lens`):* the format of all three tables is confirmed (`docs/39` section 4: converter, darktable, the camera's JPEG, the raw's own CA), `ym_raw::raf::FujiLensCorrection` reads them, and residuals on real files are reported. **Open:** the knots differ from Sony's, so `ym-gpu` needs the addition of section 4.3 before the render path, the device comparison and the card; until then "Lens data: none". One table disagrees with its raw (the XF18 F2's blue).

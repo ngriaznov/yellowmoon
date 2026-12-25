@@ -620,6 +620,11 @@ fn raf_mosaic_name(meta: &RawMetadata) -> Option<String> {
     Some(rows.join("/"))
 }
 
+/// Whether the photo is developed with the Fujifilm profiles: a RAF, or a Fujifilm mosaic DNG.
+fn is_fujifilm(meta: &RawMetadata) -> bool {
+    ym_core::dng_route::color_route_of(meta) == ym_core::dng_route::ColorRoute::Fujifilm
+}
+
 /// The Profile row: the short name of the profile and how it was chosen.
 fn profile_text(camera: &PhotoCamera, meta: &RawMetadata) -> String {
     // A DNG on the matrix route has no profile of a body: the colours are the file's own.
@@ -630,9 +635,10 @@ fn profile_text(camera: &PhotoCamera, meta: &RawMetadata) -> String {
         return camera.copy.profile.clone();
     }
     let m = &camera.matched;
+    let fujifilm = is_fujifilm(meta);
     let how = match &m.how {
         // Fujifilm's families are by published colour data, which is what the card says too.
-        ym_profiles::detect::MatchKind::SensorFamily { via } if meta.raf.is_some() => {
+        ym_profiles::detect::MatchKind::SensorFamily { via } if fujifilm => {
             format!("stand-in: same colour data as {via}")
         }
         ym_profiles::detect::MatchKind::Exact => "measured on this body".to_owned(),
@@ -779,11 +785,14 @@ pub fn render_text(
     if let Some(route) = ym_core::dng_route::route_name(meta, camera.stand_in) {
         rows.push(("Route", route.text.to_owned()));
     }
-    // The card's sentence, and what a RAF states beside its pixels (`docs/39` section 3).
+    // The card's sentence of a photo on the Fujifilm profiles, and what a RAF states beside its pixels
+    // (`docs/39` section 3).
+    if is_fujifilm(meta)
+        && let Some(note) = &camera.copy.note
+    {
+        rows.push(("Card", note.clone()));
+    }
     if let Some(raf) = meta.raf.as_deref() {
-        if let Some(note) = &camera.copy.note {
-            rows.push(("Card", note.clone()));
-        }
         if let Some(percent) = raf.dynamic_range {
             rows.push(("Dynamic range", format!("{percent} %")));
         }

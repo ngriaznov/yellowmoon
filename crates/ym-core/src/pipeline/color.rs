@@ -252,6 +252,24 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
             mix(u64::from(v));
         }
     }
+    // The same for a Fujifilm DNG, whose exposure and white scale are tags beside the pixels.
+    if color_route_of(&raw.meta) == ColorRoute::Fujifilm
+        && let Some(dng) = raw.meta.dng.as_deref()
+    {
+        let tags = &dng.colour;
+        let facts = (
+            dng.baseline_exposure.map(f64::to_bits),
+            dng.raf_exposure_offset_ev.map(f64::to_bits),
+            &tags.color_matrix,
+            &tags.calibration_illuminant,
+            &tags.camera_calibration,
+            &tags.analog_balance,
+        );
+        // Serializing plain numbers cannot fail.
+        for v in serde_json::to_vec(&facts).unwrap_or_default() {
+            mix(u64::from(v));
+        }
+    }
     match &raw.data {
         // The 16-bit hash is the one every photo has always had.
         Samples::U16(p) => {

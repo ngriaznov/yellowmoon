@@ -6,7 +6,7 @@ Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG f
 
 **In short.**
 
-- **Two routes.** A DNG that is identifiable as from a Sony body (and is not our own export) is decoded and rendered exactly as its ARW (§4). **Every other DNG goes through the matrix route** (§5): camera colours to XYZ by the file's own matrices, then the published XYZ-to-AWG4 matrix, then the pipeline as it is. The owner chose this over the A7R IV stand-in, which measured better; the stand-in stays in §5.10 as a measured alternative and is not built.
+- **Two routes.** A DNG that is identifiable as from a Sony body (and is not our own export) is decoded and rendered exactly as its ARW (§4). **Every other DNG goes through the matrix route** (§5), except a Fujifilm mosaic of an X or GFX body, which takes the Fujifilm profiles (`docs/39` §3.1): camera colours to XYZ by the file's own matrices, then the published XYZ-to-AWG4 matrix, then the pipeline as it is. The owner chose this over the A7R IV stand-in, which measured better; the stand-in stays in §5.10 as a measured alternative and is not built.
 - **Any layout the DNG specification allows** (§6): 2 by 2 Bayer and its relabelled variants (RYYB), X-Trans, Quad Bayer and other block mosaics, four-colour mosaics (RGBE, CYGM, CMYG, RGBW), staggered layouts, LinearRaw with one to four planes, monochrome. Bayer keeps its adaptive ratio demosaic. Every other mosaic goes through one new generic demosaic of our own, a linear reconstruction whose filters are computed from the file's own matrices and a fitted prior (§6.4). The few cases we cannot render are listed in §6.6.
 - **Decoding is ours.** Our own TIFF walker and lossless-JPEG decoder, `flate2` for Deflate, `zune-jpeg` for lossy JPEG, `jxl-oxide` for JPEG XL, integer and floating-point samples, tiles, strips, planar and chunky (§7, §12). No GPL, LGPL or AGPL code; the DNG SDK, LibRaw and rawler stay test oracles in CI.
 - **The file's lens and sensor opcodes are applied** (§8): GainMap, FixVignetteRadial, WarpRectilinear, WarpFisheye and the rest, each at the stage where the DNG specification puts it, with one rule against correcting twice.
@@ -28,14 +28,14 @@ Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG f
 ## 2. Decisions
 
 1. **Sony DNGs are Sony photos (owner, 2026-12-16).** A DNG identifiable as from a Sony body goes through the existing pipeline exactly as its ARW would. Registry bodies use their spectral profiles; other Sony bodies use the existing stand-in mechanism. It is identified from `Make` and `Model` and from the Sony maker note that Adobe's converter keeps in `DNGPrivateData` (§4.1).
-2. **Any other DNG goes through the matrix route (owner, 2026-12-16, answer 1).** Camera colours to XYZ by the file's own matrices (`ColorMatrix1` and `ColorMatrix2` interpolated by the white's CCT as in chapter 6 of the DNG specification, with `CameraCalibration`, `AnalogBalance`, `AsShotNeutral`, `ForwardMatrix` and `ReductionMatrix` where present), then the published XYZ-to-AWG4 matrix already in the repository, then the unchanged rest of the pipeline. No spectral emulation. The photo is labelled as stand-ins are today. Nothing new is shipped or measured. The A7R IV stand-in is **not built**.
+2. **Any other DNG goes through the matrix route (owner, 2026-12-16, answer 1; Fujifilm X and GFX mosaics left it on 2026-12-25, `docs/39` §3.1).** Camera colours to XYZ by the file's own matrices (`ColorMatrix1` and `ColorMatrix2` interpolated by the white's CCT as in chapter 6 of the DNG specification, with `CameraCalibration`, `AnalogBalance`, `AsShotNeutral`, `ForwardMatrix` and `ReductionMatrix` where present), then the published XYZ-to-AWG4 matrix already in the repository, then the unchanged rest of the pipeline. No spectral emulation. The photo is labelled as stand-ins are today. Nothing new is shipped or measured. The A7R IV stand-in is **not built**.
 3. **Data rule (V1).** The route uses numbers that are in the file. We ship no table of other makers' matrices. A harness that compares routes reads published matrices from a path at run time and holds none (§16). The converter files study records presence of tags, never matrix values.
 4. **Every layout the specification allows (owner, answer 4).** §6 lists what is read and how it is demosaiced; §6.6 lists what is refused and why.
 5. **Decoders and the generic demosaic are ours.** §7, §6.4 and §12. Papers may be read; no GPL or LGPL code is read, copied or ported.
 6. **Our own export re-opens as a linear DNG with no make (owner, answer 2).** §10.
 7. **The file's opcodes are applied, lens ones included (owner, answer 3).** §8.
 8. **Bradford** is the chromatic adaptation of the matrix route (owner, answer 11).
-9. **Auto exposure uses the constant** `CAMERA_GAIN_EV` (+1.11 EV); `BaselineExposure` is read only in the Before view (owner, answer 5).
+9. **Auto exposure uses the constant** `CAMERA_GAIN_EV` (+1.11 EV); `BaselineExposure` is read only in the Before view (owner, answer 5); a Fujifilm X or GFX mosaic takes its exposure from the RAF record, `BaselineExposure` as the fallback (`docs/39` §3.1).
 10. **No illuminant estimate for non-Sony files** (owner, answer 8): `AsShotNeutral` and the light presets only.
 11. **One list of supported extensions** in `ym-core`, used by the session, the CLI, the app's dialog and the webview (§11).
 
@@ -47,7 +47,7 @@ The probe reads, from the DNG:
 
 - `Make`, `Model`, `UniqueCameraModel` (tag 0xC614), `DNGVersion`, `DNGBackwardVersion`, `ProfileName` (0xC6F8), `NewSubFileType`;
 - the raw IFD: of all IFDs reached through IFD0 and `SubIFDs`, the one with `NewSubFileType` 0 (full resolution, not a reduced picture, mask or depth map) and the largest area whose `PhotometricInterpretation` is 32803 (CFA), 34892 (LinearRaw) or, for a monochrome file, 1 (§6.5);
-- `DNGPrivateData` (0xC634) for the Sony block (§4.1);
+- `DNGPrivateData` (0xC634) for the Sony block (§4.1) and, in a Fujifilm file, the exposure offset of the RAF record (`docs/39` §3.1);
 - the XMP packet (tag 700) for `ym:PipelineVersion`.
 
 **Order of the checks.**

@@ -27,7 +27,8 @@ pub mod uncompressed;
 pub(crate) use adapter::{decode_image, layout_of, probe_metadata};
 pub use lens::{FujiLensCorrection, RadialTable};
 pub use probe::{
-    RafInfo, RafLensTables, RafMosaic, StandardWhite, is_raf, probe_bytes, probe_source,
+    RafInfo, RafLensTables, RafMosaic, StandardWhite, is_raf, is_x_or_gfx, model_key, probe_bytes,
+    probe_source,
 };
 
 use serde::{Deserialize, Serialize};

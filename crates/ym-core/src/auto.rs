@@ -73,6 +73,7 @@ use ym_raw::layout::{CfaColor, DecodeKind, Layout, Rect};
 
 use crate::apple_auto::{AppleAuto, AppleValues, AutoSteps};
 use crate::auto_provider::AutoProvider;
+use crate::dng_route::{ColorRoute, color_route_of};
 use crate::pipeline::fuji_lens::fuji_vignette;
 use ym_raw::metadata::RawMetadata;
 
@@ -1075,11 +1076,7 @@ fn crop_class(meta: &RawMetadata) -> Option<BodyClass> {
 /// The sensor class of a Fujifilm body from its model string: the format of the family, as published.
 /// The GFX sensors are larger than full frame, which is the nearest class the prior has.
 fn fuji_class(model: &str) -> BodyClass {
-    let model: String = model
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let model = ym_raw::raf::model_key(model);
     match model.as_str() {
         "X10" | "X20" | "X30" | "XQ1" | "XQ2" | "XF1" | "X-S1" => BodyClass::Compact,
         "XHALF" => BodyClass::OneInch,
@@ -1109,10 +1106,10 @@ fn camera_context(meta: &RawMetadata, assume_iso: bool) -> CameraContext {
         model_id: meta.model_id.map(u32::from),
         model: Some(meta.model.clone()),
         iso: meta.iso.or(assume_iso.then_some(100)),
-        class: match &meta.raf {
-            Some(_) => Some(fuji_class(&meta.model)),
-            None if other_dng => crop_class(meta),
-            None => None,
+        class: match color_route_of(meta) {
+            ColorRoute::Fujifilm => Some(fuji_class(&meta.model)),
+            _ if other_dng => crop_class(meta),
+            _ => None,
         },
         make,
         file_noise: file_noise(meta),

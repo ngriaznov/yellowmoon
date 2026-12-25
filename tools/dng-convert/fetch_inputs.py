@@ -5,7 +5,8 @@ and curl). Shared by `.github/workflows/dng-convert.yml` and `ci-files.sh`, so t
     python3 -I tools/dng-convert/fetch_inputs.py OUT_DIR INPUTS.json [INPUTS.json ...]
 
 Each entry of ``inputs`` has ``id``, ``model``, ``path``, ``size``, ``sha256`` and optionally ``maker`` (Sony when absent, as in
-``inputs.json``). The file is written to ``OUT_DIR/<id><extension of path>``, keeping the original extension (the converter needs it).
+``inputs.json``) and ``url`` (the file's own address when it is not on rawdb.dnglab.org; ``maker``, ``model`` and ``path``
+then only name it). The file is written to ``OUT_DIR/<id><extension of path>``, keeping the original extension (the converter needs it).
 Exit codes: 0 ok, 1 a download failed or a hash differs, 2 usage error.
 """
 
@@ -33,7 +34,7 @@ def main(argv):
                 print(f"error: the id {entry['id']} is used by two inputs files", file=sys.stderr)
                 return 1
             seen.add(entry["id"])
-            url = "https://rawdb.dnglab.org/api/download/%s/%s/%s" % (
+            url = entry.get("url") or "https://rawdb.dnglab.org/api/download/%s/%s/%s" % (
                 urllib.parse.quote(entry.get("maker", "Sony")),
                 urllib.parse.quote(entry["model"]),
                 urllib.parse.quote(entry["path"]),

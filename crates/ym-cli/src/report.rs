@@ -132,7 +132,7 @@ pub fn camera_json(camera: &PhotoCamera, meta: &RawMetadata) -> Value {
         }
     }
     // A Fujifilm card says whose colour data a borrowed profile is (`docs/39` section 3).
-    if meta.raf.is_some()
+    if ym_core::dng_route::color_route_of(meta) == ym_core::dng_route::ColorRoute::Fujifilm
         && let (Some(note), Some(obj)) = (&camera.copy.note, out.as_object_mut())
     {
         obj.insert("note".into(), json!(note));

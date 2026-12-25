@@ -281,6 +281,10 @@ pub struct DngInfo {
     /// `DNGPrivateData` as stored (empty when absent).
     #[serde(skip)]
     pub private_data: Vec<u8>,
+    /// The exposure offset of the RAF record in a Fujifilm file's private data, in EV
+    /// ([`fuji`](super::fuji)); `None` for every other file.
+    #[serde(default)]
+    pub raf_exposure_offset_ev: Option<f64>,
     /// The Sony blocks of the private data (`Adobe\0MakN` and `SR2 `): empty for a file that is
     /// not a Sony photo, and for our own export.
     #[serde(skip)]
@@ -1065,6 +1069,9 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
                 .and_then(|dir| DirView { container, dir }.bytes(tags::DNG_PRIVATE_DATA))
         })
         .unwrap_or_default();
+    let raf_exposure_offset_ev = super::fuji::is_fujifilm(&make)
+        .then(|| super::fuji::recorded_exposure_offset(&private_data))
+        .flatten();
     // Our own export is decided first and never reads the private data as a Sony file's.
     let own_export = classify_kind(
         &make,
@@ -1445,6 +1452,7 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         preview: find_preview(container),
         opcode_lists,
         opcodes,
+        raf_exposure_offset_ev,
         private_data,
         sony: sony_private,
         lens: LensPlan::default(),

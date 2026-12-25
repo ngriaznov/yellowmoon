@@ -360,7 +360,7 @@ fn compressed_files_decode_through_the_container() {
 
 /// The header models of the public files of every body that is refused: FinePix, EXR, Super CCD
 /// and the GX680 back (none of those files is fetched).
-const REFUSED_MODELS: [&str; 32] = [
+const REFUSED_MODELS: [&str; 30] = [
     "DBP for GX680",
     "FinePix E550",
     "FinePix E900",
@@ -390,10 +390,17 @@ const REFUSED_MODELS: [&str; 32] = [
     "FinePix S9500",
     "FinePix S9600",
     "FinePix SL1000",
-    "FinePix X10",
-    "FinePix X100",
     "",
 ];
+
+#[test]
+fn a_finepix_name_of_an_x_body_is_read() {
+    let mut builder = RafBuilder::bayer(W, H, 12, &samples(12));
+    for model in ["FinePix X100", "FinePix X10", "X100S"] {
+        builder.model = model.to_owned();
+        assert_eq!(probe_bytes(&builder.build()).expect(model).model, model);
+    }
+}
 
 #[test]
 fn old_bodies_and_unknown_layouts_are_refused_with_the_sentence() {
