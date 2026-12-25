@@ -22,7 +22,7 @@ test("shows the Start screen", async ({ page }) => {
   await expect(subline).toBeVisible();
   await expect(subline).toHaveCSS("text-transform", "uppercase");
 
-  await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
 
   // The moon: a yellow circle with a 2 px ink border.
   const moon = title.locator(".ym-moon");

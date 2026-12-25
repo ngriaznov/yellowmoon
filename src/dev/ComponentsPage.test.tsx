@@ -109,7 +109,7 @@ describe("replicas of the mockups", () => {
   it("renders Start in its three states", () => {
     for (const progress of [undefined, 5.4, 12]) {
       const { unmount } = render(<StartReplica initialProgress={progress} />);
-      expect(screen.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
       unmount();
     }
   });

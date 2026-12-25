@@ -4,9 +4,9 @@
 //!
 //! # Opening files
 //!
-//! [`Session::open`] collects the ARW files in what it is given (folders are walked for `*.ARW`,
-//! case-insensitively, one level deep unless [`OpenOptions::recursive`]; other files and `.`-files
-//! such as macOS's `._DSC0001.ARW` are ignored), probes them in parallel (`ym_raw::metadata::probe`,
+//! [`Session::open`] collects the raw files in what it is given (folders are walked for `*.ARW`,
+//! `*.DNG` and `*.RAF`, case-insensitively, one level deep unless [`OpenOptions::recursive`]; other
+//! files and `.`-files such as macOS's `._DSC0001.ARW` are ignored), probes them in parallel (`ym_raw::metadata::probe`,
 //! well under 20 ms each), registers a photo for each and returns. A file that fails the probe is a
 //! photo that is *Skipped* with the plain-words reason of `docs/04` (the UI's CAN'T OPEN). Then one
 //! background job per photo runs on the decode pool:

@@ -80,14 +80,14 @@ export function StartReplica({ initialProgress, skippedIndex }: StartReplicaProp
       </header>
 
       <section aria-label="About" className="rs-about">
-        <h1>Drop Sony ARW files.</h1>
+        <h1>Drop raw files.</h1>
         <p>
           Every photo is developed automatically: exposure, white balance, noise and cinema colour. Adjust if you want, then export. Your original files are never changed.
         </p>
         <div className="rs-table">
           <div className="rs-table-row">
             <span className="rs-table-label">Camera</span>
-            <span>Any Sony camera · every kind of ARW</span>
+            <span>Sony, Fujifilm X and GFX, and DNG</span>
           </div>
           <div className="rs-table-row" data-action="true">
             <span className="rs-table-label">Default look</span>

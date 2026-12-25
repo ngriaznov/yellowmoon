@@ -29,9 +29,9 @@ describe("Start, nothing open", () => {
     expect(screen.getByText("Drop raw files to start")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files ⌘O" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open folder ⇧⌘O" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
     expect(screen.getByText(/Every photo is developed automatically/)).toBeInTheDocument();
-    expect(screen.getByText("Any Sony camera · every kind of ARW")).toBeInTheDocument();
+    expect(screen.getByText("Sony, Fujifilm X and GFX, and DNG")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Drop files or a folder" })).toBeInTheDocument();
     expect(screen.getByText("ARW, DNG and RAF files, as many as you like")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open files…" })).toBeInTheDocument();

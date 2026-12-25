@@ -324,7 +324,7 @@ test.describe("running", () => {
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press("Meta+w");
     await page.getByRole("button", { name: "Stop export and close" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
   });
 });
 

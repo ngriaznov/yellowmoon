@@ -4,7 +4,7 @@ cask "yellowmoon" do
 
   url "https://github.com/ngriaznov/yellowmoon/releases/download/v#{version}/Yellowmoon_#{version}_universal.dmg"
   name "Yellowmoon"
-  desc "Cinema colour for Sony raw files"
+  desc "Cinema colour for raw files"
   homepage "https://github.com/ngriaznov/yellowmoon"
 
   livecheck do

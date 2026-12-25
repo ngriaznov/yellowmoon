@@ -16,7 +16,7 @@ afterEach(() => {
 
 async function start(options: MockOptions = {}): Promise<Harness> {
   h = renderApp(options);
-  await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+  await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
   return h;
 }
 
@@ -266,13 +266,15 @@ describe("About", () => {
     expect(within(dialog).getByRole("region", { name: "Built with" })).toHaveTextContent("AMPAS");
   });
 
-  it("carries the Adobe DNG notice, the Independent JPEG Group's acknowledgement and says it is not affiliated with ARRI or Sony", async () => {
+  it("carries the Adobe DNG notice, the Independent JPEG Group's acknowledgement and says it is not affiliated with ARRI, Sony or Fujifilm", async () => {
+    const credits = "Fujifilm camera spectral measurements, from rawtoaces-data (Apache License 2.0).";
     const dialog = await openAbout();
+    expect(within(dialog).getByText(credits)).toBeInTheDocument();
     expect(within(dialog).getByText("This product includes DNG technology under license by Adobe.")).toBeInTheDocument();
     // The same sentence as the system's About panel (`src-tauri/src/about.rs`).
     expect(within(dialog).getByText("This software is based in part on the work of the Independent JPEG Group.")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Not affiliated with ARRI or Sony. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation."),
+      within(dialog).getByText("Not affiliated with ARRI, Sony or Fujifilm. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation; Fujifilm is a trademark of FUJIFILM Corporation."),
     ).toBeInTheDocument();
   });
 
@@ -381,7 +383,7 @@ describe("the menu bar", () => {
     await menu("clear_picks");
     await waitFor(() => expect(h!.store.getState().session?.picked).toHaveLength(0));
     await menu("close_session");
-    expect(await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
   });
 
   it("Make Current Look Default saves the look of the photo on screen", async () => {

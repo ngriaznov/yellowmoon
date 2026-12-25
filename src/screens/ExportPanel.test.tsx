@@ -556,7 +556,7 @@ describe("closing the session during an export (⌘W)", () => {
     await screen.findByRole("heading", { level: 2, name: "Exporting" });
     await h!.user.keyboard("{Meta>}w{/Meta}");
     await h!.user.click(await screen.findByRole("button", { name: "Stop export and close" }));
-    await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+    await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
     expect(h!.store.getState().exportRun).toBeNull();
     expect(h!.store.getState().session).toBeNull();
   });
@@ -564,7 +564,7 @@ describe("closing the session during an export (⌘W)", () => {
   it("closes without asking when nothing is running", async () => {
     await openExport();
     await h!.user.keyboard("{Meta>}w{/Meta}");
-    await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+    await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

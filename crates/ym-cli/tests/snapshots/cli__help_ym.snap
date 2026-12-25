@@ -2,7 +2,7 @@
 source: crates/ym-cli/tests/cli.rs
 expression: "help(&[])"
 ---
-Develop and export Sony ARW photos with the same core as the Yellowmoon app
+Develop and export raw photos with the same core as the Yellowmoon app
 
 Usage: ym [OPTIONS] <COMMAND>
 

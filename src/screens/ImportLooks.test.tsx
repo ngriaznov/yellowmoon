@@ -112,7 +112,7 @@ describe("step 1 · Choose", () => {
   it("Cancel goes back to where the wizard was opened", async () => {
     await wizard();
     await h!.user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
   });
 });
 
@@ -553,7 +553,7 @@ describe("steps 4 and 5 · Import and Finish", () => {
     await screen.findByRole("heading", { level: 1, name: "87 looks ready" });
     await h!.user.click(within(screen.getByRole("radiogroup", { name: "Downloaded zip" })).getByRole("radio", { name: "Keep it" }));
     await h!.user.click(next());
-    expect(await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
     expect(h!.api.system.trashed).toEqual([]);
     expect(screen.getByText("87 looks imported")).toBeInTheDocument();
   }, 30_000);
@@ -574,7 +574,7 @@ describe("steps 4 and 5 · Import and Finish", () => {
     await screen.findByRole("heading", { level: 1, name: "87 looks ready" });
     expect(screen.queryByRole("radiogroup", { name: "Display rendering" })).toBeNull();
     await h!.user.click(next());
-    await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+    await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
     // Nothing about the display was stored, and only the zip that was imported is offered to the Trash.
     expect(await h!.api.preferencesGet()).not.toHaveProperty("display_rendering");
     expect(h!.api.system.trashed).toEqual([LL4]);

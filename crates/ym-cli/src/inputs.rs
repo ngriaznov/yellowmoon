@@ -1,4 +1,4 @@
-//! The photos a command was asked to work on: files, folders (walked for `*.ARW` and `*.DNG` in any case, one
+//! The photos a command was asked to work on: files, folders (walked for `*.ARW`, `*.DNG` and `*.RAF` in any case, one
 //! level unless `--recursive`) and `-` for paths on stdin.
 //!
 //! The rules are those of `ym_core::session::Session::open`: names that start with a dot are

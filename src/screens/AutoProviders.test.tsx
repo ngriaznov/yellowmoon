@@ -29,7 +29,7 @@ afterEach(() => {
 /** Opens Preferences over Start on a mock computer with the given providers. */
 async function openPreferences(options: MockOptions = {}): Promise<HTMLElement> {
   h = renderApp(options);
-  await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+  await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
   await h.user.keyboard("{Meta>},{/Meta}");
   const dialog = await screen.findByRole("dialog", { name: "Preferences" });
   await waitFor(() => expect(within(dialog).queryByText("Loading your preferences…")).toBeNull());

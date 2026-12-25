@@ -28,9 +28,9 @@ test.describe("idle", () => {
   test("shows the copy of the mockup", async ({ page }) => {
     await openApp(page, { mockLooks: 0 });
     await expect(page.getByText("Drop raw files to start")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
     await expect(page.getByText("Every photo is developed automatically: exposure, white balance, noise and cinema colour.")).toBeVisible();
-    await expect(page.getByText("Any Sony camera · every kind of ARW")).toBeVisible();
+    await expect(page.getByText("Sony, Fujifilm X and GFX, and DNG")).toBeVisible();
     await expect(page.getByText("Not imported yet")).toBeVisible();
     await expect(page.getByRole("button", { name: "Import →" })).toBeVisible();
     await expect(page.getByText("Drop files or a folder")).toBeVisible();

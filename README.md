@@ -1,8 +1,8 @@
 # Yellowmoon
 
-**Cinema colour for Sony raw files.**
+**Cinema colour for raw files.**
 
-Yellowmoon is a free, open-source raw processor for macOS. Drop in ARW files from any Sony camera and every photo comes out developed, with the colour of a cinema camera: exposure, white balance, noise and colour are handled automatically. Pick a look, adjust a little if you want, export. Done. It's fast: everything after decoding runs on the Mac's graphics card, in the app and in the `ym` command-line tool, exports included. The GPU code is written for [wgpu](https://wgpu.rs), which runs it on Metal, not in Metal directly.
+Yellowmoon is a free, open-source raw processor for macOS. Drop in ARW files from any Sony camera, or Fujifilm RAF files from X and GFX cameras, and every photo comes out developed, with the colour of a cinema camera: exposure, white balance, noise and colour are handled automatically. Pick a look, adjust a little if you want, export. Done. It's fast: everything after decoding runs on the Mac's graphics card, in the app and in the `ym` command-line tool, exports included. The GPU code is written for [wgpu](https://wgpu.rs), which runs it on Metal, not in Metal directly.
 
 ## Screenshots
 
@@ -62,12 +62,12 @@ It's free, and it's simple: open your files, export, and never look back. Nothin
 
 ## What it's for
 
-I don't intend to compete with existing raw processors or to replace any of them. Yellowmoon is simply a quick way to get ARRI-like results from Sony cameras, open source and free.
+I don't intend to compete with existing raw processors or to replace any of them. Yellowmoon is simply a quick way to get ARRI-like results from Sony and Fujifilm cameras, open source and free.
 
 ## What it does
 
-- Opens ARW files from every Sony camera: uncompressed, lossless and compressed.
-- Detects your camera and uses its colour profile, built from published sensor measurements of 11 Sony bodies (plus the cameras that share their sensors).
+- Opens ARW files from every Sony camera (uncompressed, lossless and compressed), Fujifilm RAF files from X and GFX cameras, and DNG files.
+- Detects your camera and uses its colour profile, built from published sensor measurements of 11 Sony bodies, and the Fujifilm X-T3, X-T4 and GFX 100 (plus the cameras that share their sensors). Others use the closest one, and the photo says so.
 - Estimates the light in each photo with a learned model and renders it the way an ALEXA (ALEV III sensor) would have seen it.
 - Measures each photo's noise and sets noise reduction and sharpening to match it. Demosaicing and sharpening are variations of classic methods: an edge-directed colour-ratio demosaic, Richardson–Lucy deconvolution for capture sharpening and an unsharp mask with halo control for output sharpening.
 - Built-in looks, and a guided import of ARRI's free Look Library.
@@ -177,4 +177,4 @@ This product includes DNG technology under license by Adobe.
 
 Film profiles by [Andrea Volpato (spektrafilm)](https://github.com/andreavolpato/spektrafilm), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The Film node reads them as unmodified data files; Yellowmoon uses none of spektrafilm's code, and its engine is our own. The profiles were made from the makers' published data sheets. Modelled on published data. Not affiliated with Kodak or Fujifilm. Kodak, Portra, Ektar, Vision3, Ektachrome, Kodachrome, Fujifilm, Velvia and the other film and paper names shown are trademarks of their owners.
 
-Yellowmoon is not affiliated with ARRI or Sony. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation. ARRI's looks are never included with Yellowmoon: you download them from ARRI and the app imports them.
+Yellowmoon is not affiliated with ARRI, Sony or Fujifilm. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation; Fujifilm is a trademark of FUJIFILM Corporation. ARRI's looks are never included with Yellowmoon: you download them from ARRI and the app imports them.

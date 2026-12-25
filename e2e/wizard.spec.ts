@@ -62,7 +62,7 @@ test.describe("the happy path", () => {
     const trash = await recordCalls(page, "trashPath");
     await next(page).click();
     // Back on Start, which now says how many looks are imported; the zip went to the Trash.
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
     await expect(page.getByText("87 looks imported")).toBeVisible();
     expect((await trash()).map((c) => c.args)).toEqual([[LL4]]);
     expect(problems).toEqual([]);
@@ -99,7 +99,7 @@ test.describe("the happy path", () => {
     await expect(page.getByRole("heading", { level: 1, name: "87 looks ready" })).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "Display rendering" })).toHaveCount(0);
     await next(page).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
     const preferences = await page.evaluate(async () => window.__yellowmoon!.mockApi.preferencesGet());
     expect(preferences).not.toHaveProperty("display_rendering");
   });

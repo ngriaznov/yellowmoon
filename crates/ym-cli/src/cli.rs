@@ -27,7 +27,7 @@ pub fn version_text() -> &'static str {
     })
 }
 
-/// Develop and export Sony ARW photos with the same core as the Yellowmoon app.
+/// Develop and export raw photos with the same core as the Yellowmoon app.
 #[derive(Debug, Parser)]
 #[command(
     name = "ym",

@@ -141,7 +141,7 @@ test.describe("the last photo", () => {
     await page.keyboard.press("Delete");
     await expect(thumbnails(page)).toHaveCount(1);
     await page.keyboard.press("Delete");
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Look" })).toHaveCount(0);
     await expect(notice(page)).toHaveText("Removed DSC04202. The file is still on disk.");
 
@@ -156,7 +156,7 @@ test.describe("the last photo", () => {
     await photos(page, { mockPhotos: 3, mockCurrent: 0, mockPicked: "0,1,2" });
     await strip(page).getByRole("button", { name: /^Show DSC04202/ }).click({ button: "right" });
     await page.getByRole("menuitem", { name: /^Remove picked photos/ }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
     await expect(notice(page)).toHaveText("Removed 3 photos. The files are still on disk.");
     // The files are not "already open": they open again.
     await page.getByRole("button", { name: "Open files…" }).click();

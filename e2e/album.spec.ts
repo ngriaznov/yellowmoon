@@ -58,7 +58,7 @@ test.describe("an album", () => {
     await expect(page.getByRole("tab", { name: "Look" })).toBeVisible();
     await menu(page, "close_session");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
   });
 
   test("keeps a photo it cannot find as a failed photo with the album's own sentence", async ({ page }) => {
@@ -71,7 +71,7 @@ test.describe("an album", () => {
     await openApp(page, { mockAlbum: "Lisbon" });
     await dropFiles(page, ["Lisbon.ymalbum", "DSC04201.ARW"]);
     await expect(page.getByText("Open an album on its own, or open photos. Yellowmoon can't open both in one go.")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
   });
 
   test("Save of a session opened from photos asks where (the panel is the shell's), and the session then is an album", async ({ page }) => {

@@ -43,7 +43,7 @@ async function onPhotos(appleAuto: MockAppleAuto, options: MockOptions = {}): Pr
 
 async function openPreferences(appleAuto: MockAppleAuto): Promise<HTMLElement> {
   h = renderApp({ appleAuto });
-  await screen.findByRole("heading", { level: 1, name: "Drop Sony ARW files." });
+  await screen.findByRole("heading", { level: 1, name: "Drop raw files." });
   await h.user.keyboard("{Meta>},{/Meta}");
   const dialog = await screen.findByRole("dialog", { name: "Preferences" });
   await waitFor(() => expect(within(dialog).queryByText("Loading your preferences…")).toBeNull());

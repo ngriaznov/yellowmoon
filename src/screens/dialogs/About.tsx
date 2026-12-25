@@ -14,21 +14,22 @@ export const GITHUB_URL = "https://github.com/ngriaznov/yellowmoon";
 /** The acknowledgement the IJG licence of the JPEG encoder's forward DCT asks for (`docs/14`, `NOTICE`); the system's About panel says it too. */
 export const IJG_NOTICE = "This software is based in part on the work of the Independent JPEG Group.";
 
-/** Said in About (`docs/11-ui.md` §Menus: "Not affiliated with ARRI or Sony"; `NOTICE`). */
+/** Said in About (`docs/11-ui.md` §Menus: "Not affiliated with ARRI, Sony or Fujifilm"; `NOTICE`). */
 export const TRADEMARK_NOTICE =
-  "Not affiliated with ARRI or Sony. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation.";
+  "Not affiliated with ARRI, Sony or Fujifilm. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation; Fujifilm is a trademark of FUJIFILM Corporation.";
 
 /** Third-party components and their licences, as in `NOTICE`. */
 export const CREDITS: ReadonlyArray<string> = [
   "ALEXA colour matrices from the Academy's aces-dev (AMPAS licence).",
   "Sony camera spectral measurements by Weta Digital, from rawtoaces-data (Apache License 2.0).",
+  "Fujifilm camera spectral measurements, from rawtoaces-data (Apache License 2.0).",
   "The Figtree typeface (SIL Open Font License 1.1).",
 ];
 
 /**
  * About Yellowmoon (`docs/11-ui.md` §Menus): the version, the licence, what is built on what, the Adobe DNG notice that
  * Adobe's patent licence asks for (`docs/09` §Legal), the Independent JPEG Group's acknowledgement, and the line that says the project
- * is not affiliated with ARRI or Sony.
+ * is not affiliated with ARRI, Sony or Fujifilm.
  */
 export function About() {
   const store = useStore();
@@ -85,7 +86,7 @@ export function About() {
       <p className="ym-about-dialog__version">{info ? `Version ${info.version} · pipeline ${info.pipeline_version}` : "Version …"}</p>
       <section className="ym-about-dialog__section" aria-label="What it is">
         <p>
-          A raw processor for Sony ARW files. Every photo is developed automatically, with ALEXA-style colour. Free and open
+          A raw processor for Sony and Fujifilm raw files. Every photo is developed automatically, with ALEXA-style colour. Free and open
           source. Nothing is saved besides the files you export.
         </p>
       </section>

@@ -4,14 +4,14 @@ This document says what Yellowmoon is, who it is for, what is in and out of scop
 
 ## What Yellowmoon is
 
-A desktop raw processor for photos from Sony cameras. It reads ARW files (and, once DNG input is built, DNG files of any layout: Sony DNGs as their ARWs, every other DNG by its own colour matrices, `docs/38-dng-input.md`), develops them automatically, and renders them with the colour of an ARRI ALEXA cinema camera (ALEV III sensor: ALEXA Classic, XT, SXT, Mini, LF and Mini LF). The user can pick a look, nudge a few controls, and export. Nothing is kept afterwards except the exported files.
+A desktop raw processor for photos from Sony and Fujifilm cameras. It reads ARW files, Fujifilm RAF files and DNG files of any layout (Sony DNGs as their ARWs, Fujifilm DNGs with a mosaic with the Fujifilm profiles, every other DNG by its own colour matrices, `docs/38-dng-input.md`, `docs/39-fuji-raf.md`), develops them automatically, and renders them with the colour of an ARRI ALEXA cinema camera (ALEV III sensor: ALEXA Classic, XT, SXT, Mini, LF and Mini LF). The user can pick a look, nudge a few controls, and export. Nothing is kept afterwards except the exported files.
 
 - Platform: macOS 14 Sonoma or later, universal binary (Apple silicon and Intel). The photo is drawn by a native GPU view (wgpu on Metal).
 - Licence: Apache-2.0. A personal art project, published at `github.com/ngriaznov/yellowmoon`. It is distributed through GitHub Releases, a Homebrew cask in the same repository, and in-app auto-update.
 - Two front ends on one Rust core: the Tauri app, and a command-line tool `ym` that gives bit-identical results.
 - Name: Yellowmoon, one word. The command is `ym`. Brand colour #FFC20E, the yellow moon mark.
 
-**Who it's for.** People who shoot Sony and want cinema-like colour without grading every photo: family, travel, everyday shooting. They expect it to "just work" and to look better than the camera JPEG and a generic LUT.
+**Who it's for.** People who shoot Sony or Fujifilm and want cinema-like colour without grading every photo: family, travel, everyday shooting. They expect it to "just work" and to look better than the camera JPEG and a generic LUT.
 
 **Quality bar.** Raw quality (demosaic, noise, detail, highlights) on par with Capture One at the same ISO, judged in blind A/B tests. Colour that matches what an ALEXA would have recorded of the same scene, judged against the ARRI reference pipeline and synthetic tests.
 

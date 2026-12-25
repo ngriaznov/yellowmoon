@@ -16,7 +16,7 @@ describe("App", () => {
   it("opens on the Start screen", () => {
     h = renderApp();
     expect(current(h.container)).toBe("start");
-    expect(screen.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeInTheDocument();
     expect(screen.getByText("Drop raw files to start")).toBeInTheDocument();
   });
 

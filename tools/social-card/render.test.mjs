@@ -44,6 +44,6 @@ describe("writeCard", () => {
   it("names the product only as Yellowmoon", () => {
     const template = readFileSync(new URL("./card.html", import.meta.url), "utf8");
     expect(template).not.toMatch(/\bARRI\b|\bALEXA\b/i);
-    expect(template).toContain("Cinema colour for Sony raw files.");
+    expect(template).toContain("Cinema colour for raw files.");
   });
 });

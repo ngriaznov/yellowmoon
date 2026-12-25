@@ -180,7 +180,7 @@ test.describe("About", () => {
     await expect(dialog.getByText(/^Version \d+\.\d+\.\d+(-[0-9A-Za-z.-]+)? · pipeline /)).toBeVisible();
     await expect(dialog.getByText("Apache License 2.0.", { exact: false })).toBeVisible();
     await expect(dialog.getByText("This product includes DNG technology under license by Adobe.")).toBeVisible();
-    await expect(dialog.getByText("Not affiliated with ARRI or Sony. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation.")).toBeVisible();
+    await expect(dialog.getByText("Not affiliated with ARRI, Sony or Fujifilm. ARRI and ALEXA are trademarks of ARRI AG; Sony is a trademark of Sony Group Corporation; Fujifilm is a trademark of FUJIFILM Corporation.")).toBeVisible();
     await dialog.getByRole("button", { name: "Done" }).click();
     await expect(dialog).toHaveCount(0);
   });
@@ -228,6 +228,6 @@ test.describe("the menu bar", () => {
     await menu(page, "export");
     await expect(page.getByRole("complementary", { name: "Export" })).toBeVisible();
     await menu(page, "close_session");
-    await expect(page.getByRole("heading", { level: 1, name: "Drop Sony ARW files." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Drop raw files." })).toBeVisible();
   });
 });

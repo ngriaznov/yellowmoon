@@ -268,7 +268,7 @@ test.describe("names and landmarks", () => {
     let snapshot = await expectNamed(page, "Start");
     expect(count(snapshot, "main")).toBe(1);
     expect(count(snapshot, "banner")).toBe(1);
-    expect(snapshot).toMatch(/heading "Drop Sony ARW files\." \[level=1\]/);
+    expect(snapshot).toMatch(/heading "Drop raw files\." \[level=1\]/);
     await page.getByRole("button", { name: "Open files…" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "12 photos ready" })).toBeVisible();
     snapshot = await expectNamed(page, "Start, developed");

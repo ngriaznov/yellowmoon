@@ -117,7 +117,7 @@ export function Start() {
       </Header>
 
       <section aria-label="About" className="ym-about">
-        <h1>Drop Sony ARW files.</h1>
+        <h1>Drop raw files.</h1>
         <p>
           Every photo is developed automatically: exposure, white balance, noise and cinema colour. Adjust if you want, then export. Your
           original files are never changed.
@@ -125,7 +125,7 @@ export function Start() {
         <ItemGroup className="ym-about-table">
           <Item size="sm" role="listitem" className="ym-about-row">
             <ItemTitle className="ym-about-row__label">Camera</ItemTitle>
-            <ItemContent>Any Sony camera · every kind of ARW</ItemContent>
+            <ItemContent>Sony, Fujifilm X and GFX, and DNG</ItemContent>
           </Item>
           <Item size="sm" role="listitem" className="ym-about-row" data-action="true">
             <ItemTitle className="ym-about-row__label">Default look</ItemTitle>

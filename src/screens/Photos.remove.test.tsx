@@ -188,7 +188,7 @@ describe("the last photo", () => {
     await h!.user.keyboard("{Delete}");
     await waitFor(() => expect(count()).toBe(1));
     await h!.user.keyboard("{Delete}");
-    await screen.findByRole("heading", { name: "Drop Sony ARW files." });
+    await screen.findByRole("heading", { name: "Drop raw files." });
     expect(screen.queryByRole("tab", { name: "Look" })).toBeNull();
     expect(notice()).toHaveTextContent("Removed DSC04202. The file is still on disk.");
     await h!.user.click(within(notice()).getByRole("button", { name: "Undo" }));
@@ -200,7 +200,7 @@ describe("the last photo", () => {
   it("takes ⌘Z on the Start screen too", async () => {
     await setup({ photoCount: 1, current: 0, picked: [] });
     await h!.user.keyboard("{Delete}");
-    await screen.findByRole("heading", { name: "Drop Sony ARW files." });
+    await screen.findByRole("heading", { name: "Drop raw files." });
     await h!.user.keyboard("{Meta>}z{/Meta}");
     await screen.findByRole("tab", { name: "Look" });
     expect(count()).toBe(1);
