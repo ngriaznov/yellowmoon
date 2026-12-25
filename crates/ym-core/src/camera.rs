@@ -161,8 +161,11 @@ pub struct CameraInfo {
     pub profile_id: String,
     /// Profile version (semver).
     pub profile_version: String,
-    /// How the profile was chosen; anything but `exact` gets the STAND-IN tag.
+    /// How the profile was chosen.
     pub match_kind: MatchKind,
+    /// Show the STAND-IN tag: [`PhotoCamera::stand_in`]. A DNG on the matrix route has none,
+    /// whatever its match, because no profile stands in for its body.
+    pub stand_in: bool,
     /// The sentence under the card, where the app's own sentences (which speak of Sony's profiles)
     /// would not be true: a Fujifilm camera (`docs/39` section 3) and a DNG on the matrix route
     /// (`docs/38` section 5.8). `None` leaves the app's own sentence for the match.
@@ -185,6 +188,7 @@ impl CameraInfo {
             profile_id: String::new(),
             profile_version: String::new(),
             match_kind: MatchKind::Default,
+            stand_in: false,
             note: None,
             lens_line: None,
         }
@@ -282,6 +286,7 @@ impl PhotoCamera {
             profile_id: self.matched.profile.to_string(),
             profile_version: self.matched.profile_version.to_string(),
             match_kind: self.matched.how.clone(),
+            stand_in: self.stand_in,
             note: self
                 .copy
                 .note
