@@ -5,8 +5,10 @@
 //! * Distortion: patches of the camera's own JPEG, which the camera has corrected, are found in the
 //!   green of the raw mosaic. The raw positions are fitted by a zoom and a centre, with the table
 //!   and without it.
-//! * Lateral CA: the radial shift of red against green in the raw, before and after sampling red
-//!   (blue) where the table says green's feature is.
+//! * Lateral CA: the radial shift of red (blue) against green in the raw. Where a table is large,
+//!   the share of it that the raw shows must lie in [`CA_BAND`]: a table read with the wrong
+//!   sign, unit, colour or size leaves the band. Over all files, sampling red (blue) where the
+//!   table says must also shrink the shifts.
 //!
 //! The estimators are small and coarse (block matching on a plain interpolation of the mosaic), so
 //! the bounds are loose; the figures are printed (`--nocapture`).
@@ -168,10 +170,10 @@ fn median(mut v: Vec<f64>) -> f64 {
     v.get(v.len() / 2).copied().unwrap_or(f64::NAN)
 }
 
-/// Median radial shift of `other` against `green` in pixels, taken as positive outwards, over
-/// patches from 0.45 to 0.95 of the half-diagonal; `factor(r)` moves the sampling of `other`
-/// outwards. Returns the median of `|shift|`.
-fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64 + Sync) -> f64 {
+/// The radial shift of `other` against `green` in pixels, positive outwards, of each patch from
+/// 0.45 to 0.95 of the half-diagonal that can be judged, as `(radius, shift)`; `factor(r)` moves
+/// the sampling of `other` outwards.
+fn ca_shifts(green: &Image, other: &Image, factor: impl Fn(f64) -> f64 + Sync) -> Vec<(f64, f64)> {
     const P: usize = 48;
     const REACH: i32 = 12;
     const STEP: f64 = 0.5;
@@ -185,7 +187,7 @@ fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64 + Sync) ->
                 .map(move |gx| (gx, gy))
         })
         .collect();
-    let found: Vec<f64> = patches
+    patches
         .par_iter()
         .filter_map(|&(gx, gy)| {
             let (px, py) = (
@@ -238,11 +240,41 @@ fn ca_shift(green: &Image, other: &Image, factor: impl Fn(f64) -> f64 + Sync) ->
                 .max_by(|a, b| a.1.total_cmp(b.1))?;
             (value > 0.6 && coarse.abs() < REACH).then(|| {
                 let sub = peak(around[best], value, around[best + 2]);
-                (f64::from(coarse + best as i32 - 1) + sub) * STEP
+                (
+                    rr / half,
+                    (f64::from(coarse + best as i32 - 1) + sub) * STEP,
+                )
             })
         })
+        .collect()
+}
+
+/// The median size of the shifts.
+fn median_size(shifts: &[(f64, f64)]) -> f64 {
+    median(shifts.iter().map(|(_, s)| s.abs()).collect())
+}
+
+/// The share of a CA table that the raw shows where the table is 2 px or more at 0.7 of the
+/// radius: 1 is the table as read, -1 its opposite. Correct readings of the pinned files give
+/// 0.28 to 0.95 (`docs/39` section 4.2). A wrong sign gives the negative of that, percent taken
+/// for a fraction a hundred times less or more, red swapped for blue a negative share on the
+/// X-T3, a table half the size up to 1.9, one twice the size down to 0.14. A radius scale that is
+/// wrong by two stays inside: this cannot tell it.
+const CA_BAND: (f64, f64) = (0.2, 1.4);
+
+/// The share of the table `factor` that the unmoved `shifts` show: the median, over patches
+/// where the table says 1 px or more, of measured over predicted shift. Sampling at that share of
+/// the table leaves no signed shift in the median patch. `half` is the half-diagonal in pixels.
+/// `None` with fewer than 20 such patches.
+fn ca_share(shifts: &[(f64, f64)], factor: impl Fn(f64) -> f64, half: f64) -> Option<f64> {
+    let shares: Vec<f64> = shifts
+        .iter()
+        .filter_map(|&(r, shift)| {
+            let predicted = (factor(r) - 1.0) * r * half;
+            (predicted.abs() >= 1.0).then(|| shift / predicted)
+        })
         .collect();
-    median(found.iter().map(|s| s.abs()).collect())
+    (shares.len() >= 20).then(|| median(shares))
 }
 
 /// The camera's JPEG as its green channel.
@@ -507,8 +539,9 @@ fn check(path: &Path) -> Report {
         for (colour, table, label) in [(0, &tables[0], "red"), (2, &tables[1], "blue")] {
             let other = plane(info, data, colour);
             // The table is at green's raw radius: exactly where the mosaic correction reads it.
-            let before = ca_shift(&green, &other, |_| 1.0);
-            let after = ca_shift(&green, &other, |r| table.eval(r));
+            let unmoved = ca_shifts(&green, &other, |_| 1.0);
+            let before = median_size(&unmoved);
+            let after = median_size(&ca_shifts(&green, &other, |r| table.eval(r)));
             let predicted = (table.eval(0.7) - 1.0).abs() * 0.7 * half;
             let _ = writeln!(
                 report.text,
@@ -518,24 +551,79 @@ fn check(path: &Path) -> Report {
                 report.before += before;
                 report.after += after;
             }
-            // Where the table is large, each file must gain. One known exception: the blue of
-            // the XF18mmF2, whose raw shows a third of what its table says (docs/39).
-            let exception = label == "blue"
-                && image
-                    .meta
-                    .lens_model
-                    .as_deref()
-                    .is_some_and(|l| l.starts_with("XF18mmF2"));
-            let gained = after < 0.9 * before;
-            if predicted >= 2.0 && !exception && !gained {
-                report
-                    .failures
-                    .push(format!("{name}: CA {label} {after:.2} against {before:.2}"));
+            // Where the table is large, each file must show its direction and about its size.
+            if predicted >= 2.0
+                && let Some(share) = ca_share(&unmoved, |r| table.eval(r), half)
+            {
+                let _ = writeln!(
+                    report.text,
+                    "{name}: CA {label}, the raw shows {share:.2} of the table"
+                );
+                if !(CA_BAND.0..=CA_BAND.1).contains(&share) {
+                    report
+                        .failures
+                        .push(format!("{name}: CA {label} shows {share:.2} of its table"));
+                }
             }
         }
     }
 
     report
+}
+
+/// A green plane of smooth noise and a red one with the same features at `factor` times their
+/// radius.
+fn synthetic_planes(factor: f64) -> (Image, Image) {
+    const WIDTH: usize = 2400;
+    const HEIGHT: usize = 1600;
+    const CELL: f64 = 6.0;
+    let knot = |x: u64, y: u64| {
+        let h = (x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B))
+            .wrapping_mul(0x2545_F491_4F6C_DD1D);
+        (h >> 56) as f64 / 8.0
+    };
+    let noise = |x: f64, y: f64| {
+        let (x, y) = (x / CELL, y / CELL);
+        let (ix, iy) = (x as u64, y as u64);
+        let (tx, ty) = (x.fract(), y.fract());
+        let top = knot(ix, iy) * (1.0 - tx) + knot(ix + 1, iy) * tx;
+        let bottom = knot(ix, iy + 1) * (1.0 - tx) + knot(ix + 1, iy + 1) * tx;
+        (top * (1.0 - ty) + bottom * ty) as f32
+    };
+    let plane = |scale: f64| {
+        let (cx, cy) = (WIDTH as f64 / 2.0, HEIGHT as f64 / 2.0);
+        let data = (0..WIDTH * HEIGHT)
+            .map(|i| {
+                let dx = (i % WIDTH) as f64 + 0.5 - cx;
+                let dy = (i / WIDTH) as f64 + 0.5 - cy;
+                noise(cx + dx / scale, cy + dy / scale)
+            })
+            .collect();
+        Image {
+            width: WIDTH,
+            height: HEIGHT,
+            data,
+        }
+    };
+    (plane(1.0), plane(factor))
+}
+
+#[test]
+fn a_wrong_ca_table_leaves_the_band() {
+    const CA: f64 = 0.0025;
+    let half = 1200.0_f64.hypot(800.0);
+    let (green, red) = synthetic_planes(1.0 + CA);
+    let shifts = ca_shifts(&green, &red, |_| 1.0);
+    let share = |ca: f64| ca_share(&shifts, |_| 1.0 + ca, half).expect("enough patches");
+    let inside = |ca: f64| (CA_BAND.0..=CA_BAND.1).contains(&share(ca));
+    assert!((share(CA) - 1.0).abs() < 0.1, "{}", share(CA));
+    assert!(inside(CA));
+    // The opposite sign, half the size, eight times the size, percent taken for a fraction.
+    for wrong in [-CA, 0.5 * CA, 8.0 * CA, 100.0 * CA] {
+        assert!(!inside(wrong), "{wrong}: {}", share(wrong));
+    }
+    // A table too small to reach 1 px anywhere is not judged.
+    assert_eq!(ca_share(&shifts, |_| 1.0 + CA / 100.0, half), None);
 }
 
 #[test]

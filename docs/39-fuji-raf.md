@@ -161,7 +161,7 @@ The part left over in the wide files is mostly the estimator (a free polynomial 
 
 **The camera's JPEG, vignetting** (fit of the raw's log against the JPEG's tone and `alpha ln(100/v)`; 1 confirms, 0 is no correction, -1 the inverse): `alpha` 0.95 to 1.05 on X70, X-Pro2, X-T10, X100F, X-T4, X-T5, X-S20, X-A1, GFX 50S II, GFX 100S, GFX 50S, X-H1 and X-T200; 1.14 on the X-Pro1. On the X-T5 crop mode 0.955 with the whole sensor's radius and 0.60 with the crop's.
 
-**CA in the raw itself** (median radial shift of red or blue patches against green, raw px, before → after sampling where the table says; `raf_lens_real.rs`). Summed over 24 files and both colours, 34.6 → 17.6 px; the floor of the estimator is about 0.1 to 0.4 px. Where the table is 2 px or more:
+**CA in the raw itself** (median radial shift of red or blue patches against green, raw px, before → after sampling where the table says; `raf_lens_real.rs`). Summed over 24 files and both colours, 34.6 → 17.6 px (31 files: below); the floor of the estimator is about 0.1 to 0.4 px. Where the table is 2 px or more:
 
 | File, lens | red | blue |
 |---|---|---|
@@ -170,7 +170,19 @@ The part left over in the wide files is mostly the estimator (a free polynomial 
 | X-T4, XF16-55 at 16 mm | (small) | 1.57 → 0.32 |
 | X-T5, XF18 F2 | 1.49 → 0.39 | **0.54 → 1.54** |
 
-- **The XF18's blue does not agree**: the table says 2.7 px at 0.7 of the radius, the raw shows about a third of that at most, and applying it makes this scene worse (both files are of one camera and lens; one scene). The same column is confirmed elsewhere and the layout leaves no other reading, so it is read as written; why it differs is not known.
+- **The test's rule (2026-12-24).** Where a table is 2 px or more at 0.7 of the radius, the share of it that the raw shows must be 0.2 to 1.4. The share is the median, over patches where the table says 1 px or more, of measured over predicted radial shift: sampling at that share of the table leaves no signed shift in the middle patch. It replaces "each such file must gain" and its one exception by lens name. Summed over all 31 files and both colours the shifts still fall, 46.6 to 25.6 px.
+
+| File, lens | red | blue |
+|---|---|---|
+| X-T3, XF35 F2 (lossless / uncompressed) | 0.95 / 0.90 | 0.80 / 0.78 |
+| X-T4, XF16-55 at 16 mm | (table under 2 px) | 0.88 |
+| X-T100 | (under 2 px) | 0.50 |
+| X-A1, XC16-50 at 16 mm | (under 2 px) | 0.49 |
+| X-T5, XF18 F2 (three files, one scene) | (under 2 px) | 0.28, 0.28, 0.29 |
+
+- **Measured:** the direction of every large table is right, and blue shows less of its table than red, on the XF18 F2 least. A second estimator (patch regression on green and its radial derivative, not in the repository) agrees on the X-T3 and gives 0.7, 0.75 and 0.45 for the X-T100, X-A1 and XF18 blue: the block matcher reads low on some files. The X-T5's own JPEG is over-corrected in blue as well; the X-T3's and X-T4's are nearly free of it. So the XF18's blue (0.54 px before, 1.54 px with the whole table) is the strongest case of a general overshoot. The darktable comparison above reads the tag the same way. **The correction is applied as the file states it.**
+- **Only a guess:** that the light's spectrum in the wide blue band differs between these scenes and whatever the camera's table was made for.
+- **What the rule can tell.** Wrong readings on the same files: opposite sign, the negative of each share; percent taken as a fraction, 0.01, or the reverse, 27 or more; red and blue swapped, -0.99 to -0.73 on the X-T3; a table half the size, up to 1.9; twice the size, 0.14 on the XF18. All are rejected (twice the size only by the XF18's narrow margin). **It cannot tell** a radius taken as twice (0.34 to 1.02) or half (0.55 to 1.05), or linear in r for linear in r squared (within 0.01 of the right reading); distortion and the darktable comparison settle those.
 - Small shifts (under 1 px) are mixed: several files lose a few tenths, among them the small sensors and the X-T200's blue. The camera's JPEG cannot judge CA (its chroma shows no shift even where the raw and the table agree on one).
 
 ### 4.3 The types of the lens stages (as built, 2026-12-24)
