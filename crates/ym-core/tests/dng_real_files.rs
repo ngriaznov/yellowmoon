@@ -38,6 +38,7 @@ use ym_color::display::OutputTarget;
 use ym_core::app::gpu::GpuStages;
 use ym_core::camera::PhotoCamera;
 use ym_core::dng_route::{require_built, route_name};
+use ym_core::pipeline::opcode_source::OpcodeSource;
 use ym_core::pipeline::{
     FullImage, FullRequest, FullTarget, NeutralOnly, PhotoSource, RenderOptions, Renderer,
 };
@@ -759,11 +760,20 @@ fn render(path: &Path, gpu: Option<&Arc<Gpu>>) -> FullImage {
 
 /// [`render`] with the exposure set to `ev` stops (absolute, Auto off) when given.
 fn render_at(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>) -> FullImage {
-    render_with(path, gpu, ev, false)
+    render_with(path, gpu, ev, Edit::default())
 }
 
-/// [`render_at`], with Luminance, Colour and Detail all at 0 (no noise reduction) when `nr_off`.
-fn render_with(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>, nr_off: bool) -> FullImage {
+/// What [`render_with`] changes from the photo's own settings, apart from the exposure.
+#[derive(Debug, Default, Clone, Copy)]
+struct Edit {
+    /// Luminance, Colour and Detail all at 0: no noise reduction.
+    nr_off: bool,
+    /// Highlight recovery off: a blown cell keeps the clipped samples' colour.
+    recovery_off: bool,
+}
+
+/// [`render_at`] with the changes of `edit`.
+fn render_with(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>, edit: Edit) -> FullImage {
     let session = Session::new(base_env());
     let out = session.open(&[path.to_path_buf()], OpenOptions::default());
     assert_eq!(out.added.len(), 1, "{} opens", path.display());
@@ -777,7 +787,12 @@ fn render_with(path: &Path, gpu: Option<&Arc<Gpu>>, ev: Option<f64>, nr_off: boo
         settings.input_mut().exposure = ym_core::settings::ExposureSetting::manual_ev(ev);
         source = source.with_settings(settings);
     }
-    if nr_off {
+    if edit.recovery_off {
+        let mut settings = source.settings.clone();
+        settings.input_mut().decode.highlight_recovery = false;
+        source = source.with_settings(settings);
+    }
+    if edit.nr_off {
         let mut settings = source.settings.clone();
         settings.input_mut().noise_reduction = AutoOr::Manual(NoiseReductionValue {
             luminance: 0.0,
@@ -899,8 +914,24 @@ fn check_device(src: Src) {
         if mean_range_of(&row).is_none() {
             continue;
         }
-        let host = render_with(&path, None, None, true);
-        let device = render_with(&path, Some(&gpu), None, true);
+        let host = render_with(
+            &path,
+            None,
+            None,
+            Edit {
+                nr_off: true,
+                ..Edit::default()
+            },
+        );
+        let device = render_with(
+            &path,
+            Some(&gpu),
+            None,
+            Edit {
+                nr_off: true,
+                ..Edit::default()
+            },
+        );
         assert!(
             !device.fell_back_to_cpu,
             "{}: {:?}",
@@ -1020,8 +1051,10 @@ fn mosaic_against_linear_numbers(
 ///
 /// The gain is the median, over the blocks of a 16 by 16 grid of the stored array, of the sum of the block means of the
 /// LinearRaw channels over the sum of the block means of the CFA planes, each normalised by its own black and white level.
-/// The sums do not depend on which plane is which colour. Only blocks below the knee count (below). It is 1 within a few
-/// percent for a file whose two renderings Adobe made alike, and `2^-3.7` to `2^-3.9` for the S3 Pro and S5 Pro, whose
+/// The sums do not depend on which plane is which colour. The mosaic's samples first take the file's own gain opcodes
+/// (`GainMap`, `FixVignetteRadial` of `OpcodeList2`), through the code the renderer uses: Adobe's linear file has them
+/// baked in, and a render applies them, so a gain read without them would count them twice. Only blocks below the knee
+/// count (below). It is 1 within a few percent for a file whose two renderings Adobe made alike, and `2^-3.7` to `2^-3.9` for the S3 Pro and S5 Pro, whose
 /// LinearRaw is darker by their `BaselineExposure`, which Yellowmoon does not apply (`docs/38` section 36.6).
 ///
 /// **The knee.** A file with a second sample per pixel (S3 Pro, S5 Pro, F550EXR) is merged by Adobe above the knee of the
@@ -1053,6 +1086,29 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
         d.data.as_u16().expect("16-bit default"),
         l.data.as_u16().expect("16-bit linear"),
     );
+    // The gain opcodes of `OpcodeList2`, on the active area they act on.
+    let active = d.info.active_area;
+    let gains = OpcodeSource::from_lists(
+        &d.info.opcodes,
+        (active.width as usize, active.height as usize),
+        (0, 0),
+        true,
+        true,
+    )
+    .list2
+    .and_then(|stage| stage.without_non_vignetting());
+    let with_gains = |v: f64, x: usize, y: usize| {
+        let (col, row) = (
+            (x as u32).checked_sub(active.x),
+            (y as u32).checked_sub(active.y),
+        );
+        match (&gains, col, row) {
+            (Some(stage), Some(col), Some(row)) if col < active.width && row < active.height => {
+                f64::from(stage.apply_one(v as f32, row, col, 0))
+            }
+            _ => v,
+        }
+    };
     let planes = usize::from(cfa.planes);
     let (rows, cols) = (usize::from(cfa.rows), usize::from(cfa.cols));
     let lin_planes = usize::from(l.info.samples_per_pixel);
@@ -1069,7 +1125,7 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
                 for x in x0..x1 {
                     let v = (f64::from(dd[y * dw + x]) - db) / (dwh - db);
                     let p = usize::from(cfa.plane_of[(y % rows) * cols + x % cols]);
-                    sum[p] += v;
+                    sum[p] += with_gains(v, x, y);
                     count[p] += 1;
                     top = top.max(v);
                 }
@@ -1109,28 +1165,39 @@ fn gain_and_knee(default: &Path, linear: &Path) -> (f64, Vec<bool>) {
 
 /// The converter inputs and the bound each is held to: the median and the 95th percentile of the relative difference.
 /// The bounds are 1.5 times the measured median and 1.3 times the measured 95th percentile (DN-15, `docs/38` section 36.7);
-/// they guard against regressions and are not loosened without the owner. Measured (median, p95): X-Pro1 0.0162 and
-/// 0.0556, X20 0.0012 and 0.0088, S2 Pro 0.0006 and 0.0066, S3 Pro 0.0032 and 0.0106, S5 Pro 0.0108 and 0.0404, F550EXR
-/// 0.0488 and 0.2232, D1X 0.0015 and 0.0154, D1X lossy 0.0010 and 0.0087, F828 0.0058 and 0.0382, E5700 0.0055 and
-/// 0.0457, G1 0.0028 and 0.0110, Pro70 0.0012 and 0.0114.
+/// they guard against regressions and are not loosened without the owner. Measured with highlight recovery off
+/// (2026-12-25; median, p95): X-Pro1 0.0025 and 0.0206, X20 0.0010 and 0.0063, S2 Pro 0.0005 and 0.0045, S3 Pro 0.0021
+/// and 0.0087, S5 Pro 0.0074 and 0.0212, F550EXR 0.0488 and 0.2232, D1X 0.0015 and 0.0154, D1X lossy 0.0010 and 0.0087,
+/// F828 0.0039 and 0.0366, E5700 0.0023 and 0.0209, G1 0.0007 and 0.0030, Pro70 0.0005 and 0.0088. The X-Pro1's 95th
+/// percentile bound stays at 0.0267: 1.3 times 0.0206 would be 0.0268.
 ///
 /// The two renders are tone-mapped from the same level (`gain_and_knee`): the mosaic at 0 EV, the linear file at minus the
-/// log of its gain from the samples (3.69 and 3.89 EV for the S3 Pro and S5 Pro, 0.14 EV for the X-Pro1, about 0 for the
+/// log of its gain from the samples (3.69 and 3.89 EV for the S3 Pro and S5 Pro, about 0 for the
 /// rest), and the cells above the knee of a two-sample file are left out (Adobe's merge of the second sample). The
 /// F550EXR's linear file is twice the size and demosaiced by Adobe, which is what its 95th percentile shows.
+///
+/// **Both renders have highlight recovery off.** The pair compares the reader, the levels, the demosaic and the colour. R5
+/// runs on a mosaic and not on a LinearRaw file, so in a blown cell it would compare the recovery with Adobe's clipped
+/// samples (the E5700's blown snow is neutral with R5 and pink without, as in Adobe's linear file, seen at -2 EV). R5 has
+/// its own tests in `tests/cfa_layouts/highlights.rs`.
+///
+/// The X-Pro1's `default` file is the one of the set with a gain opcode (`FixVignetteRadial`). Until 2026-12-24 the gain
+/// was read from the samples before that opcode and came out as 0.14 EV: the vignetting correction, counted twice
+/// (the render applies it and Adobe's linear file has it baked in). The 0.0162 measured then was that error against a
+/// second one in the shadows, which the noise estimate of DN-18 removed.
 const PAIRS: &[(&str, f64, f64)] = &[
-    ("xpro1", 0.0243, 0.0723),
-    ("x20", 0.0018, 0.0115),
-    ("s2pro", 0.0009, 0.0086),
-    ("s3pro", 0.0048, 0.0138),
-    ("s5pro", 0.0162, 0.0525),
+    ("xpro1", 0.0038, 0.0267),
+    ("x20", 0.0015, 0.0082),
+    ("s2pro", 0.0008, 0.0059),
+    ("s3pro", 0.0032, 0.0114),
+    ("s5pro", 0.0111, 0.0276),
     ("f550", 0.0732, 0.29),
     ("d1x", 0.0023, 0.0201),
     ("d1xlossy", 0.0015, 0.0113),
-    ("f828", 0.0087, 0.0497),
-    ("e5700", 0.0083, 0.0594),
-    ("g1", 0.0042, 0.0143),
-    ("pro70", 0.0018, 0.0148),
+    ("f828", 0.0059, 0.0476),
+    ("e5700", 0.0035, 0.0272),
+    ("g1", 0.0011, 0.0039),
+    ("pro70", 0.0008, 0.0115),
 ];
 
 #[test]
@@ -1139,6 +1206,10 @@ fn mosaic_against_linear() {
         return;
     };
     let mut seen = BTreeMap::new();
+    let recovery_off = Edit {
+        recovery_off: true,
+        ..Edit::default()
+    };
     for (id, median_bound, p95_bound) in PAIRS {
         if !only(id) {
             continue;
@@ -1155,8 +1226,8 @@ fn mosaic_against_linear() {
         let (gain, excluded) = gain_and_knee(&d, &l);
         let ev = -gain.log2();
         let (a, b) = (
-            render_at(&d, None, Some(0.0)),
-            render_at(&l, None, Some(ev)),
+            render_with(&d, None, Some(0.0), recovery_off),
+            render_with(&l, None, Some(ev), recovery_off),
         );
         let (median, p95, scale) = mosaic_against_linear_numbers(&a, &b, &excluded);
         let _ = writeln!(

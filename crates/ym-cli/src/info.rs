@@ -540,7 +540,12 @@ pub fn json_ok(
             "compression": meta.compression,
             "bits_per_sample": meta.bits_per_sample,
             "samples_per_pixel": meta.samples_per_pixel,
-            "cfa": meta.cfa.name(),
+            // A DNG that is not a Bayer mosaic names its own repeat.
+            "cfa": meta
+                .dng
+                .as_deref()
+                .and_then(ym_raw::dng::mosaic_name)
+                .unwrap_or_else(|| meta.cfa.name().to_owned()),
             // Lossless M and S are camera-processed YCbCr: no mosaic, no demosaic, a REDUCED tag.
             "reduced": is_reduced(meta.decode),
             "subsampling": match meta.decode {

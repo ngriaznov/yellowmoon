@@ -103,6 +103,33 @@ where
     out
 }
 
+/// The sample type of a filter that sums its windows in `f64`: `f32` (the pictures) or `f64`
+/// (statistics whose differences `f32` cannot resolve).
+pub trait Sample:
+    Copy
+    + Default
+    + Into<f64>
+    + From<f32>
+    + std::ops::Add<Output = Self>
+    + std::ops::Sub<Output = Self>
+    + std::ops::Mul<Output = Self>
+{
+    /// `v` rounded to this type.
+    fn from_f64(v: f64) -> Self;
+}
+
+impl Sample for f32 {
+    fn from_f64(v: f64) -> Self {
+        v as f32
+    }
+}
+
+impl Sample for f64 {
+    fn from_f64(v: f64) -> Self {
+        v
+    }
+}
+
 /// Mean over a `(2r + 1)` square window clipped to the image (each output is the mean of the
 /// samples that exist), computed separably with `f64` sums. `src` and `out` are `w * h`; `tmp` is
 /// scratch of the same size.
@@ -114,7 +141,7 @@ where
 /// elsewhere, then differs from the whole frame in the last bits. A pixel's mean here depends on its
 /// own window and the window's clipping at the image's edge, so it is the same bits in any crop that
 /// holds the window.
-pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize, out: &mut [f32], tmp: &mut [f32]) {
+pub fn box_mean<T: Sample>(src: &[T], w: usize, h: usize, r: usize, out: &mut [T], tmp: &mut [T]) {
     debug_assert!(src.len() == w * h && out.len() == w * h && tmp.len() == w * h);
     if w == 0 || h == 0 {
         return;
@@ -130,13 +157,13 @@ pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize, out: &mut [f32], tmp:
             let first = r.saturating_sub(d);
             let last = w.min((w + r).saturating_sub(d));
             for x in first..last {
-                sums[x] += f64::from(row[x + d - r]);
+                sums[x] += row[x + d - r].into();
             }
         }
         let trow = &mut tmp[y * w..(y + 1) * w];
         for (x, (t, &s)) in trow.iter_mut().zip(&sums).enumerate() {
             let count = (x + r + 1).min(w) - x.saturating_sub(r);
-            *t = (s / count as f64) as f32;
+            *t = T::from_f64(s / count as f64);
         }
     }
     // Vertical pass: tmp -> out, the rows of the window added to one sum per column, top to bottom.
@@ -145,12 +172,12 @@ pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize, out: &mut [f32], tmp:
         sums.fill(0.0);
         for ty in lo..hi {
             for (s, &v) in sums.iter_mut().zip(&tmp[ty * w..(ty + 1) * w]) {
-                *s += f64::from(v);
+                *s += v.into();
             }
         }
         let inv = 1.0 / (hi - lo) as f64;
         for (o, &s) in out[y * w..(y + 1) * w].iter_mut().zip(&sums) {
-            *o = (s * inv) as f32;
+            *o = T::from_f64(s * inv);
         }
     }
 }

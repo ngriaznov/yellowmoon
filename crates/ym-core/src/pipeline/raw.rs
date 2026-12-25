@@ -130,6 +130,9 @@ macro_rules! on_samples {
     };
 }
 
+mod generic_highlights;
+pub use generic_highlights::{GenericRecovery, generic_recovery};
+
 /// The rows of `area` of a readout `stride` samples wide with `channels` samples per pixel, copied
 /// one after the other.
 fn copy_area<T: Copy>(data: &[T], stride: usize, channels: usize, area: &ImageArea) -> Vec<T> {
@@ -436,14 +439,30 @@ fn generic_tiles(frame: &FrameData, map: &PhaseMap, halo: usize) -> Vec<GenericT
     tiles
 }
 
-/// R1 over `region` of the frame: the normalised buffer method G reads for a tile.
+/// R1 (and R5, when `recovery` is given) over `region` of the frame: the normalised buffer method G
+/// reads for a tile.
 fn generic_buffer(
     frame: &FrameData,
     region: Rect,
     map: &PhaseMap,
     levels: &PhaseLevels,
     list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
 ) -> Result<PhaseMosaic, RenderError> {
+    match recovery {
+        Some(r) => generic_highlights::recovered_buffer(frame, region, map, levels, list2, r),
+        None => masked_buffer(frame, region, map, levels, list2).map(|(buffer, _)| buffer),
+    }
+}
+
+/// R1 and the value opcodes of `OpcodeList2` over `region` of the frame, with the clip mask.
+fn masked_buffer(
+    frame: &FrameData,
+    region: Rect,
+    map: &PhaseMap,
+    levels: &PhaseLevels,
+    list2: Option<&OpcodeStage>,
+) -> Result<(PhaseMosaic, ClipMask), RenderError> {
     let place = Placement {
         x0: region.x,
         y0: region.y,
@@ -460,7 +479,7 @@ fn generic_buffer(
             q.extend_from_slice(&src[s..s + region.w]);
         }
     }
-    let mut buffer = on_samples!(frame.data(), data => {
+    let (mut buffer, mask) = on_samples!(frame.data(), data => {
         let mut raw = Vec::with_capacity(region.w * region.h);
         for y in region.y..region.y + region.h {
             let s = y * frame.width + region.x;
@@ -468,14 +487,13 @@ fn generic_buffer(
         }
         phases::normalize_phases_tile(&raw, region.w, region.h, place, map, levels, q.as_deref())
     })
-    .map(|(m, _)| m)
     .map_err(RenderError::from_cpu)?;
     // The value opcodes of `OpcodeList2` act on the normalised mosaic, by absolute position, so every
     // tile buffer sees what the whole frame would (`docs/38` section 28).
     if let Some(stage) = list2 {
         stage.apply_samples(&mut buffer.data, buffer.width, buffer.place);
     }
-    Ok(buffer)
+    Ok((buffer, mask))
 }
 
 /// Copies the planes of `tile` into `dst` with its corner at `(x, y)`.
@@ -516,11 +534,26 @@ pub fn generic_demosaic(
     noise: &NoiseModel,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
+    generic_demosaic_recovered(frame, list2, None, noise, cancel)
+}
+
+/// [`generic_demosaic`] with R5 on the mosaic before it ([`generic_recovery`]).
+///
+/// # Errors
+///
+/// As [`generic_demosaic`].
+pub fn generic_demosaic_recovered(
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
+    noise: &NoiseModel,
+    cancel: &CancelToken,
+) -> Result<RgbImage, RenderError> {
     let (map, levels, bank) = mosaic_parts(frame)?;
     let mut out = RgbImage::new(frame.width, frame.height);
     for t in generic_tiles(frame, map, bank.halo()) {
         cancelled(cancel)?;
-        let buffer = generic_buffer(frame, t.region, map, levels, list2)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -546,6 +579,22 @@ pub fn generic_demosaic_device(
     list2: Option<&OpcodeStage>,
     noise: &NoiseModel,
 ) -> Result<RgbImage, GpuError> {
+    generic_demosaic_device_recovered(ctx, token, frame, list2, None, noise)
+}
+
+/// [`generic_demosaic_device`] with R5 on the host before the kernel, as on the CPU route.
+///
+/// # Errors
+///
+/// As [`generic_demosaic_device`].
+pub fn generic_demosaic_device_recovered(
+    ctx: &GpuContext,
+    token: &CancelToken,
+    frame: &FrameData,
+    list2: Option<&OpcodeStage>,
+    recovery: Option<&GenericRecovery>,
+    noise: &NoiseModel,
+) -> Result<RgbImage, GpuError> {
     let bad = |e: RenderError| GpuError::InvalidInput(e.to_string());
     let (map, levels, bank) = mosaic_parts(frame).map_err(bad)?;
     let taps = DeviceTaps::upload(ctx, bank)?;
@@ -554,7 +603,7 @@ pub fn generic_demosaic_device(
         if token.is_cancelled() {
             return Err(GpuError::Cancelled);
         }
-        let buffer = generic_buffer(frame, t.region, map, levels, list2).map_err(bad)?;
+        let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery).map_err(bad)?;
         let core = Rect::new(
             t.core.x - t.region.x,
             t.core.y - t.region.y,
@@ -1002,6 +1051,9 @@ pub struct RawPlan {
     /// Whether any photosite of the frame is clipped (the clip rule of R1). When none is, R5 changes
     /// nothing and is skipped.
     pub has_clipped: bool,
+    /// True when a mosaic of another repeat has a clipped photosite by the rule of R1, so that R5
+    /// runs on it before its demosaic ([`generic_recovery`]).
+    pub mosaic_clipped: bool,
     /// The usable lens tags (an empty vector is an absent tag).
     pub tags: LensTags,
     /// The RAW-tab lens switches the plan was built with.
@@ -1359,14 +1411,16 @@ impl RawPlan {
             };
             (Some(g), ow, oh)
         };
-        // R5 does not run for another mosaic either: its clipped photosites stay at their clip value.
+        // R5 for another mosaic is `generic_recovery`, which looks for clipped photosites itself.
         let has_clipped =
             !frame.reduced && frame.beyond.is_none() && frame_has_clipped(frame, &levels);
+        let mosaic_clipped = generic_highlights::mosaic_has_clipped(frame);
         Ok(Self {
             width: w,
             height: h,
             reduced: single,
             has_clipped,
+            mosaic_clipped,
             levels,
             rgb_black,
             rgb_inv_range,
@@ -2070,7 +2124,7 @@ pub fn reduced_rgb(
             .apply_rgb_binned(&mut img, g0, k)
             .map_err(RenderError::from_cpu)?;
     }
-    finish_single(img, plan, params, k, cancel)
+    finish_single(img, plan, params, k, false, cancel)
 }
 
 /// The demosaiced image of a mosaic of another repeat at 1/`k`, balanced: every `k` by `k` block
@@ -2112,7 +2166,9 @@ pub fn mosaic_rgb(
                 }
             });
     }
-    finish_single(img, plan, params, k, cancel)
+    // Only a mosaic has a second route to it (the device's demosaic); four planes of a linear file do
+    // not, and keep the picture they had.
+    finish_single(img, plan, params, k, !plan.opcodes_on_planes, cancel)
 }
 
 /// What follows the gains for a frame that is already a colour image (camera-processed or method G):
@@ -2123,6 +2179,7 @@ fn finish_single(
     plan: &RawPlan,
     params: &RawParams,
     k: usize,
+    wide: bool,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     if !plan.opcodes_on_planes
@@ -2135,7 +2192,7 @@ fn finish_single(
             .apply_rgb_binned(&mut img, params.g0, k)
             .map_err(RenderError::from_cpu)?;
     }
-    let img = reduced_tail(img, params, k, cancel)?;
+    let img = reduced_tail(img, params, k, wide, cancel)?;
     finish_lens(img, plan, k)
 }
 
@@ -2146,6 +2203,7 @@ fn reduced_tail(
     mut img: RgbImage,
     params: &RawParams,
     k: usize,
+    wide: bool,
     cancel: &CancelToken,
 ) -> Result<RgbImage, RenderError> {
     let g0 = params.g0;
@@ -2162,7 +2220,11 @@ fn reduced_tail(
     if k == 1 {
         let ns = NoiseSigma::Plane(&sigma);
         if params.noise_reduction.color > 0.0 {
-            img = detail::chroma_guided_filter(&img, &ns, params.noise_reduction.color);
+            img = if wide {
+                detail::chroma_guided_filter_wide(&img, &ns, params.noise_reduction.color)
+            } else {
+                detail::chroma_guided_filter(&img, &ns, params.noise_reduction.color)
+            };
         }
         if let Some(c) = &classical {
             img = detail::inject_detail(&img, c, params.noise_reduction.beta())
