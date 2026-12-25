@@ -136,6 +136,8 @@ pub struct PhotoCamera {
     pub copy: CameraCopy,
     /// The maker has sentences of its own (Fujifilm): [`CameraInfo`] carries them to the app.
     pub named_maker: bool,
+    /// A DNG on the matrix route: [`CameraInfo`] carries its sentence too.
+    pub matrix_route: bool,
     /// Where a DNG's or a RAF's lens corrections come from (`None` for an ARW).
     pub lens: Option<LensLine>,
     /// What the card says about the file's layout when it needs a word: "Quad Bayer: binned to 12 MP",
@@ -161,8 +163,9 @@ pub struct CameraInfo {
     pub profile_version: String,
     /// How the profile was chosen; anything but `exact` gets the STAND-IN tag.
     pub match_kind: MatchKind,
-    /// The sentence under the card, for a camera whose words are not Sony's (Fujifilm, `docs/39`
-    /// section 3). `None` leaves the app's own sentence for the match.
+    /// The sentence under the card, where the app's own sentences (which speak of Sony's profiles)
+    /// would not be true: a Fujifilm camera (`docs/39` section 3) and a DNG on the matrix route
+    /// (`docs/38` section 5.8). `None` leaves the app's own sentence for the match.
     #[serde(default)]
     pub note: Option<String>,
     /// The lens corrections line of such a camera (`docs/39` section 4.3): "Lens data: none".
@@ -244,18 +247,21 @@ impl PhotoCamera {
         }
         let mut copy = store.camera_copy(&matched);
         let mut stand_in = matched.is_stand_in();
+        let mut matrix_route = false;
         // A DNG on the matrix route is labelled as such, and no profile stands in for its body.
         if let Ok(Some(route)) = crate::dng_route::route_of(meta)
             && let Some(own) = crate::dng_route::copy_of(meta, &route)
         {
             copy = own;
             stand_in = false;
+            matrix_route = true;
         }
         Self {
             decode: meta.decode,
             reduced: matches!(meta.decode, DecodeKind::LosslessMS { .. }),
             stand_in,
             named_maker: store.registry().named_maker(&matched.make).is_some(),
+            matrix_route,
             matched,
             copy,
             lens: LensLine::of(meta),
@@ -276,7 +282,11 @@ impl PhotoCamera {
             profile_id: self.matched.profile.to_string(),
             profile_version: self.matched.profile_version.to_string(),
             match_kind: self.matched.how.clone(),
-            note: self.copy.note.clone().filter(|_| self.named_maker),
+            note: self
+                .copy
+                .note
+                .clone()
+                .filter(|_| self.named_maker || self.matrix_route),
             lens_line: self
                 .lens
                 .as_ref()
