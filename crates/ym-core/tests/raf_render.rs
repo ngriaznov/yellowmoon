@@ -140,6 +140,7 @@ fn all_tables() -> RafLensTables {
         distortion: Some(distortion()),
         chromatic_aberration: Some(chromatic()),
         vignetting: Some(vignetting()),
+        zoom: None,
     }
 }
 

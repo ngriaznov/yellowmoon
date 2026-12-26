@@ -419,6 +419,8 @@ Bad pixels, per-row and per-column corrections, tables and polynomials and the c
 
 ### 8.3 One correction of each kind: which source wins
 
+**Fujifilm (RF-10, `docs/39` section 3.2).** A Fujifilm mosaic DNG with the RAF's record in its private data is corrected and framed as its RAF. Where the camera's block has sampled tables, all three kinds come from it and the file's `WarpRectilinear`, `WarpFisheye` and `FixVignetteRadial` opcodes are removed, also for a kind the camera does not correct. Otherwise distortion (from the 4096 byte block where there is one) and CA (from the warp's planes) become tables, the warp is removed and the vignetting opcode stays. The white level is read as the RAF's. Where the file's default crop is the record's crop, its `DefaultScale` is not applied, so it is exported at the RAF's size. Every other file follows the rule below.
+
 Yellowmoon's own lens correction reads Sony tables (vignetting 0x7032, distortion 0x7037, CA 0x7035) from an ARW, or from a converter DNG's `MakN`, `SR2 ` block or raw IFD when they survive (§4.2). A DNG may also carry opcodes that describe the same corrections (a converter turns Sony's tables into `FixVignetteRadial` and `WarpRectilinear`; phones and other makers write `GainMap` and `WarpRectilinear` themselves). Applying both would correct twice. The rule, per kind of correction:
 
 | Kind | Opcode source | Own source (Sony tables) |
@@ -1154,6 +1156,7 @@ Real, openly licensed files showed three faults in the reader. Each is fixed by 
 - Supported compressions: uncompressed, lossless JPEG (n components, or any frame that holds the chunk's samples) and Deflate, chunky or planar, strips or tiles. Lossy JPEG (34892) and JPEG XL (52546) streams carry one or three components or colour channels; a mosaic with n above 1 in them is refused with "This DNG stores several samples per pixel in a way Yellowmoon can't read." (`DngRefusal::SeveralSamples`), not as damage. `BitsPerSample` with another count than n or 1, or with different values, is still damage.
 - `ym info` says so in the Image line: `DNG (2 by 4 mosaic, 3 colours, 2 samples per pixel: the first is used)`, or `DNG (RGGB, 2 samples per pixel: the first is used)`.
 - Opcode lists see one raw plane for such a mosaic.
+- **Fujifilm X and GFX (RF-10).** A file that takes the Fujifilm route with two samples per pixel, stored chunky, is read from **sample 1**: on the X10 and XF1 (EXR sensor, DR modes) sample 1 is, value for value, the frame the camera's RAF starts with, which is what Yellowmoon reads of the RAF; sample 0 is the other frame. Levels are those of sample 0 (the converter writes the two alike). FinePix files keep sample 0.
 
 *Limit.* The second photodiode holds the highlight headroom the Super CCD SR sensor was made for. Reading sample 0 only gives the main exposure; highlights clip where the main photodiode does. Adobe's own `-l` LinearRaw rendering of the same raw (the converter's `linear/` files) merges both and so has more highlight range; the comparison below is therefore made on blocks that the main photodiode does not clip.
 

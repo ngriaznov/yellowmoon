@@ -69,6 +69,7 @@ fn tables_with(n: usize, d: &dyn Fn(f64) -> f64) -> RafLensTables {
         distortion: Some(with(&radii, &[d])),
         chromatic_aberration: Some(chromatic),
         vignetting: Some(with(&radii, &[&|r| 100.0 - 45.0 * r * r])),
+        zoom: None,
     }
 }
 

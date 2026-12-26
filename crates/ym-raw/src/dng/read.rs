@@ -762,15 +762,18 @@ fn place_chunks<T: Copy>(
     w: usize,
     spp: usize,
     stored: usize,
+    first: usize,
 ) {
     for (chunk, pixels) in batch.iter().zip(decoded) {
-        // `stored` samples per pixel are in the chunk (1 for a planar one); `spp` of them are kept, the first ones.
+        // `stored` samples per pixel are in the chunk (1 for a planar one); `spp` of them are kept, from
+        // sample `first` on.
         let s = if chunk.plane.is_some() { 1 } else { stored };
         let copy_w = chunk.nominal_w.min(w - chunk.x0);
         for r in 0..chunk.rows {
             for c in 0..copy_w {
                 let dst = ((chunk.y0 + r) * w + chunk.x0 + c) * spp;
                 let from = (r * chunk.nominal_w + c) * s;
+                let from = from + if chunk.plane.is_some() { 0 } else { first };
                 match chunk.plane {
                     Some(plane) => data[dst + plane] = pixels[from],
                     None => data[dst..dst + spp].copy_from_slice(&pixels[from..from + spp]),
@@ -808,6 +811,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
     let mut data32: Vec<f32> = Vec::new();
     let wide = info.is_wide();
     let stored = usize::from(info.samples_per_pixel);
+    let first = info.mosaic_sample();
 
     // OpcodeList1 acts on the samples as stored, before the linearization table (DNG
     // specification chapter 6), so the table is deferred when the list has something to do.
@@ -831,7 +835,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
                     ChunkPixels::U16(_) => Err(damaged("a chunk of the wrong sample type")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            place_chunks(&mut data32, batch, &parts, w, spp, stored);
+            place_chunks(&mut data32, batch, &parts, w, spp, stored, first);
         } else {
             if data16.is_empty() {
                 data16 = reserve(total as usize)?;
@@ -843,7 +847,7 @@ pub fn decode_pixels(src: &dyn ByteSource, info: &DngInfo) -> Result<DngPixels, 
                     ChunkPixels::F32(_) => Err(damaged("a chunk of the wrong sample type")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            place_chunks(&mut data16, batch, &parts, w, spp, stored);
+            place_chunks(&mut data16, batch, &parts, w, spp, stored, first);
         }
     }
     let grid = opcodes::SampleGrid {

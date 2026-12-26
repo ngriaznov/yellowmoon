@@ -1,0 +1,182 @@
+{
+ "source": "https://raw.pixls.us/ (each entry has its url)",
+ "note": "CC0 Fujifilm RAFs for the RAF against converter DNG pairs (docs/39 section 3.1, RF-G5), a second list beside inputs-fuji.json: sixteen more bodies. Never committed; fetched into the runner.",
+ "inputs": [
+  {
+   "id": "xt10",
+   "maker": "Fujifilm",
+   "model": "X-T10",
+   "path": "X-T10_unc.RAF",
+   "size": 33801216,
+   "sha256": "4c09401975cc6f95b1284693aac39fef85498f70b55e35bf458a133c6e61885d",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T10/DSCF8146.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "x10",
+   "maker": "Fujifilm",
+   "model": "X10",
+   "path": "X10_unc.RAF",
+   "size": 19768592,
+   "sha256": "206448688c49b0a9da74dd94f12aba143c2d8842cb5bbf64d4ecdc501874451b",
+   "url": "https://raw.pixls.us/data/Fujifilm/FinePix%20X10/DSCF0514.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xt5",
+   "maker": "Fujifilm",
+   "model": "X-T5",
+   "path": "X-T5_lossless.RAF",
+   "size": 43113376,
+   "sha256": "b2a067e7fda16338f15c2532caa12b238b2415dc1c75a96a6d24d3445cfd0ae3",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T5/DSCF0021.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "x100f",
+   "maker": "Fujifilm",
+   "model": "X100F",
+   "path": "X100F_lossless.RAF",
+   "size": 26861536,
+   "sha256": "bca8ad027b0ee0038107c01792ccb5c6b776512b77b584c6f93c6f2ced5f15a3",
+   "url": "https://raw.pixls.us/data/Fujifilm/X100F/DSCF5760_x100f_lossless_compressed_raw_Temple.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xh1",
+   "maker": "Fujifilm",
+   "model": "X-H1",
+   "path": "X-H1_lossless.RAF",
+   "size": 28640656,
+   "sha256": "5210bf896d2757cecda88bab0a87ef0b534d4b36c31dc08d5db7cd8f5bbf9b4e",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-H1/fuji_xh1_compressed.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xs20",
+   "maker": "Fujifilm",
+   "model": "X-S20",
+   "path": "X-S20_lossy.RAF",
+   "size": 21450304,
+   "sha256": "4ee64930d06376b793afac901cd5e808cbc666fed3ecc27fb9ac846c05c1edd6",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-S20/DSCF2529.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "x100vi",
+   "maker": "Fujifilm",
+   "model": "X100VI",
+   "path": "X100VI_lossy.RAF",
+   "size": 29851616,
+   "sha256": "7f19c7c5914542b91829ac2e41c8d4c10e414b28b0f7a793001e1a979c8c6056",
+   "url": "https://raw.pixls.us/data/Fujifilm/X100VI/DSCF0076.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xe3",
+   "maker": "Fujifilm",
+   "model": "X-E3",
+   "path": "X-E3_lossless.RAF",
+   "size": 27799280,
+   "sha256": "03d6e79ae79107c51d0e1c1c9e488a0ab20268cd9fe43f47d8ea3ea310df35c6",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-E3/DSCF2176.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "gfx50sii",
+   "maker": "Fujifilm",
+   "model": "GFX50S II",
+   "path": "GFX50S_II_lossy.RAF",
+   "size": 34522544,
+   "sha256": "59699d3063a9900eb5f226da664473c6081ed2cfe4d4529b7cd45afa2f1cac62",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX50S%20II/Fuji_GFX50S_II_-_Compressed.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "gfx100ii",
+   "maker": "Fujifilm",
+   "model": "GFX100 II",
+   "path": "GFX100_II_lossy.RAF",
+   "size": 70874736,
+   "sha256": "fed86662d870e53b547db4f29af5e2d149acdcb500f8b4213854a0f85ef0b45b",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX100%20II/_DSF0265.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xpro2",
+   "maker": "Fujifilm",
+   "model": "X-Pro2",
+   "path": "X-Pro2_lossless.RAF",
+   "size": 26801696,
+   "sha256": "9502fddca2d32341999e52c9aa7f5f47b32a03468b26b8fe54880c72a496cf5a",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-Pro2/_DSF3051.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xs10",
+   "maker": "Fujifilm",
+   "model": "X-S10",
+   "path": "X-S10_lossy_14.RAF",
+   "size": 18675216,
+   "sha256": "9419d1408ebf850395e5dd563beb96309466546252caf541466034c9cb7e9724",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-S10/Fujifilm-X-S10-compressed.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xt100",
+   "maker": "Fujifilm",
+   "model": "X-T100",
+   "path": "X-T100_uncompressed_14.RAF",
+   "size": 43227440,
+   "sha256": "0af086b9569b59317da42b8e136013245486073b6b8d409fc997a71788538c4d",
+   "url": "https://raw.pixls.us/data/Fujifilm/X-T100/DSCF0627.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "xf1",
+   "maker": "Fujifilm",
+   "model": "XF1",
+   "path": "XF1_uncompressed_12.RAF",
+   "size": 19774416,
+   "sha256": "b17c389a59228881af8d50c22bdd8ce2295a54290d9a18447dd1e56d0743e913",
+   "url": "https://raw.pixls.us/data/Fujifilm/XF1/DSCF4005.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "gfx50r",
+   "maker": "Fujifilm",
+   "model": "GFX 50R",
+   "path": "GFX_50R_lossless_14.RAF",
+   "size": 52148704,
+   "sha256": "35109fc20a849026c43c47674902431ef5a2d54b09b616995263dc75df17912f",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX%2050R/2019-01-24-14-03-03_DSCF1317_c9ab436f1532b532976eec431f0e4db7e9f2b8e2.raf",
+   "license": "CC0 1.0",
+   "note": "second list"
+  },
+  {
+   "id": "gfx100",
+   "maker": "Fujifilm",
+   "model": "GFX 100",
+   "path": "GFX_100_lossless_14.RAF",
+   "size": 105414880,
+   "sha256": "0e7dad9819a748bb3d3be26bbf5770d4968e2d80b9cb41d97036bf7c27f7bfe7",
+   "url": "https://raw.pixls.us/data/Fujifilm/GFX%20100/_DSF3980.RAF",
+   "license": "CC0 1.0",
+   "note": "second list"
+  }
+ ]
+}

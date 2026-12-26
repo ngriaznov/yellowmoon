@@ -264,6 +264,7 @@ pub fn raw_fingerprint(raw: &RawImage) -> u64 {
             &tags.calibration_illuminant,
             &tags.camera_calibration,
             &tags.analog_balance,
+            &dng.raf_lens,
         );
         // Serializing plain numbers cannot fail.
         for v in serde_json::to_vec(&facts).unwrap_or_default() {

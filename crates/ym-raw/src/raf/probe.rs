@@ -28,6 +28,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::RafCompression;
+use super::block::CameraBlock;
 use super::lens::FujiLensCorrection;
 use crate::error::{CUT_SHORT, EMPTY, RafRefusal, RawError};
 use crate::exif::{self, ExifInfo};
@@ -135,6 +136,9 @@ pub struct RafLensTables {
     pub chromatic_aberration: Option<Vec<[i32; 2]>>,
     /// Tag 0xF010.
     pub vignetting: Option<Vec<[i32; 2]>>,
+    /// The framing the camera's block states for its own pictures, as a zoom `[n, d]` of the output
+    /// radius (`docs/39` section 4.3): the 4096 byte block only.
+    pub zoom: Option<[i32; 2]>,
 }
 
 /// Everything the probe learns about a RAF without decoding pixels.
@@ -378,6 +382,9 @@ pub(super) fn probe_full(source: &dyn ByteSource) -> Result<(RafInfo, ExifInfo),
         distortion: private.rationals(0xF00B),
         chromatic_aberration: private.rationals(0xF00F),
         vignetting: private.rationals(0xF010),
+        zoom: tags
+            .get(0xC000)
+            .and_then(|block| CameraBlock(block).stated_zoom()),
     };
 
     let (exif, dynamic_range) = read_exif(source, jpeg)?;
@@ -492,7 +499,7 @@ fn mosaic_of(tags: &Tags, model: &str, width: u32, height: u32) -> Result<RafMos
 }
 
 /// The crop of tags 0x0110 (top, left) and 0x0111 (height, width).
-fn crop_of(tags: &Tags, width: u32, height: u32) -> Result<Rect, RawError> {
+pub(crate) fn crop_of(tags: &Tags, width: u32, height: u32) -> Result<Rect, RawError> {
     let [top, left] = tags
         .pair(0x0110)
         .ok_or_else(|| RawError::corrupt("the crop origin is missing"))?;
@@ -543,7 +550,7 @@ impl Tags {
     }
 
     /// Two big-endian `u16` as `u32`.
-    fn pair(&self, tag: u16) -> Option<[u32; 2]> {
+    pub(crate) fn pair(&self, tag: u16) -> Option<[u32; 2]> {
         self.pair16(tag).map(|p| p.map(u32::from))
     }
 

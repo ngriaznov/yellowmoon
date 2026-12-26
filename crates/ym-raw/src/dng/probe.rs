@@ -221,8 +221,8 @@ pub struct DngInfo {
     pub width: u32,
     /// Height of the raw image in rows.
     pub height: u32,
-    /// `SamplesPerPixel` as the file states it. A mosaic with more than one is read from sample 0
-    /// only ([`DngInfo::used_samples`], `docs/38` section 36.1).
+    /// `SamplesPerPixel` as the file states it. A mosaic with more than one is read from one sample
+    /// only ([`DngInfo::mosaic_sample`], `docs/38` section 36.1).
     pub samples_per_pixel: u16,
     /// `BitsPerSample` (the same for every sample).
     pub bits_per_sample: u16,
@@ -285,6 +285,10 @@ pub struct DngInfo {
     /// ([`fuji`](super::fuji)); `None` for every other file.
     #[serde(default)]
     pub raf_exposure_offset_ev: Option<f64>,
+    /// The lens correction of the camera's block in the same record ([`fuji`](super::fuji)), which takes
+    /// the place of the file's lens opcodes; `None` for a file without one.
+    #[serde(default)]
+    pub raf_lens: Option<crate::raf::FujiLensCorrection>,
     /// The Sony blocks of the private data (`Adobe\0MakN` and `SR2 `): empty for a file that is
     /// not a Sony photo, and for our own export.
     #[serde(skip)]
@@ -314,7 +318,7 @@ impl DngInfo {
     }
 
     /// Samples per pixel of the pixels the reader returns: the file's `SamplesPerPixel`, except for a
-    /// mosaic with several, which is read from sample 0 only (`docs/38` section 36.1).
+    /// mosaic with several, of which one is read ([`DngInfo::mosaic_sample`]).
     pub fn used_samples(&self) -> u16 {
         if matches!(self.layout, RawLayout::Cfa(_)) {
             1
@@ -323,7 +327,16 @@ impl DngInfo {
         }
     }
 
-    /// True when the file has several samples per pixel and the reader keeps the first only.
+    /// The sample of each pixel that a mosaic is read from: the first, except in a Fujifilm X or GFX file
+    /// with two, where the second is the frame the camera's RAF starts with (`docs/38` section 36.1).
+    #[must_use]
+    pub fn mosaic_sample(&self) -> usize {
+        usize::from(
+            self.samples_per_pixel == 2 && !self.planar && super::fuji::takes_fuji_route(self),
+        )
+    }
+
+    /// True when the file has several samples per pixel and the reader keeps one only.
     pub fn drops_samples(&self) -> bool {
         self.used_samples() < self.samples_per_pixel
     }
@@ -1453,6 +1466,7 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcode_lists,
         opcodes,
         raf_exposure_offset_ev,
+        raf_lens: None,
         private_data,
         sony: sony_private,
         lens: LensPlan::default(),
@@ -1462,6 +1476,7 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
     if float {
         super::floats::resolve(container.source(), &mut info, white_integers.as_deref());
     }
+    super::fuji::apply_camera_block(&mut info);
     info.lens = LensPlan::of(&info, info.sony.sr2.as_ref().and_then(|s| s.lens.as_ref()));
     Ok(info)
 }

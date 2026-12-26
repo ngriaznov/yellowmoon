@@ -48,6 +48,20 @@ impl LensLine {
             return Some(Self::of_raf(meta));
         }
         let dng = meta.dng.as_ref()?;
+        // A Fujifilm DNG with the camera's tables is corrected as its RAF is.
+        if dng.raf_lens.is_some() {
+            let note = dng
+                .opcodes
+                .has_not_applied()
+                .then_some(OPCODE_NOT_APPLIED_NOTE);
+            // Where the block states no tables, the vignetting stays the file's opcode.
+            let opcode = ym_raw::dng::lens::LensPlan::of(dng, None).vignetting
+                == ym_raw::dng::lens::LensSource::Opcode;
+            return Some(LensLine {
+                note,
+                ..Self::of_tables(meta, opcode)
+            });
+        }
         // One rule, `ym_raw::dng::lens` (section 8.3): the source of each kind.
         let plan = ym_raw::dng::lens::LensPlan::of(dng, meta.lens_corrections.as_ref());
         use ym_raw::dng::lens::LensSource;
@@ -92,7 +106,11 @@ impl LensLine {
     /// The line of a RAF: the corrections its tables carry ([`crate::dng_route::file_lens_tables`]),
     /// or "none" for a file that has no table or whose tables were dropped.
     fn of_raf(meta: &RawMetadata) -> LensLine {
-        let carried: Vec<&str> = crate::dng_route::file_lens_tables(meta)
+        Self::of_tables(meta, false)
+    }
+
+    fn of_tables(meta: &RawMetadata, opcode_vignetting: bool) -> LensLine {
+        let mut carried: Vec<&str> = crate::dng_route::file_lens_tables(meta)
             .map(|t| {
                 [
                     ("vignetting", t.vignetting.is_some()),
@@ -104,6 +122,9 @@ impl LensLine {
                 .collect()
             })
             .unwrap_or_default();
+        if opcode_vignetting && !carried.contains(&"vignetting") {
+            carried.insert(0, "vignetting");
+        }
         let (label, value) = if carried.is_empty() {
             ("Lens data", "none".to_owned())
         } else {

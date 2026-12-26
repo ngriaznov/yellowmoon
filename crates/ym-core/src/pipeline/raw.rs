@@ -1426,10 +1426,13 @@ impl RawPlan {
         {
             Some(Ok(stages)) => {
                 file_zoom = stages.zoom;
-                (
-                    stages.vignette.filter(|_| params.vignetting),
-                    stages.geometry,
-                )
+                // The tables are the lens correction; a DNG's other value opcodes stay with them.
+                let table = stages.vignette.filter(|_| params.vignetting);
+                let vignette = match (table, vignette.filter(VignetteProfile::has_opcodes)) {
+                    (Some(table), Some(ops)) => Some(table.with_opcodes_of(&ops)),
+                    (table, ops) => table.or(ops),
+                };
+                (vignette, stages.geometry)
             }
             Some(Err(e)) => {
                 notes.push(format!("Lens tables ignored: {e}."));

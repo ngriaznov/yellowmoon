@@ -16,7 +16,8 @@
 //!   Without distortion the output is the raw, and the CA tables are taken as they are.
 //! * A Fujifilm table has no zoom of its own. With barrel distortion the corrected raw is larger
 //!   than the frame, so the output radius is scaled until the frame holds the whole of it:
-//!   `F'(r) = s F(s r)` and `K'(r) = K(s r)`, `s >= 1` ([`FujiStages::zoom`]).
+//!   `F'(r) = s F(s r)` and `K'(r) = K(s r)`, `s >= 1` ([`FujiStages::zoom`]). Where the camera
+//!   states its own `s` (the 4096 byte block, which can be below 1), that is taken instead.
 
 use ym_gpu::cpu::CpuError;
 use ym_gpu::cpu::lens::{LensGeometry, LensSwitches};
@@ -32,9 +33,11 @@ pub struct FujiStages {
     /// R5b and R9, not yet cropped: apply [`LensGeometry::with_auto_crop`] and then
     /// [`LensGeometry::with_ca_on_mosaic`], as for a Sony file.
     pub geometry: LensGeometry,
-    /// The scale `s` of the output radius in `geometry`: the largest at which no output pixel is
-    /// sampled outside the frame, at least 1. It is 1 without distortion and where the unscaled
-    /// frame already reaches outside (pincushion).
+    /// The scale `s` of the output radius in `geometry`: the camera's stated one where the file has
+    /// it ([`FujiLensCorrection::zoom`], lowered if it reaches outside the frame), else the largest
+    /// at which no output pixel is sampled outside the frame, at least 1. It is 1 without
+    /// distortion and, without a stated one, where the unscaled frame already reaches outside
+    /// (pincushion).
     pub zoom: f64,
 }
 
@@ -42,6 +45,8 @@ pub struct FujiStages {
 const ZOOM_BISECTIONS: u32 = 40;
 /// No table within the reader's limits needs more.
 const MAX_ZOOM: f64 = 2.0;
+/// Where the search below a stated zoom ends.
+const MIN_ZOOM: f64 = 0.5;
 
 /// `table` over the output radius of a picture scaled by `zoom`: the knots move to `radius / zoom`
 /// and the values are multiplied by `gain` (`zoom` for the distortion, 1 for a CA ratio). Linear
@@ -66,9 +71,30 @@ pub fn fuji_lens_stages(
     switches: LensSwitches,
 ) -> Result<FujiStages, CpuError> {
     let unscaled = fuji_lens_stages_at(lens, frame_w, frame_h, switches, 1.0)?;
+    if unscaled.geometry.distortion_table().is_none() {
+        return Ok(unscaled);
+    }
+    // The camera's own framing, or where that reaches past the raw the largest zoom that does not.
+    if let Some(stated) = lens.zoom {
+        let at = |zoom| fuji_lens_stages_at(lens, frame_w, frame_h, switches, zoom);
+        let stages = at(stated)?;
+        if stages.geometry.frame_is_valid() {
+            return Ok(stages);
+        }
+        let (mut inside, mut beyond) = (MIN_ZOOM.min(stated), stated);
+        for _ in 0..ZOOM_BISECTIONS {
+            let middle = 0.5 * (inside + beyond);
+            if at(middle)?.geometry.frame_is_valid() {
+                inside = middle;
+            } else {
+                beyond = middle;
+            }
+        }
+        return at(inside);
+    }
     // The source radius grows with the zoom (the reader refuses a table that folds), so the
     // largest zoom that stays inside the frame is found by bisection.
-    if unscaled.geometry.distortion_table().is_none() || !unscaled.geometry.frame_is_valid() {
+    if !unscaled.geometry.frame_is_valid() {
         return Ok(unscaled);
     }
     let (mut zoom, mut beyond) = (1.0, MAX_ZOOM);
@@ -118,6 +144,7 @@ pub fn fuji_lens_stages_at(
 ) -> Result<FujiStages, CpuError> {
     let vignette = fuji_vignette(lens, switches)?;
     let lens = FujiLensCorrection {
+        zoom: None,
         distortion: lens
             .distortion
             .clone()

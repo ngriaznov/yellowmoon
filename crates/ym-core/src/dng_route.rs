@@ -230,10 +230,14 @@ pub fn camera_gain_ev(meta: &RawMetadata) -> f64 {
     FUJI_ENGINE_GAIN_EV - fuji_exposure_offset_ev(meta).unwrap_or(UNSTATED_OFFSET_EV)
 }
 
-/// The lens tables of a file that brings them outside the Sony tags and the DNG opcodes (a RAF's).
+/// The lens tables of a file that brings them outside the Sony tags and the DNG opcodes: a RAF's, or
+/// those of the camera's block in a Fujifilm DNG (`docs/39` section 3.2).
 #[must_use]
 pub fn file_lens_tables(meta: &RawMetadata) -> Option<FujiLensCorrection> {
-    meta.raf.as_deref()?.lens_correction()
+    match meta.raf.as_deref() {
+        Some(raf) => raf.lens_correction(),
+        None => meta.dng.as_deref()?.raf_lens.clone(),
+    }
 }
 
 /// What a demosaic of a mosaic that is not Bayer reads of the camera's colour (`docs/38` section 6.4).
