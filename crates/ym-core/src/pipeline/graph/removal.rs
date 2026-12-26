@@ -872,6 +872,8 @@ struct Reader<'a> {
     src: PhotoSource,
     cancel: &'a CancelToken,
     reads: &'a AtomicU64,
+    /// The pixels the reads made with the raw chain ([`Renderer::removal_window_pixels`]).
+    pixels: &'a AtomicU64,
     /// How many raw groups the reads of passes made (the slot's counter, `Renderer::removal_group_reads`).
     groups: &'a AtomicU64,
     pass: PassGroup,
@@ -889,6 +891,7 @@ impl<'a> Reader<'a> {
             src,
             cancel,
             reads: &slot.window_reads,
+            pixels: &slot.window_px,
             groups: &slot.group_reads,
             pass: PassGroup::default(),
         }
@@ -911,6 +914,8 @@ impl Drop for Reader<'_> {
 impl Reader<'_> {
     fn read(&self, area: Area) -> Result<(Picture, Vec<f64>), FieldError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        self.pixels
+            .fetch_add((area.w * area.h) as u64, Ordering::Relaxed);
         self.r
             .removal_window_in(&self.src, area, self.cancel, Some(&self.pass))
             .map_err(|e| match e {
@@ -1027,6 +1032,8 @@ pub(crate) struct RemovalSlot {
     state: Mutex<SlotState>,
     /// How many windows of the picture were read for the photo (by the worker and by exports).
     window_reads: AtomicU64,
+    /// How many pixels of the picture those windows read from the raw chain.
+    window_px: AtomicU64,
     /// How many analyses exports made (they keep none).
     export_analyses: AtomicU64,
     /// How many raw groups the passes' window reads made (a pass shares one: OR-07c).
@@ -1648,6 +1655,14 @@ impl Renderer {
     pub fn removal_window_reads(&self, id: PhotoId) -> u64 {
         self.existing_graph(id)
             .map_or(0, |g| g.removal.window_reads.load(Ordering::Relaxed))
+    }
+
+    /// How many pixels of the Input's picture the passes' windows made with the raw chain (by the worker and by exports). Pixels
+    /// a pass or the photo already had are not made again and not counted.
+    #[must_use]
+    pub fn removal_window_pixels(&self, id: PhotoId) -> u64 {
+        self.existing_graph(id)
+            .map_or(0, |g| g.removal.window_px.load(Ordering::Relaxed))
     }
 
     /// How many background workers were started for the photo since its graph was made.
