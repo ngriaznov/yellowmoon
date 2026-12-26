@@ -263,7 +263,8 @@ const ROWS: &[Row] = &[
             false,
             7,
             (4952, 3288),
-            Some([1.0, 1.0]),
+            // Not scaled: the RAF's record and its crop (`docs/39` section 3.2).
+            None,
             (0.15, 0.41),
         ),
     ),
@@ -279,7 +280,8 @@ const ROWS: &[Row] = &[
             false,
             7,
             (4032, 3012),
-            Some([1.0, 1.0]),
+            // Not scaled: the RAF's record and its crop (`docs/39` section 3.2).
+            None,
             // 0.1986 on the profile route, with its exposure offset (0.136 by its matrices, as the linear file).
             (0.119, 0.317),
         ),
