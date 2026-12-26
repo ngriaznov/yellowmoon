@@ -1080,8 +1080,12 @@ mod tests {
         band(&s, 40, &ran);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(s.foreground_load(), 0, "a fill is not foreground load");
-        let export = s.submit(Priority::Export, None, |_| ());
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let export = s.submit(Priority::Export, None, move |_| {
+            held.recv().expect("released");
+        });
         assert!(s.exports_active());
+        release.send(()).expect("the export is waiting");
         export.wait().expect("the export ran");
         assert!(!s.exports_active());
         assert!(
