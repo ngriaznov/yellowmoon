@@ -363,7 +363,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 
 **Default: 11 of 28 before, 27 after. Lens off: 24 before, 28 after.** RF-G5 still **fails**, on one body.
 
-- **XF1** (default 0.51; lens off 0.10). Its block has no table, so distortion and CA are the converter's warp restated. What is left is the converter's own polynomial: it gives -9.09 % where the camera's table says -9.76 % at 0.8 of the radius, and -14.25 % against -16.39 % at the corner. On the X10 the two agree within 0.014 %. The file holds nothing closer.
+- **XF1** (default 0.51; lens off 0.10). Its block has no table, so distortion and CA are the converter's warp restated. What is left is the converter's own polynomial: it gives -9.09 % where the camera's table says -9.76 % at 0.8 of the radius, and -14.25 % against -16.39 % at the corner. On the X10 the two agree within 0.014 %. The file holds nothing closer. The owner decided on 2026-12-26 that this miss does not hold the release; the limit is unchanged.
 
 The X-T100, the other miss of the first build of RF-10 (3.60), passes at 0.29 with its framing and distortion from the 4096 byte block (section 3.2); the X-T200 went from 0.46 to 0.06. The X10 went from 0.49 to 0.34 and the XF1's lens-off figure from 0.65 to 0.46 with the white read as the RAF's, and to 0.03 and 0.10 with the output size of section 3.2.
 
