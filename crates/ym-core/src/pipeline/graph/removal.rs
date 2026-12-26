@@ -38,7 +38,7 @@ use rayon::prelude::*;
 use ym_color::display::OutputTarget;
 use ym_color::mask_raster::{Area, Stroke};
 use ym_color::removal::{Base, CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window};
-use ym_gpu::cpu::Rect;
+use ym_gpu::cpu::{Rect, RgbImage};
 use ym_gpu::queue::CancelToken;
 use ym_removal::REMOVAL_RULES_VERSION;
 use ym_removal::analysis::{
@@ -53,8 +53,10 @@ use ym_removal::holes::{
 use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
 use super::object::{FeatureKind, PREPARE_DEBOUNCE};
+use super::removal_raw::RawStore;
 use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
+use crate::scheduler::MemoryLedger;
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_removal_nodes};
 use crate::pipeline::removal::{CantBeMade, RemovalAnalyser, RemovalPhase};
@@ -784,26 +786,27 @@ impl Renderer {
         cancel: &CancelToken,
     ) -> Result<Vec<(Picture, Vec<f64>)>, RenderError> {
         let graph = self.graph(src.id);
-        let reader = Reader::new(self, src.clone(), cancel, &graph.removal);
+        let reader = Reader::once(self, src.clone(), cancel, &graph)?;
         areas
             .iter()
             .map(|a| {
                 reader.reads.fetch_add(1, Ordering::Relaxed);
-                self.removal_window_in(&reader.src, *a, cancel, Some(&reader.pass))
+                self.removal_window_in(&reader.src, *a, cancel, Some(&reader))
             })
             .collect()
     }
 
-    /// [`Renderer::removal_window`] as a window of a pass: with a [`PassGroup`] the raw group is made by the first read and taken by the
-    /// others, and the reference renderer keeps the photo until the pass lets go (`Reader`'s drop); without one the group is made for
-    /// this read and everything is let go at its end, as before.
+    /// [`Renderer::removal_window`] as a window of a pass: with a [`Reader`] the raw group is made by the first read and taken by the
+    /// others, pixels an earlier window holds are not made again, and the reference renderer keeps the photo until the pass lets go
+    /// (`Reader`'s drop); without one the group is made for this read and everything is let go at its end, as before.
     fn removal_window_in(
         &self,
         src: &PhotoSource,
         area: Area,
         cancel: &CancelToken,
-        pass: Option<&PassGroup>,
+        reader: Option<&Reader<'_>>,
     ) -> Result<(Picture, Vec<f64>), RenderError> {
+        let pass = reader.map(|r| &r.pass);
         if area.is_empty() || area.x < 0 || area.y < 0 {
             return Err(RenderError::Image(
                 "The region is outside the photo.".to_owned(),
@@ -817,7 +820,10 @@ impl Renderer {
             job.adopt_pass(pass);
         }
         let rect = Rect::new(area.x as usize, area.y as usize, area.w, area.h);
-        let image = job.lens_region(rect, false);
+        let image = match reader {
+            Some(reader) => reader.raw_region(&mut job, rect),
+            None => job.lens_region(rect, false),
+        };
         let grade = job.grade(OutputTarget::Viewport, false);
         let (image, grade) = match (image, grade) {
             (Ok(i), Ok(g)) => (i, g),
@@ -841,8 +847,9 @@ impl Renderer {
                 for x in 0..area.w {
                     let p = image.pixel(x, y);
                     let rgb = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-                    codes.push(chain.trace(rgb).c8_logc4.0);
-                    luma.push(chain.guide_pixel(rgb));
+                    let (code, y) = chain.input_pixel(rgb);
+                    codes.push(code.0);
+                    luma.push(y);
                 }
                 (codes, luma)
             })
@@ -877,15 +884,23 @@ struct Reader<'a> {
     /// How many raw groups the reads of passes made (the slot's counter, `Renderer::removal_group_reads`).
     groups: &'a AtomicU64,
     pass: PassGroup,
+    /// The raw group's pixels made so far: the photo's ([`Reader::new`]) or this reader's alone ([`Reader::once`]).
+    raw: Arc<RawStore>,
+    /// What those pixels are made from (`Renderer::object_key` of `src`).
+    key: String,
+    ledger: Arc<MemoryLedger>,
 }
 
 impl<'a> Reader<'a> {
+    /// The reader of the worker: `key` names the picture of `src`, and what it makes stays in the photo's store for the next pass.
     fn new(
         r: &'a Renderer,
         src: PhotoSource,
         cancel: &'a CancelToken,
-        slot: &'a RemovalSlot,
+        graph: &'a PhotoGraph,
+        key: String,
     ) -> Self {
+        let slot = &graph.removal;
         Self {
             r,
             src,
@@ -894,7 +909,49 @@ impl<'a> Reader<'a> {
             pixels: &slot.window_px,
             groups: &slot.group_reads,
             pass: PassGroup::default(),
+            raw: Arc::clone(&slot.raw),
+            key,
+            ledger: Arc::clone(&graph.ledger),
         }
+    }
+
+    /// A reader that keeps nothing past its own life (an export's): it reuses only what it made itself.
+    fn once(
+        r: &'a Renderer,
+        src: PhotoSource,
+        cancel: &'a CancelToken,
+        graph: &'a PhotoGraph,
+    ) -> Result<Self, RenderError> {
+        let key = r.object_key(&src)?;
+        let mut reader = Self::new(r, src, cancel, graph, key);
+        reader.raw = Arc::default();
+        Ok(reader)
+    }
+
+    /// The raw group over `rect`: what the store holds is taken from it and only the rest is made. A frame whose group is made whole
+    /// (another repeat, a linear file) is cached by the reference renderer and a lens's output is not a part of the chain's, so
+    /// neither is kept here.
+    fn raw_region(&self, job: &mut Job<'_>, rect: Rect) -> Result<RgbImage, RenderError> {
+        let plan = job.plan()?;
+        if plan.reduced
+            || job.lens_ctx()?.is_some()
+            || rect.x1() > plan.out_w
+            || rect.y1() > plan.out_h
+        {
+            self.pixels
+                .fetch_add((rect.w * rect.h) as u64, Ordering::Relaxed);
+            return job.lens_region(rect, false);
+        }
+        let reads = self.raw.plan(&self.key, rect);
+        let mut made = Vec::with_capacity(reads.missing.len());
+        for &m in &reads.missing {
+            self.pixels
+                .fetch_add((m.w * m.h) as u64, Ordering::Relaxed);
+            let image = Arc::new(job.region(m, false)?);
+            self.raw.keep(&self.key, m, Arc::clone(&image), &self.ledger);
+            made.push((m, image));
+        }
+        Ok(reads.assemble(rect, &made))
     }
 }
 
@@ -914,10 +971,8 @@ impl Drop for Reader<'_> {
 impl Reader<'_> {
     fn read(&self, area: Area) -> Result<(Picture, Vec<f64>), FieldError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        self.pixels
-            .fetch_add((area.w * area.h) as u64, Ordering::Relaxed);
         self.r
-            .removal_window_in(&self.src, area, self.cancel, Some(&self.pass))
+            .removal_window_in(&self.src, area, self.cancel, Some(self))
             .map_err(|e| match e {
                 RenderError::Cancelled => FieldError::Cancelled,
                 other => FieldError::Failed(other.to_string()),
@@ -1032,8 +1087,10 @@ pub(crate) struct RemovalSlot {
     state: Mutex<SlotState>,
     /// How many windows of the picture were read for the photo (by the worker and by exports).
     window_reads: AtomicU64,
-    /// How many pixels of the picture those windows read from the raw chain.
+    /// How many pixels of the raw group the passes' windows made.
     window_px: AtomicU64,
+    /// The raw group's pixels the worker's windows have made, for the next windows (`removal_raw`).
+    raw: Arc<RawStore>,
     /// How many analyses exports made (they keep none).
     export_analyses: AtomicU64,
     /// How many raw groups the passes' window reads made (a pass shares one: OR-07c).
@@ -1097,11 +1154,17 @@ impl RemovalSlot {
             .values()
             .map(|h| h.mask.window.w * h.mask.window.h)
             .sum();
-        analyses + holes
+        analyses + holes + self.raw.bytes()
+    }
+
+    /// Lets go of the raw group's pixels kept for the windows (the photo's full-resolution intermediates go).
+    pub(crate) fn drop_pixels(&self) {
+        self.raw.clear();
     }
 
     /// The person left the photo: nothing is wanted for it, and a run that was started in the background stops.
     pub(crate) fn abandon(&self) {
+        self.drop_pixels();
         let mut st = lock(&self.state);
         st.wanted = None;
         if let Some(run) = &st.running {
@@ -1469,7 +1532,11 @@ impl Renderer {
         let analyser = self.removal_analyser();
         let stripped = surface_source(src);
         let slot = &graph.removal;
-        let reader = Reader::new(self, stripped, cancel, slot);
+        // An export keeps nothing: its windows share pixels among themselves only.
+        let mut reader = Reader::new(self, stripped, cancel, graph, set.picture_key.clone());
+        if !keep {
+            reader.raw = Arc::default();
+        }
         // The faces' skin at the analysis resolution, when the set was made knowing the faces and one of them is in the photo.
         let skin_data = set
             .faces
@@ -1809,7 +1876,13 @@ impl Renderer {
         stop: &CancelToken,
     ) -> Result<(), RenderError> {
         let slot = &graph.removal;
-        let reader = Reader::new(self, surface_source(&wanted.src), stop, slot);
+        let reader = Reader::new(
+            self,
+            surface_source(&wanted.src),
+            stop,
+            graph,
+            wanted.set.picture_key.clone(),
+        );
         let mut built = false;
         for w in wanted.set.all() {
             if !matches!(w.removal.select, RemovalSelect::Object(_)) {
@@ -2133,7 +2206,7 @@ impl Renderer {
         }
         let stripped = surface_source(src);
         let cancel = CancelToken::new();
-        let reader = Reader::new(self, stripped, &cancel, &graph.removal);
+        let reader = Reader::new(self, stripped, &cancel, &graph, set.picture_key.clone());
         let mut views = Vec::new();
         for w in set.all() {
             let at = (w.node, w.removal.id);

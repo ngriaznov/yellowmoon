@@ -1199,6 +1199,18 @@ impl ColorChain {
         unit(PreparedMasks::luma_of(LogC4([0.0; 3]), Some(c7)))
     }
 
+    /// The C8 LogC4 code and [`ColorChain::guide_pixel`] of one camera pixel, without the stages behind C8: the bits of
+    /// `trace(rgb).c8_logc4` and `guide_pixel(rgb)`, from one pass over C1 to C7. What an analysis that reads the
+    /// Input's picture takes of each pixel.
+    #[must_use]
+    pub fn input_pixel(&self, camera_rgb: Vec3) -> (LogC4, f64) {
+        let c7 = self.tone.apply_rgb(self.c1_to_c6(camera_rgb));
+        (
+            LinearAwg4(c7).to_logc4(),
+            unit(PreparedMasks::luma_of(LogC4([0.0; 3]), Some(c7))),
+        )
+    }
+
     /// Every stage's value for one camera pixel whose place in the photo frame is not known: the mask
     /// shapes select nothing there ([`ColorChain::trace_at`]).
     #[must_use]

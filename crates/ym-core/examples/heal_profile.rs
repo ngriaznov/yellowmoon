@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use ym_color::mask_raster::Area;
 use ym_core::pipeline::{PhotoSource, Renderer};
 use ym_core::session::{OpenOptions, Session, SessionEnv};
 use ym_core::settings::DevelopSettings;
@@ -26,7 +27,7 @@ fn with(src: &PhotoSource, selections: &[Value]) -> PhotoSource {
     let removals: Vec<_> = selections
         .iter()
         .enumerate()
-        .map(|(i, s)| json!({ "id": i + 1, "select": s }))
+        .map(|(i, s)| json!({ "id": i + 1, "method": "heal", "select": s }))
         .collect();
     let doc = json!({ "nodes": { "items": [ { "id": 1 },
         { "id": 2, "kind": "removal", "pos": [2.0, 0.0], "removals": removals } ],
@@ -99,6 +100,28 @@ fn step(r: &Renderer, src: &PhotoSource, label: &str, selections: &[Value]) {
     );
 }
 
+/// A digest of the bits of a few windows of the analysis picture (`--only=windows`): equal digests between two builds are the
+/// same pixels.
+fn windows(src: &PhotoSource) {
+    let r = Renderer::neutral_only().expect("render thread");
+    let cancel = CancelToken::new();
+    let (w, h) = r.final_size(src, &cancel).expect("size");
+    for (x, y) in [(w / 2 - 300, h / 2 - 300), (37, 11), (w - 700, h - 650)] {
+        let area = Area {
+            x: x as i64,
+            y: y as i64,
+            w: 640,
+            h: 600,
+        };
+        let (picture, guide) = r.removal_window(src, area, &cancel).expect("window");
+        let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+        for v in picture.data().iter().flatten().chain(&guide) {
+            fnv(&mut digest, &format!("{:016x}", v.to_bits()));
+        }
+        println!("window {x},{y} digest {digest:016x}");
+    }
+}
+
 fn spot(x: f64, y: f64, radius: f64) -> Value {
     json!({ "kind": "spot", "center": [x, y], "radius": radius })
 }
@@ -116,6 +139,10 @@ fn main() {
     for path in files {
         let (_session, src) = develop(Path::new(&path));
         println!("== {path}  threads {}", rayon::current_num_threads());
+        if wants("windows") && only.is_some() {
+            windows(&src);
+            continue;
+        }
         let fresh = || {
             let r = Renderer::neutral_only().expect("render thread");
             r.navigate(src.id);

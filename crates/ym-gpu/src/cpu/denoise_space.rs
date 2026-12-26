@@ -14,6 +14,8 @@
 //! an sRGB picture; the power 1/2.4 is close to the square root that evens out shot noise, so one threshold suits
 //! the shadows and the lights alike. `decode` is the exact inverse.
 
+use rayon::prelude::*;
+
 use super::RgbImage;
 use ym_color::exposure::CAMERA_GAIN_EV;
 
@@ -89,11 +91,12 @@ pub fn decode_image(img: &RgbImage, gain_ev: f64) -> RgbImage {
     map(img, |y| decode(y, gain_ev))
 }
 
-fn map(img: &RgbImage, f: impl Fn(f64) -> f64) -> RgbImage {
+fn map(img: &RgbImage, f: impl Fn(f64) -> f64 + Sync) -> RgbImage {
     let mut out = img.clone();
-    for v in &mut out.data {
-        *v = f(f64::from(*v)) as f32;
-    }
+    out.data
+        .par_iter_mut()
+        .with_min_len(4096)
+        .for_each(|v| *v = f(f64::from(*v)) as f32);
     out
 }
 

@@ -24,6 +24,8 @@
 //! [`T0`] and [`T1`] were measured with the harness of `examples/denoise_gate.rs` (`docs/algorithms/05`,
 //! *Measurement*): wider gates remove more of the false colour and cost more of the PSNR.
 
+use rayon::prelude::*;
+
 use super::denoise_space::{WORKING_GAIN_EV, encode};
 use super::detail::{self, NoiseReduction, guided_halo_px};
 use super::ycbcr::{KB, KG, KR};
@@ -60,7 +62,10 @@ pub fn weights(img: &RgbImage) -> Vec<f64> {
     if n == 0 {
         return Vec::new();
     }
+    // Every map below is made value by value from the map before it, so the rows run in parallel and give the same bits.
     let y: Vec<f64> = (0..n)
+        .into_par_iter()
+        .with_min_len(w)
         .map(|i| {
             let e = |c: usize| encode(f64::from(img.data[c * n + i]), WORKING_GAIN_EV);
             KR * e(0) + KG * e(1) + KB * e(2)
@@ -72,20 +77,27 @@ pub fn weights(img: &RgbImage) -> Vec<f64> {
         y[yi * w + xi]
     };
     let mut s = vec![0.0; n];
-    for row in 0..h as isize {
-        for x in 0..w as isize {
+    s.par_chunks_mut(w).enumerate().for_each(|(row, out)| {
+        let row = row as isize;
+        for (x, o) in out.iter_mut().enumerate() {
+            let x = x as isize;
             let c = at(x, row);
             let sx = (-(c - at(x - 1, row)) * (at(x + 1, row) - c)).max(0.0);
             let sy = (-(c - at(x, row - 1)) * (at(x, row + 1) - c)).max(0.0);
-            s[row as usize * w + x as usize] = sx + sy;
+            *o = sx + sy;
         }
-    }
+    });
     let area = ((2 * BOX_RADIUS_PX + 1) * (2 * BOX_RADIUS_PX + 1)) as f64;
     let boxed = separable(&s, w, h, BOX_RADIUS_PX, 0.0, |acc, v| acc + v);
-    let energy: Vec<f64> = boxed.iter().map(|&v| (v / area).sqrt()).collect();
+    let energy: Vec<f64> = boxed
+        .par_iter()
+        .with_min_len(w)
+        .map(|&v| (v / area).sqrt())
+        .collect();
     let dilated = separable(&energy, w, h, DILATE_RADIUS_PX, 0.0, f64::max);
     dilated
-        .iter()
+        .par_iter()
+        .with_min_len(w)
         .map(|&m| {
             let t = ((m - T0) / (T1 - T0)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
@@ -101,29 +113,35 @@ fn separable(
     h: usize,
     r: usize,
     init: f64,
-    fold: impl Fn(f64, f64) -> f64,
+    fold: impl Fn(f64, f64) -> f64 + Sync,
 ) -> Vec<f64> {
     let r = r as isize;
     let mut rows = vec![0.0; w * h];
-    for y in 0..h {
-        for x in 0..w as isize {
+    rows.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        for (x, o) in out.iter_mut().enumerate() {
             let mut acc = init;
             for d in -r..=r {
-                acc = fold(acc, src[y * w + (x + d).clamp(0, w as isize - 1) as usize]);
+                acc = fold(
+                    acc,
+                    src[y * w + (x as isize + d).clamp(0, w as isize - 1) as usize],
+                );
             }
-            rows[y * w + x as usize] = acc;
+            *o = acc;
         }
-    }
+    });
     let mut out = vec![0.0; w * h];
-    for y in 0..h as isize {
-        for x in 0..w {
+    out.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        for (x, o) in out.iter_mut().enumerate() {
             let mut acc = init;
             for d in -r..=r {
-                acc = fold(acc, rows[(y + d).clamp(0, h as isize - 1) as usize * w + x]);
+                acc = fold(
+                    acc,
+                    rows[(y as isize + d).clamp(0, h as isize - 1) as usize * w + x],
+                );
             }
-            out[y as usize * w + x] = acc;
+            *o = acc;
         }
-    }
+    });
     out
 }
 
@@ -138,15 +156,20 @@ pub fn suppress(img: &RgbImage, sigma_est: &NoiseSigma, color: f32) -> RgbImage 
     let wts = weights(img);
     let n = img.plane_len();
     let mut out = img.clone();
-    for (i, &wt) in wts.iter().enumerate() {
-        if wt == 0.0 {
-            continue;
-        }
-        for c in 0..3 {
-            let k = c * n + i;
-            let x = f64::from(img.data[k]);
-            out.data[k] = (x + wt * (f64::from(guided.data[k]) - x)) as f32;
-        }
+    for c in 0..3 {
+        let plane = c * n..(c + 1) * n;
+        out.data[plane.clone()]
+            .par_iter_mut()
+            .zip(&img.data[plane.clone()])
+            .zip(&guided.data[plane])
+            .zip(&wts)
+            .with_min_len(img.width.max(1))
+            .for_each(|(((o, &x), &g), &wt)| {
+                if wt != 0.0 {
+                    let x = f64::from(x);
+                    *o = (x + wt * (f64::from(g) - x)) as f32;
+                }
+            });
     }
     out
 }

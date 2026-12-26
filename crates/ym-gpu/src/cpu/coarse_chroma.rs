@@ -34,6 +34,8 @@
 //! [`K_COARSE`], [`CELL_PX`] and [`WINDOW_RADIUS`] were measured with `examples/denoise_gate.rs` and real
 //! photos (`docs/algorithms/05`, *Measurement*).
 
+use rayon::prelude::*;
+
 use super::RgbImage;
 use super::bm_dct::LevelNoise;
 use super::denoise_space::{WORKING_GAIN_EV, decode, encode};
@@ -100,38 +102,46 @@ impl CoarseChroma {
         let gain = WORKING_GAIN_EV;
         // The encoded channels and Y/Cb/Cr per pixel.
         let mut enc = [vec![0.0f64; n], vec![0.0f64; n], vec![0.0f64; n]];
-        for (c, plane) in enc.iter_mut().enumerate() {
-            for (i, v) in plane.iter_mut().enumerate() {
-                *v = encode(f64::from(img.data[c * n + i]), gain);
-            }
+        for (plane, src) in enc.iter_mut().zip(img.data.chunks_exact(n)) {
+            plane
+                .par_iter_mut()
+                .zip(src)
+                .with_min_len(PAR_MIN_PX)
+                .for_each(|(v, &x)| *v = encode(f64::from(x), gain));
         }
         let grid = Grid::new(img);
         let cells = grid.cell_means(&enc);
         let inv = self.weights(&cells);
         let delta = self.corrections(&grid, &cells, &inv);
         let mut out = img.clone();
-        for y in 0..h {
-            for x in 0..w {
-                let (db, dr) = grid.interpolate(&delta, x, y);
-                if db == 0.0 && dr == 0.0 {
-                    continue;
+        let (red, rest) = out.data.split_at_mut(n);
+        let (green, blue) = rest.split_at_mut(n);
+        red.par_chunks_mut(w)
+            .zip(green.par_chunks_mut(w))
+            .zip(blue.par_chunks_mut(w))
+            .enumerate()
+            .for_each(|(y, ((red, green), blue))| {
+                for x in 0..w {
+                    let (db, dr) = grid.interpolate(&delta, x, y);
+                    if db == 0.0 && dr == 0.0 {
+                        continue;
+                    }
+                    let i = y * w + x;
+                    let de_r = CR_DIV * dr;
+                    let de_b = CB_DIV * db;
+                    let de_g = -(KR * de_r + KB * de_b) / KG;
+                    red[x] = decode(enc[0][i] + de_r, gain) as f32;
+                    green[x] = decode(enc[1][i] + de_g, gain) as f32;
+                    blue[x] = decode(enc[2][i] + de_b, gain) as f32;
                 }
-                let i = y * w + x;
-                let de_r = CR_DIV * dr;
-                let de_b = CB_DIV * db;
-                let de_g = -(KR * de_r + KB * de_b) / KG;
-                for (c, de) in [de_r, de_g, de_b].into_iter().enumerate() {
-                    out.data[c * n + i] = decode(enc[c][i] + de, gain) as f32;
-                }
-            }
-        }
+            });
         out
     }
 
     /// `1 / (2 h²)` of every cell, `None` where `h` is not above 0 or the weight would not be finite.
     fn weights(&self, cells: &[[f64; 3]]) -> Vec<Option<f64>> {
         cells
-            .iter()
+            .par_iter()
             .map(|&c| {
                 let h = self.strength * self.noise.chroma_sigma(c);
                 let inv = 1.0 / (2.0 * h * h);
@@ -145,34 +155,41 @@ impl CoarseChroma {
         let r = self.radius as isize;
         let (cw, ch) = (grid.cols as isize, grid.rows as isize);
         let mut out = vec![[0.0; 2]; cells.len()];
-        for cy in 0..ch {
-            for cx in 0..cw {
-                let k = (cy * cw + cx) as usize;
-                let (own, Some(own_inv)) = (cells[k], inv[k]) else {
-                    continue;
-                };
-                let (mut sw, mut sb, mut sr) = (0.0, 0.0, 0.0);
-                for wy in (cy - r).max(0)..=(cy + r).min(ch - 1) {
-                    for wx in (cx - r).max(0)..=(cx + r).min(cw - 1) {
-                        let j = (wy * cw + wx) as usize;
-                        // Two cells are averaged only within the noise of both: the narrower weight.
-                        let Some(j_inv) = inv[j] else { continue };
-                        let v = cells[j];
-                        let (db, dr) = (v[1] - own[1], v[2] - own[2]);
-                        let wt = (-(db * db + dr * dr) * own_inv.max(j_inv)).exp();
-                        sw += wt;
-                        sb += wt * db;
-                        sr += wt * dr;
+        // One row of cells at a time: every cell is made from the means alone, so the rows are independent.
+        out.par_chunks_mut(cw.max(1) as usize)
+            .enumerate()
+            .for_each(|(cy, row)| {
+                let cy = cy as isize;
+                for cx in 0..cw {
+                    let k = (cy * cw + cx) as usize;
+                    let (own, Some(own_inv)) = (cells[k], inv[k]) else {
+                        continue;
+                    };
+                    let (mut sw, mut sb, mut sr) = (0.0, 0.0, 0.0);
+                    for wy in (cy - r).max(0)..=(cy + r).min(ch - 1) {
+                        for wx in (cx - r).max(0)..=(cx + r).min(cw - 1) {
+                            let j = (wy * cw + wx) as usize;
+                            // Two cells are averaged only within the noise of both: the narrower weight.
+                            let Some(j_inv) = inv[j] else { continue };
+                            let v = cells[j];
+                            let (db, dr) = (v[1] - own[1], v[2] - own[2]);
+                            let wt = (-(db * db + dr * dr) * own_inv.max(j_inv)).exp();
+                            sw += wt;
+                            sb += wt * db;
+                            sr += wt * dr;
+                        }
                     }
+                    // The weighted mean of the differences: exactly 0 where the window's colour is the cell's.
+                    // The cell itself weighs 1, so `sw >= 1`.
+                    row[cx as usize] = [sb / sw, sr / sw];
                 }
-                // The weighted mean of the differences: exactly 0 where the window's colour is the cell's.
-                // The cell itself weighs 1, so `sw >= 1`.
-                out[k] = [sb / sw, sr / sw];
-            }
-        }
+            });
         out
     }
 }
+
+/// The fewest pixels a thread takes of a pointwise pass.
+const PAR_MIN_PX: usize = 4096;
 
 /// The buffer's cells: frame-anchored, cut at the buffer's edges.
 struct Grid {
@@ -212,20 +229,26 @@ impl Grid {
     fn cell_means(&self, enc: &[Vec<f64>; 3]) -> Vec<[f64; 3]> {
         let mut sums = vec![[0.0f64; 3]; self.cols * self.rows];
         let mut counts = vec![0usize; self.cols * self.rows];
-        for y in 0..self.height {
-            let cy = (self.y0 + y) / CELL_PX - self.cy0;
-            for x in 0..self.width {
-                let cx = (self.x0 + x) / CELL_PX - self.cx0;
-                let i = y * self.width + x;
-                let (r, g, b) = (enc[0][i], enc[1][i], enc[2][i]);
-                let yy = KR * r + KG * g + KB * b;
-                let k = cy * self.cols + cx;
-                sums[k][0] += yy;
-                sums[k][1] += (b - yy) / CB_DIV;
-                sums[k][2] += (r - yy) / CR_DIV;
-                counts[k] += 1;
-            }
-        }
+        // A row of cells takes its own rows of pixels, in raster order: the sums are those of one pass over the buffer.
+        sums.par_chunks_mut(self.cols)
+            .zip(counts.par_chunks_mut(self.cols))
+            .enumerate()
+            .for_each(|(cy, (sums, counts))| {
+                let first = ((self.cy0 + cy) * CELL_PX).saturating_sub(self.y0);
+                let end = ((self.cy0 + cy + 1) * CELL_PX - self.y0).min(self.height);
+                for y in first..end {
+                    for x in 0..self.width {
+                        let cx = (self.x0 + x) / CELL_PX - self.cx0;
+                        let i = y * self.width + x;
+                        let (r, g, b) = (enc[0][i], enc[1][i], enc[2][i]);
+                        let yy = KR * r + KG * g + KB * b;
+                        sums[cx][0] += yy;
+                        sums[cx][1] += (b - yy) / CB_DIV;
+                        sums[cx][2] += (r - yy) / CR_DIV;
+                        counts[cx] += 1;
+                    }
+                }
+            });
         sums.iter()
             .zip(&counts)
             .map(|(s, &c)| s.map(|v| v / c as f64))

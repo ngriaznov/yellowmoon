@@ -574,17 +574,28 @@ pub fn generic_demosaic_recovered(
 ) -> Result<RgbImage, RenderError> {
     let (map, levels, bank) = mosaic_parts(frame)?;
     let mut out = RgbImage::new(frame.width, frame.height);
-    for t in generic_tiles(frame, map, bank.halo()) {
+    // A tile reads the frame and nothing another tile made, so a batch of them runs at once (the bytes of one at a time, on any
+    // number of threads); they are pasted in the order of the grid. A batch bounds the tiles held beside the picture.
+    let tiles = generic_tiles(frame, map, bank.halo());
+    for batch in tiles.chunks(rayon::current_num_threads().max(1) * 2) {
         cancelled(cancel)?;
-        let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery)?;
-        let core = Rect::new(
-            t.core.x - t.region.x,
-            t.core.y - t.region.y,
-            t.core.w,
-            t.core.h,
-        );
-        let tile = cfa_demosaic(&buffer, bank, noise, core).map_err(RenderError::from_cpu)?;
-        paste(&mut out, &tile, t.core.x, t.core.y);
+        let made: Vec<RgbImage> = batch
+            .par_iter()
+            .map(|t| {
+                cancelled(cancel)?;
+                let buffer = generic_buffer(frame, t.region, map, levels, list2, recovery)?;
+                let core = Rect::new(
+                    t.core.x - t.region.x,
+                    t.core.y - t.region.y,
+                    t.core.w,
+                    t.core.h,
+                );
+                cfa_demosaic(&buffer, bank, noise, core).map_err(RenderError::from_cpu)
+            })
+            .collect::<Result<_, RenderError>>()?;
+        for (t, tile) in batch.iter().zip(made) {
+            paste(&mut out, &tile, t.core.x, t.core.y);
+        }
     }
     Ok(out)
 }
