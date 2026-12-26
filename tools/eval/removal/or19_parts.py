@@ -186,6 +186,24 @@ def find_source(res16, comp16, H, L: int):
     return float(s[i, j]), int(i + Y0 - y0), int(j + X0 - x0)
 
 
+def skin_removals(items: list, shape: tuple[int, int], tips: bool = True) -> list[dict]:
+    """The removal of each mark, ids from 1: a Spot for a mole, a Brush for the rest. Sets each item's painted mask `H`."""
+    h, w = shape
+    L = max(h, w)
+    out = []
+    for i, it in enumerate(items):
+        if it.cls.startswith("mole"):
+            r = (it.meta["width_px"] / 2 * 1.15 + it.meta["width_px"] * 0.1 + 3) / L
+            centre = ((it.x0 + (it.mark.shape[1] - 1) / 2 + 0.5) / w, (it.y0 + (it.mark.shape[0] - 1) / 2 + 0.5) / h)
+            out.append(O.spot_removal(i + 1, centre, r))
+            ys, xs = np.ogrid[0:h, 0:w]
+            it.H = np.hypot(ys + 0.5 - centre[1] * h, xs + 0.5 - centre[0] * w) <= r * L
+        else:
+            it.strokes, it.H = O.strokes_from_mask(it.mark, (h, w), (it.y0, it.x0), L, tips)
+            out.append(O.brush_removal(i + 1, it.strokes))
+    return out
+
+
 def part_skin(ctx, ids: list[str]) -> None:
     out = ctx.out / "skin.jsonl"
     done = {json.loads(l)["face"] for l in out.read_text().splitlines()} if out.exists() else set()
@@ -200,17 +218,7 @@ def part_skin(ctx, ids: list[str]) -> None:
         L = max(h, w)
         face_w = face["face_width"] * (face["crop"][2] - face["crop"][0]) * w
         items = [C.skin_item(x, f"{pid}-{fid}", kind, frame_point(face, at), face_w) for kind, at in face["marks"].items()]
-        removals = []
-        for i, it in enumerate(items):
-            if it.cls.startswith("mole"):
-                r = (it.meta["width_px"] / 2 * 1.15 + it.meta["width_px"] * 0.1 + 3) / L
-                centre = ((it.x0 + (it.mark.shape[1] - 1) / 2 + 0.5) / w, (it.y0 + (it.mark.shape[0] - 1) / 2 + 0.5) / h)
-                removals.append(O.spot_removal(i + 1, centre, r))
-                ys, xs = np.ogrid[0:h, 0:w]
-                it.H = np.hypot(ys + 0.5 - centre[1] * h, xs + 0.5 - centre[0] * w) <= r * L
-            else:
-                it.strokes, it.H = O.strokes_from_mask(it.mark, (h, w), (it.y0, it.x0), L)
-                removals.append(O.brush_removal(i + 1, it.strokes))
+        removals = skin_removals(items, (h, w))
         d = ctx.work / f"{pid}-{fid}"
         _, gt = ctx.render_clean(f"{pid}-{fid}", x, cm, fm)
         dng, comp = comp_render(ctx, f"{pid}-{fid}", C.composite(x, items), cm, fm)
@@ -425,3 +433,57 @@ def part_thin(ctx, ids: list[str]) -> None:
                 f.write(json.dumps(row) + "\n")
         shutil.rmtree(d, ignore_errors=True)
         print(pid, f"{time.perf_counter() - t0:.0f}s", flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Refused removals, each rendered again alone in the node
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def alone(ctx, dng: Path, d: Path, removal: dict, comp, gt, H, allowed, lp, box) -> tuple[dict, dict]:
+    """One removal by itself on the same composite: the numbers of every method that is made, and the refusals."""
+    made, refused = {}, {}
+    for m in ("auto", "heal", "fill"):
+        res, no, _, _ = O.render_with_refusals(ctx.ym, dng, d / "r-node", O.with_method([removal], m))
+        refused[m] = no.get(removal["id"])
+        if not refused[m]:
+            made[m] = R.measure(res, comp, gt, H, allowed, lp, box)
+    return made, refused
+
+
+def part_refused(ctx, ids: list[str]) -> None:
+    """Every row of classes.jsonl and skin.jsonl with a refusal, again with only its own removal: `<out>/refused.jsonl`."""
+    rows = [r for name in ("classes", "skin") for r in R.load(ctx.out / f"{name}.jsonl") if any(r["refused"].values())]
+    out = ctx.out / "refused.jsonl"
+    done = {r["item"] for r in R.load(out)}
+    objects = [tuple(l.split()) for l in (HERE / "or19-objects.tsv").read_text().splitlines() if not l.startswith("#")]
+    faces = {f["id"]: f for f in json.loads((HERE / "or19-skin.json").read_text())["faces"]}
+    for r in rows:
+        if r["item"] in done or (ids and r["photo"] not in ids):
+            continue
+        pid = r["photo"]
+        x, cm, fm = ctx.linear(pid)
+        h, w = x.shape[:2]
+        L = max(h, w)
+        if "face" in r:
+            face = faces[r["face"]]
+            fw = face["face_width"] * (face["crop"][2] - face["crop"][0]) * w
+            items = [C.skin_item(x, f"{pid}-{face['id']}", k, frame_point(face, at), fw) for k, at in face["marks"].items()]
+            removals = skin_removals(items, (h, w))
+        else:
+            group = ["large"] if r["cls"] == "large" else R.CLASSES_A
+            items = C.class_items(x, pid, objects, ctx.testdata / "removal-bench", group)
+            removals = [O.brush_removal(i + 1, it.strokes) for i, it in enumerate(items)]
+        i = next(n for n, it in enumerate(items) if it.id == r["item"])
+        it, t = items[i], None
+        t = O.thickness(it.H[np.ix_(it.H.any(1), it.H.any(0))])
+        d = ctx.work / f"refused-{r['item']}"
+        _, gt = ctx.render_clean(f"refused-{r['item']}", x, cm, fm)
+        dng, comp = comp_render(ctx, f"refused-{r['item']}", C.composite(x, items), cm, fm)
+        allowed = O.filled_area(it.H, t, L)
+        made, refused = alone(ctx, dng, d, removals[i], comp, gt, it.H, allowed, ctx.lpips(), R.crop_box(it.H))
+        with open(out, "a") as f:
+            f.write(json.dumps({"item": r["item"], "photo": pid, "cls": r["cls"], "with_others": r["refused"], "alone": refused, "m": made,
+                                "others": len(items) - 1}) + "\n")
+        shutil.rmtree(d, ignore_errors=True)
+        print(r["item"], refused, flush=True)

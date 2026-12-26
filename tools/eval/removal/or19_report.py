@@ -72,8 +72,22 @@ def choice(rows: list[dict], margin: float = 0.05) -> str:
     return "\n".join(out)
 
 
+def refusals_alone(rows: list[dict], again: list[dict]) -> str:
+    """Each refused removal rendered again with no other removal in the node."""
+    out = ["| class | method | refused with others in the node | of those, refused alone too | made alone: median / worst hole LPIPS |", "|---|---|---|---|---|"]
+    for k in sorted({r["cls"] for r in again}):
+        for m in METHODS:
+            sub = [r for r in again if r["cls"] == k and r["with_others"].get(m)]
+            if not sub:
+                continue
+            v = [r["m"][m]["hole_lpips"] for r in sub if m in r["m"]]
+            made = f"{np.median(v):.3f} / {max(v):.3f}" if v else "none"
+            out.append(f"| {k} | {m} | {len(sub)} | {sum(1 for r in sub if r['alone'].get(m))} | {made} |")
+    return "\n".join(out)
+
+
 def refusals(rows: list[dict]) -> str:
-    out = ["| class | method | refused | of |", "|---|---|---|---|"]
+    out = ["| class | method | refused (with the other removals) | of |", "|---|---|---|---|"]
     for k in sorted({r["cls"] for r in rows}):
         sub = [r for r in rows if r["cls"] == k]
         for m in METHODS:
@@ -168,6 +182,9 @@ def main(argv: list[str]) -> int:
         for k in sorted({r["cls"] for r in rows}):
             print(table([r for r in rows if r["cls"] == k], "cls", "mark") + "\n")
         print(choice(rows) + "\n" + refusals(rows) + "\n" + leaks(rows))
+    again = load(out / "refused.jsonl")
+    if again:
+        print("\n## Refused removals rendered again alone\n\n" + refusals_alone(rows, again))
     return 0
 
 

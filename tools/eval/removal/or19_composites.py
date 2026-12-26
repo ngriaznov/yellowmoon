@@ -161,7 +161,8 @@ def class_items(x: np.ndarray, pid: str, objects: list, images: Path, classes: l
             it = _thin_item(x, pid, spec, L) if cls == "thin" else _object_item(x, pid, cls, spec, objects, images, L)
             if any(_overlap(_box(it, 0.3), _box(o, 0.3)) for o in out):
                 continue
-            it.strokes, it.H = O.strokes_from_mask(it.mark, (h, w), (it.y0, it.x0), L)
+            # tips=False: the strokes the recorded paste-and-recover run was painted with
+            it.strokes, it.H = O.strokes_from_mask(it.mark, (h, w), (it.y0, it.x0), L, tips=False)
             out.append(it)
             break
     return out

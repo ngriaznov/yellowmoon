@@ -74,6 +74,10 @@ class Ctx:
         return dng, O.read_tiff16(f)
 
 
+def load(path: Path) -> list[dict]:
+    return [json.loads(l) for l in path.read_text().splitlines() if l] if path.exists() else []
+
+
 def done_photos(path: Path) -> set[str]:
     if not path.exists():
         return set()
@@ -183,7 +187,7 @@ def part_classes(ctx: Ctx, ids: list[str], large: set[str]) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("part", choices=["classes", "dust", "skin", "sheets", "thin"])
+    ap.add_argument("part", choices=["classes", "dust", "skin", "sheets", "thin", "refused"])
     ap.add_argument("--ym", default="target/release/ym")
     ap.add_argument("--data", default="data")
     ap.add_argument("--testdata", default="testdata")

@@ -228,7 +228,7 @@ def thickness(mask: np.ndarray) -> float:
     return 2.0 * float(ndi.distance_transform_edt(np.pad(mask, 1)).max())
 
 
-def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[int, int], long_edge: int) -> tuple[list[dict], np.ndarray]:
+def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[int, int], long_edge: int, tips: bool = True) -> tuple[list[dict], np.ndarray]:
     """Brush strokes (as a person paints) that cover `mask` (a window at `offset = (y0, x0)` in a frame `shape`): the outline of
     the mask eroded by the brush radius, then horizontal runs inside it. Returns the strokes and the mask they paint (the same
     window, padded by the radius: `(painted, (y0, x0))` is returned by `painted_window`)."""
@@ -269,6 +269,18 @@ def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[in
         order = np.argsort(xs if np.ptp(xs) >= np.ptp(ys) else ys, kind="stable")
         strokes.append([norm(y0 + ys[i], x0 + xs[i]) for i in order[:: max(1, int(r / 2))]])
     out = [{"size": round(size, 6), "hardness": 1.0, "erase": False, "points": p} for p in strokes]
+    if not tips:  # outline and runs alone: the recipe the first refused hair was found with
+        return out, painted(out, shape)
+    # a person covers the tips too: dab what the outline and the runs left uncovered
+    h_, w_ = mask.shape
+    covered = painted(out, shape)[offset[0] : offset[0] + h_, offset[1] : offset[1] + w_]
+    left = mask[: covered.shape[0], : covered.shape[1]] & ~covered
+    dab = 7.0 / long_edge
+    while left.any():
+        yy, xx = (int(v[0]) for v in np.nonzero(left))
+        out.append({"size": round(dab, 6), "hardness": 1.0, "erase": False, "points": [norm(offset[0] + yy, offset[1] + xx)]})
+        ys_, xs_ = np.ogrid[0 : left.shape[0], 0 : left.shape[1]]
+        left &= np.hypot(ys_ - yy, xs_ - xx) > 2.5
     return out, painted(out, shape)
 
 

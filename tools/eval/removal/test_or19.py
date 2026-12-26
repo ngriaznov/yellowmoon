@@ -63,7 +63,7 @@ def test_brush_strokes_cover_the_mark_and_stay_near_it(shape):
     strokes, painted = O.strokes_from_mask(mask, frame, offset, 900)
     full = np.zeros(frame, bool)
     full[offset[0] : offset[0] + shape[0], offset[1] : offset[1] + shape[1]] = mask
-    assert (painted & full).sum() >= 0.97 * full.sum()
+    assert (painted & full).sum() == full.sum()
     from scipy import ndimage as ndi
 
     assert ndi.distance_transform_edt(~full)[painted].max() <= 4.0
