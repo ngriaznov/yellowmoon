@@ -986,3 +986,36 @@ fn a_converters_white_is_read_as_the_rafs() {
     assert_eq!(white("FUJIFILM", false, 4000.0), 4000.0);
     assert_eq!(white("Leica", true, 4000.0), 4000.0);
 }
+
+#[test]
+fn a_converted_file_of_the_cameras_frame_is_not_scaled() {
+    // A converter scales the EXR bodies' half-size readout to another shape.
+    let scaled = |mut b: DngBuilder| {
+        b.default_scale = Some([1.25, 1.3]);
+        b
+    };
+    let size = |b: &DngBuilder| ym_core::auto::meta_image_size(&meta(b));
+    let frame = (FRAME[2] as usize, FRAME[3] as usize);
+    let raf = probe_bytes(&raf_of(Default::default())).expect("probe");
+    assert_eq!(ym_core::auto::meta_image_size(&raf), frame);
+
+    let with_record = converted("FUJIFILM", Some(&[]), false);
+    let b = scaled(with_record.clone());
+    assert_eq!(meta(&b).dng.expect("a DNG").default_scale, None);
+    assert_eq!(size(&b), frame);
+    assert_eq!(render(&b), render(&with_record));
+
+    // Another maker's file, one without the RAF's record and one cut to another size keep theirs.
+    let mut cut = with_record;
+    cut.default_crop = Some(([FRAME[0], FRAME[1]], [FRAME[2] / 2, FRAME[3] / 2]));
+    for b in [
+        converted("Leica", Some(&[]), false),
+        converted("FUJIFILM", None, false),
+        cut,
+    ] {
+        let [w, h] = b.default_crop.expect("a crop").1.map(f64::from);
+        let b = scaled(b);
+        assert!(meta(&b).dng.expect("a DNG").default_scale.is_some());
+        assert_eq!(size(&b), ((w * 1.25) as usize, (h * 1.3).round() as usize));
+    }
+}

@@ -93,7 +93,7 @@ A DNG whose make is Fujifilm, that holds a mosaic of red, green and blue and who
 
 **Exposure.** Adobe's converter keeps the RAF's tag block in `DNGPrivateData`: `Adobe\0`, then records of a 4-character name, a big-endian length and the body, padded to even. The body of `RAF ` is `MM`, a length and the start of the RAF header, then a length and the tag block, read by the RAF reader's own parser. Only 0x9650 is taken from it, and it goes into the rule of section 3 as a RAF's does (0, damaged or over 5 EV reads as -0.72). All twelve converter DNGs of RF-G5 hold their RAF's value. Without a record, or one that cannot be read, or one without the tag, `BaselineExposure` is read back as the offset, `-(BaselineExposure + 0.57)`; a value that is absent or 0, implies an offset within 0.01 of 0, or is out of range is not stated. That fallback is inexact: the converter adds a constant per body (0.57, 0.65, 0.50, 0.78 and 0.15 seen). Another maker's private data is not read.
 
-**White scale.** A DNG has no 0xF00C. A stand-in (and a profile forced with `--profile`) reads the matrix of calibration illuminant 21, with `CameraCalibration` and `AnalogBalance`, against the profile's D55 white: scale = profile's white at 5503 K over the body's white for D65. Exact and family bodies use 1, 1, 1 (a family body has the profile's own sensor; the X-Pro3's own scale is 1.030 / 0.995 and its matrix would give about 1.02 / 0.91). Without `AsShotNeutral` (a file that does not say what its white is does not say what its body's colour is either), without a matrix for illuminant 21, or outside the registry's range, 1, 1, 1. No number per model is stored: the photo's own matrix works for bodies nobody has seen. Why D55: the published matrices call that light D65, as code 21 of 0xF00C does. Compared on 19 bodies with LibRaw's copy of the matrices (local evaluation only), read as D65 the matrix scale is off by a median of 0.93 in red and 1.07 in blue, the measured X-T3 and X-T4 included (0.930 / 1.008), so it is a shift in the matrices. Worst-channel error against the camera's own 0xF00C on 16 borrowed bodies:
+**White scale.** A DNG has no 0xF00C. A stand-in (and a profile forced with `--profile`) reads the matrix of calibration illuminant 21, with `CameraCalibration` and `AnalogBalance`, against the profile's D55 white: scale = profile's white at 5503 K over the body's white for D65. Exact and family bodies use 1, 1, 1 (a family body has the profile's own sensor; the X-Pro3's own scale is 1.030 / 0.995 and its matrix would give about 1.02 / 0.91). Without `AsShotNeutral` (a file that does not say what its white is does not say what its body's colour is either), without a matrix for illuminant 21, or outside the registry's range, 1, 1, 1. No number per model is stored: the photo's own matrix works for bodies nobody has seen. A DNG's Kelvin reading can differ from its RAF's on a stand-in body, because the white scale comes from another source: the file's matrix, not the camera's 0xF00C. Why D55: the published matrices call that light D65, as code 21 of 0xF00C does. Compared on 19 bodies with LibRaw's copy of the matrices (local evaluation only), read as D65 the matrix scale is off by a median of 0.93 in red and 1.07 in blue, the measured X-T3 and X-T4 included (0.930 / 1.008), so it is a shift in the matrices. Worst-channel error against the camera's own 0xF00C on 16 borrowed bodies:
 
 | Rule | Median | Largest | Over 5 % |
 |---|---|---|---|
@@ -164,6 +164,8 @@ The three over 3 px are zoom compacts with strong barrel distortion (the XQ1's t
 A second, different set of values sits elsewhere in the block of each body (inside the `STDR` section, raw distortion only); it is not used, so there is no cross-check of one copy against another.
 
 **White.** No RAF tag states it (section 2); a converter states 4000, 4094 or 16383 for the same sensor. For a file of this route with the RAF's record, integer samples, no linearization table and one white for all, the white is the RAF reader's `2^n - 1`: the smallest that is not below the stated one. The XF1 clips near 4037; rendering its clipped highlights both ways gave the same neutral picture.
+
+**Output size.** A file of this route with the RAF's record, whose default crop is the record's crop within 1/64, is not scaled by its `DefaultScale`: it is exported at the RAF's size. The converter's DNGs of the X10 and XF1 (EXR sensors read at half resolution, crop 2816 x 2116) state 4000/2816 by 3000/2116, which gives 4000 x 3000 and squeezes the picture vertically by 0.19 %. The camera's own JPEG is a 4:3 crop with square pixels, not a squeeze: its horizontal scale over its vertical scale against our render is 0.9993 ± 0.0002 (XF1) and 0.9990 ± 0.0001 (X-S1). A crop gives 1.0000 and the converter's squeeze 1.0019; bodies with known square pixels scatter up to 0.0016 in this measurement. Another maker's file, a Fujifilm DNG without the record and a file cut to another size keep their `DefaultScale`.
 
 **Black.** The block holds the camera's black as a run of exactly eight equal words, of 16 or of 32 bits, on the older and middle bodies. It is taken where the DNG states one whole number for every photosite and there is **one single** such run within 8 codes of it, either way (twice the largest difference seen between a converter's `BlackLevel` and 0xF00A, 4 on the X70 and X-T10; symmetric, since the converter is above the camera on the X70 and below on the X-T10). Over the 122 files against 0xF00A: **found and right 23, found and wrong 0, not found 99**; with the stated black moved from -8 to +8 codes, never wrong. Runs of other lengths are not read: the X-Pro1's block has many runs of 256 (true black 255), most of them longer, several of eight, so none is taken. No word before the run is common to the bodies, so there is no anchor. A file with two black values (GFX 100: 62 and 63) is left alone.
 
@@ -313,7 +315,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | RF-G2 | pass | pattern, black, as-shot white, crop and orientation equal LibRaw on the same 32 files | the same |
 | RF-G3 | pass | FinePix, EXR, Super CCD, GX680 and damaged synthetic files give the sentence of section 5, no panic | `cargo test -p ym-raw --test raf`; `-p ym-cli --test raf` |
 | RF-G4 | pass | the table of section 3 within 0.05 (largest difference 0.019) | `cargo test -p ym-profiles --test sensor_map_eval` |
-| RF-G5 | **fail** | with RF-10: 27 of 28 pairs under median CIEDE2000 0.5 by default (the XF1 0.71), 28 with lens off (section 6.2) | as section 6.2; not in CI |
+| RF-G5 | **fail** | with RF-10: 27 of 28 pairs under median CIEDE2000 0.5 by default (the XF1 0.51), 28 with lens off (section 6.2) | as section 6.2; not in CI |
 | RF-G6 | pass | see below | see below |
 | RF-G7 | pass here | RF-03 and RF-04: 5 to 10 minutes per target, no crash, timeout or allocation above 64 MB; not run again here | `cargo fuzz run raf_probe` (also `raf_decode`, `raf_codec`); CI: nightly `fuzz`, not yet run |
 | RF-G8 | pass | every hash identical: `synthetic` 80, `dng-layout` 20, `dng-public` 10, `dng-open` 6, `dng-converted` 16 of 24 (the other 8 files are not on this machine; CI makes them). The Fujifilm DNG hashes are those RF-06 logged; RF-10 moves two, `dng-converted/default-xpro1` and `default-x20` | `golden check --set <set> --require-all` (CI: `golden`) |
@@ -343,7 +345,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | GFX100S | **3.61** | 0.02 | 0.03 | 0.03 |
 | X-H2S | **5.95** | 0.04 | 0.05 | 0.05 |
 | X-T10 | **0.59** | 0.16 | **0.52** | 0.16 |
-| X10 | **0.81** | 0.34 | **0.83** | 0.35 |
+| X10 | **0.81** | 0.02 | **0.83** | 0.03 |
 | X-T5 | **3.16** | 0.24 | 0.24 | 0.24 |
 | X100F | **1.14** | 0.04 | 0.02 | 0.02 |
 | X-H1 | 0.12 | 0.09 | 0.08 | 0.08 |
@@ -355,15 +357,15 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 | X-Pro2 | **1.59** | 0.23 | 0.15 | 0.15 |
 | X-S10 | **3.47** | 0.05 | 0.05 | 0.05 |
 | X-T100 | **3.60** | 0.29 | 0.21 | 0.21 |
-| XF1 | **3.03** | **0.71** | **1.98** | 0.46 |
+| XF1 | **3.03** | **0.51** | **1.98** | 0.10 |
 | GFX 50R | 0.32 | 0.22 | 0.22 | 0.22 |
 | GFX 100 | 0.43 | 0.09 | 0.10 | 0.10 |
 
 **Default: 11 of 28 before, 27 after. Lens off: 24 before, 28 after.** RF-G5 still **fails**, on one body.
 
-- **XF1** (default 0.71; lens off 0.46). Its block has no table, so distortion and CA are the converter's warp restated, and the converter's fit differs from the camera's table by up to 0.7 % at `r = 0.8`; with the 0.46 that the pair differs by before any lens correction, that is over the limit. The file holds nothing closer. The two renders also differ in size by two rows (their CA tables crop differently), and the measurement lays them corner to corner: laid centre to centre the XF1 reads 0.49. The method is as for the other rows and was not changed.
+- **XF1** (default 0.51; lens off 0.10). Its block has no table, so distortion and CA are the converter's warp restated. What is left is the converter's own polynomial: it gives -9.09 % where the camera's table says -9.76 % at 0.8 of the radius, and -14.25 % against -16.39 % at the corner. On the X10 the two agree within 0.014 %. The file holds nothing closer.
 
-The X-T100, the other miss of the first build of RF-10 (3.60), passes at 0.29 with its framing and distortion from the 4096 byte block (section 3.2); the X-T200 went from 0.46 to 0.06. The X10 went from 0.49 to 0.34 and the XF1's lens-off figure from 0.65 to 0.46 with the white read as the RAF's.
+The X-T100, the other miss of the first build of RF-10 (3.60), passes at 0.29 with its framing and distortion from the 4096 byte block (section 3.2); the X-T200 went from 0.46 to 0.06. The X10 went from 0.49 to 0.34 and the XF1's lens-off figure from 0.65 to 0.46 with the white read as the RAF's, and to 0.03 and 0.10 with the output size of section 3.2.
 
 **Found on the way, and fixed.** The DNGs of the X10 and XF1 hold two samples per photosite. Sample 1, not sample 0, is value for value the frame the RAF starts with (`docs/38` section 36.1); reading it took the X10 from 0.83 to 0.50 and the XF1 from 1.98 to 0.65 with lens off.
 

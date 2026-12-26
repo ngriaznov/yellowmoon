@@ -74,9 +74,10 @@ pub(crate) fn recorded_exposure_offset(private: &[u8]) -> Option<f64> {
 }
 
 /// Takes for a converter's DNG what its RAF would give and the DNG does not state: the lens tables, the black
-/// level and the white level (`docs/39` section 3.2).
+/// level, the white level and the output size (`docs/39` section 3.2).
 ///
-/// Only for a file that takes the Fujifilm route and carries the RAF record. The tables come from the camera's
+/// Only for a file that takes the Fujifilm route and carries the RAF record. A file whose default crop is
+/// the record's crop loses its `DefaultScale`, so that it is exported at the RAF's size. The tables come from the camera's
 /// block (tag 0xC000 of the copied tag block) where it has them; then the file's own warp and radial
 /// vignetting opcodes are removed, also where the camera states no correction. Without them in the block the
 /// distortion and CA of the file's warp are restated as tables, so that the picture is framed as a RAF is, and
@@ -88,6 +89,9 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
     let Some(tags) = recorded_tags(&info.private_data) else {
         return;
     };
+    if table_frame(info, &tags).is_some() {
+        info.default_scale = None;
+    }
     let block = CameraBlock(tags.get(TAG_CAMERA_BLOCK).unwrap_or_default());
     apply_white(info);
     apply_black(info, block);
