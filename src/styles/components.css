@@ -499,7 +499,8 @@ p.ym-relight__line { margin: 6px 0 4px; }
 .ym-removal__views { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 2px 0 4px; }
 .ym-removal__lines { display: flex; flex-direction: column; }
 .ym-removal__line { margin: 6px 0 4px; }
-.ym-removal__alert { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; color: var(--destructive, #ff6b6b); }
+/* The red of the alert, lightened: the plain destructive is 3.7 : 1 on the muted Item over the aurora, under the 4.5 : 1 of text (e2e/contrast.spec.ts). */
+.ym-removal__alert { align-items: flex-start; margin: 8px 0 4px; font-size: 13px; line-height: 1.45; color: color-mix(in oklab, var(--destructive, #ff6b6b) 65%, #fff); }
 .ym-removal__alert svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .ym-removal__source { display: flex; flex-direction: column; margin: 4px 0; }
 .ym-removal__source-row { display: flex; align-items: center; gap: 8px; }

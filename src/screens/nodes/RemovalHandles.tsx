@@ -27,6 +27,7 @@ import { BrushLayer } from "./BrushLayer";
 import { frameUnits } from "./maskGeometry";
 import type { Pt } from "./maskGeometry";
 import { ObjectLayer } from "./ObjectLayer";
+import { deleteAndKeepFocus } from "./RemovalTab";
 
 /** What the page needs to draw an Object Removal node on the photo: the node, its removals, the selected one and the tool. */
 export interface RemovalTarget {
@@ -116,8 +117,8 @@ const poly = (line: ReadonlyArray<Pt>): string => line.map(([x, y]) => `${Math.r
 /** The handles that can be dragged. */
 type HandleKind = "spot-centre" | "spot-radius" | "source";
 
-/** The radius handle sits at 45° up and right of the spot, never nearer than this to its centre, so a small spot's two handles can both be reached. */
-const RADIUS_HANDLE_MIN_PX = 18;
+/** The radius handle sits at 45° up and right of the spot, never nearer than this to its centre, so a small spot's two handles have their 24 px targets apart (WCAG 2.5.8). */
+const RADIUS_HANDLE_MIN_PX = 26;
 const COS45 = Math.SQRT1_2;
 
 /**
@@ -318,7 +319,7 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
       // Delete belongs to the handle: it takes the removal out and does not take the photo out of the filmstrip.
       event.preventDefault();
       event.stopPropagation();
-      void store.deleteRemoval(latest.current.photoId, latest.current.node, r.id);
+      void deleteAndKeepFocus(store, latest.current.photoId, latest.current.node, r.id);
       return;
     }
     const step = nudgeOf(event.key, event.shiftKey);

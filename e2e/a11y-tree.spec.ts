@@ -56,5 +56,21 @@ test.describe("the photo cell's accessibility tree", () => {
       await context.close();
     }
   });
-});
 
+  test("the drawings of the Object Removal node are not in the tree; its handles are named buttons beside the picture", async ({ browser }) => {
+    const { page, context } = await openState(browser, "128-removal-list");
+    try {
+      await expect(cell(page)).toMatchAriaSnapshot(`
+        - img /^Photo DSC04204/
+        - button "Size of removal 2. The arrow keys change it."
+        - button "Spot of removal 2. The arrow keys move it."
+        - button "Source of removal 2. The arrow keys move it."
+      `);
+      // Outlines and the source's line are drawings: hidden from the tree, and no picture holds a child.
+      await expect(page.locator(".ym-removal-handles__svg")).toHaveAttribute("aria-hidden", "true");
+      await expect(page.locator(".ym-photo-cell__view")).toBeEmpty();
+    } finally {
+      await context.close();
+    }
+  });
+});

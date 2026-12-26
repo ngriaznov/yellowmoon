@@ -152,7 +152,8 @@ function usesDeleteKey(target: EventTarget | null): boolean {
   const role = el.getAttribute("role");
   if (role && ["slider", "spinbutton", "textbox", "combobox", "listbox", "option", "menuitem", "menuitemradio", "menuitemcheckbox", "tree", "treeitem", "grid", "gridcell"].includes(role)) return true;
   // The Masks card takes Delete and Backspace itself (they remove the selected row, `docs/23` §7.7); a mask's handle does nothing with them.
-  return el.closest('.ym-crop, [data-mask-card], [data-mask-handles], [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]') !== null;
+  // The Removals card of an Object Removal node does the same with its rows (`docs/37` §2.1).
+  return el.closest('.ym-crop, [data-mask-card], [data-removal-card], [data-mask-handles], [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]') !== null;
 }
 
 /** The shortcut a key event stands for, or null. */

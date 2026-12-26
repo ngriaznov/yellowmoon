@@ -818,6 +818,51 @@ test.describe("the node panel", () => {
     }
   });
 
+  test("an Object Removal node: the head, the tools, each removal's row and its buttons, Method, Source, the View card and the handles on the photo are named", async ({ browser }) => {
+    const rows = (...names: string[]): string[] => names.map((n) => `button "${n}"`);
+    const cases: Array<[string, string[], string[]]> = [
+      ["127-removal-new", ['radiogroup "Removal tool"', 'radio "Click object"', 'radio "Brush"', 'radio "Spot" [checked]', 'slider "Size"', "No removals", "Nothing is marked yet.", 'button "Show spots"', 'slider "Threshold"'], ['region "Selected removal"']],
+      [
+        "128-removal-list",
+        [
+          "4 removals",
+          'list "Removals of this node"',
+          ...rows("Removal 1, Heal", "Removal 2, Heal", "Removal 3, Heal", "Removal 4, Fill"),
+          ...rows("Delete this removal. (Removal 2)", "Turn this removal off."),
+          'radiogroup "Method"',
+          'button "Refresh"',
+          'button "Reset source"',
+          'slider "Size"',
+          'slider "Grow"',
+          'slider "Edge"',
+          'button "Spot of removal 2. The arrow keys move it."',
+          'button "Size of removal 2. The arrow keys change it."',
+          'button "Source of removal 2. The arrow keys move it."',
+        ],
+        [],
+      ],
+      ["129-removal-brush-tool", ['slider "Size"', 'slider "Hardness"'], ['radiogroup "Object tool"']],
+      ["130-removal-object-tool", ['radiogroup "Object tool"', 'radio "Add point"', 'radio "Remove point"', 'radio "Box"'], ['slider "Hardness"']],
+      ["131-removal-finding", ["Finding…", ...rows("Removal 3, Heal · Finding…")], ['button "Try again"']],
+      ["132-removal-too-big", ["Can't be made", "alert", "This area is too big to remove."], ['button "Try again"']],
+      ["133-removal-try-again", ["alert", 'button "Try again"'], []],
+      ["134-removal-show-spots", ['button "Show spots" [pressed]'], []],
+      ["135-removal-tool-off", ["The tool is off. Click a tool to use it again."], []],
+      ["136-removal-fill", ["Filled from the rest of the photo."], ['button "Refresh"', 'button "Source of removal']],
+    ];
+    for (const [state, present, absent] of cases) {
+      const { page, context } = await openState(browser, state);
+      try {
+        const snapshot = await expectNamed(page, state);
+        expect(snapshot, state).toMatch(/- heading "Object Removal" \[level=2\]/);
+        for (const text of present) expect(snapshot, `${state}: ${text}`).toContain(text);
+        for (const text of absent) expect(snapshot, `${state}: no ${text}`).not.toContain(text);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   test("the Mask tab's rows are named like the cards: kind, 'mask' and what they say, and each row's controls are named", async ({ page }) => {
     await graded(page, "Light");
     await page.locator('[data-node-card="2"]').click();

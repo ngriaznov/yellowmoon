@@ -458,6 +458,92 @@ export async function relightView(
   await page.waitForTimeout(500);
 }
 
+/** A Spot removal as the settings hold it (`docs/37` §6.1). */
+export const removalSpot = (id: number, center: [number, number], radius = 0.004, more: Record<string, unknown> = {}) => ({
+  id,
+  select: { kind: "spot", center, radius, grow: 0 },
+  method: "auto",
+  source: { mode: "auto" },
+  variant: 0,
+  edge: 30,
+  enabled: true,
+  ...more,
+});
+
+/** A Brush removal of one stroke along `points`, at the Removal Brush's starting size. */
+export const removalBrush = (id: number, points: Array<[number, number]>, size = 0.008) => ({
+  ...removalSpot(id, [0, 0]),
+  select: { kind: "brush", strokes: [{ size, hardness: 0.5, erase: false, points }], grow: 0, refine: 0 },
+});
+
+/** An Object removal: two clicks on the hill, at its starting Grow and Refine edges. */
+export const removalObject = (id: number, points: Array<[number, number, boolean]> = [[0.5, 0.7, true]]) => ({
+  ...removalSpot(id, [0, 0]),
+  select: { kind: "object", points, box: null, grow: 0.2, refine: 0.5 },
+});
+
+/** What `removal_state` says of one removal, over a made one. */
+export type RemovalWord = { phase?: "finding" | "ready" | "failed"; reason?: string | null; message?: string | null; retry?: boolean; resolved?: "heal" | "fill"; skin?: string | null; source?: [number, number] | null; hole?: Array<Array<[number, number]>> };
+
+/**
+ * The node view of the mockup's photo with an Object Removal node (2) after Main, selected, on its Removal tab (`docs/37` §2, `design/object-removal/`). `removals` are
+ * the node's; `words` is what the core's `removal_state` says of them by id (a removal it does not name is shown as ready); `progress` is the running pass.
+ */
+export async function removalView(
+  page: Page,
+  opts: {
+    removals?: ReadonlyArray<{ id: number }>;
+    words?: Record<number, RemovalWord>;
+    progress?: { done: number; total: number };
+    tool?: "Click object" | "Brush" | "Spot";
+    select?: number;
+    query?: Record<string, string | number>;
+  } = {},
+): Promise<void> {
+  const { removals = [], words, progress, tool, select, query = {} } = opts;
+  const link = (from: number | "input", to: number | "output") => ({ from: { node: from, port: "picture" }, to: { node: to, port: "picture" } });
+  await openApp(page, { ...MOCKUP, ...query });
+  await configureMock(page, {
+    initialSettings: {
+      DSC04204: {
+        nodes: { "1": { grade: MOCKUP_GRADE }, "2": { kind: "removal", name: "Object Removal", pos: [1, 0], removals: { set: removals } } },
+        links: [link("input", 1), link(1, 2), link(2, "output")],
+      },
+    } as never,
+  });
+  await openPhotos(page);
+  await showUpdateReady(page);
+  await page.getByRole("tab", { name: "Light", exact: true }).click();
+  await page.getByRole("button", { name: "Nodes", exact: true }).click();
+  await page.getByRole("button", { name: /^Node 2, Object Removal/ }).click();
+  await expect(page.getByRole("tab", { name: "Removal", exact: true })).toHaveAttribute("aria-selected", "true");
+  if (words || progress) {
+    // The core's word for the photo; DSC04204 is photo 4 on the mock.
+    await page.evaluate(
+      ([ids, said, running]) => {
+        const rows = ids.map((id) => ({ id, phase: "ready", reason: null, message: null, retry: false, resolved: "heal", skin: null, pieces: null, source: null, hole: [], ...(said[id] ?? {}) }));
+        window.__yellowmoon!.mockApi.emitEvent("removal_state", { photo_id: 4, progress: running, nodes: [{ node: 2, removals: rows }] } as never);
+      },
+      [removals.map((r) => r.id), words ?? {}, progress ?? null] as const,
+    );
+  }
+  const card = page.getByRole("complementary", { name: "Tools" }).getByRole("region", { name: "Tools" });
+  if (tool) await card.getByRole("radio", { name: tool, exact: true }).click();
+  if (select !== undefined) await page.getByRole("button", { name: new RegExp(`^Removal ${select}, `) }).click();
+  await expect(page.locator("[data-removal-handles]")).toBeVisible();
+  await page.waitForTimeout(500);
+}
+
+/** The outline the core gives for the Object removal of the states (a ring of the photo frame). */
+export const REMOVAL_HOLE: Array<[number, number]> = [[0.44, 0.66], [0.5, 0.63], [0.57, 0.67], [0.56, 0.75], [0.48, 0.77], [0.43, 0.72]];
+/** A spot on the sky, a Heal lower down, a stroke along the foot of the hill and an Object: one of each kind of mark. */
+export const REMOVAL_LIST = [
+  removalSpot(1, [0.22, 0.16]),
+  removalSpot(2, [0.63, 0.2], 0.012, { method: "heal" }),
+  removalBrush(3, [[0.16, 0.86], [0.3, 0.84], [0.46, 0.87]]),
+  removalObject(4),
+];
+
 export const STATES: readonly PageState[] = [
   ["01-start-empty", (p) => start(p)],
   [
@@ -1280,6 +1366,42 @@ export const STATES: readonly PageState[] = [
   ["124-relight-point-pick", (p) => relightView(p, { light: { type: "point" }, picking: "position" })],
   ["125-relight-finding", (p) => relightView(p, { surface: "finding" })],
   ["126-relight-failed", (p) => relightView(p, { surface: "failed" })],
+  // The Object Removal node (docs/37, design/object-removal): the empty node, a list of each kind, the Brush and Object tools, the pass running, the two kinds of failure,
+  // Show spots, the tool turned off with Esc and a Fill.
+  ["127-removal-new", (p) => removalView(p)],
+  [
+    "128-removal-list",
+    (p) => removalView(p, { removals: REMOVAL_LIST, select: 2, words: { 2: { source: [0.08, 0.05] }, 3: { resolved: "heal" }, 4: { resolved: "fill", hole: [REMOVAL_HOLE] } } }),
+  ],
+  ["129-removal-brush-tool", (p) => removalView(p, { removals: REMOVAL_LIST, tool: "Brush", select: 3 })],
+  ["130-removal-object-tool", (p) => removalView(p, { removals: REMOVAL_LIST, tool: "Click object", select: 4, words: { 4: { resolved: "fill", hole: [REMOVAL_HOLE] } } })],
+  ["131-removal-finding", (p) => removalView(p, { removals: REMOVAL_LIST, progress: { done: 1, total: 2 }, words: { 3: { phase: "finding" }, 4: { phase: "finding" } } })],
+  [
+    "132-removal-too-big",
+    (p) => removalView(p, { removals: REMOVAL_LIST, words: { 4: { phase: "failed", reason: "too_big", message: "This area is too big to remove. Mark a smaller part, or remove it in pieces." } } }),
+  ],
+  [
+    "133-removal-try-again",
+    (p) => removalView(p, { removals: REMOVAL_LIST, select: 1, words: { 1: { phase: "failed", message: "The picture for this removal could not be read. Try again.", retry: true } } }),
+  ],
+  [
+    "134-removal-show-spots",
+    async (p) => {
+      await removalView(p, { removals: REMOVAL_LIST, select: 1 });
+      await p.getByRole("button", { name: "Show spots" }).click();
+      await expect(p.locator(".ym-photo-cell__image")).toHaveAttribute("src", /data-mask-view/);
+    },
+  ],
+  [
+    "135-removal-tool-off",
+    async (p) => {
+      await removalView(p, { removals: REMOVAL_LIST });
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await p.keyboard.press("Escape");
+      await expect(p.getByText("The tool is off. Click a tool to use it again.")).toBeVisible();
+    },
+  ],
+  ["136-removal-fill", (p) => removalView(p, { removals: [removalSpot(1, [0.55, 0.62], 0.03, { method: "fill" })], words: { 1: { resolved: "fill" } } })],
   // The Reference Grade container (docs/35, AG-05): its closed card selected with the Nodes card in the panel, the view inside it with the
   // breadcrumb and the first inner node selected, and the same while a grade runs (the inside read only, the badge "Grading · 3 of 6").
   ["103-agent-closed", async (p) => (await containerView(p), await showUpdateReady(p))],
