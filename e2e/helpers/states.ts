@@ -531,7 +531,8 @@ export async function removalView(
   if (tool) await card.getByRole("radio", { name: tool, exact: true }).click();
   if (select !== undefined) await page.getByRole("button", { name: new RegExp(`^Removal ${select}, `) }).click();
   await expect(page.locator("[data-removal-handles]")).toBeVisible();
-  await page.waitForTimeout(500);
+  // The panel's entrance has run to its end (the looping ones, a spinner, do not count).
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity));
 }
 
 /** The outline the core gives for the Object removal of the states (a ring of the photo frame). */

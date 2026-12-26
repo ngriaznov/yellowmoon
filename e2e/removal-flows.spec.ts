@@ -265,6 +265,13 @@ test.describe("the node", () => {
   });
 });
 
+test("the head's progress is whole beside the node's long name, not cut with an ellipsis", async ({ page }) => {
+  await removalView(page, { removals: REMOVAL_LIST, progress: { done: 1, total: 2 }, words: { 3: { phase: "finding" }, 4: { phase: "finding" } } });
+  const line = head(page).locator(".ym-nodehead__line");
+  await expect(line).toHaveText("Finding… (3 of 4)");
+  expect(await line.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 test.describe("Show spots against the other views", () => {
   const view = (page: Page): Promise<unknown> => page.evaluate(() => window.__yellowmoon!.mockApi.viewport.maskView);
   const spots = (page: Page): Locator => card(page, "View").getByRole("button", { name: "Show spots" });

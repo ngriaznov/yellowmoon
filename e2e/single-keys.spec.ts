@@ -144,7 +144,8 @@ test.describe("Single-key shortcuts off", () => {
     const before = await snapshot(page);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     for (const key of ["b", "m"]) await page.keyboard.press(key);
-    await page.waitForTimeout(400);
+    // Two frames: a key that acted would have drawn by then.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(await snapshot(page)).toBe(before);
     for (const item of ["bypass_node", "mask_view"]) {
       const was = await snapshot(page);
