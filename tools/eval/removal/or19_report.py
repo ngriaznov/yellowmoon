@@ -128,6 +128,22 @@ def skin(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def thin(rows: list[dict], better: float = 0.9) -> str:
+    """Copy against diffusion on wires under 0.0015 L, by the hole's RMSE in 8-bit codes."""
+    out = ["| region | n | product takes copy / diffusion | copy clearly better (RMSE under 0.9 x) | diffusion clearly better | product took the clearly worse one | median RMSE copy / diffusion / product |", "|---|---|---|---|---|---|---|"]
+    for region in sorted({r["region"] for r in rows}):
+        sub = [r for r in rows if r["region"] == region]
+        c = np.array([r["m"]["copy"]["hole_rmse8"] for r in sub])
+        d = np.array([r["m"]["diff"]["hole_rmse8"] for r in sub])
+        n = np.array([r["m"]["now"]["hole_rmse8"] for r in sub])
+        cb, db = c < better * d, d < better * c
+        took = np.array([r["now_is"] for r in sub])
+        wrong = int(((took == "copy") & db).sum() + ((took == "diffusion") & cb).sum())
+        out.append(f"| {region} | {len(sub)} | {int((took == 'copy').sum())} / {int((took == 'diffusion').sum())} | {int(cb.sum())} | {int(db.sum())} | {wrong} "
+                   f"| {np.median(c):.2f} / {np.median(d):.2f} / {np.median(n):.2f} |")
+    return "\n".join(out)
+
+
 def main(argv: list[str]) -> int:
     out = Path(argv[0])
     rows = load(out / "classes.jsonl")
@@ -137,6 +153,10 @@ def main(argv: list[str]) -> int:
         print(choice(rows) + "\n")
         print(refusals(rows) + "\n")
         print(leaks(rows) + "\n")
+    rows = load(out / "thin.jsonl")
+    if rows:
+        print(f"## Wires under 0.0015 L ({len(rows)}, {len({r['photo'] for r in rows})} photos)\n")
+        print(thin(rows) + "\n")
     rows = load(out / "dust.jsonl")
     if rows:
         print(f"## Dust ({len(rows)} particles, {len({r['photo'] for r in rows})} photos)\n")

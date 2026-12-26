@@ -344,3 +344,84 @@ def part_sheets(ctx, ids: list[str]) -> None:
             f.write(json.dumps({"photo": pid, "shape": [h, w], "wall_s": wall, "cpu_s": cpu, "leak": leak, "removals": rows}) + "\n")
         shutil.rmtree(d, ignore_errors=True)
         print(pid, f"{time.perf_counter() - t0:.0f}s", refused, flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The thin class under 0.0015 L (docs/37 sections 3.4 and 15, OR-08): is `THIN_COPY_MAX_RIM` in the right place?
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def thin_wires(x: np.ndarray, pid: str, per_region: int) -> list[dict]:
+    """Short 2 px wires in smooth and textured places, each with the brush stroke (under `0.0015 L` wide) along it."""
+    from PIL import Image, ImageDraw
+
+    h, w = x.shape[:2]
+    L = max(h, w)
+    size_px = int(0.0015 * L) - 1
+    tile = max(160, L // 20)
+    out: list[dict] = []
+    for region, boxes in regions(x, tile).items():
+        rng = C.rng_of("or19-thin", C.SEED, pid, region)
+        for i in rng.permutation(len(boxes))[:per_region]:
+            y0, y1, x0, x1 = boxes[int(i)]
+            length = float(rng.uniform(0.35, 0.7)) * tile
+            ang = float(rng.uniform(0, math.pi))
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            bend = float(rng.uniform(-0.08, 0.08)) * length
+            pts = [(cx + length * s * math.cos(ang) - bend * (1 - 4 * s * s) * math.sin(ang),
+                    cy + length * s * math.sin(ang) + bend * (1 - 4 * s * s) * math.cos(ang)) for s in np.linspace(-0.5, 0.5, 9)]
+            img = Image.new("L", (w * 1, h * 1), 0)
+            ImageDraw.Draw(img).line(pts, fill=255, width=2)
+            out.append({"region": region, "points": pts, "wire": np.asarray(img) > 0, "tone": float(rng.choice([0.03, 0.6])), "size_px": size_px})
+    return out
+
+
+def part_thin(ctx, ids: list[str]) -> None:
+    out = ctx.out / "thin.jsonl"
+    done = R.done_photos(out)
+    other = {name: O.Ym(ctx.out / f"ym-thin-{name}", ctx.ym.data, ctx.ym.threads) for name in ("copy", "diff")}
+    for pid in ids:
+        if pid in done:
+            continue
+        t0 = time.perf_counter()
+        x, cm, fm = ctx.linear(pid)
+        h, w = x.shape[:2]
+        L = max(h, w)
+        wires = thin_wires(x, pid, 8)
+        if not wires or wires[0]["size_px"] < 5:
+            continue
+        d = ctx.work / f"thin-{pid}"
+        _, gt = ctx.render_clean(f"thin-{pid}", x, cm, fm)
+        comp_x = x.copy()
+        for it in wires:
+            comp_x[it["wire"]] = it["tone"] * C.EXPOSE
+        dng, comp = comp_render(ctx, f"thin-{pid}", comp_x, cm, fm)
+        removals, holes = [], []
+        for i, it in enumerate(wires):
+            strokes = [{"size": round(it["size_px"] / L, 6), "hardness": 1.0, "erase": False,
+                        "points": [[round((p[0] + 0.5) / w, 6), round((p[1] + 0.5) / h, 6)] for p in it["points"]]}]
+            removals.append(O.brush_removal(i + 1, strokes, "heal"))
+            holes.append(O.painted(strokes, (h, w)))
+        res, refused = {}, {}
+        for name, ym in (("now", ctx.ym), ("copy", other["copy"]), ("diff", other["diff"])):
+            res[name], refused[name], _, _ = O.render_with_refusals(ym, dng, d / "r-node", removals)
+        lp = ctx.lpips()
+        for i, (it, H) in enumerate(zip(wires, holes)):
+            if any((i + 1) in r for r in refused.values()):
+                continue
+            box = R.crop_box(H)
+            y0, y1, x0, x1 = box
+            allowed = O.filled_area(H, O.thickness(H[y0:y1, x0:x1]), L)
+            row = {"photo": pid, "item": f"{pid}-wire{i}", "region": it["region"], "t_over_L": O.thickness(H[y0:y1, x0:x1]) / L, "m": {}}
+            for name in res:
+                # other wires' fills are not this one's: outside this hole's area the composite stands
+                q = R.measure(np.where(allowed[..., None], res[name], comp), comp, gt, H, allowed, lp, box)
+                q["hole_rmse8"] = float(np.sqrt(np.mean((O.to8(res[name][H]).astype(float) - O.to8(gt[H])) ** 2)))
+                row["m"][name] = q
+            same = lambda a: np.array_equal(res["now"][H], res[a][H])
+            row["now_is"] = "both" if same("copy") and same("diff") else "copy" if same("copy") else "diffusion" if same("diff") else "other"
+            R.save_crops(ctx.out / "crops" / row["item"], box, H, gt=gt, comp=comp, copy=res["copy"], diff=res["diff"])
+            with open(out, "a") as f:
+                f.write(json.dumps(row) + "\n")
+        shutil.rmtree(d, ignore_errors=True)
+        print(pid, f"{time.perf_counter() - t0:.0f}s", flush=True)
