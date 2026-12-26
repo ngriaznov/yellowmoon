@@ -152,3 +152,19 @@ def test_skin_seed_list():
         # no mark is put on an eye or the lips
         for u, v in f["marks"].values():
             assert not any(b[0] < u < b[2] and b[1] < v < b[3] for b in f["eyes"] + f["lips"])
+
+
+def test_sheet_gestures_fit_their_panels():
+    import or19_parts as P
+
+    sheets = json.loads((HERE / "or19-sheets.json").read_text())["sheets"]
+    photos = O.photos()
+    assert 20 <= len(sheets)
+    for s in sheets:
+        assert s["photo"] in photos
+        pw, ph = s["panel"]
+        shape = (ph * 2, pw * 2)
+        for i, g in enumerate(s["removals"]):
+            assert all(0 <= x <= pw and 0 <= y <= ph for x, y in g["points"]), (s["photo"], g["what"])
+            removal, painted = P.gesture(g, i + 1, s["panel"], shape)
+            assert painted.any() and removal["method"] == "auto"

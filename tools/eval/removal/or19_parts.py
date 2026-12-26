@@ -268,3 +268,79 @@ def part_skin(ctx, ids: list[str]) -> None:
             Image.fromarray(O.to8(v[fy0:fy1, fx0:fx1])).save(dirp / f"{fid}-{name}.png")
         shutil.rmtree(d, ignore_errors=True)
         print(fid, pid, f"{time.perf_counter() - t0:.0f}s", flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Contact sheets (section 9.4)
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def gesture(g: dict, rid: int, panel: list, shape: tuple[int, int]) -> tuple[dict, np.ndarray]:
+    """A removal of `or19-sheets.json` as settings, with the mask it paints."""
+    from PIL import Image, ImageDraw
+
+    h, w = shape
+    L = max(h, w)
+    sx, sy = w / panel[0], h / panel[1]
+    pts = [(p[0] * sx, p[1] * sy) for p in g["points"]]
+    if g["kind"] == "spot":
+        r = g["radius"] * sx / L
+        cx, cy = pts[0]
+        yy, xx = np.ogrid[0:h, 0:w]
+        return O.spot_removal(rid, (cx / w, cy / h), r), np.hypot(yy + 0.5 - cy, xx + 0.5 - cx) <= r * L
+    if g["kind"] == "line":
+        size = max(0.001, g["width"] * sx / L)
+        strokes = [{"size": round(size, 6), "hardness": 0.8, "erase": False,
+                    "points": [[round(min(1.0, x / w), 6), round(min(1.0, y / h), 6)] for x, y in pts]}]
+        return O.brush_removal(rid, strokes), O.painted(strokes, shape)
+    img = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(img).polygon(pts, fill=255)
+    mask = np.asarray(img) > 0
+    ys, xs = np.nonzero(mask)
+    strokes, painted = O.strokes_from_mask(mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1], shape, (int(ys.min()), int(xs.min())), L)
+    return O.brush_removal(rid, strokes), painted
+
+
+def part_sheets(ctx, ids: list[str]) -> None:
+    """Every photo of `or19-sheets.json` with all its removals on Auto: `<out>/sheets/<photo>.png` holds before and after of
+    each at 100 % (and the whole picture small); each removal alone on Heal and on Fill is not made here."""
+    from PIL import Image, ImageDraw
+
+    out = ctx.out / "sheets.jsonl"
+    done = R.done_photos(out)
+    sheets = json.loads((HERE / "or19-sheets.json").read_text())["sheets"]
+    dirp = ctx.out / "sheets"
+    dirp.mkdir(exist_ok=True)
+    for s in sheets:
+        pid = s["photo"]
+        if pid in done or (ids and pid not in ids):
+            continue
+        t0 = time.perf_counter()
+        x, cm, fm = ctx.linear(pid)
+        h, w = x.shape[:2]
+        L = max(h, w)
+        d = ctx.work / f"sheet-{pid}"
+        dng, before = ctx.render_clean(f"sheet-{pid}", x, cm, fm)
+        made = [gesture(g, i + 1, s["panel"], (h, w)) for i, g in enumerate(s["removals"])]
+        after, refused, wall, cpu = O.render_with_refusals(ctx.ym, dng, d / "r-node", [m[0] for m in made])
+        allowed = np.zeros((h, w), bool)
+        for _, H in made:
+            allowed |= O.filled_area(H, O.thickness(H[np.ix_(H.any(1), H.any(0))]), L)
+        leak = int(((after != before).any(axis=2) & ~allowed).sum())
+        b8, a8 = O.to8(before), O.to8(after)
+        rows = []
+        for i, (g, (_, H)) in enumerate(zip(s["removals"], made)):
+            y0, y1, x0, x1 = R.crop_box(H, 0.35, 80)
+            pair = np.concatenate([b8[y0:y1, x0:x1], np.full((y1 - y0, 8, 3), 255, np.uint8), a8[y0:y1, x0:x1]], axis=1)
+            Image.fromarray(pair).save(dirp / f"{pid}-{i + 1}.png")
+            Image.fromarray((H[y0:y1, x0:x1] * 255).astype(np.uint8)).save(dirp / f"{pid}-{i + 1}-mask.png")
+            rows.append({"n": i + 1, "what": g["what"], "refused": refused.get(i + 1), "hole_frac": float(H.mean()),
+                         "t_over_L": O.thickness(H[np.ix_(H.any(1), H.any(0))]) / L, "box": [int(y0), int(y1), int(x0), int(x1)]})
+        small = Image.fromarray(np.concatenate([b8, np.full((h, 16, 3), 255, np.uint8), a8], axis=1))
+        small.thumbnail((2000, 2000))
+        ImageDraw.Draw(small).text((4, 4), pid, fill=(255, 255, 0))
+        small.save(dirp / f"{pid}-all.jpg", quality=90)
+        with open(out, "a") as f:
+            f.write(json.dumps({"photo": pid, "shape": [h, w], "wall_s": wall, "cpu_s": cpu, "leak": leak, "removals": rows}) + "\n")
+        shutil.rmtree(d, ignore_errors=True)
+        print(pid, f"{time.perf_counter() - t0:.0f}s", refused, flush=True)
