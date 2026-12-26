@@ -147,10 +147,9 @@ test.describe("Single-key shortcuts off", () => {
     // Two frames: a key that acted would have drawn by then.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(await snapshot(page)).toBe(before);
-    for (const item of ["bypass_node", "mask_view"]) {
-      const was = await snapshot(page);
+    for (const [item, button] of [["bypass_node", "Bypass"], ["mask_view", "Show mask"]] as const) {
       await menu(page, item);
-      await expect.poll(() => snapshot(page), { message: `${item} acts` }).not.toBe(was);
+      await expect(page.getByRole("button", { name: button, exact: true }), `${item} acts`).toHaveAttribute("aria-pressed", "true");
     }
     // The list's Delete is the focused list's, as the Masks card's is, not one of the single keys.
     await page.locator('[data-removal-rows] li[data-id="2"] .ym-mask-row__select').focus();
