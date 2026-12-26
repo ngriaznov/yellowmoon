@@ -862,7 +862,7 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 **RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves.
 
-**[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX. **[HUMAN] RF-H2 · The wording** of README, About and the cask: accepted by the owner 2026-12-25 and applied.
+**[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX: done on 0.4.0-beta.1 (the owner, 2026-12-26: "RAF looks fine"). **[HUMAN] RF-H2 · The wording** of README, About and the cask: accepted by the owner 2026-12-25 and applied.
 
 ---
 

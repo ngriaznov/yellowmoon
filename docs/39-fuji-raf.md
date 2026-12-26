@@ -324,7 +324,7 @@ Proposed here; they need the owner's agreement only if one is to be loosened.
 
 **The sensor-map gate of `docs/03` fails** for `fujifilm-x-t3`, `fujifilm-x-t4` and `fujifilm-gfx-100`: 8 of 9 lights over on the X-T3 and X-T4, 9 of 9 on the GFX 100 (RF-05). The threshold stands. The owner, 2026-12-25: these misses do not hold the release (asked "should they hold it?", answer "no"). The gate stays reported as failed.
 
-**Not proven by any gate:** 12-bit compressed files (no camera file known), the white level of 16-bit GFX and 102 MP files, the XF1, XQ1 and XQ2 framing (section 4.3), anything on a Mac (RF-H1).
+**Not proven by any gate:** 12-bit compressed files (no camera file known), the white level of 16-bit GFX and 102 MP files, the XF1, XQ1 and XQ2 framing (section 4.3), the speed on a Mac. The owner tried RAF files on a Mac on 0.4.0-beta.1 (RF-H1, 2026-12-26: "RAF looks fine").
 
 ### 6.2 RF-G5 with the camera's block (RF-10, 2026-12-25)
 

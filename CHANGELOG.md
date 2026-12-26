@@ -9,6 +9,35 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+The stable release that follows one pre-release (0.4.0-beta.1), so the app's updater and Homebrew offer it. If you are updating from 0.3.1, this is everything that is new since then. Yellowmoon opens **Fujifilm raw files**. The pipeline version is 0.22.0 (0.3.1 had 0.21.1). **ARW photos, and DNGs of every camera that is not a Fujifilm X or GFX, come out with the same pixels as in 0.3.1.** Settings files, presets and albums have the same format as before.
+
+### Added
+
+- **Fujifilm RAF files.** Every X and GFX camera since the first X100: X-Trans and Bayer sensors, 12, 14 and 16 bits, uncompressed, lossless compressed and compressed files. Open them, drop them, put them in albums and render them with `ym`, like ARW and DNG files. The samples were compared with two independent decoders on 31 public files, with no difference.
+- **Fujifilm colour profiles.** The X-T3, X-T4 and GFX 100 have profiles from published spectral measurements. The X-T30, X-T30 II, X-Pro3, X-S10, X-E4, X100V and GFX100S use the profile of a camera with the same published colour data. Every other X and GFX camera borrows the X-T3 or GFX 100 profile, and the Camera card says that its colours are an estimate.
+- **Lens corrections from the RAF file.** Distortion, colour fringing and dark corners are corrected with the numbers the camera wrote. They follow the same switches as for Sony lenses. On most cameras the picture is framed like the camera's own JPEG (the exceptions are under Known limits).
+- **`ym info` shows a RAF file's** compression, mosaic, colour profile, lens corrections, dynamic range setting and exposure offset.
+
+### Changed
+
+- **DNGs made from Fujifilm X and GFX raw files use the new profiles.** 0.3.1 used the matrices in the file, so these photos get different colour, and often a different automatic exposure. A DNG that is already demosaiced is not affected.
+- **These DNGs also take the lens corrections, black and white levels and framing of the RAF they were made from,** where the converter kept the camera's data. Yellowmoon now reads that data instead of the converter's own version of it. Of 28 cameras that were compared, 27 look the same from the DNG as from the RAF (median ΔE00 under 0.5); without this it was 11.
+- **DNGs of the X10, X-S1 and XF1 export at the camera's 2816 x 2116 pixels,** as their RAF files do. The converter asks for 4000 x 3000, which adds no detail and squeezes the picture slightly.
+- **HDR merges of Fujifilm files that state no white balance no longer have a green cast.**
+
+### Known limits
+
+- Fujifilm's film simulations are not applied. Yellowmoon uses its own looks.
+- On a Mac, RAF files were opened and checked by hand on the beta. Most camera models and compressions were checked only by the automated tests on public files, not by hand.
+- Fujifilm's FinePix cameras other than the first X100 (the EXR and Super CCD models included) and the GX680 back are not supported.
+- A DNG of an XF1 can differ slightly from its RAF with lens corrections on (median ΔE00 0.51 against our limit of 0.5). The DNG holds only the converter's approximation of the camera's lens correction.
+- On a camera that borrows a profile, a RAF and its DNG can show a different temperature for the same light. The pictures look alike.
+- On a few lenses the camera's own numbers for blue fringing are too strong, so a slight blue or yellow edge can remain (seen with the XF18mmF2 and the XF35mmF2).
+- The XF1 and the XQ1 crop their JPEG 4 to 5 % tighter than Yellowmoon crops the raw file, and the XQ2 about 1 % tighter.
+- A stand-in profile is less certain on the small-sensor X cameras and on the X-A and X-T100 series. Adjust the white balance by eye if a photo looks off.
+
 ## [0.4.0-beta.1] - 2026-12-26
 
 The first pre-release (a beta) of 0.4.0, for testing. Yellowmoon opens **Fujifilm raw files**. It has everything of 0.3.1. It is offered on GitHub Releases only, and the app's updater does not offer it. The pipeline version is 0.22.0 (0.3.1 had 0.21.1). **ARW photos, and DNGs of every camera that is not a Fujifilm X or GFX, come out with the same pixels as in 0.3.1.** Settings files, presets and albums have the same format as before.
