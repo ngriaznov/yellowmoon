@@ -249,3 +249,13 @@ def test_paired_counts_and_medians():
     p = F.paired([row(0.3, 0.1), row(0.1, 0.12), row(0.1, 0.3)], "hole_lpips")
     assert (p["n"], p["fill_better"], p["fill_worse"]) == (3, 1, 1)
     assert p["heal"] == pytest.approx(0.1)
+
+
+def test_blot_sees_one_bad_patch_that_the_mean_hides():
+    gt = np.full((100, 2000, 3), 30000, np.uint16)
+    res = gt.copy()
+    res[46:54, 500:520] = 45000
+    ys, xs = np.nonzero(np.pad(np.ones((8, 1900), bool), ((46, 46), (50, 50))))
+    assert F.blot(gt, gt, ys, xs) == 0.0
+    assert F.blot(res, gt, ys, xs) > 0.5
+    assert np.abs(np.log2(F.luma(res[ys, xs]) / F.luma(gt[ys, xs]))).mean() < 0.02

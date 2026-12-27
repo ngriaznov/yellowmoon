@@ -48,6 +48,12 @@ PLAN = {
 }
 #: Places the eye rejected: `photo/region/slot` -> the number of seeded places to pass over.
 REJECT: dict[str, int] = {}
+#: Lines the eye found on something else than the kind they were drawn for: kept, under the right name.
+RELABEL = {"ka0324-bokeh-1": "plain_thing", "ka0324-bokeh-2": "plain_thing", "xt3-bokeh-1": "plain_thing", "xt3-bokeh-2": "plain_thing"}
+#: The kinds of surround of the report.
+REGIONS = ("clear_sky", "cloudy_sky", "bokeh", "plain_thing", "skin", "sky_to_busy")
+#: Auto is today's Heal for every line here; it is rendered on these photos only, to check that.
+AUTO_PHOTOS = ("s3837", "gfx50s", "s7035", "ka0324")
 SIDE = 320
 
 
@@ -105,6 +111,8 @@ def smooth_mask(gray: np.ndarray, region: str) -> tuple[np.ndarray, np.ndarray]:
         base = upper & lit
         limit = max(2.0 * np.percentile(s[base], 10), np.percentile(s[base], 30)) if base.any() else 0.0
         return base & (s <= min(limit, 0.02)), busy
+    if region == "skin":  # the hand-picked points place it; only hair, eyes and the frame's darks are kept out
+        return lit & (s <= np.percentile(s[lit], 80)), busy
     return lit & (s <= np.percentile(s[lit], 45)), busy
 
 
@@ -382,7 +390,20 @@ def measure_line(res16, comp16, gt16, H, hole: np.ndarray, allowed: np.ndarray, 
         return np.concatenate(v)
 
     out["var"] = float(np.var(hp(res)) / (np.var(hp(gt16)) + 1e-12))
+    out["blot"] = blot(res, gt16, ys, xs)
     return out
+
+
+def blot(res16, gt16, ys, xs) -> float:
+    """The worst local tone error of the hole, which the means over a long line hide: the 99.5th percentile of the size of
+    the difference in stops, averaged over 9 px of the hole."""
+    y0, x0 = ys.min(), xs.min()
+    d = np.zeros((ys.max() - y0 + 1, xs.max() - x0 + 1), np.float32)
+    n = np.zeros_like(d)
+    d[ys - y0, xs - x0] = np.log2((luma(res16[ys, xs]) + 1e-4) / (luma(gt16[ys, xs]) + 1e-4))
+    n[ys - y0, xs - x0] = 1
+    mean = ndi.uniform_filter(d, 9) / np.maximum(ndi.uniform_filter(n, 9), 1e-6)
+    return float(np.percentile(np.abs(mean[ys - y0, xs - x0]), 99.5))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -420,7 +441,7 @@ def lines_of(ctx, pid: str, regions: list[str], x) -> list[dict]:
     """The lines of one photo, from `<out>/places/<photo>.json` when it is there (the places looked at are the places run)."""
     f = ctx.out / "places" / f"{pid}.json"
     if f.exists():
-        return json.loads(f.read_text())
+        return [dict(l, region=RELABEL.get(l["item"], l["region"])) for l in json.loads(f.read_text())]
     step = max(1, max(x.shape[:2]) // 1500)
     gray = C.gray_of(x, step)
     out: list[dict] = []
@@ -489,7 +510,7 @@ def part_run(ctx, ids: list[str]) -> None:
         removals = [brush_of(line, (h, w), i + 1)[0] for i, line in enumerate(lines)]
         holes = [hole_of(line, (h, w)) for line in lines]
         res, refused = {}, {}
-        for m in ("heal", "fill", "auto"):
+        for m in ("heal", "fill", "auto") if pid in AUTO_PHOTOS else ("heal", "fill"):
             res[m], refused[m], _, _ = O.render_with_refusals(ctx.ym, dng, d / "r-node", O.with_method(removals, m))
         hole = np.zeros((h, w), bool)
         allowed = np.zeros((h, w), bool)
@@ -518,7 +539,7 @@ def part_run(ctx, ids: list[str]) -> None:
                 q = measure_line(v, comp, gt, (ys, xs), mine, allowed, lp, boxes)
                 q["ghost"] = ghost(band.of(v), truth)
                 row["m"][name] = q
-            if (i + 1) not in refused["auto"]:
+            if "auto" in res and (i + 1) not in refused["auto"]:
                 row["auto_is"] = next((m for m in ("heal", "fill") if (i + 1) not in refused[m] and np.array_equal(res["auto"][ys, xs], res[m][ys, xs])), "other")
             # windows for the eye: the middle of the line, and for a line into busy things also where it enters them
             shots = {"mid": boxes[len(boxes) // 2]}
@@ -580,7 +601,7 @@ def part_time(ctx, ids: list[str]) -> None:
 # ---------------------------------------------------------------------------------------------------------------
 
 #: A difference that counts, per number (LPIPS as in OR-19; the ghost in stops).
-MARGIN = {"hole_lpips": 0.05, "hole_de00": 0.5, "ghost": 0.05, "rim_err": 0.03, "level": 0.02}
+MARGIN = {"hole_lpips": 0.05, "hole_de00": 0.5, "ghost": 0.05, "rim_err": 0.03, "level": 0.02, "blot": 0.05}
 
 
 def value(m: dict, key: str) -> float:
@@ -616,7 +637,7 @@ def sheet(ctx, rows: list[dict], name: str, tag: str = "mid") -> None:
         h, f = r["m"].get("heal"), r["m"].get("fill")
         text = f"{r['item']} w={r['width']} t={r['t_over_L']:.4f}"
         if h and f:
-            text += f"  heal lpips {h['hole_lpips']:.3f} ghost {h['ghost']['abs']:.3f} | fill lpips {f['hole_lpips']:.3f} ghost {f['ghost']['abs']:.3f}"
+            text += "".join(f"  {n}: lpips {m['hole_lpips']:.3f} ghost {m['ghost']['abs']:.3f} blot {m['blot']:.3f}" for n, m in (("heal", h), ("fill", f)))
         d = ImageDraw.Draw(img)
         d.rectangle([0, 0, 7 * len(text), 13], fill=(0, 0, 0))
         d.text((2, 1), text, fill=(255, 255, 0))
@@ -636,21 +657,21 @@ def sheet(ctx, rows: list[dict], name: str, tag: str = "mid") -> None:
 def part_report(ctx, ids: list[str]) -> None:
     rows = R.load(ctx.out / "lines.jsonl")
     print(len(rows), "lines,", len({r["photo"] for r in rows}), "photos; leak", sum(sum(r["leak"].values()) for r in rows),
-          "; refused", sum(any(r["refused"].values()) for r in rows), "; auto", {k: sum(r.get("auto_is") == k for r in rows) for k in ("heal", "fill", "other")})
+          "; refused", sum(any(r["refused"].values()) for r in rows), "; auto", {k: sum(r.get("auto_is") == k for r in rows) for k in ("heal", "fill", "other", None)})
     for key in MARGIN:
         print(f"\n{key}: n, fill better/worse, median heal -> fill")
-        for region in (*PLAN, None):
+        for region in (*REGIONS, None):
             for width in (*WIDTHS, None):
                 of = [r for r in rows if (region is None or r["region"] == region) and (width is None or r["width"] == width)]
                 p = paired(of, key)
                 if p["n"]:
                     print(f"  {region or 'all':12} {width or 'all'!s:7} {p['n']:3}  {p['fill_better']:3}/{p['fill_worse']:<3} {p['heal']:.3f} -> {p['fill']:.3f}")
-    for region in PLAN:
+    for region in REGIONS:
         for width in WIDTHS:
             of = [r for r in rows if r["region"] == region and r["width"] == width]
-            sheet(ctx, of, f"{region}-{int(width * 1e4):02d}")
+            sheet(ctx, of, f"{region}-{round(width * 1e4):02d}")
             if region == "sky_to_busy":
-                sheet(ctx, of, f"{region}-{int(width * 1e4):02d}-end", "end")
+                sheet(ctx, of, f"{region}-{round(width * 1e4):02d}-end", "end")
 
 
 def main(argv=None) -> int:
