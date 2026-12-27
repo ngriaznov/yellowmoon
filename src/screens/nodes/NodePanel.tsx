@@ -1,3 +1,4 @@
+import { onlyATooltipTookIt } from "../../components/tooltipEscape";
 import type { ReactNode } from "react";
 import type { NodeId, PhotoSummary, ResolvedSettings } from "../../api/types";
 import { NODE_TABS, panelKindOf, TabBar, tabPanelProps } from "../../components";
@@ -128,7 +129,7 @@ export function NodePanel({ store, photo, rs, node, tab, onTab, graph, pickingWh
       data-node-kind={item.kind}
       hidden={hidden || undefined}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !((item.kind === "agent_grade" && running) || readOnly) || !onCancelGrade || event.defaultPrevented) return;
+        if (event.key !== "Escape" || !((item.kind === "agent_grade" && running) || readOnly) || !onCancelGrade || (event.defaultPrevented && !onlyATooltipTookIt(event.nativeEvent))) return;
         event.preventDefault();
         event.stopPropagation();
         onCancelGrade();

@@ -475,3 +475,41 @@ test.describe("without a mouse", () => {
     expect(real(problems)).toEqual([]);
   });
 });
+
+// An open tooltip is the top layer and takes Escape (Radix marks the key as used). Under a view it must not: one Esc closes it and ends the view.
+test.describe("Esc with a tooltip over Show spots", () => {
+  const spots = (page: Page): Locator => card(page, "View").getByRole("button", { name: "Show spots" });
+  const threshold = (page: Page): Locator => card(page, "View").getByRole("slider", { name: "Threshold" });
+  const tooltip = (page: Page): Locator => page.locator('[data-slot="tooltip-content"]');
+
+  /** A new Object Removal node with Show spots on, switched on from the keyboard. */
+  async function showingSpots(page: Page): Promise<void> {
+    await graphView(page, {});
+    await page.getByRole("button", { name: "Add node" }).click();
+    await page.getByRole("menu", { name: "Add node" }).getByRole("menuitem", { name: /^Object Removal/ }).click();
+    await spots(page).focus();
+    await page.keyboard.press("Space");
+    await expect(spots(page)).toHaveAttribute("aria-pressed", "true");
+  }
+
+  test("the pointer resting on the Threshold row: one Esc closes its tooltip and ends the view", async ({ page }) => {
+    await showingSpots(page);
+    await threshold(page).hover();
+    await expect(tooltip(page)).toContainText("How faint a mark has to be");
+    await threshold(page).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(spots(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(tooltip(page)).toHaveCount(0);
+  });
+
+  test("a tooltip opened from the keyboard: one Esc closes it and ends the view", async ({ page }) => {
+    await showingSpots(page);
+    // The Size slider of the Spot tool shows its tooltip when the focus is on it.
+    await card(page, "Tools").getByRole("slider", { name: "Size" }).focus();
+    await expect(tooltip(page)).toContainText("The size of the next spot");
+    await page.keyboard.press("Escape");
+    await expect(spots(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(tooltip(page)).toHaveCount(0);
+  });
+});
