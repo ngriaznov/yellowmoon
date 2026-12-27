@@ -353,11 +353,8 @@ fn linear_id(gid: vec3<u32>, group: vec3<u32>, local: u32) -> u32 {
     return (group.y * u32(RM.i[11].x) + group.x) * RM_GROUP + local;
 }
 
-fn op_rim(k: u32) {
-    let count = u32(RM.i[5].y);
-    if (k >= count) {
-        return;
-    }
+// The mismatch of rim sample `k` from its band; `w` is 1, or 0 when no pixel of the band counts.
+fn rim_mean(k: u32) -> vec4<f32> {
     let s = u32(RM.i[5].z) + 6u * k;
     let start = rm_ints[s + 2u];
     let len = rm_ints[s + 3u];
@@ -399,15 +396,43 @@ fn op_rim(k: u32) {
         }
     }
     sum = sum + block;
-    var out = vec3<f32>(0.0);
-    if (n > 0u) {
-        let mean = sum / f32(n);
-        let cm = RM.f[0].y;
-        out = vec3<f32>(
-            select(0.0, clamp(mean.x, -cm, cm), rm_finite(mean.x)),
-            select(0.0, clamp(mean.y, -cm, cm), rm_finite(mean.y)),
-            select(0.0, clamp(mean.z, -cm, cm), rm_finite(mean.z)),
-        );
+    if (n == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let mean = sum / f32(n);
+    let cm = RM.f[0].y;
+    return vec4<f32>(
+        select(0.0, clamp(mean.x, -cm, cm), rm_finite(mean.x)),
+        select(0.0, clamp(mean.y, -cm, cm), rm_finite(mean.y)),
+        select(0.0, clamp(mean.z, -cm, cm), rm_finite(mean.z)),
+        1.0,
+    );
+}
+
+fn op_rim(k: u32) {
+    let count = u32(RM.i[5].y);
+    if (k >= count) {
+        return;
+    }
+    var out = rim_mean(k);
+    // A sample with no usable band takes its mismatch from the nearest usable ones on either side, linear in the steps
+    // between them (`fill_along_rim`); 0 when there is none.
+    if (out.w == 0.0) {
+        var a = vec4<f32>(0.0);
+        var b = vec4<f32>(0.0);
+        var da = 0u;
+        var db = 0u;
+        for (var d = 1u; d < count && a.w == 0.0; d = d + 1u) {
+            a = rim_mean((k + count - d) % count);
+            da = d;
+        }
+        for (var d = 1u; d < count && b.w == 0.0; d = d + 1u) {
+            b = rim_mean((k + d) % count);
+            db = d;
+        }
+        if (a.w != 0.0 && b.w != 0.0) {
+            out = a + (b - a) * (f32(da) / f32(da + db));
+        }
     }
     let at = u32(RM.i[1].x) + 3u * k;
     rm_out[at] = out.x;

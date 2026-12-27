@@ -15,5 +15,7 @@ pub mod holes;
 pub mod skin;
 
 /// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a
-/// constant of [`holes`] (or of the search and Fill, in their tasks) makes the fields again. OR-05 set it to 1; OR-07b moved it to 2 (the band of a piece thinner than 3 px is widened to 1.5 px).
-pub const REMOVAL_RULES_VERSION: u32 = 2;
+/// constant of [`holes`] (or of the search and Fill, in their tasks) makes the fields again. OR-05 set it to 1; OR-07b moved it to 2 (the band of a piece thinner than 3 px is widened to 1.5 px); OR-F5 to 3 (the rim
+/// bands leave out the other holes themselves and no margin round them, a Heal's band pixel counts only with a source outside every
+/// hole, and a rim sample without a band is interpolated along the rim).
+pub const REMOVAL_RULES_VERSION: u32 = 3;
