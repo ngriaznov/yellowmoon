@@ -508,12 +508,44 @@ const NB_FEW_HELD: f32 = 4.0;
 const NB_GATE_START: f32 = 5.0;
 const NB_GATE_END: f32 = 10.0;
 
-// The 7 by 7 neighbourhood of the pixel being measured: the values and which of them exist.
-var<private> nb_v: array<vec3<f32>, 49>;
-var<private> nb_has: array<bool, 49>;
+// The value of the list's picture at a pixel, and whether there is one: the content is defined everywhere, the picture only
+// in the window.
+fn nb_read(x: i32, y: i32, content: bool, has: ptr<function, bool>) -> vec3<f32> {
+    if (content) {
+        *has = true;
+        return content_sample(f32(x), f32(y));
+    }
+    *has = aw_inside(x, y);
+    if (!*has) {
+        return vec3<f32>(0.0);
+    }
+    return pic_at(x, y);
+}
 
-// `noise::pixel` of the list at pixel `(x, y)`: the rim's (list 0) or the base's (list 1). The high-pass, and how much of a
-// measurement it is; invalid where the 5 by 5 box is not inside the picture or the result is not finite.
+fn nb_difference(x: i32, y: i32, content: bool, v: vec3<f32>) -> f32 {
+    var has = false;
+    let n = nb_read(x, y, content, &has);
+    if (!has) {
+        return 3.0e38;
+    }
+    let d = n - v;
+    return dot(d, d);
+}
+
+// `noise::liveliness` of a pixel: from the second smallest of the four squared differences to its neighbours.
+fn nb_liveliness(x: i32, y: i32, content: bool) -> f32 {
+    var has = false;
+    let v = nb_read(x, y, content, &has);
+    let a = nb_difference(x, y - 1, content, v);
+    let b = nb_difference(x, y + 1, content, v);
+    let c = nb_difference(x - 1, y, content, v);
+    let d = nb_difference(x + 1, y, content, v);
+    let second = min(max(min(a, b), min(c, d)), min(max(a, b), max(c, d)));
+    return clamp(second / NB_FLAT_DIFFERENCE - 1.0, 0.0, 1.0);
+}
+
+// `noise::Measure::pixel` of the list at pixel `(x, y)`: the rim's (list 0) or the base's (list 1). The high-pass, and how
+// much of a measurement it is; invalid where the 5 by 5 box is not inside the picture or the result is not finite.
 fn noise_pixel(x: i32, y: i32, ok: ptr<function, bool>, held: ptr<function, f32>) -> vec3<f32> {
     *ok = false;
     var cx = x;
@@ -524,60 +556,35 @@ fn noise_pixel(x: i32, y: i32, ok: ptr<function, bool>, held: ptr<function, f32>
         cx = x + o.x;
         cy = y + o.y;
     }
-    // The content is defined everywhere; the picture only in the window, and the box has to be inside it.
     if (!content && (!aw_inside(cx - 2, cy - 2) || !aw_inside(cx + 2, cy + 2))) {
         return vec3<f32>(0.0);
     }
-    for (var k = 0; k < 49; k = k + 1) {
-        let px = cx + k % 7 - 3;
-        let py = cy + k / 7 - 3;
-        if (content) {
-            nb_v[k] = content_sample(f32(px), f32(py));
-            nb_has[k] = true;
-        } else {
-            nb_has[k] = aw_inside(px, py);
-            if (nb_has[k]) {
-                nb_v[k] = pic_at(px, py);
+    var sum = vec3<f32>(0.0);
+    var centre = vec3<f32>(0.0);
+    var has = false;
+    for (var j = -2; j <= 2; j = j + 1) {
+        for (var i = -2; i <= 2; i = i + 1) {
+            let v = nb_read(cx + i, cy + j, content, &has);
+            sum = sum + v;
+            if (i == 0 && j == 0) {
+                centre = v;
             }
         }
     }
-    var sum = vec3<f32>(0.0);
-    for (var j = 1; j < 6; j = j + 1) {
-        for (var i = 1; i < 6; i = i + 1) {
-            sum = sum + nb_v[7 * j + i];
-        }
-    }
-    let hp = nb_v[24] - sum / 25.0;
+    let hp = centre - sum / 25.0;
     if (!rm_finite3(hp)) {
         return hp;
     }
+    // The window is looked at in nine places, two pixels apart.
     var least = 1.0;
-    for (var j = 1; j < 6 && least > 0.0; j = j + 1) {
-        for (var i = 1; i < 6; i = i + 1) {
-            least = min(least, nb_liveliness(7 * j + i));
+    for (var j = -2; j <= 2 && least > 0.0; j = j + 2) {
+        for (var i = -2; i <= 2; i = i + 2) {
+            least = min(least, nb_liveliness(cx + i, cy + j, content));
         }
     }
     *held = least;
     *ok = true;
     return hp;
-}
-
-fn nb_difference(k: i32, n: i32) -> f32 {
-    if (!nb_has[n]) {
-        return 3.0e38;
-    }
-    let d = nb_v[n] - nb_v[k];
-    return dot(d, d);
-}
-
-// `noise::liveliness` of place `k`: from the second smallest of the four squared differences.
-fn nb_liveliness(k: i32) -> f32 {
-    let a = nb_difference(k, k - 7);
-    let b = nb_difference(k, k + 7);
-    let c = nb_difference(k, k - 1);
-    let d = nb_difference(k, k + 1);
-    let second = min(max(min(a, b), min(c, d)), min(max(a, b), max(c, d)));
-    return clamp(second / NB_FLAT_DIFFERENCE - 1.0, 0.0, 1.0);
 }
 
 // One block of the list: `(x0, y0, the pixels of rows 0..3, those of rows 4..7)`, a bit a pixel in reading order.
@@ -628,6 +635,9 @@ fn op_noise_blocks(b: u32) {
 // ---- NOISE_COV: which blocks are calm, their covariance, and for the second list the grain's matrix -----------------------
 
 var<workgroup> sh_sum: array<array<f32, 7>, 256>;
+// The places tried in a step of the search, and each lane's sums for them.
+var<workgroup> sh_try: array<u32, 4>;
+var<workgroup> sh_four: array<vec4<f32>, 256>;
 
 fn nb_at(b: u32, half: u32) -> u32 {
     return u32(RM.i[8].z) + NB_FLOATS * b + 7u * half;
@@ -766,30 +776,56 @@ fn op_noise_cov(local: u32) {
             }
         }
         let all = nb_both(local, total, top, true);
-        // The ramp's place, by halving the range of the floating-point numbers.
+        // The ramp's place: the least floating-point number whose weights reach a quarter of the validity, found by cutting
+        // the range in five (four places tried a step, so 14 steps reach every number; lane 0 keeps the range).
         let target_sum = 0.25 * all.x;
         var low = 0u;
         var high = bitcast<u32>(2.0 * all.y);
-        for (var step = 0u; step < 32u; step = step + 1u) {
-            let middle = low + (high - low) / 2u;
-            let place = bitcast<f32>(middle);
-            var sum = 0.0;
+        for (var step = 0u; step < 14u; step = step + 1u) {
+            if (local == 0u) {
+                let d = high - low;
+                for (var k = 1u; k <= 4u; k = k + 1u) {
+                    sh_try[k - 1u] = low + (d / 5u) * k + (d % 5u) * k / 5u;
+                }
+            }
+            workgroupBarrier();
+            var places: vec4<f32>;
+            for (var k = 0u; k < 4u; k = k + 1u) {
+                places[k] = bitcast<f32>(sh_try[k]);
+            }
+            var sums = vec4<f32>(0.0);
             for (var b = local; b < n; b = b + RM_GROUP) {
                 let valid = nb_valid(b);
                 if (valid > 0.0) {
-                    sum = sum + valid * nb_ramp(nb_energy(b, chooser), place);
+                    let e = nb_energy(b, chooser);
+                    for (var k = 0u; k < 4u; k = k + 1u) {
+                        sums[k] = sums[k] + valid * nb_ramp(e, places[k]);
+                    }
                 }
             }
-            let got = nb_both(local, sum, 0.0, false).x;
-            if (high - low > 1u) {
-                if (got < target_sum) {
-                    low = middle;
-                } else {
-                    high = middle;
+            sh_four[local] = sums;
+            workgroupBarrier();
+            if (local == 0u && high - low > 1u) {
+                var got = vec4<f32>(0.0);
+                for (var l = 0u; l < RM_GROUP; l = l + 1u) {
+                    got = got + sh_four[l];
+                }
+                // The sums grow with the place.
+                for (var k = 0u; k < 4u; k = k + 1u) {
+                    if (got[k] < target_sum) {
+                        low = max(low, sh_try[k]);
+                    } else {
+                        high = min(high, sh_try[k]);
+                    }
                 }
             }
+            workgroupBarrier();
         }
-        let place = bitcast<f32>(high);
+        if (local == 0u) {
+            sh_try[0] = high;
+        }
+        workgroupBarrier();
+        let place = bitcast<f32>(sh_try[0]);
         var weights = 0.0;
         var calm_sum = 0.0;
         for (var b = local; b < n; b = b + RM_GROUP) {

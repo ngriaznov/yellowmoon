@@ -8,7 +8,7 @@
 //! **Every step is a continuous function of the pixels**, so the device's `f32` cannot reach another answer by putting two
 //! nearly equal numbers in another order:
 //!
-//! * a pixel counts only if nothing in its 5 by 5 window is **flat** ([`liveliness`]): a pixel equal to two of its four
+//! * a pixel counts only if nothing in its 5 by 5 window is **flat** (looked at in nine places of it) ([`liveliness`]): a pixel equal to two of its four
 //!   neighbours lies in an area that holds no measurement of noise (clipped to white or black), and its high-pass, or that of a
 //!   pixel beside it, would be nothing or the step at the area's edge. Such pixels are not calm; they are left out;
 //! * a block counts by how much it holds ([`validity`]) times a ramp over its energy ([`calm_weight`]), and the ramp is placed
@@ -18,6 +18,8 @@
 //! All sums run in a fixed order (blocks in reading order, pixels in reading order within a block).
 
 use std::collections::BTreeMap;
+
+use super::Window;
 
 /// The side of a block in pixels.
 pub const BLOCK: i64 = 8;
@@ -50,57 +52,100 @@ pub type Matrix = [[f64; 3]; 3];
 pub type Pixel = ([i64; 2], [f64; 3], f64);
 
 /// The side of the neighbourhood a pixel is measured in: the 5 by 5 box of the high-pass and a pixel round it.
-const REACH: usize = 7;
+pub const REACH: usize = 7;
 
 /// How lively a pixel is from the squared differences to its four neighbours (a missing one counts as different): 0 where two
 /// of them are equal to it, 1 where the second smallest difference is twice [`FLAT_DIFFERENCE`] or more.
 #[must_use]
-pub fn liveliness(mut squared: [f64; 4]) -> f64 {
-    squared.sort_by(f64::total_cmp);
-    (squared[1] / FLAT_DIFFERENCE - 1.0).clamp(0.0, 1.0)
+pub fn liveliness([a, b, c, d]: [f64; 4]) -> f64 {
+    // The second smallest of the four, without a sort.
+    let second = a.min(b).max(c.min(d)).min(a.max(b).min(c.max(d)));
+    (second / FLAT_DIFFERENCE - 1.0).clamp(0.0, 1.0)
 }
 
-/// The pixel `(x, y)` of the picture `read`: none where the 5 by 5 box is not entirely inside it or holds a value that is not
-/// finite.
-#[must_use]
-pub fn pixel(read: &dyn Fn(i64, i64) -> Option<[f64; 3]>, x: i64, y: i64) -> Option<Pixel> {
-    let mut at = [[None; REACH]; REACH];
-    for (j, row) in (-3..=3).zip(&mut at) {
-        for (i, v) in (-3..=3).zip(row) {
-            *v = read(x + i, y + j);
+/// A picture being measured: each of its pixels is read, and judged flat or not, once, however many windows it lies in.
+pub struct Measure<F> {
+    read: F,
+    area: Window,
+    values: Vec<Option<Option<[f64; 3]>>>,
+    lively: Vec<f64>,
+}
+
+impl<F: Fn(i64, i64) -> Option<[f64; 3]>> Measure<F> {
+    /// Over `read`, keeping what it finds inside `area` (a pixel outside it is read each time).
+    pub fn new(area: Window, read: F) -> Self {
+        Self {
+            read,
+            area,
+            values: vec![None; area.len()],
+            lively: vec![-1.0; area.len()],
         }
     }
-    let mut sum = [0.0f64; 3];
-    for row in &at[1..6] {
-        for p in &row[1..6] {
-            let p = (*p)?;
-            for c in 0..3 {
-                sum[c] += p[c];
+
+    fn value(&mut self, x: i64, y: i64) -> Option<[f64; 3]> {
+        match self.area.index(x, y) {
+            Some(i) => *self.values[i].get_or_insert_with(|| (self.read)(x, y)),
+            None => (self.read)(x, y),
+        }
+    }
+
+    fn liveliness_at(&mut self, x: i64, y: i64, v: [f64; 3]) -> f64 {
+        let at = self.area.index(x, y);
+        if let Some(i) = at
+            && self.lively[i] >= 0.0
+        {
+            return self.lively[i];
+        }
+        let squared = [(x, y - 1), (x, y + 1), (x - 1, y), (x + 1, y)].map(|(a, b)| {
+            self.value(a, b).map_or(f64::INFINITY, |n| {
+                (n[0] - v[0]) * (n[0] - v[0])
+                    + (n[1] - v[1]) * (n[1] - v[1])
+                    + (n[2] - v[2]) * (n[2] - v[2])
+            })
+        });
+        let out = liveliness(squared);
+        if let Some(i) = at {
+            self.lively[i] = out;
+        }
+        out
+    }
+
+    /// The pixel `(x, y)`: none where the 5 by 5 box is not entirely inside the picture or holds a value that is not finite.
+    pub fn pixel(&mut self, x: i64, y: i64) -> Option<Pixel> {
+        let mut sum = [0.0f64; 3];
+        for j in -2..=2 {
+            for i in -2..=2 {
+                let p = self.value(x + i, y + j)?;
+                sum[0] += p[0];
+                sum[1] += p[1];
+                sum[2] += p[2];
             }
         }
-    }
-    let centre = at[3][3]?;
-    let hp = [
-        centre[0] - sum[0] / 25.0,
-        centre[1] - sum[1] / 25.0,
-        centre[2] - sum[2] / 25.0,
-    ];
-    if !hp.iter().all(|e| e.is_finite()) {
-        return None;
-    }
-    let mut held = 1.0f64;
-    for j in 1..6 {
-        for i in 1..6 {
-            let v = at[j][i]?;
-            let squared = [(j - 1, i), (j + 1, i), (j, i - 1), (j, i + 1)].map(|(b, a)| {
-                at[b][a].map_or(f64::INFINITY, |n: [f64; 3]| {
-                    (0..3).map(|c| (n[c] - v[c]) * (n[c] - v[c])).sum()
-                })
-            });
-            held = held.min(liveliness(squared));
+        let centre = self.value(x, y)?;
+        let hp = [
+            centre[0] - sum[0] / 25.0,
+            centre[1] - sum[1] / 25.0,
+            centre[2] - sum[2] / 25.0,
+        ];
+        if !hp.iter().all(|e| e.is_finite()) {
+            return None;
         }
+        // The window is looked at in nine places, two pixels apart: an area of two pixels or more that reaches into it is met.
+        let mut held = 1.0f64;
+        for j in [-2, 0, 2] {
+            for i in [-2, 0, 2] {
+                let v = self.value(x + i, y + j)?;
+                held = held.min(self.liveliness_at(x + i, y + j, v));
+            }
+        }
+        Some(([x, y], hp, held))
     }
-    Some(([x, y], hp, held))
+}
+
+/// [`Measure::pixel`] of one pixel.
+#[must_use]
+pub fn pixel(read: &dyn Fn(i64, i64) -> Option<[f64; 3]>, x: i64, y: i64) -> Option<Pixel> {
+    Measure::new(Window::new(x - 3, y - 3, REACH, REACH), read).pixel(x, y)
 }
 
 /// How much a block counts, from the presence its poorer half holds: a block with little in either half cannot choose or be

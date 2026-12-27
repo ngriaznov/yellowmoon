@@ -798,13 +798,20 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
     let grid = piece.tone.membrane(&delta_k);
 
     let v = ctx.v;
+    let w = piece.mask.window;
+    let grown = |w: Window| {
+        let g = noise::REACH / 2;
+        Window::new(w.x - g as i64, w.y - g as i64, w.w + 2 * g, w.h + 2 * g)
+    };
+    // The rim bands lie in the piece's read box, round its mask.
+    let mut picture = noise::Measure::new(grown(piece.read_box()), |a, b| v.get(a, b));
     let rim: Vec<noise::Pixel> = piece
         .rim_band
         .iter()
-        .filter_map(|p| noise::pixel(&|a, b| v.get(a, b), i64::from(p[0]), i64::from(p[1])))
+        .filter_map(|p| picture.pixel(i64::from(p[0]), i64::from(p[1])))
         .collect();
     // The base at each pixel of `H_d`: a Heal's where it copies from (kept at the pixel's own place), a Fill's of `F + h`.
-    let w = piece.mask.window;
+    let mut content = noise::Measure::new(grown(w), |a, b| Some(base_at(piece, ctx, a, b)));
     let mut base = Vec::new();
     for y in w.y..w.y1() {
         for x in w.x..w.x1() {
@@ -814,13 +821,9 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
             let found = match &piece.base {
                 Base::Heal { offsets } | Base::Diffuse { offsets } => {
                     let o = offsets.get(x, y);
-                    noise::pixel(
-                        &|a, b| v.get(a, b),
-                        x + i64::from(o[0]),
-                        y + i64::from(o[1]),
-                    )
+                    picture.pixel(x + i64::from(o[0]), y + i64::from(o[1]))
                 }
-                Base::Fill { .. } => noise::pixel(&|a, b| Some(base_at(piece, ctx, a, b)), x, y),
+                Base::Fill { .. } => content.pixel(x, y),
             };
             if let Some((_, hp, held)) = found {
                 base.push(([x, y], hp, held));

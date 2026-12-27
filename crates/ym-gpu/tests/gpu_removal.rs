@@ -8,7 +8,7 @@
 //! | the grain's integer sum `S` of places (negative ones included), seeds and channels | bit for bit `grain::uniform_sum` |
 //! | the grain's `z` | bit for bit the f32 expression `(S + 2 - 131072) / 65536 * sqrt 3`, and within [`Z_BOUND`] of the f64 oracle |
 //! | the analysis picture at scale 1 (the gather at whole places) | bit for bit the input's pixels |
-//! | the reduction pass (`delta_k`, the membrane on the tone grid, `sigma`) of Heal, Fill and edge pieces | at most [`REDUCE_BOUND`] from `ym_color::removal::reduce` |
+//! | the reduction pass (`delta_k`, the membrane on the tone grid, the grain's matrix) of Heal, Fill and edge pieces | at most [`REDUCE_BOUND`] from `ym_color::removal::reduce` |
 //! | a cluster at scale 1 (Heal, Fill, overlapping pieces, a hard edge, a hole at the frame's edge) | `W` within [`W_BOUND`], `F` weighted by `W` within [`F_BOUND`] of `geo::render_cluster` |
 //! | a cluster through a geometry (a quarter-size view, a 2.5 step, a turn by an angle) | the same bounds |
 //! | a diffusion path's content made by the caller | as the same piece given as a Fill on the CPU |
