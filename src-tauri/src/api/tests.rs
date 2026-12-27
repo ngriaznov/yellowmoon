@@ -1187,6 +1187,113 @@ fn url_of(event: &NodeThumbnailsReady, node: u32) -> String {
         .clone()
 }
 
+/// A request for node thumbnails that a viewport frame interrupts while they are being made. The frame is held open
+/// (queued or running) until the returned sender is used, so nothing is taken up again before that. Which
+/// exposure the attempt used does not matter: each one changes the first node, and so every node's picture.
+fn interrupted_thumbnails(
+    h: &Harness,
+    photo: PhotoId,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    ym_core::scheduler::JobHandle<()>,
+) {
+    let scheduler = h.api.core().renderer.scheduler();
+    for attempt in 0..200u32 {
+        let change: SettingsPatch = serde_json::from_value(json!({
+            "nodes": { "1": { "trim": { "exposure_ev": f64::from(attempt) * 0.01 + 0.01 } } }
+        }))
+        .expect("patch");
+        h.api.update_settings(photo, &change).expect("update");
+        let events = node_thumbnail_events(h).len();
+        let before = scheduler.interruptions();
+        h.api.node_thumbnails(photo);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !scheduler.yielding_job_running() && node_thumbnail_events(h).len() == events {
+            assert!(std::time::Instant::now() < deadline, "no thumbnails job");
+            std::thread::yield_now();
+        }
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let frame = scheduler.submit(
+            ym_core::scheduler::Priority::Viewport,
+            Some(core_id(photo)),
+            move |_| {
+                let _ = held.recv();
+            },
+        );
+        if scheduler.interruptions() > before {
+            return (release, frame);
+        }
+        drop(release);
+        frame.wait().expect("frame");
+        assert!(h.api.node_thumbnailer().wait_idle(WAIT));
+    }
+    panic!("no job was interrupted in 200 attempts");
+}
+
+#[test]
+fn thumbnails_a_frame_interrupted_arrive_without_being_asked_for_again() {
+    let h = Harness::new();
+    h.open(1);
+    h.develop();
+    let id = h.first();
+    h.api
+        .update_settings(id, &three_node_patch())
+        .expect("a graph of three nodes");
+    let (release, frame) = interrupted_thumbnails(&h, id);
+    let before = node_thumbnail_events(&h).len();
+    // Not while the frame is held.
+    assert!(
+        !h.api
+            .node_thumbnailer()
+            .wait_idle(std::time::Duration::from_millis(600))
+    );
+    assert_eq!(node_thumbnail_events(&h).len(), before);
+    release.send(()).expect("the frame waits");
+    frame.wait().expect("frame");
+    // More frames of the same pan, one after another.
+    let scheduler = h.api.core().renderer.scheduler();
+    for _ in 0..20 {
+        scheduler
+            .submit(
+                ym_core::scheduler::Priority::Viewport,
+                Some(core_id(id)),
+                |_| (),
+            )
+            .wait()
+            .expect("frame");
+    }
+    assert!(h.api.node_thumbnailer().wait_idle(WAIT));
+    let events = node_thumbnail_events(&h);
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(nodes_of(&events[before]), vec![1, 2, 3]);
+}
+
+#[test]
+fn interrupted_thumbnails_of_a_photo_that_was_left_do_not_come_back() {
+    let h = Harness::new();
+    h.open(2);
+    h.develop();
+    let ids: Vec<PhotoId> = h
+        .api
+        .session_state()
+        .expect("state")
+        .photos
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    h.api
+        .update_settings(ids[0], &three_node_patch())
+        .expect("a graph of three nodes");
+    h.api.core().renderer.navigate(core_id(ids[0]));
+    let (release, frame) = interrupted_thumbnails(&h, ids[0]);
+    let before = node_thumbnail_events(&h).len();
+    h.api.core().renderer.navigate(core_id(ids[1]));
+    drop(release);
+    let _ = frame.wait();
+    assert!(h.api.node_thumbnailer().wait_idle(WAIT));
+    assert_eq!(node_thumbnail_events(&h).len(), before);
+}
+
 #[test]
 fn node_thumbnails_are_asked_for_at_once_and_arrive_as_addresses_of_the_nodes_that_changed() {
     let h = Harness::new();

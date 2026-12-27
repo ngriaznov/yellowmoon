@@ -586,6 +586,21 @@ pub fn render_cluster(
     geo: &dyn Geometry,
     render_box: Window,
 ) -> Vec<Option<FillWeight>> {
+    // A check that never says stop always gives the values.
+    render_cluster_unless(runs, input, render_v, geo, render_box, &|| false).unwrap_or_default()
+}
+
+/// [`render_cluster`] that gives up: `cancelled` is asked before and after the reduction and the apply of each piece, and
+/// once a row of the render, and `None` is the answer once it says so.
+#[must_use]
+pub fn render_cluster_unless(
+    runs: &[PieceRun<'_>],
+    input: &Picture,
+    render_v: &Picture,
+    geo: &dyn Geometry,
+    render_box: Window,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<Option<FillWeight>>> {
     let mut made = Made {
         input,
         out: input.clone(),
@@ -599,7 +614,13 @@ pub fn render_cluster(
             edge_px: run.edge_px,
             seed: run.seed,
         };
+        if cancelled() {
+            return None;
+        }
         let red = reduce(run.piece, &ctx);
+        if cancelled() {
+            return None;
+        }
         render_piece(run.piece, &red, &ctx, &mut made.out);
         let win = run.piece.mask.window;
         for y in win.y..win.y1() {
@@ -617,6 +638,9 @@ pub fn render_cluster(
     let taps = (r.ceil() as usize).clamp(1, 8);
     let mut out = Vec::with_capacity(render_box.len());
     for y in render_box.y..render_box.y1() {
+        if cancelled() {
+            return None;
+        }
         for x in render_box.x..render_box.x1() {
             let (qx, qy) = geo.to_analysis(x as f64, y as f64);
             let (qx, qy) = (snap(qx), snap(qy));
@@ -645,7 +669,7 @@ pub fn render_cluster(
             out.push(f.iter().all(|e| e.is_finite()).then_some((f, w.min(1.0))));
         }
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -1168,6 +1192,49 @@ mod tests {
                 Ok((took, window)) => eprintln!("{name}: before {took:?} {window:?}"),
                 Err(_) => eprintln!("{name}: before over half an hour"),
             }
+        }
+    }
+
+    #[test]
+    fn a_cluster_given_up_at_any_check_answers_nothing_and_one_carried_through_the_same_values() {
+        use crate::removal::double::heal_constant_piece;
+        use std::cell::Cell;
+        let frame = Window::new(0, 0, 200, 160);
+        let piece =
+            heal_constant_piece(frame, [90.0, 80.0], 9.0, 4.0, [40, 0], 4.0).expect("piece");
+        let data = (0..frame.len())
+            .map(|i| {
+                [
+                    0.3 + (i % 7) as f64 * 0.01,
+                    0.35,
+                    0.4 + (i % 5) as f64 * 0.01,
+                ]
+            })
+            .collect();
+        let input = Picture::new(frame, data).expect("picture");
+        let runs = [PieceRun {
+            piece: &piece,
+            edge_px: 3.0,
+            seed: 1,
+        }];
+        let out = Window::new(70, 60, 40, 40);
+        let whole = render_cluster(&runs, &input, &input, &Unit, out);
+        let asked = Cell::new(0usize);
+        let counted = render_cluster_unless(&runs, &input, &input, &Unit, out, &|| {
+            asked.set(asked.get() + 1);
+            false
+        });
+        assert_eq!(counted.as_ref(), Some(&whole));
+        // Before and after the reduction, and once a row.
+        assert_eq!(asked.get(), 2 + out.h);
+        for stop_at in [1, 2, 3, asked.get()] {
+            let calls = Cell::new(0usize);
+            let got = render_cluster_unless(&runs, &input, &input, &Unit, out, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() >= stop_at
+            });
+            assert_eq!(got, None, "stopped at check {stop_at}");
+            assert_eq!(calls.get(), stop_at, "nothing goes on after the stop");
         }
     }
 

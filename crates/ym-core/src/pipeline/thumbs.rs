@@ -65,6 +65,7 @@ use super::surface::{normalise_median, surface_source};
 use super::viewport::{MaskView, ViewportState};
 use crate::apple_auto::{AdvisorPicture, PICTURE_LONG_EDGE_PX};
 use crate::reference::{ReferenceError, ReferencePicture, SCENE_LONG_EDGE_PX};
+use crate::scheduler::Yielding;
 use crate::session::{PhotoId, PictureInput, PictureRenderer, ThumbnailInput, ThumbnailRenderer};
 use crate::settings::{
     ColorWarp, Curves, DevelopSettings, MaskSettings, NodeGrade, NodeId, NodeKind, NodeLink,
@@ -1229,15 +1230,17 @@ impl Renderer {
 
     /// Queues the node thumbnails of a photo ([`Renderer::node_thumbnails`]) at
     /// [`Priority::Thumbnail`]. Like a look tile it is a request of a panel for the photo on screen,
-    /// and moving to another photo cancels it (see [`Renderer::spawn_look_thumbnail`]).
+    /// and moving to another photo cancels it (see [`Renderer::spawn_look_thumbnail`]). A viewport
+    /// frame interrupts it ([`JobScheduler::submit_yielding`](crate::scheduler::JobScheduler::submit_yielding)):
+    /// the pictures already made are kept, and the caller asks again once the viewer is still.
     #[must_use]
     pub fn spawn_node_thumbnails(
         &self,
         src: PhotoSource,
-    ) -> JobHandle<Result<Vec<NodeThumbnail>, RenderError>> {
+    ) -> Yielding<Result<Vec<NodeThumbnail>, RenderError>> {
         let r = self.clone();
         let id = src.id;
-        self.scheduler().submit_superseded(
+        self.scheduler().submit_yielding(
             Priority::Thumbnail,
             id,
             move |token| r.node_thumbnails(&src, token),
