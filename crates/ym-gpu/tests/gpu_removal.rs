@@ -8,7 +8,7 @@
 //! | the grain's integer sum `S` of places (negative ones included), seeds and channels | bit for bit `grain::uniform_sum` |
 //! | the grain's `z` | bit for bit the f32 expression `(S + 2 - 131072) / 65536 * sqrt 3`, and within [`Z_BOUND`] of the f64 oracle |
 //! | the analysis picture at scale 1 (the gather at whole places) | bit for bit the input's pixels |
-//! | the reduction pass (`delta_k`, the membrane on the tone grid, `sigma`) of Heal, Fill and edge pieces | at most [`REDUCE_BOUND`] from `ym_color::removal::reduce` |
+//! | the reduction pass (`delta_k`, the membrane on the tone grid, the grain's matrix) of Heal, Fill and edge pieces | at most [`REDUCE_BOUND`] from `ym_color::removal::reduce` |
 //! | a cluster at scale 1 (Heal, Fill, overlapping pieces, a hard edge, a hole at the frame's edge) | `W` within [`W_BOUND`], `F` weighted by `W` within [`F_BOUND`] of `geo::render_cluster` |
 //! | a cluster through a geometry (a quarter-size view, a 2.5 step, a turn by an angle) | the same bounds |
 //! | a diffusion path's content made by the caller | as the same piece given as a Fill on the CPU |
@@ -469,7 +469,7 @@ fn the_reduction_pass_matches_the_reference() {
                     };
                     let red = reduce(&piece, &ctxr);
                     let dev_piece = &out.host.pieces[0];
-                    let (mut d_delta, mut d_grid, mut d_sigma) = (0.0f64, 0.0f64, 0.0f64);
+                    let (mut d_delta, mut d_grid, mut d_grain) = (0.0f64, 0.0f64, 0.0f64);
                     assert_eq!(dev_piece.delta_k.len(), red.delta_k.len(), "{name}");
                     for (a, b) in dev_piece.delta_k.iter().zip(&red.delta_k) {
                         for c in 0..3 {
@@ -481,15 +481,17 @@ fn the_reduction_pass_matches_the_reference() {
                             d_grid = d_grid.max((f64::from(a[c]) - b[c]).abs());
                         }
                     }
-                    for c in 0..3 {
-                        d_sigma = d_sigma.max((f64::from(dev_piece.sigma[c]) - red.sigma[c]).abs());
+                    for (a, b) in dev_piece.grain.iter().zip(&red.grain) {
+                        for c in 0..3 {
+                            d_grain = d_grain.max((f64::from(a[c]) - b[c]).abs());
+                        }
                     }
-                    let scale = red.sigma.iter().copied().fold(0.0f64, f64::max);
+                    let scale = red.sigma().iter().copied().fold(0.0f64, f64::max);
                     lines.push(format!(
-                        "{name}: delta_k {d_delta:.2e}, membrane {d_grid:.2e}, sigma {d_sigma:.2e} (sigma up to {scale:.2e}, {} rim samples)",
+                        "{name}: delta_k {d_delta:.2e}, membrane {d_grid:.2e}, grain {d_grain:.2e} (grain sd up to {scale:.2e}, {} rim samples)",
                         red.delta_k.len()
                     ));
-                    for (what, d) in [("delta_k", d_delta), ("membrane", d_grid), ("sigma", d_sigma)] {
+                    for (what, d) in [("delta_k", d_delta), ("membrane", d_grid), ("grain", d_grain)] {
                         assert!(d < REDUCE_BOUND, "{name}: {what} {d}");
                     }
                 }
@@ -823,5 +825,146 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
             "{:?} diffusion content from the caller, against the same piece as a Fill: {line}",
             dev.mode
         );
+    }
+}
+
+/// The pictures that try the noise measure: the noise 3 stops stronger and weaker, a flat picture, and clipped areas beside
+/// noise (nothing to measure there).
+fn noise_pictures() -> Vec<(&'static str, Picture)> {
+    let of = |amplitude: f64, base: [f64; 3]| textured_scene(frame(), base, amplitude, 3);
+    let clipped = |part: fn(i64, i64) -> bool| {
+        let noisy = of(0.012, [0.35, 0.40, 0.45]);
+        Picture::from_fn(frame(), |x, y| {
+            if part(x, y) {
+                [0.9; 3]
+            } else {
+                noisy.at_clamped(x, y)
+            }
+        })
+    };
+    // Neighbours about one 16-bit code apart, where the flat test decides.
+    let clean = |codes: f64, slope: f64| {
+        let code = 1.0 / 65_536.0;
+        let noisy = of(codes * code, [0.35, 0.40, 0.45]);
+        Picture::from_fn(frame(), |x, y| {
+            noisy
+                .at_clamped(x, y)
+                .map(|e| e + slope * code * (x + y) as f64)
+        })
+    };
+    [
+        ("one code of noise", clean(1.0, 0.0)),
+        ("half a code of noise on a ramp", clean(0.5, 1.0)),
+        ("a ramp of two codes", clean(0.0, 2.0)),
+        ("noise 3 stops stronger", of(0.096, [0.35, 0.40, 0.45])),
+        ("noise 3 stops weaker", of(0.0015, [0.20, 0.25, 0.30])),
+        ("flat", of(0.0, [0.35, 0.40, 0.45])),
+        ("flat black", of(0.0, [0.0; 3])),
+        ("clipped above the mark", clipped(|_, y| y < 55)),
+        ("clipped but for a strip", clipped(|_, y| y < 68)),
+        ("clipped everywhere", clipped(|_, _| true)),
+    ]
+    .into_iter()
+    .map(|(name, p)| (name, f32_picture(p)))
+    .collect()
+}
+
+/// The pieces of the odd pictures: the three bases, small and large.
+fn view_pieces() -> Vec<(&'static str, PieceAnalysis)> {
+    let diffuse = |centre, radius, band| {
+        let mut piece = heal(centre, radius, band, [30, -5]);
+        let Base::Heal { offsets } = piece.base else {
+            panic!("a Heal piece")
+        };
+        piece.base = Base::Diffuse { offsets };
+        piece
+    };
+    vec![
+        ("heal", heal([70.0, 55.0], 9.0, 4.0, [30, -5])),
+        ("heal, tiny", heal([40.0, 60.0], 1.5, 3.0, [20, 10])),
+        ("heal, large", ramp_heal([80.0, 60.0], 36.0, 12.0)),
+        (
+            "heal at the frame's edge",
+            heal([4.0, 60.0], 7.0, 4.0, [30, 20]),
+        ),
+        ("diffuse", diffuse([70.0, 55.0], 9.0, 4.0)),
+        ("fill", fill([80.0, 60.0], 14.0, 5.0)),
+        ("fill, large", fill([80.0, 60.0], 30.0, 6.0)),
+        ("fill with no band at all", walled_fill()),
+    ]
+}
+
+#[test]
+fn the_grain_matches_the_reference_on_odd_pictures_and_any_view() {
+    for dev in gpus() {
+        let lines = dev
+            .gpu
+            .run(JobSpec::new(Priority::Viewport), |ctx, _| {
+                let mut lines = Vec::new();
+                let pieces = view_pieces();
+                for (picture, render) in noise_pictures() {
+                    let (mut worst, mut largest) = (0.0f64, 0.0f64);
+                    for (name, piece) in &pieces {
+                        let whole = piece.mask.window;
+                        let case = Case::new(render.clone(), whole, vec![(piece.clone(), 3.0, 5)]);
+                        let out = run_case(ctx, &case, &Unit, false);
+                        let ctxr = Render {
+                            v: &out.input,
+                            texture: None,
+                            key: None,
+                            edge_px: 3.0,
+                            seed: 5,
+                        };
+                        let red = reduce(piece, &ctxr);
+                        let grain = out.host.pieces[0].grain;
+                        for (a, b) in grain.iter().zip(&red.grain) {
+                            for c in 0..3 {
+                                assert!(a[c].is_finite(), "{picture}, {name}: {grain:?}");
+                                worst = worst.max((f64::from(a[c]) - b[c]).abs());
+                            }
+                        }
+                        largest = red.sigma().iter().copied().fold(largest, f64::max);
+                        if picture.starts_with("flat") || picture == "clipped everywhere" {
+                            // `rounding` only: the Fill's content is not flat, so its base holds what the rim lacks.
+                            assert!(red.sigma().iter().all(|s| *s < 1e-9), "{picture}, {name}");
+                        }
+                        // The same piece made for a part of the pixels: the same grain and the same bits where they overlap.
+                        let part = Window::new(whole.x + 3, whole.y + 2, whole.w / 2, whole.h / 2);
+                        let tile = Case::new(render.clone(), part, vec![(piece.clone(), 3.0, 5)]);
+                        let t = run_case(ctx, &tile, &Unit, false);
+                        assert_eq!(
+                            t.host.pieces[0].grain.map(|r| r.map(f32::to_bits)),
+                            grain.map(|r| r.map(f32::to_bits)),
+                            "{picture}, {name}: the grain depends on the view"
+                        );
+                        let (n, m) = (whole.len(), part.len());
+                        for (i, (x, y)) in (part.y..part.y1())
+                            .flat_map(|y| (part.x..part.x1()).map(move |x| (x, y)))
+                            .enumerate()
+                        {
+                            let j = (y - whole.y) as usize * whole.w + (x - whole.x) as usize;
+                            for c in 0..4 {
+                                assert_eq!(
+                                    t.host.res[c * m + i].to_bits(),
+                                    out.host.res[c * n + j].to_bits(),
+                                    "{picture}, {name}: tile at ({x}, {y})"
+                                );
+                            }
+                        }
+                        let (_, wdf, df) = compare(&case, &out, false);
+                        assert!(
+                            wdf < F_BOUND && df < F_BOUND,
+                            "{picture}, {name}: {wdf} {df}"
+                        );
+                    }
+                    assert!(worst < REDUCE_BOUND, "{picture}: grain {worst}");
+                    lines.push(format!(
+                        "{picture}: grain {worst:.2e} (sd up to {largest:.2e})"
+                    ));
+                }
+                Ok(lines.join("\n"))
+            })
+            .expect("GPU run");
+        eprintln!("{:?} grain on odd pictures:\n{lines}", dev.mode);
     }
 }

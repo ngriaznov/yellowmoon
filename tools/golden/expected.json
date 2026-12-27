@@ -849,16 +849,16 @@
       "pipeline_version": "0.18.1"
     },
     "synthetic/node-removal-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
-      "pixels_sha256": "7d7cb96413729668082beb431ad95e4f03fe0333e7120e815eb93c07eaf46f21",
+      "pixels_sha256": "522822553e51862dd43a98206540fea419cd25328502922f492cc2097e3fafac",
       "width": 1248,
       "height": 832,
-      "pipeline_version": "0.19.0"
+      "pipeline_version": "0.22.1"
     },
     "synthetic/node-removal-heal__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
-      "pixels_sha256": "ffcc3902ff822f19d32c847def2bcd8e17089a74436e4b27def1819d184c16dd",
+      "pixels_sha256": "d9567173d1c173cf5acbe577e56a37f793d3469275a7e32989d1321de56e31d3",
       "width": 1248,
       "height": 832,
-      "pipeline_version": "0.19.0"
+      "pipeline_version": "0.22.1"
     },
     "synthetic/node-uniform-graded__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "e8e0671e6d5ea0321461ba19f339db3443556925e1c9ac22e13a4a018f398411",
@@ -1328,6 +1328,13 @@
       "pipeline_version": "0.22.0",
       "note": "RF-10: the X-T200 is framed by the zoom its camera block states, as its own JPEG is (docs/39 section 4.3).",
       "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.1",
+      "note": "OR-F9: the grain of a filled area is the photo's noise from calm blocks, correlated between channels (owner, 2026-12-27); node-removal-fill also re-pins OR-F7 (the pin was from before it), node-removal-heal moved by OR-F9 alone; max_delta_e_2000 was not measured by this update, the numbers are in docs/37 section 15",
+      "changed": 2,
       "added": 0,
       "max_delta_e_2000": 0.0
     }

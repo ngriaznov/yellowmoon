@@ -8,7 +8,7 @@
 //!   [`tone::ToneGrid`] with its mean-value weights, [`tone::RimSample`]): one [`PieceAnalysis`] per connected piece of the hole.
 //!   Coordinates are **analysis pixels of the photo frame**, a pixel's centre at its integer coordinates.
 //! * **The per-render reduction** ([`reduce`], section 4.2 and 4.3, spec section 7): the rim mismatch `delta_k`, the membrane on the
-//!   coarse grid and the grain statistics, made once per render over whole bands so a tile equals the whole frame.
+//!   coarse grid and the photo's noise ([`noise`]), made once per render over whole bands so a tile equals the whole frame.
 //! * **The grain** ([`grain`]): an integer hash and four summed uniforms; integer steps only, so WGSL reproduces it bit for bit.
 //! * **The law** ([`fill_value`], [`finish_pixel`], [`render_piece`], [`render_pieces`]): `f = b + delta + n`, `m = w k`,
 //!   `out = v + m (f - v)`; outside `H_d` the input's bits (`m == 0`), inside `H` the fill (`w == 1`).
@@ -21,6 +21,7 @@ use std::fmt;
 pub mod double;
 pub mod geo;
 pub mod grain;
+pub mod noise;
 pub mod tone;
 
 #[cfg(test)]
@@ -30,12 +31,6 @@ use tone::{RimSample, ToneGrid};
 
 /// The cap of the rim mismatch, per channel, in LogC4 codes: two stops (`docs/37` section 4.2; one stop is 0.0648 codes).
 pub const C_MAX_CODES: f64 = 2.0 * 0.0648;
-
-/// The cap of the grain's standard deviation as a multiple of the rim's (section 4.3).
-pub const GRAIN_CAP_FACTOR: f64 = 1.5;
-
-/// Half the side of the high-pass's box in pixels: the box is 5 by 5 (section 4.3, `v - box5(v)`).
-pub const HIGH_PASS_RADIUS: i64 = 2;
 
 /// How far [`PieceAnalysis::read_box`] grows its box: the gather's bilinear tap and the high-pass's 5 by 5 box (2) with a pixel to spare.
 pub const READ_GROW_PX: i64 = 3;
@@ -762,29 +757,35 @@ pub struct Reduction {
     pub delta_k: Vec<[f64; 3]>,
     /// The membrane `N(u)` at the tone grid's nodes (reading order).
     pub grid: Vec<[f64; 3]>,
-    /// The standard deviation of the high-pass over the rim band, per channel (`s_t`).
-    pub rim_std: [f64; 3],
-    /// The standard deviation of the high-pass over the base (the source footprint, `s_s`), per channel.
-    pub base_std: [f64; 3],
-    /// The grain's standard deviation `sigma_c` (section 4.3).
-    pub sigma: [f64; 3],
+    /// The covariance of the noise round the hole, from the rim band ([`noise::covariance`]).
+    pub rim_noise: noise::Matrix,
+    /// The covariance of the noise the base already has: the source footprint of a Heal, the content of a Fill.
+    pub base_noise: noise::Matrix,
+    /// The grain's matrix, `n = grain * z` (section 4.3): the square root of what the base is missing.
+    pub grain: noise::Matrix,
 }
 
 impl Reduction {
-    /// A reduction that changes nothing: `delta = 0`, `sigma = 0` (a Heal then copies exactly).
+    /// A reduction that changes nothing: `delta = 0` and no grain (a Heal then copies exactly).
     #[must_use]
     pub fn zero(piece: &PieceAnalysis) -> Self {
         Self {
             delta_k: vec![[0.0; 3]; piece.rim.len()],
             grid: vec![[0.0; 3]; piece.tone.node_count()],
-            rim_std: [0.0; 3],
-            base_std: [0.0; 3],
-            sigma: [0.0; 3],
+            rim_noise: [[0.0; 3]; 3],
+            base_noise: [[0.0; 3]; 3],
+            grain: [[0.0; 3]; 3],
         }
+    }
+
+    /// The grain's standard deviation per channel.
+    #[must_use]
+    pub fn sigma(&self) -> [f64; 3] {
+        std::array::from_fn(|c| self.grain[c].iter().map(|e| e * e).sum::<f64>().sqrt())
     }
 }
 
-/// The reduction pass for one piece: `delta_k`, the membrane on the grid and the grain statistics. Fixed order throughout; the same
+/// The reduction pass for one piece: `delta_k`, the membrane on the grid and the grain. Fixed order throughout; the same
 /// bits on any number of threads (it is single threaded and reads whole bands).
 #[must_use]
 pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
@@ -797,68 +798,49 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
     let grid = piece.tone.membrane(&delta_k);
 
     let v = ctx.v;
-    let rim_hp: Vec<[f64; 3]> = piece
+    let w = piece.mask.window;
+    let grown = |w: Window| {
+        let g = noise::REACH / 2;
+        Window::new(w.x - g as i64, w.y - g as i64, w.w + 2 * g, w.h + 2 * g)
+    };
+    // The rim bands lie in the piece's read box, round its mask.
+    let mut picture = noise::Measure::new(grown(piece.read_box()), |a, b| v.get(a, b));
+    let rim: Vec<noise::Pixel> = piece
         .rim_band
         .iter()
-        .filter_map(|p| high_pass(&|x, y| v.get(x, y), i64::from(p[0]), i64::from(p[1])))
+        .filter_map(|p| picture.pixel(i64::from(p[0]), i64::from(p[1])))
         .collect();
-    let rim_std = std_of(&rim_hp);
-
-    let base_hp: Vec<[f64; 3]> = match &piece.base {
-        Base::Heal { offsets } | Base::Diffuse { offsets } => {
-            let mut out = Vec::new();
-            let w = piece.mask.window;
-            for y in w.y..w.y1() {
-                for x in w.x..w.x1() {
-                    if piece.mask.in_filled(x, y) {
-                        let o = offsets.get(x, y);
-                        if let Some(hp) = high_pass(
-                            &|a, b| v.get(a, b),
-                            x + i64::from(o[0]),
-                            y + i64::from(o[1]),
-                        ) {
-                            out.push(hp);
-                        }
-                    }
-                }
+    // The base at each pixel of `H_d`: a Heal's where it copies from (kept at the pixel's own place), a Fill's of `F + h`.
+    let mut content = noise::Measure::new(grown(w), |a, b| Some(base_at(piece, ctx, a, b)));
+    let mut base = Vec::new();
+    for y in w.y..w.y1() {
+        for x in w.x..w.x1() {
+            if !piece.mask.in_filled(x, y) {
+                continue;
             }
-            out
-        }
-        Base::Fill { .. } => {
-            let mut out = Vec::new();
-            let w = piece.mask.window;
-            for y in w.y..w.y1() {
-                for x in w.x..w.x1() {
-                    if piece.mask.in_filled(x, y)
-                        && let Some(hp) = high_pass(&|a, b| Some(base_at(piece, ctx, a, b)), x, y)
-                    {
-                        out.push(hp);
-                    }
+            let found = match &piece.base {
+                Base::Heal { offsets } | Base::Diffuse { offsets } => {
+                    let o = offsets.get(x, y);
+                    picture.pixel(x + i64::from(o[0]), y + i64::from(o[1]))
                 }
+                Base::Fill { .. } => content.pixel(x, y),
+            };
+            if let Some((_, hp, held)) = found {
+                base.push(([x, y], hp, held));
             }
-            out
-        }
-    };
-    let base_std = std_of(&base_hp);
-
-    let mut sigma = [0.0; 3];
-    for c in 0..3 {
-        let st = rim_std[c];
-        let ss = base_std[c];
-        sigma[c] = (st * st - ss * ss)
-            .max(0.0)
-            .sqrt()
-            .min(GRAIN_CAP_FACTOR * st);
-        if !sigma[c].is_finite() {
-            sigma[c] = 0.0;
         }
     }
+    let rim_noise = noise::covariance(&rim);
+    let base_noise = noise::covariance(&base);
+    let grain = noise::positive_root(std::array::from_fn(|i| {
+        std::array::from_fn(|j| rim_noise[i][j] - base_noise[i][j])
+    }));
     Reduction {
         delta_k,
         grid,
-        rim_std,
-        base_std,
-        sigma,
+        rim_noise,
+        base_noise,
+        grain,
     }
 }
 
@@ -943,47 +925,6 @@ fn fill_along_rim(measured: &[Option<[f64; 3]>]) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// `x - box5(x)` at an integer pixel, or none if the 5 by 5 box is not entirely inside the reader or holds a value that is not finite.
-fn high_pass(read: &dyn Fn(i64, i64) -> Option<[f64; 3]>, x: i64, y: i64) -> Option<[f64; 3]> {
-    let centre = read(x, y)?;
-    let mut sum = [0.0f64; 3];
-    for dy in -HIGH_PASS_RADIUS..=HIGH_PASS_RADIUS {
-        for dx in -HIGH_PASS_RADIUS..=HIGH_PASS_RADIUS {
-            let p = read(x + dx, y + dy)?;
-            for c in 0..3 {
-                sum[c] += p[c];
-            }
-        }
-    }
-    let n = ((2 * HIGH_PASS_RADIUS + 1) * (2 * HIGH_PASS_RADIUS + 1)) as f64;
-    let out = [
-        centre[0] - sum[0] / n,
-        centre[1] - sum[1] / n,
-        centre[2] - sum[2] / n,
-    ];
-    out.iter().all(|e| e.is_finite()).then_some(out)
-}
-
-/// The population standard deviation per channel (two passes, in order); 0 for fewer than two values or a result that is not finite.
-fn std_of(values: &[[f64; 3]]) -> [f64; 3] {
-    if values.len() < 2 {
-        return [0.0; 3];
-    }
-    let n = values.len() as f64;
-    let mut out = [0.0; 3];
-    for c in 0..3 {
-        let mean = values.iter().map(|v| v[c]).sum::<f64>() / n;
-        let var = values
-            .iter()
-            .map(|v| (v[c] - mean) * (v[c] - mean))
-            .sum::<f64>()
-            / n;
-        let s = var.sqrt();
-        out[c] = if s.is_finite() { s } else { 0.0 };
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------------------------
 // The law
 // ---------------------------------------------------------------------------------------------
@@ -1039,7 +980,7 @@ pub fn fill_value(
 ) -> [f64; 3] {
     let b = base_at(piece, ctx, x, y);
     let delta = piece.tone.interp(&red.grid, x as f64, y as f64);
-    let n = grain::noise_rgb(ctx.seed, x, y, red.sigma);
+    let n = grain::noise_rgb(ctx.seed, x, y, &red.grain);
     [
         b[0] + delta[0] + n[0],
         b[1] + delta[1] + n[1],

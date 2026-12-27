@@ -69,14 +69,16 @@ pub fn unit_noise(seed: u32, x: i64, y: i64, channel: usize) -> f64 {
     (f64::from(s) + 2.0 - 131_072.0) / 65_536.0 * SQRT_3
 }
 
-/// `n_c = sigma_c z` for the three channels. A negative or non-finite `sigma` gives 0: the grain is never subtracted.
+/// `n = m z`: the unit noise of the three channels through the grain's matrix, which gives it the channels' correlation
+/// (`docs/37` section 4.3). A matrix of zeros gives 0 bit for bit, and so does a sum that is not finite.
 #[must_use]
-pub fn noise_rgb(seed: u32, x: i64, y: i64, sigma: [f64; 3]) -> [f64; 3] {
-    let mut out = [0.0; 3];
-    for (c, s) in sigma.iter().enumerate() {
-        if *s > 0.0 && s.is_finite() {
-            out[c] = s * unit_noise(seed, x, y, c);
-        }
+pub fn noise_rgb(seed: u32, x: i64, y: i64, m: &[[f64; 3]; 3]) -> [f64; 3] {
+    if m.iter().flatten().all(|e| *e == 0.0) {
+        return [0.0; 3];
     }
-    out
+    let z: [f64; 3] = std::array::from_fn(|c| unit_noise(seed, x, y, c));
+    std::array::from_fn(|i| {
+        let n = m[i][0] * z[0] + m[i][1] * z[1] + m[i][2] * z[2];
+        if n.is_finite() { n } else { 0.0 }
+    })
 }

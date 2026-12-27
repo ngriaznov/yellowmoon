@@ -380,7 +380,10 @@ fn a_hole_in_a_constant_field_is_the_constant_and_the_grain_adds_nothing() {
         seed: 7,
     };
     let red = reduce(&analysis, &ctx);
-    assert_eq!(red.sigma, [0.0; 3], "no grain where the rim has none");
+    assert!(
+        red.sigma().iter().all(|s| *s < 1e-9),
+        "no grain where the rim has none"
+    );
     let mut worst = 0.0f64;
     for y in window.y..window.y1() {
         for x in window.x..window.x1() {
