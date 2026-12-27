@@ -339,7 +339,7 @@ fn method_g_is_bit_identical_for_one_and_four_threads() {
         height: 1100,
         ..x_trans()
     };
-    let raw = decode(&m, BlockCfa::Binned);
+    let raw = decode(&m, BlockCfa::Bin);
     let frame = FrameData::new(&raw).expect("frame");
     let run = |threads: usize| {
         let pool = rayon::ThreadPoolBuilder::new()
