@@ -56,11 +56,11 @@ use super::object::{FeatureKind, PREPARE_DEBOUNCE};
 use super::removal_raw::RawStore;
 use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
-use crate::scheduler::MemoryLedger;
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, live_removal_nodes};
 use crate::pipeline::removal::{CantBeMade, RemovalAnalyser, RemovalPhase};
 use crate::pipeline::surface::surface_source;
+use crate::scheduler::MemoryLedger;
 use crate::session::PhotoId;
 use crate::settings::{
     NO_OBJECT_MODEL_SENTENCE, Removal, RemovalMethod, RemovalSelect, RemovalSource,
@@ -945,10 +945,10 @@ impl<'a> Reader<'a> {
         let reads = self.raw.plan(&self.key, rect);
         let mut made = Vec::with_capacity(reads.missing.len());
         for &m in &reads.missing {
-            self.pixels
-                .fetch_add((m.w * m.h) as u64, Ordering::Relaxed);
+            self.pixels.fetch_add((m.w * m.h) as u64, Ordering::Relaxed);
             let image = Arc::new(job.region(m, false)?);
-            self.raw.keep(&self.key, m, Arc::clone(&image), &self.ledger);
+            self.raw
+                .keep(&self.key, m, Arc::clone(&image), &self.ledger);
             made.push((m, image));
         }
         Ok(reads.assemble(rect, &made))

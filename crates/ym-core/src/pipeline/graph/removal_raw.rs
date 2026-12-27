@@ -96,16 +96,20 @@ impl RawStore {
     }
 
     /// Keeps `image`, the pixels of `rect` of the picture `key`, while the ledger and the capacity allow it.
-    pub(super) fn keep(&self, key: &str, rect: Rect, image: Arc<RgbImage>, ledger: &Arc<MemoryLedger>) {
+    pub(super) fn keep(
+        &self,
+        key: &str,
+        rect: Rect,
+        image: Arc<RgbImage>,
+        ledger: &Arc<MemoryLedger>,
+    ) {
         let bytes = bytes_of(rect);
         let mut inner = lock(&self.0);
         if inner.key != key || bytes > CAPACITY_BYTES {
             return;
         }
         // What the new rectangle holds whole is of no more use.
-        inner
-            .pieces
-            .retain(|p| p.rect.intersect(&rect) != p.rect);
+        inner.pieces.retain(|p| p.rect.intersect(&rect) != p.rect);
         let mut total: usize = inner.pieces.iter().map(|p| bytes_of(p.rect)).sum();
         while total + bytes > CAPACITY_BYTES && !inner.pieces.is_empty() {
             total -= bytes_of(inner.pieces.remove(0).rect);
@@ -190,7 +194,11 @@ mod tests {
     fn read(store: &RawStore, ledger: &Arc<MemoryLedger>, key: &str, rect: Rect) -> usize {
         let plan = store.plan(key, rect);
         let made: Vec<_> = plan.missing.iter().map(|&m| (m, picture(m))).collect();
-        assert_eq!(plan.assemble(rect, &made).data, picture(rect).data, "{rect:?}");
+        assert_eq!(
+            plan.assemble(rect, &made).data,
+            picture(rect).data,
+            "{rect:?}"
+        );
         for (r, image) in &made {
             store.keep(key, *r, Arc::clone(image), ledger);
         }
@@ -201,7 +209,10 @@ mod tests {
     fn a_read_makes_only_what_no_earlier_read_made() {
         let ledger = MemoryLedger::new(1 << 30);
         let store = RawStore::default();
-        assert_eq!(read(&store, &ledger, "a", Rect::new(100, 100, 600, 600)), 360_000);
+        assert_eq!(
+            read(&store, &ledger, "a", Rect::new(100, 100, 600, 600)),
+            360_000
+        );
         // The same window, and one inside it: nothing.
         assert_eq!(read(&store, &ledger, "a", Rect::new(100, 100, 600, 600)), 0);
         assert_eq!(read(&store, &ledger, "a", Rect::new(200, 300, 100, 50)), 0);
@@ -211,7 +222,10 @@ mod tests {
         // A window that only the two together hold.
         assert_eq!(read(&store, &ledger, "a", Rect::new(100, 130, 640, 570)), 0);
         // Another picture: nothing of the old one is used.
-        assert_eq!(read(&store, &ledger, "b", Rect::new(100, 100, 600, 600)), 360_000);
+        assert_eq!(
+            read(&store, &ledger, "b", Rect::new(100, 100, 600, 600)),
+            360_000
+        );
         assert_eq!(ledger.used(), 360_000 * 12);
         store.clear();
         assert_eq!((store.bytes(), ledger.used()), (0, 0));
@@ -242,7 +256,11 @@ mod tests {
                 for x in 0..40 {
                     let inside = |r: &Rect| x >= r.x && x < r.x1() && y >= r.y && y < r.y1();
                     let want = usize::from(inside(&a) && !inside(&b));
-                    assert_eq!(parts.iter().filter(|r| inside(r)).count(), want, "{b:?} {x} {y}");
+                    assert_eq!(
+                        parts.iter().filter(|r| inside(r)).count(),
+                        want,
+                        "{b:?} {x} {y}"
+                    );
                 }
             }
         }

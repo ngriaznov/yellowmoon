@@ -52,7 +52,12 @@ fn cpu_s() -> f64 {
         .map_or("", |(_, r)| r)
         .split_whitespace()
         .collect();
-    let ticks = |i: usize| fields.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let ticks = |i: usize| {
+        fields
+            .get(i)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
     (ticks(11) + ticks(12)) / 100.0
 }
 
@@ -100,6 +105,44 @@ fn step(r: &Renderer, src: &PhotoSource, label: &str, selections: &[Value]) {
     );
 }
 
+/// How long the node thumbnails of the photo take with 0, 3 and 10 finished removals (`--only=thumbs`): the job that holds the
+/// foreground worker while it runs.
+fn thumbs(src: &PhotoSource) {
+    let cancel = CancelToken::new();
+    for n in [0_u32, 3, 10] {
+        let spots: Vec<_> = (0..n)
+            .map(|i| {
+                let (col, row) = (f64::from(i % 5), f64::from(i / 5));
+                spot(0.45 + 0.012 * col, 0.45 + 0.018 * row, 0.004)
+            })
+            .collect();
+        let with = with(src, &spots);
+        let r = Renderer::neutral_only().expect("render thread");
+        r.navigate(with.id);
+        r.removal_prepare(&with);
+        while r.removal_worker_alive(with.id) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for pass in ["first", "again after Edge"] {
+            // Another Edge leaves the analyses as they are and makes the thumbnails anew.
+            let mut edited = with.settings.clone();
+            if pass != "first"
+                && let Some(node) = edited.nodes.removal_mut(2)
+            {
+                node.removals.iter_mut().for_each(|r| r.edge = 60.0);
+            }
+            let (t, cpu) = (Instant::now(), cpu_s());
+            r.node_thumbnails(&with.with_settings(edited), &cancel)
+                .expect("thumbnails");
+            println!(
+                "thumbnails, {n:>2} removals, {pass:<16} wall {:6.3} s  cpu {:6.2} s",
+                t.elapsed().as_secs_f64(),
+                cpu_s() - cpu
+            );
+        }
+    }
+}
+
 /// A digest of the bits of a few windows of the analysis picture (`--only=windows`): equal digests between two builds are the
 /// same pixels.
 fn windows(src: &PhotoSource) {
@@ -139,6 +182,10 @@ fn main() {
     for path in files {
         let (_session, src) = develop(Path::new(&path));
         println!("== {path}  threads {}", rayon::current_num_threads());
+        if wants("thumbs") && only.is_some() {
+            thumbs(&src);
+            continue;
+        }
         if wants("windows") && only.is_some() {
             windows(&src);
             continue;
@@ -161,12 +208,18 @@ fn main() {
                 continue;
             }
             let r = fresh();
-            step(&r, &src, &format!("{name} cold"), std::slice::from_ref(&cold));
+            step(
+                &r,
+                &src,
+                &format!("{name} cold"),
+                std::slice::from_ref(&cold),
+            );
             step(&r, &src, &format!("{name} warm (2nd)"), &[cold, warm]);
         }
-        for (name, step_x, step_y, x0, y0) in
-            [("near", 0.012, 0.018, 0.45, 0.45), ("far", 0.17, 0.5, 0.15, 0.25)]
-        {
+        for (name, step_x, step_y, x0, y0) in [
+            ("near", 0.012, 0.018, 0.45, 0.45),
+            ("far", 0.17, 0.5, 0.15, 0.25),
+        ] {
             if !wants(name) {
                 continue;
             }

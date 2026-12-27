@@ -268,4 +268,22 @@ mod tests {
         assert!(wts.iter().all(|w| (0.0..=1.0).contains(w)));
         assert!(weights(&image(0, 0, |_, _, _| 0.0)).is_empty());
     }
+
+    #[test]
+    fn output_is_bit_identical_for_one_and_four_threads() {
+        let img = image(523, 389, |c, x, y| {
+            0.2 + 0.1 * ((x + c) % 2) as f32 + 0.001 * ((y * 31 + x * 7 + c) % 97) as f32
+        });
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| suppress(&img, &NoiseSigma::Scalar(0.01), 50.0))
+        };
+        let (one, four) = (run(1), run(4));
+        assert!(one != img);
+        let bits = |i: &RgbImage| i.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&one), bits(&four));
+    }
 }

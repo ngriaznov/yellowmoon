@@ -557,4 +557,21 @@ mod tests {
         let flat = image(40, 40, |c, _, _| [0.1, 0.12, 0.08][c]);
         assert_eq!(stage.apply(&flat), flat);
     }
+
+    #[test]
+    fn output_is_bit_identical_for_one_and_four_threads() {
+        let img = blotchy(523, 389, 0.02);
+        let stage = CoarseChroma::resolve(noise(), 100.0).unwrap();
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| stage.apply(&img))
+        };
+        let (one, four) = (run(1), run(4));
+        assert!(one != img);
+        let bits = |i: &RgbImage| i.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&one), bits(&four));
+    }
 }
