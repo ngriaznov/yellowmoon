@@ -1038,3 +1038,120 @@ fn a_find_on_a_removal_that_is_not_an_object_removal_is_refused() {
         }
     }
 }
+
+// ---- a pixel is made once (docs/37 section 15, OR-F3) --------------------------------------------------------------
+
+/// A photo large enough for a removal's window to be a small part of it, with noise and clipped highlights.
+fn large_photo() -> Developed {
+    let scene = Scene::new(
+        1600,
+        1200,
+        light("sony-ilce-7rm4", 4800.0),
+        Layout::Patchwork,
+        1.2,
+    )
+    .noise(2e-4, 2e-6)
+    .seed(7);
+    Developed::new(&scene, MODEL)
+}
+
+fn prepared(r: &Renderer, src: &PhotoSource) -> RemovalSet {
+    r.removal_prepare(src);
+    wait_until("the removals", 120, || !r.removal_worker_alive(src.id));
+    r.removals_viewer(src).expect("a set")
+}
+
+/// Windows that overlap share the pixels of the raw chain, and are the bits of windows read on their own.
+#[test]
+fn overlapping_windows_are_the_bits_of_windows_read_alone() {
+    let d = large_photo();
+    let r = renderer_with(None);
+    r.navigate(d.id);
+    let src = d.source();
+    let area = |x, y, w, h| ym_color::mask_raster::Area { x, y, w, h };
+    // A window, the same one moved by a little (two strips), one inside, one across a corner, and one apart.
+    let areas = [
+        area(300, 200, 500, 480),
+        area(337, 231, 500, 480),
+        area(400, 300, 101, 77),
+        area(0, 0, 420, 360),
+        area(1000, 700, 600, 500),
+        area(250, 180, 700, 600),
+    ];
+    let cancel = CancelToken::new();
+    let together = r
+        .removal_windows_shared(&src, &areas, &cancel)
+        .expect("a pass");
+    let alone = renderer_with(None);
+    for (a, (picture, guide)) in areas.iter().zip(&together) {
+        let (p, g) = alone.removal_window(&src, *a, &cancel).expect("a window");
+        let bits = |v: &[[f64; 3]]| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(picture.data()), bits(p.data()), "{a:?}");
+        assert_eq!(
+            guide.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            g.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "{a:?}"
+        );
+    }
+}
+
+/// A neighbouring spot and another variant make only what no earlier window made; a memory warning lets the pixels go; an export
+/// neither takes nor keeps them; and the analyses are those of a renderer that had nothing kept.
+#[test]
+fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
+    let d = large_photo();
+    let r = renderer_with(None);
+    r.navigate(d.id);
+    let base = d.source();
+    let src = |removals: Vec<Value>| base.with_settings(one(removals));
+    let made = || r.removal_window_pixels(d.id);
+
+    let a = spot_r(1, 0.5, 0.5, 0.008);
+    let b = spot_r(2, 0.53, 0.52, 0.008);
+    prepared(&r, &src(vec![a.clone()]));
+    let first = made();
+    assert!(first > 0);
+
+    // The second spot's window is the first's moved, and the first is analysed again (its neighbour's hole is in its window).
+    prepared(&r, &src(vec![a.clone(), b.clone()]));
+    assert_eq!(r.removal_analyses(d.id), 3);
+    let added = made() - first;
+    assert!(added > 0 && added < first / 2, "{added} of {first}");
+
+    // Another variant of a removal reads nothing.
+    let before = made();
+    let mut c = a.clone();
+    c["variant"] = json!(1);
+    let set = prepared(&r, &src(vec![c.clone(), b.clone()]));
+    assert_eq!(made(), before);
+
+    // Nothing kept: the same analyses.
+    let fresh = renderer_with(None);
+    let cancel = CancelToken::new();
+    let alone = fresh
+        .removals_export(&src(vec![c.clone(), b.clone()]), &cancel)
+        .expect("an export");
+    for id in [1, 2] {
+        let pieces = |s: &RemovalSet| {
+            let a = s.analysis(2, id).expect("an analysis");
+            format!("{:?}", a.pieces)
+        };
+        assert_eq!(pieces(&set), pieces(&alone), "removal {id}");
+    }
+
+    // A memory warning lets the pixels go: the next pass makes its window again.
+    r.release_analysis_caches();
+    c["variant"] = json!(2);
+    let before = made();
+    prepared(&r, &src(vec![c, b.clone()]));
+    assert!(made() - before >= first, "{} < {first}", made() - before);
+
+    // An export keeps nothing of its own.
+    let r2 = renderer_with(None);
+    r2.navigate(d.id);
+    r2.removals_export(&src(vec![a.clone()]), &cancel)
+        .expect("an export");
+    let exported = r2.removal_window_pixels(d.id);
+    prepared(&r2, &src(vec![a]));
+    assert_eq!(r2.removal_window_pixels(d.id), exported + first);
+}

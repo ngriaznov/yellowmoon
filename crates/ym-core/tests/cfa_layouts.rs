@@ -330,6 +330,28 @@ fn an_x_trans_file_reaches_the_demosaic_stage_with_the_right_phases() {
     reaches_the_demosaic_with_the_right_phases(&x_trans(), 3);
 }
 
+/// Method G's tiles are made side by side (`docs/37` section 15, OR-F3): the bits are the same on one thread and on four.
+#[test]
+fn method_g_is_bit_identical_for_one_and_four_threads() {
+    // Larger than a tile each way, so that there are several.
+    let m = Mosaic {
+        width: 2100,
+        height: 1100,
+        ..x_trans()
+    };
+    let raw = decode(&m, BlockCfa::Bin);
+    let frame = FrameData::new(&raw).expect("frame");
+    let run = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a pool");
+        let img = pool.install(|| beyond_group(&frame)).expect("method G");
+        img.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    };
+    assert_eq!(run(1), run(4));
+}
+
 #[test]
 fn an_rgbe_file_reaches_the_demosaic_stage_with_the_right_phases() {
     reaches_the_demosaic_with_the_right_phases(&rgbe(), 4);

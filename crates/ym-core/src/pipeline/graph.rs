@@ -85,6 +85,7 @@ mod lens;
 mod lens_device;
 mod object;
 mod removal;
+mod removal_raw;
 mod removal_skin;
 mod scene;
 mod surface;
@@ -954,6 +955,8 @@ impl PhotoGraph {
         st.lens_tiles = None;
         st.lens_field_tiles = None;
         st.lens_flare_tiles = None;
+        drop(st);
+        self.removal.drop_pixels();
     }
 
     /// Drops every cache unless it was made for the image with this fingerprint.
@@ -1376,6 +1379,9 @@ impl Renderer {
         };
         let n = lock(&reference.inner.graphs).len();
         reference.forget_all();
+        for (_, g) in lock(&self.inner.graphs).iter() {
+            g.removal.drop_pixels();
+        }
         n
     }
 

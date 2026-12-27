@@ -565,6 +565,71 @@ The order (OR-01, OR-02, OR-03, OR-H1 and OR-H2 done 2026-12-12; the fill method
 
 **OR-10 (done 2026-12-12, branch `or-10-big-lama`).** The weights, the fixtures and the release job exist; the decisions the spec left open: (1) **the file is f16 with the first three layers (`init`, `down.0`, `down.1`) and every bias in f32** (421,763 of 50.9 M values, +0.8 MB): all-f16 differed from the authors' f32 model by up to 0.18 on a photo, because the rounding of the first layers is amplified by the 18 blocks, against up to 0.0029 now; a loader reads each tensor's dtype. (2) The architecture is one JSON line in the header (`architecture`), the graph written again in PyTorch (`training/inpaint/folded.py`) proves it against the authors' code on every export (fold error 3 × 10⁻⁶, synthetic picture). (3) Fixtures are `.npz` f32 NCHW (format at the top of `training/inpaint/oracle.py`): six public CC0 photos with hand-drawn holes; the `building` fixture also holds the authors' activations (after the downsampling, inside block 0's Fourier unit including the interleaved spectrum, after blocks 0, 8 and 17, after the first upsampling, before the head). `output_f16` is what the shipped file computes, so OR-11's gate measures our runtime and not the storage. (4) Release `models-big-lama-1` (prerelease, never latest), made by the `inpaint` job of `models.yml`, run 48978281376. (5) **Resolved by OR-11 (below):** the weights were not fetched by `build.yml`, `release.yml` or `ci.yml` yet; add `tools/fetch/inpaint.sh` there (as `normal.sh` is, with a cache keyed on `data/models/inpaint/SHA256SUMS`) and `--require-inpaint` to `tools/licences/check_bundle.py` (with the NOTICE phrases "Samsung Research" and "github.com/advimman/lama") when the runtime bundles the model; the bundle grows by 102.8 MB.
 
+### OR-F3 · A Heal makes each pixel once (2026-12-27, branch `or-f3-heal-speed`)
+
+The owner on 0.2.10-beta.1: "it is very slow"; on beta.2: "Heal is much faster"; the budget of section 10 was still missed. **No render changes by a bit**, no golden entry moves, `PIPELINE_VERSION` and `REMOVAL_RULES_VERSION` stay; `node_apply`, `run_nodes` and `color.wgsl` are untouched. The analysis stays on the CPU reference path, and searches and denoises as much as before.
+
+**Where the time went** (`main`, release, one run each on a loaded 4-core Linux machine; `crates/ym-core/examples/heal_profile.rs` makes the gestures: a spot of radius 0.004 of the long edge, a mole of 0.012, a brush stroke of size 0.005, each cold and then with a second removal, ten spots one after another near each other and far apart; files: a 24 MP A7C, a 61 MP A7R IV, a GFX 50S RAF, a Leica CL DNG and an X-T5 RAF):
+
+- **The raw chain over the window is most of a Heal** (about 85 % of a cold spot): frame noise reduction a quarter to a third of it, then the coarse chroma and false colour stages. A first spot on 50 and 61 MP also prepares the chain (1.0 to 1.4 s, once a photo).
+- **The same pixels were made again and again.** Each new spot nearby made the worker analyse the older ones again (their windows hold its hole), and each analysis read its whole window: the tenth of ten near spots read 5.7 MP (24 MP photo) to 19.7 MP (61 MP) and made nothing new.
+- **Some stages ran on one thread** (coarse chroma, false colour, the denoise's colour transform, method G's loop over tiles for X-Trans).
+- The window's colour step ran the whole chain twice a pixel (once for the code, once for the guide).
+- The search is 0.07 to 0.6 s for spots and moles; **a long stroke on 61 MP spends 3.0 s in the search alone** (1.9 s at 50 MP). It was not broken down further.
+- An X-Trans photo makes the whole frame once (33 to 41 s here) and then reads windows from the cache in milliseconds.
+
+**What changed.**
+
+1. **The photo keeps the raw group's pixels its removal windows have made** (`pipeline/graph/removal_raw.rs`, `RawStore`). A read makes only the parts no kept rectangle holds (the whole rectangle when strips with their halos would cost more). Exact, because a rectangle of the chain's output does not depend on the rectangle it was asked with (the export's tiles rely on the same). At most 192 MiB (16 MP) a photo, least recently used first, **counted in the ledger**, dropped when the raw numbers change, on leaving the photo, on a memory warning, and with the photo's full-resolution intermediates. An export keeps nothing: its own windows share among themselves. Frames made whole (X-Trans, linear files) and lens windows do not use it.
+2. The coarse chroma, false colour and denoise transforms run in parallel; method G's tiles run in batches side by side.
+3. `ColorChain::input_pixel` gives the code and the guide in one pass.
+
+**Identity.** The analyses' digests (every piece's `PieceAnalysis`) equal `main`'s on all 130 gesture steps of the five files (run on 2 threads against `main` on 4) and on every alternating run below; windows of the analysis picture at three places of each file have equal bits; `golden check` of `synthetic` (80), `dng-layout` (20), `dng-public` (10), `raf-layout` (10) and `raf-public` (7) is identical. Tests: `removal_raw` (unit), `overlapping_windows_are_the_bits_of_windows_read_alone`, `a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at` (counts pixels made, not seconds), one against four threads for coarse chroma, false colour and method G, and `input_pixel` against `trace` and `guide_pixel`.
+
+**Checks run** (Linux, 2026-12-27): `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo doc -D warnings` for `ym-color`, `ym-gpu`, `ym-core`, `ym-cli`; the tests of `ym-color`, `ym-gpu` and `ym-cli` passed; of `ym-core` the library tests and 24 of the 145 test files (removal, memory, raw layouts, DNG and RAF routes, determinism, render, export regions, levels, device frames) passed. **The other `ym-core` test files were not run to the end** (`any_graph` was still running when the machine restarted), and the app crate's tests were not run.
+
+**Before and after.** `main` and this branch run alternately, 5 runs each, median seconds [spread], load average 5.7 to 13.9 (median 9.9) on 4 cores. **The machine was loaded and several spreads are wide, so no wall figure here says a budget is met or missed.** MP is the pixels made for the window(s) of the step (the chain also computes a halo of about 114 px around each rectangle, which this does not count).
+
+| Step | main wall | branch wall | main CPU | branch CPU | MP made, main -> branch |
+|---|---|---|---|---|---|
+| 24 MP, first spot | 1.93 [1.64-2.27] | 1.81 [1.14-2.22] | 2.00 | 2.13 | 0.56 -> 0.56 |
+| 24 MP, second spot | 2.69 [2.22-4.56] | 0.96 [0.50-1.16] | 3.09 | 0.79 | 1.12 -> 0.10 |
+| 24 MP, first mole | 4.44 [4.20-8.02] | 3.55 [2.85-6.33] | 5.87 | 4.85 | 2.11 -> 2.11 |
+| 24 MP, second mole | 8.31 [6.24-12.87] | 1.85 [1.13-2.47] | 9.76 | 1.99 | 4.22 -> 0.40 |
+| 24 MP, first stroke | 3.16 [2.40-5.38] | 3.01 [2.09-4.59] | 4.66 | 3.88 | 1.15 -> 1.15 |
+| 24 MP, second stroke | 5.93 [5.56-10.67] | 2.19 [1.37-3.46] | 7.28 | 2.49 | 2.30 -> 0.29 |
+| 24 MP, tenth near spot | 12.47 [8.67-17.99] | 1.49 [0.78-2.04] | 14.23 | 1.42 | 5.70 -> 0.00 |
+| 24 MP, ten near spots, total | 67.8 [54.5-112.6] | 10.7 [6.0-16.7] | | | 31.42 -> 0.82 |
+| 61 MP, first spot | 7.26 [4.59-9.89] | 7.35 [3.93-10.57] | 8.59 | 8.10 | 1.95 -> 1.95 |
+| 61 MP, second spot | 9.11 [5.85-11.72] | 2.50 [1.35-3.05] | 9.98 | 2.27 | 3.93 -> 0.35 |
+| 61 MP, first mole | 18.34 [11.30-25.55] | 15.76 [10.13-23.61] | 21.49 | 20.26 | 7.13 -> 7.13 |
+| 61 MP, second mole | 32.69 [19.11-41.43] | 6.41 [5.67-9.34] | 35.69 | 7.00 | 14.26 -> 1.31 |
+| 61 MP, first stroke | 15.06 [8.97-20.10] | 12.55 [9.88-21.61] | 18.93 | 17.71 | 4.11 -> 4.11 |
+| 61 MP, second stroke | 23.67 [15.03-31.52] | 8.47 [4.28-12.88] | 26.57 | 9.88 | 8.22 -> 0.89 |
+| GFX 50S, first / second spot | 5.33 / 6.67 | 4.34 / 1.41 | 6.98 / 8.03 | 6.20 / 1.70 | 1.47 / 2.96 -> 1.47 / 0.27 |
+| GFX 50S, first / second mole | 10.73 / 18.16 | 9.40 / 4.28 | 16.28 / 25.78 | 14.13 / 4.88 | 5.38 / 10.76 -> 5.38 / 1.01 |
+| Leica CL DNG, first / second spot | 2.06 / 3.60 | 2.24 / 1.14 | 2.57 / 3.94 | 2.41 / 1.04 | |
+| Leica CL DNG, first / second mole | 6.37 / 9.91 | 5.07 / 2.57 | 7.47 / 14.33 | 6.99 / 3.20 | |
+| X-T5 (X-Trans), first / second spot | 68.2 [28.1-92.5] / 1.39 | 64.7 [42.1-72.8] / 0.54 | 94.2 / 1.53 | 92.8 / 0.61 | whole frame once |
+
+Ten spots far apart share no pixels and are as before (19.7 MP at 61 MP, both). The gain from running method G's tiles side by side is **not shown** by the X-T5 first spot under this load.
+
+**What is left (the floor).** A first removal at a place still makes its window through the CPU chain: a square of about twice the search radius (0.12 of the long edge) plus the hole, 0.56 MP for a spot on 24 MP and 1.95 MP on 61 MP, plus the halo, plus on a photo's first removal the chain's preparation. The CPU time of a cold spot alone, over four cores, is above the 0.3 s of section 10 on every file here; the Mac is not measured. A second or neighbouring removal is now bounded by the search, the colour step and the analyses the worker repeats (the tenth of ten near spots still searches all ten again).
+
+**Options not built** (each needs the owner, or a proof first):
+
+- **Prepare the chain when the Removal node appears.** No pixel change. Holds the chain's memory earlier. Saves the 1.0 to 1.4 s of a 50 or 61 MP photo's first spot.
+- **Show the new removal first:** the worker analyses new removals before it repeats older ones, and the app redraws on progress, not only at the end. No pixel change; changes scheduling and the app. Near the tenth spot, one analysis to wait for instead of ten.
+- **Read the search disc, not its square** (corners, at most 21 % of the window). No pixel change if exact; not tried.
+- **Abandon an offset as soon as it cannot make the kept set**, for the long stroke's search. Exact if the score only grows; not tried.
+- **Method G over the window only** for X-Trans. Saves most of the first spot's whole-frame demosaic; the bits must be proven equal first.
+- **The analysis picture on the graphics device.** Much faster, not measured; gives up "the same bytes on every machine" (section 3.2). The owner's decision.
+- **A cheaper analysis picture** (lighter denoise, lower resolution). Changes pixels and moves `REMOVAL_RULES_VERSION`; not proposed.
+
+**For OR-19 (a wider search).** Nothing here assumes a fixed window per piece: the store is by rectangle and holds any size. A wider search makes windows larger (pixels grow with the square of the radius), and a window over 16 MP is read but not kept.
+
+**The node thumbnail and the preview** (OR-F2 "Not done, proposed"; measured only, one run each, load about 11, branch build, 160 px thumbnails after the analyses are done): first pass 0.6 to 2.4 s with no removal (24 to 61 MP), 0.9 to 3.0 s with three, 1.0 to 3.6 s with ten; a re-make after a change of Edge 0.1 to 0.35 s with three and 0.2 to 1.0 s with ten. That is how long a frame can wait behind the job.
+
 ### OR-F2 · The preview that stopped with three heals (2026-12-16, branch `or-stall`)
 
 The owner on 0.2.10-beta.2: "I added three heals in a node and preview rendering stopped completely", one core at 100 % while it was stuck. A sample of the process showed one `yellowmoon-render` worker in `ym_color::removal::geo::widen_piece` (the closure of `try_widen`, `OffsetField::from_fn`), called by `RemovalWork::build` from `FilmRender::build`, `Renderer::node_thumbnails`; the viewport thread waited for its frame, and every pool was idle. A hot loop, not a deadlock; the lock and rayon candidates of the first hunt were not the cause. No render changes by a bit, no golden entry moves, `PIPELINE_VERSION` and `REMOVAL_RULES_VERSION` stay; `node_apply`, `run_nodes` and `color.wgsl` are untouched.

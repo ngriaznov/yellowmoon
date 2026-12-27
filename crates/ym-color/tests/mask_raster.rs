@@ -1102,6 +1102,14 @@ fn the_guide_is_the_inputs_luma_with_no_node_in_it() {
         [5.0, 4.0, 3.0],
     ] {
         let a = plain.guide_pixel(cam);
+        // The one pass the removal analyses read gives the same bits as the two calls it replaces.
+        let (code, guide) = graded.input_pixel(cam);
+        assert_eq!(
+            code.0.map(f64::to_bits),
+            graded.trace(cam).c8_logc4.0.map(f64::to_bits),
+            "{cam:?}"
+        );
+        assert_eq!(guide.to_bits(), a.to_bits(), "{cam:?}");
         assert!((0.0..=1.0).contains(&a));
         assert_eq!(a, graded.guide_pixel(cam), "{cam:?}");
         // It is the C7 luma code the Brightness range of a node that reads the Input sees.
