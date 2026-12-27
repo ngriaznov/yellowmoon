@@ -388,6 +388,34 @@ describe("the selected spot's handles", () => {
     expect(h!.store.currentPhoto()?.id).toBe(photoBefore);
     expect(h!.store.selectedRemoval(photoId(), 2)?.id).toBe(1);
   });
+
+  it("a Delete or Backspace with Shift, Alt, Cmd or Ctrl on a handle removes nothing", async () => {
+    await setup([spot(1), spot(2, [0.6, 0.6])]);
+    await waitFor(() => expect(handle("spot-centre")).not.toBeNull());
+    for (const key of ["Delete", "Backspace"]) for (const modifier of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) fireEvent.keyDown(handle("spot-centre")!, { key, [modifier]: true });
+    await settle();
+    expect(node().removals.map((r) => r.id)).toEqual([1, 2]);
+  });
+
+  it("a held Delete on a handle takes out one removal, and on the last one neither the node nor the photo", async () => {
+    await setup([spot(1), spot(2, [0.6, 0.6])]);
+    await waitFor(() => expect(handle("spot-centre")).not.toBeNull());
+    const photos = h!.store.getState().session!.photos.length;
+    fireEvent.keyDown(handle("spot-centre")!, { key: "Delete" });
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1]));
+    await waitFor(() => expect(handle("spot-centre")).not.toBeNull());
+    fireEvent.keyDown(handle("spot-centre")!, { key: "Delete", repeat: true });
+    await settle();
+    expect(node().removals.map((r) => r.id)).toEqual([1]);
+    fireEvent.keyDown(handle("spot-centre")!, { key: "Delete" });
+    await waitFor(() => expect(node().removals).toEqual([]));
+    fireEvent.keyDown(document.body, { key: "Delete", repeat: true });
+    await settle();
+    fireEvent.keyDown(document.activeElement!, { key: "Delete", repeat: true });
+    await settle();
+    expect(node()).toBeDefined();
+    expect(h!.store.getState().session!.photos).toHaveLength(photos);
+  });
 });
 
 describe("the Heal's source", () => {

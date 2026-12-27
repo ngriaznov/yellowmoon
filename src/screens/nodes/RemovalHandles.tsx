@@ -129,7 +129,7 @@ const COS45 = Math.SQRT1_2;
  *   outline the core gave (`removalHoles`), else its points and box for the selected one (`ObjectLayer`). Not part of any render, export or thumbnail.
  * - **The selected removal's handles.** A Spot has its **centre** (drag moves it) and a **radius** handle (drag sizes it); a Heal has its **source**: the hole's shape moved to
  *   where the texture comes from, joined to the hole by a line, with a handle to drag (`source` becomes a manual offset). A drag is a patch per move that folds into one undo
- *   step; the arrow keys move the focused handle 1 px (10 with Shift), Delete takes the removal out.
+ *   step; the arrow keys move the focused handle 1 px (10 with Shift), Delete takes the removal out (one press, one removal).
  * - **The tools.** With the tool on, **Spot**: a click places a spot of 0.4 % of the long edge, a drag from its centre sets the radius, and the cursor is a ring with a halo so
  *   it can be seen at Fit; **Brush**: `BrushLayer` with the removal's brush, a stroke joins the selected Brush removal or makes a new one (⇧ always makes a new one);
  *   **Object**: a click is a `mask_find` with the Add point or Remove point of the Tools card (⌥-click removes), a drag with Box draws a box.
@@ -316,10 +316,12 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
     const r = latest.current.selection;
     if (!r) return;
     if (event.key === "Delete" || event.key === "Backspace") {
+      // As in the Masks card: a key with a modifier is not this one, and a key held down takes out one removal.
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
       // Delete belongs to the handle: it takes the removal out and does not take the photo out of the filmstrip.
       event.preventDefault();
       event.stopPropagation();
-      void deleteAndKeepFocus(store, latest.current.photoId, latest.current.node, r.id);
+      if (!event.repeat) void deleteAndKeepFocus(store, latest.current.photoId, latest.current.node, r.id);
       return;
     }
     const step = nudgeOf(event.key, event.shiftKey);

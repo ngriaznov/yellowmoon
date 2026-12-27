@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Object Removal: holding Delete or Backspace removes one removal, not one after another.** Delete with Shift, Alt, Cmd or Ctrl now removes nothing, as in the Masks card.
+
 ## [0.4.0] - 2026-12-26
 
 The stable release that follows one pre-release (0.4.0-beta.1), so the app's updater and Homebrew offer it. If you are updating from 0.3.1, this is everything that is new since then. Yellowmoon opens **Fujifilm raw files**. The pipeline version is 0.22.0 (0.3.1 had 0.21.1). **ARW photos, and DNGs of every camera that is not a Fujifilm X or GFX, come out with the same pixels as in 0.3.1.** Settings files, presets and albums have the same format as before.
