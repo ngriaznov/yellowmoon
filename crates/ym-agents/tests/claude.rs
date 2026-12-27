@@ -13,7 +13,7 @@ use ym_agents::schema::schema_text;
 use ym_core::apple_auto::{
     AdvisorPicture, AutoAdvisor, Availability, FailureKind, FakeAdvisor, UnavailableReason,
 };
-use ym_core::auto_provider::AutoProvider;
+use ym_core::auto_provider::{AutoProvider, ProviderAdvisors};
 
 fn expected_steps(
     picture: &AdvisorPicture,
@@ -567,6 +567,67 @@ fn cancel_stops_a_hanging_probe_too() {
         "a probe that was stopped half-way says nothing"
     );
     assert!(rig.advisor.wait_idle(Duration::ZERO), "and it stays idle");
+}
+
+/// New instructions and a closed session cancel the requests, not the first check: nothing would ask for
+/// it again, and the provider would read `checking` until something else did.
+#[test]
+fn a_cancel_of_the_requests_lets_a_first_probe_end_with_its_reading() {
+    let held = tempfile::TempDir::new().unwrap();
+    let (pidfile, gate) = (held.path().join("pids"), held.path().join("go"));
+    let (p, g) = (pidfile.clone(), gate.clone());
+    let rig = Rig::claude_with("signed_in", move |t| {
+        t.probe.claude_auth = Duration::from_secs(60);
+        t.extra_env
+            .push(("YM_FAKE_PIDFILE".into(), p.into_os_string()));
+        t.extra_env
+            .push(("YM_FAKE_AUTH_GATE".into(), g.into_os_string()));
+    });
+    let advisors = ProviderAdvisors::default().with(AutoProvider::Claude, rig.advisor.clone());
+    rig.advisor.refresh();
+    wait_for_file(&pidfile);
+
+    advisors.cancel_requests();
+    std::fs::write(&gate, b"").unwrap();
+    assert!(rig.advisor.wait_idle(Duration::from_secs(30)));
+    assert!(
+        rig.advisor.availability().is_available(),
+        "the reading arrived: {:?}",
+        rig.advisor.availability()
+    );
+}
+
+#[test]
+fn halt_stops_a_running_probe_and_leaves_no_program_behind() {
+    let pids = tempfile::TempDir::new().unwrap();
+    let pidfile = pids.path().join("pids");
+    let p = pidfile.clone();
+    let rig = Rig::claude_with("signin_hang", move |t| {
+        t.probe.claude_auth = Duration::from_secs(60);
+        t.extra_env
+            .push(("YM_FAKE_PIDFILE".into(), p.into_os_string()));
+    });
+    let advisors = ProviderAdvisors::default().with(AutoProvider::Claude, rig.advisor.clone());
+    rig.advisor.refresh();
+    wait_for_file(&pidfile);
+
+    advisors.halt();
+    assert!(advisors.wait_idle(Duration::from_secs(3)));
+    assert_tree_dead(&pidfile);
+    assert_eq!(rig.leftovers(), 0);
+    assert_eq!(
+        rig.advisor.availability(),
+        Availability::Unavailable(UnavailableReason::Checking)
+    );
+}
+
+/// Waits for the double to say that its sign-in check began.
+fn wait_for_file(path: &std::path::Path) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !path.is_file() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(path.is_file(), "the sign-in check did not start");
 }
 
 // ----- a sign-out that a request found -----

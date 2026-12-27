@@ -3743,7 +3743,7 @@ impl Session {
         // The requests that are running are of no use now: their answers would be dropped (`docs/22`
         // section 9.4).
         if let Some(apple) = &inner.env.apple_auto {
-            apple.advisors.cancel_all();
+            apple.advisors.cancel_requests();
         }
         // A worker pausing between retries looks again, and whoever waits for it.
         inner.apple_wake.notify_all();
@@ -4130,7 +4130,7 @@ impl Session {
             st.refresh_effective(&self.inner.env.priors)
         };
         if let Some(apple) = &self.inner.env.apple_auto {
-            apple.advisors.cancel_all();
+            apple.advisors.cancel_requests();
         }
         self.inner.apple_wake.notify_all();
         self.inner.after_refresh(epoch, refresh);
