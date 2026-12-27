@@ -362,6 +362,10 @@ impl AutoAdvisor for AgyAdvisor {
         self.core.cancel();
     }
 
+    fn cancel_requests(&self) {
+        self.core.cancel_requests();
+    }
+
     fn wait_idle(&self, timeout: Duration) -> bool {
         self.core.wait_idle(timeout)
     }

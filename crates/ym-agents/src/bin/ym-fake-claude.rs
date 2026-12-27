@@ -49,6 +49,7 @@ fn auth_status(scenario: &str) {
     if matches!(scenario, "probe_hang" | "signin_hang") {
         hang();
     }
+    fakes::auth_gate();
     let signed_out =
         scenario == "signed_out" || (scenario == "late_signout" && requests_so_far() >= 1);
     let api = std::env::var("YM_FAKE_API_PROVIDER").unwrap_or_else(|_| "firstParty".to_owned());

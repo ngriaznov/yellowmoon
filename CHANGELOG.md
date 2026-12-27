@@ -18,6 +18,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 ### Fixed
 
 - **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.
+- **Auto: Claude Code and Antigravity no longer stay on "checking".** Changing the instructions, or closing the photos, during the first check could stop it, and photos then waited until something checked again.
 - **Object Removal: the grain of a filled area matches the photo.** It could be much stronger than round the mark, with coloured speckles, near edges and texture. It now follows the noise of the photo.
 - **Object Removal: no more dark discs.** Two removals close to one another, two pieces of one brush removal, removals in two Object Removal nodes, and a removal at the photo's edge or in a corner could leave a dark (with a negative exposure, a light) disc where the photo was filled. They now come out like a removal on its own.
 - **Object Removal: Heal finds a source more often.** A hair marked in several parts, or a mark close to other removals, could stop an export with "Nothing to copy from here." Heal now looks more closely, and then further away, before it gives up. Where it gives up it can take a few seconds longer to say so.

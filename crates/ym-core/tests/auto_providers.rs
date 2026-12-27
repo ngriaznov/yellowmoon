@@ -228,7 +228,7 @@ impl Lab {
         lock(&self.failures).extend(kinds);
     }
 
-    /// Waits until `n` requests are inside `ask` at once.
+    /// Waits until a cancel is held back ([`Lab::hold_cancel`]).
     fn wait_holding(&self) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !self.holding.load(Ordering::SeqCst) {
@@ -237,6 +237,7 @@ impl Lab {
         }
     }
 
+    /// Waits until `n` requests are inside `ask` at once.
     fn wait_running(&self, n: usize) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while self.running.load(Ordering::SeqCst) < n {
@@ -330,7 +331,13 @@ impl AutoAdvisor for Lab {
         self.concurrency
     }
 
+    /// As the programs' advisors: the end of the run stops the probe as well.
     fn cancel(&self) {
+        self.probing.store(false, Ordering::SeqCst);
+        self.cancel_requests();
+    }
+
+    fn cancel_requests(&self) {
         let wanted = self.hold_cancel.swap(0, Ordering::SeqCst);
         if wanted > 0 {
             let target = self.entered.load(Ordering::SeqCst) + wanted;
@@ -680,6 +687,29 @@ fn a_late_cancel_from_close_fails_no_request_for_photos_opened_again() {
     rig.settle();
     assert_eq!(ids.len(), 2);
     assert_all_answered(&rig, &ids, ym_core::apple_auto::DEFAULT_INSTRUCTIONS);
+}
+
+#[test]
+fn new_instructions_and_close_leave_a_first_check_running() {
+    let apple = Lab::new(AutoProvider::Apple, -1);
+    let claude = Lab::new(AutoProvider::Claude, 2);
+    claude.unchecked(Availability::Available(Lab::info(AutoProvider::Claude)));
+    let rig = Rig::new(
+        advisors(&apple, &claude, None),
+        AutoProvider::Claude,
+        CLAUDE_OK,
+        1,
+    );
+    rig.open();
+    rig.session.set_apple_auto_instructions("Make it moody.");
+    rig.session.close();
+    // Before the photos are opened again, which would ask for another check.
+    assert!(claude.finish_probe(), "the check was stopped");
+    let ids = rig.open();
+    // What the core does when an advisor says it changed: the session reads it again.
+    let _ = rig.session.auto_status_cached();
+    rig.settle();
+    assert_all_answered(&rig, &ids, "Make it moody.");
 }
 
 #[test]
