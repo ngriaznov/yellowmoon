@@ -864,7 +864,7 @@ fn disc(x: i64, y: i64, centre: [i64; 2], r: i64) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
-/// A heal whose search finds something at once keeps its offset and its score to the bit, next to other removals too: these
+/// A heal whose search finds something at once keeps its offset, rim and score, next to other removals too: these
 /// were taken from the search before it had a ladder.
 #[test]
 fn a_heal_that_finds_a_source_at_once_keeps_its_bits() {
@@ -892,17 +892,23 @@ fn a_heal_that_finds_a_source_at_once_keeps_its_bits() {
         let p = pic_for(&ctx, &hole, 0, &opts, texture);
         let s = &ctx.heal_piece(0, &p.picture(), &opts).unwrap().segments[0];
         let best = s.candidates[0];
-        got.push((best.offset, best.score.to_bits(), best.rim.to_bits()));
+        got.push((best.offset, best.score, best.rim.to_bits()));
     }
-    assert_eq!(
-        got,
-        [
-            ([9, -32], 4612231897160771104, 4608981751851864982),
-            ([6, -33], 4611836514860654200, 4608259838234665094),
-            ([-6, 33], 4612607206226290693, 4611061389198844166),
-            ([-78, -28], 4613370166143608744, 4607209786040714264),
-        ]
-    );
+    let want: [([i16; 2], u64, u64); 4] = [
+        ([9, -32], 4612231897160771104, 4608981751851864982),
+        ([6, -33], 4611836514860654200, 4608259838234665094),
+        ([-6, 33], 4612607206226290693, 4611061389198844166),
+        ([-78, -28], 4613370166143608744, 4607209786040714264),
+    ];
+    for ((offset, score, rim), (want_offset, want_score, want_rim)) in got.into_iter().zip(want) {
+        assert_eq!((offset, rim), (want_offset, want_rim));
+        // Not to the bit: the score holds an `ln`, and the platform's libm may round its last bit its own way.
+        let want_score = f64::from_bits(want_score);
+        assert!(
+            (score - want_score).abs() <= 1e-12 * want_score,
+            "{score} {want_score}"
+        );
+    }
 }
 
 const WHOLE: Area = Area {
