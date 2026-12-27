@@ -1199,6 +1199,40 @@ Where both were made, the other method beat Auto's by more than 0.05 LPIPS / los
 
 *Proposed thresholds (for the owner; nothing gates on them).* Outside the filled area 0 pixels (met). Paste, median per class: rim error at most 0.05 stops (met), texture 0.8 to 1.25 (Fill fails in most classes), seam 0.8 to 1.25. Dust on smooth: level median at most 0.5 % (met), p90 at most 5 % (5.2 % measured), variance median 0.8 to 1.25 (met); no level gate on texture. Skin, per tone: hole ΔE00 median at most 3.5 (met), worst at most 6 (brown and dark fail). Speed: keep §10, to be measured on an idle Mac.
 
+**OR-19, the second round: the same set on the fixes OR-F4, F5, F7 and F9 (2026-12-27, product commit 60a01813, `or-finish`).** The first round above stays as measured on 0.4.0. Same photos, marks, seeds and scripts; `thin`, `refused` and `or19_speed.py` were not run again.
+
+*Outside the filled area:* 0 pixels changed in every part, as before.
+
+*Refusals.* Forced Heal on pasted objects 10 of 92 (15 before): large 6 of 6, medium 3 of 12, identity 1 of 7. On skin 2 of 50 (3 before; the two hairs that are refused alone too). A hair beside other marks on two portraits, 9 cases that were refused, is made in all of them.
+
+*Paste and recover.* Hole LPIPS median, first round and now:
+
+| class | Fill | Heal | Fill's texture | Heal's texture |
+|---|---|---|---|---|
+| tiny | 0.10, 0.09 | 0.11, 0.09 | 0.98, 0.79 | 1.14, 0.93 |
+| mid | 0.37, 0.27 | 0.37, 0.33 | 0.49, 0.36 | 1.03, 0.99 |
+| small | 0.65, 0.43 | 0.51, 0.51 | 0.71, 0.26 | 0.92, 0.87 |
+| medium | 0.78, 0.52 | 0.60, 0.60 | 0.57, 0.18 | 1.29, 1.21 |
+| large | 0.93, 0.71 | refused | 0.53, 0.08 | refused |
+| structure | 0.59, 0.41 | 0.53, 0.55 | 0.54, 0.21 | 1.71, 1.64 |
+| thin | 0.10, 0.09 | 0.24, 0.24 | 0.55, 0.34 | 0.98, 1.02 |
+| tight mask | 0.70, 0.48 | 0.53, 0.56 | 0.69, 0.15 | 1.36, 1.17 |
+| identity | 0.53, 0.52 | 0.53, 0.50 | 0.40, 0.24 | 0.98, 1.00 |
+
+**Fill is closer to the truth in every class and its texture number is lower in every class; both have one cause.** Up to 0.4.0 the grain counted texture as noise, so a fill carried a speckle that is not in the photo; the speckle raised the variance and worsened the picture. What is left is the blur of the fill itself on leaves, roofs, water and grass, which is now easier to see (looked at: a car on asphalt and a jacket before a house come out plausible at a normal viewing size; leaves and roof tiles are soft). A large hole now scores better than leaving the object (0.71 against 0.84; it was 0.93). The colour difference at the rim fell from 0.48 to 0.27 ΔE00 in the median of all Fills. Heal's median rises in structure and tight mask only because of the heals that are now made where the search refused (five in all, LPIPS 0.47 to 0.72); on the holes healed both times it is 0.53 and 0.52, and 0.53 and 0.53.
+
+*One hole of 92 still speckles* (`xh1-tiny`, Fill and Heal): a hole of 58 px in branches with a colour fringe on every edge, where no calm block exists within reach, so the calmest quarter of the blocks is texture (§4.3). Its Fill noise is 1.8 times the surroundings' (2.1 before). Other high numbers looked at (six) are a Heal that copied a livelier place, not grain. Not changed; a cure would bound the measure by the photo's own noise estimate at that brightness.
+
+*Dust* (186). Smooth, Heal: level median 0.0047 stops, p90 0.074, as before; variance 1.03. Textured, Heal: variance 0.82 (1.01 before: the added noise had made up for the blur of the diffusion's band).
+
+*Skin* (50 marks). Hole ΔE00 median and worst over all marks: Heal 1.68 and 5.4 (1.88 and 7.1), Fill 1.12 and 5.0 (1.67 and 8.5). By tone (39 marks with no neighbour), Fill: light 1.0 / 4.3, intermediate 0.9 / 2.1, tan 1.8 / 3.6, brown 1.5 / 1.7, dark 1.5 / 5.0; so the proposed worst of 6 is met by both methods now. Fill's texture median per kind of mark is 0.65 to 0.91 (0.39 to 0.74 before).
+
+*Close to each other and at the edge* (`or19_near.py`). A Fill beside a Fill was up to 24 codes too dark and is within 8 (a Fill alone: 3.9); in a corner 43 and now 16; at an edge 14 and now 4.
+
+*Contact sheets* (73 removals, 35 photos): 4 refused as too big, as before; the nine that changed most were looked at and none is worse.
+
+*What Auto takes, and what does better now* (by more than 0.05 LPIPS, where both were made). Fill where Auto takes Heal: thin 6 of 12 better, none worse; tiny 2 of 12 better, 1 worse; skin 14 of 48 better, 1 worse. On dust over smooth areas Heal is clearly better (level error 0.005 against 0.035 stops). Heal where Auto takes Fill: medium 4 better and 4 worse, identity 3 and 2, else Fill leads (small 8 to 2, tight 7 to 2, structure 6 to 0, mid 4 to 2). The rule was not changed: a proposal for the owner.
+
 *Limits.* One judge's eye, synthetic objects and dust without real shadows, tone groups by eye and uneven, the 10 faces from 7 photos of one research set, the classes run painted masks without tip dabs (under 0.1 % of the object's pixels uncovered, up to 3 % for the tight control).
 
 *Checked since (2026-12-27).* (a) **Fill does not see what it removes.** With the inside of the hole replaced by flat grey before the analysis, the filled picture is the same in every pixel (a row of books). The faint letters in that fill come from the labels of the neighbouring books: they go when those are wiped. (b) **The speckle in a Fill is our own grain, not the model's.** Section 4.3 took the standard deviation of everything in the rim band for noise, edges and texture included, and drew red, green and blue independently: on a white roof the photo's noise is about 0.5 of an 8-bit code and the grain added was 4 to 7. This is OR-F9; the owner agreed to the fix on 2026-12-27. The Fill texture ratios in the table above therefore include that false grain, and the real detail is lower than they say. (c) The dark Fills on brightened photos were the cap of the tone correction (OR-F7), fixed. The set runs again on the build that has the fixes.
