@@ -77,7 +77,7 @@ jobs:
       - name: Clippy
         run: cargo clippy -p ym-agents --all-targets -- -D warnings
       - name: ym-agents (builds the two test doubles and runs against them)
-        run: cargo test -p ym-agents --features test-support
+        run: cargo test --no-fail-fast -p ym-agents --features test-support
       - name: ym-cli, the Auto-provider tests against the doubles
         # The doubles were built by the step above; `ym_agents::testing::fake_cli_path` finds them in target/<profile>.
         run: cargo test -p ym-cli --test auto_providers

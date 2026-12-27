@@ -31,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # the wait for the reference pictures reads ci.yml's runs and jobs and the cache list
 
 concurrency:
   group: intel-${{ github.sha }}
@@ -51,8 +52,9 @@ jobs:
     if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Checkpoint') }}
     runs-on: macos-15-intel
     # A cold run builds ym-cli in release (a few dozen minutes on 4 Intel cores) and generates the synthetic set; set from
-    # the first runs (docs/26 H-16 As built).
-    timeout-minutes: 120
+    # the first runs (docs/26 H-16 As built). 120 minutes for the work itself, and up to 90 more when the job has to wait
+    # for the reference pictures of ci.yml's golden job (tools/ci/wait-golden-refs.sh).
+    timeout-minutes: 210
     env:
       # A release build finds data/ only inside an app bundle (docs/01, "Finding data/"); point it at the repository's.
       YELLOWMOON_DATA: ${{ github.workspace }}/data
@@ -111,17 +113,26 @@ jobs:
         run: cargo build -p golden --release
       # The Linux pictures, from the cache the `golden` job of ci.yml fills (same key). Restore only: this job writes no
       # references. A Mac's libm can move a hash by a code (docs/13, "Platform"), so the check below usually falls back to the
-      # reference picture and measures it; without the cache it reports NO REFERENCE and fails. Run ci.yml's golden job on the
-      # same branch (or main) first if the next step says so.
+      # reference picture and measures it; without the cache it reports NO REFERENCE and fails. A push that changes
+      # expected.json starts this job before CI has made the cache, so it first waits for a CI run of this commit (on a branch
+      # CI is started by hand: 15 minutes of grace). This is after the builds, so a cache that arrives meanwhile costs nothing.
+      # If the check still says NO REFERENCE, run ci.yml's golden job on the same branch (or main) and re-run this job.
+      - uses: ./.github/actions/golden-refs-key
+        id: refs-key
+      - name: Wait for the reference pictures if CI is still making them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: tools/ci/wait-golden-refs.sh "${{ steps.refs-key.outputs.key }}"
       - name: Reference pictures (the cache of ci.yml's golden job)
         id: refs
         uses: actions/cache/restore@v4
         with:
           path: testdata/golden/refs
-          key: golden-refs-${{ hashFiles('tools/golden/expected.json') }}
+          key: ${{ steps.refs-key.outputs.key }}
       - name: Golden check on the Intel CPU against the Linux references
         run: |
-          [ "${{ steps.refs.outputs.cache-hit }}" = true ] || echo "::warning title=No reference pictures::the cache golden-refs-<hash of expected.json> was not found; a hash that differs from the Linux one will report NO REFERENCE"
+          [ "${{ steps.refs.outputs.cache-hit }}" = true ] || echo "::warning title=No reference pictures::the cache ${{ steps.refs-key.outputs.key }} was not found; a hash that differs from the Linux one will report NO REFERENCE"
           # --filter keeps the entries whose id contains EVERY text (tools/golden/src/manifest.rs), so the two bodies are two
           # runs. ILCE-7M4 (named in P5-1) has no entry in the default synthetic set; the set has ILCE-1 (7 files: four raw
           # compressions, 12 and 14 bit, three light sources) and ILCE-7RM4 (the reference body; its D6500 files are used).

@@ -161,7 +161,7 @@ jobs:
       - name: Clippy with the bridge (src/bridge.rs is compiled only here)
         run: cargo clippy -p ym-apple --release --all-targets -- -D warnings
       - name: ym-apple's tests with the bridge
-        run: cargo test -p ym-apple --release -- --nocapture
+        run: cargo test --no-fail-fast -p ym-apple --release -- --nocapture
       - name: Probe (Apple's model; a virtual Mac is expected to report it unavailable)
         run: target/release/examples/probe | tee probe.txt
       - name: Probe with the test advisor
@@ -218,7 +218,7 @@ jobs:
         env:
           YM_APPLE_BRIDGE: "off"
         run: |
-          cargo test -p ym-apple --release
+          cargo test --no-fail-fast -p ym-apple --release
           cargo run -p ym-apple --release --example probe | tee probe-off.txt
           grep -q 'BuiltWithoutSupport' probe-off.txt
 

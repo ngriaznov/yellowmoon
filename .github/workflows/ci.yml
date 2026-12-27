@@ -100,7 +100,7 @@ jobs:
       # build of the app is the first to see it otherwise.
       - name: Clippy in the release profile
         run: cargo clippy --workspace --release -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --no-fail-fast --workspace
       # Subject and People masks (docs/23 sections 3.10 and 4.5, N-19). The ordinary macOS image has the macOS 15 (or later) SDK, which has the Vision
       # requests, so the Vision bridge (crates/ym-apple/swift/VisionMasks.swift) is compiled here, for this architecture, by the steps above; its own
       # gate in crates/ym-apple/build.rs is separate from Apple Auto's (which needs the macOS 27 SDK and builds in apple-bridge.yml). Why here: the job
@@ -134,13 +134,13 @@ jobs:
             echo "the same picture gave two different masks"
             exit 1
           fi
-          cargo test -p ym-apple vision -- --nocapture
+          cargo test --no-fail-fast -p ym-apple vision -- --nocapture
       - name: Subject and People through the core and ym (the fake, and this Mac's own Vision)
         env:
           YM_REQUIRE_VISION: "1"   # `ym doctor` and the parity leg with this Mac's Vision fail on "not supported"; mask_vision's fakes ignore it
         run: |
           cargo test -p ym-core --test mask_vision
-          cargo test -p ym-cli --test parity --test cli --test render -- subject people vision --nocapture
+          cargo test --no-fail-fast -p ym-cli --test parity --test cli --test render -- subject people vision --nocapture
 
   deny:
     # Also runs on the nightly schedule: new RustSec advisories appear without any change in this repository.
@@ -302,16 +302,16 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Kernel parity, queue, pool, tiles
-        run: cargo test -p ym-gpu --release
+        run: cargo test --no-fail-fast -p ym-gpu --release
       - name: Device faults and the ML device recipe (features fault-injection and ml)
-        run: cargo test -p ym-gpu --release --features fault-injection,ml --lib --test gpu_device --test gpu_chain
+        run: cargo test --no-fail-fast -p ym-gpu --release --features fault-injection,ml --lib --test gpu_device --test gpu_chain
       - name: 50 MP spike and the GPU memory gate (peak under 1.5 GiB)
         run: cargo test -p ym-gpu --release --test gpu_spike -- --ignored --nocapture gpu_spike_50mp
       # The renderer's GPU colour pass against its CPU reference (ym-core). The test's header says this job runs it, but only
       # `-p ym-gpu` was run here; the one other place was the macOS `rust` job, where the test skips itself and passes when
       # the runner opens no Metal adapter. YM_REQUIRE_GPU (above) makes a missing adapter a failure.
       - name: Renderer on the GPU against the CPU reference, with device faults injected
-        run: cargo test -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions --test raf_render
+        run: cargo test --no-fail-fast -p ym-core --release --features fault-injection --test render_gpu --test render_sharpen --test render_graph --test gpu_reduced --test gpu_export --test gpu_determinism --test gpu_faults --test device_frames --test render_lens --test export_regions --test raf_render
       - name: Crash artifact (the core, gzipped, and the test binary that crashed)
         if: ${{ failure() && inputs.crash_diagnostics }}
         uses: actions/upload-artifact@v4
@@ -375,7 +375,7 @@ jobs:
       # build on top. `gpu_residency` joined on 2026-11-03, when the owner gave software adapters the hardware's bound in its fault test
       # ("lose bounds on gpu_residency", docs/STATUS.md).
       - name: The node, mask, thumbnail and policy suites on the device
-        run: cargo test -p ym-core --release --features fault-injection --test mask_background --test mask_raster --test mask_view --test node_thumbs --test range_pick --test render_before --test render_nodes --test tile_lights --test gpu_policy --test gpu_residency
+        run: cargo test --no-fail-fast -p ym-core --release --features fault-injection --test mask_background --test mask_raster --test mask_view --test node_thumbs --test range_pick --test render_before --test render_nodes --test tile_lights --test gpu_policy --test gpu_residency
       - name: The app and ym give the same exports on the GPU
         env:
           YELLOWMOON_GPU: "on"
@@ -530,7 +530,7 @@ jobs:
       - name: Export the fixtures (testdata/spectral)
         run: python3 -m training.sensor_map.export_fixtures
       - name: ym-color and ym-profiles tests with the fixtures required
-        run: cargo test -p ym-color -p ym-profiles
+        run: cargo test --no-fail-fast -p ym-color -p ym-profiles
 
   # M1-15: golden images. The real `ym` renders every file of the default synthetic set (61 ARW files, generated here: no
   # download) and `golden check` compares each picture with tools/golden/expected.json (docs/13, "As built (M1-15)").
@@ -552,7 +552,7 @@ jobs:
   #    If a hash ever differs on a fresh runner with no code change, pin those three first.
   #  - `golden truth` (end-to-end colour against the ground truth of the synthetic scenes) is a report with no threshold.
   #  - The auto-exposure gate (G3, `tools/eval/autoexp.py --gate`) runs on the same `ym` and the same synthetic set; see the step.
-  golden:
+  golden:   # intel.yml waits for this job's cache and finds the job by this name (tools/ci/wait-golden-refs.sh)
     needs: dng-converted
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -575,11 +575,13 @@ jobs:
         run: cargo build --release -p ym-cli
       - name: Build golden (a separate invocation, see above)
         run: cargo build --release -p golden
+      - uses: ./.github/actions/golden-refs-key
+        id: refs-key
       - name: Reference pictures
         uses: actions/cache@v4
         with:
           path: testdata/golden/refs
-          key: golden-refs-${{ hashFiles('tools/golden/expected.json') }}
+          key: ${{ steps.refs-key.outputs.key }}
       - name: Golden check
         run: target/release/golden check --ym target/release/ym --require-all --write-missing-refs --report golden-report.json
       - name: Golden check, the synthetic DNG mosaics (X-Trans and CYGM, method G; DN-09)
@@ -665,11 +667,13 @@ jobs:
         run: |
           cargo build --release -p ym-cli
           cargo build --release -p golden
+      - uses: ./.github/actions/golden-refs-key
+        id: refs-key
       - name: Reference pictures (the cache of the golden job)
         uses: actions/cache@v4
         with:
           path: testdata/golden/refs
-          key: golden-refs-${{ hashFiles('tools/golden/expected.json') }}
+          key: ${{ steps.refs-key.outputs.key }}
       - name: Golden check on the device, the subset on a push and all 61 files nightly
         shell: bash
         run: |
@@ -791,12 +795,12 @@ jobs:
       - name: Writer tests against dng_validate, LibRaw, ExifTool and tifffile
         run: cargo test --release -p ym-export --test dng_validate
       - name: Profile fit tests
-        run: cargo test --release -p dngfit
+        run: cargo test --no-fail-fast --release -p dngfit
       # M1-13 (docs/09 Tests): ICC profiles read back by LittleCMS (Pillow), Lanczos in linear light against Pillow, and the
       # TIFF, PNG and JPEG structure read by independent decoders. They share this job's tools; with YM_REQUIRE_EXTERNAL_TOOLS
       # a missing module is a failure, not "SKIPPED". The macOS `rust` job has none of the tools and skips them.
       - name: Writer tests against LittleCMS, Pillow and tifffile (ICC, resize, structure)
-        run: cargo test --release -p ym-export --test icc_lcms --test resize_reference --test structure
+        run: cargo test --no-fail-fast --release -p ym-export --test icc_lcms --test resize_reference --test structure
       # M0-04 (docs/04): the metadata of synthetic Sony files against ExifTool. YM_REQUIRE_ORACLE makes a missing ExifTool fail.
       - name: Metadata against ExifTool
         env:
@@ -829,7 +833,7 @@ jobs:
       - name: Golden runner tests (writer, sidecars, two real renders)
         env:
           YM_REQUIRE_SYNTHETIC: "1"
-        run: cargo test -p golden
+        run: cargo test --no-fail-fast -p golden
       # The session (decode, estimates, thumbnail hook) on every file of testdata/synthetic/arw, written just above: 61 files in every
       # raw variant with gradient, noise, clipped and dark content; none may be skipped. YM_REQUIRE_SYNTHETIC makes a set that is not
       # there a failure, where a developer's machine without it would skip the test.
@@ -867,7 +871,7 @@ jobs:
       - name: The same stop with a write fault (ym-core, no mount) and in the ym tests
         run: |
           cargo test -p ym-core --features fault-injection --test export_stop
-          cargo test -p ym-cli --test export_stop --test write_errors
+          cargo test --no-fail-fast -p ym-cli --test export_stop --test write_errors
 
   # H-12 (docs/26 P4-2, docs/13): the peak memory of a 50 MP and a 61 MP export as an 8 GB machine. YELLOWMOON_RAM_GB=8 makes the
   # budget rule, the develop pool and the unified-memory rule plan for 8 GB (docs/17); `tools/ci/memory_gate.py` renders a synthetic
@@ -991,7 +995,7 @@ jobs:
           YM_REQUIRE_PARITY_BIN: "1"
         run: |
           cargo test -p yellowmoon-app --test app_cli_parity -- --nocapture
-          cargo test -p yellowmoon-app the_app_and_the_command_line_write_the_same_bytes
+          cargo test --no-fail-fast -p yellowmoon-app the_app_and_the_command_line_write_the_same_bytes
       # The test that forces the R6 demosaic method (Menon, the previous default) on both sides needs a `ym` built with the test-only
       # `force-demosaic` feature: a plain `ym` ignores YM_FORCE_DEMOSAIC, the test notices and skips itself, which is all that the
       # step above can do with the plain one. So `ym` is built a second time WITH the feature, after the plain parity checks, and kept
@@ -1020,7 +1024,7 @@ jobs:
       - name: The shell's Object tests (weights required)
         env:
           YM_REQUIRE_SAM2: "1"
-        run: cargo test -p yellowmoon-app -- the_kinds_of_mask_this_machine_makes mask_find
+        run: cargo test --no-fail-fast -p yellowmoon-app -- the_kinds_of_mask_this_machine_makes mask_find
       - name: Rustdoc (warnings are errors)
         env:
           RUSTDOCFLAGS: -D warnings
@@ -1069,7 +1073,7 @@ jobs:
           lib=$(python3 -c "import glob, os, onnxruntime; print(sorted(glob.glob(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi', 'libonnxruntime.so*')))[0])")
           echo "ORT_DYLIB_PATH=$lib" >> "$GITHUB_ENV"
       - run: cargo clippy -p ym-ml --all-targets --features burn,ort -- -D warnings
-      - run: cargo test -p ym-ml --features burn,ort
+      - run: cargo test --no-fail-fast -p ym-ml --features burn,ort
   # SAM 2.1 small (docs/algorithms/06 section 6.5, N-17): our Rust runtime against Meta's oracle fixtures, on Apple silicon, in
   # release (the gates take about 90 s a photo in the dev profile, where the rust job skips them and says so). The weights and the
   # fixtures are our own release assets (models-sam2.1-small-1), fetched by SHA-256 and cached; YM_REQUIRE_SAM2 makes a missing
@@ -1106,7 +1110,7 @@ jobs:
       - name: Object masks through the render graph (ym-core, the CPU)
         run: cargo test -p ym-core --release --test mask_object -- --nocapture
       - name: Object masks in ym and in the app's path (ym-cli, the CPU), and the doctor with the weights
-        run: cargo test -p ym-cli --release --test parity --test render --test cli -- object doctor
+        run: cargo test --no-fail-fast -p ym-cli --release --test parity --test render --test cli -- object doctor
   # Depth Anything V2-Small against the upstream PyTorch code (docs/algorithms/06 section 8.6, D-03): 20 public photos, the
   # resize, the map from upstream's tensor, the whole path, and the stage by stage trace of three of them, plus the real weights'
   # bit-identity on 1, 2, 4 and 8 threads. Linux, not macOS: the runtime is CPU code in a fixed order without fused multiply-add,
