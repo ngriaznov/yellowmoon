@@ -47,6 +47,9 @@ struct Spy {
     pictures: Mutex<Vec<(usize, usize, Vec<u8>)>>,
     /// The fake works this long (a ms at a time, asking for a cancel), before it answers.
     delay_ms: AtomicUsize,
+    /// While true the fake does not answer, so that a test looks at a worker that cannot have ended. It gives up holding
+    /// after a minute, so that a frame which did wait for the model fails its test and does not hang it.
+    held: AtomicBool,
     /// The fake fails with this text.
     fail: Mutex<Option<String>>,
     /// The fake answers a NaN.
@@ -86,7 +89,10 @@ fn spy_model(spy: &Arc<Spy>, row_slope: f64) -> Arc<DepthModel> {
             spy.pictures.lock().unwrap().push((w, h, rgb.to_vec()));
             let until =
                 Instant::now() + Duration::from_millis(spy.delay_ms.load(Ordering::SeqCst) as u64);
-            while Instant::now() < until {
+            let held_until = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < until
+                || (spy.held.load(Ordering::SeqCst) && Instant::now() < held_until)
+            {
                 if cancel() {
                     spy.cancelled.store(true, Ordering::SeqCst);
                     return Err("cancelled".to_owned());
@@ -612,7 +618,7 @@ fn the_maps_key_follows_the_inputs_picture_and_the_model_and_not_a_nodes_grade()
 #[test]
 fn a_viewer_never_waits_the_row_selects_nothing_until_the_map_is_made() {
     let spy = Arc::new(Spy::default());
-    spy.delay_ms.store(300, Ordering::SeqCst);
+    spy.held.store(true, Ordering::SeqCst);
     let r = renderer(spy_model(&spy, 0.0));
     let heard = listen(&r);
     let d = photo(1, None);
@@ -641,6 +647,7 @@ fn a_viewer_never_waits_the_row_selects_nothing_until_the_map_is_made() {
         "the app says Finding…"
     );
     assert_eq!(heard.lock().unwrap().first(), Some(&DepthPhase::Started));
+    spy.held.store(false, Ordering::SeqCst);
     settled(&r, &src);
     assert!(!r.depth_working(src.id));
     assert!(!r.finding_masks(src.id, &src.settings));
