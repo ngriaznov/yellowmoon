@@ -448,7 +448,19 @@ impl FillSource {
                 .infer(&grid_picture, &grid_hole, n, &|| (req.cancelled)())
                 .map_err(|e| failed(&e))?;
             stop()?;
-            let codes = decode_image(&c);
+            let mut codes = decode_image(&c);
+            // TRIAL F8 (never merged): the content carried through the Input's exposure exactly, as a gain on linear light,
+            // before the rim mismatch is measured. The exposure is given by hand, the same as the render's.
+            if let Some(ev) = std::env::var("YM_TRIAL_F8_EV")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+            {
+                for v in &mut codes {
+                    *v = ym_color::logc::logc4_encode(
+                        ym_color::logc::logc4_decode(f64::from(*v)) * ev.exp2(),
+                    ) as f32;
+                }
+            }
             // The apply puts the centre of pixel `(x, y)` at `(x, y)` (`ym_color::removal::double`), so the corner of the crop's first
             // pixel is half a pixel up and left of `(x0, y0)`.
             ContentGrid::new(

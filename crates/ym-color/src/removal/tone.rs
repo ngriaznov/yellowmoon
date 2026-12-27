@@ -114,6 +114,29 @@ pub fn trace_outline(mask: &RemovalMask) -> Vec<[i64; 2]> {
 /// What [`build_rim_and_grid`] makes: the samples, the union of their bands and the grid.
 pub(super) type RimAndGrid = (Vec<RimSample>, Vec<[i32; 2]>, ToneGrid);
 
+/// TRIAL F6: the reach of the narrow band, in analysis pixels.
+const TRIAL_BAND_PX: f64 = 2.5;
+
+/// TRIAL F6: `H_d` cut back to where the default ramp (Edge 30) ends. The band's width is taken as the farthest pixel of
+/// `H_d` from `H`.
+fn shrink_to_ramp(mask: &RemovalMask) -> Result<RemovalMask, RemovalError> {
+    let band = mask
+        .cells()
+        .iter()
+        .zip(mask.distances())
+        .filter(|(c, _)| **c != 0)
+        .map(|(_, d)| f64::from(*d))
+        .fold(0.0, f64::max);
+    let ramp = (0.3 * band).max(1.5);
+    let cells = mask
+        .cells()
+        .iter()
+        .zip(mask.distances())
+        .map(|(c, d)| if f64::from(*d) <= ramp { *c } else { 0 })
+        .collect();
+    RemovalMask::from_cells(mask.window, cells)
+}
+
 /// The rim samples of a piece with their bands, the union of the bands (reading order) and the tone grid with its weights.
 ///
 /// `excluded` says which pixels are in another hole; `copies(pos, x, y)` whether the sample at `pos` may compare the band pixel
@@ -129,6 +152,14 @@ pub(super) fn build_rim_and_grid(
     excluded: &dyn Fn(i64, i64) -> bool,
     copies: &dyn Fn([i64; 2], i64, i64) -> bool,
 ) -> Result<RimAndGrid, RemovalError> {
+    // TRIAL F6 (never merged): the rim lies where the default ramp ends instead of outside H_d, and its band is narrow.
+    let shrunk = std::env::var_os("YM_TRIAL_F6")
+        .map(|_| shrink_to_ramp(mask))
+        .transpose()?;
+    let (mask, band_radius_px) = match &shrunk {
+        Some(m) => (m, TRIAL_BAND_PX),
+        None => (mask, band_radius_px),
+    };
     let outline = trace_outline(mask);
     if outline.is_empty() {
         return Err(RemovalError::EmptyPiece);

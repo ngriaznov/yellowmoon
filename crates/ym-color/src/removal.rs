@@ -849,7 +849,8 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
             .max(0.0)
             .sqrt()
             .min(GRAIN_CAP_FACTOR * st);
-        if !sigma[c].is_finite() {
+        // TRIAL (never merged): the grain off, so that two renders differ in tone only.
+        if !sigma[c].is_finite() || std::env::var_os("YM_TRIAL_NOGRAIN").is_some() {
             sigma[c] = 0.0;
         }
     }
