@@ -63,6 +63,21 @@ export async function deleteAndKeepFocus(store: AppStore, photoId: ResolvedSetti
   });
 }
 
+/** A key and its gesture ("⌥-drag", "⇧-click") is one word: a line never breaks at its hyphen. */
+const GESTURE = /([⌥⇧⌘⌃]+-(?:drag|click))/;
+const keepGestures = (text: string): ReactNode =>
+  GESTURE.test(text)
+    ? text.split(GESTURE).map((part, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="whitespace-nowrap">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )
+    : text;
+
 /** A control with its one-line tooltip. */
 function Tip({ text, children }: { text: string; children: ReactNode }) {
   return (
@@ -135,7 +150,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
           </Tip>
           {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
         </div>
-        <RowNote>{toolOn ? toolLine : REMOVAL_TEXT.toolOff}</RowNote>
+        <RowNote>{keepGestures(toolOn ? toolLine : REMOVAL_TEXT.toolOff)}</RowNote>
         {tool === "spot" ? (
           <Tip text={REMOVAL_TEXT.startSizeTip}>
             <Slider

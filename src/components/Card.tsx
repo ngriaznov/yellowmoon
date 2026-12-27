@@ -71,26 +71,11 @@ export function Rows({ children, spaced = false, className }: RowsProps) {
   );
 }
 
-/** A key and its gesture ("⌥-drag", "⇧-click") is one word: a line never breaks at its hyphen. */
-const GESTURE = /([⌥⇧⌘⌃]+-(?:drag|click))/;
-const keepGestures = (text: string): ReactNode =>
-  GESTURE.test(text)
-    ? text.split(GESTURE).map((part, i) =>
-        i % 2 === 1 ? (
-          <span key={i} className="whitespace-nowrap">
-            {part}
-          </span>
-        ) : (
-          part
-        ),
-      )
-    : text;
-
 /** A short paragraph under the rows of a card (the Camera card's explanation) or of a Preferences row (`role="note"`, `docs/22` section 12.2). */
 export function RowNote({ children, role, className }: { children: ReactNode; role?: "note" | "status"; className?: string }) {
   return (
     <p role={role} className={className ? `ym-row-note ${className}` : "ym-row-note"}>
-      {typeof children === "string" ? keepGestures(children) : children}
+      {children}
     </p>
   );
 }
