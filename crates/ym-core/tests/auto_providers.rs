@@ -89,6 +89,12 @@ struct Lab {
     open: Mutex<bool>,
     wake: Condvar,
     cancels: AtomicUsize,
+    /// Requests that are inside `ask` far enough that a cancel from now on stops them.
+    entered: AtomicUsize,
+    /// When not 0, the next cancel first waits until this many new requests have entered `ask`, as a
+    /// cancel does that reaches the advisor late. `holding` is true while it waits.
+    hold_cancel: AtomicUsize,
+    holding: std::sync::atomic::AtomicBool,
     failures: Mutex<VecDeque<FailureKind>>,
     /// A failure of kind `not_signed_in` also makes the advisor say it is signed out, as the programs do.
     sign_out_on_not_signed_in: bool,
@@ -142,6 +148,9 @@ impl Lab {
             open: Mutex::new(true),
             wake: Condvar::new(),
             cancels: AtomicUsize::new(0),
+            entered: AtomicUsize::new(0),
+            hold_cancel: AtomicUsize::new(0),
+            holding: std::sync::atomic::AtomicBool::new(false),
             failures: Mutex::new(VecDeque::new()),
             sign_out_on_not_signed_in: true,
             served_model: Mutex::new(None),
@@ -220,6 +229,14 @@ impl Lab {
     }
 
     /// Waits until `n` requests are inside `ask` at once.
+    fn wait_holding(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !self.holding.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "no cancel arrived");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     fn wait_running(&self, n: usize) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while self.running.load(Ordering::SeqCst) < n {
@@ -245,6 +262,7 @@ impl AutoAdvisor for Lab {
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         let cancels = self.cancels.load(Ordering::SeqCst);
+        self.entered.fetch_add(1, Ordering::SeqCst);
         {
             let mut open = lock(&self.open);
             while !*open && self.cancels.load(Ordering::SeqCst) == cancels {
@@ -313,6 +331,16 @@ impl AutoAdvisor for Lab {
     }
 
     fn cancel(&self) {
+        let wanted = self.hold_cancel.swap(0, Ordering::SeqCst);
+        if wanted > 0 {
+            let target = self.entered.load(Ordering::SeqCst) + wanted;
+            self.holding.store(true, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while self.entered.load(Ordering::SeqCst) < target && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.holding.store(false, Ordering::SeqCst);
+        }
         self.cancels.fetch_add(1, Ordering::SeqCst);
         let _open = lock(&self.open);
         self.wake.notify_all();
@@ -573,6 +601,85 @@ fn new_instructions_drop_every_providers_answers_and_cancel_running_requests() {
             .iter()
             .all(|i| i == "Make it bright.")
     );
+}
+
+/// Asserts that every photo has an answer made with `instructions`: none is failed or unasked.
+fn assert_all_answered(rig: &Rig, ids: &[PhotoId], instructions: &str) {
+    for id in ids {
+        match rig.state(*id) {
+            AppleAuto::Answered { info, .. } => assert_eq!(
+                info.instructions,
+                ym_core::apple_auto::InstructionsId::of(instructions)
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_late_cancel_for_old_instructions_fails_no_request_made_with_the_new_ones() {
+    let apple = Lab::new(AutoProvider::Apple, -1);
+    let claude = Lab::new(AutoProvider::Claude, 2);
+    let rig = Rig::new(
+        advisors(&apple, &claude, None),
+        AutoProvider::Claude,
+        CLAUDE_OK,
+        2,
+    );
+    let ids = rig.open();
+    rig.settle();
+    claude.close();
+    claude.hold_cancel.store(2, Ordering::SeqCst);
+    std::thread::scope(|s| {
+        s.spawn(|| rig.session.set_apple_auto_instructions("Make it moody."));
+        claude.wait_holding();
+        // The instructions have changed and the cancel has not reached the advisor yet: wake the
+        // workers, which the change itself does only after the cancel.
+        rig.session.ask_auto_again();
+    });
+    claude.open();
+    rig.settle();
+    assert_all_answered(&rig, &ids, "Make it moody.");
+    assert_eq!(
+        claude.calls().len(),
+        6,
+        "the two cancelled requests were made again"
+    );
+
+    // The cancel is over: a provider's own failure is a failure again.
+    claude.fail_next([FailureKind::Timeout]);
+    rig.session.ask_auto_again();
+    rig.settle();
+    let failed = ids
+        .iter()
+        .filter(|id| matches!(rig.state(**id), AppleAuto::Failed { .. }))
+        .count();
+    assert_eq!(failed, 1);
+}
+
+#[test]
+fn a_late_cancel_from_close_fails_no_request_for_photos_opened_again() {
+    let apple = Lab::new(AutoProvider::Apple, -1);
+    let claude = Lab::new(AutoProvider::Claude, 2);
+    let rig = Rig::new(
+        advisors(&apple, &claude, None),
+        AutoProvider::Claude,
+        CLAUDE_OK,
+        2,
+    );
+    rig.open();
+    rig.settle();
+    claude.close();
+    claude.hold_cancel.store(2, Ordering::SeqCst);
+    let ids = std::thread::scope(|s| {
+        s.spawn(|| rig.session.close());
+        claude.wait_holding();
+        rig.open()
+    });
+    claude.open();
+    rig.settle();
+    assert_eq!(ids.len(), 2);
+    assert_all_answered(&rig, &ids, ym_core::apple_auto::DEFAULT_INSTRUCTIONS);
 }
 
 #[test]

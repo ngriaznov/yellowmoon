@@ -356,7 +356,7 @@ impl Core {
             }
             Err(Fail::Cancelled) => {
                 self.breaker.finish(ticket, Record::Abandoned);
-                // Every cancel is followed by a session or instructions change: the core drops this.
+                // The core stores nothing for a request that a cancel overlapped (`docs/22` section 9.4).
                 Err(AdvisorError::new(
                     FailureKind::Other,
                     "the request was cancelled",
