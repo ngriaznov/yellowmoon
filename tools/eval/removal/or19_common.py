@@ -228,12 +228,12 @@ def thickness(mask: np.ndarray) -> float:
     return 2.0 * float(ndi.distance_transform_edt(np.pad(mask, 1)).max())
 
 
-def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[int, int], long_edge: int, tips: bool = True) -> tuple[list[dict], np.ndarray]:
+def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[int, int], long_edge: int, tips: bool = True, brush: float = 0.0015) -> tuple[list[dict], np.ndarray]:
     """Brush strokes (as a person paints) that cover `mask` (a window at `offset = (y0, x0)` in a frame `shape`): the outline of
     the mask eroded by the brush radius, then horizontal runs inside it. Returns the strokes and the mask they paint (the same
     window, padded by the radius: `(painted, (y0, x0))` is returned by `painted_window`)."""
     t = thickness(mask)
-    r = max(3, int(min(0.0015 * long_edge, t / 3.0)))
+    r = max(3, int(min(brush * long_edge, t / 3.0)))
     size = max(0.001, (2 * r + 1) / long_edge)
     r_px = size * long_edge / 2.0
     r = int(r_px)
@@ -276,11 +276,12 @@ def strokes_from_mask(mask: np.ndarray, shape: tuple[int, int], offset: tuple[in
     covered = painted(out, shape)[offset[0] : offset[0] + h_, offset[1] : offset[1] + w_]
     left = mask[: covered.shape[0], : covered.shape[1]] & ~covered
     dab = 7.0 / long_edge
-    while left.any():
-        yy, xx = (int(v[0]) for v in np.nonzero(left))
-        out.append({"size": round(dab, 6), "hardness": 1.0, "erase": False, "points": [norm(offset[0] + yy, offset[1] + xx)]})
-        ys_, xs_ = np.ogrid[0 : left.shape[0], 0 : left.shape[1]]
-        left &= np.hypot(ys_ - yy, xs_ - xx) > 2.5
+    near = ~disc(2)  # what a dab leaves of the pixels round its centre
+    pad = np.pad(left, 2)
+    for yy, xx in np.argwhere(left):
+        if pad[yy + 2, xx + 2]:
+            out.append({"size": round(dab, 6), "hardness": 1.0, "erase": False, "points": [norm(offset[0] + int(yy), offset[1] + int(xx))]})
+            pad[yy : yy + 5, xx : xx + 5] &= near
     return out, painted(out, shape)
 
 

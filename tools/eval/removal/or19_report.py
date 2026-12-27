@@ -102,6 +102,27 @@ def leaks(rows: list[dict]) -> str:
     return f"pixels changed outside the filled area, worst composite: {worst}"
 
 
+#: A hole nearer than this (fraction of the long edge) to another removal's hole, or to the photo's edge, is reported apart:
+#: the built node darkens such holes (`or19_near.py`).
+NEAR = 0.01
+
+
+def isolated(row: dict, gaps: dict) -> bool:
+    g = gaps.get(row["item"])
+    if g is None:
+        raise KeyError(f"no distance for {row['item']}: run or19_gaps.py")
+    return (g["gap"] is None or g["gap"] >= NEAR) and g["edge"] >= NEAR
+
+
+def split(rows: list[dict], gaps: dict) -> list[tuple[str, list[dict]]]:
+    """`(label, rows)` for the isolated holes and for the others (one unlabelled group when no distances are known)."""
+    if not gaps:
+        return [("", rows)]
+    a = [r for r in rows if isolated(r, gaps)]
+    b = [r for r in rows if not isolated(r, gaps)]
+    return [(f"isolated: {len(a)}", a)] + ([(f"a neighbour or the edge within {NEAR} L: {len(b)}", b)] if b else [])
+
+
 def dust(rows: list[dict]) -> str:
     out = ["| region | method | n | level error, stops med / p90 / worst | under 0.0072 (0.5 %) | variance ratio med | >= 0.95 |", "|---|---|---|---|---|---|---|"]
     for region in sorted({r["region"] for r in rows}):
@@ -160,13 +181,15 @@ def thin(rows: list[dict], better: float = 0.9) -> str:
 
 def main(argv: list[str]) -> int:
     out = Path(argv[0])
+    gaps = json.loads((out / "gaps.json").read_text()) if (out / "gaps.json").exists() else {}
+    again = load(out / "refused.jsonl")
     rows = load(out / "classes.jsonl")
     if rows:
         print(f"## Paste and recover ({len(rows)} composites, {len({r['photo'] for r in rows})} photos)\n")
-        print(table(rows, "cls", "class") + "\n")
-        print(choice(rows) + "\n")
         print(refusals(rows) + "\n")
         print(leaks(rows) + "\n")
+        for label, sub in split(rows, gaps):
+            print(f"### {label}\n\n" + table(sub, "cls", "class") + "\n\n" + choice(sub) + "\n")
     rows = load(out / "thin.jsonl")
     if rows:
         print(f"## Wires under 0.0015 L ({len(rows)}, {len({r['photo'] for r in rows})} photos)\n")
@@ -174,17 +197,20 @@ def main(argv: list[str]) -> int:
     rows = load(out / "dust.jsonl")
     if rows:
         print(f"## Dust ({len(rows)} particles, {len({r['photo'] for r in rows})} photos)\n")
-        print(dust(rows) + "\n" + leaks(rows) + "\n")
+        print(leaks(rows) + "\n")
+        for label, sub in split(rows, gaps):
+            print(f"### {label}\n\n" + dust(sub) + "\n")
     rows = load(out / "skin.jsonl")
     if rows:
         print(f"## Skin ({len(rows)} marks, {len({r['face'] for r in rows})} faces)\n")
-        print(skin(rows) + "\n")
-        for k in sorted({r["cls"] for r in rows}):
-            print(table([r for r in rows if r["cls"] == k], "cls", "mark") + "\n")
-        print(choice(rows) + "\n" + refusals(rows) + "\n" + leaks(rows))
-    again = load(out / "refused.jsonl")
+        print(refusals(rows) + "\n" + leaks(rows) + "\n")
+        for label, sub in split(rows, gaps):
+            print(f"### {label}\n\n" + skin(sub) + "\n")
+            for k in sorted({r["cls"] for r in sub}):
+                print(table([r for r in sub if r["cls"] == k], "cls", "mark") + "\n")
+            print(choice(sub) + "\n")
     if again:
-        print("\n## Refused removals rendered again alone\n\n" + refusals_alone(rows, again))
+        print("## Refused removals rendered again alone\n\n" + refusals_alone(rows, again))
     return 0
 
 

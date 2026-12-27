@@ -305,7 +305,7 @@ def gesture(g: dict, rid: int, panel: list, shape: tuple[int, int]) -> tuple[dic
     ImageDraw.Draw(img).polygon(pts, fill=255)
     mask = np.asarray(img) > 0
     ys, xs = np.nonzero(mask)
-    strokes, painted = O.strokes_from_mask(mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1], shape, (int(ys.min()), int(xs.min())), L)
+    strokes, painted = O.strokes_from_mask(mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1], shape, (int(ys.min()), int(xs.min())), L, brush=0.008)  # a person takes a big brush for a big thing
     return O.brush_removal(rid, strokes), painted
 
 
