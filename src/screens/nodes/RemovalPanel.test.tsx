@@ -338,3 +338,123 @@ describe("Show spots", () => {
     expect(patches(spy)).toHaveLength(0);
   });
 });
+
+describe("Add a spot in the middle", () => {
+  const button = (): HTMLElement => within(card("Tools")).getByRole("button", { name: REMOVAL_TEXT.addSpot });
+  const centre = (): [number, number] => (node().removals.at(-1)!.select as { center: [number, number] }).center;
+  const CELL = { x: 0, y: 0, width: 600, height: 400, scale: 1 };
+
+  /** The cell has a size, so the handles are drawn over it. */
+  async function placed(settings: SettingsPatch): Promise<UpdateSpy> {
+    const spy = await setup(settings);
+    const cell = document.querySelector<HTMLElement>("[data-viewport]")!;
+    cell.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    await act(async () => {
+      fireEvent(window, new Event("resize"));
+      await h!.api.viewportSetRect(CELL);
+    });
+    return spy;
+  }
+
+  it("is the Spot tool's alone", async () => {
+    await setup();
+    expect(button()).not.toHaveAttribute("aria-disabled");
+    for (const tool of ["Brush", "Click object"]) {
+      await h!.user.click(within(card("Tools")).getByRole("radio", { name: tool }));
+      expect(within(card("Tools")).queryByRole("button", { name: REMOVAL_TEXT.addSpot })).toBeNull();
+    }
+    await h!.user.click(within(card("Tools")).getByRole("radio", { name: "Spot" }));
+    expect(button()).toBeInTheDocument();
+  });
+
+  it("adds one spot of the Spot tool's size in the middle at Fit, selects it, focuses its centre handle, and one undo takes it out", async () => {
+    const spy = await placed(WITH_REMOVAL([spot(1)]));
+    act(() => h!.store.setRemovalSpotRadius(0.02));
+    spy.mockClear();
+    await h!.user.click(button());
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1, 2]));
+    expect(node().removals[1]!.select).toMatchObject({ kind: "spot", radius: 0.02 });
+    expect(centre()[0]).toBeCloseTo(0.5, 3);
+    expect(centre()[1]).toBeCloseTo(0.5, 3);
+    expect(patches(spy)).toHaveLength(1);
+    expect(h!.store.getState().removalSelected[2]).toBe(2);
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-removal-handle="spot-centre"]')));
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([1]));
+  });
+
+  it("asks the core for the middle of the cell, so a zoomed and panned view gets the middle of what is on screen", async () => {
+    await placed(WITH_REMOVAL([]));
+    const real = h!.api.viewportMapPoints.bind(h!.api);
+    // The mock's picture neither zooms nor pans, so the view does here: 2x, moved a fifth of the cell, mapped as the core maps it.
+    const asked: unknown[] = [];
+    vi.spyOn(h!.api, "viewportMapPoints").mockImplementation(async (points, from) => {
+      if (from !== "cell") return real(points, from);
+      asked.push(points);
+      return points.map(([x, y]) => [0.25 + (x / 600) * 0.5 + 0.2, (y / 400) * 0.5] as [number, number]);
+    });
+    await h!.user.click(button());
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    expect(asked[0]).toEqual([[300, 200]]);
+    expect(centre()).toEqual([0.7, 0.25]);
+  });
+
+  it("goes through the crop: the middle of a cropped photo is the middle of the crop", async () => {
+    await placed({ ...WITH_REMOVAL([]), nodes: { ...WITH_REMOVAL([]).nodes, input: { crop: { rect: { x: 0.4, y: 0.2, width: 0.4, height: 0.4 }, angle_deg: 0, aspect: "original" } } } } as SettingsPatch);
+    await h!.user.click(button());
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    expect(centre()[0]).toBeCloseTo(0.6, 3);
+    expect(centre()[1]).toBeCloseTo(0.4, 3);
+  });
+
+  it("leaves the focus alone when the person has moved on before the handle is drawn", async () => {
+    await placed(WITH_REMOVAL([]));
+    const real = h!.api.viewportMapPoints.bind(h!.api);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // The middle is answered at once; the places of the handle's drawing wait.
+    vi.spyOn(h!.api, "viewportMapPoints").mockImplementation(async (points, from) => {
+      if (from === "photo") await held;
+      return real(points, from);
+    });
+    await h!.user.click(button());
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+    const elsewhere = within(card("Tools")).getByRole("radio", { name: "Spot" });
+    elsewhere.focus();
+    await act(async () => release());
+    await waitFor(() => expect(h!.store.getState().removalSpotFocus).toBeNull());
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("turns the tool on again after Esc", async () => {
+    await placed(WITH_REMOVAL([]));
+    act(() => h!.store.setRemovalToolOn(false));
+    await h!.user.click(button());
+    expect(h!.store.getState().removalToolOn).toBe(true);
+    await waitFor(() => expect(node().removals).toHaveLength(1));
+  });
+
+  it.each([
+    ["at 200 removals", WITH_REMOVAL(Array.from({ length: 200 }, (_, i) => spot(i + 1))), false, REMOVAL_TEXT.addSpotFull],
+    ["on a bypassed node", WITH_REMOVAL([spot(1)], { bypass: true }), false, REMOVAL_TEXT.addSpotBypassed],
+    ["in the Before view", WITH_REMOVAL([spot(1)]), true, REMOVAL_TEXT.addSpotBefore],
+  ])("is off %s and says why", async (_, settings, before, why) => {
+    const spy = await placed(settings);
+    if (before) await act(() => h!.store.setBefore(true));
+    spy.mockClear();
+    expect(button()).toHaveAttribute("aria-disabled", "true");
+    expect(button()).toHaveAccessibleDescription(why);
+    await h!.user.click(button());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(patches(spy)).toHaveLength(0);
+  });
+});
+
+describe("the View card", () => {
+  it("says how to see the mask, and the Threshold has its tooltip", async () => {
+    await setup();
+    expect(within(card("View")).getByText("To see the mask, click Show mask in the toolbar or press M.")).toBeInTheDocument();
+    await h!.user.hover(within(card("View")).getByRole("textbox", { name: "Threshold value" }));
+    expect((await screen.findByRole("tooltip")).textContent).toContain("How faint a mark has to be to show. Higher shows fainter marks.");
+  });
+});

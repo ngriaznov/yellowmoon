@@ -578,6 +578,8 @@ export interface AppState {
    * the person's again), a click on a tool in the Tools card, another node or another photo turn it on. Window state.
    */
   removalToolOn: boolean;
+  /** A spot added by the Tools card's button, whose centre handle takes the focus once it is drawn; null when none waits. */
+  removalSpotFocus: { photo: PhotoId; node: number; id: number } | null;
   /**
    * The offset (`[dx, dy]` in long edges, photo frame) each Heal copied from, by photo, node and removal id: what the core chose for an Auto source (OR-06 calls
    * {@link Store.setRemovalSources} from its `removal_state` handler; OR-07b sets it from the plan). The page draws the source outline there, and a removal whose
@@ -762,6 +764,7 @@ export function initialState(): AppState {
     removalSpots: DEFAULT_REMOVAL_SPOTS,
     removalPhases: {},
     removalToolOn: true,
+    removalSpotFocus: null,
     removalSources: {},
     removalHoles: {},
     removalProgress: {},
@@ -2361,6 +2364,25 @@ export class AppStore {
   /** A click of the Spot tool (`docs/37` §2.2): a new Spot removal, one patch, one undo step, selected. Answers its id. */
   placeSpot(photoId: PhotoId, node: number, center: [number, number], radius: number = DEFAULT_SPOT_RADIUS): Promise<number | null> {
     return this.addRemoval(photoId, node, { kind: "spot", center: holdPoint(center), radius: Math.min(SPOT_RADIUS_RANGE[1], Math.max(SPOT_RADIUS_RANGE[0], radius)), grow: 0 });
+  }
+
+  /**
+   * The Tools card's "Add a spot in the middle" (`docs/37` §2.2): a spot of the Spot tool's size at the middle of the photo's cell, which is the middle of the part of
+   * the photo that is on screen. The core maps the place, as it does a click's. One undo step, selected, and the spot's centre handle is asked to take the focus
+   * ({@link AppState.removalSpotFocus}). Answers the new id, or null when the middle of the cell is not on the photo or the node takes no more.
+   */
+  async addSpotInMiddle(photoId: PhotoId, node: number): Promise<number | null> {
+    if (!this.rect) return null;
+    const centre = (await this.mapPoints([[this.rect.width / 2, this.rect.height / 2]], "cell"))?.[0];
+    if (!centre) return null;
+    const id = await this.placeSpot(photoId, node, centre, this.state.removalSpotRadius);
+    if (id !== null) this.set({ removalSpotFocus: { photo: photoId, node, id } });
+    return id;
+  }
+
+  /** The request of {@link Store.addSpotInMiddle} has been answered, or no longer holds. */
+  clearRemovalSpotFocus(): void {
+    if (this.state.removalSpotFocus) this.set({ removalSpotFocus: null });
   }
 
   /**

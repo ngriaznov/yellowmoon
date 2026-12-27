@@ -444,6 +444,19 @@ export function RemovalHandles({ store, photo, rs, cell, node, removals, selecte
   // The system's cursor is hidden only while the ring stands in for it: with no ring (the pointer not seen yet, a press that was lost) the crosshair shows.
   const ringShown = toolOn && tool === "spot" && ((cursor !== null && !spotLive) || spotLive !== null);
 
+  // A spot added by the Tools card's button (`docs/37` §2.2): its centre handle takes the focus when it has been drawn, so the arrows move it. Not when the person has
+  // moved on: another removal, photo or node, or the focus somewhere other than on the button that asked.
+  const wanted = useAppState((s) => s.removalSpotFocus);
+  useEffect(() => {
+    if (!wanted) return;
+    const same = wanted.photo === rs.photo_id && wanted.node === node && wanted.id === selection?.id;
+    if (same && !spot) return;
+    const now = document.activeElement;
+    if (same && (!now || now === document.body || now.hasAttribute("data-add-spot"))) root.current?.querySelector<HTMLElement>('[data-removal-handle="spot-centre"]')?.focus();
+    store.clearRemovalSpotFocus();
+  });
+  useEffect(() => () => store.clearRemovalSpotFocus(), [store]);
+
   const hit = (id: number): { onClick: () => void } => ({ onClick: () => store.selectRemoval(node, id) });
 
   return (
