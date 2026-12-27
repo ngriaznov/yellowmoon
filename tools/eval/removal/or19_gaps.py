@@ -86,6 +86,8 @@ def main(argv=None) -> int:
             items = P.dust_of(x, pid, p.kind, p.camera, 12)
             record(out, [f"{pid}-dust{i}" for i in range(len(items))], [disc_mask((h, w), it["cy"], it["cx"], it["radius"] * max(h, w)) for it in items])
         path.write_text(json.dumps(out))
+        for f in (ctx.out / "x").glob(f"{pid}.*"):  # the caches are large and can be made again
+            f.unlink()
         print(pid, flush=True)
     return 0
 
