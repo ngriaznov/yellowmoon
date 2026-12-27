@@ -855,3 +855,187 @@ fn the_heal_module_uses_no_random_numbers() {
         );
     }
 }
+
+// ---- the ladder of a search that finds nothing -----------------------------------------------------
+
+/// A disc of pixels, as another removal's hole is.
+fn disc(x: i64, y: i64, centre: [i64; 2], r: i64) -> bool {
+    let (dx, dy) = (x - centre[0], y - centre[1]);
+    dx * dx + dy * dy <= r * r
+}
+
+/// A heal whose search finds something at once keeps its offset, rim and score, next to other removals too: these
+/// were taken from the search before it had a ladder.
+#[test]
+fn a_heal_that_finds_a_source_at_once_keeps_its_bits() {
+    let f = frame(1200, 800);
+    let hole = hole_of(&spot(0.5, 0.5, 0.008), f);
+    let whole = Area {
+        x: 0,
+        y: 0,
+        w: 1200,
+        h: 800,
+    };
+    let opts = HealOptions::default();
+    let mut got = Vec::new();
+    for neighbours in [
+        &[][..],
+        &[[622, 400]],
+        &[[578, 400], [622, 400]],
+        &[[600, 370], [640, 400], [560, 410]],
+    ] {
+        let holes = Mask::from_fn(whole, |x, y| neighbours.iter().any(|&c| disc(x, y, c, 10)));
+        let grown = Mask::from_fn(whole, |x, y| neighbours.iter().any(|&c| disc(x, y, c, 15)));
+        let ctx = HealContext::new(&hole, Some(&grown), None)
+            .unwrap()
+            .with_holes(Some(&holes));
+        let p = pic_for(&ctx, &hole, 0, &opts, texture);
+        let s = &ctx.heal_piece(0, &p.picture(), &opts).unwrap().segments[0];
+        let best = s.candidates[0];
+        got.push((best.offset, best.score, best.rim.to_bits()));
+    }
+    let want: [([i16; 2], u64, u64); 4] = [
+        ([9, -32], 4612231897160771104, 4608981751851864982),
+        ([6, -33], 4611836514860654200, 4608259838234665094),
+        ([-6, 33], 4612607206226290693, 4611061389198844166),
+        ([-78, -28], 4613370166143608744, 4607209786040714264),
+    ];
+    for ((offset, score, rim), (want_offset, want_score, want_rim)) in got.into_iter().zip(want) {
+        assert_eq!((offset, rim), (want_offset, want_rim));
+        // Not to the bit: the score holds an `ln`, and the platform's libm may round its last bit its own way.
+        let want_score = f64::from_bits(want_score);
+        assert!(
+            (score - want_score).abs() <= 1e-12 * want_score,
+            "{score} {want_score}"
+        );
+    }
+}
+
+const WHOLE: Area = Area {
+    x: 0,
+    y: 0,
+    w: 1200,
+    h: 800,
+};
+
+/// A spot's heal with `blocked` (other holes with their margin), `holes` (the other holes themselves) and `allowed` (skin).
+fn ladder(
+    hole: &Hole,
+    blocked: impl Fn(i64, i64) -> bool,
+    holes: impl Fn(i64, i64) -> bool,
+    allowed: Option<&Mask>,
+    widen: u32,
+) -> Result<PieceHeal, HealError> {
+    let grown = Mask::from_fn(WHOLE, &blocked);
+    let bare = Mask::from_fn(WHOLE, holes);
+    let ctx = HealContext::new(hole, Some(&grown), allowed)
+        .unwrap()
+        .with_holes(Some(&bare));
+    let opts = HealOptions {
+        widen,
+        ..HealOptions::default()
+    };
+    let p = pic_for(&ctx, hole, 0, &opts, texture);
+    ctx.heal_piece(0, &p.picture(), &opts)
+}
+
+/// Every source of the footprint is outside the hole and `blocked`.
+fn assert_clear(hole: &Hole, ph: &PieceHeal, blocked: impl Fn(i64, i64) -> bool) {
+    for (x, y) in footprint(ph) {
+        let o = ph.offset_at(x, y).unwrap();
+        let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
+        assert!(
+            !hole.mask.in_filled(sx, sy) && !blocked(sx, sy),
+            "({x}, {y}) copies from ({sx}, {sy})"
+        );
+    }
+}
+
+/// A skin with one narrow place to copy from, a disc 60 px below the mark that holds the piece and its band with 1 px to
+/// spare: no coarse cell has all four of its pixels in it, and level 0 has the offsets that do (OR-F4, the hair on a face:
+/// with a neighbour and without one).
+#[test]
+fn a_narrow_place_to_copy_from_is_found_below_the_coarsest_level() {
+    let f = frame(1200, 800);
+    let hole = hole_of(&spot(0.5, 0.5, 0.008), f);
+    // The eroded skin keeps 3 px inside the edge.
+    let skin = Mask::from_fn(WHOLE, |x, y| disc(x, y, [600, 460], 24));
+    for neighbour in [false, true] {
+        let near = |x, y| neighbour && disc(x, y, [630, 400], 12);
+        let ph = ladder(&hole, near, near, Some(&skin), 0).expect("a source");
+        let o = ph.segments[0].chosen;
+        assert!(o[0].abs() <= 4 && (o[1] - 60).abs() <= 4, "{o:?}");
+        assert_clear(&hole, &ph, near);
+        for (x, y) in footprint(&ph) {
+            assert!(skin.get(x + i64::from(o[0]), y + i64::from(o[1])));
+        }
+    }
+}
+
+/// Neighbours' margins cover the whole band (OR-F4, a hair marked in three): the band then leaves out the holes themselves.
+/// The margin still bounds where the source lies.
+#[test]
+fn a_band_swallowed_by_the_margins_is_compared_without_them() {
+    let f = frame(1200, 800);
+    let hole = hole_of(&spot(0.5, 0.5, 0.008), f);
+    let grown = |x, y| disc(x, y, [600, 400], 30);
+    let ph = ladder(&hole, grown, |_, _| false, None, 0).expect("a source");
+    assert_clear(&hole, &ph, grown);
+}
+
+/// Nothing to copy from within the piece's own radius: the radius grows in steps, and the picture read grows with it.
+#[test]
+fn the_radius_grows_only_where_nothing_is_within_it() {
+    let f = frame(1200, 800);
+    let hole = hole_of(&spot(0.5, 0.5, 0.004), f);
+    // A spot this size searches 8 thicknesses, about 77 px of the 144 px at most.
+    let blocked = |x, y| disc(x, y, [600, 400], 70);
+    let none = |_, _| false;
+    assert_eq!(
+        ladder(&hole, blocked, none, None, 0).unwrap_err(),
+        HealError::NoSource
+    );
+    let ph = ladder(&hole, blocked, none, None, 1).expect("a source further out");
+    assert_clear(&hole, &ph, blocked);
+    assert!(
+        ph.segments[0].radius_px > 80.0,
+        "{}",
+        ph.segments[0].radius_px
+    );
+}
+
+/// No rung finds anything: still refused, and the widening ends at the largest radius.
+#[test]
+fn a_place_with_nothing_to_copy_from_is_refused_at_every_rung() {
+    let f = frame(1200, 800);
+    let hole = hole_of(&spot(0.5, 0.5, 0.008), f);
+    let all = |x: i64, y: i64| !disc(x, y, [600, 400], 40);
+    let grown = Mask::from_fn(WHOLE, all);
+    let ctx = HealContext::new(&hole, Some(&grown), None).unwrap();
+    let mut opts = HealOptions::default();
+    let mut steps = 0;
+    loop {
+        let p = pic_for(&ctx, &hole, 0, &opts, texture);
+        assert!(matches!(
+            ctx.heal_piece(0, &p.picture(), &opts),
+            Err(HealError::NoSource | HealError::NoRim)
+        ));
+        if !ctx.can_widen(0, &opts).unwrap() {
+            break;
+        }
+        opts.widen += 1;
+        steps += 1;
+        assert!(steps < 10);
+    }
+    assert!(steps >= 1);
+    let cancelled = HealContext::new(&hole, Some(&grown), None)
+        .unwrap()
+        .with_cancel(&|| true);
+    let p = pic_for(&ctx, &hole, 0, &HealOptions::default(), texture);
+    assert_eq!(
+        cancelled
+            .heal_piece(0, &p.picture(), &HealOptions::default())
+            .unwrap_err(),
+        HealError::Cancelled
+    );
+}

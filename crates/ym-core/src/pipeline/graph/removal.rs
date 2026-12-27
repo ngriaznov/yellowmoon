@@ -1474,6 +1474,7 @@ impl Renderer {
                 pass,
                 frame: frame_window,
                 forbidden: &forbidden,
+                holes: &other_holes,
                 skin: restriction.as_ref(),
                 picture: reader,
                 cancelled: &|| cancel.is_cancelled(),

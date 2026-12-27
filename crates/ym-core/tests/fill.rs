@@ -202,6 +202,7 @@ fn request<'a>(
         pass,
         frame: holes[i].frame,
         forbidden,
+        holes: forbidden,
         skin: None,
         picture,
         cancelled,
@@ -341,7 +342,7 @@ fn the_analyser_names_the_weights_and_the_crop_rules_in_its_key() {
     let a = RemovalAnalyser::built_in();
     assert!(
         a.id()
-            .starts_with("built-in/heal:2/fill:none:m1-g512/1024@5-s0.5"),
+            .starts_with("built-in/heal:3/fill:none:m1-g512/1024@5-s0.5"),
         "{}",
         a.id()
     );

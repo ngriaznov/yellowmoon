@@ -167,6 +167,14 @@ A photo with an enabled Removal node that has a live removal **starts the worker
 4. **Constraints:** the whole shifted piece and its band lie inside the photo, outside every forbidden hole, and (on skin) inside the skin mask eroded by 3 analysis px (§3.5). Sources **may lie outside the visible crop**: removal runs on the photo frame, and the scheduler reads inputs "cut to the photo's extent" (`docs/23` §5.12), which OR-07 confirms (§11 question 13).
 5. **The best 8 are stored**, sorted by score, ties by `(dy, dx)` in raster order. The removal's `variant` (§6.1) picks one: 0 is the best, **Refresh adds 1** (wrapping after 8). A manual **source** replaces the choice with the stored offset and runs no search.
 
+**Where the search finds nothing (the ladder, OR-F4).** The steps above run first, unchanged, so a Heal that finds a source there keeps its offset, score and bits. Where no offset is legal, or nothing is left to compare:
+
+1. The search starts one level lower, then the next, down to level 0 (the full analysis resolution), and stops at the first level with a legal offset. A coarse cell may be copied from only if all four below may, so a narrow place vanishes level by level.
+2. The same again, with a comparison band that leaves out **the holes themselves and no margin round them**. **The margin of §3.8 bounds where a source may lie, and only that**: sources keep it on every rung.
+3. Both rungs again with the radius times 1.5, and again, up to the largest radius (0.12 `L`, and on skin the face's width). Distance is still scored against the piece's own radius.
+
+Where every rung fails, the sentence of §6.2 is shown as before. The ladder is fixed order and no rung depends on threads, tiles or the list's order; the viewer and the export use the one analysis.
+
 **Thin marks.** A piece thinner than 0.0015 `L` (about 14 px on a 9500 px frame, the thickness Telea's paper treats as "usually less than 15 pixels", the notes §1.3) may use **a diffusion fill**: the Fast Marching Method of Telea 2004 (our own implementation from the paper, in fixed order) fills it from its rim, and the **source's high band is added** on top, so a hair across a sky leaves neither a smear nor a seam. Where the thin piece lies across texture (a hair across grass), the copy of §3.4 is used; the choice is the test of the thin class in §9.2 (OR-08).
 
 **Grain.** The source carries the photo's own grain, so no grain is added where the source and the target are alike. Where tone matching moves a copy into a level with different noise (§4.3), a small seeded term is added so the noise is not lower than the surroundings.
@@ -230,7 +238,7 @@ The notes report (not verified at the source, claims not read): **US 8,285,055 B
 
 ### 3.8 Overlaps, order, and two nodes
 
-- **The result does not depend on the order of the list.** Within a node, **no source lies inside any hole of the same node** (every removal's `H_d` is forbidden to every other removal's search, dilated by the rim band and the patch radius: a margin for where a **source** may lie; the rim bands of §4.2 leave out the holes themselves), and each removal's field is made from the **original** picture, so removal 2 does not read removal 1's fill. Two removals whose holes overlap are two selections of one area: the holes are **united for the pixels they share** (the pixel takes the field of the lower id; a test pins it) and the blend key is the union.
+- **The result does not depend on the order of the list.** Within a node, **no source lies inside any hole of the same node** (every removal's `H_d` is forbidden to every other removal's search, dilated by the rim band and the patch radius: a margin for where a **source** may lie; the rim bands of §4.2 leave out the holes themselves, and so does the search's comparison band on the second rung of §3.4: the margin bounds sources only), and each removal's field is made from the **original** picture, so removal 2 does not read removal 1's fill. Two removals whose holes overlap are two selections of one area: the holes are **united for the pixels they share** (the pixel takes the field of the lower id; a test pins it) and the blend key is the union.
 - **Two Removal nodes in a row.** The second removes from the picture the first made. Its sources must not be inside the **first node's holes** (the original there is gone; the gather sees the first fill), so **the holes of earlier Removal nodes on the chain are in its forbidden set and its key**, found from the plan. A node between them that moves pixels (Blur, Film) makes the second analysis a little wrong, since the analysis picture is the Input's: **put Object Removal first** (it is placed right after Main by default).
 - **A hole that crosses the picture's edge** is cut to the photo; the sources are inside the photo; a hole touching a corner fills from the available side. The rim samples on the cut side have no band and take their mismatch from the others (§4.2).
 - **What an earlier node cannot know:** the first of two Removal nodes does not leave out the holes of the second, so a mark that only the second takes out is part of the first one's surroundings (its rim, its source). Marks next to one another belong in one node.
@@ -408,7 +416,7 @@ A graph that has the node is `docs/23` §3.1's with one more item and two more l
 **A new node kind takes the next minor step** (the rule of `docs/13` and `docs/23`, and of Relight's 0.19.0): an older build refuses a graph with a kind it does not know. **The step is set when the node is built, and the release number is asked of the owner then**: OR-21 asks, and takes the next free minor number above whatever `crates/ym-core/src/version.rs` holds on `main` when it merges (**0.19.0 today, so 0.20.0**). It is written to `ym:PipelineVersion`, `ym --version`, `ym doctor`, `ym info` and an album's `written_by`.
 
 - **No existing graph changes by a bit** (§4.4: a node that is not there runs nothing), so no golden entry moves and `golden check` stays as it was on the current entries (78 of 78 at the last count; the number is counted when OR-21 runs). Only the written version string changes for an existing file. The new golden entries (§9) are new.
-- **0.22.1 and rules 3 (OR-F5, 2026-12-27)** is such a patch step: the rim bands of §4.2.
+- **0.22.1 and rules 3 (OR-F5, 2026-12-27)** is such a patch step: the rim bands of §4.2. OR-F4's ladder (§3.4) ships in the same release and under the same numbers.
 - **A change of the analysis rules** (the constants of §3, a model, the search, the Auto rule) changes pixels of photos that have a Removal node and no others: a **patch step**, and `REMOVAL_RULES_VERSION` moves with it. The analysis key holds it, so old fields are made again.
 
 ## 9. Tests and evaluation
@@ -594,6 +602,35 @@ Tests: `crates/ym-core/tests/removal_close.rs` (the ramp, Heal and a Fill double
 ### OR-F7 · A Fill at a changed exposure was left dark or light (2026-12-27, branch `or-f4-f5-heal-fixes`)
 
 One Fill alone was right at exposure 0 to 2 and dark from about 2.5 stops up (and light further down): the content is made at 0 EV, so the rim mismatch holds the whole lift, and the 2-stop cap cut it. Now §4.2's cap for a content is taken about the samples' common offset; a Heal's is unchanged, and a Fill whose samples were within `±c_max` keeps its bits. On the OR-19 gradient, mean error inside the spot in 8-bit R G B: at +3 stops −18 −10 −16 before and 4 2 3 after, at −3 stops 0 13 11 before and 0 2 2 after (exposure 0: 2 6 8, unchanged). `removal_close.rs` holds Input and Main exposure at ±3 and ±4 stops (1.4 to 1.7 stops off before, at most 0.009 after); `gpu_removal` compares the device at ±3 stops (`delta_k` within 6.2e-8). The device makes `Δ` in two passes (the means, then the cap and the gaps).
+
+### OR-F4 · A Heal refused beside other removals (2026-12-27, branch `or-f4-f5-heal-fixes`)
+
+Found by the OR-19 evaluation: one hair marked as three touching removals, or a hair with a mole, stopped the export with "Nothing to copy from here." **Counted** (painted marks on two portraits; legal offsets at the search's levels 2, 1 and 0, level 2 being the coarsest):
+
+| Case (the part that failed) | As it was | Radius x1.5 | Without the margin |
+|---|---|---|---|
+| hair with a large mole, light skin | 0 / 2 / 11 | 3 / 19 / 96 | 15 / 90 / 389 |
+| the same, the hair in three parts | 0 / 5 / 28 | not counted | 35 / 206 / 928 |
+| hair with a scar, dark skin | 0 / 2 / 13 | not counted | 0 / 2 / 13 |
+| hair alone in three parts, middle part | comparison band empty | comparison band empty | 82 band cells, 348 offsets at level 2 |
+
+The causes are the coarse levels' rounding and, for a short part between two neighbours, the source margin applied to the comparison band; the radius is a small part. Hence the ladder of §3.4.
+
+**Is the first rung's pick good enough, against radius x1.5?** Best scores (lower is better), first rung and x1.5: 1.65 and 1.58; 1.77 and 1.77; 11.1 and 9.9; 0.63 and 0.63 (the fourth is found on rung 2 at every radius). Ordinary heals on the same faces score 0.24 to 1.44. At 200 % the two picks are not told apart, so the ladder **stops at the first rung that succeeds**. The scar case is a poor match either way, in deep shadow where it does not show.
+
+**The search is also faster to refuse**, with the same result: a source is checked by runs along rows, no longer cell by cell (a mole with nothing to copy from on 24 MP went from 47 s to 1.0 s for its three searches). **Cancel** is asked once a row of offsets.
+
+**Time when every rung fails** (release, 4 cores shared, load 6 to 12; synthetic noise, an allowed set of thin lines):
+
+| Mark | 24 MP | 61 MP |
+|---|---|---|
+| mole (its radius is the largest already) | 1.4 s | 3.8 s |
+| hair (six radii) | 1.5 s | 5.8 s (the last radius 2.4 s) |
+| long stroke (four radii) | 2.9 s | 10.8 s (the last radius 4.0 s) |
+
+The worker finds one removal at a time, so the removals after such a one wait that long. A search that succeeds takes what it took (0.1 to 1.3 s here).
+
+**Left.** The score compares rims only: a source may hold another mark that nobody has marked (seen once: the first part of the hair copied a painted mole). Tests: `removal_ladder.rs` (one hair as three touching removals: refused before, healed now, the same bits on 4 threads, small tiles and a reversed list; lines across the photo: still refused with the sentence) and `crates/ym-removal/tests/heal.rs` (kept bits of searches that succeed, each rung, cancel).
 
 ### OR-F3 · A Heal makes each pixel once (2026-12-27, branch `or-f3-heal-speed`)
 

@@ -339,8 +339,10 @@ pub struct PieceRequest<'a> {
     pub pass: u64,
     /// The photo frame.
     pub frame: Window,
-    /// Where no source may lie.
+    /// Where no source may lie: the other holes, grown by their margin.
     pub forbidden: &'a ForbiddenSet,
+    /// The other holes themselves, without the margin.
+    pub holes: &'a ForbiddenSet,
     /// The piece is on a face's skin: the source is that face's skin (eroded by 3 px), and a Heal's search radius is at most the face's
     /// width (`docs/37` section 3.5). `None` for a piece that is not on skin.
     pub skin: Option<&'a SkinRestriction>,
@@ -547,41 +549,63 @@ impl FieldSource for HealSource {
         }
         let k = req.piece.index;
         let on_skin = req.skin.is_some();
-        let opts = HealOptions {
+        let mut opts = HealOptions {
             variant: req.variant,
             manual: None,
             max_radius_px: req.skin.map(|s| s.max_radius_px),
+            widen: 0,
         };
         let fail = |e| heal_failure(e, on_skin);
-        // The forbidden set over the window the search reads: the heal wants it as a plain set.
-        let probe = HealContext::new(req.hole, None, None).map_err(fail)?;
-        let area = probe.required_window(k, &opts).map_err(fail)?;
-        let forbidden = (!req.forbidden.is_empty())
-            .then(|| HealMask::from_fn(area, |x, y| req.forbidden.contains(x, y)));
         let allowed = req.skin.map(SkinRestriction::allowed);
-        let ctx = HealContext::new(req.hole, forbidden.as_ref(), allowed.as_ref()).map_err(fail)?;
-        if (req.cancelled)() {
-            return Err(FieldError::Cancelled);
-        }
-        let picture = req.picture.window(area)?;
-        let w = picture.window;
-        let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
-            picture
-                .data()
-                .iter()
-                .map(|p| p[c] as f32)
-                .collect::<Vec<f32>>()
-        });
-        let heal_picture = HealPicture {
-            window: Area {
-                x: w.x,
-                y: w.y,
-                w: w.w,
-                h: w.h,
-            },
-            planes: [&planes[0], &planes[1], &planes[2]],
+        // One search of the piece over the window its radius needs.
+        let search =
+            |opts: &HealOptions| -> Result<(Result<crate::heal::PieceHeal, HealError>, bool), FieldError> {
+                // The forbidden set over the window the search reads: the heal wants it as a plain set.
+                let probe = HealContext::new(req.hole, None, None).map_err(fail)?;
+                let area = probe.required_window(k, opts).map_err(fail)?;
+                let forbidden = (!req.forbidden.is_empty())
+                    .then(|| HealMask::from_fn(area, |x, y| req.forbidden.contains(x, y)));
+                let holes = (!req.holes.is_empty())
+                    .then(|| HealMask::from_fn(area, |x, y| req.holes.contains(x, y)));
+                let ctx = HealContext::new(req.hole, forbidden.as_ref(), allowed.as_ref())
+                    .map_err(fail)?
+                    .with_holes(holes.as_ref())
+                    .with_cancel(req.cancelled);
+                if (req.cancelled)() {
+                    return Err(FieldError::Cancelled);
+                }
+                let picture = req.picture.window(area)?;
+                let w = picture.window;
+                let planes: [Vec<f32>; 3] = std::array::from_fn(|c| {
+                    picture
+                        .data()
+                        .iter()
+                        .map(|p| p[c] as f32)
+                        .collect::<Vec<f32>>()
+                });
+                let heal_picture = HealPicture {
+                    window: Area {
+                        x: w.x,
+                        y: w.y,
+                        w: w.w,
+                        h: w.h,
+                    },
+                    planes: [&planes[0], &planes[1], &planes[2]],
+                };
+                let found = ctx.heal_piece(k, &heal_picture, opts);
+                if found == Err(HealError::Cancelled) {
+                    return Err(FieldError::Cancelled);
+                }
+                Ok((found, ctx.can_widen(k, opts).map_err(fail)?))
+            };
+        // Section 3.4: the piece's own radius; only where no rung finds anything, further steps up to the largest radius.
+        let healed = loop {
+            match search(&opts)? {
+                (Ok(healed), _) => break healed,
+                (Err(HealError::NoRim | HealError::NoSource), true) => opts.widen += 1,
+                (Err(e), _) => return Err(fail(e)),
+            }
         };
-        let healed = ctx.heal_piece(k, &heal_picture, &opts).map_err(fail)?;
         if (req.cancelled)() {
             return Err(FieldError::Cancelled);
         }
