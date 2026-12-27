@@ -577,7 +577,7 @@ The order (OR-01, OR-02, OR-03, OR-H1 and OR-H2 done 2026-12-12; the fill method
 
 **Screenshots.** `e2e/removal-shots.spec.ts` (eleven `photos-object-removal-*.png`). The owner approved the references; they are in `design/screenshots-c2/` and the spec compares with them (`compareScreen`, `e2e/helpers/compare.ts`).
 
-**Added after the owner's answers (2026-12-27):** the button **Add a spot in the middle** (§2.2), the View card's note "To see the mask, click Show mask in the toolbar or press M.", and the Threshold's tooltip of the states sheet (on the pointer only: an open tooltip would take the Esc that ends Show spots). The pictures these change wait for the owner; until then their shot tests differ from the committed ones.
+**Added after the owner's answers (2026-12-27):** the button **Add a spot in the middle** (§2.2), the View card's note "To see the mask, click Show mask in the toolbar or press M.", and the Threshold's tooltip of the states sheet (on the pointer only: an open tooltip would take the Esc that ends Show spots). They change nine of the eleven pictures; the owner approved the nine and the button's two lines "This node is bypassed." and "Turn Before off to add a spot." (2026-12-27), and the spec compares with them.
 
 **Open.** A brush stroke and an Object click have no keyboard way: the photo's tool layers take the pointer only. At 1440 × 900 the Add node menu now scrolls (12 items).
 
