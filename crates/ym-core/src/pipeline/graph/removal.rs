@@ -1417,6 +1417,8 @@ impl Renderer {
             };
             // The holes that meet the window: this node's other removals and the earlier Removal nodes'.
             let mut forbidden = ForbiddenSet::new();
+            // The same holes without the margin: what the rim bands leave out (`docs/37` section 4.2).
+            let mut other_holes = ForbiddenSet::new();
             for other in held {
                 let same = other.node == wish.node && other.id == wish.removal.id;
                 if same || !(other.node == wish.node || earlier.contains(&other.node)) {
@@ -1432,6 +1434,7 @@ impl Renderer {
                         .is_empty()
                     {
                         forbidden.add_hole(h, margin);
+                        other_holes.add_hole(h, 0);
                     }
                 }
             }
@@ -1476,10 +1479,11 @@ impl Renderer {
                 cancelled: &|| cancel.is_cancelled(),
             };
             let others_in_hole = |x: i64, y: i64| {
-                masks
-                    .iter()
-                    .enumerate()
-                    .any(|(j, m)| j != i && m.in_filled(x, y))
+                other_holes.contains(x, y)
+                    || masks
+                        .iter()
+                        .enumerate()
+                        .any(|(j, m)| j != i && m.in_filled(x, y))
             };
             match analyse_piece(analyser.source(), &req, manual, &others_in_hole) {
                 Ok(analysis) => pieces.push(AnalysedPiece {

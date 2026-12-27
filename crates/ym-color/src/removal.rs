@@ -595,7 +595,8 @@ impl PieceAnalysis {
     /// Makes the rim samples, their bands and the tone grid of a piece (`docs/37` sections 3.1 and 4.2).
     ///
     /// `frame` is the photo frame (rim-band pixels outside it are not used), `band_radius_px` the rim band's reach `b_r`
-    /// (`max(3 px, 0.003 L)`), and `excluded` says which pixels are never a rim pixel (the holes of other removals, invalid places).
+    /// (`max(3 px, 0.003 L)`), and `excluded` says which pixels are in another hole (the filled areas themselves, without the margin
+    /// that keeps a source away from them): they are no rim pixel, and for a Heal none is a rim pixel's source.
     ///
     /// # Errors
     /// [`RemovalError::EmptyPiece`] if the mask has no pixel.
@@ -606,8 +607,18 @@ impl PieceAnalysis {
         band_radius_px: f64,
         excluded: &dyn Fn(i64, i64) -> bool,
     ) -> Result<Self, RemovalError> {
+        // A Heal's rim compares `v(x)` with `v(x + o_k)`: a source outside the photo or in a hole (the mark itself) says nothing
+        // about the surroundings. A Fill reads its content, and a thin piece's diffusion makes its base at apply time.
+        let copies = |pos: [i64; 2], x: i64, y: i64| match &base {
+            Base::Heal { offsets } => {
+                let o = offsets.get(pos[0], pos[1]);
+                let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
+                frame.contains(sx, sy) && !mask.in_filled(sx, sy) && !excluded(sx, sy)
+            }
+            Base::Diffuse { .. } | Base::Fill { .. } => true,
+        };
         let (rim, rim_band, tone) =
-            tone::build_rim_and_grid(&mask, frame, band_radius_px, excluded)?;
+            tone::build_rim_and_grid(&mask, frame, band_radius_px, excluded, &copies)?;
         Ok(Self {
             mask,
             base,
@@ -776,11 +787,12 @@ impl Reduction {
 /// bits on any number of threads (it is single threaded and reads whole bands).
 #[must_use]
 pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
-    let delta_k: Vec<[f64; 3]> = piece
+    let measured: Vec<Option<[f64; 3]>> = piece
         .rim
         .iter()
         .map(|sample| rim_mismatch(piece, ctx, sample))
         .collect();
+    let delta_k = fill_along_rim(&measured);
     let grid = piece.tone.membrane(&delta_k);
 
     let v = ctx.v;
@@ -850,8 +862,8 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
 }
 
 /// `delta_k` of section 4.2: the mean over the rim band of `v(x) - s_k(x)`, per channel, capped. Pixels that are outside the picture
-/// or not finite are left out; a sample with no pixel left has no mismatch.
-fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> [f64; 3] {
+/// or not finite are left out; `None` for a sample with no pixel left, which says nothing about its mismatch (it is not zero).
+fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> Option<[f64; 3]> {
     let offset_k = piece
         .offsets()
         .map_or([0, 0], |f| f.get(sample.pos[0], sample.pos[1]));
@@ -871,7 +883,7 @@ fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> 
         }
     }
     if count == 0 {
-        return [0.0; 3];
+        return None;
     }
     let mut out = [0.0; 3];
     for c in 0..3 {
@@ -882,7 +894,30 @@ fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> 
             0.0
         };
     }
-    out
+    Some(out)
+}
+
+/// The mismatch at every rim sample: a sample that has none takes it from the nearest samples on either side that have one, linear
+/// in the arc length between them (the samples are equally spaced along the closed outline, so the steps count the length). With
+/// one usable sample all take its value; 0 only when no sample is usable.
+fn fill_along_rim(measured: &[Option<[f64; 3]>]) -> Vec<[f64; 3]> {
+    let k = measured.len();
+    // The first usable sample from `i` going by `step` (1 or `k - 1`, backwards), with the number of steps.
+    let nearest =
+        |i: usize, step: usize| (1..k).find_map(|d| measured[(i + d * step) % k].map(|v| (d, v)));
+    measured
+        .iter()
+        .enumerate()
+        .map(|(i, own)| {
+            own.unwrap_or_else(|| match (nearest(i, k - 1), nearest(i, 1)) {
+                (Some((da, a)), Some((db, b))) => {
+                    let t = da as f64 / (da + db) as f64;
+                    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t)
+                }
+                _ => [0.0; 3],
+            })
+        })
+        .collect()
 }
 
 /// `x - box5(x)` at an integer pixel, or none if the 5 by 5 box is not entirely inside the reader or holds a value that is not finite.

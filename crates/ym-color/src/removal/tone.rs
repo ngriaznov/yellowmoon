@@ -2,7 +2,9 @@
 //!
 //! **The rim.** The outline of a piece's `H_d` is traced (Moore neighbour tracing, 8-connected, clockwise on the screen) and
 //! `K = clamp(ceil(perimeter / 16 px), 8, 128)` samples are taken at equal steps along it. Each sample owns its **band**: the pixels
-//! within `b_r` of it that are outside `H_d`, inside the photo and not excluded (the holes of other removals).
+//! within `b_r` of it that are outside `H_d`, inside the photo and not in another hole, and, for a Heal, whose source `x + o_k` is
+//! in the photo and in no hole. A sample whose band is empty takes its mismatch from its neighbours along the rim
+//! ([`super::reduce`]).
 //!
 //! **The membrane.** `N(u) = sum_k lambda_k(u) delta_k` with the mean-value coordinates of Floater (2003) over the polygon of the rim
 //! samples, on a coarse grid; the weights are made once per analysis ([`ToneGrid::build`]) in `f64`, and per render the membrane is a
@@ -114,6 +116,10 @@ pub(super) type RimAndGrid = (Vec<RimSample>, Vec<[i32; 2]>, ToneGrid);
 
 /// The rim samples of a piece with their bands, the union of the bands (reading order) and the tone grid with its weights.
 ///
+/// `excluded` says which pixels are in another hole; `copies(pos, x, y)` whether the sample at `pos` may compare the band pixel
+/// `(x, y)` with its source (a source in a hole or outside the photo does not count). The union holds the pixels whatever their
+/// source: the grain's rim statistics read the picture there, not the source.
+///
 /// # Errors
 /// [`RemovalError::EmptyPiece`] if the mask has no pixel.
 pub(super) fn build_rim_and_grid(
@@ -121,6 +127,7 @@ pub(super) fn build_rim_and_grid(
     frame: Window,
     band_radius_px: f64,
     excluded: &dyn Fn(i64, i64) -> bool,
+    copies: &dyn Fn([i64; 2], i64, i64) -> bool,
 ) -> Result<RimAndGrid, RemovalError> {
     let outline = trace_outline(mask);
     if outline.is_empty() {
@@ -150,6 +157,7 @@ pub(super) fn build_rim_and_grid(
             }
         }
         union.extend_from_slice(&band);
+        band.retain(|q| copies(pos, i64::from(q[0]), i64::from(q[1])));
         rim.push(RimSample { pos, band });
     }
     union.sort_unstable_by_key(|q| (q[1], q[0]));

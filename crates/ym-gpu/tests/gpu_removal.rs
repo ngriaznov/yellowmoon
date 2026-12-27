@@ -276,6 +276,34 @@ fn fill(centre: [f64; 2], radius: f64, band: f64) -> PieceAnalysis {
     fill_piece(frame(), centre, radius, band, content, 3.0).expect("a Fill piece")
 }
 
+/// A piece whose rim samples have no band in places: `excluded` stands for another hole, and the frame cuts a hole at its edge.
+/// Its samples without a band take their mismatch from the others along the rim (`docs/37` section 4.2).
+fn gaps(mut p: PieceAnalysis, excluded: impl Fn(i64, i64) -> bool) -> PieceAnalysis {
+    p = PieceAnalysis::build(p.mask, p.base, frame(), 3.0, &excluded).expect("a piece");
+    assert!(
+        p.rim.iter().any(|s| s.band.is_empty()),
+        "every rim sample has a band: the case tests nothing"
+    );
+    p
+}
+
+fn corner_fill() -> PieceAnalysis {
+    gaps(fill([3.0, 3.0], 9.0, 4.0), |_, _| false)
+}
+
+fn edge_fill() -> PieceAnalysis {
+    gaps(fill([2.0, 60.0], 11.0, 4.0), |_, _| false)
+}
+
+fn neighbour_heal() -> PieceAnalysis {
+    gaps(ramp_heal([70.0, 55.0], 10.0, 4.0), |x, _| x > 76)
+}
+
+/// No sample has a band: no correction at all.
+fn walled_fill() -> PieceAnalysis {
+    gaps(fill([70.0, 55.0], 9.0, 4.0), |_, _| true)
+}
+
 fn ramp_heal(centre: [f64; 2], radius: f64, band: f64) -> PieceAnalysis {
     let mut p = heal(centre, radius, band, [30, -5]);
     let win = p.mask.window;
@@ -385,6 +413,13 @@ fn reduction_pieces() -> Vec<(&'static str, PieceAnalysis)> {
         ),
         ("fill", fill([80.0, 60.0], 14.0, 5.0)),
         ("fill, large", fill([80.0, 60.0], 30.0, 6.0)),
+        ("fill in the corner (samples without a band)", corner_fill()),
+        ("fill across the edge (samples without a band)", edge_fill()),
+        (
+            "heal next to another hole (samples without a band)",
+            neighbour_heal(),
+        ),
+        ("fill with no band at all", walled_fill()),
     ]
 }
 
@@ -493,6 +528,30 @@ fn cases() -> Vec<(&'static str, Case)> {
                 render.clone(),
                 Window::new(0, 0, 24, 24),
                 vec![(heal([4.0, 5.0], 7.0, 4.0, [30, 20]), 3.0, 8)],
+            ),
+        ),
+        (
+            "fill in the corner",
+            Case::new(
+                render.clone(),
+                Window::new(0, 0, 24, 24),
+                vec![(corner_fill(), 3.0, 8)],
+            ),
+        ),
+        (
+            "fill across the edge",
+            Case::new(
+                render.clone(),
+                Window::new(0, 40, 24, 40),
+                vec![(edge_fill(), 3.0, 8)],
+            ),
+        ),
+        (
+            "heal next to another hole",
+            Case::new(
+                render.clone(),
+                Window::new(50, 38, 40, 36),
+                vec![(neighbour_heal(), 3.0, 8)],
             ),
         ),
         (

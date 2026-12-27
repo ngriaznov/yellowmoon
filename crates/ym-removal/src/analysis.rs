@@ -688,7 +688,8 @@ pub fn check_sources(
 
 /// The analysis of one piece: its field from `source` (or the removal's manual offset for a Heal, which runs no search), checked
 /// against the photo, the forbidden set and the piece's own hole, then the rim samples and the tone grid. `excluded` says which pixels
-/// are never a rim pixel (other pieces' and removals' holes).
+/// are in another hole: the removal's other pieces and the filled areas of the other removals (of this node and earlier ones) as they
+/// are. The margin of [`PieceRequest::forbidden`] is where a source may not lie and does not bound the rim bands.
 ///
 /// # Errors
 /// [`FieldError::NotBuilt`] for a method the source does not build, [`FieldError::NothingToCopy`] for a field with a source that
@@ -732,13 +733,12 @@ pub fn analyse_piece(
         width: req.frame.w,
         height: req.frame.h,
     });
-    let excluded = |x: i64, y: i64| excluded(x, y) || req.forbidden.contains(x, y);
     Ok(PieceAnalysis::build(
         req.mask.clone(),
         base,
         req.frame,
         band,
-        &excluded,
+        excluded,
     )?)
 }
 
