@@ -118,10 +118,11 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   const change = (id: number, edit: Omit<RemovalChange, "id">, final = true): void => send({ removals: { change: [{ id, ...edit }] } }, final);
   const phaseOf = (r: Removal): RemovalPhase | undefined => phases?.[r.id];
   const onListKey = (event: KeyboardEvent<HTMLUListElement>): void => {
-    if ((event.key === "Delete" || event.key === "Backspace") && selected) {
-      event.preventDefault();
-      void deleteAndKeepFocus(store, rs.photo_id, node, selected.id);
-    }
+    if (event.key !== "Delete" && event.key !== "Backspace") return;
+    // As in the Masks card: a key with a modifier is not this one, and a key held down takes out one removal, not the list.
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || !selected) return;
+    event.preventDefault();
+    if (!event.repeat) void deleteAndKeepFocus(store, rs.photo_id, node, selected.id);
   };
   // Show spots belongs to the tab: it ends when the tab goes (another tab, another node, the photo).
   useEffect(

@@ -128,6 +128,36 @@ describe("the Removals list", () => {
     await waitFor(() => expect(node().removals.map((r) => r.id)).toEqual([2, 3]));
   });
 
+  it("a Delete or Backspace with Shift, Alt, Cmd or Ctrl on the list removes nothing", async () => {
+    const spy = await setup();
+    const target = within(row(3)).getByRole("button", { name: /^Removal 3/ });
+    target.focus();
+    for (const key of ["Delete", "Backspace"]) for (const modifier of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) fireEvent.keyDown(target, { key, [modifier]: true });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(patches(spy)).toHaveLength(0);
+    expect(node().removals.map((r) => r.id)).toEqual([1, 2, 3]);
+  });
+
+  it("a held Delete on the list takes out one removal, and on the last one neither the node nor the photo", async () => {
+    await setup(WITH_REMOVAL([spot(1), spot(2)]));
+    const photos = h!.store.getState().session!.photos.length;
+    const press = async (repeat: boolean): Promise<void> => {
+      fireEvent.keyDown(document.activeElement!, { key: "Delete", repeat });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    };
+    within(row(2)).getByRole("button", { name: /^Removal 2/ }).focus();
+    await press(false);
+    for (let i = 0; i < 3; i++) await press(true);
+    expect(node().removals.map((r) => r.id)).toEqual([1]);
+    await press(false);
+    for (let i = 0; i < 3; i++) await press(true);
+    // The keys that come before the card has taken the focus find it on the page.
+    fireEvent.keyDown(document.body, { key: "Delete", repeat: true });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(node().removals).toEqual([]);
+    expect(h!.store.getState().session!.photos).toHaveLength(photos);
+  });
+
   it("adds a removal as one patch with the next free id, selects it, and one undo takes it out", async () => {
     const spy = await setup();
     let id: number | null = null;

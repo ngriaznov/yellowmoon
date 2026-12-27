@@ -62,7 +62,7 @@ All copy is British, short and plain. Controls are glasscn's (`docs/16`); a cont
 | Head | The compact head of a node (`docs/23` §7.5): the number chip, the name ("Object Removal"), the line, Bypass, Reset, More. Line: "No removals", "3 removals", "Finding… (2 of 5)", "Can't be made", "Bypassed", "Not connected" |
 | Tab | **Removal** (one tab; its accent is decided by the mock-ups, OR-03). There are **no trims, no grade, no curve and no Mask tab** (§5, §12 items 19 and 20) |
 | Cards | **Tools** (Click object · Brush · Spot, one active; their options: the Object card's Add point, Remove point and Box, `docs/23` §7.6; the Spot's Size, the starting radius of the next click; the Brush's size and hardness; Esc ends a tool, and the card then says "The tool is off. Click a tool to use it again.") · **Removals** (the list: a row per removal with its kind glyph, a number, the method the row resolved to ("Heal", "Fill", "Heal and fill"), a state, an eye and a delete) · **Selected removal** (Method, Source, Size of a Spot, Grow, Edge) · **View** (Show spots and its Threshold; §2.6) |
-| Keys | ⌘1 selects the tab. B bypasses, M is Show mask (§2.5), Delete removes the selected removal when the list has focus. No other new single key |
+| Keys | ⌘1 selects the tab. B bypasses, M is Show mask (§2.5), Delete removes the selected removal when the list has focus. In the list and on a handle, one press takes one removal: a held key repeats nothing, and Delete with Shift, Alt, Cmd or Ctrl does nothing. No other new single key |
 
 ### 2.2 The selection: Brush, Object and Spot
 

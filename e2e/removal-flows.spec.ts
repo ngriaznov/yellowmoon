@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { configureMock, openApp, openPhotos, watchErrors } from "./helpers/app";
+import { arrowInList, configureMock, openApp, openPhotos, watchErrors } from "./helpers/app";
 import { REMOVAL_LIST, removalSpot, removalView, sayRemovals } from "./helpers/states";
 
 // The flows of the Object Removal node that a person goes through (`docs/37` §9, the Interface row; OR-20), in a browser on the mock API: Add node, the list (select,
@@ -27,6 +27,8 @@ const head = (page: Page): Locator => tools(page).locator(".ym-nodehead");
 const card = (page: Page, name: string): Locator => tools(page).getByRole("region", { name, exact: true });
 const row = (page: Page, id: number): Locator => card(page, "Removals").locator(`li[data-id="${id}"]`);
 const rowSelect = (page: Page, id: number): Locator => row(page, id).locator(".ym-mask-row__select");
+/** The element around the Removals card: it holds the focus when the list is empty. */
+const listCard = (page: Page): Locator => page.locator("[data-removal-card]");
 const selected = (page: Page): Locator => card(page, "Selected removal");
 const method = (page: Page, name: string): Locator => selected(page).getByRole("radio", { name, exact: true });
 const value = (page: Page, name: string): Locator => selected(page).getByRole("textbox", { name: `${name} value` });
@@ -142,8 +144,9 @@ test.describe("the list", () => {
     await expect(rowSelect(page, 1)).toBeFocused();
     await page.keyboard.press("Delete");
     await expect.poll(() => ids(page)).toEqual([]);
-    // The list is empty; the key still does not reach the graph.
+    // The list is empty; the key still does not reach the graph. The card takes the focus a frame after its last row has gone.
     await expect(card(page, "Removals")).toContainText("Nothing is marked yet.");
+    await expect(listCard(page)).toBeFocused();
     await page.keyboard.press("Delete");
     await page.keyboard.press("Backspace");
     await expect(nodeCard(page, /^Node 2, Object Removal/)).toBeVisible();
@@ -158,6 +161,7 @@ test.describe("the list", () => {
     await expect(rowSelect(page, 1)).toBeFocused();
     await page.keyboard.press("Delete");
     await expect.poll(() => ids(page)).toEqual([]);
+    await expect(listCard(page)).toBeFocused();
     await page.keyboard.press("Delete");
     await expect(nodeCard(page, /^Node 2, Object Removal/)).toBeVisible();
   });
@@ -396,8 +400,10 @@ test.describe("without a mouse", () => {
     await page.keyboard.press("n");
     await expect(page.getByRole("button", { name: "Add node" })).toBeFocused();
     await page.keyboard.press("Enter");
+    // The menu opens on its first item. Each arrow waits for the focus to move (Radix moves it a tick after the key), so the next read is of where it now is.
+    await expect(page.getByRole("menuitem", { name: /^Corrector/ })).toBeFocused();
     const item = page.getByRole("menuitem", { name: /^Object Removal/ });
-    for (let i = 0; i < 12 && !(await item.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("ArrowDown");
+    for (let i = 0; i < 12 && !(await item.evaluate((el) => el === document.activeElement)); i++) await arrowInList(page, "ArrowDown");
     await expect(item).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tab", { name: "Removal", exact: true })).toHaveAttribute("aria-selected", "true");
