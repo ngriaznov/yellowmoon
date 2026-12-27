@@ -49,30 +49,30 @@ struct RU {
 
 // The integer slots (RM.i[n]); a slot is used by the ops that name it.
 //   i[0]  the analysis window: x, y, w, h                                              (every op but NOISE)
-//   i[1]  RIM, MEMBRANE, STATS, FILL: the scratch, as indices of rm_out: delta_k, grid, sigma, the samples' means before the cap
+//   i[1]  RIM, MEMBRANE, NOISE_*, FILL: the scratch, as indices of rm_out: delta_k, grid, the grain's matrix (9), the samples'
+//         means before the cap
 //   i[2]  the piece's box (mask window): x, y, w, h.  RESAMPLE: read width, read height, the read area's first column and row in rm_src.
 //         CARRY: the output area's width and height.
-//   i[3]  the piece: packed cells (index of rm_ints), distances (index of rm_flts), the base kind (BASE_*), the stat list.
+//   i[3]  the piece: packed cells (index of rm_ints), distances (index of rm_flts), the base kind (BASE_*).
 //         RESAMPLE: rm_src's row stride and plane length, the gather plane (index of rm_flts), 1 for a picture of zeros.
 //         CARRY: rm_res's row stride and plane length, the carry plane (index of rm_flts), the taps a side (0: a bilinear read).
 //   i[4]  the piece's offsets: the index of rm_ints, the field's x, y, w.  CARRY: the read area's width, height and its first column and row in rm_src.
 //   i[5]  the offsets' h, the rim samples K, the rim samples (index of rm_ints), the bands (index of rm_ints).
-//   i[6]  the content: the first float (of rm_flts, or of rm_out for BASE_FILL_DYN), width, height, the stats' groups.
-//   i[7]  the tone grid: nodes across, nodes down, the weights (index of rm_flts), the number of elements of the stats' list.
-//   i[8]  the union of the rim bands: the index of rm_ints, its number of pixels, the stats' partials (index of rm_out), where the rim's
-//         deviation is kept (index of rm_out).
-//   i[9]  the grain: the removal's seed, the stats' list (0 the rim, 1 the base), weights only (FILL), 0.
+//   i[6]  the content: the first float (of rm_flts, or of rm_out for BASE_FILL_DYN), width, height, 0.
+//   i[7]  the tone grid: nodes across, nodes down, the weights (index of rm_flts), 0.
+//   i[8]  NOISE_*: the list's blocks (index of rm_ints), their number, their records (index of rm_out), where the rim's
+//         covariance is kept (index of rm_out).
+//   i[9]  the grain: the removal's seed, the noise's list (0 the rim, 1 the base), weights only (FILL), 0.
 //   i[10] CARRY: rm_src's row stride and plane length, the output area's origin in the read area (x, y). NOISE: x0, y0, w, h of the places.
 //   i[11] the dispatch's workgroups across (for the ops that index linearly)
-//   f[0]  edge_px, c_max, the grain's cap (1.5), 0.   CARRY: the render pixel's side in analysis pixels, 0, 0, 0
+//   f[0]  edge_px, c_max, 0, 0.   CARRY: the render pixel's side in analysis pixels, 0, 0, 0
 //   f[1]  the content grid: origin x, origin y, extent x, extent y
 
 const OP_RESAMPLE: u32 = 0u;
 const OP_RIM: u32 = 1u;
 const OP_MEMBRANE: u32 = 2u;
-const OP_STATS_A: u32 = 3u;
-const OP_STATS_B: u32 = 4u;
-const OP_STATS_C: u32 = 5u;
+const OP_NOISE_BLOCKS: u32 = 3u;
+const OP_NOISE_COV: u32 = 4u;
 const OP_FILL: u32 = 6u;
 const OP_CARRY: u32 = 7u;
 const OP_NOISE: u32 = 8u;
@@ -86,10 +86,8 @@ const RM_SQRT3: f32 = 1.7320508;
 const RM_GROUP: u32 = 256u;
 const RM_NEAR_ONE: f32 = 0.9999999;
 
-var<workgroup> sh_n: array<u32, 256>;
 var<workgroup> sh_a: array<f32, 256>;
 var<workgroup> sh_b: array<f32, 256>;
-var<workgroup> sh_c: array<f32, 256>;
 
 fn rm_finite(x: f32) -> bool {
     return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
@@ -501,200 +499,358 @@ fn op_membrane(node: u32) {
     rm_out[at + 2u] = acc.z;
 }
 
-// ---- STATS: the standard deviation of the high-pass ----------------------------------------------------------------------
+// ---- NOISE_BLOCKS: the sums of each block (`ym_color::removal::noise`) ----------------------------------------------------
 
-// `x - box5(x)` of the analysis picture at an integer pixel; invalid when the 5 x 5 box is not inside the picture or the result is not
-// finite (`high_pass` over `v.get`).
-fn hp_pic(x: i32, y: i32, ok: ptr<function, bool>) -> vec3<f32> {
+// The floats of one block's record: for each half the presence it holds and the six second moments (00 11 22 01 02 12).
+const NB_FLOATS: u32 = 14u;
+const NB_FLAT_DIFFERENCE: f32 = 2.3283064e-10;   // 2^-32
+const NB_FEW_HELD: f32 = 4.0;
+const NB_GATE_START: f32 = 5.0;
+const NB_GATE_END: f32 = 10.0;
+
+// The 7 by 7 neighbourhood of the pixel being measured: the values and which of them exist.
+var<private> nb_v: array<vec3<f32>, 49>;
+var<private> nb_has: array<bool, 49>;
+
+// `noise::pixel` of the list at pixel `(x, y)`: the rim's (list 0) or the base's (list 1). The high-pass, and how much of a
+// measurement it is; invalid where the 5 by 5 box is not inside the picture or the result is not finite.
+fn noise_pixel(x: i32, y: i32, ok: ptr<function, bool>, held: ptr<function, f32>) -> vec3<f32> {
     *ok = false;
-    if (!aw_inside(x - 2, y - 2) || !aw_inside(x + 2, y + 2)) {
-        return vec3<f32>(0.0);
-    }
-    var sum = vec3<f32>(0.0);
-    for (var dy = -2; dy <= 2; dy = dy + 1) {
-        for (var dx = -2; dx <= 2; dx = dx + 1) {
-            sum = sum + pic_at(x + dx, y + dy);
-        }
-    }
-    let out = pic_at(x, y) - sum / 25.0;
-    *ok = rm_finite3(out);
-    return out;
-}
-
-// The same over the Fill's base (the content grid is defined everywhere).
-fn hp_fill(x: i32, y: i32, ok: ptr<function, bool>) -> vec3<f32> {
-    var sum = vec3<f32>(0.0);
-    for (var dy = -2; dy <= 2; dy = dy + 1) {
-        for (var dx = -2; dx <= 2; dx = dx + 1) {
-            sum = sum + content_sample(f32(x + dx), f32(y + dy));
-        }
-    }
-    let out = content_sample(f32(x), f32(y)) - sum / 25.0;
-    *ok = rm_finite3(out);
-    return out;
-}
-
-// The high-pass of element `e` of the stats' list; invalid for an element that does not count.
-fn stat_element(e: u32, ok: ptr<function, bool>) -> vec3<f32> {
-    *ok = false;
-    if (RM.i[9].y == 0) {
-        let at = u32(RM.i[8].x) + 2u * e;
-        let x = bitcast<i32>(rm_ints[at]);
-        let y = bitcast<i32>(rm_ints[at + 1u]);
-        return hp_pic(x, y, ok);
-    }
-    let w = u32(RM.i[2].z);
-    let x = RM.i[2].x + i32(e % w);
-    let y = RM.i[2].y + i32(e / w);
-    if (cell_at(x, y) == 0u) {
-        return vec3<f32>(0.0);
-    }
-    if (u32(RM.i[3].z) == BASE_HEAL) {
+    var cx = x;
+    var cy = y;
+    let content = RM.i[9].y != 0 && u32(RM.i[3].z) != BASE_HEAL;
+    if (RM.i[9].y != 0 && !content) {
         let o = offset_at(x, y);
-        return hp_pic(x + o.x, y + o.y, ok);
+        cx = x + o.x;
+        cy = y + o.y;
     }
-    return hp_fill(x, y, ok);
-}
-
-// The elements of group `g`: a chunk of the list, strided over the 256 threads.
-fn chunk_bounds(g: u32) -> vec2<u32> {
-    let n = u32(RM.i[7].w);
-    let groups = u32(RM.i[6].w);
-    let chunk = (n + groups - 1u) / groups;
-    let lo = min(g * chunk, n);
-    let hi = min(lo + chunk, n);
-    return vec2<u32>(lo, hi);
-}
-
-fn partial_at(g: u32) -> u32 {
-    return u32(RM.i[8].z) + 8u * g;
-}
-
-// Pass 1: the count and the sums per channel of each group. The tree below adds the threads in a fixed order.
-fn op_stats_a(local: u32, g: u32) {
-    let b = chunk_bounds(g);
-    var cnt = 0u;
-    var s = vec3<f32>(0.0);
-    for (var e = b.x + local; e < b.y; e = e + RM_GROUP) {
-        var ok = false;
-        let h = stat_element(e, &ok);
-        if (ok) {
-            cnt = cnt + 1u;
-            s = s + h;
-        }
-    }
-    sh_n[local] = cnt;
-    sh_a[local] = s.x;
-    sh_b[local] = s.y;
-    sh_c[local] = s.z;
-    workgroupBarrier();
-    for (var stride = 128u; stride > 0u; stride = stride >> 1u) {
-        if (local < stride) {
-            sh_n[local] = sh_n[local] + sh_n[local + stride];
-            sh_a[local] = sh_a[local] + sh_a[local + stride];
-            sh_b[local] = sh_b[local] + sh_b[local + stride];
-            sh_c[local] = sh_c[local] + sh_c[local + stride];
-        }
-        workgroupBarrier();
-    }
-    if (local == 0u) {
-        let at = partial_at(g);
-        rm_out[at] = f32(sh_n[0]);
-        rm_out[at + 1u] = sh_a[0];
-        rm_out[at + 2u] = sh_b[0];
-        rm_out[at + 3u] = sh_c[0];
-    }
-}
-
-// The mean of the list, from the partials of pass 1 in the order of the groups.
-fn stat_mean(count: ptr<function, u32>) -> vec3<f32> {
-    let groups = u32(RM.i[6].w);
-    var n = 0u;
-    var s = vec3<f32>(0.0);
-    for (var g = 0u; g < groups; g = g + 1u) {
-        let at = partial_at(g);
-        n = n + u32(rm_out[at]);
-        s = s + vec3<f32>(rm_out[at + 1u], rm_out[at + 2u], rm_out[at + 3u]);
-    }
-    *count = n;
-    if (n == 0u) {
+    // The content is defined everywhere; the picture only in the window, and the box has to be inside it.
+    if (!content && (!aw_inside(cx - 2, cy - 2) || !aw_inside(cx + 2, cy + 2))) {
         return vec3<f32>(0.0);
     }
-    return s / f32(n);
+    for (var k = 0; k < 49; k = k + 1) {
+        let px = cx + k % 7 - 3;
+        let py = cy + k / 7 - 3;
+        if (content) {
+            nb_v[k] = content_sample(f32(px), f32(py));
+            nb_has[k] = true;
+        } else {
+            nb_has[k] = aw_inside(px, py);
+            if (nb_has[k]) {
+                nb_v[k] = pic_at(px, py);
+            }
+        }
+    }
+    var sum = vec3<f32>(0.0);
+    for (var j = 1; j < 6; j = j + 1) {
+        for (var i = 1; i < 6; i = i + 1) {
+            sum = sum + nb_v[7 * j + i];
+        }
+    }
+    let hp = nb_v[24] - sum / 25.0;
+    if (!rm_finite3(hp)) {
+        return hp;
+    }
+    var least = 1.0;
+    for (var j = 1; j < 6 && least > 0.0; j = j + 1) {
+        for (var i = 1; i < 6; i = i + 1) {
+            least = min(least, nb_liveliness(7 * j + i));
+        }
+    }
+    *held = least;
+    *ok = true;
+    return hp;
 }
 
-// Pass 2: the sum of squares about the mean, per group.
-fn op_stats_b(local: u32, g: u32) {
-    var n = 0u;
-    let mean = stat_mean(&n);
-    let b = chunk_bounds(g);
-    var s = vec3<f32>(0.0);
-    for (var e = b.x + local; e < b.y; e = e + RM_GROUP) {
+fn nb_difference(k: i32, n: i32) -> f32 {
+    if (!nb_has[n]) {
+        return 3.0e38;
+    }
+    let d = nb_v[n] - nb_v[k];
+    return dot(d, d);
+}
+
+// `noise::liveliness` of place `k`: from the second smallest of the four squared differences.
+fn nb_liveliness(k: i32) -> f32 {
+    let a = nb_difference(k, k - 7);
+    let b = nb_difference(k, k + 7);
+    let c = nb_difference(k, k - 1);
+    let d = nb_difference(k, k + 1);
+    let second = min(max(min(a, b), min(c, d)), min(max(a, b), max(c, d)));
+    return clamp(second / NB_FLAT_DIFFERENCE - 1.0, 0.0, 1.0);
+}
+
+// One block of the list: `(x0, y0, the pixels of rows 0..3, those of rows 4..7)`, a bit a pixel in reading order.
+fn op_noise_blocks(b: u32) {
+    if (b >= u32(RM.i[8].y)) {
+        return;
+    }
+    let at = u32(RM.i[8].x) + 4u * b;
+    let x0 = bitcast<i32>(rm_ints[at]);
+    let y0 = bitcast<i32>(rm_ints[at + 1u]);
+    var rec: array<f32, 14>;
+    for (var k = 0u; k < 64u; k = k + 1u) {
+        if (((rm_ints[at + 2u + (k >> 5u)] >> (k & 31u)) & 1u) == 0u) {
+            continue;
+        }
+        let x = x0 + i32(k & 7u);
+        let y = y0 + i32(k >> 3u);
         var ok = false;
-        let h = stat_element(e, &ok);
-        if (ok) {
-            let d = h - mean;
-            s = s + d * d;
+        var m = 0.0;
+        let h = noise_pixel(x, y, &ok, &m);
+        if (!ok) {
+            continue;
         }
-    }
-    sh_a[local] = s.x;
-    sh_b[local] = s.y;
-    sh_c[local] = s.z;
-    workgroupBarrier();
-    for (var stride = 128u; stride > 0u; stride = stride >> 1u) {
-        if (local < stride) {
-            sh_a[local] = sh_a[local] + sh_a[local + stride];
-            sh_b[local] = sh_b[local] + sh_b[local + stride];
-            sh_c[local] = sh_c[local] + sh_c[local + stride];
+        let e = h.x * h.x + h.y * h.y + h.z * h.z;
+        if (!rm_finite(e)) {
+            continue;
         }
-        workgroupBarrier();
+        if (!(m > 0.0)) {
+            continue;
+        }
+        // The halves are 2 by 2 squares as a chequerboard, on the photo's lattice.
+        let half = u32(((x >> 1u) + (y >> 1u)) & 1);
+        let o = 7u * half;
+        rec[o] = rec[o] + m;
+        rec[o + 1u] = rec[o + 1u] + m * h.x * h.x;
+        rec[o + 2u] = rec[o + 2u] + m * h.y * h.y;
+        rec[o + 3u] = rec[o + 3u] + m * h.z * h.z;
+        rec[o + 4u] = rec[o + 4u] + m * h.x * h.y;
+        rec[o + 5u] = rec[o + 5u] + m * h.x * h.z;
+        rec[o + 6u] = rec[o + 6u] + m * h.y * h.z;
     }
-    if (local == 0u) {
-        let at = partial_at(g);
-        rm_out[at + 4u] = sh_a[0];
-        rm_out[at + 5u] = sh_b[0];
-        rm_out[at + 6u] = sh_c[0];
+    let out = u32(RM.i[8].z) + NB_FLOATS * b;
+    for (var j = 0u; j < NB_FLOATS; j = j + 1u) {
+        rm_out[out + j] = rec[j];
     }
 }
 
-// The standard deviation of the list (`std_of`: 0 for fewer than two values or a result that is not finite). The rim's goes to the
-// first three floats of the stats' scratch, the base's is the second list: with both, the grain's sigma goes to the sigma slot.
-fn op_stats_c() {
-    var n = 0u;
-    let mean = stat_mean(&n);
-    var sd = vec3<f32>(0.0);
-    if (n >= 2u) {
-        let groups = u32(RM.i[6].w);
-        var q = vec3<f32>(0.0);
-        for (var g = 0u; g < groups; g = g + 1u) {
-            let at = partial_at(g);
-            q = q + vec3<f32>(rm_out[at + 4u], rm_out[at + 5u], rm_out[at + 6u]);
+// ---- NOISE_COV: which blocks are calm, their covariance, and for the second list the grain's matrix -----------------------
+
+var<workgroup> sh_sum: array<array<f32, 7>, 256>;
+
+fn nb_at(b: u32, half: u32) -> u32 {
+    return u32(RM.i[8].z) + NB_FLOATS * b + 7u * half;
+}
+
+fn nb_energy(b: u32, half: u32) -> f32 {
+    let at = nb_at(b, half);
+    let held = rm_out[at];
+    if (!(held > 0.0)) {
+        return 0.0;
+    }
+    return (rm_out[at + 1u] + rm_out[at + 2u] + rm_out[at + 3u]) / held;
+}
+
+fn nb_valid(b: u32) -> f32 {
+    return clamp(min(rm_out[nb_at(b, 0u)], rm_out[nb_at(b, 1u)]) / 8.0, 0.0, 1.0);
+}
+
+// 1 up to half of `place`, 0 from one and a half.
+fn nb_ramp(e: f32, place: f32) -> f32 {
+    if (e >= 1.5 * place) {
+        return 0.0;
+    }
+    if (e <= 0.5 * place) {
+        return 1.0;
+    }
+    return clamp(1.5 - e / place, 0.0, 1.0);
+}
+
+fn nb_gate(e: f32, calm: f32) -> f32 {
+    if (e >= NB_GATE_END * calm) {
+        return 0.0;
+    }
+    if (e <= NB_GATE_START * calm) {
+        return 1.0;
+    }
+    return clamp((NB_GATE_END - e / calm) / (NB_GATE_END - NB_GATE_START), 0.0, 1.0);
+}
+
+// The sum over the lanes of their two values, in the lanes' order: every lane reads the same numbers in the same order, so
+// every lane has the same answer.
+fn nb_both(local: u32, a: f32, b: f32, larger: bool) -> vec2<f32> {
+    sh_a[local] = a;
+    sh_b[local] = b;
+    workgroupBarrier();
+    var s = 0.0;
+    var t = 0.0;
+    for (var j = 0u; j < RM_GROUP; j = j + 1u) {
+        s = s + sh_a[j];
+        if (larger) {
+            t = max(t, sh_b[j]);
+        } else {
+            t = t + sh_b[j];
         }
-        let v = sqrt(max(q / f32(n), vec3<f32>(0.0)));
-        sd = vec3<f32>(
-            select(0.0, v.x, rm_finite(v.x)),
-            select(0.0, v.y, rm_finite(v.y)),
-            select(0.0, v.z, rm_finite(v.z)),
-        );
+    }
+    workgroupBarrier();
+    return vec2<f32>(s, t);
+}
+
+fn root_of(m: array<f32, 6>) -> array<f32, 9> {
+    var out: array<f32, 9>;
+    var scale = 0.0;
+    for (var k = 0u; k < 6u; k = k + 1u) {
+        if (!rm_finite(m[k])) {
+            return out;
+        }
+        scale = max(scale, abs(m[k]));
+    }
+    if (!(scale > 0.0)) {
+        return out;
+    }
+    var a: array<f32, 9> = array<f32, 9>(
+        m[0] / scale, m[3] / scale, m[4] / scale,
+        m[3] / scale, m[1] / scale, m[5] / scale,
+        m[4] / scale, m[5] / scale, m[2] / scale,
+    );
+    var v: array<f32, 9> = array<f32, 9>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    // Jacobi rotations of the pairs (0, 1), (0, 2), (1, 2).
+    for (var sweep = 0u; sweep < 8u; sweep = sweep + 1u) {
+        for (var pair = 0u; pair < 3u; pair = pair + 1u) {
+            let p = select(0u, 1u, pair == 2u);
+            let q = select(2u, 1u, pair == 0u);
+            let apq = a[3u * p + q];
+            let d = a[3u * q + q] - a[3u * p + p];
+            let den = abs(d) + sqrt(d * d + 4.0 * apq * apq);
+            if (apq == 0.0 || !(den > 0.0)) {
+                continue;
+            }
+            let t = select(2.0 * apq, -2.0 * apq, d < 0.0) / den;
+            let c = 1.0 / sqrt(t * t + 1.0);
+            let s = t * c;
+            for (var r = 0u; r < 3u; r = r + 1u) {
+                let x = a[3u * r + p];
+                let y = a[3u * r + q];
+                a[3u * r + p] = c * x - s * y;
+                a[3u * r + q] = s * x + c * y;
+                let vx = v[3u * r + p];
+                let vy = v[3u * r + q];
+                v[3u * r + p] = c * vx - s * vy;
+                v[3u * r + q] = s * vx + c * vy;
+            }
+            for (var k = 0u; k < 3u; k = k + 1u) {
+                let x = a[3u * p + k];
+                let y = a[3u * q + k];
+                a[3u * p + k] = c * x - s * y;
+                a[3u * q + k] = s * x + c * y;
+            }
+        }
+    }
+    for (var i = 0u; i < 3u; i = i + 1u) {
+        for (var j = 0u; j < 3u; j = j + 1u) {
+            var sum = 0.0;
+            for (var k = 0u; k < 3u; k = k + 1u) {
+                sum = sum + v[3u * i + k] * sqrt(max(a[3u * k + k], 0.0) * scale) * v[3u * j + k];
+            }
+            out[3u * i + j] = sum;
+        }
+    }
+    return out;
+}
+
+// `noise::covariance` of the list's blocks. The rim's (list 0) is kept; with the base's (list 1) the grain's matrix, the root
+// of their difference, goes to the grain slot. One workgroup: the lanes share the blocks, and the barriers are met whatever
+// the blocks hold.
+fn op_noise_cov(local: u32) {
+    let n = u32(RM.i[8].y);
+    var acc: array<f32, 7>;
+    for (var chooser = 0u; chooser < 2u; chooser = chooser + 1u) {
+        var total = 0.0;
+        var top = 0.0;
+        for (var b = local; b < n; b = b + RM_GROUP) {
+            let valid = nb_valid(b);
+            total = total + valid;
+            if (valid > 0.0) {
+                top = max(top, nb_energy(b, chooser));
+            }
+        }
+        let all = nb_both(local, total, top, true);
+        // The ramp's place, by halving the range of the floating-point numbers.
+        let target_sum = 0.25 * all.x;
+        var low = 0u;
+        var high = bitcast<u32>(2.0 * all.y);
+        for (var step = 0u; step < 32u; step = step + 1u) {
+            let middle = low + (high - low) / 2u;
+            let place = bitcast<f32>(middle);
+            var sum = 0.0;
+            for (var b = local; b < n; b = b + RM_GROUP) {
+                let valid = nb_valid(b);
+                if (valid > 0.0) {
+                    sum = sum + valid * nb_ramp(nb_energy(b, chooser), place);
+                }
+            }
+            let got = nb_both(local, sum, 0.0, false).x;
+            if (high - low > 1u) {
+                if (got < target_sum) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+        }
+        let place = bitcast<f32>(high);
+        var weights = 0.0;
+        var calm_sum = 0.0;
+        for (var b = local; b < n; b = b + RM_GROUP) {
+            let valid = nb_valid(b);
+            if (valid > 0.0) {
+                let e = nb_energy(b, chooser);
+                let w = valid * nb_ramp(e, place);
+                weights = weights + w;
+                calm_sum = calm_sum + w * e;
+            }
+        }
+        let c2 = nb_both(local, weights, calm_sum, false);
+        if (all.x > 0.0 && all.y > 0.0 && c2.x > 0.0 && c2.y > 0.0) {
+            let calm = c2.y / c2.x;
+            for (var b = local; b < n; b = b + RM_GROUP) {
+                let valid = nb_valid(b);
+                if (!(valid > 0.0)) {
+                    continue;
+                }
+                let w = valid * nb_ramp(nb_energy(b, chooser), place) * nb_gate(nb_energy(b, 1u - chooser), calm);
+                if (w > 0.0) {
+                    let at = nb_at(b, 1u - chooser);
+                    for (var j = 0u; j < 7u; j = j + 1u) {
+                        acc[j] = acc[j] + w * rm_out[at + j];
+                    }
+                }
+            }
+        }
+    }
+    sh_sum[local] = acc;
+    workgroupBarrier();
+    if (local != 0u) {
+        return;
+    }
+    var sum: array<f32, 7>;
+    for (var l = 0u; l < RM_GROUP; l = l + 1u) {
+        for (var j = 0u; j < 7u; j = j + 1u) {
+            sum[j] = sum[j] + sh_sum[l][j];
+        }
+    }
+    // `var(v - box5(v)) = 24/25 var(v)` on white noise.
+    var cov: array<f32, 6>;
+    // Below `NB_FEW_HELD` weighted pixels it fades to nothing.
+    for (var k = 0u; k < 6u; k = k + 1u) {
+        cov[k] = sum[k + 1u] * (25.0 / 24.0) / max(sum[0], NB_FEW_HELD);
     }
     let keep = u32(RM.i[8].w);
     if (RM.i[9].y == 0) {
-        rm_out[keep] = sd.x;
-        rm_out[keep + 1u] = sd.y;
-        rm_out[keep + 2u] = sd.z;
+        for (var k = 0u; k < 6u; k = k + 1u) {
+            rm_out[keep + k] = cov[k];
+        }
         return;
     }
-    let st = vec3<f32>(rm_out[keep], rm_out[keep + 1u], rm_out[keep + 2u]);
-    let cap = RM.f[0].z;
+    var diff: array<f32, 6>;
+    for (var k = 0u; k < 6u; k = k + 1u) {
+        diff[k] = rm_out[keep + k] - cov[k];
+    }
+    let root = root_of(diff);
     let at = u32(RM.i[1].z);
-    for (var c = 0u; c < 3u; c = c + 1u) {
-        let t = rm_comp(st, c);
-        let b = rm_comp(sd, c);
-        var sigma = min(sqrt(max(t * t - b * b, 0.0)), cap * t);
-        if (!rm_finite(sigma)) {
-            sigma = 0.0;
-        }
-        rm_out[at + c] = sigma;
+    for (var k = 0u; k < 9u; k = k + 1u) {
+        rm_out[at + k] = select(0.0, root[k], rm_finite(root[k]));
     }
 }
 
@@ -753,11 +909,21 @@ fn op_fill(gid: vec3<u32>) {
     }
     let delta = tone_interp(x, y);
     var f = base + delta;
+    // `n = A z` of the grain's matrix (`grain::noise_rgb`); nothing for a matrix of zeros.
     let sg = u32(RM.i[1].z);
-    for (var c = 0u; c < 3u; c = c + 1u) {
-        let sigma = rm_out[sg + c];
-        if (sigma > 0.0 && rm_finite(sigma)) {
-            f[c] = f[c] + sigma * rm_z(bitcast<u32>(RM.i[9].x), x, y, c);
+    var any = false;
+    for (var k = 0u; k < 9u; k = k + 1u) {
+        any = any || rm_out[sg + k] != 0.0;
+    }
+    if (any) {
+        let seed = bitcast<u32>(RM.i[9].x);
+        let z = vec3<f32>(rm_z(seed, x, y, 0u), rm_z(seed, x, y, 1u), rm_z(seed, x, y, 2u));
+        for (var c = 0u; c < 3u; c = c + 1u) {
+            let row = sg + 3u * c;
+            let g = dot(vec3<f32>(rm_out[row], rm_out[row + 1u], rm_out[row + 2u]), z);
+            if (rm_finite(g)) {
+                f[c] = f[c] + g;
+            }
         }
     }
     let cur = vec3<f32>(rm_out[i], rm_out[i + p], rm_out[i + 2u * p]);
@@ -930,13 +1096,8 @@ fn removal_main(gid: vec3<u32>, local: u32, group: vec3<u32>) {
         case 0u: { op_resample(gid); }
         case 1u: { op_rim(linear_id(gid, group, local)); }
         case 2u: { op_membrane(linear_id(gid, group, local)); }
-        case 3u: { op_stats_a(local, group.x); }
-        case 4u: { op_stats_b(local, group.x); }
-        case 5u: {
-            if (local == 0u) {
-                op_stats_c();
-            }
-        }
+        case 3u: { op_noise_blocks(linear_id(gid, group, local)); }
+        case 4u: { op_noise_cov(local); }
         case 6u: { op_fill(gid); }
         case 7u: { op_carry(gid); }
         case 8u: { op_noise(gid); }

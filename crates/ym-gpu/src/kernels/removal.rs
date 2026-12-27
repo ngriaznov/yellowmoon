@@ -11,8 +11,10 @@
 //!    is the input pixel itself, bit for bit, and the plane is the same for every render at the same geometry (it is kept with the
 //!    rest of the cluster's static data, [`ClusterData`]).
 //! 2. **The reduction pass**, per piece in the apply order: the rim mismatch `delta_k` (a fixed-order sum over the rim sample's
-//!    band), the membrane `N(u)` on the tone grid, the grain statistics (the standard deviation of the 5 x 5 high-pass over the rim
-//!    band and over the base, in a two-pass tree reduction with a fixed order whatever the device) and `sigma_c`.
+//!    band), the membrane `N(u)` on the tone grid, and the grain (`ym_color::removal::noise`): the sums of the 5 x 5 high-pass of
+//!    each block of the rim band and of the base (one thread a block), then one workgroup that places the ramp over the blocks'
+//!    energies, adds up their covariances in a fixed order and takes the root of the difference. Which blocks there are comes
+//!    from the geometry and is uploaded; nothing is read back.
 //! 3. **FILL**: per pixel of the piece's box the weight `w`, the base (the gather of `I` at `p + o`, or the content grid of a
 //!    Fill), `delta` (the tone grid's bilinear), the grain from the integer hash and the blend `O = O + w (f - O)`; the composed
 //!    weight `W = w + W' - W' w` goes in a plane of its own.
@@ -31,13 +33,13 @@
 //!
 //! **Bindings.** One uniform and six storage buffers (the colour kernel is not touched): see the header of the shader.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use ym_color::removal::geo::Geometry;
-use ym_color::removal::{
-    Base, C_MAX_CODES, GRAIN_CAP_FACTOR, Picture, PieceAnalysis, READ_GROW_PX, Window,
-};
+use ym_color::removal::noise;
+use ym_color::removal::{Base, C_MAX_CODES, Picture, PieceAnalysis, READ_GROW_PX, Window};
 
 use super::shader::KernelId;
 use super::util::{GROUP, STORAGE_OUT, storage_buffer};
@@ -50,9 +52,8 @@ use crate::stream::{PassList, upload_bytes};
 const OP_RESAMPLE: u32 = 0;
 const OP_RIM: u32 = 1;
 const OP_MEMBRANE: u32 = 2;
-const OP_STATS_A: u32 = 3;
-const OP_STATS_B: u32 = 4;
-const OP_STATS_C: u32 = 5;
+const OP_NOISE_BLOCKS: u32 = 3;
+const OP_NOISE_COV: u32 = 4;
 const OP_FILL: u32 = 6;
 const OP_CARRY: u32 = 7;
 const OP_NOISE: u32 = 8;
@@ -150,6 +151,34 @@ pub fn diffuse_window(piece: &PieceAnalysis) -> Window {
     Window::new(m.x - g, m.y - g, m.w + 2 * g as usize, m.h + 2 * g as usize)
 }
 
+/// The floats of one block's record (`NB_FLOATS` of the shader).
+const BLOCK_FLOATS: usize = 14;
+
+/// The blocks of the noise measure that hold `pixels` (given in reading order), in reading order of the blocks: per block its
+/// first pixel and a bit per pixel, four words. Returns where they start and how many there are. Only the geometry is in them.
+fn push_blocks(ints: &mut Vec<u8>, pixels: impl Iterator<Item = (i64, i64)>) -> (u32, u32) {
+    let mut blocks: BTreeMap<(i64, i64), u64> = BTreeMap::new();
+    for (x, y) in pixels {
+        let bit = y.rem_euclid(noise::BLOCK) * noise::BLOCK + x.rem_euclid(noise::BLOCK);
+        *blocks
+            .entry((y.div_euclid(noise::BLOCK), x.div_euclid(noise::BLOCK)))
+            .or_default() |= 1u64 << bit;
+    }
+    let start = (ints.len() / 4) as u32;
+    let count = blocks.len() as u32;
+    for ((by, bx), bits) in blocks {
+        for word in [
+            (bx * noise::BLOCK) as u32,
+            (by * noise::BLOCK) as u32,
+            bits as u32,
+            (bits >> 32) as u32,
+        ] {
+            push_u32(ints, word);
+        }
+    }
+    (start, count)
+}
+
 /// A content grid's place in the lists: the offset in `rm_flts`, its origin and step, and its size.
 type ContentAt = (u32, [f64; 2], [f64; 2], u32, u32);
 
@@ -166,22 +195,20 @@ struct PieceLay {
     rim_n: u32,
     rim_at: u32,
     bands_at: u32,
-    union_at: u32,
-    union_n: u32,
+    /// The blocks of the noise measure, `(first word in `rm_ints`, their number)`: the rim band's, then the base's.
+    blocks: [(u32, u32); 2],
     // rm_flts
     dist_at: u32,
     nodes: (u32, u32),
     weights_at: u32,
     content: Option<ContentAt>,
-    // the lists of the statistics
-    groups: [u32; 2],
     // rm_out
     delta_at: u32,
     raw_at: u32,
     grid_at: u32,
-    sigma_at: u32,
+    grain_at: u32,
     keep_at: u32,
-    partial_at: u32,
+    record_at: u32,
     dyn_at: u32,
     dyn_window: Window,
 }
@@ -308,11 +335,21 @@ impl ClusterData {
                     push_u32(&mut ints, p[1] as u32);
                 }
             }
-            let union_at = at(&ints);
-            for p in &a.rim_band {
-                push_u32(&mut ints, p[0] as u32);
-                push_u32(&mut ints, p[1] as u32);
-            }
+            // The blocks of the noise measure: the rim band's pixels, then those of `H_d` for the base.
+            let rim_blocks = push_blocks(
+                &mut ints,
+                a.rim_band
+                    .iter()
+                    .map(|p| (i64::from(p[0]), i64::from(p[1]))),
+            );
+            let w = a.mask.window;
+            let base_blocks = push_blocks(
+                &mut ints,
+                (w.y..w.y1())
+                    .flat_map(|y| (w.x..w.x1()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| a.mask.in_filled(x, y)),
+            );
+            let blocks = [rim_blocks, base_blocks];
             // The tone weights, narrowed to f32.
             let (nx, ny) = (a.tone.nx(), a.tone.ny());
             let weights_at = at(&flts);
@@ -342,20 +379,18 @@ impl ClusterData {
             };
             // The scratch.
             let k = a.rim.len();
-            let groups = |n: usize| n.div_ceil(1024).clamp(1, 256) as u32;
-            let g = [groups(a.rim_band.len()), groups(mask.w * mask.h)];
             let delta_at = scratch;
             scratch += 3 * k.max(1);
             let raw_at = scratch;
             scratch += 4 * k.max(1);
             let grid_at = scratch;
             scratch += 3 * nx * ny;
-            let sigma_at = scratch;
-            scratch += 3;
+            let grain_at = scratch;
+            scratch += 9;
             let keep_at = scratch;
-            scratch += 3;
-            let partial_at = scratch;
-            scratch += 8 * g[0].max(g[1]) as usize;
+            scratch += 6;
+            let record_at = scratch;
+            scratch += BLOCK_FLOATS * blocks[0].1.max(blocks[1].1).max(1) as usize;
             let dyn_window = diffuse_window(a);
             let dyn_at = scratch;
             if diffuse {
@@ -371,19 +406,17 @@ impl ClusterData {
                 rim_n: k as u32,
                 rim_at,
                 bands_at,
-                union_at,
-                union_n: a.rim_band.len() as u32,
+                blocks,
                 dist_at,
                 nodes: (nx as u32, ny as u32),
                 weights_at,
                 content,
-                groups: g,
                 delta_at: delta_at as u32,
                 raw_at: raw_at as u32,
                 grid_at: grid_at as u32,
-                sigma_at: sigma_at as u32,
+                grain_at: grain_at as u32,
                 keep_at: keep_at as u32,
-                partial_at: partial_at as u32,
+                record_at: record_at as u32,
                 dyn_at: dyn_at as u32,
                 dyn_window,
             });
@@ -701,7 +734,7 @@ pub fn encode_cluster(
         u.i[1] = [
             p.delta_at as i32,
             p.grid_at as i32,
-            p.sigma_at as i32,
+            p.grain_at as i32,
             p.raw_at as i32,
         ];
         u.i[2] = [
@@ -726,17 +759,11 @@ pub fn encode_cluster(
         ];
         let (c_origin, c_extent, cw, ch) =
             content.map_or(([0.0; 2], [1.0; 2], 0, 0), |c| (c.1, c.2, c.3, c.4));
-        let groups = p.groups[0].max(p.groups[1]);
-        u.i[6] = [content_at, cw as i32, ch as i32, groups as i32];
+        u.i[6] = [content_at, cw as i32, ch as i32, 0];
         u.i[7] = [p.nodes.0 as i32, p.nodes.1 as i32, p.weights_at as i32, 0];
-        u.i[8] = [
-            p.union_at as i32,
-            p.union_n as i32,
-            p.partial_at as i32,
-            p.keep_at as i32,
-        ];
+        u.i[8] = [0, 0, p.record_at as i32, p.keep_at as i32];
         u.i[9] = [p.seed as i32, 0, i32::from(io.weights_only), 0];
-        u.f[0] = [p.edge_px, C_MAX_CODES as f32, GRAIN_CAP_FACTOR as f32, 0.0];
+        u.f[0] = [p.edge_px, C_MAX_CODES as f32, 0.0, 0.0];
         u.f[1] = [
             c_origin[0] as f32,
             c_origin[1] as f32,
@@ -779,24 +806,20 @@ pub fn encode_cluster(
                 &binds.entries(&ub),
                 (n, 1, 1),
             )?;
-            // STATS: the rim band (list 0), then the base (list 1).
-            for list in 0..2usize {
-                let n = if list == 0 {
-                    p.union_n as usize
-                } else {
-                    p.mask.w * p.mask.h
-                };
-                let g = p.groups[list];
+            // The noise: the rim band (list 0), then the base (list 1), each its blocks' sums and then one workgroup's
+            // choice among them.
+            for (list, &(at, n)) in p.blocks.iter().enumerate() {
                 let mut s = u;
-                s.i[6][3] = g as i32;
-                s.i[7][3] = n as i32;
+                s.i[8][0] = at as i32;
+                s.i[8][1] = n as i32;
                 s.i[9][1] = list as i32;
+                let groups = (n as usize).div_ceil(LINEAR).max(1) as u32;
                 for (op, label, groups) in [
-                    (OP_STATS_A, "removal stats a", g),
-                    (OP_STATS_B, "removal stats b", g),
-                    (OP_STATS_C, "removal stats c", 1),
+                    (OP_NOISE_BLOCKS, "removal noise blocks", groups),
+                    (OP_NOISE_COV, "removal noise covariance", 1),
                 ] {
                     s.op[0] = op;
+                    s.i[11] = [groups as i32, 0, 0, 0];
                     let ub = passes.uniform(label, &s)?;
                     passes.dispatch(
                         KernelId::Removal,
@@ -949,7 +972,7 @@ pub struct HostRun {
     pub o: Vec<f32>,
     /// The analysis picture `I` (three planes).
     pub pic: Vec<f32>,
-    /// Per piece: `delta_k`, the grid, `sigma` and the rim's standard deviation.
+    /// Per piece: `delta_k`, the grid and the grain.
     pub pieces: Vec<HostPiece>,
 }
 
@@ -960,8 +983,8 @@ pub struct HostPiece {
     pub delta_k: Vec<[f32; 3]>,
     /// The membrane on the tone grid's nodes.
     pub grid: Vec<[f32; 3]>,
-    /// The grain's `sigma_c`.
-    pub sigma: [f32; 3],
+    /// The grain's matrix (`Reduction::grain`), row by row.
+    pub grain: [[f32; 3]; 3],
 }
 
 /// Makes the cluster and reads everything back: the wrapper the tests use.
@@ -997,7 +1020,7 @@ pub fn cluster_host(
                 grid: (0..(p.nodes.0 * p.nodes.1) as usize)
                     .map(|k| triple(p.grid_at as usize + 3 * k))
                     .collect(),
-                sigma: triple(p.sigma_at as usize),
+                grain: std::array::from_fn(|row| triple(p.grain_at as usize + 3 * row)),
             }
         })
         .collect();
