@@ -16,6 +16,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 - **Object Removal: no more dark discs.** Two removals close to one another, two pieces of one brush removal, removals in two Object Removal nodes, and a removal at the photo's edge or in a corner could leave a dark (with a negative exposure, a light) disc where the photo was filled. They now come out like a removal on its own.
 - **Object Removal: Heal finds a source more often.** A hair marked in several parts, or a mark close to other removals, could stop an export with "Nothing to copy from here." Heal now looks more closely, and then further away, before it gives up. Where it gives up it can take a few seconds longer to say so.
 - **Object Removal: Fill keeps up with large exposure changes.** A Fill in a photo brightened or darkened by more than about two stops could stay at the old brightness. It now follows the picture.
+- **Object Removal: holding Delete or Backspace removes one removal, not one after another.** Delete with Shift, Alt, Cmd or Ctrl now removes nothing, as in the Masks card.
 
 ## [0.4.0] - 2026-12-26
 

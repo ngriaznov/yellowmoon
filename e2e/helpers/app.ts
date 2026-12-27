@@ -199,7 +199,8 @@ export interface RecordedCall {
  * next row a tick after `keydown` and chooses it only if the key is still down at that moment (`isArrowKeyPressedRef`, cleared on `keyup`),
  * so a key pressed and released at once, or held for a fixed 60 ms on a machine that is busy enough to run the tick after the release,
  * moves the focus and chooses nothing. A hand holds the key for 80 ms or more with an idle page behind it; this does the same without
- * counting on either.
+ * counting on either. A menu's items move the focus the same tick later: here the wait is what counts, so that a read after it is not of the
+ * item that was left.
  */
 export async function arrowInList(page: Page, key: "ArrowDown" | "ArrowUp"): Promise<void> {
   const was = await page.evaluateHandle(() => document.activeElement);

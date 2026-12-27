@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { openApp, openPhotos } from "./helpers/app";
+import { removalSpot, removalView } from "./helpers/states";
 
 // Announcements and positions (docs/28 A-08, A-P7): the one polite live region of the Photos screen says what a shortcut did, and the
 // windowed lists carry aria-setsize and aria-posinset on what they draw, at 12, 500 and 2000 photos. The sentences themselves are
@@ -125,7 +126,20 @@ test.describe("what the shortcuts say", () => {
     expect(await said(page)).toBe("");
   });
 
-  test("the menu's Before/After says it too", async ({ page }) => {
+test("B and M on an Object Removal node say what they did", async ({ page }) => {
+    await removalView(page, { removals: [removalSpot(1, [0.3, 0.3])] });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("b");
+    await expectSaid(page, "Node bypassed.");
+    await page.keyboard.press("b");
+    await expectSaid(page, "Node on.");
+    await page.keyboard.press("m");
+    await expectSaid(page, "Mask shown.");
+    await page.keyboard.press("m");
+    await expectSaid(page, "Mask hidden.");
+  });
+
+    test("the menu's Before/After says it too", async ({ page }) => {
     await openApp(page, MOCKUP);
     await openPhotos(page);
     await page.evaluate(() => window.__yellowmoon!.mockApi.emitEvent("menu_action", { action: "before_after" } as never));

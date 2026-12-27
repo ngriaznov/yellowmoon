@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { configureMock, mockQuery, openApp, openPhotos } from "./helpers/app";
-import { GRADED_NODES } from "./helpers/states";
+import { GRADED_NODES, removalSpot, removalView } from "./helpers/states";
 
 // The single-key switch (docs/28 A-09, A-P11, WCAG 2.1.4): Preferences › "Single-key shortcuts" is on by default; with it off none of the
 // 21 keys (P Z C W N F B M A \ 1 to 9 Delete Backspace) acts outside a text box, every menu item still does what its key did, ⌘-keys, the
@@ -137,6 +137,25 @@ test.describe("Single-key shortcuts off", () => {
       }
     });
   }
+
+  test("on an Object Removal node B and M do nothing with the switch off, and their menu items act; Delete on a row stays the list's own key", async ({ page }) => {
+    await removalView(page, { removals: [removalSpot(1, [0.3, 0.3]), removalSpot(2, [0.6, 0.6])] });
+    await switchOff(page);
+    const before = await snapshot(page);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    for (const key of ["b", "m"]) await page.keyboard.press(key);
+    // Two frames: a key that acted would have drawn by then.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await snapshot(page)).toBe(before);
+    for (const [item, button] of [["bypass_node", "Bypass"], ["mask_view", "Show mask"]] as const) {
+      await menu(page, item);
+      await expect(page.getByRole("button", { name: button, exact: true }), `${item} acts`).toHaveAttribute("aria-pressed", "true");
+    }
+    // The list's Delete is the focused list's, as the Masks card's is, not one of the single keys.
+    await page.locator('[data-removal-rows] li[data-id="2"] .ym-mask-row__select').focus();
+    await page.keyboard.press("Delete");
+    await expect(page.locator("[data-removal-rows] li")).toHaveCount(1);
+  });
 
   test("a text box keeps its letters with the switch on or off, and ⌘-keys, the arrows and Esc still act", async ({ page }) => {
     await openApp(page, MOCKUP);

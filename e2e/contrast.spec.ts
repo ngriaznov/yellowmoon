@@ -73,6 +73,8 @@ const STATE_NAMES = [
   "124-relight-point-pick", "125-relight-finding", "126-relight-failed",
   "103-agent-closed", "104-agent-inside", "105-agent-inside-grading",
   "106-agent-grade-empty", "107-agent-grading", "108-agent-grade-done", "109-agent-grade-error", "110-agent-rounds", "111-agent-nodes",
+  "127-removal-new", "128-removal-list", "129-removal-brush-tool", "130-removal-object-tool", "131-removal-finding", "132-removal-too-big",
+  "133-removal-try-again", "134-removal-show-spots", "135-removal-tool-off", "136-removal-fill",
   // Not the two Add node menus (113, 114): the menu lines of every item there are the tertiary grey at 3.2 to 4.3 : 1, the Add node menu of AG-10 among them; the
   // menu is not in this audit, the same as the other Add node menus (43, 66, 77), and the finding is in docs/STATUS.md.
   "112-agent-consent",
