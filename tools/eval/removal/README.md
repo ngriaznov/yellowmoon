@@ -50,3 +50,39 @@ python3 -m pytest tools/eval/removal/test_rm2b.py
 | `rm2b_parity.py` | OR-12: dumps the crop, `H_d` and the reference's content `F` of chosen holes for `crates/ym-core/tests/fill_parity.rs` (`--exact-area` runs the reference network on our exact-area input and compares with the Rust content) |
 
 **OR-02b extension** (same day): `rm2b_ext.py` runs the screened holes (`rm2b_holes.make_holes(screen=True, multi_edge=True)`) with the network at 512, 768 and 1024 and the band with three settings of the confidence guard (`rm2b_texture.node_confidence`, `node_confidence_relative`); `rm2b_report_ext.py` makes the tables; `rm2b_sheets.py --variants F512,B512,...` makes the sheets. Models are read from `testdata/removal-bench/models` (`lama` the authors' code, `big-lama` the checkpoint), as for OR-02.
+
+## OR-19: the evaluation of the built node
+
+Every number comes from `ym render` with a settings file that holds a Removal node. Real photos are read through our own
+linear DNG (`ym`'s export DNG, re-opened as it is, would be darker: it ignores BaselineExposure). Against a direct raw render
+of one 24 MP photo that route differs by 0.05 of an 8-bit code in the mean (99th percentile 0.14; one highlight region more
+than 1 code). Lists and seeds are committed; photos, renders, sheets and result files are not. `<out>` is outside the
+repository, `<ym>` a release build of `ym`.
+
+| file | what |
+|---|---|
+| `or19-photos.tsv`, `or19-objects.tsv`, `or19-skin.json`, `or19-sheets.json` | photos (URL, SHA-256, licence), pasted objects, faces and marks, gestures of the sheets |
+| `or19_common.py`, `or19_composites.py` | running `ym`, the DNG route, strokes; the seeded composites, dust model and skin marks |
+| `or19_run.py <part>` (`or19_parts.py`) | `classes`, `dust`, `skin`, `sheets`, `thin`, `refused` |
+| `or19_gaps.py`, `or19_report.py <out>` | distance of each hole to the next and to the edge; the tables |
+| `or19_blind.py <out>` | the owner's blind pairs and detection set (never answered here) |
+| `or19_speed.py` | one removal per class on 24 and 61 MP raws |
+| `or19_near.py`, `or19_hair.py` | reproducers: holes near each other or at the edge; the refused hair |
+| `test_or19.py` | tests of the harness |
+
+```sh
+O=/path/outside/the/repository
+python3 -I tools/eval/removal/or19_run.py classes --ym <ym> --out $O      # likewise dust, skin, sheets, thin, then refused
+python3 -I tools/eval/removal/or19_gaps.py --ym <ym> --out $O
+python3 -I tools/eval/removal/or19_report.py $O
+python3 -I tools/eval/removal/or19_near.py --ym <ym> --out $O
+python3 -I tools/eval/removal/or19_hair.py --ym <ym> --out $O --faces f1,f3
+python3 -I tools/eval/removal/or19_blind.py $O
+python3 -I tools/eval/removal/or19_speed.py --ym <ym> --out $O            # on an idle machine
+python3 -m pytest -q tools/eval/removal/test_or19.py
+```
+
+The thin part needs two more binaries, `<out>/ym-thin-copy` and `<out>/ym-thin-diff`: `ym` built with `THIN_COPY_MAX_RIM`
+(`crates/ym-removal/src/heal.rs`) set to infinity and to minus infinity (restore the file afterwards). Parts skip what their
+result file already holds. The `classes` run of 2026-12-26 used strokes without tip dabs (`tips=False`), as
+`or19_composites.class_items` still asks, so that the same set can be run again.

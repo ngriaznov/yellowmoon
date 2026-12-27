@@ -640,6 +640,14 @@ Read from `docs/36` §15 and the STATUS bullets above, 2026-12-08, pipeline 0.19
 | Speed on a Mac (M0-H4) | no Apple-silicon figure | pending; under Waiting on the owner |
 | Licences (RL-B1, RL-B2) | the model's weights (MIT, DINOv2 Apache-2.0), card, `docs/14` and `NOTICE` written; no Rust dependency added | pass |
 
+### Object Removal evaluation, OR-19 (2026-12-27, measured on 846c0f94; full numbers in `docs/37` section 15 "OR-19")
+- **Plain reading.** Small marks and objects on plain surfaces come out well. From about medium size up, on structure, faces or fine texture, the result is usually visible: Fill blurs, Heal is often refused or continues the wrong thing. No pixel outside the marked area changed in any run.
+- **Refusals** (counted apart): forced Heal 15 of 92 pasted objects (Auto took Fill on all of them); Auto on skin 3 of 50 (2 hairs also alone); dust 0 of 186.
+- **New beside OR-F4 to OR-F6:** Fill is a smooth patch on water and grass at full resolution; 2 hairs refused with nothing else in the node, which the OR-F4 fix may not cover; on textured wires `THIN_COPY_MAX_RIM = 1.0` picks the worse path on 14 of 40.
+- **Proposed thresholds, not agreed** (owner): outside the hole 0 pixels; paste rim error median 0.05 stops, texture and seam 0.8 to 1.25; dust on smooth level median 0.5 %, p90 5 %, variance 0.8 to 1.25; skin per tone ΔE00 median 3.5, worst 6. Measured: Fill texture, brown and dark worst skin (6.8, 7.1) fail them.
+- **Not established:** speed (§10): the machine was loaded; extra CPU seconds for one removal were 8 to 18 (24 MP) and 17 to 30 (61 MP). Nothing measured on a Mac.
+- **For the owner (OR-H3):** 40 blind Heal and Fill pairs and 30 + 30 detection crops are prepared on the evaluation machine, unanswered.
+
 ## Waiting on the owner
 
 The owner cleared this list on 2026-11-07 ("remove waiting in STATUS"), after 0.2.1. The items it held (look decisions, keys and legal checks, data and files, reviews, and the checks that need a physical Mac) are in this file's history up to 900b0cd. New items the owner must act on go here.

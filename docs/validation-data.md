@@ -52,6 +52,16 @@ The paste-and-recover set of `docs/37` section 9.1: 112 composites (7 classes of
 - **Full-resolution raws (OR-02b, 2026-12-12, local only):** `tools/fetch/removal-fullres.sh` fetches 24 Sony ARW files from raw.pixls.us (`getfile.php` addresses and SHA-256 in `tools/eval/removal/removal-fullres-raws.tsv`), each listed **CC0 1.0** (the site's licence column, `Creative Commons 0 - Public Domain`) on the day. **Eleven were used** (pixls.us sample numbers; 2414 and 7035 came with the extension of the same day): 1541 (ILCE-9), 3151 (ILCE-6400), 3590 (ILCE-6600), 3989 (ILCE-9M2), 7361 (ILCE-9M3), all 24 MP; 1312 (ILCE-7RM2, 42 MP), 3480 (ILCE-7RM4, 61 MP), 4465 (ILCE-1, 50 MP), 5074 (ILCE-7RM3A, 42 MP); 2414 (ILCE-7M3, 24 MP), 7035 (ILCE-7CR, 61 MP). They are rendered with `ym` to the Input picture (all) and the Neutral picture (1312, 3480, 3151, 3590); the pictures, holes and results are never committed.
 - **Reach:** from the sandbox on 2026-12-12, `storage.googleapis.com/openimages`, `s3.amazonaws.com/open-images-dataset`, `drive.google.com` (through `gdown`), `huggingface.co`, `download.pytorch.org` and `git clone` of both repositories all answered; the table below predates that and lists some of them as blocked.
 
+### The evaluation of the built Object Removal node (OR-19)
+
+`tools/eval/removal/or19-photos.tsv` pins each file (URL, SHA-256, licence); `or19_common.fetch` downloads and checks it into `testdata/or19/` (git-ignored). Local only: no photo, composite, render or sheet is committed or uploaded.
+
+| Set | Files | Licence | Class |
+|---|---|---|---|
+| raw.pixls.us Sony and Fujifilm raws | 11 ARW, 11 RAF | CC0 1.0 | LOCAL |
+| MIT-Adobe FiveK DNGs (`data.csail.mit.edu/graphics/fivek`) | 26 | research use only; local evaluation, never committed, shipped or used for training | LOCAL |
+| Open Images V7 objects and instance masks (as OR-02 below) | 21 objects in `or19-objects.tsv` | images CC BY 2.0, masks CC BY 4.0 | LOCAL |
+
 ## What the build sandbox can reach
 
 Reachability is probed with `curl` from the container the coding agents work in; re-probe before relying on a row, because the proxy policy changes. GitHub Actions runners and ordinary developer machines are assumed to have open internet, so every script below is meant to run there; the scripts fail with a clear message and exit code 4 when a host refuses (`tools/fetch/README.md`).
