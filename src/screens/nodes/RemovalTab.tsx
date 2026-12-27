@@ -21,7 +21,7 @@ import {
   rowName,
 } from "../../state/removalUi";
 import type { RemovalPhase, RemovalTool } from "../../state/removalUi";
-import { nodeOf, patchOf } from "../../state/settingsGraph";
+import { MAX_REMOVALS, nodeOf, patchOf } from "../../state/settingsGraph";
 import type { RemovalItem } from "../../state/settingsGraph";
 import type { AppStore } from "../../state/store";
 import { sizeField, sizeSlider, unitField, unitSlider } from "../tools/maskScales";
@@ -78,11 +78,14 @@ const keepGestures = (text: string): ReactNode =>
       )
     : text;
 
-/** A control with its one-line tooltip. */
-function Tip({ text, children }: { text: string; children: ReactNode }) {
+/**
+ * A control with its one-line tooltip. `hoverOnly` opens it on the pointer alone: an open tooltip takes the first Esc, and on the Threshold that Esc ends Show spots
+ * (as on a `Button`, whose tooltip does not open on focus either).
+ */
+function Tip({ text, hoverOnly = false, children }: { text: string; hoverOnly?: boolean; children: ReactNode }) {
   return (
     <OptionalTooltip text={text} side="top">
-      <TooltipTrigger asChild>
+      <TooltipTrigger asChild onFocus={hoverOnly ? (event) => event.preventDefault() : undefined}>
         <div className="ym-removal__tip">{children}</div>
       </TooltipTrigger>
     </OptionalTooltip>
@@ -112,7 +115,10 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   const spots = useAppState((s) => s.removalSpots);
   const stored = useAppState((s) => s.removalSelected[node]);
   const phases = useAppState((s) => s.removalPhases[rs.photo_id]?.[node]) as Readonly<Record<number, RemovalPhase>> | undefined;
+  const before = useAppState((s) => s.before);
   const list = item.removals;
+  // Why a click on the photo would place no spot, so the button says it (`docs/37` §2.2).
+  const noSpot = before ? REMOVAL_TEXT.addSpotBefore : item.bypass ? REMOVAL_TEXT.addSpotBypassed : list.length >= MAX_REMOVALS ? REMOVAL_TEXT.addSpotFull : null;
   const selected = list.find((r) => r.id === stored) ?? list[list.length - 1] ?? null;
   const send = (partial: NodePatch, final = true): void => void store.update(patchOf(node, partial), final, rs.photo_id);
   const change = (id: number, edit: Omit<RemovalChange, "id">, final = true): void => send({ removals: { change: [{ id, ...edit }] } }, final);
@@ -150,6 +156,13 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
             <Segmented options={TOOLS} value={tool} onChange={(next) => store.setRemovalTool(next)} label="Removal tool" />
           </Tip>
           {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
+          {tool === "spot" ? (
+            <div className="ym-removal__add">
+              <Button variant="header" size="sm" block data-add-spot="" disabled={noSpot !== null} title={noSpot ?? undefined} onClick={() => void store.addSpotInMiddle(rs.photo_id, node)}>
+                {REMOVAL_TEXT.addSpot}
+              </Button>
+            </div>
+          ) : null}
         </div>
         <RowNote>{keepGestures(toolOn ? toolLine : REMOVAL_TEXT.toolOff)}</RowNote>
         {tool === "spot" ? (
@@ -268,16 +281,18 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
             {REMOVAL_TEXT.showSpots}
           </Button>
         </div>
-        <Slider
-          label={REMOVAL_TEXT.threshold}
-          value={spots.threshold}
-          min={0}
-          max={100}
-          defaultValue={50}
-          format={formats.integer}
-          onChange={(v) => store.setRemovalSpots({ threshold: Math.round(v) })}
-          onReset={() => store.setRemovalSpots({ threshold: 50 })}
-        />
+        <Tip text={REMOVAL_TEXT.thresholdTip} hoverOnly>
+          <Slider
+            label={REMOVAL_TEXT.threshold}
+            value={spots.threshold}
+            min={0}
+            max={100}
+            defaultValue={50}
+            format={formats.integer}
+            onChange={(v) => store.setRemovalSpots({ threshold: Math.round(v) })}
+            onReset={() => store.setRemovalSpots({ threshold: 50 })}
+          />
+        </Tip>
         <RowNote>{REMOVAL_TEXT.viewNote}</RowNote>
       </Card>
     </>

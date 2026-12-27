@@ -28,6 +28,7 @@
     {"role":"button","name":"More","outline":"solid","ring":"outline"},
     {"role":"tab","name":"Removal","outline":"solid","ring":"outline"},
     {"role":"radio","name":"Spot","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Add a spot in the middle","outline":"solid","ring":"outline"},
     {"role":"slider","name":"Size","outline":"solid","ring":"outline"},
     {"role":"textbox","name":"Size value","outline":"solid","ring":"outline"},
     {"role":"button","name":"Removal 1, Heal · Can't be made","outline":"solid","ring":"outline"},

@@ -304,6 +304,15 @@ test.describe("the head", () => {
   }
 });
 
+test("the Tools card does not move between the Spot tool's button and the Object tool's second control", async ({ page }) => {
+  await removalView(page, { removals: [removalSpot(1, [0.4, 0.4])] });
+  const note = card(page, "Tools").locator(".ym-row-note");
+  const spot = (await note.boundingBox())!;
+  await card(page, "Tools").getByRole("radio", { name: "Click object", exact: true }).click();
+  await expect(note).toContainText("Click the photo to add to the object.");
+  expect((await note.boundingBox())!.y).toBe(spot.y);
+});
+
 test("a key and its gesture are never broken over two lines in the Tools card's hints", async ({ page }) => {
   // With nothing marked the card says how to start; the tools' own hints show once there is a removal.
   await removalView(page, { removals: [removalSpot(1, [0.4, 0.4])] });
@@ -408,12 +417,6 @@ test.describe("without a mouse", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tab", { name: "Removal", exact: true })).toHaveAttribute("aria-selected", "true");
     expect(await removalNode(page)).toBeDefined();
-    // There is no keyboard way to mark the photo (a proposal for the owner, docs/37 §15 OR-20): the marks come from the mock here.
-    await page.evaluate(async (rows) => {
-      const store = window.__yellowmoon!.store as unknown as { update(patch: unknown, undoable: boolean, photo: number): Promise<void> };
-      await store.update({ nodes: { "2": { removals: { add: rows } } } }, true, 4);
-    }, [removalSpot(1, [0.3, 0.3], 0.01), removalSpot(2, [0.6, 0.6], 0.01)]);
-    await expect(rowSelect(page, 2)).toBeVisible();
     /** Tabs on from where the focus is until it is on `target` (the whole page is one Tab order). */
     const tabTo = async (target: Locator): Promise<void> => {
       for (let i = 0; i < 80; i++) {
@@ -422,6 +425,20 @@ test.describe("without a mouse", () => {
       }
       await expect(target).toBeFocused();
     };
+    // Two spots from the keyboard: the button puts one in the middle and gives its centre handle the focus, and the arrows move it.
+    const add = card(page, "Tools").getByRole("button", { name: "Add a spot in the middle" });
+    const centre = page.locator('[data-removal-handle="spot-centre"]');
+    const across = async (i: number): Promise<number> => (await removals(page))[i]!.select.center[0] as number;
+    for (const [i, key] of [[0, "Shift+ArrowLeft"], [1, "Shift+ArrowRight"]] as const) {
+      await tabTo(add);
+      await page.keyboard.press("Enter");
+      await expect(rowSelect(page, i + 1)).toHaveAttribute("aria-pressed", "true");
+      await expect(centre).toBeFocused();
+      const from = await across(i);
+      await page.keyboard.press(key);
+      if (i === 0) await expect.poll(() => across(i)).toBeLessThan(from);
+      else await expect.poll(() => across(i)).toBeGreaterThan(from);
+    }
     await tabTo(rowSelect(page, 1));
     await page.keyboard.press("Enter");
     await expect(rowSelect(page, 1)).toHaveAttribute("aria-pressed", "true");
@@ -451,10 +468,10 @@ test.describe("without a mouse", () => {
     // A second Esc ends the tool; the handle of the selected spot is a Tab stop and the arrows move it.
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-removal-tool]")).toHaveCount(0);
-    const centre = page.locator('[data-removal-handle="spot-centre"]');
-    await centre.focus();
+    await tabTo(centre);
+    const was = await across(0);
     await page.keyboard.press("ArrowRight");
-    await expect.poll(async () => (await removals(page))[0]!.select.center[0]).toBeGreaterThan(0.3);
+    await expect.poll(() => across(0)).toBeGreaterThan(was);
     expect(real(problems)).toEqual([]);
   });
 });
