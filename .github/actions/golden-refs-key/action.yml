@@ -1,0 +1,16 @@
+# The one definition of the cache key of the golden reference pictures (testdata/golden/refs): the `golden` and `golden-gpu`
+# jobs of ci.yml and intel.yml use it. The caller runs actions/checkout first.
+name: Golden references cache key
+description: Output the cache key of testdata/golden/refs
+outputs:
+  key:
+    description: golden-refs-<hash of tools/golden/expected.json>
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        HASH: ${{ hashFiles('tools/golden/expected.json') }}
+      run: echo "key=golden-refs-$HASH" >> "$GITHUB_OUTPUT"

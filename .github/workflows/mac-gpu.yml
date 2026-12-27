@@ -145,7 +145,7 @@ jobs:
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
         env:
           YM_REQUIRE_GPU: "1"
-        run: cargo test -p ym-gpu --release --features fault-injection,ml --lib --test gpu_device --test gpu_chain 2>&1 | tee ym-gpu-features-${{ matrix.runner }}.log
+        run: cargo test --no-fail-fast -p ym-gpu --release --features fault-injection,ml --lib --test gpu_device --test gpu_chain 2>&1 | tee ym-gpu-features-${{ matrix.runner }}.log
       - name: The app and ym give the same exports on Metal (ym-cli parity_gpu)
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.filter != '') }}
         env:
@@ -162,7 +162,7 @@ jobs:
         env:
           YM_REQUIRE_GPU: "1"
         run: |
-          cargo test -p ym-gpu --release --test gpu_front --test gpu_reduced --test gpu_chain --test gpu_tail --test gpu_spike -- \
+          cargo test --no-fail-fast -p ym-gpu --release --test gpu_front --test gpu_reduced --test gpu_chain --test gpu_tail --test gpu_spike -- \
             --ignored --test-threads=1 --nocapture 70_mp 50_mp fifty_megapixels gpu_spike_50mp 2>&1 | tee ym-gpu-large-${{ matrix.runner }}.log
           cargo test -p ym-core --release --features fault-injection --test gpu_export -- \
             --ignored --test-threads=1 --nocapture fifty_megapixels 2>&1 | tee ym-core-large-${{ matrix.runner }}.log
@@ -330,4 +330,4 @@ jobs:
       - name: Clippy for the macOS-only code (native Metal viewport)
         run: cargo clippy -p yellowmoon-app --all-targets -- -D warnings
       - name: App tests on macOS
-        run: cargo test -p yellowmoon-app
+        run: cargo test --no-fail-fast -p yellowmoon-app
