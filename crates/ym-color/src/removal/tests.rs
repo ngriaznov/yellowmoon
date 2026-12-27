@@ -630,7 +630,7 @@ fn a_constant_rim_mismatch_is_removed_exactly() {
             assert!((d[k] - c[k]).abs() < 1e-12, "{d:?}");
         }
     }
-    red.sigma = [0.0; 3];
+    red.grain = [[0.0; 3]; 3];
     let out = render_pieces_with(&piece, &v, red);
     for y in 0..96 {
         for x in 0..96 {
@@ -779,7 +779,7 @@ fn code_domain_correction_against_a_linear_light_gain_on_a_ramp() {
         let piece = fill_piece(FRAME, [48.0, 48.0], 10.0, 3.0, content, 6.0).unwrap();
         let c = ctx(&v, 3.0);
         let mut red = reduce(&piece, &c);
-        red.sigma = [0.0; 3];
+        red.grain = [[0.0; 3]; 3];
         let mut worst = 0.0f64;
         let mut worst_stops = 0.0f64;
         for y in 0..96 {
@@ -863,25 +863,36 @@ fn grain_channels_are_not_correlated_and_tiles_agree() {
             for tx in (0..300).step_by(tile as usize) {
                 for y in ty..(ty + tile).min(300) {
                     for x in tx..(tx + tile).min(300) {
-                        let a = grain::noise_rgb(5, x, y, [0.01, 0.02, 0.03]);
-                        let b = grain::noise_rgb(5, x, y, [0.01, 0.02, 0.03]);
+                        let a = grain::noise_rgb(
+                            5,
+                            x,
+                            y,
+                            &[[0.01, 0.0, 0.0], [0.0, 0.02, 0.0], [0.0, 0.0, 0.03]],
+                        );
+                        let b = grain::noise_rgb(
+                            5,
+                            x,
+                            y,
+                            &[[0.01, 0.0, 0.0], [0.0, 0.02, 0.0], [0.0, 0.0, 0.03]],
+                        );
                         assert_eq!(bits(a), bits(b));
                     }
                 }
             }
         }
     }
-    // A negative place wraps; a negative or missing sigma gives none.
+    // A negative place wraps; no matrix, or one that is not a number, gives none.
     assert_eq!(
         grain::unit_noise(1, -1, -1, 0),
         grain::unit_noise(1, i64::from(u32::MAX), i64::from(u32::MAX), 0)
     );
-    assert_eq!(grain::noise_rgb(1, 3, 4, [-0.1, 0.0, f64::NAN]), [0.0; 3]);
+    assert_eq!(grain::noise_rgb(1, 3, 4, &[[0.0; 3]; 3]), [0.0; 3]);
+    assert_eq!(grain::noise_rgb(1, 3, 4, &[[f64::NAN; 3]; 3]), [0.0; 3]);
 }
 
 #[test]
 fn grain_is_only_added_a_quieter_target_gets_none() {
-    // Rim flat, source textured: nothing is added. Rim textured, source flat: sigma follows the formula.
+    // Rim flat, source textured: nothing is added. Rim textured, source flat: the rim's own noise.
     let flat_rim = Picture::from_fn(FRAME, |x, y| {
         if x >= 64 {
             [0.4 + 0.05 * grain::unit_noise(2, x, y, 0), 0.4, 0.4]
@@ -891,8 +902,8 @@ fn grain_is_only_added_a_quieter_target_gets_none() {
     });
     let piece = heal_piece([40.0, 48.0], 8.0, 3.0, [40, 0]);
     let red = reduce(&piece, &ctx(&flat_rim, 3.0));
-    assert_eq!(red.sigma, [0.0; 3]);
-    assert!(red.base_std[0] > 0.01 && red.rim_std[0] == 0.0);
+    assert!(red.sigma().iter().all(|e| *e < 1e-9), "{:?}", red.sigma());
+    assert!(red.base_noise[0][0] > 1e-4 && red.rim_noise[0][0] == 0.0);
 
     let noisy_rim = Picture::from_fn(FRAME, |x, y| {
         if x < 64 {
@@ -902,21 +913,34 @@ fn grain_is_only_added_a_quieter_target_gets_none() {
         }
     });
     let red = reduce(&piece, &ctx(&noisy_rim, 3.0));
-    assert!(red.sigma[0] > 0.0 && red.sigma[0] <= GRAIN_CAP_FACTOR * red.rim_std[0] + 1e-15);
+    let sigma = red.sigma();
     assert!(
-        (red.sigma[0] - red.rim_std[0]).abs() < 1e-9,
+        (sigma[0] - red.rim_noise[0][0].sqrt()).abs() < 1e-9,
         "a flat source adds the rim's own noise"
     );
-    assert_eq!(red.sigma[1], 0.0);
-    // The rim's noise is about 0.05 less the 5 by 5 box's share.
-    assert!(
-        red.rim_std[0] > 0.04 && red.rim_std[0] < 0.055,
-        "{}",
-        red.rim_std[0]
-    );
+    assert!(sigma[1] < 1e-9);
+    assert!(sigma[0] > 0.035 && sigma[0] < 0.065, "{}", sigma[0]);
 }
 
-// --- robustness and determinism ---------------------------------------------------------------------
+/// A blown patch beside a mark in noise (a lamp, a piece of sky): it holds no measurement and must not count as calm. A rule
+/// that took the calmest quarter of the surroundings, the patch with them, gave this removal no grain.
+#[test]
+fn a_clipped_patch_beside_the_mark_does_not_take_the_grain_away() {
+    let v = Picture::from_fn(FRAME, |x, y| {
+        if x >= 54 {
+            [1.0; 3]
+        } else {
+            std::array::from_fn(|c| 0.2 + 0.01 * grain::unit_noise(2, x, y, c))
+        }
+    });
+    let content = content_constant(FRAME, [0.2; 3]).unwrap();
+    let piece = fill_piece(FRAME, [42.0, 48.0], 8.0, 8.0, content, 3.0).unwrap();
+    let red = reduce(&piece, &ctx(&v, 3.0));
+    for (c, sigma) in red.sigma().into_iter().enumerate() {
+        eprintln!("channel {c}: grain {:.3} of the noise", sigma / 0.01);
+        assert!((sigma / 0.01 - 1.0).abs() < 0.15, "{sigma}");
+    }
+}
 
 #[test]
 fn no_nan_on_black_huge_negative_and_subnormal_codes() {
@@ -944,7 +968,7 @@ fn no_nan_on_black_huge_negative_and_subnormal_codes() {
                 "{val}"
             );
             assert!(
-                red.sigma.iter().all(|e| e.is_finite() && *e >= 0.0),
+                red.sigma().iter().all(|e| e.is_finite() && *e >= 0.0),
                 "{val}"
             );
         }
