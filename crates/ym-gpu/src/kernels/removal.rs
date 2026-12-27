@@ -57,6 +57,7 @@ const OP_FILL: u32 = 6;
 const OP_CARRY: u32 = 7;
 const OP_NOISE: u32 = 8;
 const OP_PLACE: u32 = 9;
+const OP_RIM_CAP: u32 = 10;
 
 const BASE_HEAL: i32 = 0;
 const BASE_FILL: i32 = 1;
@@ -176,6 +177,7 @@ struct PieceLay {
     groups: [u32; 2],
     // rm_out
     delta_at: u32,
+    raw_at: u32,
     grid_at: u32,
     sigma_at: u32,
     keep_at: u32,
@@ -344,6 +346,8 @@ impl ClusterData {
             let g = [groups(a.rim_band.len()), groups(mask.w * mask.h)];
             let delta_at = scratch;
             scratch += 3 * k.max(1);
+            let raw_at = scratch;
+            scratch += 4 * k.max(1);
             let grid_at = scratch;
             scratch += 3 * nx * ny;
             let sigma_at = scratch;
@@ -375,6 +379,7 @@ impl ClusterData {
                 content,
                 groups: g,
                 delta_at: delta_at as u32,
+                raw_at: raw_at as u32,
                 grid_at: grid_at as u32,
                 sigma_at: sigma_at as u32,
                 keep_at: keep_at as u32,
@@ -693,7 +698,12 @@ pub fn encode_cluster(
         }
         let mut u = RemovalU::new(OP_FILL);
         ru_window(&mut u, aw);
-        u.i[1] = [p.delta_at as i32, p.grid_at as i32, p.sigma_at as i32, 0];
+        u.i[1] = [
+            p.delta_at as i32,
+            p.grid_at as i32,
+            p.sigma_at as i32,
+            p.raw_at as i32,
+        ];
         u.i[2] = [
             p.mask.x as i32,
             p.mask.y as i32,
@@ -743,6 +753,16 @@ pub fn encode_cluster(
             passes.dispatch(
                 KernelId::Removal,
                 "removal rim",
+                &binds.entries(&ub),
+                (n, 1, 1),
+            )?;
+            // The cap and the samples without a band.
+            let mut c = r;
+            c.op[0] = OP_RIM_CAP;
+            let ub = passes.uniform("removal rim cap", &c)?;
+            passes.dispatch(
+                KernelId::Removal,
+                "removal rim cap",
                 &binds.entries(&ub),
                 (n, 1, 1),
             )?;

@@ -644,6 +644,53 @@ fn a_constant_rim_mismatch_is_removed_exactly() {
     }
 }
 
+/// A content made from a picture darker or lighter than the node's (a Fill at another exposure) is corrected in full: the cap
+/// is taken about the offset the samples have in common. A Heal's is about 0, so it stays.
+#[test]
+fn a_contents_common_offset_is_not_capped() {
+    for sign in [1.0, -1.0] {
+        let v = Picture::from_fn(FRAME, |_, _| [0.5; 3]);
+        let content = content_ramp(FRAME, [0.5 - 0.3 * sign; 3], [[0.0; 2]; 3]).unwrap();
+        let piece = fill_piece(FRAME, [20.0, 48.0], 8.0, 3.0, content, 6.0).unwrap();
+        let red = reduce(&piece, &ctx(&v, 3.0));
+        for d in &red.delta_k {
+            assert!(d.iter().all(|e| (e - 0.3 * sign).abs() < 1e-6), "{d:?}");
+        }
+    }
+}
+
+/// An outlier of a content is still limited to [`C_MAX_CODES`] from the common offset, and a content whose samples are all
+/// within it keeps the bits of the plain cap: the mean of the band itself.
+#[test]
+fn a_contents_outliers_are_still_capped() {
+    // Right of x = 26 the content is far darker than the picture: some samples of the rim meet it.
+    let v = Picture::from_fn(FRAME, |_, _| [0.5; 3]);
+    let piece_of = |step: f64| {
+        let content =
+            content_from_fn(FRAME, |x, _| [if x > 26.0 { 0.5 - step } else { 0.48 }; 3]).unwrap();
+        fill_piece(FRAME, [20.0, 48.0], 8.0, 3.0, content, 6.0).unwrap()
+    };
+    let far = reduce(&piece_of(0.45), &ctx(&v, 3.0));
+    let most = far.delta_k.iter().map(|d| d[0]).fold(0.0, f64::max);
+    let least = far.delta_k.iter().map(|d| d[0]).fold(1.0, f64::min);
+    assert!((least - f64::from(0.5_f32 - 0.48)).abs() < 1e-6, "{least}");
+    assert!((C_MAX_CODES..0.45).contains(&most), "{most}");
+    let piece = piece_of(0.08);
+    let near = reduce(&piece, &ctx(&v, 3.0));
+    for (d, s) in near.delta_k.iter().zip(&piece.rim) {
+        let mut sum = 0.0;
+        for p in &s.band {
+            sum += 0.5
+                - f64::from(if f64::from(p[0]) > 26.0 {
+                    (0.5 - 0.08) as f32
+                } else {
+                    0.48_f32
+                });
+        }
+        assert!((d[0] - sum / s.band.len() as f64).abs() < 1e-6);
+    }
+}
+
 #[test]
 fn rim_mismatch_is_capped_at_two_stops() {
     for sign in [1.0, -1.0] {

@@ -14,6 +14,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 ### Fixed
 
 - **Object Removal: no more dark discs.** Two removals close to one another, two pieces of one brush removal, removals in two Object Removal nodes, and a removal at the photo's edge or in a corner could leave a dark (with a negative exposure, a light) disc where the photo was filled. They now come out like a removal on its own.
+- **Object Removal: Fill keeps up with large exposure changes.** A Fill in a photo brightened or darkened by more than about two stops could stay at the old brightness. It now follows the picture.
 
 ## [0.4.0] - 2026-12-26
 

@@ -21,7 +21,7 @@
 mod common;
 
 use ym_color::removal::double::{
-    content_ramp, fill_piece, heal_constant_piece, offset_ramp, textured_scene,
+    content_from_fn, content_ramp, fill_piece, heal_constant_piece, offset_ramp, textured_scene,
 };
 use ym_color::removal::geo::{Geometry, PieceRun, Unit, analysis_picture, render_cluster};
 use ym_color::removal::{
@@ -299,6 +299,21 @@ fn neighbour_heal() -> PieceAnalysis {
     gaps(ramp_heal([70.0, 55.0], 10.0, 4.0), |x, _| x > 76)
 }
 
+/// A Fill whose content is off by `codes` everywhere and by twice that much right of x = 88: the common offset is past the cap
+/// (three stops are 0.19 codes) and the far side is an outlier about it (`docs/37` section 4.2).
+fn lifted_fill(codes: f64, centre: [f64; 2], radius: f64) -> PieceAnalysis {
+    let content = content_from_fn(Window::new(-40, -40, 240, 200), |x, y| {
+        let lift = if x > 88.0 { 2.0 * codes } else { codes };
+        [
+            0.30 + 0.0004 * x - lift,
+            0.38 + 0.0003 * y - lift,
+            0.42 - lift,
+        ]
+    })
+    .expect("a content grid");
+    fill_piece(frame(), centre, radius, 5.0, content, 3.0).expect("a Fill piece")
+}
+
 /// No sample has a band: no correction at all.
 fn walled_fill() -> PieceAnalysis {
     gaps(fill([70.0, 55.0], 9.0, 4.0), |_, _| true)
@@ -420,6 +435,18 @@ fn reduction_pieces() -> Vec<(&'static str, PieceAnalysis)> {
             neighbour_heal(),
         ),
         ("fill with no band at all", walled_fill()),
+        (
+            "fill 3 stops too dark",
+            lifted_fill(0.1944, [84.0, 60.0], 14.0),
+        ),
+        (
+            "fill 3 stops too light",
+            lifted_fill(-0.1944, [84.0, 60.0], 14.0),
+        ),
+        (
+            "fill 3 stops too dark, across the edge",
+            gaps(lifted_fill(0.1944, [2.0, 60.0], 11.0), |_, _| false),
+        ),
     ]
 }
 

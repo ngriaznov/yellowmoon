@@ -49,7 +49,7 @@ struct RU {
 
 // The integer slots (RM.i[n]); a slot is used by the ops that name it.
 //   i[0]  the analysis window: x, y, w, h                                              (every op but NOISE)
-//   i[1]  RIM, MEMBRANE, STATS, FILL: the scratch, as indices of rm_out: delta_k, grid, sigma, partials
+//   i[1]  RIM, MEMBRANE, STATS, FILL: the scratch, as indices of rm_out: delta_k, grid, sigma, the samples' means before the cap
 //   i[2]  the piece's box (mask window): x, y, w, h.  RESAMPLE: read width, read height, the read area's first column and row in rm_src.
 //         CARRY: the output area's width and height.
 //   i[3]  the piece: packed cells (index of rm_ints), distances (index of rm_flts), the base kind (BASE_*), the stat list.
@@ -400,21 +400,61 @@ fn rim_mean(k: u32) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     let mean = sum / f32(n);
-    let cm = RM.f[0].y;
     return vec4<f32>(
-        select(0.0, clamp(mean.x, -cm, cm), rm_finite(mean.x)),
-        select(0.0, clamp(mean.y, -cm, cm), rm_finite(mean.y)),
-        select(0.0, clamp(mean.z, -cm, cm), rm_finite(mean.z)),
+        select(0.0, mean.x, rm_finite(mean.x)),
+        select(0.0, mean.y, rm_finite(mean.y)),
+        select(0.0, mean.z, rm_finite(mean.z)),
         1.0,
     );
 }
 
+// The samples' means before the cap, for `op_rim_cap`.
 fn op_rim(k: u32) {
+    if (k >= u32(RM.i[5].y)) {
+        return;
+    }
+    let out = rim_mean(k);
+    let at = u32(RM.i[1].w) + 4u * k;
+    rm_out[at] = out.x;
+    rm_out[at + 1u] = out.y;
+    rm_out[at + 2u] = out.z;
+    rm_out[at + 3u] = out.w;
+}
+
+fn rim_raw(k: u32) -> vec4<f32> {
+    let at = u32(RM.i[1].w) + 4u * k;
+    return vec4<f32>(rm_out[at], rm_out[at + 1u], rm_out[at + 2u], rm_out[at + 3u]);
+}
+
+fn rim_capped(k: u32, lo: vec3<f32>, hi: vec3<f32>) -> vec4<f32> {
+    let d = rim_raw(k);
+    return vec4<f32>(min(max(d.xyz, lo), hi), d.w);
+}
+
+// `delta_k`: the cap (`cap_mismatch`: a content's about the samples' mid offset), then the samples without a band.
+fn op_rim_cap(k: u32) {
     let count = u32(RM.i[5].y);
     if (k >= count) {
         return;
     }
-    var out = rim_mean(k);
+    var mid = vec3<f32>(0.0);
+    if (u32(RM.i[3].z) != BASE_HEAL) {
+        var n = 0u;
+        for (var j = 0u; j < count; j = j + 1u) {
+            let d = rim_raw(j);
+            if (d.w != 0.0) {
+                mid = mid + d.xyz;
+                n = n + 1u;
+            }
+        }
+        if (n != 0u) {
+            mid = mid / f32(n);
+        }
+    }
+    let cm = RM.f[0].y;
+    let lo = min(mid - vec3<f32>(cm), vec3<f32>(-cm));
+    let hi = max(mid + vec3<f32>(cm), vec3<f32>(cm));
+    var out = rim_capped(k, lo, hi);
     // A sample with no usable band takes its mismatch from the nearest usable ones on either side, linear in the steps
     // between them (`fill_along_rim`); 0 when there is none.
     if (out.w == 0.0) {
@@ -423,11 +463,11 @@ fn op_rim(k: u32) {
         var da = 0u;
         var db = 0u;
         for (var d = 1u; d < count && a.w == 0.0; d = d + 1u) {
-            a = rim_mean((k + count - d) % count);
+            a = rim_capped((k + count - d) % count, lo, hi);
             da = d;
         }
         for (var d = 1u; d < count && b.w == 0.0; d = d + 1u) {
-            b = rim_mean((k + d) % count);
+            b = rim_capped((k + d) % count, lo, hi);
             db = d;
         }
         if (a.w != 0.0 && b.w != 0.0) {
@@ -901,6 +941,7 @@ fn removal_main(gid: vec3<u32>, local: u32, group: vec3<u32>) {
         case 7u: { op_carry(gid); }
         case 8u: { op_noise(gid); }
         case 9u: { op_place(gid); }
+        case 10u: { op_rim_cap(linear_id(gid, group, local)); }
         default: {}
     }
 }
