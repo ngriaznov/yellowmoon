@@ -216,7 +216,7 @@ def dust_items(x: np.ndarray, pid: str, region: str, box: tuple[int, int, int, i
         op = float(rng.uniform(0.7, 1.0))
         disc = dust_disc(d_um / pitch, STACK_UM / fnum / pitch, op)
         n = disc.shape[0]
-        if y1 - y0 < 4 * n or x1 - x0 < 4 * n:
+        if y1 - y0 <= 4 * n or x1 - x0 <= 4 * n:
             continue
         cy, cx = int(rng.integers(y0 + 2 * n, y1 - 2 * n)), int(rng.integers(x0 + 2 * n, x1 - 2 * n))
         if any(math.hypot(cy - o["cy"], cx - o["cx"]) < 3 * n for o in out):
