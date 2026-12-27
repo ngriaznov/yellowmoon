@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/glass/tool
 import type { DevelopSettings, NodeId } from "../../api/types";
 import { Button, panelKindOf } from "../../components";
 import { cardStates, chipText, GRAPH_OP_TEXT, headLine, NOTE_MAX } from "../../state/graphOps";
+import { HEAD_LINE_UNDER, liveRemovals } from "../../state/removalUi";
 import { GRADING_TEXT } from "../../state/gradeState";
 import { isCardItem, isGlyphItem, nodeOf } from "../../state/settingsGraph";
 import { KindGlyph } from "./GlyphCard";
@@ -116,7 +117,7 @@ export function NodeHead({ settings, node, renaming, onStartRename, onRename, on
       <span className="ym-nodehead__chip" data-lock={!corrector || undefined} data-glyph={glyph || undefined}>
         {glyph ? <KindGlyph kind={item.kind} /> : corrector ? chip : <LockIcon aria-hidden="true" />}
       </span>
-      <div className="ym-nodehead__text">
+      <div className="ym-nodehead__text" data-line={item.kind === "removal" && liveRemovals(item).length >= HEAD_LINE_UNDER ? "under" : undefined}>
         {renaming && corrector ? (
           <Input
             ref={field}

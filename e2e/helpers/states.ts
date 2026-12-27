@@ -489,6 +489,17 @@ export type RemovalWord = { phase?: "finding" | "ready" | "failed"; reason?: str
  * The node view of the mockup's photo with an Object Removal node (2) after Main, selected, on its Removal tab (`docs/37` §2, `design/object-removal/`). `removals` are
  * the node's; `words` is what the core's `removal_state` says of them by id (a removal it does not name is shown as ready); `progress` is the running pass.
  */
+/** The core's word for the removals of node 2 (DSC04204 is photo 4 on the mock): each is ready and healed unless `words` says otherwise. */
+export async function sayRemovals(page: Page, ids: unknown[], words: Record<number, RemovalWord> = {}, progress: { done: number; total: number } | null = null): Promise<void> {
+  await page.evaluate(
+    ([list, said, running]) => {
+      const rows = list.map((id) => ({ id, phase: "ready", reason: null, message: null, retry: false, resolved: "heal", skin: null, pieces: null, source: null, hole: [], ...(said[id as number] ?? {}) }));
+      window.__yellowmoon!.mockApi.emitEvent("removal_state", { photo_id: 4, progress: running, nodes: [{ node: 2, removals: rows }] } as never);
+    },
+    [ids, words, progress] as const,
+  );
+}
+
 export async function removalView(
   page: Page,
   opts: {
@@ -518,14 +529,7 @@ export async function removalView(
   await page.getByRole("button", { name: /^Node 2, Object Removal/ }).click();
   await expect(page.getByRole("tab", { name: "Removal", exact: true })).toHaveAttribute("aria-selected", "true");
   if (words || progress) {
-    // The core's word for the photo; DSC04204 is photo 4 on the mock.
-    await page.evaluate(
-      ([ids, said, running]) => {
-        const rows = ids.map((id) => ({ id, phase: "ready", reason: null, message: null, retry: false, resolved: "heal", skin: null, pieces: null, source: null, hole: [], ...(said[id] ?? {}) }));
-        window.__yellowmoon!.mockApi.emitEvent("removal_state", { photo_id: 4, progress: running, nodes: [{ node: 2, removals: rows }] } as never);
-      },
-      [removals.map((r) => r.id), words ?? {}, progress ?? null] as const,
-    );
+    await sayRemovals(page, removals.map((r) => r.id), words, progress);
   }
   const card = page.getByRole("complementary", { name: "Tools" }).getByRole("region", { name: "Tools" });
   if (tool) await card.getByRole("radio", { name: tool, exact: true }).click();

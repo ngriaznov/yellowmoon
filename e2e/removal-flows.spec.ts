@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { configureMock, openApp, openPhotos, watchErrors } from "./helpers/app";
-import { REMOVAL_LIST, removalSpot, removalView } from "./helpers/states";
+import { REMOVAL_LIST, removalSpot, removalView, sayRemovals } from "./helpers/states";
 
 // The flows of the Object Removal node that a person goes through (`docs/37` §9, the Interface row; OR-20), in a browser on the mock API: Add node, the list (select,
 // eye, delete, undo), Method, Source, Grow and Edge, Reset, Copy and Paste, delete and reorder of the node, the 64-node limit, Show spots against the other views, and
@@ -265,11 +265,87 @@ test.describe("the node", () => {
   });
 });
 
-test("the head's progress is whole beside the node's long name, not cut with an ellipsis", async ({ page }) => {
-  await removalView(page, { removals: REMOVAL_LIST, progress: { done: 1, total: 2 }, words: { 3: { phase: "finding" }, 4: { phase: "finding" } } });
-  const line = head(page).locator(".ym-nodehead__line");
-  await expect(line).toHaveText("Finding… (3 of 4)");
-  expect(await line.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+test.describe("the head", () => {
+  const name = (page: Page): Locator => head(page).getByRole("heading", { name: "Object Removal" });
+  const line = (page: Page): Locator => head(page).locator(".ym-nodehead__line");
+  const spots = (n: number) => Array.from({ length: n }, (_, i) => removalSpot(i + 1, [0.04 + i * 0.07, 0.2]));
+
+  for (const n of [4, 9, 12]) {
+    test(`with ${n} removals the name stays where it is before, while and after they are found, and the line is ${n < 10 ? "beside" : "under"} it, whole`, async ({ page }) => {
+      await removalView(page, { removals: spots(n) });
+      const ids = spots(n).map((_, i) => i + 1);
+      const finding = Object.fromEntries(ids.map((id) => [id, { phase: "finding" as const }]));
+      const boxes: unknown[] = [];
+      /** The line says `text` in its place, not cut; the name's box is noted. */
+      const look = async (text: string): Promise<void> => {
+        await expect(line(page)).toHaveText(text);
+        expect(await line(page).evaluate((e) => e.scrollWidth - e.clientWidth), text).toBeLessThanOrEqual(0);
+        const [a, b] = [(await name(page).boundingBox())!, (await line(page).boundingBox())!];
+        if (n < 10) expect(b.x, text).toBeGreaterThanOrEqual(a.x + a.width);
+        else expect(b.y, text).toBeGreaterThanOrEqual(a.y + a.height);
+        boxes.push(a);
+      };
+      await look(`${n} removals`);
+      // The widest progress: every one but the last has its answer, then all of them are asked again.
+      await sayRemovals(page, ids, finding, { done: n, total: n });
+      await look(`Finding… (${n} of ${n})`);
+      await sayRemovals(page, ids, finding, { done: 1, total: n });
+      await look(`Finding… (1 of ${n})`);
+      await sayRemovals(page, ids, { 1: { phase: "failed", reason: "too_big" } });
+      await look("Can't be made");
+      await sayRemovals(page, ids);
+      await look(`${n} removals`);
+      for (const box of boxes) expect(box).toEqual(boxes[0]);
+    });
+  }
+});
+
+test("a key and its gesture are never broken over two lines in the Tools card's hints", async ({ page }) => {
+  // With nothing marked the card says how to start; the tools' own hints show once there is a removal.
+  await removalView(page, { removals: [removalSpot(1, [0.4, 0.4])] });
+  const hint = card(page, "Tools").locator(".ym-row-note");
+  for (const [tool, gestures] of [["Brush", ["⌥-drag", "⇧-drag"]], ["Click object", ["⌥-click", "⇧-click"]]] as const) {
+    await card(page, "Tools").getByRole("radio", { name: tool, exact: true }).click();
+    await expect(hint).toContainText(gestures[0]);
+    for (const gesture of gestures) {
+      // The lines the characters of the gesture are drawn on, wherever the text nodes divide it.
+      const lines = await hint.evaluate((p, word) => {
+        const start = p.textContent!.indexOf(word);
+        const tops = new Set<number>();
+        const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        let at = 0;
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+          for (let i = 0; i < node.textContent!.length; i++, at++) {
+            if (at < start || at >= start + word.length) continue;
+            const range = document.createRange();
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            tops.add(Math.round(range.getBoundingClientRect().top));
+          }
+        }
+        return tops.size;
+      }, gesture);
+      expect(lines, gesture).toBe(1);
+    }
+  }
+});
+
+test("the list is in Detail's peach: the selected row's ring and the glyphs; the eye is plain when on, and a failed row says so in red", async ({ page }) => {
+  await removalView(page, { removals: REMOVAL_LIST, words: { 4: { phase: "failed", reason: "too_big" } } });
+  const peach = await page.evaluate(() => {
+    const e = document.body.appendChild(document.createElement("i"));
+    e.style.color = "var(--tab-detail)";
+    const color = getComputedStyle(e).color;
+    e.remove();
+    return color;
+  });
+  await expect(rowSelect(page, 4).locator(".ym-mask-row__icon")).toHaveCSS("color", peach);
+  await expect(rowSelect(page, 1).locator(".ym-mask-row__icon")).toHaveCSS("color", peach);
+  await expect(row(page, 4)).toHaveCSS("box-shadow", `${peach} 0px 0px 0px 2px`);
+  await expect(row(page, 1).locator('[data-tool="eye"]')).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  // The row that can't be made says so in red, not in the sub-line's usual colour.
+  const sub = (id: number) => row(page, id).locator(".ym-mask-row__sub").evaluate((e) => getComputedStyle(e).color);
+  expect(await sub(4)).not.toBe(await sub(1));
 });
 
 test.describe("Show spots against the other views", () => {
