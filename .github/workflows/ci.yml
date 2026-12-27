@@ -45,6 +45,10 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
+# THE CACHE BUDGET. GitHub keeps 10 GB of caches for the repository and evicts the least recently used beyond that, also entries this
+# run still needs. So: Rust caches only where they save minutes (here the `rust` job; also intel.yml, mac-gpu.yml's renderer
+# tree and release.yml), saved on main only and restored by branches; no cache for a download that takes seconds.
+
 jobs:
   frontend:
     # The schedule trigger exists for the nightly jobs below; the plain build and test jobs skip it.
@@ -93,6 +97,8 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install   # rustfmt and clippy come from the file's components
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: tools/dev/prepare-sidecar.sh   # tauri-build needs the sidecar to exist (docs/01)
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -210,8 +216,9 @@ jobs:
   # converter's output differs between runs only in about 120 bytes of metadata, never in the image data, so the file's own hash cannot be
   # pinned) and keeps them in an Actions cache that the Linux jobs below restore (enableCrossOsArchive). The key is the hash of the inputs
   # files, of the two scripts that fix the option sets, and the converter version. A miss converts (about 10 minutes), a hit only verifies.
-  # A cache entry that GitHub evicted (seven days unused) is made again by the next run; a job that needs the files fails when the entry is not
-  # there, it never converts itself.
+  # A cache entry that GitHub evicted (seven days unused, or the repository over 10 GB) is made again by the next run of this job; a job
+  # that needs the files fails when the entry is not there, it never converts itself. Then re-run this job (GitHub re-runs the jobs
+  # that need it too); "re-run failed jobs" does not run it.
   dng-converted:
     # (No `if` on the nightly schedule: the `oracle` and `golden` jobs run then too and need these files.)
     runs-on: macos-15
@@ -250,7 +257,6 @@ jobs:
       - uses: ./.github/actions/dng-files
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: Open, render on the CPU, and the mosaic against the linear rendering (the device legs run in gpu-lavapipe-parity)
         run: cargo test -p ym-core --release --test dng_real_files -- --skip device_ --test-threads=2 --nocapture
 
@@ -270,7 +276,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # SAM 2.1 small's weights (about 77 MB, our own release asset, tools/fetch/sam2.sh): the same download as the sam2 job's, without
-      # its fixtures, and cached on its own key (the sam2 job's entry holds the 490 MB of fixtures too).
+      # its fixtures, and cached on its own key.
       - name: SAM 2.1 weights (cached by their pin)
         uses: actions/cache@v4
         with:
@@ -300,7 +306,6 @@ jobs:
           cat /proc/sys/kernel/core_pattern
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: Kernel parity, queue, pool, tiles
         run: cargo test --no-fail-fast -p ym-gpu --release
       - name: Device faults and the ML device recipe (features fault-injection and ml)
@@ -338,7 +343,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/dng-files   # DN-15: the real DNG files for the device legs of dng_real_files
       # SAM 2.1 small's weights (about 77 MB, our own release asset, tools/fetch/sam2.sh): the same download as the sam2 job's, without
-      # its fixtures, and cached on its own key (the sam2 job's entry holds the 490 MB of fixtures too).
+      # its fixtures, and cached on its own key.
       - name: SAM 2.1 weights (cached by their pin)
         uses: actions/cache@v4
         with:
@@ -368,7 +373,6 @@ jobs:
           cat /proc/sys/kernel/core_pattern
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       # N-20: the device suites of the node work that only skipped on `ci.yml` until now (the macOS `rust` job opens no Metal adapter). Measured on
       # lavapipe in release on 2026-11-03 (a four-core machine): mask_raster 54 s, mask_background 20 s, render_before 13 s, render_nodes 11 s,
       # tile_lights 9 s, mask_view 7 s, node_thumbs 4 s, range_pick 3 s, gpu_policy 1 s, gpu_residency 20 to 34 s (five runs); about 3 minutes with the
@@ -413,7 +417,6 @@ jobs:
       - uses: ./.github/actions/dng-files   # DN-15: the real DNG files; sets YM_DNG_OPEN_DIR and YM_DNG_CONVERTED_DIR
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install rawpy numpy pylibjpeg-libjpeg
@@ -459,7 +462,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: darktable (the oracle, always a separate process)
         run: sudo apt-get update && sudo apt-get install -y darktable
       # numpy and scipy go into a venv, not into pip's per-user site: the oracle scripts run as `python3 -I`, which ignores the
@@ -522,7 +524,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r training/requirements.txt
@@ -564,7 +565,6 @@ jobs:
       - uses: ./.github/actions/dng-files   # DN-15: the real DNG files (sets dng-open and dng-converted below)
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r training/requirements.txt -r training/synth/requirements.txt tifffile   # tifffile: tools/eval reads the renders
@@ -634,7 +634,7 @@ jobs:
   # The golden pictures on the graphics device (docs/17-gpu.md section 12, docs/13 "GPU golden"). `golden check --device gpu`
   # renders every selected file with `ym render --require-gpu` on Mesa lavapipe, so a render that fell back to the CPU is a
   # failure (the JSON must say `device: gpu` and carry no fallback note), and holds each picture against the stored CPU one
-  # (the cache the `golden` job above filled; this job needs it) by the CIEDE2000 statistics of the 1/4 downsample and the share
+  # (the cache the `golden` job above filled; made again here if GitHub evicted it) by the CIEDE2000 statistics of the 1/4 downsample and the share
   # of samples more than 8 codes of 16 bits off. The gates are the lavapipe calibration of tools/golden (GpuGate::CALIBRATED).
   # A push checks the ten files of tools/golden/gpu-subset.txt (the four CFA phases, cRAW, lossless L, 12 and 14 bit,
   # camera-processed, the highest ISO); the nightly run takes all 61. One public Sony A1 photo (Play Raw 60282,
@@ -653,10 +653,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: golden-gpu
-          cache-on-failure: true
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r training/requirements.txt -r training/synth/requirements.txt tifffile
@@ -669,11 +665,24 @@ jobs:
           cargo build --release -p golden
       - uses: ./.github/actions/golden-refs-key
         id: refs-key
+      # Restore only: this job must not save a partial set under the golden job's key.
       - name: Reference pictures (the cache of the golden job)
-        uses: actions/cache@v4
+        id: refs
+        uses: actions/cache/restore@v4
         with:
           path: testdata/golden/refs
           key: ${{ steps.refs-key.outputs.key }}
+      # If the entry was evicted after the golden job saved it, make the pictures of the three sets checked below again, on the
+      # CPU of the same runner image. A picture is written only when its hash is expected.json's; any other difference fails.
+      - name: Make the CPU reference pictures again (the cache is gone)
+        if: steps.refs.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          subset=(--subset tools/golden/gpu-subset.txt)
+          if [ "${{ github.event_name }}" = schedule ]; then subset=(); fi
+          target/release/golden check "${subset[@]}" --ym target/release/ym --require-all --write-missing-refs
+          target/release/golden check --set dng-layout --ym target/release/ym --require-all --write-missing-refs
+          target/release/golden check --set raf-layout --ym target/release/ym --require-all --write-missing-refs
       - name: Golden check on the device, the subset on a push and all 61 files nightly
         shell: bash
         run: |
@@ -763,7 +772,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: System libraries and ExifTool
@@ -821,7 +829,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r training/requirements.txt -r training/synth/requirements.txt rawpy
@@ -861,7 +868,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: ym and the synthetic ARW writer
         run: |
           cargo build -p ym-cli
@@ -888,7 +894,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: ym and the synthetic ARW writer (release)
         run: |
           cargo build --release -p ym-cli
@@ -975,7 +980,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: Tauri system libraries (the app crate is built here; no window is opened)
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - name: ym, built by itself (also the app's sidecar)
@@ -1064,7 +1068,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: ONNX Runtime library (the version the tests were run with)
@@ -1076,7 +1079,7 @@ jobs:
       - run: cargo test --no-fail-fast -p ym-ml --features burn,ort
   # SAM 2.1 small (docs/algorithms/06 section 6.5, N-17): our Rust runtime against Meta's oracle fixtures, on Apple silicon, in
   # release (the gates take about 90 s a photo in the dev profile, where the rust job skips them and says so). The weights and the
-  # fixtures are our own release assets (models-sam2.1-small-1), fetched by SHA-256 and cached; YM_REQUIRE_SAM2 makes a missing
+  # fixtures are our own release assets (models-sam2.1-small-1), fetched by SHA-256; YM_REQUIRE_SAM2 makes a missing
   # file a failure. The timing example prints the encoder's and the decoder's times on this runner (print only).
   # N-18, the Object masks, run here too, on the CPU and in release: ym-core's mask_object (its device test skips: the runner opens no
   # Metal adapter; gpu-lavapipe runs it) and, of ym-cli, the Object legs of parity, the render test that renders with the weights, and
@@ -1094,13 +1097,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
-        with:
-          path: |
-            data/models/sam2/sam2.1_hiera_small.f16.safetensors
-            testdata/sam2
-          key: sam2-oracle-${{ hashFiles('data/models/sam2/SHA256SUMS', 'tools/fetch/sam2.sha256') }}
       - name: zstd for the fixtures' archive
         run: command -v zstd >/dev/null || brew install zstd
       - run: tools/fetch/sam2.sh --fixtures
@@ -1115,7 +1111,7 @@ jobs:
   # resize, the map from upstream's tensor, the whole path, and the stage by stage trace of three of them, plus the real weights'
   # bit-identity on 1, 2, 4 and 8 threads. Linux, not macOS: the runtime is CPU code in a fixed order without fused multiply-add,
   # so it gives the same bits on any machine, and the cheaper runner is enough (the 20 photos take a few minutes in release).
-  # The weights and fixtures are fetched by tools/fetch/depth.sh and cached on the hashes they are checked against.
+  # The weights and fixtures are fetched by tools/fetch/depth.sh and checked against their SHA-256 pins.
   depth:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -1128,13 +1124,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
-        with:
-          path: |
-            data/models/depth/depth_anything_v2_vits.f16.safetensors
-            testdata/depth
-          key: depth-oracle-${{ hashFiles('data/models/depth/SHA256SUMS', 'tools/fetch/depth.sha256') }}
       - name: zstd for the fixtures' archive
         run: command -v zstd >/dev/null || sudo apt-get install -y zstd
       - run: tools/fetch/depth.sh --fixtures
@@ -1142,8 +1131,8 @@ jobs:
   # Big-LaMa, the fill model of Object Removal (docs/37 section 3.6, OR-11): our Rust runtime against the oracle fixtures of
   # training/inpaint/oracle.py (PyTorch on the shipped weights, and the authors' f32 model for the report), six public photos at
   # 512 px, the stage-by-stage trace of one, and the same bits on 1, 2 and 8 threads. The weights (103 MB) and the fixtures (92 MB)
-  # are our own release assets (models-big-lama-1), fetched by tools/fetch/inpaint.sh against their SHA-256 pins and cached on those
-  # pins; YM_REQUIRE_INPAINT makes a missing file a failure instead of a SKIPPED line. The runtime is CPU code in a fixed order, so
+  # are our own release assets (models-big-lama-1), fetched by tools/fetch/inpaint.sh against their SHA-256 pins;
+  # YM_REQUIRE_INPAINT makes a missing file a failure instead of a SKIPPED line. The runtime is CPU code in a fixed order, so
   # Linux gives the same bits as a Mac and the cheaper runner is enough. The timing example prints the network's time on this runner.
   inpaint:
     if: github.event_name != 'schedule'
@@ -1161,13 +1150,6 @@ jobs:
         run: vulkaninfo --summary || true
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
-        with:
-          path: |
-            data/models/inpaint/big_lama.f16.safetensors
-            testdata/inpaint
-          key: inpaint-oracle-${{ hashFiles('data/models/inpaint/SHA256SUMS', 'tools/fetch/inpaint.sha256') }}
       - name: zstd for the fixtures' archive
         run: command -v zstd >/dev/null || sudo apt-get install -y zstd
       - run: tools/fetch/inpaint.sh --fixtures
@@ -1213,7 +1195,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: EoMT small weights (cached by their pin)
         uses: actions/cache@v4
         with:
@@ -1263,7 +1244,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - name: Is the MediaPipe release published?
         id: release
         run: |
@@ -1324,11 +1304,6 @@ jobs:
         run: rustup toolchain install
       - name: Nightly compiler for cargo-fuzz
         run: rustup toolchain install nightly --profile minimal
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            crates/${{ matrix.crate }}/fuzz -> target
       - name: cargo-fuzz
         run: cargo install cargo-fuzz --version 0.13.2 --locked
       - name: Corpus of the last night

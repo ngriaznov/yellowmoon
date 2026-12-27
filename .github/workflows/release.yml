@@ -115,6 +115,7 @@ jobs:
         with:
           # The same cache as the universal test build (build.yml).
           shared-key: build-macos-universal
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install frontend dependencies
         if: steps.check_tag.outputs.exists == 'false'

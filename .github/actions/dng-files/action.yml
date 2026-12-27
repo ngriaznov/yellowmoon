@@ -32,6 +32,7 @@ runs:
         tools/fetch/dng-open.sh --list
         echo "YM_DNG_OPEN_DIR=$GITHUB_WORKSPACE/testdata/dng-open" >> "$GITHUB_ENV"
     - name: The converter files (the dng-converted job's cache; a miss is a failure)
+      id: converted
       if: inputs.converted == 'true'
       uses: actions/cache/restore@v4
       with:
@@ -39,6 +40,10 @@ runs:
         key: dng-converted-${{ inputs.converter }}-${{ hashFiles('tools/dng-convert/inputs-layouts.json', 'tools/dng-convert/inputs-four-colour.json', 'tools/dng-convert/ci-files.sh', 'tools/dng-convert/convert.sh') }}
         enableCrossOsArchive: true
         fail-on-cache-miss: true
+    - name: How to get the converter files back
+      if: failure() && steps.converted.outcome == 'failure'
+      shell: bash
+      run: echo "::error title=Converter files not in the cache::Re-run the dng-converted job, not only the failed jobs. It makes the files again, and the jobs that need it run after it."
     - name: Pixel hashes of the converter files
       if: inputs.converted == 'true'
       shell: bash

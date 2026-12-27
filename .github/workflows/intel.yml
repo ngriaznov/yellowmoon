@@ -66,7 +66,7 @@ jobs:
         with:
           shared-key: intel-x86_64
           cache-on-failure: true
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: This machine
         run: |
           uname -m
