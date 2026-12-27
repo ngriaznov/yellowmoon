@@ -1333,7 +1333,7 @@
     },
     {
       "pipeline_version": "0.22.1",
-      "note": "OR-F9: the grain of a filled area is the photo's noise from calm blocks, correlated between channels (owner, 2026-12-27)",
+      "note": "OR-F9: the grain of a filled area is the photo's noise from calm blocks, correlated between channels (owner, 2026-12-27); node-removal-fill also re-pins OR-F7 (the pin was from before it), node-removal-heal moved by OR-F9 alone; max_delta_e_2000 was not measured by this update, the numbers are in docs/37 section 15",
       "changed": 2,
       "added": 0,
       "max_delta_e_2000": 0.0
