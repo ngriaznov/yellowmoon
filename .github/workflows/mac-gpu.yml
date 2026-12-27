@@ -15,9 +15,8 @@
 #             chain's corner tiles, the export tail and the spike), the encode-split bench (print only), the GPU golden subset
 #             (`golden check --device gpu`, the device against the CPU of the same machine) and one public photo through the
 #             same comparison; about 1 hour 30 minutes. A diagnostic dispatch (one with a filter) runs only the diagnostic step of `metal`.
-# The Rust cache: one key for both jobs (both are arm64), saved by `metal` also when a test fails, and only from the branches
-# that are worth a cache (a pull request must not push the macOS caches out of the repository's 10 GB; a failing run used
-# to save nothing, so the next run found no cache either).
+# The Rust cache: one key for `metal` and `renderer` (both are arm64), saved by `metal` also when a test fails, and only on
+# main; branches restore it (the cache budget note in ci.yml). The `app` job has none.
 name: Mac GPU (Metal)
 
 on:
@@ -89,7 +88,7 @@ jobs:
           # 3 GB release tree cost the repository's cache budget twice.
           shared-key: metal-arm64
           cache-on-failure: true
-          save-if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The machine's GPU as macOS reports it
         run: system_profiler SPDisplaysDataType SPHardwareDataType | tee system-${{ matrix.runner }}.txt
       - name: The adapter as ym sees it (ym doctor)
@@ -321,11 +320,6 @@ jobs:
         run: npm ci && npm run build
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: app-macos
-          cache-on-failure: true
-          save-if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/') }}
       - run: tools/dev/prepare-sidecar.sh   # tauri-build needs the sidecar to exist (docs/01)
       - name: Clippy for the macOS-only code (native Metal viewport)
         run: cargo clippy -p yellowmoon-app --all-targets -- -D warnings

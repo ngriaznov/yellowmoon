@@ -60,10 +60,6 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install   # reads the file; no argument
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: depth-eval
-          cache-on-failure: true
 
       # The runtime reads data/models/depth/*.safetensors, checked against SHA256SUMS; the file comes from our own release.
       - name: Depth weights
@@ -178,10 +174,6 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: depth-eval-mac
-          cache-on-failure: true
 
       # depth_bench runs the real network shapes on seeded random weights (the cost does not depend on the values), so no weights
       # are fetched. It prints the best of 3 on all threads and on one, at the default 784 x 518 and at the cap's largest 1036 x 518.

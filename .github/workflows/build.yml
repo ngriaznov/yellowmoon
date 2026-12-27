@@ -55,6 +55,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: build-macos-${{ env.TARGET }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -404,10 +405,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: viewport-macos
 
       - name: Build the frontend
         run: npm ci && npm run build
