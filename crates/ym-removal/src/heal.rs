@@ -63,6 +63,7 @@
 pub mod telea;
 
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use ym_color::mask_raster::Area;
 use ym_color::removal::{OffsetField, Window};
 
@@ -74,6 +75,8 @@ use crate::holes::{HealPath, Hole, dilate, erode, heal_path_of};
 
 /// The search radius `R_h = clamp(8 t, SEARCH_RADIUS_MIN, SEARCH_RADIUS_MAX) L`: the factor of `t`.
 pub const SEARCH_RADIUS_PER_T: f64 = 8.0;
+/// The factor of one step of a widened search.
+pub const RADIUS_STEP: f64 = 1.5;
 /// The least search radius, a fraction of the long edge.
 pub const SEARCH_RADIUS_MIN: f64 = 0.02;
 /// The greatest search radius, a fraction of the long edge.
@@ -197,6 +200,9 @@ pub struct HealOptions {
     pub manual: Option<[i16; 2]>,
     /// A cap of the search radius in pixels (on skin: the face's width, section 3.5 item 4).
     pub max_radius_px: Option<f64>,
+    /// The last rung of the ladder of a search that found nothing (section 3.4): the radius is grown this many times by
+    /// [`RADIUS_STEP`], up to the largest radius. 0 is the piece's own radius.
+    pub widen: u32,
 }
 
 /// Why a heal could not be made.
@@ -217,6 +223,9 @@ pub enum HealError {
     /// No place can be copied from.
     #[error("Nothing to copy from here. Mark a smaller area.")]
     NoSource,
+    /// The search was cancelled.
+    #[error("The search was cancelled.")]
+    Cancelled,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,12 +332,21 @@ impl PieceHeal {
 // ---------------------------------------------------------------------------------------------
 
 /// A hole made ready for heals: the pieces' pixels labelled, with the forbidden and allowed sets.
-#[derive(Debug)]
 pub struct HealContext<'a> {
     hole: &'a Hole,
     forbidden: Option<&'a Mask>,
     allowed: Option<&'a Mask>,
+    holes: Option<&'a Mask>,
+    cancelled: Option<&'a (dyn Fn() -> bool + Sync)>,
     labels: Vec<u32>,
+}
+
+impl std::fmt::Debug for HealContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HealContext")
+            .field("hole", &self.hole)
+            .finish_non_exhaustive()
+    }
 }
 
 const NO_LABEL: u32 = u32::MAX;
@@ -383,8 +401,25 @@ impl<'a> HealContext<'a> {
             hole,
             forbidden,
             allowed,
+            holes: None,
+            cancelled: None,
             labels,
         })
+    }
+
+    /// The other holes **themselves**, without the margin `forbidden` has round them: what the comparison band leaves out when
+    /// the band with the margin finds nothing (section 3.4, the ladder). The margin bounds where a source may lie only.
+    #[must_use]
+    pub fn with_holes(mut self, holes: Option<&'a Mask>) -> Self {
+        self.holes = holes;
+        self
+    }
+
+    /// Asked between the steps of a search.
+    #[must_use]
+    pub fn with_cancel(mut self, cancelled: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        self.cancelled = Some(cancelled);
+        self
     }
 
     fn label_at(&self, x: i64, y: i64) -> u32 {
@@ -402,6 +437,29 @@ impl<'a> HealContext<'a> {
         (SEARCH_RADIUS_PER_T * p.thickness).clamp(SEARCH_RADIUS_MIN, SEARCH_RADIUS_MAX) * l
     }
 
+    /// The search radius of a piece in pixels with the caller's cap, without and with its widening.
+    fn radii_px(&self, k: usize, opts: &HealOptions) -> (f64, f64) {
+        let cap = opts.max_radius_px.unwrap_or(f64::INFINITY);
+        let own = self.radius_px(k).min(cap);
+        let most = (SEARCH_RADIUS_MAX * self.hole.frame.long_edge() as f64).min(cap);
+        let steps = i32::try_from(opts.widen).unwrap_or(i32::MAX);
+        let widened = (own * RADIUS_STEP.powi(steps)).min(most).max(own);
+        (own.max(1.0), widened.max(1.0))
+    }
+
+    /// Whether a search of piece `k` with these options may still be widened.
+    ///
+    /// # Errors
+    /// [`HealError::NoSuchPiece`].
+    pub fn can_widen(&self, k: usize, opts: &HealOptions) -> Result<bool, HealError> {
+        self.hole.pieces.get(k).ok_or(HealError::NoSuchPiece(k))?;
+        let next = HealOptions {
+            widen: opts.widen.saturating_add(1),
+            ..*opts
+        };
+        Ok(self.radii_px(k, &next).1 > self.radii_px(k, opts).1)
+    }
+
     fn rim_reach_px(&self) -> f64 {
         (RIM_BAND_FRACTION * self.hole.frame.long_edge() as f64).max(RIM_BAND_MIN_PX)
     }
@@ -413,9 +471,7 @@ impl<'a> HealContext<'a> {
     /// [`HealError::NoSuchPiece`].
     pub fn required_window(&self, k: usize, opts: &HealOptions) -> Result<Area, HealError> {
         let p = self.hole.pieces.get(k).ok_or(HealError::NoSuchPiece(k))?;
-        let r = opts
-            .max_radius_px
-            .map_or(self.radius_px(k), |c| c.min(self.radius_px(k)));
+        let r = self.radii_px(k, opts).1;
         let halo = (r + self.rim_reach_px() + p.band_px).ceil() as usize + 2 + HP_RADIUS as usize;
         let frame = self.hole.frame;
         Ok(p.bbox.grown(halo, &Area::whole(frame.width, frame.height)))
@@ -513,6 +569,8 @@ struct Level {
     hp: Vec<f32>,
     /// A cell all of whose pixels may be copied from.
     src_ok: Vec<bool>,
+    /// The number of cells left of each cell in its row that may not (`w + 1` a row): what a run of sources is checked with.
+    no_src: Vec<u32>,
     /// A cell all of whose pixels may be compared (the rim band's cells): inside, not filled, not forbidden.
     tok: Vec<bool>,
 }
@@ -557,6 +615,35 @@ fn hp_energy(planes: &[Vec<f32>; 3], w: usize, h: usize) -> Vec<f32> {
     e.into_iter().map(|v| v as f32).collect()
 }
 
+/// [`Level::no_src`].
+fn refused_before(src_ok: &[bool], w: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(src_ok.len() / w.max(1) * (w + 1));
+    for row in src_ok.chunks_exact(w.max(1)) {
+        let mut n = 0u32;
+        out.push(0);
+        for &ok in row {
+            n += u32::from(!ok);
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The cells as runs along their rows, `(y, first x, one past the last)`.
+fn runs_of(cells: &[(i32, i32)]) -> Vec<(i32, i32, i32)> {
+    let mut sorted: Vec<(i32, i32)> = cells.iter().map(|&(x, y)| (y, x)).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out: Vec<(i32, i32, i32)> = Vec::new();
+    for (y, x) in sorted {
+        match out.last_mut() {
+            Some((ry, _, end)) if *ry == y && *end == x => *end += 1,
+            _ => out.push((y, x, x + 1)),
+        }
+    }
+    out
+}
+
 fn coarsen(level: &Level) -> Level {
     let (w, h) = (level.w / 2, level.h / 2);
     let mut planes = [
@@ -588,6 +675,7 @@ fn coarsen(level: &Level) -> Level {
         h,
         planes,
         hp,
+        no_src: refused_before(&src_ok, w),
         src_ok,
         tok,
     }
@@ -625,8 +713,8 @@ struct BandStats {
 
 struct Scorer<'a> {
     level: &'a Level,
-    /// The cells that must be valid sources: the segment's `H_d` and its band.
-    src: Vec<(i32, i32)>,
+    /// The cells that must be valid sources, the segment's `H_d` and its band, as runs ([`runs_of`]).
+    src: Vec<(i32, i32, i32)>,
     band: Vec<(i32, i32)>,
     stats: BandStats,
     /// The size of a level pixel in level-0 pixels.
@@ -689,6 +777,7 @@ impl<'a> Scorer<'a> {
         let var_sum = var.iter().sum();
         let mut src = footprint;
         src.extend(band.iter().copied());
+        let src = runs_of(&src);
         Some(Self {
             level,
             src,
@@ -709,9 +798,14 @@ impl<'a> Scorer<'a> {
     fn eval(&self, dx: i64, dy: i64) -> Option<Scored> {
         let lv = self.level;
         let (w, h) = (lv.w as i64, lv.h as i64);
-        for &(x, y) in &self.src {
-            let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
-            if nx < 0 || ny < 0 || nx >= w || ny >= h || !lv.src_ok[(ny * w + nx) as usize] {
+        // Run by run, not cell by cell: a search that finds nothing looks at millions of offsets.
+        for &(y, x0, x1) in &self.src {
+            let (from, to, ny) = (i64::from(x0) + dx, i64::from(x1) + dx, i64::from(y) + dy);
+            if from < 0 || ny < 0 || to > w || ny >= h {
+                return None;
+            }
+            let row = (ny * (w + 1)) as usize;
+            if lv.no_src[row + to as usize] != lv.no_src[row + from as usize] {
                 return None;
             }
         }
@@ -819,20 +913,14 @@ impl HealContext<'_> {
         let cells = self.footprint_cells(k);
         let seg_of_cell = self.segment_ids(k, &cells);
         let n_seg = seg_of_cell.iter().copied().max().map_or(1, |m| m + 1);
-        let radius = opts
-            .max_radius_px
-            .map_or(self.radius_px(k), |c| c.min(self.radius_px(k)))
-            .max(1.0);
+        let (own_radius, radius) = self.radii_px(k, opts);
         let reach = self.rim_reach_px();
         let levels = levels_for(piece.thickness_px, &picture.window);
         let grid = grid_of(&picture.window, levels);
         let (src_ok0, tok0) = self.masks(&grid, picture, &frame);
-        let base = self.level0(&grid, picture, src_ok0, tok0);
-        let mut pyramid = vec![base];
-        for _ in 1..levels {
-            let next = coarsen(pyramid.last().expect("the pyramid has a level 0")); // invariant: just pushed
-            pyramid.push(next);
-        }
+        let pyramid = build_pyramid(self.level0(&grid, picture, src_ok0, tok0), levels);
+        // The same with a comparison band that leaves out the holes themselves, made if the ladder gets there.
+        let mut bare: Option<Vec<Level>> = None;
 
         // The footprint's box and the per-pixel segment table.
         let foot = bbox_of(&cells);
@@ -868,7 +956,35 @@ impl HealContext<'_> {
                 seg.manual = true;
                 seg.valid = manual_valid(&pyramid[0], &local, reach, o);
             } else {
-                let cands = search_segment(&pyramid, &local, reach, radius)?;
+                let search = Search {
+                    foot0: &local,
+                    reach0: reach,
+                    radius_px: radius,
+                    norm_px: own_radius,
+                    cancelled: self.cancelled,
+                };
+                // The ladder of section 3.4: each rung only where all before it found nothing, so a heal that has a
+                // source at the first keeps it.
+                let cands = match search.at_the_top(&pyramid) {
+                    Err(HealError::NoRim | HealError::NoSource) => {
+                        search.at_lower_levels(&pyramid).or_else(|e| {
+                            if self.holes.is_none() || e == HealError::Cancelled {
+                                return Err(e);
+                            }
+                            let bare = bare.get_or_insert_with(|| {
+                                let tok = self.bare_tok(&grid, picture, &frame);
+                                build_pyramid(
+                                    self.level0(&grid, picture, pyramid[0].src_ok.clone(), tok),
+                                    levels,
+                                )
+                            });
+                            search
+                                .at_the_top(bare)
+                                .or_else(|_| search.at_lower_levels(bare))
+                        })
+                    }
+                    found => found,
+                }?;
                 seg.rank = opts.variant as usize % cands.len();
                 seg.chosen = cands[seg.rank].offset;
                 seg.candidates = cands;
@@ -950,6 +1066,27 @@ impl HealContext<'_> {
         (src_ok, tok)
     }
 
+    /// The level-0 cells a band may hold when it leaves out the holes themselves and no margin round them.
+    fn bare_tok(&self, g: &Grid, pic: &Picture<'_>, frame: &Area) -> Vec<bool> {
+        let mut tok = vec![false; g.w * g.h];
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let (ax, ay) = (g.ox + x as i64, g.oy + y as i64);
+                let one = Area {
+                    x: ax,
+                    y: ay,
+                    w: 1,
+                    h: 1,
+                };
+                tok[y * g.w + x] = pic.window.contains(&one)
+                    && frame.contains(&one)
+                    && !self.hole.mask.in_filled(ax, ay)
+                    && !self.holes.is_some_and(|m| m.get(ax, ay));
+            }
+        }
+        tok
+    }
+
     fn level0(&self, g: &Grid, pic: &Picture<'_>, src_ok: Vec<bool>, tok: Vec<bool>) -> Level {
         let w = &pic.window;
         let mut planes = [
@@ -973,6 +1110,7 @@ impl HealContext<'_> {
             h: g.h,
             planes,
             hp,
+            no_src: refused_before(&src_ok, g.w),
             src_ok,
             tok,
         }
@@ -1053,20 +1191,64 @@ fn manual_valid(base: &Level, foot0: &[(i32, i32)], reach: f64, o: [i16; 2]) -> 
     })
 }
 
-fn search_segment(
-    pyramid: &[Level],
-    foot0: &[(i32, i32)],
+fn build_pyramid(base: Level, levels: usize) -> Vec<Level> {
+    let mut pyramid = vec![base];
+    for _ in 1..levels {
+        let next = coarsen(pyramid.last().expect("the pyramid has a level 0")); // invariant: just pushed
+        pyramid.push(next);
+    }
+    pyramid
+}
+
+/// What one segment's search looks for, over whichever pyramid and from whichever level.
+struct Search<'a> {
+    foot0: &'a [(i32, i32)],
     reach0: f64,
+    /// How far offsets reach.
     radius_px: f64,
-) -> Result<Vec<Candidate>, HealError> {
+    /// The radius the distance term is measured against: the piece's own, however far the search reaches.
+    norm_px: f64,
+    cancelled: Option<&'a (dyn Fn() -> bool + Sync)>,
+}
+
+impl Search<'_> {
+    fn at_the_top(&self, pyramid: &[Level]) -> Result<Vec<Candidate>, HealError> {
+        search_segment(pyramid, self)
+    }
+
+    /// A coarse cell may be copied from only if all four below may, so a narrow place to copy from vanishes level by level.
+    /// This starts one level lower, then the next, down to level 0, and stops at the first that finds anything.
+    fn at_lower_levels(&self, pyramid: &[Level]) -> Result<Vec<Candidate>, HealError> {
+        let mut last = HealError::NoSource;
+        for levels in (1..pyramid.len()).rev() {
+            match search_segment(&pyramid[..levels], self) {
+                Err(e @ (HealError::NoRim | HealError::NoSource)) => last = e,
+                found => return found,
+            }
+        }
+        Err(last)
+    }
+}
+
+fn search_segment(pyramid: &[Level], search: &Search<'_>) -> Result<Vec<Candidate>, HealError> {
+    let Search {
+        foot0,
+        reach0,
+        radius_px,
+        norm_px,
+        cancelled,
+    } = *search;
     let top = pyramid.len() - 1;
     let mut kept: Vec<(i64, i64, Scored)> = Vec::new();
     for l in (0..=top).rev() {
+        if cancelled.is_some_and(|c| c()) {
+            return Err(HealError::Cancelled);
+        }
         let scale = (1u64 << l) as f64;
         let foot = coarse_footprint(foot0, l);
         let band = band_cells(&pyramid[l], &foot, (reach0 / scale).max(1.0));
         let scorer =
-            Scorer::new(&pyramid[l], foot, band, scale, radius_px).ok_or(HealError::NoRim)?;
+            Scorer::new(&pyramid[l], foot, band, scale, norm_px).ok_or(HealError::NoRim)?;
         let offsets: Vec<(i64, i64)> = if l == top {
             let r = radius_px / scale;
             let ri = r.ceil() as i64;
@@ -1092,10 +1274,23 @@ fn search_segment(
             v.dedup();
             v
         };
+        // A cancel is asked about once a row; from then on every offset is skipped and the level is thrown away.
+        let stop = AtomicBool::new(false);
         let scored: Vec<(i64, i64, Scored)> = offsets
             .par_iter()
-            .filter_map(|&(dx, dy)| scorer.eval(dx, dy).map(|s| (dx, dy, s)))
+            .filter_map(|&(dx, dy)| {
+                if dx == 0 && cancelled.is_some_and(|c| c()) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                if stop.load(Ordering::Relaxed) {
+                    return None;
+                }
+                scorer.eval(dx, dy).map(|s| (dx, dy, s))
+            })
             .collect();
+        if cancelled.is_some_and(|c| c()) {
+            return Err(HealError::Cancelled);
+        }
         let keep = if l == 0 {
             STORED_CANDIDATES
         } else {
