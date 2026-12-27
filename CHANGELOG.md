@@ -22,6 +22,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 - **Object Removal: Heal finds a source more often.** A hair marked in several parts, or a mark close to other removals, could stop an export with "Nothing to copy from here." Heal now looks more closely, and then further away, before it gives up. Where it gives up it can take a few seconds longer to say so.
 - **One press of Esc is enough while a tooltip is open.** The tooltip took the first press, so a view or a tool (Show spots, Show mask, Crop and others) needed a second one.
 - **Object Removal: Fill keeps up with large exposure changes.** A Fill in a photo brightened or darkened by more than about two stops could stay at the old brightness. It now follows the picture.
+- **Moving around the photo no longer waits for the small node previews.** With several removals, a pan or zoom could stall for a few seconds while the previews in the node editor were drawn. The previews now give way and appear once you stop.
 - **Object Removal: holding Delete or Backspace removes one removal, not one after another.** Delete with Shift, Alt, Cmd or Ctrl now removes nothing, as in the Masks card.
 
 ## [0.4.0] - 2026-12-26

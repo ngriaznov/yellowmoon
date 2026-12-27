@@ -661,6 +661,25 @@ The worker finds one removal at a time, so the removals after such a one wait th
 
 **Left.** The score compares rims only: a source may hold another mark that nobody has marked (seen once: the first part of the hair copied a painted mole). Tests: `removal_ladder.rs` (one hair as three touching removals: refused before, healed now, the same bits on 4 threads, small tiles and a reversed list; lines across the photo: still refused with the sentence) and `crates/ym-removal/tests/heal.rs` (kept bits of searches that succeed, each rung, cancel).
 
+### OR-F10 · A frame no longer waits behind a node's small preview (2026-12-27, branch `or-f10-thumb-yield`)
+
+A node-thumbnail job ran to its end before a frame of a pan or zoom could start. A viewport job now sets its token (`JobScheduler::submit_yielding`; only node thumbnails use it: not the histogram, the Look tab's tiles, the scatter, the filmstrip or exports). The page does not ask again after a pan, so the app's thumbnailer takes the work up itself: once no viewport job has been queued or running for 200 ms, with the settings of that moment, unless the person has left the photo. At most one round waits, a newer request replaces it, and finished pictures stay in the core's cache, so each round goes on where the last stopped; `node_thumbnails_ready` arrives as before, once, when a round ends. The removal pass now looks at the token between the reduction and the apply of each piece and at each row of a cluster; a cluster given up is not kept. No pixel changes.
+
+Time a viewport job waited for the worker, ten removals, nine moments spread over the job, median / longest in ms (release build, 4 threads, shared 4-core machine at load 4 to 7; lavapipe for the device; no Mac):
+
+| photo, route, job | before | after |
+|---|---|---|
+| 24 MP CPU, first pass | 18 / 269 | 0 / 3 |
+| 24 MP CPU, after Edge | 214 / 318 | 0 / 9 |
+| 61 MP CPU, first pass | 3 / 1535 | 0 / 16 |
+| 61 MP CPU, after Edge | 678 / 1097 | 4 / 160 |
+| 24 MP device, first pass | 0 / 645 | 0 / 4 |
+| 24 MP device, after Edge | 472 / 1054 | 0 / 2 |
+| 61 MP device, first pass | 0 / 2395 | 0 / 4 |
+| 61 MP device, after Edge | 1450 / 2386 | 0 / 11 |
+
+A first pass spends most of its time waiting for the raw group and the analyses, which is why its medians are near zero before too. What is left is one reduction or one apply of a piece. **Not covered:** tiles (`Priority::TileNeural`) do not interrupt; a frame's own render time is unchanged; a pan that never rests for 200 ms keeps the thumbnails waiting.
+
 ### OR-F3 · A Heal makes each pixel once (2026-12-27, branch `or-f3-heal-speed`)
 
 The owner on 0.2.10-beta.1: "it is very slow"; on beta.2: "Heal is much faster"; the budget of section 10 was still missed. **No render changes by a bit**, no golden entry moves, `PIPELINE_VERSION` and `REMOVAL_RULES_VERSION` stay; `node_apply`, `run_nodes` and `color.wgsl` are untouched. The analysis stays on the CPU reference path, and searches and denoises as much as before.
@@ -735,7 +754,7 @@ The owner on 0.2.10-beta.2: "I added three heals in a node and preview rendering
 - **Fix 1: the search is made once and is exact.** `widen_piece` now keeps what the reaches share (`Widener`): the distance to `H` over the largest box, the chessboard distance of every pixel to the old `H_d` (two exact passes), and the offset of the nearest pixel of `H_d` for each pixel, made when first asked for. The offset does not depend on the reach (a pixel of the widened mask is within `reach + band` of `H`, so its nearest `H_d` pixel is always found within the old search's bound), so only the square at the pixel's own chessboard distance is searched, and when every offset of the piece is the same it is that value. Whether a reach is allowed (every filled pixel has its source in the frame, outside `excluded` and outside the widened `H_d`) is monotone in the reach: the filled set of a smaller reach is a subset of the larger's, the sources are the same pixels. So the largest allowed reach is found by halving, and `PieceAnalysis::build` is run only from there downwards, as the old loop did until a piece was made. Result: identical, to the last cell of the mask, the offsets, the rim and the tone grid. `ym_color::removal::geo::tests::the_widening_is_the_one_that_tried_every_reach` keeps the old search (`widen_piece_reference`, test only) and compares 220 generated pieces (Heal, thin diffusion, Fill with and without offsets; one and two discs; one offset and varying ones; frame edges; reaches 1 to 26; ramps 0 to 14; excluded as a disc, scattered pixels, a half plane, everything and nothing).
 - **Fix 2: the job can be stopped.** `widen_piece` takes a `cancelled` check (once a row of every pass and of the fields it makes) and answers `Err(WidenCancelled)`; `RemovalWork::build` takes the job's `CancelToken` and answers `RenderError::Cancelled` (`film_pass.rs` passes `job.cancel`). A superseded thumbnail now ends at the next row, as `navigate` meant it to.
 - **Measured** (release, one thread, the same piece: radius 60, ramp 12, offset 400 px, a neighbour's hole just beyond the source of any reach above 3): 24 MP thumbnail (reach 58, ramp 56) 63.1 s before, 15 ms after; 61 MP thumbnail (reach 91, ramp 89) 493 s before, 22 ms after; the same widened window (245 and 305 px). Tests: the work of three close heals at 160 px on a 9504 by 6336 frame through `RemovalWork::build` (`frame/removal_pass.rs`, guard of 60 s, debug build: 0.2 s; before, one piece alone takes minutes), its stopped twin (under 2 s), `widening_at_a_thumbnail_scale_next_to_other_heals_is_quick_and_can_be_stopped` in `ym-color`.
-- **Not done, proposed.** A viewport request does not cancel a running thumbnail job (only leaving the photo does), so any other slow thumbnail would still hold the preview for its length. The minimal remedy is for `Renderer::spawn_viewport_frame` to supersede the running `Priority::Thumbnail` panel jobs of the photo (they are made again by the page) as `navigate` does; it changes scheduling, not pixels, and was left for the owner's word. The widened pieces are made again for every render at a reduced scale; with the search at 15 to 25 ms a piece a cache was not worth its keys.
+- **Then not done, done since (OR-F10).** A viewport request did not cancel a running thumbnail job. The note here said a cancelled thumbnail would be made again by the page; it would not: the page asks only when the settings change or the photo is shown. The widened pieces are made again for every render at a reduced scale; with the search at 15 to 25 ms a piece a cache was not worth its keys.
 
 ### OR-F1 · The core fixes for the owner's findings in 0.2.10-beta.1 (2026-12-15, branch `or-fix-core`)
 

@@ -25,6 +25,7 @@ use ym_core::pipeline::{
     NODE_THUMBNAIL_PX, NeutralOnly, NodeThumbnail, PhotoSource, RenderOptions, Renderer,
     settings_ending_at,
 };
+use ym_core::scheduler::Priority;
 use ym_core::settings::{DevelopSettings, NodeId};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
@@ -624,4 +625,39 @@ fn the_spawned_call_gives_what_the_direct_call_gives_and_a_closed_session_cancel
         r.node_thumbnails(&src, &CancelToken::new()),
         Err(ym_core::pipeline::RenderError::Cancelled)
     ));
+}
+
+// ---- interrupted by the viewport (docs/37, OR-F10) --------------------------------------------------
+
+#[test]
+fn thumbnails_interrupted_by_frames_end_as_the_uninterrupted_ones() {
+    let r = cpu();
+    let d = photo();
+    let src = with(&d.source(), three_nodes());
+    let whole = thumbnails(&cpu(), &src);
+    r.navigate(src.id);
+    // Frames at ever later moments of the job, until one job runs to its end. An interrupted job keeps what it finished and
+    // nothing half-made: whatever the moments were, the pictures are those of a job nobody interrupted.
+    let mut attempt = 0u64;
+    let made = loop {
+        let job = r.spawn_node_thumbnails(src.clone());
+        std::thread::sleep(std::time::Duration::from_micros(200 * attempt * attempt));
+        r.scheduler()
+            .submit(Priority::Viewport, Some(src.id), |_| ())
+            .wait()
+            .expect("frame");
+        attempt += 1;
+        match job.wait().expect("the job ran") {
+            Ok(made) => break made,
+            Err(e) => assert!(
+                matches!(e, ym_core::pipeline::RenderError::Cancelled),
+                "{e}"
+            ),
+        }
+        assert!(attempt < 500, "the job never came to its end");
+    };
+    assert_eq!(made.len(), whole.len());
+    for (a, b) in made.iter().zip(&whole) {
+        assert_eq!((a.node, &a.png), (b.node, &b.png));
+    }
 }

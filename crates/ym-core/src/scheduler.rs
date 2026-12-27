@@ -6,6 +6,13 @@
 //!   come last of all, are not foreground load (an export does not wait for them) and give way to an
 //!   export ([`JobScheduler::exports_active`]). A job that is running is never pre-empted, so the
 //!   fill is cut into one job per band: a frame, an export or a thumbnail waits for one band at most.
+//! * **A viewport frame interrupts yielding work.** A job queued with [`JobScheduler::submit_yielding`] (the node
+//!   thumbnails: seconds of work nobody is waiting for while moving around the photo) has its token set as soon as a
+//!   [`Priority::Viewport`] job is queued, so the frame does not wait behind it, and one that would start while a
+//!   frame is queued or running ends at once. The job is not taken up again here: its owner sees
+//!   [`Yielding::interrupted`] and asks again once [`JobScheduler::viewport_quiet_for`] says the viewer is still, with
+//!   the settings of that moment. Nothing else is interrupted: not the histogram or the Look tab's tiles, not the
+//!   filmstrip's thumbnails, not exports.
 //! * **Two workers.** The first runs everything the person is waiting for (viewport, tile and
 //!   thumbnail jobs) one at a time in priority order. The second runs export jobs and **gives way**
 //!   to the first: an export job starts only when no foreground job is queued or running, and a
@@ -38,7 +45,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ym_gpu::queue::Scheduler;
 pub use ym_gpu::queue::{CancelToken, Cancelled, JobError, JobHandle, JobSpec, Priority};
@@ -710,6 +717,76 @@ impl BackgroundGate {
     }
 }
 
+/// The viewport's jobs, as the yielding jobs see them.
+#[derive(Default)]
+struct Viewport {
+    /// Viewport jobs queued or running.
+    active: usize,
+    /// When the last of them ended.
+    last_end: Option<Instant>,
+    /// The yielding job that runs now: its token and the flag that says a frame set it.
+    yielding: Option<(CancelToken, Arc<AtomicBool>)>,
+    /// How many yielding jobs a frame has interrupted while they ran.
+    interruptions: u64,
+}
+
+/// A viewport job while it is queued or running.
+struct ViewportGuard(Arc<Mutex<Viewport>>);
+
+impl ViewportGuard {
+    /// Counts a new viewport job and sets the token of the yielding job that runs, if one does.
+    fn new(viewport: &Arc<Mutex<Viewport>>) -> Self {
+        let mut v = locked(viewport);
+        v.active += 1;
+        if let Some((token, interrupted)) = v.yielding.clone() {
+            if !interrupted.swap(true, Ordering::SeqCst) {
+                v.interruptions += 1;
+            }
+            token.cancel();
+        }
+        Self(Arc::clone(viewport))
+    }
+}
+
+impl Drop for ViewportGuard {
+    fn drop(&mut self) {
+        let mut v = locked(&self.0);
+        v.active -= 1;
+        v.last_end = Some(Instant::now());
+    }
+}
+
+/// The handle of a job queued with [`JobScheduler::submit_yielding`].
+#[derive(Debug)]
+pub struct Yielding<R> {
+    /// The job itself.
+    pub job: JobHandle<R>,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl<R> Yielding<R> {
+    /// Whether a viewport frame set the job's token: a job that then ended as cancelled is to be asked for again.
+    #[must_use]
+    pub fn interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
+    }
+
+    /// Waits for the result and says whether a viewport frame interrupted the job.
+    pub fn wait_interruptible(self) -> (Result<R, JobError>, bool) {
+        let result = self.job.wait();
+        (result, self.interrupted.load(Ordering::SeqCst))
+    }
+
+    /// Waits for the result ([`JobHandle::wait`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`JobHandle::wait`].
+    pub fn wait(self) -> Result<R, JobError> {
+        self.job.wait()
+    }
+}
+
 /// A queued job that moving to another photo supersedes (see [`JobScheduler::submit_superseded`]).
 struct Supersedable {
     /// The photo the job is for.
@@ -758,6 +835,8 @@ pub struct JobScheduler {
     current: AtomicU64,
     /// Queued panel requests that navigation supersedes.
     superseded: Mutex<Vec<Supersedable>>,
+    /// The viewport's jobs, for the jobs that yield to them.
+    viewport: Arc<Mutex<Viewport>>,
 }
 
 impl std::fmt::Debug for JobScheduler {
@@ -794,6 +873,7 @@ impl JobScheduler {
             exports: Arc::new(AtomicUsize::new(0)),
             current: AtomicU64::new(0),
             superseded: Mutex::new(Vec::new()),
+            viewport: Arc::default(),
         })
     }
 
@@ -830,11 +910,86 @@ impl JobScheduler {
             self.foreground.submit(spec, move |(), token| job(token))
         } else {
             let guard = LoadGuard::new(&self.load);
+            let frame =
+                (priority == Priority::Viewport).then(|| ViewportGuard::new(&self.viewport));
             self.foreground.submit(spec, move |(), token| {
                 let _guard = guard;
+                let _frame = frame;
                 job(token)
             })
         }
+    }
+
+    /// [`JobScheduler::submit_superseded`] for a job that also gives way to the viewport (see the module
+    /// documentation): a viewport job queued while it runs sets its token, and a job that would start with one queued
+    /// or running gets `superseded()` instead of running. [`Yielding::interrupted`] then says so.
+    pub fn submit_yielding<R, F, G>(
+        &self,
+        priority: Priority,
+        owner: PhotoId,
+        job: F,
+        superseded: G,
+    ) -> Yielding<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&CancelToken) -> R + Send + 'static,
+        G: FnOnce() -> R + Send + Clone + 'static,
+    {
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&interrupted);
+        let viewport = Arc::clone(&self.viewport);
+        let refused = superseded.clone();
+        let job = self.submit_superseded(
+            priority,
+            owner,
+            move |token| {
+                {
+                    // Looked at and registered under one lock: a frame queued in between would be missed.
+                    let mut v = locked(&viewport);
+                    if v.active > 0 {
+                        flag.store(true, Ordering::SeqCst);
+                        token.cancel();
+                        drop(v);
+                        return refused();
+                    }
+                    v.yielding = Some((token.clone(), Arc::clone(&flag)));
+                }
+                let result = job(token);
+                locked(&viewport).yielding = None;
+                result
+            },
+            superseded,
+        );
+        Yielding { job, interrupted }
+    }
+
+    /// How long no viewport job has been queued or running: `None` while one is, the longest possible time when there
+    /// has been none.
+    #[must_use]
+    pub fn viewport_quiet_for(&self) -> Option<Duration> {
+        let v = locked(&self.viewport);
+        (v.active == 0).then(|| v.last_end.map_or(Duration::MAX, |t| t.elapsed()))
+    }
+
+    /// Whether a job that yields to the viewport runs now.
+    #[must_use]
+    pub fn yielding_job_running(&self) -> bool {
+        locked(&self.viewport).yielding.is_some()
+    }
+
+    /// How many running jobs a viewport frame has interrupted so far.
+    #[must_use]
+    pub fn interruptions(&self) -> u64 {
+        locked(&self.viewport).interruptions
+    }
+
+    /// The photo [`JobScheduler::navigate`] last moved to.
+    #[must_use]
+    pub fn current_photo(&self) -> Option<PhotoId> {
+        u32::try_from(self.current.load(Ordering::SeqCst))
+            .ok()
+            .filter(|&p| p != 0)
+            .map(PhotoId)
     }
 
     /// Queues a job for `owner` that moving on from that photo supersedes: a request of a panel (a
@@ -1258,6 +1413,99 @@ mod tests {
         assert_eq!(tile.wait(), Err(JobError::Cancelled));
         assert_eq!(*ran.lock().expect("ran"), vec!["thumbnail-3", "export-1"]);
         assert_eq!(s.cancel_photos(&[]), 0);
+    }
+
+    /// A yielding job that runs until its token is set, and says so once it runs.
+    fn yielding_until_cancelled(s: &JobScheduler) -> Yielding<bool> {
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let job = s.submit_yielding(
+            Priority::Thumbnail,
+            PhotoId(1),
+            move |token| {
+                started_tx.send(()).expect("started");
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while !token.is_cancelled() && Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+                token.is_cancelled()
+            },
+            || false,
+        );
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("running");
+        job
+    }
+
+    #[test]
+    fn a_viewport_frame_does_not_wait_for_a_yielding_job() {
+        let s = JobScheduler::new("test-frame").expect("scheduler");
+        let thumbnails = yielding_until_cancelled(&s);
+        assert!(s.yielding_job_running());
+        // The job ends only when its token is set: a frame that had to wait for it would not come back for twenty seconds.
+        let asked = Instant::now();
+        s.submit(Priority::Viewport, Some(PhotoId(1)), |_| ())
+            .wait()
+            .expect("frame");
+        assert!(asked.elapsed() < Duration::from_secs(10));
+        assert!(thumbnails.interrupted());
+        assert_eq!(thumbnails.wait(), Ok(true));
+        assert_eq!(s.interruptions(), 1);
+        assert!(!s.yielding_job_running());
+    }
+
+    #[test]
+    fn a_viewport_frame_interrupts_nothing_but_yielding_jobs() {
+        let s = JobScheduler::new("test-others").expect("scheduler");
+        s.navigate(PhotoId(1));
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        // The histogram, look tiles and scatter.
+        let histogram = s.submit_superseded(
+            Priority::Thumbnail,
+            PhotoId(1),
+            move |token| {
+                started_tx.send(()).expect("started");
+                stop_rx.recv().expect("stop");
+                token.is_cancelled()
+            },
+            || true,
+        );
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("running");
+        let frame = s.submit(Priority::Viewport, Some(PhotoId(1)), |_| ());
+        stop_tx.send(()).expect("stop");
+        assert_eq!(histogram.wait(), Ok(false), "its token was not set");
+        frame.wait().expect("frame");
+        assert_eq!(s.interruptions(), 0);
+    }
+
+    #[test]
+    fn the_viewport_is_quiet_only_with_no_frame_queued_or_running() {
+        let s = JobScheduler::new("test-quiet").expect("scheduler");
+        assert_eq!(s.viewport_quiet_for(), Some(Duration::MAX));
+        let (gate, gate_job) = block(&s);
+        let queued = s.submit(Priority::Viewport, Some(PhotoId(1)), |_| ());
+        assert_eq!(s.viewport_quiet_for(), None);
+        gate.send(()).expect("open the gate");
+        gate_job.wait().expect("gate job");
+        queued.wait().expect("frame");
+        // A job's handle answers a moment before its closure is dropped.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while s.viewport_quiet_for().is_none() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(s.viewport_quiet_for().is_some_and(|q| q < Duration::MAX));
+    }
+
+    #[test]
+    fn leaving_the_photo_cancels_a_yielding_job_without_calling_it_interrupted() {
+        let s = JobScheduler::new("test-leave").expect("scheduler");
+        s.navigate(PhotoId(1));
+        let thumbnails = yielding_until_cancelled(&s);
+        s.navigate(PhotoId(2));
+        assert_eq!(thumbnails.wait_interruptible(), (Ok(true), false));
     }
 
     #[test]

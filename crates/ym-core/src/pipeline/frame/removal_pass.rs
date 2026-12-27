@@ -236,6 +236,8 @@ pub(crate) struct RemovalWork {
     geo: RenderGeo,
     /// A plan that ends at the node's key: the weights alone are made, `F` is 0.
     weights_only: bool,
+    /// The job's token: a cluster given up is not kept.
+    cancel: CancelToken,
     done: Mutex<Vec<Option<Arc<RemovalPart>>>>,
 }
 
@@ -388,6 +390,7 @@ impl RemovalWork {
             clusters,
             geo,
             weights_only,
+            cancel: cancel.clone(),
             done,
         }))
     }
@@ -428,7 +431,7 @@ impl RemovalWork {
     /// the weights alone), and kept.
     ///
     /// # Errors
-    /// [`RenderError::Color`] for a picture that does not match its area.
+    /// [`RenderError::Color`] for a picture that does not match its area, [`RenderError::Cancelled`] once the job's token is set.
     pub(crate) fn part(
         &self,
         ci: usize,
@@ -483,7 +486,15 @@ impl RemovalWork {
                 }
             })
             .collect();
-        let values = geo::render_cluster(&runs, &input, &render_v, &self.geo, to_window(c.out));
+        let values = geo::render_cluster_unless(
+            &runs,
+            &input,
+            &render_v,
+            &self.geo,
+            to_window(c.out),
+            &|| self.cancel.is_cancelled(),
+        )
+        .ok_or(RenderError::Cancelled)?;
         let mut data = Vec::with_capacity(c.out.w * c.out.h * 4);
         for v in &values {
             match v {
