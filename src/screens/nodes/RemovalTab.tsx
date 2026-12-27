@@ -50,6 +50,34 @@ function KindGlyph({ kind }: { kind: Removal["select"]["kind"] }): ReactNode {
   return kind === "spot" ? <CircleDotIcon aria-hidden="true" /> : kind === "brush" ? <BrushIcon aria-hidden="true" /> : <SparklesIcon aria-hidden="true" />;
 }
 
+/**
+ * Takes a removal out and leaves the focus in the Removals card: on the row that is selected next, on the card when the list is empty. The focused row (or handle
+ * on the photo) goes with its removal, and with the focus lost to the page the next Delete would delete the whole node.
+ */
+export async function deleteAndKeepFocus(store: AppStore, photoId: ResolvedSettings["photo_id"], node: number, id: number): Promise<void> {
+  await store.deleteRemoval(photoId, node, id);
+  requestAnimationFrame(() => {
+    const card = document.querySelector<HTMLElement>("[data-removal-card]");
+    const row = card?.querySelector<HTMLElement>('li[data-id] > button.ym-mask-row__select[aria-pressed="true"]');
+    (row ?? card)?.focus();
+  });
+}
+
+/** A key and its gesture ("⌥-drag", "⇧-click") is one word: a line never breaks at its hyphen. */
+const GESTURE = /([⌥⇧⌘⌃]+-(?:drag|click))/;
+const keepGestures = (text: string): ReactNode =>
+  GESTURE.test(text)
+    ? text.split(GESTURE).map((part, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="whitespace-nowrap">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )
+    : text;
+
 /** A control with its one-line tooltip. */
 function Tip({ text, children }: { text: string; children: ReactNode }) {
   return (
@@ -92,7 +120,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   const onListKey = (event: KeyboardEvent<HTMLUListElement>): void => {
     if ((event.key === "Delete" || event.key === "Backspace") && selected) {
       event.preventDefault();
-      void store.deleteRemoval(rs.photo_id, node, selected.id);
+      void deleteAndKeepFocus(store, rs.photo_id, node, selected.id);
     }
   };
   // Show spots belongs to the tab: it ends when the tab goes (another tab, another node, the photo).
@@ -122,7 +150,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
           </Tip>
           {tool === "object" ? <Segmented options={OBJECT_MODES} value={mode} onChange={(next) => store.setObjectMode(next)} label="Object tool" /> : null}
         </div>
-        <RowNote>{toolOn ? toolLine : REMOVAL_TEXT.toolOff}</RowNote>
+        <RowNote>{keepGestures(toolOn ? toolLine : REMOVAL_TEXT.toolOff)}</RowNote>
         {tool === "spot" ? (
           <Tip text={REMOVAL_TEXT.startSizeTip}>
             <Slider
@@ -163,65 +191,68 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
           </>
         ) : null}
       </Card>
-      <Card title={REMOVAL_TEXT.removalsTitle} action={<span className="ym-removal__count">{list.length}</span>}>
-        {list.length === 0 ? (
-          <RowNote>{REMOVAL_TEXT.emptyList}</RowNote>
-        ) : (
-          <ul className="ym-mask-rows ym-removal-rows" aria-label="Removals of this node" data-removal-rows="" onKeyDown={onListKey}>
-            {list.map((r) => {
-              const phase = phaseOf(r);
-              const name = rowName(r);
-              const sub = rowLine(r, phase);
-              return (
-                <Item key={r.id} asChild size="sm" className="ym-mask-row" data-selected={selected?.id === r.id || undefined} data-off={!r.enabled || undefined}>
-                  <li data-id={r.id} data-failed={phase?.phase === "failed" || undefined} onClick={() => store.selectRemoval(node, r.id)}>
-                    <button type="button" className="ym-mask-row__select" aria-label={`${name}, ${sub}`} aria-pressed={selected?.id === r.id}>
-                      <span className="ym-mask-row__icon">
-                        <KindGlyph kind={r.select.kind} />
-                      </span>
-                      <span className="ym-mask-row__text" aria-hidden="true">
-                        <span className="ym-mask-row__name">{name}</span>
-                        <span className="ym-mask-row__sub" data-failed={(!r.enabled ? false : phase?.phase === "failed") || undefined}>
-                          {sub}
+      {/* Delete and Backspace in this card are the list's, never the graph's (`data-removal-card`); it holds the focus when the last removal goes. */}
+      <div className="ym-removal__card" data-removal-card="" tabIndex={-1}>
+        <Card title={REMOVAL_TEXT.removalsTitle} action={<span className="ym-removal__count">{list.length}</span>}>
+          {list.length === 0 ? (
+            <RowNote>{REMOVAL_TEXT.emptyList}</RowNote>
+          ) : (
+            <ul className="ym-mask-rows ym-removal-rows" aria-label="Removals of this node" data-removal-rows="" onKeyDown={onListKey}>
+              {list.map((r) => {
+                const phase = phaseOf(r);
+                const name = rowName(r);
+                const sub = rowLine(r, phase);
+                return (
+                  <Item key={r.id} asChild size="sm" className="ym-mask-row" data-selected={selected?.id === r.id || undefined} data-off={!r.enabled || undefined}>
+                    <li data-id={r.id} data-failed={phase?.phase === "failed" || undefined} onClick={() => store.selectRemoval(node, r.id)}>
+                      <button type="button" className="ym-mask-row__select" aria-label={`${name}, ${sub}`} aria-pressed={selected?.id === r.id}>
+                        <span className="ym-mask-row__icon">
+                          <KindGlyph kind={r.select.kind} />
                         </span>
-                      </span>
-                    </button>
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      className="ym-mask-row__tool"
-                      pressed={r.enabled}
-                      data-tool="eye"
-                      aria-label={r.enabled ? REMOVAL_TEXT.eyeOn : REMOVAL_TEXT.eyeOff}
-                      title={r.enabled ? REMOVAL_TEXT.eyeOn : REMOVAL_TEXT.eyeOff}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        change(r.id, { enabled: !r.enabled });
-                      }}
-                    >
-                      {r.enabled ? <EyeIcon aria-hidden="true" /> : <EyeOffIcon aria-hidden="true" />}
-                    </Button>
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      className="ym-mask-row__tool"
-                      data-tool="delete"
-                      aria-label={`${REMOVAL_TEXT.delete} (${name})`}
-                      title={REMOVAL_TEXT.delete}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void store.deleteRemoval(rs.photo_id, node, r.id);
-                      }}
-                    >
-                      <Trash2Icon aria-hidden="true" />
-                    </Button>
-                  </li>
-                </Item>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
+                        <span className="ym-mask-row__text" aria-hidden="true">
+                          <span className="ym-mask-row__name">{name}</span>
+                          <span className="ym-mask-row__sub" data-failed={(!r.enabled ? false : phase?.phase === "failed") || undefined}>
+                            {sub}
+                          </span>
+                        </span>
+                      </button>
+                      <Button
+                        variant="quiet"
+                        size="sm"
+                        className="ym-mask-row__tool"
+                        pressed={r.enabled}
+                        data-tool="eye"
+                        aria-label={r.enabled ? REMOVAL_TEXT.eyeOn : REMOVAL_TEXT.eyeOff}
+                        title={r.enabled ? REMOVAL_TEXT.eyeOn : REMOVAL_TEXT.eyeOff}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          change(r.id, { enabled: !r.enabled });
+                        }}
+                      >
+                        {r.enabled ? <EyeIcon aria-hidden="true" /> : <EyeOffIcon aria-hidden="true" />}
+                      </Button>
+                      <Button
+                        variant="quiet"
+                        size="sm"
+                        className="ym-mask-row__tool"
+                        data-tool="delete"
+                        aria-label={`${REMOVAL_TEXT.delete} (${name})`}
+                        title={REMOVAL_TEXT.delete}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void deleteAndKeepFocus(store, rs.photo_id, node, r.id);
+                        }}
+                      >
+                        <Trash2Icon aria-hidden="true" />
+                      </Button>
+                    </li>
+                  </Item>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      </div>
       {selected ? <SelectedRemoval store={store} photoId={rs.photo_id} node={node} removal={selected} phase={phaseOf(selected)} change={change} /> : null}
       <Card title={REMOVAL_TEXT.viewTitle} last>
         <div className="ym-removal__views">

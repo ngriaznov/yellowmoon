@@ -797,7 +797,8 @@ export function Photos() {
     !cropping &&
     panel !== "export" &&
     graphSettings !== null &&
-    hasMasks &&
+    // An Object Removal node has no mask rows, but Show mask shows its holes (its key `w k`, `docs/37` §2.5).
+    (hasMasks || onKind === "removal") &&
     typeof onNode === "number"
       ? onNode
       : null;

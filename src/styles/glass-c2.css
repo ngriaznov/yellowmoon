@@ -1619,6 +1619,27 @@ span.ym-filmstrip__thumb {
 .ym-mask-row__tool[data-tool="eye"][aria-pressed="false"] {
   color: var(--glass-label-secondary);
 }
+/* The head of this node (`docs/11`): the name never moves with the state. With fewer than 10 live removals the line is beside the name ("Finding… (9 of 9)" fits, by
+   tighter spacing); with 10 or more it is under the name in every state. */
+.ym-nodehead[data-kind="removal"] .ym-nodehead__text { gap: 4px; }
+.ym-nodehead[data-kind="removal"] .ym-nodehead__line { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.ym-nodehead[data-kind="removal"] .ym-nodehead__text[data-line="under"] { flex-direction: column; align-items: flex-start; gap: 0; }
+/* Object Removal's rows are the mask rows' in Detail's peach (`design/object-removal/10-removals-list.jpg`): the selected row's ring and every kind glyph. The eye is
+   the removal's switch, not a mask view: plain when on, crossed out when off. A removal that can't be made says so in red. */
+.ym-removal-rows .ym-mask-row[data-selected] {
+  box-shadow: 0 0 0 2px var(--tab-detail);
+}
+.ym-removal-rows .ym-mask-row .ym-mask-row__icon {
+  color: var(--tab-detail);
+}
+.ym-removal-rows .ym-mask-row__tool[data-tool="eye"][aria-pressed="true"] {
+  background: transparent;
+  color: var(--glass-label);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.ym-removal-rows .ym-mask-row__sub[data-failed] {
+  color: color-mix(in oklab, var(--destructive, #ff6b6b) 65%, #fff);
+}
 .ym-mask-combine {
   display: block;
   margin-bottom: 10px;

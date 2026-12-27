@@ -105,7 +105,6 @@ export const REMOVAL_TEXT = {
   methodTip: "Auto heals thin or small marks and fills larger ones.",
   sourceOf: (variant: number) => `Source ${variant + 1} of 8.`,
   addTip: "The node goes right after Main, whatever is selected.",
-  reset: "Takes out every removal. The name and links stay.",
 } as const;
 
 /** The sentence a failed removal shows: the core's own words when it gave them, else the page's word for the reason. */
@@ -210,6 +209,12 @@ export function rowLine(removal: Removal, phase?: RemovalPhase): string {
 /** The name a row has: "Removal 3". */
 export const rowName = (removal: Removal): string => `Removal ${removal.id}`;
 
+/** The removals that are made: on, and with something marked. */
+export const liveRemovals = (item: RemovalNode): Removal[] => item.removals.filter((r) => r.enabled && !emptySelection(r.select));
+
+/** From this many live removals the head's line is under the name in every state, so that the name never moves when "Finding… (n of m)" comes and goes. */
+export const HEAD_LINE_UNDER = 10;
+
 /** What the head's line says (`docs/37` §2.1): Bypassed, Not connected, Can't be made, Finding… (n of m), then the count. */
 export function removalHeadLine(
   item: RemovalNode,
@@ -219,7 +224,7 @@ export function removalHeadLine(
 ): string {
   if (item.bypass) return "Bypassed";
   if (dead) return "Not connected";
-  const live = item.removals.filter((r) => r.enabled && !emptySelection(r.select));
+  const live = liveRemovals(item);
   if (live.some((r) => phases[r.id]?.phase === "failed")) return "Can't be made";
   const finding = live.filter((r) => phases[r.id]?.phase === "finding");
   if (finding.length > 0) {

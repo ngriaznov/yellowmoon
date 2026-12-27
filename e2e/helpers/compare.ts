@@ -72,3 +72,21 @@ export async function compareScreen(
   await expect(page).toHaveScreenshot(`${name}.png`, { animations: "disabled", ...(budget === undefined ? {} : { maxDiffPixelRatio: budget }) });
   return mismatch;
 }
+
+/**
+ * A reference picture the owner has not approved yet (`AGENTS.md`: the owner sees new screenshots before they are committed). With the PNG in `design/screenshots-c2/`
+ * it is {@link compareScreen}; without it the picture is only taken, into the folder of the captured pictures, so that the spec still walks to the state and checks it,
+ * and nothing fails for a reference that is not there.
+ */
+export async function pendingScreen(page: Page, name: string, options: Parameters<typeof compareScreen>[2] = {}): Promise<void> {
+  if (existsSync(resolve(REFERENCES, `${name}.png`))) {
+    await compareScreen(page, name, options);
+    return;
+  }
+  await settle(page);
+  await page.mouse.move(options.pointer?.x ?? 1000, options.pointer?.y ?? 400);
+  await page.waitForTimeout(100);
+  mkdirSync(ACTUAL_DIR, { recursive: true });
+  writeFileSync(resolve(ACTUAL_DIR, `${name}.png`), await page.screenshot({ animations: "disabled" }));
+  console.log(`[screenshot] ${name}: no reference yet; taken to ${ACTUAL_DIR}`);
+}
