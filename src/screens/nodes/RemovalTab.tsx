@@ -78,14 +78,11 @@ const keepGestures = (text: string): ReactNode =>
       )
     : text;
 
-/**
- * A control with its one-line tooltip. `hoverOnly` opens it on the pointer alone: an open tooltip takes the first Esc, and on the Threshold that Esc ends Show spots
- * (as on a `Button`, whose tooltip does not open on focus either).
- */
-function Tip({ text, hoverOnly = false, children }: { text: string; hoverOnly?: boolean; children: ReactNode }) {
+/** A control with its one-line tooltip. */
+function Tip({ text, children }: { text: string; children: ReactNode }) {
   return (
     <OptionalTooltip text={text} side="top">
-      <TooltipTrigger asChild onFocus={hoverOnly ? (event) => event.preventDefault() : undefined}>
+      <TooltipTrigger asChild>
         <div className="ym-removal__tip">{children}</div>
       </TooltipTrigger>
     </OptionalTooltip>
@@ -281,7 +278,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
             {REMOVAL_TEXT.showSpots}
           </Button>
         </div>
-        <Tip text={REMOVAL_TEXT.thresholdTip} hoverOnly>
+        <Tip text={REMOVAL_TEXT.thresholdTip}>
           <Slider
             label={REMOVAL_TEXT.threshold}
             value={spots.threshold}

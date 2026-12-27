@@ -13,6 +13,7 @@
  * the selected node (but not from the Masks card's rows, where the key removes the selected mask row, nor from a mask's handle); B bypasses the selected node; ⌥← and ⌥→ move the focused node earlier or later; and the arrow keys belong to the
  * graph while it has the focus (they move the selection from card to card), so they switch no photo there.
  */
+import { onlyATooltipTookIt } from "../components/tooltipEscape";
 import type { TabId } from "../components/tabs";
 
 /** What a shortcut asks for. */
@@ -158,7 +159,8 @@ function usesDeleteKey(target: EventTarget | null): boolean {
 
 /** The shortcut a key event stands for, or null. */
 export function shortcutFor(event: KeyLike, context: ShortcutContext = {}): Shortcut | null {
-  if (event.defaultPrevented) return null;
+  // A tooltip that closes on Esc does not keep it from the view under it.
+  if (event.defaultPrevented && !(event.key === "Escape" && onlyATooltipTookIt(event))) return null;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
   // ⌥⇧⌘V pastes the copied settings onto the picked photos. With ⌥ held the key often reports the character ⌥ makes (√, ◊), so the
