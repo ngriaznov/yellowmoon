@@ -1317,3 +1317,17 @@ fn an_older_build_refuses_the_kind_with_the_unknown_kind_sentence() {
         "{e}"
     );
 }
+
+/// The tone's rim lies where the ramp ends at the default Edge (`docs/37` section 4.2, OR-F6): the maths crate holds the two
+/// numbers it takes from here and from the hole's rules.
+#[test]
+fn the_tones_rim_is_at_the_default_edge() {
+    assert_eq!(
+        ym_color::removal::tone::TONE_RIM_OF_BAND,
+        ym_core::settings::REMOVAL_EDGE_DEFAULT / 100.0
+    );
+    assert_eq!(
+        ym_color::removal::tone::TONE_RIM_MIN_PX,
+        ym_removal::holes::EDGE_MIN_OUTPUT_PX
+    );
+}
