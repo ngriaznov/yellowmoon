@@ -757,7 +757,8 @@ fn rim_base(
 /// What the reduction pass makes for one piece (spec sections 4.2, 4.3 and 7), once per render over whole bands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reduction {
-    /// The rim mismatch `delta_k` per rim sample and channel, capped at [`C_MAX_CODES`].
+    /// The rim mismatch `delta_k` per rim sample and channel, capped: at most [`C_MAX_CODES`] from no correction, and for a
+    /// content (`Base::Fill`) also up to [`C_MAX_CODES`] around the offset the samples have in common.
     pub delta_k: Vec<[f64; 3]>,
     /// The membrane `N(u)` at the tone grid's nodes (reading order).
     pub grid: Vec<[f64; 3]>,
@@ -792,7 +793,7 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
         .iter()
         .map(|sample| rim_mismatch(piece, ctx, sample))
         .collect();
-    let delta_k = fill_along_rim(&measured);
+    let delta_k = fill_along_rim(&cap_mismatch(&measured, &piece.base));
     let grid = piece.tone.membrane(&delta_k);
 
     let v = ctx.v;
@@ -861,7 +862,7 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
     }
 }
 
-/// `delta_k` of section 4.2: the mean over the rim band of `v(x) - s_k(x)`, per channel, capped. Pixels that are outside the picture
+/// `delta_k` of section 4.2: the mean over the rim band of `v(x) - s_k(x)`, per channel, before the cap. Pixels that are outside the picture
 /// or not finite are left out; `None` for a sample with no pixel left, which says nothing about its mismatch (it is not zero).
 fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> Option<[f64; 3]> {
     let offset_k = piece
@@ -888,13 +889,35 @@ fn rim_mismatch(piece: &PieceAnalysis, ctx: &Render<'_>, sample: &RimSample) -> 
     let mut out = [0.0; 3];
     for c in 0..3 {
         let mean = sum[c] / count as f64;
-        out[c] = if mean.is_finite() {
-            mean.clamp(-C_MAX_CODES, C_MAX_CODES)
-        } else {
-            0.0
-        };
+        out[c] = if mean.is_finite() { mean } else { 0.0 };
     }
     Some(out)
+}
+
+/// The cap of section 4.2, which limits outliers. A Heal copies from the picture the node receives, so its samples have no
+/// offset in common: each stays within [`C_MAX_CODES`] of 0. A content was made from another picture (at Input exposure 0 EV),
+/// so all its samples may be off by the same large amount: with `M` the mean of the usable samples (per channel, in their
+/// order), each stays between `min(-c, M - c)` and `max(c, M + c)`. A sample within `c` of 0 is left as it is.
+fn cap_mismatch(measured: &[Option<[f64; 3]>], base: &Base) -> Vec<Option<[f64; 3]>> {
+    let mut common = [0.0f64; 3];
+    if matches!(base, Base::Fill { .. }) {
+        let mut count = 0u64;
+        for d in measured.iter().flatten() {
+            for c in 0..3 {
+                common[c] += d[c];
+            }
+            count += 1;
+        }
+        if count > 0 {
+            common = common.map(|sum| sum / count as f64);
+        }
+    }
+    let lo = common.map(|m| (m - C_MAX_CODES).min(-C_MAX_CODES));
+    let hi = common.map(|m| (m + C_MAX_CODES).max(C_MAX_CODES));
+    measured
+        .iter()
+        .map(|d| d.map(|d| std::array::from_fn(|c| d[c].max(lo[c]).min(hi[c]))))
+        .collect()
 }
 
 /// The mismatch at every rim sample: a sample that has none takes it from the nearest samples on either side that have one, linear

@@ -39,6 +39,9 @@ const DARKER_CODES: f64 = 0.05;
 /// The most a removal may be worse next to another than alone, in stops. A rim sample that says nothing where it has no band
 /// leaves a good part of [`DARKER_CODES`] (0.5 to 5.5 stops measured); one alone is 0.001 stops.
 const SLACK_STOPS: f64 = 0.01;
+/// The most one Fill may be off at three stops up or down, in stops: a capped correction leaves about a stop, and the
+/// content's constant shift is not exactly a gain where LogC4 is not logarithmic.
+const LIFTED_STOPS: f64 = 0.1;
 
 /// A Fill whose content is the ramp, darker. The ramp does not change down a column, so a row far from the spots is the truth.
 struct DarkerFill;
@@ -87,7 +90,12 @@ impl FieldSource for DarkerFill {
 
 /// The ramp with a dark disc at each of `marks` (photo pixels).
 fn photo(marks: &[[f64; 2]]) -> Developed {
-    let scene = Scene::new(W, H, light("sony-ilce-7rm4", 4800.0), Layout::Ramp, 0.5);
+    photo_at(marks, 0.5)
+}
+
+/// [`photo`] with the ramp's peak at `level` of the raw range.
+fn photo_at(marks: &[[f64; 2]], level: f64) -> Developed {
+    let scene = Scene::new(W, H, light("sony-ilce-7rm4", 4800.0), Layout::Ramp, level);
     let mut mosaic = scene.mosaic();
     for y in 0..H {
         for x in 0..W {
@@ -217,7 +225,11 @@ fn error_stops(
     if let Some((node, id, why)) = set.first_failure() {
         panic!("removal {id} of node {node}: {why:?}");
     }
-    let out = display(r, &src);
+    worst_stops(&display(r, &src), truth, marks)
+}
+
+/// The largest difference of `out` from `truth`, in stops, within 2.5 radii of any of `marks`.
+fn worst_stops(out: &FullImage, truth: &FullImage, marks: &[[f64; 2]]) -> f64 {
     let mut worst = 0.0f64;
     for y in 0..H {
         for x in 0..W {
@@ -346,6 +358,67 @@ fn a_removal_at_the_edge_or_the_corner_is_as_clean_as_one_in_the_middle() {
     }
     println!("{}", report.join("\n"));
     assert!(!failed, "{}", report.join("\n"));
+}
+
+/// A Fill's content is made at Input exposure 0 EV (section 3.2), so the whole of a later lift is in the rim mismatch: the cap
+/// (section 4.2) must let it through, whether the lift is the Input's exposure or Main's. One removal, away from the edge.
+#[test]
+fn a_fill_is_as_clean_three_stops_up_or_down() {
+    // The error of a Fill of `A` over the ramp with `edit` made to the settings of both it and the truth.
+    let run = |level: f64, edit: &dyn Fn(&mut DevelopSettings)| {
+        let render = |marks: &[[f64; 2]], nodes: &[Vec<Value>]| {
+            let d = photo_at(marks, level);
+            let r = renderer();
+            let mut s = settings(nodes);
+            edit(&mut s);
+            r.navigate(d.id);
+            let src = d.source().with_settings(s);
+            let _ = r.removals_viewer(&src).expect("views");
+            let end = Instant::now() + Duration::from_secs(120);
+            while r.removal_worker_alive(d.id) {
+                assert!(Instant::now() < end, "timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            display(&r, &src)
+        };
+        let truth = render(&[], &[]);
+        let out = render(&[A], &[vec![spot(1, A, "fill")]]);
+        worst_stops(&out, &truth, &[A])
+    };
+    let input = |ev: f64| {
+        move |s: &mut DevelopSettings| s.input_mut().exposure = ExposureSetting::manual_ev(ev)
+    };
+    let main = |ev: f64| {
+        move |s: &mut DevelopSettings| {
+            let mut doc = serde_json::to_value(&*s).expect("a document");
+            doc["nodes"]["items"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|n| n["id"] == 1)
+                .expect("Main")["trim"]["exposure_ev"] = json!(ev);
+            *s = serde_json::from_value(doc).expect("a document");
+        }
+    };
+    let cases = [
+        ("Input 0", 0.1, run(0.1, &input(0.0))),
+        ("Input +3", 0.1, run(0.1, &input(3.0))),
+        ("Input -3", 0.95, run(0.95, &input(-3.0))),
+        ("Input -4", 0.95, run(0.95, &input(-4.0))),
+        ("Main +3", 0.1, run(0.1, &main(3.0))),
+        ("Main -3", 0.95, run(0.95, &main(-3.0))),
+        ("Main -4", 0.95, run(0.95, &main(-4.0))),
+    ];
+    let report: Vec<String> = cases
+        .iter()
+        .map(|(n, level, e)| format!("{n} (ramp {level}): {e:.3} stops"))
+        .collect();
+    println!("{}", report.join("\n"));
+    assert!(
+        cases.iter().all(|c| c.2 <= LIFTED_STOPS),
+        "{}",
+        report.join("\n")
+    );
 }
 
 /// Touching and overlapping spots and one in a corner, of both methods: the same bits for any tile size, on 1, 3 and 4 threads
