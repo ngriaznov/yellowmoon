@@ -127,6 +127,8 @@ Yellowmoon needs macOS 14 Sonoma or later, on Apple silicon or Intel. Auto with 
 
 Open the `.dmg` and drag Yellowmoon to Applications. The app updates itself: it checks for a new version every hour and installs it in the background; click **Update ready** at the top right to restart into it now, or it runs the next time you open Yellowmoon (Yellowmoon › Check for Updates… checks at once). Versions 0.1.x are test releases.
 
+How to use it: the [user guide](docs/user/index.md).
+
 ### Allow Yellowmoon to open
 
 Yellowmoon is free and is not signed with an Apple Developer ID, so the first time you open it macOS stops it with "Apple could not verify Yellowmoon is free of malware" (or "Yellowmoon is damaged and can't be opened"). The app is fine; macOS only knows that it was downloaded and not notarised by Apple. Allow it once, in one of these ways:
