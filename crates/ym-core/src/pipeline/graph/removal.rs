@@ -46,9 +46,10 @@ use ym_removal::analysis::{
     piece_masks, refine_selection, rim_band_px, search_radius_px, search_window,
 };
 use ym_removal::holes::{
-    Frame, Hole, HoleSettings, LimitState, Method, ObjectSelection, Resolved, Selection,
-    SpotSelection, build_hole, check_limits, choose,
+    AUTO_RING_BUSY_STOPS, Frame, Hole, HoleSettings, LimitState, Method, ObjectSelection, Resolved,
+    Selection, SpotSelection, build_hole, check_limits, choose,
 };
+use ym_removal::ring::ring_spread;
 
 use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
@@ -80,7 +81,7 @@ static NEXT_PASS: AtomicU64 = AtomicU64::new(1);
 const KEY_HEAL_RADIUS: f64 = ym_removal::analysis::HEAL_RADIUS_MAX;
 /// The largest search radius of a Fill, or of a manual source, as a fraction of the long edge.
 const KEY_FILL_RADIUS: f64 = ym_removal::analysis::FILL_RADIUS;
-/// An Auto removal whose selection is thinner than this fraction of the long edge can only heal (the rule's limit is 0.010; the
+/// An Auto Spot thinner than this fraction of the long edge can only heal (the rule's limit is 0.010; the
 /// rest is room for the estimate's error).
 const KEY_AUTO_HEAL_MAX: f64 = 0.006;
 
@@ -615,7 +616,10 @@ fn radius_bound(removal: &Removal, w: f64, h: f64) -> f64 {
         RemovalMethod::Heal => KEY_HEAL_RADIUS,
         RemovalMethod::Fill => KEY_FILL_RADIUS,
         RemovalMethod::Auto => {
-            if thickness_bound(&removal.select, w, h) <= KEY_AUTO_HEAL_MAX {
+            // A thin Brush or Object can be a line that the rule fills; only a small Spot is sure to be healed.
+            if matches!(removal.select, RemovalSelect::Spot(_))
+                && thickness_bound(&removal.select, w, h) <= KEY_AUTO_HEAL_MAX
+            {
                 KEY_HEAL_RADIUS
             } else {
                 KEY_FILL_RADIUS
@@ -1395,9 +1399,52 @@ impl Renderer {
         };
         // Which pieces sit on a face's skin (`docs/37` section 3.5): the Auto rule heals more of them, and their source is the skin.
         let skins: Vec<OnSkin> = masks.iter().map(|m| piece_skin(m, skin_field)).collect();
-        let choices = choose(&hole, method_of(wish.removal.method), |p| {
-            matches!(skins.get(p.index), Some(OnSkin::Face(_)))
-        });
+        // The lines rule (`docs/37` section 2.3): under Auto, a line with something busy round it is filled. A source dragged by
+        // hand is a Heal's, so such a removal stays one.
+        let method = method_of(wish.removal.method);
+        let mut busy = vec![false; masks.len()];
+        if method == Method::Auto
+            && wish.removal.source == RemovalSource::Auto
+            && analyser.source().offers(Resolved::Fill)
+        {
+            let mut others = ForbiddenSet::new();
+            for other in held {
+                let same = other.node == wish.node && other.id == wish.removal.id;
+                if !same
+                    && (other.node == wish.node || earlier.contains(&other.node))
+                    && let HoleMade::Hole(h) = &other.hole
+                    && !h.is_empty()
+                {
+                    others.add_hole(h, 0);
+                }
+            }
+            for (i, (mask, piece)) in masks.iter().zip(&hole.pieces).enumerate() {
+                if !piece.is_fillable_line(frame) {
+                    continue;
+                }
+                cancel_check(cancel)?;
+                let excluded = |x: i64, y: i64| {
+                    others.contains(x, y)
+                        || masks
+                            .iter()
+                            .enumerate()
+                            .any(|(j, m)| j != i && m.in_filled(x, y))
+                };
+                match ring_spread(reader, mask, piece, frame, &excluded) {
+                    Ok(spread) => {
+                        tracing::debug!(removal = wish.removal.id, piece = i, spread, "a line");
+                        busy[i] = spread > AUTO_RING_BUSY_STOPS;
+                    }
+                    Err(e) => return field_failure(e).map(Outcome::Failed),
+                }
+            }
+        }
+        let choices = choose(
+            &hole,
+            method,
+            |p| matches!(skins.get(p.index), Some(OnSkin::Face(_))),
+            |p| busy.get(p.index) == Some(&true),
+        );
         let manual = match wish.removal.source {
             RemovalSource::Offset(o) => Some(manual_offset_px(o, frame)),
             RemovalSource::Auto => None,

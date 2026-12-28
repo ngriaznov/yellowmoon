@@ -64,6 +64,11 @@ pub const AUTO_THIN_MAX: f64 = 0.004;
 pub const AUTO_SMALL_MAX: f64 = 0.010;
 /// **On skin**: a piece mostly inside the skin mask and up to this fraction is healed, from skin (rule 3).
 pub const AUTO_SKIN_MAX: f64 = 0.020;
+/// **A line**: a thin or small piece at least this many times as long as it is thick (section 2.3, the lines rule: wires, scratches,
+/// hairs). Shorter pieces are marks (dust, spots) and are healed whatever is round them.
+pub const AUTO_LINE_MIN_RATIO: f64 = 5.0;
+/// A line whose surround is busier than this, in stops ([`crate::ring::ring_spread`]), is filled (section 2.3).
+pub const AUTO_RING_BUSY_STOPS: f64 = 0.1;
 /// A heal of a piece thinner than this fraction uses the diffusion path (section 2.3 rule 1, section 3.4).
 pub const HEAL_DIFFUSION_BELOW: f64 = 0.0015;
 /// The edge band is at most this fraction of the long edge (section 2.4: `b = min(0.005, 0.5 t) L`).
@@ -223,6 +228,17 @@ impl Piece {
     #[must_use]
     pub fn edge_px(&self, edge: f64) -> f64 {
         ramp_px(self.band_px, edge)
+    }
+
+    /// Whether the Auto rule looks at what is round this piece: thin or small ([`AUTO_SMALL_MAX`]), at least
+    /// [`AUTO_LINE_MIN_RATIO`] times as long as thick, and short enough for one crop of the Fill to hold it. The Fill's crop is a
+    /// square no longer than the photo's short side (`docs/37` section 3.6); past it the fill would only repeat the crop's edge.
+    #[must_use]
+    pub fn is_fillable_line(&self, frame: Frame) -> bool {
+        let box_side = self.bbox.w.max(self.bbox.h) as f64 + 2.0 * self.band_px.ceil();
+        self.thickness <= AUTO_SMALL_MAX
+            && self.length_px >= AUTO_LINE_MIN_RATIO * self.thickness_px
+            && box_side <= frame.width.min(frame.height) as f64
     }
 }
 
@@ -866,7 +882,16 @@ pub fn heal_path_of(thickness: f64) -> HealPath {
 
 /// The method of every piece of `hole` under `method`: Auto applies the rule to each piece (on its thickness at the
 /// analysis resolution and `on_skin`, which OR-09 answers); Heal and Fill force it.
-pub fn choose(hole: &Hole, method: Method, on_skin: impl Fn(&Piece) -> bool) -> Vec<Choice> {
+///
+/// `busy_round` is asked under Auto, and only for a [`Piece::is_fillable_line`]: whether the picture round the line is busy
+/// ([`crate::ring::ring_spread`] over [`AUTO_RING_BUSY_STOPS`]). A busy line is filled; [`Choice::rule`] still names the line of
+/// the thickness rule.
+pub fn choose(
+    hole: &Hole,
+    method: Method,
+    on_skin: impl Fn(&Piece) -> bool,
+    busy_round: impl Fn(&Piece) -> bool,
+) -> Vec<Choice> {
     hole.pieces
         .iter()
         .map(|p| {
@@ -876,6 +901,9 @@ pub fn choose(hole: &Hole, method: Method, on_skin: impl Fn(&Piece) -> bool) -> 
                 Method::Heal => Resolved::Heal,
                 Method::Fill => Resolved::Fill,
                 Method::Auto => match rule {
+                    Rule::Thin | Rule::Small if p.is_fillable_line(hole.frame) && busy_round(p) => {
+                        Resolved::Fill
+                    }
                     Rule::Thin | Rule::Small | Rule::SkinSmall => Resolved::Heal,
                     Rule::Large => Resolved::Fill,
                 },

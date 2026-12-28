@@ -237,7 +237,7 @@ impl ForbiddenSet {
 }
 
 /// `grid` grown by `m` pixels in the Chebyshev sense (a square window), by two prefix-sum passes.
-fn grow_square(grid: &[bool], w: usize, h: usize, m: usize) -> Vec<bool> {
+pub(crate) fn grow_square(grid: &[bool], w: usize, h: usize, m: usize) -> Vec<bool> {
     if m == 0 {
         return grid.to_vec();
     }
@@ -375,6 +375,12 @@ pub trait FieldSource: Send + Sync {
     fn id(&self) -> String;
     /// Whether the method is built: a piece resolved to a method that is not built is "Can't be made" (`docs/37` section 14).
     fn builds(&self, resolved: Resolved) -> bool;
+
+    /// Whether the Auto rule may choose `resolved` for a piece that could also be done the other way: the method is built and what
+    /// it needs (a Fill's model) is there.
+    fn offers(&self, resolved: Resolved) -> bool {
+        self.builds(resolved)
+    }
     /// The field of one piece. Called only for a method that [`FieldSource::builds`].
     ///
     /// # Errors
