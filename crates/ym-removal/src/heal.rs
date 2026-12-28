@@ -32,15 +32,6 @@
 //! * `W_DIST (|o| / R_h)^2`: a small preference for near sources, which also settles the periods of a periodic
 //!   texture (the nearest period wins, and a tie goes to the smaller `(dy, dx)` in raster order).
 //!
-//! **The inside of the source** (OR-F16) then multiplies that sum by `1 + min(W_INSIDE * excess, INSIDE_MOST)`. The rim
-//! says nothing about what a copy brings into the hole, so a source that holds a streak or a spot could win. The hole
-//! is cut into 8 sectors round its middle. Each sector is *expected* to hold the variance of the calmer part of the
-//! rim band, or more where structure shows on the band on both sides of it (a line that runs through). `excess` is the
-//! share-weighted mean of `ln^2` of how far each sector of the source, about the **source's own** band mean, is over
-//! [`INSIDE_ALLOWANCE`] times that. Holding less costs nothing. It can raise a mismatch by half at most, so it chooses
-//! between sources whose rims match comparably. `rim` itself does not change. It applies only at pyramid levels where
-//! the segment has at least 1024 cells: fewer give no meaningful variance per sector.
-//!
 //! **The constraints** (sections 3.4 item 4 and 3.8): every pixel of the segment's `H_d` and of its band, shifted by
 //! `o`, lies inside the photo and inside the picture given, **outside every filled area of the hole** (the pieces' own
 //! and the other pieces', so no source is inside any hole, and the band's sources are not either, which is the
@@ -126,23 +117,6 @@ pub const TONE_SCALE_CODES: f64 = 0.5 * 0.0648;
 pub const VARIANCE_FLOOR: f64 = 1e-6;
 /// The thin class uses the copy when the best source's `rim` score is at most this (the diffusion above it).
 pub const THIN_COPY_MAX_RIM: f64 = 1.0;
-/// Weight of the inside term: the score is multiplied by `1 + min(W_INSIDE * excess, INSIDE_MOST)`, so that a variance
-/// of `e^0.25` times what the marked place leads one to expect already raises the mismatch by a quarter.
-pub const W_INSIDE: f64 = 4.0;
-/// The most the inside adds: the mismatch grows by at most this share, so a source whose rim matches much worse (an
-/// unrelated thing) never wins on a quiet inside.
-pub const INSIDE_MOST: f64 = 0.5;
-/// The ratio up to which the inside of a source costs nothing over what the marked place leads one to expect.
-pub const INSIDE_ALLOWANCE: f64 = 1.3;
-/// The fewest cells of a segment (at the level searched) whose inside is judged: a variance over fewer says little.
-const INSIDE_MIN_CELLS: usize = 1024;
-/// The share of the band's quietest values whose mean is its quiet level: a few bright or dark pixels that only touch
-/// the band do not set what is expected inside.
-const QUIET_SHARE: f64 = 0.75;
-/// The most pixels of a segment whose expected level is read from the lines through them (a lattice over larger ones).
-const THROUGH_SAMPLES: usize = 4096;
-/// The partial sums of [`sums_of`].
-const LANES: usize = 8;
 /// The padding of the high-pass filter: a box of `2 * HP_RADIUS + 1` pixels.
 const HP_RADIUS: i64 = 2;
 /// The ball of known pixels of the diffusion, in pixels.
@@ -655,26 +629,6 @@ fn refused_before(src_ok: &[bool], w: usize) -> Vec<u32> {
     out
 }
 
-/// The sum of the values and of their squares, in [`LANES`] partial sums added in a fixed order: the same bits on any
-/// processor and thread count, and the compiler can take the lanes side by side.
-fn sums_of(values: &[f32]) -> (f64, f64) {
-    let (mut sum, mut squares) = ([0.0f64; LANES], [0.0f64; LANES]);
-    let (chunks, rest) = values.as_chunks::<LANES>();
-    for chunk in chunks {
-        for i in 0..LANES {
-            let v = f64::from(chunk[i]);
-            sum[i] += v;
-            squares[i] += v * v;
-        }
-    }
-    for (i, &v) in rest.iter().enumerate() {
-        let v = f64::from(v);
-        sum[i] += v;
-        squares[i] += v * v;
-    }
-    (sum.iter().sum(), squares.iter().sum())
-}
-
 /// The cells as runs along their rows, `(y, first x, one past the last)`.
 fn runs_of(cells: &[(i32, i32)]) -> Vec<(i32, i32, i32)> {
     let mut sorted: Vec<(i32, i32)> = cells.iter().map(|&(x, y)| (y, x)).collect();
@@ -757,160 +711,12 @@ struct BandStats {
     hp: f64,
 }
 
-// ---------------------------------------------------------------------------------------------
-// The inside of a source
-// ---------------------------------------------------------------------------------------------
-
-/// Eight directions, 22.5 degrees apart, over half a turn (written out, so that no platform's `cos` is asked).
-const DIRECTIONS: [(f64, f64); 8] = {
-    const A: f64 = 0.923_879_532_511_286_7;
-    const B: f64 = 0.382_683_432_365_089_8;
-    const C: f64 = std::f64::consts::FRAC_1_SQRT_2;
-    [
-        (1.0, 0.0),
-        (A, B),
-        (C, C),
-        (B, A),
-        (0.0, 1.0),
-        (-B, A),
-        (-C, C),
-        (-A, B),
-    ]
-};
-
-/// One of the eight sectors of a segment round its middle, and what its inside may hold.
-struct Sector {
-    /// The segment's cells in the sector, as runs ([`runs_of`]).
-    runs: Vec<(i32, i32, i32)>,
-    /// The sector's share of the segment's cells.
-    share: f64,
-    cells: f64,
-    /// The variance that is free inside it: [`INSIDE_ALLOWANCE`] times what the marked place leads one to expect.
-    free: f64,
-}
-
-/// The octant of `(x, y)`, in exact integers.
-fn octant(x: i64, y: i64) -> usize {
-    let steep = usize::from(y.abs() > x.abs());
-    4 * usize::from(y < 0) + 2 * usize::from(x < 0) + steep
-}
-
-/// What the marked place's band leads one to expect inside (section 3.4, step 3). Each pixel of the band has its
-/// squared distance from the band's mean colour. The **quiet level** is the mean of the lower [`QUIET_SHARE`] of
-/// these. A pixel inside may be busier where a straight line through it is busy in the band **at both ends** (an edge
-/// or a wire going through the mark); what only touches the band on one side is not expected inside.
-fn expected_inside(
-    foot: &[(i32, i32)],
-    band: &[(i32, i32)],
-    values: &[[f64; 3]],
-    mean: &[f64; 3],
-    reach: f64,
-) -> Vec<Sector> {
-    let spread: Vec<f64> = values
-        .iter()
-        .map(|v| (0..3).map(|c| (v[c] - mean[c]) * (v[c] - mean[c])).sum())
-        .collect();
-    let quiet = {
-        let mut sorted = spread.clone();
-        sorted.sort_unstable_by(f64::total_cmp);
-        let n = ((sorted.len().saturating_sub(1)) as f64 * QUIET_SHARE) as usize + 1;
-        sorted.iter().take(n).sum::<f64>() / n as f64
-    };
-
-    // A grid over the footprint and the band.
-    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-    for &(x, y) in foot.iter().chain(band) {
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x);
-        y1 = y1.max(y);
-    }
-    let (w, h) = ((x1 - x0 + 1).max(0), (y1 - y0 + 1).max(0));
-    let at = |x: i32, y: i32| -> Option<usize> {
-        (x >= x0 && y >= y0 && x - x0 < w && y - y0 < h)
-            .then(|| (y - y0) as usize * w as usize + (x - x0) as usize)
-    };
-    let mut inside = vec![false; w as usize * h as usize];
-    for &(x, y) in foot {
-        if let Some(i) = at(x, y) {
-            inside[i] = true;
-        }
-    }
-    let mut ring = vec![None; w as usize * h as usize];
-    for (&(x, y), &d) in band.iter().zip(&spread) {
-        if let Some(i) = at(x, y) {
-            ring[i] = Some(d);
-        }
-    }
-
-    // The mean of the band over `depth` steps past the segment, along one half line from a cell.
-    let depth = reach.ceil() as usize + 1;
-    let limit = (w + h) as usize + depth;
-    let end = |x: i32, y: i32, (dx, dy): (f64, f64)| -> f64 {
-        let (mut sum, mut seen, mut left, mut out) = (0.0f64, 0u32, depth, false);
-        for step in 1..=limit {
-            let t = step as f64;
-            let cell = at(
-                (f64::from(x) + t * dx).round() as i32,
-                (f64::from(y) + t * dy).round() as i32,
-            );
-            out |= cell.is_none_or(|i| !inside[i]);
-            if !out {
-                continue;
-            }
-            if let Some(d) = cell.and_then(|i| ring[i]) {
-                sum += d;
-                seen += 1;
-            }
-            left -= 1;
-            if left == 0 {
-                break;
-            }
-        }
-        sum / f64::from(seen.max(1))
-    };
-
-    let n = foot.len() as i64;
-    let (sx, sy) = foot.iter().fold((0i64, 0i64), |a, &(x, y)| {
-        (a.0 + i64::from(x), a.1 + i64::from(y))
-    });
-    let stride = ((foot.len() as f64 / THROUGH_SAMPLES as f64).sqrt().ceil() as i32).max(1);
-    let mut cells: [Vec<(i32, i32)>; 8] = Default::default();
-    let mut level = [0.0f64; 8];
-    let mut sampled = [0u32; 8];
-    for &(x, y) in foot {
-        let k = octant(n * i64::from(x) - sx, n * i64::from(y) - sy);
-        cells[k].push((x, y));
-        if x % stride == 0 && y % stride == 0 {
-            let through = DIRECTIONS.iter().fold(0.0f64, |best, &(dx, dy)| {
-                best.max(end(x, y, (dx, dy)).min(end(x, y, (-dx, -dy))))
-            });
-            level[k] += through.max(quiet);
-            sampled[k] += 1;
-        }
-    }
-    cells
-        .iter()
-        .zip(level.iter().zip(&sampled))
-        .filter(|(c, _)| !c.is_empty())
-        .map(|(c, (&sum, &m))| Sector {
-            runs: runs_of(c),
-            share: c.len() as f64 / foot.len() as f64,
-            cells: c.len() as f64,
-            free: INSIDE_ALLOWANCE * (if m == 0 { quiet } else { sum / f64::from(m) })
-                + VARIANCE_FLOOR,
-        })
-        .collect()
-}
-
 struct Scorer<'a> {
     level: &'a Level,
     /// The cells that must be valid sources, the segment's `H_d` and its band, as runs ([`runs_of`]).
     src: Vec<(i32, i32, i32)>,
     band: Vec<(i32, i32)>,
     stats: BandStats,
-    /// The segment's `H_d` by sectors, with what each may hold.
-    inside: Vec<Sector>,
     /// The size of a level pixel in level-0 pixels.
     scale: f64,
     radius: f64,
@@ -928,7 +734,6 @@ impl<'a> Scorer<'a> {
         footprint: Vec<(i32, i32)>,
         band: Vec<(i32, i32)>,
         scale: f64,
-        reach: f64,
         radius: f64,
     ) -> Option<Self> {
         if band.is_empty() {
@@ -970,11 +775,6 @@ impl<'a> Scorer<'a> {
             .sum::<f64>()
             / n;
         let var_sum = var.iter().sum();
-        let inside = if footprint.len() >= INSIDE_MIN_CELLS {
-            expected_inside(&footprint, &band, &values, &mean, reach)
-        } else {
-            Vec::new()
-        };
         let mut src = footprint;
         src.extend(band.iter().copied());
         let src = runs_of(&src);
@@ -989,7 +789,6 @@ impl<'a> Scorer<'a> {
                 var_sum,
                 hp,
             },
-            inside,
             scale,
             radius,
         })
@@ -1027,9 +826,8 @@ impl<'a> Scorer<'a> {
         }
         let mut msd = 0.0;
         let mut tone = 0.0;
-        let mean_s = sum_s.map(|s| s / n);
         for c in 0..3 {
-            let ms = mean_s[c];
+            let ms = sum_s[c] / n;
             let var_s = (sum_ss[c] / n - ms * ms).max(0.0);
             let cov = sum_as[c] / n - self.stats.mean[c] * ms;
             msd += (self.stats.var[c] + var_s - 2.0 * cov).max(0.0);
@@ -1041,40 +839,8 @@ impl<'a> Scorer<'a> {
         let e_s = sum_hp / n;
         let tex = ((self.stats.hp + VARIANCE_FLOOR) / (e_s + VARIANCE_FLOOR)).ln();
         let dist = ((dx * dx + dy * dy) as f64).sqrt() * self.scale / self.radius;
-        let outside = rim + W_TEXTURE * tex * tex + W_TONE * tone + W_DIST * dist * dist;
-        let held = (W_INSIDE * self.excess_inside(dx, dy, &mean_s)).min(INSIDE_MOST);
-        let score = outside * (1.0 + held);
+        let score = rim + W_TEXTURE * tex * tex + W_TONE * tone + W_DIST * dist * dist;
         score.is_finite().then_some(Scored { score, rim })
-    }
-
-    /// How much more the inside of the source at `(dx, dy)` holds than the marked place leads one to expect: over the
-    /// sectors, the squared logarithm of how far the variance about **the source's own band** is above what is free
-    /// (0 where it is not; less never counts). `mean_s` is the source band's mean.
-    fn excess_inside(&self, dx: i64, dy: i64, mean_s: &[f64; 3]) -> f64 {
-        let lv = self.level;
-        let row = lv.w as i64;
-        let square: f64 = mean_s.iter().map(|m| m * m).sum();
-        let mut excess = 0.0;
-        for sector in &self.inside {
-            // The sums of red, green and blue and of their squares added up, run by run in a fixed order.
-            let mut s = [0.0f64; 4];
-            for &(y, x0, x1) in &sector.runs {
-                let at = (i64::from(y) + dy) * row + dx;
-                let span = (at + i64::from(x0)) as usize..(at + i64::from(x1)) as usize;
-                for (c, plane) in lv.planes.iter().enumerate() {
-                    let (sum, squares) = sums_of(&plane[span.clone()]);
-                    s[c] += sum;
-                    s[3] += squares;
-                }
-            }
-            let cross: f64 = (0..3).map(|c| mean_s[c] * s[c]).sum();
-            let variance = (s[3] - 2.0 * cross) / sector.cells + square;
-            if variance > sector.free {
-                let over = (variance / sector.free).ln();
-                excess += sector.share * over * over;
-            }
-        }
-        excess
     }
 }
 
@@ -1480,10 +1246,9 @@ fn search_segment(pyramid: &[Level], search: &Search<'_>) -> Result<Vec<Candidat
         }
         let scale = (1u64 << l) as f64;
         let foot = coarse_footprint(foot0, l);
-        let reach = (reach0 / scale).max(1.0);
-        let band = band_cells(&pyramid[l], &foot, reach);
+        let band = band_cells(&pyramid[l], &foot, (reach0 / scale).max(1.0));
         let scorer =
-            Scorer::new(&pyramid[l], foot, band, scale, reach, norm_px).ok_or(HealError::NoRim)?;
+            Scorer::new(&pyramid[l], foot, band, scale, norm_px).ok_or(HealError::NoRim)?;
         let offsets: Vec<(i64, i64)> = if l == top {
             let r = radius_px / scale;
             let ri = r.ceil() as i64;
@@ -1665,68 +1430,5 @@ pub fn thin_fill_over(
     ThinFill {
         window: win,
         rgb: px,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A disc of radius 20 with a band of 6 round it, the band's colour `v(x, y)`; the free variance, over the sectors.
-    fn free_inside(v: impl Fn(i32, i32) -> f64) -> Vec<f64> {
-        let (mut foot, mut band) = (Vec::new(), Vec::new());
-        for y in 0..60 {
-            for x in 0..60 {
-                let d2 = (x - 30) * (x - 30) + (y - 30) * (y - 30);
-                if d2 <= 400 {
-                    foot.push((x, y));
-                } else if d2 <= 676 {
-                    band.push((x, y));
-                }
-            }
-        }
-        let values: Vec<[f64; 3]> = band.iter().map(|&(x, y)| [v(x, y); 3]).collect();
-        let n = values.len() as f64;
-        let mean = [values.iter().map(|v| v[0]).sum::<f64>() / n; 3];
-        expected_inside(&foot, &band, &values, &mean, 6.0)
-            .iter()
-            .map(|s| s.free)
-            .collect()
-    }
-
-    /// A line through the mark is busy in the band at both ends and is expected inside; a bright edge that only
-    /// touches one side of the band is not.
-    #[test]
-    fn a_line_through_is_expected_inside_and_a_rail_at_one_side_is_not() {
-        let through = free_inside(|_, y| f64::from(u8::from((y - 30).abs() <= 2)));
-        let rail = free_inside(|_, y| f64::from(u8::from(y >= 53)));
-        assert_eq!((through.len(), rail.len()), (8, 8));
-        // Every sector of this disc touches the line; those it lies in hold most of it.
-        let most = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
-        let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
-        // The rail's side of the band moves the band's mean a little; nothing of the rail itself is expected inside.
-        assert!(most(&rail) < 0.03, "{rail:?}");
-        assert!(least(&through) > 2.0 * most(&rail), "{through:?} {rail:?}");
-        assert!(most(&through) > 20.0 * most(&rail), "{through:?} {rail:?}");
-    }
-
-    #[test]
-    fn the_octants_go_round() {
-        let got: Vec<usize> = [
-            (2, 1),
-            (1, 2),
-            (-1, 2),
-            (-2, 1),
-            (-2, -1),
-            (-1, -2),
-            (1, -2),
-            (2, -1),
-        ]
-        .iter()
-        .map(|&(x, y)| octant(x, y))
-        .collect();
-        let mut sorted = got.clone();
-        sorted.sort_unstable();
-        assert_eq!(sorted, [0, 1, 2, 3, 4, 5, 6, 7], "{got:?}");
     }
 }

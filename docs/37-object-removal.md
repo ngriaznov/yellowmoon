@@ -182,7 +182,6 @@ A photo with an enabled Removal node that has a live removal **starts the worker
 1. A pyramid of box-filtered pictures (factor 2) down to a level where the piece is under about 12 px thick, and at least three levels.
 2. At the coarsest level, **every** offset in the radius is scored (one pixel steps). At each finer level, the best `M = 32` offsets (at least 4 px apart) are refined by **every** offset within ±2 px. No random numbers, no neighbour-to-neighbour copying inside a level (§3.7).
 3. The score of an offset is a **rim similarity**, computed in the log code on the **rim band** `B` (the pixels outside `H_d` within `b_r = max(3 px, 0.003 L)` of it, not in any forbidden or invalid place): the mean squared difference between the band's pixels and the pixels `o` away, **after removing each side's mean per channel** (so a tone difference does not dominate; it is carried by §4.2), plus a texture term `(log(E_t / E_s))²` with `E` the high-pass variance of each side, plus a small penalty for the mean tone difference beyond 1.5 stops (such offsets are refused at 2 stops, §4.2) and for distance. The weights are *starting* values.
-   **The inside of the source (OR-F16).** The rim says nothing about what the copy brings into the hole. That sum is therefore multiplied by `1 + min(4 · excess, 0.5)`. The footprint is cut into 8 sectors round its middle. A sector is *expected* to hold, cell by cell, the variance of the calmest 75 % of the rim band, or more where structure is seen on the band at both ends of a straight line through the cell (a line that runs through, in 8 directions). `excess` is the mean over the sectors, weighted by their size, of `ln²` of how far the sector of the source, measured about the source band's own mean, is over 1.3 times the expectation. A source that holds less than expected costs nothing, and the term adds at most half of the mismatch, so it chooses between sources whose rims match comparably. `rim` keeps its meaning (the thin class reads it). The term applies at the pyramid levels where the footprint has at least 1024 cells; below that a sector holds too few cells for a variance.
 4. **Constraints:** the whole shifted piece and its band lie inside the photo, outside every forbidden hole, and (on skin) inside the skin mask eroded by 3 analysis px (§3.5). Sources **may lie outside the visible crop**: removal runs on the photo frame, and the scheduler reads inputs "cut to the photo's extent" (`docs/23` §5.12), which OR-07 confirms (§11 question 13).
 5. **The best 8 are stored**, sorted by score, ties by `(dy, dx)` in raster order. The removal's `variant` (§6.1) picks one: 0 is the best, **Refresh adds 1** (wrapping after 8). A manual **source** replaces the choice with the stored offset and runs no search.
 
@@ -651,25 +650,20 @@ The order (OR-01, OR-02, OR-03, OR-H1 and OR-H2 done 2026-12-12; the fill method
 
 **OR-10 (done 2026-12-12, branch `or-10-big-lama`).** The weights, the fixtures and the release job exist; the decisions the spec left open: (1) **the file is f16 with the first three layers (`init`, `down.0`, `down.1`) and every bias in f32** (421,763 of 50.9 M values, +0.8 MB): all-f16 differed from the authors' f32 model by up to 0.18 on a photo, because the rounding of the first layers is amplified by the 18 blocks, against up to 0.0029 now; a loader reads each tensor's dtype. (2) The architecture is one JSON line in the header (`architecture`), the graph written again in PyTorch (`training/inpaint/folded.py`) proves it against the authors' code on every export (fold error 3 × 10⁻⁶, synthetic picture). (3) Fixtures are `.npz` f32 NCHW (format at the top of `training/inpaint/oracle.py`): six public CC0 photos with hand-drawn holes; the `building` fixture also holds the authors' activations (after the downsampling, inside block 0's Fourier unit including the interleaved spectrum, after blocks 0, 8 and 17, after the first upsampling, before the head). `output_f16` is what the shipped file computes, so OR-11's gate measures our runtime and not the storage. (4) Release `models-big-lama-1` (prerelease, never latest), made by the `inpaint` job of `models.yml`, run 48978281376. (5) **Resolved by OR-11 (below):** the weights were not fetched by `build.yml`, `release.yml` or `ci.yml` yet; add `tools/fetch/inpaint.sh` there (as `normal.sh` is, with a cache keyed on `data/models/inpaint/SHA256SUMS`) and `--require-inpaint` to `tools/licences/check_bundle.py` (with the NOTICE phrases "Samsung Research" and "github.com/advimman/lama") when the runtime bundles the model; the bundle grows by 102.8 MB.
 
-### OR-F16 · A Heal brought in a streak or an edge the marked place did not have (2026-12-28, branch `or-f16-source-interior`)
+### OR-F16 · Judging the inside of a Heal's source: tried and dropped (2026-12-28, branch `or-f16-source-interior`)
 
-**Cause.** The score read only the rim band, and the inside of a source was checked for legality alone. Where an edge only just touches the band it also inflates the band's variance, which divides `rim`, so a mismatch on the calm part becomes cheap. On the bad items of the synthetic dust set a cleaner source was usually inside the search radius, several times among the stored 8, with a slightly higher score; on `ka0312-dust14`, `ka3192-dust5` and `s5074-dust2` none was meaningfully cleaner.
+A Heal sometimes brings a streak or an edge into the hole that the marked place did not have, because the score reads only the rim band. What was available on the bad places of the synthetic dust set (a level-0 model of the search; error is RMS against the truth):
 
-**Fix.** §3.4 item 3, "the inside of the source". The constants were set while looking at the dust set and a first set of clean places, so those are not an independent test; a second set of places was drawn afterwards and nothing was changed on it. The most the term adds was first 2.0 and was lowered to 0.5 after the first set showed sources pasting an unrelated object on a calm edge (a rim twice as bad won on a quiet inside).
+| place | among the stored 8 |
+|---|---|
+| `ka2987-dust19` | chosen 85; the 8 held 17 to 23 |
+| `s5074-dust19` | chosen 126; the 8 held 40; a good source ranked 184th |
+| `xs20-dust21` | chosen 101; the 8 held 56; a good one ranked 43rd |
+| `s5074-dust15` | chosen 35, all 8 at 33 to 35; a source at 5 existed, lost in the score (0.74 against 0.26) |
+| `xs20-dust23`, `ka3192-dust12` | cleaner sources ranked far too low on the rim |
+| `ka0312-dust14`, `ka3192-dust5`, `s5074-dust2` | no meaningfully cleaner source |
 
-**Results** (Heal, before → after).
-
-| set | textured `var` > 3 | smooth `var` > 3 | error: median, 90th percentile | better / worse (> 0.005) |
-|---|---|---|---|---|
-| synthetic dust (186; 9.2) | 10 → 9 of 96 | 4 → 4 of 90 | 0.106 → 0.106, 0.896 → 0.848 | 11 / 6 |
-| clean places, first set (120, 10 photos; 0.5 chosen on it) | 5 → 5 of 40 | 1 → 1 of 20 | 0.357 → 0.360, 1.242 → 1.242 | 8 / 9 |
-| clean places, second set (95, 8 other photos; untouched) | 2 → 2 of 32 | 1 → 1 of 16 | 0.319 → 0.319, 0.971 → 0.964 | 6 / 6 |
-
-Error is the hole's RMS error in linear luminance over its mean; `var` the variance of the 7 × 7 high-pass in the hole over the truth's (1 is right). On the dust set `var` > 5 goes from 10 to 9 and `var` < 0.5 (flatter than the truth) from 37 to 41. Skin (9.3, 48 Heal marks): median ΔE00 1.13 → 1.13, worst 5.14 → 5.14, 3 better and 2 worse by more than 0.1. Fill and Auto's choice are unchanged. The gain is in the worst cases of the dust set; on clean places drawn afterwards the fix is neutral.
-
-Cost of one new Heal, CPU seconds on one thread (synthetic noise, loaded 4-core Linux, load about 4.5): a spot of radius 0.004 `L` 0.11 → 0.15 on 24 MP and 0.22 → 0.30 on 61 MP; radius 0.012 `L` 0.28 → 0.46 and 0.86 → 1.31. No new memory of note.
-
-**Limits.** `s5074-dust15` (the streak in a weave) is **not** fixed: its clean sources match the rim about three times worse, which the 0.5 limit does not bridge (a limit of 2.0 does, and pastes unrelated objects elsewhere). Places where nothing cleaner exists are unchanged. The term favors calm sources a little: slightly more results are flatter than the truth.
+A term was built that raised the score of a source whose inside held more variance than the rim led one to expect (commit `f450437d`, then reverted). On clean places drawn after its constants were fixed (95, 8 photos) it was neutral: error median 0.319 → 0.319, 90th percentile 0.971 → 0.964, 6 better and 6 worse. It cost 35 to 60 % more CPU per Heal, about 300 lines, and made new faults beside the repaired ones. It is not used.
 
 ### OR-F9 · The grain of a filled area is the photo's noise (2026-12-27, branch `or-f9-grain`)
 
