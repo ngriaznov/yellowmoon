@@ -1135,10 +1135,10 @@ pub(crate) struct RemovalSlot {
     held: Mutex<Vec<HeldExport>>,
     /// The next token of a held export.
     held_tokens: AtomicU64,
-    /// The photo's noise by level and the gain of its analysis picture, for the picture the key names: made by the first
-    /// removal that is analysed, and by no other photo (`docs/37` section 4.3).
     /// How many noise tables were made for the photo ([`Renderer::removal_noise_tables`]).
     noise_tables: AtomicU64,
+    /// The photo's noise by level and the gain of its analysis picture, for the picture the key names: made ahead once the
+    /// photo has an Object Removal node, else by the first removal that is analysed (`docs/37` section 4.3).
     photo_noise: Mutex<Option<KeptNoise>>,
 }
 
@@ -2288,8 +2288,10 @@ impl Renderer {
         let stop = CancelToken::new();
         {
             let mut st = lock(&slot.state);
-            // Left, or something to analyse has come in: that makes the table itself.
-            if self.is_retired(graph.id()) || st.wanted.is_some() {
+            // Left, or something to analyse has come in: that makes the table itself. A photo left since the pass ended has
+            // stopped the pass's run, the only token there was to stop.
+            let stopped = st.running.as_ref().is_some_and(|r| r.stop.is_cancelled());
+            if stopped || self.is_retired(graph.id()) || st.wanted.is_some() {
                 return;
             }
             st.warming = Some(stop.clone());

@@ -125,8 +125,8 @@ fn read_windows<S: PictureSource + Sync>(
     Ok(pictures)
 }
 
-/// The photo's noise table. The windows are read one after another and measured in their order, so the table is the same
-/// bits whoever asks for it and on any number of threads.
+/// The photo's noise table. The windows are read a few at a time and kept and measured in the grid's order, so the table is
+/// the same bits whoever asks for it and on any number of threads.
 pub(super) fn measure_photo<S: PictureSource + Sync>(
     source: &S,
     degain: &Degain,
