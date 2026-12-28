@@ -15,6 +15,11 @@ moves the entries below from Unreleased into a dated section for that version.
 
 The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Removal node can look different.
 
+### Changed
+
+- **Object Removal: the Method tooltip says what Auto does more exactly.**
+- **Preferences now says that updates are checked every hour, as they already were.**
+
 ### Fixed
 
 - **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.

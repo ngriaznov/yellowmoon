@@ -72,7 +72,7 @@ TIPS = {
     "Click object": "Click an object to select it.",
     "Brush": "Paint over what to remove.",
     "Spot": "Click to place a spot. Drag to set its size.",
-    "Method": "Auto heals thin or small marks and fills larger ones.",
+    "Method": "Auto heals small marks. It fills larger ones, and lines with detail around them.",
     "Refresh": "Try another source",
     "Reset source": "Go back to the automatic source.",
     "Eye, on": "Turn this removal off.",
