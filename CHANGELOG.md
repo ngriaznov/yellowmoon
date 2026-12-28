@@ -25,6 +25,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 ### Fixed
 
 - **Object Removal: fewer dots on very thin marks.** A Heal on a hair or a fine wire could leave small light and dark dots, most of all in noisy or dark places.
+- **Object Removal: Heal picks a better patch to copy.** It less often brought in a streak, an edge or a spot that was not there before.
 - **Object Removal: no more hard edge across a long healed line.** A long wire or marking healed in several stretches could show a step where two stretches met.
 - **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.
 - **Auto: Claude Code and Antigravity no longer stay on "checking".** Changing the instructions, or closing the photos, during the first check could stop it, and photos then waited until something checked again.
