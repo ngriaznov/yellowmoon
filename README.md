@@ -66,7 +66,7 @@ I don't intend to compete with existing raw processors or to replace any of them
 
 ## What it does
 
-- Opens ARW files from every Sony camera (uncompressed, lossless and compressed), Fujifilm RAF files from X and GFX cameras, and DNG files.
+- Opens ARW files from every Sony camera (uncompressed, lossless and compressed; not yet the compressed files of the A7 V and A7R VI), Fujifilm RAF files from X and GFX cameras, and DNG files.
 - Detects your camera and uses its colour profile, built from published sensor measurements of 11 Sony bodies, and the Fujifilm X-T3, X-T4 and GFX 100 (plus the cameras that share their sensors). Others use the closest one, and the photo says so.
 - Estimates the light in each photo with a learned model and renders it the way an ALEXA (ALEV III sensor) would have seen it.
 - Measures each photo's noise and sets noise reduction and sharpening to match it. Demosaicing and sharpening are variations of classic methods: an edge-directed colour-ratio demosaic, Richardson–Lucy deconvolution for capture sharpening and an unsharp mask with halo control for output sharpening.
