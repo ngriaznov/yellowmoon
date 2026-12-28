@@ -414,7 +414,7 @@ export function Preferences() {
               onChange={(on) => void store.setPreferences({ watch_downloads_during_import: on })}
             />
           </Row>
-          <Row title="Check for updates automatically" hint="Quietly, a few seconds after launch and every six hours.">
+          <Row title="Check for updates automatically" hint="Quietly, a few seconds after launch and every hour.">
             <Switch
               label="Check for updates automatically"
               checked={prefs.check_for_updates_automatically}
