@@ -314,7 +314,7 @@ fn outline_is_a_closed_8_connected_boundary() {
 #[test]
 fn rim_and_grid_sizes_follow_the_spec() {
     assert_eq!(tone::rim_count(10), 8);
-    assert_eq!(tone::rim_count(129), 9);
+    assert_eq!(tone::rim_count(41), 9);
     assert_eq!(tone::rim_count(100_000), 128);
     assert_eq!(tone::grid_side(5), 4);
     assert_eq!(tone::grid_side(101), 26);
@@ -1191,4 +1191,129 @@ fn split_parts_partition_the_mask_and_keep_its_weights() {
             );
         }
     }
+}
+
+/// OR-F15, the shape of the golden Heal chart: a slanted line cut in two near the right edge of a bright patch, with a dark gap
+/// under the patch. Past the edge both flanks of the line are flat grey, and the healed end of the first part has to be that
+/// grey, wherever near the cut the edge lies: it came out up to 0.10 off while the rim was sampled 16 px apart (0.034 now).
+#[test]
+fn the_end_of_a_part_at_a_cut_keeps_to_its_flat_flanks() {
+    for edge in (756..=786).step_by(3) {
+        let worst = line_end_off_grey(edge, true);
+        assert!(worst < 0.055, "edge at {edge}: {worst} from the flanks");
+    }
+}
+
+/// The same for a short line that is a piece of its own and ends where the part was cut: the fault was not the cut's
+/// (up to 0.074 off then, 0.048 now).
+#[test]
+fn the_end_of_a_thin_piece_keeps_to_its_flat_flanks() {
+    for edge in (756..=786).step_by(3) {
+        let worst = line_end_off_grey(edge, false);
+        assert!(worst < 0.055, "edge at {edge}: {worst} from the flanks");
+    }
+}
+
+/// The greatest distance from the flanks' grey in the hole, from 5 px past the patch's right `edge` to the line's end at x 793:
+/// the first part of a longer line cut there (`cut`), or a line that ends there.
+fn line_end_off_grey(edge: i64, cut: bool) -> f64 {
+    const GREY: f64 = 0.45;
+    let frame = Window::new(0, 0, 1248, 832);
+    let picture = Picture::from_fn(frame, |x, y| {
+        let v = match (x < edge, y) {
+            (true, ..262) => 0.7,
+            (true, 262..266) => 0.2,
+            _ => GREY,
+        };
+        [v; 3]
+    });
+    let end = if cut { 1.0 } else { (793.0 - 686.0) / 213.0 };
+    let to_line = |x: i64, y: i64| {
+        let (ax, ay, bx, by) = (686.0, 250.0, 899.0, 275.0);
+        let (px, py) = (x as f64 - ax, y as f64 - ay);
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, end);
+        (px - t * dx).hypot(py - t * dy)
+    };
+    let mask = RemovalMask::from_fn(Window::new(680, 244, 226, 38), |x, y| {
+        let d = to_line(x, y);
+        if d <= 2.0 {
+            CELL_HOLE
+        } else if d <= 5.5 {
+            CELL_BAND
+        } else {
+            0
+        }
+    })
+    .expect("mask");
+    let own = if cut {
+        let parts = mask.split_by(|x, _| usize::from(x >= 793));
+        assert_eq!(parts.len(), 2);
+        parts[0].1.clone()
+    } else {
+        mask.clone()
+    };
+    let offsets = OffsetField::constant(own.window, [0, -19]);
+    let others = |x: i64, y: i64| mask.in_filled(x, y) && !own.in_filled(x, y);
+    let piece = PieceAnalysis::build(own.clone(), Base::Heal { offsets }, frame, 6.0, &others)
+        .expect("piece");
+    let ctx = Render {
+        v: &picture,
+        texture: None,
+        key: None,
+        edge_px: 1.5,
+        seed: 1,
+        unbounded_grain: false,
+    };
+    let made = reduce(&piece, &ctx);
+    let mut worst = 0.0f64;
+    for y in own.window.y..own.window.y1() {
+        for x in (edge + 5).max(780)..own.window.x1() {
+            if !own.in_hole(x, y) {
+                continue;
+            }
+            let base = base_at(&piece, &ctx, x, y);
+            let delta = piece.tone.interp(&made.grid, x as f64, y as f64);
+            worst = worst.max((base[1] + delta[1] - GREY).abs());
+        }
+    }
+    worst
+}
+
+/// OR-F15: a narrow dark line that runs into a round hole and that the source does not have is one thing on the rim, wherever it
+/// meets it. It does not get the weight of 16 px of rim when a sample lands on it and none when the samples pass it by.
+#[test]
+fn a_dark_line_across_the_rim_weighs_what_it_covers() {
+    const GREY: f64 = 0.45;
+    let mut made_off = Vec::new();
+    for at in 0..16 {
+        let frame = Window::new(0, 0, 400, 400);
+        // A dark line 3 px wide from the left to the hole's left side, at a height of `200 + at`.
+        let picture = Picture::from_fn(frame, |x, y| {
+            let line = x < 170 && (200 + at..203 + at).contains(&y);
+            [if line { 0.1 } else { GREY }; 3]
+        });
+        let mask =
+            disc_mask(Window::new(150, 150, 101, 101), [200.0, 200.0], 40.0, 6.0).expect("mask");
+        let offsets = OffsetField::constant(mask.window, [120, 0]);
+        let piece = PieceAnalysis::build(mask, Base::Heal { offsets }, frame, 6.0, &|_, _| false)
+            .expect("piece");
+        let ctx = Render {
+            v: &picture,
+            texture: None,
+            key: None,
+            edge_px: 1.5,
+            seed: 1,
+            unbounded_grain: false,
+        };
+        let made = reduce(&piece, &ctx);
+        // 6 px inside the hole's edge, where the line meets it.
+        let delta = piece.tone.interp(&made.grid, 166.0, 201.0 + at as f64);
+        made_off.push(-delta[1]);
+    }
+    // Sampled 16 px apart this was 0 at nine of the sixteen places and 0.076 at others.
+    assert!(
+        made_off.iter().all(|&d| (0.02..0.09).contains(&d)),
+        "{made_off:?}"
+    );
 }

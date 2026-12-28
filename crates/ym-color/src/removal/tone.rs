@@ -26,7 +26,7 @@ pub const RIM_MAX: usize = 128;
 pub const GRID_MIN: usize = 4;
 /// The grid's most nodes on a side.
 pub const GRID_MAX: usize = 64;
-/// The rim's spacing in pixels (`K = perimeter / 16`).
+/// The spacing of the discs of the **grain's** band in pixels.
 pub const RIM_SPACING_PX: f64 = 16.0;
 /// The grid's spacing in pixels (a side is `box / 4`).
 pub const GRID_SPACING_PX: f64 = 4.0;
@@ -41,11 +41,19 @@ pub const TONE_RIM_MIN_PX: f64 = 1.5;
 /// The reach of a rim sample's own band, in pixels: narrow, so that what a sample compares lies where the rim lies and not out
 /// towards the edge of `H_d`. A disc of this radius holds about ten pixels outside the outline.
 pub const TONE_BAND_PX: f64 = 2.5;
+/// The tone rim's spacing in pixels (`K = clamp(ceil(outline / 5), 8, 128)`, OR-F15): twice the band's reach, so that what
+/// neighbouring samples read touches. Each sample reads its whole **stretch** of the outline, half way to each neighbour, so
+/// no part of the rim goes unread where the cap makes the samples farther apart.
+pub const TONE_RIM_SPACING_PX: f64 = 2.0 * TONE_BAND_PX;
 
-/// The number of rim samples for an outline of `perimeter_px` pixels: `clamp(ceil(perimeter / 16), 8, 128)`.
+/// The number of tone rim samples for an outline of `perimeter_px` pixels: `clamp(ceil(perimeter / 5), 8, 128)`.
 #[must_use]
 pub fn rim_count(perimeter_px: usize) -> usize {
-    ((perimeter_px as f64 / RIM_SPACING_PX).ceil() as usize).clamp(RIM_MIN, RIM_MAX)
+    spaced(perimeter_px, TONE_RIM_SPACING_PX)
+}
+
+fn spaced(perimeter_px: usize, spacing_px: f64) -> usize {
+    ((perimeter_px as f64 / spacing_px).ceil() as usize).clamp(RIM_MIN, RIM_MAX)
 }
 
 /// The grid's nodes along a box of `box_px` pixels: `clamp(ceil(box / 4), 4, 64)`.
@@ -227,15 +235,35 @@ fn band_at(
     band
 }
 
-/// The places of the rim samples: at equal steps along the outline of `area`.
-fn rim_places(area: &RemovalMask) -> Result<Vec<[i64; 2]>, RemovalError> {
-    let outline = trace_outline(area);
-    if outline.is_empty() {
-        return Err(RemovalError::EmptyPiece);
-    }
+/// The places of `count` samples at equal steps along an outline.
+fn rim_places(outline: &[[i64; 2]], count: usize) -> Vec<[i64; 2]> {
     let p = outline.len();
-    let k = rim_count(p).min(p);
-    Ok((0..k).map(|i| outline[i * p / k]).collect())
+    let k = count.min(p);
+    (0..k).map(|i| outline[i * p / k]).collect()
+}
+
+/// What each tone rim sample reads before the sources are asked: the pixels within `reach` of its stretch of the outline (the
+/// outline pixels nearer to it, along the outline, than to another sample), in reading order.
+fn stretch_bands(
+    outline: &[[i64; 2]],
+    samples: usize,
+    reach: f64,
+    area: &RemovalMask,
+    frame: Window,
+    excluded: &dyn Fn(i64, i64) -> bool,
+) -> Vec<Vec<[i32; 2]>> {
+    let p = outline.len();
+    let mut bands = vec![Vec::new(); samples];
+    for (j, &q) in outline.iter().enumerate() {
+        // Sample `i` sits at `i * p / samples`.
+        let i = (j * samples + p / 2) / p % samples;
+        bands[i].extend(band_at(q, reach, area, frame, excluded));
+    }
+    for band in &mut bands {
+        band.sort_unstable_by_key(|q| (q[1], q[0]));
+        band.dedup();
+    }
+    bands
 }
 
 /// The rim samples of a piece with their bands, the grain's band (reading order) and the tone grid with its weights.
@@ -254,7 +282,11 @@ pub(super) fn build_rim_and_grid(
     excluded: &dyn Fn(i64, i64) -> bool,
     copies: &dyn Fn([i64; 2], i64, i64) -> bool,
 ) -> Result<RimAndGrid, RemovalError> {
-    let mut grain_band: Vec<[i32; 2]> = rim_places(mask)?
+    let around = trace_outline(mask);
+    if around.is_empty() {
+        return Err(RemovalError::EmptyPiece);
+    }
+    let mut grain_band: Vec<[i32; 2]> = rim_places(&around, spaced(around.len(), RIM_SPACING_PX))
         .into_iter()
         .flat_map(|pos| band_at(pos, band_radius_px, mask, frame, excluded))
         .collect();
@@ -262,10 +294,13 @@ pub(super) fn build_rim_and_grid(
     grain_band.dedup();
     let area = tone_area(mask)?;
     let reach = TONE_BAND_PX.min(band_radius_px);
-    let rim: Vec<RimSample> = rim_places(&area)?
+    let outline = trace_outline(&area);
+    let places = rim_places(&outline, rim_count(outline.len()));
+    let bands = stretch_bands(&outline, places.len(), reach, &area, frame, excluded);
+    let rim: Vec<RimSample> = places
         .into_iter()
-        .map(|pos| {
-            let mut band = band_at(pos, reach, &area, frame, excluded);
+        .zip(bands)
+        .map(|(pos, mut band)| {
             band.retain(|q| copies(pos, i64::from(q[0]), i64::from(q[1])));
             RimSample { pos, band }
         })

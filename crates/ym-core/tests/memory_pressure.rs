@@ -48,13 +48,14 @@ impl Hand {
 
 /// A fake depth model whose weights load and unload by `hand`; `entered` is told when a run starts and `gate` (when given)
 /// holds the run until the test sends on it.
-/// The models a warning acted on, without the built-in ones: a copy of the data folder that has its weights registers Surface, and
-/// since OR-12 `Core::new` always registers the removal analyser's Fill; these tests are about the models they register themselves.
+/// The models a warning acted on, without the built-in ones: a copy of the data folder that has its weights registers Surface,
+/// Object and Scene, and since OR-12 `Core::new` always registers the removal analyser's Fill; these tests are about the models
+/// they register themselves.
 fn models_but_built_ins(report: &ym_core::memory::TrimReport) -> Vec<(&'static str, Unload)> {
     report
         .models
         .iter()
-        .filter(|(name, _)| !matches!(*name, "Surface" | "Fill"))
+        .filter(|(name, _)| !matches!(*name, "Surface" | "Fill" | "Object" | "Scene"))
         .cloned()
         .collect()
 }
