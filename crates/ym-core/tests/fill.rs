@@ -228,7 +228,9 @@ fn content_of(
             );
             Ok(content)
         }
-        PieceField::Heal(_) | PieceField::Diffuse(_) => panic!("a Fill gave a Heal's field"),
+        PieceField::Heal(_) | PieceField::HealSegments(_) | PieceField::Diffuse(_) => {
+            panic!("a Fill gave a Heal's field")
+        }
     }
 }
 
@@ -243,7 +245,7 @@ fn analysis_of(
     let forbidden = ForbiddenSet::new();
     let pass = PASS.fetch_add(1, Ordering::Relaxed);
     let req = request(&holes, &masks, 0, scene, &forbidden, pass, &|| false);
-    analyse_piece(src, &req, None, &|_, _| false)
+    analyse_piece(src, &req, None, &|_, _| false).map(|mut parts| parts.remove(0))
 }
 
 /// The node's input over the box of `H_d` grown by `by` pixels, cut to the photo, from the scene shifted by `shift` codes.
@@ -683,7 +685,9 @@ fn pieces_that_share_a_crop_run_the_network_once_and_get_the_same_content() {
         let req = request(&holes, &masks, i, &scene, &forbidden, pass, &|| false);
         match src.make(&req).expect("a field") {
             PieceField::Fill { content, .. } => contents.push(content),
-            PieceField::Heal(_) | PieceField::Diffuse(_) => panic!("a Fill gave a Heal's field"),
+            PieceField::Heal(_) | PieceField::HealSegments(_) | PieceField::Diffuse(_) => {
+                panic!("a Fill gave a Heal's field")
+            }
         }
     }
     assert_eq!(

@@ -1134,3 +1134,60 @@ fn marks_that_fall_apart_closer_in_keep_one_rim_round_all_of_them() {
         assert!(piece.mask.distances()[i] <= 9.0);
     }
 }
+
+/// The parts of a split mask hold every pixel of `H_d` once, with the unsplit mask's cells and weights bit for bit; a label whose
+/// pixels fall apart (the two arms of a U) gives one part for each arm; and the parts together are the mask again.
+#[test]
+fn split_parts_partition_the_mask_and_keep_its_weights() {
+    let window = Window::new(10, 20, 40, 30);
+    // A U: two arms and a floor, two pixels of band round a hole three wide.
+    let hole = |x: i64, y: i64| {
+        let (x, y) = (x - 10, y - 20);
+        ((5..8).contains(&x) && (4..24).contains(&y))
+            || ((30..33).contains(&x) && (4..24).contains(&y))
+            || ((5..33).contains(&x) && (21..24).contains(&y))
+    };
+    let mask = RemovalMask::from_fn(window, |x, y| {
+        if hole(x, y) {
+            CELL_HOLE
+        } else if (-2..=2).any(|d| hole(x + d, y) || hole(x, y + d)) {
+            CELL_BAND
+        } else {
+            0
+        }
+    })
+    .expect("mask");
+    // The upper slice holds both arms and no floor.
+    let parts = mask.split_by(|_, y| usize::from(y >= 35));
+    assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 0, 1]);
+    for y in 18..52 {
+        for x in 8..52 {
+            let holders: Vec<&RemovalMask> = parts
+                .iter()
+                .map(|p| &p.1)
+                .filter(|p| p.in_filled(x, y))
+                .collect();
+            assert_eq!(holders.len(), usize::from(mask.in_filled(x, y)));
+            for p in holders {
+                assert_eq!(p.cell(x, y), mask.cell(x, y));
+                for edge in [0.0, 1.5, 2.0, 7.0] {
+                    assert_eq!(
+                        p.weight(x, y, edge).to_bits(),
+                        mask.weight(x, y, edge).to_bits()
+                    );
+                }
+            }
+        }
+    }
+    let masks: Vec<&RemovalMask> = parts.iter().map(|p| &p.1).collect();
+    let whole = RemovalMask::union(&masks).expect("a mask");
+    for y in 18..52 {
+        for x in 8..52 {
+            assert_eq!(whole.cell(x, y), mask.cell(x, y));
+            assert_eq!(
+                whole.weight(x, y, 2.0).to_bits(),
+                mask.weight(x, y, 2.0).to_bits()
+            );
+        }
+    }
+}

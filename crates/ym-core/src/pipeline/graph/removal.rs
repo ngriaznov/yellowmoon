@@ -89,7 +89,8 @@ const KEY_AUTO_HEAL_MAX: f64 = 0.006;
 // What an analysis is, and what a viewer is given
 // ---------------------------------------------------------------------------------------------
 
-/// The analysis of one connected piece of a removal's hole.
+/// The analysis of one connected piece of a removal's hole, or of one part of it: a Heal searched in segments has one of these per
+/// part, all with the piece's `index`, one after another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalysedPiece {
     /// The piece's place in the hole's list.
@@ -160,30 +161,38 @@ impl RemovalAnalysis {
         if long <= 0.0 {
             return None;
         }
-        self.pieces.iter().find_map(|p| {
-            let Base::Heal { offsets } = &p.analysis.base else {
-                return None;
-            };
-            let w = p.analysis.mask.window;
-            (w.y..w.y1())
-                .flat_map(|y| (w.x..w.x1()).map(move |x| (x, y)))
-                .find(|&(x, y)| p.analysis.mask.in_hole(x, y))
-                .map(|(x, y)| {
-                    let o = offsets.get(x, y);
-                    [f64::from(o[0]) / long, f64::from(o[1]) / long]
+        self.whole_pieces().find_map(|parts| {
+            // The first hole pixel in reading order over the whole piece, whichever part holds it.
+            parts
+                .iter()
+                .filter_map(|p| {
+                    let Base::Heal { offsets } = &p.analysis.base else {
+                        return None;
+                    };
+                    let w = p.analysis.mask.window;
+                    (w.y..w.y1())
+                        .flat_map(|y| (w.x..w.x1()).map(move |x| (x, y)))
+                        .find(|&(x, y)| p.analysis.mask.in_hole(x, y))
+                        .map(|(x, y)| ((y, x), offsets.get(x, y)))
                 })
+                .min_by_key(|&(at, _)| at)
+                .map(|(_, o)| [f64::from(o[0]) / long, f64::from(o[1]) / long])
         })
+    }
+
+    /// The pieces of the hole, each as the run of its parts (one, unless a Heal searched it in segments).
+    fn whole_pieces(&self) -> impl Iterator<Item = &[AnalysedPiece]> {
+        self.pieces.chunk_by(|a, b| a.index == b.index)
     }
 
     /// How many of the pieces heal and how many fill: `(heals, fills)`.
     #[must_use]
     pub fn piece_methods(&self) -> (usize, usize) {
         let heals = self
-            .pieces
-            .iter()
-            .filter(|p| p.resolved == Resolved::Heal)
+            .whole_pieces()
+            .filter(|parts| parts.iter().any(|p| p.resolved == Resolved::Heal))
             .count();
-        (heals, self.pieces.len() - heals)
+        (heals, self.whole_pieces().count() - heals)
     }
 
     /// The outline of the hole as rings of photo-frame points (shares of the photo's width and height), every piece's boundary traced
@@ -195,8 +204,17 @@ impl RemovalAnalysis {
             return Vec::new();
         }
         let mut rings = Vec::new();
-        for p in &self.pieces {
-            rings.extend(rings_of_mask(&p.analysis.mask, frame_px));
+        for parts in self.whole_pieces() {
+            // One outline for a piece, with no line across it where it was cut into parts.
+            let masks: Vec<&RemovalMask> = parts.iter().map(|p| &p.analysis.mask).collect();
+            match masks.as_slice() {
+                [one] => rings.extend(rings_of_mask(one, frame_px)),
+                _ => {
+                    if let Some(whole) = RemovalMask::union(&masks) {
+                        rings.extend(rings_of_mask(&whole, frame_px));
+                    }
+                }
+            }
         }
         rings
     }
@@ -1534,7 +1552,7 @@ impl Renderer {
                         .any(|(j, m)| j != i && m.in_filled(x, y))
             };
             match analyse_piece(analyser.source(), &req, manual, &others_in_hole) {
-                Ok(analysis) => pieces.push(AnalysedPiece {
+                Ok(parts) => pieces.extend(parts.into_iter().map(|analysis| AnalysedPiece {
                     index: i,
                     resolved: choice.method,
                     thickness: piece.thickness,
@@ -1543,7 +1561,7 @@ impl Renderer {
                     // A Heal's search was restricted; a Fill's context is not (`docs/37` section 15, OR-09).
                     restricted: restriction.is_some() && choice.method == Resolved::Heal,
                     analysis,
-                }),
+                })),
                 Err(e) => return field_failure(e).map(Outcome::Failed),
             }
         }
@@ -2183,10 +2201,13 @@ fn clip_to_new_hole(old: &RemovalAnalysis, new: &Hole, frame: Frame) -> Option<R
     let frame_window = Window::new(0, 0, frame.width, frame.height);
     let band = rim_band_px(frame);
     let mut pieces = Vec::new();
-    for p in &old.pieces {
-        let w = p.analysis.mask.window;
+    for parts in old.whole_pieces() {
+        // The cut is made on the piece as a whole, then shared out, so that the ramp's distances are to the whole clipped hole.
+        let masks: Vec<&RemovalMask> = parts.iter().map(|p| &p.analysis.mask).collect();
+        let whole = RemovalMask::union(&masks)?;
+        let w = whole.window;
         let mask = RemovalMask::from_fn(w, |x, y| {
-            let cell = p.analysis.mask.cell(x, y);
+            let cell = whole.cell(x, y);
             if cell == CELL_HOLE && new.mask.in_hole(x, y) {
                 CELL_HOLE
             } else if cell != 0 && new.mask.in_filled(x, y) {
@@ -2199,19 +2220,32 @@ fn clip_to_new_hole(old: &RemovalAnalysis, new: &Hole, frame: Frame) -> Option<R
         if !(w.y..w.y1()).any(|y| (w.x..w.x1()).any(|x| mask.in_hole(x, y))) {
             continue;
         }
-        let Ok(analysis) = PieceAnalysis::build(
-            mask,
-            p.analysis.base.clone(),
-            frame_window,
-            band,
-            &|_, _| false,
-        ) else {
-            continue;
+        let split = if parts.len() == 1 {
+            vec![(0, mask.clone())]
+        } else {
+            mask.split_by(|x, y| {
+                parts
+                    .iter()
+                    .position(|p| p.analysis.mask.in_filled(x, y))
+                    .unwrap_or(0)
+            })
         };
-        pieces.push(AnalysedPiece {
-            analysis,
-            ..p.clone()
-        });
+        for (i, own) in split {
+            let others = |x: i64, y: i64| mask.in_filled(x, y) && !own.in_filled(x, y);
+            let Ok(analysis) = PieceAnalysis::build(
+                own.clone(),
+                parts[i].analysis.base.clone(),
+                frame_window,
+                band,
+                &others,
+            ) else {
+                continue;
+            };
+            pieces.push(AnalysedPiece {
+                analysis,
+                ..parts[i].clone()
+            });
+        }
     }
     (!pieces.is_empty()).then(|| RemovalAnalysis {
         node: old.node,

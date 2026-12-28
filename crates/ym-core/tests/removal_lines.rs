@@ -191,3 +191,38 @@ fn the_analyses_are_the_same_on_1_and_4_threads_and_in_any_order_of_the_list() {
         }
     }
 }
+
+#[test]
+fn a_line_healed_in_segments_is_parts_of_one_piece() {
+    let d = photo();
+    // The real Heal: a wire of 0.3 of the long edge is searched in three segments.
+    let r = Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            data_root: Some(data_root()),
+            gpu: None,
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread");
+    r.navigate(d.id);
+    let mut long = wire(1, [0.10, 0.375], [0.40, 0.375]);
+    long["method"] = json!("heal");
+    let src = d.source().with_settings(one(vec![long], 0.0));
+    let export = r
+        .removals_export(&src, &CancelToken::new())
+        .expect("an export");
+    let a = export.analysis(2, 1).expect("an analysis");
+    assert!(a.pieces.len() >= 3, "{} parts", a.pieces.len());
+    assert!(a.pieces.iter().all(|p| p.index == 0));
+    assert_eq!(a.piece_methods(), (1, 0));
+    // Each pixel of the filled area is in one part.
+    let union: usize = a.pieces.iter().map(|p| p.analysis.mask.filled_px()).sum();
+    let masks: Vec<_> = a.pieces.iter().map(|p| &p.analysis.mask).collect();
+    let whole = ym_color::removal::RemovalMask::union(&masks).expect("a mask");
+    assert_eq!(union, whole.filled_px());
+    // The source the page is told of is the one of the first pixel in reading order.
+    assert!(a.chosen_offset([640, 420]).is_some());
+    let viewer = settled(&r, &src);
+    assert_eq!(*viewer.analysis(2, 1).expect("viewed"), *a);
+}

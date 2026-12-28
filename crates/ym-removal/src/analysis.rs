@@ -357,6 +357,8 @@ pub struct PieceRequest<'a> {
 pub enum PieceField {
     /// A Heal's offsets over the piece's box.
     Heal(OffsetField),
+    /// A Heal searched in more than one segment (`docs/37` section 3.4): [`analyse_piece`] makes each segment a piece of its own.
+    HealSegments(Box<crate::heal::PieceHeal>),
     /// A thin piece of a Heal whose best source does not match its rim (`rim` over 1.0): the offsets whose high band the diffusion adds.
     /// The diffusion itself is made at apply time from the node's actual input (`docs/37` section 3.4, *Thin marks*).
     Diffuse(OffsetField),
@@ -621,6 +623,8 @@ impl FieldSource for HealSource {
             .is_some_and(|t| t.path == crate::heal::ThinPath::Diffusion);
         Ok(if diffuse {
             PieceField::Diffuse(offsets)
+        } else if healed.segments.len() > 1 {
+            PieceField::HealSegments(Box::new(healed))
         } else {
             PieceField::Heal(offsets)
         })
@@ -716,7 +720,12 @@ pub fn check_sources(
     Ok(())
 }
 
-/// The analysis of one piece: its field from `source` (or the removal's manual offset for a Heal, which runs no search), checked
+/// The analysis of one piece, as the piece or pieces the apply runs: one, except for a Heal searched in segments, where every
+/// 8-connected share of a segment is a piece of its own ([`RemovalMask::split_by`]) with its own rim and tone correction and the
+/// others left out of them, so that each copy is matched to the photo on both its sides and not to its neighbor (`docs/37`
+/// sections 3.4 and 4.2). The parts are in the order of the segments.
+///
+/// The field is from `source` (or the removal's manual offset for a Heal, which runs no search), checked
 /// against the photo, the forbidden set and the piece's own hole, then the rim samples and the tone grid. `excluded` says which pixels
 /// are in another hole: the removal's other pieces and the filled areas of the other removals (of this node and earlier ones) as they
 /// are. The margin of [`PieceRequest::forbidden`] is where a source may not lie and does not bound the rim bands.
@@ -729,7 +738,7 @@ pub fn analyse_piece(
     req: &PieceRequest<'_>,
     manual: Option<[i16; 2]>,
     excluded: &dyn Fn(i64, i64) -> bool,
-) -> Result<PieceAnalysis, FieldError> {
+) -> Result<Vec<PieceAnalysis>, FieldError> {
     if (req.cancelled)() {
         return Err(FieldError::Cancelled);
     }
@@ -743,10 +752,39 @@ pub fn analyse_piece(
             source.make(req)?
         }
     };
+    let band = rim_band_px(Frame {
+        width: req.frame.w,
+        height: req.frame.h,
+    });
     let base = match field {
         PieceField::Heal(offsets) => {
             check_sources(&offsets, req.mask, req.frame, req.forbidden)?;
             Base::Heal { offsets }
+        }
+        PieceField::HealSegments(healed) => {
+            let offsets = healed.offset_field();
+            check_sources(&offsets, req.mask, req.frame, req.forbidden)?;
+            let split = req
+                .mask
+                .split_by(|x, y| healed.segment_at(x, y).unwrap_or(0));
+            let mut parts = Vec::with_capacity(split.len());
+            for (_, mask) in split {
+                if (req.cancelled)() {
+                    return Err(FieldError::Cancelled);
+                }
+                let own = OffsetField::from_fn(mask.window, |x, y| offsets.get(x, y));
+                let others = |x: i64, y: i64| {
+                    excluded(x, y) || (req.mask.in_filled(x, y) && !mask.in_filled(x, y))
+                };
+                parts.push(PieceAnalysis::build(
+                    mask.clone(),
+                    Base::Heal { offsets: own },
+                    req.frame,
+                    band,
+                    &others,
+                )?);
+            }
+            return Ok(parts);
         }
         PieceField::Diffuse(offsets) => {
             check_sources(&offsets, req.mask, req.frame, req.forbidden)?;
@@ -759,17 +797,13 @@ pub fn analyse_piece(
             Base::Fill { content, offsets }
         }
     };
-    let band = rim_band_px(Frame {
-        width: req.frame.w,
-        height: req.frame.h,
-    });
-    Ok(PieceAnalysis::build(
+    Ok(vec![PieceAnalysis::build(
         req.mask.clone(),
         base,
         req.frame,
         band,
         excluded,
-    )?)
+    )?])
 }
 
 // ---------------------------------------------------------------------------------------------

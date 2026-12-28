@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use ym_color::mask_raster::Area;
 use ym_color::removal::geo::{
-    self, Geometry, PieceRun, reduction_reach_px, render_bounds, widen_piece,
+    self, Geometry, PieceRun, reduction_reach_px, render_bounds, widen_parts, widen_piece,
 };
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
@@ -168,13 +168,15 @@ struct PieceRef {
     /// The piece's `band_px` (the diffusion's margin).
     band_px: f64,
     /// At a reduced render: the piece with its hole widened by the reach of the reduction's filter ([`widen_piece`], OR-07c).
-    widened: Option<PieceAnalysis>,
+    widened: Option<Arc<PieceAnalysis>>,
+    /// The number of a widened part of a piece searched in segments, which may be more than the stored parts.
+    part: usize,
 }
 
 impl PieceRef {
     fn piece(&self) -> &PieceAnalysis {
         self.widened
-            .as_ref()
+            .as_deref()
             .unwrap_or(&self.analysis.pieces[self.index].analysis)
     }
 
@@ -274,6 +276,7 @@ impl RemovalWork {
                     seed,
                     band_px: p.band_px,
                     widened: None,
+                    part: 0,
                 });
             }
         }
@@ -287,31 +290,56 @@ impl RemovalWork {
                 height: set.frame_px[1],
             });
             let stopped = || cancel.is_cancelled();
-            let widened: Vec<Option<PieceAnalysis>> = {
+            let widened: Vec<PieceRef> = {
                 let others =
                     |x: i64, y: i64| pieces.iter().any(|q| q.original().mask.in_filled(x, y));
-                pieces
-                    .iter()
-                    .map(|p| {
-                        let wide_edge = p
-                            .edge_px
-                            .max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
-                        widen_piece(
-                            p.original(),
+                let mut widened = Vec::with_capacity(pieces.len());
+                // The parts of one piece of a removal follow one another and are widened as one.
+                for parts in pieces.chunk_by(|a, b| {
+                    Arc::ptr_eq(&a.analysis, &b.analysis)
+                        && a.analysis.pieces[a.index].index == b.analysis.pieces[b.index].index
+                }) {
+                    let first = &parts[0];
+                    let wide_edge = first
+                        .edge_px
+                        .max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
+                    let band = first.band_px.max(wide_edge);
+                    if parts.len() == 1 {
+                        let wide = widen_piece(
+                            first.original(),
                             reach,
-                            p.band_px.max(wide_edge),
+                            band,
                             frame_w,
                             radius,
                             &others,
                             &stopped,
                         )
-                        .map_err(|_| RenderError::Cancelled)
-                    })
-                    .collect::<Result<_, _>>()?
+                        .map_err(|_| RenderError::Cancelled)?;
+                        widened.push(PieceRef {
+                            widened: wide.map(Arc::new),
+                            ..first.clone()
+                        });
+                        continue;
+                    }
+                    let originals: Vec<&PieceAnalysis> =
+                        parts.iter().map(PieceRef::original).collect();
+                    let wide =
+                        widen_parts(&originals, reach, band, frame_w, radius, &others, &stopped)
+                            .map_err(|_| RenderError::Cancelled)?;
+                    match wide {
+                        Some(wide) => {
+                            widened.extend(wide.into_iter().enumerate().map(|(n, w)| PieceRef {
+                                part: n,
+                                widened: Some(Arc::new(w)),
+                                ..first.clone()
+                            }))
+                        }
+                        None => widened.extend_from_slice(parts),
+                    }
+                }
+                widened
             };
-            for (p, w) in pieces.iter_mut().zip(widened) {
-                p.widened = w;
-            }
+            pieces = widened;
         }
         // Each piece's boxes in the render's pixels.
         struct Boxes {
@@ -571,6 +599,7 @@ impl RemovalWork {
             key.extend([
                 Arc::as_ptr(&p.analysis) as usize,
                 p.index,
+                p.part,
                 edge.to_bits() as usize,
                 p.seed as usize,
             ]);

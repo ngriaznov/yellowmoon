@@ -278,6 +278,92 @@ impl RemovalMask {
         Self::from_cells(window, cells)
     }
 
+    /// The parts of the mask's `H_d` by `label`: every 8-connected set of pixels with the same label is a mask of its own, over its
+    /// own box, in the order of the labels and then of each part's first pixel in reading order. A part's cells **keep the distance to
+    /// the whole `H`**, so its weights are the unsplit mask's, bit for bit, and no ramp is notched at a cut. `label` is asked for the
+    /// pixels of `H_d` only.
+    #[must_use]
+    pub fn split_by(&self, label: impl Fn(i64, i64) -> usize) -> Vec<(usize, Self)> {
+        let (w, h) = (self.window.w, self.window.h);
+        let labels: Vec<Option<usize>> = (0..self.cells.len())
+            .map(|i| {
+                (self.cells[i] != 0).then(|| {
+                    label(
+                        self.window.x + (i % w) as i64,
+                        self.window.y + (i / w) as i64,
+                    )
+                })
+            })
+            .collect();
+        let mut seen = vec![false; self.cells.len()];
+        let mut parts = Vec::new();
+        let mut stack = Vec::new();
+        for start in 0..self.cells.len() {
+            let Some(own) = labels[start] else { continue };
+            if seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            let mut members = Vec::new();
+            let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+            while let Some(i) = stack.pop() {
+                members.push(i);
+                let (x, y) = (i % w, i / w);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                for yy in y.saturating_sub(1)..(y + 2).min(h) {
+                    for xx in x.saturating_sub(1)..(x + 2).min(w) {
+                        let j = yy * w + xx;
+                        if !seen[j] && labels[j] == Some(own) {
+                            seen[j] = true;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+            let window = Window::new(
+                self.window.x + x0 as i64,
+                self.window.y + y0 as i64,
+                x1 - x0,
+                y1 - y0,
+            );
+            let mut cells = vec![0; window.len()];
+            let mut dist = Vec::with_capacity(window.len());
+            for y in y0..y1 {
+                dist.extend_from_slice(&self.dist[y * w + x0..y * w + x1]);
+            }
+            for i in members {
+                cells[(i / w - y0) * window.w + i % w - x0] = self.cells[i];
+            }
+            parts.push((
+                own,
+                Self {
+                    window,
+                    cells,
+                    dist,
+                },
+            ));
+        }
+        parts.sort_by_key(|p| p.0);
+        parts
+    }
+
+    /// The mask of the parts together (of [`RemovalMask::split_by`], which gives back the mask that was split). `None` for no part.
+    #[must_use]
+    pub fn union(parts: &[&Self]) -> Option<Self> {
+        let first = parts.first()?.window;
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x1(), first.y1());
+        for p in parts {
+            let w = p.window;
+            (x0, y0, x1, y1) = (x0.min(w.x), y0.min(w.y), x1.max(w.x1()), y1.max(w.y1()));
+        }
+        let window = Window::new(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
+        Self::from_fn(window, |x, y| {
+            parts.iter().map(|p| p.cell(x, y)).max().unwrap_or(0)
+        })
+        .ok()
+    }
+
     /// The cells in reading order over the box (0, [`CELL_BAND`] or [`CELL_HOLE`]); the device uploads them.
     #[must_use]
     pub fn cells(&self) -> &[u8] {

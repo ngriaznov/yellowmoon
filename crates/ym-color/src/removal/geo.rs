@@ -135,44 +135,115 @@ pub fn widen_piece(
     if reach_px < 1 {
         return Ok(None);
     }
-    let Some(w) = Widener::new(piece, reach_px, band_px, frame, band_radius_px, cancelled)? else {
+    let Some(w) = Widener::new(
+        &piece.mask,
+        &piece.base,
+        reach_px,
+        band_px,
+        frame,
+        band_radius_px,
+        cancelled,
+    )?
+    else {
         return Ok(None);
     };
-    // Whether a reach is allowed does not depend on how the reaches below it fare: a smaller reach has fewer pixels to fill, from the
-    // same sources (`Widener::source_of` does not depend on the reach), and those sources are the nearer to being outside the
-    // smaller hole. So the largest allowed reach is found by halving, and the pieces are made only from there down, as the search
-    // that tried every reach in turn would have, until one is made.
-    if !w.allowed(1, excluded, cancelled)? {
+    w.largest(reach_px, excluded, cancelled, |reach| {
+        w.make(reach, excluded, cancelled)
+    })
+}
+
+/// [`widen_piece`] for the parts of one piece that was searched in segments ([`RemovalMask::split_by`]; each a Heal). The **whole**
+/// hole is widened as one, by the largest reach the whole allows, and each pixel goes to the part of the nearest pixel of the whole
+/// `H_d`: the widened parts partition the widened hole, so a reduced view has no gap and no overlap at a cut. A part's rim leaves out
+/// the other parts. `None` when no reach is allowed (the parts are then run as they are). The answer may hold more parts than were
+/// given, when a part's widened share falls apart.
+///
+/// # Errors
+/// [`WidenCancelled`] when `cancelled` says so.
+pub fn widen_parts(
+    parts: &[&PieceAnalysis],
+    reach_px: i64,
+    band_px: f64,
+    frame: Window,
+    band_radius_px: f64,
+    excluded: &dyn Fn(i64, i64) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Vec<PieceAnalysis>>, WidenCancelled> {
+    if reach_px < 1 {
         return Ok(None);
     }
-    let (mut lo, mut hi) = (1, reach_px);
-    while lo < hi {
-        let mid = (lo + hi + 1) / 2;
-        if w.allowed(mid, excluded, cancelled)? {
-            lo = mid;
-        } else {
-            hi = mid - 1;
+    let masks: Vec<&RemovalMask> = parts.iter().map(|p| &p.mask).collect();
+    let Some(mask) = RemovalMask::union(&masks) else {
+        return Ok(None);
+    };
+    let owner = |x: i64, y: i64| parts.iter().position(|p| p.mask.in_filled(x, y));
+    let offsets = OffsetField::from_fn(mask.window, |x, y| {
+        owner(x, y)
+            .and_then(|i| parts[i].offsets())
+            .map_or([0, 0], |o| o.get(x, y))
+    });
+    let base = Base::Heal { offsets };
+    let Some(w) = Widener::new(
+        &mask,
+        &base,
+        reach_px,
+        band_px,
+        frame,
+        band_radius_px,
+        cancelled,
+    )?
+    else {
+        return Ok(None);
+    };
+    let reach_box = |reach: i64| reach + w.band_px + 1;
+    w.largest(reach_px, excluded, cancelled, |reach| {
+        let Some((wide, base)) = w.widened(reach, excluded, cancelled)? else {
+            return Ok(None);
+        };
+        let Some(all) = base_offsets(&base) else {
+            return Ok(None);
+        };
+        let split = wide.split_by(|x, y| {
+            w.nearest_px(reach_box(reach), x, y)
+                .and_then(|(xx, yy)| owner(xx, yy))
+                .unwrap_or(0)
+        });
+        let mut made = Vec::with_capacity(split.len());
+        for (_, part) in split {
+            if cancelled() {
+                return Err(WidenCancelled);
+            }
+            let own = OffsetField::from_fn(part.window, |x, y| all.get(x, y));
+            let others =
+                |x: i64, y: i64| excluded(x, y) || (wide.in_filled(x, y) && !part.in_filled(x, y));
+            let Ok(analysis) = PieceAnalysis::build(
+                part.clone(),
+                Base::Heal { offsets: own },
+                frame,
+                band_radius_px,
+                &others,
+            ) else {
+                return Ok(None);
+            };
+            made.push(analysis);
         }
-    }
-    for reach in (1..=lo).rev() {
-        if cancelled() {
-            return Err(WidenCancelled);
-        }
-        if let Some(wide) = w.make(reach, excluded, cancelled)? {
-            return Ok(Some(wide));
-        }
-    }
-    Ok(None)
+        Ok(Some(made))
+    })
 }
 
 /// [`widen_piece`] was stopped by its `cancelled` check before it had an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WidenCancelled;
 
+/// The nearest pixel of `H_d` found for a pixel: `None` when there is none within reach.
+type Nearest = Option<(i64, i64)>;
+
 /// What the reaches of one [`widen_piece`] share: the distance to the hole over the largest box, and for each pixel the offset of the
 /// nearest pixel of the piece's own `H_d` (made when it is first asked for).
 struct Widener<'a> {
-    piece: &'a PieceAnalysis,
+    /// The hole that is widened, and what it copies.
+    mask: &'a RemovalMask,
+    base: &'a Base,
     frame: Window,
     band: f64,
     band_px: i64,
@@ -183,15 +254,51 @@ struct Widener<'a> {
     grid: Window,
     /// The chessboard distance of each pixel of `grid` to the piece's `H_d` (a large number when there is none).
     ring: Vec<i32>,
-    /// The offset of the nearest pixel of `H_d` of each pixel of `grid`, once it was asked for.
-    nearest: std::cell::RefCell<Vec<Option<[i16; 2]>>>,
+    /// The nearest pixel of `H_d` of each pixel of `grid`, once it was asked for.
+    nearest: std::cell::RefCell<Vec<Option<Nearest>>>,
     /// The offset every pixel of the piece's `H_d` has, when it is one.
     uniform: Option<[i16; 2]>,
 }
 
 impl<'a> Widener<'a> {
+    /// What `make` gives at the largest reach, `reach_px` or less, that is allowed and that it can make.
+    fn largest<T>(
+        &self,
+        reach_px: i64,
+        excluded: &dyn Fn(i64, i64) -> bool,
+        cancelled: &dyn Fn() -> bool,
+        make: impl Fn(i64) -> Result<Option<T>, WidenCancelled>,
+    ) -> Result<Option<T>, WidenCancelled> {
+        // Whether a reach is allowed does not depend on how the reaches below it fare: a smaller reach has fewer pixels to fill, from
+        // the same sources (`Widener::source_of` does not depend on the reach), and those sources are the nearer to being outside the
+        // smaller hole. So the largest allowed reach is found by halving, and the pieces are made only from there down, as the search
+        // that tried every reach in turn would have, until one is made.
+        if !self.allowed(1, excluded, cancelled)? {
+            return Ok(None);
+        }
+        let (mut lo, mut hi) = (1, reach_px);
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if self.allowed(mid, excluded, cancelled)? {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        for reach in (1..=lo).rev() {
+            if cancelled() {
+                return Err(WidenCancelled);
+            }
+            if let Some(made) = make(reach)? {
+                return Ok(Some(made));
+            }
+        }
+        Ok(None)
+    }
+
     fn new(
-        piece: &'a PieceAnalysis,
+        mask: &'a RemovalMask,
+        base: &'a Base,
         reach_px: i64,
         band_px: f64,
         frame: Window,
@@ -199,12 +306,11 @@ impl<'a> Widener<'a> {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, WidenCancelled> {
         let band = band_px.max(0.0).ceil();
-        let big = Self::big_box(piece, reach_px, band, frame);
+        let big = Self::big_box(mask, reach_px, band, frame);
         let Some(big) = big else { return Ok(None) };
-        let holes =
-            RemovalMask::from_fn(big, |x, y| u8::from(piece.mask.in_hole(x, y)) * CELL_HOLE).ok();
+        let holes = RemovalMask::from_fn(big, |x, y| u8::from(mask.in_hole(x, y)) * CELL_HOLE).ok();
         let Some(holes) = holes else { return Ok(None) };
-        let old = piece.mask.window;
+        let old = mask.window;
         let (x0, y0) = (big.x.min(old.x), big.y.min(old.y));
         let (x1, y1) = (big.x1().max(old.x1()), big.y1().max(old.y1()));
         let grid = Window::new(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
@@ -214,7 +320,7 @@ impl<'a> Widener<'a> {
         let mut ring = vec![far; grid.len()];
         for y in 0..h {
             for x in 0..w {
-                if piece.mask.in_filled(grid.x + x as i64, grid.y + y as i64) {
+                if mask.in_filled(grid.x + x as i64, grid.y + y as i64) {
                     ring[y * w + x] = 0;
                 }
             }
@@ -261,11 +367,11 @@ impl<'a> Widener<'a> {
                 ring[y * w + x] = d;
             }
         }
-        let uniform = piece.offsets().and_then(|o| {
+        let uniform = base_offsets(base).and_then(|o| {
             let mut found: Option<[i16; 2]> = None;
             for y in old.y..old.y1() {
                 for x in old.x..old.x1() {
-                    if !piece.mask.in_filled(x, y) {
+                    if !mask.in_filled(x, y) {
                         continue;
                     }
                     let v = o.get(x, y);
@@ -280,7 +386,8 @@ impl<'a> Widener<'a> {
         });
         let len = grid.len();
         Ok(Some(Self {
-            piece,
+            mask,
+            base,
             frame,
             band,
             band_px: band as i64,
@@ -294,9 +401,9 @@ impl<'a> Widener<'a> {
     }
 
     /// The box the widened mask can be in for `reach`, cut to the frame; `None` when nothing of it is in the frame.
-    fn big_box(piece: &PieceAnalysis, reach: i64, band: f64, frame: Window) -> Option<Window> {
+    fn big_box(mask: &RemovalMask, reach: i64, band: f64, frame: Window) -> Option<Window> {
         let g = reach + band as i64 + 1;
-        let old = piece.mask.window;
+        let old = mask.window;
         let (x0, y0) = ((old.x - g).max(frame.x), (old.y - g).max(frame.y));
         let (x1, y1) = (
             (old.x1() + g).min(frame.x1()),
@@ -324,33 +431,28 @@ impl<'a> Widener<'a> {
         }
     }
 
-    /// The offset a pixel of the widened hole takes: its own when it is in the piece's `H_d`, else the nearest pixel's, the first found
-    /// in growing squares, the closest of a square by distance and then reading order, `[0, 0]` when there is none within `reach_box`.
-    /// Only the square at the pixel's chessboard distance is searched (the squares inside it hold no pixel of `H_d`).
-    fn source_of(&self, offsets: &OffsetField, reach_box: i64, x: i64, y: i64) -> [i16; 2] {
-        let Some(gi) = self.grid.index(x, y) else {
-            return [0, 0];
-        };
+    /// The pixel of the piece's `H_d` that a pixel of the widened hole goes with: itself when it is in `H_d`, else the nearest one, the
+    /// first found in growing squares, the closest of a square by distance and then reading order; `None` when there is none within
+    /// `reach_box`. Only the square at the pixel's chessboard distance is searched (the squares inside it hold no pixel of `H_d`).
+    fn nearest_px(&self, reach_box: i64, x: i64, y: i64) -> Option<(i64, i64)> {
+        let gi = self.grid.index(x, y)?;
         let d = i64::from(self.ring[gi]);
         if d == 0 {
-            return offsets.get(x, y);
+            return Some((x, y));
         }
         if d > reach_box {
-            return [0, 0];
-        }
-        if let Some(u) = self.uniform {
-            return u;
+            return None;
         }
         if let Some(found) = self.nearest.borrow()[gi] {
             return found;
         }
-        let w = self.piece.mask.window;
+        let w = self.mask.window;
         let mut best: Option<(i64, i64, i64)> = None;
         let (ya, yb) = ((y - d).max(w.y), (y + d).min(w.y1() - 1));
         for yy in ya..=yb {
             let edge = yy == y - d || yy == y + d;
             let mut look = |xx: i64| {
-                if self.piece.mask.in_filled(xx, yy) {
+                if self.mask.in_filled(xx, yy) {
                     let q = (xx - x).pow(2) + (yy - y).pow(2);
                     if best.is_none_or(|b| q < b.0) {
                         best = Some((q, xx, yy));
@@ -367,9 +469,24 @@ impl<'a> Widener<'a> {
                 }
             }
         }
-        let found = best.map_or([0, 0], |(_, xx, yy)| offsets.get(xx, yy));
+        let found = best.map(|(_, xx, yy)| (xx, yy));
         self.nearest.borrow_mut()[gi] = Some(found);
         found
+    }
+
+    /// The offset a pixel of the widened hole takes: that of [`Widener::nearest_px`], `[0, 0]` when there is none.
+    fn source_of(&self, offsets: &OffsetField, reach_box: i64, x: i64, y: i64) -> [i16; 2] {
+        // One offset on all of `H_d` needs no search (the pixels it is asked for are within `reach_box`).
+        if let Some(u) = self.uniform
+            && self
+                .grid
+                .index(x, y)
+                .is_some_and(|i| i64::from(self.ring[i]) <= reach_box && self.ring[i] != 0)
+        {
+            return u;
+        }
+        self.nearest_px(reach_box, x, y)
+            .map_or([0, 0], |(xx, yy)| offsets.get(xx, yy))
     }
 
     /// Whether every pixel of the hole widened by `reach` has a source that is in the frame, is not in a place `excluded` names and is
@@ -380,10 +497,10 @@ impl<'a> Widener<'a> {
         excluded: &dyn Fn(i64, i64) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<bool, WidenCancelled> {
-        let Some(offsets) = self.piece.offsets() else {
+        let Some(offsets) = base_offsets(self.base) else {
             return Ok(true);
         };
-        let Some(big) = Self::big_box(self.piece, reach, self.band, self.frame) else {
+        let Some(big) = Self::big_box(self.mask, reach, self.band, self.frame) else {
             return Ok(false);
         };
         let reach_box = reach + self.band_px + 1;
@@ -415,8 +532,22 @@ impl<'a> Widener<'a> {
         excluded: &dyn Fn(i64, i64) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<PieceAnalysis>, WidenCancelled> {
-        let piece = self.piece;
-        let Some(big) = Self::big_box(piece, reach, self.band, self.frame) else {
+        Ok(match self.widened(reach, excluded, cancelled)? {
+            Some((mask, base)) => {
+                PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded).ok()
+            }
+            None => None,
+        })
+    }
+
+    /// The mask and the base widened by `reach`, `None` when there is no such mask or a source of it is not allowed.
+    fn widened(
+        &self,
+        reach: i64,
+        excluded: &dyn Fn(i64, i64) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<(RemovalMask, Base)>, WidenCancelled> {
+        let Some(big) = Self::big_box(self.mask, reach, self.band, self.frame) else {
             return Ok(None);
         };
         // The box of what is set.
@@ -450,14 +581,14 @@ impl<'a> Widener<'a> {
                 }
                 if stopped.get() {
                     [0, 0]
-                } else if piece.mask.in_filled(x, y) {
+                } else if self.mask.in_filled(x, y) {
                     o.get(x, y)
                 } else {
                     self.source_of(o, reach_box, x, y)
                 }
             })
         };
-        let base = match &piece.base {
+        let base = match self.base {
             Base::Heal { offsets } => Base::Heal {
                 offsets: extend(offsets),
             },
@@ -487,7 +618,7 @@ impl<'a> Widener<'a> {
                 }
             }
         }
-        Ok(PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded).ok())
+        Ok(Some((mask, base)))
     }
 }
 
@@ -1066,6 +1197,85 @@ mod tests {
             widened >= 40 && refused >= 15 && cut >= 10,
             "{widened} widened, {refused} refused, {cut} cut"
         );
+    }
+
+    /// A long slanting line in parts: at the reaches of the reduced views (1/2, 1/4, a thumbnail) the widened parts cover what the
+    /// unsplit line widened by the same reach covers, each pixel once, so no gap or line is left at a cut.
+    #[test]
+    fn widened_parts_partition_the_widened_line() {
+        let frame = Window::new(0, 0, 900, 900);
+        let window = Window::new(100, 500, 600, 140);
+        let inside = |x: i64, y: i64| {
+            let along = x - 110;
+            (0..580).contains(&along) && (y - 510 - along / 6).abs() <= 2
+        };
+        let mask = RemovalMask::from_fn(window, |x, y| {
+            if inside(x, y) {
+                CELL_HOLE
+            } else if (-3..=3).any(|d| inside(x, y + d) || inside(x + d, y)) {
+                CELL_BAND
+            } else {
+                0
+            }
+        })
+        .expect("mask");
+        // Three parts with different sources, all above the line and clear of it.
+        let offset = |part: usize| [[0i16, -300], [7, -340], [-9, -320]][part];
+        let split = mask.split_by(|x, _| ((x - 100) / 200).clamp(0, 2) as usize);
+        let parts: Vec<PieceAnalysis> = split
+            .iter()
+            .map(|(k, own)| {
+                let offsets = OffsetField::constant(own.window, offset(*k));
+                PieceAnalysis::build(own.clone(), Base::Heal { offsets }, frame, 6.0, &|x, y| {
+                    mask.in_filled(x, y) && !own.in_filled(x, y)
+                })
+                .expect("part")
+            })
+            .collect();
+        let whole = PieceAnalysis::build(
+            mask.clone(),
+            Base::Heal {
+                offsets: OffsetField::constant(window, offset(0)),
+            },
+            frame,
+            6.0,
+            &|_, _| false,
+        )
+        .expect("whole");
+        let originals: Vec<&PieceAnalysis> = parts.iter().collect();
+        // The reaches and ramps of renders 2, 4 and 40 analysis pixels to a pixel.
+        for r in [2.0, 4.0, 40.0f64] {
+            let reach = reduction_reach_px(r);
+            let band = 1.5 * r;
+            let excluded = |x: i64, y: i64| mask.in_filled(x, y);
+            let one = widen_piece(&whole, reach, band, frame, 6.0, &excluded, &|| false)
+                .expect("not stopped")
+                .expect("widened");
+            let wide = widen_parts(&originals, reach, band, frame, 6.0, &excluded, &|| false)
+                .expect("not stopped")
+                .expect("widened");
+            assert!(wide.len() >= 3);
+            let w = one.mask.window;
+            for y in w.y - 2..w.y1() + 2 {
+                for x in w.x - 2..w.x1() + 2 {
+                    let holders: Vec<&PieceAnalysis> =
+                        wide.iter().filter(|p| p.mask.in_filled(x, y)).collect();
+                    assert_eq!(
+                        holders.len(),
+                        usize::from(one.mask.in_filled(x, y)),
+                        "r {r}: ({x}, {y})"
+                    );
+                    if let Some(p) = holders.first() {
+                        assert_eq!(p.mask.cell(x, y), one.mask.cell(x, y), "r {r}: ({x}, {y})");
+                        assert_eq!(
+                            p.mask.weight(x, y, band).to_bits(),
+                            one.mask.weight(x, y, band).to_bits(),
+                            "r {r}: ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The node thumbnails are drawn 160 pixels across, so a 61 MP photo has 59 analysis pixels to a render pixel: every hole is widened by
