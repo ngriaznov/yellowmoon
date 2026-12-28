@@ -160,3 +160,34 @@ fn with_no_fill_to_be_had_a_busy_wire_is_healed() {
     let got = of(&r, &d, vec![into_the_tree(1)], 0.0, &[1]);
     assert_eq!(got, [Resolved::Heal]);
 }
+
+#[test]
+fn the_analyses_are_the_same_on_1_and_4_threads_and_in_any_order_of_the_list() {
+    let d = photo();
+    let r = renderer(true);
+    r.navigate(d.id);
+    let list = [
+        over_sky(1),
+        into_the_tree(2),
+        wire(3, [0.02, 0.14], [0.14, 0.14]),
+    ];
+    let run = |threads: usize, order: [usize; 3]| {
+        let removals = order.iter().map(|&i| list[i].clone()).collect();
+        let src = d.source().with_settings(one(removals, 0.0));
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a pool");
+        let set = pool
+            .install(|| r.removals_export(&src, &CancelToken::new()))
+            .expect("an export");
+        [1, 2, 3].map(|id| set.analysis(2, id).expect("an analysis").clone())
+    };
+    let first = run(1, [0, 1, 2]);
+    assert_eq!(first[1].pieces[0].resolved, Resolved::Fill);
+    for threads in [1, 4] {
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            assert!(run(threads, order) == first, "{threads} threads, {order:?}");
+        }
+    }
+}

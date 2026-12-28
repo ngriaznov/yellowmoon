@@ -13,6 +13,7 @@ from PIL import Image
 import or19_common as O
 import or19_composites as C
 import or19_lines as F
+import or19_lines_holdout as H
 
 HERE = Path(__file__).resolve().parent
 
@@ -259,3 +260,13 @@ def test_blot_sees_one_bad_patch_that_the_mean_hides():
     assert F.blot(gt, gt, ys, xs) == 0.0
     assert F.blot(res, gt, ys, xs) > 0.5
     assert np.abs(np.log2(F.luma(res[ys, xs]) / F.luma(gt[ys, xs]))).mean() < 0.02
+
+
+def test_a_short_line_is_a_seeded_piece_of_the_long_one():
+    line = {"item": "a-clear_sky-3", "region": "clear_sky", "width": 0.0012, "points": [[0.1, 0.2], [0.4, 0.2]], "length": 0.3}
+    L = 6000
+    s = H.short_of(line, L, 1)
+    assert s == H.short_of(line, L, 1) and s["item"] == "a-clear_sky-3-short"
+    assert s["length"] * L == pytest.approx((H.RATIOS[1] - 0.785) * F.brush_px(0.0012 * L), abs=0.5)
+    assert all(0.1 - 1e-6 <= x <= 0.4 + 1e-6 for x, _ in s["points"])
+    assert H.short_of({**line, "points": [[0.1, 0.2], [0.101, 0.2]]}, L, 1) is None

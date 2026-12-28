@@ -93,6 +93,18 @@ Each removal's selection is **one mask-row-like item**, so the raster code and t
 
    *Why:* on pasted lines (OR-F11, 16 raws) a Heal over sky could not be told from a Fill (spread 0.09 at most) and cost a twentieth to a tenth of its CPU time, while on skin and where a line runs from sky into detail the Fill was better. *Limits:* the measure is a spread, so a smooth ramp steeper than 0.1 stop over one square counts as busy (the Fill then does it, only slower); a line longer than the short side stays a Heal; lines shorter than 5 thicknesses stay a Heal; the Fill smooths skin grain and can smudge very fine detail; the thresholds come from pasted lines, not real wires.
 
+   *Hold-out* (8 raws the rule was not made on; lines pasted, healed and filled; `tools/eval/removal/or19_lines_holdout.py`; "better" is a difference over 0.05 in LPIPS, or 0.05 stop in the worst local error):
+
+   | Ring spread | Lines | Worst local error: Fill better / Heal better | LPIPS: Fill better / Heal better |
+   |---|---|---|---|
+   | ≤ 0.1 stop (Auto heals) | 43 | 13 / 3 | 1 / 0 |
+   | > 0.1 stop (Auto fills) | 35 | 30 / 3 | 18 / 2 |
+   | no spread (length 4.5 thicknesses) | 3 | 2 / 0 | 0 / 0 |
+
+   Three short lines say nothing about the limit of 5. **High ISO is covered on Sony by one file only** (ILCE-7C, ISO 2000, a defocused background; spread 0.01 to 0.06); the other high-ISO file is a Fujifilm X70 at ISO 6400. **The X70 case:** on a line in deep shadow there (spread 0.037, `t` about 0.0016 `L`) the Heal leaves a dotted trail that the Fill does not (LPIPS 0.253 against 0.021). Its cause is the Heal's tone correction following the noise along a very thin mark; it is a fault of the Heal on noisy photos, not of the limit. Note also that the LogC4 toe holds down detail in deep shadow as it does noise.
+
+   *Known limit of the Heal:* a piece longer than 0.10 `L` is cut into segments with their own offsets (§3.4), which switch abruptly at a join; the tone correction over the whole piece cannot hide it, and a hard edge can show across a healed line (seen on lines of 0.11 `L` and 0.28 `L`, faint on the second).
+
 1. **Thin** (`t` ≤ 0.004 `L`): **Heal**, whatever its length, unless rule 0 applies. This is dust, hairs, wires, scratches and thin markings. A piece thinner than 0.0015 `L` uses the diffusion path of §3.4.
 2. **Small** (`t` ≤ 0.010 `L`): **Heal**, in short pieces along its length (§3.4).
 3. **On skin** (the piece mostly inside the skin mask) and `t` ≤ 0.020 `L`: **Heal**, from skin.

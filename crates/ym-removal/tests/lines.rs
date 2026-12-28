@@ -2,7 +2,7 @@
 
 use ym_color::mask_raster::{Area, Stroke};
 use ym_color::removal::{Picture, Window};
-use ym_removal::analysis::{FieldError, PictureSource, piece_masks};
+use ym_removal::analysis::{FieldError, ForbiddenSet, PictureSource, piece_masks};
 use ym_removal::holes::{
     AUTO_RING_BUSY_STOPS, Frame, Hole, HoleSettings, Method, Resolved, Selection, build_hole,
     choose,
@@ -136,4 +136,52 @@ fn auto_fills_a_busy_line_and_nothing_else_changes() {
         choose(&dot, Method::Auto, |_| false, |_| true)[0].method,
         Resolved::Heal
     );
+}
+
+#[test]
+fn the_spread_and_the_choice_have_the_same_bits_on_any_threads_and_in_any_order() {
+    // A noisy, graded picture with edges, so that every sum has something to round.
+    let picture = Grey(|x, y| {
+        0.3 + y as f64 / 900.0 * CODES_PER_STOP
+            + 0.35 * CODES_PER_STOP * noise(x, y)
+            + if x > 500 && (y / 16) % 2 == 0 {
+                0.02
+            } else {
+                0.0
+            }
+    });
+    let lines = [
+        wire(),
+        hole(0.005, &[[0.2, 0.52], [0.6, 0.52]]),
+        hole(0.005, &[[0.45, 0.45], [0.55, 0.56]]),
+    ];
+    let run = |threads: usize, order: &[usize]| -> Vec<(u64, Resolved)> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a pool");
+        pool.install(|| {
+            let mut got = vec![(0, Resolved::Heal); lines.len()];
+            for &i in order {
+                let mut others = ForbiddenSet::new();
+                for &j in order {
+                    if j != i {
+                        others.add_hole(&lines[j], 0);
+                    }
+                }
+                let s = spread(&lines[i], &picture, &|x, y| others.contains(x, y));
+                let busy = s > AUTO_RING_BUSY_STOPS;
+                let method = choose(&lines[i], Method::Auto, |_| false, |_| busy)[0].method;
+                got[i] = (s.to_bits(), method);
+            }
+            got
+        })
+    };
+    let first = run(1, &[0, 1, 2]);
+    assert!(first.iter().all(|&(bits, _)| f64::from_bits(bits) > 0.0));
+    for threads in [1, 4] {
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            assert_eq!(run(threads, &order), first, "{threads} threads, {order:?}");
+        }
+    }
 }
