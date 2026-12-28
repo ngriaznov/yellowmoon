@@ -332,7 +332,7 @@ Measured on synthetic noise (24 seeds, rings from radius 15 width 3 to radius 15
 - **Grain from a Film node upstream switches the bound off.** The Film's grain is not in the photo's noise, and bounded by it a patch after a Film node came out with clearly less grain than round it (high-pass sd of one hole in 8-bit codes, ring 41: 39.8 without the bound, 20.7 with it; Heal 41.8 and 29.2). So the render uses `s = 1` where grain reaches the node: a Film node not bypassed, Strength and grain amount above 0, whose picture comes to the node through links, mixers and Reference Grades (`pipeline::grain_reaches`, one function for every render). Decided when the render is planned: switching the Film or its grain changes the picture and analyses nothing again. **The limit:** the switch is all or nothing, so with even weak grain upstream a hole in fine texture speckles as it did before OR-F12. Measured on a Heal among bare branches with Portra 800 grain 10 and 25 before the node: the speckle is visible again, the high-pass sd inside is 35.7 and 36.1 8-bit codes against 37.2 and 37.5 round it (grain 0, bounded: 23.2 against 37.2; no Film node and no bound: 24.7 against 26.2).
 - **How often clean photos lose grain.** Rings of clean areas on 9 raws (Bayer and X-Trans, ISO 100 to 2120; 31 rings with no texture by eye and measure): the amplitude `√s` has a median of 1.000 and a 10th percentile of 0.915 (small 0.93, large 0.89, centre 0.97, corner 0.89; lowest 0.73). Textured rings have `s` of 0.05 to 0.4.
 - **What it gains and costs.** On 59 places pasted into 4 raws and scored against the real picture, Fill changed by more than half a code on 5 of 31, and all 5 came closer (hole LPIPS 0.643 to 0.556, 0.724 to 0.647, 0.408 to 0.387 among them), none worse; Heal changed on 5 of 28, 4 the same within 0.003 and one worse by score (0.397 to 0.445) that lost its coloured dots. **The cost: in fine texture the patch is smoother than its surroundings.** On that small hole the texture ratio (truth 0.92) went from 0.94 to 0.61 (Heal) and from 0.83 to 0.32 (Fill). On the 16 photos of OR-F9 the grain inside over round went from a median of 1.09 to 1.06 and a 10th percentile of 0.94 to 0.63 (Auto), 0.97 to 0.83 (Heal), all in textured places (foliage, grass, sand, paving).
-- **Time**, on 2 threads of the build machine, once per photo: reading and measuring 2.4 s at 24 MP and at 57 MP, 2.7 s at 100 MP (of it, building the table about 0.5 s on one thread). A photo with no removal reads nothing.
+- **Time**, once per photo, 4 threads of a loaded build machine: 1.9 s at 24 MP and 2.6 s at 61 MP (windows read four at a time, the table's nine parts built side by side). It is made as soon as the photo has an Object Removal node, so a first removal placed after that does not wait for it (section 15, "OR-F3, second part"). A photo with no node reads nothing.
 
 **A downsized picture shows less grain in a filled area than round it** (measured with OR-F9; older than it). The grain is white from one photo pixel to the next; a camera's noise is correlated over neighbours, so averaging takes more of the grain than of the photo's noise. Grain inside over round a spot in Fit view (1400 px wide) on two high ISO photos: 0.79 (X-T10, a smooth surface; 0.60 in the export reduced to the same size, 0.84 at 100 %) and 0.37 (X70, a textured wall, part of whose ring is texture; 0.45, 0.87). A preview has a second loss: the analysis picture of a reduced render is the reduced picture read back at photo pixels, so little noise is measured there (white synthetic noise: 0.92 in the reduced export, 0.23 at 1/2 and 0.03 at 1/5 in the reduced view; the rule before OR-F9 did the same). A view at 100 % and a full-size export are not affected. Not changed here.
 
@@ -782,6 +782,30 @@ Ten spots far apart share no pixels and are as before (19.7 MP at 61 MP, both). 
 **For OR-19 (a wider search).** Nothing here assumes a fixed window per piece: the store is by rectangle and holds any size. A wider search makes windows larger (pixels grow with the square of the radius), and a window over 16 MP is read but not kept.
 
 **The node thumbnail and the preview** (OR-F2 "Not done, proposed"; measured only, one run each, load about 11, branch build, 160 px thumbnails after the analyses are done): first pass 0.6 to 2.4 s with no removal (24 to 61 MP), 0.9 to 3.0 s with three, 1.0 to 3.6 s with ten; a re-make after a change of Edge 0.1 to 0.35 s with three and 0.2 to 1.0 s with ten. That is how long a frame can wait behind the job.
+
+### OR-F3, second part · What the person waits for (2026-12-28, branch `or-f3-first-heal`)
+
+**No render changes by a bit** (compared with the build before it: the two golden removal entries and two real raws with Heals and a Fill).
+
+1. **The photo's noise table (§4.3) is made as soon as the photo has an Object Removal node**, by the removal worker, once. A removal asked for while it is made waits for it; leaving the photo stops it. A newer change of the picture does not remake it ahead: the next analysis does. An export keeps none.
+2. **The table's windows are read four at a time and its nine parts built side by side.** The first window is read alone, so that what the others share is made once; the others run on threads of their own, whose waiting on the shared chain cannot block the pool.
+3. **New removals are analysed before those made again** (a neighbour's hole came into their window). No analysis reads another's result, so the order changes no bits.
+4. **The photo is drawn again as each analysis is ready**, not only at the end of the pass.
+
+Seconds from the removal to the new fix, median of 3, 4 threads, a 4-core Linux machine with another agent building (load 5 to 12, higher during the "before" runs); mole-sized spots, the second and fifth close to earlier ones; `before` is OR-F12's build, where nothing showed before the pass ended. In brackets, to the end of the pass.
+
+| Step | 24 MP before | after | 61 MP before | after | X-Trans 24 MP before | after |
+|---|---|---|---|---|---|---|
+| Heal, 1st, node just added | 8.8 | 5.7 | 9.6 | 7.3 | 21.0 | 17.2 |
+| Heal, 1st, node there for a while | 8.8 | 3.5 | 9.6 | 4.0 | 21.0 | 0.5 |
+| Heal, 2nd | 2.1 | 1.2 (1.6) | 2.6 | 1.7 (2.1) | 1.0 | 0.5 (1.0) |
+| Heal, 5th | 2.1 | 1.0 (2.0) | 2.5 | 1.3 (2.3) | 1.5 | 0.5 (1.4) |
+| Fill, 1st, node just added | 12.6 | 9.0 | 12.4 | 10.1 | 30.0 | 21.3 |
+| Fill, 1st, node there for a while | 12.6 | 6.1 | 12.4 | 6.2 | 30.0 | 6.8 |
+| Fill, 2nd | 13.9 | 5.6 (10.8) | 13.2 | 4.8 (8.8) | 14.8 | 4.4 (8.4) |
+| Fill, 5th | 32.3 | 5.5 (24.4) | 34.5 | 5.7 (23.5) | 36.0 | 5.2 (24.4) |
+
+The CPU time of a pass is about the same as before (24 MP first Heal 11.8 and 12.3 s): the gains are work done ahead, side by side, or shown sooner. Making ahead costs 3.4 s of background work at 24 MP, 4.0 s at 61 MP and 18 s on the X-Trans file (its whole frame is made then, and kept), also on a photo whose node never gets a removal. What is left of a first Heal on a Bayer raw is its search window (about 3.5 s); of a Fill, the network (about 5 s a removal). Not measured: a Mac, peak memory, the app's own redraws.
 
 ### OR-F2 · The preview that stopped with three heals (2026-12-16, branch `or-stall`)
 

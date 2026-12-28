@@ -16,6 +16,8 @@ use ym_removal::holes::Frame;
 const GRID: usize = 6;
 /// A window's side in pixels.
 const SIDE: usize = 96;
+/// The most windows read at once.
+const READS: usize = 4;
 
 /// The vignetting gain the analysis picture was made with, over the photo frame.
 #[derive(Debug, Clone)]
@@ -91,10 +93,42 @@ fn read_area(frame: Frame, [x0, y0, x1, y1]: [i64; 4]) -> Area {
     .grown(REACH / 2, &whole)
 }
 
-/// The photo's noise table. The windows are read one after another and measured in their order, so the table is the same
-/// bits whoever asks for it and on any number of threads.
-pub(super) fn measure_photo(
-    source: &dyn PictureSource,
+/// The windows' pictures in the grid's order, a few read at a time (each is far smaller than a search window). The first is
+/// read alone: it makes what the others share (the prepared chain, or the whole frame where that is made once). The others
+/// are read on threads of their own and not as tasks of the pool, whose workers must not wait on one another inside a read.
+fn read_windows<S: PictureSource + Sync>(
+    source: &S,
+    frame: Frame,
+    inners: &[[i64; 4]],
+) -> Result<Vec<([i64; 4], Picture)>, FieldError> {
+    let read = |&inner: &[i64; 4]| Ok((inner, source.window(read_area(frame, inner))?));
+    let Some((first, rest)) = inners.split_first() else {
+        return Ok(Vec::new());
+    };
+    let mut pictures: Vec<([i64; 4], Picture)> = vec![read(first)?];
+    let threads = rayon::current_num_threads().clamp(1, READS);
+    let each = rest.len().div_ceil(threads).max(1);
+    let parts: Vec<Result<Vec<_>, FieldError>> = std::thread::scope(|scope| {
+        let running: Vec<_> = rest
+            .chunks(each)
+            .map(|part| scope.spawn(|| part.iter().map(read).collect()))
+            .collect();
+        running
+            .into_iter()
+            // A panic in a read is the caller's, as it would be without the threads.
+            .map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    for part in parts {
+        pictures.extend(part?);
+    }
+    Ok(pictures)
+}
+
+/// The photo's noise table. The windows are read a few at a time and kept and measured in the grid's order, so the table is
+/// the same bits whoever asks for it and on any number of threads.
+pub(super) fn measure_photo<S: PictureSource + Sync>(
+    source: &S,
     degain: &Degain,
     frame: Frame,
 ) -> Result<PhotoNoise, FieldError> {
@@ -104,19 +138,19 @@ pub(super) fn measure_photo(
             .saturating_sub(SIDE / 2)
             .min(full.saturating_sub(SIDE)) as i64
     };
-    let mut pictures = Vec::with_capacity(GRID * GRID);
+    let mut inners = Vec::with_capacity(GRID * GRID);
     for j in 0..GRID {
         for i in 0..GRID {
             let (x, y) = (start(i, frame.width), start(j, frame.height));
-            let inner = [
+            inners.push([
                 x,
                 y,
                 x + SIDE.min(frame.width) as i64,
                 y + SIDE.min(frame.height) as i64,
-            ];
-            pictures.push((inner, source.window(read_area(frame, inner))?));
+            ]);
         }
     }
+    let pictures = read_windows(source, frame, &inners)?;
     let pixels: Vec<Vec<Leveled>> = pictures
         .par_iter()
         .map(|([x0, y0, x1, y1], picture)| {

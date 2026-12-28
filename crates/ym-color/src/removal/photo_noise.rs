@@ -13,6 +13,8 @@
 //!
 //! **Continuous in the pixels**, like the measure it uses: every weight is a ramp, nothing is sorted or dropped.
 
+use rayon::prelude::*;
+
 use super::noise::{self, Pixel};
 
 /// The half-width of the triangle that weights a pixel by its level, in LogC4 code: about one stop in the curve's
@@ -49,6 +51,42 @@ fn radius_weight(radius: f64, k: usize) -> f64 {
     (1.0 - (radius.clamp(0.0, 1.0) * last - k as f64).abs()).max(0.0)
 }
 
+/// The variance and the trust of channel `c` at distance node `r`, by level.
+fn part_of(pixels: &[Leveled], r: usize, c: usize) -> Vec<(f64, f64)> {
+    let mut near: Vec<(Vec<Pixel>, f64)> = vec![(Vec::new(), 0.0); LEVELS];
+    for p in pixels {
+        let radial = radius_weight(p.radius, r);
+        if radial <= 0.0 {
+            continue;
+        }
+        let (pos, hp, held) = p.pixel;
+        let entry = |l: f64| (l - LEVEL_FIRST) / LEVEL_STEP;
+        // A level that is not a number casts to 0 and weighs nothing below.
+        let first = entry(p.level[c] - LEVEL_HALF).floor().max(0.0) as usize;
+        let end = (entry(p.level[c] + LEVEL_HALF).ceil().max(0.0) as usize + 1).min(LEVELS);
+        for (k, (taken, support)) in near.iter_mut().enumerate().take(end).skip(first) {
+            let at = LEVEL_FIRST + k as f64 * LEVEL_STEP;
+            let w = (1.0 - (p.level[c] - at).abs() / LEVEL_HALF).max(0.0) * radial;
+            if w > 0.0 {
+                *support += held * w;
+                taken.push((pos, hp, held * w));
+            }
+        }
+    }
+    near.iter()
+        .map(|(taken, support)| {
+            if *support > 0.0 {
+                (
+                    noise::covariance(taken)[c][c],
+                    (support / LEVEL_SUPPORT).min(1.0),
+                )
+            } else {
+                (0.0, 0.0)
+            }
+        })
+        .collect()
+}
+
 /// The variance of the photo's noise per channel by distance from the centre and level, with how far each entry is trusted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhotoNoise {
@@ -59,45 +97,16 @@ impl PhotoNoise {
     /// The table from the pixels of the photo's windows, in a fixed order.
     #[must_use]
     pub fn build(pixels: &[Leveled]) -> Self {
-        // Each entry takes the pixels whose triangle reaches it, in the order given; the others are not visited for it.
+        // The parts (a distance and a channel) are independent, so they are built side by side; each entry takes the pixels
+        // whose triangle reaches it, in the order given.
+        let parts: Vec<Vec<(f64, f64)>> = (0..RADII * 3)
+            .into_par_iter()
+            .map(|part| part_of(pixels, part / 3, part % 3))
+            .collect();
         let entries = std::array::from_fn(|r| {
-            let mut levels = vec![[(0.0, 0.0); 3]; LEVELS];
-            let mut near: Vec<(Vec<Pixel>, f64)> = vec![(Vec::new(), 0.0); LEVELS];
-            for c in 0..3 {
-                for (pixels, support) in &mut near {
-                    pixels.clear();
-                    *support = 0.0;
-                }
-                for p in pixels {
-                    let radial = radius_weight(p.radius, r);
-                    if radial <= 0.0 {
-                        continue;
-                    }
-                    let (pos, hp, held) = p.pixel;
-                    let entry = |l: f64| (l - LEVEL_FIRST) / LEVEL_STEP;
-                    // A level that is not a number casts to 0 and weighs nothing below.
-                    let first = entry(p.level[c] - LEVEL_HALF).floor().max(0.0) as usize;
-                    let end =
-                        (entry(p.level[c] + LEVEL_HALF).ceil().max(0.0) as usize + 1).min(LEVELS);
-                    for (k, (taken, support)) in near.iter_mut().enumerate().take(end).skip(first) {
-                        let at = LEVEL_FIRST + k as f64 * LEVEL_STEP;
-                        let w = (1.0 - (p.level[c] - at).abs() / LEVEL_HALF).max(0.0) * radial;
-                        if w > 0.0 {
-                            *support += held * w;
-                            taken.push((pos, hp, held * w));
-                        }
-                    }
-                }
-                for (entry, (taken, support)) in levels.iter_mut().zip(&near) {
-                    if *support > 0.0 {
-                        entry[c] = (
-                            noise::covariance(taken)[c][c],
-                            (support / LEVEL_SUPPORT).min(1.0),
-                        );
-                    }
-                }
-            }
-            levels
+            (0..LEVELS)
+                .map(|k| std::array::from_fn(|c| parts[3 * r + c][k]))
+                .collect()
         });
         Self { entries }
     }
