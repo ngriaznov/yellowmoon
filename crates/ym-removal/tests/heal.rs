@@ -558,7 +558,7 @@ fn a_long_marking_is_cut_into_segments_of_at_most_a_tenth_of_the_long_edge() {
 // ---- the thin class -----------------------------------------------------------------------------
 
 #[test]
-fn telea_continues_a_gradient() {
+fn telea_continues_a_gradient_closely() {
     let (w, h) = (40usize, 30usize);
     let truth = |x: usize, y: usize| {
         let (x, y) = (x as f64, y as f64);
@@ -569,8 +569,7 @@ fn telea_continues_a_gradient() {
         ]
     };
     let mut px: Vec<[f64; 3]> = (0..w * h).map(|i| truth(i % w, i / w)).collect();
-    // A wire on a slant, three pixels thick, painted dark; it does not reach the picture's edge (a known pixel
-    // with no neighbour on either side of an axis has no gradient there, and the estimate is then not exact).
+    // A wire on a slant, three pixels thick, painted dark.
     let mut unknown = vec![false; w * h];
     for y in 0..h {
         for x in 0..w {
@@ -590,9 +589,12 @@ fn telea_continues_a_gradient() {
             worst = worst.max((p[c] - t[c]).abs());
         }
     }
+    // Not exact since the gradient is read from a smoothed picture (OR-F13), whose average next to the hole leans
+    // away from it. The slopes are up to 0.01 a pixel; an estimate with no gradient is off by about 0.02 here.
+    println!("worst error on a linear picture {worst:e}");
     assert!(
-        worst < 1e-9,
-        "a linear gradient is continued exactly: {worst:e}"
+        worst < 0.01,
+        "a linear gradient is continued closely: {worst:e}"
     );
     // The same call twice gives the same bits.
     let mut again: Vec<[f64; 3]> = (0..w * h)
@@ -1038,4 +1040,34 @@ fn a_place_with_nothing_to_copy_from_is_refused_at_every_rung() {
             .unwrap_err(),
         HealError::Cancelled
     );
+}
+
+/// On a flat grey with noise, the fill holds no dots: its worst error stays inside the noise's own range (read pixel
+/// to pixel, the gradient carried the slopes of single noisy pixels into the hole and past that range, OR-F13).
+#[test]
+fn telea_does_not_carry_the_slopes_of_noise_into_the_hole() {
+    let (w, h) = (80usize, 80usize);
+    let noise = |x: usize, y: usize| {
+        let mut v = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64).rotate_left(32);
+        v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((v ^ (v >> 31)) >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    };
+    let mut worst = 0.0f64;
+    for (cx, cy) in [(20, 20), (60, 20), (20, 60), (60, 60), (40, 40)] {
+        let mut px: Vec<[f64; 3]> = (0..w * h)
+            .map(|i| [0.4 + 0.02 * noise(i % w, i / w); 3])
+            .collect();
+        let unknown: Vec<bool> = (0..w * h)
+            .map(|i| (i % w).abs_diff(cx).pow(2) + (i / w).abs_diff(cy).pow(2) <= 20)
+            .collect();
+        telea_fill(w, h, &mut px, &unknown, 5.0);
+        for (i, p) in px.iter().enumerate() {
+            if unknown[i] {
+                worst = worst.max((p[0] - 0.4).abs());
+            }
+        }
+    }
+    println!("worst error on noise of +-0.02: {worst:.4}");
+    assert!(worst < 0.02, "{worst}");
 }

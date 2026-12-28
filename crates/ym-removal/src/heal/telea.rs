@@ -13,8 +13,15 @@
 //! * `dst = 1 / |p - q|^2` (`d0 = 1`): near pixels count more;
 //! * `lev = 1 / (1 + |T(p) - T(q)|)` (`T0 = 1`): pixels at the same distance from the boundary count more.
 //!
-//! The estimate of a linear picture is exact, so a gradient is continued, not flattened. There is no random part;
-//! the heap breaks ties by the pixel's index, so the result is a function of the inputs.
+//! **Where `grad I(q)` is read** (our change to the paper, OR-F13): from a smoothed picture, a Gaussian of sigma
+//! [`GRADIENT_SIGMA_PX`] normalised over the pixels that were known at the start. Read pixel to pixel, the slopes of
+//! noise are carried into the hole and leave light and dark dots; smoothed, they average out and a ramp of the
+//! picture stays. The average next to the hole leans away from it, so the gradient there is a little short: a linear
+//! picture is continued closely, not exactly, and on a steep ramp under a wide hole a faint crease can be left. The
+//! estimate starts from the pixel `I(q)` itself, which is not smoothed.
+//!
+//! There is no random part; the heap breaks ties by the pixel's index, and the smoothed picture is made before the
+//! march from the known pixels alone, so the result is a function of the inputs.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -29,6 +36,9 @@ const FAR: f64 = 1e6;
 /// The default radius `eps` of the ball of known pixels, in pixels (the paper's 3 to 5).
 pub const DEFAULT_RADIUS_PX: f64 = 5.0;
 
+/// The sigma, in pixels, of the Gaussian that smooths the picture the gradient is read from.
+pub const GRADIENT_SIGMA_PX: f64 = 2.0;
+
 struct Marching<'a> {
     w: usize,
     h: usize,
@@ -39,6 +49,8 @@ struct Marching<'a> {
     /// `T` as the inpainting reads it: continuous across the boundary, negative outside.
     signed: Vec<f64>,
     radius: f64,
+    /// The gradient of the smoothed known picture at every pixel, per channel `[d/dx, d/dy]`.
+    gradient: Vec<[[f64; 2]; 3]>,
 }
 
 impl Marching<'_> {
@@ -94,36 +106,6 @@ impl Marching<'_> {
         [d(at(x - 1, y), at(x + 1, y)), d(at(x, y - 1), at(x, y + 1))]
     }
 
-    /// The gradient of the picture at the known pixel `i` (per channel), over the known neighbours.
-    fn grad_i(&self, i: usize) -> [[f64; 2]; 3] {
-        let (x, y) = ((i % self.w) as i64, (i / self.w) as i64);
-        let at = |nx: i64, ny: i64| -> Option<[f64; 3]> {
-            if nx < 0 || ny < 0 || nx >= self.w as i64 || ny >= self.h as i64 {
-                return None;
-            }
-            let n = ny as usize * self.w + nx as usize;
-            (self.flag[n] == KNOWN).then(|| self.px[n])
-        };
-        let c = self.px[i];
-        let (l, r, u, d) = (at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1));
-        let mut g = [[0.0; 2]; 3];
-        for ch in 0..3 {
-            g[ch][0] = match (l, r) {
-                (Some(l), Some(r)) => 0.5 * (r[ch] - l[ch]),
-                (None, Some(r)) => r[ch] - c[ch],
-                (Some(l), None) => c[ch] - l[ch],
-                (None, None) => 0.0,
-            };
-            g[ch][1] = match (u, d) {
-                (Some(u), Some(d)) => 0.5 * (d[ch] - u[ch]),
-                (None, Some(d)) => d[ch] - c[ch],
-                (Some(u), None) => c[ch] - u[ch],
-                (None, None) => 0.0,
-            };
-        }
-        g
-    }
-
     /// Fills the pixel `i` from the known pixels within the radius (the paper's equation).
     fn inpaint(&mut self, i: usize) {
         let (x, y) = ((i % self.w) as i64, (i / self.w) as i64);
@@ -154,7 +136,7 @@ impl Marching<'_> {
                 let dst = 1.0 / d2;
                 let lev = 1.0 / (1.0 + (tp - self.signed[q]).abs());
                 let wgt = dir * dst * lev;
-                let g = self.grad_i(q);
+                let g = self.gradient[q];
                 for ch in 0..3 {
                     acc[ch] += wgt * (self.px[q][ch] + g[ch][0] * rx + g[ch][1] * ry);
                 }
@@ -167,6 +149,66 @@ impl Marching<'_> {
             }
         }
     }
+}
+
+/// The gradient at every pixel of the picture smoothed by a Gaussian of [`GRADIENT_SIGMA_PX`] that is normalised over
+/// the known pixels: central differences where the smoothed picture has both neighbors (it has a value wherever a known
+/// pixel is within three sigma), else one sided, else 0.
+fn smoothed_gradient(w: usize, h: usize, px: &[[f64; 3]], unknown: &[bool]) -> Vec<[[f64; 2]; 3]> {
+    let reach = (3.0 * GRADIENT_SIGMA_PX).ceil() as usize;
+    let kernel: Vec<f64> = (0..=reach)
+        .map(|d| (-((d * d) as f64) / (2.0 * GRADIENT_SIGMA_PX * GRADIENT_SIGMA_PX)).exp())
+        .collect();
+    // The sum of the weighted known pixels and of their weights, along the rows and then down the columns.
+    let mut rows = vec![[0.0f64; 4]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let sum = &mut rows[y * w + x];
+            for xx in x.saturating_sub(reach)..(x + reach + 1).min(w) {
+                if !unknown[y * w + xx] {
+                    let g = kernel[x.abs_diff(xx)];
+                    for (s, v) in sum.iter_mut().zip(px[y * w + xx]) {
+                        *s += g * v;
+                    }
+                    sum[3] += g;
+                }
+            }
+        }
+    }
+    let mut smooth: Vec<Option<[f64; 3]>> = vec![None; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0.0f64; 4];
+            for yy in y.saturating_sub(reach)..(y + reach + 1).min(h) {
+                let g = kernel[y.abs_diff(yy)];
+                for (s, v) in sum.iter_mut().zip(rows[yy * w + x]) {
+                    *s += g * v;
+                }
+            }
+            smooth[y * w + x] =
+                (sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]]);
+        }
+    }
+    let difference =
+        |lo: Option<[f64; 3]>, at: [f64; 3], hi: Option<[f64; 3]>, c: usize| match (lo, hi) {
+            (Some(l), Some(r)) => 0.5 * (r[c] - l[c]),
+            (None, Some(r)) => r[c] - at[c],
+            (Some(l), None) => at[c] - l[c],
+            (None, None) => 0.0,
+        };
+    (0..w * h)
+        .map(|i| {
+            let Some(at) = smooth[i] else {
+                return [[0.0; 2]; 3];
+            };
+            let (x, y) = (i % w, i / w);
+            let left = (x > 0).then(|| smooth[i - 1]).flatten();
+            let right = (x + 1 < w).then(|| smooth[i + 1]).flatten();
+            let up = (y > 0).then(|| smooth[i - w]).flatten();
+            let down = (y + 1 < h).then(|| smooth[i + w]).flatten();
+            std::array::from_fn(|c| [difference(left, at, right, c), difference(up, at, down, c)])
+        })
+        .collect()
 }
 
 /// Fills the `unknown` pixels of the `w x h` picture `px` (three channels) in place with Telea's Fast Marching
@@ -198,7 +240,9 @@ pub fn telea_fill(w: usize, h: usize, px: &mut [[f64; 3]], unknown: &[bool], rad
             .map(|(&u, &d)| if u { 0.0 } else { 0.5 - d.sqrt() })
             .collect(),
         radius: radius_px.max(1.0),
+        gradient: Vec::new(),
     };
+    m.gradient = smoothed_gradient(w, h, m.px, unknown);
     // Heap keys are the arrival time's bits (non-negative floats order like their bits) and the index.
     let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
 

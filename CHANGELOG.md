@@ -21,6 +21,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 
 ### Fixed
 
+- **Object Removal: fewer dots on very thin marks.** A Heal on a hair or a fine wire could leave small light and dark dots, most of all in noisy or dark places.
 - **Object Removal: the tone of a filled area fits better.** A Heal on skin could leave a light patch with a visible edge. The tone is now matched right where the blend ends. If a soft mark reaches past the area you marked, mark a little more of it.
 - **Object Removal: the grain of a filled area matches the photo.** It could be much stronger than round the mark, with coloured speckles, near edges and texture. It now follows the noise of the photo.
 - **Object Removal: no more dark discs.** Two removals close to one another, two pieces of one brush removal, removals in two Object Removal nodes, and a removal at the photo's edge or in a corner could leave a dark (with a negative exposure, a light) disc where the photo was filled. They now come out like a removal on its own.
