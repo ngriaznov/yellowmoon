@@ -1,7 +1,5 @@
 # Accessibility
 
-> Draft for the user guide (`docs/15` M4-03, which will take this page into `docs/user/`). It is written from what the code does (`docs/28`). The sentences about VoiceOver and the system settings are confirmed on a Mac by the owner's checks A-MC-1 to A-MC-11 (`docs/STATUS.md`, *Waiting on the owner*); change anything those checks contradict.
-
 Yellowmoon works with the keyboard alone, with VoiceOver, and with the display settings that macOS offers. This page says what to expect.
 
 ## VoiceOver
@@ -23,6 +21,8 @@ Press Tab to move forward and Shift-Tab to move back. The control that has the f
 | To do this | Press |
 |---|---|
 | Open files / open a folder | ⌘O / ⇧⌘O |
+| Save the album, save as | ⌘S, ⇧⌘S |
+| Save a preset | ⌥⌘S |
 | Export | ⌘E (start the export with ⌘↩) |
 | Preferences | ⌘, |
 | Close the session | ⌘W |

@@ -66,7 +66,7 @@ I don't intend to compete with existing raw processors or to replace any of them
 
 ## What it does
 
-- Opens ARW files from every Sony camera (uncompressed, lossless and compressed), Fujifilm RAF files from X and GFX cameras, and DNG files.
+- Opens ARW files from every Sony camera (uncompressed, lossless and compressed; not yet the compressed files of the A7 V and A7R VI), Fujifilm RAF files from X and GFX cameras, and DNG files.
 - Detects your camera and uses its colour profile, built from published sensor measurements of 11 Sony bodies, and the Fujifilm X-T3, X-T4 and GFX 100 (plus the cameras that share their sensors). Others use the closest one, and the photo says so.
 - Estimates the light in each photo with a learned model and renders it the way an ALEXA (ALEV III sensor) would have seen it.
 - Measures each photo's noise and sets noise reduction and sharpening to match it. Demosaicing and sharpening are variations of classic methods: an edge-directed colour-ratio demosaic, Richardson–Lucy deconvolution for capture sharpening and an unsharp mask with halo control for output sharpening.
@@ -126,6 +126,8 @@ brew install --cask yellowmoon
 Yellowmoon needs macOS 14 Sonoma or later, on Apple silicon or Intel. Auto with Apple Intelligence needs macOS 27 on Apple silicon, with Apple Intelligence turned on in System Settings.
 
 Open the `.dmg` and drag Yellowmoon to Applications. The app updates itself: it checks for a new version every hour and installs it in the background; click **Update ready** at the top right to restart into it now, or it runs the next time you open Yellowmoon (Yellowmoon › Check for Updates… checks at once). Versions 0.1.x are test releases.
+
+How to use it: the [user guide](docs/user/index.md).
 
 ### Allow Yellowmoon to open
 
