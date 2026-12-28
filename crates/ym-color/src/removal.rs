@@ -578,9 +578,9 @@ pub struct PieceAnalysis {
     pub mask: RemovalMask,
     /// The base.
     pub base: Base,
-    /// The rim samples, in order along the outline of `H_d`.
+    /// The rim samples of the tone match, in order along the outline of the area the blend covers at the default Edge ([`tone`]).
     pub rim: Vec<RimSample>,
-    /// The union of the rim samples' bands, in reading order: the pixels the grain's rim statistics read.
+    /// The band round `H_d`, in reading order: the pixels the grain's rim statistics read.
     pub rim_band: Vec<[i32; 2]>,
     /// The tone grid and its weights.
     pub tone: ToneGrid,
@@ -636,7 +636,11 @@ impl PieceAnalysis {
             x1 = x1.max(x + 1);
             y1 = y1.max(y + 1);
         };
-        for p in &self.rim_band {
+        for p in self
+            .rim_band
+            .iter()
+            .chain(self.rim.iter().flat_map(|s| &s.band))
+        {
             take(i64::from(p[0]), i64::from(p[1]));
         }
         if let Some(offsets) = self.offsets() {

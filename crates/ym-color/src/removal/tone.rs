@@ -1,10 +1,14 @@
 //! The rim samples, the tone grid and the mean-value membrane of Object Removal (`docs/37` sections 3.1 and 4.2).
 //!
-//! **The rim.** The outline of a piece's `H_d` is traced (Moore neighbour tracing, 8-connected, clockwise on the screen) and
+//! **The rim** lies where the blend ends at the default Edge, not at the edge of `H_d` (OR-F6): the tone is matched where the
+//! fill meets the photo, so the photo's shading is followed from close by. The outline of that area (`H` grown by
+//! [`TONE_RIM_OF_BAND`] of the edge band) is traced (Moore neighbour tracing, 8-connected, clockwise on the screen) and
 //! `K = clamp(ceil(perimeter / 16 px), 8, 128)` samples are taken at equal steps along it. Each sample owns its **band**: the pixels
-//! within `b_r` of it that are outside `H_d`, inside the photo and not in another hole, and, for a Heal, whose source `x + o_k` is
-//! in the photo and in no hole. A sample whose band is empty takes its mismatch from its neighbours along the rim
+//! within [`TONE_BAND_PX`] of it that are outside that area, inside the photo and not in another hole, and, for a Heal, whose source
+//! `x + o_k` is in the photo and in no hole. A sample whose band is empty takes its mismatch from its neighbours along the rim
 //! ([`super::reduce`]).
+//!
+//! **The grain's band** is another one and did not move: the pixels within `b_r` of the outline of `H_d`, outside `H_d`.
 //!
 //! **The membrane.** `N(u) = sum_k lambda_k(u) delta_k` with the mean-value coordinates of Floater (2003) over the polygon of the rim
 //! samples, on a coarse grid; the weights are made once per analysis ([`ToneGrid::build`]) in `f64`, and per render the membrane is a
@@ -26,6 +30,17 @@ pub const GRID_MAX: usize = 64;
 pub const RIM_SPACING_PX: f64 = 16.0;
 /// The grid's spacing in pixels (a side is `box / 4`).
 pub const GRID_SPACING_PX: f64 = 4.0;
+
+/// Where the tone's rim lies, as a part of the edge band `b` beyond `H`: the end of the ramp at the default Edge
+/// (`docs/37` section 2.4, Edge 30). It does not follow the Edge slider: Edge sets how wide the blend is, not what tone the
+/// fill has (it never did), and a change of Edge needs no new analysis. The marked area is inside `H`, so the rim is clear of the
+/// mark; a soft mark whose tail reaches past it makes the fill a little darker, which the owner accepted (2026-12-27).
+pub const TONE_RIM_OF_BAND: f64 = 0.3;
+/// The least distance of the tone's rim from `H`, in pixels: the least width of the ramp (`docs/37` section 2.4).
+pub const TONE_RIM_MIN_PX: f64 = 1.5;
+/// The reach of a rim sample's own band, in pixels: narrow, so that what a sample compares lies where the rim lies and not out
+/// towards the edge of `H_d`. A disc of this radius holds about ten pixels outside the outline.
+pub const TONE_BAND_PX: f64 = 2.5;
 
 /// The number of rim samples for an outline of `perimeter_px` pixels: `clamp(ceil(perimeter / 16), 8, 128)`.
 #[must_use]
@@ -114,11 +129,121 @@ pub fn trace_outline(mask: &RemovalMask) -> Vec<[i64; 2]> {
 /// What [`build_rim_and_grid`] makes: the samples, the union of their bands and the grid.
 pub(super) type RimAndGrid = (Vec<RimSample>, Vec<[i32; 2]>, ToneGrid);
 
-/// The rim samples of a piece with their bands, the union of the bands (reading order) and the tone grid with its weights.
+/// Whether the cells that are set form one 8-connected area (none set counts as not).
+fn connected(mask: &RemovalMask) -> bool {
+    let w = mask.window;
+    let cells = mask.cells();
+    let Some(first) = cells.iter().position(|&c| c != 0) else {
+        return false;
+    };
+    let mut seen = vec![false; cells.len()];
+    seen[first] = true;
+    let mut stack = vec![first];
+    let mut reached = 1usize;
+    while let Some(i) = stack.pop() {
+        let (x, y) = (w.x + (i % w.w) as i64, w.y + (i / w.w) as i64);
+        for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
+            if let Some(j) = w.index(x + dx, y + dy)
+                && cells[j] != 0
+                && !seen[j]
+            {
+                seen[j] = true;
+                reached += 1;
+                stack.push(j);
+            }
+        }
+    }
+    reached == mask.filled_px()
+}
+
+/// The area whose outline carries the tone's rim: the pixels of `H_d` within `max(0.3 b, 1.5)` of `H`, with `b` the farthest
+/// pixel of `H_d` from `H` (the edge band, as far as the mask reaches it).
+///
+/// Marks close together are one piece because their bands meet, and may fall apart closer in. The rim is one closed outline,
+/// so then the reach is the least at which the area is whole again (at most `b`, where it is `H_d`).
+fn tone_area(mask: &RemovalMask) -> Result<RemovalMask, RemovalError> {
+    let within = |reach: f64| {
+        let cells = mask
+            .cells()
+            .iter()
+            .zip(mask.distances())
+            .map(|(&c, &d)| if f64::from(d) <= reach { c } else { 0 })
+            .collect();
+        RemovalMask::from_cells(mask.window, cells)
+    };
+    let mut far: Vec<f64> = mask
+        .cells()
+        .iter()
+        .zip(mask.distances())
+        .filter(|(c, _)| **c != 0)
+        .map(|(_, &d)| f64::from(d))
+        .collect();
+    far.sort_unstable_by(f64::total_cmp);
+    let band = far.last().copied().unwrap_or(0.0);
+    let ramp = (TONE_RIM_OF_BAND * band).max(TONE_RIM_MIN_PX);
+    let area = within(ramp)?;
+    if connected(&area) {
+        return Ok(area);
+    }
+    // The distances beyond the ramp, least first: connected stays connected as the reach grows.
+    far.retain(|&d| d > ramp);
+    far.dedup();
+    let (mut lo, mut hi) = (0, far.len());
+    while lo < hi {
+        let mid = lo.midpoint(hi);
+        if connected(&within(far[mid])?) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    far.get(lo).map_or_else(|| Ok(mask.clone()), |&d| within(d))
+}
+
+/// The pixels within `reach` of `pos` that are outside `area`, inside the photo and not in another hole, in reading order.
+fn band_at(
+    pos: [i64; 2],
+    reach: f64,
+    area: &RemovalMask,
+    frame: Window,
+    excluded: &dyn Fn(i64, i64) -> bool,
+) -> Vec<[i32; 2]> {
+    let reach = reach.max(0.0);
+    let r2 = reach * reach;
+    let ri = reach.ceil() as i64;
+    let mut band = Vec::new();
+    for y in (pos[1] - ri)..=(pos[1] + ri) {
+        for x in (pos[0] - ri)..=(pos[0] + ri) {
+            let (dx, dy) = ((x - pos[0]) as f64, (y - pos[1]) as f64);
+            if dx * dx + dy * dy <= r2
+                && frame.contains(x, y)
+                && !area.in_filled(x, y)
+                && !excluded(x, y)
+            {
+                band.push([x as i32, y as i32]);
+            }
+        }
+    }
+    band
+}
+
+/// The places of the rim samples: at equal steps along the outline of `area`.
+fn rim_places(area: &RemovalMask) -> Result<Vec<[i64; 2]>, RemovalError> {
+    let outline = trace_outline(area);
+    if outline.is_empty() {
+        return Err(RemovalError::EmptyPiece);
+    }
+    let p = outline.len();
+    let k = rim_count(p).min(p);
+    Ok((0..k).map(|i| outline[i * p / k]).collect())
+}
+
+/// The rim samples of a piece with their bands, the grain's band (reading order) and the tone grid with its weights.
 ///
 /// `excluded` says which pixels are in another hole; `copies(pos, x, y)` whether the sample at `pos` may compare the band pixel
-/// `(x, y)` with its source (a source in a hole or outside the photo does not count). The union holds the pixels whatever their
-/// source: the grain's rim statistics read the picture there, not the source.
+/// `(x, y)` with its source (a source in a hole or outside the photo does not count). The grain's band lies round `H_d`, within
+/// `band_radius_px` of its outline, and holds the pixels whatever their source: the grain's statistics read the picture there,
+/// not the source.
 ///
 /// # Errors
 /// [`RemovalError::EmptyPiece`] if the mask has no pixel.
@@ -129,45 +254,28 @@ pub(super) fn build_rim_and_grid(
     excluded: &dyn Fn(i64, i64) -> bool,
     copies: &dyn Fn([i64; 2], i64, i64) -> bool,
 ) -> Result<RimAndGrid, RemovalError> {
-    let outline = trace_outline(mask);
-    if outline.is_empty() {
-        return Err(RemovalError::EmptyPiece);
-    }
-    let p = outline.len();
-    let k = rim_count(p).min(p);
-    let reach = band_radius_px.max(0.0);
-    let r2 = reach * reach;
-    let ri = reach.ceil() as i64;
-    let mut rim = Vec::with_capacity(k);
-    let mut union: Vec<[i32; 2]> = Vec::new();
-    for i in 0..k {
-        let pos = outline[i * p / k];
-        let mut band = Vec::new();
-        for y in (pos[1] - ri)..=(pos[1] + ri) {
-            for x in (pos[0] - ri)..=(pos[0] + ri) {
-                let (dx, dy) = ((x - pos[0]) as f64, (y - pos[1]) as f64);
-                if dx * dx + dy * dy > r2
-                    || !frame.contains(x, y)
-                    || mask.in_filled(x, y)
-                    || excluded(x, y)
-                {
-                    continue;
-                }
-                band.push([x as i32, y as i32]);
-            }
-        }
-        union.extend_from_slice(&band);
-        band.retain(|q| copies(pos, i64::from(q[0]), i64::from(q[1])));
-        rim.push(RimSample { pos, band });
-    }
-    union.sort_unstable_by_key(|q| (q[1], q[0]));
-    union.dedup();
+    let mut grain_band: Vec<[i32; 2]> = rim_places(mask)?
+        .into_iter()
+        .flat_map(|pos| band_at(pos, band_radius_px, mask, frame, excluded))
+        .collect();
+    grain_band.sort_unstable_by_key(|q| (q[1], q[0]));
+    grain_band.dedup();
+    let area = tone_area(mask)?;
+    let reach = TONE_BAND_PX.min(band_radius_px);
+    let rim: Vec<RimSample> = rim_places(&area)?
+        .into_iter()
+        .map(|pos| {
+            let mut band = band_at(pos, reach, &area, frame, excluded);
+            band.retain(|q| copies(pos, i64::from(q[0]), i64::from(q[1])));
+            RimSample { pos, band }
+        })
+        .collect();
     let poly: Vec<[f64; 2]> = rim
         .iter()
         .map(|s| [s.pos[0] as f64, s.pos[1] as f64])
         .collect();
     let tone = ToneGrid::build(mask.window, &poly);
-    Ok((rim, union, tone))
+    Ok((rim, grain_band, tone))
 }
 
 /// The coarse grid over a piece's box with the mean-value weights of every node over the rim samples (`docs/37` section 3.1: at most
