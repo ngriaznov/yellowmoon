@@ -880,7 +880,7 @@ impl Core {
     }
 
     /// Asks for the analyses of the photo's removals in the background when it is the photo being looked at and has an Object Removal
-    /// node with a removal that is on and selects something ([`Renderer::removal_prepare`]; `docs/37` section 3.3). Returns at once;
+    /// node ([`Renderer::removal_prepare`]; `docs/37` section 3.3): with no removal yet, the photo's noise table is made ahead. Returns at once;
     /// the worker waits 150 ms so that a drag of Kelvin, or a brush stroke, makes one pass. Nothing happens for a photo that is not
     /// current or one without such a node.
     pub fn prepare_removals(&self, id: PhotoId) {
@@ -890,7 +890,8 @@ impl Core {
         let Ok(view) = self.session.view(id) else {
             return;
         };
-        if !crate::pipeline::removal_wanted(&view.settings) {
+        // A node with no removal yet is asked too: the worker makes the photo's noise table ahead of the first one.
+        if !crate::pipeline::color::has_removal_node(&view.settings) {
             return;
         }
         if let Ok(src) = crate::pipeline::PhotoSource::from_session(&self.session, id) {
