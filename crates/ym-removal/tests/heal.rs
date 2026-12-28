@@ -558,7 +558,7 @@ fn a_long_marking_is_cut_into_segments_of_at_most_a_tenth_of_the_long_edge() {
 // ---- the thin class -----------------------------------------------------------------------------
 
 #[test]
-fn telea_continues_a_gradient_closely() {
+fn telea_fills_a_linear_picture_closely() {
     let (w, h) = (40usize, 30usize);
     let truth = |x: usize, y: usize| {
         let (x, y) = (x as f64, y as f64);
@@ -589,12 +589,12 @@ fn telea_continues_a_gradient_closely() {
             worst = worst.max((p[c] - t[c]).abs());
         }
     }
-    // Not exact since the gradient is read from a smoothed picture (OR-F13), whose average next to the hole leans
-    // away from it. The slopes are up to 0.01 a pixel; an estimate with no gradient is off by about 0.02 here.
+    // Not exact since there is no gradient term (OR-F13): a filled value is a mean of known values, so it lags a ramp
+    // by up to about the slope (at most 0.01 a pixel here) times the few pixels to the hole's middle.
     println!("worst error on a linear picture {worst:e}");
     assert!(
         worst < 0.01,
-        "a linear gradient is continued closely: {worst:e}"
+        "a linear picture is filled closely: {worst:e}"
     );
     // The same call twice gives the same bits.
     let mut again: Vec<[f64; 3]> = (0..w * h)
@@ -1042,8 +1042,8 @@ fn a_place_with_nothing_to_copy_from_is_refused_at_every_rung() {
     );
 }
 
-/// On a flat grey with noise, the fill holds no dots: its worst error stays inside the noise's own range (read pixel
-/// to pixel, the gradient carried the slopes of single noisy pixels into the hole and past that range, OR-F13).
+/// On a flat grey with noise, the fill holds no dots: its worst error stays inside the noise's own range (with the
+/// paper's gradient term, the slopes of single noisy pixels were carried into the hole and past that range, OR-F13).
 #[test]
 fn telea_does_not_carry_the_slopes_of_noise_into_the_hole() {
     let (w, h) = (80usize, 80usize);

@@ -759,7 +759,7 @@ Tasks (details below; the *Done when* of each is the gate of `docs/37` §9 that 
 
 **OR-F11 · Auto fills a thin line with something busy round it** (done 2026-12-28, branch `or-f11-auto-thin`). A line (length at least 5 thicknesses, `t` ≤ 0.010 `L`) whose ring spread is over 0.1 stop is filled instead of healed. *Done when:* a wire over sky and a wire into a tree in one node get different methods, viewer and export agree, and the bits do not depend on threads or order (`ym-removal/tests/lines.rs`, `ym-core/tests/removal_lines.rs`); hold-out numbers in `docs/37` section 2.3.
 
-**OR-F13 · No dots from Heal on very thin marks** (done 2026-12-28, branch `or-f13-heal-lines`). The diffusion's gradient is read from a smoothed picture. *Done when:* noise does not carry past its own range into the hole and a linear picture is continued closely (`ym-removal/tests/heal.rs`); numbers in `docs/37` section 3.4.
+**OR-F13 · No dots from Heal on very thin marks** (done 2026-12-28, branch `or-f13-heal-lines`). The diffusion has no gradient term. *Done when:* noise does not carry past its own range into the hole and a linear picture is filled closely (`ym-removal/tests/heal.rs`); numbers in `docs/37` section 3.4.
 
 **OR-F14 · No step where the parts of a long healed line meet** (done 2026-12-28, same branch). Each segment is applied as a piece of its own. *Done when:* the parts partition the filled area with the unsplit weights, at full and reduced views, and the piece stays one to the page (`ym-color` and `ym-core/tests/removal_lines.rs`); numbers in `docs/37` section 4.2. The 0.04 stop limit per join is not met on 4 of 22 joins (reported).
 
