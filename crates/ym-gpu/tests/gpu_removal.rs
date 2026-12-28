@@ -135,6 +135,14 @@ struct Case {
     /// The analysis window.
     aw: Window,
     pieces: Vec<(PieceAnalysis, f64, u32)>,
+    /// Grain was added upstream: the pieces' shares are not applied.
+    unbounded_grain: bool,
+}
+
+/// `piece` with a quarter of its grain: a share clearly below 1 (`docs/37` section 4.3).
+fn bounded(mut piece: PieceAnalysis) -> PieceAnalysis {
+    piece.grain_share = 0.25;
+    piece
 }
 
 impl Case {
@@ -150,6 +158,7 @@ impl Case {
             out,
             aw,
             pieces,
+            unbounded_grain: false,
         }
     }
 }
@@ -170,6 +179,7 @@ fn run_case(ctx: &GpuContext, case: &Case, geo: &dyn Geometry, weights_only: boo
             piece: p,
             edge_px: *edge,
             seed: *seed,
+            unbounded_grain: case.unbounded_grain,
         })
         .collect();
     let cpu = render_cluster(&runs, &input, &case.render, geo, case.out);
@@ -191,6 +201,7 @@ fn run_case(ctx: &GpuContext, case: &Case, geo: &dyn Geometry, weights_only: boo
             analysis: p,
             edge_px: *edge,
             seed: *seed,
+            unbounded_grain: case.unbounded_grain,
         })
         .collect();
     let gather = gather_plane(case.aw, (rw.x, rw.y), geo);
@@ -428,6 +439,14 @@ fn reduction_pieces() -> Vec<(&'static str, PieceAnalysis)> {
         ),
         ("fill", fill([80.0, 60.0], 14.0, 5.0)),
         ("fill, large", fill([80.0, 60.0], 30.0, 6.0)),
+        (
+            "fill, grain bounded",
+            bounded(fill([80.0, 60.0], 14.0, 5.0)),
+        ),
+        (
+            "fill, grain bounded, grain upstream",
+            bounded(fill([80.0, 60.0], 14.0, 5.0)),
+        ),
         ("fill in the corner (samples without a band)", corner_fill()),
         ("fill across the edge (samples without a band)", edge_fill()),
         (
@@ -458,7 +477,8 @@ fn the_reduction_pass_matches_the_reference() {
             .run(JobSpec::new(Priority::Viewport), |ctx, _| {
                 let mut lines = Vec::new();
                 for (name, piece) in reduction_pieces() {
-                    let case = Case::new(scene(frame(), 3), piece.mask.window, vec![(piece.clone(), 3.0, 5)]);
+                    let mut case = Case::new(scene(frame(), 3), piece.mask.window, vec![(piece.clone(), 3.0, 5)]);
+                    case.unbounded_grain = name.ends_with("grain upstream");
                     let out = run_case(ctx, &case, &Unit, false);
                     let ctxr = Render {
                         v: &out.input,
@@ -466,6 +486,7 @@ fn the_reduction_pass_matches_the_reference() {
                         key: None,
                         edge_px: 3.0,
                         seed: 5,
+                        unbounded_grain: case.unbounded_grain,
                     };
                     let red = reduce(&piece, &ctxr);
                     let dev_piece = &out.host.pieces[0];
@@ -680,6 +701,7 @@ fn a_cluster_through_a_geometry_matches_the_reference() {
                         out,
                         aw,
                         pieces,
+                        unbounded_grain: false,
                     };
                     let res = run_case(ctx, &case, &geo, false);
                     let (dw, wdf, df) = compare(&case, &res, false);
@@ -765,6 +787,7 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                     out: case.out,
                     aw: case.aw,
                     pieces: vec![(own, 2.0, 17)],
+                    unbounded_grain: false,
                 };
                 let cpu = run_case(ctx, &cpu_case, &Unit, false);
 
@@ -784,6 +807,7 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                     analysis: &diffuse,
                     edge_px: 2.0,
                     seed: 17,
+                    unbounded_grain: false,
                 }];
                 let gather = gather_plane(case.aw, (rw.x, rw.y), &Unit);
                 let carry = carry_plane(case.out, case.aw, &Unit);
@@ -890,6 +914,14 @@ fn view_pieces() -> Vec<(&'static str, PieceAnalysis)> {
         ("diffuse", diffuse([70.0, 55.0], 9.0, 4.0)),
         ("fill", fill([80.0, 60.0], 14.0, 5.0)),
         ("fill, large", fill([80.0, 60.0], 30.0, 6.0)),
+        (
+            "fill, grain bounded",
+            bounded(fill([80.0, 60.0], 14.0, 5.0)),
+        ),
+        (
+            "fill, grain bounded, grain upstream",
+            bounded(fill([80.0, 60.0], 14.0, 5.0)),
+        ),
         ("fill with no band at all", walled_fill()),
     ]
 }
@@ -914,6 +946,7 @@ fn the_grain_matches_the_reference_on_odd_pictures_and_any_view() {
                             key: None,
                             edge_px: 3.0,
                             seed: 5,
+                            unbounded_grain: false,
                         };
                         let red = reduce(piece, &ctxr);
                         let grain = out.host.pieces[0].grain;

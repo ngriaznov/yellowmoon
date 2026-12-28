@@ -27,6 +27,7 @@ fn ctx<'a>(v: &'a Picture, edge_px: f64) -> Render<'a> {
         key: None,
         edge_px,
         seed: 7,
+        unbounded_grain: false,
     }
 }
 
@@ -1036,4 +1037,101 @@ fn render_is_a_function_of_its_inputs_only() {
         }
     }
     assert!(changed > 400);
+}
+
+// --- where the tone is matched (OR-F6) ------------------------------------------------------------
+
+#[test]
+fn a_mark_on_a_curved_shade_is_healed_with_the_tone_from_where_the_blend_ends() {
+    // Known truth: a flat picture with a soft rise of light under the mark, a x (40^2 - r^2), and a source on the flat part.
+    let frame = Window::new(0, 0, 200, 96);
+    let (cx, cy, radius, band, a) = (40.0, 48.0, 10.0, 12.0, 5e-5);
+    let v = Picture::from_fn(frame, |x, y| {
+        let r2 = (x as f64 - cx).powi(2) + (y as f64 - cy).powi(2);
+        [0.4 + a * (1600.0 - r2).max(0.0); 3]
+    });
+    let piece = heal_constant_piece(frame, [cx, cy], radius, band, [100, 0], 6.0).unwrap();
+    let edge = tone::TONE_RIM_OF_BAND * band;
+    let out = render_pieces(std::slice::from_ref(&piece), &ctx(&v, edge));
+    // A membrane from samples at the distance R from the middle of such a rise is off there by a x R^2. The rim and its band end
+    // within TONE_BAND_PX of the ramp's end; a rim at the edge of H_d would be off by a x (radius + band)^2 or more.
+    let got = out.get(40, 48).unwrap()[0];
+    let want = v.get(40, 48).unwrap()[0];
+    let bound = a * (radius + edge + tone::TONE_BAND_PX).powi(2);
+    assert!(bound < a * (radius + band).powi(2));
+    assert!(
+        (got - want).abs() < bound,
+        "{got} for {want}, bound {bound}"
+    );
+}
+
+#[test]
+fn the_tones_rim_lies_at_the_default_ramps_end_and_the_grains_band_stays_round_the_filled_area() {
+    let (radius, band) = (20.0, 12.0);
+    let piece = heal_piece([48.0, 48.0], radius, band, [0, 0]);
+    // The band as the mask's pixels reach it: a pixel or so from the one asked for.
+    let far = piece
+        .mask
+        .distances()
+        .iter()
+        .zip(piece.mask.cells())
+        .filter(|(_, c)| **c != 0)
+        .map(|(d, _)| f64::from(*d))
+        .fold(0.0, f64::max);
+    assert!((far - band).abs() < 1.5, "{far}");
+    let ramp = tone::TONE_RIM_OF_BAND * far;
+    let from_hole = |x: i64, y: i64| {
+        let i = piece.mask.window.index(x, y).unwrap();
+        f64::from(piece.mask.distances()[i])
+    };
+    for s in &piece.rim {
+        let d = from_hole(s.pos[0], s.pos[1]);
+        assert!(d <= ramp && d > ramp - 1.5, "a sample {d} from H");
+        for p in &s.band {
+            let (dx, dy) = (i64::from(p[0]) - s.pos[0], i64::from(p[1]) - s.pos[1]);
+            assert!(((dx * dx + dy * dy) as f64).sqrt() <= tone::TONE_BAND_PX);
+        }
+    }
+    for p in &piece.rim_band {
+        assert!(!piece.mask.in_filled(i64::from(p[0]), i64::from(p[1])));
+    }
+}
+
+/// Two marks near enough that their bands meet, and so one piece, but apart at the default ramp's end: the rim goes round both.
+#[test]
+fn marks_that_fall_apart_closer_in_keep_one_rim_round_all_of_them() {
+    let window = Window::new(10, 30, 70, 36);
+    let centres = [[30.0f64, 48.0], [58.0, 48.0]];
+    let (radius, band) = (6.0, 12.0);
+    let mask = RemovalMask::from_fn(window, |x, y| {
+        let d = centres
+            .iter()
+            .map(|c| (x as f64 - c[0]).hypot(y as f64 - c[1]))
+            .fold(f64::INFINITY, f64::min);
+        if d <= radius {
+            CELL_HOLE
+        } else if d <= radius + band {
+            CELL_BAND
+        } else {
+            0
+        }
+    })
+    .unwrap();
+    let base = Base::Heal {
+        offsets: OffsetField::constant(window, [0, 40]),
+    };
+    let piece = PieceAnalysis::build(mask, base, FRAME, 6.0, &|_, _| false).unwrap();
+    for c in centres {
+        let round = piece
+            .rim
+            .iter()
+            .filter(|s| (s.pos[0] as f64 - c[0]).hypot(s.pos[1] as f64 - c[1]) < radius + band)
+            .count();
+        assert!(round >= 3, "{round} samples round the mark at {c:?}");
+    }
+    // No farther out than it takes to join them: the gap between the marks is 16, so half of it and a pixel.
+    for s in &piece.rim {
+        let i = window.index(s.pos[0], s.pos[1]).unwrap();
+        assert!(piece.mask.distances()[i] <= 9.0);
+    }
 }

@@ -848,11 +848,23 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
     let reads = r.removal_window_reads(d.id);
     let set = settled(&r, &src);
     assert!(ready(&set, 2, 1), "a manual source was not made");
+    // No search window is read. The grain's bound (`docs/37` section 4.3) reads once, the box of the pixels the grain is
+    // measured on round the hole (the photo's noise table was made for the first removal and is kept).
     assert_eq!(
         r.removal_window_reads(d.id),
-        reads,
-        "a manual source read the picture"
+        reads + 1,
+        "a manual source searched the picture"
     );
+    let analysis = set.analysis(2, 1).expect("an analysis");
+    let ring = &analysis.pieces[0].analysis.rim_band;
+    let span = |c: usize| {
+        let values = ring.iter().map(|p| p[c]);
+        values.clone().max().expect("a ring") - values.min().expect("a ring") + 1
+    };
+    let (w, h) = (span(0), span(1));
+    // The spot's radius is 16 px on this photo of 800 by 540: the box is the hole and its band, a hundredth of the photo.
+    assert!(w < 80 && h < 80, "{w} x {h}");
+    eprintln!("the ring's box: {w} x {h} px");
 }
 
 /// A removal that is off, or selects nothing, or sits in a bypassed node, asks for no analysis (the bypass keeps the holes).
@@ -1110,13 +1122,21 @@ fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
     let b = spot_r(2, 0.53, 0.52, 0.008);
     prepared(&r, &src(vec![a.clone()]));
     let first = made();
-    assert!(first > 0);
+    // `first` is the search window and the windows of the photo's noise table. The table outlives a memory warning, so the
+    // same removal analysed again makes the search window's own pixels.
+    r.release_analysis_caches();
+    let mut a1 = a.clone();
+    a1["variant"] = json!(1);
+    prepared(&r, &src(vec![a1]));
+    let window = made() - first;
+    assert!(window > 0 && window < first, "{window} of {first}");
+    let first_of_two = made();
 
     // The second spot's window is the first's moved, and the first is analysed again (its neighbour's hole is in its window).
     prepared(&r, &src(vec![a.clone(), b.clone()]));
-    assert_eq!(r.removal_analyses(d.id), 3);
-    let added = made() - first;
-    assert!(added > 0 && added < first / 2, "{added} of {first}");
+    assert_eq!(r.removal_analyses(d.id), 4);
+    let added = made() - first_of_two;
+    assert!(added > 0 && added < window / 2, "{added} of {window}");
 
     // Another variant of a removal reads nothing.
     let before = made();
@@ -1144,7 +1164,7 @@ fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
     c["variant"] = json!(2);
     let before = made();
     prepared(&r, &src(vec![c, b.clone()]));
-    assert!(made() - before >= first, "{} < {first}", made() - before);
+    assert!(made() - before >= window, "{} < {window}", made() - before);
 
     // An export keeps nothing of its own.
     let r2 = renderer_with(None);

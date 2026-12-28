@@ -69,6 +69,7 @@ use crate::settings::{
     AutoOr, BlendMode, BlurNode, BlurType, ColorUniformNode, ColorWarp, CurvePoint, Curves,
     DevelopSettings, LensSettings, MIXER_INPUTS, MaskCombine, MaskMode, MaskSettings, MaskShape,
     MaskSupport, MixerNode, NodeGrade, NodeGraph, NodeId, NodeKind, NodeTrim, ObjectMask, Port,
+    ports_in,
 };
 use crate::vision::VisionKind;
 
@@ -1295,6 +1296,51 @@ pub fn has_film(s: &DevelopSettings) -> bool {
     plan.node_ids()
         .into_iter()
         .any(|id| s.nodes.film(id).is_some_and(|f| !f.is_inert()))
+}
+
+/// Whether grain has been added to the picture node `node` reads: a Film node that is not bypassed, with Strength and grain
+/// amount above 0 (the film pipeline's own condition), whose picture reaches `node` through the picture links, mixers and the
+/// nodes of a Reference Grade. A removal there does not bound its grain by the photo's noise (`docs/37` section 4.3).
+#[must_use]
+pub fn grain_reaches(s: &DevelopSettings, node: u32) -> bool {
+    let s = &*s.inlined();
+    let g = &s.nodes;
+    let Ok(plan) = node_plan(g, Stop::Picture(node)) else {
+        return false;
+    };
+    let mut next = vec![picture_into(g, NodeId::Corrector(node), Port::Picture)];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(source) = next.pop() {
+        let Some(PictureSource::Node(m) | PictureSource::Split(m, _)) = source else {
+            continue;
+        };
+        if !seen.insert(m) {
+            continue;
+        }
+        if g.film(m)
+            .is_some_and(|f| !f.is_inert() && f.grain.amount > 0.0)
+        {
+            return true;
+        }
+        let into = |port: &Port| picture_into(g, NodeId::Corrector(m), port.clone());
+        match g.mixer(m) {
+            // A bypassed Parallel gives its base, a bypassed or clear Layer its first input (`docs/25` section 3).
+            Some(MixerNode::Parallel(p)) if p.bypass => next.push(plan.bases.get(&m).copied()),
+            Some(MixerNode::Layer(l)) if l.bypass || l.opacity <= 0.0 => {
+                next.push(mixer_ports(g, m).first().and_then(into));
+            }
+            Some(MixerNode::Parallel(_) | MixerNode::Layer(_)) => {
+                next.extend(mixer_ports(g, m).iter().map(into));
+            }
+            _ => {
+                if let Some(kind) = g.kind_of(NodeId::Corrector(m)) {
+                    let pictures = ports_in(kind).iter().filter(|p| **p != Port::Key);
+                    next.extend(pictures.map(into));
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The picture a link into `to`'s `port` carries: `None` when the port has no link (the node then reads the Input's

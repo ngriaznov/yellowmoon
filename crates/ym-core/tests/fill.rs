@@ -378,6 +378,7 @@ fn a_hole_in_a_constant_field_is_the_constant_and_the_grain_adds_nothing() {
         key: None,
         edge_px: 3.0,
         seed: 7,
+        unbounded_grain: false,
     };
     let red = reduce(&analysis, &ctx);
     assert!(
@@ -423,6 +424,7 @@ fn a_straight_edge_through_the_hole_continues_within_two_pixels_at_the_crops_sca
         key: None,
         edge_px: 3.0,
         seed: 7,
+        unbounded_grain: false,
     };
     let out = render_pieces(std::slice::from_ref(&analysis), &ctx);
     let mid = 0.35;
@@ -480,6 +482,7 @@ fn a_grade_upstream_moves_the_fill_with_the_rim() {
         key: None,
         edge_px: 3.0,
         seed: 7,
+        unbounded_grain: false,
     };
     let red = reduce(&analysis, &ctx);
     let mut worst = 0.0f64;
@@ -571,6 +574,7 @@ fn at_1024_the_same_bits_on_1_2_and_8_threads_the_content_is_finite_and_the_rim_
         key: None,
         edge_px: 3.0,
         seed: 7,
+        unbounded_grain: false,
     };
     let red = reduce(&analysis, &ctx);
     let zero = ym_color::removal::Reduction::zero(&analysis);
@@ -633,6 +637,7 @@ fn the_rim_is_continuous_at_512_too() {
         key: None,
         edge_px: 3.0,
         seed: 7,
+        unbounded_grain: false,
     };
     let red = reduce(&analysis, &ctx);
     let (mut sum, mut n) = (0.0, 0u64);

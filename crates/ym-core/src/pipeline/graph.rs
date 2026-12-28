@@ -85,6 +85,7 @@ mod lens;
 mod lens_device;
 mod object;
 mod removal;
+mod removal_noise;
 mod removal_raw;
 mod removal_skin;
 mod scene;

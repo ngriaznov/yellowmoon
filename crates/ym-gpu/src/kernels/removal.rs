@@ -137,6 +137,8 @@ pub struct PieceDesc<'a> {
     pub edge_px: f64,
     /// The removal's noise seed.
     pub seed: u32,
+    /// `Render::unbounded_grain`.
+    pub unbounded_grain: bool,
 }
 
 /// What a diffusion path's closure makes of the cluster's analysis picture: the content grid's cells (`3 * w * h` floats, reading
@@ -188,6 +190,8 @@ struct PieceLay {
     mask: Window,
     diffuse: bool,
     edge_px: f32,
+    /// [`PieceAnalysis::grain_share`].
+    grain_share: f32,
     seed: u32,
     // rm_ints
     cells_at: u32,
@@ -400,6 +404,11 @@ impl ClusterData {
                 mask,
                 diffuse,
                 edge_px: d.edge_px as f32,
+                grain_share: if d.unbounded_grain {
+                    1.0
+                } else {
+                    a.grain_share as f32
+                },
                 seed: d.seed,
                 cells_at,
                 offs,
@@ -763,7 +772,7 @@ pub fn encode_cluster(
         u.i[7] = [p.nodes.0 as i32, p.nodes.1 as i32, p.weights_at as i32, 0];
         u.i[8] = [0, 0, p.record_at as i32, p.keep_at as i32];
         u.i[9] = [p.seed as i32, 0, i32::from(io.weights_only), 0];
-        u.f[0] = [p.edge_px, C_MAX_CODES as f32, 0.0, 0.0];
+        u.f[0] = [p.edge_px, C_MAX_CODES as f32, p.grain_share, 0.0];
         u.f[1] = [
             c_origin[0] as f32,
             c_origin[1] as f32,
