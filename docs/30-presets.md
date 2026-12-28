@@ -2,7 +2,7 @@
 
 A preset is a saved recipe: a name and some of a photo's settings. Choosing it on another photo sets those settings and nothing else. Presets are about no photo, so they are the one thing besides imported looks and preferences that Yellowmoon keeps (hard rule 4 of `AGENTS.md`; `docs/01` *Persistence*).
 
-**Status: specified (P-01, 2026-11-16).** Nothing here is built. The mock-ups are in `design/presets/` and wait for the owner (P-H1). This file is the spec of milestone P in `docs/15`.
+**Status: built and released** (specified in P-01, 2026-11-16; first in 0.2.4-beta.1, 2026-11-17, stable in 0.2.4). The mock-ups are in `design/presets/`. This file is the spec of milestone P in `docs/15`.
 
 **The owner's decision, 2026-11-16.** The lead proposed presets and the owner answered: **"Go with your recommendations on presets"**. That settles four things:
 
