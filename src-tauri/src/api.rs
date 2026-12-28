@@ -595,8 +595,8 @@ impl AppApi {
         {
             // The worker that makes the analyses of the removals of the photo being looked at (`docs/37` section 3.3): while it runs
             // the viewport is busy and finding (the Removal node's head says "Finding... (n of m)"); each analysis it makes and its
-            // end are told to the page as `removal_state` (every removal's state, each Heal's source, each Object's hole), and when it
-            // ends the photo is drawn again with the fixes. The listener holds the core weakly: the core owns the renderer.
+            // end are told to the page as `removal_state` (every removal's state, each Heal's source, each Object's hole), and after
+            // each analysis and at the end the photo is drawn again with the fixes. The listener holds the core weakly: the core owns the renderer.
             let emitter = Arc::clone(&emitter);
             let shared = Arc::clone(&shared);
             let weak = Arc::downgrade(&core);
@@ -613,7 +613,12 @@ impl AppApi {
                     {
                         emitter.emit(AppEvent::RemovalState(state));
                     }
-                    if matches!(phase, RemovalPhase::Finished { .. }) {
+                    // Drawn again as each analysis is ready, so that a new fix shows while older ones are still made again,
+                    // and at the end.
+                    if matches!(
+                        phase,
+                        RemovalPhase::Progress { done: 1.., .. } | RemovalPhase::Finished { .. }
+                    ) {
                         shared.estimates_changed(id);
                     }
                 }));

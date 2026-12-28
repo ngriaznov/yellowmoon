@@ -16,6 +16,7 @@
 //! | `YM_FAKE_GRADE=<steps>` | what each **grading round** does (a request whose schema requires `graph`), by its index, a comma list: `good` (a valid answer, `done: false`), `done` (a valid answer with `done: true` and its reasons), `bad` (an answer that does not validate: no `links` in the graph, `done` is a string), `words` (no structured answer; Claude Code only), `rate`, `crash`, `signedout`, `timeout` (reads the request, then sleeps for ten minutes), `deadline` (`agy` only: sleeps for its `--print-timeout`, then exits 3 with an `AGY_ERROR:` line that says `DEADLINE_EXCEEDED`), `haiku` (a valid answer from `claude-haiku-4-5`; Claude Code only, `agy` names no model), `unavailable_mask` (a valid answer whose graph has a node with a `subject` mask), `masked` (a valid answer whose node 2 has a `radial` mask: a round with a mask picture) `brush_mask` (a valid answer whose node 2 has a `brush` mask with one stroke) and `people_mask` (a valid answer whose node 2 has a `people` mask); rounds after the list are `good`. Needs `YM_FAKE_RECORD` or `YM_FAKE_COUNTER` for the index |
 //! | `YM_FAKE_COUNTER=<folder>` | where requests are counted, for `YM_FAKE_FAILS` and `late_signout` (default: the record folder) |
 //! | `YM_FAKE_DELAY_MS` | a request sleeps this long before it answers |
+//! | `YM_FAKE_AUTH_GATE=<file>` | Claude Code only: `auth status` writes its pid to `YM_FAKE_PIDFILE` and answers once the file is there |
 //! | `version.txt` | next to the double: its first line is the version it prints (a copy per version) |
 //!
 //! `--ym-fake-raw` as the first argument runs the scenario at once without checking a request
@@ -76,6 +77,24 @@ pub fn hang() -> ! {
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
+}
+
+/// With `YM_FAKE_AUTH_GATE=<file>`, a sign-in check writes its pid to `YM_FAKE_PIDFILE` and answers only
+/// once the file is there (a probe that takes as long as a test needs). Gives up after a minute.
+pub fn auth_gate() {
+    let Some(gate) = std::env::var_os("YM_FAKE_AUTH_GATE").map(PathBuf::from) else {
+        return;
+    };
+    if let Some(pidfile) = std::env::var_os("YM_FAKE_PIDFILE") {
+        let _ = fs::write(pidfile, format!("{}\n", std::process::id()));
+    }
+    for _ in 0..6000 {
+        if gate.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::process::exit(99);
 }
 
 /// Claims the next number in `dir` by creating `<prefix><n>` exclusively, so that two processes never

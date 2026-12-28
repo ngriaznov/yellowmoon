@@ -221,6 +221,11 @@ fn a_line_healed_in_segments_is_parts_of_one_piece() {
     let masks: Vec<_> = a.pieces.iter().map(|p| &p.analysis.mask).collect();
     let whole = ym_color::removal::RemovalMask::union(&masks).expect("a mask");
     assert_eq!(union, whole.filled_px());
+    // Every part has its own bound on the grain, from its own rim (OR-F12): the parts differ, and none is left unbounded.
+    let shares: Vec<f64> = a.pieces.iter().map(|p| p.analysis.grain_share).collect();
+    println!("grain shares {shares:?}");
+    assert!(shares.iter().all(|s| (0.0..=1.0).contains(s)));
+    assert!(shares.iter().any(|&s| s < 1.0), "{shares:?}");
     // The source the page is told of is the one of the first pixel in reading order.
     assert!(a.chosen_offset([640, 420]).is_some());
     let viewer = settled(&r, &src);

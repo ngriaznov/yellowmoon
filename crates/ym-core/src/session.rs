@@ -3743,7 +3743,7 @@ impl Session {
         // The requests that are running are of no use now: their answers would be dropped (`docs/22`
         // section 9.4).
         if let Some(apple) = &inner.env.apple_auto {
-            apple.advisors.cancel_all();
+            apple.advisors.cancel_requests();
         }
         // A worker pausing between retries looks again, and whoever waits for it.
         inner.apple_wake.notify_all();
@@ -4130,7 +4130,7 @@ impl Session {
             st.refresh_effective(&self.inner.env.priors)
         };
         if let Some(apple) = &self.inner.env.apple_auto {
-            apple.advisors.cancel_all();
+            apple.advisors.cancel_requests();
         }
         self.inner.apple_wake.notify_all();
         self.inner.after_refresh(epoch, refresh);
@@ -5415,8 +5415,9 @@ impl Inner {
     /// One request: the picture (rendered now when the development job did not leave one), the
     /// availability, then the advisor, tried again [`RETRIES`] times after a wait for the failures
     /// macOS asks to wait after (Apple Intelligence only, [`FailureKind::retried`]). `None` when the
-    /// request was abandoned (the session closed, or the provider stopped being available before
-    /// the call, or turned out not to be signed in).
+    /// request was abandoned (the session closed, the instructions changed, a cancel overlapped a
+    /// request that failed, or the provider stopped being available before the call or turned out
+    /// not to be signed in).
     fn apple_request(&self, apple: &AppleAutoEnv, task: &AppleTask) -> Option<AppleAuto> {
         let info = match task.advisor.availability() {
             Availability::Available(info) => info.with_instructions(&task.instructions),
@@ -5442,24 +5443,30 @@ impl Inner {
         let mut retries = 0;
         loop {
             // A photo that was removed while the request waited (to be rendered, between two tries) is not asked about.
-            // Nor is any, once the run is ending: the request would only be cancelled.
-            if !self.live(task.epoch)
-                || self.auto_stopping()
-                || !lock(&self.state).has_photo(task.id, Some(task.incarnation))
-            {
+            // Nor is any, once the run is ending: the request would only be cancelled. Nor with instructions that
+            // have changed meanwhile: it would cost the person's quota and its answer would be dropped.
+            let wanted = self.live(task.epoch) && !self.auto_stopping() && {
+                let st = lock(&self.state);
+                st.apple.instructions_gen == task.instructions_gen
+                    && st.has_photo(task.id, Some(task.incarnation))
+            };
+            if !wanted {
                 return None;
             }
             self.apple_asks.fetch_add(1, Ordering::SeqCst);
+            let mark = apple.advisors.cancel_mark();
             let answer = catch_panic(|| {
                 task.advisor
                     .ask(&picture, &task.instructions)
                     .and_then(AdvisorAnswer::checked)
                     .map_err(|e: AdvisorError| AnswerError::Advisor((e.kind, e.message)))
             });
-            // A request that failed because the run is ending was cancelled: it stores nothing, not
-            // even "the request was cancelled" as the photo's failure (`docs/01`). (A cancel for new
-            // instructions or a closed session is dropped when it arrives, as before.)
-            if answer.is_err() && self.auto_stopping() {
+            // A request that failed while the run is ending, or while a cancel may have reached it,
+            // was not refused by the provider: it stores nothing, not even "the request was
+            // cancelled" as the photo's failure (`docs/01`), and is not retried as it is. A cancel
+            // for new instructions or a closed session can stop a request made just after the
+            // change, so that photo stays unasked and is asked again.
+            if answer.is_err() && (self.auto_stopping() || apple.advisors.cancelled_since(mark)) {
                 return None;
             }
             match answer {

@@ -118,6 +118,8 @@ pub struct Core {
     prober: Prober<Reading>,
     breaker: Breaker,
     cancel: CancelSource,
+    /// Apart from `cancel`, so that stopping the requests leaves the probes running.
+    probe_cancel: CancelSource,
     /// The requests that run now, for [`Core::wait_idle`].
     requests: InFlight,
     /// When a request last found the program signed out (`docs/22` sections 3.3 and 9.2): a probe's
@@ -156,6 +158,7 @@ impl Core {
             ),
             breaker,
             cancel: CancelSource::new(),
+            probe_cancel: CancelSource::new(),
             requests: InFlight::default(),
             signed_out,
         }
@@ -239,11 +242,12 @@ impl Core {
     }
 
     /// Starts a probe of `level` in the background; see [`Prober::refresh`]. The probe's programs obey
-    /// [`Core::cancel`] like a request's, and a probe that was cancelled leaves the reading as it was.
+    /// [`Core::cancel`] (not [`Core::cancel_requests`]), and a probe that was cancelled leaves the
+    /// reading as it was.
     pub fn refresh(&self, level: Level) {
         let (tool, source) = (self.tool, self.source.clone());
         let mut tuning = self.tuning.clone();
-        let token = self.cancel.token();
+        let token = self.probe_cancel.token();
         tuning.cancel = token.clone();
         let model = self.model_alias();
         let prober = self.prober.clone();
@@ -276,6 +280,12 @@ impl Core {
     /// when this returns (see [`CancelSource::cancel`]); their threads finish the work, which
     /// [`Core::wait_idle`] waits for.
     pub fn cancel(&self) {
+        self.cancel.cancel();
+        self.probe_cancel.cancel();
+    }
+
+    /// Ends the requests that run now, as [`Core::cancel`] does; a probe goes on.
+    pub fn cancel_requests(&self) {
         self.cancel.cancel();
     }
 
@@ -356,7 +366,7 @@ impl Core {
             }
             Err(Fail::Cancelled) => {
                 self.breaker.finish(ticket, Record::Abandoned);
-                // Every cancel is followed by a session or instructions change: the core drops this.
+                // The core stores nothing for a request that a cancel overlapped (`docs/22` section 9.4).
                 Err(AdvisorError::new(
                     FailureKind::Other,
                     "the request was cancelled",

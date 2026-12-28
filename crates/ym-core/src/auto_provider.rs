@@ -22,7 +22,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -551,6 +551,19 @@ pub struct ProviderAdvisors {
     /// Set by [`ProviderAdvisors::halt`], shared by every clone: the run is ending and nothing is
     /// to be asked or probed any more.
     halted: Arc<AtomicBool>,
+    /// The calls of [`ProviderAdvisors::cancel_all`] and [`ProviderAdvisors::cancel_requests`],
+    /// shared by every clone.
+    cancels: Arc<CancelCount>,
+}
+
+/// How many cancels of requests began and ended. A request overlapped a cancel
+/// when more have begun by the time it failed than had ended when it was made. One counter is not
+/// enough: a cancel that began before the request but had not yet reached its advisor would be read
+/// as already over, and then stop it.
+#[derive(Default)]
+struct CancelCount {
+    begun: AtomicU64,
+    ended: AtomicU64,
 }
 
 impl fmt::Debug for ProviderAdvisors {
@@ -645,9 +658,35 @@ impl ProviderAdvisors {
     /// advisor tells its children to stop before this returns; use [`ProviderAdvisors::wait_idle`]
     /// to wait until they are gone.
     pub fn cancel_all(&self) {
+        self.cancel_each(|advisor| advisor.cancel());
+    }
+
+    /// As [`ProviderAdvisors::cancel_all`], for a cancel that does not end the run (new instructions,
+    /// a closed session): the running requests stop and the probes go on
+    /// ([`AutoAdvisor::cancel_requests`]), since what a probe reads depends on neither and nothing
+    /// would ask for it again.
+    pub fn cancel_requests(&self) {
+        self.cancel_each(|advisor| advisor.cancel_requests());
+    }
+
+    /// Calls `cancel` on every advisor, counted for [`ProviderAdvisors::cancelled_since`].
+    fn cancel_each(&self, cancel: impl Fn(&dyn AutoAdvisor)) {
+        self.cancels.begun.fetch_add(1, Ordering::SeqCst);
         for advisor in self.slots.iter().flatten() {
-            advisor.cancel();
+            cancel(advisor.as_ref());
         }
+        self.cancels.ended.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Read immediately before a request, for [`ProviderAdvisors::cancelled_since`].
+    pub(crate) fn cancel_mark(&self) -> u64 {
+        self.cancels.ended.load(Ordering::SeqCst)
+    }
+
+    /// Whether a cancel was under way at `mark` or has begun since, so that it may be what ended a
+    /// request made then.
+    pub(crate) fn cancelled_since(&self, mark: u64) -> bool {
+        self.cancels.begun.load(Ordering::SeqCst) > mark
     }
 
     /// Waits until every advisor has no request or probe running, so that the programs they started

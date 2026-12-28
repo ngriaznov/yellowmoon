@@ -848,11 +848,23 @@ fn a_method_that_is_not_built_can_not_be_made_and_refuses_the_export() {
     let reads = r.removal_window_reads(d.id);
     let set = settled(&r, &src);
     assert!(ready(&set, 2, 1), "a manual source was not made");
+    // No search window is read. The grain's bound (`docs/37` section 4.3) reads once, the box of the pixels the grain is
+    // measured on round the hole (the photo's noise table was made for the first removal and is kept).
     assert_eq!(
         r.removal_window_reads(d.id),
-        reads,
-        "a manual source read the picture"
+        reads + 1,
+        "a manual source searched the picture"
     );
+    let analysis = set.analysis(2, 1).expect("an analysis");
+    let ring = &analysis.pieces[0].analysis.rim_band;
+    let span = |c: usize| {
+        let values = ring.iter().map(|p| p[c]);
+        values.clone().max().expect("a ring") - values.min().expect("a ring") + 1
+    };
+    let (w, h) = (span(0), span(1));
+    // The spot's radius is 16 px on this photo of 800 by 540: the box is the hole and its band, a hundredth of the photo.
+    assert!(w < 80 && h < 80, "{w} x {h}");
+    eprintln!("the ring's box: {w} x {h} px");
 }
 
 /// A removal that is off, or selects nothing, or sits in a bypassed node, asks for no analysis (the bypass keeps the holes).
@@ -1110,13 +1122,21 @@ fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
     let b = spot_r(2, 0.53, 0.52, 0.008);
     prepared(&r, &src(vec![a.clone()]));
     let first = made();
-    assert!(first > 0);
+    // `first` is the search window and the windows of the photo's noise table. The table outlives a memory warning, so the
+    // same removal analysed again makes the search window's own pixels.
+    r.release_analysis_caches();
+    let mut a1 = a.clone();
+    a1["variant"] = json!(1);
+    prepared(&r, &src(vec![a1]));
+    let window = made() - first;
+    assert!(window > 0 && window < first, "{window} of {first}");
+    let first_of_two = made();
 
     // The second spot's window is the first's moved, and the first is analysed again (its neighbour's hole is in its window).
     prepared(&r, &src(vec![a.clone(), b.clone()]));
-    assert_eq!(r.removal_analyses(d.id), 3);
-    let added = made() - first;
-    assert!(added > 0 && added < first / 2, "{added} of {first}");
+    assert_eq!(r.removal_analyses(d.id), 4);
+    let added = made() - first_of_two;
+    assert!(added > 0 && added < window / 2, "{added} of {window}");
 
     // Another variant of a removal reads nothing.
     let before = made();
@@ -1144,7 +1164,7 @@ fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
     c["variant"] = json!(2);
     let before = made();
     prepared(&r, &src(vec![c, b.clone()]));
-    assert!(made() - before >= first, "{} < {first}", made() - before);
+    assert!(made() - before >= window, "{} < {window}", made() - before);
 
     // An export keeps nothing of its own.
     let r2 = renderer_with(None);
@@ -1154,4 +1174,97 @@ fn a_pixel_of_the_raw_chain_is_made_once_while_the_photo_is_looked_at() {
     let exported = r2.removal_window_pixels(d.id);
     prepared(&r2, &src(vec![a]));
     assert_eq!(r2.removal_window_pixels(d.id), exported + first);
+}
+
+// ---- what the person waits for (OR-F3) -----------------------------------------------------------------------------
+
+/// The photo with an Object Removal node that holds nothing: the noise table is made ahead, and the first removal does not
+/// make another. A photo without the node reads nothing.
+#[test]
+fn a_node_without_a_removal_makes_the_noise_table_and_a_photo_without_a_node_reads_nothing() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let plain = d
+        .source()
+        .with_settings(graph(vec![corrector(2, 0.3)], &[1, 2]));
+    prepared(&r, &plain);
+    assert_eq!(
+        (r.removal_window_reads(d.id), r.removal_noise_tables(d.id)),
+        (0, 0)
+    );
+    prepared(&r, &d.source().with_settings(one(Vec::new())));
+    assert_eq!(r.removal_noise_tables(d.id), 1);
+    let ahead = r.removal_window_reads(d.id);
+    assert_eq!(ahead, 36, "the table's windows");
+    let set = prepared(&r, &d.source().with_settings(one(vec![spot(1, 0.5, 0.5)])));
+    assert!(ready(&set, 2, 1));
+    assert_eq!(r.removal_noise_tables(d.id), 1);
+}
+
+/// A removal asked for while the table is being made ahead waits for it: one table, not two.
+#[test]
+fn a_removal_that_comes_while_the_table_is_made_waits_for_it() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    r.removal_prepare(&d.source().with_settings(one(Vec::new())));
+    wait_until("the table's first window", 60, || {
+        r.removal_window_reads(d.id) > 0
+    });
+    let set = prepared(&r, &d.source().with_settings(one(vec![spot(1, 0.5, 0.5)])));
+    assert!(ready(&set, 2, 1));
+    assert_eq!(r.removal_noise_tables(d.id), 1);
+}
+
+/// Leaving the photo stops the table that is being made ahead; coming back, it is made.
+#[test]
+fn leaving_the_photo_stops_the_table_and_the_next_visit_makes_it() {
+    let d = large_photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d.source().with_settings(one(Vec::new()));
+    r.removal_prepare(&src);
+    wait_until("the table's first window", 60, || {
+        r.removal_window_reads(d.id) > 0
+    });
+    r.navigate(ym_core::session::PhotoId(d.id.0 + 1000));
+    wait_until("the worker's end", 120, || !r.removal_worker_alive(src.id));
+    assert_eq!(r.removal_noise_tables(d.id), 0, "it went on to the end");
+    r.navigate(d.id);
+    prepared(&r, &src);
+    assert_eq!(r.removal_noise_tables(d.id), 1);
+}
+
+/// A new removal that makes an older one be analysed again is analysed first; the analyses are the bits of an export's, which
+/// takes them in the order of the ids.
+#[test]
+fn the_new_removal_is_analysed_first_and_the_order_changes_no_bits() {
+    let d = large_photo();
+    let r = renderer_with(None);
+    r.navigate(d.id);
+    let base = d.source();
+    let a = spot_r(1, 0.5, 0.5, 0.008);
+    let b = spot_r(2, 0.53, 0.52, 0.008);
+    prepared(&r, &base.with_settings(one(vec![a.clone()])));
+    let both = base.with_settings(one(vec![a, b]));
+    let first = Arc::new(Mutex::new(None));
+    let (heard, asker, asked) = (Arc::clone(&first), r.clone(), both.clone());
+    r.set_removal_listener(Arc::new(move |_, phase| {
+        if phase == (RemovalPhase::Progress { done: 1, total: 2 }) {
+            let set = asker.removals_viewer(&asked).expect("views");
+            *heard.lock().expect("lock") = Some((ready(&set, 2, 1), ready(&set, 2, 2)));
+        }
+    }));
+    let set = prepared(&r, &both);
+    assert_eq!(*first.lock().expect("lock"), Some((false, true)));
+    assert_eq!(r.removal_analyses(d.id), 3);
+    let alone = renderer_with(None)
+        .removals_export(&both, &CancelToken::new())
+        .expect("an export");
+    for id in [1, 2] {
+        let pieces =
+            |s: &RemovalSet| format!("{:?}", s.analysis(2, id).expect("an analysis").pieces);
+        assert_eq!(pieces(&set), pieces(&alone), "removal {id}");
+    }
 }

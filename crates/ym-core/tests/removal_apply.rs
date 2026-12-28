@@ -15,7 +15,7 @@ use ym_core::export::{ExportContext, ExportControl, ExportParams, ExportPhoto, e
 use ym_core::pipeline::{
     FrameOptions, FullImage, FullRequest, FullTarget, MaskStyle, MaskView, NeutralOnly,
     PhotoSource, RemovalAnalysis, RenderOptions, Renderer, ViewportMode, ViewportRect,
-    ViewportState,
+    ViewportState, grain_reaches,
 };
 use ym_core::settings::DevelopSettings;
 use ym_export::{BitDepth, ColorSpace, ExportOptions, FormatKind, IfExists};
@@ -1052,5 +1052,113 @@ fn a_reduced_view_has_a_filled_mark_gone_and_equal_to_the_reduced_export() {
     reduced_views_have_the_mark_gone(
         "fill",
         Some(ym_core::pipeline::RemovalAnalyser::built_in_at(&data)),
+    );
+}
+
+// ---- the grain's bound (OR-F12) -------------------------------------------------------------------------------------------------
+
+/// The photo with a fine pattern a pixel or two wide in a square round `(600, 135)`: no block of a ring there is calm.
+fn photo_with_weave() -> Developed {
+    photo_with(|m| {
+        for y in 85..185u32 {
+            for x in 550..650u32 {
+                let hash = (x / 2)
+                    .wrapping_mul(0x9E37_79B9)
+                    .wrapping_add((y / 2).wrapping_mul(0x85EB_CA6B));
+                let gain =
+                    0.8 + 0.4 * f64::from((hash.wrapping_mul(0xC2B2_AE35) >> 24) & 0xFF) / 255.0;
+                let i = (y * W + x) as usize;
+                let above = f64::from(m[i].saturating_sub(512)) * gain;
+                m[i] = 512 + above.round() as u16;
+            }
+        }
+    })
+}
+
+/// The grain of a hole with no calm block round it is bounded by the photo's noise, measured elsewhere; a hole on the clean field
+/// keeps its grain. The same bits on 1 and 4 threads.
+#[test]
+fn the_grain_of_a_hole_among_fine_texture_is_bounded_by_the_photos_noise() {
+    let d = photo_with_weave();
+    let plain = d.source();
+    let (r1, r4) = (renderer(1), renderer(4));
+    r1.navigate(d.id);
+    r4.navigate(d.id);
+    let removals = |ids: [u32; 2]| {
+        let (ax, ay) = at(600, 135);
+        let (bx, by) = at(200, 400);
+        let heal = |mut v: Value| {
+            v["method"] = json!("heal");
+            v
+        };
+        vec![
+            heal(spot(ids[0], ax, ay, 0.012)),
+            heal(spot(ids[1], bx, by, 0.012)),
+        ]
+    };
+    let src = with_removals(&plain, removals([1, 2]));
+    settle_removals(&r1, &src);
+    settle_removals(&r4, &src);
+    let textured = analysis_of(&r1, &src, 2, 1);
+    let clean = analysis_of(&r1, &src, 2, 2);
+    let share = |a: &RemovalAnalysis| a.pieces[0].analysis.grain_share;
+    assert!(share(&textured) < 0.3, "textured {}", share(&textured));
+    assert!(share(&clean) > 0.8, "clean {}", share(&clean));
+    assert_eq!(*textured, *analysis_of(&r4, &src, 2, 1));
+    assert_eq!(*clean, *analysis_of(&r4, &src, 2, 2));
+    // In the other order, from a renderer that has seen nothing: the photo's table does not depend on which removal made it.
+    let r = renderer(4);
+    r.navigate(d.id);
+    let other = with_removals(&plain, removals([2, 1]));
+    settle_removals(&r, &other);
+    assert_eq!(share(&analysis_of(&r, &other, 2, 2)), share(&textured));
+    assert_eq!(share(&analysis_of(&r, &other, 2, 1)), share(&clean));
+}
+
+/// A Heal by hand from the clean field into the weave: the hole's grain is what the rim measures less what the copy has. A Film
+/// node before the removal lifts the photo's bound when it adds grain, and only then; switching it does not analyse again.
+#[test]
+fn grain_upstream_lifts_the_bound_without_a_new_analysis() {
+    let d = photo_with_weave();
+    let plain = d.source();
+    let r = renderer(4);
+    r.navigate(d.id);
+    let (fx, fy) = at(600, 135);
+    let mut heal = spot(1, fx, fy, 0.012);
+    heal["method"] = json!("heal");
+    heal["source"] = json!({ "mode": "offset", "offset": [-0.2, 0.0] });
+    let with_film = |amount: f64| {
+        let film =
+            json!({ "id": 3, "kind": "film", "pos": [1.0, 0.0], "grain": { "amount": amount } });
+        plain.with_settings(graph(
+            vec![film, removal_node(2, vec![heal.clone()])],
+            line(&[1, 3, 2]),
+        ))
+    };
+    // The roughness inside the hole: the mean squared difference of neighbours' green codes.
+    let rough = |img: &FullImage| {
+        let code = |x: u32, y: u32| f64::from(code8(pixel(img, x, y)[1]));
+        let mut sum = 0.0;
+        for y in 130..141 {
+            for x in 595..606 {
+                sum += (code(x + 1, y) - code(x, y)).powi(2);
+            }
+        }
+        sum / 121.0
+    };
+    // Grain amount 0: the Film node adds none. Amount 0.001: it adds none that can be seen, and the bound is off.
+    let (none, faint) = (with_film(0.0), with_film(0.001));
+    assert!(!grain_reaches(&none.settings, 2) && grain_reaches(&faint.settings, 2));
+    settle_removals(&r, &none);
+    let share = analysis_of(&r, &none, 2, 1).pieces[0].analysis.grain_share;
+    assert!(share < 0.3, "{share}");
+    let analyses = r.removal_analyses(d.id);
+    let bounded = rough(&display(&r, &none));
+    let lifted = rough(&display(&r, &faint));
+    assert!(lifted > 3.0 * bounded, "{bounded} {lifted}");
+    assert_eq!(r.removal_analyses(d.id), analyses);
+    assert_eq!(
+        analysis_of(&r, &faint, 2, 1).pieces[0].analysis.grain_share,
+        share
     );
 }

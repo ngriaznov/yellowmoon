@@ -317,8 +317,15 @@ fn a_panic_in_one_analysis_does_not_end_the_removals_of_the_photo() {
     let src = with_spot(&plain, 400, 270);
     r.viewport_frame(&src, &state(), &nocache, &CancelToken::new())
         .expect("frame");
-    std::thread::sleep(Duration::from_secs(3));
-    wait_until("the end", 10, || !r.removal_worker_alive(src.id));
+    // The first good pass makes the photo's noise table besides the analysis: in a debug build on a loaded machine that takes
+    // seconds, so the test waits for what happens and not for a time.
+    let finished = || {
+        let heard = heard.lock().expect("lock");
+        heard.iter().filter(|p| p.starts_with("Finished")).count()
+    };
+    wait_until("the end of the failed pass", 120, || {
+        finished() == 1 && !r.removal_worker_alive(src.id)
+    });
     assert_eq!(
         heard.lock().expect("lock").len(),
         2,
@@ -326,22 +333,19 @@ fn a_panic_in_one_analysis_does_not_end_the_removals_of_the_photo() {
     );
     // The person edits the spot: a new wish, and the analysis would answer now.
     let src2 = with_spot(&plain, 401, 270);
-    r.viewport_frame(&src2, &state(), &nocache, &CancelToken::new())
-        .expect("frame");
-    std::thread::sleep(Duration::from_secs(3));
-    let ended = heard
-        .lock()
-        .expect("lock")
-        .iter()
-        .any(|p| p.contains("Finished"));
-    let speck = green(
-        &r.viewport_frame(&src2, &state(), &nocache, &CancelToken::new())
-            .expect("frame")
-            .rgba,
-        W as usize,
-        401,
-        270,
-    );
-    assert!(ended, "the listener hears the end of the pass");
-    assert!(speck < 200, "the spot is still not healed after an edit");
+    let speck = || {
+        green(
+            &r.viewport_frame(&src2, &state(), &nocache, &CancelToken::new())
+                .expect("frame")
+                .rgba,
+            W as usize,
+            401,
+            270,
+        )
+    };
+    speck();
+    wait_until("a new worker to end its pass", 120, || finished() == 2);
+    let last = heard.lock().expect("lock").last().cloned();
+    assert_eq!(last.as_deref(), Some("Finished { failed: None }"));
+    assert!(speck() < 200, "the spot is still not healed after an edit");
 }

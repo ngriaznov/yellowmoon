@@ -238,6 +238,9 @@ pub(crate) struct RemovalWork {
     geo: RenderGeo,
     /// A plan that ends at the node's key: the weights alone are made, `F` is 0.
     weights_only: bool,
+    /// Grain was added before the node ([`grain_reaches`](crate::pipeline::color::grain_reaches)): the fill's grain is not
+    /// bounded by the photo's noise.
+    unbounded_grain: bool,
     /// The job's token: a cluster given up is not kept.
     cancel: CancelToken,
     done: Mutex<Vec<Option<Arc<RemovalPart>>>>,
@@ -245,6 +248,7 @@ pub(crate) struct RemovalWork {
 
 impl RemovalWork {
     /// The node's work over a render, or `None` when nothing of the node is in it (no analysis yet, or no piece in the frame).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         set: &RemovalSet,
         node: u32,
@@ -252,6 +256,7 @@ impl RemovalWork {
         geo: RenderGeo,
         frame: Area,
         weights_only: bool,
+        unbounded_grain: bool,
         cancel: &CancelToken,
     ) -> Result<Option<Self>, RenderError> {
         let mut views: Vec<_> = set.node(node).filter(|v| v.analysis.is_some()).collect();
@@ -418,6 +423,7 @@ impl RemovalWork {
             clusters,
             geo,
             weights_only,
+            unbounded_grain,
             cancel: cancel.clone(),
             done,
         }))
@@ -511,6 +517,7 @@ impl RemovalWork {
                         .edge_px
                         .max(RAMP_MIN_OUTPUT_PX * self.geo.analysis_per_render()),
                     seed: p.seed,
+                    unbounded_grain: self.unbounded_grain,
                 }
             })
             .collect();
@@ -578,6 +585,7 @@ impl RemovalWork {
             .map(|p| p.edge_px.max(RAMP_MIN_OUTPUT_PX * per_render))
             .collect();
         let (aw, out, read, weights_only) = (c.analysis, c.out, c.read, self.weights_only);
+        let unbounded_grain = self.unbounded_grain;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         format!("{geo:?}").hash(&mut hasher);
         let mut key = vec![
@@ -602,6 +610,7 @@ impl RemovalWork {
                 p.part,
                 edge.to_bits() as usize,
                 p.seed as usize,
+                usize::from(unbounded_grain),
             ]);
             keep.push(Arc::clone(&p.analysis) as Arc<dyn Any + Send + Sync>);
         }
@@ -614,6 +623,7 @@ impl RemovalWork {
                     analysis: p.piece(),
                     edge_px,
                     seed: p.seed,
+                    unbounded_grain,
                 })
                 .collect();
             let gather = if weights_only {
@@ -790,7 +800,7 @@ mod tests {
         );
         let render = Area::whole(160, 107);
         let geo = RenderGeo::new(grid, (w, h), render).expect("geometry");
-        RemovalWork::build(&set, 2, &node, geo, render, false, cancel)
+        RemovalWork::build(&set, 2, &node, geo, render, false, false, cancel)
     }
 
     /// The node thumbnail of three close heals made the foreground worker spin for minutes in the widening of their holes, and the job

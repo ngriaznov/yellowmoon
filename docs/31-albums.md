@@ -2,7 +2,7 @@
 
 An album is the filmstrip saved to a file the person names: which photos, in which order, and each one's settings. **File › Save** writes it and **File › Open** opens it again, so the person can stop and continue later. There is no album browser, no library and no panel: only the File menu (and a drop on the window).
 
-**Status: specified (P-11, 2026-11-16).** Nothing here is built. The mock-ups are `design/presets/09` to `13` and wait for the owner (P-H1). It belongs to milestone P (`docs/15`), after phase 1 of presets (`docs/30`).
+**Status: built and released** (specified in P-11, 2026-11-16; first in 0.2.4-beta.1, 2026-11-17, stable in 0.2.4). The mock-ups are `design/presets/09` to `13`. It belongs to milestone P (`docs/15`), after phase 1 of presets (`docs/30`).
 
 **The owner's request, 2026-11-16, verbatim:** *"in the presets work add album (strip with applied settings) save and load so I could continue to work with albums later. Just the File -> Save and File -> Open menus are good"*.
 

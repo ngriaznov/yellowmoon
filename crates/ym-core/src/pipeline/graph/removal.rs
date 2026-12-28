@@ -37,6 +37,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use ym_color::display::OutputTarget;
 use ym_color::mask_raster::{Area, Stroke};
+use ym_color::removal::photo_noise::PhotoNoise;
 use ym_color::removal::{Base, CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window};
 use ym_gpu::cpu::{Rect, RgbImage};
 use ym_gpu::queue::CancelToken;
@@ -54,11 +55,12 @@ use ym_removal::ring::ring_spread;
 use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
 use super::object::{FeatureKind, PREPARE_DEBOUNCE};
+use super::removal_noise::{Degain, measure_photo, ring_share};
 use super::removal_raw::RawStore;
 use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
-use crate::pipeline::color::{PhotoSource, live_removal_nodes};
+use crate::pipeline::color::{PhotoSource, has_removal_node, live_removal_nodes};
 use crate::pipeline::removal::{CantBeMade, RemovalAnalyser, RemovalPhase};
 use crate::pipeline::surface::surface_source;
 use crate::scheduler::MemoryLedger;
@@ -992,6 +994,10 @@ impl Drop for Reader<'_> {
 
 impl Reader<'_> {
     fn read(&self, area: Area) -> Result<(Picture, Vec<f64>), FieldError> {
+        // Asked before each window: a small one of a prepared chain may be made without asking.
+        if self.cancel.is_cancelled() {
+            return Err(FieldError::Cancelled);
+        }
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.r
             .removal_window_in(&self.src, area, self.cancel, Some(self))
@@ -1049,6 +1055,28 @@ struct Running {
     stop: CancelToken,
 }
 
+/// The photo's noise table and the vignetting gain it was made with, under the picture's key.
+type KeptNoise = (String, Arc<(PhotoNoise, Degain)>);
+
+/// The table `cache` holds for `key`, else the one `make` gives, kept there. The lock is not held while `make` runs, and a
+/// table that could not be made (an error, a cancel, a panic) leaves the cache as it was: the next pass makes it.
+fn kept_noise(
+    cache: &Mutex<Option<KeptNoise>>,
+    key: &str,
+    make: impl FnOnce() -> Result<(PhotoNoise, Degain), FieldError>,
+) -> Result<Arc<(PhotoNoise, Degain)>, FieldError> {
+    let kept = lock(cache)
+        .as_ref()
+        .filter(|(k, _)| k == key)
+        .map(|(_, made)| Arc::clone(made));
+    if let Some(made) = kept {
+        return Ok(made);
+    }
+    let made = Arc::new(make()?);
+    *lock(cache) = Some((key.to_owned(), Arc::clone(&made)));
+    Ok(made)
+}
+
 #[derive(Default)]
 struct SlotState {
     entries: BTreeMap<(u32, u32), Arc<Entry>>,
@@ -1067,6 +1095,9 @@ struct SlotState {
     /// `(done, total)` of the pass that runs.
     progress: (usize, usize),
     analyses: u64,
+    /// The stop of the noise table the worker makes before there is a removal: the photo being left stops it, a newer wish
+    /// does not (its analysis waits for the table).
+    warming: Option<CancelToken>,
     workers: u64,
     passes: u64,
     holes_built: u64,
@@ -1122,6 +1153,11 @@ pub(crate) struct RemovalSlot {
     held: Mutex<Vec<HeldExport>>,
     /// The next token of a held export.
     held_tokens: AtomicU64,
+    /// How many noise tables were made for the photo ([`Renderer::removal_noise_tables`]).
+    noise_tables: AtomicU64,
+    /// The photo's noise by level and the gain of its analysis picture, for the picture the key names: made ahead once the
+    /// photo has an Object Removal node, else by the first removal that is analysed (`docs/37` section 4.3).
+    photo_noise: Mutex<Option<KeptNoise>>,
 }
 
 /// What one export in flight holds: the analyses its preflight made, for the settings it will render.
@@ -1191,6 +1227,9 @@ impl RemovalSlot {
         st.wanted = None;
         if let Some(run) = &st.running {
             run.stop.cancel();
+        }
+        if let Some(warming) = &st.warming {
+            warming.cancel();
         }
     }
 
@@ -1395,6 +1434,8 @@ impl Renderer {
         held: &[Held],
         skin_field: &dyn SkinField,
         reader: &Reader<'_>,
+        noise: &Mutex<Option<KeptNoise>>,
+        tables: &AtomicU64,
         cancel: &CancelToken,
     ) -> Result<Outcome, RenderError> {
         let own = held
@@ -1551,7 +1592,15 @@ impl Renderer {
                         .enumerate()
                         .any(|(j, m)| j != i && m.in_filled(x, y))
             };
-            match analyse_piece(analyser.source(), &req, manual, &others_in_hole) {
+            // Every part of a segmented Heal gets its own grain bound, from its own rim band.
+            let made =
+                analyse_piece(analyser.source(), &req, manual, &others_in_hole).and_then(|parts| {
+                    parts
+                        .into_iter()
+                        .map(|a| self.removal_grain_bound(noise, tables, set, reader, a))
+                        .collect::<Result<Vec<_>, _>>()
+                });
+            match made {
                 Ok(parts) => pieces.extend(parts.into_iter().map(|analysis| AnalysedPiece {
                     index: i,
                     resolved: choice.method,
@@ -1584,6 +1633,61 @@ struct Made {
 }
 
 impl Renderer {
+    /// `analysis` with the share of its rim's noise that the grain may add (`docs/37` section 4.3, OR-F12). The photo's noise
+    /// table is made the first time and kept in `cache` under the picture's key.
+    fn removal_grain_bound(
+        &self,
+        cache: &Mutex<Option<KeptNoise>>,
+        tables: &AtomicU64,
+        set: &WishSet,
+        reader: &Reader<'_>,
+        analysis: PieceAnalysis,
+    ) -> Result<PieceAnalysis, FieldError> {
+        let made = self.removal_noise_table(cache, tables, &set.picture_key, reader)?;
+        let (noise, degain) = &*made;
+        let grain_share = ring_share(reader, degain, noise, set.frame, &analysis.rim_band)?;
+        Ok(PieceAnalysis {
+            grain_share,
+            ..analysis
+        })
+    }
+
+    /// The photo's noise table of `cache`, made and kept there when it has none for `key`.
+    fn removal_noise_table(
+        &self,
+        cache: &Mutex<Option<KeptNoise>>,
+        tables: &AtomicU64,
+        key: &str,
+        reader: &Reader<'_>,
+    ) -> Result<Arc<(PhotoNoise, Degain)>, FieldError> {
+        kept_noise(cache, key, || {
+            let failed = |e| match e {
+                RenderError::Cancelled => FieldError::Cancelled,
+                other => FieldError::Failed(other.to_string()),
+            };
+            let frame = self.removal_picture(&reader.src).map_err(failed)?.1;
+            let degain = self
+                .removal_degain(&reader.src, reader.cancel, frame)
+                .map_err(failed)?;
+            let made = (measure_photo(reader, &degain, frame)?, degain);
+            tables.fetch_add(1, Ordering::Relaxed);
+            Ok(made)
+        })
+    }
+
+    /// The vignetting gain of the analysis picture of `src` (R3, `docs/03-raw-decoding.md`). A DNG's gain maps are not in it.
+    fn removal_degain(
+        &self,
+        src: &PhotoSource,
+        cancel: &CancelToken,
+        frame: Frame,
+    ) -> Result<Degain, RenderError> {
+        let mut job = Job::for_export(self.object_reference()?, src, cancel);
+        let plan = job.plan();
+        job.finish(1, ComputeDevice::Cpu, OutputTarget::Viewport);
+        Ok(Degain::new(plan?.vignette.clone(), frame))
+    }
+
     /// One pass over the photo's wishes (`docs/37` section 3.3): the holes of every removal (the forbidden sets and the limits need
     /// them all), then the analysis of each removal that has none for its key, node by node in the plan's order and by id, on this
     /// thread. With `keep` it is the worker's: each analysis goes into the photo's slot as it is made and the progress is told. Without
@@ -1602,6 +1706,14 @@ impl Renderer {
         let analyser = self.removal_analyser();
         let stripped = surface_source(src);
         let slot = &graph.removal;
+        // The photo's noise table. An export takes the one the photo has and keeps what it makes for this pass only.
+        let export_noise;
+        let noise = if keep {
+            &slot.photo_noise
+        } else {
+            export_noise = Mutex::new(lock(&slot.photo_noise).clone());
+            &export_noise
+        };
         // An export keeps nothing: its windows share pixels among themselves only.
         let mut reader = Reader::new(self, stripped, cancel, graph, set.picture_key.clone());
         if !keep {
@@ -1658,65 +1770,88 @@ impl Renderer {
                 }
             }
         }
-        // 3. The analyses.
+        // 3. The analyses: first those of removals that have none yet, which the person is waiting to see, then those made again
+        // (a neighbour's hole came into their window). No analysis reads another, so the order changes no bits.
+        let mut order: Vec<_> = set
+            .nodes
+            .iter()
+            .flat_map(|n| n.wishes.iter().map(move |w| (n, w)))
+            .enumerate()
+            .collect();
+        {
+            let st = lock(&slot.state);
+            order.sort_by_key(|(_, (n, w))| st.entries.contains_key(&(n.node, w.removal.id)));
+        }
         let mut out = Vec::new();
-        for n in &set.nodes {
-            for w in &n.wishes {
-                cancel_check(cancel)?;
-                let at = (n.node, w.removal.id);
-                let limit = limits.get(&at).cloned();
-                let kept = lock(&slot.state)
-                    .entries
-                    .get(&at)
-                    .filter(|e| e.key.text == w.key.text && e.outcome.is_some())
-                    .cloned();
-                let mut analysed = false;
-                let outcome = if limit.is_some() {
-                    None
-                } else if let Some(e) = kept {
-                    e.outcome.clone()
-                } else {
-                    if keep {
-                        lock(&slot.state).current = Some(at);
-                    }
-                    let made = self.analyse_removal(
-                        &analyser, set, w, &n.earlier, &held, skin_field, &reader, cancel,
-                    )?;
-                    if keep {
-                        let mut st = lock(&slot.state);
-                        st.analyses += 1;
-                        st.progress.0 += 1;
-                        st.cancelled.remove(&at);
-                        analysed = true;
-                    } else {
-                        slot.export_analyses.fetch_add(1, Ordering::Relaxed);
-                    }
-                    Some(made)
-                };
+        for (place, (n, w)) in order {
+            cancel_check(cancel)?;
+            let at = (n.node, w.removal.id);
+            let limit = limits.get(&at).cloned();
+            let kept = lock(&slot.state)
+                .entries
+                .get(&at)
+                .filter(|e| e.key.text == w.key.text && e.outcome.is_some())
+                .cloned();
+            let mut analysed = false;
+            let outcome = if limit.is_some() {
+                None
+            } else if let Some(e) = kept {
+                e.outcome.clone()
+            } else {
+                if keep {
+                    lock(&slot.state).current = Some(at);
+                }
+                let made = self.analyse_removal(
+                    &analyser,
+                    set,
+                    w,
+                    &n.earlier,
+                    &held,
+                    skin_field,
+                    &reader,
+                    noise,
+                    &slot.noise_tables,
+                    cancel,
+                )?;
                 if keep {
                     let mut st = lock(&slot.state);
-                    st.put(
-                        at,
-                        Arc::new(Entry {
-                            key: w.key.clone(),
-                            outcome: outcome.clone(),
-                            limit: limit.clone(),
-                        }),
-                    );
+                    st.analyses += 1;
+                    st.progress.0 += 1;
+                    st.cancelled.remove(&at);
+                    analysed = true;
+                } else {
+                    slot.export_analyses.fetch_add(1, Ordering::Relaxed);
                 }
-                if analysed {
-                    // Told after the entry is in the slot, with no lock held: the listener reads the slot.
-                    let (done, total) = lock(&slot.state).progress;
-                    self.removal_notify(graph.id(), RemovalPhase::Progress { done, total });
-                }
-                out.push(Made {
+                Some(made)
+            };
+            if keep {
+                let mut st = lock(&slot.state);
+                st.put(
+                    at,
+                    Arc::new(Entry {
+                        key: w.key.clone(),
+                        outcome: outcome.clone(),
+                        limit: limit.clone(),
+                    }),
+                );
+            }
+            if analysed {
+                // Told after the entry is in the slot, with no lock held: the listener reads the slot.
+                let (done, total) = lock(&slot.state).progress;
+                self.removal_notify(graph.id(), RemovalPhase::Progress { done, total });
+            }
+            out.push((
+                place,
+                Made {
                     node: n.node,
                     id: w.removal.id,
                     outcome,
                     limit,
-                });
-            }
+                },
+            ));
         }
+        out.sort_by_key(|(place, _)| *place);
+        let out = out.into_iter().map(|(_, made)| made).collect();
         if keep {
             let mut st = lock(&slot.state);
             st.current = None;
@@ -1792,6 +1927,13 @@ impl Renderer {
     pub fn removal_window_reads(&self, id: PhotoId) -> u64 {
         self.existing_graph(id)
             .map_or(0, |g| g.removal.window_reads.load(Ordering::Relaxed))
+    }
+
+    /// How many times the photo's noise table (`docs/37` section 4.3) was made.
+    #[must_use]
+    pub fn removal_noise_tables(&self, id: PhotoId) -> u64 {
+        self.existing_graph(id)
+            .map_or(0, |g| g.removal.noise_tables.load(Ordering::Relaxed))
     }
 
     /// How many pixels of the Input's picture the passes' windows made with the raw chain (by the worker and by exports). Pixels
@@ -1886,7 +2028,10 @@ impl Renderer {
                     })
                 })
                 .count();
-            if (pending == 0 && st.last_sig.as_deref() == Some(sig.as_str()))
+            // A node with no removal has the signature of no node at all, and still wants the photo's noise table.
+            let table_wanted =
+                has_removal_node(&src.settings) && lock(&graph.removal.photo_noise).is_none();
+            if (pending == 0 && !table_wanted && st.last_sig.as_deref() == Some(sig.as_str()))
                 || st.wanted.as_ref().is_some_and(|w| w.sig == sig)
                 || st.running.as_ref().is_some_and(|r| {
                     r.sig == sig || r.resolved_sig.as_deref() == Some(sig.as_str())
@@ -2088,6 +2233,9 @@ impl Renderer {
                 tracing::error!(panic = %panic_text(payload.as_ref()), "a removal pass panicked");
                 Err(RenderError::Removal(PASS_PANICKED.to_owned()))
             });
+            if pending == 0 && result.is_ok() {
+                self.removal_warm_up(graph, &wanted.src, &used.picture_key);
+            }
             let mut st = lock(&graph.removal.state);
             st.running = None;
             st.current = None;
@@ -2151,6 +2299,41 @@ impl Renderer {
             lock(&graph.removal.state).announced = false;
             self.removal_notify(id, RemovalPhase::Finished { failed });
         }
+    }
+
+    /// The photo's noise table (`docs/37` section 4.3), made while there is nothing to analyse, so that the first removal does
+    /// not wait for it: on a photo with an Object Removal node only, and once (a later change of the picture's key is left to
+    /// the analysis that needs it). Its failures are left to that analysis too.
+    fn removal_warm_up(&self, graph: &Arc<PhotoGraph>, src: &PhotoSource, picture_key: &str) {
+        let slot = &graph.removal;
+        if !has_removal_node(&src.settings) || lock(&slot.photo_noise).is_some() {
+            return;
+        }
+        let stop = CancelToken::new();
+        {
+            let mut st = lock(&slot.state);
+            // Left, or something to analyse has come in: that makes the table itself. A photo left since the pass ended has
+            // stopped the pass's run, the only token there was to stop.
+            let stopped = st.running.as_ref().is_some_and(|r| r.stop.is_cancelled());
+            if stopped || self.is_retired(graph.id()) || st.wanted.is_some() {
+                return;
+            }
+            st.warming = Some(stop.clone());
+        }
+        let reader = Reader::new(
+            self,
+            surface_source(src),
+            &stop,
+            graph,
+            picture_key.to_owned(),
+        );
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.removal_noise_table(&slot.photo_noise, &slot.noise_tables, picture_key, &reader)
+        }));
+        if let Ok(Err(e)) = &made {
+            tracing::debug!(error = %e, "the photo's noise table was not made ahead");
+        }
+        lock(&slot.state).warming = None;
     }
 
     /// The worker thread ended by a panic outside a pass (the pass's own are caught): the slot is made ready for the next wish, the
@@ -2240,6 +2423,10 @@ fn clip_to_new_hole(old: &RemovalAnalysis, new: &Hole, frame: Frame) -> Option<R
                 &others,
             ) else {
                 continue;
+            };
+            let analysis = PieceAnalysis {
+                grain_share: parts[i].analysis.grain_share,
+                ..analysis
             };
             pieces.push(AnalysedPiece {
                 analysis,
@@ -2490,6 +2677,61 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source of one grey that fails or panics at its third window.
+    struct Breaks {
+        reads: AtomicU64,
+        panics: bool,
+        armed: bool,
+    }
+
+    impl PictureSource for Breaks {
+        fn window(&self, area: Area) -> Result<Picture, FieldError> {
+            if self.reads.fetch_add(1, Ordering::SeqCst) == 2 && self.armed {
+                assert!(!self.panics, "a bug while the table is made");
+                return Err(FieldError::Cancelled);
+            }
+            let w = Window::new(area.x, area.y, area.w, area.h);
+            Picture::new(w, vec![[0.3; 3]; w.len()]).map_err(|e| FieldError::Failed(e.to_string()))
+        }
+
+        fn guide(&self, area: Area) -> Result<Vec<f64>, FieldError> {
+            Ok(vec![0.0; area.w * area.h])
+        }
+    }
+
+    #[test]
+    fn a_panic_or_a_cancel_inside_the_noise_table_leaves_the_next_pass_to_make_it() {
+        let frame = Frame {
+            width: 2000,
+            height: 1500,
+        };
+        let cache = Mutex::new(None);
+        let make = |source: &Breaks| {
+            kept_noise(&cache, "photo", || {
+                let degain = Degain::new(None, frame);
+                Ok((measure_photo(source, &degain, frame)?, degain))
+            })
+        };
+        let source = |panics, armed| Breaks {
+            reads: AtomicU64::new(0),
+            panics,
+            armed,
+        };
+        let cancelled = make(&source(false, true));
+        assert!(matches!(cancelled, Err(FieldError::Cancelled)));
+        assert!(lock(&cache).is_none());
+        let panicked =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&source(true, true))));
+        assert!(panicked.is_err());
+        assert!(!cache.is_poisoned() && lock(&cache).is_none());
+        let whole = source(false, false);
+        let made = make(&whole).expect("made");
+        assert_eq!(whole.reads.load(Ordering::SeqCst), 36);
+        let unused = source(false, true);
+        assert!(Arc::ptr_eq(&made, &make(&unused).expect("kept")));
+        assert_eq!(unused.reads.load(Ordering::SeqCst), 0);
+    }
 
     /// A hole the worker built has the outline its analysis will have: one ring round a disc, in shares of the photo frame, so the page
     /// can draw an Object removal's outline before the faces, the Heal or the Fill are made.

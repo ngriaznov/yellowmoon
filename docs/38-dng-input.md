@@ -2,7 +2,7 @@
 
 Yellowmoon opens DNG raw files, every kind the DNG specification allows. A DNG from a Sony body goes through the pipeline exactly as its ARW would. Any other DNG is a linear raw whose own colour matrices take it to the working space; the rest of the pipeline is unchanged. Nothing new is measured and nothing new is shipped as colour data.
 
-**Status: decided (owner, 2026-12-16; §19), not built.** The plan is in milestone DN of `docs/15-milestones.md`. Branch of the plan: `dn-01-dng-plan`. The experiment behind the colour route is `research/dng-colour-routes-2026-12-16.md`; the converter files study is `research/dng-converter-files-2026-12-16.md`. The study that started the plan is not in the repository; its claims are checked in §20.
+**Status: built and released in 0.3.0 (2026-12-21), with fixes in 0.3.1** (decided by the owner, 2026-12-16; §19). The plan is in milestone DN of `docs/15-milestones.md`. Branch of the plan: `dn-01-dng-plan`. The experiment behind the colour route is `research/dng-colour-routes-2026-12-16.md`; the converter files study is `research/dng-converter-files-2026-12-16.md`. The study that started the plan is not in the repository; its claims are checked in §20.
 
 **In short.**
 

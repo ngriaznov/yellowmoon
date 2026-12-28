@@ -966,6 +966,14 @@ pub trait AutoAdvisor: Send + Sync {
     /// Kills the requests that are running; they return without a result (`docs/22` section 9.4).
     fn cancel(&self) {}
 
+    /// As [`AutoAdvisor::cancel`], for the requests only: a running probe goes on. The core calls it
+    /// when the instructions change and when a session closes ([`AutoAdvisor::cancel`] is for the end
+    /// of the run). An advisor whose `cancel` stops probes overrides this; for the others the two are
+    /// the same.
+    fn cancel_requests(&self) {
+        self.cancel();
+    }
+
     /// Waits until no request or probe this advisor started is still running, that is every child it
     /// started has been reaped and its temporary folder removed, or until `timeout` has passed;
     /// returns whether it became idle. The core calls it after [`AutoAdvisor::cancel`] when the app

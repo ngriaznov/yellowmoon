@@ -9,6 +9,8 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Removal node can look different.
+
 ### Added
 
 - **Object Removal: "Add a spot in the middle".** A button in the Tools card puts a spot in the middle of what is on screen, so a spot can be placed and moved with the keyboard. The Threshold slider now has a tooltip.
@@ -16,15 +18,18 @@ moves the entries below from Unreleased into a dated section for that version.
 ### Changed
 
 - **Object Removal: Auto fills a thin line that has something busy round it.** A wire or scratch that runs into a tree, a roof or across skin is now filled rather than healed, which looks better and takes a few seconds longer. Lines over sky or a smooth wall are healed as before.
-
-The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Removal node can look different.
+- **Object Removal: the Method tooltip says what Auto does more exactly.**
+- **Preferences now says that updates are checked every hour, as they already were.**
+- **Object Removal: less waiting.** The first removal of a photo is quicker when the node has been there for a moment, and a new removal shows first, while the ones near it are still being worked out again.
 
 ### Fixed
 
 - **Object Removal: fewer dots on very thin marks.** A Heal on a hair or a fine wire could leave small light and dark dots, most of all in noisy or dark places.
 - **Object Removal: no more hard edge across a long healed line.** A long wire or marking healed in several stretches could show a step where two stretches met.
+- **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.
+- **Auto: Claude Code and Antigravity no longer stay on "checking".** Changing the instructions, or closing the photos, during the first check could stop it, and photos then waited until something checked again.
+- **Object Removal: the grain of a filled area matches the photo.** It could be much stronger than round the mark, with coloured speckles, near edges and texture. It now follows the noise of the photo. In fine texture the patch can be a little smoother than round it.
 - **Object Removal: the tone of a filled area fits better.** A Heal on skin could leave a light patch with a visible edge. The tone is now matched right where the blend ends. If a soft mark reaches past the area you marked, mark a little more of it.
-- **Object Removal: the grain of a filled area matches the photo.** It could be much stronger than round the mark, with coloured speckles, near edges and texture. It now follows the noise of the photo.
 - **Object Removal: no more dark discs.** Two removals close to one another, two pieces of one brush removal, removals in two Object Removal nodes, and a removal at the photo's edge or in a corner could leave a dark (with a negative exposure, a light) disc where the photo was filled. They now come out like a removal on its own.
 - **Object Removal: Heal finds a source more often.** A hair marked in several parts, or a mark close to other removals, could stop an export with "Nothing to copy from here." Heal now looks more closely, and then further away, before it gives up. Where it gives up it can take a few seconds longer to say so.
 - **One press of Esc is enough while a tooltip is open.** The tooltip took the first press, so a view or a tool (Show spots, Show mask, Crop and others) needed a second one.

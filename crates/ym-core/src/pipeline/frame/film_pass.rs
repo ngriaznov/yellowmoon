@@ -46,7 +46,7 @@ use super::face_pass::{FacePart, FaceWork, ProtectInput, union};
 use super::removal_pass::{RemovalPart, RemovalWork, RenderGeo};
 use super::{Job, RenderError};
 use crate::film::FilmEngine;
-use crate::pipeline::color::{blur_params_of, node_plan};
+use crate::pipeline::color::{blur_params_of, grain_reaches, node_plan};
 use crate::pipeline::graph::RemovalSet;
 
 /// The picture one Film node made over an area, LogC4 / AWG4, interleaved f32; or the pictures a Face Refinement node made over
@@ -351,8 +351,18 @@ impl FilmRender {
                     continue;
                 };
                 let weights_only = !chain.removal_needs_picture(id);
-                let Some(work) =
-                    RemovalWork::build(set, id, node, *geo, frame, weights_only, job.cancel)?
+                // Decided here, not in the analysis, so that a Film node or its grain changes the picture and nothing else.
+                let unbounded = grain_reaches(&job.src.settings, id);
+                let Some(work) = RemovalWork::build(
+                    set,
+                    id,
+                    node,
+                    *geo,
+                    frame,
+                    weights_only,
+                    unbounded,
+                    job.cancel,
+                )?
                 else {
                     continue;
                 };

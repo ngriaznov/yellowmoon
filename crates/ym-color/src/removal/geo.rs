@@ -148,7 +148,12 @@ pub fn widen_piece(
         return Ok(None);
     };
     w.largest(reach_px, excluded, cancelled, |reach| {
-        w.make(reach, excluded, cancelled)
+        let made = w.make(reach, excluded, cancelled)?;
+        // The grain's bound is the stored piece's (`docs/37` section 4.3).
+        Ok(made.map(|a| PieceAnalysis {
+            grain_share: piece.grain_share,
+            ..a
+        }))
     })
 }
 
@@ -209,7 +214,7 @@ pub fn widen_parts(
                 .unwrap_or(0)
         });
         let mut made = Vec::with_capacity(split.len());
-        for (_, part) in split {
+        for (from, part) in split {
             if cancelled() {
                 return Err(WidenCancelled);
             }
@@ -225,7 +230,11 @@ pub fn widen_parts(
             ) else {
                 return Ok(None);
             };
-            made.push(analysis);
+            // The grain's bound is that of the part this share of the widened hole belongs to.
+            made.push(PieceAnalysis {
+                grain_share: parts[from].grain_share,
+                ..analysis
+            });
         }
         Ok(Some(made))
     })
@@ -638,6 +647,8 @@ pub struct PieceRun<'a> {
     pub edge_px: f64,
     /// The removal's noise seed.
     pub seed: u32,
+    /// [`Render::unbounded_grain`].
+    pub unbounded_grain: bool,
 }
 
 /// What a cluster makes for one render pixel: the fill `F` and the weight `W` (above 0).
@@ -744,6 +755,7 @@ pub fn render_cluster_unless(
             key: None,
             edge_px: run.edge_px,
             seed: run.seed,
+            unbounded_grain: run.unbounded_grain,
         };
         if cancelled() {
             return None;
@@ -936,7 +948,11 @@ mod tests {
                 }
             }
         }
-        PieceAnalysis::build(mask, base, frame, band_radius_px, excluded).ok()
+        let built = PieceAnalysis::build(mask, base, frame, band_radius_px, excluded).ok();
+        built.map(|a| PieceAnalysis {
+            grain_share: piece.grain_share,
+            ..a
+        })
     }
 
     /// A quarter-size view: one render pixel spans four analysis pixels.
@@ -1242,6 +1258,14 @@ mod tests {
             &|_, _| false,
         )
         .expect("whole");
+        let parts: Vec<PieceAnalysis> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| PieceAnalysis {
+                grain_share: 0.25 * (i + 1) as f64,
+                ..p
+            })
+            .collect();
         let originals: Vec<&PieceAnalysis> = parts.iter().collect();
         // The reaches and ramps of renders 2, 4 and 40 analysis pixels to a pixel.
         for r in [2.0, 4.0, 40.0f64] {
@@ -1255,6 +1279,20 @@ mod tests {
                 .expect("not stopped")
                 .expect("widened");
             assert!(wide.len() >= 3);
+            // Each widened part has the share of the part it grew from: the one that holds its middle columns.
+            for w in &wide {
+                let held = parts
+                    .iter()
+                    .max_by_key(|p| {
+                        let m = w.mask.window;
+                        (m.y..m.y1())
+                            .flat_map(|y| (m.x..m.x1()).map(move |x| (x, y)))
+                            .filter(|&(x, y)| w.mask.in_filled(x, y) && p.mask.in_filled(x, y))
+                            .count()
+                    })
+                    .expect("a part");
+                assert_eq!(w.grain_share, held.grain_share, "r {r}");
+            }
             let w = one.mask.window;
             for y in w.y - 2..w.y1() + 2 {
                 for x in w.x - 2..w.x1() + 2 {
@@ -1426,6 +1464,7 @@ mod tests {
             piece: &piece,
             edge_px: 3.0,
             seed: 1,
+            unbounded_grain: false,
         }];
         let out = Window::new(70, 60, 40, 40);
         let whole = render_cluster(&runs, &input, &input, &Unit, out);
