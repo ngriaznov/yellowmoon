@@ -32,7 +32,7 @@ Measured profiles exist for the X-T3, X-T4 and GFX 100. Cameras with a sensor of
 
 Fujifilm's film simulations are not applied. The picture gets Yellowmoon's own look.
 
-The first X100 works. These are refused: other FinePix models, the EXR and Super CCD cameras, and the GX680. Some compressed files are also refused; the message says that the camera's uncompressed files can be read.
+The first X100 works. RAF files from other FinePix models, from the EXR and Super CCD cameras and from the GX680 are refused. Some of these cameras' photos open once a converter has made a DNG of them (see below). Some compressed files are also refused; the message says that the camera's uncompressed files can be read.
 
 ## DNG files
 
