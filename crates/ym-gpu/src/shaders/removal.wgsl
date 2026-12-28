@@ -65,7 +65,7 @@ struct RU {
 //   i[9]  the grain: the removal's seed, the noise's list (0 the rim, 1 the base), weights only (FILL), 0.
 //   i[10] CARRY: rm_src's row stride and plane length, the output area's origin in the read area (x, y). NOISE: x0, y0, w, h of the places.
 //   i[11] the dispatch's workgroups across (for the ops that index linearly)
-//   f[0]  edge_px, c_max, 0, 0.   CARRY: the render pixel's side in analysis pixels, 0, 0, 0
+//   f[0]  edge_px, c_max, the grain's share of the rim's covariance (NOISE_*), 0.   CARRY: the render pixel's side in analysis pixels, 0, 0, 0
 //   f[1]  the content grid: origin x, origin y, extent x, extent y
 
 const OP_RESAMPLE: u32 = 0u;
@@ -881,7 +881,7 @@ fn op_noise_cov(local: u32) {
     }
     var diff: array<f32, 6>;
     for (var k = 0u; k < 6u; k = k + 1u) {
-        diff[k] = rm_out[keep + k] - cov[k];
+        diff[k] = RM.f[0].z * rm_out[keep + k] - cov[k];
     }
     let root = root_of(diff);
     let at = u32(RM.i[1].z);

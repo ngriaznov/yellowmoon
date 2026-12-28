@@ -27,6 +27,7 @@ fn ctx<'a>(v: &'a Picture, edge_px: f64) -> Render<'a> {
         key: None,
         edge_px,
         seed: 7,
+        unbounded_grain: false,
     }
 }
 

@@ -487,7 +487,11 @@ impl<'a> Widener<'a> {
                 }
             }
         }
-        Ok(PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded).ok())
+        let built = PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded);
+        Ok(built.ok().map(|a| PieceAnalysis {
+            grain_share: piece.grain_share,
+            ..a
+        }))
     }
 }
 
@@ -507,6 +511,8 @@ pub struct PieceRun<'a> {
     pub edge_px: f64,
     /// The removal's noise seed.
     pub seed: u32,
+    /// [`Render::unbounded_grain`].
+    pub unbounded_grain: bool,
 }
 
 /// What a cluster makes for one render pixel: the fill `F` and the weight `W` (above 0).
@@ -613,6 +619,7 @@ pub fn render_cluster_unless(
             key: None,
             edge_px: run.edge_px,
             seed: run.seed,
+            unbounded_grain: run.unbounded_grain,
         };
         if cancelled() {
             return None;
@@ -805,7 +812,11 @@ mod tests {
                 }
             }
         }
-        PieceAnalysis::build(mask, base, frame, band_radius_px, excluded).ok()
+        let built = PieceAnalysis::build(mask, base, frame, band_radius_px, excluded).ok();
+        built.map(|a| PieceAnalysis {
+            grain_share: piece.grain_share,
+            ..a
+        })
     }
 
     /// A quarter-size view: one render pixel spans four analysis pixels.
@@ -1216,6 +1227,7 @@ mod tests {
             piece: &piece,
             edge_px: 3.0,
             seed: 1,
+            unbounded_grain: false,
         }];
         let out = Window::new(70, 60, 40, 40);
         let whole = render_cluster(&runs, &input, &input, &Unit, out);

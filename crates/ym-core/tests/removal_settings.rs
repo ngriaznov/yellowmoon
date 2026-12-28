@@ -1331,3 +1331,123 @@ fn the_tones_rim_is_at_the_default_edge() {
         ym_removal::holes::EDGE_MIN_OUTPUT_PX
     );
 }
+
+// ---- grain upstream of a removal (OR-F12) ------------------------------------------------------------------------------------
+
+/// A removal node 2 reading what `links` make of `items`, after Main (node 1), which `"input"` in a link stands for.
+fn reached(mut items: Vec<Value>, links: &[(&str, &str, &str)]) -> bool {
+    items.push(json!({ "id": 1 }));
+    items.push(json!({ "id": 2, "kind": "removal", "pos": [9.0, 0.0] }));
+    let node = |s: &str| match s {
+        "input" => json!(1),
+        _ => s.parse::<u32>().map_or_else(|_| json!(s), |n| json!(n)),
+    };
+    let links = links
+        .iter()
+        .map(|(from, to, port)| {
+            let out = if *port == "key" { "key" } else { "picture" };
+            json!({ "from": { "node": node(from), "port": out }, "to": { "node": node(to), "port": port } })
+        })
+        .chain([json!({
+            "from": { "node": "input", "port": "picture" }, "to": { "node": 1, "port": "picture" } })])
+        .collect();
+    let (s, _) = read(doc(items, links)).expect("settings");
+    ym_core::pipeline::grain_reaches(&s, 2)
+}
+
+fn film(extra: Value) -> Value {
+    let mut node = json!({ "id": 3, "kind": "film", "pos": [1.0, 0.0] });
+    node.as_object_mut()
+        .expect("object")
+        .extend(extra.as_object().expect("object").clone());
+    node
+}
+
+#[test]
+fn grain_reaches_a_removal_only_from_a_film_node_that_renders_grain_into_its_picture() {
+    let line = [
+        ("input", "3", "picture"),
+        ("3", "2", "picture"),
+        ("2", "output", "picture"),
+    ];
+    assert!(reached(vec![film(json!({}))], &line));
+    for off in [
+        json!({ "bypass": true }),
+        json!({ "strength": 0.0 }),
+        json!({ "grain": { "amount": 0.0 } }),
+    ] {
+        assert!(!reached(vec![film(off.clone())], &line), "{off}");
+    }
+    // After the removal, and not linked at all.
+    assert!(!reached(
+        vec![film(json!({}))],
+        &[
+            ("input", "2", "picture"),
+            ("2", "3", "picture"),
+            ("3", "output", "picture")
+        ]
+    ));
+    assert!(!reached(
+        vec![film(json!({}))],
+        &[("input", "2", "picture"), ("2", "output", "picture")]
+    ));
+    // Through a corrector behind it.
+    assert!(reached(
+        vec![
+            film(json!({})),
+            json!({ "id": 4, "kind": "corrector", "pos": [2.0, 0.0] })
+        ],
+        &[
+            ("input", "3", "picture"),
+            ("3", "4", "picture"),
+            ("4", "2", "picture"),
+            ("2", "output", "picture")
+        ]
+    ));
+}
+
+#[test]
+fn grain_reaches_through_a_mixer_as_far_as_the_mixer_renders_it() {
+    let links = [
+        ("input", "3", "picture"),
+        ("input", "4", "picture.1"),
+        ("3", "4", "picture.2"),
+        ("4", "2", "picture"),
+        ("2", "output", "picture"),
+    ];
+    let mixer = |extra: Value| {
+        let mut m = json!({ "id": 4, "pos": [2.0, 0.0] });
+        m.as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().expect("object").clone());
+        vec![film(json!({})), m]
+    };
+    assert!(reached(mixer(json!({ "kind": "layer" })), &links));
+    assert!(reached(mixer(json!({ "kind": "parallel" })), &links));
+    for off in [
+        json!({ "kind": "layer", "bypass": true }),
+        json!({ "kind": "layer", "opacity": 0.0 }),
+        json!({ "kind": "parallel", "bypass": true }),
+    ] {
+        assert!(!reached(mixer(off.clone()), &links), "{off}");
+    }
+}
+
+#[test]
+fn grain_reaches_from_inside_a_reference_grade_unless_its_strength_is_zero() {
+    let pic = |from: Value, to: Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
+    for (strength, expected) in [(1.0, true), (0.0, false)] {
+        let container = json!({ "id": 3, "kind": "agent_grade", "pos": [1.0, 0.0], "strength": strength,
+            "graph": { "items": [ { "id": "input" }, { "id": 1, "kind": "film" }, { "id": "output" } ],
+                "links": [ pic(json!("input"), json!(1)), pic(json!(1), json!("output")) ] } });
+        let got = reached(
+            vec![container],
+            &[
+                ("input", "3", "picture"),
+                ("3", "2", "picture"),
+                ("2", "output", "picture"),
+            ],
+        );
+        assert_eq!(got, expected, "strength {strength}");
+    }
+}

@@ -22,6 +22,7 @@ pub mod double;
 pub mod geo;
 pub mod grain;
 pub mod noise;
+pub mod photo_noise;
 pub mod tone;
 
 #[cfg(test)]
@@ -584,6 +585,9 @@ pub struct PieceAnalysis {
     pub rim_band: Vec<[i32; 2]>,
     /// The tone grid and its weights.
     pub tone: ToneGrid,
+    /// The share, 0 to 1, of the noise measured round the hole that the grain may add: what the photo's own noise at those
+    /// levels explains ([`photo_noise`]). 1 until the analysis sets it.
+    pub grain_share: f64,
 }
 
 impl PieceAnalysis {
@@ -620,6 +624,7 @@ impl PieceAnalysis {
             rim,
             rim_band,
             tone,
+            grain_share: 1.0,
         })
     }
 
@@ -698,6 +703,9 @@ pub struct Render<'a> {
     pub edge_px: f64,
     /// The removal's noise seed (see [`grain::seed_of`]).
     pub seed: u32,
+    /// Grain was added before the node (a Film node's), which the photo's noise knows nothing of: the grain is not bounded by
+    /// [`PieceAnalysis::grain_share`] (`docs/37` section 4.3).
+    pub unbounded_grain: bool,
 }
 
 impl fmt::Debug for Render<'_> {
@@ -836,8 +844,13 @@ pub fn reduce(piece: &PieceAnalysis, ctx: &Render<'_>) -> Reduction {
     }
     let rim_noise = noise::covariance(&rim);
     let base_noise = noise::covariance(&base);
+    let share = if ctx.unbounded_grain {
+        1.0
+    } else {
+        piece.grain_share
+    };
     let grain = noise::positive_root(std::array::from_fn(|i| {
-        std::array::from_fn(|j| rim_noise[i][j] - base_noise[i][j])
+        std::array::from_fn(|j| share * rim_noise[i][j] - base_noise[i][j])
     }));
     Reduction {
         delta_k,
