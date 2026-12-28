@@ -17,6 +17,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 
 ### Changed
 
+- **Object Removal: Auto fills a thin line that has something busy round it.** A wire or scratch that runs into a tree, a roof or across skin is now filled rather than healed, which looks better and takes a few seconds longer. Lines over sky or a smooth wall are healed as before.
 - **Object Removal: the Method tooltip says what Auto does more exactly.**
 - **Preferences now says that updates are checked every hour, as they already were.**
 

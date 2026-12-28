@@ -12,6 +12,7 @@ pub mod analysis;
 pub mod fill;
 pub mod heal;
 pub mod holes;
+pub mod ring;
 pub mod skin;
 
 /// The version of the rules' constants (`docs/37` section 8): the analysis key holds it, so a change of a

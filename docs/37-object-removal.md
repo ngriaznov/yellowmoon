@@ -87,7 +87,25 @@ Each removal's selection is **one mask-row-like item**, so the raster code and t
 
 **The Auto rule.** It is applied to each connected piece of the hole, **at the analysis resolution**, in fractions of the long edge `L` of the photo frame, so a preview, a reduced export and a full export choose the same (§3.2). With `t` the piece's thickness (twice the radius of its largest inscribed circle) and "on skin" as in §3.5:
 
-1. **Thin** (`t` ≤ 0.004 `L`): **Heal**, whatever its length. This is dust, hairs, wires, scratches and thin markings. A piece thinner than 0.0015 `L` uses the diffusion path of §3.4.
+0. **A line with something busy round it** (OR-F11): **Fill**. It is a piece with `t` ≤ 0.010 `L`, at least 5 times as long as it is thick (length `max(t, area / t)`), whose bounding box grown by the edge ramp is no longer than the photo's short side, and whose **ring spread** is over 0.1 stop. Forced Heal and Fill are not touched, nor is an Auto removal with a hand-dragged source, nor any removal when the Fill model is missing. The status line's "Auto: healing and filling" covers a removal with both kinds.
+
+   *The ring spread* (`ym_removal::ring`): the analysis picture (the Input's, 0 EV, so no grade moves the choice) outside `H_d` and within `max(t, 3 blocks, 8 px)` of it, with every other hole of the node and of earlier Removal nodes left out. Its luma code (0.25, 0.67, 0.08) is averaged over blocks of `max(4, round(L / 1000))` px on the photo's grid, so noise is not taken for detail. The ring is cut into squares of side `max(48, 6 t)` px; a square's spread is the standard deviation of its block means in stops (0.0648 codes), squares with under 8 blocks say nothing, and the piece's number is the 90th percentile of the squares, so a line that is mostly over sky and enters a roof counts as busy. One thread, sums in reading order: the same bits everywhere.
+
+   *Why:* on pasted lines (OR-F11, 16 raws) a Heal over sky could not be told from a Fill (spread 0.09 at most) and cost a twentieth to a tenth of its CPU time, while on skin and where a line runs from sky into detail the Fill was better. *Limits:* the measure is a spread, so a smooth ramp steeper than 0.1 stop over one square counts as busy (the Fill then does it, only slower); a line longer than the short side stays a Heal; lines shorter than 5 thicknesses stay a Heal; the Fill smooths skin grain and can smudge very fine detail; the thresholds come from pasted lines, not real wires.
+
+   *Hold-out* (8 raws the rule was not made on; lines pasted, healed and filled; `tools/eval/removal/or19_lines_holdout.py`; "better" is a difference over 0.05 in LPIPS, or 0.05 stop in the worst local error):
+
+   | Ring spread | Lines | Worst local error: Fill better / Heal better | LPIPS: Fill better / Heal better |
+   |---|---|---|---|
+   | ≤ 0.1 stop (Auto heals) | 43 | 13 / 3 | 1 / 0 |
+   | > 0.1 stop (Auto fills) | 35 | 30 / 3 | 18 / 2 |
+   | no spread (length 4.5 thicknesses) | 3 | 2 / 0 | 0 / 0 |
+
+   Three short lines say nothing about the limit of 5. **High ISO is covered on Sony by one file only** (ILCE-7C, ISO 2000, a defocused background; spread 0.01 to 0.06); the other high-ISO file is a Fujifilm X70 at ISO 6400. **The X70 case:** on a line in deep shadow there (spread 0.037, `t` about 0.0016 `L`) the Heal leaves a dotted trail that the Fill does not (LPIPS 0.253 against 0.021). Its cause is the Heal's tone correction following the noise along a very thin mark; it is a fault of the Heal on noisy photos, not of the limit. Note also that the LogC4 toe holds down detail in deep shadow as it does noise.
+
+   *Known limit of the Heal:* a piece longer than 0.10 `L` is cut into segments with their own offsets (§3.4), which switch abruptly at a join; the tone correction over the whole piece cannot hide it, and a hard edge can show across a healed line (seen on lines of 0.11 `L` and 0.28 `L`, faint on the second).
+
+1. **Thin** (`t` ≤ 0.004 `L`): **Heal**, whatever its length, unless rule 0 applies. This is dust, hairs, wires, scratches and thin markings. A piece thinner than 0.0015 `L` uses the diffusion path of §3.4.
 2. **Small** (`t` ≤ 0.010 `L`): **Heal**, in short pieces along its length (§3.4).
 3. **On skin** (the piece mostly inside the skin mask) and `t` ≤ 0.020 `L`: **Heal**, from skin.
 4. **Otherwise: Fill**; on skin, with a skin-only source.

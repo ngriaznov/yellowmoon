@@ -63,6 +63,9 @@ impl FieldSource for BuiltIn {
     fn builds(&self, _resolved: Resolved) -> bool {
         true
     }
+    fn offers(&self, resolved: Resolved) -> bool {
+        resolved == Resolved::Heal || self.fill.available()
+    }
     fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
         match req.resolved {
             Resolved::Fill => self.fill.make(req),

@@ -12,6 +12,8 @@ from PIL import Image
 
 import or19_common as O
 import or19_composites as C
+import or19_lines as F
+import or19_lines_holdout as H
 
 HERE = Path(__file__).resolve().parent
 
@@ -168,3 +170,103 @@ def test_sheet_gestures_fit_their_panels():
             assert all(0 <= x <= pw and 0 <= y <= ph for x, y in g["points"]), (s["photo"], g["what"])
             removal, painted = P.gesture(g, i + 1, s["panel"], shape)
             assert painted.any() and removal["method"] == "auto"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# OR-F11: thin lines
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def a_sky(h: int = 600, w: int = 900) -> np.ndarray:
+    """A smooth grey sky over a busy lower half."""
+    g = np.tile(np.linspace(0.75, 0.55, h, dtype=np.float32)[:, None], (1, w))
+    g[h // 2 + 60 :] = np.random.default_rng(1).uniform(0.2, 0.8, (h - h // 2 - 60, w)).astype(np.float32)
+    return g
+
+
+def test_lines_are_seeded_long_and_in_the_sky():
+    g = a_sky()
+    a, b = F.place(g, "p", "clear_sky", 6), F.place(g, "p", "clear_sky", 6)
+    assert a == b and len(a) >= 4
+    for line in a:
+        assert 0.05 <= line["length"] <= 0.30
+        d = F.dense(np.asarray(line["points"]) * 900)
+        assert d[:, 1].max() < 0.6 * 600, "a sky line stays in the sky"
+    assert {l["width"] for l in a} == set(F.WIDTHS)
+
+
+def test_a_line_into_busy_things_starts_smooth_and_ends_busy():
+    g = a_sky()
+    for line in F.place(g, "p", "sky_to_busy", 2):
+        y = F.dense(np.asarray(line["points"]) * 900)[:, 1]
+        assert y[0] < 300 and y[-1] > 360
+
+
+def test_a_rejected_place_is_drawn_again():
+    g = a_sky()
+    first = F.place(g, "p", "clear_sky", 1)[0]
+    second = F.place(g, "p", "clear_sky", 1, {"p/clear_sky/0": 1})[0]
+    assert first["points"] != second["points"]
+
+
+def a_line(width: float = 0.004, light: bool = False) -> dict:
+    return {"item": "t", "width": width, "light": light, "points": [[0.1, 0.2], [0.8, 0.25]], "length": 0.7}
+
+
+def test_the_pasted_line_is_soft_dark_and_inside_the_brush():
+    x = np.full((600, 1000, 3), 0.3, np.float32)
+    clean = x.copy()
+    meta = F.paste(x, a_line())
+    assert meta["contrast"] < -2
+    changed = np.abs(x - clean).max(axis=2)
+    ys, xs = F.hole_of(a_line(), (600, 1000))
+    outside = changed.copy()
+    outside[ys, xs] = 0
+    assert changed.max() > 0.2 and outside.max() < 0.01 * changed.max() + 0.003
+    assert ((changed > 0.01) & (changed < 0.2)).any(), "soft edges"
+
+
+def test_no_light_line_on_white():
+    x = np.full((600, 1000, 3), 0.46, np.float32)
+    assert not F.paste(x, a_line(light=True))["light_used"]
+
+
+def test_the_ghost_sees_what_is_left_of_a_line():
+    rng = np.random.default_rng(2)
+    gt = np.repeat(rng.normal(30000, 600, (600, 1000, 1)), 3, axis=2).astype(np.uint16)
+    line = a_line()
+    band = F.Band(line, (600, 1000), np.zeros((600, 1000), bool))
+    clean = F.ghost(band.of(gt), band.of(gt))
+    assert clean["abs"] == 0.0
+    left = gt.copy()
+    ys, xs, _, _ = F.near(line, (600, 1000), 2.0)
+    left[ys, xs] = (left[ys, xs] * 0.9).astype(np.uint16)
+    g = F.ghost(band.of(left), band.of(gt))
+    assert g["signed"] < -0.1 and g["abs"] == pytest.approx(-g["signed"], rel=0.05)
+
+
+def test_paired_counts_and_medians():
+    row = lambda h, f: {"m": {"heal": {"hole_lpips": h}, "fill": {"hole_lpips": f}}}
+    p = F.paired([row(0.3, 0.1), row(0.1, 0.12), row(0.1, 0.3)], "hole_lpips")
+    assert (p["n"], p["fill_better"], p["fill_worse"]) == (3, 1, 1)
+    assert p["heal"] == pytest.approx(0.1)
+
+
+def test_blot_sees_one_bad_patch_that_the_mean_hides():
+    gt = np.full((100, 2000, 3), 30000, np.uint16)
+    res = gt.copy()
+    res[46:54, 500:520] = 45000
+    ys, xs = np.nonzero(np.pad(np.ones((8, 1900), bool), ((46, 46), (50, 50))))
+    assert F.blot(gt, gt, ys, xs) == 0.0
+    assert F.blot(res, gt, ys, xs) > 0.5
+    assert np.abs(np.log2(F.luma(res[ys, xs]) / F.luma(gt[ys, xs]))).mean() < 0.02
+
+
+def test_a_short_line_is_a_seeded_piece_of_the_long_one():
+    line = {"item": "a-clear_sky-3", "region": "clear_sky", "width": 0.0012, "points": [[0.1, 0.2], [0.4, 0.2]], "length": 0.3}
+    L = 6000
+    s = H.short_of(line, L, 1)
+    assert s == H.short_of(line, L, 1) and s["item"] == "a-clear_sky-3-short"
+    assert s["length"] * L == pytest.approx((H.RATIOS[1] - 0.785) * F.brush_px(0.0012 * L), abs=0.5)
+    assert all(0.1 - 1e-6 <= x <= 0.4 + 1e-6 for x, _ in s["points"])
+    assert H.short_of({**line, "points": [[0.1, 0.2], [0.101, 0.2]]}, L, 1) is None

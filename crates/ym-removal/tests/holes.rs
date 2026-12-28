@@ -524,7 +524,7 @@ fn thickness_and_the_auto_rule_are_the_same_at_every_scale() {
                 );
             }
             assert!(p.length_px >= p.thickness_px);
-            let c = choose(&h, Method::Auto, |_| shape.skin);
+            let c = choose(&h, Method::Auto, |_| shape.skin, |_| false);
             assert_eq!(c[0].method, shape.method, "{} at {scale}", shape.name);
             assert_eq!(c[0].rule, shape.rule, "{} at {scale}", shape.name);
             assert_eq!(c[0].heal_path, shape.path, "{} at {scale}", shape.name);
@@ -554,7 +554,7 @@ fn a_hole_cut_by_the_photos_edge_keeps_its_thickness() {
                 h.pieces[0]
             );
             assert_eq!(
-                choose(&h, Method::Auto, |_| false)[0].method,
+                choose(&h, Method::Auto, |_| false, |_| false)[0].method,
                 Resolved::Fill
             );
         }
@@ -678,7 +678,7 @@ fn a_removal_with_a_thin_and_a_big_piece_heals_and_fills_and_a_forced_method_win
     ]);
     let h = hole(&sel, 0.0, 1);
     assert_eq!(h.pieces.len(), 2);
-    let auto = choose(&h, Method::Auto, |_| false);
+    let auto = choose(&h, Method::Auto, |_| false, |_| false);
     assert_eq!(auto[0].method, Resolved::Heal);
     assert_eq!(auto[1].method, Resolved::Fill);
     assert_eq!(summarise(&auto), Summary::Both);
@@ -688,14 +688,18 @@ fn a_removal_with_a_thin_and_a_big_piece_heals_and_fills_and_a_forced_method_win
     );
     assert_eq!(summarise(&auto).row_label(), Some("Heal and fill"));
     // On skin only the second piece is asked about.
-    let skin = choose(&h, Method::Auto, |p: &Piece| p.index == 1);
+    let skin = choose(&h, Method::Auto, |p: &Piece| p.index == 1, |_| false);
     assert!(skin[1].on_skin && !skin[0].on_skin);
     assert_eq!(skin[1].method, Resolved::Fill);
     for (m, want) in [
         (Method::Heal, Resolved::Heal),
         (Method::Fill, Resolved::Fill),
     ] {
-        assert!(choose(&h, m, |_| false).iter().all(|c| c.method == want));
+        assert!(
+            choose(&h, m, |_| false, |_| false)
+                .iter()
+                .all(|c| c.method == want)
+        );
     }
     assert_eq!(summarise(&[]).auto_line(), None);
     assert_eq!(summarise(&auto[..1]).auto_line(), Some("Auto: healing"));
