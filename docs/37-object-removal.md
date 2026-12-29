@@ -651,6 +651,21 @@ The order (OR-01, OR-02, OR-03, OR-H1 and OR-H2 done 2026-12-12; the fill method
 
 **OR-10 (done 2026-12-12, branch `or-10-big-lama`).** The weights, the fixtures and the release job exist; the decisions the spec left open: (1) **the file is f16 with the first three layers (`init`, `down.0`, `down.1`) and every bias in f32** (421,763 of 50.9 M values, +0.8 MB): all-f16 differed from the authors' f32 model by up to 0.18 on a photo, because the rounding of the first layers is amplified by the 18 blocks, against up to 0.0029 now; a loader reads each tensor's dtype. (2) The architecture is one JSON line in the header (`architecture`), the graph written again in PyTorch (`training/inpaint/folded.py`) proves it against the authors' code on every export (fold error 3 × 10⁻⁶, synthetic picture). (3) Fixtures are `.npz` f32 NCHW (format at the top of `training/inpaint/oracle.py`): six public CC0 photos with hand-drawn holes; the `building` fixture also holds the authors' activations (after the downsampling, inside block 0's Fourier unit including the interleaved spectrum, after blocks 0, 8 and 17, after the first upsampling, before the head). `output_f16` is what the shipped file computes, so OR-11's gate measures our runtime and not the storage. (4) Release `models-big-lama-1` (prerelease, never latest), made by the `inpaint` job of `models.yml`, run 48978281376. (5) **Resolved by OR-11 (below):** the weights were not fetched by `build.yml`, `release.yml` or `ci.yml` yet; add `tools/fetch/inpaint.sh` there (as `normal.sh` is, with a cache keyed on `data/models/inpaint/SHA256SUMS`) and `--require-inpaint` to `tools/licences/check_bundle.py` (with the NOTICE phrases "Samsung Research" and "github.com/advimman/lama") when the runtime bundles the model; the bundle grows by 102.8 MB.
 
+### OR-F16 · Judging the inside of a Heal's source: tried and dropped (2026-12-28, branch `or-f16-source-interior`)
+
+A Heal sometimes brings a streak or an edge into the hole that the marked place did not have, because the score reads only the rim band. What was available on the bad places of the synthetic dust set (a level-0 model of the search; error is RMS against the truth):
+
+| place | among the stored 8 |
+|---|---|
+| `ka2987-dust19` | chosen 85; the 8 held 17 to 23 |
+| `s5074-dust19` | chosen 126; the 8 held 40; a good source ranked 184th |
+| `xs20-dust21` | chosen 101; the 8 held 56; a good one ranked 43rd |
+| `s5074-dust15` | chosen 35, all 8 at 33 to 35; a source at 5 existed, lost in the score (0.74 against 0.26) |
+| `xs20-dust23`, `ka3192-dust12` | cleaner sources ranked far too low on the rim |
+| `ka0312-dust14`, `ka3192-dust5`, `s5074-dust2` | no meaningfully cleaner source |
+
+A term was built that raised the score of a source whose inside held more variance than the rim led one to expect (commit `f450437d`, then reverted). On clean places drawn after its constants were fixed (95, 8 photos) it was neutral: error median 0.319 → 0.319, 90th percentile 0.971 → 0.964, 6 better and 6 worse. It cost 35 to 60 % more CPU per Heal, about 300 lines, and made new faults beside the repaired ones. It is not used.
+
 ### OR-F9 · The grain of a filled area is the photo's noise (2026-12-27, branch `or-f9-grain`)
 
 **The owner's decision (2026-12-27).** Grain is matched to the noise of the photo round the mark, measured where the surroundings are calm, with the correlation between the channels. It replaces the earlier rule (standard deviation of everything in the rim bands less the source's, per channel, capped at 1.5 times), which took texture and edges for noise and gave coloured speckle. The rule is §4.3; there is no switch. A trial (branch `or-f9-trial`) showed three variants on 17 marks on 16 photos; the owner took the noise-level, correlated one.
