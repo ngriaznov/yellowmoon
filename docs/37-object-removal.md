@@ -668,6 +668,8 @@ A term was built that raised the score of a source whose inside held more varian
 
 **Instead: Auto fills a small mark with something busy round it, except on a face (the owner said yes on 2026-12-29).** Rule 0 of section 2.3 asks every piece that rules 1 to 3 would heal; on a face's skin, only a line. Same measure, same 0.1 stop. "On a face" is the face model's mask and no colour test, so arms, hands and necks count as not a face.
 
+*Arms, hands and neck* (one photo of one person, turned upright; 15 clean places marked with a disc of 0.004 `L`, compared with the photo itself): Auto filled 7 and healed 8. The filled ones keep 72 to 99 % of the skin's fine texture, against 89 to 117 % for a Heal in the same places (149 % in one, on the neck), and none shows a patch when enlarged. At the arm's edge against a white shirt the Fill is further from the photo than the Heal (3.7 against 2.0 levels of 255). One person is too few to say more.
+
 First measured on every piece, faces too (the candidate `c43e21cf`). Places where Auto then changed from Heal to Fill (those it already filled are left out); error as above, LPIPS over the hole; "flat" is a variance under half the truth's:
 
 | set | changed / stayed | error median, p90: Heal → Fill | LPIPS median: Heal → Fill | `var` > 3 | flat |
