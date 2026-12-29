@@ -833,11 +833,15 @@ Tasks (the *Done when* of each is the gate of `docs/38` §15 that it names): **D
 
 *DN-17 as built (2026-12-24, branch `dn-17-mosaic-highlights`, `docs/38` §38):* the generic R5 runs after R1 on the host, over a window centred on each photosite; on Bayer it stays within 0.09 (clip = 1) of R5 at the clipped photosites of a test scene; ramps stay within 6.7 % of the clip level; beside dark ground a blown area still fringes more than the same scene unclipped; coloured lamps keep the hue they had without recovery; a clip level of 0.98 for R5 alone removes the dots that X-Trans saturation below 0.995 leaves.
 
-*Open (2026-12-25, `docs/38` §38):* R5 does not reach a sensor that clips under 0.98 of its stated white (the S5 Pro and S3 Pro DNGs, 0.969): their blown sky stays violet when darkened. To fix: take the clip level from the plateau of the samples, not from a number per camera.
+*Closed by DN-19 (2026-12-29):* R5 did not reach a sensor that clips under 0.98 of its stated white (the S5 Pro and S3 Pro DNGs, 0.969).
 
 **DN-18 · The noise estimate reads the real mosaic** (with DN-16). `ym-core` hands every mosaic to the 2 by 2 reader; `U16Phases` exists and has no caller. *Done when:* on synthetic patches of known noise the fit on X-Trans is as close to the truth as on Bayer, in 16-bit and float files; the estimate on real X-Trans files at several ISO values is reported before and after; `ym info --json` names the mosaic of a file that is not Bayer.
 
 *DN-18 as built (2026-12-24, branch `dn-17-mosaic-highlights`, `docs/38` §39):* `CompactPhases` gives the estimator one photosite of each colour per cell; synthetic fits on X-Trans are within 5.5 % of the truth, as on Bayer (the old reader: up to 10 times off); 16 real X-Trans files are reported in §39; `ym info --json` names the mosaic.
+
+**DN-19 · A sensor that clips under its stated white.** Blown sky stays violet on the S5 Pro and S3 Pro DNGs. The clip level is read from the photo's own samples. *Done when:* synthetic plateaus at 0.97 and 0.90 come out neutral; flat bright areas, specular spots and dark frames do not trigger; every other file renders the same bits.
+
+*DN-19 as built (2026-12-29, branch `dn-19-clip-plateau`, `docs/38` §38):* R5 on mosaics that are not Bayer takes its level from a pile of samples at the top (from 0.85 of the range, under 0.98). Only the two Fujifilm Super CCD DNGs change (ΔE00 max 22.7); Bayer is not touched.
 
 **DN-16 to DN-18: done (2026-12-25).** The version step is done: `PIPELINE_VERSION` is `0.21.1` (only the pixels of DNGs with an X-Trans, block or four-colour mosaic change; an ARW, a Bayer DNG and a linear DNG keep every pixel, and no settings field changes). They are released in 0.3.1.
 

@@ -391,6 +391,77 @@ pub fn has_clipped<T: RawSample>(
     })
 }
 
+/// Where the bins of [`clip_plateau`]'s histogram start, as a part of the range black to white.
+/// Low enough for the 2 % under the lowest window the search looks at.
+const PLATEAU_BASE: f32 = 0.82;
+/// The width of a bin.
+const PLATEAU_BIN: f32 = 0.0005;
+/// The bins: up to 1.1 of the range; samples above that are counted in the last.
+const PLATEAU_BINS: usize = 560;
+/// No plateau is looked for under this part of the range: the first bin a window may hold,
+/// `(0.85 - PLATEAU_BASE) / PLATEAU_BIN`.
+const PLATEAU_FIRST: usize = 60;
+/// The window that has to hold the plateau: 4 bins, 0.2 % of the range.
+const PLATEAU_WINDOW: usize = 4;
+/// What the window is compared with: the 40 bins (2 %) under it.
+const PLATEAU_SHOULDER: usize = 40;
+/// The fewest photosites that make a plateau.
+const PLATEAU_MIN: u64 = 64;
+
+/// The level at which the photosites of a mosaic pile up below the white level, as a part of the
+/// range black to white: the clip level of a sensor that saturates under the white level its file
+/// states, read from the samples (DN-19, `docs/38` section 38).
+///
+/// It is the highest window of 0.2 % of the range, from 0.85 of it up, that holds at least 64
+/// photosites, at least twice as many as the 2 % under it, and at least 16 times as many as lie
+/// above it. All planes are counted together, each against its own levels. A lit surface that is
+/// not clipped has noise, so its counts fall towards its top and never pass the second test.
+/// `None` without such a window. The counts are whole numbers, so the answer is the same on any
+/// number of threads.
+pub fn clip_plateau<T: RawSample>(
+    raw: &[T],
+    width: usize,
+    height: usize,
+    map: &PhaseMap,
+    levels: &PhaseLevels,
+) -> Option<f32> {
+    if width == 0 || raw.len() != width * height {
+        return None;
+    }
+    let empty = || [0u64; PLATEAU_BINS];
+    let count = raw
+        .par_chunks(width)
+        .enumerate()
+        .fold(empty, |mut count, (y, row)| {
+            for (x, r) in row.iter().enumerate() {
+                let black = levels.black_at(x, y);
+                let v = (r.to_f32() - black) / (levels.white_of(map.plane_at(x, y)) - black);
+                if v >= PLATEAU_BASE {
+                    let bin = ((v - PLATEAU_BASE) / PLATEAU_BIN) as usize;
+                    count[bin.min(PLATEAU_BINS - 1)] += 1;
+                }
+            }
+            count
+        })
+        .reduce(empty, |mut a, b| {
+            a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+            a
+        });
+    let mut above = 0u64;
+    for top in (PLATEAU_FIRST + PLATEAU_WINDOW - 1..PLATEAU_BINS).rev() {
+        let low = top + 1 - PLATEAU_WINDOW;
+        let held: u64 = count[low..=top].iter().sum();
+        let shoulder: u64 = count[low.saturating_sub(PLATEAU_SHOULDER)..low]
+            .iter()
+            .sum();
+        if count[top] > 0 && held >= PLATEAU_MIN && held >= 2 * shoulder && 16 * above <= held {
+            return Some(PLATEAU_BASE + top as f32 * PLATEAU_BIN);
+        }
+        above += count[top];
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::normalize::{Levels, normalize, normalize_tile};
@@ -552,5 +623,36 @@ mod tests {
         assert!(PhaseMap::new(2, 2, 2, vec![0, 1, 1, 2]).is_err());
         assert!(PhaseMap::new(2, 2, 5, vec![0, 1, 1, 2]).is_err());
         assert!(PhaseLevels::new(2, 2, vec![0.0; 3], vec![1.0]).is_err());
+    }
+
+    #[test]
+    fn the_clip_plateau_is_a_pile_at_the_top_and_nothing_else() {
+        let map = PhaseMap::bayer([0, 1, 1, 2]);
+        let levels = PhaseLevels::uniform(100.0, 10_100.0, 3);
+        // 200 by 100: a ramp up to 0.8, then `tail` samples set by `at`.
+        let with = |at: &[(u16, usize)]| {
+            let mut data: Vec<u16> = (0..20_000).map(|i| 100 + (i % 8000) as u16).collect();
+            let mut next = 0;
+            for &(code, n) in at {
+                data[next..next + n].fill(code);
+                next += n;
+            }
+            clip_plateau(&data, 200, 100, &map, &levels)
+        };
+        let near = |got: Option<f32>, want: f32| got.is_some_and(|g| (g - want).abs() < 0.001);
+        assert_eq!(with(&[]), None);
+        for code in [9_800u16, 9_100, 8_700] {
+            let want = f32::from(code - 100) / 10_000.0;
+            assert!(near(with(&[(code, 500)]), want), "{code}");
+            // A few photosites stuck above it do not hide it.
+            assert!(near(with(&[(10_100, 20), (code, 500)]), want), "{code}");
+        }
+        // Too few, under 0.85, or with more than a sixteenth of them above.
+        assert_eq!(with(&[(9_800, 63)]), None);
+        assert_eq!(with(&[(8_500, 500)]), None);
+        assert_eq!(with(&[(10_100, 60), (9_800, 500)]), None);
+        // The highest pile is the one.
+        assert!(near(with(&[(10_100, 2000), (9_800, 500)]), 1.0));
+        assert_eq!(clip_plateau(&[0u16; 3], 2, 2, &map, &levels), None);
     }
 }

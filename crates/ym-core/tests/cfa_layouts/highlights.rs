@@ -638,3 +638,143 @@ fn a_coloured_lamp_keeps_its_hue() {
         }
     }
 }
+
+/// A value of the standard normal distribution for photosite `(x, y)`, the same every run.
+fn normal(x: u32, y: u32) -> f32 {
+    let hash = |k: u32| {
+        let mut h = x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B) ^ k;
+        h ^= h >> 16;
+        h = h.wrapping_mul(0x7FEB_352D);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x846C_A68B);
+        h ^= h >> 16;
+        (f64::from(h) / f64::from(u32::MAX)) as f32
+    };
+    (-2.0 * hash(1).max(1e-7).ln()).sqrt() * (std::f32::consts::TAU * hash(2)).cos()
+}
+
+/// DN-19: a sensor that stops under the white level of its file. A neutral light that passes the
+/// stop comes out neutral, whichever planes reach it; without the switch it has the cast. The image
+/// is linear light, so what is neutral here is neutral at 0 EV, at -2.5 EV and at any other.
+#[test]
+fn a_sensor_that_stops_under_the_white_level_is_recovered() {
+    for stop in [0.97f32, 0.9] {
+        for l in layouts(48, 48) {
+            let mut order = l.neutral.clone();
+            order.sort_by(f32::total_cmp);
+            // All but one and all of the planes clip. The scene has no noise, so the plane
+            // that does not clip is kept clear of the flagged 1.5 % under the stop and of the
+            // 2 % the pile is compared with.
+            for (i, level) in [0.5 * (1.0 / order[1] + 0.98 / order[0]), 2.0 / order[0]]
+                .into_iter()
+                .enumerate()
+            {
+                let f = frame(&l, |_, _, c| (stop * level * l.neutral[c]).min(stop));
+                let got = centre(&render(&f, true));
+                assert!(spread(got) < 2e-3, "{} {stop} level {i}: {got:?}", l.name);
+                let off = centre(&render(&f, false));
+                assert!(spread(off) > 0.01, "{} {stop} {i} off: {off:?}", l.name);
+            }
+        }
+    }
+}
+
+/// The same with noise below the stop, a few photosites stuck at the white level, and a dark ground:
+/// the blown half is neutral, the ground keeps the bits it has without recovery.
+#[test]
+fn a_blown_half_under_the_white_level_is_neutral_beside_a_dark_ground() {
+    for l in layouts(128, 96) {
+        let f = frame(&l, |x, y, c| {
+            if (x, y) == (7, 9) || (x, y) == (90, 40) {
+                1.0
+            } else if x >= 64 {
+                // Photosites stop within 0.1 % of one another.
+                0.97 - 0.000_25 * ((x * 5 + y * 3) % 5) as f32
+            } else {
+                0.2 * l.neutral[c] * (1.0 + 0.02 * normal(x, y))
+            }
+        });
+        let on = render(&f, true);
+        let off = render(&f, false);
+        for y in 8..88 {
+            for x in 80..120 {
+                let p = pixel(&on, x, y);
+                assert!(spread(p) < 0.01, "{} ({x}, {y}): {p:?}", l.name);
+            }
+            for x in 8..48 {
+                assert_eq!(pixel(&on, x, y), pixel(&off, x, y), "{}", l.name);
+            }
+        }
+    }
+}
+
+/// What has no clip level under the white level: a noisy, evenly lit surface, the brightest thing
+/// in its frame; one specular spot; a dark frame; a sensor that stops above 0.98.
+#[test]
+fn a_frame_without_a_low_clip_level_is_left_as_it_was() {
+    let cancel = CancelToken::new();
+    for l in layouts(256, 192) {
+        // No recovery, or (where noise reaches the white level) recovery from 0.98 as before.
+        let nothing = |name: &str, f: FrameData| {
+            let r = generic_recovery(&f, true, G0, None, &cancel).expect("recovery");
+            assert!(
+                r.is_none() || format!("{r:?}").contains("from: 0.98 "),
+                "{} {name}: {r:?}",
+                l.name
+            );
+        };
+        for level in [0.87f32, 0.9, 0.95] {
+            for noise in [0.001, 0.003, 0.02] {
+                nothing(
+                    &format!("flat {level} noise {noise}"),
+                    frame(&l, |x, y, _| level * (1.0 + noise * normal(x, y))),
+                );
+            }
+        }
+        nothing(
+            "spot",
+            frame(&l, |x, y, _| {
+                let d = (x as f32 - 100.0).hypot(y as f32 - 90.0) / 12.0;
+                0.2 + 0.75 * (-d * d).exp() + 0.002 * normal(x, y)
+            }),
+        );
+        nothing("dark", frame(&l, |x, y, _| 0.03 + 0.01 * normal(x, y)));
+        nothing(
+            "ramp",
+            frame(&l, |x, y, _| {
+                0.6 + 0.35 * (x as f32 + y as f32 / 192.0) / 257.0
+            }),
+        );
+    }
+}
+
+/// A frame clipped at the white level takes R5 from 0.98 of the range, as before, also with a
+/// cluster of one plane under that level (X-Trans sensors have them). A frame that stops at 0.99,
+/// with nothing at 0.995, has no recovery, as before.
+#[test]
+fn a_frame_that_clips_above_the_fixed_fraction_keeps_its_bits() {
+    let cancel = CancelToken::new();
+    for l in layouts(128, 96) {
+        for cluster in [0.3f32, 0.972] {
+            let scene = |stop: f32| {
+                frame(&l, |x, y, c| {
+                    if x >= 64 {
+                        stop
+                    } else if x < 32 && c == 0 {
+                        cluster
+                    } else {
+                        0.3 * l.neutral[c] * (1.0 + 0.02 * normal(x, y))
+                    }
+                })
+            };
+            let of = |stop| generic_recovery(&scene(stop), true, G0, None, &cancel).expect("R5");
+            assert_eq!(of(0.99), None, "{} {cluster}", l.name);
+            let white = of(1.0);
+            assert!(
+                format!("{white:?}").contains("from: 0.98 "),
+                "{} {cluster}: {white:?}",
+                l.name
+            );
+        }
+    }
+}

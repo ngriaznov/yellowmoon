@@ -9,7 +9,7 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Removal node can look different.
+The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Photos with an Object Removal node can look different, and so can DNG files made from Fujifilm S3 Pro and S5 Pro raws.
 
 ### Added
 
@@ -24,6 +24,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 
 ### Fixed
 
+- **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
 - **Object Removal: fewer dots on very thin marks.** A Heal on a hair or a fine wire could leave small light and dark dots, most of all in noisy or dark places.
 - **Object Removal: no more hard edge across a long healed line.** A long wire or marking healed in several stretches could show a step where two stretches met.
 - **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.

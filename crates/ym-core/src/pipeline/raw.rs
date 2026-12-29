@@ -114,6 +114,9 @@ pub struct FrameData {
     /// planes. `None` for every ARW and every DNG that takes the existing path, whose `cfa` and
     /// `reduced` are then the whole truth. When it is set, `cfa` is a placeholder nothing may read.
     pub beyond: Option<Beyond>,
+    /// The clip level under 0.98 that a mosaic of another repeat shows in its samples, found when
+    /// it is first asked for and then kept: one answer per photo, for every tile and every plan.
+    plateau: OnceLock<Option<f32>>,
 }
 
 /// The samples of a frame's area, copied out of the readout (the same type as the readout's).
@@ -325,6 +328,7 @@ impl FrameData {
             qstep,
             reduced,
             beyond,
+            plateau: OnceLock::new(),
         })
     }
 

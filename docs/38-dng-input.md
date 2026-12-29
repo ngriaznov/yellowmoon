@@ -1348,7 +1348,27 @@ Better or equal except X-T3 at 30 % (chromaticity) and X-T5 at 60 %, both slight
 
 **Golden (2026-12-24, after DN-16 to DN-18).** 16 entries of the `dng` sets moved, all of X-Trans, block or four-colour mosaics (the note in `expected.json`; largest ΔE00 32.98, the S5 Pro, against 0.3.0's pictures).
 
-**Known limit: a clip level under 0.98 (2026-12-25, open in `docs/15`).** The main photodiode of the S5 Pro and the S3 Pro (the `default` files of §36.7) clips at 15872 and 15869 of a stated white of 16383 (0.969), under the 0.98 that R5 takes for saturated on a mosaic that is not Bayer. Blown sky from these files stays violet at -2 EV, as in 0.3.0. The threshold is not lowered for them. A generic fix reads the clip level from the plateau of the samples, not from a number per camera.
+**A clip level under 0.98 (DN-19, 2026-12-29).** The main photodiode of the S5 Pro and the S3 Pro (the `default` files of §36.7) stops at 15872 and 15869 of a stated white of 16383 (0.969), so no photosite reached the 0.98 (or R1's 0.995) and blown sky stayed violet. The level is now read from the samples (`ym_gpu::cpu::phases::clip_plateau`), with no camera name and no number per camera:
+
+* The samples of all planes, each against its own black and white, are counted in bins of 0.05 % of the range. The **plateau** is the highest window of 0.2 % that lies at or above 0.85, holds at least 64 photosites, at least **twice** as many as the 2 % under it, and at least **16 times** as many as lie above it (a few stuck photosites do not hide it). One level for the frame: these sensors stop all planes at one code, and a per-plane level would read the several levels of an X-Trans sensor's columns as clips.
+* It is used only when it is under 0.98. R5 then takes a photosite for saturated from **0.985 of the plateau** (0.954 on these two), and runs even when nothing reaches 0.995. A frame with no such plateau, or one at 0.98 or above, takes the 0.98 and the 0.995 as before, bit for bit.
+* The answer is one per photo, found once from the whole frame (kept in `FrameData`), so tiles and preview regions agree. The counts are whole numbers, so any thread count gives the same. R1, R5 and the plateau run on the host for the CPU and the device route alike. About 6 ms of CPU time per megapixel (release, 4 loaded cores: 17 to 30 ms on the 6 MP files, 110 to 170 ms wall on 40 MP, 235 ms on one thread).
+* **Margin against a false find.** A lit surface that is not clipped has noise, so at its top the counts fall off and the window never holds twice what lies under it. Computed for Gaussian noise: no window passes from 0.1 % of the range up (at 0.08 % one does); a sensor at 90 % of full well has about 0.3 % or more. Margin over the 2 to 1: the piles hold 5.4 times (S5 Pro) and 11 times (S3 Pro) what the 2 % under them hold. Of the 45 other public mosaics that are not Bayer on the machine (X-Trans RAFs and DNGs, four-colour and block DNGs), none has a plateau under 0.98.
+* **0.985, not nearer the pile.** With 0.995 or 0.999 of the plateau single photosites of the S5 Pro's blown sky stayed behind as coloured dots; with 0.99 and 0.985 there were none.
+
+**Histograms (top 5 %).** S5 Pro: all three planes pile up within 0.5 % under 0.969 (5404, 14913 and 6834 photosites at one code), with a thin approach under it. S3 Pro: green 88987 at one code and about 1700 in each 0.5 % under it; blue 1058; red not clipped. X-Trans files have several levels: X70 green 0.988, X100F blue 0.974 to 0.985 under green at 1.0; the first is above 0.98 already, the second has far too much above it to be a plateau.
+
+**Pictures.** At 0, -1 and -2.5 EV and Auto, the violet sky of the S5 Pro and the pink house front of the S3 Pro are neutral; about 0.9 % of the pixels change by more than 10 of 255. Golden `dng-converted/default-s3pro` and `default-s5pro` move (largest ΔE00 16.18 and 22.69, p99 0.99 and 1.62, median 0); the `linear` entries and the other `dng-converted`, `dng-layout` and `raf-layout` entries are identical. The two entries are not regenerated here. The dark blue fringe of leaves against the sky is the demosaic's and is as before.
+
+**Against Adobe's own demosaic** (`mosaic_against_linear`, §36; the cells above the knee left out) the two files moved closer to their linear DNGs: S3 Pro median and p95 of the relative difference 0.0032 and 0.0106 before, 0.0021 and 0.0087 now; S5 Pro 0.0108 and 0.0404, now 0.0074 and 0.0212. The bounds are unchanged. CPU and device agree on the two mosaics to 1.5e-5.
+
+**Linear DNGs** (LinearRaw, no mosaic) are out of scope: the converter's `linear/s3pro.dng` and `linear/s5pro.dng` render as before, bit for bit, and are not looked at by this rule.
+
+**Known limits.**
+* On the S3 Pro, where green is wholly clipped and blue only in part, a narrow band of a bright house front shows small pale dots at 4 times zoom. It is R5's own (it shows with only truly clipped photosites flagged, at every margin tried); before, that area was evenly pink.
+* A clip level that is spread over more than about 0.2 % of the range with no tight pile is not found, nor one under 0.85. A plateau between 0.98 and 0.995 is left as before (no recovery when nothing reaches 0.995).
+* A file without noise (rendered, or averaged from many frames) with a flat brightest area between 0.85 and 0.98 would be read as clipped.
+* **Bayer files are not touched** (R1 and R5 of the 2 by 2 path still use 0.995), and some public ones clip under their stated white: a Nikon D1X DNG (green 0.967), `Xiaoyi_YIAC3` (0.947), and FiveK DNGs `a1223-WP_IMG_0973` (0.965) and `a2691` (0.959). The Leica M8 and M9 DNGs top out at 0.992, also under 0.995.
 
 ## 39. As built: DN-18, the noise estimate reads the real mosaic (2026-12-24)
 
