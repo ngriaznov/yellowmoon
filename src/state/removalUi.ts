@@ -106,7 +106,7 @@ export const REMOVAL_TEXT = {
     none: "Click an object, paint over it, or place a spot.",
   },
   toolTip: { object: "Click an object to select it.", brush: "Paint over what to remove.", spot: "Click to place a spot. Drag to set its size." },
-  methodTip: "Auto heals small marks. It fills larger ones, and lines with detail around them.",
+  methodTip: "Auto heals small marks on smooth areas and on faces, and fills the rest.",
   sourceOf: (variant: number) => `Source ${variant + 1} of 8.`,
   addTip: "The node goes right after Main, whatever is selected.",
 } as const;

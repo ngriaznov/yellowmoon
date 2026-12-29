@@ -64,10 +64,10 @@ pub const AUTO_THIN_MAX: f64 = 0.004;
 pub const AUTO_SMALL_MAX: f64 = 0.010;
 /// **On skin**: a piece mostly inside the skin mask and up to this fraction is healed, from skin (rule 3).
 pub const AUTO_SKIN_MAX: f64 = 0.020;
-/// **A line**: a thin or small piece at least this many times as long as it is thick (section 2.3, the lines rule: wires, scratches,
-/// hairs). Shorter pieces are marks (dust, spots) and are healed whatever is round them.
+/// **A line**: a thin or small piece at least this many times as long as it is thick (wires, scratches, hairs). On a face's skin
+/// only a line is filled for what is round it; any other piece there is healed (section 2.3 rule 0).
 pub const AUTO_LINE_MIN_RATIO: f64 = 5.0;
-/// A line whose surround is busier than this, in stops ([`crate::ring::ring_spread`]), is filled (section 2.3).
+/// A piece that would be healed and whose surround is busier than this, in stops ([`crate::ring::ring_spread`]), is filled (section 2.3).
 pub const AUTO_RING_BUSY_STOPS: f64 = 0.1;
 /// A heal of a piece thinner than this fraction uses the diffusion path (section 2.3 rule 1, section 3.4).
 pub const HEAL_DIFFUSION_BELOW: f64 = 0.0015;
@@ -230,15 +230,25 @@ impl Piece {
         ramp_px(self.band_px, edge)
     }
 
-    /// Whether the Auto rule looks at what is round this piece: thin or small ([`AUTO_SMALL_MAX`]), at least
-    /// [`AUTO_LINE_MIN_RATIO`] times as long as thick, and short enough for one crop of the Fill to hold it. The Fill's crop is a
-    /// square no longer than the photo's short side (`docs/37` section 3.6); past it the fill would only repeat the crop's edge.
+    /// Whether the Auto rule looks at what is round this piece, and fills it where that is busy (section 2.3 rule 0): a piece the
+    /// thickness rule would heal that [`Piece::fits_a_fill`], and on a face's skin only a line ([`AUTO_LINE_MIN_RATIO`], thin or
+    /// small). For any other piece the answer cannot change, so the ring is not measured.
     #[must_use]
-    pub fn is_fillable_line(&self, frame: Frame) -> bool {
+    pub fn asks_what_is_round_it(&self, frame: Frame, on_skin: bool) -> bool {
+        let is_line = self.thickness <= AUTO_SMALL_MAX
+            && self.length_px >= AUTO_LINE_MIN_RATIO * self.thickness_px;
+        rule_of(self.thickness, on_skin) != Rule::Large
+            && (!on_skin || is_line)
+            && self.fits_a_fill(frame)
+    }
+
+    /// Whether one crop of the Fill can hold this piece. The Fill's
+    /// crop is a square no longer than the photo's short side (`docs/37` section 3.6); past it the fill would only repeat the
+    /// crop's edge.
+    #[must_use]
+    pub fn fits_a_fill(&self, frame: Frame) -> bool {
         let box_side = self.bbox.w.max(self.bbox.h) as f64 + 2.0 * self.band_px.ceil();
-        self.thickness <= AUTO_SMALL_MAX
-            && self.length_px >= AUTO_LINE_MIN_RATIO * self.thickness_px
-            && box_side <= frame.width.min(frame.height) as f64
+        box_side <= frame.width.min(frame.height) as f64
     }
 }
 
@@ -883,9 +893,9 @@ pub fn heal_path_of(thickness: f64) -> HealPath {
 /// The method of every piece of `hole` under `method`: Auto applies the rule to each piece (on its thickness at the
 /// analysis resolution and `on_skin`, which OR-09 answers); Heal and Fill force it.
 ///
-/// `busy_round` is asked under Auto, and only for a [`Piece::is_fillable_line`]: whether the picture round the line is busy
-/// ([`crate::ring::ring_spread`] over [`AUTO_RING_BUSY_STOPS`]). A busy line is filled; [`Choice::rule`] still names the line of
-/// the thickness rule.
+/// `busy_round` is asked under Auto, and only for a piece that [`Piece::asks_what_is_round_it`]: whether
+/// the picture round it is busy ([`crate::ring::ring_spread`] over [`AUTO_RING_BUSY_STOPS`]). A busy piece is filled;
+/// [`Choice::rule`] still names the line of the thickness rule.
 pub fn choose(
     hole: &Hole,
     method: Method,
@@ -901,11 +911,11 @@ pub fn choose(
                 Method::Heal => Resolved::Heal,
                 Method::Fill => Resolved::Fill,
                 Method::Auto => match rule {
-                    Rule::Thin | Rule::Small if p.is_fillable_line(hole.frame) && busy_round(p) => {
+                    Rule::Large => Resolved::Fill,
+                    _ if p.asks_what_is_round_it(hole.frame, skin) && busy_round(p) => {
                         Resolved::Fill
                     }
                     Rule::Thin | Rule::Small | Rule::SkinSmall => Resolved::Heal,
-                    Rule::Large => Resolved::Fill,
                 },
             };
             Choice {

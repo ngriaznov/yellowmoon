@@ -1,4 +1,4 @@
-//! The lines rule (`docs/37` section 2.3): which pieces are lines, and the spread of the picture round them.
+//! The busy rule (`docs/37` section 2.3): which pieces Auto asks about, and the spread of the picture round them.
 
 use ym_color::mask_raster::{Area, Stroke};
 use ym_color::removal::{Picture, Window};
@@ -61,15 +61,11 @@ fn noise(x: i64, y: i64) -> f64 {
 }
 
 #[test]
-fn a_line_is_long_thin_and_short_enough_for_the_fill() {
-    assert!(wire().pieces[0].is_fillable_line(FRAME));
-    // A dab, and a piece three times as long as thick, are marks.
-    assert!(!hole(0.008, &[[0.5, 0.5]]).pieces[0].is_fillable_line(FRAME));
-    assert!(!hole(0.008, &[[0.5, 0.5], [0.516, 0.5]]).pieces[0].is_fillable_line(FRAME));
-    // Too thick.
-    assert!(!hole(0.016, &[[0.2, 0.5], [0.6, 0.5]]).pieces[0].is_fillable_line(FRAME));
+fn a_piece_fits_a_fill_when_it_is_no_longer_than_the_short_side() {
+    assert!(wire().pieces[0].fits_a_fill(FRAME));
+    assert!(hole(0.008, &[[0.5, 0.5]]).pieces[0].fits_a_fill(FRAME));
     // Longer than the photo's short side: no crop of the Fill holds it.
-    assert!(!hole(0.005, &[[0.05, 0.5], [0.95, 0.5]]).pieces[0].is_fillable_line(FRAME));
+    assert!(!hole(0.005, &[[0.05, 0.5], [0.95, 0.5]]).pieces[0].fits_a_fill(FRAME));
 }
 
 #[test]
@@ -121,21 +117,44 @@ fn noise_is_not_detail() {
 }
 
 #[test]
-fn auto_fills_a_busy_line_and_nothing_else_changes() {
-    let h = wire();
-    let auto = |busy: bool, skin: bool| choose(&h, Method::Auto, |_| skin, |_| busy)[0].method;
-    assert_eq!(auto(false, false), Resolved::Heal);
-    assert_eq!(auto(true, false), Resolved::Fill);
-    assert_eq!(auto(true, true), Resolved::Fill);
-    assert_eq!(
-        choose(&h, Method::Heal, |_| false, |_| true)[0].method,
-        Resolved::Heal
-    );
-    let dot = hole(0.005, &[[0.5, 0.5]]);
-    assert_eq!(
-        choose(&dot, Method::Auto, |_| false, |_| true)[0].method,
-        Resolved::Heal
-    );
+fn auto_fills_a_busy_piece_that_the_thickness_would_heal_and_on_skin_only_a_line() {
+    let auto =
+        |h: &Hole, busy: bool, skin: bool| choose(h, Method::Auto, |_| skin, |_| busy)[0].method;
+    // A dot, a short dab and a small spot: healed when calm, filled when busy, and healed however busy on skin.
+    for h in [
+        hole(0.004, &[[0.5, 0.5]]),
+        hole(0.008, &[[0.5, 0.5]]),
+        hole(0.008, &[[0.5, 0.5], [0.516, 0.5]]),
+    ] {
+        assert_eq!(auto(&h, false, false), Resolved::Heal);
+        assert_eq!(auto(&h, true, false), Resolved::Fill);
+        assert_eq!(auto(&h, true, true), Resolved::Heal);
+    }
+    // A wire is filled when busy, on skin too.
+    let line = wire();
+    for skin in [false, true] {
+        assert_eq!(auto(&line, false, skin), Resolved::Heal);
+        assert_eq!(auto(&line, true, skin), Resolved::Fill);
+        // Forced methods do not ask.
+        for (m, want) in [
+            (Method::Heal, Resolved::Heal),
+            (Method::Fill, Resolved::Fill),
+        ] {
+            assert_eq!(choose(&line, m, |_| skin, |_| true)[0].method, want);
+        }
+    }
+    // On skin up to 0.020 of the long edge is healed, however busy; off skin a piece of that size is large and filled.
+    let mole = hole(0.016, &[[0.5, 0.5]]);
+    assert_eq!(auto(&mole, true, true), Resolved::Heal);
+    assert_eq!(auto(&mole, false, false), Resolved::Fill);
+    // Too long for one crop of the Fill: healed, however busy.
+    let long = hole(0.005, &[[0.05, 0.5], [0.95, 0.5]]);
+    assert_eq!(auto(&long, true, false), Resolved::Heal);
+    // What is round a piece is measured only where the answer can change.
+    let dot = hole(0.004, &[[0.5, 0.5]]);
+    assert!(dot.pieces[0].asks_what_is_round_it(FRAME, false));
+    assert!(!dot.pieces[0].asks_what_is_round_it(FRAME, true));
+    assert!(line.pieces[0].asks_what_is_round_it(FRAME, true));
 }
 
 #[test]

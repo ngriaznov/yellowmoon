@@ -1,5 +1,5 @@
-//! The lines rule in the node (`docs/37` section 2.3): a wire over a flat surround is healed and a wire over detail is filled,
-//! for the viewer and for an export alike. A fake field stands for both methods, so no weights are needed.
+//! The busy rule in the node (`docs/37` section 2.3): a wire or a spot with a flat surround is healed and one with detail round
+//! it is filled, for the viewer and for an export alike. A fake field stands for both methods, so no weights are needed.
 mod common;
 
 use std::sync::Arc;
@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use ym_core::pipeline::{
-    NeutralOnly, PhotoSource, RemovalAnalyser, RemovalSet, RenderOptions, Renderer,
+    FaceModel, FakeFace, NeutralOnly, PhotoSource, RemovalAnalyser, RemovalSet, RenderOptions,
+    Renderer,
 };
 use ym_core::settings::DevelopSettings;
 use ym_gpu::queue::CancelToken;
@@ -40,6 +41,30 @@ impl FieldSource for Offers {
 }
 
 fn renderer(fill: bool) -> Renderer {
+    renderer_with(fill, None)
+}
+
+/// The face, as the finder gives it: shares of the picture. The mock skin is the ellipse in this box, the mouth cut out.
+const FACE: [f64; 4] = [0.30, 0.12, 0.30, 0.70];
+
+fn face() -> Arc<FaceModel> {
+    let [x, y, width, height] = FACE;
+    FaceModel::fake(
+        "lines-face",
+        24,
+        Arc::new(move |_, _, _| {
+            vec![FakeFace {
+                x,
+                y,
+                width,
+                height,
+                score: 0.9,
+            }]
+        }),
+    )
+}
+
+fn renderer_with(fill: bool, face_model: Option<Arc<FaceModel>>) -> Renderer {
     let source = Offers {
         inner: TestField::constant([0, 30]),
         fill,
@@ -47,6 +72,7 @@ fn renderer(fill: bool) -> Renderer {
     Renderer::new(
         Arc::new(NeutralOnly),
         RenderOptions {
+            face_model,
             removal_analyser: Some(RemovalAnalyser::fake(Arc::new(source))),
             data_root: Some(data_root()),
             gpu: None,
@@ -101,11 +127,16 @@ fn one(removals: Vec<Value>, exposure_ev: f64) -> DevelopSettings {
 fn settled(r: &Renderer, src: &PhotoSource) -> RemovalSet {
     let _ = r.removals_viewer(src).expect("views");
     let end = Instant::now() + Duration::from_secs(120);
-    while r.removal_worker_alive(src.id) {
-        assert!(Instant::now() < end, "the worker did not finish");
+    loop {
+        assert!(Instant::now() < end, "the workers did not finish");
+        if !r.removal_worker_alive(src.id) && !r.faces_worker_alive(src.id) {
+            let set = r.removals_viewer(src).expect("views");
+            if !set.finding() && !r.removal_worker_alive(src.id) {
+                break set;
+            }
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
-    r.removals_viewer(src).expect("views")
 }
 
 fn methods(set: &RemovalSet, ids: &[u32]) -> Vec<Resolved> {
@@ -150,6 +181,49 @@ fn a_wire_over_sky_is_healed_and_a_wire_into_a_tree_is_filled_in_one_node() {
     // A wire beside another does not count it as detail.
     let pair = vec![over_sky(1), wire(2, [0.02, 0.14], [0.14, 0.14])];
     assert_eq!(of(&r, &d, pair, 0.0, &[1, 2]), [Heal, Heal]);
+}
+
+fn spot(id: u32, center: [f64; 2]) -> Value {
+    json!({ "id": id, "method": "auto", "select": { "kind": "spot", "center": center, "radius": 0.004 } })
+}
+
+#[test]
+fn a_spot_is_filled_where_its_surround_is_busy_and_a_hand_set_source_stays_a_heal() {
+    use Resolved::{Fill, Heal};
+    let d = photo();
+    let r = renderer(true);
+    r.navigate(d.id);
+    // One inside the first patch, one on the corner where four patches of different light meet.
+    let (calm, busy) = (spot(1, [0.08, 0.12]), spot(2, [1.0 / 6.0, 0.25]));
+    assert_eq!(
+        of(&r, &d, vec![calm, busy.clone()], 0.0, &[1, 2]),
+        [Heal, Fill]
+    );
+    let mut dragged = busy;
+    dragged["source"] = json!({ "mode": "offset", "offset": [0.0, 0.05] });
+    assert_eq!(of(&r, &d, vec![dragged], 0.0, &[2]), [Heal]);
+}
+
+#[test]
+fn on_a_face_a_busy_spot_stays_a_heal_and_a_busy_wire_is_filled() {
+    use Resolved::{Fill, Heal};
+    let d = photo();
+    // Inside the face: a spot on the corner where four patches meet, one inside a patch, and a wire across patches.
+    let removals = || {
+        vec![
+            spot(1, [0.5, 0.5]),
+            spot(2, [0.42, 0.375]),
+            wire(3, [0.36, 0.25], [0.54, 0.25]),
+        ]
+    };
+    for (model, want) in [
+        (Some(face()), [Heal, Heal, Fill]),
+        (None, [Fill, Heal, Fill]),
+    ] {
+        let r = renderer_with(true, model);
+        r.navigate(d.id);
+        assert_eq!(of(&r, &d, removals(), 0.0, &[1, 2, 3]), want);
+    }
 }
 
 #[test]

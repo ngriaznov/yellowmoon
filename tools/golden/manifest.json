@@ -3814,6 +3814,7 @@
               "removals": [
                 {
                   "id": 1,
+                  "method": "heal",
                   "select": {
                     "kind": "spot",
                     "center": [
@@ -3825,6 +3826,7 @@
                 },
                 {
                   "id": 2,
+                  "method": "heal",
                   "select": {
                     "kind": "brush",
                     "strokes": [

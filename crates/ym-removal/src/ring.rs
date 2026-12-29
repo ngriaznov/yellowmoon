@@ -1,7 +1,7 @@
-//! What is round a thin line (`docs/37` section 2.3, the lines rule): how busy the picture beside it is.
+//! What is round a piece (`docs/37` section 2.3, the busy rule): how busy the picture beside it is.
 //!
-//! The Auto rule heals a line over a smooth surround (sky, a wall out of focus), where a copied patch cannot be told from the
-//! truth and costs a tenth of a Fill's time, and fills it where there is something to get wrong. The measure is the spread of the
+//! The Auto rule heals a small piece in a smooth surround (sky, a wall out of focus), where a copied patch cannot be told from
+//! the truth and costs a tenth of a Fill's time, and fills it where there is something to get wrong. The measure is the spread of the
 //! analysis picture in a ring round the piece, section by section:
 //!
 //! - the picture is the Input's at 0 EV (section 3.2), so no grade and no exposure moves the choice;

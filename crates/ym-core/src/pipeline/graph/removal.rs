@@ -85,9 +85,6 @@ static NEXT_PASS: AtomicU64 = AtomicU64::new(1);
 const KEY_HEAL_RADIUS: f64 = ym_removal::analysis::HEAL_RADIUS_MAX;
 /// The largest search radius of a Fill, or of a manual source, as a fraction of the long edge.
 const KEY_FILL_RADIUS: f64 = ym_removal::analysis::FILL_RADIUS;
-/// An Auto Spot thinner than this fraction of the long edge can only heal (the rule's limit is 0.010; the
-/// rest is room for the estimate's error).
-const KEY_AUTO_HEAL_MAX: f64 = 0.006;
 
 // ---------------------------------------------------------------------------------------------
 // What an analysis is, and what a viewer is given
@@ -609,44 +606,15 @@ fn select_extent(select: &RemovalSelect, w: f64, h: f64) -> [f64; 4] {
     }
 }
 
-/// An upper bound of the thickness of what a selection selects, as a fraction of the long edge.
-fn thickness_bound(select: &RemovalSelect, w: f64, h: f64) -> f64 {
-    let long = w.max(h);
-    match select {
-        RemovalSelect::Spot(s) => 2.0 * (s.radius + s.grow.max(0.0) * 0.01),
-        RemovalSelect::Brush(b) => {
-            let live: Vec<_> = b.strokes.iter().filter(|s| !s.erase).collect();
-            let size = live.iter().map(|s| s.size).fold(0.0, f64::max);
-            let grown = size + 2.0 * b.grow.max(0.0) * 0.01;
-            if live.len() <= 1 {
-                grown
-            } else {
-                let e = select_extent(select, w, h);
-                grown.max((e[2] - e[0]).min(e[3] - e[1]) / long)
-            }
-        }
-        RemovalSelect::Object(_) => 1.0,
-    }
-}
-
 /// The search radius a removal's window may have, as a fraction of the long edge (conservative: the largest its method can have).
-fn radius_bound(removal: &Removal, w: f64, h: f64) -> f64 {
+fn radius_bound(removal: &Removal) -> f64 {
     if matches!(removal.source, RemovalSource::Offset(_)) {
         return KEY_FILL_RADIUS;
     }
     match removal.method {
         RemovalMethod::Heal => KEY_HEAL_RADIUS,
-        RemovalMethod::Fill => KEY_FILL_RADIUS,
-        RemovalMethod::Auto => {
-            // A thin Brush or Object can be a line that the rule fills; only a small Spot is sure to be healed.
-            if matches!(removal.select, RemovalSelect::Spot(_))
-                && thickness_bound(&removal.select, w, h) <= KEY_AUTO_HEAL_MAX
-            {
-                KEY_HEAL_RADIUS
-            } else {
-                KEY_FILL_RADIUS
-            }
-        }
+        // Auto can fill a piece for what is round it, and only the analysis knows.
+        RemovalMethod::Fill | RemovalMethod::Auto => KEY_FILL_RADIUS,
     }
 }
 
@@ -729,8 +697,7 @@ impl Renderer {
             };
             let mut wishes: Vec<Wish> = Vec::new();
             for r in n.removals.iter().filter(|r| r.is_live()) {
-                let window =
-                    grown_box(select_extent(&r.select, w, h), radius_bound(r, w, h) * long);
+                let window = grown_box(select_extent(&r.select, w, h), radius_bound(r) * long);
                 let mut forbidden: Vec<&str> = others
                     .iter()
                     .filter(|o| (o.node == node && o.id != r.id) || earlier.contains(&o.node))
@@ -1460,8 +1427,8 @@ impl Renderer {
         };
         // Which pieces sit on a face's skin (`docs/37` section 3.5): the Auto rule heals more of them, and their source is the skin.
         let skins: Vec<OnSkin> = masks.iter().map(|m| piece_skin(m, skin_field)).collect();
-        // The lines rule (`docs/37` section 2.3): under Auto, a line with something busy round it is filled. A source dragged by
-        // hand is a Heal's, so such a removal stays one.
+        // The busy rule (`docs/37` section 2.3): under Auto, a piece the thickness rule would heal is filled when what is round it
+        // is busy, on a face's skin only if it is a line. A source dragged by hand is a Heal's, so such a removal stays one.
         let method = method_of(wish.removal.method);
         let mut busy = vec![false; masks.len()];
         if method == Method::Auto
@@ -1480,7 +1447,8 @@ impl Renderer {
                 }
             }
             for (i, (mask, piece)) in masks.iter().zip(&hole.pieces).enumerate() {
-                if !piece.is_fillable_line(frame) {
+                let on_skin = matches!(skins.get(i), Some(OnSkin::Face(_)));
+                if !piece.asks_what_is_round_it(frame, on_skin) {
                     continue;
                 }
                 cancel_check(cancel)?;
@@ -1493,7 +1461,12 @@ impl Renderer {
                 };
                 match ring_spread(reader, mask, piece, frame, &excluded) {
                     Ok(spread) => {
-                        tracing::debug!(removal = wish.removal.id, piece = i, spread, "a line");
+                        tracing::debug!(
+                            removal = wish.removal.id,
+                            piece = i,
+                            spread,
+                            "what is round a piece"
+                        );
                         busy[i] = spread > AUTO_RING_BUSY_STOPS;
                     }
                     Err(e) => return field_failure(e).map(Outcome::Failed),
