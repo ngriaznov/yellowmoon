@@ -1352,3 +1352,33 @@ With level and median the smudges round the insulators of s3590-structure are go
 **Tried and dropped:** a robust plane per stretch and channel through the wide band (three least-squares refits, limit 3 × max(1.4826 MAD, the photo's noise)): the table's second column; it did not pay for its cost. A box smoothing of `d`, and a minimum of two samples (small gains only).
 
 **Not repaired:** xh1-structure Fill, ka3362-medium Fill, the Heal xh1-mid at a mortar joint, and the dust Fill xs20-dust12. On the golden Heal chart a short crease inside the light patch is darker than in part one (green 190 → 145 of 8 bits at one place; the flat patch is 218): that picture is small, `b_r` is under 4 px, and the wide band there holds two surfaces.
+
+**OR-19, the final round: the same set with every fix OR-F3 to OR-F15 (2026-12-29, product commit 6639441f, `or-finish`).** Same photos, marks, seeds and scripts. "First" is 0.4.0. A third round on d7e31b4e (before OR-F15) lay between; its numbers are left out where they add nothing.
+
+*Outside the filled area:* 0 pixels changed in every part.
+
+*Refusals.* Forced Heal on pasted objects 10 of 92 (15 in 0.4.0): large 6 of 6, medium 3 of 12, identity 1 of 7. Auto on skin 1 of 50 (3), forced Heal 2 (3). Dust 0.
+
+*Paste and recover.* Hole LPIPS median, first round, second round, now:
+
+| class | Fill | Heal | Auto took |
+|---|---|---|---|
+| tiny | 0.10, 0.09, 0.07 | 0.11, 0.09, 0.08 | Heal |
+| mid | 0.37, 0.27, 0.26 | 0.37, 0.33, 0.33 | Fill |
+| small | 0.65, 0.43, 0.43 | 0.51, 0.51, 0.49 | Fill |
+| medium | 0.78, 0.52, 0.53 | 0.60, 0.60, 0.61 | Fill |
+| large | 0.93, 0.71, 0.71 | refused | Fill |
+| structure | 0.59, 0.41, 0.40 | 0.53, 0.55, 0.53 | Fill |
+| thin | 0.10, 0.09, 0.09 | 0.24, 0.24, 0.17 | Fill on 9, Heal on 3 |
+| tight mask | 0.70, 0.48, 0.46 | 0.53, 0.56, 0.55 | Fill |
+| identity | 0.53, 0.52, 0.37 | 0.53, 0.50, 0.50 | Fill |
+
+Over all objects, for Auto: colour difference at the rim 0.51, 0.33, now 0.24 ΔE00 in the median; rim error at the 90th percentile 0.046, 0.046, now 0.033 stops, worst 0.65, 0.65, now 0.26. Fill's noise ratio at the 90th percentile 3.3, 1.1, now 1.0. Fill's texture stays low (median 0.25 of the truth's variance): the model blurs leaves, roofs, water and grass.
+
+*Dust* (186). Smooth, Heal: level median 0.0047, 0.0047, now 0.0037 stops, p90 0.074, 0.074, now 0.065, worst 0.67, 0.67, now 0.29; variance 1.03. Textured, Heal: p90 1.14, 1.14, now 0.91, worst 5.0, 5.0, now 3.2; variance 0.70 (0.82 in the second round: the bound on the grain, OR-F12).
+
+*Skin* (50 marks). Hole ΔE00 median and worst: Heal 1.88 / 7.1, 1.68 / 5.4, now 1.08 / 5.1; Fill 1.67 / 8.5, 1.12 / 5.0, now 0.81 / 4.9. By tone, Auto: light 0.9 / 2.2, intermediate 0.7 / 3.0, tan 1.5 / 2.1, brown 0.8 / 3.1, dark 1.4 / 5.1. The proposed limits (median 3.5, worst 6) are met by every tone and method.
+
+*Looked at* (the crops that rose most against the second round): none looks worse. What is left are Heals that bring in what was not there (a light line over a temple, a second highlight on a cheek): OR-F16.
+
+*Against the proposed thresholds.* Met: outside the hole, rim error, dust on smooth (level median 0.26 %, 90th percentile 4.6 %, variance), skin. Not met: **Fill's texture in every class**, and Fill's seam where the hole is on fine texture (0.74 to 0.79 in large and identity, 0.80 asked). The owner has not agreed to any threshold.
