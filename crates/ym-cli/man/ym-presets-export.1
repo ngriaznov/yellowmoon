@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-presets-export 1
+.SH NAME
+ym\-presets\-export \- Write a saved preset to a `.ympreset` file
+.SH SYNOPSIS
+\fBym presets export\fR [OPTIONS] <NAME> <FILE>
+.SH DESCRIPTION
+Write a saved preset to a `.ympreset` file
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fINAME\fR>
+The preset to write
+.TP
+<\fIFILE\fR>
+The `.ympreset` file to write. A file that is there is written over

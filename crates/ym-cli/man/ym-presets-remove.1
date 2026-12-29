@@ -1,0 +1,23 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-presets-remove 1
+.SH NAME
+ym\-presets\-remove \- Move a saved preset to the Trash
+.SH SYNOPSIS
+\fBym presets remove\fR [OPTIONS] <NAME>
+.SH DESCRIPTION
+Move a saved preset to the Trash
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fINAME\fR>
+The preset to remove

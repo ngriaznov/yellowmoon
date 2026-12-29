@@ -1,0 +1,36 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-presets 1
+.SH NAME
+ym\-presets \- Manage presets: saved recipes of some of a photo\*(Aqs settings (`ym render \-\-preset` applies them)
+.SH SYNOPSIS
+\fBym presets\fR [OPTIONS] <COMMAND>
+.SH DESCRIPTION
+Manage presets: saved recipes of some of a photo\*(Aqs settings (`ym render \-\-preset` applies them)
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+ym\-presets\-list(1)
+List the saved presets with their groups and looks
+.TP
+ym\-presets\-save(1)
+Save a preset from a settings file, or from a photo that Yellowmoon exported
+.TP
+ym\-presets\-import(1)
+Add `.ympreset` files to the saved presets
+.TP
+ym\-presets\-export(1)
+Write a saved preset to a `.ympreset` file
+.TP
+ym\-presets\-remove(1)
+Move a saved preset to the Trash

@@ -50,7 +50,8 @@
       "../data/models": "data/models",
       "../NOTICE": "NOTICE",
       "../LICENSE": "LICENSE",
-      "../THIRD-PARTY.md": "THIRD-PARTY.md"
+      "../THIRD-PARTY.md": "THIRD-PARTY.md",
+      "../crates/ym-cli/man": "man/man1"
     },
     "macOS": {
       "minimumSystemVersion": "14.0"

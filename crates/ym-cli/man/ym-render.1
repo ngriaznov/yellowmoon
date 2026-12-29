@@ -1,0 +1,258 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-render 1
+.SH NAME
+ym\-render \- Develop and export photos. Defaults match the app: automatic development and the default look. Options change them for this run only
+.SH SYNOPSIS
+\fBym render\fR [OPTIONS] <FILES_OR_FOLDERS>...
+.SH DESCRIPTION
+Develop and export photos. Defaults match the app: automatic development and the default look. Options change them for this run only
+.PP
+Settings are a graph of nodes. The options set fields of three of them: the Input (\-\-exposure, \-\-exposure\-offset, \-\-wb, \-\-light, \-\-lens, \-\-flares, \-\-edges, \-\-anamorphic, \-\-nr, \-\-sharpen, \-\-rolloff, \-\-no\-neural, \-\-no\-highlight\-recovery, \-\-no\-lens, \-\-no\-ca, \-\-auto\-crop), node 1, Main (\-\-contrast, \-\-brightness, \-\-highlights, \-\-shadows, \-\-white, \-\-black, \-\-saturation) and the Output (\-\-look, \-\-intensity, \-\-output\-sharpening). Everything else goes in a JSON file given with \-\-settings: other nodes (correctors, Colour Uniform nodes, Blur nodes, Relight nodes, Object Removal nodes, mixers, splitters and combiners, Face Refinement nodes, and Film nodes whose stocks `ym film list` shows), masks and links, colour balance, curves, crop, orientation, white pick. The file is a graph, for example {"nodes":{"items":[{"id":1,"grade":{"contrast":{"kind":"manual","value":20}}}]}}; the `ym:Settings` of an export\*(Aqs XMP holds a photo\*(Aqs settings in that form. A file in the form of Yellowmoon 0.1 is refused. Options given alongside \-\-settings override it. A file with several photos\*(Aq settings is an object keyed by file name.
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH PHOTOS
+.TP
+\fB\-\-recursive\fR
+Walk the subfolders of folders too
+.TP
+<\fIFILES_OR_FOLDERS\fR>
+Files or folders to render; `\-` reads file paths from stdin, one per line. Folders are walked for `*.ARW`, `*.DNG` and `*.RAF` (any case)
+.SH "LOOK AND DISPLAY"
+.TP
+\fB\-\-look\fR \fI<LOOK>\fR
+Look: its full id (`builtin:neutral`), the part after the colon (`neutral`) or its name, in any case
+.TP
+\fB\-\-preset\fR \fI<NAME_OR_FILE>\fR
+A preset, by name (any case, or the start of it) or as the path of a `.ympreset` file; give it more than once to stack presets, each over the one before. It is applied after \-\-settings and before the other options, which have the last word. `ym presets list` shows the saved ones
+.TP
+\fB\-\-intensity\fR \fI<PERCENT>\fR
+How strongly the look applies, in percent (default 100)
+.TP
+\fB\-\-settings\fR \fI<FILE>\fR
+A JSON file of settings, or `\-` for stdin: a graph of nodes (the `ym:Settings` of an export\*(Aqs XMP is one). It covers what these options can\*(Aqt: other nodes and their masks, links, colour balance (`{ "kind": "auto" }` puts a shadows or highlights wheel of Main back to Auto), curves, crop, orientation, white pick
+.TP
+\fB\-\-auto\-crop\fR[=\fI<ASPECT>\fR]
+Crop each photo as the Crop panel\*(Aqs Auto does: its straighten angle and its first frame for an aspect (original, free, 1:1, 4:5 or 16:9; original when none is given), at the photo\*(Aqs orientation. Replaces a crop from \-\-settings
+.SH LIGHT
+.TP
+\fB\-\-exposure\fR \fI<auto|EV>\fR
+Exposure in stops (\-4 to 4), or `auto`
+.TP
+\fB\-\-exposure\-offset\fR \fI<EV>\fR
+Stops added to each photo\*(Aqs automatic exposure
+.TP
+\fB\-\-contrast\fR \fI<auto|N>\fR
+Contrast, \-100 to 100, or `auto` (the default: 0, or the value Apple Auto chose). Around mid grey; black and the brightest tones stay where they are
+.TP
+\fB\-\-brightness\fR \fI<N>\fR
+Brightness, \-100 to 100
+.TP
+\fB\-\-highlights\fR \fI<auto|N>\fR
+Highlights, \-100 to 100, or `auto` (the default: 0, or the value Apple Auto chose)
+.TP
+\fB\-\-shadows\fR \fI<auto|N>\fR
+Shadows, \-100 to 100, or `auto` (the default: 0, or the value Apple Auto chose)
+.TP
+\fB\-\-white\fR \fI<N>\fR
+White point, \-100 to 100
+.TP
+\fB\-\-black\fR \fI<auto|N>\fR
+Black point, \-100 to 100, or `auto` (the default: 0, or the value Apple Auto chose)
+.SH COLOUR
+.TP
+\fB\-\-wb\fR \fI<auto|K[,TINT]>\fR
+White balance: `auto`, or a temperature in kelvin (2000 to 11000) with an optional tint (\-50 to 50), as `5200` or `5200,4`
+.TP
+\fB\-\-light\fR \fI<LIGHT>\fR
+Light preset instead of the estimated light
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto: The estimated light (clears a preset from `\-\-settings`)
+.IP \(bu 2
+day: Daylight, 5500 K
+.IP \(bu 2
+shade: Shade, 7500 K
+.IP \(bu 2
+tungsten: Tungsten, 3200 K
+.IP \(bu 2
+led: LED light at the estimated colour
+.IP \(bu 2
+fluorescent: Fluorescent light at the estimated colour
+.RE
+.TP
+\fB\-\-saturation\fR \fI<auto|N>\fR
+Saturation, \-100 to 100, or `auto` (the default: 0, or the value Apple Auto chose). More makes colours stronger, less makes them greyer; brightness stays
+.SH LENS
+.TP
+\fB\-\-lens\fR \fI<LENS>\fR
+Give the photo the look of another lens (`ym lenses list`). Flares and Edges take the lens\*(Aqs starting amounts unless \-\-flares or \-\-edges is given, as when the lens is chosen in the app
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+default: Clean and modern: even sharpness, faint glow
+.IP \(bu 2
+classic: Warm and gentle: soft glow, amber flares, smooth falloff
+.IP \(bu 2
+vintage: Glows wide open, lower contrast, soft edges, a little swirl
+.IP \(bu 2
+petzval: Very sharp centre, strong swirl, fast falloff
+.IP \(bu 2
+triplet: Soft corners, busy flares, a crisp centre
+.IP \(bu 2
+sonnar: Smooth and glowing, with gentle edges
+.IP \(bu 2
+detuned: Sharp only in the centre, with smeared flares
+.RE
+.TP
+\fB\-\-flares\fR \fI<N>\fR
+Flares, 0 to 100: glow around bright light, veiling glare, ghosts and starbursts
+.TP
+\fB\-\-edges\fR \fI<N>\fR
+Edges, 0 to 100: softer and darker edges, colour fringes and the lens\*(Aqs distortion
+.TP
+\fB\-\-anamorphic\fR \fI<N>\fR
+Anamorphic, 0 to 100: an anamorphic attachment in front of the lens, with taller out\-of\-focus highlights that take the lens\*(Aqs own swirl and cat\*(Aqs\-eye shapes, horizontal flare streaks and the anamorphic bend. It works with every lens
+.SH DETAIL
+.TP
+\fB\-\-nr\fR \fI<auto|L,C,D>\fR
+Noise reduction: `auto`, or luminance, colour and detail strengths (0 to 100 each)
+.TP
+\fB\-\-sharpen\fR \fI<auto|AMOUNT,RADIUS>\fR
+Sharpening: `auto`, or amount (0 to 300) and radius in pixels (0.3 to 2.5). A DNG is never sharpened
+.TP
+\fB\-\-output\-sharpening\fR \fI<PERCENT>\fR
+Output sharpening, 0 to 200 percent (default 100, 0 is off). It sharpens JPEG, TIFF and PNG files at the size they are written, after the resize; a DNG is never sharpened
+.SH RAW
+.TP
+\fB\-\-no\-neural\fR
+Use the classical demosaic instead of the learned one
+.TP
+\fB\-\-no\-highlight\-recovery\fR
+Switch highlight reconstruction off
+.TP
+\fB\-\-no\-lens\fR
+Switch the lens corrections (vignetting, distortion) off
+.TP
+\fB\-\-no\-ca\fR
+Switch the chromatic\-aberration correction off
+.TP
+\fB\-\-cfa\-full\fR
+Read a DNG block mosaic (Quad Bayer and larger) at full resolution. Without it each block is averaged into one photosite and the photo has a quarter of the pixels or fewer
+.TP
+\fB\-\-rolloff\fR \fI<HIGHLIGHTS,LOW\-LIGHT>\fR
+Highlight range and low\-light toe, 0 to 1 each, as `0.6,0.5` (the defaults). Highlights: where the camera\*(Aqs clipping point lands, from where it was recorded (0) to white, the clip of an ALEXA at EI 800 (1)
+.TP
+\fB\-\-profile\fR \fI<ID>\fR
+Force a camera profile, for comparisons (for example `sony\-ilce\-7rm4`)
+.SH OUTPUT
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR
+File format (default: the format chosen in the app, else jpeg)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+jpeg: JPEG
+.IP \(bu 2
+tiff: TIFF
+.IP \(bu 2
+png: PNG
+.IP \(bu 2
+dng: DNG with the look baked in. Apps other than Adobe\*(Aqs show the stored linear image darker until their own exposure handling is applied. With a look that includes its own display rendering, the DNG is close to, not the same as, the picture you see
+.RE
+.TP
+\fB\-\-quality\fR \fI<N>\fR
+JPEG quality, 50 to 100 (default 92)
+.TP
+\fB\-\-bits\fR \fI<BITS>\fR
+Bits per channel for TIFF and PNG, 8 or 16 (default 16)
+.TP
+\fB\-\-compression\fR \fI<METHOD>\fR
+TIFF compression (default zip)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+none: No compression
+.IP \(bu 2
+lzw: LZW
+.IP \(bu 2
+zip: Deflate, shown as ZIP
+.RE
+.TP
+\fB\-\-colour\-space\fR \fI<SPACE>\fR
+Colour space of JPEG, TIFF and PNG files (default srgb) [aliases: \-\-color\-space]
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+srgb: sRGB
+.IP \(bu 2
+p3: Display P3
+.IP \(bu 2
+rec2020: Rec.2020
+.RE
+.TP
+\fB\-\-long\-edge\fR \fI<PX>\fR
+Scale JPEG, TIFF and PNG files so the long edge has this many pixels (never enlarges)
+.TP
+\fB\-\-out\fR \fI<DIR>\fR
+Folder for the exports (default: `<source folder> export`)
+.TP
+\fB\-\-name\fR \fI<TEMPLATE>\fR
+File name template with {name}, {look}, {date}, {seq} and {camera} (default `{name}_{look}`)
+.TP
+\fB\-\-skip\-existing\fR
+Leave a file that already exists alone (default: keep both, adding " 2", " 3")
+.TP
+\fB\-\-overwrite\fR
+Replace a file that already exists
+.SH RUN
+.TP
+\fB\-\-jobs\fR \fI<N>\fR
+Photos read and analysed at the same time. The export itself renders one photo at a time
+.TP
+\fB\-\-require\-gpu\fR
+Stop with exit code 4 when there is no usable GPU, instead of using the CPU
+.TP
+\fB\-\-cpu\fR
+Render on the CPU only and open no graphics device. The golden images are made this way. Beats YELLOWMOON_GPU
+.TP
+\fB\-\-auto\-provider\fR \fI<yellowmoon|apple|claude|agy>\fR
+Who grades each photo\*(Aqs Auto for this run: yellowmoon (Default Auto, the rule), apple (Apple\*(Aqs on\-device model, on a Mac with Apple Intelligence), claude (the Claude Code installed on this computer) or agy (the Antigravity installed on this computer). A provider sets the automatic exposure, highlights, shadows, black, contrast, warmth, tint and saturation and the colours of the shadows and highlights. Default: the app\*(Aqs setting, which acts where that provider is available and, for claude and agy, where you agreed to it in Preferences; otherwise Default Auto. Naming claude or agy is your consent for this run: ym then sends a 768 px picture of each photo and the instructions to that service, through the program installed on this computer. Answers from Claude Code and Antigravity can differ from run to run
+.TP
+\fB\-\-apple\-auto\fR \fI<on|off>\fR
+The old name of \-\-auto\-provider: on is apple, off is yellowmoon. Not with \-\-auto\-provider
+.TP
+\fB\-\-auto\-instructions\fR \fI<FILE>\fR
+A text file with instructions for the model, used for this run instead of those in Preferences (at most 2000 characters; an empty file is the default instructions). Also called \-\-apple\-auto\-instructions
+.SH EXAMPLES
+.nf
+ym render ~/Pictures/2026\-10\-04 \-\-look neutral \-\-format jpeg \-\-long\-edge 3000 \-\-out ~/Exports
+fd \-e ARW . /Volumes/A1 | ym render \- \-\-format tiff \-\-bits 16 \-\-out ~/Exports
+ym render DSC04204.ARW \-\-exposure\-offset \-0.5 \-\-wb 5200,4
+ym render DSC04204.ARW \-\-reference still.jpg \-\-reference\-strength 80
+.fi

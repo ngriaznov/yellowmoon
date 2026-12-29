@@ -1,0 +1,50 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym 1
+.SH NAME
+ym \- Develop and export raw photos with the same core as the Yellowmoon app
+.SH SYNOPSIS
+\fBym\fR [OPTIONS] <COMMAND>
+.SH DESCRIPTION
+Develop and export raw photos with the same core as the Yellowmoon app
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ym\-render(1)
+Develop and export photos. Defaults match the app: automatic development and the default look. Options change them for this run only
+.TP
+ym\-info(1)
+Print metadata and the automatic estimates without rendering
+.TP
+ym\-grade(1)
+Grade a photo against a reference picture with Claude Code or Antigravity (Reference Grade): the settings come out as a document
+.TP
+ym\-looks(1)
+Manage the look library
+.TP
+ym\-presets(1)
+Manage presets: saved recipes of some of a photo\*(Aqs settings (`ym render \-\-preset` applies them)
+.TP
+ym\-film(1)
+Show the film stocks and papers that a Film node of a `\-\-settings` file can use
+.TP
+ym\-lenses(1)
+Show the lenses that `ym render \-\-lens` can give a photo
+.TP
+ym\-doctor(1)
+Print the diagnostics that go into a bug report
+.SH "EXIT STATUS"
+Exit codes: 0 every file done, 1 some files failed, 2 usage error, 3 a look is missing, 4 no usable GPU (\-\-require\-gpu), 5 no input files, 130 interrupted.

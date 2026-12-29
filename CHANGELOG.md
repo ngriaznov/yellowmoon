@@ -13,6 +13,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Photos with an Object Removal
 
 ### Added
 
+- **Manual pages for the `ym` command.** `man ym` and `man ym-render` show what `--help` shows. Homebrew installs them.
 - **Object Removal: "Add a spot in the middle".** A button in the Tools card puts a spot in the middle of what is on screen, so a spot can be placed and moved with the keyboard. The Threshold slider now has a tooltip.
 
 ### Changed

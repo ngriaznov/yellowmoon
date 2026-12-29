@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-looks-bake 1
+.SH NAME
+ym\-looks\-bake \- Developer tool: bake a parametric look to a 33\-point LUT and render a contact sheet
+.SH SYNOPSIS
+\fBym looks bake\fR [OPTIONS] <LOOK_JSON>
+.SH DESCRIPTION
+Developer tool: bake a parametric look to a 33\-point LUT and render a contact sheet
+.SH OPTIONS
+.TP
+\fB\-\-preview\fR \fI<RAW>...\fR
+Raw files (ARW, DNG or RAF) to render into a contact sheet: each row shows Neutral on the left and the baked look on the right
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-\-out\fR \fI<DIR>\fR
+Folder for the `.cube` file and the contact sheet (default: the look file\*(Aqs folder)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fILOOK_JSON\fR>
+The parametric look file to bake (for example `signature.json`)
