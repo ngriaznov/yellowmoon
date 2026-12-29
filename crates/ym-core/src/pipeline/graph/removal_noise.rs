@@ -58,22 +58,6 @@ impl Degain {
     }
 }
 
-impl Degain {
-    /// The standard deviation of the photo's noise per channel at the code `level` of the pixel `(x, y)`; 0 for a level the
-    /// photo's windows did not meet.
-    pub(super) fn noise_sigma(
-        &self,
-        noise: &PhotoNoise,
-        level: [f64; 3],
-        x: i64,
-        y: i64,
-    ) -> [f64; 3] {
-        let level = self.apply(level, x, y);
-        let radius = self.radius(x, y);
-        std::array::from_fn(|c| noise.at(c, level[c], radius).0.max(0.0).sqrt())
-    }
-}
-
 /// The pixels `places` of `picture`, high-passed with their levels, in the order given.
 fn leveled(
     picture: &Picture,

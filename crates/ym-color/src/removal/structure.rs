@@ -2,28 +2,20 @@
 //!
 //! A rim sample compares the photo with its source in a band 2.5 px wide. Where something else than the patch's own surface lies
 //! there (a dark trim right outside the hole, a wire across the rim, the blurred shoulder of an edge in a Fill's content), the
-//! difference it reads is no difference of tone, and the membrane would carry it into the hole. Two rules say so, for every
-//! pixel of the ring the grain reads, each judged with the stretch of rim nearest to it:
+//! difference it reads is no difference of tone, and the membrane would carry it into the hole. **A stop apart
+//! ([`LEVEL_APART`]) is another surface**, and two rules say it of every pixel of the ring the grain reads, each pixel judged
+//! with the stretch of rim nearest to it:
 //!
-//! 1. **Level.** The source at the pixel is more than [`LEVEL_APART`] (one stop) from the source at the patch's own edge, straight
-//!    in from the pixel: another surface lies between, and what is measured on it says nothing about the patch.
-//! 2. **Fit.** `d = photo - source` over the stretch's **wide** band (the grain's reach, without the pixels of rule 1) has a
-//!    robust plane: it starts at the median and is fitted again, [`REFITS`] times, to the pixels near it, so that a correction
-//!    that changes across the band is followed. A pixel farther from the plane than [`SPREAD`] times `max(1.4826 MAD of the
-//!    distances, the photo's noise)`, in any channel, is structure.
+//! 1. **Level.** The source at the pixel is more than a stop from the source at the patch's own edge, straight in from the
+//!    pixel: another surface lies between, and what is measured on it says nothing about the patch.
+//! 2. **Median.** `d = photo - source` at the pixel is more than a stop from the median of `d` over the stretch's **wide** band
+//!    (the grain's reach, without the pixels of rule 1), in any channel.
 //!
-//! Smooth shading, a uniform difference of tone and even texture spread the wide band as much as they spread the narrow one,
-//! and lose nothing.
+//! Shading and a difference of tone that stay within a stop of the stretch's median lose nothing.
 
 use super::{Base, Picture, PieceAnalysis, Window, tone};
 
-/// How many spreads from the median a pixel may lie.
-pub const SPREAD: f64 = 3.0;
-/// The standard deviation of a normal spread for one median absolute deviation.
-const MAD_SIGMA: f64 = 1.4826;
-/// How often the plane is fitted again to the pixels that fit it.
-const REFITS: usize = 3;
-/// How far, in LogC4 codes, the source at a rim pixel may lie from the source at the patch's edge: one stop, half of
+/// How far, in LogC4 codes, two values lie apart before they belong to different surfaces: one stop, half of
 /// [`super::C_MAX_CODES`].
 pub const LEVEL_APART: f64 = 0.0648;
 
@@ -64,38 +56,8 @@ struct Read {
     pos: [i64; 2],
     /// The photo minus the source.
     d: [f64; 3],
-    /// The photo.
-    photo: [f64; 3],
     /// Whether this stretch judges the pixel: its sample is the nearest one.
     own: bool,
-}
-
-/// The least squares plane `v = a + b x + c y` through `points`; none when they do not span one.
-fn plane(points: impl Iterator<Item = ([f64; 2], f64)>) -> Option<[f64; 3]> {
-    let (mut n, mut sx, mut sy, mut sv) = (0.0, 0.0, 0.0, 0.0);
-    let (mut xx, mut xy, mut yy, mut xv, mut yv) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for ([x, y], v) in points {
-        n += 1.0;
-        sx += x;
-        sy += y;
-        sv += v;
-        xx += x * x;
-        xy += x * y;
-        yy += y * y;
-        xv += x * v;
-        yv += y * v;
-    }
-    if n < 3.0 {
-        return None;
-    }
-    let (xx, xy, yy) = (xx - sx * sx / n, xy - sx * sy / n, yy - sy * sy / n);
-    let (xv, yv) = (xv - sx * sv / n, yv - sy * sv / n);
-    let det = xx * yy - xy * xy;
-    if det <= 1e-9 * n * n {
-        return None;
-    }
-    let (b, c) = ((xv * yy - yv * xy) / det, (yv * xx - xv * xy) / det);
-    Some([(sv - b * sx - c * sy) / n, b, c])
 }
 
 /// A pixel of the ring: how far (squared) the nearest outline pixel is, which sample's stretch holds that, and that pixel.
@@ -108,9 +70,8 @@ struct Nearest {
 
 /// The structure pixels round `piece`, in reading order, read from the analysis picture `v` (which covers [`read_box`]).
 ///
-/// `frame`, `band_radius_px` and `excluded` are those of [`PieceAnalysis::build`]; `noise(level, place)` is the standard deviation
-/// of the photo's noise per channel at that code and place. A thin piece's diffusion makes its base only at apply time, so nothing
-/// is said about it.
+/// `frame`, `band_radius_px` and `excluded` are those of [`PieceAnalysis::build`]. A thin piece's diffusion makes its base only
+/// at apply time, so nothing is said about it.
 #[must_use]
 pub fn find(
     piece: &PieceAnalysis,
@@ -118,7 +79,6 @@ pub fn find(
     frame: Window,
     band_radius_px: f64,
     excluded: &dyn Fn(i64, i64) -> bool,
-    noise: &dyn Fn([f64; 3], [i64; 2]) -> [f64; 3],
 ) -> Vec<[i32; 2]> {
     if matches!(piece.base, Base::Diffuse { .. }) {
         return Vec::new();
@@ -177,7 +137,6 @@ pub fn find(
 
     let mut found = Vec::new();
     let mut seen = vec![usize::MAX; nearest.len()];
-    // The stretch's wide band: `d`, the photo, and whether the pixel is this stretch's own to judge.
     let mut wide: Vec<Read> = Vec::new();
     let mut column: Vec<f64> = Vec::new();
     for (i, (sample, stretch)) in piece.rim.iter().zip(&stretches).enumerate() {
@@ -232,7 +191,6 @@ pub fn find(
                     wide.push(Read {
                         pos: [x, y],
                         d,
-                        photo: p,
                         own,
                     });
                 }
@@ -241,65 +199,14 @@ pub fn find(
         if wide.is_empty() {
             continue;
         }
-        let mut level = [0.0; 3];
-        let mut centre = [0.0; 3];
-        let mut mad = [0.0; 3];
-        for c in 0..3 {
-            column.clear();
-            column.extend(wide.iter().map(|w| w.photo[c]));
-            level[c] = median(&mut column);
+        let centre: [f64; 3] = std::array::from_fn(|c| {
             column.clear();
             column.extend(wide.iter().map(|w| w.d[c]));
-            centre[c] = median(&mut column);
-            for d in &mut column {
-                *d = (*d - centre[c]).abs();
-            }
-            mad[c] = median(&mut column);
-        }
-        let floor = noise(level, sample.pos);
-        let at = |p: [i64; 2]| {
-            [
-                (p[0] - sample.pos[0]) as f64 / reach.max(1.0),
-                (p[1] - sample.pos[1]) as f64 / reach.max(1.0),
-            ]
-        };
-        let mut planes = [
-            [centre[0], 0.0, 0.0],
-            [centre[1], 0.0, 0.0],
-            [centre[2], 0.0, 0.0],
-        ];
-        let mut limit: [f64; 3] =
-            std::array::from_fn(|c| SPREAD * (MAD_SIGMA * mad[c]).max(floor[c]));
-        for c in 0..3 {
-            for _ in 0..REFITS {
-                let p = planes[c];
-                let inliers = wide.iter().filter_map(|w| {
-                    let q = at(w.pos);
-                    ((w.d[c] - p[0] - p[1] * q[0] - p[2] * q[1]).abs() <= limit[c])
-                        .then_some((q, w.d[c]))
-                });
-                if let Some(fit) = plane(inliers) {
-                    planes[c] = fit;
-                }
-                let p = planes[c];
-                column.clear();
-                column.extend(wide.iter().map(|w| {
-                    let q = at(w.pos);
-                    (w.d[c] - p[0] - p[1] * q[0] - p[2] * q[1]).abs()
-                }));
-                limit[c] = SPREAD * (MAD_SIGMA * median(&mut column)).max(floor[c]);
-            }
-        }
+            median(&mut column)
+        });
         found.extend(
             wide.iter()
-                .filter(|w| {
-                    let q = at(w.pos);
-                    w.own
-                        && (0..3).any(|c| {
-                            let p = planes[c];
-                            (w.d[c] - p[0] - p[1] * q[0] - p[2] * q[1]).abs() > limit[c]
-                        })
-                })
+                .filter(|w| w.own && (0..3).any(|c| (w.d[c] - centre[c]).abs() > LEVEL_APART))
                 .map(|w| [w.pos[0] as i32, w.pos[1] as i32]),
         );
     }

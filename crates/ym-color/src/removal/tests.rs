@@ -1359,9 +1359,7 @@ fn noisy(value: impl Fn(i64, i64) -> f64 + Sync) -> Picture {
 /// The piece analysed on `photo`: with its structure found, as the analysis does it.
 fn analysed(piece: PieceAnalysis, photo: &Picture) -> PieceAnalysis {
     let none = |_: i64, _: i64| false;
-    let found = structure::find(&piece, photo, WIDE_FRAME, REACH_PX, &none, &|_, _| {
-        [NOISE; 3]
-    });
+    let found = structure::find(&piece, photo, WIDE_FRAME, REACH_PX, &none);
     piece
         .without_structure(found, WIDE_FRAME, REACH_PX, &none)
         .expect("piece")
@@ -1422,17 +1420,21 @@ fn blurred_trim(_: f64, y: f64) -> f64 {
 #[test]
 fn a_trim_beside_a_straight_side_leaves_the_wall_its_tone() {
     let photo = wall_with_a_trim();
-    for (name, piece) in [
-        ("heal", heal_from_the_right()),
-        ("fill", fill_of(blurred_trim)),
-    ] {
-        // The content has the trim's blur, so the pixels of the hole next to it are not the wall's to begin with.
-        let inside = |_: i64, y: i64| y < 137;
+    // The content has the trim's blur, so the pixels of the hole next to it are not the wall's to begin with.
+    let inside = |_: i64, y: i64| y < 137;
+    let of = |piece: PieceAnalysis| {
         let before = largest(&correction(&piece, &photo), inside);
         let after = largest(&correction(&analysed(piece, &photo), &photo), inside);
-        assert!(before > 0.03, "{name}: {before}");
-        assert!(after < 0.006, "{name}: {after}");
-    }
+        (before, after)
+    };
+    let (before, after) = of(heal_from_the_right());
+    assert!(before > 0.03, "heal: {before}");
+    assert!(after < 0.006, "heal: {after}");
+    // A blurred trim also has a shoulder within a stop of the wall: that is not another surface and still counts, so a Fill
+    // keeps a part of the smudge.
+    let (before, after) = of(fill_of(blurred_trim));
+    assert!(before > 0.03, "fill: {before}");
+    assert!(after < before / 3.0, "fill: {after} of {before}");
 }
 
 #[test]
@@ -1447,29 +1449,28 @@ fn a_dark_line_across_the_rim_does_not_darken_the_patch() {
 }
 
 #[test]
-fn smooth_shading_is_matched_as_without_the_structure_test() {
-    // The photo is shaded twice as strongly as the copy, and is brighter.
+fn smooth_shading_and_a_tone_difference_below_a_stop_keep_every_pixel() {
+    // The photo is shaded twice as strongly as the copy and is brighter; or it is one tone, a little under a stop brighter.
     let shade = |x: i64, y: i64| 0.0012 * x as f64 + 0.0016 * y as f64;
-    let photo = noisy(|x, y| {
+    let shaded = noisy(|x, y| {
         if x < 170 {
             0.2 + shade(x, y)
         } else {
             0.18 + 0.5 * shade(x - 90, y)
         }
     });
-    for piece in [
-        heal_from_the_right(),
-        fill_of(|x, y| 0.2 + 0.0006 * x + 0.0008 * y),
+    let brighter = noisy(|x, _| if x < 170 { WALL } else { WALL - 0.05 });
+    for (photo, piece) in [
+        (&shaded, heal_from_the_right()),
+        (&shaded, fill_of(|x, y| 0.2 + 0.0006 * x + 0.0008 * y)),
+        (&brighter, heal_from_the_right()),
+        (&brighter, fill_of(|_, _| WALL - 0.05)),
     ] {
-        let plain = correction(&piece, &photo);
-        let found = analysed(piece, &photo);
-        let after = correction(&found, &photo);
-        let apart = plain
-            .iter()
-            .zip(&after)
-            .fold(0.0f64, |m, (a, b)| m.max((a.1 - b.1).abs()));
-        assert!(largest(&plain, |_, _| true) > 0.05);
-        assert!(apart < 0.0015, "{apart}, {} refused", found.structure.len());
+        let plain = correction(&piece, photo);
+        let found = analysed(piece, photo);
+        assert!(found.structure.is_empty(), "{}", found.structure.len());
+        assert!(largest(&plain, |_, _| true) > 0.04);
+        assert_eq!(correction(&found, photo), plain);
     }
 }
 

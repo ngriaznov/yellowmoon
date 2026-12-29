@@ -1682,14 +1682,7 @@ impl Renderer {
             h: (high[1] - low[1]).max(0) as usize,
         })?;
         let grain_share = ring_share(&picture, degain, noise, &analysis.rim_band);
-        let found = structure::find(
-            &analysis,
-            &picture,
-            frame,
-            band,
-            excluded,
-            &|level, [x, y]| degain.noise_sigma(noise, level, x, y),
-        );
+        let found = structure::find(&analysis, &picture, frame, band, excluded);
         PieceAnalysis {
             grain_share,
             ..analysis
