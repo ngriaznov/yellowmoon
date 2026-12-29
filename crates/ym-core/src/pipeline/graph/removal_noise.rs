@@ -58,6 +58,22 @@ impl Degain {
     }
 }
 
+impl Degain {
+    /// The standard deviation of the photo's noise per channel at the code `level` of the pixel `(x, y)`; 0 for a level the
+    /// photo's windows did not meet.
+    pub(super) fn noise_sigma(
+        &self,
+        noise: &PhotoNoise,
+        level: [f64; 3],
+        x: i64,
+        y: i64,
+    ) -> [f64; 3] {
+        let level = self.apply(level, x, y);
+        let radius = self.radius(x, y);
+        std::array::from_fn(|c| noise.at(c, level[c], radius).0.max(0.0).sqrt())
+    }
+}
+
 /// The pixels `places` of `picture`, high-passed with their levels, in the order given.
 fn leveled(
     picture: &Picture,
@@ -161,14 +177,8 @@ pub(super) fn measure_photo<S: PictureSource + Sync>(
     Ok(PhotoNoise::build(&pixels.concat()))
 }
 
-/// The share of the noise round a piece that its grain may add: `ring` are the pixels of the grain's rim band.
-pub(super) fn ring_share(
-    source: &dyn PictureSource,
-    degain: &Degain,
-    noise: &PhotoNoise,
-    frame: Frame,
-    ring: &[[i32; 2]],
-) -> Result<f64, FieldError> {
+/// The box of the pixels [`ring_share`] reads for `ring`, or none for an empty ring.
+pub(super) fn ring_area(frame: Frame, ring: &[[i32; 2]]) -> Option<Area> {
     let mut bounds = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for p in ring {
         let (x, y) = (i64::from(p[0]), i64::from(p[1]));
@@ -179,10 +189,20 @@ pub(super) fn ring_share(
             bounds[3].max(y + 1),
         ];
     }
-    if bounds[0] >= bounds[2] {
-        return Ok(1.0);
+    (bounds[0] < bounds[2]).then(|| read_area(frame, bounds))
+}
+
+/// The share of the ring's noise that the photo's noise explains ([`PhotoNoise::share`]), from `picture`, which covers
+/// [`ring_area`] of `ring`.
+pub(super) fn ring_share(
+    picture: &Picture,
+    degain: &Degain,
+    noise: &PhotoNoise,
+    ring: &[[i32; 2]],
+) -> f64 {
+    if ring.is_empty() {
+        return 1.0;
     }
-    let picture = source.window(read_area(frame, bounds))?;
     let places = ring.iter().map(|p| (i64::from(p[0]), i64::from(p[1])));
-    Ok(noise.share(&leveled(&picture, degain, places)))
+    noise.share(&leveled(picture, degain, places))
 }

@@ -38,7 +38,9 @@ use rayon::prelude::*;
 use ym_color::display::OutputTarget;
 use ym_color::mask_raster::{Area, Stroke};
 use ym_color::removal::photo_noise::PhotoNoise;
-use ym_color::removal::{Base, CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window};
+use ym_color::removal::{
+    Base, CELL_BAND, CELL_HOLE, Picture, PieceAnalysis, RemovalMask, Window, structure,
+};
 use ym_gpu::cpu::{Rect, RgbImage};
 use ym_gpu::queue::CancelToken;
 use ym_removal::REMOVAL_RULES_VERSION;
@@ -55,7 +57,7 @@ use ym_removal::ring::ring_spread;
 use ym_removal::skin::{NoFaces, OnSkin, SkinField, SkinRestriction, piece_skin};
 
 use super::object::{FeatureKind, PREPARE_DEBOUNCE};
-use super::removal_noise::{Degain, measure_photo, ring_share};
+use super::removal_noise::{Degain, measure_photo, ring_area, ring_share};
 use super::removal_raw::RawStore;
 use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
@@ -1592,12 +1594,23 @@ impl Renderer {
                         .enumerate()
                         .any(|(j, m)| j != i && m.in_filled(x, y))
             };
-            // Every part of a segmented Heal gets its own grain bound, from its own rim band.
+            // Every part of a segmented Heal gets its own grain bound, from its own rim band, and its own structure pixels.
             let made =
                 analyse_piece(analyser.source(), &req, manual, &others_in_hole).and_then(|parts| {
+                    let masks: Vec<RemovalMask> = parts.iter().map(|a| a.mask.clone()).collect();
                     parts
                         .into_iter()
-                        .map(|a| self.removal_grain_bound(noise, tables, set, reader, a))
+                        .enumerate()
+                        .map(|(k, a)| {
+                            let excluded = |x: i64, y: i64| {
+                                others_in_hole(x, y)
+                                    || masks
+                                        .iter()
+                                        .enumerate()
+                                        .any(|(j, m)| j != k && m.in_filled(x, y))
+                            };
+                            self.removal_measured(noise, tables, set, reader, a, &excluded)
+                        })
                         .collect::<Result<Vec<_>, _>>()
                 });
             match made {
@@ -1633,23 +1646,56 @@ struct Made {
 }
 
 impl Renderer {
-    /// `analysis` with the share of its rim's noise that the grain may add (`docs/37` section 4.3, OR-F12). The photo's noise
-    /// table is made the first time and kept in `cache` under the picture's key.
-    fn removal_grain_bound(
+    /// `analysis` with what the photo says about its rim: the share of the rim's noise that the grain may add (`docs/37` section
+    /// 4.3, OR-F12) and the pixels round it that are structure and not tone (section 4.2, OR-F15). The photo's noise table is
+    /// made the first time and kept in `cache` under the picture's key.
+    fn removal_measured(
         &self,
         cache: &Mutex<Option<KeptNoise>>,
         tables: &AtomicU64,
         set: &WishSet,
         reader: &Reader<'_>,
         analysis: PieceAnalysis,
+        excluded: &dyn Fn(i64, i64) -> bool,
     ) -> Result<PieceAnalysis, FieldError> {
         let made = self.removal_noise_table(cache, tables, &set.picture_key, reader)?;
         let (noise, degain) = &*made;
-        let grain_share = ring_share(reader, degain, noise, set.frame, &analysis.rim_band)?;
-        Ok(PieceAnalysis {
+        let frame = Window::new(0, 0, set.frame.width, set.frame.height);
+        let band = rim_band_px(set.frame);
+        // One read for both: the box of the grain's ring and of what the structure test reads, cut to the photo.
+        let structure_box = structure::read_box(&analysis, band);
+        let mut low = [structure_box.x, structure_box.y];
+        let mut high = [structure_box.x1(), structure_box.y1()];
+        if let Some(a) = ring_area(set.frame, &analysis.rim_band) {
+            low = [low[0].min(a.x), low[1].min(a.y)];
+            high = [high[0].max(a.x1()), high[1].max(a.y1())];
+        }
+        let low = [low[0].max(0), low[1].max(0)];
+        let high = [
+            high[0].min(set.frame.width as i64),
+            high[1].min(set.frame.height as i64),
+        ];
+        let picture = reader.window(Area {
+            x: low[0],
+            y: low[1],
+            w: (high[0] - low[0]).max(0) as usize,
+            h: (high[1] - low[1]).max(0) as usize,
+        })?;
+        let grain_share = ring_share(&picture, degain, noise, &analysis.rim_band);
+        let found = structure::find(
+            &analysis,
+            &picture,
+            frame,
+            band,
+            excluded,
+            &|level, [x, y]| degain.noise_sigma(noise, level, x, y),
+        );
+        PieceAnalysis {
             grain_share,
             ..analysis
-        })
+        }
+        .without_structure(found, frame, band, excluded)
+        .map_err(|e| FieldError::Failed(e.to_string()))
     }
 
     /// The photo's noise table of `cache`, made and kept there when it has none for `key`.
@@ -2421,7 +2467,15 @@ fn clip_to_new_hole(old: &RemovalAnalysis, new: &Hole, frame: Frame) -> Option<R
                 frame_window,
                 band,
                 &others,
-            ) else {
+            )
+            .and_then(|a| {
+                a.without_structure(
+                    parts[i].analysis.structure.clone(),
+                    frame_window,
+                    band,
+                    &others,
+                )
+            }) else {
                 continue;
             };
             let analysis = PieceAnalysis {

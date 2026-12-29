@@ -144,7 +144,7 @@ pub fn widen_piece(
         band_radius_px,
         cancelled,
     )?
-    else {
+    .map(|w| w.keeping(&piece.structure)) else {
         return Ok(None);
     };
     w.largest(reach_px, excluded, cancelled, |reach| {
@@ -188,6 +188,9 @@ pub fn widen_parts(
             .map_or([0, 0], |o| o.get(x, y))
     });
     let base = Base::Heal { offsets };
+    let mut structure: Vec<[i32; 2]> = parts.iter().flat_map(|p| p.structure.clone()).collect();
+    structure.sort_unstable_by_key(|q| (q[1], q[0]));
+    structure.dedup();
     let Some(w) = Widener::new(
         &mask,
         &base,
@@ -197,7 +200,7 @@ pub fn widen_parts(
         band_radius_px,
         cancelled,
     )?
-    else {
+    .map(|w| w.keeping(&structure)) else {
         return Ok(None);
     };
     let reach_box = |reach: i64| reach + w.band_px + 1;
@@ -227,7 +230,8 @@ pub fn widen_parts(
                 frame,
                 band_radius_px,
                 &others,
-            ) else {
+            )
+            .and_then(|a| a.without_structure(structure.clone(), frame, band_radius_px, &others)) else {
                 return Ok(None);
             };
             // The grain's bound is that of the part this share of the widened hole belongs to.
@@ -257,6 +261,8 @@ struct Widener<'a> {
     band: f64,
     band_px: i64,
     band_radius_px: f64,
+    /// The structure pixels of the piece that is widened; its widened forms leave them out too.
+    structure: &'a [[i32; 2]],
     /// The distance of each pixel of `grid` to the nearest pixel of `H`.
     holes: RemovalMask,
     /// The box the chessboard distance and the offsets are kept over: the largest widened box and the piece's own.
@@ -303,6 +309,12 @@ impl<'a> Widener<'a> {
             }
         }
         Ok(None)
+    }
+
+    /// The pieces this makes leave `structure` out of their rim bands.
+    fn keeping(mut self, structure: &'a [[i32; 2]]) -> Self {
+        self.structure = structure;
+        self
     }
 
     fn new(
@@ -401,6 +413,7 @@ impl<'a> Widener<'a> {
             band,
             band_px: band as i64,
             band_radius_px,
+            structure: &[],
             holes,
             grid,
             ring,
@@ -543,7 +556,16 @@ impl<'a> Widener<'a> {
     ) -> Result<Option<PieceAnalysis>, WidenCancelled> {
         Ok(match self.widened(reach, excluded, cancelled)? {
             Some((mask, base)) => {
-                PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded).ok()
+                PieceAnalysis::build(mask, base, self.frame, self.band_radius_px, excluded)
+                    .and_then(|a| {
+                        a.without_structure(
+                            self.structure.to_vec(),
+                            self.frame,
+                            self.band_radius_px,
+                            excluded,
+                        )
+                    })
+                    .ok()
             }
             None => None,
         })

@@ -23,6 +23,7 @@ pub mod geo;
 pub mod grain;
 pub mod noise;
 pub mod photo_noise;
+pub mod structure;
 pub mod tone;
 
 #[cfg(test)]
@@ -674,6 +675,35 @@ pub struct PieceAnalysis {
     /// The share, 0 to 1, of the noise measured round the hole that the grain may add: what the photo's own noise at those
     /// levels explains ([`photo_noise`]). 1 until the analysis sets it.
     pub grain_share: f64,
+    /// The pixels round the hole whose difference from their source is structure and not tone, in reading order: no tone rim
+    /// sample reads them ([`structure`]). Empty until the analysis sets it; clipped and widened forms keep it.
+    pub structure: Vec<[i32; 2]>,
+}
+
+/// Whether `(x, y)` is not in `structure` (pixels in reading order).
+fn fits(structure: &[[i32; 2]], x: i64, y: i64) -> bool {
+    structure
+        .binary_search_by_key(&(y, x), |q| (i64::from(q[1]), i64::from(q[0])))
+        .is_err()
+}
+
+/// Whether the rim sample at `pos` can compare the pixel `(x, y)` with its source. A Heal's rim compares `v(x)` with
+/// `v(x + o_k)`: a source outside the photo or in a hole (the mark itself) says nothing about the surroundings. A Fill reads
+/// its content, and a thin piece's diffusion makes its base at apply time.
+fn copies<'a>(
+    mask: &'a RemovalMask,
+    base: &'a Base,
+    frame: Window,
+    excluded: &'a dyn Fn(i64, i64) -> bool,
+) -> impl Fn([i64; 2], i64, i64) -> bool + 'a {
+    move |pos, x, y| match base {
+        Base::Heal { offsets } => {
+            let o = offsets.get(pos[0], pos[1]);
+            let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
+            frame.contains(sx, sy) && !mask.in_filled(sx, sy) && !excluded(sx, sy)
+        }
+        Base::Diffuse { .. } | Base::Fill { .. } => true,
+    }
 }
 
 impl PieceAnalysis {
@@ -692,18 +722,14 @@ impl PieceAnalysis {
         band_radius_px: f64,
         excluded: &dyn Fn(i64, i64) -> bool,
     ) -> Result<Self, RemovalError> {
-        // A Heal's rim compares `v(x)` with `v(x + o_k)`: a source outside the photo or in a hole (the mark itself) says nothing
-        // about the surroundings. A Fill reads its content, and a thin piece's diffusion makes its base at apply time.
-        let copies = |pos: [i64; 2], x: i64, y: i64| match &base {
-            Base::Heal { offsets } => {
-                let o = offsets.get(pos[0], pos[1]);
-                let (sx, sy) = (x + i64::from(o[0]), y + i64::from(o[1]));
-                frame.contains(sx, sy) && !mask.in_filled(sx, sy) && !excluded(sx, sy)
-            }
-            Base::Diffuse { .. } | Base::Fill { .. } => true,
-        };
-        let (rim, rim_band, tone) =
-            tone::build_rim_and_grid(&mask, frame, band_radius_px, excluded, &copies)?;
+        let (rim, rim_band, tone) = tone::build_rim_and_grid(
+            &mask,
+            frame,
+            band_radius_px,
+            excluded,
+            &copies(&mask, &base, frame, excluded),
+            &|_, _| true,
+        )?;
         Ok(Self {
             mask,
             base,
@@ -711,7 +737,35 @@ impl PieceAnalysis {
             rim_band,
             tone,
             grain_share: 1.0,
+            structure: Vec::new(),
         })
+    }
+
+    /// The piece with `structure` (pixels in reading order) left out of its tone rim bands. The samples, the grain's band and
+    /// the tone grid are as they were; `frame`, `band_radius_px` and `excluded` are those of [`PieceAnalysis::build`].
+    ///
+    /// # Errors
+    /// [`RemovalError::EmptyPiece`] if the mask has no pixel.
+    pub fn without_structure(
+        mut self,
+        structure: Vec<[i32; 2]>,
+        frame: Window,
+        band_radius_px: f64,
+        excluded: &dyn Fn(i64, i64) -> bool,
+    ) -> Result<Self, RemovalError> {
+        if structure.is_empty() && self.structure.is_empty() {
+            return Ok(self);
+        }
+        self.rim = tone::tone_rim(
+            &self.mask,
+            frame,
+            band_radius_px,
+            excluded,
+            &copies(&self.mask, &self.base, frame, excluded),
+            &|x, y| fits(&structure, x, y),
+        )?;
+        self.structure = structure;
+        Ok(self)
     }
 
     /// The box of analysis pixels the apply reads of the node's input for this piece: the mask's box, the rim bands, and both shifted
