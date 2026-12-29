@@ -849,13 +849,13 @@
       "pipeline_version": "0.18.1"
     },
     "synthetic/node-removal-fill__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
-      "pixels_sha256": "522822553e51862dd43a98206540fea419cd25328502922f492cc2097e3fafac",
+      "pixels_sha256": "eb638435de310eb2cc272c38ccc2c413401a904aa6c9dd506eba385a6ec92064",
       "width": 1248,
       "height": 832,
       "pipeline_version": "0.22.1"
     },
     "synthetic/node-removal-heal__chart__D6500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
-      "pixels_sha256": "d9567173d1c173cf5acbe577e56a37f793d3469275a7e32989d1321de56e31d3",
+      "pixels_sha256": "84eb30b36094b2fa9c1f46a9ac09c6151215434af63a74b3b004de17d9aad804",
       "width": 1248,
       "height": 832,
       "pipeline_version": "0.22.1"
@@ -1337,6 +1337,13 @@
       "changed": 2,
       "added": 0,
       "max_delta_e_2000": 0.0
+    },
+    {
+      "pipeline_version": "0.22.1",
+      "note": "Object Removal: the tone of a removal is matched at the rim itself, read without gaps and without what lies beside it (OR-F6, OR-F15), the parts of a long heal have their own tone (OR-F14), the thinnest marks lose their dots (OR-F13), and grain is no stronger than the photo's noise (OR-F12)",
+      "changed": 2,
+      "added": 0,
+      "max_delta_e_2000": 23.519897052465154
     }
   ]
 }
