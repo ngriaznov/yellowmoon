@@ -7,6 +7,7 @@ use super::double::{
 use super::grain;
 use super::tone::{self, mean_value_weights, membrane_weights, point_in_polygon, trace_outline};
 use super::*;
+use super::{geo, structure};
 use crate::logc::{logc4_decode, logc4_encode};
 
 const FRAME: Window = Window {
@@ -314,7 +315,7 @@ fn outline_is_a_closed_8_connected_boundary() {
 #[test]
 fn rim_and_grid_sizes_follow_the_spec() {
     assert_eq!(tone::rim_count(10), 8);
-    assert_eq!(tone::rim_count(129), 9);
+    assert_eq!(tone::rim_count(41), 9);
     assert_eq!(tone::rim_count(100_000), 128);
     assert_eq!(tone::grid_side(5), 4);
     assert_eq!(tone::grid_side(101), 26);
@@ -1191,4 +1192,328 @@ fn split_parts_partition_the_mask_and_keep_its_weights() {
             );
         }
     }
+}
+
+/// OR-F15, the shape of the golden Heal chart: a slanted line cut in two near the right edge of a bright patch, with a dark gap
+/// under the patch. Past the edge both flanks of the line are flat grey, and the healed end of the first part has to be that
+/// grey, wherever near the cut the edge lies: it came out up to 0.10 off while the rim was sampled 16 px apart (0.034 now).
+#[test]
+fn the_end_of_a_part_at_a_cut_keeps_to_its_flat_flanks() {
+    for edge in (756..=786).step_by(3) {
+        let worst = line_end_off_grey(edge, true);
+        assert!(worst < 0.055, "edge at {edge}: {worst} from the flanks");
+    }
+}
+
+/// The same for a short line that is a piece of its own and ends where the part was cut: the fault was not the cut's
+/// (up to 0.074 off then, 0.048 now).
+#[test]
+fn the_end_of_a_thin_piece_keeps_to_its_flat_flanks() {
+    for edge in (756..=786).step_by(3) {
+        let worst = line_end_off_grey(edge, false);
+        assert!(worst < 0.055, "edge at {edge}: {worst} from the flanks");
+    }
+}
+
+/// The greatest distance from the flanks' grey in the hole, from 5 px past the patch's right `edge` to the line's end at x 793:
+/// the first part of a longer line cut there (`cut`), or a line that ends there.
+fn line_end_off_grey(edge: i64, cut: bool) -> f64 {
+    const GREY: f64 = 0.45;
+    let frame = Window::new(0, 0, 1248, 832);
+    let picture = Picture::from_fn(frame, |x, y| {
+        let v = match (x < edge, y) {
+            (true, ..262) => 0.7,
+            (true, 262..266) => 0.2,
+            _ => GREY,
+        };
+        [v; 3]
+    });
+    let end = if cut { 1.0 } else { (793.0 - 686.0) / 213.0 };
+    let to_line = |x: i64, y: i64| {
+        let (ax, ay, bx, by) = (686.0, 250.0, 899.0, 275.0);
+        let (px, py) = (x as f64 - ax, y as f64 - ay);
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, end);
+        (px - t * dx).hypot(py - t * dy)
+    };
+    let mask = RemovalMask::from_fn(Window::new(680, 244, 226, 38), |x, y| {
+        let d = to_line(x, y);
+        if d <= 2.0 {
+            CELL_HOLE
+        } else if d <= 5.5 {
+            CELL_BAND
+        } else {
+            0
+        }
+    })
+    .expect("mask");
+    let own = if cut {
+        let parts = mask.split_by(|x, _| usize::from(x >= 793));
+        assert_eq!(parts.len(), 2);
+        parts[0].1.clone()
+    } else {
+        mask.clone()
+    };
+    let offsets = OffsetField::constant(own.window, [0, -19]);
+    let others = |x: i64, y: i64| mask.in_filled(x, y) && !own.in_filled(x, y);
+    let piece = PieceAnalysis::build(own.clone(), Base::Heal { offsets }, frame, 6.0, &others)
+        .expect("piece");
+    let ctx = Render {
+        v: &picture,
+        texture: None,
+        key: None,
+        edge_px: 1.5,
+        seed: 1,
+        unbounded_grain: false,
+    };
+    let made = reduce(&piece, &ctx);
+    let mut worst = 0.0f64;
+    for y in own.window.y..own.window.y1() {
+        for x in (edge + 5).max(780)..own.window.x1() {
+            if !own.in_hole(x, y) {
+                continue;
+            }
+            let base = base_at(&piece, &ctx, x, y);
+            let delta = piece.tone.interp(&made.grid, x as f64, y as f64);
+            worst = worst.max((base[1] + delta[1] - GREY).abs());
+        }
+    }
+    worst
+}
+
+/// OR-F15: a narrow dark line that runs into a round hole and that the source does not have is one thing on the rim, wherever it
+/// meets it. It does not get the weight of 16 px of rim when a sample lands on it and none when the samples pass it by.
+#[test]
+fn a_dark_line_across_the_rim_weighs_what_it_covers() {
+    const GREY: f64 = 0.45;
+    let mut made_off = Vec::new();
+    for at in 0..16 {
+        let frame = Window::new(0, 0, 400, 400);
+        // A dark line 3 px wide from the left to the hole's left side, at a height of `200 + at`.
+        let picture = Picture::from_fn(frame, |x, y| {
+            let line = x < 170 && (200 + at..203 + at).contains(&y);
+            [if line { 0.1 } else { GREY }; 3]
+        });
+        let mask =
+            disc_mask(Window::new(150, 150, 101, 101), [200.0, 200.0], 40.0, 6.0).expect("mask");
+        let offsets = OffsetField::constant(mask.window, [120, 0]);
+        let piece = PieceAnalysis::build(mask, Base::Heal { offsets }, frame, 6.0, &|_, _| false)
+            .expect("piece");
+        let ctx = Render {
+            v: &picture,
+            texture: None,
+            key: None,
+            edge_px: 1.5,
+            seed: 1,
+            unbounded_grain: false,
+        };
+        let made = reduce(&piece, &ctx);
+        // 6 px inside the hole's edge, where the line meets it.
+        let delta = piece.tone.interp(&made.grid, 166.0, 201.0 + at as f64);
+        made_off.push(-delta[1]);
+    }
+    // Sampled 16 px apart this was 0 at nine of the sixteen places and 0.076 at others.
+    assert!(
+        made_off.iter().all(|&d| (0.02..0.09).contains(&d)),
+        "{made_off:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// OR-F15: structure on the rim does not steer the tone
+// ---------------------------------------------------------------------------------------------
+
+const WALL: f64 = 0.45;
+const WIDE_FRAME: Window = Window {
+    x: 0,
+    y: 0,
+    w: 320,
+    h: 320,
+};
+/// The band radius (the grain's reach) of these pieces, and the noise of their photo.
+const REACH_PX: f64 = 18.0;
+const NOISE: f64 = 0.003;
+
+/// A square hole, `100..140` on both axes, with an edge band of 6 px.
+fn square_mask() -> RemovalMask {
+    RemovalMask::from_fn(Window::new(94, 94, 52, 52), |x, y| {
+        let out = (100 - x).max(x - 139).max(100 - y).max(y - 139).max(0);
+        match out {
+            0 => CELL_HOLE,
+            1..=6 => CELL_BAND,
+            _ => 0,
+        }
+    })
+    .expect("mask")
+}
+
+/// `value(x, y)` in all channels, with the photo's noise on it.
+fn noisy(value: impl Fn(i64, i64) -> f64 + Sync) -> Picture {
+    let grain = textured_scene(WIDE_FRAME, [0.0; 3], NOISE, 3);
+    Picture::from_fn(WIDE_FRAME, |x, y| {
+        let v = value(x, y);
+        grain.get(x, y).expect("in the frame").map(|n| v + n)
+    })
+}
+
+/// The piece analysed on `photo`: with its structure found, as the analysis does it.
+fn analysed(piece: PieceAnalysis, photo: &Picture) -> PieceAnalysis {
+    let none = |_: i64, _: i64| false;
+    let found = structure::find(&piece, photo, WIDE_FRAME, REACH_PX, &none);
+    piece
+        .without_structure(found, WIDE_FRAME, REACH_PX, &none)
+        .expect("piece")
+}
+
+fn square_piece(base: Base) -> PieceAnalysis {
+    PieceAnalysis::build(square_mask(), base, WIDE_FRAME, REACH_PX, &|_, _| false).expect("piece")
+}
+
+fn heal_from_the_right() -> PieceAnalysis {
+    let offsets = OffsetField::constant(square_mask().window, [90, 0]);
+    square_piece(Base::Heal { offsets })
+}
+
+fn fill_of(f: impl Fn(f64, f64) -> f64) -> PieceAnalysis {
+    let content = content_from_fn(Window::new(80, 80, 80, 90), |x, y| [f(x, y); 3]).expect("grid");
+    square_piece(Base::Fill {
+        content,
+        offsets: None,
+    })
+}
+
+/// The tone correction at the pixels of the hole, green.
+fn correction(piece: &PieceAnalysis, photo: &Picture) -> Vec<([i64; 2], f64)> {
+    let made = reduce(piece, &ctx(photo, 1.5));
+    let w = piece.mask.window;
+    (w.y..w.y1())
+        .flat_map(|y| (w.x..w.x1()).map(move |x| [x, y]))
+        .filter(|&[x, y]| piece.mask.in_hole(x, y))
+        .map(|[x, y]| ([x, y], piece.tone.interp(&made.grid, x as f64, y as f64)[1]))
+        .collect()
+}
+
+fn largest(of: &[([i64; 2], f64)], of_places: impl Fn(i64, i64) -> bool) -> f64 {
+    of.iter()
+        .filter(|(p, _)| of_places(p[0], p[1]))
+        .fold(0.0, |m, (_, d)| m.max(d.abs()))
+}
+
+/// A trim 3 px wide just below the straight lower side of the hole, where the rim's bands lie.
+fn trimmed(y: i64) -> bool {
+    (142..145).contains(&y)
+}
+
+fn wall_with_a_trim() -> Picture {
+    noisy(|x, y| if trimmed(y) && x < 170 { 0.12 } else { WALL })
+}
+
+/// The wall with its trim as a content of a lower resolution has it: a mean over 7 rows.
+fn blurred_trim(_: f64, y: f64) -> f64 {
+    let y = y as i64;
+    (y - 3..=y + 3)
+        .map(|y| if trimmed(y) { 0.12 } else { WALL })
+        .sum::<f64>()
+        / 7.0
+}
+
+#[test]
+fn a_trim_beside_a_straight_side_leaves_the_wall_its_tone() {
+    let photo = wall_with_a_trim();
+    // The content has the trim's blur, so the pixels of the hole next to it are not the wall's to begin with.
+    let inside = |_: i64, y: i64| y < 137;
+    let of = |piece: PieceAnalysis| {
+        let before = largest(&correction(&piece, &photo), inside);
+        let after = largest(&correction(&analysed(piece, &photo), &photo), inside);
+        (before, after)
+    };
+    let (before, after) = of(heal_from_the_right());
+    assert!(before > 0.03, "heal: {before}");
+    assert!(after < 0.006, "heal: {after}");
+    // A blurred trim also has a shoulder within a stop of the wall: that is not another surface and still counts, so a Fill
+    // keeps a part of the smudge.
+    let (before, after) = of(fill_of(blurred_trim));
+    assert!(before > 0.03, "fill: {before}");
+    assert!(after < before / 3.0, "fill: {after} of {before}");
+}
+
+#[test]
+fn a_dark_line_across_the_rim_does_not_darken_the_patch() {
+    let photo = noisy(|x, _| if (118..121).contains(&x) { 0.1 } else { WALL });
+    let piece = heal_from_the_right();
+    let off_the_line = |x: i64, _: i64| !(112..127).contains(&x);
+    let before = largest(&correction(&piece, &photo), off_the_line);
+    let after = largest(&correction(&analysed(piece, &photo), &photo), |_, _| true);
+    assert!(before > 0.015, "{before}");
+    assert!(after < 0.006, "{after}");
+}
+
+#[test]
+fn smooth_shading_and_a_tone_difference_below_a_stop_keep_every_pixel() {
+    // The photo is shaded twice as strongly as the copy and is brighter; or it is one tone, a little under a stop brighter.
+    let shade = |x: i64, y: i64| 0.0012 * x as f64 + 0.0016 * y as f64;
+    let shaded = noisy(|x, y| {
+        if x < 170 {
+            0.2 + shade(x, y)
+        } else {
+            0.18 + 0.5 * shade(x - 90, y)
+        }
+    });
+    let brighter = noisy(|x, _| if x < 170 { WALL } else { WALL - 0.05 });
+    for (photo, piece) in [
+        (&shaded, heal_from_the_right()),
+        (&shaded, fill_of(|x, y| 0.2 + 0.0006 * x + 0.0008 * y)),
+        (&brighter, heal_from_the_right()),
+        (&brighter, fill_of(|_, _| WALL - 0.05)),
+    ] {
+        let plain = correction(&piece, photo);
+        let found = analysed(piece, photo);
+        assert!(found.structure.is_empty(), "{}", found.structure.len());
+        assert!(largest(&plain, |_, _| true) > 0.04);
+        assert_eq!(correction(&found, photo), plain);
+    }
+}
+
+#[test]
+fn a_shadow_edge_across_the_rim_still_gives_both_tones() {
+    let photo = noisy(|x, _| if x < 120 { WALL } else { WALL - 0.15 });
+    let found = analysed(fill_of(|_, _| WALL), &photo);
+    // Nothing near the middle of either tone: no correction on the lit side, the shadow's on the other.
+    for (p, d) in &correction(&found, &photo) {
+        if (115..125).contains(&p[1]) && p[0] < 108 {
+            assert!(d.abs() < 0.035, "{p:?} {d}");
+        }
+        if (115..125).contains(&p[1]) && p[0] > 132 {
+            assert!((d + 0.15).abs() < 0.035, "{p:?} {d}");
+        }
+    }
+}
+
+/// A dark floor starts right below the hole, where the lower rim lies, and the content has it a shade too light: most of what
+/// those rim samples see agrees with itself, so only its level says that it is not the patch's surface.
+#[test]
+fn another_surface_beside_the_hole_does_not_tone_the_patch() {
+    let floor = |y: i64| y >= 142;
+    let photo = noisy(|_, y| if floor(y) { 0.2 } else { WALL });
+    let piece = fill_of(|_, y| if floor(y as i64) { 0.24 } else { WALL });
+    let inside = |_: i64, y: i64| y < 137;
+    let before = largest(&correction(&piece, &photo), inside);
+    let after = largest(&correction(&analysed(piece, &photo), &photo), inside);
+    assert!(before > 0.015, "{before}");
+    assert!(after < 0.006, "{after}");
+}
+
+#[test]
+fn widened_forms_keep_what_was_found() {
+    let photo = wall_with_a_trim();
+    let found = analysed(heal_from_the_right(), &photo);
+    assert!(!found.structure.is_empty());
+    let wide = geo::widen_piece(&found, 3, 6.0, WIDE_FRAME, REACH_PX, &|_, _| false, &|| {
+        false
+    })
+    .expect("not cancelled")
+    .expect("widened");
+    assert_eq!(wide.structure, found.structure);
+    let inside = largest(&correction(&wide, &photo), |_, y| y < 137);
+    assert!(inside < 0.006, "{inside}");
 }
