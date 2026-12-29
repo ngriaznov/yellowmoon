@@ -63,6 +63,7 @@ use super::removal_skin::{FaceView, SkinData, SkinState};
 use super::{ComputeDevice, Job, PassGroup, PhotoGraph, Renderer, lock};
 use crate::pipeline::RenderError;
 use crate::pipeline::color::{PhotoSource, has_removal_node, live_removal_nodes};
+use crate::pipeline::geometry::{oriented_pixel_to_sensor, oriented_rect_to_sensor};
 use crate::pipeline::removal::{CantBeMade, RemovalAnalyser, RemovalPhase};
 use crate::pipeline::surface::surface_source;
 use crate::scheduler::MemoryLedger;
@@ -800,10 +801,9 @@ impl Renderer {
         reader: Option<&Reader<'_>>,
     ) -> Result<(Picture, Vec<f64>), RenderError> {
         let pass = reader.map(|r| &r.pass);
+        let outside = || RenderError::Image("The region is outside the photo.".to_owned());
         if area.is_empty() || area.x < 0 || area.y < 0 {
-            return Err(RenderError::Image(
-                "The region is outside the photo.".to_owned(),
-            ));
+            return Err(outside());
         }
         let reference = self.object_reference()?;
         let mut job = Job::for_export(reference, src, cancel);
@@ -813,10 +813,18 @@ impl Renderer {
             job.adopt_pass(pass);
         }
         let rect = Rect::new(area.x as usize, area.y as usize, area.w, area.h);
-        let image = match reader {
-            Some(reader) => reader.raw_region(&mut job, rect),
-            None => job.lens_region(rect, false),
-        };
+        // `area` is of the photo as the camera oriented it, and the raw group is read in the sensor's orientation: the window
+        // is read there and its pixels are taken below through the same exchange of whole pixels.
+        let exif = src.exif_orientation();
+        let image = job
+            .plan()
+            .and_then(|plan| {
+                oriented_rect_to_sensor(exif, rect, [plan.out_w, plan.out_h]).ok_or_else(outside)
+            })
+            .and_then(|at| match reader {
+                Some(reader) => reader.raw_region(&mut job, at),
+                None => job.lens_region(at, false),
+            });
         let grade = job.grade(OutputTarget::Viewport, false);
         let (image, grade) = match (image, grade) {
             (Ok(i), Ok(g)) => (i, g),
@@ -838,7 +846,9 @@ impl Renderer {
                 let mut codes = Vec::with_capacity(area.w);
                 let mut luma = Vec::with_capacity(area.w);
                 for x in 0..area.w {
-                    let p = image.pixel(x, y);
+                    let [sx, sy] =
+                        oriented_pixel_to_sensor(exif, [x, y], [image.width, image.height]);
+                    let p = image.pixel(sx, sy);
                     let rgb = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
                     let (code, y) = chain.input_pixel(rgb);
                     codes.push(code.0);
@@ -921,7 +931,7 @@ impl<'a> Reader<'a> {
         Ok(reader)
     }
 
-    /// The raw group over `rect`: what the store holds is taken from it and only the rest is made. A frame whose group is made whole
+    /// The raw group over `rect` (the sensor's orientation): what the store holds is taken from it and only the rest is made. A frame whose group is made whole
     /// (another repeat, a linear file) is cached by the reference renderer and a lens's output is not a part of the chain's, so
     /// neither is kept here.
     fn raw_region(&self, job: &mut Job<'_>, rect: Rect) -> Result<RgbImage, RenderError> {

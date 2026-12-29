@@ -24,6 +24,7 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 
 ### Fixed
 
+- **Object Removal: works on portrait photos.** On a photo taken with the camera turned, a removal could be refused with "The region is outside the photo.", or be patched with the wrong part of the picture, often a grey, noisy disc. This affected photos since Object Removal arrived in 0.2.10.
 - **Object Removal: fewer dots on very thin marks.** A Heal on a hair or a fine wire could leave small light and dark dots, most of all in noisy or dark places.
 - **Object Removal: no more hard edge across a long healed line.** A long wire or marking healed in several stretches could show a step where two stretches met.
 - **Auto: changing the instructions no longer marks a photo as failed.** Now and then, after you changed the instructions for Auto, a photo could be marked as failed until you pressed Re-run.
