@@ -1422,7 +1422,7 @@ Over all objects, for Auto: colour difference at the rim 0.51, 0.33, now 0.24 Δ
 
 *Against the proposed thresholds.* Met: outside the hole, rim error, dust on smooth (level median 0.26 %, 90th percentile 4.6 %, variance), skin. Not met: **Fill's texture in every class**, and Fill's seam where the hole is on fine texture (0.74 to 0.79 in large and identity, 0.80 asked). The owner has not agreed to any threshold.
 
-### OR-F18 · Photos whose file says the camera was turned (done 2026-12-29, branch `or-f18-turned-photos`)
+### OR-F18 · Photos whose file says the camera was turned (done 2026-12-29)
 
 **The fault.** The removal's `Frame` is the photo as the camera oriented it (`Job::final_size`), and the window reader passed rectangles of that frame straight to `Job::region` and `Job::lens_region`, which take rectangles of the sensor's image. For EXIF orientation 5 to 8 (most portrait photos) a removal was refused with "The region is outside the photo." or patched with other pixels; for 2 to 4 it was patched with other pixels. The user's own quarter turn was never affected. Present since 0.2.10.
 
