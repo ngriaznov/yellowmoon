@@ -9,6 +9,7 @@
 //!   Coordinates are **analysis pixels of the photo frame**, a pixel's centre at its integer coordinates.
 //! * **The per-render reduction** ([`reduce`], section 4.2 and 4.3, spec section 7): the rim mismatch `delta_k`, the membrane on the
 //!   coarse grid and the photo's noise ([`noise`]), made once per render over whole bands so a tile equals the whole frame.
+//! * **A Fill at another exposure** ([`reexpose`]): the content is moved to the render's exposure before the rim is compared.
 //! * **The grain** ([`grain`]): an integer hash and four summed uniforms; integer steps only, so WGSL reproduces it bit for bit.
 //! * **The law** ([`fill_value`], [`finish_pixel`], [`render_piece`], [`render_pieces`]): `f = b + delta + n`, `m = w k`,
 //!   `out = v + m (f - v)`; outside `H_d` the input's bits (`m == 0`), inside `H` the fill (`w == 1`).
@@ -23,6 +24,7 @@ pub mod geo;
 pub mod grain;
 pub mod noise;
 pub mod photo_noise;
+pub mod reexpose;
 pub mod structure;
 pub mod tone;
 

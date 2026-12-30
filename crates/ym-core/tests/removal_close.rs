@@ -421,6 +421,190 @@ fn a_fill_is_as_clean_three_stops_up_or_down() {
     );
 }
 
+/// A Fill whose content is the picture 48 rows higher (an even step, so the mosaic and its demosaic repeat). The ramp and the stripes do
+/// not change down a column, so that is the truth.
+struct FarFill;
+
+impl FieldSource for FarFill {
+    fn id(&self) -> String {
+        "far".to_owned()
+    }
+
+    fn builds(&self, resolved: Resolved) -> bool {
+        resolved == Resolved::Fill
+    }
+
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        let m = req.mask.window;
+        let x0 = (m.x - 16).max(0);
+        let x1 = (m.x1() + 16).min(req.frame.w as i64);
+        let y0 = (m.y - 16).max(0);
+        let y1 = (m.y1() + 16).min(req.frame.h as i64);
+        let row = req.picture.window(Area {
+            x: x0,
+            y: y0 - 48,
+            w: (x1 - x0) as usize,
+            h: (y1 - y0) as usize,
+        })?;
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let mut data = Vec::with_capacity(w * h * 3);
+        for v in row.data() {
+            data.extend(v.map(|c| c as f32));
+        }
+        let content = ContentGrid::new(
+            [x0 as f64 - 0.5, y0 as f64 - 0.5],
+            [w as f64, h as f64],
+            w,
+            h,
+            data,
+        )?;
+        Ok(PieceField::Fill {
+            content,
+            offsets: None,
+        })
+    }
+}
+
+/// Stripes 8 px wide down the photo, in turn mid grey, red and nearly black, so a spot on [`A`] has a mid tone under it and a
+/// rim that is mostly dark or strongly coloured.
+fn striped(marks: &[[f64; 2]]) -> Developed {
+    let scene = Scene::new(W, H, light("sony-ilce-7rm4", 4800.0), Layout::Uniform, 0.3);
+    let mut mosaic = scene.mosaic();
+    for y in 0..H {
+        for x in 0..W {
+            let c = [0usize, 1, 1, 2][((y & 1) * 2 + (x & 1)) as usize];
+            let factor = match ((x + 4 + 24 - A[0] as u32 % 24) / 8) % 3 {
+                0 => [1.0; 3],
+                1 => [1.0, 0.08, 0.06],
+                _ => [0.03; 3],
+            }[c];
+            let dark = marks
+                .iter()
+                .any(|m| (f64::from(x) - m[0]).hypot(f64::from(y) - m[1]) <= MARK);
+            let i = (y * W + x) as usize;
+            let signal = factor * if dark { 0.3 } else { 1.0 };
+            mosaic[i] = (scene.black + signal * (f64::from(mosaic[i]) - scene.black)) as u16;
+        }
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    scene
+        .builder(MODEL)
+        .write_to(&dir.path().join("DSC00001.ARW"), &mosaic)
+        .expect("write the raw");
+    Developed::open(dir)
+}
+
+/// The largest difference in sRGB 8-bit codes between the two pictures' means down each column of the spot of [`A`], in any
+/// channel. The stripes run down the photo, so a column's mean is its tone; the grain, which differs from pixel to pixel,
+/// averages out.
+fn worst_codes(out: &FullImage, truth: &FullImage) -> f64 {
+    let code = |v: f64| {
+        let v = v.clamp(0.0, 1.0);
+        255.0
+            * if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
+    };
+    let reach = RADIUS.floor() as i64;
+    let mut worst = 0.0f64;
+    for dx in -reach..=reach {
+        let half = (RADIUS * RADIUS - (dx * dx) as f64).sqrt().floor() as i64;
+        for c in 0..3 {
+            let mean = |img: &FullImage| {
+                let sum: f64 = (-half..=half)
+                    .map(|dy| {
+                        let (x, y) = (A[0] as i64 + dx, A[1] as i64 + dy);
+                        f64::from(img.rgb[(y * i64::from(W) + x) as usize * 3 + c])
+                    })
+                    .sum();
+                sum / (2 * half + 1) as f64
+            };
+            worst = worst.max((code(mean(out)) - code(mean(truth))).abs());
+        }
+    }
+    worst
+}
+
+/// OR-F19: the content of a Fill is made at Input exposure 0 EV and here is exactly right there. At any other exposure the fill
+/// must still be the picture: a LogC4 offset taken from a dark or red rim moves the mid tone under the spot by far too little.
+/// One analysis serves every exposure, and tiles and threads give the same bits.
+///
+/// The limits: the content is a double (rows of the photo itself), so only the move of the content is tested, not what a model
+/// makes, and the scene is noiseless, at the default highlight range, with no crop, turn or lens change. The bound of 6 sRGB
+/// codes is above the double's own miss (the demosaic of a stripe's edge column, 0.1 codes at 0 EV, 5 at +4 EV).
+#[test]
+fn a_fill_on_a_dark_and_red_rim_keeps_its_colour_at_any_exposure() {
+    // The double's content, exact: no darker.
+    let renderer = |tile: usize, threads: usize| {
+        let analyser = RemovalAnalyser::fake(Arc::new(CompositeSource::new(
+            Arc::new(HealSource::new()),
+            Arc::new(FarFill),
+        )));
+        Renderer::new(
+            Arc::new(NeutralOnly),
+            RenderOptions {
+                removal_analyser: Some(analyser),
+                data_root: Some(data_root()),
+                gpu: None,
+                threads,
+                full_tile_px: tile,
+                ..RenderOptions::default()
+            },
+        )
+        .expect("render thread")
+    };
+    let (marked, clean) = (striped(&[A]), striped(&[]));
+    let at = |d: &Developed, nodes: &[Vec<Value>], ev: f64| {
+        let mut s = settings(nodes);
+        s.input_mut().exposure = ExposureSetting::manual_ev(ev);
+        d.source().with_settings(s)
+    };
+    let fill = [vec![spot(1, A, "fill")]];
+    let (r, plain) = (
+        renderer(0, RenderOptions::default().full_tile_px),
+        renderer(0, RenderOptions::default().full_tile_px),
+    );
+    r.navigate(marked.id);
+    let _ = r.removals_viewer(&at(&marked, &fill, 0.0)).expect("views");
+    let end = Instant::now() + Duration::from_secs(120);
+    while r.removal_worker_alive(marked.id) {
+        assert!(Instant::now() < end, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let analyses = r.removal_analyses(marked.id);
+    let mut report = Vec::new();
+    let mut worst = 0.0f64;
+    for ev in [0.0, -4.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0] {
+        let got = worst_codes(
+            &display(&r, &at(&marked, &fill, ev)),
+            &display(&plain, &at(&clean, &[], ev)),
+        );
+        worst = worst.max(got);
+        report.push(format!("{ev:+} EV: {got:.2} codes"));
+    }
+    println!("{}", report.join("\n"));
+    assert_eq!(r.removal_analyses(marked.id), analyses);
+    assert!(worst <= 6.0, "{}", report.join("\n"));
+
+    let src = at(&marked, &fill, -2.0);
+    let whole = display(&r, &src);
+    for (tile, threads) in [(64, 1), (101, 3)] {
+        let other = renderer(tile, threads);
+        other.navigate(marked.id);
+        let _ = other.removals_viewer(&src).expect("views");
+        while other.removal_worker_alive(marked.id) {
+            assert!(Instant::now() < end + Duration::from_secs(120), "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            display(&other, &src).rgb == whole.rgb,
+            "tile {tile}, {threads} threads"
+        );
+    }
+}
+
 /// Touching and overlapping spots and one in a corner, of both methods: the same bits for any tile size, on 1, 3 and 4 threads
 /// and whatever the order of the list (`docs/37` section 3.8).
 #[test]

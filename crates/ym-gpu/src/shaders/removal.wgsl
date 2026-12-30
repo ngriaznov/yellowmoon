@@ -36,7 +36,7 @@
 struct RU {
     op: vec4<u32>,                 // x: the op
     i: array<vec4<i32>, 12>,       // the integers of the op, see the slots below
-    f: array<vec4<f32>, 2>,
+    f: array<vec4<f32>, 5>,
 };
 
 @group(0) @binding(0) var<uniform> RM: RU;
@@ -67,6 +67,9 @@ struct RU {
 //   i[11] the dispatch's workgroups across (for the ops that index linearly)
 //   f[0]  edge_px, c_max, the grain's share of the rim's covariance (NOISE_*), 0.   CARRY: the render pixel's side in analysis pixels, 0, 0, 0
 //   f[1]  the content grid: origin x, origin y, extent x, extent y
+//   f[2]  RIM, NOISE_*, FILL: a content's move to the render's exposure (`ym_color::removal::reexpose`): the stops (0: none), the
+//         achromatic gate's `from` and 1 / (to - from), 0
+//   f[3], f[4]  C7's highlight range at 0 EV and of the render: knee, clip, expansion, cap (stops over grey)
 
 const OP_RESAMPLE: u32 = 0u;
 const OP_RIM: u32 = 1u;
@@ -288,7 +291,51 @@ fn content_cell(i: i32, j: i32) -> vec3<f32> {
     if (u32(RM.i[3].z) == BASE_FILL_DYN) {
         return vec3<f32>(rm_out[k], rm_out[k + 1u], rm_out[k + 2u]);
     }
-    return vec3<f32>(rm_flts[k], rm_flts[k + 1u], rm_flts[k + 2u]);
+    let cell = vec3<f32>(rm_flts[k], rm_flts[k + 1u], rm_flts[k + 2u]);
+    // A content of the analysis was made at 0 EV (`Reexposure::code`); a diffusion's, above, from the node's own input.
+    if (RM.f[2].x == 0.0 || !rm_finite3(cell)) {
+        return cell;
+    }
+    return reexposed(cell);
+}
+
+// `HighlightRange::stops_before`: the stops that the range `r` (knee, clip, expansion, cap) took to `out`.
+fn range_before(r: vec4<f32>, out: f32, weight: f32) -> f32 {
+    if (!(r.z > 0.0 && out > r.x)) {
+        return out;
+    }
+    let d = r.y - r.x;
+    let a = weight * r.z;
+    let q = out - r.x;
+    var u = (q + a) / (d + 2.0 * a);
+    if (q <= d + a) {
+        u = 2.0 * q / (d + sqrt(d * d + 4.0 * a * q));
+    }
+    return r.x + u * d;
+}
+
+// `HighlightRange::stops_gated`.
+fn range_stops(r: vec4<f32>, s: f32, weight: f32) -> f32 {
+    var out = s;
+    if (r.z > 0.0 && s > r.x) {
+        let u = (s - r.x) / (r.y - r.x);
+        out = s + (weight * r.z) * select(2.0 * u - 1.0, u * u, u <= 1.0);
+    }
+    return min(out, r.w);
+}
+
+// `Reexposure::code`: the exposure in linear light, and what the highlight range of C7 does with it.
+fn reexposed(cell: vec3<f32>) -> vec3<f32> {
+    let rgb = logc4_decode3(cell);
+    var gain = RM.f[2].x;
+    let y = dot(LUMA_709, rgb);
+    if (y > 0.0) {
+        let now = log2(y / HIGHLIGHT_GREY);
+        let weight = achromatic_gate(rgb, RM.f[2].y, RM.f[2].z);
+        let before = range_before(RM.f[3], now, weight);
+        gain = range_stops(RM.f[4], before + RM.f[2].x, weight) - now;
+    }
+    return logc4_encode3(rgb * exp2(gain));
 }
 
 fn content_sample(x: f32, y: f32) -> vec3<f32> {

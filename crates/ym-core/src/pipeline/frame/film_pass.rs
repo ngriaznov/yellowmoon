@@ -46,8 +46,10 @@ use super::face_pass::{FacePart, FaceWork, ProtectInput, union};
 use super::removal_pass::{RemovalPart, RemovalWork, RenderGeo};
 use super::{Job, RenderError};
 use crate::film::FilmEngine;
+use crate::pipeline::color::color_plan;
 use crate::pipeline::color::{blur_params_of, grain_reaches, node_plan};
 use crate::pipeline::graph::RemovalSet;
+use ym_color::removal::reexpose::Reexposure;
 
 /// The picture one Film node made over an area, LogC4 / AWG4, interleaved f32; or the pictures a Face Refinement node made over
 /// its regions (`face_pass`), in which a pixel the retouch left as it was is `NaN` and reads as no picture.
@@ -353,6 +355,9 @@ impl FilmRender {
                 let weights_only = !chain.removal_needs_picture(id);
                 // Decided here, not in the analysis, so that a Film node or its grain changes the picture and nothing else.
                 let unbounded = grain_reaches(&job.src.settings, id);
+                // A Fill's content was made at Input exposure 0 EV; the render's own exposure and highlight range move it.
+                let color = color_plan(job.src)?;
+                let reexposure = Reexposure::new(&color.tone, color.fused.exposure_ev());
                 let Some(work) = RemovalWork::build(
                     set,
                     id,
@@ -361,6 +366,7 @@ impl FilmRender {
                     frame,
                     weights_only,
                     unbounded,
+                    reexposure,
                     job.cancel,
                 )?
                 else {

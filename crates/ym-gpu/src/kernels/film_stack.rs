@@ -31,6 +31,7 @@ use crate::cpu::sampler::SamplerGrid;
 use ym_color::display::ColorChain;
 use ym_color::mask::PhotoFrame;
 use ym_color::mask_raster::{Area, RasterRow, RasterSet};
+use ym_color::removal::reexpose::Reexposure;
 use ym_color::schedule::{Schedule, StepKind, union_area};
 
 use super::blur_stack::{BlurWork, encode_blur_picture, type_name, window_in};
@@ -192,6 +193,9 @@ pub struct RemovalNode {
     pub clusters: Vec<ClusterSpec>,
     /// A plan that ends at the node's key (Show mask): the weights alone are made, from no input, and `F` is 0.
     pub weights_only: bool,
+    /// What brings a Fill's content to the render's Input exposure; `None` at 0 EV. It is a uniform of the passes, not part of a
+    /// cluster's kept data, so a change of exposure uploads nothing again.
+    pub reexposure: Option<Reexposure>,
 }
 
 impl RemovalNode {
@@ -897,6 +901,7 @@ impl FilmStack {
                     Some(&assembly.input),
                     spec.read,
                     removal.weights_only,
+                    removal.reexposure,
                 )?;
             }
         }
@@ -1290,6 +1295,7 @@ fn make_removal_cluster(
     input: Option<&GpuImage>,
     input_area: Area,
     weights_only: bool,
+    reexposure: Option<Reexposure>,
 ) -> Result<Arc<super::removal::ClusterPicture>, GpuError> {
     let data = cluster_data(ctx, &spec.prep)?;
     let read = (
@@ -1307,6 +1313,7 @@ fn make_removal_cluster(
         ),
         per_render: spec.prep.per_render,
         weights_only,
+        reexposure,
     };
     let diffuse: Option<&DiffuseFn<'_>> = spec.prep.diffuse.as_deref().map(|d| d as &DiffuseFn<'_>);
     make_cluster(passes, &data, &io, diffuse, Some(&spec.kept))
@@ -1349,7 +1356,15 @@ fn encode_removal_node(
                     tracing::debug!(?spec.read, ?read, "a removal cluster outside what the node read is not made");
                     continue;
                 }
-                make_removal_cluster(ctx, passes, spec, Some(&input.img), read, node.weights_only)?
+                make_removal_cluster(
+                    ctx,
+                    passes,
+                    spec,
+                    Some(&input.img),
+                    read,
+                    node.weights_only,
+                    node.reexposure,
+                )?
             }
         };
         let o = spec.out.intersect(&made);

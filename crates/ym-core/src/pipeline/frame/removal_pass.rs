@@ -15,6 +15,8 @@
 //!   `FilmRender::widen` grows what a render asks for to the clusters it meets, to a fixed point.
 //! * **A thin piece on the diffusion path** (`Base::Diffuse`) has its base made here, from the node's actual input, by
 //!   `ym_removal::heal::thin_fill_over` over the analysis picture of the cluster, and is run as a `Base::Fill` of that content.
+//! * **A Fill's content** is made at Input exposure 0 EV and is moved to the render's exposure here
+//!   ([`ym_color::removal::reexpose`]; the device does the same in its shader).
 //! * **Show mask** (a plan that ends at the node's key) reads only the weights: the cluster is made with no input and `F` is 0.
 
 use std::any::Any;
@@ -25,6 +27,7 @@ use ym_color::mask_raster::Area;
 use ym_color::removal::geo::{
     self, Geometry, PieceRun, reduction_reach_px, render_bounds, widen_parts, widen_piece,
 };
+use ym_color::removal::reexpose::Reexposure;
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
 use ym_gpu::kernels::film_stack::{
@@ -241,6 +244,8 @@ pub(crate) struct RemovalWork {
     /// Grain was added before the node ([`grain_reaches`](crate::pipeline::color::grain_reaches)): the fill's grain is not
     /// bounded by the photo's noise.
     unbounded_grain: bool,
+    /// What brings a Fill's content to the render's Input exposure; `None` at 0 EV.
+    reexposure: Option<Reexposure>,
     /// The job's token: a cluster given up is not kept.
     cancel: CancelToken,
     done: Mutex<Vec<Option<Arc<RemovalPart>>>>,
@@ -257,6 +262,7 @@ impl RemovalWork {
         frame: Area,
         weights_only: bool,
         unbounded_grain: bool,
+        reexposure: Option<Reexposure>,
         cancel: &CancelToken,
     ) -> Result<Option<Self>, RenderError> {
         let mut views: Vec<_> = set.node(node).filter(|v| v.analysis.is_some()).collect();
@@ -424,6 +430,7 @@ impl RemovalWork {
             geo,
             weights_only,
             unbounded_grain,
+            reexposure,
             cancel: cancel.clone(),
             done,
         }))
@@ -494,7 +501,7 @@ impl RemovalWork {
             None => Picture::from_fn(to_window(read), |_, _| [0.0; 3]),
         };
         let input = geo::analysis_picture(c.analysis, &render_v, &self.geo);
-        // The pieces' bases made from this input: a diffusion path's content.
+        // The pieces' bases of this render: a diffusion path's content made from this input, a Fill's brought to the exposure.
         let unknown = |x: i64, y: i64| {
             c.members
                 .iter()
@@ -503,7 +510,13 @@ impl RemovalWork {
         let made: Vec<Option<PieceAnalysis>> = c
             .members
             .iter()
-            .map(|&m| diffuse_piece(&self.pieces[m], &input, &unknown))
+            .map(|&m| {
+                let p = &self.pieces[m];
+                diffuse_piece(p, &input, &unknown).or_else(|| {
+                    let to = self.reexposure.as_ref().filter(|_| !self.weights_only)?;
+                    p.piece().reexposed(to)
+                })
+            })
             .collect();
         let runs: Vec<PieceRun<'_>> = c
             .members
@@ -569,6 +582,7 @@ impl RemovalWork {
                 })
                 .collect(),
             weights_only: self.weights_only,
+            reexposure: self.reexposure,
         }
     }
 
@@ -800,7 +814,7 @@ mod tests {
         );
         let render = Area::whole(160, 107);
         let geo = RenderGeo::new(grid, (w, h), render).expect("geometry");
-        RemovalWork::build(&set, 2, &node, geo, render, false, false, cancel)
+        RemovalWork::build(&set, 2, &node, geo, render, false, false, None, cancel)
     }
 
     /// The node thumbnail of three close heals made the foreground worker spin for minutes in the widening of their holes, and the job

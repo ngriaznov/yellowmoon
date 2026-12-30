@@ -39,6 +39,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use ym_color::removal::geo::Geometry;
 use ym_color::removal::noise;
+use ym_color::removal::reexpose::Reexposure;
 use ym_color::removal::{Base, C_MAX_CODES, Picture, PieceAnalysis, READ_GROW_PX, Window};
 
 use super::shader::KernelId;
@@ -67,7 +68,7 @@ const BASE_FILL_DYN: i32 = 2;
 /// Threads along a linear dispatch's workgroup (`RM_GROUP` in the shader).
 const LINEAR: usize = 256;
 
-/// The uniform block of `removal.wgsl` (`RU`), 240 bytes.
+/// The uniform block of `removal.wgsl` (`RU`), 288 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct RemovalU {
@@ -76,7 +77,7 @@ struct RemovalU {
     /// The integer slots (see the shader's header).
     i: [[i32; 4]; 12],
     /// The float slots.
-    f: [[f32; 4]; 2],
+    f: [[f32; 4]; 5],
 }
 
 impl RemovalU {
@@ -85,6 +86,26 @@ impl RemovalU {
         u.op[0] = op;
         u
     }
+}
+
+/// The slots `f[2]` to `f[4]` of the move of a content to the render's exposure (`Reexposure`): zeros for none.
+fn exposure_slots(to: Option<&Reexposure>) -> [[f32; 4]; 3] {
+    let Some(to) = to else {
+        return [[0.0; 4]; 3];
+    };
+    let range = |r: &ym_color::tone::HighlightRange| {
+        [r.knee_stops, r.clip_stops, r.expansion_stops, r.cap_stops].map(|v| v as f32)
+    };
+    [
+        [
+            to.stops as f32,
+            to.gate.from() as f32,
+            to.gate.inv_span() as f32,
+            0.0,
+        ],
+        range(&to.from),
+        range(&to.to),
+    ]
 }
 
 /// The reach of the snapping of a place that is a whole number on paper (`ym_color::removal::geo`'s own).
@@ -490,6 +511,8 @@ pub struct ClusterIo<'a> {
     pub per_render: f64,
     /// A plan that ends at the node's key: `W` alone, `F` is 0.
     pub weights_only: bool,
+    /// What brings a Fill's content to the render's Input exposure (`ym_color::removal::reexpose`); `None` at 0 EV.
+    pub reexposure: Option<Reexposure>,
 }
 
 /// A cluster's picture over its output area: `F` (three planes) and `W` (a fourth), 0 where the cluster has no weight. Planar f32 like
@@ -773,6 +796,7 @@ pub fn encode_cluster(
         u.i[8] = [0, 0, p.record_at as i32, p.keep_at as i32];
         u.i[9] = [p.seed as i32, 0, i32::from(io.weights_only), 0];
         u.f[0] = [p.edge_px, C_MAX_CODES as f32, p.grain_share, 0.0];
+        u.f[2..].copy_from_slice(&exposure_slots(io.reexposure.as_ref()));
         u.f[1] = [
             c_origin[0] as f32,
             c_origin[1] as f32,
@@ -1124,7 +1148,7 @@ mod tests {
             assert_eq!(*offset as usize, want_offset, "offset of {name}");
         }
         assert_eq!(span as usize, size_of::<RemovalU>());
-        assert_eq!(size_of::<RemovalU>(), 240);
+        assert_eq!(size_of::<RemovalU>(), 288);
     }
 
     #[test]

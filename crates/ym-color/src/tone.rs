@@ -257,7 +257,7 @@ pub fn luma(rgb: Vec3) -> f64 {
 
 /// Stops over [`HIGHLIGHT_GREY`] of a positive luma, as `log2(y) - log2(0.18)` so that no luma, however
 /// large, overflows on the way.
-fn stops_over_grey(y: f64) -> f64 {
+pub(crate) fn stops_over_grey(y: f64) -> f64 {
     y.log2() - HIGHLIGHT_GREY.log2()
 }
 
@@ -331,6 +331,28 @@ impl HighlightRange {
         } else {
             out
         }
+    }
+
+    /// The `s` that [`HighlightRange::stops_gated`] takes to `out` with the same `weight`: `out` itself up to the knee. A value at
+    /// or above the cap has no single answer and is taken as if the cap were not there.
+    #[must_use]
+    pub fn stops_before(&self, out: f64, weight: f64) -> f64 {
+        if !(self.expansion_stops > 0.0 && out > self.knee_stops) {
+            return out;
+        }
+        // `out - s_k = u D + A phi(u)`: a quadratic in `u` up to 1, a line above.
+        let (d, a) = (
+            self.clip_stops - self.knee_stops,
+            weight * self.expansion_stops,
+        );
+        let q = out - self.knee_stops;
+        let u = if q <= d + a {
+            // The root of `a u^2 + d u - q`, in the form that does not cancel as `a` goes to 0.
+            2.0 * q / (d + (d * d + 4.0 * a * q).sqrt())
+        } else {
+            (q + a) / (d + 2.0 * a)
+        };
+        self.knee_stops + u * d
     }
 
     /// The gain `2^(s' - s)` for a pixel of luma `luma` and gate 1 (a grey pixel): exactly 1.0 where
