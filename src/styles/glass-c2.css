@@ -92,6 +92,23 @@ html.dark {
   background-color: color-mix(in oklch, var(--glass-tinted, var(--glass-tint)) max(var(--glass-floating-opacity), var(--glass-liquid-opacity)), transparent);
 }
 
+/* The rim of these is not drawn (`e2e/glass-scroll.spec.ts`). Each is a scroll container, so it clips its own children to the inside of
+   its border, and `.glass-liquid::before` sits on the border: nobody ever saw it. It still counted as content 1 px past the right and the
+   bottom, so an engine that always shows scroll bars (WebKitGTK; a Mac used with a mouse) drew two on every dialog and menu that fit, and
+   in one that did scroll the rim's lower edge came up as a line across the middle. The edge they do have is their border. */
+:is(
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"],
+  [data-slot="context-menu-sub-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="dialog-content"],
+  [data-slot="search-field-suggestions"]
+)::before {
+  content: none;
+}
+
 /* ---- 2. Layout --------------------------------------------------------------------------------------------------------------------- */
 /* Glass needs something to frost: the aurora is behind the page, so the page paints nothing on the Photos screen. The aurora is page
    content, and with the native viewport the photo is a layer BEHIND the page: it is masked out of the photo cell's rectangle

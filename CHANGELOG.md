@@ -17,6 +17,7 @@ The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Re
 
 ### Fixed
 
+- **Dialogs and menus no longer show two thin scroll bars when everything fits.** With scroll bars that are always shown (as with a mouse), every one of them had a light line at the right and at the foot.
 - **Object Removal: the list says "Finding…" while it looks for the object you clicked.** It kept asking for the click, sometimes for minutes on a slow computer.
 - **Object Removal: a removal says "Finding…" until it is made.** The first removal on a photo could be listed as done for minutes while the photo still showed the thing.
 - **`ym render --help` no longer shows an example with an option that does not exist.**
