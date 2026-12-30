@@ -20,6 +20,7 @@ paths.require_sources()
 from training.illum import baselines as bl  # noqa: E402
 from training.illum import dataset as dsm  # noqa: E402
 from training.illum import eval_cubepp as cpp  # noqa: E402
+from training.illum import eval_cubepp_camera as cam  # noqa: E402
 from training.illum import evaluate as ev  # noqa: E402
 from training.illum import export_vectors as xv  # noqa: E402
 from training.illum import features as ft  # noqa: E402
@@ -221,7 +222,7 @@ class Model(unittest.TestCase):
 
     def test_the_shipped_vectors_of_all_profiles_belong_to_the_shipped_models(self):
         doc = json.loads((xv.OUT / "all_profiles_vectors.json").read_text())
-        self.assertEqual(sorted(doc["profiles"]), sorted(sp.profile_ids()))
+        self.assertEqual(sorted(doc["profiles"]), sorted(sp.shipped_ids()))
         for pid, entry in doc["profiles"].items():
             m = md.IllumModel.from_json(json.loads((paths.REPO_ROOT / "data" / "models" / "illum" / f"{pid}.json").read_text()))
             self.assertEqual(entry["model_sha256"], m.payload_sha256(), f"{pid}: rerun export_vectors")
@@ -276,6 +277,58 @@ class Evaluation(unittest.TestCase):
         self.assertLess(real[-1, 1], real[0, 1])
         a = ev.along_across(real, real[40], real[40] + 0.05)[1]
         self.assertGreater(float(a[0]), 0.03)
+
+    def test_cubepp_camera_join_and_report(self):
+        """The camera's white from the CSV is checked against the EXIF levels; only automatic images count."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            exif = root / "auxiliary" / "extra" / "exif"
+            exif.mkdir(parents=True)
+            rows = ["image,Composite:BlueBalance,Composite:RedBalance,Composite:LightValue"]
+            for name, mode, red, blue in (("a", "Auto", 2.0, 1.6), ("b", "Daylight", 2.0, 1.6), ("c", "Auto", 1.5, 2.4)):
+                rows.append(f"{name},{blue},{red},11.0")
+                tags = {"MakerNotes:WhiteBalance": mode, "EXIF:WhiteBalance": "Auto", "EXIF:FNumber": 8,
+                        "EXIF:ExposureTime": "1/250", "EXIF:ISO": 800,
+                        "MakerNotes:WB_RGGBLevelsAsShot": f"{1024 * red} 1024 1024 {1024 * blue}"}
+                (exif / f"{name}.json").write_text(json.dumps([tags]))
+            (exif.parent / "cam_estimation.csv").write_text("\n".join(rows) + "\n")
+            cams, count = cam.join(root, ["a", "b", "c", "missing"])
+            self.assertEqual(sorted(cams), ["a", "c"])
+            self.assertEqual((count["not_auto"], count["no_camera_row"], count["levels_mismatch"]), (1, 1, 0))
+            np.testing.assert_allclose(cams["a"]["white"], [0.5, 1.0, 0.625])
+            self.assertEqual(cams["a"]["bv"], 11.0)
+            self.assertLess(count["light_value_minus_exif_bv"]["median_abs"], 0.1)  # log2(64 * 250 / 8) = 10.97
+            # the whole run, PNG reading replaced: a shipped model and a candidate over one split
+            split = root / "split"
+            (split / "PNG").mkdir(parents=True)
+            raw = (2048 + 8000 * np.random.default_rng(2).random((48, 64, 3))) / 65535.0
+            for name in ("a", "b", "c"):
+                (split / "PNG" / f"{name}.png").write_bytes(b"")
+            (split / "gt.csv").write_text("image,r,g,b\n" + "".join(f"{n},0.25,0.5,0.25\n" for n in "abc"))
+            models = [paths.REPO_ROOT / "data" / "models" / "illum", paths.REPO_ROOT / "training" / "illum" / "candidates"]
+            with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stdout"):
+                code = cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
+                                 "--models", str(models[1]), "--procs", "1", "--out", str(root / "r.json")])
+            self.assertEqual(code, 0)
+            res = json.loads((root / "r.json").read_text())["test"]
+            self.assertEqual(len(res["profiles"]), 14)
+            self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 2)
+            # a CSV that means something else than the levels stops the run
+            (exif.parent / "cam_estimation.csv").write_text(rows[0] + "\na,0.625,0.5,11.0\n")
+            with self.assertRaises(SystemExit):
+                cam.join(root, ["a"])
+        locus = ev.light_locus(PID)
+        truth = locus[[30, 40, 60]] + np.array([[0.0, 0.0], [0.05, 0.05], [0.1, 0.1]])
+        rows = [{"truth": t, "camera": t + 0.1, "model": t, "model_bv": t, "hist": t + 0.1} for t in truth]
+        res = cam.summarize_profile(PID, rows, {"place": np.array(["indoor", "indoor", "outdoor"])})
+        self.assertEqual(res["all"]["all"]["vs_camera"]["model"], {"better": 3, "worse": 0})
+        self.assertEqual(res["all"]["all"]["vs_camera"]["hist"], {"better": 0, "worse": 0})
+        self.assertGreater(res["all"]["all"]["camera"]["across"]["median"], 0.05)
+        self.assertEqual(set(res["measured light"]), {"on the locus", "green", "very green"})
+        text = cam.markdown({"test": {"count": {}, "profiles": {PID: res}}})
+        self.assertIn("place=indoor", text)
 
     def test_cubepp_helpers(self):
         with tempfile.TemporaryDirectory() as d:

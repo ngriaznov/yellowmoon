@@ -28,7 +28,7 @@ defaults:
 jobs:
   cubepp:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       D: testdata/cubepp/SimpleCube++
       OUT: testdata/out/cubepp
@@ -68,7 +68,7 @@ jobs:
           mkdir -p "$OUT"
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
           status=0
-          for m in data/models/illum/*.json; do
+          for m in data/models/illum/*.json training/illum/candidates/*.json; do
             id="$(basename "$m" .json)"
             rc=0
             python3 -m training.illum.eval_cubepp --model "$m" --root "$D/test" $ARGS "${props[@]}" \
@@ -81,8 +81,9 @@ jobs:
         run: |
           props=(); [ -f "$D/auxiliary/train_properties.csv" ] && props=(--properties "$D/auxiliary/train_properties.csv")
           for id in sony-ilce-7rm4 fujifilm-x-t3 fujifilm-gfx-100; do
-            [ -f "data/models/illum/$id.json" ] || continue
-            python3 -m training.illum.eval_cubepp --model "data/models/illum/$id.json" --root "$D/train" $ARGS \
+            m="data/models/illum/$id.json"
+            [ -f "$m" ] || m="training/illum/candidates/$id.json"
+            python3 -m training.illum.eval_cubepp --model "$m" --root "$D/train" $ARGS \
               "${props[@]}" --out "$OUT/train-$id.json" || true
           done
       # The train split's median offset subtracted from the estimate, scored on the test split: how much of the error is
@@ -94,6 +95,32 @@ jobs:
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
           python3 -m training.illum.eval_cubepp --model data/models/illum/sony-ilce-7rm4.json --root "$D/test" $ARGS \
             "${props[@]}" --uv-offset="$off" --out "$OUT/calibrated-sony-ilce-7rm4.json" || true
+      # The cameras' own white balance (markup.zip of the full record). FIRST RUN ONLY without a pin: the step prints the
+      # SHA-256, which goes into PINS of tools/fetch/cubepp.sh in the next commit, and --accept-new is then removed.
+      - name: The camera estimates (markup.zip)
+        run: |
+          tools/fetch/cubepp.sh --accept-new --only=markup.zip
+          echo "pin this line:"; cat testdata/cubepp/SHA256SUMS
+          m=testdata/cubepp/markup
+          unzip -l testdata/cubepp/markup.zip | awk '{print $4}' | sed -E 's#/[^/]*$#/#' | sort | uniq -c | sed -n '1,40p'
+          csv="$(find "$m" -name cam_estimation.csv -print -quit)"
+          echo "$csv"; sed -n '1,4p' "$csv"
+          python3 -I - "$m" <<'PY'
+          import json, pathlib, sys
+          p = sorted(q for q in pathlib.Path(sys.argv[1]).rglob("*.json") if q.parent.name == "exif")[0]
+          d = json.loads(p.read_text(errors="replace"))
+          d = d[0] if isinstance(d, list) else d
+          print(p.name, {k: v for k, v in d.items() if any(w in k for w in
+                ("WhiteBalance", "WB_RGGB", "Balance", "ColorTemp", "LightValue", "FNumber", "ExposureTime", "ISO"))})
+          PY
+      - name: The estimator against the camera's white
+        run: |
+          python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \
+            --split test="$D/test" --split train="$D/train" \
+            --properties test="$D/auxiliary/test_properties.csv" --properties train="$D/auxiliary/train_properties.csv" \
+            --models data/models/illum --models training/illum/candidates \
+            --out "$OUT/camera/results.json" > "$OUT/camera.md"
+          cat "$OUT/camera.md" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report
         if: always()
         run: |

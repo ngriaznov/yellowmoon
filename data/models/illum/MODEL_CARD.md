@@ -2,8 +2,6 @@
 
 Version 1.0.0, 2026-10-12. Trained with `training/illum/` at git base `55bc009af21e` (working tree; training sources SHA-256 `204df1367341aabd`). Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.
 
-`fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100`: trained later with the same recipe, at git base `db5d929a0af6` (training sources SHA-256 `a97a0e0b97dd8c91`; the sources differ in the list of profiles and in the nominal noise values of the new ones).
-
 ## Purpose
 
 Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_scene` (camera RGB of the light, green = 1, in the camera's raw scale), probabilities over six classes (daylight, shade/overcast, tungsten/halogen, fluorescent, LED, mixed) and a confidence (the probability that the angular error is under 2 degrees). The result drives the residual white balance (C1), the class-blended sensor map (C2) and the ALEXA white (C3) of `docs/02`. One model per camera profile.
@@ -23,9 +21,6 @@ Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_
 | `sony-ilce-9` | `sony-ilce-9.json` | 13199 | `de2ecf8dbd2ee36b31cda805f4beb78bdd5037a02ca89c0b59dc2b1339ad2aae` |
 | `sony-ilce-6400` | `sony-ilce-6400.json` | 13199 | `e2cf279e21f4cee5fda79db3f4e3968e84fa64103a3901e7d95a29efe2a6fc5a` |
 | `sony-dsc-rx100m4` | `sony-dsc-rx100m4.json` | 13199 | `041eb0e68a6534aaefe3b58e0bd7d492e3bffbda8cc04d8f6ef75c0cb1a3f5a9` |
-| `fujifilm-x-t3` | `fujifilm-x-t3.json` | 13199 | `deaa7b9957e8d7a64ee8af82d1a3a55dc38e281ffb3cfa4d410bcd728a5bdc9c` |
-| `fujifilm-x-t4` | `fujifilm-x-t4.json` | 13199 | `168a0451f4ac135278ff7e127e828e0580992dd34a60f9d1911cc6ebe3c3bde3` |
-| `fujifilm-gfx-100` | `fujifilm-gfx-100.json` | 13199 | `8b8fd47a723a2069ad64e2ecafba5e4ebb62a7dff1469efe8cef60f014a4c32b` |
 
 Format: JSON with the tensors as base64 of little-endian `f32`; `sha256` covers the tensors in `tensor_order`; the Rust loader checks it. Total under 50 k parameters per model (`docs/07`).
 
@@ -72,9 +67,6 @@ Angular error in degrees between `w_scene` and the true camera white of the ligh
 | `sony-ilce-9` | 1.30 / 5.20 / 22.2 | 1.96 / 6.57 / 41.7 | 1.33 / 5.72 / 26.4 | pass (hist. only: pass) |
 | `sony-ilce-6400` | 1.22 / 4.95 / 20.2 | 1.87 / 6.20 / 42.0 | 1.24 / 5.38 / 24.4 | pass (hist. only: pass) |
 | `sony-dsc-rx100m4` | 1.23 / 4.71 / 19.6 | 1.82 / 5.91 / 43.5 | 1.23 / 5.24 / 21.5 | pass (hist. only: pass) |
-| `fujifilm-x-t3` | 1.38 / 5.34 / 25.3 | 2.22 / 7.49 / 45.8 | 1.34 / 6.17 / 29.9 | pass (hist. only: **FAIL**) |
-| `fujifilm-x-t4` | 1.36 / 5.29 / 24.6 | 2.19 / 7.40 / 45.5 | 1.33 / 6.07 / 29.3 | pass (hist. only: **FAIL**) |
-| `fujifilm-gfx-100` | 1.39 / 5.52 / 25.6 | 2.25 / 7.56 / 45.3 | 1.36 / 6.22 / 30.2 | pass (hist. only: **FAIL**) |
 
 ### A7R IV in detail
 
@@ -162,29 +154,6 @@ Angular error in degrees between `w_scene` and the true camera white of the ligh
 | `sony-ilce-9` | 1.60 / 5.86 / 18.7 | 2.89 / 6.86 / 27.3 |
 | `sony-ilce-6400` | 1.64 / 4.81 / 18.0 | 2.83 / 6.69 / 27.2 |
 | `sony-dsc-rx100m4` | 1.35 / 5.06 / 17.5 | 2.34 / 6.00 / 25.7 |
-
-### Fujifilm
-
-Three profiles with published curves (X-T3, X-T4, GFX 100); the recipe, the scenes and the split are those of the Sony models. Nominal noise values by sensor class, not measurements: full well 40 000 electrons for the X-T3 and X-T4 (the 26 MP APS-C sensor, as the ILCE-6400 entry), 52 000 for the GFX 100 (3.76 um pixels, the pitch of the A7R IV entry), read noise 3 electrons. The as-shot error model is the Sony one; nothing was measured on Fujifilm cameras.
-
-**Against the as-shot white and grey world** (test set, median / p90 / worst):
-
-| Profile | as-shot alone | grey world + as-shot prior | FFCC + as-shot prior (shipped) |
-|---|---|---|---|
-| `fujifilm-x-t3` | 1.63 / 6.84 / 29.5 | 1.67 / 7.06 / 28.6 | 1.38 / 5.34 / 25.3 |
-| `fujifilm-x-t4` | 1.62 / 6.77 / 29.0 | 1.63 / 6.72 / 27.0 | 1.36 / 5.29 / 24.6 |
-| `fujifilm-gfx-100` | 1.64 / 6.90 / 29.2 | 1.66 / 6.85 / 27.2 | 1.39 / 5.52 / 25.6 |
-
-**Stand-in sensitivity between the three** (model on scenes rendered through another body's curves; median / p90 / worst). The X-T3 and the GFX 100 are the stand-ins of the X and GFX bodies without curves.
-
-| Model | Body | with prior | histogram only |
-|---|---|---|---|
-| `fujifilm-x-t3` | `fujifilm-x-t4` | 1.40 / 5.84 / 23.4 | 2.36 / 6.94 / 32.6 |
-| `fujifilm-x-t3` | `fujifilm-gfx-100` | 1.33 / 5.66 / 23.3 | 2.25 / 7.18 / 33.3 |
-| `fujifilm-x-t4` | `fujifilm-x-t3` | 1.41 / 5.53 / 22.1 | 2.45 / 6.60 / 32.9 |
-| `fujifilm-x-t4` | `fujifilm-gfx-100` | 1.41 / 5.18 / 21.1 | 2.50 / 7.10 / 33.0 |
-| `fujifilm-gfx-100` | `fujifilm-x-t3` | 1.43 / 5.71 / 23.7 | 2.64 / 7.02 / 33.7 |
-| `fujifilm-gfx-100` | `fujifilm-x-t4` | 1.51 / 5.86 / 23.8 | 2.79 / 7.25 / 32.7 |
 
 ## The sensor-map gate with estimated lights
 
@@ -276,9 +245,6 @@ All profiles (with the as-shot prior), worst median / worst p95 over the nine li
 | `sony-ilce-9` | 2.753 / 19.901 (9 over) | 1.094 / 2.467 (8 lights over) | 1.159 / 2.208 |
 | `sony-ilce-6400` | 3.267 / 19.693 (9 over) | 0.755 / 2.108 (9 lights over) | 0.677 / 1.685 |
 | `sony-dsc-rx100m4` | 3.669 / 18.751 (9 over) | 0.726 / 1.817 (9 lights over) | 1.012 / 2.526 |
-| `fujifilm-x-t3` | 3.141 / 19.912 (9 over) | 1.559 / 4.015 (9 lights over) | 1.662 / 4.361 |
-| `fujifilm-x-t4` | 3.251 / 19.645 (9 over) | 1.676 / 4.154 (9 lights over) | 1.796 / 4.468 |
-| `fujifilm-gfx-100` | 3.119 / 19.702 (9 over) | 1.872 / 4.592 (9 lights over) | 1.920 / 4.930 |
 
 **Reading (A7R IV).** Estimated end to end, the gate fails for every light: the white-balance error of the estimate (a median of about 1 to 1.5 degrees per light, 4 to 8 degrees at p90) shows as a colour cast and costs 1.18 to 1.87 dE00 in the median per degree of median angular error, an order of magnitude more than the sensor map's own error; a median of 0.5 dE00 would need the white to be right to about 0.3 degrees, far below what illuminant estimators reach on photographs (typically 1.5 to 3 degrees). The estimator's classes and mired alone (map only, white known) cost -0.02 to 0.15 dE00 in the median and 0.19 to 0.69 in the p95: the median stays under 0.5 for every light that passed with the light known except LED-V2, and the p95 limit of 1.2, which the known-light fit meets with margins of 0.03 to 0.61, is exceeded on 9 of the nine (LED-V2 is the accepted M1-05 failure either way).
 

@@ -417,6 +417,12 @@ def profile_ids() -> list[str]:
     return [p.id for p in ALL_PROFILES]
 
 
+def shipped_ids() -> list[str]:
+    """The profiles whose model the app ships (``data/models/illum``). The Fujifilm models are candidates, kept in
+    ``training/illum/candidates`` where the app does not load them (RF-09)."""
+    return [p.id for p in PROFILES]
+
+
 def same_maker_ids(profile_id: str) -> list[str]:
     """The other profiles of the same maker: the bodies this one can stand in for."""
     maker = profile_id.split("-")[0]

@@ -75,7 +75,10 @@ def main(argv=None) -> int:
     ap.add_argument("--models-dir", type=Path, default=MODELS, help="where to write the models and reports (default data/models/illum)")
     args = ap.parse_args(argv)
     cfg = replace(tr.Config(), **{**RECIPE, "steps": args.steps})
-    for pid in args.profiles or sp.profile_ids():
+    pids = args.profiles or sp.shipped_ids()
+    if args.models_dir == MODELS and set(pids) - set(sp.shipped_ids()):
+        ap.error("a model that is not shipped needs --models-dir training/illum/candidates: the app loads data/models/illum")
+    for pid in pids:
         print(f"== {pid}", flush=True)
         run_profile(pid, cfg, args.n_train, args.n_val, args.keep_cache, log=lambda *a: print(*a, flush=True),
                     models_dir=args.models_dir)

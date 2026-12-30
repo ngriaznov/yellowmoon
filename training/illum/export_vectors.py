@@ -149,7 +149,7 @@ def profile_vectors(models_dir: Path, ds: dsm.Dataset) -> dict:
                      "rgb_f32_b64": _b64(c["img"], "<f4"), "clip_mask_u8_b64": _b64(c["mask"], "u1"),
                      "as_shot_uv": c["as_shot_uv"], "bv": c["bv"]} for c in scenes]
     profiles = {}
-    for pid in sp.profile_ids():
+    for pid in sp.shipped_ids():
         model = md.IllumModel.from_json(json.loads((models_dir / f"{pid}.json").read_text()))
         gain = channel_gain(pid)
         cases = []

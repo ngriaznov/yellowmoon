@@ -20,6 +20,7 @@ Run from the repository root; needs `pip install -r training/illum/requirements.
 | `gate_estimated.py` | the M1-05 sensor-map gate with the light taken from the estimator |
 | `eval_cubepp.py` | Cube++ evaluation on SimpleCube++ (the Canon photos mapped to each profile through the rawtoaces Canon EOS 600D curves); runs on GitHub Actions (`.github/workflows/cubepp.yml`), since zenodo.org is unreachable from the agents' cloud containers; `tools/fetch/cubepp.sh --only=SimpleCube++.zip` |
 | `export_vectors.py` | test vectors for the Rust port (`crates/ym-color/tests/data/illum/`): a random-weight model with every stage, the A7R IV model, and the final outputs of all 11 shipped models |
+| `eval_cubepp_camera.py` | the estimator against the camera's own white balance on the full Cube++ record's `markup.zip` (same workflow); reported beside the gate, not part of it |
 | `run_all.py` | train, ship and report all 11 profiles (about 15 minutes each on 4 shared cores); `model_card.py` then writes `MODEL_CARD.md` and `SHA256SUMS` from the reports |
 | `smoke_real.py` | gross-failure check on real ARW files (local only, no ground truth); passes `Bv` from the EXIF when `exiftool` is installed |
 | `robust_prior_study.py` | review study: what a two-component (robust) as-shot prior would change on the shipped filters; not part of the shipped estimator (`docs/02`) |
@@ -35,3 +36,9 @@ Run from the repository root; needs `pip install -r training/illum/requirements.
   parameters are nominal values for the sensor class.
 * Splits by light **and** reflectance: `train`, `val` (calibration) and `test` (the gates) never share a light or a
   reflectance patch (`spectra.py`; `test_illum.py` checks it).
+
+## Candidates
+
+`candidates/` holds the models of the three Fujifilm profiles (RF-09). The app does not load them: it loads
+`data/models/illum/` only, and Fujifilm files keep the as-shot white. Train one with
+`python3 -m training.illum.run_all --profiles fujifilm-x-t3 --models-dir training/illum/candidates`.

@@ -17,6 +17,9 @@
 #                                                 # copy the line into PINS below
 #   tools/fetch/cubepp.sh --only=SimpleCube++.zip # later runs refuse a file whose SHA-256 differs from PINS
 #
+# `--only=markup.zip` is the full record's labels, among them the cameras' own white balance and EXIF
+# (`training/illum/eval_cubepp_camera.py`); it is unpacked into testdata/cubepp/markup/.
+#
 # While PINS is empty a plain run stops with exit code 3 and says so (nothing is downloaded unpinned by accident).
 #
 # Usage: tools/fetch/cubepp.sh [--list] [--accept-new] [--only=NAME]      (YM_TESTDATA=/path moves testdata/)
@@ -39,7 +42,7 @@ for arg in "$@"; do
     --list) mode="list" ;;
     --accept-new) mode="accept" ;;
     --only=*) only="${arg#--only=}" ;;
-    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "cubepp.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -110,7 +113,10 @@ for z in "$dest"/*.zip; do
   marker="$z.unpacked"
   if [ ! -f "$marker" ]; then
     need unzip
-    unzip -q -o "$z" -d "$dest"
+    into="$dest"
+    # markup.zip's layout is its own; keep it apart from SimpleCube++.
+    if [ "$(basename "$z")" = "markup.zip" ]; then into="$dest/markup"; fi
+    unzip -q -o "$z" -d "$into"
     touch "$marker"
   fi
 done
