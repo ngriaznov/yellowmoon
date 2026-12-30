@@ -492,10 +492,12 @@ def relight_placed_entries(entries: list[dict]) -> list[dict]:
 # on the chart (the real Heal search, no weights needed); ``node-removal-fill`` is a hole too big to heal, with the content of the
 # Fill a constant by the analytic double (``YELLOWMOON_TEST_REMOVAL``: the Big-LaMa weights are not in the test data), so the
 # kernel's tone membrane, grain and blend are what the entry pins. New entries, so no existing hash moves.
+# The ``heal`` marks state their method: since OR-F16 Auto may choose Fill for a small mark with busy surroundings, and this
+# entry pins the Heal search.
 REMOVAL_ENTRIES = (
     ("heal", "Heal", None, [
-        {"id": 1, "select": {"kind": "spot", "center": [0.3, 0.4], "radius": 0.004}},
-        {"id": 2, "select": {"kind": "brush", "strokes": [{"size": 0.003, "points": [[0.55, 0.3], [0.72, 0.33]]}]}},
+        {"id": 1, "method": "heal", "select": {"kind": "spot", "center": [0.3, 0.4], "radius": 0.004}},
+        {"id": 2, "method": "heal", "select": {"kind": "brush", "strokes": [{"size": 0.003, "points": [[0.55, 0.3], [0.72, 0.33]]}]}},
     ]),
     ("fill", "Fill", "const:0,0;fill:0.45,0.45,0.45", [
         {"id": 1, "select": {"kind": "spot", "center": [0.6, 0.55], "radius": 0.03}},
