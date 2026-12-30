@@ -9,7 +9,7 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different.
+The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different.
 
 ### Added
 
