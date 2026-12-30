@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use ym_color::display::OutputTarget;
+use ym_color::mask_raster::Area;
+use ym_color::removal::ContentGrid;
 use ym_core::app::gpu::GpuStages;
 use ym_core::export::{ExportContext, ExportControl, ExportParams, ExportPhoto, export_photo};
 use ym_core::pipeline::{
@@ -24,6 +26,10 @@ use ym_core::settings::DevelopSettings;
 use ym_export::{BitDepth, ColorSpace, ExportOptions, FormatKind, IfExists};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
+use ym_removal::analysis::{
+    CompositeSource, FieldError, FieldSource, HealSource, PieceField, PieceRequest,
+};
+use ym_removal::holes::Resolved;
 
 const MODEL: &str = "ILCE-7RM4";
 const W: u32 = 800;
@@ -350,6 +356,128 @@ fn tiles_of_any_size_meet_without_a_seam_on_the_device() {
             "tile {tile}: {with} against the plain photo's {base}"
         );
     }
+}
+
+/// A Fill whose content is the node's input in 8 px stripes, every other one 0.15 LogC4 codes darker: a content with more than one
+/// tone in it, so that a move to another exposure shows (the membrane cancels the move of a flat content).
+struct StripedFill;
+
+impl FieldSource for StripedFill {
+    fn id(&self) -> String {
+        "striped".to_owned()
+    }
+
+    fn builds(&self, resolved: Resolved) -> bool {
+        resolved == Resolved::Fill
+    }
+
+    fn make(&self, req: &PieceRequest<'_>) -> Result<PieceField, FieldError> {
+        let m = req.mask.window;
+        let (x0, y0) = ((m.x - 16).max(0), (m.y - 16).max(0));
+        let (x1, y1) = (
+            (m.x1() + 16).min(req.frame.w as i64),
+            (m.y1() + 16).min(req.frame.h as i64),
+        );
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let picture = req.picture.window(Area { x: x0, y: y0, w, h })?;
+        let data = picture
+            .data()
+            .iter()
+            .enumerate()
+            .flat_map(|(i, v)| {
+                let dark = if (i % w) / 8 % 2 == 0 { 0.15 } else { 0.0 };
+                v.map(|c| (c - dark) as f32)
+            })
+            .collect();
+        let content = ContentGrid::new(
+            [x0 as f64 - 0.5, y0 as f64 - 0.5],
+            [w as f64, h as f64],
+            w,
+            h,
+            data,
+        )?;
+        Ok(PieceField::Fill {
+            content,
+            offsets: None,
+        })
+    }
+}
+
+/// OR-F19: a Fill's content is made at 0 EV and moved to the render's exposure, on the CPU before the maths and on the device in
+/// the shader. At changed exposures (with the default highlight range, whose knee the patches reach) the device is the CPU's
+/// picture, and a change of exposure reads no analysis again. It tests parity, not that the move is right (`removal_close`,
+/// `ym_color::removal::reexpose`).
+#[test]
+fn a_fill_at_a_changed_exposure_matches_the_cpu_on_the_device() {
+    let Some(gpu) = gpu() else { return };
+    let d = marked();
+    let plain = d.source();
+    let fill = |mut spot: Value| {
+        spot["method"] = json!("fill");
+        spot
+    };
+    let node = removal_node(
+        2,
+        vec![
+            fill(spot_px(2, 560, 330, 0.03)),
+            fill(spot_px(3, 200, 150, 0.02)),
+        ],
+    );
+    let at = |ev: f64, nodes: Vec<Value>, ids: &[u32]| {
+        let input = json!({ "exposure": { "kind": "manual", "ev": ev } });
+        plain.with_settings(graph(input, nodes, ids))
+    };
+    let analyser = || {
+        Some(RemovalAnalyser::fake(Arc::new(CompositeSource::new(
+            Arc::new(HealSource::new()),
+            Arc::new(StripedFill),
+        ))))
+    };
+    let cpu = renderer_with(None, 1024, 2, analyser());
+    let dev = renderer_with(Some(Arc::clone(&gpu)), 1024, 2, analyser());
+    let first = at(0.0, vec![node.clone()], &[1, 2]);
+    for r in [&cpu, &dev] {
+        r.navigate(d.id);
+        settle(r, &first);
+    }
+    let made = (cpu.removal_analyses(d.id), dev.removal_analyses(d.id));
+    let mut st = ViewportState::new(ViewportRect::cell(f64::from(W), f64::from(H), 1.0));
+    st.mode = ViewportMode::Percent { value: 100.0 };
+    let ask = |r: &Renderer, src: &PhotoSource| {
+        let options = FrameOptions {
+            no_cache: true,
+            ..FrameOptions::default()
+        };
+        r.viewport_frame(src, &st, &options, &CancelToken::new())
+            .expect("frame")
+    };
+    let off = |a: &[u8], b: &[u8]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0)
+    };
+    for ev in [-4.0, -2.0, 1.0, 3.0] {
+        let src = at(ev, vec![node.clone()], &[1, 2]);
+        let (a, b) = (ask(&cpu, &src), ask(&dev, &src));
+        assert!(
+            !b.report.device_refused && b.report.cpu_reason.is_none(),
+            "the frame stays on the device: {:?}",
+            b.report.cpu_reason
+        );
+        assert_eq!(b.report.device, ComputeDevice::Gpu);
+        let moved = off(&a.rgba, &ask(&cpu, &at(ev, Vec::new(), &[1])).rgba);
+        let with = off(&a.rgba, &b.rgba);
+        eprintln!("{ev:+} EV: device against CPU {with} codes, the node moved {moved}");
+        // At -4 EV the whole patch is within a few codes of black.
+        assert!(ev < -3.0 || moved > 8, "{ev:+} EV: the node does nothing");
+        assert!(with <= 1, "{ev:+} EV: the frame differs by {with} codes");
+    }
+    assert_eq!(
+        (cpu.removal_analyses(d.id), dev.removal_analyses(d.id)),
+        made
+    );
 }
 
 /// A crop that turns and straightens the node's input (the node's picture is resampled; a source may lie outside the crop): the device is
