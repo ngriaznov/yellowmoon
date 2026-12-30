@@ -25,6 +25,7 @@
 //! The dihedral part is exact: with no straighten angle and an output grid that lines up with the
 //! buffer, [`Grid::source`] returns pixel centres and sampling copies pixels.
 
+use ym_gpu::cpu::Rect;
 use ym_gpu::cpu::sampler::{SamplerGrid, SamplerWarp};
 
 use crate::auto::display_to_sensor;
@@ -72,6 +73,57 @@ pub fn sensor_to_oriented(exif_orientation: u16, [x, y]: [f64; 2]) -> [f64; 2] {
         8 => [y, 1.0 - x],
         _ => [x, y],
     }
+}
+
+/// The pixel of the sensor's image that the photo, as the camera oriented it, shows at `[x, y]`: an exchange of whole pixels,
+/// [`oriented_to_sensor`] on the pixel grid. `sensor` is the size of the sensor's image, and `[x, y]` lies in the oriented one
+/// (the same size, sides swapped for 5 to 8).
+#[must_use]
+pub fn oriented_pixel_to_sensor(
+    exif_orientation: u16,
+    [x, y]: [usize; 2],
+    sensor: [usize; 2],
+) -> [usize; 2] {
+    // The last column and row. Each arm reads the side that bounds the coordinate it mirrors.
+    let right = |v: usize| sensor[0] - 1 - v;
+    let bottom = |v: usize| sensor[1] - 1 - v;
+    match exif_orientation {
+        2 => [right(x), y],
+        3 => [right(x), bottom(y)],
+        4 => [x, bottom(y)],
+        5 => [y, x],
+        6 => [y, bottom(x)],
+        7 => [right(y), bottom(x)],
+        8 => [right(y), x],
+        _ => [x, y],
+    }
+}
+
+/// The rectangle of the sensor's image that holds the pixels of `rect` of the photo as the camera oriented it. `sensor` is the
+/// size of the sensor's image. `None` for an empty rectangle or one that leaves the photo.
+#[must_use]
+pub fn oriented_rect_to_sensor(
+    exif_orientation: u16,
+    rect: Rect,
+    sensor: [usize; 2],
+) -> Option<Rect> {
+    let [w, h] = if (5..=8).contains(&exif_orientation) {
+        [sensor[1], sensor[0]]
+    } else {
+        sensor
+    };
+    if rect.is_empty() || rect.x1() > w || rect.y1() > h {
+        return None;
+    }
+    let [ax, ay] = oriented_pixel_to_sensor(exif_orientation, [rect.x, rect.y], sensor);
+    let [bx, by] =
+        oriented_pixel_to_sensor(exif_orientation, [rect.x1() - 1, rect.y1() - 1], sensor);
+    Some(Rect::new(
+        ax.min(bx),
+        ay.min(by),
+        ax.abs_diff(bx) + 1,
+        ay.abs_diff(by) + 1,
+    ))
 }
 
 /// The user's turn: a point of the canvas `O2` to the same spot of the oriented photo `O1`
@@ -806,6 +858,60 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_oriented_pixels_and_rectangles_are_the_fraction_maps_on_the_pixel_grid() {
+        let sensor = [7usize, 4usize];
+        for exif in 0..=9u16 {
+            let [w, h] = if (5..=8).contains(&exif) {
+                [sensor[1], sensor[0]]
+            } else {
+                sensor
+            };
+            for y in 0..h {
+                for x in 0..w {
+                    let at = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
+                    let s = oriented_to_sensor(exif, at);
+                    let want = [
+                        (s[0] * sensor[0] as f64) as usize,
+                        (s[1] * sensor[1] as f64) as usize,
+                    ];
+                    assert_eq!(
+                        oriented_pixel_to_sensor(exif, [x, y], sensor),
+                        want,
+                        "{exif}"
+                    );
+                }
+            }
+            // Every rectangle of the photo: the sensor's holds exactly its pixels.
+            for (x0, y0) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+                for (x1, y1) in (x0 + 1..=w).flat_map(|x| (y0 + 1..=h).map(move |y| (x, y))) {
+                    let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+                    let got = oriented_rect_to_sensor(exif, rect, sensor).expect("inside");
+                    assert_eq!(got.w * got.h, rect.w * rect.h, "{exif} {rect:?}");
+                    for (x, y) in (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))) {
+                        let [sx, sy] = oriented_pixel_to_sensor(exif, [x, y], sensor);
+                        assert!(
+                            (got.x..got.x1()).contains(&sx) && (got.y..got.y1()).contains(&sy),
+                            "{exif} {rect:?}"
+                        );
+                        // Inside the window that was read, the same map with the window's size finds the pixel.
+                        let [lx, ly] =
+                            oriented_pixel_to_sensor(exif, [x - x0, y - y0], [got.w, got.h]);
+                        assert_eq!([got.x + lx, got.y + ly], [sx, sy], "{exif} {rect:?}");
+                    }
+                }
+            }
+            for out in [
+                Rect::new(0, 0, w + 1, h),
+                Rect::new(0, 0, w, h + 1),
+                Rect::new(w, 0, 1, 1),
+                Rect::new(0, 0, 0, 1),
+            ] {
+                assert_eq!(oriented_rect_to_sensor(exif, out, sensor), None, "{exif}");
             }
         }
     }
