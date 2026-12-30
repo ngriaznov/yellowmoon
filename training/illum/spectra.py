@@ -45,9 +45,14 @@ from functools import lru_cache
 import numpy as np
 
 from training.alexa import ssf_core as s
+from training.common import paths
 from training.sensor_map import fit
+from training.sensor_map import fujifilm_data
 from training.sensor_map import lights as lt
 from training.sensor_map.registry_data import PROFILES
+
+#: Every profile that gets an illuminant model: the Sony bodies and the Fujifilm bodies (``docs/39`` section 3).
+ALL_PROFILES = (*PROFILES, *fujifilm_data.PROFILES)
 
 WL = s.WL  # (81,) nm
 N_WL = WL.size
@@ -366,6 +371,9 @@ NOMINAL_FULL_WELL_E = {
     "sony-ilce-7rm2": 50000.0, "sony-ilce-7rm3": 52000.0, "sony-ilce-7rm4": 52000.0,
     "sony-ilce-7sm2": 90000.0, "sony-ilce-7sm3": 90000.0, "sony-ilce-9": 80000.0,
     "sony-ilce-6400": 40000.0, "sony-dsc-rx100m4": 12000.0,
+    # Fujifilm, by sensor class: the X-T3 and X-T4 have the 26 MP APS-C sensor, taken as the APS-C entry above
+    # (the 6400's); the GFX 100 has 3.76 um pixels, the pitch of the 61 MP full frame entry (the A7R IV's).
+    "fujifilm-x-t3": 40000.0, "fujifilm-x-t4": 40000.0, "fujifilm-gfx-100": 52000.0,
 }
 NOMINAL_READ_NOISE_E = 3.0
 
@@ -390,16 +398,35 @@ class Camera:
         return r / r[..., 1:2]
 
 
+def published_curves(prof) -> np.ndarray:
+    """A profile's curves (81, 3) in the published raw scale (``fit.load_curves_raw``)."""
+    if isinstance(prof, fujifilm_data.FujifilmProfile):
+        return fit.load_curves_raw(paths.CAMERAS_DIR / "fujifilm" / prof.curves_file)
+    return fit.sony_curves_raw()[prof.curves_name]
+
+
 @lru_cache(maxsize=None)
 def camera(profile_id: str) -> Camera:
     """The camera model of a shipped profile."""
-    prof = next(p for p in PROFILES if p.id == profile_id)
-    curves = fit.sony_curves_raw()[prof.curves_name]
+    prof = next(p for p in ALL_PROFILES if p.id == profile_id)
+    curves = published_curves(prof)
     return Camera(profile_id, prof.display_name, curves, NOMINAL_FULL_WELL_E[profile_id], NOMINAL_READ_NOISE_E)
 
 
 def profile_ids() -> list[str]:
+    return [p.id for p in ALL_PROFILES]
+
+
+def shipped_ids() -> list[str]:
+    """The profiles whose model the app ships (``data/models/illum``). The Fujifilm models are candidates, kept in
+    ``training/illum/candidates`` where the app does not load them (RF-09)."""
     return [p.id for p in PROFILES]
+
+
+def same_maker_ids(profile_id: str) -> list[str]:
+    """The other profiles of the same maker: the bodies this one can stand in for."""
+    maker = profile_id.split("-")[0]
+    return [p for p in profile_ids() if p != profile_id and p.split("-")[0] == maker]
 
 
 def light_uv(cam: Camera, spd: np.ndarray) -> np.ndarray:

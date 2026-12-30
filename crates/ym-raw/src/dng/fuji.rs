@@ -93,8 +93,12 @@ pub(crate) fn apply_camera_block(info: &mut DngInfo) {
         info.default_scale = None;
     }
     let block = CameraBlock(tags.get(TAG_CAMERA_BLOCK).unwrap_or_default());
+    let read = info.levels.clone();
     apply_white(info);
     apply_black(info, block);
+    if info.levels != read {
+        info.levels_replaced = Some(Box::new(read));
+    }
     if block.has_sampled_tables() {
         if let Some(lens) = block_lens(info, &tags, block) {
             info.opcodes.remove_lens_corrections();

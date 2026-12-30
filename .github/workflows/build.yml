@@ -21,6 +21,12 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   app:
     # The macOS 27 SDK, which Apple Auto's Swift bridge needs (docs/19 section 11), is only on GitHub's xcode-27 image

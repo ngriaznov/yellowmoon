@@ -7,6 +7,7 @@ import numpy as np
 from training.illum import baselines as bl
 from training.illum import dataset as dsm
 from training.illum import model as md
+from training.illum import spectra as sp
 
 GATE_MEDIAN_DEG = 2.0
 
@@ -34,6 +35,33 @@ def summarize(e: np.ndarray) -> dict:
 
 def by_group(e: np.ndarray, groups: np.ndarray) -> dict:
     return {str(g): summarize(e[groups == g]) for g in np.unique(groups)}
+
+
+def light_locus(profile_id: str) -> np.ndarray:
+    """The profile's light locus in (u, v) = (ln G/R, ln G/B), by rising temperature: blackbody below 4000 K, CIE
+    daylight from 4000 K, as the app's ``Locus``."""
+    cam = sp.camera(profile_id)
+    ts = np.arange(1500.0, 25001.0, 100.0)
+    return np.array([sp.light_uv(cam, sp.blackbody_at(t) if t < 4000.0 else sp.daylight_at(t)) for t in ts])
+
+
+def along_across(locus_uv: np.ndarray, ref_uv: np.ndarray, est_uv: np.ndarray):
+    """The signed difference ``est - ref`` in (u, v) split along and across the locus, in the frame of the locus point
+    nearest to ``ref``, and how far ``ref`` itself is off the locus. Returns ``(along, across, ref_off_locus)``.
+
+    ``locus_uv (m, 2)`` is ordered by rising temperature. ``along > 0``: ``est`` is a warmer light. ``across > 0``:
+    ``est`` is a greener light than ``ref`` (a picture balanced with it turns magenta); ``across < 0``: the picture
+    turns green.
+    """
+    ref = np.atleast_2d(np.asarray(ref_uv, dtype=np.float64))
+    d = np.atleast_2d(np.asarray(est_uv, dtype=np.float64)) - ref
+    i = np.argmin(((ref[:, None, :] - locus_uv[None]) ** 2).sum(-1), axis=1)
+    lo, hi = np.clip(i - 1, 0, len(locus_uv) - 1), np.clip(i + 1, 0, len(locus_uv) - 1)
+    t = locus_uv[lo] - locus_uv[hi]  # toward warmer
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    n = np.stack([t[:, 1], -t[:, 0]], axis=1)
+    n *= np.where(n.sum(axis=1, keepdims=True) < 0.0, -1.0, 1.0)  # both ratios up: more green in the light
+    return (d * t).sum(axis=1), (d * n).sum(axis=1), ((ref - locus_uv[i]) * n).sum(axis=1)
 
 
 def class_metrics(probs: np.ndarray, klass: np.ndarray) -> dict:

@@ -17,6 +17,9 @@
 #                                                 # copy the line into PINS below
 #   tools/fetch/cubepp.sh --only=SimpleCube++.zip # later runs refuse a file whose SHA-256 differs from PINS
 #
+# `--only=markup.zip` is the full record's labels, among them the cameras' own white balance and EXIF
+# (`training/illum/eval_cubepp_camera.py`); it is unpacked into testdata/cubepp/markup/.
+#
 # While PINS is empty a plain run stops with exit code 3 and says so (nothing is downloaded unpinned by accident).
 #
 # Usage: tools/fetch/cubepp.sh [--list] [--accept-new] [--only=NAME]      (YM_TESTDATA=/path moves testdata/)
@@ -28,8 +31,10 @@ dest="$testdata/cubepp"
 RECORD=4153431
 API="https://zenodo.org/api/records/$RECORD"
 
-# --- pins: "<sha256>  <file name on Zenodo>", one per line (SimpleCube++.zip: the cubepp workflow, 2026-10-23). ------
-PINS="7a78d80830afdf4b982cf19be8b6351d4f96deda12607dfc5d4802467c30129e  SimpleCube++.zip"
+# --- pins: "<sha256>  <file name on Zenodo>", one per line (from the cubepp workflow: SimpleCube++.zip 2026-10-23,
+#           markup.zip 2026-12-30). -------------------------------------------------------------------------------
+PINS="7a78d80830afdf4b982cf19be8b6351d4f96deda12607dfc5d4802467c30129e  SimpleCube++.zip
+1794c9b35eb422b67d958b2de301df9c1411a56956bce29a2137cff9c5438062  markup.zip"
 # ---------------------------------------------------------------------------------------------------------------------
 
 mode="fetch"
@@ -39,7 +44,7 @@ for arg in "$@"; do
     --list) mode="list" ;;
     --accept-new) mode="accept" ;;
     --only=*) only="${arg#--only=}" ;;
-    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "cubepp.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -110,7 +115,10 @@ for z in "$dest"/*.zip; do
   marker="$z.unpacked"
   if [ ! -f "$marker" ]; then
     need unzip
-    unzip -q -o "$z" -d "$dest"
+    into="$dest"
+    # markup.zip's layout is its own; keep it apart from SimpleCube++.
+    if [ "$(basename "$z")" = "markup.zip" ]; then into="$dest/markup"; fi
+    unzip -q -o "$z" -d "$into"
     touch "$marker"
   fi
 done

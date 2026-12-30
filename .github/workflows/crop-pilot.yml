@@ -21,6 +21,12 @@ concurrency:
   group: crop-pilot
   cancel-in-progress: false
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   pilot:
     runs-on: ubuntu-latest

@@ -9,8 +9,8 @@ Sets (all synthetic, rendered through the profile's own curves; ``docs/13``):
 * ``ces``: the 99 CIE CES (evaluation only) under the test lights;
 * ``gate_lights``: scenes lit by each of the nine sensor-map gate lights;
 * ``val``: the validation set the temperature and the confidence were calibrated on (held-out lights and patches too);
-* for the A7R IV model only, ``cross_camera``: the same model on scenes rendered through the other ten bodies' curves (the
-  stand-in situation of the A1 and every body without a profile).
+* for the A7R IV model and the Fujifilm models, ``cross_camera``: the same model on scenes rendered through the curves of
+  the maker's other bodies (the stand-in situation of every body without a profile of its own).
 """
 
 from __future__ import annotations
@@ -104,12 +104,11 @@ def build_report(profile_id: str, model: md.IllumModel, cross_camera: bool | Non
         "pass_histogram_only": bool(rep["test"]["histogram_only"]["all"]["median"] <= ev.GATE_MEDIAN_DEG),
     }
     if cross_camera is None:
-        cross_camera = profile_id == STAND_IN
+        # Every Fujifilm model, since the X-T3 and the GFX 100 both stand in and there are only three.
+        cross_camera = profile_id == STAND_IN or profile_id.startswith("fujifilm-")
     if cross_camera:
         cc = {}
-        for pid in sp.profile_ids():
-            if pid == profile_id:
-                continue
+        for pid in sp.same_maker_ids(profile_id):
             # the other body's scenes, histogrammed in this model's window
             d = dsm.build(pid, "test", N_CROSS, spec, procs=2, stream=2, verbose=False)
             cc[pid] = {"with_prior": ev.summarize(ev.angular(ev.run(model, d, True, True), d)),

@@ -20,10 +20,13 @@ paths.require_sources()
 from training.illum import baselines as bl  # noqa: E402
 from training.illum import dataset as dsm  # noqa: E402
 from training.illum import eval_cubepp as cpp  # noqa: E402
+from training.illum import eval_cubepp_camera as cam  # noqa: E402
+from training.illum import evaluate as ev  # noqa: E402
 from training.illum import export_vectors as xv  # noqa: E402
 from training.illum import features as ft  # noqa: E402
 from training.illum import gate_estimated as ge  # noqa: E402
 from training.illum import model as md  # noqa: E402
+from training.illum import prior_study as ps  # noqa: E402
 from training.illum import robust_prior_study as rps  # noqa: E402
 from training.illum import scenes as sc  # noqa: E402
 from training.illum import spectra as sp  # noqa: E402
@@ -220,7 +223,7 @@ class Model(unittest.TestCase):
 
     def test_the_shipped_vectors_of_all_profiles_belong_to_the_shipped_models(self):
         doc = json.loads((xv.OUT / "all_profiles_vectors.json").read_text())
-        self.assertEqual(sorted(doc["profiles"]), sorted(sp.profile_ids()))
+        self.assertEqual(sorted(doc["profiles"]), sorted(sp.shipped_ids()))
         for pid, entry in doc["profiles"].items():
             m = md.IllumModel.from_json(json.loads((paths.REPO_ROOT / "data" / "models" / "illum" / f"{pid}.json").read_text()))
             self.assertEqual(entry["model_sha256"], m.payload_sha256(), f"{pid}: rerun export_vectors")
@@ -257,6 +260,124 @@ class Evaluation(unittest.TestCase):
         high = ge.fold_classes(p, np.array(5000.0))
         np.testing.assert_allclose(low, [0.3, 0.5, 0.1, 0.1])
         np.testing.assert_allclose(high, [0.5, 0.3, 0.1, 0.1])
+
+    def test_signed_error_along_and_across_the_locus(self):
+        # A straight locus: warmer (lower index) has a lower u and a higher v; "greener" is the (1, 1) direction.
+        t = np.linspace(0.0, 1.0, 101)
+        locus = np.stack([t, 1.0 - t], axis=1)
+        ref = np.array([[0.5, 0.5], [0.5, 0.5], [0.52, 0.52]])
+        r = np.sqrt(0.5)
+        est = ref + 0.1 * np.array([[-r, r], [r, r], [-r, -r]])
+        along, across, off = ev.along_across(locus, ref, est)
+        np.testing.assert_allclose(along, [0.1, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(across, [0.0, 0.1, -0.1], atol=1e-12)
+        np.testing.assert_allclose(off, [0.0, 0.0, 0.02 * np.sqrt(2.0)], atol=1e-12)
+        # The profile's locus: red falls and blue rises with the temperature, and a greener light reads as positive.
+        real = ev.light_locus(PID)
+        self.assertGreater(real[-1, 0], real[0, 0])
+        self.assertLess(real[-1, 1], real[0, 1])
+        a = ev.along_across(real, real[40], real[40] + 0.05)[1]
+        self.assertGreater(float(a[0]), 0.03)
+
+    def test_prior_study_fusion(self):
+        """Equal sigmas are today's fusion; a narrow sigma across keeps the as-shot tint and frees the temperature."""
+        m = md.IllumModel.from_json(json.loads((paths.REPO_ROOT / "data" / "models" / "illum" / f"{PID}.json").read_text()))
+        locus = ev.light_locus(PID)
+        mu = locus[[60, 80]] + np.array([[0.05, 0.02], [-0.04, 0.06]])
+        cov = np.array([[[0.02, 0.004], [0.004, 0.03]]] * 2)
+        a = np.array([locus[40], [np.nan, np.nan]])
+        t = ps.tangents(locus, np.nan_to_num(a))
+        same = ps.fuse(mu, cov, a, t, md.PRIOR_SIGMA, md.PRIOR_SIGMA)
+        np.testing.assert_allclose(same, m.fuse(mu, cov, a)[0], rtol=1e-10)
+        out = ps.fuse(mu, cov, a, t, 10.0, 1e-4)
+        along, across, _ = ev.along_across(locus, a[:1], out[:1])
+        self.assertLess(abs(float(across[0])), 1e-3)
+        self.assertGreater(abs(float(along[0])), 0.05)
+        np.testing.assert_allclose(out[1], mu[1])  # no as-shot value: the histogram's
+        with tempfile.TemporaryDirectory() as d:
+            n, pid = 4, np.array([PID])
+            np.savez(Path(d) / "f.npz", profiles=pid, split=np.array(["train", "train", "test", "test"]),
+                     image=np.array(list("abcd")), mu_obs=np.repeat(mu[:1], n, 0)[:, None],
+                     cov_obs=np.repeat(cov[:1], n, 0)[:, None], camera=np.repeat(a[:1], n, 0)[:, None],
+                     truth=np.repeat(locus[41][None], n, 0)[:, None], label_place=np.array(["indoor", "outdoor"] * 2))
+            dump = ps.Dump(Path(d) / "f.npz", "test")
+            self.assertEqual(list(dump.image), ["c", "d"])
+            self.assertEqual(ps.grid(dump, np.ones(2, bool)).shape, (1, len(ps.SIGMAS_ALONG), len(ps.SIGMAS_ACROSS)))
+
+    def test_cubepp_camera_join_and_report(self):
+        """The camera's white: the CSV's in automatic mode, the Auto levels otherwise, else the image is left out."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            exif = root / "auxiliary" / "extra" / "exif"
+            exif.mkdir(parents=True)
+            rows = ["image,Composite:BlueBalance,Composite:RedBalance,Composite:LightValue"]
+            for name, mode, red, blue, auto in (("a", "Auto", 2.0, 1.6, "2048 1024 1024 1638"),
+                                               ("b", "Daylight", 2.0, 1.6, "2560 1024 1024 1280"),
+                                               ("c", "Auto", 1.5, 2.4, None), ("d", "Daylight", 2.0, 1.6, None)):
+                rows.append(f"{name},{blue},{red},11.0")
+                tags = {"MakerNotes:WhiteBalance": mode, "EXIF:WhiteBalance": "Auto", "EXIF:FNumber": 8,
+                        "EXIF:ExposureTime": "1/250", "EXIF:ISO": 800,
+                        "MakerNotes:WB_RGGBLevelsAsShot": f"{1024 * red} 1024 1024 {1024 * blue}"}
+                if auto:
+                    tags["MakerNotes:WB_RGGBLevelsAuto"] = auto
+                (exif / f"{name}.json").write_text(json.dumps([tags]))
+            (exif.parent / "cam_estimation.csv").write_text("\n".join(rows) + "\n")
+            cams, count = cam.join(root, ["a", "b", "c", "d", "missing"])
+            self.assertEqual(sorted(cams), ["a", "b", "c"])
+            self.assertEqual(count["modes"], {"Auto": 2, "Daylight": 2})
+            self.assertEqual((count["from_as_shot"], count["from_auto_levels"], count["not_auto_without_auto_levels"],
+                              count["no_exif"], count["levels_mismatch"]), (2, 1, 1, 1, 0))
+            np.testing.assert_allclose(cams["a"]["white"], [0.5, 1.0, 0.625])  # automatic: the CSV's
+            np.testing.assert_allclose(cams["b"]["white"], [0.4, 1.0, 0.8])  # fixed setting: the Auto levels
+            self.assertEqual(cams["a"]["bv"], 11.0)
+            self.assertEqual(count["auto_levels_minus_as_shot_deg_in_auto_mode"]["n"], 1)
+            self.assertLess(count["auto_levels_minus_as_shot_deg_in_auto_mode"]["p95_abs"], 0.1)
+            self.assertLess(count["light_value_minus_exif_bv"]["median_abs"], 0.1)  # log2(64 * 250 / 8) = 10.97
+            with mock.patch("sys.stdout"):
+                self.assertEqual(cam.main(["--markup", str(root), "--check-only"]), 0)
+            # the whole run, PNG reading replaced: a shipped model and a candidate over one split
+            split = root / "split"
+            (split / "PNG").mkdir(parents=True)
+            raw = (2048 + 8000 * np.random.default_rng(2).random((48, 64, 3))) / 65535.0
+            for name in ("a", "b", "c"):
+                (split / "PNG" / f"{name}.png").write_bytes(b"")
+            (split / "gt.csv").write_text("image,r,g,b\n" + "".join(f"{n},0.25,0.5,0.25\n" for n in "abc"))
+            models = [paths.REPO_ROOT / "data" / "models" / "illum", paths.REPO_ROOT / "training" / "illum" / "candidates"]
+            with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stdout"):
+                code = cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
+                                 "--models", str(models[1]), "--procs", "1", "--out", str(root / "r.json")])
+            self.assertEqual(code, 0)
+            res = json.loads((root / "r.json").read_text())["test"]
+            self.assertEqual(len(res["profiles"]), 14)
+            self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 3)
+            # the dump alone: enough to repeat the fusion without the photos
+            with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stderr"):
+                cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
+                          "--procs", "1", "--dump", str(root / "f.npz")])
+            z = np.load(root / "f.npz", allow_pickle=False)
+            self.assertEqual((z["mu_obs"].shape, z["cov_obs"].shape), ((3, len(sp.shipped_ids()), 2), (3, len(sp.shipped_ids()), 2, 2)))
+            self.assertEqual(list(z["wb_source"]), ["as_shot", "auto_levels", "as_shot"])
+            i = list(z["profiles"]).index(PID)
+            m = md.IllumModel.from_json(json.loads((models[0] / f"{PID}.json").read_text()))
+            fused = m.fuse(z["mu_obs"][:, i], z["cov_obs"][:, i], z["camera"][:, i])[0]
+            angle = np.median(bl.angular_error_uv_deg(fused, z["truth"][:, i]))
+            self.assertAlmostEqual(res["profiles"][PID]["all"]["all"]["model"]["angle_median"], float(angle), places=3)
+            # a CSV that means something else than the levels stops the run
+            (exif.parent / "cam_estimation.csv").write_text(rows[0] + "\na,0.625,0.5,11.0\n")
+            with self.assertRaises(SystemExit):
+                cam.join(root, ["a"])
+        locus = ev.light_locus(PID)
+        truth = locus[[30, 40, 60]] + np.array([[0.0, 0.0], [0.05, 0.05], [0.1, 0.1]])
+        rows = [{"truth": t, "camera": t + 0.1, "model": t, "hist": t + 0.1} for t in truth]
+        res = cam.summarize_profile(PID, rows, {"place": np.array(["indoor", "indoor", "outdoor"])})
+        self.assertEqual(res["all"]["all"]["vs_camera"]["model"], {"better": 3, "worse": 0})
+        self.assertEqual(res["all"]["all"]["vs_camera"]["hist"], {"better": 0, "worse": 0})
+        self.assertGreater(res["all"]["all"]["camera"]["across"]["median"], 0.05)
+        self.assertEqual(set(res["measured light"]), {"on the locus", "green", "very green"})
+        text = cam.markdown({"test": {"count": {}, "profiles": {PID: res}}})
+        self.assertIn("place=indoor", text)
 
     def test_cubepp_helpers(self):
         with tempfile.TemporaryDirectory() as d:
@@ -326,6 +447,11 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(res["n"], 2)
         self.assertLess(res["max"], 3.0)
         self.assertEqual(set(res["by_label"]["place"]), {"indoor", "outdoor"})
+        self.assertEqual(set(res["signed"]["place"]), {"indoor", "outdoor"})
+        both = res["signed"]["all"]["all"]
+        self.assertEqual(both["hist_only"]["n"], 2)
+        self.assertAlmostEqual(both["hist_only"]["angle_median"], res["median"], places=2)
+        self.assertLess(both["prior_true"]["angle_median"], 1.0)
 
 
 if __name__ == "__main__":

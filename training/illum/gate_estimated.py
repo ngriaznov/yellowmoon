@@ -39,7 +39,6 @@ from training.sensor_map import fit
 from training.sensor_map import gate as sgate
 from training.sensor_map import lights as lt
 from training.sensor_map import runtime_ref as rr
-from training.sensor_map.registry_data import PROFILES
 
 SPLIT_CCT_K = 4000.0
 CLASS_OF_PROFILE = ("daylight", "tungsten", "fluorescent", "led")
@@ -72,8 +71,8 @@ class Prepared:
     def __init__(self, profile_id: str, model: md.IllumModel, n_scenes: int, refl: str, tables):
         self.profile_id, self.n_scenes, self.refl = profile_id, n_scenes, refl
         self.ctx = sev.context()
-        prof_spec = next(p for p in PROFILES if p.id == profile_id)
-        self.S_fit = fit.sony_curves()[prof_spec.curves_name]   # peak-normalised: scale-free, as the maps were fitted
+        raw_curves = sp.published_curves(next(p for p in sp.ALL_PROFILES if p.id == profile_id))
+        self.S_fit = raw_curves / raw_curves.max(axis=0, keepdims=True)   # peak-normalised: scale-free, as the maps were fitted
         self.cam = sp.camera(profile_id)                         # raw scale: what the estimator sees
         self.prof = rr.Profile.load(paths.PROFILES_DIR / profile_id / "profile.json")
         self.tables = fit.fit_tables(self.S_fit, exclude=lt.GATE_LED) if tables is None else tables

@@ -32,6 +32,12 @@ dataset's ``auxiliary/test_properties.csv``) the errors are also broken down by 
 illumination, shadows). The four classical estimators of :mod:`training.illum.baselines` run on the same previews and
 masks for scale.
 
+**Signed error** (with ``--properties``, under ``signed``): the difference from the measured light split along and across
+the profile's locus (:func:`training.illum.evaluate.along_across`), per label, for the histogram-only estimate and for
+two ASSUMED as-shot values that the dataset does not have: the truth itself (``prior_true``: what the histogram pulls a
+perfect camera white by) and the truth plus Gaussian noise of 0.04 in u and v, seeded by the image's position
+(``prior_simulated``, the training scenes' "good automatic white balance"). None of it enters the gate.
+
     python3 -m training.illum.eval_cubepp --model data/models/illum/sony-ilce-7rm4.json \
         --root testdata/cubepp/SimpleCube++/test --src-camera Canon_EOS_600D --black-level 2048 --preview-factor 1 \
         --properties testdata/cubepp/SimpleCube++/auxiliary/test_properties.csv
@@ -56,6 +62,34 @@ from training.illum import spectra as sp
 
 GATE_MEDIAN_DEG = 3.0
 PREVIEW_FACTOR = 8
+#: The assumed as-shot error of the signed report: ``scenes.as_shot_uv``'s "good automatic white balance".
+SIMULATED_AS_SHOT_SIGMA = 0.04
+SIMULATED_AS_SHOT_SEED = 1
+
+
+def signed_summary(locus_uv: np.ndarray, truth_uv: np.ndarray, est_uv: np.ndarray) -> dict:
+    """Medians of the signed along/across-locus error of ``est_uv`` (and the across spread), and its angular median."""
+    along, across, _ = ev.along_across(locus_uv, truth_uv, est_uv)
+    angle = bl.angular_error_uv_deg(est_uv, truth_uv)
+    return {"n": int(len(along)), "along_median": round(float(np.median(along)), 4),
+            "across_median": round(float(np.median(across)), 4),
+            "across_p10": round(float(np.percentile(across, 10)), 4),
+            "across_p90": round(float(np.percentile(across, 90)), 4),
+            "angle_median": round(float(np.median(angle)), 3)}
+
+
+def signed_report(locus_uv: np.ndarray, truth_uv: np.ndarray, variants: dict[str, np.ndarray],
+                  labels: dict[str, np.ndarray]) -> dict:
+    """``{label: {group: {truth_off_locus_median, variant: signed_summary}}}``, with ``all`` as a label of one group."""
+    off = ev.along_across(locus_uv, truth_uv, truth_uv)[2]
+    out = {}
+    for label, groups in {"all": np.full(len(truth_uv), "all"), **labels}.items():
+        out[label] = {}
+        for g in np.unique(groups):
+            sel = groups == g
+            out[label][str(g)] = {"truth_off_locus_median": round(float(np.median(off[sel])), 4),
+                                  **{k: signed_summary(locus_uv, truth_uv[sel], v[sel]) for k, v in variants.items()}}
+    return out
 
 
 def read_png16(path: Path) -> np.ndarray:
@@ -200,7 +234,9 @@ def evaluate(model: md.IllumModel, root: Path, to_profile: np.ndarray, split: li
     errs, used = [], []
     base = {k: [] for k in bl.BASELINES}
     uv_est, uv_true, uv_wp = [], [], []
-    for name in names:
+    signed = {k: [] for k in ("hist_only", "prior_true", "prior_simulated", "as_shot_simulated")}
+    noise = np.random.default_rng(SIMULATED_AS_SHOT_SEED).normal(0.0, SIMULATED_AS_SHOT_SIGMA, size=(len(names), 2))
+    for i, name in enumerate(names):
         path = next((p for p in (root / "PNG" / f"{name}.png", root / "PNG" / f"{name}.PNG") if p.exists()), None)
         if path is None or name not in gt:
             continue
@@ -224,7 +260,15 @@ def evaluate(model: md.IllumModel, root: Path, to_profile: np.ndarray, split: li
             if k == "white_patch":
                 uv_wp.append(bl.uv_from_w(w_k))
         uv_est.append(uv)
-        uv_true.append(bl.uv_from_w(w_true))
+        t_uv = bl.uv_from_w(w_true)
+        uv_true.append(t_uv)
+        if properties:
+            sim = t_uv + noise[i]
+            signed["hist_only"].append(np.asarray(out["uv"], dtype=np.float64))
+            signed["as_shot_simulated"].append(sim)
+            for key, as_shot in (("prior_true", t_uv), ("prior_simulated", sim)):
+                o = model.estimate(prev.astype(np.float32), mask.astype(np.uint8), as_shot, None)
+                signed[key].append(np.asarray(o["uv"], dtype=np.float64))
         used.append(name)
     if not errs:
         raise SystemExit("no image of the split was found under " + str(root))
@@ -249,10 +293,14 @@ def evaluate(model: md.IllumModel, root: Path, to_profile: np.ndarray, split: li
     if properties:
         labels = sorted({k for n in used for k in properties.get(n, {}) if k not in ("ds_version",)})
         res["by_label"] = {}
+        groups_of = {}
         for label in labels:
             groups = np.array([properties.get(n, {}).get(label, "") or "?" for n in used])
             if 1 < len(set(groups)) <= 8:
                 res["by_label"][label] = ev.by_group(e, groups)
+                groups_of[label] = groups
+        res["signed"] = signed_report(ev.light_locus(model.profile_id), true,
+                                      {k: np.array(v) for k, v in signed.items()}, groups_of)
     res["images"] = used
     res["errors"] = [round(x, 3) for x in errs]
     return res

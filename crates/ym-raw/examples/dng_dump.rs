@@ -6,7 +6,8 @@
 //!
 //! With `--decode` it also decodes the pixels and prints their range. With `--out DIR` it writes
 //! the whole decoded image of each file as little-endian `u16` (`<name>.u16`) next to a small
-//! JSON description (`<name>.json`); `tools/oracle/dng_compare.py` reads both.
+//! JSON description (`<name>.json`); `tools/oracle/dng_compare.py` reads both. `black` and `white` in
+//! it are the levels read from the file, `used_black` and `used_white` those the pipeline takes.
 
 use std::path::PathBuf;
 
@@ -142,6 +143,7 @@ fn write_out(dir: &std::path::Path, file: &std::path::Path) {
     };
     let _ = std::fs::write(dir.join(format!("{name}.{ext}")), bytes);
     let info = &image.info;
+    let read = info.levels_replaced.as_deref().unwrap_or(&info.levels);
     let json = serde_json::json!({
         "width": info.width,
         "height": info.height,
@@ -150,8 +152,10 @@ fn write_out(dir: &std::path::Path, file: &std::path::Path) {
         "crop": [info.default_crop.x, info.default_crop.y, info.default_crop.width, info.default_crop.height],
         "orientation": info.orientation,
         "black_repeat": info.levels.black_repeat,
-        "black": info.levels.black,
-        "white": info.levels.white,
+        "black": read.black,
+        "white": read.white,
+        "used_black": info.levels.black,
+        "used_white": info.levels.white,
         "layout": format!("{:?}", info.layout),
     });
     let _ = std::fs::write(dir.join(format!("{name}.json")), json.to_string());
