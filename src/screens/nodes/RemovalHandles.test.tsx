@@ -8,7 +8,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockOptions } from "../../api.mock";
-import type { NodeLink, Removal, SettingsPatch } from "../../api/types";
+import type { MaskFindResult, NodeLink, Removal, SettingsPatch } from "../../api/types";
 import { newRemovalRow } from "../../state/removalUi";
 import { nodeOf } from "../../state/settingsGraph";
 import type { RemovalItem } from "../../state/settingsGraph";
@@ -694,5 +694,50 @@ describe("the size of a spot (owner's finding 5, 2026-12-15)", () => {
     click(toolLayer(), 300, 200);
     await waitFor(() => expect(node().removals).toHaveLength(1));
     expect((node().removals[0]!.select as { radius: number }).radius).toBe(0.02);
+  });
+});
+
+describe("the row while a click is being found", () => {
+  const box = { kind: "box", x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 } as const;
+  const row = (name: RegExp): HTMLElement | null => screen.queryByRole("button", { name });
+  /** A find the test answers when it likes. */
+  const held = () => {
+    let answer!: (result: MaskFindResult) => void;
+    vi.spyOn(h!.api, "maskFind").mockImplementation(() => new Promise<MaskFindResult>((resolve) => (answer = resolve)));
+    return (result: MaskFindResult) => act(async () => answer(result));
+  };
+  const empty: Removal = { id: 1, select: { kind: "object", points: [], box: null, refine: 0.5, grow: 0.2 }, method: "auto", source: { mode: "auto" }, variant: 0, edge: 30, enabled: true };
+
+  it("says Finding… for a new removal, and the removal goes again when nothing is found", async () => {
+    await setup();
+    const answer = held();
+    act(() => void h!.store.findRemovalObject(photoId(), 2, box));
+    await waitFor(() => expect(row(/^Removal 1, Finding…$/)).not.toBeNull());
+    await answer({ kind: "nothing" });
+    await waitFor(() => expect(row(/^Removal 1,/)).toBeNull());
+  });
+
+  it("says Finding… for an empty removal, and asks for the click again when nothing is found", async () => {
+    await setup([empty]);
+    const answer = held();
+    expect(row(/^Removal 1, Click the object on this photo\.$/)).not.toBeNull();
+    act(() => void h!.store.findRemovalObject(photoId(), 2, box));
+    await waitFor(() => expect(row(/^Removal 1, Finding…$/)).not.toBeNull());
+    await answer({ kind: "nothing" });
+    await waitFor(() => expect(row(/^Removal 1, Click the object on this photo\.$/)).not.toBeNull());
+  });
+
+  it("says Finding… until the found selection is there, also on a removal that has one", async () => {
+    await setup([empty]);
+    let answer = held();
+    act(() => void h!.store.findRemovalObject(photoId(), 2, box));
+    await waitFor(() => expect(row(/^Removal 1, Finding…$/)).not.toBeNull());
+    await answer({ kind: "found", points: [], box: [0.4, 0.4, 0.6, 0.6], took_ms: 400 });
+    await waitFor(() => expect(row(/^Removal 1, Fill$/)).not.toBeNull());
+    answer = held();
+    act(() => void h!.store.findRemovalObject(photoId(), 2, box));
+    await waitFor(() => expect(row(/^Removal 1, Fill · Finding…$/)).not.toBeNull());
+    await answer({ kind: "nothing" });
+    await waitFor(() => expect(row(/^Removal 1, Fill$/)).not.toBeNull());
   });
 });

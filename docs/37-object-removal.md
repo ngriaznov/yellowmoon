@@ -139,7 +139,7 @@ drawn as grey. **Threshold** (the slider next to the toggle, 0 to 100, default 5
 ### 2.7 Defaults and the identity
 
 - **A new node has no removals** and renders as the identity. Its **Spot tool** is active, so the first click on the photo makes a removal.
-- **A removal with an empty selection** (an Object row with no point and no box, an empty Brush) is present and selects nothing: it changes nothing, and its row says "Click the object on this photo." (`docs/23` §3.8's wording for Object).
+- **A removal with an empty selection** (an Object row with no point and no box, an empty Brush) is present and selects nothing: it changes nothing, and its row says "Click the object on this photo." (`docs/23` §3.8's wording for Object). While a click or a box is being answered (`mask_find`), the row of that Object removal says "Finding…" instead ("Fill · Finding…" on one that has a selection).
 - **Every pixel outside every hole and its edge ramp is the input's bits** (§4.1). A bypassed node passes its picture through; its key output still carries `m`.
 - **Until a removal's analysis exists, that removal renders as the identity** and the head says "Finding…". A viewer never waits; an export makes its own (§3.3). A removal whose selection changes **keeps its old fix where the old and new holes overlap and shows the original elsewhere** until the new analysis arrives (§12 item 38), so a brush stroke in progress shows only its outline.
 

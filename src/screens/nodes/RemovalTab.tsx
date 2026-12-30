@@ -113,6 +113,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
   const stored = useAppState((s) => s.removalSelected[node]);
   const phases = useAppState((s) => s.removalPhases[rs.photo_id]?.[node]) as Readonly<Record<number, RemovalPhase>> | undefined;
   const before = useAppState((s) => s.before);
+  const answering = useAppState((s) => (s.removalFinding?.photoId === rs.photo_id && s.removalFinding.node === node ? s.removalFinding.id : null));
   const list = item.removals;
   // Why a click on the photo would place no spot, so the button says it (`docs/37` §2.2).
   const noSpot = before ? REMOVAL_TEXT.addSpotBefore : item.bypass ? REMOVAL_TEXT.addSpotBypassed : list.length >= MAX_REMOVALS ? REMOVAL_TEXT.addSpotFull : null;
@@ -212,7 +213,7 @@ export function RemovalTab({ store, rs, node, item }: RemovalTabProps) {
               {list.map((r) => {
                 const phase = phaseOf(r);
                 const name = rowName(r);
-                const sub = rowLine(r, phase);
+                const sub = rowLine(r, phase, answering === r.id);
                 return (
                   <Item key={r.id} asChild size="sm" className="ym-mask-row" data-selected={selected?.id === r.id || undefined} data-off={!r.enabled || undefined}>
                     <li data-id={r.id} data-failed={phase?.phase === "failed" || undefined} onClick={() => store.selectRemoval(node, r.id)}>

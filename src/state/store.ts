@@ -600,6 +600,8 @@ export interface AppState {
   objectPreparing: readonly PhotoId[];
   /** A `mask_find` is under way for this photo: its Object rows say "Finding…". */
   objectFinding: PhotoId | null;
+  /** The Object removal whose click or box the core is answering (`mask_find`): its row says "Finding…". One at a time, as the finds are. */
+  removalFinding: { photoId: PhotoId; node: number; id: number } | null;
   /**
    * The kinds whose newest Subject or People mask found nothing, by photo (`vision_state`, `docs/23` §7.6): their rows say "Nothing found". The core
    * sends the list each time its worker ends; a photo it has not sent one for has none.
@@ -771,6 +773,7 @@ export function initialState(): AppState {
     objectPlacing: false,
     objectPreparing: [],
     objectFinding: null,
+    removalFinding: null,
     visionNothing: {},
     depthFailed: {},
     faces: {},
@@ -2446,7 +2449,7 @@ export class AppStore {
    * object was found. The core resolves the removal by its id in the `mask` argument of `mask_find` (`docs/37` §15, OR-06).
    */
   findRemovalObject(photoId: PhotoId, node: number, prompt: MaskFindPrompt, fresh = false): Promise<boolean> {
-    const run = async (): Promise<boolean> => {
+    const find = async (): Promise<boolean> => {
       let target = this.selectedRemoval(photoId, node);
       let added = false;
       if (target?.select.kind !== "object" || fresh) {
@@ -2477,6 +2480,17 @@ export class AppStore {
         this.fail(error);
         if (added) await this.update(patchOf(node, { removals: { remove: [id] } }), true, photoId);
         return false;
+      }
+    };
+    const run = async (): Promise<boolean> => {
+      // The row says "Finding…" from the click on, a new removal's too, so the id is the one it is about to get.
+      const selected = this.selectedRemoval(photoId, node);
+      const id = !fresh && selected?.select.kind === "object" ? selected.id : nextRemovalId(this.removalItem(photoId, node)?.removals ?? []);
+      this.set({ removalFinding: { photoId, node, id } });
+      try {
+        return await find();
+      } finally {
+        this.set({ removalFinding: null });
       }
     };
     const next = this.finds.then(run, run);

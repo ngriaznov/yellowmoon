@@ -201,11 +201,11 @@ export function hasSource(removal: Removal, phase?: RemovalPhase): boolean {
 }
 
 /** The row's sub-line (`design/object-removal/mockup-notes.md`): the method, then " · Finding…" or " · Can't be made"; the empty-selection sentence when nothing is marked. "Ready" is never written. */
-export function rowLine(removal: Removal, phase?: RemovalPhase): string {
-  if (emptySelection(removal.select)) return REMOVAL_TEXT.emptySelection;
+export function rowLine(removal: Removal, phase?: RemovalPhase, answering = false): string {
+  if (emptySelection(removal.select)) return answering ? "Finding…" : REMOVAL_TEXT.emptySelection;
   const name = methodName(resolvedMethod(removal, phase));
   if (!removal.enabled) return `${name} · Off`;
-  if (phase?.phase === "finding") return `${name} · Finding…`;
+  if (answering || phase?.phase === "finding") return `${name} · Finding…`;
   if (phase?.phase === "failed") return `${name} · Can't be made`;
   return name;
 }
