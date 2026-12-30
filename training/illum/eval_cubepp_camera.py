@@ -13,7 +13,9 @@ in degrees and signed along and across the light locus (:func:`training.illum.ev
 and by the dataset's labels and by how far the measured light is off the locus. It also prints the distribution of the
 camera's error next to the one the training scenes assume (:func:`training.illum.scenes.as_shot_uv`).
 
-Images whose white balance was not automatic are left out. ``RedBalance`` is read as the gain WB_R / WB_G, so the
+An image in automatic mode takes the white of the CSV row (what the camera used). Under a fixed or manual setting the
+camera's own automatic estimate is still stored (``WB_RGGBLevelsAuto``), and that is taken; without it the image is left
+out. ``--check-only`` joins every id of the markup and prints the counts, without the photos. ``RedBalance`` is read as the gain WB_R / WB_G, so the
 camera's white in raw RGB is ``(1 / RedBalance, 1, 1 / BlueBalance)``; this is checked against
 ``WB_RGGBLevelsAsShot`` of every image and the run stops if it does not hold. The white goes into the profile's camera
 RGB with the same 3 x 3 as the measured grey.
@@ -25,6 +27,7 @@ better or worse.
         --split test=testdata/cubepp/SimpleCube++/test --split train=testdata/cubepp/SimpleCube++/train \
         --properties test=.../test_properties.csv --properties train=.../train_properties.csv \
         --models data/models/illum --models training/illum/candidates --out testdata/out/cubepp/camera/results.json
+    python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --check-only
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ import argparse
 import csv
 import json
 import sys
+from collections import Counter
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -94,13 +98,17 @@ def read_exif(path: Path) -> dict:
     return doc[0] if isinstance(doc, list) else doc
 
 
+def white_balance_mode(tags: dict) -> str:
+    """The white balance mode: the maker note's if there is one, else the EXIF tag."""
+    maker = [v for k, v in tags.items() if k.lower() == "makernotes:whitebalance"]
+    v = maker[0] if maker else _tag(tags, "WhiteBalance")
+    return "?" if v in (None, "") else str(v).strip()
+
+
 def is_auto(tags: dict) -> bool:
-    """Was the white balance automatic? The maker note's mode if there is one, else the EXIF tag (0 is auto)."""
-    v = _tag(tags, "WhiteBalance")
-    maker = {k: x for k, x in tags.items() if k.lower() == "makernotes:whitebalance"}
-    if maker:
-        v = next(iter(maker.values()))
-    return str(v).strip().lower().startswith("auto") or str(v).strip() == "0"
+    """Was the white balance automatic? A name starting with "Auto", or the number 0."""
+    mode = white_balance_mode(tags)
+    return mode.lower().startswith("auto") or mode == "0"
 
 
 def camera_white(row: dict) -> np.ndarray | None:
@@ -111,9 +119,9 @@ def camera_white(row: dict) -> np.ndarray | None:
     return np.array([1.0 / r, 1.0, 1.0 / b])
 
 
-def levels_white(tags: dict) -> np.ndarray | None:
-    """The same from ``WB_RGGBLevelsAsShot`` (gains R G G B), for the check of :func:`camera_white`."""
-    v = _tag(tags, "WB_RGGBLevelsAsShot", "WB_RGGBLevels")
+def levels_white(tags: dict, *names: str) -> np.ndarray | None:
+    """The white of a tag of gains R G G B (by default the as-shot one), green = 1."""
+    v = _tag(tags, *(names or ("WB_RGGBLevelsAsShot", "WB_RGGBLevels")))
     if v is None:
         return None
     x = [_number(t) for t in (v if isinstance(v, list) else str(v).split())]
@@ -134,51 +142,71 @@ def exif_bv(tags: dict) -> float | None:
     return float(np.log2(n * n / t) - np.log2(iso / 100.0))
 
 
-def join(markup: Path, names: list[str]) -> tuple[dict[str, dict], dict]:
-    """``{image: {"white": raw camera white, "bv": value or None}}`` for the images of ``names`` with an automatic
-    white balance, and the counts of what was left out and checked."""
+def read_markup(markup: Path) -> tuple[dict[str, dict[str, str]], dict[str, Path]]:
+    """The CSV rows and the EXIF files of the unpacked ``markup.zip``, by image id."""
     csv_path = next(iter(sorted(markup.rglob("cam_estimation.csv"))), None)
     if csv_path is None:
         raise SystemExit(f"no cam_estimation.csv under {markup}")
-    rows = read_camera_csv(csv_path)
     exif = {p.stem: p for p in markup.rglob("*.json") if p.parent.name == "exif"}
+    return read_camera_csv(csv_path), exif
+
+
+def join(markup: Path, names: list[str] | None = None) -> tuple[dict[str, dict], dict]:
+    """``{image: {"white": raw camera white, "bv": value or None}}`` for the images of ``names`` (all ids of the markup
+    by default) with an automatic white, and the counts of what was seen, left out and checked. ``white`` is the CSV's in
+    automatic mode and ``WB_RGGBLevelsAuto`` otherwise."""
+    rows, exif = read_markup(markup)
+    if names is None:
+        names = sorted(set(rows) | set(exif))
     out: dict[str, dict] = {}
-    count = {"images": len(names), "no_camera_row": 0, "no_exif": 0, "not_auto": 0, "no_white": 0,
-             "levels_checked": 0, "levels_mismatch": 0, "used": 0}
-    bv_diff = []
+    count = {"images": len(names), "no_exif": 0, "no_camera_row": 0, "not_auto_without_auto_levels": 0,
+             "no_white": 0, "from_as_shot": 0, "from_auto_levels": 0, "levels_checked": 0, "levels_mismatch": 0,
+             "used": 0}
+    modes: Counter = Counter()
+    bv_diff, auto_diff = [], []
     for name in names:
-        if name not in rows:
-            count["no_camera_row"] += 1
-            continue
         if name not in exif:
             count["no_exif"] += 1
             continue
         tags = read_exif(exif[name])
-        if not is_auto(tags):
-            count["not_auto"] += 1
-            continue
-        white = camera_white(rows[name])
-        if white is None:
-            count["no_white"] += 1
-            continue
-        levels = levels_white(tags)
-        if levels is not None:
+        modes[white_balance_mode(tags)] += 1
+        row = rows.get(name, {})
+        white, as_shot = camera_white(row), levels_white(tags)
+        auto = levels_white(tags, "WB_RGGBLevelsAuto")
+        if white is not None and as_shot is not None:  # does RedBalance mean what we think? In any mode.
             count["levels_checked"] += 1
-            count["levels_mismatch"] += int(np.abs(white / levels - 1.0).max() > 0.01)
-        bv = _number(rows[name].get("lightvalue"))
+            count["levels_mismatch"] += int(np.abs(white / as_shot - 1.0).max() > 0.01)
+        if is_auto(tags):
+            if not row:
+                count["no_camera_row"] += 1
+                continue
+            if white is None:
+                count["no_white"] += 1
+                continue
+            if auto is not None and as_shot is not None:  # does the Auto tag mean what we think?
+                auto_diff.append(float(bl.angular_error_deg(auto, as_shot)))
+            count["from_as_shot"] += 1
+        elif auto is not None:
+            white = auto
+            count["from_auto_levels"] += 1
+        else:
+            count["not_auto_without_auto_levels"] += 1
+            continue
+        bv = _number(row.get("lightvalue"))
         own = exif_bv(tags)
         if bv is not None and own is not None:
             bv_diff.append(abs(bv - own))
-        out[name] = {"white": white, "bv": bv}
+        out[name] = {"white": white, "bv": bv if bv is not None else own}
     count["used"] = len(out)
+    count["modes"] = dict(modes.most_common())
     if count["levels_checked"] == 0 and out:
-        raise SystemExit("no image has WB_RGGBLevelsAsShot: the meaning of RedBalance cannot be checked")
+        raise SystemExit(f"no image has WB_RGGBLevelsAsShot: the meaning of RedBalance cannot be checked: {count}")
     if count["levels_mismatch"] > MAX_LEVEL_MISMATCH_SHARE * count["levels_checked"]:
         raise SystemExit(f"RedBalance / BlueBalance do not agree with WB_RGGBLevelsAsShot: {count}")
-    if bv_diff:
-        count["light_value_minus_exif_bv"] = {"median_abs": round(float(np.median(bv_diff)), 3),
-                                              "p95_abs": round(float(np.percentile(bv_diff, 95)), 3),
-                                              "n": len(bv_diff)}
+    for key, v in (("auto_levels_minus_as_shot_deg_in_auto_mode", auto_diff), ("light_value_minus_exif_bv", bv_diff)):
+        if v:
+            count[key] = {"median_abs": round(float(np.median(v)), 3), "p95_abs": round(float(np.percentile(v, 95)), 3),
+                          "n": len(v)}
     return out, count
 
 
@@ -347,16 +375,23 @@ def _pairs(values: list[str]) -> dict[str, Path]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--markup", type=Path, required=True, help="where markup.zip was unpacked")
-    ap.add_argument("--split", action="append", required=True, help="name=folder with gt.csv and PNG/")
+    ap.add_argument("--check-only", action="store_true", help="join every id of the markup, print the counts, stop")
+    ap.add_argument("--split", action="append", default=[], help="name=folder with gt.csv and PNG/")
     ap.add_argument("--properties", action="append", default=[], help="name=properties CSV of that split")
-    ap.add_argument("--models", action="append", type=Path, required=True, help="folder of model files (repeatable)")
+    ap.add_argument("--models", action="append", type=Path, default=[], help="folder of model files (repeatable)")
     ap.add_argument("--src-camera", default="Canon_EOS_600D")
     ap.add_argument("--black-level", type=float, default=2048.0)
     ap.add_argument("--white-level", type=float, default=cpp.WHITE_14BIT)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--procs", type=int, default=2)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
+    if args.check_only:
+        count = join(args.markup)[1]
+        print(json.dumps(count, indent=1))
+        return 0 if count["used"] else 1
+    if not (args.split and args.models and args.out):
+        ap.error("--split, --models and --out are needed without --check-only")
     model_paths = [str(p) for d in args.models for p in sorted(d.glob("*.json"))]
     props = _pairs(args.properties)
     results = {name: run_split(root, args.markup, props.get(name), model_paths, args.src_camera, args.black_level,

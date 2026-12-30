@@ -42,13 +42,39 @@ jobs:
       - run: tools/fetch/spectral.sh
       - name: The Cube++ record
         run: tools/fetch/cubepp.sh --list
-      # Only the zip is cached (2 GB); cubepp.sh skips a file of the right size and checks its pinned SHA-256 either way.
-      - uses: actions/cache@v4
+      # The cameras' own white balance (markup.zip of the full record, 20 MB): fetched and checked before the 2 GB.
+      # FIRST RUN ONLY without a pin: the step prints the SHA-256, which goes into PINS of tools/fetch/cubepp.sh in the next commit, and --accept-new is then removed.
+      - name: The camera estimates (markup.zip)
+        run: |
+          tools/fetch/cubepp.sh --accept-new --only=markup.zip
+          echo "pin this line:"; cat testdata/cubepp/SHA256SUMS
+          m=testdata/cubepp/markup
+          unzip -l testdata/cubepp/markup.zip | awk '{print $4}' | sed -E 's#/[^/]*$#/#' | sort | uniq -c | sed -n '1,40p'
+          csv="$(find "$m" -name cam_estimation.csv -print -quit)"
+          echo "$csv"; sed -n '1,4p' "$csv"
+          python3 -I - "$m" <<'PY'
+          import json, pathlib, sys
+          p = sorted(q for q in pathlib.Path(sys.argv[1]).rglob("*.json") if q.parent.name == "exif")[0]
+          d = json.loads(p.read_text(errors="replace"))
+          d = d[0] if isinstance(d, list) else d
+          print(p.name, {k: v for k, v in d.items() if any(w in k for w in
+                ("WhiteBalance", "WB_RGGB", "Balance", "ColorTemp", "LightValue", "FNumber", "ExposureTime", "ISO"))})
+          PY
+          python3 -m training.illum.eval_cubepp_camera --markup "$m" --check-only
+      # Only the zip is cached (2 GB). Saved right after the verified download, not at the end of the job: a failed gate
+      # fails the job. cubepp.sh skips a file of the right size and checks its pinned SHA-256 either way.
+      - uses: actions/cache/restore@v4
+        id: simplecube
         with:
           path: testdata/cubepp/SimpleCube++.zip
           key: cubepp-simplecube-7a78d808
       - name: SimpleCube++
         run: tools/fetch/cubepp.sh --only=SimpleCube++.zip
+      - uses: actions/cache/save@v4
+        if: steps.simplecube.outputs.cache-hit != 'true'
+        with:
+          path: testdata/cubepp/SimpleCube++.zip
+          key: cubepp-simplecube-7a78d808
       - name: Layout
         run: |
           ls testdata/cubepp "$D" "$D/test" "$D/auxiliary"
@@ -95,24 +121,6 @@ jobs:
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
           python3 -m training.illum.eval_cubepp --model data/models/illum/sony-ilce-7rm4.json --root "$D/test" $ARGS \
             "${props[@]}" --uv-offset="$off" --out "$OUT/calibrated-sony-ilce-7rm4.json" || true
-      # The cameras' own white balance (markup.zip of the full record). FIRST RUN ONLY without a pin: the step prints the
-      # SHA-256, which goes into PINS of tools/fetch/cubepp.sh in the next commit, and --accept-new is then removed.
-      - name: The camera estimates (markup.zip)
-        run: |
-          tools/fetch/cubepp.sh --accept-new --only=markup.zip
-          echo "pin this line:"; cat testdata/cubepp/SHA256SUMS
-          m=testdata/cubepp/markup
-          unzip -l testdata/cubepp/markup.zip | awk '{print $4}' | sed -E 's#/[^/]*$#/#' | sort | uniq -c | sed -n '1,40p'
-          csv="$(find "$m" -name cam_estimation.csv -print -quit)"
-          echo "$csv"; sed -n '1,4p' "$csv"
-          python3 -I - "$m" <<'PY'
-          import json, pathlib, sys
-          p = sorted(q for q in pathlib.Path(sys.argv[1]).rglob("*.json") if q.parent.name == "exif")[0]
-          d = json.loads(p.read_text(errors="replace"))
-          d = d[0] if isinstance(d, list) else d
-          print(p.name, {k: v for k, v in d.items() if any(w in k for w in
-                ("WhiteBalance", "WB_RGGB", "Balance", "ColorTemp", "LightValue", "FNumber", "ExposureTime", "ISO"))})
-          PY
       - name: The estimator against the camera's white
         run: |
           python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \

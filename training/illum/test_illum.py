@@ -279,7 +279,7 @@ class Evaluation(unittest.TestCase):
         self.assertGreater(float(a[0]), 0.03)
 
     def test_cubepp_camera_join_and_report(self):
-        """The camera's white from the CSV is checked against the EXIF levels; only automatic images count."""
+        """The camera's white: the CSV's in automatic mode, the Auto levels otherwise, else the image is left out."""
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as d:
@@ -287,19 +287,30 @@ class Evaluation(unittest.TestCase):
             exif = root / "auxiliary" / "extra" / "exif"
             exif.mkdir(parents=True)
             rows = ["image,Composite:BlueBalance,Composite:RedBalance,Composite:LightValue"]
-            for name, mode, red, blue in (("a", "Auto", 2.0, 1.6), ("b", "Daylight", 2.0, 1.6), ("c", "Auto", 1.5, 2.4)):
+            for name, mode, red, blue, auto in (("a", "Auto", 2.0, 1.6, "2048 1024 1024 1638"),
+                                               ("b", "Daylight", 2.0, 1.6, "2560 1024 1024 1280"),
+                                               ("c", "Auto", 1.5, 2.4, None), ("d", "Daylight", 2.0, 1.6, None)):
                 rows.append(f"{name},{blue},{red},11.0")
                 tags = {"MakerNotes:WhiteBalance": mode, "EXIF:WhiteBalance": "Auto", "EXIF:FNumber": 8,
                         "EXIF:ExposureTime": "1/250", "EXIF:ISO": 800,
                         "MakerNotes:WB_RGGBLevelsAsShot": f"{1024 * red} 1024 1024 {1024 * blue}"}
+                if auto:
+                    tags["MakerNotes:WB_RGGBLevelsAuto"] = auto
                 (exif / f"{name}.json").write_text(json.dumps([tags]))
             (exif.parent / "cam_estimation.csv").write_text("\n".join(rows) + "\n")
-            cams, count = cam.join(root, ["a", "b", "c", "missing"])
-            self.assertEqual(sorted(cams), ["a", "c"])
-            self.assertEqual((count["not_auto"], count["no_camera_row"], count["levels_mismatch"]), (1, 1, 0))
-            np.testing.assert_allclose(cams["a"]["white"], [0.5, 1.0, 0.625])
+            cams, count = cam.join(root, ["a", "b", "c", "d", "missing"])
+            self.assertEqual(sorted(cams), ["a", "b", "c"])
+            self.assertEqual(count["modes"], {"Auto": 2, "Daylight": 2})
+            self.assertEqual((count["from_as_shot"], count["from_auto_levels"], count["not_auto_without_auto_levels"],
+                              count["no_exif"], count["levels_mismatch"]), (2, 1, 1, 1, 0))
+            np.testing.assert_allclose(cams["a"]["white"], [0.5, 1.0, 0.625])  # automatic: the CSV's
+            np.testing.assert_allclose(cams["b"]["white"], [0.4, 1.0, 0.8])  # fixed setting: the Auto levels
             self.assertEqual(cams["a"]["bv"], 11.0)
+            self.assertEqual(count["auto_levels_minus_as_shot_deg_in_auto_mode"]["n"], 1)
+            self.assertLess(count["auto_levels_minus_as_shot_deg_in_auto_mode"]["p95_abs"], 0.1)
             self.assertLess(count["light_value_minus_exif_bv"]["median_abs"], 0.1)  # log2(64 * 250 / 8) = 10.97
+            with mock.patch("sys.stdout"):
+                self.assertEqual(cam.main(["--markup", str(root), "--check-only"]), 0)
             # the whole run, PNG reading replaced: a shipped model and a candidate over one split
             split = root / "split"
             (split / "PNG").mkdir(parents=True)
@@ -314,7 +325,7 @@ class Evaluation(unittest.TestCase):
             self.assertEqual(code, 0)
             res = json.loads((root / "r.json").read_text())["test"]
             self.assertEqual(len(res["profiles"]), 14)
-            self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 2)
+            self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 3)
             # a CSV that means something else than the levels stops the run
             (exif.parent / "cam_estimation.csv").write_text(rows[0] + "\na,0.625,0.5,11.0\n")
             with self.assertRaises(SystemExit):
