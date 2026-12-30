@@ -15,7 +15,6 @@ from pathlib import Path
 from training.common import paths
 from training.illum import model as md
 from training.illum import spectra as sp
-from training.sensor_map.registry_data import PROFILES
 
 MODELS = paths.REPO_ROOT / "data" / "models" / "illum"
 STAND_IN = "sony-ilce-7rm4"
@@ -32,7 +31,7 @@ def _row(s, nd=2):
 def build(date: str, models_dir: Path = MODELS) -> str:
     reps = {}
     models = {}
-    for p in PROFILES:
+    for p in sp.ALL_PROFILES:
         mp = models_dir / f"{p.id}.json"
         rp = models_dir / "metrics" / f"{p.id}.json"
         if mp.exists() and rp.exists():
@@ -48,6 +47,14 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     w(f"Version {any_m.version}, {date}. Trained with `training/illum/` at git base `{meta.get('git_base', 'unknown')[:12]}` "
       f"(working tree; training sources SHA-256 `{meta.get('training_code_sha256', 'unknown')[:16]}`). "
       "Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.\n")
+    later = {}
+    for pid, m in models.items():
+        k = (m.meta.get("git_base", "unknown"), m.meta.get("training_code_sha256", "unknown"))
+        if k != (meta.get("git_base", "unknown"), meta.get("training_code_sha256", "unknown")):
+            later.setdefault(k, []).append(pid)
+    for (base, code), pids in later.items():
+        w(f"{', '.join(f'`{p}`' for p in pids)}: trained later with the same recipe, at git base `{base[:12]}` "
+          f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles and in their nominal noise values).\n")
     w("## Purpose\n")
     w("Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_scene` (camera RGB of the light, green = 1, "
       "in the camera's raw scale), probabilities over six classes (daylight, shade/overcast, tungsten/halogen, fluorescent, LED, "
@@ -174,6 +181,28 @@ def build(date: str, models_dir: Path = MODELS) -> str:
             for pid, s in r["cross_camera"].items():
                 w(f"| `{pid}` | {_row(s['with_prior'])} | {_row(s['histogram_only'])} |")
 
+    fuji = {pid: r for pid, r in reps.items() if pid.startswith("fujifilm-")}
+    if fuji:
+        w("\n### Fujifilm\n")
+        w("Three profiles with published curves (X-T3, X-T4, GFX 100); the recipe, the scenes and the split are those of the Sony "
+          "models. Nominal noise values by sensor class, not measurements: full well 40 000 electrons for the X-T3 and X-T4 (the "
+          "26 MP APS-C sensor, as the ILCE-6400 entry), 52 000 for the GFX 100 (3.76 um pixels, the pitch of the A7R IV entry), "
+          "read noise 3 electrons. The as-shot error model is the Sony one; nothing was measured on Fujifilm cameras.\n")
+        w("**Against the as-shot white and grey world** (test set, median / p90 / worst):\n")
+        w("| Profile | as-shot alone | grey world + as-shot prior | FFCC + as-shot prior (shipped) |")
+        w("|---|---|---|---|")
+        for pid, r in fuji.items():
+            b = r["baselines_test"]
+            w(f"| `{pid}` | {_row(b['as_shot_only'])} | {_row(b['grey_world_plus_as_shot_prior'])} | "
+              f"{_row(r['test']['with_prior']['all'])} |")
+        w("\n**Stand-in sensitivity between the three** (model on scenes rendered through another body's curves; median / p90 / worst). "
+          "The X-T3 and the GFX 100 are the stand-ins of the X and GFX bodies without curves.\n")
+        w("| Model | Body | with prior | histogram only |")
+        w("|---|---|---|---|")
+        for pid, r in fuji.items():
+            for other, s in r.get("cross_camera", {}).items():
+                w(f"| `{pid}` | `{other}` | {_row(s['with_prior'])} | {_row(s['histogram_only'])} |")
+
     w("\n## The sensor-map gate with estimated lights\n")
     w("`training/illum/gate_estimated.py` re-runs the M1-05 gate (99 CES, nine held-out lights, tables refitted without LED-B3, LED-RGB1 "
       "and LED-V2) with the light taken from the estimator on synthetic scenes lit by each gate light (A7R IV: 200 scenes per light): "
@@ -267,7 +296,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     out = args.out or args.models_dir / "MODEL_CARD.md"
     out.write_text(build(args.date, args.models_dir))
-    sums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(args.models_dir.glob("sony-*.json"))]
+    sums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(args.models_dir.glob("*.json"))]
     (args.models_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n")
     print("wrote", out)
     return 0

@@ -2,7 +2,7 @@
 # zenodo.org is not reachable from the agents' cloud containers, so it runs here. It downloads only SimpleCube++ (about
 # 2 GB of the 200 GB record; Ershov et al. 2020, CC BY 4.0), evaluates every shipped profile's model on the test split
 # with the Canon photos mapped to the profile's camera RGB (training/illum/eval_cubepp.py), adds the train split for
-# one profile as a larger sample (the estimator never trained on Cube++, so both splits are unseen), and reports.
+# three profiles as a larger sample (the estimator never trained on Cube++, so both splits are unseen), and reports.
 # A failed gate fails the job and is reported, never hidden. Nothing is committed; the data stays on the runner.
 name: cubepp
 
@@ -68,7 +68,7 @@ jobs:
           mkdir -p "$OUT"
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
           status=0
-          for m in data/models/illum/sony-*.json; do
+          for m in data/models/illum/*.json; do
             id="$(basename "$m" .json)"
             rc=0
             python3 -m training.illum.eval_cubepp --model "$m" --root "$D/test" $ARGS "${props[@]}" \
@@ -77,11 +77,14 @@ jobs:
             echo "$id: exit $rc"
           done
           echo "status=$status" >> "$GITHUB_ENV"
-      - name: The train split, one profile
+      - name: The train split, one profile of each maker's sensors
         run: |
           props=(); [ -f "$D/auxiliary/train_properties.csv" ] && props=(--properties "$D/auxiliary/train_properties.csv")
-          python3 -m training.illum.eval_cubepp --model data/models/illum/sony-ilce-7rm4.json --root "$D/train" $ARGS \
-            "${props[@]}" --out "$OUT/train-sony-ilce-7rm4.json" || true
+          for id in sony-ilce-7rm4 fujifilm-x-t3 fujifilm-gfx-100; do
+            [ -f "data/models/illum/$id.json" ] || continue
+            python3 -m training.illum.eval_cubepp --model "data/models/illum/$id.json" --root "$D/train" $ARGS \
+              "${props[@]}" --out "$OUT/train-$id.json" || true
+          done
       # The train split's median offset subtracted from the estimate, scored on the test split: how much of the error is
       # a constant calibration between the synthetic training scenes and real photos.
       - name: Calibrated on the train split, scored on the test split
@@ -107,7 +110,7 @@ jobs:
               print(f"| {split} | {pid} | {r['n']} | {r['median']:.2f} | {r['mean']:.2f} | {r['p90']:.2f} | {r['p95']:.2f} | "
                     f"{r['max']:.1f} | {'pass' if r['pass'] else 'FAIL'} |")
           for split, pid, r in rows:
-              if pid in ("sony-ilce-7rm4", "sony-ilce-7m4"):
+              if pid in ("sony-ilce-7rm4", "sony-ilce-7m4") or pid.startswith("fujifilm-"):
                   print(f"\n{split} {pid} by label:")
                   for label, groups in r.get("by_label", {}).items():
                       print("  " + label + ": " + ", ".join(f"{g} n={v['n']} median={v['median']:.2f} p90={v['p90']:.2f}"
