@@ -43,11 +43,9 @@ jobs:
       - name: The Cube++ record
         run: tools/fetch/cubepp.sh --list
       # The cameras' own white balance (markup.zip of the full record, 20 MB): fetched and checked before the 2 GB.
-      # FIRST RUN ONLY without a pin: the step prints the SHA-256, which goes into PINS of tools/fetch/cubepp.sh in the next commit, and --accept-new is then removed.
       - name: The camera estimates (markup.zip)
         run: |
-          tools/fetch/cubepp.sh --accept-new --only=markup.zip
-          echo "pin this line:"; cat testdata/cubepp/SHA256SUMS
+          tools/fetch/cubepp.sh --only=markup.zip
           m=testdata/cubepp/markup
           unzip -l testdata/cubepp/markup.zip | awk '{print $4}' | sed -E 's#/[^/]*$#/#' | sort | uniq -c | sed -n '1,40p'
           csv="$(find "$m" -name cam_estimation.csv -print -quit)"
