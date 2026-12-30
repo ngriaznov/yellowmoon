@@ -20,6 +20,7 @@ Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro
 - **`ym render --help` no longer shows an example with an option that does not exist.**
 - **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
 - **Object Removal: a filled area keeps its colour when you change the exposure.** Next to something dark or strongly coloured, a Fill in a darkened photo could stay too light and turn teal or grey.
+- **Object Removal: a filled area follows your adjustments.** With Object Removal after Main, a Fill could stand out as too light, too dark or off in colour when you changed Exposure, Shadows, Black, Saturation, the curve and other controls. It now takes the same adjustments as the picture round it. Adjustments limited by a mask are not covered.
 
 ## [0.4.1] - 2026-12-30
 

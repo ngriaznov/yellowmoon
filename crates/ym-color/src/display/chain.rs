@@ -38,6 +38,8 @@
 //! C9. Their log code values are shown as if they were display code values: each channel clamped to
 //! `[0, 1]`, no transfer function, no primaries conversion.
 
+mod content;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -279,6 +281,18 @@ impl PlanState {
             buffers: vec![[0.0; 3]; buffers],
             c8,
             c7,
+        }
+    }
+
+    /// Writes a step's picture to where the plan keeps it.
+    fn put(&mut self, o: Option<PictureOut>, v: [f64; 3]) {
+        if let Some(o) = o {
+            if let Some(r) = o.register {
+                self.registers[usize::from(r)] = v;
+            }
+            if let Some(b) = o.buffer {
+                self.buffers[usize::from(b)] = v;
+            }
         }
     }
 }

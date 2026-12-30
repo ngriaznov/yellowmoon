@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use ym_color::consts::Vec3;
-use ym_color::consts::linalg::Mat3;
+use ym_color::consts::linalg::{Mat3, mul_vec};
 use ym_color::display::mix::{self, Source};
 use ym_color::display::{
     BlendMode, ChainParams, ColorChain, JoinParams, MainNode, NodeParams, NodeSet, Trim,
@@ -718,5 +718,71 @@ fn a_chain_with_joins_is_the_same_bits_on_every_call() {
         let (a, b) = (at(&c, px), at(&again, px));
         assert_eq!(a, b);
         assert_eq!(a, at(&c, px));
+    }
+}
+
+// ---- a value without a place (`docs/37` section 4.2, OR-F20) ------------------------------------
+
+#[test]
+fn a_value_without_a_place_runs_the_nodes_that_depend_on_the_value_alone() {
+    let masked = NodeParams {
+        masks: NodeMasks {
+            invert: true,
+            ..NodeMasks::default()
+        },
+        ..visible(1.0)
+    };
+    let pixels = [[0.01, 0.02, 0.015], [0.2, 0.15, 0.1], [0.9, 0.3, 0.05]];
+    // C1 to C7, as the chain makes them.
+    let p = base();
+    let linear = |px: Vec3| p.tone.apply_rgb(mul_vec(&p.matrix, px));
+    // Correctors in a line run as they do on a pixel, bit for bit.
+    let line = Graph::default()
+        .corrector(2, Node(1), visible(1.0))
+        .render(Node(2));
+    // A node whose mask decides where it applies is passed over.
+    let past = Graph::default()
+        .corrector(2, Node(1), masked.clone())
+        .render(Node(2));
+    // Main alone at its identity changes nothing.
+    let neutral = Graph::default().render(Node(1));
+    assert!(line.changes_without_place());
+    assert!(!past.changes_without_place());
+    assert!(!neutral.changes_without_place());
+    for px in pixels {
+        let c7 = linear(px);
+        assert_eq!(line.apply_without_place(c7), at(&line, px));
+        assert_eq!(past.apply_without_place(c7), at(&neutral, px));
+    }
+    // A Layer changes a value even where every node is neutral.
+    let layer = Graph::default()
+        .join(
+            2,
+            JoinKind::Layer,
+            &[(Some(Node(1)), false), (Some(Node(1)), false)],
+            layer_of(BlendMode::Multiply, 1.0),
+        )
+        .render(Node(2));
+    assert!(layer.changes_without_place());
+    for px in pixels {
+        assert_eq!(layer.apply_without_place(linear(px)), at(&layer, px));
+    }
+    // A Parallel of a node's picture and a masked node's: the masked one is left out, the mixer runs.
+    let parallel = Graph::default()
+        .corrector(2, Node(1), visible(1.0))
+        .corrector(3, Node(1), masked)
+        .join(
+            4,
+            JoinKind::Parallel,
+            &[(Some(Node(2)), false), (Some(Node(3)), false)],
+            plain(),
+        )
+        .render(Node(4));
+    for px in pixels {
+        let got = parallel.apply_without_place(linear(px)).0;
+        let want = at(&line, px).0;
+        for c in 0..3 {
+            assert!((got[c] - want[c]).abs() < 1e-12, "{got:?} against {want:?}");
+        }
     }
 }

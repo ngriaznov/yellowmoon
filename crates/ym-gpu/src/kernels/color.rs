@@ -1687,6 +1687,7 @@ pub(super) fn body() -> String {
     s.push('\n');
     s.push_str(include_str!("../shaders/c13.wgsl"));
     s.push('\n');
+    s.push_str(include_str!("../shaders/gate.wgsl"));
     s.push_str(before);
     s.push_str(&template.replace("@P@", "_look").replace("@L@", "look_luts"));
     s.push_str(after);

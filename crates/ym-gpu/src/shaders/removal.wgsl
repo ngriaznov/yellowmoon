@@ -292,7 +292,8 @@ fn content_cell(i: i32, j: i32) -> vec3<f32> {
         return vec3<f32>(rm_out[k], rm_out[k + 1u], rm_out[k + 2u]);
     }
     let cell = vec3<f32>(rm_flts[k], rm_flts[k + 1u], rm_flts[k + 2u]);
-    // A content of the analysis was made at 0 EV (`Reexposure::code`); a diffusion's, above, from the node's own input.
+    // A content of the analysis was made at 0 EV (`Reexposure::code`). Those above need no move: a diffusion's was made from the
+    // node's own input, and one that nodes grade was moved and graded on the CPU (`ContentMove`).
     if (RM.f[2].x == 0.0 || !rm_finite3(cell)) {
         return cell;
     }

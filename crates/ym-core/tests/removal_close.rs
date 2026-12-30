@@ -605,6 +605,148 @@ fn a_fill_on_a_dark_and_red_rim_keeps_its_colour_at_any_exposure() {
     }
 }
 
+/// [`settings`] of one Fill on [`A`] behind a Main with the controls of `main` (the fields of a node in a settings file), at
+/// Input exposure `ev`.
+fn graded_fill(main: &Value, removals: &[Vec<Value>], ev: f64) -> DevelopSettings {
+    let mut s = settings(removals);
+    let mut doc = serde_json::to_value(&s).expect("settings");
+    let node = doc["nodes"]["items"]
+        .as_array_mut()
+        .expect("nodes")
+        .iter_mut()
+        .find(|n| n["id"] == 1)
+        .expect("Main");
+    for (key, value) in main.as_object().expect("controls") {
+        node[key] = value.clone();
+    }
+    s = serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a valid graph")
+        .0;
+    s.input_mut().exposure = ExposureSetting::manual_ev(ev);
+    s
+}
+
+/// OR-F20: the content of a Fill is made from a picture no node has graded, and Main stands before the removal node. The fill
+/// must be the picture with Main's trim and grade, also together with an Input exposure, with one analysis for all of them
+/// and the same bits for any tiles and threads. The double and the bound are OR-F19's.
+#[test]
+fn a_fill_goes_through_the_grade_of_the_nodes_before_it() {
+    let renderer = |tile: usize, threads: usize| {
+        let analyser = RemovalAnalyser::fake(Arc::new(CompositeSource::new(
+            Arc::new(HealSource::new()),
+            Arc::new(FarFill),
+        )));
+        Renderer::new(
+            Arc::new(NeutralOnly),
+            RenderOptions {
+                removal_analyser: Some(analyser),
+                data_root: Some(data_root()),
+                gpu: None,
+                threads,
+                full_tile_px: tile,
+                ..RenderOptions::default()
+            },
+        )
+        .expect("render thread")
+    };
+    let manual = |v: f64| json!({ "kind": "manual", "value": v });
+    let cases = [
+        (
+            "trim -2 EV",
+            json!({ "trim": { "exposure_ev": -2.0 } }),
+            0.0,
+        ),
+        ("trim +2 EV", json!({ "trim": { "exposure_ev": 2.0 } }), 0.0),
+        (
+            "temperature +60",
+            json!({ "trim": { "temperature": 60.0 } }),
+            0.0,
+        ),
+        (
+            "shadows -60",
+            json!({ "grade": { "shadows": manual(-60.0) } }),
+            0.0,
+        ),
+        (
+            "black +60",
+            json!({ "grade": { "black": manual(60.0) } }),
+            0.0,
+        ),
+        (
+            "contrast +60",
+            json!({ "grade": { "contrast": manual(60.0) } }),
+            0.0,
+        ),
+        (
+            "trim +2 EV at -2 EV",
+            json!({ "trim": { "exposure_ev": 2.0 } }),
+            -2.0,
+        ),
+        (
+            "contrast +60 at -2 EV",
+            json!({ "grade": { "contrast": manual(60.0) } }),
+            -2.0,
+        ),
+    ];
+    let (marked, clean) = (striped(&[A]), striped(&[]));
+    let fill = [vec![spot(1, A, "fill")]];
+    let (r, plain) = (
+        renderer(0, RenderOptions::default().full_tile_px),
+        renderer(0, RenderOptions::default().full_tile_px),
+    );
+    let views = |r: &Renderer, src: &PhotoSource| {
+        r.navigate(marked.id);
+        let _ = r.removals_viewer(src).expect("views");
+        let end = Instant::now() + Duration::from_secs(120);
+        while r.removal_worker_alive(marked.id) {
+            assert!(Instant::now() < end, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let neutral = json!({});
+    views(
+        &r,
+        &marked
+            .source()
+            .with_settings(graded_fill(&neutral, &fill, 0.0)),
+    );
+    let analyses = r.removal_analyses(marked.id);
+    let mut report = Vec::new();
+    let mut worst = 0.0f64;
+    for (name, main, ev) in &cases {
+        let got = worst_codes(
+            &display(
+                &r,
+                &marked.source().with_settings(graded_fill(main, &fill, *ev)),
+            ),
+            &display(
+                &plain,
+                &clean.source().with_settings(graded_fill(main, &[], *ev)),
+            ),
+        );
+        worst = worst.max(got);
+        report.push(format!("{name}: {got:.2} codes"));
+    }
+    println!("{}", report.join("\n"));
+    assert_eq!(r.removal_analyses(marked.id), analyses);
+    assert!(worst <= 6.0, "{}", report.join("\n"));
+
+    let src = marked
+        .source()
+        .with_settings(graded_fill(&cases[3].1, &fill, -1.0));
+    let whole = display(&r, &src);
+    for (tile, threads) in [(64, 1), (101, 3)] {
+        let other = renderer(tile, threads);
+        views(&other, &src);
+        assert!(
+            display(&other, &src).rgb == whole.rgb,
+            "tile {tile}, {threads} threads"
+        );
+    }
+}
+
 /// Touching and overlapping spots and one in a corner, of both methods: the same bits for any tile size, on 1, 3 and 4 threads
 /// and whatever the order of the list (`docs/37` section 3.8).
 #[test]

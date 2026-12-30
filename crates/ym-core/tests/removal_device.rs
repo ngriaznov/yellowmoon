@@ -480,6 +480,102 @@ fn a_fill_at_a_changed_exposure_matches_the_cpu_on_the_device() {
     );
 }
 
+/// OR-F20: where Main grades, a Fill's content is graded as Main grades the picture: the CPU does it before its maths, and the
+/// device reads the content the chain's own code made. The frames agree, also with an Input exposure, and neither a change of
+/// Main nor of the exposure reads the analysis again. Parity alone; `removal_close` tests that the grade is right.
+#[test]
+fn a_fill_behind_a_graded_main_matches_the_cpu_on_the_device() {
+    let Some(gpu) = gpu() else { return };
+    let d = marked();
+    let plain = d.source();
+    let fill = |mut spot: Value| {
+        spot["method"] = json!("fill");
+        spot
+    };
+    let node = removal_node(
+        2,
+        vec![
+            fill(spot_px(2, 560, 330, 0.03)),
+            fill(spot_px(3, 200, 150, 0.02)),
+        ],
+    );
+    let at = |ev: f64, main: &Value, nodes: Vec<Value>, ids: &[u32]| {
+        let input = json!({ "exposure": { "kind": "manual", "ev": ev } });
+        let mut doc = serde_json::to_value(graph(input, nodes, ids)).expect("settings");
+        let item = doc["nodes"]["items"]
+            .as_array_mut()
+            .expect("nodes")
+            .iter_mut()
+            .find(|n| n["id"] == 1)
+            .expect("Main");
+        for (key, value) in main.as_object().expect("controls") {
+            item[key] = value.clone();
+        }
+        let settings: DevelopSettings = serde_json::from_value(doc).expect("a document");
+        plain.with_settings(settings.validated().expect("a valid graph").0)
+    };
+    let analyser = || {
+        Some(RemovalAnalyser::fake(Arc::new(CompositeSource::new(
+            Arc::new(HealSource::new()),
+            Arc::new(StripedFill),
+        ))))
+    };
+    let cpu = renderer_with(None, 1024, 2, analyser());
+    let dev = renderer_with(Some(Arc::clone(&gpu)), 1024, 2, analyser());
+    let neutral = json!({});
+    let first = at(0.0, &neutral, vec![node.clone()], &[1, 2]);
+    for r in [&cpu, &dev] {
+        r.navigate(d.id);
+        settle(r, &first);
+    }
+    let made = (cpu.removal_analyses(d.id), dev.removal_analyses(d.id));
+    let mut st = ViewportState::new(ViewportRect::cell(f64::from(W), f64::from(H), 1.0));
+    st.mode = ViewportMode::Percent { value: 100.0 };
+    let ask = |r: &Renderer, src: &PhotoSource| {
+        let options = FrameOptions {
+            no_cache: true,
+            ..FrameOptions::default()
+        };
+        r.viewport_frame(src, &st, &options, &CancelToken::new())
+            .expect("frame")
+    };
+    let off = |a: &[u8], b: &[u8]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0)
+    };
+    let manual = |v: f64| json!({ "kind": "manual", "value": v });
+    for (main, ev) in [
+        (json!({ "trim": { "exposure_ev": -2.0 } }), 0.0),
+        (json!({ "trim": { "temperature": 60.0 } }), 1.0),
+        (json!({ "grade": { "contrast": manual(60.0) } }), 0.0),
+        (json!({ "grade": { "shadows": manual(-60.0) } }), -2.0),
+    ] {
+        let src = at(ev, &main, vec![node.clone()], &[1, 2]);
+        let (a, b) = (ask(&cpu, &src), ask(&dev, &src));
+        assert!(
+            !b.report.device_refused && b.report.cpu_reason.is_none(),
+            "the frame stays on the device: {:?}",
+            b.report.cpu_reason
+        );
+        assert_eq!(b.report.device, ComputeDevice::Gpu);
+        let moved = off(&a.rgba, &ask(&cpu, &at(ev, &main, Vec::new(), &[1])).rgba);
+        let with = off(&a.rgba, &b.rgba);
+        eprintln!("{main} at {ev:+} EV: device against CPU {with} codes, the node moved {moved}");
+        assert!(moved > 8, "{main}: the node does nothing");
+        assert!(
+            with <= 1,
+            "{main} at {ev:+} EV: the frame differs by {with} codes"
+        );
+    }
+    assert_eq!(
+        (cpu.removal_analyses(d.id), dev.removal_analyses(d.id)),
+        made
+    );
+}
+
 /// A crop that turns and straightens the node's input (the node's picture is resampled; a source may lie outside the crop): the device is
 /// the CPU's picture.
 #[test]
