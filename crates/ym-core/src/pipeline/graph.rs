@@ -1210,6 +1210,7 @@ struct Inner {
     surface_listener: Mutex<Option<surface::SurfaceListener>>,
     /// Who hears when the removal worker starts or ends its work for a photo (`Renderer::set_removal_listener`).
     removal_listener: Mutex<Option<removal::RemovalListener>>,
+    removal_asked_listener: Mutex<Option<removal::RemovalAskedListener>>,
     /// Who hears when the face worker starts or ends its work for a photo (`Renderer::set_faces_listener`).
     faces_listener: Mutex<Option<faces::FacesListener>>,
     /// Who hears when the scene worker starts or ends its work for a photo (`Renderer::set_scene_listener`).
@@ -1329,6 +1330,7 @@ impl Renderer {
                 depth_listener: Mutex::new(None),
                 surface_listener: Mutex::new(None),
                 removal_listener: Mutex::new(None),
+                removal_asked_listener: Mutex::new(None),
                 faces_listener: Mutex::new(None),
                 scene_listener: Mutex::new(None),
             }),

@@ -500,9 +500,8 @@
     if (failed) throw new Error("a removal failed: " + failed.textContent);
     // The Spot's row is selected for the picture: the selected removal's outline covers what was fixed, and the large one is the result to see.
     q("[data-removal-rows] li button.ym-mask-row__select").click();
-    // Drawn again (as before every photo picture), and each of the two removals has its outline on the photo: a list that says Fill
-    // over a photo that still shows the thing is not a picture of the app's result.
-    await refresh();
+    // Each of the two removals has its outline on the photo: a list that says Fill over a photo that still shows the thing is not a
+    // picture of the app's result.
     await waitFor("an outline for each removal", () => qa("[data-removal-outline]").length >= 2, config.frameTimeoutMs);
     await idle("the selection");
     await shoot("guide-object-removal", `${photo.name}, Object Removal with two removals`);

@@ -5297,6 +5297,36 @@ fn the_skin_note_and_the_face_reason_have_wire_words() {
     );
 }
 
+/// A removal is told as finding as soon as it is there, not when the worker's pass begins: the worker waits 150 ms, and on a
+/// photo's first removal it can be minutes inside the noise table, while the page showed the removal as made.
+#[test]
+fn a_removal_is_finding_as_soon_as_it_is_added() {
+    use crate::events::AppEvent;
+    use crate::wire::RemovalPhaseKind;
+    let analyser = ym_core::pipeline::RemovalAnalyser::from_text("const:0,40").expect("a double");
+    let h = Harness::with_removal(analyser);
+    h.open(1);
+    let id = h.develop().photos[0].id;
+    h.rect(300.0, 200.0);
+    h.api.set_current(id).expect("current");
+    h.frame_of_size(300, 200);
+    assert!(h.api.viewport().wait_idle(WAIT));
+    h.api
+        .update_settings(id, &removal_node_patch(json!([spot_removal(1, 0.3, 0.02)])))
+        .expect("a Removal node");
+    // No wait: the answer to the change has said it.
+    let told = h.events.events().into_iter().find_map(|e| match e {
+        AppEvent::RemovalState(s) => Some(s),
+        _ => None,
+    });
+    let told = told.expect("removal_state before the command returned");
+    assert_eq!(told.nodes[0].removals[0].phase, RemovalPhaseKind::Finding);
+    assert_eq!(
+        told.progress,
+        Some(crate::wire::RemovalProgress { done: 0, total: 1 })
+    );
+}
+
 #[test]
 fn an_object_removal_node_starts_the_worker_and_removal_state_comes_as_events() {
     use crate::events::AppEvent;

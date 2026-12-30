@@ -74,6 +74,9 @@ use crate::settings::{
 
 /// Who hears when the removal worker starts or ends its work for a photo ([`Renderer::set_removal_listener`]).
 pub(crate) type RemovalListener = Arc<dyn Fn(PhotoId, RemovalPhase) + Send + Sync>;
+/// Hears that a photo's removals were asked for ([`Renderer::set_removal_asked_listener`]). It is called with no lock held, on the
+/// thread that asked, so it must not wait for the worker.
+pub(crate) type RemovalAskedListener = Arc<dyn Fn(PhotoId) + Send + Sync>;
 
 /// The margin, as a fraction of the long edge, by which a hole is grown before it keeps a source away: the rim band and the patch
 /// (`docs/37` section 3.8), with slack for the key's conservative test.
@@ -1892,6 +1895,20 @@ impl Renderer {
         *lock(&self.inner.removal_listener) = Some(f);
     }
 
+    /// Who hears, at once, that the removals of a photo are wanted again. The worker's own words ([`RemovalPhase`]) come only when a
+    /// pass begins, which can be minutes later (the photo's noise table is made first); until then whoever shows the removals has to
+    /// be told that they are not made. Replaces the one set before.
+    pub fn set_removal_asked_listener(&self, f: RemovalAskedListener) {
+        *lock(&self.inner.removal_asked_listener) = Some(f);
+    }
+
+    fn removal_asked(&self, id: PhotoId) {
+        let listener = lock(&self.inner.removal_asked_listener).clone();
+        if let Some(f) = listener {
+            f(id);
+        }
+    }
+
     fn removal_notify(&self, id: PhotoId, phase: RemovalPhase) {
         let listener = lock(&self.inner.removal_listener).clone();
         if let Some(f) = listener {
@@ -2040,7 +2057,7 @@ impl Renderer {
         {
             self.faces_prepare_keyed(graph, &model, src, key);
         }
-        {
+        let start_worker = {
             let mut st = lock(&graph.removal.state);
             let pending = set
                 .all()
@@ -2053,10 +2070,18 @@ impl Renderer {
             // A node with no removal has the signature of no node at all, and still wants the photo's noise table.
             let table_wanted =
                 has_removal_node(&src.settings) && lock(&graph.removal.photo_noise).is_none();
-            if (pending == 0 && !table_wanted && st.last_sig.as_deref() == Some(sig.as_str()))
+            // Nothing to make, and nothing else under way: a wish or a run for other settings (an edit taken back) is replaced.
+            let made = pending == 0
+                && !table_wanted
+                && st.last_sig.as_deref() == Some(sig.as_str())
+                && st.wanted.is_none()
+                && st.running.is_none();
+            // A run that was stopped (the person left the photo and came back) makes nothing more: it is not under way.
+            if made
                 || st.wanted.as_ref().is_some_and(|w| w.sig == sig)
                 || st.running.as_ref().is_some_and(|r| {
-                    r.sig == sig || r.resolved_sig.as_deref() == Some(sig.as_str())
+                    !r.stop.is_cancelled()
+                        && (r.sig == sig || r.resolved_sig.as_deref() == Some(sig.as_str()))
                 })
             {
                 return;
@@ -2071,12 +2096,17 @@ impl Renderer {
                 sig,
                 at: Instant::now(),
             });
-            if st.worker {
-                return;
-            }
-            st.worker = true;
-            st.workers += 1;
+            let start = !std::mem::replace(&mut st.worker, true);
+            st.workers += u64::from(start);
+            start
+        };
+        if start_worker {
+            self.removal_start_worker(graph);
         }
+        self.removal_asked(graph.id());
+    }
+
+    fn removal_start_worker(&self, graph: &Arc<PhotoGraph>) {
         let renderer = self.clone();
         let worker_graph = Arc::clone(graph);
         let spawned = std::thread::Builder::new()

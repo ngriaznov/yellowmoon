@@ -6,9 +6,9 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 
 /** Every state the tool can capture, in the order it captures them. `light` needs a second photo to be worth it. */
 export const ALL_STATES = ["start", "look", "light", "colour", "colour-warp", "detail", "export"];
-/** The PNG each state is written to (the name of the state is the name of the file). */
 /** The pictures of the user guide (`docs/user/`). They are taken only when `--states` names them, after the states above. */
 export const GUIDE_STATES = ["nodes", "object-removal", "save-preset", "import-looks"];
+/** The PNG each state is written to (the name of the state is the name of the file). */
 export const FILE_OF_STATE = { start: "start-ready", look: "photo-look", light: "photo-light", colour: "photo-colour", "colour-warp": "photo-colour-warp", detail: "photo-detail", export: "photo-export", nodes: "guide-nodes", "object-removal": "guide-object-removal", "save-preset": "guide-save-preset", "import-looks": "guide-import-looks" };
 const PICK_KEYS = ["look", "light", "colour", "colour-warp", "detail", "export", "nodes", "object-removal", "save-preset"];
 

@@ -113,7 +113,7 @@ const config = {
   stableMs: options.stableMs,
   developTimeoutMs: 10 * 60 * 1000,
   frameTimeoutMs: 3 * 60 * 1000,
-  settleTimeoutMs: 4 * 60 * 1000,
+  settleTimeoutMs: 10 * 60 * 1000,
 };
 const driver = readFileSync(join(import.meta.dirname, "driver.js"), "utf8");
 

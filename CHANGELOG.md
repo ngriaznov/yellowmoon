@@ -17,6 +17,7 @@ The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Re
 
 ### Fixed
 
+- **Object Removal: a removal says "Finding…" until it is made.** The first removal on a photo could be listed as done for minutes while the photo still showed the thing.
 - **`ym render --help` no longer shows an example with an option that does not exist.**
 - **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
 - **Object Removal: a filled area keeps its colour when you change the exposure.** Next to something dark or strongly coloured, a Fill in a darkened photo could stay too light and turn teal or grey.

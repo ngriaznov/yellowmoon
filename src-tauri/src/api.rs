@@ -188,6 +188,7 @@ impl AppConfig {
 pub struct AppApi {
     core: Arc<Core>,
     emitter: Arc<dyn Emitter>,
+    removal_teller: RemovalTeller,
     viewport: Viewport,
     thumbs: Thumbnails,
     /// The node thumbnails of the node view (`node_thumbnails`).
@@ -318,12 +319,31 @@ fn removal_skin(note: ym_core::pipeline::SkinNote) -> Option<RemovalSkinKind> {
     }
 }
 
+/// Tells the page where a photo's removals stand, one teller at a time: the state is read and sent under one lock, so that an
+/// older reading is never sent after a newer one by another thread.
+#[derive(Clone)]
+struct RemovalTeller {
+    emitter: Arc<dyn Emitter>,
+    order: Arc<Mutex<()>>,
+}
+
+impl RemovalTeller {
+    fn tell(&self, core: &Core, id: ym_core::session::PhotoId) {
+        // The lock guards no data, so a teller that panicked leaves nothing half done.
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(state) = removal_state_event(core, id) {
+            self.emitter.emit(AppEvent::RemovalState(state));
+        }
+    }
+}
+
 /// The `removal_state` event for a photo: where each of its removals stands, from the photo's slot (`Core::removal_state`; nothing is
 /// asked of the worker), with each Heal's chosen offset and each Object's hole outline. `None` for a photo with no removal that is on.
 fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<RemovalState> {
     use ym_core::pipeline::{CantBeMade, RemovalStatus};
     let (set, progress) = core.removal_state(id)?;
     let mut nodes: Vec<RemovalNodeState> = Vec::new();
+    let mut finding = 0;
     for v in &set.views {
         let analysis = v.analysis.as_deref();
         let (phase, reason, message, retry) = match &v.status {
@@ -336,6 +356,7 @@ fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<Rem
             ),
             // A removal whose run was stopped is asked for again by the next change or `prepare_removals`: until then it is finding.
             RemovalStatus::Waiting | RemovalStatus::Running | RemovalStatus::Cancelled => {
+                finding += 1;
                 (RemovalPhaseKind::Finding, None, None, false)
             }
         };
@@ -375,10 +396,13 @@ fn removal_state_event(core: &Core, id: ym_core::session::PhotoId) -> Option<Rem
     }
     Some(RemovalState {
         photo_id: PhotoId(id.0),
-        progress: progress.map(|(done, total)| RemovalProgress {
-            done: u32::try_from(done).unwrap_or(u32::MAX),
-            total: u32::try_from(total).unwrap_or(u32::MAX),
-        }),
+        // Before a pass begins there is no count yet: none of the ones it is finding is done.
+        progress: progress
+            .or_else(|| (finding > 0).then_some((0, finding)))
+            .map(|(done, total)| RemovalProgress {
+                done: u32::try_from(done).unwrap_or(u32::MAX),
+                total: u32::try_from(total).unwrap_or(u32::MAX),
+            }),
         nodes,
     })
 }
@@ -402,6 +426,10 @@ impl AppApi {
         elevate: Box<dyn Elevate + Send + Sync>,
         cli: Option<CliLink>,
     ) -> Result<Arc<Self>, AppError> {
+        let removal_teller = RemovalTeller {
+            emitter: Arc::clone(&emitter),
+            order: Arc::default(),
+        };
         let mut options = CoreOptions::new(config.data_root.clone(), config.app_root.clone());
         // The device is opened here and nowhere else (`ym_core::app::gpu`), as `ym` opens it: the
         // same policy, the same adapter, the same budgets. The viewport's sink is made with it.
@@ -596,8 +624,17 @@ impl AppApi {
             // The worker that makes the analyses of the removals of the photo being looked at (`docs/37` section 3.3): while it runs
             // the viewport is busy and finding (the Removal node's head says "Finding... (n of m)"); each analysis it makes and its
             // end are told to the page as `removal_state` (every removal's state, each Heal's source, each Object's hole), and after
-            // each analysis and at the end the photo is drawn again with the fixes. The listener holds the core weakly: the core owns the renderer.
-            let emitter = Arc::clone(&emitter);
+            // each analysis and at the end the photo is drawn again with the fixes. The listeners hold the core weakly: the core owns
+            // the renderer. The state is also told as soon as the removals are asked for, so that none reads as made while it waits.
+            let asked = (removal_teller.clone(), Arc::downgrade(&core));
+            core.renderer
+                .set_removal_asked_listener(Arc::new(move |id| {
+                    let (teller, weak) = &asked;
+                    if let Some(core) = weak.upgrade() {
+                        teller.tell(&core, id);
+                    }
+                }));
+            let teller = removal_teller.clone();
             let shared = Arc::clone(&shared);
             let weak = Arc::downgrade(&core);
             core.renderer
@@ -608,10 +645,8 @@ impl AppApi {
                         RemovalPhase::Progress { .. } => {}
                         RemovalPhase::Finished { .. } => shared.masks_finding(false),
                     }
-                    if let Some(core) = weak.upgrade()
-                        && let Some(state) = removal_state_event(&core, id)
-                    {
-                        emitter.emit(AppEvent::RemovalState(state));
+                    if let Some(core) = weak.upgrade() {
+                        teller.tell(&core, id);
                     }
                     // Drawn again as each analysis is ready, so that a new fix shows while older ones are still made again,
                     // and at the end.
@@ -692,6 +727,7 @@ impl AppApi {
         node_thumbs.attach(&core).map_err(AppError::internal)?;
         Ok(Arc::new(Self {
             core,
+            removal_teller,
             emitter,
             viewport,
             thumbs,
@@ -1645,9 +1681,7 @@ impl AppApi {
     pub fn prepare_removals(&self, photo: PhotoId) -> Result<(), AppError> {
         let id = core_id(photo);
         self.core.prepare_removals(id);
-        if let Some(state) = removal_state_event(&self.core, id) {
-            self.emitter.emit(AppEvent::RemovalState(state));
-        }
+        self.removal_teller.tell(&self.core, id);
         Ok(())
     }
 

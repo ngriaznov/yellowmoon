@@ -1268,3 +1268,48 @@ fn the_new_removal_is_analysed_first_and_the_order_changes_no_bits() {
         assert_eq!(pieces(&set), pieces(&alone), "removal {id}");
     }
 }
+
+/// Left and opened again while its run is still stopping: the removals are asked for again, not taken as under way. The stopped run
+/// made nothing more, and before this was checked nothing asked until the next change.
+#[test]
+fn a_photo_opened_again_while_its_run_stops_is_asked_for_again() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let src = d
+        .source()
+        .with_settings(one(vec![spot(1, 0.5, 0.5), spot(2, 0.2, 0.3)]));
+    let (again, asked) = (r.clone(), src.clone());
+    let once = std::sync::atomic::AtomicBool::new(false);
+    r.set_removal_listener(Arc::new(move |id, phase| {
+        if phase == (RemovalPhase::Progress { done: 1, total: 2 })
+            && !once.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            again.navigate(ym_core::session::PhotoId(id.0 + 1000));
+            again.navigate(id);
+            again.removal_prepare(&asked);
+        }
+    }));
+    r.removal_prepare(&src);
+    wait_until("both removals", 60, || {
+        !r.removal_worker_alive(d.id) && r.removal_analyses(d.id) == 2
+    });
+    let set = r.removals_peek(&src).expect("views");
+    assert!(ready(&set, 2, 1) && ready(&set, 2, 2));
+}
+
+/// An edit taken back before the worker began it: the wish for the edit is replaced, not analysed over the analysis that is
+/// already there (which would show the photo without its fix until that was made again).
+#[test]
+fn an_edit_taken_back_leaves_no_wish_for_it() {
+    let d = photo();
+    let r = renderer([0, 100]);
+    r.navigate(d.id);
+    let kept = d.source().with_settings(one(vec![spot(1, 0.5, 0.5)]));
+    prepared(&r, &kept);
+    r.removal_prepare(&d.source().with_settings(one(vec![spot(1, 0.2, 0.3)])));
+    r.removal_prepare(&kept);
+    wait_until("the worker's end", 60, || !r.removal_worker_alive(d.id));
+    assert_eq!(r.removal_analyses(d.id), 1);
+    assert!(ready(&r.removals_peek(&kept).expect("views"), 2, 1));
+}
