@@ -5,8 +5,8 @@ all EXIF tags per image (``auxiliary/extra/exif/<image>.json``); SimpleCube++ ha
 them with the measured grey and scores, per profile:
 
 * ``camera``: the camera's automatic white balance alone,
-* ``model``: the shipped estimator with that white as its as-shot value,
-* ``model_bv``: the same with the brightness value from the EXIF ``LightValue``,
+* ``model``: the shipped estimator with that white as its as-shot value (the brightness value only feeds the class
+  head and the confidence, never the white, so it has no column of its own),
 * ``hist``: the estimator from the histograms alone,
 
 in degrees and signed along and across the light locus (:func:`training.illum.evaluate.along_across`), for all images
@@ -20,13 +20,18 @@ camera's white in raw RGB is ``(1 / RedBalance, 1, 1 / BlueBalance)``; this is c
 ``WB_RGGBLevelsAsShot`` of every image and the run stops if it does not hold. The white goes into the profile's camera
 RGB with the same 3 x 3 as the measured grey.
 
+``--dump`` writes, per image and profile, what the fusion of the two needs (the histogram's Gaussian ``mu_obs`` and
+``cov_obs``, the camera's and the measured white as (u, v)), so that other as-shot priors can be tried without the
+photos (:func:`write_dump`).
+
 Nothing here enters the Cube++ gate. These are Canon cameras' automatic white balances: Sony's and Fujifilm's may be
 better or worse.
 
     python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup \
         --split test=testdata/cubepp/SimpleCube++/test --split train=testdata/cubepp/SimpleCube++/train \
         --properties test=.../test_properties.csv --properties train=.../train_properties.csv \
-        --models data/models/illum --models training/illum/candidates --out testdata/out/cubepp/camera/results.json
+        --models data/models/illum --models training/illum/candidates --out testdata/out/cubepp/camera/results.json \
+        --dump testdata/out/cubepp/fusion.npz
     python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --check-only
 """
 
@@ -50,7 +55,7 @@ from training.illum import model as md
 from training.illum import scenes as sc
 from training.illum import spectra as sp
 
-VARIANTS = ("camera", "model", "model_bv", "hist")
+VARIANTS = ("camera", "model", "hist")
 #: A picture is counted as better or worse than the camera's white beyond this many degrees.
 MARGIN_DEG = 0.5
 #: Bins of the measured light's distance across the locus, in (ln G/R, ln G/B); positive is the green side.
@@ -171,6 +176,7 @@ def join(markup: Path, names: list[str] | None = None) -> tuple[dict[str, dict],
         tags = read_exif(exif[name])
         modes[white_balance_mode(tags)] += 1
         row = rows.get(name, {})
+        mode = white_balance_mode(tags)
         white, as_shot = camera_white(row), levels_white(tags)
         auto = levels_white(tags, "WB_RGGBLevelsAuto")
         if white is not None and as_shot is not None:  # does RedBalance mean what we think? In any mode.
@@ -186,9 +192,11 @@ def join(markup: Path, names: list[str] | None = None) -> tuple[dict[str, dict],
             if auto is not None and as_shot is not None:  # does the Auto tag mean what we think?
                 auto_diff.append(float(bl.angular_error_deg(auto, as_shot)))
             count["from_as_shot"] += 1
+            source = "as_shot"
         elif auto is not None:
             white = auto
             count["from_auto_levels"] += 1
+            source = "auto_levels"
         else:
             count["not_auto_without_auto_levels"] += 1
             continue
@@ -196,7 +204,7 @@ def join(markup: Path, names: list[str] | None = None) -> tuple[dict[str, dict],
         own = exif_bv(tags)
         if bv is not None and own is not None:
             bv_diff.append(abs(bv - own))
-        out[name] = {"white": white, "bv": bv if bv is not None else own}
+        out[name] = {"white": white, "bv": bv if bv is not None else own, "mode": mode, "source": source}
     count["used"] = len(out)
     count["modes"] = dict(modes.most_common())
     if count["levels_checked"] == 0 and out:
@@ -216,13 +224,15 @@ _MODELS: dict = {}
 
 def _init(model_paths: list[str], source: str) -> None:
     curves = cpp.source_curves(source)
+    _MODELS.clear()  # one process may run the evaluation twice (the tests do)
     for p in model_paths:
         m = md.IllumModel.from_json(json.loads(Path(p).read_text()))
         _MODELS[m.profile_id] = (m, cpp.camera_to_camera(curves, m.profile_id))
 
 
 def _one(job):
-    """Every model on one image: ``{profile: {"truth": uv, variant: uv}}``."""
+    """Every model on one image: ``{profile: {"truth": uv, variant: uv, "mu_obs": uv, "cov_obs": 2 x 2}}``. ``mu_obs``
+    and ``cov_obs`` are NaN where the preview has no usable pixel."""
     path, gt, cam, black, white = job
     raw = cpp.read_png16(Path(path)) * 65535.0
     bad = cpp.invalid_pixels(raw, black, white).astype(np.uint8)
@@ -235,9 +245,14 @@ def _one(job):
         a = bl.uv_from_w(cam_w / cam_w[1])
         x, st = ft.histograms(img, bad, m.spec)
         res = {"truth": bl.uv_from_w(truth / truth[1]), "camera": a}
-        for key, as_shot, bv in (("model", a, None), ("model_bv", a, cam["bv"]), ("hist", None, None)):
-            e = m.estimate_from_hist(x, st.valid_fraction, as_shot, bv) if st.mass.sum() > 0 else m.fallback(as_shot)
-            res[key] = np.asarray(e["uv"], dtype=np.float64)
+        if st.mass.sum() > 0:
+            e = m.estimate_from_hist(x, st.valid_fraction, None, None)
+            res["mu_obs"], res["cov_obs"] = e["uv_obs"], e["cov_obs"]
+            res["hist"] = e["uv"]
+            res["model"] = m.fuse(e["uv_obs"], e["cov_obs"], a)[0]
+        else:
+            res["mu_obs"], res["cov_obs"] = np.full(2, np.nan), np.full((2, 2), np.nan)
+            res["hist"], res["model"] = m.fallback(None)["uv"], m.fallback(a)["uv"]
         out[pid] = res
     return out
 
@@ -308,7 +323,7 @@ def markdown(results: dict) -> str:
     for split, res in results.items():
         lines += [f"### {split} split", "", f"Join: `{json.dumps(res['count'])}`", "",
                   "| profile | group | n | " + " | ".join(f"{k} deg (med/p90), along/across" for k in VARIANTS)
-                  + " | better/worse: model, model_bv, hist |",
+                  + " | better/worse: model, hist |",
                   "|---|---|---|" + "---|" * (len(VARIANTS) + 1)]
         for pid, groups in res["profiles"].items():
             for label, by in groups.items():
@@ -343,6 +358,8 @@ def markdown(results: dict) -> str:
 
 def run_split(root: Path, markup: Path, properties: Path | None, model_paths: list[str], source: str, black: float,
               white: float, limit: int | None, procs: int) -> dict:
+    """Every model on every joined image of one split: the names, the per-image results, the dataset's labels, what the
+    markup said (``cams``) and the join's counts."""
     gt = cpp.read_ground_truth(root / "gt.csv")
     pngs = {p.stem: p for p in sorted((root / "PNG").iterdir())}
     names = sorted(set(gt) & set(pngs))
@@ -359,13 +376,36 @@ def run_split(root: Path, markup: Path, properties: Path | None, model_paths: li
         per_image = [_one(j) for j in jobs]
     props = cpp.read_properties(properties) if properties and properties.exists() else {}
     keys = sorted({k for n in used for k in props.get(n, {}) if k != "ds_version"})
-    labels = {}
-    for k in keys:
-        groups = np.array([props.get(n, {}).get(k, "") or "?" for n in used])
-        if 1 < len(set(groups)) <= 8:
-            labels[k] = groups
-    return {"count": count,
-            "profiles": {pid: summarize_profile(pid, [r[pid] for r in per_image], labels) for pid in per_image[0]}}
+    labels = {k: np.array([props.get(n, {}).get(k, "") or "?" for n in used]) for k in keys}
+    return {"names": used, "per_image": per_image, "labels": labels, "cams": cams, "count": count}
+
+
+def summarize_split(run: dict) -> dict:
+    """The tables of one split; only labels with 2 to 8 values are grouped by."""
+    labels = {k: v for k, v in run["labels"].items() if 1 < len(set(v)) <= 8}
+    return {"count": run["count"], "profiles": {pid: summarize_profile(pid, [r[pid] for r in run["per_image"]], labels)
+                                                for pid in run["per_image"][0]}}
+
+
+def write_dump(path: Path, runs: dict[str, dict]) -> None:
+    """One compressed file with, per image (``n``) and profile (``p``): ``mu_obs``, ``camera``, ``truth`` as (n, p, 2) in
+    (ln G/R, ln G/B) and ``cov_obs`` (n, p, 2, 2); per image ``image``, ``split``, ``bv`` (NaN where unknown),
+    ``wb_mode``, ``wb_source`` and one ``label_<name>`` per column of the properties; and ``profiles``."""
+    images = [(split, run, i) for split, run in runs.items() for i in range(len(run["names"]))]
+    profiles = list(images[0][1]["per_image"][0])
+    data = {"profiles": np.array(profiles),
+            "split": np.array([split for split, _, _ in images]),
+            "image": np.array([run["names"][i] for _, run, i in images])}
+    for key in ("mu_obs", "cov_obs", "camera", "truth"):
+        data[key] = np.array([[run["per_image"][i][p][key] for p in profiles] for _, run, i in images])
+    cams = [run["cams"][run["names"][i]] for _, run, i in images]
+    data["bv"] = np.array([np.nan if c["bv"] is None else c["bv"] for c in cams], dtype=np.float64)
+    data["wb_mode"] = np.array([c["mode"] for c in cams])
+    data["wb_source"] = np.array([c["source"] for c in cams])
+    for k in sorted({k for run in runs.values() for k in run["labels"]}):
+        data[f"label_{k}"] = np.array([run["labels"][k][i] if k in run["labels"] else "?" for _, run, i in images])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **data)
 
 
 def _pairs(values: list[str]) -> dict[str, Path]:
@@ -384,22 +424,29 @@ def main(argv=None) -> int:
     ap.add_argument("--white-level", type=float, default=cpp.WHITE_14BIT)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--procs", type=int, default=2)
-    ap.add_argument("--out", type=Path)
+    ap.add_argument("--out", type=Path, help="the tables as JSON, and on stdout as Markdown")
+    ap.add_argument("--dump", type=Path, help="write the fusion inputs of every image and profile (.npz)")
     args = ap.parse_args(argv)
     if args.check_only:
         count = join(args.markup)[1]
         print(json.dumps(count, indent=1))
         return 0 if count["used"] else 1
-    if not (args.split and args.models and args.out):
-        ap.error("--split, --models and --out are needed without --check-only")
+    if not (args.split and args.models and (args.out or args.dump)):
+        ap.error("--split, --models and --out or --dump are needed without --check-only")
     model_paths = [str(p) for d in args.models for p in sorted(d.glob("*.json"))]
     props = _pairs(args.properties)
-    results = {name: run_split(root, args.markup, props.get(name), model_paths, args.src_camera, args.black_level,
-                               args.white_level, args.limit, args.procs)
-               for name, root in _pairs(args.split).items()}
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(results, indent=1))
-    print(markdown(results))
+    runs = {name: run_split(root, args.markup, props.get(name), model_paths, args.src_camera, args.black_level,
+                            args.white_level, args.limit, args.procs)
+            for name, root in _pairs(args.split).items()}
+    if args.dump:
+        write_dump(args.dump, runs)
+        print(f"wrote {args.dump}: " + ", ".join(f"{k} {len(v['names'])} images, {json.dumps(v['count'])}"
+                                                 for k, v in runs.items()), file=sys.stderr)
+    if args.out:
+        results = {name: summarize_split(run) for name, run in runs.items()}
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(results, indent=1))
+        print(markdown(results))
     return 0
 
 

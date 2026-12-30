@@ -15,6 +15,11 @@ on:
       - "tools/fetch/cubepp.sh"
       - ".github/workflows/cubepp.yml"
   workflow_dispatch:
+    inputs:
+      fusion_only:
+        description: Only write fusion.npz (the inputs of the as-shot fusion); no gate, no tables
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -88,6 +93,7 @@ jobs:
                     "zeros", int((a == 0).all(axis=-1).sum()))
           PY
       - name: Every profile on the test split
+        if: ${{ !inputs.fusion_only }}
         run: |
           mkdir -p "$OUT"
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
@@ -102,6 +108,7 @@ jobs:
           done
           echo "status=$status" >> "$GITHUB_ENV"
       - name: The train split, one profile of each maker's sensors
+        if: ${{ !inputs.fusion_only }}
         run: |
           props=(); [ -f "$D/auxiliary/train_properties.csv" ] && props=(--properties "$D/auxiliary/train_properties.csv")
           for id in sony-ilce-7rm4 fujifilm-x-t3 fujifilm-gfx-100; do
@@ -113,6 +120,7 @@ jobs:
       # The train split's median offset subtracted from the estimate, scored on the test split: how much of the error is
       # a constant calibration between the synthetic training scenes and real photos.
       - name: Calibrated on the train split, scored on the test split
+        if: ${{ !inputs.fusion_only }}
         run: |
           off="$(python3 -c "import json; b = json.load(open('$OUT/train-sony-ilce-7rm4.json'))['bias']; print(f\"{b['du_median']},{b['dv_median']}\")")"
           echo "offset (du, dv) from the train split: $off"
@@ -120,15 +128,23 @@ jobs:
           python3 -m training.illum.eval_cubepp --model data/models/illum/sony-ilce-7rm4.json --root "$D/test" $ARGS \
             "${props[@]}" --uv-offset="$off" --out "$OUT/calibrated-sony-ilce-7rm4.json" || true
       - name: The estimator against the camera's white
+        if: ${{ !inputs.fusion_only }}
         run: |
           python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \
             --split test="$D/test" --split train="$D/train" \
             --properties test="$D/auxiliary/test_properties.csv" --properties train="$D/auxiliary/train_properties.csv" \
             --models data/models/illum --models training/illum/candidates \
-            --out "$OUT/camera/results.json" > "$OUT/camera.md"
+            --out "$OUT/camera/results.json" --dump "$OUT/fusion.npz" > "$OUT/camera.md"
           cat "$OUT/camera.md" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The fusion inputs alone
+        if: ${{ inputs.fusion_only }}
+        run: |
+          python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \
+            --split test="$D/test" --split train="$D/train" \
+            --properties test="$D/auxiliary/test_properties.csv" --properties train="$D/auxiliary/train_properties.csv" \
+            --models data/models/illum --models training/illum/candidates --dump "$OUT/fusion.npz"
       - name: Report
-        if: always()
+        if: ${{ always() && !inputs.fusion_only }}
         run: |
           python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import glob, json, os

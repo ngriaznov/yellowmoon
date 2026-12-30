@@ -326,13 +326,25 @@ class Evaluation(unittest.TestCase):
             res = json.loads((root / "r.json").read_text())["test"]
             self.assertEqual(len(res["profiles"]), 14)
             self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 3)
+            # the dump alone: enough to repeat the fusion without the photos
+            with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stderr"):
+                cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
+                          "--procs", "1", "--dump", str(root / "f.npz")])
+            z = np.load(root / "f.npz", allow_pickle=False)
+            self.assertEqual((z["mu_obs"].shape, z["cov_obs"].shape), ((3, len(sp.shipped_ids()), 2), (3, len(sp.shipped_ids()), 2, 2)))
+            self.assertEqual(list(z["wb_source"]), ["as_shot", "auto_levels", "as_shot"])
+            i = list(z["profiles"]).index(PID)
+            m = md.IllumModel.from_json(json.loads((models[0] / f"{PID}.json").read_text()))
+            fused = m.fuse(z["mu_obs"][:, i], z["cov_obs"][:, i], z["camera"][:, i])[0]
+            angle = np.median(bl.angular_error_uv_deg(fused, z["truth"][:, i]))
+            self.assertAlmostEqual(res["profiles"][PID]["all"]["all"]["model"]["angle_median"], float(angle), places=3)
             # a CSV that means something else than the levels stops the run
             (exif.parent / "cam_estimation.csv").write_text(rows[0] + "\na,0.625,0.5,11.0\n")
             with self.assertRaises(SystemExit):
                 cam.join(root, ["a"])
         locus = ev.light_locus(PID)
         truth = locus[[30, 40, 60]] + np.array([[0.0, 0.0], [0.05, 0.05], [0.1, 0.1]])
-        rows = [{"truth": t, "camera": t + 0.1, "model": t, "model_bv": t, "hist": t + 0.1} for t in truth]
+        rows = [{"truth": t, "camera": t + 0.1, "model": t, "hist": t + 0.1} for t in truth]
         res = cam.summarize_profile(PID, rows, {"place": np.array(["indoor", "indoor", "outdoor"])})
         self.assertEqual(res["all"]["all"]["vs_camera"]["model"], {"better": 3, "worse": 0})
         self.assertEqual(res["all"]["all"]["vs_camera"]["hist"], {"better": 0, "worse": 0})
