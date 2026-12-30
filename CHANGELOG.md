@@ -9,10 +9,13 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Removal node can look different.
+## [0.4.1] - 2026-12-30
+
+This release makes **Object Removal** work on portrait photos and fixes the faults we found when we tested it on many real photos. The pipeline version is 0.22.1 (0.4.0 had 0.22.0). **Only photos with an Object Removal node can look different; every other photo comes out with the same pixels as in 0.4.0.** Settings files, presets and albums have the same format as before.
 
 ### Added
 
+- **A user guide.** How to install Yellowmoon, open photos, adjust them and export, with a page on Object Removal and one on problems. It is in `docs/user` and linked from the README.
 - **Object Removal: "Add a spot in the middle".** A button in the Tools card puts a spot in the middle of what is on screen, so a spot can be placed and moved with the keyboard. The Threshold slider now has a tooltip.
 
 ### Changed
@@ -37,6 +40,12 @@ The pipeline version is 0.22.1 (0.4.0 had 0.22.0). Only photos with an Object Re
 - **Object Removal: Fill keeps up with large exposure changes.** A Fill in a photo brightened or darkened by more than about two stops could stay at the old brightness. It now follows the picture.
 - **Moving around the photo no longer waits for the small node previews.** With several removals, a pan or zoom could stall for a few seconds while the previews in the node editor were drawn. The previews now give way and appear once you stop.
 - **Object Removal: holding Delete or Backspace removes one removal, not one after another.** Delete with Shift, Alt, Cmd or Ctrl now removes nothing, as in the Masks card.
+
+### Known limits
+
+- A filled area next to something dark or strongly coloured can turn grey or teal when the photo is darkened by about two stops or more, with Exposure or with Main's exposure trim. Strong Shadows or Black settings in Main can leave it slightly too light or too dark. 0.4.0 does the same. We are working on a fix.
+- If the mark leaves out a shadow, or part of the object, the filled area keeps its own tone there and an edge can show. Mark a little more.
+- The changes were checked on a Mac by the automated tests only, not by hand.
 
 ## [0.4.0] - 2026-12-26
 
