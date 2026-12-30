@@ -18,12 +18,17 @@ files: the converter's ``default`` and ``linear`` sets share their file names). 
   the darktable 3.x HDR merge), and LibRaw's reading listed and not counted there.
 * ``not compared``: listed with its reason, never counted as a difference (a file LibRaw cannot read or reads differently by design).
 
+The levels compared with LibRaw are those the reader **read** from the file (``black`` and ``white`` of the dump). What the pipeline
+takes (``used_black`` and ``used_white``) must be the same, except for a file of ``USED_INSTEAD``, whose used level must be exactly the
+value there; both are printed. A level that differs without an entry, or from its entry, fails.
+
 Every file the table does not name is an error, and so is every file it names that is not there. Exit 0 when every file is as stated.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -44,6 +49,33 @@ OPEN: Dict[str, str] = {
 }
 CONVERTER_IDS = ["xpro1", "x20", "s2pro", "s3pro", "s5pro", "f550", "d1x", "d1xlossy", "f828", "e5700", "g1", "pro70"]
 CONVERTED: Dict[str, str] = {f"{s}/{i}.dng": "compared" for s in ("default", "linear") for i in CONVERTER_IDS}
+
+# The files whose used level is not the stated one, on purpose: the value used (for every plane) and the reason.
+RF10_WHITE = "RF-10: a converter's DNG of a Fujifilm RAF takes the RAF reader's white, 2^12 - 1 (docs/39 section 3.2)"
+USED_INSTEAD: Dict[str, Dict[str, Tuple[float, str]]] = {
+    "converted/default/x20.dng": {"white": (4095, RF10_WHITE)},
+    "converted/default/xpro1.dng": {"white": (4095, RF10_WHITE)},
+}
+
+
+def check_levels(name: str, dump: Path) -> List[str]:
+    """The problems of the levels the pipeline takes from one file, against those it read (``dump`` is the file's JSON)."""
+    try:
+        meta = json.loads(dump.read_text())
+        levels = {key: (meta[key], meta["used_" + key]) for key in ("black", "white")}
+    except (OSError, ValueError, KeyError) as exc:
+        return [f"{name}: the dump states no levels read and used ({type(exc).__name__}: {exc})"]
+    problems: List[str] = []
+    for key, (read, used) in levels.items():
+        entry = USED_INSTEAD.get(name, {}).get(key)
+        if entry is None:
+            if used != read:
+                problems.append(f"{name}: {key} level used {used} differs from the stated {read}, with no entry in USED_INSTEAD")
+        elif used != [entry[0]] * len(read):
+            problems.append(f"{name}: {key} level used {used}, expected {entry[0]} (stated {read})")
+        else:
+            print(f"G1-REAL\t{name}\t{key} stated {read}, used {used}: {entry[1]}")
+    return problems
 
 
 def run_dump(dump_bin: List[str], files: List[Path], out: Path) -> None:
@@ -110,6 +142,9 @@ def check_folder(label: str, root: Path, expected: Dict[str, str], dump_bin: Lis
             out = Path(tmp)
             run_dump(dump_bin, files, out)
             rows = run_compare(out, tree)
+            for rel in sorted(want):
+                if want[rel] == "compared":
+                    problems += check_levels(f"{label}/{rel}", out / f"{Path(rel).stem}.json")
         problems += judge(label, want, rows, {rel: Path(rel).name for rel in want})
     return problems
 

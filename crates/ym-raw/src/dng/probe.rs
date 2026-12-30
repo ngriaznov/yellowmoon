@@ -248,6 +248,10 @@ pub struct DngInfo {
     pub row_interleave: u32,
     /// Black and white levels, `LinearizationTable`.
     pub levels: Levels,
+    /// [`DngInfo::levels`] as read from the file, when the Fujifilm rules replaced the black or the white
+    /// level (`docs/39` section 3.2); `None` when the levels in use are the file's. For the G1 check.
+    #[serde(skip)]
+    pub levels_replaced: Option<Box<Levels>>,
     /// `ActiveArea` in the coordinates of the stored image (the whole image when absent).
     pub active_area: Rect,
     /// The default crop in the coordinates of the stored image: `DefaultCropOrigin` and
@@ -1453,6 +1457,7 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         storage,
         row_interleave,
         levels,
+        levels_replaced: None,
         active_area,
         default_crop,
         default_scale,
