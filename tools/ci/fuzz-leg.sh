@@ -144,8 +144,11 @@ jq -n --arg crate "$CRATE" --arg target "$TARGET" --argjson leg "$LEG" --argjson
   --argjson findings "$crashes" --argjson growth "$growth" --argjson slow "$slow" --argjson broken "$broken" \
   '$ARGS.named' >"$OUT/result.json"
 
+verdict=FAILED
+if [ "$ok" = true ]; then verdict=clean; fi
+if [ "$growth" -gt 0 ]; then verdict="$verdict, $growth memory stop(s)"; fi
 {
-  echo "### $CRATE/$TARGET, leg $LEG: $([ "$ok" = true ] && echo clean || echo FAILED)"
+  echo "### $CRATE/$TARGET, leg $LEG: $verdict"
   echo
   echo "| seconds fuzzed | executions | coverage start -> end | corpus start -> end (files, bytes) | processes | findings | memory stops | slow units |"
   echo "|---|---|---|---|---|---|---|---|"
