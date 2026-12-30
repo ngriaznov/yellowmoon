@@ -1,5 +1,7 @@
 # The public CC0 RAF files of docs/39 section 7 for a Linux job (oracle, golden, golden-gpu), one cache for all of them.
 # tools/fetch/raf-samples.sh downloads what the cache lacks and verifies every file (SHA-256); a missing or changed file fails.
+# The complete set is saved under raf-<set>-<table>, only after every file passed. When a file cannot be had, what did pass is saved
+# under raf-part-<set>-<table>-<contents>, so the next run goes on from there; it restores as a miss and every file is verified again.
 # The caller runs actions/checkout first.
 name: RAF test files
 description: Fetch and verify the public RAF files into testdata/raf
@@ -10,11 +12,31 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v4
+    # restore-keys are tried in order, and the newest match of the first that has one wins: the partial set of this table, then a
+    # complete then a partial set of this kind (an older table), then anything, so that a newer ci set never comes before a larger "all" one.
+    - id: cache
+      uses: actions/cache/restore@v4
       with:
         path: testdata/raf
         key: raf-${{ inputs.set }}-${{ hashFiles('tools/fetch/raf-samples.json') }}
-        restore-keys: raf-
+        restore-keys: |
+          raf-part-${{ inputs.set }}-${{ hashFiles('tools/fetch/raf-samples.json') }}-
+          raf-${{ inputs.set }}-
+          raf-part-${{ inputs.set }}-
+          raf-
     - name: Fetch the RAF files and verify them (SHA-256)
+      id: fetch
       shell: bash
       run: tools/fetch/raf-samples.sh --set "${{ inputs.set }}"
+    - name: Save the complete set
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: testdata/raf
+        key: raf-${{ inputs.set }}-${{ hashFiles('tools/fetch/raf-samples.json') }}
+    - name: Save the part that was fetched (the step above failed)
+      if: failure() && steps.fetch.outcome == 'failure' && hashFiles('testdata/raf/*.RAF') != ''
+      uses: actions/cache/save@v4
+      with:
+        path: testdata/raf
+        key: raf-part-${{ inputs.set }}-${{ hashFiles('tools/fetch/raf-samples.json') }}-${{ hashFiles('testdata/raf/*.RAF') }}

@@ -23,11 +23,15 @@ touched. The files are never committed (testdata/ is git-ignored) and never ship
 Environment: YM_TESTDATA=/path moves testdata/. YM_DNG_SAMPLES=/path/to/table.json replaces the table (the unit test uses a folder
 read through file://; same schema). Exit codes: 0 ok, 1 a file does not match the pin (or, with --list, is missing), 2 usage error or
 invalid table, 3 nothing found (--list), 4 a host cannot be reached.
+
+A file that cannot be fetched does not stop the run: the other files are fetched, and every file that is not there is named at the
+end. A host that failed (no answer, or a 5xx one) for two files in a row is not asked for the rest.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -45,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DEFAULT_BASE = "https://rawdb.dnglab.org/api/download"
 ALLOWED_LICENCES = ("CC0 1.0",)
+GIVE_UP_AFTER = 2  # files in a row a host may fail before its other files are skipped
 
 
 class TableError(Exception):
@@ -53,6 +58,10 @@ class TableError(Exception):
 
 class FetchError(Exception):
     """A download failed (the host, the network or a proxy refused it)."""
+
+    def __init__(self, message: str, answered: bool = False) -> None:
+        super().__init__(message)
+        self.answered = answered  # the host is there and refused this one file (a 4xx answer)
 
 
 def load_table() -> Dict[str, Any]:
@@ -142,12 +151,12 @@ def download_to(url: str, part: Path, timeout: float = 120.0, retries: int = 3) 
             last = error
             if error.code < 500:
                 break
-        except (urllib.error.URLError, OSError, TimeoutError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as error:
             last = error
             if url.startswith("file:"):
                 break
         time.sleep(0.5 * attempt)
-    raise FetchError(f"{url}: {last}")
+    raise FetchError(f"{url}: {last}", answered=isinstance(last, urllib.error.HTTPError) and last.code < 500)
 
 
 def selected(table: Dict[str, Any], ids: List[str], max_mb: Optional[float]) -> List[Dict[str, Any]]:
@@ -186,6 +195,7 @@ def list_files(table: Dict[str, Any], entries: List[Dict[str, Any]]) -> int:
 def fetch_files(table: Dict[str, Any], entries: List[Dict[str, Any]], force: bool) -> int:
     """The default action: download what is missing and verify everything."""
     mismatches = network = fresh = present = 0
+    failed_in_a_row: Dict[str, int] = {}  # by host
     for entry in entries:
         target = target_of(table, entry)
         state = status_of(target, entry)
@@ -197,15 +207,24 @@ def fetch_files(table: Dict[str, Any], entries: List[Dict[str, Any]], force: boo
             print(f"error: {target} is not the pinned file (size or SHA-256 differs); it is left alone. Use --force to replace it.", file=sys.stderr)
             continue
         url = file_url(table, entry)
+        host = urllib.parse.urlsplit(url).netloc
+        failures = failed_in_a_row.get(host, 0)
+        if failures >= GIVE_UP_AFTER:
+            network += 1
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")
         try:
             try:
-                download_to(url, part)
+                download_to(url, part, retries=1 if failures else 3)
             except FetchError as error:
                 network += 1
                 print(f"error: cannot fetch {entry['id']}: {error}", file=sys.stderr)
-                break  # the host (or the route to it) is not there: do not try the other files
+                failed_in_a_row[host] = 0 if error.answered else failures + 1
+                if failed_in_a_row[host] == GIVE_UP_AFTER:
+                    print(f"error: giving up on the host {host or '(local files)'}: its other files are not tried", file=sys.stderr)
+                continue
+            failed_in_a_row[host] = 0
             if part.stat().st_size != entry["size"] or sha256_of_file(part) != entry["sha256"]:
                 mismatches += 1
                 print(f"error: {entry['id']} from {url} is not the pinned file (got {part.stat().st_size} bytes); nothing was written for it.", file=sys.stderr)
@@ -215,8 +234,11 @@ def fetch_files(table: Dict[str, Any], entries: List[Dict[str, Any]], force: boo
         finally:
             if part.exists():
                 part.unlink()
-    have = sum(1 for e in entries if status_of(target_of(table, e), e) == "ok")
+    missing = [e["id"] for e in entries if status_of(target_of(table, e), e) != "ok"]
+    have = len(entries) - len(missing)
     print(f"{have} of {len(entries)} files verified in {testdata_root() / table['dest']} ({fresh} downloaded, {present} already there)")
+    if missing:
+        print("not verified: " + ", ".join(missing), file=sys.stderr)
     if mismatches:
         return EXIT_MISMATCH
     return EXIT_NETWORK if network else EXIT_OK

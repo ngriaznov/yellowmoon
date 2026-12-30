@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.server
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -128,6 +130,57 @@ class DngSamplesTest(unittest.TestCase):
         code, _, err = self.run_main()
         self.assertEqual(code, dng_samples.EXIT_NETWORK)
         self.assertIn("cannot fetch", err)
+
+    def test_a_failed_file_does_not_stop_the_others_and_is_named(self) -> None:
+        (self.host / "Leica" / "Q2" / "raw_modes" / "a.dng").unlink()
+        code, out, err = self.run_main()
+        self.assertEqual(code, dng_samples.EXIT_NETWORK)
+        self.assertIn("2 of 3 files verified", out)
+        self.assertIn("not verified: a\n", err)
+        self.assertNotIn("giving up", err)
+
+    def test_a_host_is_given_up_after_two_files_and_every_file_is_named(self) -> None:
+        self.table["download_base"] = (self.host / "nowhere").as_uri()
+        self.table_path.write_text(json.dumps(self.table), encoding="utf-8")
+        with mock.patch.object(dng_samples, "download_to", wraps=dng_samples.download_to) as download:
+            code, _, err = self.run_main()
+        self.assertEqual(code, dng_samples.EXIT_NETWORK)
+        self.assertEqual([c.kwargs["retries"] for c in download.call_args_list], [3, 1])
+        self.assertIn("giving up on the host", err)
+        self.assertIn("not verified: a, b_c, s\n", err)
+
+    def test_a_dead_host_does_not_keep_files_of_another_host_back(self) -> None:
+        for entry in self.table["files"][:2]:
+            entry["url"] = "http://127.0.0.1:9/gone"
+        self.table["files"][2]["url"] = (self.host / "Sigma" / "SIGMA fp" / "cinemadng" / "s.DNG").as_uri()
+        self.table_path.write_text(json.dumps(self.table), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}), mock.patch.object(dng_samples.time, "sleep"):
+            code, out, err = self.run_main()
+        self.assertEqual(code, dng_samples.EXIT_NETWORK)
+        self.assertIn("1 of 3 files verified", out)
+        self.assertIn("giving up on the host 127.0.0.1:9", err)
+
+    def test_a_host_that_answers_404_is_still_asked_for_the_others(self) -> None:
+        class NotFound(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_error(404)
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), NotFound)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.table["download_base"] = f"http://127.0.0.1:{server.server_port}"
+        self.table_path.write_text(json.dumps(self.table), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+            code, _, err = self.run_main()
+        self.assertEqual(code, dng_samples.EXIT_NETWORK)
+        self.assertEqual(err.count("cannot fetch"), 3)
+        self.assertNotIn("giving up", err)
 
     def test_the_table_is_validated(self) -> None:
         for change in (
