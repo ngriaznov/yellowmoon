@@ -198,7 +198,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: shellcheck
-        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/oracle/raf_ci.sh tools/eval/ab/ab.sh tools/dng-convert/*.sh
+        run: shellcheck tools/fetch/*.sh tools/dev/*.sh tools/oracle/ci.sh tools/oracle/raf_ci.sh tools/eval/ab/ab.sh tools/dng-convert/*.sh tools/release/*.sh
       - name: fetch tool tests
         run: python3 -I -m unittest discover -s tools/fetch -p 'test_*.py' -v
       - name: oracle, looks, golden, dev and blind A/B tool tests (stdlib only)
@@ -209,6 +209,7 @@ jobs:
           python3 -I -m unittest discover -s tools/dng-convert -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/dev -p 'test_*.py' -v
           python3 -I -m unittest discover -s tools/eval/ab -p 'test_*.py' -v
+          python3 -I -m unittest discover -s tools/release -p 'test_*.py' -v
 
   # DN-15 (docs/38 section 36): the files Adobe DNG Converter makes from the CC0 RawDB raws of tools/dng-convert/inputs-layouts.json and
   # inputs-four-colour.json, with `-c` (default) and `-l` (linear). They are never published or committed (they carry Adobe's camera matrices,

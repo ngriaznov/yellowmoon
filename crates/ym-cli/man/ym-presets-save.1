@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-presets-save 1
+.SH NAME
+ym\-presets\-save \- Save a preset from a settings file, or from a photo that Yellowmoon exported
+.SH SYNOPSIS
+\fBym presets save\fR [OPTIONS] \-\-from <FILE> <NAME>
+.SH DESCRIPTION
+Save a preset from a settings file, or from a photo that Yellowmoon exported
+.SH OPTIONS
+.TP
+\fB\-\-from\fR \fI<FILE>\fR
+Where the settings come from: a settings file (the form of `ym render \-\-settings`), or a JPEG, TIFF, PNG or DNG that Yellowmoon exported
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-\-groups\fR \fI<GROUPS>\fR
+The groups to save, as ids: look, lens, light, color, detail, curve, raw and nodes. Without it, the groups in which the settings differ from the defaults
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-\-replace\fR
+Write over a preset that has this name
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fINAME\fR>
+The name of the preset: 1 to 64 characters

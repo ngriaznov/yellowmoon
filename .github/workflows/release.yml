@@ -499,6 +499,8 @@ jobs:
             done
             (cd "$APP/Contents/Resources/data/models/mediapipe" && shasum -a 256 -c SHA256SUMS)
           fi
+          # The manual pages of ym (docs/12): the committed ones, which the cask links.
+          diff -r crates/ym-cli/man "$APP/Contents/Resources/man/man1"
           "$APP/Contents/MacOS/ym" --version | tee "$RUNNER_TEMP/ym-version.txt"
           grep -q "^ym ${VERSION} " "$RUNNER_TEMP/ym-version.txt"
           ls target/universal-apple-darwin/release/bundle/dmg/"Yellowmoon_${VERSION}_universal.dmg"
@@ -568,10 +570,10 @@ jobs:
           SHA=$(shasum -a 256 target/universal-apple-darwin/release/bundle/dmg/*.dmg | cut -d' ' -f1)
           git fetch origin main
           git checkout -B main origin/main
-          sed -i '' \
-            -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
-            -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
-            Casks/yellowmoon.rb
+          # Also writes one `manpage` line for each page in the app that was just built, so the cask never
+          # names a file that its release does not have (docs/12).
+          tools/release/update-cask.sh Casks/yellowmoon.rb "$VERSION" "$SHA" \
+            target/universal-apple-darwin/release/bundle/macos/Yellowmoon.app
           git config user.name "Nikita Griaznov"
           git config user.email "17167893+ngriaznov@users.noreply.github.com"
           git add Casks/yellowmoon.rb

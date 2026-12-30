@@ -20,7 +20,29 @@ const BAND_ROWS: usize = 128;
 /// photosite that was in truth measured just below white can only move towards its neighbours.
 const SATURATED_FRACTION: f32 = 0.98;
 
-/// [`masked_buffer`] with the mask of R5: R1's, and every photosite from [`SATURATED_FRACTION`] up
+/// In a frame whose samples pile up under [`SATURATED_FRACTION`] ([`phases::clip_plateau`]), a
+/// photosite is saturated from this part of the plateau's level: photosites of one sensor do not
+/// all stop at one code.
+const PLATEAU_MARGIN: f32 = 0.985;
+
+/// The plateau of a mosaic of another repeat when it lies under [`SATURATED_FRACTION`]. A frame
+/// whose highest plateau is above that is left to the fixed fraction.
+fn low_plateau(frame: &FrameData) -> Option<f32> {
+    *frame.plateau.get_or_init(|| {
+        let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
+            return None;
+        };
+        on_samples!(frame.data(), d => phases::clip_plateau(d, frame.width, frame.height, map, levels))
+            .filter(|&level| level < SATURATED_FRACTION)
+    })
+}
+
+/// The part of the range from which R5 takes a photosite of `frame` for saturated.
+fn saturated_from(frame: &FrameData) -> f32 {
+    low_plateau(frame).map_or(SATURATED_FRACTION, |level| level * PLATEAU_MARGIN)
+}
+
+/// [`masked_buffer`] with the mask of R5: R1's, and every photosite from `from` of the range up
 /// by the file's own value (before the opcodes, whose gains would move it).
 fn saturation_buffer(
     frame: &FrameData,
@@ -28,6 +50,7 @@ fn saturation_buffer(
     map: &PhaseMap,
     levels: &PhaseLevels,
     list2: Option<&OpcodeStage>,
+    from: f32,
 ) -> Result<(PhaseMosaic, ClipMask), RenderError> {
     let (buffer, mut mask) = masked_buffer(frame, region, map, levels, list2)?;
     on_samples!(frame.data(), data => {
@@ -40,7 +63,7 @@ fn saturation_buffer(
                     let black = levels.black_at(x, y);
                     let range = levels.white_of(map.plane_at(x, y)) - black;
                     let value = normalize::RawSample::to_f32(data[y * frame.width + x]);
-                    *flag |= u8::from(value - black >= SATURATED_FRACTION * range);
+                    *flag |= u8::from(value - black >= from * range);
                 }
             });
     });
@@ -52,6 +75,8 @@ fn saturation_buffer(
 pub struct GenericRecovery {
     gains: [f32; MAX_PLANES],
     offsets: [f64; MAX_PLANES],
+    /// The part of the range from which a photosite is saturated, one value for the photo.
+    from: f32,
 }
 
 /// The gain of every plane of the file that balances it as `g0` balances the three planes the chain
@@ -104,7 +129,8 @@ fn plane_gains(frame: &FrameData, g0: [f32; 3]) -> Result<[f32; MAX_PLANES], Ren
     }))
 }
 
-/// True when `frame` is a mosaic of another repeat with a photosite that R1 flags as clipped.
+/// True when `frame` is a mosaic of another repeat that has something for R5: a photosite that R1
+/// flags as clipped, or a clip plateau under [`SATURATED_FRACTION`].
 pub(super) fn mosaic_has_clipped(frame: &FrameData) -> bool {
     let Some(Beyond::Mosaic { map, levels, .. }) = &frame.beyond else {
         return false;
@@ -116,7 +142,7 @@ pub(super) fn mosaic_has_clipped(frame: &FrameData) -> bool {
         map,
         levels,
         frame.qstep.as_deref(),
-    ))
+    )) || low_plateau(frame).is_some()
 }
 
 /// Prepares R5 for a mosaic of another repeat, or `None` when there is nothing to do: the switch
@@ -143,6 +169,7 @@ pub fn generic_recovery(
         return Ok(None);
     }
     let gains = plane_gains(frame, g0)?;
+    let from = saturated_from(frame);
     let reach = highlights_phases::reach(map);
     let (w, h) = (frame.width, frame.height);
     let step = BAND_ROWS;
@@ -154,7 +181,7 @@ pub fn generic_recovery(
             let top = y0.saturating_sub(reach);
             let bottom = (y0 + step + reach).min(h);
             let region = Rect::new(0, top, w, bottom - top);
-            let (buffer, mask) = saturation_buffer(frame, region, map, levels, list2)?;
+            let (buffer, mask) = saturation_buffer(frame, region, map, levels, list2, from)?;
             if !mask.data.contains(&1) {
                 return Ok(PhaseOffsetAccumulator::default());
             }
@@ -170,6 +197,7 @@ pub fn generic_recovery(
     Ok(Some(GenericRecovery {
         gains,
         offsets: total.offsets(),
+        from,
     }))
 }
 
@@ -191,7 +219,7 @@ pub(super) fn recovered_buffer(
     let x1 = (region.x + region.w + reach).min(frame.width);
     let y1 = (region.y + region.h + reach).min(frame.height);
     let grown = Rect::new(x0, y0, x1 - x0, y1 - y0);
-    let (mut buffer, mask) = saturation_buffer(frame, grown, map, levels, list2)?;
+    let (mut buffer, mask) = saturation_buffer(frame, grown, map, levels, list2, recovery.from)?;
     if mask.data.contains(&1) {
         highlights_phases::apply(&mut buffer, &mask, &recovery.gains, &recovery.offsets)
             .map_err(RenderError::from_cpu)?;

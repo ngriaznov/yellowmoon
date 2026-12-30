@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-lenses 1
+.SH NAME
+ym\-lenses \- Show the lenses that `ym render \-\-lens` can give a photo
+.SH SYNOPSIS
+\fBym lenses\fR [OPTIONS] <COMMAND>
+.SH DESCRIPTION
+Show the lenses that `ym render \-\-lens` can give a photo
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+ym\-lenses\-list(1)
+List the lenses with their ids, names, lines, starting amounts and the design each was computed from

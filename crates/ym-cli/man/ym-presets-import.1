@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-presets-import 1
+.SH NAME
+ym\-presets\-import \- Add `.ympreset` files to the saved presets
+.SH SYNOPSIS
+\fBym presets import\fR [OPTIONS] <FILE>...
+.SH DESCRIPTION
+Add `.ympreset` files to the saved presets
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-\-replace\fR
+Write over a preset that has the same name
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIFILE\fR>
+The `.ympreset` files to add

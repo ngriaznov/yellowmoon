@@ -9,6 +9,17 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different.
+
+### Added
+
+- **Manual pages for the `ym` command.** `man ym` and `man ym-render` show what `--help` shows. Homebrew installs them.
+
+### Fixed
+
+- **`ym render --help` no longer shows an example with an option that does not exist.**
+- **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
+
 ## [0.4.1] - 2026-12-30
 
 This release makes **Object Removal** work on portrait photos and fixes the faults we found when we tested it on many real photos. The pipeline version is 0.22.1 (0.4.0 had 0.22.0). **Only photos with an Object Removal node can look different; every other photo comes out with the same pixels as in 0.4.0.** Settings files, presets and albums have the same format as before.

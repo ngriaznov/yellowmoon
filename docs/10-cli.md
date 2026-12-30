@@ -838,6 +838,18 @@ ym render DSC04204.ARW --settings grade.json --out ~/Exports   # renders the gra
 - A `.dmg` install gets the menu item "Install Command-Line Tool…", which creates `/usr/local/bin/ym` (asking for admin rights through macOS) or `~/.local/bin/ym` if the user prefers, as VS Code does for `code` (`docs/12-distribution.md`, Install paths).
 - Scope for V2: a CLI-only Homebrew formula; Shortcuts actions through App Intents.
 
+## Manual pages
+
+`man ym` and one page for each command, named as `git` names its pages: `man ym-render`, `man ym-looks-import`. One page for everything would be some 25 screens with options of the same name under different commands.
+
+The pages are generated files, committed in `crates/ym-cli/man/`. They are made from the clap definitions in `crates/ym-cli/src/cli.rs` by the test module `crates/ym-cli/src/man.rs` with `clap_mangen`, which is a dev-dependency only and not in `ym`. After a change of a command, an option or a help text, update them and commit the result:
+
+```
+YM_UPDATE_MAN=1 cargo test -p ym-cli --bin ym man
+```
+
+`cargo test` fails when a committed page differs, when a visible option is missing from its page or when a page holds the version or the commit. The pages have no date, version or commit, so a version bump does not change them. Every sentence in them is one that `--help` prints. The synopsis is the usage line of `--help`; the section headings are those of a manual page (NAME, SYNOPSIS, DESCRIPTION, OPTIONS, SUBCOMMANDS, EXAMPLES, EXIT STATUS) and the option groups of `--help`. There is no FILES section.
+
 ## Tests
 
 - `assert_cmd` and `insta` snapshot tests for `--help` of every command, the hidden `info --json` on fixtures, and the exit code of each failure.

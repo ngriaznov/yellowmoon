@@ -1,0 +1,20 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-looks-verify 1
+.SH NAME
+ym\-looks\-verify \- Re\-hash every imported look and report missing or changed files
+.SH SYNOPSIS
+\fBym looks verify\fR [OPTIONS]
+.SH DESCRIPTION
+Re\-hash every imported look and report missing or changed files
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

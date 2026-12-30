@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-info 1
+.SH NAME
+ym\-info \- Print metadata and the automatic estimates without rendering
+.SH SYNOPSIS
+\fBym info\fR [OPTIONS] <FILES>...
+.SH DESCRIPTION
+Print metadata and the automatic estimates without rendering
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-\-profile\fR \fI<ID>\fR
+Force a camera profile, for comparisons (for example `sony\-ilce\-7rm4`)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-\-auto\-provider\fR \fI<yellowmoon|apple|claude|agy>\fR
+Who grades each photo\*(Aqs Auto for this run: yellowmoon (Default Auto), apple (Apple Intelligence), claude (Claude Code) or agy (Antigravity). Default: the app\*(Aqs setting. Naming claude or agy is your consent for this run: ym sends a 768 px picture of each photo and the instructions to that service, through the program installed on this computer. Answers from Claude Code and Antigravity can differ from run to run
+.TP
+\fB\-\-apple\-auto\fR \fI<on|off>\fR
+The old name of \-\-auto\-provider: on is apple, off is yellowmoon. Not with \-\-auto\-provider
+.TP
+\fB\-\-auto\-instructions\fR \fI<FILE>\fR
+A text file with instructions for the model, used for this run instead of those in Preferences (at most 2000 characters; an empty file is the default instructions). Also called \-\-apple\-auto\-instructions
+.TP
+\fB\-\-suggest\-crop\fR[=\fI<ASPECT>\fR]
+Also print Auto crop\*(Aqs proposal: the straighten angle and the frame for an aspect (original, free, 1:1, 4:5 or 16:9; original when none is given), for the photo as the camera turned it
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIFILES\fR>
+ARW, DNG or RAF files to inspect, or one album (`.ymalbum`) to list

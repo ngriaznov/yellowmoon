@@ -16,6 +16,8 @@ mod info;
 mod inputs;
 mod lenses_cmd;
 mod looks_cmd;
+#[cfg(test)]
+mod man;
 mod presets_cmd;
 mod render;
 mod report;

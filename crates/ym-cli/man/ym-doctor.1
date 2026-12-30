@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-doctor 1
+.SH NAME
+ym\-doctor \- Print the diagnostics that go into a bug report
+.SH SYNOPSIS
+\fBym doctor\fR [OPTIONS]
+.SH DESCRIPTION
+Print the diagnostics that go into a bug report
+.SH OPTIONS
+.TP
+\fB\-\-json\fR
+Print the report as JSON
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-\-bench\fR \fI<FILE>\fR
+Time the render path on this photo and print that report instead of the diagnostics. Follows YELLOWMOON_GPU (off for the CPU). The report names no file
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-\-repeat\fR \fI<REPEAT>\fR [default: 10]
+With \-\-bench: how many times the same JPEG is exported to check that the bytes are equal
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

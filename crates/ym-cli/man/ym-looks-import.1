@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.nr HY 0
+.TH ym-looks-import 1
+.SH NAME
+ym\-looks\-import \- Import ARRI look packages, folders of looks, `.cube` files or ARRI Look Files (`.alf4`, `.alf4c`, `.aml`) into the look library
+.SH SYNOPSIS
+\fBym looks import\fR [OPTIONS] <PATHS>...
+.SH DESCRIPTION
+Import ARRI look packages, folders of looks, `.cube` files or ARRI Look Files (`.alf4`, `.alf4c`, `.aml`) into the look library
+.SH OPTIONS
+.TP
+\fB\-\-input\fR \fI<ENCODING>\fR
+What a `.cube` file that is not part of an ARRI package expects as input. ARRI Look Files say it themselves, so it does not apply to them
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+logc4: LogC4 / ARRI Wide Gamut 4, log to log
+.IP \(bu 2
+logc3: LogC3 EI 800 / ARRI Wide Gamut 3, log to log
+.IP \(bu 2
+logc3\-rec709: LogC3 in, Rec.709 out: the look and the display rendering baked together
+.RE
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Print only errors on stderr
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Print what is happening on stderr: stages, timings and notes
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIPATHS\fR>
+Zip files, folders, `.cube` files or ARRI Look Files (`.alf4`, `.alf4c`, `.aml`) to import

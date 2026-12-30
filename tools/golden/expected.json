@@ -51,16 +51,16 @@
       "pipeline_version": "0.21.0"
     },
     "dng-converted/default-s3pro": {
-      "pixels_sha256": "f322133c21680abf1b03e26b08eb62daedb0ee77bea7ce31c31e441796653570",
+      "pixels_sha256": "14a4859e8cc0e764d6d65787f17a057c91c86dcc9553f1f407ce0eee0a87b96b",
       "width": 3043,
       "height": 2036,
-      "pipeline_version": "0.21.0"
+      "pipeline_version": "0.22.1"
     },
     "dng-converted/default-s5pro": {
-      "pixels_sha256": "6cc45fde342ca918eb42a9a4d98d6a4f899506b04160383d3098936b6d76055f",
+      "pixels_sha256": "9403bb11a32acd2e278d06be84e0160df41a4a195c5e627173e9866ba1ced3a2",
       "width": 3043,
       "height": 2036,
-      "pipeline_version": "0.21.0"
+      "pipeline_version": "0.22.1"
     },
     "dng-converted/default-x20": {
       "pixels_sha256": "b79603d62cdc78fa85afeef91dbde1fb9c5a8b8630c04fed369fbcbd41301bcf",
@@ -1344,6 +1344,13 @@
       "changed": 2,
       "added": 0,
       "max_delta_e_2000": 23.519897052465154
+    },
+    {
+      "pipeline_version": "0.22.1",
+      "note": "Fujifilm S3 Pro and S5 Pro DNGs: highlights that clip under the stated white level are recovered, so a blown sky stays neutral (DN-19)",
+      "changed": 2,
+      "added": 0,
+      "max_delta_e_2000": 22.68760950463313
     }
   ]
 }
