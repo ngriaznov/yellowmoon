@@ -336,7 +336,7 @@ struct SharedPreview {
     bv: Option<f64>,
 }
 
-/// Every shipped model, not only the A7R IV's, against the Python reference: the 11 histogram windows differ, so a loader or
+/// Every shipped model, not only the A7R IV's, against the Python reference: the histogram windows differ, so a loader or
 /// estimator fault that depends on `lo_u`, `lo_v` or the other constants of a model file would pass the A7R IV test alone.
 /// The previews are scaled per channel to look like each body's raw data (`export_vectors.channel_gain`).
 #[test]
@@ -361,7 +361,7 @@ fn every_shipped_model_matches_the_python_reference() {
         })
         .collect();
     let profiles = doc["profiles"].as_object().unwrap();
-    assert_eq!(profiles.len(), 11, "one entry per shipped profile");
+    assert_eq!(profiles.len(), 14, "one entry per shipped profile");
     let mut worst = 0.0f64;
     let mut cases_run = 0;
     for (id, entry) in profiles {
@@ -441,8 +441,8 @@ fn every_shipped_model_matches_the_python_reference() {
             cases_run += 1;
         }
     }
-    assert_eq!(cases_run, 11 * 8);
-    eprintln!("all 11 shipped models: worst difference to the Python reference {worst:.2e}");
+    assert_eq!(cases_run, 14 * 8);
+    eprintln!("all 14 shipped models: worst difference to the Python reference {worst:.2e}");
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -465,12 +465,8 @@ fn load_locus(id: &str) -> Locus {
 
 #[test]
 fn every_profile_has_a_valid_model_under_the_size_limit() {
-    // The Sony profiles. The Fujifilm ones get their models in RF-09 (`docs/39` section 3).
-    let ids: Vec<String> = profile_ids()
-        .into_iter()
-        .filter(|id| !id.starts_with("fujifilm-"))
-        .collect();
-    assert_eq!(ids.len(), 11);
+    let ids = profile_ids();
+    assert_eq!(ids.len(), 14);
     for id in &ids {
         let path = repo_root().join(format!("data/models/illum/{id}.json"));
         let model = IlluminantModel::from_path(&path).unwrap_or_else(|e| panic!("{id}: {e}"));

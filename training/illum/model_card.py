@@ -50,11 +50,11 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     later = {}
     for pid, m in models.items():
         k = (m.meta.get("git_base", "unknown"), m.meta.get("training_code_sha256", "unknown"))
-        if k != (meta.get("git_base", "unknown"), meta.get("training_code_sha256", "unknown")):
+        if k[1] != meta.get("training_code_sha256", "unknown"):
             later.setdefault(k, []).append(pid)
     for (base, code), pids in later.items():
         w(f"{', '.join(f'`{p}`' for p in pids)}: trained later with the same recipe, at git base `{base[:12]}` "
-          f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles and in their nominal noise values).\n")
+          f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles and in the nominal noise values of the new ones).\n")
     w("## Purpose\n")
     w("Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_scene` (camera RGB of the light, green = 1, "
       "in the camera's raw scale), probabilities over six classes (daylight, shade/overcast, tungsten/halogen, fluorescent, LED, "
