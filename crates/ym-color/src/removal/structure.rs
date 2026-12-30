@@ -1,23 +1,62 @@
-//! Which pixels round a hole are **structure** and not tone (`docs/37` section 4.2, OR-F15).
+//! Which pixels round a hole are **structure** and not tone (`docs/37` section 4.2, OR-F15 and OR-F17).
 //!
 //! A rim sample compares the photo with its source in a band 2.5 px wide. Where something else than the patch's own surface lies
-//! there (a dark trim right outside the hole, a wire across the rim, the blurred shoulder of an edge in a Fill's content), the
-//! difference it reads is no difference of tone, and the membrane would carry it into the hole. **A stop apart
-//! ([`LEVEL_APART`]) is another surface**, and two rules say it of every pixel of the ring the grain reads, each pixel judged
-//! with the stretch of rim nearest to it:
+//! there (a dark trim right outside the hole, a wire across the rim, a strip of the object that the mark misses), the difference
+//! it reads is no difference of tone, and the membrane would carry it into the hole. Every pixel of the ring the grain reads is
+//! judged, each with the stretch of rim nearest to it, on `d = photo - source` in LogC4 codes (any channel counts):
 //!
-//! 1. **Level.** The source at the pixel is more than a stop from the source at the patch's own edge, straight in from the
-//!    pixel: another surface lies between, and what is measured on it says nothing about the patch.
-//! 2. **Median.** `d = photo - source` at the pixel is more than a stop from the median of `d` over the stretch's **wide** band
-//!    (the grain's reach, without the pixels of rule 1), in any channel.
+//! 1. **Level.** The source at the pixel is more than a stop ([`LEVEL_APART`]) from the source at the patch's own edge, straight
+//!    in from the pixel: another surface lies between, and what is measured on it says nothing about the patch.
+//! 2. **Then, for a Heal, the median.** `d` is more than a stop from the median of `d` over the stretch's **wide** band (the
+//!    grain's reach, without the pixels of rule 1). Shading and a difference of tone that stay within a stop of it lose nothing.
+//! 3. **Then, for a Fill, no difference.** `d` is more than half a stop ([`FILL_APART`]) from **0**. A Fill's content is made
+//!    from this very picture, at the same exposure, so it meets its rim with nearly no difference. The reference does not come
+//!    from the stretch, so it also holds where a missed thing fills a whole stretch, which rule 2 cannot tell from tone.
 //!
-//! Shading and a difference of tone that stay within a stop of the stretch's median lose nothing.
+//! **The fallback of rule 3.** Where fewer than a quarter of the samples that have a band agree with 0 on it, the piece as a
+//! whole is off its rim and rule 3 would leave it little to take a tone from: then the Fill is judged by the median, as a Heal
+//! is. A sample with no band (the photo's edge, another hole) says nothing either way.
+//!
+//! All of it is decided at analysis, at Input exposure 0 EV, so a later exposure does not move it.
 
 use super::{Base, Picture, PieceAnalysis, Window, tone};
 
 /// How far, in LogC4 codes, two values lie apart before they belong to different surfaces: one stop, half of
 /// [`super::C_MAX_CODES`].
 pub const LEVEL_APART: f64 = 0.0648;
+
+/// How far, in LogC4 codes, a Fill's `d` lies from 0 before the pixel is another surface: half a stop.
+pub const FILL_APART: f64 = LEVEL_APART / 2.0;
+
+/// The fallback of a Fill's rule needs this share of the samples with a band, one in so many, to agree with "no difference".
+const AGREEING_ONE_IN: usize = 4;
+
+/// Whether `d` lies more than `apart` from `reference` in any channel.
+fn is_apart(d: &[f64; 3], reference: &[f64; 3], apart: f64) -> bool {
+    (0..3).any(|c| (d[c] - reference[c]).abs() > apart)
+}
+
+/// Whether the mean of `photo - source` over a sample's own band, where both are there, is within [`FILL_APART`] of 0, or
+/// `None` for a sample with no such pixel.
+fn band_agrees(
+    band: &[[i32; 2]],
+    v: &Picture,
+    source: &dyn Fn(i64, i64) -> Option<[f64; 3]>,
+) -> Option<bool> {
+    let (mut sum, mut count) = ([0.0; 3], 0u32);
+    for p in band {
+        let (x, y) = (i64::from(p[0]), i64::from(p[1]));
+        if let (Some(a), Some(b)) = (v.get(x, y), source(x, y))
+            && (0..3).all(|c| (a[c] - b[c]).is_finite())
+        {
+            for c in 0..3 {
+                sum[c] += a[c] - b[c];
+            }
+            count += 1;
+        }
+    }
+    (count > 0).then(|| !is_apart(&sum.map(|s| s / f64::from(count)), &[0.0; 3], FILL_APART))
+}
 
 /// The median (the lower of the two middle values) of `values`, which are reordered. 0 for none.
 fn median(values: &mut [f64]) -> f64 {
@@ -135,7 +174,11 @@ pub fn find(
             .filter(|(_, c)| **c != 0)
             .fold(0.0f64, |m, (&d, _)| m.max(f64::from(d)));
 
+    // The pixels of rule 1, then what the median says, and for a Fill what "no difference" says (the fallback picks).
     let mut found = Vec::new();
+    let (mut by_median, mut by_zero) = (Vec::new(), Vec::new());
+    let (mut banded, mut agreeing) = (0usize, 0usize);
+    let fill = matches!(piece.base, Base::Fill { .. });
     let mut seen = vec![usize::MAX; nearest.len()];
     let mut wide: Vec<Read> = Vec::new();
     let mut column: Vec<f64> = Vec::new();
@@ -157,6 +200,10 @@ pub fn find(
                 frame.contains(sx, sy) && !piece.mask.in_filled(sx, sy) && !excluded(sx, sy)
             }
         };
+        if fill && let Some(agrees) = band_agrees(&sample.band, v, &source) {
+            banded += 1;
+            agreeing += usize::from(agrees);
+        }
         wide.clear();
         for q in stretch {
             for &(dx, dy, _) in &disc {
@@ -204,12 +251,21 @@ pub fn find(
             column.extend(wide.iter().map(|w| w.d[c]));
             median(&mut column)
         });
-        found.extend(
-            wide.iter()
-                .filter(|w| w.own && (0..3).any(|c| (w.d[c] - centre[c]).abs() > LEVEL_APART))
-                .map(|w| [w.pos[0] as i32, w.pos[1] as i32]),
-        );
+        for w in wide.iter().filter(|w| w.own) {
+            let pos = [w.pos[0] as i32, w.pos[1] as i32];
+            if is_apart(&w.d, &centre, LEVEL_APART) {
+                by_median.push(pos);
+            }
+            if fill && is_apart(&w.d, &[0.0; 3], FILL_APART) {
+                by_zero.push(pos);
+            }
+        }
     }
+    found.extend(if fill && agreeing * AGREEING_ONE_IN >= banded {
+        by_zero
+    } else {
+        by_median
+    });
     found.sort_unstable_by_key(|q| (q[1], q[0]));
     found
 }

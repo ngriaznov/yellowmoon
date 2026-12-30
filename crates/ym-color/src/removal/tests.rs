@@ -1474,19 +1474,62 @@ fn smooth_shading_and_a_tone_difference_below_a_stop_keep_every_pixel() {
     }
 }
 
+/// The wall with a shadow of `depth` from `x = 120` on, across the hole.
+fn wall_in_shadow(depth: f64) -> Picture {
+    noisy(move |x, _| if x < 120 { WALL } else { WALL - depth })
+}
+
+/// The corrections of the hole's middle rows left of the shadow's edge and right of it, away from the edge itself.
+fn lit_and_shadowed(of: &[([i64; 2], f64)]) -> (Vec<f64>, Vec<f64>) {
+    let side = |keep: fn(i64) -> bool| {
+        of.iter()
+            .filter(|(p, _)| (115..125).contains(&p[1]) && keep(p[0]))
+            .map(|&(_, d)| d)
+            .collect::<Vec<_>>()
+    };
+    let (lit, shadowed) = (side(|x| x < 108), side(|x| x > 132));
+    assert!(!lit.is_empty() && !shadowed.is_empty());
+    (lit, shadowed)
+}
+
 #[test]
-fn a_shadow_edge_across_the_rim_still_gives_both_tones() {
-    let photo = noisy(|x, _| if x < 120 { WALL } else { WALL - 0.15 });
-    let found = analysed(fill_of(|_, _| WALL), &photo);
+fn a_shadow_edge_across_the_rim_still_gives_a_heal_both_tones() {
+    // Under the two stops that a Heal's correction is limited to.
+    let photo = wall_in_shadow(0.12);
+    // Copied from further left, where the wall is lit all over.
+    let offsets = OffsetField::constant(square_mask().window, [-70, 0]);
+    let found = analysed(square_piece(Base::Heal { offsets }), &photo);
     // Nothing near the middle of either tone: no correction on the lit side, the shadow's on the other.
-    for (p, d) in &correction(&found, &photo) {
-        if (115..125).contains(&p[1]) && p[0] < 108 {
-            assert!(d.abs() < 0.035, "{p:?} {d}");
-        }
-        if (115..125).contains(&p[1]) && p[0] > 132 {
-            assert!((d + 0.15).abs() < 0.035, "{p:?} {d}");
-        }
-    }
+    let (lit, shadowed) = lit_and_shadowed(&correction(&found, &photo));
+    assert!(lit.iter().all(|d| d.abs() < 0.035), "{lit:?}");
+    assert!(
+        shadowed.iter().all(|d| (d + 0.12).abs() < 0.035),
+        "{shadowed:?}"
+    );
+}
+
+#[test]
+fn a_shadow_below_half_a_stop_across_a_fills_rim_gives_both_tones() {
+    let photo = wall_in_shadow(0.02);
+    let found = analysed(fill_of(|_, _| WALL), &photo);
+    assert!(found.structure.is_empty(), "{}", found.structure.len());
+    let (lit, shadowed) = lit_and_shadowed(&correction(&found, &photo));
+    assert!(lit.iter().all(|d| d.abs() < 0.008), "{lit:?}");
+    assert!(
+        shadowed.iter().all(|d| (d + 0.02).abs() < 0.008),
+        "{shadowed:?}"
+    );
+}
+
+/// A Fill's content is made from this very picture, so a rim that reads more than half a stop off it is taken for another
+/// surface, such as a strip of the object the mark missed. A shadow the content does not have looks just the same at analysis:
+/// the Fill keeps its own tone there (OR-F17).
+#[test]
+fn a_shadow_a_fill_misses_by_over_half_a_stop_gives_no_tone() {
+    let photo = wall_in_shadow(0.15);
+    let found = analysed(fill_of(|_, _| WALL), &photo);
+    let off = largest(&correction(&found, &photo), |_, _| true);
+    assert!(off < 0.006, "{off}");
 }
 
 /// A dark floor starts right below the hole, where the lower rim lies, and the content has it a shade too light: most of what
@@ -1516,4 +1559,107 @@ fn widened_forms_keep_what_was_found() {
     assert_eq!(wide.structure, found.structure);
     let inside = largest(&correction(&wide, &photo), |_, y| y < 137);
     assert!(inside < 0.006, "{inside}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// OR-F17: a mark that misses a part of the object
+// ---------------------------------------------------------------------------------------------
+
+/// What a mark left of the object along the hole's right side, wider than the grain's reach: every pixel that the stretches
+/// there read lies on it, so the stretch's own median is the strip.
+#[test]
+fn a_missed_strip_along_a_whole_stretch_does_not_tone_a_fill() {
+    let photo = noisy(|x, _| if (140..164).contains(&x) { 0.2 } else { WALL });
+    let piece = fill_of(|_, _| WALL);
+    let before = largest(&correction(&piece, &photo), |_, _| true);
+    let after = largest(&correction(&analysed(piece, &photo), &photo), |_, _| true);
+    assert!(before > 0.06, "{before}");
+    assert!(after < 0.006, "{after}");
+}
+
+/// A content that is off its rim all round has nothing that agrees with it: the median judges it, and it gets its tone.
+#[test]
+fn a_fill_off_its_rim_all_round_still_gets_its_tone() {
+    let photo = noisy(|_, _| WALL);
+    let found = analysed(fill_of(|_, _| WALL - 0.1), &photo);
+    assert!(found.structure.is_empty(), "{}", found.structure.len());
+    for (p, d) in &correction(&found, &photo) {
+        assert!((d - 0.1).abs() < 0.006, "{p:?} {d}");
+    }
+}
+
+/// The same for a hole whose rim is partly walled in, here by another hole over its left half: the samples with no band
+/// there say nothing, and do not count as agreeing.
+#[test]
+fn samples_without_a_band_do_not_hold_off_a_fills_fallback() {
+    let photo = noisy(|_, _| WALL);
+    let others = |x: i64, _: i64| x < 130;
+    let piece = fill_of(|_, _| WALL - 0.1);
+    let Base::Fill { content, .. } = piece.base else {
+        unreachable!("a fill")
+    };
+    let base = Base::Fill {
+        content,
+        offsets: None,
+    };
+    let piece =
+        PieceAnalysis::build(square_mask(), base, WIDE_FRAME, REACH_PX, &others).expect("piece");
+    let found = structure::find(&piece, &photo, WIDE_FRAME, REACH_PX, &others);
+    let found = piece
+        .without_structure(found, WIDE_FRAME, REACH_PX, &others)
+        .expect("piece");
+    for (p, d) in &correction(&found, &photo) {
+        assert!((d - 0.1).abs() < 0.006, "{p:?} {d}");
+    }
+}
+
+/// A mark too small on every side, 8 px of the object left all round, decided at Input exposure 0 EV and rendered both there
+/// and 3 EV brighter: the patch has the background's tone, not the object's, and the later exposure's.
+#[test]
+fn a_mark_too_small_on_every_side_keeps_the_backgrounds_tone_at_any_exposure() {
+    /// Three stops in LogC4 codes.
+    const THREE_EV: f64 = 3.0 * structure::LEVEL_APART;
+    let object = |x: i64, y: i64| (92..148).contains(&x) && (92..148).contains(&y);
+    let at = |lift: f64| noisy(move |x, y| lift + if object(x, y) { 0.2 } else { WALL });
+    let found = analysed(fill_of(|_, _| WALL), &at(0.0));
+    for lift in [0.0, THREE_EV] {
+        for (p, d) in &correction(&found, &at(lift)) {
+            assert!((d - lift).abs() < 0.006, "{p:?} at {lift}: {d}");
+        }
+    }
+}
+
+/// A missed white strip on a red cover: the cap cuts each channel at its own place, which would tint the patch.
+#[test]
+fn a_missed_strip_of_another_colour_does_not_tint_a_fill() {
+    const RED: [f64; 3] = [0.45, 0.25, 0.25];
+    const WHITE: [f64; 3] = [0.56, 0.6, 0.6];
+    let grain = textured_scene(WIDE_FRAME, [0.0; 3], NOISE, 3);
+    let photo = Picture::from_fn(WIDE_FRAME, |x, y| {
+        let of = if (140..164).contains(&x) { WHITE } else { RED };
+        let n = grain.get(x, y).expect("in the frame");
+        std::array::from_fn(|c| of[c] + n[c])
+    });
+    let content = content_from_fn(Window::new(80, 80, 80, 90), |_, _| RED).expect("grid");
+    let piece = square_piece(Base::Fill {
+        content,
+        offsets: None,
+    });
+    let largest_of = |piece: &PieceAnalysis| {
+        let made = reduce(piece, &ctx(&photo, 1.5));
+        let mut most = [0.0f64; 3];
+        for y in 100..140 {
+            for x in 100..140 {
+                let d = piece.tone.interp(&made.grid, f64::from(x), f64::from(y));
+                for c in 0..3 {
+                    most[c] = most[c].max(d[c].abs());
+                }
+            }
+        }
+        most
+    };
+    let before = largest_of(&piece);
+    assert!(before[1] > before[0] + 0.01, "{before:?}");
+    let after = largest_of(&analysed(piece, &photo));
+    assert!(after.iter().all(|&d| d < 0.006), "{after:?}");
 }
