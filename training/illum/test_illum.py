@@ -20,6 +20,7 @@ paths.require_sources()
 from training.illum import baselines as bl  # noqa: E402
 from training.illum import dataset as dsm  # noqa: E402
 from training.illum import eval_cubepp as cpp  # noqa: E402
+from training.illum import evaluate as ev  # noqa: E402
 from training.illum import export_vectors as xv  # noqa: E402
 from training.illum import features as ft  # noqa: E402
 from training.illum import gate_estimated as ge  # noqa: E402
@@ -258,6 +259,24 @@ class Evaluation(unittest.TestCase):
         np.testing.assert_allclose(low, [0.3, 0.5, 0.1, 0.1])
         np.testing.assert_allclose(high, [0.5, 0.3, 0.1, 0.1])
 
+    def test_signed_error_along_and_across_the_locus(self):
+        # A straight locus: warmer (lower index) has a lower u and a higher v; "greener" is the (1, 1) direction.
+        t = np.linspace(0.0, 1.0, 101)
+        locus = np.stack([t, 1.0 - t], axis=1)
+        ref = np.array([[0.5, 0.5], [0.5, 0.5], [0.52, 0.52]])
+        r = np.sqrt(0.5)
+        est = ref + 0.1 * np.array([[-r, r], [r, r], [-r, -r]])
+        along, across, off = ev.along_across(locus, ref, est)
+        np.testing.assert_allclose(along, [0.1, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(across, [0.0, 0.1, -0.1], atol=1e-12)
+        np.testing.assert_allclose(off, [0.0, 0.0, 0.02 * np.sqrt(2.0)], atol=1e-12)
+        # The profile's locus: red falls and blue rises with the temperature, and a greener light reads as positive.
+        real = ev.light_locus(PID)
+        self.assertGreater(real[-1, 0], real[0, 0])
+        self.assertLess(real[-1, 1], real[0, 1])
+        a = ev.along_across(real, real[40], real[40] + 0.05)[1]
+        self.assertGreater(float(a[0]), 0.03)
+
     def test_cubepp_helpers(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "gt.csv"
@@ -326,6 +345,11 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(res["n"], 2)
         self.assertLess(res["max"], 3.0)
         self.assertEqual(set(res["by_label"]["place"]), {"indoor", "outdoor"})
+        self.assertEqual(set(res["signed"]["place"]), {"indoor", "outdoor"})
+        both = res["signed"]["all"]["all"]
+        self.assertEqual(both["hist_only"]["n"], 2)
+        self.assertAlmostEqual(both["hist_only"]["angle_median"], res["median"], places=2)
+        self.assertLess(both["prior_true"]["angle_median"], 1.0)
 
 
 if __name__ == "__main__":

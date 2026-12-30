@@ -122,6 +122,16 @@ jobs:
                   b = r.get("blend_white_patch")
                   if b:
                       print(f"  blend with white patch: median={b['median']:.2f} p90={b['p90']:.2f} p95={b['p95']:.2f}")
+          print("\nSigned error along (+ warmer) and across (+ greener light, the picture turns magenta) the locus,")
+          print("as along/across in (ln G/R, ln G/B) x 100. The as-shot values are ASSUMED (truth, or truth + noise).")
+          for split, pid, r in rows:
+              for label, groups in r.get("signed", {}).items():
+                  for g, v in groups.items():
+                      parts = [f"{k} {100*v[k]['along_median']:+.1f}/{100*v[k]['across_median']:+.1f} "
+                               f"({v[k]['angle_median']:.2f} deg)" for k in
+                               ("hist_only", "prior_true", "prior_simulated", "as_shot_simulated")]
+                      print(f"{split} {pid} {label}={g} n={v['hist_only']['n']} truth off locus "
+                            f"{100*v['truth_off_locus_median']:+.1f}: " + "; ".join(parts))
           PY
           exit "${status:-1}"
       - uses: actions/upload-artifact@v4
