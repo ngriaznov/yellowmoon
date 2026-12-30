@@ -1,0 +1,121 @@
+# The fuzzing campaign, M4-05 (docs/15): every fuzz target for 8 hours. "Done when: no open findings."
+#
+# Targets, dictionaries, thread and allocation limits: tools/ci/fuzz-targets.json, the list of the nightly job in ci.yml too.
+# A hosted job ends after 6 hours, so each target has two legs; the second starts from the corpus of the first
+# (.github/actions/fuzz-leg, tools/ci/fuzz-leg.sh). At most 8 jobs at a time, which leaves 12 of the account's about 20 Linux
+# jobs to CI: with 15 targets that is two rounds per leg, about 17 hours in all, 32 jobs.
+#
+# Start it: by hand, once this file is on the default branch; before that, push a change of this file to the branch
+# `fuzz-campaign` (8 hours, all targets). No other push starts it.
+name: Fuzzing campaign
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Hours of fuzzing per target, over two legs (at most 9)"
+        type: number
+        default: 8
+      target:
+        description: "One target only (for example dng_decode); empty: all"
+        type: string
+        default: ""
+  push:
+    branches: [fuzz-campaign]
+    paths: [".github/workflows/fuzz-campaign.yml"]
+
+permissions:
+  contents: read
+
+# A second start waits for the first; a running campaign is never cancelled by one.
+concurrency:
+  group: fuzz-campaign
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      seconds: ${{ steps.plan.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Targets and length of a leg
+        id: plan
+        env:
+          HOURS: ${{ inputs.hours || 8 }}
+          ONLY: ${{ inputs.target }}
+        run: |
+          # Over 9 hours a leg would not fit in a job with its build.
+          seconds="$(jq -rn --arg h "$HOURS" '($h | tonumber) as $h | if $h > 0 and $h <= 9 then $h * 1800 | floor else error("hours must be above 0 and at most 9") end')"
+          matrix="$(tools/ci/fuzz-targets.sh matrix "$ONLY")"
+          echo "seconds=$seconds" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  first:
+    needs: plan
+    runs-on: ubuntu-latest
+    # A leg is 4 hours (4.5 at most), the builds and the last merge some 20 minutes; the platform's limit is 360.
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/fuzz-leg
+        with:
+          crate: ${{ matrix.crate }}
+          target: ${{ matrix.target }}
+          dict: ${{ matrix.dict }}
+          threads: ${{ matrix.threads }}
+          malloc_mb: ${{ matrix.malloc_mb }}
+          leg: 1
+          seconds: ${{ needs.plan.outputs.seconds }}
+
+  second:
+    needs: [plan, first]
+    # Also after a finding in a first leg: the rest of the target's hours are still wanted.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/fuzz-leg
+        with:
+          crate: ${{ matrix.crate }}
+          target: ${{ matrix.target }}
+          dict: ${{ matrix.dict }}
+          threads: ${{ matrix.threads }}
+          malloc_mb: ${{ matrix.malloc_mb }}
+          leg: 2
+          seconds: ${{ needs.plan.outputs.seconds }}
+
+  report:
+    needs: [plan, first, second]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fuzz-result-*
+          path: ${{ runner.temp }}/results
+      - name: One table of all legs
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          tools/ci/fuzz-report.sh "$RUNNER_TEMP/results" "$MATRIX"

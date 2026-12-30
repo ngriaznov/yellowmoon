@@ -22,7 +22,7 @@ cargo +nightly fuzz run alf_parse  -- -max_total_time=600 -rss_limit_mb=2048 -ti
 cargo +nightly fuzz run look_json  -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
 ```
 
-The nightly CI job (`fuzz` in `.github/workflows/ci.yml`) runs the three targets for 10 minutes each, next to the seven targets of
+The nightly CI job (`fuzz` in `.github/workflows/ci.yml`) runs the three targets for 10 minutes each, next to the twelve targets of
 `crates/ym-raw/fuzz`. A crash is saved under `fuzz/artifacts/<target>/`; turn it into a unit test in the crate before fixing it.
 
 Runs on 2026-10-12 (AddressSanitizer, 4-vCPU machine, `-rss_limit_mb=2048`), recorded in `docs/02`:
