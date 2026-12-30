@@ -49,6 +49,12 @@ env:
 # run still needs. So: Rust caches only where they save minutes (here the `rust` job; also intel.yml, mac-gpu.yml's renderer
 # tree and release.yml), saved on main only and restored by branches; no cache for a download that takes seconds.
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   frontend:
     # The schedule trigger exists for the nightly jobs below; the plain build and test jobs skip it.
@@ -184,6 +190,9 @@ jobs:
       - run: shellcheck tools/ci/*.sh
       - run: tools/ci/check_serde_order_selftest.sh
       - run: tools/ci/check_serde_order.sh
+      # Every `run` step of every workflow and action runs with pipefail.
+      - run: tools/ci/check_pipefail_selftest.sh
+      - run: tools/ci/check_pipefail.sh
 
   # Scripts under tools/fetch: shellcheck plus the stdlib unit tests, which run against a local HTTP
   # server and never touch the network (the corpus hosts are not needed to prove the script logic). The same job runs the other

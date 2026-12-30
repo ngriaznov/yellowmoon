@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   cubepp:
     runs-on: ubuntu-latest

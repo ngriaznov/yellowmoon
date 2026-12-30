@@ -66,6 +66,12 @@ on:
 permissions:
   contents: write
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   sam2:
     # Every models/** branch except models/depth-*, models/mediapipe-*, models/eomt-* and models/normal-*, and a manual run for `sam2`, `both` or `all`.

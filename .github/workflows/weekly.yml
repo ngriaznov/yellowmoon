@@ -14,6 +14,12 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # M3-03 (docs/11 "Large folders", docs/13) and H-09 (docs/26): the 500-photo latency, and the web view's at 100, 500 and 2000, weekly because a wall-clock bound does not belong in a push on
   # a runner shared with other jobs. Two halves, each a report with one generous bound; the numbers are in the job summary and in

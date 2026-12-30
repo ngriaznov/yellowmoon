@@ -14,6 +14,12 @@ on:
 permissions:
   contents: read
 
+# Every step runs as `bash -eo pipefail`: a failing command before a pipe (`... | tee`) fails the step
+# (tools/ci/check_pipefail.sh).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
     runs-on: macos-15
@@ -45,7 +51,8 @@ jobs:
           screencapture -x check/screen-60s.png || true
           osascript -e 'quit app "Yellowmoon"' || true
           sleep 3
-          find "$HOME/Library" -path "*yellowmoon*" -name "*.log" 2>/dev/null | while read -r f; do cp "$f" "check/$(basename "$f")"; done
+          # find exits 1 on the folders of ~/Library that macOS protects; that is not a failure here.
+          { find "$HOME/Library" -path "*yellowmoon*" -name "*.log" 2>/dev/null || true; } | while read -r f; do cp "$f" "check/$(basename "$f")"; done
           defaults read "$PWD/apps/Yellowmoon.app/Contents/Info.plist" CFBundleShortVersionString | tee check/version-after.txt
 
       - uses: actions/upload-artifact@v4
