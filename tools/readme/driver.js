@@ -82,9 +82,12 @@
         const dpr = window.devicePixelRatio || 1;
         if (Math.abs(f.naturalWidth - Math.round(box.width * dpr)) > 1 || Math.abs(f.naturalHeight - Math.round(box.height * dpr)) > 1) why.push(`the frame is ${f.naturalWidth}x${f.naturalHeight}, not the cell's size`);
       }
+      if (q(".ym-photo-cell__busy")) why.push("the photo is still being rendered: " + textOf(".ym-photo-cell__busy"));
       if (q(".ym-photo-note")) why.push("a note covers the photo: " + textOf(".ym-photo-note"));
       if (/Before · camera default/.test(textOf("[data-viewport]"))) why.push("the photo is shown in Before mode");
       // (The Export panel's header says "Classical · Display P3": the render time is the photo view's.)
+      // A mask, a removal or a fix that is still being worked out (the node view's panel and the pill over the photo say so).
+      if (/(Finding|Waiting|Looking|Filling|Healing)[^.]{0,40}…/.test(textOf("[data-screen=photos]"))) why.push("still working: " + /(Finding|Waiting|Looking|Filling|Healing)[^.]{0,40}…/.exec(textOf("[data-screen=photos]"))[0]);
       if (!q("aside[aria-label=Export]") && !/· \d+ ms ·/.test(textOf(".ym-status"))) why.push("no render time in the header yet");
       const open = currentId();
       for (const thumb of qa(".ym-filmstrip__thumb")) {
@@ -114,6 +117,8 @@
         if (!plane) why.push("no Colour warp card");
         else if (Number(plane.getAttribute("data-scatter-points") || 0) === 0) why.push("the warp plane has no colours of the photo yet");
       }
+    } else if (screen === "import-looks") {
+      if (!q(".ym-wizard__main h1") || qa(".ym-wizard__main [role=checkbox]").length === 0) why.push("the wizard has not drawn its packages");
     } else why.push("unexpected screen: " + screen);
     return { ready: why.length === 0, why: why.join("; "), signature: document.body.innerHTML + "|" + (frame() ? frame().src : "") };
   }
@@ -380,6 +385,158 @@
     await sleep(500);
   }
 
+  // --- The user guide's pictures ----------------------------------------------------------------------------------------------------
+
+  const buttons = (root) => qa("button, [role=radio], [role=tab], [role=menuitem]", root || document);
+  const named = (words, root) => buttons(root).find((b) => (b.getAttribute("aria-label") || b.textContent).trim().startsWith(words));
+  /** Presses a button the way a mouse does: menus open on pointerdown and tabs on mousedown, not on the click. */
+  async function press(words, root) {
+    const el = await waitFor(`the ${words} button`, () => named(words, root ? q(root) : undefined), 10000);
+    const at = { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    el.dispatchEvent(new PointerEvent("pointerdown", at));
+    el.dispatchEvent(new MouseEvent("mousedown", at));
+    el.dispatchEvent(new PointerEvent("pointerup", at));
+    el.dispatchEvent(new MouseEvent("mouseup", at));
+    el.click();
+    await sleep(500);
+  }
+
+  /** A click (or a drag to `to`) on the photo at places given as shares of the photo, on the layer of the active tool. */
+  async function onPhoto(selector, from, to) {
+    const layer = await waitFor(`the tool layer ${selector}`, () => q(selector), 15000);
+    const mapped = await invoke("viewport_map_points", { points: to ? [from, to] : [from], from: "photo" });
+    const cell = q("[data-viewport]").getBoundingClientRect();
+    const event = (p) => ({ clientX: cell.left + p[0], clientY: cell.top + p[1], bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, isPrimary: true });
+    layer.dispatchEvent(new PointerEvent("pointerdown", event(mapped[0])));
+    await sleep(60);
+    const end = mapped[mapped.length - 1];
+    if (to) {
+      for (let i = 1; i <= 4; i++) {
+        window.dispatchEvent(new PointerEvent("pointermove", event(mapped[0].map((v, axis) => v + ((end[axis] - v) * i) / 4))));
+        await sleep(40);
+      }
+    }
+    window.dispatchEvent(new PointerEvent("pointerup", { ...event(end), buttons: 0 }));
+    await sleep(1000);
+  }
+
+  /** The header's Nodes button: pressed in the node view (the graph's buttons stay in the page, hidden, after leaving it). */
+  const nodesButton = () => q('[data-focus-home="nodes"]');
+  const inNodes = () => !!nodesButton() && nodesButton().getAttribute("aria-pressed") === "true";
+
+  async function nodeView() {
+    if (!inNodes()) {
+      nodesButton().click();
+      await waitFor("the node view", () => inNodes() && named("Add node"), 10000);
+      await sleep(800);
+    }
+  }
+
+  /** Back to the photo view with the header's Nodes button. */
+  async function leaveNodes() {
+    nodesButton().click();
+    await waitFor("the photo view", () => !inNodes(), 10000);
+    await sleep(800);
+  }
+
+  async function addNode(name) {
+    await press("Add node");
+    const item = await waitFor(`${name} in the menu`, () => q("[role=menu]") && named(name, q("[role=menu]")), 5000);
+    item.click();
+    await sleep(1000);
+  }
+
+  /** The removals of the open photo, as the core holds them. */
+  async function removalsOf(photo) {
+    const resolved = await invoke("get_settings", { photoId: photo.id });
+    return resolved.settings.nodes.items.filter((n) => n.kind === "removal").flatMap((n) => n.removals || []);
+  }
+
+  /** Waits until nothing is being found or filled, twice in a row. */
+  async function idle(label) {
+    await sleep(1500);
+    await settle(label);
+  }
+
+  /** Corrector with one Object mask, its Mask tab open and Show mask on. */
+  async function shootNodes(photo) {
+    await nodeView();
+    await addNode("Corrector");
+    await press("Mask", "[role=tablist]");
+    await press("Add mask");
+    const item = await waitFor("Object in the Add mask menu", () => q("[role=menu]") && named("Object", q("[role=menu]")), 5000);
+    item.click();
+    await onPhoto("[data-object-layer][data-tool]", config.maskAt);
+    await idle("the mask");
+    const toggle = named("Show mask", q('[role=group][aria-label="Graph tools"]'));
+    if (toggle && toggle.getAttribute("aria-pressed") !== "true") toggle.click();
+    await waitFor("Show mask on", () => named("Show mask", q('[role=group][aria-label="Graph tools"]')).getAttribute("aria-pressed") === "true", 5000);
+    await idle("the overlay");
+    await shoot("guide-nodes", `${photo.name}, node view, a Corrector with an Object mask, Show mask on`);
+    // The toggle is the window's, not the node's: off again, so that no later picture is taken through it.
+    named("Show mask", q('[role=group][aria-label="Graph tools"]')).click();
+    await waitFor("Show mask off", () => named("Show mask", q('[role=group][aria-label="Graph tools"]')).getAttribute("aria-pressed") === "false", 5000);
+  }
+
+  /** An Object Removal node with one thing removed with the Object tool's Box and one small mark healed with Spot. */
+  async function shootRemoval(photo) {
+    await nodeView();
+    await addNode("Object Removal");
+    // The Spot tool is on in a new node.
+    const [sx, sy, sr] = config.spot;
+    await onPhoto('[data-removal-tool="spot"]', [sx, sy], sr ? [sx + sr, sy] : undefined);
+    await idle("the spot");
+    await press("Click object", '[role=radiogroup][aria-label="Removal tool"]');
+    await press("Box", '[role=radiogroup][aria-label="Object tool"]');
+    const [x0, y0, x1, y1] = config.removeBox;
+    await onPhoto('[data-removal-tool="object"]', [x0, y0], [x1, y1]);
+    // The model looks first (a minute on a CPU): the removal has its box only when the object is found.
+    await waitFor("the object is found", async () => (await removalsOf(photo)).some((r) => r.select.kind === "object" && (r.select.box || r.select.points.length)), config.settleTimeoutMs);
+    await idle("the object removal");
+    const made = await removalsOf(photo);
+    note("removals: " + JSON.stringify(made));
+    if (made.length !== 2) throw new Error(`the core has ${made.length} removals, not 2`);
+    const failed = q("[data-screen=photos] li[data-failed]");
+    if (failed) throw new Error("a removal failed: " + failed.textContent);
+    // The Spot's row is selected for the picture: the selected removal's outline covers what was fixed, and the large one is the result to see.
+    q("[data-removal-rows] li button.ym-mask-row__select").click();
+    // Drawn again (as before every photo picture), and each of the two removals has its outline on the photo: a list that says Fill
+    // over a photo that still shows the thing is not a picture of the app's result.
+    await refresh();
+    await waitFor("an outline for each removal", () => qa("[data-removal-outline]").length >= 2, config.frameTimeoutMs);
+    await idle("the selection");
+    await shoot("guide-object-removal", `${photo.name}, Object Removal with two removals`);
+  }
+
+  /** The Save preset dialog with Look, Light, Colour and Detail ticked and a name typed. */
+  async function shootPreset(photo) {
+    await openTab("look");
+    await press("Save", ".ym-tools__scroll");
+    await waitFor("the Save preset dialog", () => q("[role=dialog] input"), 10000);
+    for (const part of ["Look", "Light", "Colour", "Detail"]) {
+      const label = qa("[role=dialog] .ym-preset-group").find((l) => q(".ym-preset-group__label", l).textContent.trim() === part);
+      const box = q("[role=checkbox]", label);
+      if (box.getAttribute("aria-checked") !== "true") box.click();
+    }
+    const input = q("[role=dialog] input");
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, config.presetName);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(500);
+    await shoot("guide-save-preset", `the Save preset dialog over ${photo.name}`);
+    (named("Cancel", q("[role=dialog]"))).click();
+    await waitFor("the dialog closed", () => !q("[role=dialog]"), 10000);
+  }
+
+  /** The look import wizard at its first step, where the packages are chosen. Nothing is downloaded or imported. */
+  async function shootImport() {
+    await press("Import →", "[data-screen=start]");
+    await waitFor("the wizard", () => q("[data-screen=import-looks]"), 10000);
+    await shoot("guide-import-looks", "the look import wizard, choosing packages");
+    await press("Cancel", "[data-screen=import-looks]");
+    await waitFor("the Start screen again", () => q("[data-screen=start]"), 10000);
+  }
+
   // --- The run --------------------------------------------------------------------------------------------------------------------
 
   async function main() {
@@ -398,6 +555,10 @@
       await invoke("preferences_set", { patch: { export_defaults: Object.assign({}, prefs.export_defaults, { destination: config.exportShown }) } });
       await emit("looks_changed", null);
     }
+
+    // Before anything is dropped, so the wizard is opened from a Start screen with its Import button, and no photo is needed.
+    if (config.states.includes("import-looks")) await shootImport();
+    if (config.states.every((s) => s === "import-looks")) return;
 
     await dropPaths(config.paths);
     await waitFor("the Start screen reacts to the drop", () => /^Developing \d+ photos?$|photos? ready$|^No ARW, DNG or RAF files/.test(textOf("[data-screen=start] h2")) || q(".ym-error-bar"), 30000);
@@ -446,6 +607,21 @@
         await openTab(state);
         await shoot(`photo-${state}`, `${photo.name}, ${TABS[state].title} tab`);
       }
+    }
+    // The guide's pictures come last: they add nodes. Each takes the first photo unless --pick says otherwise.
+    for (const [state, take] of [["save-preset", shootPreset], ["nodes", shootNodes], ["object-removal", shootRemoval]]) {
+      if (!config.states.includes(state)) continue;
+      const photo = await choose(pick[state] || pick.all || "first", photos);
+      if (!photo) throw new Error(`--pick for ${state}: no photo named ${pick[state] || pick.all}`);
+      if (q("aside[aria-label=Export]")) {
+        key("e", { metaKey: true });
+        await waitFor("the Export panel closed", () => !q("aside[aria-label=Export]"), 10000);
+      }
+      // The filmstrip is out of reach in the node view: back to the photo view first.
+      if (inNodes()) await leaveNodes();
+      await show(photo);
+      await refresh();
+      await take(photo);
     }
   }
 

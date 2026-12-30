@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listen, serveFrontend } from "../../e2e/real/host.mjs";
-import { ALL_STATES, FILE_OF_STATE, PALETTES, UsageError, WARP_MAX_PINS, chooseStates, cssColours, findPhotos, findTools, formatSize, halve, licenceProblem, paletteDefaults, parseArgs, parsePick, parseWarp, planDrop, pngSize, realPlace, scaleRects, shrinkPng, shrinkShot, spread, topColours, USAGE } from "./lib.mjs";
+import { ALL_STATES, FILE_OF_STATE, GUIDE_STATES, PALETTES, UsageError, WARP_MAX_PINS, chooseStates, cssColours, findPhotos, findTools, formatSize, halve, licenceProblem, paletteDefaults, parseArgs, parsePick, parseWarp, planDrop, pngSize, realPlace, scaleRects, shrinkPng, shrinkShot, spread, topColours, USAGE } from "./lib.mjs";
 
 let work;
 beforeAll(() => {
@@ -92,7 +92,7 @@ describe("parsePick and chooseStates", () => {
   it("captures the Colour warp card after the Colour tab, into a file of its own", () => {
     expect(ALL_STATES.indexOf("colour-warp")).toBe(ALL_STATES.indexOf("colour") + 1);
     expect(FILE_OF_STATE["colour-warp"]).toBe("photo-colour-warp");
-    expect(Object.keys(FILE_OF_STATE).sort()).toEqual([...ALL_STATES].sort());
+    expect(Object.keys(FILE_OF_STATE).sort()).toEqual([...ALL_STATES, ...GUIDE_STATES].sort());
     expect(chooseStates(["colour-warp"], 3)).toEqual(["colour-warp"]);
     expect(parseArgs(["--photos", "p", "--out", "o", "--states", "colour,colour-warp"]).states).toEqual(["colour", "colour-warp"]);
   });
@@ -101,6 +101,36 @@ describe("parsePick and chooseStates", () => {
     expect(chooseStates(null, 1)).toEqual(ALL_STATES.filter((s) => s !== "light"));
     expect(chooseStates(null, 3)).toEqual(ALL_STATES);
     expect(chooseStates(["export", "light"], 1)).toEqual(["light", "export"]);
+  });
+});
+
+describe("the user guide's states", () => {
+  const base = ["--photos", "p", "--out", "o"];
+
+  it("are taken only when named, after the README's states, into guide- files", () => {
+    for (const state of GUIDE_STATES) {
+      expect(ALL_STATES).not.toContain(state);
+      expect(FILE_OF_STATE[state]).toBe(`guide-${state}`);
+    }
+    expect(chooseStates(null, 3)).toEqual(ALL_STATES);
+    expect(chooseStates(["import-looks", "nodes", "look"], 1)).toEqual(["look", "nodes", "import-looks"]);
+    expect(parsePick("nodes=2,object-removal=last,save-preset=first")).toEqual({ nodes: "2", "object-removal": "last", "save-preset": "first" });
+    expect(() => parsePick("import-looks=1")).toThrow(/takes no photo/);
+  });
+
+  it("read the places on the photo and the preset's name", () => {
+    expect(parseArgs(base)).toMatchObject({ maskAt: [0.5, 0.5], removeBox: null, spot: null, presetName: "Warm evening" });
+    const o = parseArgs([...base, "--states", "object-removal", "--remove-box", "0.1,0.2,0.3,0.4", "--spot", "0.5,0.6", "--mask-at", "0,1", "--preset-name", " Sea "]);
+    expect(o).toMatchObject({ removeBox: [0.1, 0.2, 0.3, 0.4], spot: [0.5, 0.6], maskAt: [0, 1], presetName: "Sea" });
+    expect(parseArgs([...base, "--spot", "0.5,0.6,0.02"]).spot).toEqual([0.5, 0.6, 0.02]);
+  });
+
+  it("refuse places off the photo, an empty box or name, and a removal without its places", () => {
+    expect(() => parseArgs([...base, "--mask-at", "1.1,0"])).toThrow(/2 numbers from 0 to 1/);
+    expect(() => parseArgs([...base, "--spot", "0.5"])).toThrow(/2 numbers/);
+    expect(() => parseArgs([...base, "--remove-box", "0.3,0.2,0.1,0.4"])).toThrow(/x0 < x1/);
+    expect(() => parseArgs([...base, "--preset-name", " "])).toThrow(/needs a name/);
+    expect(() => parseArgs([...base, "--states", "object-removal", "--spot", "0.5,0.5"])).toThrow(/needs --remove-box and --spot/);
   });
 });
 
@@ -136,8 +166,10 @@ describe("photos and the drop", () => {
     for (const f of ["DSC2.ARW", "DSC1.arw", "notes.txt", "sub/DSC3.ARW", ".hidden.ARW"]) writeFileSync(join(folder, f), "x");
     expect(findPhotos([folder]).map((f) => f.split("/").pop())).toEqual(["DSC1.arw", "DSC2.ARW"]);
     expect(findPhotos([join(folder, "DSC2.ARW"), folder]).length).toBe(2);
-    expect(() => findPhotos([join(folder, "notes.txt")])).toThrow(/not an ARW file/);
+    expect(() => findPhotos([join(folder, "notes.txt")])).toThrow(/not an ARW, RAF or DNG file/);
     expect(() => findPhotos([join(folder, "missing")])).toThrow(/does not exist/);
+    for (const f of ["DSCF1.RAF", "DSCF2.dng"]) writeFileSync(join(folder, "sub", f), "x");
+    expect(findPhotos([join(folder, "sub")]).map((f) => f.split("/").pop())).toEqual(["DSC3.ARW", "DSCF1.RAF", "DSCF2.dng"]);
     expect(() => findPhotos([join(folder, "sub", "..", "sub")])).not.toThrow();
   });
 

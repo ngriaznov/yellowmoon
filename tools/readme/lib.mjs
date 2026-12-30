@@ -7,8 +7,10 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 /** Every state the tool can capture, in the order it captures them. `light` needs a second photo to be worth it. */
 export const ALL_STATES = ["start", "look", "light", "colour", "colour-warp", "detail", "export"];
 /** The PNG each state is written to (the name of the state is the name of the file). */
-export const FILE_OF_STATE = { start: "start-ready", look: "photo-look", light: "photo-light", colour: "photo-colour", "colour-warp": "photo-colour-warp", detail: "photo-detail", export: "photo-export" };
-const PICK_KEYS = ["look", "light", "colour", "colour-warp", "detail", "export"];
+/** The pictures of the user guide (`docs/user/`). They are taken only when `--states` names them, after the states above. */
+export const GUIDE_STATES = ["nodes", "object-removal", "save-preset", "import-looks"];
+export const FILE_OF_STATE = { start: "start-ready", look: "photo-look", light: "photo-light", colour: "photo-colour", "colour-warp": "photo-colour-warp", detail: "photo-detail", export: "photo-export", nodes: "guide-nodes", "object-removal": "guide-object-removal", "save-preset": "guide-save-preset", "import-looks": "guide-import-looks" };
+const PICK_KEYS = ["look", "light", "colour", "colour-warp", "detail", "export", "nodes", "object-removal", "save-preset"];
 
 /** The most pins `--warp` may add (the card's own limit, `WARP_MAX_PINS`). */
 export const WARP_MAX_PINS = 16;
@@ -39,7 +41,7 @@ Runs the real app (the debug Tauri shell, under Xvfb) on your photos and writes 
   photo-export  the Export panel over a photo
 
 Options
-  --photos <path...>   a folder of ARW files, or ARW files (repeat the flag, or list several after it)   [required]
+  --photos <path...>   a folder of raw files (ARW, RAF, DNG), or raw files (repeat the flag, or list several after it)   [required]
   --out <folder>       where the PNGs go; created if missing                                              [required]
   --name <text>        the folder name the app shows (default: the name of the photos' folder); the photos are
                        linked, not copied, into a temporary folder of that name
@@ -55,7 +57,13 @@ Options
                        its width and height (0 to 1); da,db is how far the pin is moved on the chroma plane (right and up,
                        at most ${WARP_MOVE_LIMIT} either way; the plane is 0.6 across). The pins are removed again after the picture.
                        Default: none (the card with the photo's colours on the plane).
-  --states <list>      comma-separated, from: ${ALL_STATES.join(", ")} (default: all; light is left out for one photo)
+  --states <list>      comma-separated, from: ${ALL_STATES.join(", ")} (default: all of these; light is left out for one photo)
+                       and, only when named, the user guide's: ${GUIDE_STATES.join(", ")}
+  --mask-at <x,y>      guide-nodes: the spot of the photo that the Object mask is clicked at (shares of its width and height; default 0.5,0.5)
+  --remove-box <x0,y0,x1,y1>  guide-object-removal: the box drawn around the thing to remove with the Object tool (shares of the photo)
+  --spot <x,y[,r]>     guide-object-removal: the small mark removed with the Spot tool (shares of the photo); with r, the spot is
+                       dragged out to that radius (a share of the width), as a person sizes it
+  --preset-name <text> guide-save-preset: the name typed into the dialog (default "Warm evening")
   --scale <1|2>        device scale of the screen (default 2, like a Retina display; the window is 1440 x 900 CSS pixels)
   --palette <mode>     how a capture is cut down to an 8-bit PNG (default whole):
                          whole    one palette over the whole picture, dithered. Right for the glass interface (gradients, blur)
@@ -88,7 +96,7 @@ export class UsageError extends Error {}
  * `--photos` takes every following word up to the next flag, so `--photos a.ARW b.ARW --out x` works as well as `--photos a --photos b`.
  */
 export function parseArgs(argv) {
-  const o = { photos: [], out: null, name: null, exportTo: null, pick: "", states: null, scale: 2, palette: "whole", maxKb: 600, minColours: null, dither: null, oneX: "auto", optimise: true, build: false, dist: null, binary: null, data: null, stableMs: 1500, timeoutMin: 20, keepRaw: false, warp: [], help: false };
+  const o = { photos: [], out: null, name: null, exportTo: null, pick: "", states: null, scale: 2, palette: "whole", maxKb: 600, minColours: null, dither: null, oneX: "auto", optimise: true, build: false, dist: null, binary: null, data: null, stableMs: 1500, timeoutMin: 20, keepRaw: false, warp: [], maskAt: [0.5, 0.5], removeBox: null, spot: null, presetName: "Warm evening", help: false };
   const value = (flag, i) => {
     const v = argv[i + 1];
     if (v === undefined || (v.startsWith("--") && v.length > 2)) throw new UsageError(`${flag} needs a value`);
@@ -121,7 +129,7 @@ export function parseArgs(argv) {
             o.photos.push(argv[++i]);
             n++;
           }
-          if (n === 0) throw new UsageError("--photos needs a folder or ARW files");
+          if (n === 0) throw new UsageError("--photos needs a folder or raw files");
         }
         break;
       }
@@ -144,6 +152,25 @@ export function parseArgs(argv) {
         break;
       case "--warp":
         o.warp = parseWarp(next());
+        break;
+      case "--mask-at":
+        o.maskAt = parseShares(flag, next(), 2);
+        break;
+      case "--spot":
+        {
+          const text = next();
+          o.spot = parseShares(flag, text, String(text).split(",").length === 3 ? 3 : 2);
+        }
+        break;
+      case "--remove-box": {
+        const box = parseShares(flag, next(), 4);
+        if (box[0] >= box[2] || box[1] >= box[3]) throw new UsageError("--remove-box is x0,y0,x1,y1 with x0 < x1 and y0 < y1");
+        o.removeBox = box;
+        break;
+      }
+      case "--preset-name":
+        o.presetName = next().trim();
+        if (!o.presetName) throw new UsageError("--preset-name needs a name");
         break;
       case "--scale":
         o.scale = number(flag, next(), 1);
@@ -207,10 +234,19 @@ export function parseArgs(argv) {
   if (o.photos.length === 0) throw new UsageError("--photos is required");
   if (!o.out) throw new UsageError("--out is required");
   if (o.states) {
-    const bad = o.states.filter((s) => !ALL_STATES.includes(s));
-    if (bad.length) throw new UsageError(`unknown state ${bad.join(", ")}; the states are ${ALL_STATES.join(", ")}`);
+    const known = [...ALL_STATES, ...GUIDE_STATES];
+    const bad = o.states.filter((s) => !known.includes(s));
+    if (bad.length) throw new UsageError(`unknown state ${bad.join(", ")}; the states are ${known.join(", ")}`);
+    if (o.states.includes("object-removal") && (!o.removeBox || !o.spot)) throw new UsageError("the object-removal state needs --remove-box and --spot");
   }
   return o;
+}
+
+/** `count` comma-separated numbers from 0 to 1 (places on a photo, as shares of its width and height). Throws `UsageError`. */
+export function parseShares(flag, text, count) {
+  const n = String(text).split(",").map((w) => (w.trim() === "" ? NaN : Number(w)));
+  if (n.length !== count || !n.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) throw new UsageError(`${flag} needs ${count} numbers from 0 to 1, not "${text}"`);
+  return n;
 }
 
 /**
@@ -263,22 +299,25 @@ export function parseWarp(text) {
 
 /** The states to capture, in order: `requested` (or all), without `light` for a single photo unless it was asked for by name. */
 export function chooseStates(requested, photoCount) {
-  if (requested) return ALL_STATES.filter((s) => requested.includes(s));
+  if (requested) return [...ALL_STATES, ...GUIDE_STATES].filter((s) => requested.includes(s));
   return ALL_STATES.filter((s) => s !== "light" || photoCount > 1);
 }
 
-/** Lists the ARW files of what was given: a folder (one level deep, like the app) or ARW files. Throws `UsageError` for anything else. */
+/** The raw files the app opens. */
+const RAW_NAME = /\.(arw|raf|dng)$/i;
+
+/** Lists the raw files of what was given: a folder (one level deep, like the app) or files. Throws `UsageError` for anything else. */
 export function findPhotos(paths) {
   const files = [];
   for (const given of paths) {
     const path = resolve(given);
     if (!existsSync(path)) throw new UsageError(`${given} does not exist`);
     if (statSync(path).isDirectory()) {
-      const found = readdirSync(path).filter((f) => /\.arw$/i.test(f) && !f.startsWith(".")).sort();
-      if (found.length === 0) throw new UsageError(`${given} has no ARW files`);
+      const found = readdirSync(path).filter((f) => RAW_NAME.test(f) && !f.startsWith(".")).sort();
+      if (found.length === 0) throw new UsageError(`${given} has no ARW, RAF or DNG files`);
       files.push(...found.map((f) => join(path, f)));
-    } else if (/\.arw$/i.test(path)) files.push(path);
-    else throw new UsageError(`${given} is not an ARW file or a folder`);
+    } else if (RAW_NAME.test(path)) files.push(path);
+    else throw new UsageError(`${given} is not an ARW, RAF or DNG file, or a folder`);
   }
   return [...new Set(files)];
 }

@@ -9,6 +9,25 @@ npm run readme:screenshots -- --photos ~/Pictures/Lisbon --out ~/yellowmoon-shot
 
 It reuses the machinery of `npm run e2e:shell` (`e2e/real/host.mjs`: the server that hands the built frontend to the app, the Xvfb screen, the app, the screenshot; `e2e/real/kit.js`: the helpers that run inside the webview). The app starts clean: an empty `YELLOWMOON_HOME`, so no imported looks and default preferences. Nothing is written next to your photos and nothing is exported (the Export panel is only opened). Originals are only read.
 
+## The user guide's pictures
+
+Four more states make the pictures of `docs/user/`. They are taken only when `--states` names them, so a run without `--states` writes the same files as before. They run after the states below, in this order (the wizard before the photos are dropped), because the node states add nodes to the photo.
+
+| File | State | What is done, through the interface |
+|---|---|---|
+| `guide-save-preset.png` | `save-preset` | Look tab, **Save…**, Look, Light, Colour and Detail ticked, `--preset-name` typed, then Cancel (nothing is saved) |
+| `guide-nodes.png` | `nodes` | Nodes view, **Add node** Corrector, its Mask tab, **Add mask** Object, a click at `--mask-at`, **Show mask** on |
+| `guide-object-removal.png` | `object-removal` | Add node Object Removal, the small mark at `--spot` removed with Spot, the thing in `--remove-box` with the Object tool's Box, the Spot's row selected |
+| `guide-import-looks.png` | `import-looks` | **Import →** on the Start screen, the first step of the wizard, then Cancel (nothing is downloaded) |
+
+Places are shares of the photo's width and height, from 0 to 1. `--pick` chooses the photo of each (the first by default). The node states need the Object and Fill model weights in the `data/` folder the app reads.
+
+```
+npm run readme:screenshots -- --photos DSCF0514.RAF DSCF7451.RAF DSCF1317.RAF --out ~/guide --name Holiday --one-x always \
+  --states nodes,object-removal,save-preset,import-looks --pick nodes=DSCF0514,object-removal=DSCF7451,save-preset=DSCF1317 \
+  --mask-at 0.45,0.68 --remove-box 0.38,0.37,0.4,0.46 --spot 0.0795,0.587,0.017
+```
+
 ## What it writes
 
 | File | State | Photo (default) |
@@ -38,7 +57,7 @@ The "most colourful" photo is worked out from the thumbnails of the filmstrip (H
 ## Choosing the photos
 
 ```
---photos <folder-or-files...>   one folder (the app names the session after it), or ARW files
+--photos <folder-or-files...>   one folder (the app names the session after it), or raw files (ARW, RAF, DNG)
 --name Lisbon                   the folder name to show; the photos are linked, not copied, into a temporary folder of that name
 --pick look=first,light=2,colour=colourful,detail=DSC04204,export=last
 --pick DSC04204                 one photo for every state
@@ -83,7 +102,7 @@ On the glass interface this mode comes out wrong, which is why `whole` is the de
 
 ## What counts as "final"
 
-A picture is taken only when, on the Photos screen: a frame of the cell's exact size is drawn, no "Still developing" note covers the photo, every thumbnail of the filmstrip is drawn, every look tile on the Look tab shows the open photo (the address of a tile names the photo it was made from), the Light tab's histogram has its curves, the Colour warp plane has the photo's colours, the Export panel has its size estimate, and the page has not changed for 1.5 s. After the picture it looks again, and takes it again if anything moved. Before each photo picture the photo is drawn once more (Before on, then off), so the render time in the header is a warm one. After the pins of `--warp` it is drawn twice: the first time can take the late frame of the last key press for its own, and the header then shows that frame's cold time.
+A picture is taken only when, on the Photos screen: a frame of the cell's exact size is drawn, no "Still developing" or "Rendering on the CPU" note covers the photo, nothing is being found or filled, every thumbnail of the filmstrip is drawn, every look tile on the Look tab shows the open photo (the address of a tile names the photo it was made from), the Light tab's histogram has its curves, the Colour warp plane has the photo's colours, the Export panel has its size estimate, and the page has not changed for 1.5 s. After the picture it looks again, and takes it again if anything moved. Before each photo picture the photo is drawn once more (Before on, then off), so the render time in the header is a warm one. After the pins of `--warp` it is drawn twice: the first time can take the late frame of the last key press for its own, and the header then shows that frame's cold time.
 
 ## Updating the README
 
