@@ -222,6 +222,7 @@ fn run_case(ctx: &GpuContext, case: &Case, geo: &dyn Geometry, weights_only: boo
         per_render: geo.analysis_per_render(),
         weights_only,
         reexposure: None,
+        contents: &[],
     };
     let host = cluster_host(ctx, &data, &io, None).expect("the cluster runs");
     Outcome { cpu, host, input }
@@ -828,6 +829,7 @@ fn a_diffusion_path_takes_its_content_from_the_caller() {
                     per_render: 1.0,
                     weights_only: false,
                     reexposure: None,
+                    contents: &[],
                 };
                 let maker = |index: usize, pic: &Picture| -> Option<Vec<f32>> {
                     assert_eq!(index, 0);

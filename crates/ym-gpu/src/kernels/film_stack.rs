@@ -172,6 +172,17 @@ impl std::fmt::Debug for ClusterPrep {
     }
 }
 
+/// A render's Fill contents for one cluster: one entry for each piece in the apply order, `3 * width * height` floats over
+/// the window of the piece's content in the analysis, `None` for a piece without one.
+#[derive(Clone)]
+pub struct MovedContents(pub Arc<dyn Fn() -> Vec<Option<Vec<f32>>> + Send + Sync>);
+
+impl std::fmt::Debug for MovedContents {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MovedContents")
+    }
+}
+
 /// One cluster of an Object Removal node: the pieces whose outputs overlap, made whole once a render.
 #[derive(Debug, Clone)]
 pub struct ClusterSpec {
@@ -181,6 +192,9 @@ pub struct ClusterSpec {
     pub read: Area,
     /// Its static data.
     pub prep: ClusterPrep,
+    /// The Fill contents of this render where nodes before the removal grade them, made by the caller when the cluster is
+    /// made; `None` where the kept data's content is used (moved by [`RemovalNode::reexposure`], if at all).
+    pub moved: Option<MovedContents>,
     /// The picture the cluster made in this render, once a tile has made it: a later tile of the same render copies it. A fresh slot
     /// for each render ([`KeptCluster::new`]).
     pub kept: Arc<KeptCluster>,
@@ -1304,6 +1318,7 @@ fn make_removal_cluster(
         spec.read.w,
         spec.read.h,
     );
+    let contents = spec.moved.as_ref().map_or_else(Vec::new, |m| (m.0)());
     let io = ClusterIo {
         src: input.filter(|_| !weights_only),
         read,
@@ -1314,6 +1329,7 @@ fn make_removal_cluster(
         per_render: spec.prep.per_render,
         weights_only,
         reexposure,
+        contents: &contents,
     };
     let diffuse: Option<&DiffuseFn<'_>> = spec.prep.diffuse.as_deref().map(|d| d as &DiffuseFn<'_>);
     make_cluster(passes, &data, &io, diffuse, Some(&spec.kept))

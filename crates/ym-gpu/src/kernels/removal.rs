@@ -27,6 +27,10 @@
 //! ([`DiffuseFn`]) and it is uploaded into the piece's scratch before its FILL. That is one submission and one wait for a cluster
 //! that has such a piece, and none for any other.
 //!
+//! A Fill's content is in the kept data as it was made, at 0 EV and ungraded. An exposure move alone is made in the shader
+//! ([`ClusterIo::reexposure`]). Where nodes before the removal grade the content, the caller makes the moved contents on the CPU
+//! with the chain's own code ([`ClusterIo::contents`]); they are uploaded after the scratch and read as a diffusion's are.
+//!
 //! **The twin and the bounds.** The reduction's sums are f32 with the order fixed (blocks of 32 in the rim, a 256-lane tree in the
 //! statistics); `tests/gpu_removal.rs` holds every pass to the reference and states the measured error of each. The grain's integer
 //! sum `S` (`ym_color::removal::grain::uniform_sum`) is the same integers on the device; `z` is one f32 scale of it.
@@ -513,6 +517,9 @@ pub struct ClusterIo<'a> {
     pub weights_only: bool,
     /// What brings a Fill's content to the render's Input exposure (`ym_color::removal::reexpose`); `None` at 0 EV.
     pub reexposure: Option<Reexposure>,
+    /// The Fill contents of this render where nodes grade them, one for each piece in the apply order; a piece with none
+    /// (and every piece of an empty list) reads the content of the cluster's kept data.
+    pub contents: &'a [Option<Vec<f32>>],
 }
 
 /// A cluster's picture over its output area: `F` (three planes) and `W` (a fourth), 0 where the cluster has no weight. Planar f32 like
@@ -682,9 +689,12 @@ pub fn encode_cluster(
         (3 * plane as u64 * 4).max(4),
         STORAGE_OUT,
     )?);
+    // The render's own contents go after the scratch.
+    let moved_floats: usize = io.contents.iter().flatten().map(Vec::len).sum();
+    let mut moved_at = data.scratch_floats;
     let work = passes.keep(ctx.pool().acquire(
         "removal work",
-        (data.scratch_floats as u64 * 4).max(4),
+        ((data.scratch_floats + moved_floats) as u64 * 4).max(4),
         STORAGE_OUT.union(wgpu::BufferUsages::COPY_DST),
     )?);
     let res = GpuImage::alloc(ctx, "removal result", ow, oh, 4, Placement::whole(ow, oh))?;
@@ -721,6 +731,22 @@ pub fn encode_cluster(
         };
         let mut content = p.content;
         let mut content_at = content.map_or(0, |c| c.0 as i32);
+        if let Some(c) = content
+            && let Some(Some(cells)) = io.contents.get(index)
+        {
+            if cells.len() != 3 * c.3 as usize * c.4 as usize {
+                return Err(GpuError::InvalidInput(format!(
+                    "a moved content of {} floats for a {} x {} grid",
+                    cells.len(),
+                    c.3,
+                    c.4
+                )));
+            }
+            upload_bytes(ctx, &work, moved_at as u64 * 4, bytemuck::cast_slice(cells))?;
+            base = BASE_FILL_DYN;
+            content_at = moved_at as i32;
+            moved_at += cells.len();
+        }
         if p.diffuse
             && let Some(make) = diffuse
             && io.src.is_some()
@@ -1117,7 +1143,8 @@ pub fn noise_host(
 
 /// The kernel's WGSL: the shader and its entry point.
 pub(super) fn body() -> String {
-    let mut s = String::from(include_str!("../shaders/removal.wgsl"));
+    let mut s = String::from(include_str!("../shaders/gate.wgsl"));
+    s.push_str(include_str!("../shaders/removal.wgsl"));
     s.push_str(&format!(
         "\n@compute @workgroup_size({GROUP}, {GROUP}, 1)\n\
          fn main(@builtin(global_invocation_id) gid: vec3<u32>, \

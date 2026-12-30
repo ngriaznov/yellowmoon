@@ -15,8 +15,9 @@
 //!   `FilmRender::widen` grows what a render asks for to the clusters it meets, to a fixed point.
 //! * **A thin piece on the diffusion path** (`Base::Diffuse`) has its base made here, from the node's actual input, by
 //!   `ym_removal::heal::thin_fill_over` over the analysis picture of the cluster, and is run as a `Base::Fill` of that content.
-//! * **A Fill's content** is made at Input exposure 0 EV and is moved to the render's exposure here
-//!   ([`ym_color::removal::reexpose`]; the device does the same in its shader).
+//! * **A Fill's content** is made at Input exposure 0 EV from a picture no node has graded, and is moved here to what the node
+//!   receives: the render's exposure and the point steps of the nodes before it ([`ym_color::removal::reexpose`]). The device
+//!   makes an exposure move alone in its shader; a content that nodes grade is made here and uploaded.
 //! * **Show mask** (a plan that ends at the node's key) reads only the weights: the cluster is made with no input and `F` is 0.
 
 use std::any::Any;
@@ -27,11 +28,11 @@ use ym_color::mask_raster::Area;
 use ym_color::removal::geo::{
     self, Geometry, PieceRun, reduction_reach_px, render_bounds, widen_parts, widen_piece,
 };
-use ym_color::removal::reexpose::Reexposure;
+use ym_color::removal::reexpose::ContentMove;
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
 use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
 use ym_gpu::kernels::film_stack::{
-    ClusterBuild, ClusterPrep, ClusterSpec, RemovalNode as DeviceRemoval,
+    ClusterBuild, ClusterPrep, ClusterSpec, MovedContents, RemovalNode as DeviceRemoval,
 };
 use ym_gpu::kernels::removal::{ClusterData, KeptCluster, PieceDesc, carry_plane, gather_plane};
 use ym_gpu::queue::CancelToken;
@@ -244,8 +245,8 @@ pub(crate) struct RemovalWork {
     /// Grain was added before the node ([`grain_reaches`](crate::pipeline::color::grain_reaches)): the fill's grain is not
     /// bounded by the photo's noise.
     unbounded_grain: bool,
-    /// What brings a Fill's content to the render's Input exposure; `None` at 0 EV.
-    reexposure: Option<Reexposure>,
+    /// What brings a Fill's content to what the node receives ([`RemovalWork::move_content`]); `None` where it is used as it is.
+    content_move: Option<ContentMove>,
     /// The job's token: a cluster given up is not kept.
     cancel: CancelToken,
     done: Mutex<Vec<Option<Arc<RemovalPart>>>>,
@@ -262,7 +263,6 @@ impl RemovalWork {
         frame: Area,
         weights_only: bool,
         unbounded_grain: bool,
-        reexposure: Option<Reexposure>,
         cancel: &CancelToken,
     ) -> Result<Option<Self>, RenderError> {
         let mut views: Vec<_> = set.node(node).filter(|v| v.analysis.is_some()).collect();
@@ -430,7 +430,7 @@ impl RemovalWork {
             geo,
             weights_only,
             unbounded_grain,
-            reexposure,
+            content_move: None,
             cancel: cancel.clone(),
             done,
         }))
@@ -513,8 +513,8 @@ impl RemovalWork {
             .map(|&m| {
                 let p = &self.pieces[m];
                 diffuse_piece(p, &input, &unknown).or_else(|| {
-                    let to = self.reexposure.as_ref().filter(|_| !self.weights_only)?;
-                    p.piece().reexposed(to)
+                    let by = self.content_move.as_ref().filter(|_| !self.weights_only)?;
+                    p.piece().moved(by)
                 })
             })
             .collect();
@@ -569,6 +569,7 @@ impl RemovalWork {
     /// makes its static data on the device (the gather and carry planes in `f64` from this render's geometry, the packed analysis), and a
     /// fresh slot for the picture it makes in this render.
     pub(crate) fn device_node(&self) -> DeviceRemoval {
+        let content_move = self.content_move.as_ref().filter(|_| !self.weights_only);
         DeviceRemoval {
             clusters: (0..self.clusters.len())
                 .map(|ci| {
@@ -577,13 +578,40 @@ impl RemovalWork {
                         out: c.out,
                         read: c.read,
                         prep: self.prep(ci),
+                        moved: content_move
+                            .filter(|by| by.grades())
+                            .map(|by| self.moved_contents(ci, by.clone())),
                         kept: KeptCluster::new(),
                     }
                 })
                 .collect(),
             weights_only: self.weights_only,
-            reexposure: self.reexposure,
+            reexposure: content_move.and_then(ContentMove::exposure_alone),
         }
+    }
+
+    /// Gives the node what brings a Fill's content to what the node receives in this render.
+    pub(crate) fn move_content(&mut self, by: Option<ContentMove>) {
+        self.content_move = by;
+    }
+
+    /// The moved contents of cluster `ci`'s pieces for the device, made when the cluster is: one for each piece in the apply
+    /// order, `None` for a piece without a content of the analysis.
+    fn moved_contents(&self, ci: usize, by: ContentMove) -> MovedContents {
+        let pieces: Vec<PieceRef> = self.clusters[ci]
+            .members
+            .iter()
+            .map(|&m| self.pieces[m].clone())
+            .collect();
+        MovedContents(Arc::new(move || {
+            pieces
+                .iter()
+                .map(|p| match &p.piece().base {
+                    Base::Fill { content, .. } => Some(content.moved(&by).data().to_vec()),
+                    _ => None,
+                })
+                .collect()
+        }))
     }
 
     /// What makes cluster `ci`'s data on the device: the pieces in the apply order, with the ramp floor of the render, the planes
@@ -814,7 +842,7 @@ mod tests {
         );
         let render = Area::whole(160, 107);
         let geo = RenderGeo::new(grid, (w, h), render).expect("geometry");
-        RemovalWork::build(&set, 2, &node, geo, render, false, false, None, cancel)
+        RemovalWork::build(&set, 2, &node, geo, render, false, false, cancel)
     }
 
     /// The node thumbnail of three close heals made the foreground worker spin for minutes in the widening of their holes, and the job

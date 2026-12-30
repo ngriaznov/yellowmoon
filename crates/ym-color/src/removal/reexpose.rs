@@ -1,4 +1,4 @@
-//! The content of a Fill at the render's exposure (`docs/37-object-removal.md` section 4.2, OR-F19).
+//! The content of a Fill at the render's exposure and grade (`docs/37-object-removal.md` section 4.2, OR-F19 and OR-F20).
 //!
 //! A Fill's content is made from the analysis picture at Input exposure 0 EV. The node receives the picture at the render's
 //! exposure. The membrane of section 4.2 cannot make up the difference: it adds LogC4 codes, and one exposure moves a dark
@@ -8,10 +8,16 @@
 //! (whose knee and reach depend on the exposure). The low-light toe follows the exposure by itself (its width does). The
 //! membrane then carries only what is left, as at 0 EV.
 //!
+//! Then it goes through the point steps of the nodes between the Input and the removal node
+//! ([`ColorChain::apply_without_place`]), which the content has not been through either.
+//!
 //! A thin piece's diffusion content is made from the node's input and is never moved.
+
+use std::sync::Arc;
 
 use super::{Base, ContentGrid, PieceAnalysis};
 use crate::consts::Vec3;
+use crate::display::ColorChain;
 use crate::logc::{logc4_decode_rgb, logc4_encode_rgb};
 use rayon::prelude::*;
 
@@ -58,27 +64,83 @@ impl Reexposure {
         self.to.stops_gated(before + self.stops, purity_weight) - now
     }
 
+    /// The linear AWG4 value at the render's exposure of a finite LogC4 code of the 0 EV picture.
+    fn linear(&self, code: Vec3) -> Vec3 {
+        let rgb = logc4_decode_rgb(code);
+        let gain = self.gain_stops(rgb).exp2();
+        rgb.map(|c| c * gain)
+    }
+
     /// The LogC4 code of the 0 EV picture at the render's exposure. A pixel with a channel that is not finite stays as it is.
     #[must_use]
     pub fn code(&self, code: Vec3) -> Vec3 {
         if code.iter().any(|c| !c.is_finite()) {
             return code;
         }
-        let rgb = logc4_decode_rgb(code);
-        let gain = self.gain_stops(rgb).exp2();
-        logc4_encode_rgb(rgb.map(|c| c * gain))
+        logc4_encode_rgb(self.linear(code))
+    }
+}
+
+/// What moves a content of the analysis to what the removal node receives: the render's exposure, then the grade of the nodes
+/// before it.
+#[derive(Debug, Clone)]
+pub struct ContentMove {
+    reexposure: Option<Reexposure>,
+    before: Option<Arc<ColorChain>>,
+}
+
+impl ContentMove {
+    /// The move for a render whose exposure move is `reexposure` and whose chain up to the removal node's input is `before`,
+    /// or `None` where there is nothing to do (0 EV and no node that changes a value without a place): the content is then
+    /// used as it is, bit for bit.
+    #[must_use]
+    pub fn new(reexposure: Option<Reexposure>, before: &Arc<ColorChain>) -> Option<Self> {
+        let before = before.changes_without_place().then(|| Arc::clone(before));
+        (reexposure.is_some() || before.is_some()).then_some(Self { reexposure, before })
+    }
+
+    /// The exposure move alone, when it is the whole move (the device then makes it in its shader); `None` when nodes grade
+    /// the content too, or at 0 EV.
+    #[must_use]
+    pub fn exposure_alone(&self) -> Option<Reexposure> {
+        self.reexposure.filter(|_| self.before.is_none())
+    }
+
+    /// Whether nodes grade the content.
+    #[must_use]
+    pub fn grades(&self) -> bool {
+        self.before.is_some()
+    }
+
+    /// The LogC4 code the removal node would have received for a content of code `code`. A pixel with a channel that is not
+    /// finite stays as it is.
+    #[must_use]
+    pub fn code(&self, code: Vec3) -> Vec3 {
+        if code.iter().any(|c| !c.is_finite()) {
+            return code;
+        }
+        match (&self.reexposure, &self.before) {
+            (Some(to), None) => logc4_encode_rgb(to.linear(code)),
+            (to, Some(chain)) => {
+                let linear = match to {
+                    Some(to) => to.linear(code),
+                    None => logc4_decode_rgb(code),
+                };
+                chain.apply_without_place(linear).0
+            }
+            (None, None) => code,
+        }
     }
 }
 
 impl ContentGrid {
-    /// The grid with every cell moved to the render's exposure. The cells are independent, so the bits are the same on any
-    /// number of threads.
+    /// The grid with every cell moved. The cells are independent, so the bits are the same on any number of threads.
     #[must_use]
-    pub fn reexposed(&self, to: &Reexposure) -> Self {
+    pub fn moved(&self, by: &ContentMove) -> Self {
         let mut data = self.data.clone();
         data.par_chunks_mut(3 * self.width.max(1)).for_each(|row| {
             for cell in row.chunks_exact_mut(3) {
-                let moved = to.code([cell[0], cell[1], cell[2]].map(f64::from));
+                let moved = by.code([cell[0], cell[1], cell[2]].map(f64::from));
                 for (v, m) in cell.iter_mut().zip(moved) {
                     *v = m as f32;
                 }
@@ -95,16 +157,16 @@ impl ContentGrid {
 }
 
 impl PieceAnalysis {
-    /// The piece with its Fill content at the render's exposure; `None` for a piece that has no content of the analysis (a
-    /// Heal, and a thin piece's diffusion, whose content is made from the node's input).
+    /// The piece with its Fill content moved; `None` for a piece that has no content of the analysis (a Heal, and a thin
+    /// piece's diffusion, whose content is made from the node's input).
     #[must_use]
-    pub fn reexposed(&self, to: &Reexposure) -> Option<Self> {
+    pub fn moved(&self, by: &ContentMove) -> Option<Self> {
         let Base::Fill { content, offsets } = &self.base else {
             return None;
         };
         let mut moved = self.clone();
         moved.base = Base::Fill {
-            content: content.reexposed(to),
+            content: content.moved(by),
             offsets: offsets.clone(),
         };
         Some(moved)
