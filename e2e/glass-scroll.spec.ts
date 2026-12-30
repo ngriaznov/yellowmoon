@@ -35,16 +35,16 @@ test.describe("glass surfaces that scroll", () => {
     expect(await spare(dialog)).toEqual(fits);
   });
 
-  test("a dialog too long for its window still scrolls to its last button", async ({ page }) => {
+  test("a dialog too long for its window still scrolls to its last control", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 420 });
     await photos(page);
     const dialog = await savePreset(page);
-    const save = dialog.getByRole("button", { name: "Save", exact: true });
-    await expect(save).not.toBeInViewport();
-    // The wheel over the title, which is the dialog's own and not its body's.
-    await dialog.getByRole("heading").hover();
+    const last = dialog.getByRole("checkbox", { name: "Nodes" });
+    await expect(last).not.toBeInViewport();
+    await dialog.locator("[data-slot=dialog-body]").hover();
     await page.mouse.wheel(0, 2000);
-    await expect(save).toBeInViewport({ ratio: 1 });
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeInViewport({ ratio: 1 });
   });
 
   test("a menu, a select list and a popover that fit have nothing to scroll", async ({ page }) => {

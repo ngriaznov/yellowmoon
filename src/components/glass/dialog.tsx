@@ -141,7 +141,7 @@ function DialogContent({
         // the View Transition is the animation: don't materialise on top of it
         data-morphing={morph?.morphing || undefined}
         className={cn(
-          "glass-liquid fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-surface p-6 text-sm text-popover-foreground focus-visible:outline-hidden sm:max-w-md glass-materialize data-morphing:animate-none!",
+          "glass-liquid fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto overscroll-contain rounded-surface p-6 text-sm text-popover-foreground focus-visible:outline-hidden sm:max-w-md glass-materialize data-morphing:animate-none!",
           className
         )}
         {...props}
