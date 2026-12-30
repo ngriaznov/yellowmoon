@@ -26,6 +26,7 @@ from training.illum import export_vectors as xv  # noqa: E402
 from training.illum import features as ft  # noqa: E402
 from training.illum import gate_estimated as ge  # noqa: E402
 from training.illum import model as md  # noqa: E402
+from training.illum import prior_study as ps  # noqa: E402
 from training.illum import robust_prior_study as rps  # noqa: E402
 from training.illum import scenes as sc  # noqa: E402
 from training.illum import spectra as sp  # noqa: E402
@@ -277,6 +278,31 @@ class Evaluation(unittest.TestCase):
         self.assertLess(real[-1, 1], real[0, 1])
         a = ev.along_across(real, real[40], real[40] + 0.05)[1]
         self.assertGreater(float(a[0]), 0.03)
+
+    def test_prior_study_fusion(self):
+        """Equal sigmas are today's fusion; a narrow sigma across keeps the as-shot tint and frees the temperature."""
+        m = md.IllumModel.from_json(json.loads((paths.REPO_ROOT / "data" / "models" / "illum" / f"{PID}.json").read_text()))
+        locus = ev.light_locus(PID)
+        mu = locus[[60, 80]] + np.array([[0.05, 0.02], [-0.04, 0.06]])
+        cov = np.array([[[0.02, 0.004], [0.004, 0.03]]] * 2)
+        a = np.array([locus[40], [np.nan, np.nan]])
+        t = ps.tangents(locus, np.nan_to_num(a))
+        same = ps.fuse(mu, cov, a, t, md.PRIOR_SIGMA, md.PRIOR_SIGMA)
+        np.testing.assert_allclose(same, m.fuse(mu, cov, a)[0], rtol=1e-10)
+        out = ps.fuse(mu, cov, a, t, 10.0, 1e-4)
+        along, across, _ = ev.along_across(locus, a[:1], out[:1])
+        self.assertLess(abs(float(across[0])), 1e-3)
+        self.assertGreater(abs(float(along[0])), 0.05)
+        np.testing.assert_allclose(out[1], mu[1])  # no as-shot value: the histogram's
+        with tempfile.TemporaryDirectory() as d:
+            n, pid = 4, np.array([PID])
+            np.savez(Path(d) / "f.npz", profiles=pid, split=np.array(["train", "train", "test", "test"]),
+                     image=np.array(list("abcd")), mu_obs=np.repeat(mu[:1], n, 0)[:, None],
+                     cov_obs=np.repeat(cov[:1], n, 0)[:, None], camera=np.repeat(a[:1], n, 0)[:, None],
+                     truth=np.repeat(locus[41][None], n, 0)[:, None], label_place=np.array(["indoor", "outdoor"] * 2))
+            dump = ps.Dump(Path(d) / "f.npz", "test")
+            self.assertEqual(list(dump.image), ["c", "d"])
+            self.assertEqual(ps.grid(dump, np.ones(2, bool)).shape, (1, len(ps.SIGMAS_ALONG), len(ps.SIGMAS_ACROSS)))
 
     def test_cubepp_camera_join_and_report(self):
         """The camera's white: the CSV's in automatic mode, the Auto levels otherwise, else the image is left out."""
