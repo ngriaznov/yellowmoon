@@ -597,7 +597,7 @@ fn worker_loop<C>(inner: &Inner<C>, ctx: &mut C) {
             let token = e.token.clone();
             (e.job)(Dispatch::Cancelled, &token);
         }
-        let (entry, shutting_down) = {
+        let entry = {
             let mut st = lock(&inner.state);
             loop {
                 if let Some(e) = st.heap.pop() {
@@ -606,7 +606,7 @@ fn worker_loop<C>(inner: &Inner<C>, ctx: &mut C) {
                         owner: e.owner,
                         token: e.token.clone(),
                     });
-                    break (e, st.shutdown);
+                    break e;
                 }
                 if st.shutdown {
                     st.running = None;
@@ -616,9 +616,13 @@ fn worker_loop<C>(inner: &Inner<C>, ctx: &mut C) {
             }
         };
         let token = entry.token.clone();
+        // The token first, then the flag: `shutdown` raises the flag before it sets the running
+        // job's token, so a token it set is never mistaken for a cancel by the job's owner.
+        let cancelled = token.is_cancelled();
+        let shutting_down = lock(&inner.state).shutdown;
         if shutting_down {
             (entry.job)(Dispatch::Shutdown, &token);
-        } else if token.is_cancelled() {
+        } else if cancelled {
             (entry.job)(Dispatch::Cancelled, &token);
         } else {
             (entry.job)(Dispatch::Run(ctx), &token);
@@ -901,6 +905,34 @@ mod tests {
         assert_eq!(late.wait_timeout(WAIT), Some(Err(JobError::Shutdown)));
         s.shutdown();
         assert!(s.is_shut_down());
+    }
+
+    /// Shutdown can arrive after the worker has taken a job and before it starts it. Each round
+    /// waits a little longer than the last before shutting down, to land in that gap.
+    #[test]
+    fn a_job_that_shutdown_overtakes_is_never_reported_as_cancelled() {
+        let mut wrong = 0;
+        for round in 0..20_000u32 {
+            let s = scheduler();
+            let h = s.submit(JobSpec::new(Priority::Export), |_, _| ());
+            // Wait for the worker to take the job, then a little, a different time each round.
+            while s.pending() > 0 {
+                std::hint::spin_loop();
+            }
+            for _ in 0..round % 64 {
+                std::hint::spin_loop();
+            }
+            s.shutdown();
+            match h.wait_timeout(WAIT) {
+                Some(Ok(()) | Err(JobError::Shutdown)) => {}
+                Some(Err(JobError::Cancelled)) => wrong += 1,
+                other => panic!("round {round}: {other:?}"),
+            }
+        }
+        assert_eq!(
+            wrong, 0,
+            "rounds that reported a job nobody cancelled as Cancelled"
+        );
     }
 
     #[test]

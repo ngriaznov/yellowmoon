@@ -305,7 +305,7 @@ fn shutting_down_a_real_device_thread_does_not_hang() {
         for h in pending {
             // Each job either ran before the shutdown or was refused by it; none hangs.
             let r = h.wait_timeout(Duration::from_secs(30)).expect("resolved");
-            assert!(r.is_ok() || r == Err(JobError::Shutdown));
+            assert!(r.is_ok() || r == Err(JobError::Shutdown), "{r:?}");
         }
         let late = g.submit(JobSpec::new(Priority::Viewport), |_, _| ());
         assert_eq!(
