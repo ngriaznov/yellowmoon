@@ -1,0 +1,696 @@
+{
+  "source": "Tag 0xF00C of the cameras' own RAFs: CC0 samples of raw.pixls.us. Built by training/white_scale/file_whites.py, which says how the file names identify them.",
+  "models": [
+    {
+      "model": "FinePix X100",
+      "tag": [302, 310, 702, 17, 302, 533, 348, 21],
+      "firmware": [
+        "0200"
+      ],
+      "count": 1,
+      "files": [
+        "FinePix_X100__1f4aea4f.RAF"
+      ]
+    },
+    {
+      "model": "GFX 100",
+      "tag": [302, 336, 842, 17, 302, 587, 494, 21],
+      "firmware": [
+        "0102"
+      ],
+      "count": 4,
+      "files": [
+        "GFX_100__018781e1.RAF",
+        "GFX_100__0e7dad98.RAF",
+        "GFX_100__1ffdc1b8.RAF",
+        "GFX_100__8afd3433.RAF"
+      ]
+    },
+    {
+      "model": "GFX 50R",
+      "tag": [302, 329, 776, 17, 302, 567, 450, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 2,
+      "files": [
+        "GFX_50R__35109fc2.RAF",
+        "GFX_50R__9d057001.RAF"
+      ]
+    },
+    {
+      "model": "GFX 50S",
+      "tag": [302, 325, 795, 17, 302, 562, 463, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 2,
+      "files": [
+        "GFX_50S__a7124d13.RAF",
+        "GFX_50S__bb7c8324.RAF"
+      ]
+    },
+    {
+      "model": "GFX100 II",
+      "tag": [302, 353, 830, 17, 302, 607, 475, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 5,
+      "files": [
+        "GFX100_II__03779433.RAF",
+        "GFX100_II__03cf2a46.RAF",
+        "GFX100_II__6685f914.RAF",
+        "GFX100_II__b7b329bc.RAF",
+        "GFX100_II__fed86662.RAF"
+      ]
+    },
+    {
+      "model": "GFX100RF",
+      "tag": [302, 358, 854, 17, 302, 615, 484, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 6,
+      "files": [
+        "GFX100RF__00eca3fd.RAF",
+        "GFX100RF__14bed5ac.RAF",
+        "GFX100RF__a509f06f.RAF",
+        "GFX100RF__abead251.RAF",
+        "GFX100RF__d7727531.RAF",
+        "GFX100RF__dad07d56.RAF"
+      ]
+    },
+    {
+      "model": "GFX100S",
+      "tag": [302, 340, 885, 17, 302, 582, 496, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 6,
+      "files": [
+        "GFX100S__1bb4608b.RAF",
+        "GFX100S__1be3e443.RAF",
+        "GFX100S__79bd20f5.RAF",
+        "GFX100S__a7bf8f06.RAF",
+        "GFX100S__d3f5503e.RAF",
+        "GFX100S__fef6ac25.RAF"
+      ]
+    },
+    {
+      "model": "GFX100S II",
+      "tag": [302, 354, 924, 17, 302, 605, 533, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 6,
+      "files": [
+        "GFX100S_II__10e007f3.RAF",
+        "GFX100S_II__208e35c3.RAF",
+        "GFX100S_II__63527912.RAF",
+        "GFX100S_II__a3128019.RAF",
+        "GFX100S_II__acfbba3f.RAF",
+        "GFX100S_II__c133fccf.RAF"
+      ]
+    },
+    {
+      "model": "GFX50S II",
+      "tag": [302, 332, 814, 17, 302, 571, 486, 21],
+      "firmware": [
+        "0102"
+      ],
+      "count": 3,
+      "files": [
+        "GFX50S_II__4aada465.RAF",
+        "GFX50S_II__59699d30.RAF",
+        "GFX50S_II__cf53a901.RAF"
+      ]
+    },
+    {
+      "model": "X-A1",
+      "tag": [302, 337, 895, 17, 302, 609, 475, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-A1__b2ddb5fe.RAF"
+      ]
+    },
+    {
+      "model": "X-A2",
+      "tag": [302, 351, 865, 17, 302, 645, 459, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-A2__58ad687b.RAF"
+      ]
+    },
+    {
+      "model": "X-A5",
+      "tag": [256, 285, 807, 17, 256, 556, 414, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-A5__46daaf8c.RAF"
+      ]
+    },
+    {
+      "model": "X-A7",
+      "tag": [256, 283, 832, 17, 256, 542, 425, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 1,
+      "files": [
+        "X-A7__97db251d.RAF"
+      ]
+    },
+    {
+      "model": "X-E1",
+      "tag": [302, 347, 873, 17, 302, 624, 463, 21],
+      "firmware": [
+        "0270"
+      ],
+      "count": 1,
+      "files": [
+        "X-E1__0fa01fa1.RAF"
+      ]
+    },
+    {
+      "model": "X-E2",
+      "tag": [302, 360, 744, 17, 302, 650, 418, 21],
+      "firmware": [
+        "0300"
+      ],
+      "count": 1,
+      "files": [
+        "X-E2__7588c70a.RAF"
+      ]
+    },
+    {
+      "model": "X-E2S",
+      "tag": [302, 358, 722, 17, 302, 645, 398, 21],
+      "firmware": [
+        "0102"
+      ],
+      "count": 1,
+      "files": [
+        "X-E2S__330fc84b.RAF"
+      ]
+    },
+    {
+      "model": "X-E3",
+      "tag": [302, 369, 841, 17, 302, 663, 477, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 2,
+      "files": [
+        "X-E3__03d6e79a.RAF",
+        "X-E3__b2aeb7fd.RAF"
+      ]
+    },
+    {
+      "model": "X-E4",
+      "tag": [302, 379, 861, 17, 302, 639, 498, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-E4__7f0084fd.RAF",
+        "X-E4__abf49096.RAF",
+        "X-E4__ce421507.RAF"
+      ]
+    },
+    {
+      "model": "X-E5",
+      "tag": [302, 376, 858, 17, 302, 653, 490, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 3,
+      "files": [
+        "X-E5__28f56cc9.RAF",
+        "X-E5__7595cf39.RAF",
+        "X-E5__ff94e2e0.RAF"
+      ]
+    },
+    {
+      "model": "X-H1",
+      "tag": [302, 397, 838, 17, 302, 673, 488, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 2,
+      "files": [
+        "X-H1__5210bf89.RAF",
+        "X-H1__e45d6da8.RAF"
+      ]
+    },
+    {
+      "model": "X-H2",
+      "tag": [302, 378, 884, 17, 302, 638, 516, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 3,
+      "files": [
+        "X-H2__109be38f.RAF",
+        "X-H2__3e76f4b2.RAF",
+        "X-H2__caeadb26.RAF"
+      ]
+    },
+    {
+      "model": "X-H2S",
+      "tag": [302, 378, 848, 17, 302, 635, 492, 21],
+      "firmware": [
+        "0200"
+      ],
+      "count": 3,
+      "files": [
+        "X-H2S__15f918a2.RAF",
+        "X-H2S__6738634a.RAF",
+        "X-H2S__6f41bbc2.RAF"
+      ]
+    },
+    {
+      "model": "X-M1",
+      "tag": [302, 346, 876, 17, 302, 624, 473, 21],
+      "firmware": [
+        "0140"
+      ],
+      "count": 1,
+      "files": [
+        "X-M1__eef4e9ae.RAF"
+      ]
+    },
+    {
+      "model": "X-M5",
+      "tag": [302, 373, 871, 17, 302, 623, 506, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 4,
+      "files": [
+        "X-M5__5c904381.RAF",
+        "X-M5__8445f45b.RAF",
+        "X-M5__af853b75.RAF",
+        "X-M5__c76ce546.RAF"
+      ]
+    },
+    {
+      "model": "X-Pro1",
+      "tag": [302, 363, 826, 17, 302, 661, 457, 21],
+      "firmware": [
+        "0361"
+      ],
+      "count": 1,
+      "files": [
+        "X-Pro1__0b1046c2.RAF"
+      ]
+    },
+    {
+      "model": "X-Pro2",
+      "tag": [302, 376, 831, 17, 302, 667, 497, 21],
+      "firmware": [
+        "0311"
+      ],
+      "count": 2,
+      "files": [
+        "X-Pro2__8cc12566.RAF",
+        "X-Pro2__9502fddc.RAF"
+      ]
+    },
+    {
+      "model": "X-Pro3",
+      "tag": [302, 372, 843, 17, 302, 632, 483, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 2,
+      "files": [
+        "X-Pro3__151353de.RAF",
+        "X-Pro3__8c50e965.RAF"
+      ]
+    },
+    {
+      "model": "X-S1",
+      "tag": [321, 326, 875, 17, 321, 635, 520, 21],
+      "firmware": [
+        "0102"
+      ],
+      "count": 1,
+      "files": [
+        "X-S1__e4652f37.RAF"
+      ]
+    },
+    {
+      "model": "X-S10",
+      "tag": [302, 377, 866, 17, 302, 639, 504, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-S10__3d080f9c.RAF",
+        "X-S10__519e1ac6.RAF",
+        "X-S10__9419d140.RAF"
+      ]
+    },
+    {
+      "model": "X-S20",
+      "tag": [302, 374, 851, 17, 302, 625, 487, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 3,
+      "files": [
+        "X-S20__4ee64930.RAF",
+        "X-S20__644a2901.RAF",
+        "X-S20__737c1551.RAF"
+      ]
+    },
+    {
+      "model": "X-T1",
+      "tag": [302, 389, 702, 17, 302, 662, 422, 21],
+      "firmware": [
+        "0530"
+      ],
+      "count": 1,
+      "files": [
+        "X-T1__e994a1fd.RAF"
+      ]
+    },
+    {
+      "model": "X-T10",
+      "tag": [302, 358, 713, 17, 302, 620, 418, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-T10__4c094019.RAF"
+      ]
+    },
+    {
+      "model": "X-T100",
+      "tag": [256, 278, 788, 17, 256, 543, 404, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-T100__0af086b9.RAF"
+      ]
+    },
+    {
+      "model": "X-T2",
+      "tag": [302, 371, 842, 17, 302, 636, 488, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 2,
+      "files": [
+        "X-T2__aaa64842.RAF",
+        "X-T2__f756ad5b.RAF"
+      ]
+    },
+    {
+      "model": "X-T20",
+      "tag": [302, 366, 866, 17, 302, 646, 498, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 2,
+      "files": [
+        "X-T20__a2304510.RAF",
+        "X-T20__afe552f4.RAF"
+      ]
+    },
+    {
+      "model": "X-T200",
+      "tag": [256, 292, 835, 17, 256, 559, 426, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "X-T200__8fc8dfa5.RAF"
+      ]
+    },
+    {
+      "model": "X-T3",
+      "tag": [302, 367, 823, 17, 302, 619, 482, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 2,
+      "files": [
+        "X-T3__24abd27b.RAF",
+        "X-T3__95b33021.RAF"
+      ]
+    },
+    {
+      "model": "X-T30",
+      "tag": [302, 370, 827, 17, 302, 625, 484, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 2,
+      "files": [
+        "X-T30__929d4ab9.RAF",
+        "X-T30__f0353544.RAF"
+      ]
+    },
+    {
+      "model": "X-T30 II",
+      "tag": [302, 373, 850, 17, 302, 633, 493, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-T30_II__5e267803.RAF",
+        "X-T30_II__af195f31.RAF",
+        "X-T30_II__ef75c170.RAF"
+      ]
+    },
+    {
+      "model": "X-T30 III",
+      "tag": [302, 369, 857, 17, 302, 626, 495, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-T30_III__0c62b353.RAF",
+        "X-T30_III__1910b954.RAF",
+        "X-T30_III__49f77d61.RAF"
+      ]
+    },
+    {
+      "model": "X-T4",
+      "tag": [302, 375, 878, 17, 302, 632, 506, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-T4__07ea6426.RAF",
+        "X-T4__76f70724.RAF",
+        "X-T4__87183693.RAF"
+      ]
+    },
+    {
+      "model": "X-T5",
+      "tag": [302, 390, 810, 17, 302, 658, 473, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-T5__8695176e.RAF",
+        "X-T5__b2a067e7.RAF",
+        "X-T5__cddd7ae0.RAF"
+      ]
+    },
+    {
+      "model": "X-T5",
+      "from_firmware": "0203",
+      "tag": [302, 381, 842, 17, 302, 646, 494, 21],
+      "firmware": [
+        "0203"
+      ],
+      "count": 1,
+      "files": [
+        "X-T5__b77b0352.RAF"
+      ]
+    },
+    {
+      "model": "X-T50",
+      "tag": [302, 379, 860, 17, 302, 644, 498, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 3,
+      "files": [
+        "X-T50__23531624.RAF",
+        "X-T50__3a8a9ac6.RAF",
+        "X-T50__65c7c097.RAF"
+      ]
+    },
+    {
+      "model": "X10",
+      "tag": [321, 370, 874, 17, 321, 681, 508, 21],
+      "firmware": [
+        "0103"
+      ],
+      "count": 1,
+      "files": [
+        "X10__20644868.RAF"
+      ]
+    },
+    {
+      "model": "X100F",
+      "tag": [302, 383, 859, 17, 302, 679, 500, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 2,
+      "files": [
+        "X100F__6540bf78.RAF",
+        "X100F__bca8ad02.RAF"
+      ]
+    },
+    {
+      "model": "X100S",
+      "tag": [302, 366, 695, 17, 302, 658, 389, 21],
+      "firmware": [
+        "0120"
+      ],
+      "count": 1,
+      "files": [
+        "X100S__9cea5b0d.RAF"
+      ]
+    },
+    {
+      "model": "X100T",
+      "tag": [302, 384, 687, 17, 302, 693, 395, 21],
+      "firmware": [
+        "0111"
+      ],
+      "count": 1,
+      "files": [
+        "X100T__a12bb7fa.RAF"
+      ]
+    },
+    {
+      "model": "X100V",
+      "tag": [302, 353, 828, 17, 302, 602, 469, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 2,
+      "files": [
+        "X100V__48f2055a.RAF",
+        "X100V__c0011a45.RAF"
+      ]
+    },
+    {
+      "model": "X100VI",
+      "tag": [302, 372, 822, 17, 302, 630, 478, 21],
+      "firmware": [
+        "0101"
+      ],
+      "count": 3,
+      "files": [
+        "X100VI__7f19c7c5.RAF",
+        "X100VI__8e5e4d8d.RAF",
+        "X100VI__e9709b98.RAF"
+      ]
+    },
+    {
+      "model": "X20",
+      "tag": [302, 331, 801, 17, 302, 598, 497, 21],
+      "firmware": [
+        "0102"
+      ],
+      "count": 1,
+      "files": [
+        "X20__ccb4fad8.RAF"
+      ]
+    },
+    {
+      "model": "X30",
+      "tag": [302, 334, 812, 17, 302, 574, 524, 21],
+      "firmware": [
+        "0103"
+      ],
+      "count": 1,
+      "files": [
+        "X30__1f65f680.RAF"
+      ]
+    },
+    {
+      "model": "X70",
+      "tag": [302, 397, 680, 17, 302, 697, 400, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 1,
+      "files": [
+        "X70__4f9c33fd.RAF"
+      ]
+    },
+    {
+      "model": "XF1",
+      "tag": [321, 370, 822, 17, 321, 659, 506, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "XF1__b17c389a.RAF"
+      ]
+    },
+    {
+      "model": "XF10",
+      "tag": [256, 273, 771, 17, 256, 532, 396, 21],
+      "firmware": [
+        "0110"
+      ],
+      "count": 1,
+      "files": [
+        "XF10__0486676f.RAF"
+      ]
+    },
+    {
+      "model": "XQ1",
+      "tag": [302, 354, 853, 17, 302, 646, 543, 21],
+      "firmware": [
+        "0121"
+      ],
+      "count": 1,
+      "files": [
+        "XQ1__663c0bfc.RAF"
+      ]
+    },
+    {
+      "model": "XQ2",
+      "tag": [302, 333, 861, 17, 302, 596, 550, 21],
+      "firmware": [
+        "0100"
+      ],
+      "count": 1,
+      "files": [
+        "XQ2__4bce8859.RAF"
+      ]
+    }
+  ]
+}
