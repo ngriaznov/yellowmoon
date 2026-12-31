@@ -63,13 +63,13 @@
       "pipeline_version": "0.22.2"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "46991e36f192bf1198c28678bb4ca2e608d27d7e164515b69975c43dd4201e97",
+      "pixels_sha256": "a72df81839d1e2decf06df95e928a1fe281b6b1ffcd792d35007833ee6431460",
       "width": 3924,
       "height": 2944,
       "pipeline_version": "0.23.0"
     },
     "dng-converted/default-xpro1": {
-      "pixels_sha256": "02881ed594d5520d773d9368fb039cb2e19f29a81bdbae143a8c7857d055a622",
+      "pixels_sha256": "d9289f9006540a17ba517aefa49e95c2287eefa57fb68c7a3a20843b23673cda",
       "width": 4796,
       "height": 3198,
       "pipeline_version": "0.23.0"
@@ -1358,6 +1358,13 @@
       "changed": 20,
       "added": 0,
       "max_delta_e_2000": 10.329708650081827
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): a converter's DNG of a Fujifilm model in data/cameras/fujifilm-whites.json takes the white scale of its RAF (docs/39 section 3.1), so its light estimate is the RAF's.",
+      "changed": 2,
+      "added": 0,
+      "max_delta_e_2000": 2.4782579708575248
     }
   ]
 }
