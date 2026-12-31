@@ -918,18 +918,18 @@ fn a_mask_row_and_an_object_removal_keep_each_others_features() {
     wait_until("the removal's features", 900, || {
         r.object_encodes(src.id) == 1 && !r.object_preparing(src.id)
     });
-    let t = Instant::now();
     r.removal_mask_find(&src, 3, 1, click, &cancel)
         .expect("a find");
-    assert!(
-        t.elapsed() < Duration::from_secs(2),
-        "the click waited for an encoder ({:?})",
-        t.elapsed()
-    );
+    // Counted, not timed: a click's time depends on the load of the machine. No encoder was running or wanted before the
+    // click, so a count still at 1 with nothing preparing says it neither ran one nor waited for one.
     assert_eq!(
         r.object_encodes(src.id),
         1,
         "the click ran the encoder again"
+    );
+    assert!(
+        !r.object_preparing(src.id),
+        "the click left an encoder running or waiting"
     );
     r.mask_find(&src, 2, 0, click, &cancel).expect("a find");
     assert_eq!(
