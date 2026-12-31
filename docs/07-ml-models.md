@@ -32,7 +32,7 @@ Everything else in the pipeline is analytic.
 3. The camera's as-shot white balance (Sony tag 0x7313, RAF tag 0xF00E) is a Gaussian prior on `(u, v)` multiplied into the estimate: round for the Sony models, long along the light locus and narrow across it for the Fujifilm ones (`docs/02`).
 4. A small class head (25 features, one `tanh` layer of 24 units, softmax) gives the class probabilities; a logistic regression gives the confidence.
 
-One model per camera profile, each under 50 k parameters, stored as JSON with base64 `f32` tensors and a SHA-256 the Rust loader checks. Training data are synthetic scenes rendered through each profile's published curves (`training/illum/`); no model is trained on photographs and no measurements of our own are used (the Fujifilm prior's two sigmas were chosen on Cube++, `docs/02`). On held-out synthetic scenes the median angular error is 1.22–1.30° with the as-shot prior and 1.79–1.98° from the histogram alone, on the 11 Sony profiles (gate: median ≤ 2°); on the three Fujifilm profiles 1.79–1.85° and 2.19–2.25°.
+One model per camera profile, each under 50 k parameters, stored as JSON with base64 `f32` tensors and a SHA-256 the Rust loader checks. Training data are synthetic scenes rendered through each profile's published curves (`training/illum/`); no model is trained on photographs and no measurements of our own are used (of the Fujifilm prior's two sigmas, the one across was chosen on Cube++ and the one along by the owner, `docs/02`). On held-out synthetic scenes the median angular error is 1.22–1.30° with the as-shot prior and 1.79–1.98° from the histogram alone, on the 11 Sony profiles (gate: median ≤ 2°); on the three Fujifilm profiles 1.49–1.52° and 2.19–2.25°.
 
 ## `sam2`: Object masks
 

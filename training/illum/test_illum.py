@@ -236,7 +236,7 @@ class Model(unittest.TestCase):
             self.assertEqual(m.shape is not None, pid.startswith("fujifilm-"), pid)
             if m.shape is None:
                 continue
-            self.assertEqual((m.shape.sigma_along, m.shape.sigma_across), (0.20, 0.03))
+            self.assertEqual((m.shape.sigma_along, m.shape.sigma_across), (0.10, 0.03))
             np.testing.assert_array_equal(m.shape.locus.astype(np.float32), ev.prior_locus(pid).astype(np.float32))
             for drop in ("prior_sigma_along", "prior_sigma_across"):
                 with self.assertRaises(ValueError):

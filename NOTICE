@@ -119,10 +119,11 @@ UNDISCLOSED.
    Cube++ (E. Ershov, A. Savchik, I. Semenkov, N. Banic, A. Belokopytov,
    D. Senshina, K. Koscevic, M. Subasic, S. Loncaric;
    https://zenodo.org/records/4153431; CC BY 4.0,
-   https://creativecommons.org/licenses/by/4.0/): its train split chose the two
-   constants of the as-shot prior in the Fujifilm illuminant estimators (0.20
-   along and 0.03 across the light locus). None of its images or values is
-   shipped, and no model is trained on it.
+   https://creativecommons.org/licenses/by/4.0/): its train split chose the width of
+   the as-shot prior across the light locus in the Fujifilm illuminant
+   estimators (0.03), and it was one of the measures behind the width along it
+   (0.10). None of its images or values is shipped, and no model is trained on
+   it.
 
 6. Independent JPEG Group
    This software is based in part on the work of the Independent JPEG Group.

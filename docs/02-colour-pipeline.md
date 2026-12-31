@@ -917,34 +917,42 @@ The estimator is FFCC-style (Barron & Tsai 2017, Apache-2.0 reference code): a l
 
 ### The Fujifilm prior
 
-Decided by the owner on 2026-12-31 ("Yes to all"), RF-09. Until then a Fujifilm photo kept the camera's white balance.
+Decided by the owner on 2026-12-31, RF-09. Until then a Fujifilm photo kept the camera's white balance.
 
-**Model file.** `fit.prior_sigma_along` and `fit.prior_sigma_across` (both or neither, each in [0.001, 10]) and a tensor `prior_locus`, `[n, 4]` with `n` from 2 to 4096: `u, v` of the profile's light locus from 1500 to 25000 K and the unit tangent there, covered by the SHA-256. The Gaussian is centred on the camera's white `a` with sigma 0.20 along and 0.03 across the tangent `t` of the row nearest to `a` in `(u, v)` (the first on a tie): precision `t t^T / 0.20^2 + (I - t t^T) / 0.03^2`. A white beyond an end of the locus takes the end's tangent, one far from the locus the tangent of the nearest point. Where there is no usable pixel the fallback covariance is this Gaussian's. A file without the two fields is the round prior, bit for bit (`illum.rs`, test `a_model_without_the_two_sigmas_fuses_to_the_same_bits_as_before`), and the Sony files did not change.
+**Model file.** `fit.prior_sigma_along` and `fit.prior_sigma_across` (both or neither, each in [0.001, 10]) and a tensor `prior_locus`, `[n, 4]` with `n` from 2 to 4096: `u, v` of the profile's light locus from 1500 to 25000 K and the unit tangent there, covered by the SHA-256. The Gaussian is centred on the camera's white `a` with sigma 0.10 along and 0.03 across the tangent `t` of the row nearest to `a` in `(u, v)` (the first on a tie): precision `t t^T / 0.10^2 + (I - t t^T) / 0.03^2`. A white beyond an end of the locus takes the end's tangent, one far from the locus the tangent of the nearest point. Where there is no usable pixel the fallback covariance is this Gaussian's. A file without the two fields is the round prior, bit for bit (`illum.rs`, test `a_model_without_the_two_sigmas_fuses_to_the_same_bits_as_before`), and the Sony files did not change.
 
 The tangents are computed once, in Python (`evaluate.prior_locus`), by differences within the blackbody and the daylight branch separately: the two do not meet at 4000 K, and a difference taken across the join tilts the tangent by 27 degrees there. They are in the file so that Rust reads exactly what the heads were fitted with and an older build refuses the file instead of ignoring the sigmas.
 
-**Training.** The filter, bias and variance floor are those trained with the round prior; the class head, the confidence and the calibration are fitted with the elongated one (`run_all --filters-from`). The two sigmas were chosen on the TRAIN split of Cube++ (CC BY 4.0), not on synthetic scenes.
+**Training.** The filter, bias and variance floor are those trained with the round prior; the class head, the confidence and the calibration are fitted with the elongated one (`run_all --filters-from`). Neither sigma was chosen on synthetic scenes.
+
+**The two sigmas.** The one across (0.03) was chosen on the TRAIN split of Cube++ (CC BY 4.0). The one along (0.10) is the owner's choice of 2026-12-31. **Cube++ train would pick 0.20 or wider.** Cube++ scores one thing, how close the light comes out to the grey of a reference object, so it rewards making every picture neutral. The owner compared the camera's white, 0.10 and 0.20 side by side on 27 public Fujifilm photos and chose 0.10, because sunsets and lamp light keep their warmth: with 0.20 a sunset lost its orange and a lamp-lit room turned blue. With 0.20 the Cube++ test median was 1.89 degrees, with 0.10 it is 2.07.
 
 **Numbers** (median / p90 degrees).
 
 | | camera alone | round prior | elongated | histogram alone |
 |---|---|---|---|---|
-| Cube++ train (1772), mean of the three models | 2.81 / 10.12 | 2.29 / 7.88 | 1.87 / 5.80 | 1.75 / 6.21 |
-| Cube++ test (462) | 2.75 / 7.90 | 2.35 / 7.21 | 1.89 / 6.02 | 1.81 / 6.84 |
-| Cube++ test, indoor | 3.35 / 10.67 | 2.85 / 8.34 | 2.49 / 5.35 | 2.66 / 8.64 |
-| Cube++ test, outdoor | 2.61 / 6.27 | 2.16 / 6.04 | 1.62 / 6.05 | 1.62 / 6.00 |
+| Cube++ train (1772), mean of the three models | 2.81 / 10.12 | 2.29 / 7.88 | 2.09 / 6.56 | 1.75 / 6.21 |
+| Cube++ train, indoor (310) | 4.18 / 11.39 | 3.78 / 8.72 | 3.30 / 6.63 | 2.58 / 7.69 |
+| Cube++ train, outdoor (1363) | 2.53 / 6.68 | 2.04 / 6.21 | 1.80 / 5.97 | 1.51 / 5.57 |
+| Cube++ test (462) | 2.75 / 7.90 | 2.35 / 7.21 | 2.07 / 6.51 | 1.81 / 6.84 |
+| Cube++ test, indoor (69) | 3.35 / 10.67 | 2.85 / 8.34 | 2.66 / 6.40 | 2.66 / 8.64 |
+| Cube++ test, outdoor (375) | 2.61 / 6.27 | 2.16 / 6.04 | 1.78 / 6.14 | 1.62 / 6.00 |
 
-The synthetic gate (median <= 2 degrees, test split, with the prior) passes: 1.81 (X-T3), 1.79 (X-T4), 1.85 (GFX 100). From the histogram alone it is over for all three (2.19 to 2.25), and on the synthetic validation split the elongated estimate is over too (2.06 to 2.11).
+On the test split 6 % of the photos are more than 1 degree worse than with the camera's own white (27 to 29 of 462 per model; train 3.7 %), and 4 % more than 1 degree worse than with the round prior (18 to 19 per model; 19 photos on two of the three models; train 1.9 %).
+
+The synthetic gate (median <= 2 degrees, test split, with the prior) passes: 1.52 (X-T3), 1.49 (X-T4), 1.52 (GFX 100), against 1.36 to 1.39 with the round prior. On the synthetic validation split the elongated estimate reads 1.57 to 1.63. From the histogram alone, without a prior, the test median is over the gate for all three (2.19 to 2.25).
 
 **Limits.**
 
 - The real photos are from two Canon bodies; nothing was measured on a Fujifilm camera's own white balance.
-- The elongated prior trusts the camera's tint. In 13 of the 462 test photos the camera's tint is grossly wrong (more than 0.1 in log-chroma across the locus); there the median error is 5.3 degrees (round prior 17.2, histogram alone 1.3).
-- 42 of the 462 test photos are more than 1 degree worse than with the round prior.
-- Most daylight photos come out a little warmer than with the camera's white. Not all: the public X20 sea picture of the golden set and an indoor HDR DNG come out cooler.
-- On synthetic scenes, where the as-shot errors are round by assumption, it is worse than the round prior (median about 1.8 against 1.4).
-- A converter DNG against its RAF (12 real pairs): the two exact bodies (X-T3, X-T4) read the same; the others differ by 50 to 250 K, about as much as with the camera's white before, because a DNG has no tag 0xF00C for the white scale (`docs/39` section 3.1).
+- **Scenes filled by one colour and warm evenings are where the estimate goes wrong:** the picture alone does not say whether the colour is in the light or in the things. The prior limits how far it goes.
+- The elongated prior trusts the camera's tint. In 12 to 13 of the 462 test photos the camera's tint is grossly wrong (more than 0.1 in log-chroma across the locus); there the median error is about 11 degrees (camera alone 20, round prior 17, histogram alone 1.3 to 2.1).
+- Most daylight photos come out a little warmer than with the camera's white, not all of them.
+- On synthetic scenes, where the as-shot errors are round by assumption, it is worse than the round prior (table above).
+- A converter DNG against its RAF (12 real pairs): the two exact bodies (X-T3, X-T4) read the same; the ten others differ by 0 to 300 K, about as much as with the camera's white before (0 to 250 K), because a DNG has no tag 0xF00C for the white scale (`docs/39` section 3.1).
 - The Sony models keep the round prior.
+
+**The Sony trial (not shipped).** On 2026-12-31 the same change (0.20 along, 0.03 across) was tried on all 11 Sony profiles. Cube++ test, mean of the 11: camera alone 2.46 / 7.00, round 2.19 / 6.37, elongated 1.76 / 5.44 degrees; 25 to 32 of 462 photos more than 1 degree worse than with the round prior (85 to 96 that much better). The synthetic test median went from 1.22 to 1.30 up to 1.57 to 1.69. On 23 public photos some were clearly worse: a path filled with fallen leaves turned pink, a low sun over the sea and an orange evening facade lost their warmth, snow under an overcast sky turned yellower, and a scene lit blue changed strongly. **The owner's decision: Sony keeps the round prior of 0.05.**
 
 ### Measured
 

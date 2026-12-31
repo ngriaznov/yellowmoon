@@ -520,7 +520,7 @@ fn only_the_fujifilm_models_state_an_elongated_prior() {
         assert_eq!(sigma("prior_sigma"), Some(PRIOR_SIGMA), "{id}");
         let shape = (sigma("prior_sigma_along"), sigma("prior_sigma_across"));
         if id.starts_with("fujifilm-") {
-            assert_eq!(shape, (Some(0.2), Some(0.03)), "{id}");
+            assert_eq!(shape, (Some(0.1), Some(0.03)), "{id}");
         } else {
             assert_eq!(shape, (None, None), "{id}");
         }

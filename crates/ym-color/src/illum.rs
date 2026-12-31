@@ -16,7 +16,7 @@
 //! 3. `P = softmax(Z)`; the histogram estimate is the mean of `P` with covariance `Cov(P) + pad * I`.
 //! 4. The as-shot white balance, as a Gaussian on `(u, v)` around it, multiplies the estimate (a precision-weighted
 //!    mean). The Gaussian is round, `0.05^2 I`, unless the model states one that is wide along the camera's light locus
-//!    and narrow across it (the Fujifilm models: 0.20 and 0.03), for a camera whose automatic white balance misses in
+//!    and narrow across it (the Fujifilm models: 0.10 and 0.03), for a camera whose automatic white balance misses in
 //!    colour temperature much more than in tint. Without an as-shot value the estimate is the histogram's alone.
 //! 5. `w_scene = [exp(-u), 1, exp(-v)]`: the camera RGB of the light, green = 1, in the camera's raw scale (the scale of
 //!    the profile `locus`). The confidence is the probability that the angular error is below 2 degrees: a logistic

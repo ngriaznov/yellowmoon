@@ -64,9 +64,10 @@ class Config:
     prior_in_loss: bool = False    # fit the filter against the elongated prior too (a study switch; off in RECIPE)
 
 
-#: The as-shot prior along and across the light locus, for the makers that have an elongated one. The sigmas were
-#: chosen on the TRAIN half of the Cube++ record (Canon cameras, CC BY 4.0; ``prior_study.py``), 2026-12-31.
-ELONGATED_PRIOR = {"fujifilm": (0.20, 0.03)}
+#: The as-shot prior along and across the light locus, for the makers that have an elongated one. The sigma across
+#: was chosen on the TRAIN half of the Cube++ record (Canon cameras, CC BY 4.0; ``prior_study.py``). The sigma along is
+#: the owner's choice after a side by side of public photos (2026-12-31); Cube++ train alone would pick 0.20 or wider.
+ELONGATED_PRIOR = {"fujifilm": (0.10, 0.03)}
 
 
 def prior_shape_of(profile_id: str) -> md.ElongatedPrior | None:

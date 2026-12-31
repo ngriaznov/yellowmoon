@@ -40,10 +40,11 @@ Run from the repository root; needs `pip install -r training/illum/requirements.
 ## The as-shot prior of the Fujifilm models
 
 The camera's as-shot white balance enters as a Gaussian on `(u, v)`. The Sony models use a round one (sigma 0.05).
-The three Fujifilm models state two sigmas, `fit.prior_sigma_along` (0.20) and `fit.prior_sigma_across` (0.03),
+The three Fujifilm models state two sigmas, `fit.prior_sigma_along` (0.10) and `fit.prior_sigma_across` (0.03),
 along and across the profile's light locus, and carry that locus as the tensor `prior_locus`
-(`evaluate.prior_locus`). The two sigmas were chosen on the train split of Cube++ (CC BY 4.0, Canon cameras;
-`prior_study.py`), not on the synthetic scenes. The filters were trained with the round prior; the class head,
+(`evaluate.prior_locus`). The sigma across was chosen on the train split of Cube++ (CC BY 4.0, Canon cameras;
+`prior_study.py`), not on the synthetic scenes. The sigma along is the owner's choice after a side by side of
+public photos; Cube++ train alone would pick 0.20 or wider (`docs/02`, *The Fujifilm prior*). The filters were trained with the round prior; the class head,
 the confidence and the calibration are fitted with the elongated one:
 `python3 -m training.illum.run_all --profiles fujifilm-x-t3 --filters-from <folder of model files>` keeps the filter
 of a model and fits the rest.

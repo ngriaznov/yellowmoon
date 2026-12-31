@@ -13,7 +13,7 @@ expression: v
     "apple_steps": null,
     "input": {
       "exposure_ev": 0.96,
-      "kelvin": 3950.0,
+      "kelvin": 4000.0,
       "noise_reduction": {
         "color": 50.0,
         "detail": 50.0,
@@ -23,10 +23,10 @@ expression: v
         "amount": 102.9,
         "radius_px": 0.8
       },
-      "tint": -10.59
+      "tint": -11.06
     },
     "light_class": "daylight",
-    "light_confidence": 0.03226,
+    "light_confidence": 0.01764,
     "main": {
       "balance_highlights": [
         0.0,

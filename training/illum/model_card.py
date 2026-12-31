@@ -87,7 +87,7 @@ def build(models_dir: Path = MODELS) -> str:
       "softmax map (plus a learned variance floor) are the histogram-only estimate.")
     w("3. **As-shot prior.** The camera's own white balance (tag 0x7313) as a Gaussian `N(a, 0.05^2 I)` on `(u, v)`, multiplied into "
       "the estimate (precision-weighted mean). Without the tag the estimate is the histogram's alone. **The Fujifilm models** use an "
-      "elongated Gaussian instead: sigma 0.20 along the profile's light locus and 0.03 across it, at the point of the locus nearest "
+      "elongated Gaussian instead: sigma 0.10 along the profile's light locus and 0.03 across it, at the point of the locus nearest "
       "to the camera's white (the tensor `prior_locus`, rows `u, v, tangent u, tangent v`; `fit.prior_sigma_along` and "
       "`fit.prior_sigma_across`).")
     w("4. **Class head.** 25 features (histogram moments of both channels relative to the estimate, the estimate, the as-shot value, "
@@ -203,14 +203,16 @@ def build(models_dir: Path = MODELS) -> str:
           "`grey world + as-shot prior` use the round prior.\n")
         w("**The elongated prior on real photos** (Cube++, Canon EOS 550D and 600D, their own automatic white balance as the as-shot "
           "value; median / p90 degrees, mean of the three Fujifilm models, no brightness value):\n")
-        w("| Cube++ split | camera alone | round prior (0.05) | elongated (0.20 / 0.03) | histogram alone |")
+        w("| Cube++ split | camera alone | round prior (0.05) | elongated (0.10 / 0.03) | histogram alone |")
         w("|---|---|---|---|---|")
-        w("| train, 1772 (the sigmas were chosen here) | 2.81 / 10.12 | 2.29 / 7.88 | 1.87 / 5.80 | 1.75 / 6.21 |")
-        w("| test, 462 | 2.75 / 7.90 | 2.35 / 7.21 | 1.89 / 6.02 | 1.81 / 6.84 |")
-        w("\nOn test, 42 of 462 photos are more than 1 degree worse than with the round prior (on two of the three models). On the "
-          "synthetic scenes the elongated prior is worse than the round one (median about 1.8 against 1.4), most where the simulated "
-          "as-shot value is good: those scenes' as-shot errors are round by assumption. On the synthetic validation split its median is "
-          "2.06 to 2.11, over the 2 degrees of the gate, which is defined on the test split.\n")
+        w("| train, 1772 | 2.81 / 10.12 | 2.29 / 7.88 | 2.09 / 6.56 | 1.75 / 6.21 |")
+        w("| test, 462 | 2.75 / 7.90 | 2.35 / 7.21 | 2.07 / 6.51 | 1.81 / 6.84 |")
+        w("\nThe sigma across (0.03) was chosen on train. The sigma along (0.10) is the owner's choice (2026-12-31) after a side by side "
+          "of public photos: sunsets and lamp light keep their warmth. Cube++ train alone would pick 0.20 or wider; Cube++ scores "
+          "only how close the light comes out to neutral. On test, 19 of 462 photos are more than 1 degree worse than with the round "
+          "prior (on two of the three models), and 6 % are more than 1 degree worse than the camera's own white. On the synthetic "
+          "scenes the elongated prior is worse than the round one (test median 1.49 to 1.52 against 1.36 to 1.39), where the "
+          "simulated as-shot errors are round by assumption.\n")
         w("**Against the as-shot white and grey world** (test set, median / p90 / worst):\n")
         w("| Profile | as-shot alone | grey world + as-shot prior | FFCC + as-shot prior (shipped) |")
         w("|---|---|---|---|")

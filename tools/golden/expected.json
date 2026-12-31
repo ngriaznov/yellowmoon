@@ -63,13 +63,13 @@
       "pipeline_version": "0.22.2"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "17c75c93a8425f69a3d8d64113e74222c103e81a4019abca642cecda804df75d",
+      "pixels_sha256": "46991e36f192bf1198c28678bb4ca2e608d27d7e164515b69975c43dd4201e97",
       "width": 3924,
       "height": 2944,
       "pipeline_version": "0.23.0"
     },
     "dng-converted/default-xpro1": {
-      "pixels_sha256": "c31d8fbf291c698932fc4e38dfccf8a5702caa4c79bf2bcffe1e833414c3d943",
+      "pixels_sha256": "02881ed594d5520d773d9368fb039cb2e19f29a81bdbae143a8c7857d055a622",
       "width": 4796,
       "height": 3198,
       "pipeline_version": "0.23.0"
@@ -147,7 +147,7 @@
       "pipeline_version": "0.21.0"
     },
     "dng-open/fuji-xpro2-hdr": {
-      "pixels_sha256": "b2b1028e5f1b5f69c4097618f4b1b5fed1de40ba65437074781c2e693a1364ff",
+      "pixels_sha256": "b36d796043199940978f16eef1833e590e62a53d8fd6972ec35cbc3740a08ce8",
       "width": 6032,
       "height": 4032,
       "pipeline_version": "0.23.0"
@@ -243,43 +243,43 @@
       "pipeline_version": "0.20.0"
     },
     "raf-public/gfx-50s": {
-      "pixels_sha256": "796135ff748279424bbd91882a6bd41ceca9d8a19a44fb656ca8461852b609da",
+      "pixels_sha256": "767bf53f2e4388a41846c3e7d64670b4fba062e2e219362f5e5db8ce973f438e",
       "width": 8256,
       "height": 6192,
       "pipeline_version": "0.23.0"
     },
     "raf-public/gfx100-ii": {
-      "pixels_sha256": "58e13b53ac0e0eaa3b5bffc97f808ae07ff4cb6ed9ef6efeb0c037b3d3d87730",
+      "pixels_sha256": "3b12c5a4b6b75355944fbe0f0b18f02314e559dbb87e32ec15678c6f296091ea",
       "width": 11648,
       "height": 8736,
       "pipeline_version": "0.23.0"
     },
     "raf-public/x-s10": {
-      "pixels_sha256": "e40a7218b434f347fa902f83b676fef934524734358a9ad486884b56625afe22",
+      "pixels_sha256": "9d359bf34637faebddffe16229a199cbc19299e02c020bf371e050b5c8cd9819",
       "width": 5932,
       "height": 3954,
       "pipeline_version": "0.23.0"
     },
     "raf-public/x-t10": {
-      "pixels_sha256": "a7945d3670ab288462df79323d02c9782e6beb82d99ba1ab296cc8f3728a2d8d",
+      "pixels_sha256": "bc496a7b644fcd6665c6dfcb6f65c3150b90fdc5e4bd16b9b032a12e5ae093fb",
       "width": 4866,
       "height": 3244,
       "pipeline_version": "0.23.0"
     },
     "raf-public/x-t200": {
-      "pixels_sha256": "acc74b45ff8338fd8408852f4c7045018694590bd17fedb680360695b689fb5e",
+      "pixels_sha256": "9afad3991427c492f71a5cf3fe3475a82fc6060a002718d2301160391bd7ac19",
       "width": 6000,
       "height": 4000,
       "pipeline_version": "0.23.0"
     },
     "raf-public/x-t3": {
-      "pixels_sha256": "363ab1b8dea0003fce92064ea7e207dc12de7e8dd4721df9a9338274dd6fdc7e",
+      "pixels_sha256": "09964aea9965f4994e2038ca313f321f7e6ec92a579f131615d3966ef198815f",
       "width": 6240,
       "height": 4160,
       "pipeline_version": "0.23.0"
     },
     "raf-public/x10": {
-      "pixels_sha256": "8eff9584ef65e788a159fec8175c2a059a1db70dfdb8d933f309000cd7222267",
+      "pixels_sha256": "49ffeb9e44962ec42e24cf14519e993bdb91c4b562a8bc6a49caa43e4c7bfdf8",
       "width": 2816,
       "height": 2116,
       "pipeline_version": "0.23.0"
@@ -885,61 +885,61 @@
       "pipeline_version": "0.13.1"
     },
     "synthetic/raf-layout__bayer-12-bggr": {
-      "pixels_sha256": "6d0523385865210fbe1e71422932e1f4873ac67560fb84cb202ea7ce41c37ac9",
+      "pixels_sha256": "ac69f06422fb660398cc8342c603abf14f0ce5d1dabb573bead23a4d5a1f04fe",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__bayer-14": {
-      "pixels_sha256": "566b2e20fccb441dc4a4f9b0ccb09af023773f0a64e56f06f7346aa3a5c822aa",
+      "pixels_sha256": "7a2bb9152b4575b5a5516d6748d36cc410691f51ddaed9be4abb2323a7cb7913",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-16": {
-      "pixels_sha256": "15679b144342ab5770fb3c6329bedda9c030ca7211eeac3b527ec8065dee57cf",
+      "pixels_sha256": "eb8827fe44ac38fcaa052f78864ce881932982641d0798264a93a4d522ad8334",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-50s": {
-      "pixels_sha256": "8087f082de46dcd593698c16ea5e1ddd0691053da4205a0c5b20015053294765",
+      "pixels_sha256": "5db95c31cc9a52ba5972ebad1fe8b1ce3622cd488270bdd0bf7796f9a1ee78a4",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-lossy-16": {
-      "pixels_sha256": "4ec42c5c0b3d2ad7abb81b091077cee01987fe1a28c30820df44a02e8ca08d9c",
+      "pixels_sha256": "de02c2277344437d75d13960ce54ef3983cee88e6c980f074fd76703b825fac6",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__orientation": {
-      "pixels_sha256": "d3332ab52ba64b4540696a2d4e69dd4672f882bcf09a880bbc5ff2362f6fdf4f",
+      "pixels_sha256": "fa6fd211c4525d6bff61bb77d88db36a3e09d5ee6a7437476da61813495337ef",
       "width": 512,
       "height": 760,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-lossless": {
-      "pixels_sha256": "2ac1e9c3b5c15c55bb4312be2358dd5ed7f4ea6c41e3714c81ff65641c8756bd",
+      "pixels_sha256": "ed9349fb3b9bc682efec7b152887102e1ba6c0b9a98334190d971bc273a0301a",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-lossy": {
-      "pixels_sha256": "dd50b9b9be1461fb661f5736cf7234216aa9a796bc69c45ee03e6b30325e4f3b",
+      "pixels_sha256": "5ce4a96e7e0301f9356034623eaa792f554b8ddf15fa9339a957551ffecd8c4c",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-phase": {
-      "pixels_sha256": "ee4d221513eb42e53462c127ee9c1ac708643c64b3e6d9badef0487ee2c84ba1",
+      "pixels_sha256": "f8f970618ab20d00dc64860056b0b868b9825a2b735da0a96ef6745825c87258",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-uncompressed": {
-      "pixels_sha256": "f425b055449fb8bed2eb78937afc75ef9aa3642f8a10e5e08926c2f501fae546",
+      "pixels_sha256": "ec948dd6381a5d3c8eaca9789a8832a24c30d0397e3d37d0eff79b1beb3186de",
       "width": 760,
       "height": 512,
       "pipeline_version": "0.23.0"
@@ -1354,38 +1354,10 @@
     },
     {
       "pipeline_version": "0.23.0",
-      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
-      "changed": 10,
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate (as-shot prior 0.10 along the light locus, 0.03 across) instead of the camera's white.",
+      "changed": 20,
       "added": 0,
-      "max_delta_e_2000": 3.1197172730186415
-    },
-    {
-      "pipeline_version": "0.23.0",
-      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
-      "changed": 1,
-      "added": 0,
-      "max_delta_e_2000": 10.32975421335165
-    },
-    {
-      "pipeline_version": "0.23.0",
-      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
-      "changed": 1,
-      "added": 0,
-      "max_delta_e_2000": 5.534546487882113
-    },
-    {
-      "pipeline_version": "0.23.0",
-      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
-      "changed": 7,
-      "added": 0,
-      "max_delta_e_2000": 7.746840322873994
-    },
-    {
-      "pipeline_version": "0.23.0",
-      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
-      "changed": 1,
-      "added": 0,
-      "max_delta_e_2000": 7.944492810397677
+      "max_delta_e_2000": 10.329708650081827
     }
   ]
 }
