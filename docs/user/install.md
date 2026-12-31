@@ -51,6 +51,9 @@ Yellowmoon also imports ARRI Look Library files. ARRI publishes them for free. Y
 
 1. Choose **Looks › Import ARRI Looks…**, or press **Import →** on the start screen.
 2. **Choose** the packages you want. The LogC4 Look Library is already ticked. The older LogC3 packages are one click further.
+
+   ![The look import wizard at step 1, choosing which packages to import](../images/guide/import-looks.png)
+
 3. **Get the files.** Press the button that opens ARRI's page and download there. Turn on **Watch my Downloads folder** and Yellowmoon notices the zip when it arrives (macOS asks for permission). You can also drop the zip or folder onto the window, or use **Choose file…**.
 4. **Recognise.** Yellowmoon shows what it found. If a file is not what you chose, it says so.
 5. **Import**, then **Finish**. Pick the default look, and move the zip to the Trash or keep it.

@@ -10,7 +10,7 @@ The **Tools** card has three ways.
 
 **Brush** is for lines, wires and shapes. Paint over what should go. Hold ⌥ and drag to take part of the paint away. Hold ⇧ and drag to start a separate removal. Set **Size** and **Hardness**.
 
-**Object** is for a whole thing. Click it, or use **Box** to draw around it. ⌥-click takes a part away; ⇧-click starts a separate removal.
+**Click object** is for a whole thing. Click it in the photo, or use **Box** to draw around it. ⌥-click takes a part away; ⇧-click starts a separate removal.
 
 Esc switches the tool off. Click a tool to use it again.
 
@@ -26,6 +26,8 @@ Esc switches the tool off. Click a tool to use it again.
 
 Each removal is a row in **Removals**. You can switch it off with the eye, or delete it. A photo can have up to 200.
 
+![Object Removal: a post in the sea and a small rock have been removed; the panel lists the two removals](../images/guide/object-removal.png)
+
 Each removal has its own **Method** under **Selected removal**:
 
 - **Auto** chooses for you. A line below says whether it is healing, filling, or both.
@@ -40,7 +42,7 @@ On faces, Yellowmoon copies from skin only, so it does not paste lips or hair on
 
 ## Grow and Edge
 
-**Grow** makes the fix reach further past what you marked, or less far. Use it to catch a soft edge or a halo. Removals made with the Object tool start a little grown.
+**Grow** makes the fix reach further past what you marked, or less far. Use it to catch a soft edge or a halo. Removals made with **Click object** start a little grown.
 
 **Edge** sets how softly the fix blends in at its border.
 

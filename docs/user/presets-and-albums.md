@@ -14,6 +14,8 @@ A **preset** is a set of settings to use again on other photos.
 2. On the Look tab, under **Presets**, press **Save…** (or **Looks › Save Preset…**, ⌥⌘S).
 3. Tick the parts to keep: **Look**, **Lens**, **Light**, **Colour**, **Detail**, **Curve**, **RAW**, **Nodes**. The parts you changed are ticked already.
 
+   ![The Save preset dialog with Look, Light, Colour and Detail ticked](../images/guide/save-preset.png)
+
 Click a preset to apply it, or choose **Apply to** first for picked or all photos. Right-click a preset for **Apply to Picked Photos**, **Update from This Photo**, **Rename…**, **Export…**, **Show in Finder** and **Delete**. Deleting moves it to the Trash.
 
 Values on Auto stay Auto, so each photo keeps its own exposure and white balance unless you set them by hand. A preset never holds crop, rotation, the picked white, brush strokes, Object clicks or Object Removal spots and strokes.

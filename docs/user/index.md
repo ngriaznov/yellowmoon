@@ -39,4 +39,4 @@ If you want to come back to your work later, choose **File › Save** before you
 
 ![The window with a photo and the Look tab](../images/readme/photo-look.png)
 
-The pictures in this guide were made with a development build, so your window may differ a little.
+The pictures in this guide were made with a development build, so your window may differ a little. The photos of the poppies, the sea and the bay are from [raw.pixls.us](https://raw.pixls.us), CC0.

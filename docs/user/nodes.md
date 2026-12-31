@@ -45,6 +45,8 @@ A **mask** says where a node acts. White parts are changed, black parts are not.
 
 Several masks can be combined. **Add** joins them; **Intersect** keeps only where they overlap. Each can also **Subtract**, be inverted or be switched off. Sliders such as **Feather** (soft edge) and **Grow** shape them. **Show mask** (M) draws the mask over the photo (**Overlay**) or on its own (**Mask only**). A **linked key** lets one node use another node's mask.
 
+![The node view: a Corrector with an Object mask on a yellow poppy, shown as an overlay](../images/guide/nodes.png)
+
 Masks are worked out from each photo. When you paste settings, Subject, People, Background and Depth are found again; Object masks arrive empty, to be clicked again.
 
 ## Corrector
