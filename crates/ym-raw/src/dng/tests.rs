@@ -1476,6 +1476,48 @@ fn g7_an_image_over_the_sample_ceiling_is_too_large() {
     assert_eq!(r.sentence(), "This DNG is too large for Yellowmoon.");
 }
 
+/// A four-plane image that states a huge size over a 16-byte strip. Only the tags matter.
+fn forged_size(fmt: Fmt, width: u32, height: u32) -> Vec<u8> {
+    let mut file = File::new(fmt);
+    let at = file.blob(&[0u8; 16]);
+    let raw = vec![
+        fmt.bytes(tags::DNG_VERSION, &[1, 4, 0, 0]),
+        fmt.srational(tags::COLOR_MATRIX_1, &[1.0; 12]),
+        fmt.long(tags::NEW_SUBFILE_TYPE, &[0]),
+        fmt.long(tags::IMAGE_WIDTH, &[width]),
+        fmt.long(tags::IMAGE_LENGTH, &[height]),
+        fmt.short(tags::BITS_PER_SAMPLE, &[16]),
+        fmt.short(tags::COMPRESSION, &[1]),
+        fmt.short(tags::PHOTOMETRIC, &[34892]),
+        fmt.short(tags::SAMPLES_PER_PIXEL, &[4]),
+        fmt.long(tags::ROWS_PER_STRIP, &[height]),
+        fmt.wide(tags::STRIP_OFFSETS, &[at]),
+        fmt.wide(tags::STRIP_BYTE_COUNTS, &[16]),
+    ];
+    let first = file.ifd(raw);
+    file.finish(first)
+}
+
+#[test]
+fn g7_a_size_whose_sample_count_overflows_is_too_large() {
+    // 2^31 by 2^31 by 4 is 2^64, which is 0 in a `u64` that wraps; the other size overflows to a
+    // large number (fuzz finding).
+    for fmt in FORMATS {
+        for (width, height) in [(1 << 31, 1 << 31), (u32::MAX, u32::MAX)] {
+            let bytes = forged_size(fmt, width, height);
+            for r in [
+                refusal_of(probe_bytes(&bytes)),
+                refusal_of(decode_bytes(&bytes)),
+            ] {
+                assert!(
+                    matches!(r, DngRefusal::TooLarge),
+                    "{width} x {height}: {r:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_sub_tile_block_size_is_still_not_yet() {
     let fmt = FORMATS[0];
