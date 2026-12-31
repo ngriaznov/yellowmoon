@@ -1169,7 +1169,8 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
     if photometric == PHOTOMETRIC_BLACK_IS_ZERO && samples != 1 {
         return Err(damaged("a grey image has more than one sample per pixel"));
     }
-    if u64::from(width) * u64::from(height) * u64::from(samples) > SAMPLE_CEILING {
+    // Two `u32` sides fit in a `u64`; the samples of a pixel can take the product past it.
+    if (u64::from(width) * u64::from(height)).saturating_mul(u64::from(samples)) > SAMPLE_CEILING {
         return Err(refuse(DngRefusal::TooLarge));
     }
 

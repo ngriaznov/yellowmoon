@@ -109,6 +109,12 @@ html.dark {
   content: none;
 }
 
+/* A thin line above a dialog's buttons while its body has more below (`components/glass/more-below.ts`). A shadow, so it takes no room
+   and nothing moves; it is the colour of the other rules between cells. */
+[data-slot="dialog-body"][data-more-below]:has(+ [data-slot="dialog-footer"]) {
+  box-shadow: 0 1px 0 var(--rim);
+}
+
 /* ---- 2. Layout --------------------------------------------------------------------------------------------------------------------- */
 /* Glass needs something to frost: the aurora is behind the page, so the page paints nothing on the Photos screen. The aurora is page
    content, and with the native viewport the photo is a layer BEHIND the page: it is masked out of the photo cell's rectangle
