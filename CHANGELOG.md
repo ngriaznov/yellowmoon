@@ -9,16 +9,26 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-The pipeline version is 0.23.0 (0.4.2 had 0.22.2). **Fujifilm photos from X and GFX cameras can look different.** Every other photo comes out with the same pixels as in 0.4.2. An album with Fujifilm photos whose white balance is on Auto will look different when you open it.
+## [0.4.3] - 2026-12-31
+
+This release gives Fujifilm photos their own **Auto white balance**, as Sony photos have had, and fixes two smaller things. The pipeline version is 0.23.0 (0.4.2 had 0.22.2). **Fujifilm photos from X and GFX cameras can look different.** Every other photo comes out with the same pixels as in 0.4.2. An album with Fujifilm photos whose white balance is on Auto will look different when you open it. Settings files, presets and albums have the same format as before.
 
 ### Changed
 
 - **Fujifilm: Auto white balance now reads the light in the photo.** Until now it took the camera's own white balance. It keeps close to the camera's tint and corrects the colour temperature where the picture says otherwise, but not all the way, so a sunset stays warm. **Most daylight photos come out a little warmer**, and photos in lamp light are often less orange. This covers RAF files and DNG files made from them.
+- **Fujifilm: a RAF and a DNG made from it now show the same temperature.** They could differ by up to about 250 K before.
 - **A thin line above a dialog's buttons shows that there is more below.**
 
 ### Fixed
 
 - **A damaged DNG that states an impossibly large image is now refused as too large.**
+
+### Known limits
+
+- Auto white balance for Fujifilm can still be wrong in a scene filled by one colour and on a warm evening. If a photo looks off, use **Pick white** (W) or set Kelvin and Tint yourself.
+- It was measured on public photos from other cameras and compared by eye on 27 public Fujifilm photos. On about 6 in 100 of the measured photos it was clearly further from the right white than the camera's own setting.
+- For a Fujifilm model that is not among the 58 this version knows, a RAF and its DNG can still show a different temperature for the same light.
+- The changes were checked on a Mac by the automated tests only, not by hand.
 
 ## [0.4.2] - 2026-12-31
 
