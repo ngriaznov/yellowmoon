@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Changed
+
+- **A thin line above a dialog's buttons shows that there is more below.**
+
 ## [0.4.2] - 2026-12-31
 
 This release makes a filled area in **Object Removal** keep the right colour when you adjust the photo, and fixes long dialogs and a few smaller things. The pipeline version is 0.22.2 (0.4.1 had 0.22.1). **Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different; every other photo comes out with the same pixels as in 0.4.1.** Settings files, presets and albums have the same format as before.
