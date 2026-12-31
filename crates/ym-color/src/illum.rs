@@ -14,8 +14,10 @@
 //! 2. Filter: `Z = sum_c X_c (*) F_c + B`, a circular convolution done with FFTs. `Z[i, j]` scores the light at
 //!    log-chroma `(lo_u + i * bin_size, lo_v + j * bin_size)`.
 //! 3. `P = softmax(Z)`; the histogram estimate is the mean of `P` with covariance `Cov(P) + pad * I`.
-//! 4. The as-shot white balance, as a Gaussian `N(a, 0.05^2 I)` on `(u, v)`, multiplies the estimate (a precision-weighted
-//!    mean). Without an as-shot value the estimate is the histogram's alone.
+//! 4. The as-shot white balance, as a Gaussian on `(u, v)` around it, multiplies the estimate (a precision-weighted
+//!    mean). The Gaussian is round, `0.05^2 I`, unless the model states one that is wide along the camera's light locus
+//!    and narrow across it (the Fujifilm models: 0.20 and 0.03), for a camera whose automatic white balance misses in
+//!    colour temperature much more than in tint. Without an as-shot value the estimate is the histogram's alone.
 //! 5. `w_scene = [exp(-u), 1, exp(-v)]`: the camera RGB of the light, green = 1, in the camera's raw scale (the scale of
 //!    the profile `locus`). The confidence is the probability that the angular error is below 2 degrees: a logistic
 //!    regression on the class features, the Mahalanobis distance between the histogram estimate and the as-shot value and
@@ -52,7 +54,7 @@ use format::{CLASS_NAMES as CLASS_NAMES_INNER, N_CLASSES, Parsed};
 pub const CLASS_NAMES: [&str; 6] = CLASS_NAMES_INNER;
 pub use histogram::{HistogramChannel, HistogramSpec, Histograms};
 
-/// The camera's as-shot prior on `(u, v)`: standard deviation in log-chroma units (`docs/02`).
+/// The round as-shot prior on `(u, v)`: standard deviation in log-chroma units (`docs/02`).
 pub const PRIOR_SIGMA: f64 = 0.05;
 
 /// Errors from loading a model or running the estimator.
@@ -476,15 +478,46 @@ impl IlluminantModel {
         })
     }
 
+    /// `(w_uu, w_vv, w_uv)`: the inverse covariance of the as-shot Gaussian around `a`.
+    fn prior_precision(&self, a: [f64; 2]) -> (f64, f64, f64) {
+        let round = 1.0 / (self.parsed.prior_sigma * self.parsed.prior_sigma);
+        let Some(e) = &self.parsed.elongated else {
+            return (round, round, 0.0);
+        };
+        // The tangent at the locus point nearest to `a`; the first point wins a tie.
+        let distance = |p: &[f64; 4]| (a[0] - p[0]).powi(2) + (a[1] - p[1]).powi(2);
+        let nearest = e
+            .locus
+            .iter()
+            .min_by(|x, y| distance(x).total_cmp(&distance(y)));
+        let Some(&[_, _, tu, tv]) = nearest else {
+            return (round, round, 0.0); // unreachable: a loaded locus has at least two points
+        };
+        (
+            e.along * tu * tu + e.across * (1.0 - tu * tu),
+            e.along * tv * tv + e.across * (1.0 - tv * tv),
+            (e.along - e.across) * tu * tv,
+        )
+    }
+
     fn fallback(&self, as_shot_uv: Option<[f64; 2]>) -> DetailedEstimate {
         let uv = as_shot_uv.unwrap_or(self.parsed.default_uv);
         let var = self.parsed.prior_sigma * self.parsed.prior_sigma;
+        // The covariance is the prior's own.
+        let cov = match as_shot_uv {
+            Some(a) if self.parsed.elongated.is_some() => {
+                let (w00, w11, w01) = self.prior_precision(a);
+                let det = w00 * w11 - w01 * w01;
+                [[w11 / det, -w01 / det], [-w01 / det, w00 / det]]
+            }
+            _ => [[var, 0.0], [0.0, var]],
+        };
         let p = self.parsed.class_prior;
         DetailedEstimate {
             estimate: IlluminantEstimate {
                 w_scene: Self::white_of_uv(uv),
                 chroma_uv: uv,
-                covariance_uv: [[var, 0.0], [0.0, var]],
+                covariance_uv: cov,
                 histogram_chroma_uv: uv,
                 classes: EstimatorClasses {
                     daylight: p[0],
@@ -501,7 +534,7 @@ impl IlluminantModel {
             histograms: None,
             scores: Vec::new(),
             features: Vec::new(),
-            covariance_obs: [[var, 0.0], [0.0, var]],
+            covariance_obs: cov,
         }
     }
 
@@ -578,12 +611,12 @@ impl IlluminantModel {
     fn fuse(&self, mu: [f64; 2], cov: [[f64; 2]; 2], a: [f64; 2]) -> ([f64; 2], [[f64; 2]; 2]) {
         let det = cov[0][0] * cov[1][1] - cov[0][1] * cov[0][1];
         let (l00, l11, l01) = (cov[1][1] / det, cov[0][0] / det, -cov[0][1] / det);
-        let wp = 1.0 / (self.parsed.prior_sigma * self.parsed.prior_sigma);
-        let (t00, t11, t01) = (l00 + wp, l11 + wp, l01);
+        let (w00, w11, w01) = self.prior_precision(a);
+        let (t00, t11, t01) = (l00 + w00, l11 + w11, l01 + w01);
         let dt = t00 * t11 - t01 * t01;
         let (p00, p11, p01) = (t11 / dt, t00 / dt, -t01 / dt);
-        let r0 = l00 * mu[0] + l01 * mu[1] + wp * a[0];
-        let r1 = l01 * mu[0] + l11 * mu[1] + wp * a[1];
+        let r0 = l00 * mu[0] + l01 * mu[1] + (w00 * a[0] + w01 * a[1]);
+        let r1 = l01 * mu[0] + l11 * mu[1] + (w01 * a[0] + w11 * a[1]);
         (
             [p00 * r0 + p01 * r1, p01 * r0 + p11 * r1],
             [[p00, p01], [p01, p11]],
@@ -751,5 +784,70 @@ impl IlluminantModel {
         }
         softmax_in_place(&mut logits);
         logits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ELONGATED: &str = include_str!("../tests/data/illum/test_model_elongated.json");
+    const ROUND: &str = include_str!("../tests/data/illum/test_model.json");
+
+    /// The fusion as it was before the elongated prior: a file without the two sigmas gives these bits.
+    fn round_fusion(sigma: f64, mu: [f64; 2], cov: [[f64; 2]; 2], a: [f64; 2]) -> [f64; 5] {
+        let det = cov[0][0] * cov[1][1] - cov[0][1] * cov[0][1];
+        let (l00, l11, l01) = (cov[1][1] / det, cov[0][0] / det, -cov[0][1] / det);
+        let wp = 1.0 / (sigma * sigma);
+        let (t00, t11, t01) = (l00 + wp, l11 + wp, l01);
+        let dt = t00 * t11 - t01 * t01;
+        let (p00, p11, p01) = (t11 / dt, t00 / dt, -t01 / dt);
+        let r0 = l00 * mu[0] + l01 * mu[1] + wp * a[0];
+        let r1 = l01 * mu[0] + l11 * mu[1] + wp * a[1];
+        [p00 * r0 + p01 * r1, p01 * r0 + p11 * r1, p00, p11, p01]
+    }
+
+    #[test]
+    fn a_model_without_the_two_sigmas_fuses_to_the_same_bits_as_before() {
+        let model = IlluminantModel::from_json_str(ROUND).expect("the test model");
+        for i in 0..200 {
+            let x = f64::from(i) * 0.037 - 3.0;
+            let mu = [x, 0.4 - x * 0.31];
+            let cov = [
+                [0.01 + x.abs() * 0.003, x.sin() * 0.002],
+                [x.sin() * 0.002, 0.02],
+            ];
+            let a = [x * x * 0.11, -x];
+            let (uv, c) = model.fuse(mu, cov, a);
+            let got = [uv[0], uv[1], c[0][0], c[1][1], c[0][1]];
+            let want = round_fusion(0.05, mu, cov, a);
+            assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits), "case {i}");
+        }
+    }
+
+    #[test]
+    fn beyond_an_end_of_the_locus_the_prior_takes_the_ends_tangent() {
+        let model = IlluminantModel::from_json_str(ELONGATED).expect("the elongated test model");
+        let e = model.parsed.elongated.as_ref().expect("an elongated prior");
+        for p in [e.locus[0], e.locus[e.locus.len() - 1]] {
+            let here = model.prior_precision([p[0], p[1]]);
+            // Straight on past the end, and far to the side of it.
+            let inward = if p == e.locus[0] { 1.0 } else { -1.0 };
+            for far in [
+                [p[0] + inward * 50.0 * p[2], p[1] + inward * 50.0 * p[3]],
+                [
+                    p[0] + inward * 50.0 * p[2] - p[3],
+                    p[1] + inward * 50.0 * p[3] + p[2],
+                ],
+            ] {
+                assert_eq!(model.prior_precision(far), here, "{far:?}");
+            }
+        }
+        // The long axis is the tangent: the precision along it is 1 / 0.2^2, across it 1 / 0.03^2.
+        let [u, v, tu, tv] = e.locus[5];
+        let (w00, w11, w01) = model.prior_precision([u, v]);
+        let along = |x: f64, y: f64| w00 * x * x + 2.0 * w01 * x * y + w11 * y * y;
+        assert!((along(tu, tv) - 25.0).abs() < 1e-3);
+        assert!((along(-tv, tu) - 1.0 / 0.0009).abs() < 1e-2);
     }
 }

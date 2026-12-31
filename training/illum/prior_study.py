@@ -9,7 +9,7 @@ the camera's white, which is all the app knows.
     python3 -m training.illum.prior_study --dump fusion.npz --choose
     python3 -m training.illum.prior_study --dump fusion.npz --sigma 0.1,0.02
     python3 -m training.illum.prior_study --synthetic 3000 --sigma 0.1,0.02 \\
-        --models training/illum/candidates/fujifilm-x-t3.json
+        --models data/models/illum/fujifilm-x-t3.json
 """
 
 from __future__ import annotations

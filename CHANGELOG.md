@@ -9,7 +9,11 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different.
+The pipeline version is 0.23.0 (0.4.1 had 0.22.1). **Fujifilm photos from X and GFX cameras can look different**, as can photos with an Object Removal node and DNG files made from Fujifilm S3 Pro and S5 Pro raws. Every other photo comes out with the same pixels as in 0.4.1. An album with Fujifilm photos whose white balance is on Auto will look different when you open it.
+
+### Changed
+
+- **Fujifilm: Auto white balance now reads the light in the photo.** Until now it took the camera's own white balance. It keeps the camera's tint and corrects its colour temperature where the picture says otherwise, which helps most indoors. **Most daylight photos come out a little warmer.** This covers RAF files and DNG files made from them.
 
 ### Added
 

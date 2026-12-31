@@ -1,6 +1,10 @@
 # Model card: `illum`, the illuminant estimator
 
-Version 1.0.0, 2026-10-12. Trained with `training/illum/` at git base `55bc009af21e` (working tree; training sources SHA-256 `204df1367341aabd`). Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.
+Version 1.0.0, 2026-12-31. Trained with `training/illum/` at git base `55bc009af21e` (working tree; training sources SHA-256 `204df1367341aabd`). Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.
+
+`fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100`: trained later with the same recipe, at git base `96a8844fedae` (training sources SHA-256 `42f57f13b9fd03f2`; the sources differ in the list of profiles, in the nominal noise values of the new ones and in the Fujifilm prior).
+
+The filters of `fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100` were trained with the round as-shot prior (git base `db5d929a0af6`, training sources SHA-256 `a97a0e0b97dd8c91`) and kept; their class head, confidence and calibration were fitted afterwards with the elongated prior (`run_all --filters-from`).
 
 ## Purpose
 
@@ -21,6 +25,9 @@ Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_
 | `sony-ilce-9` | `sony-ilce-9.json` | 13199 | `de2ecf8dbd2ee36b31cda805f4beb78bdd5037a02ca89c0b59dc2b1339ad2aae` |
 | `sony-ilce-6400` | `sony-ilce-6400.json` | 13199 | `e2cf279e21f4cee5fda79db3f4e3968e84fa64103a3901e7d95a29efe2a6fc5a` |
 | `sony-dsc-rx100m4` | `sony-dsc-rx100m4.json` | 13199 | `041eb0e68a6534aaefe3b58e0bd7d492e3bffbda8cc04d8f6ef75c0cb1a3f5a9` |
+| `fujifilm-x-t3` | `fujifilm-x-t3.json` | 13199 | `c0ebfe323f4e398e3402ab22b668fa018b5f11997619ce46025587316cdd2aed` |
+| `fujifilm-x-t4` | `fujifilm-x-t4.json` | 13199 | `9914d9fa547bace695f362dfbaf7a927d2e9874ae3be5329f5dc57560104635b` |
+| `fujifilm-gfx-100` | `fujifilm-gfx-100.json` | 13199 | `2a9d40a5d2dadb79e6eaac58f76fd78b367252dd46886de993d1187475c75442` |
 
 Format: JSON with the tensors as base64 of little-endian `f32`; `sha256` covers the tensors in `tensor_order`; the Rust loader checks it. Total under 50 k parameters per model (`docs/07`).
 
@@ -28,7 +35,7 @@ Format: JSON with the tensors as base64 of little-endian `f32`; `sha256` covers 
 
 1. **Histograms.** Log-chroma `u = ln(G/R)`, `v = ln(G/B)` of every unmasked pixel (clipped pixels masked), 64 x 64 bins of 0.0625 log-chroma units (the window is centred on the camera's light locus, 1500 to 25000 K), bilinear splatting, weight sqrt(Y) with Y = 0.25 R + 0.5 G + 0.25 B. Two channels: the pixels, and the local absolute deviation (the edges, as in FFCC). Previews are subsampled with the stride isqrt(pixels / 16384): one under 65 536 pixels is histogrammed whole, the 1080 x 720 preview of a 50 MP frame uses every 6th pixel in both directions (21 600 pixels); the 96 x 64 training scenes use all of theirs).
 2. **Filter** (Barron and Tsai, FFCC, CVPR 2017; own implementation): `Z = sum_c X_c (*) F_c + B`, a circular convolution evaluated with FFTs, 2 x 64 x 64 filter weights and a 64 x 64 bias. Softmax over the bins, then the mean and covariance of the softmax map (plus a learned variance floor) are the histogram-only estimate.
-3. **As-shot prior.** The camera's own white balance (tag 0x7313) as a Gaussian `N(a, 0.05^2 I)` on `(u, v)`, multiplied into the estimate (precision-weighted mean). Without the tag the estimate is the histogram's alone.
+3. **As-shot prior.** The camera's own white balance (tag 0x7313) as a Gaussian `N(a, 0.05^2 I)` on `(u, v)`, multiplied into the estimate (precision-weighted mean). Without the tag the estimate is the histogram's alone. **The Fujifilm models** use an elongated Gaussian instead: sigma 0.20 along the profile's light locus and 0.03 across it, at the point of the locus nearest to the camera's white (the tensor `prior_locus`, rows `u, v, tangent u, tangent v`; `fit.prior_sigma_along` and `fit.prior_sigma_across`).
 4. **Class head.** 25 features (histogram moments of both channels relative to the estimate, the estimate, the as-shot value, `Bv = log2(N^2/t) - log2(ISO/100)`, the fit's log-determinant and peak) go through standardisation, one `tanh` layer of 24 units and a softmax (temperature calibrated on validation scenes). Trained also on copies without the as-shot value and without `Bv`.
 5. **Confidence.** A logistic regression (28 weights and a bias) on the class-head features and three more (the Mahalanobis distance between the histogram estimate and the as-shot value, the log variances of the fused and of the histogram-only Gaussian), fitted on the validation scenes, which have held-out lights and patches, with and without the as-shot value: the probability that the angular error of `w_scene` is under 2 degrees. (A confidence read from the Gaussian alone was tried first: the as-shot prior caps the variance, so it carried almost no information, AUC 0.57.)
 
@@ -42,7 +49,7 @@ Synthetic only (no photographs, no measurements of our own; `AGENTS.md` V1 data 
 | CIE illuminants (D series, FL1-FL12, FL3.1-FL3.15, LED-B1..V2) via colour-science 0.4.7 | CC BY-SA 4.0 (CIE) | training, validation and test lights, split by light; used at training time only, only fitted weights ship. **HUMAN M1-H4 (CIE-derived data) is still open.** |
 | Generated near-white LED and fluorescent spectra, blackbody and D-series formulas | ours | training, validation and test (disjoint seed streams) |
 | CIE 2017 CES 99, ColorChecker (Ohta), NIST CQS VS | CC BY-SA 4.0 / public data | **evaluation only**, never trained on |
-| Cube++ (CC BY 4.0) | CC BY 4.0 | allowed for this model but **not used**: zenodo.org is unreachable from the build environment (`tools/fetch/cubepp.sh`, `training/illum/eval_cubepp.py` are ready) |
+| Cube++ (Ershov et al., https://zenodo.org/records/4153431) | CC BY 4.0 | no image or value of it is in any model and nothing is trained on it. **Its train split chose the two sigmas of the Fujifilm models' as-shot prior** (`training/illum/prior_study.py`); it is also the real-photo evaluation (`.github/workflows/cubepp.yml`) |
 
 Splits are by light **and** by reflectance: `train`, `val` and `test` never share a light (held-out blackbody and D-series temperature bands, CIE fluorescent and LED spectra, generated spectra from disjoint seed streams; the nine sensor-map gate lights are all in `test`) or a reflectance patch (`training/illum/test_illum.py` checks both).
 
@@ -67,6 +74,9 @@ Angular error in degrees between `w_scene` and the true camera white of the ligh
 | `sony-ilce-9` | 1.30 / 5.20 / 22.2 | 1.96 / 6.57 / 41.7 | 1.33 / 5.72 / 26.4 | pass (hist. only: pass) |
 | `sony-ilce-6400` | 1.22 / 4.95 / 20.2 | 1.87 / 6.20 / 42.0 | 1.24 / 5.38 / 24.4 | pass (hist. only: pass) |
 | `sony-dsc-rx100m4` | 1.23 / 4.71 / 19.6 | 1.82 / 5.91 / 43.5 | 1.23 / 5.24 / 21.5 | pass (hist. only: pass) |
+| `fujifilm-x-t3` | 1.81 / 5.73 / 27.0 | 2.22 / 7.49 / 45.8 | 1.78 / 5.51 / 17.3 | pass (hist. only: **FAIL**) |
+| `fujifilm-x-t4` | 1.79 / 5.53 / 24.1 | 2.19 / 7.40 / 45.5 | 1.80 / 5.39 / 17.1 | pass (hist. only: **FAIL**) |
+| `fujifilm-gfx-100` | 1.85 / 5.72 / 24.9 | 2.25 / 7.56 / 45.3 | 1.79 / 5.36 / 18.3 | pass (hist. only: **FAIL**) |
 
 ### A7R IV in detail
 
@@ -154,6 +164,38 @@ Angular error in degrees between `w_scene` and the true camera white of the ligh
 | `sony-ilce-9` | 1.60 / 5.86 / 18.7 | 2.89 / 6.86 / 27.3 |
 | `sony-ilce-6400` | 1.64 / 4.81 / 18.0 | 2.83 / 6.69 / 27.2 |
 | `sony-dsc-rx100m4` | 1.35 / 5.06 / 17.5 | 2.34 / 6.00 / 25.7 |
+
+### Fujifilm
+
+Three profiles with published curves (X-T3, X-T4, GFX 100); the recipe, the scenes and the split are those of the Sony models. Nominal noise values by sensor class, not measurements: full well 40 000 electrons for the X-T3 and X-T4 (the 26 MP APS-C sensor, as the ILCE-6400 entry), 52 000 for the GFX 100 (3.76 um pixels, the pitch of the A7R IV entry), read noise 3 electrons. The simulated as-shot error is the Sony one; nothing was measured on Fujifilm cameras. The columns `grey world + as-shot prior` use the round prior.
+
+**The elongated prior on real photos** (Cube++, Canon EOS 550D and 600D, their own automatic white balance as the as-shot value; median / p90 degrees, mean of the three Fujifilm models, no brightness value):
+
+| Cube++ split | camera alone | round prior (0.05) | elongated (0.20 / 0.03) | histogram alone |
+|---|---|---|---|---|
+| train, 1772 (the sigmas were chosen here) | 2.81 / 10.12 | 2.29 / 7.88 | 1.87 / 5.80 | 1.75 / 6.21 |
+| test, 462 | 2.75 / 7.90 | 2.35 / 7.21 | 1.89 / 6.02 | 1.81 / 6.84 |
+
+On test, 42 of 462 photos are more than 1 degree worse than with the round prior (on two of the three models). On the synthetic scenes the elongated prior is worse than the round one (median about 1.8 against 1.4), most where the simulated as-shot value is good: those scenes' as-shot errors are round by assumption. On the synthetic validation split its median is 2.06 to 2.11, over the 2 degrees of the gate, which is defined on the test split.
+
+**Against the as-shot white and grey world** (test set, median / p90 / worst):
+
+| Profile | as-shot alone | grey world + as-shot prior | FFCC + as-shot prior (shipped) |
+|---|---|---|---|
+| `fujifilm-x-t3` | 1.63 / 6.84 / 29.5 | 1.67 / 7.06 / 28.6 | 1.81 / 5.73 / 27.0 |
+| `fujifilm-x-t4` | 1.62 / 6.77 / 29.0 | 1.63 / 6.72 / 27.0 | 1.79 / 5.53 / 24.1 |
+| `fujifilm-gfx-100` | 1.64 / 6.90 / 29.2 | 1.66 / 6.85 / 27.2 | 1.85 / 5.72 / 24.9 |
+
+**Stand-in sensitivity between the three** (model on scenes rendered through another body's curves; median / p90 / worst). The X-T3 and the GFX 100 are the stand-ins of the X and GFX bodies without curves.
+
+| Model | Body | with prior | histogram only |
+|---|---|---|---|
+| `fujifilm-x-t3` | `fujifilm-x-t4` | 1.74 / 5.24 / 20.7 | 2.36 / 6.94 / 32.6 |
+| `fujifilm-x-t3` | `fujifilm-gfx-100` | 1.86 / 5.55 / 20.8 | 2.25 / 7.18 / 33.3 |
+| `fujifilm-x-t4` | `fujifilm-x-t3` | 1.84 / 5.69 / 20.1 | 2.45 / 6.60 / 32.9 |
+| `fujifilm-x-t4` | `fujifilm-gfx-100` | 1.84 / 5.61 / 19.9 | 2.50 / 7.10 / 33.0 |
+| `fujifilm-gfx-100` | `fujifilm-x-t3` | 1.94 / 5.38 / 20.7 | 2.64 / 7.02 / 33.7 |
+| `fujifilm-gfx-100` | `fujifilm-x-t4` | 1.88 / 5.49 / 20.7 | 2.79 / 7.25 / 32.7 |
 
 ## The sensor-map gate with estimated lights
 
@@ -245,6 +287,9 @@ All profiles (with the as-shot prior), worst median / worst p95 over the nine li
 | `sony-ilce-9` | 2.753 / 19.901 (9 over) | 1.094 / 2.467 (8 lights over) | 1.159 / 2.208 |
 | `sony-ilce-6400` | 3.267 / 19.693 (9 over) | 0.755 / 2.108 (9 lights over) | 0.677 / 1.685 |
 | `sony-dsc-rx100m4` | 3.669 / 18.751 (9 over) | 0.726 / 1.817 (9 lights over) | 1.012 / 2.526 |
+| `fujifilm-x-t3` | 3.410 / 14.354 (9 over) | 1.546 / 4.012 (9 lights over) | 1.662 / 4.361 |
+| `fujifilm-x-t4` | 3.467 / 14.440 (9 over) | 1.656 / 4.157 (9 lights over) | 1.796 / 4.468 |
+| `fujifilm-gfx-100` | 3.563 / 14.357 (9 over) | 1.843 / 4.600 (9 lights over) | 1.920 / 4.930 |
 
 **Reading (A7R IV).** Estimated end to end, the gate fails for every light: the white-balance error of the estimate (a median of about 1 to 1.5 degrees per light, 4 to 8 degrees at p90) shows as a colour cast and costs 1.18 to 1.87 dE00 in the median per degree of median angular error, an order of magnitude more than the sensor map's own error; a median of 0.5 dE00 would need the white to be right to about 0.3 degrees, far below what illuminant estimators reach on photographs (typically 1.5 to 3 degrees). The estimator's classes and mired alone (map only, white known) cost -0.02 to 0.15 dE00 in the median and 0.19 to 0.69 in the p95: the median stays under 0.5 for every light that passed with the light known except LED-V2, and the p95 limit of 1.2, which the known-light fit meets with margins of 0.03 to 0.61, is exceeded on 9 of the nine (LED-V2 is the accepted M1-05 failure either way).
 
@@ -253,18 +298,18 @@ All profiles (with the as-shot prior), worst median / worst p95 over the nine li
 
 * **Mixed lighting** has no single illuminant; the truth here is the brightness-weighted mean and the error is the largest of all classes.
 * **Dominant-colour scenes** (a frame filled with one hue) shift the histogram and the estimate; the as-shot prior limits the damage when the camera's own estimate is sane.
-* **A wrong as-shot white balance** (a preset that does not match the light, 11 % of the synthetic scenes) pulls the fused estimate: the prior is a Gaussian with sigma 0.05 as specified, not a robust one (A7R IV, test scenes with such a preset: median 5.92 / p90 15.5 degrees with the prior, 1.85 / 5.9 without it; `training/illum/robust_prior_study.py` shows what a two-component prior would change). Without the tag the histogram alone gives the histogram-only figures.
+* **A wrong as-shot white balance** (a preset that does not match the light, 11 % of the synthetic scenes) pulls the fused estimate: the prior of the Sony models is a round Gaussian with sigma 0.05, not a robust one (A7R IV, test scenes with such a preset: median 5.92 / p90 15.5 degrees with the prior, 1.85 / 5.9 without it; `training/illum/robust_prior_study.py` shows what a two-component prior would change). Without the tag the histogram alone gives the histogram-only figures.
 * **The histogram-only median is close to the 2-degree line** for some bodies (see the table; on freshly drawn test scenes the A7R II gave 1.98 and 2.08, and the validation scenes of the A7R IV 2.18): the figure that passes with margin is the one with the as-shot prior, which is how the estimator ships, and it rests on the assumed as-shot error model.
 * **The brightness prior is five stops low for sunlit scenes.** The synthetic `Bv = log2(N^2/t) - log2(ISO/100)` runs from -2 to 13 (daylight mean 9.3); real sunlit photographs read 14 to 15 (four of the nine real files in `testdata/real/files`). The class head extrapolates in the right direction there (more daylight), but it never saw such values.
 * **Daylight and shade/overcast** overlap in temperature and in brightness; the class head separates them only statistically. Both fold into the daylight class of the sensor map, so a confusion between them costs no colour accuracy.
 * **Fluorescent versus LED** is the weakest class pair (see the confusion matrix); spiky spectra are separated mostly by their distance from the locus.
-* **Real photographs were never seen.** The scenes are synthetic, the class and brightness priors are assumptions, and the as-shot error model is assumed. The Cube++ gate (<= 3 degrees) and the NUS-8 Sony report are blocked here (no access to zenodo.org or the NUS-8 host) and have not been run.
+* **Real photographs were never seen.** The scenes are synthetic, the class and brightness priors are assumptions, and the as-shot error model is assumed. No model is trained on a photograph. The Cube++ gate (<= 3 degrees, histogram only) runs on GitHub (`docs/STATUS.md`); the NUS-8 Sony report has not been run.
 * **Stand-in profiles.** A body that shares a stand-in profile with a different sensor sees raw colours the model was not trained on; the cross-camera table above bounds the cost.
 * **Off-locus lights** (coloured stage lighting, sodium or mercury lamps) are outside the training distribution (generated lights are within 0.012 of the locus).
 * **The 4000 K junction** of the profile locus makes CCT and Duv unreliable between about 3800 and 4300 K (`docs/03`); the estimator's `w_scene` does not depend on it, but the CCT that is read from it does.
 
 ## Provenance
 
-* Date 2026-10-12; model version 1.0.0; training code at git base `55bc009af21ebd001bc3c5c358e62997a80e46b0` plus the working tree (`training_code_sha256` 204df1367341aabdabc14e213ac2d6d3cb07b0068dd01d3e59947d765e985166).
+* Date 2026-12-31; model version 1.0.0; training code at git base `55bc009af21ebd001bc3c5c358e62997a80e46b0` plus the working tree (`training_code_sha256` 204df1367341aabdabc14e213ac2d6d3cb07b0068dd01d3e59947d765e985166).
 * Reproduce: `pip install -r training/requirements.txt`, `tools/fetch/spectral.sh`, `python3 -m training.illum.run_all`, `python3 -m training.illum.model_card`, `python3 -m training.illum.export_vectors`.
 * Rust parity: `crates/ym-color/tests/illum.rs` against `tests/data/illum/` (1e-9).

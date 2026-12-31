@@ -98,7 +98,7 @@ jobs:
           mkdir -p "$OUT"
           props=(); [ -f "$D/auxiliary/test_properties.csv" ] && props=(--properties "$D/auxiliary/test_properties.csv")
           status=0
-          for m in data/models/illum/*.json training/illum/candidates/*.json; do
+          for m in data/models/illum/*.json; do
             id="$(basename "$m" .json)"
             rc=0
             python3 -m training.illum.eval_cubepp --model "$m" --root "$D/test" $ARGS "${props[@]}" \
@@ -113,7 +113,6 @@ jobs:
           props=(); [ -f "$D/auxiliary/train_properties.csv" ] && props=(--properties "$D/auxiliary/train_properties.csv")
           for id in sony-ilce-7rm4 fujifilm-x-t3 fujifilm-gfx-100; do
             m="data/models/illum/$id.json"
-            [ -f "$m" ] || m="training/illum/candidates/$id.json"
             python3 -m training.illum.eval_cubepp --model "$m" --root "$D/train" $ARGS \
               "${props[@]}" --out "$OUT/train-$id.json" || true
           done
@@ -133,7 +132,7 @@ jobs:
           python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \
             --split test="$D/test" --split train="$D/train" \
             --properties test="$D/auxiliary/test_properties.csv" --properties train="$D/auxiliary/train_properties.csv" \
-            --models data/models/illum --models training/illum/candidates \
+            --models data/models/illum \
             --out "$OUT/camera/results.json" --dump "$OUT/fusion.npz" > "$OUT/camera.md"
           cat "$OUT/camera.md" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The fusion inputs alone
@@ -142,7 +141,7 @@ jobs:
           python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --procs 4 \
             --split test="$D/test" --split train="$D/train" \
             --properties test="$D/auxiliary/test_properties.csv" --properties train="$D/auxiliary/train_properties.csv" \
-            --models data/models/illum --models training/illum/candidates --dump "$OUT/fusion.npz"
+            --models data/models/illum --dump "$OUT/fusion.npz"
       - name: Report
         if: ${{ always() && !inputs.fusion_only }}
         run: |

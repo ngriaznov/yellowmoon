@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import shutil
 import sys
 import time
@@ -42,9 +43,15 @@ def code_sha256() -> str:
 
 
 def run_profile(profile_id: str, cfg: tr.Config, n_train: int, n_val: int, keep_cache: bool, log=print,
-                models_dir: Path = MODELS) -> None:
+                models_dir: Path = MODELS, filters_from: Path | None = None) -> None:
     t0 = time.time()
-    model, info = tr.train_profile(profile_id, cfg, n_train, n_val, procs=2, log=log)
+    filters = None
+    if filters_from is not None:
+        filters = md.IllumModel.from_json(json.loads((filters_from / f"{profile_id}.json").read_text()))
+    model, info = tr.train_profile(profile_id, cfg, n_train, n_val, procs=2, log=log, filters=filters)
+    if filters is not None:  # where the kept filter came from (itself recorded when it already came from elsewhere)
+        model.meta["filters"] = filters.meta.get("filters") or {
+            k: filters.meta.get(k) for k in ("git_base", "training_code_sha256")}
     model.meta.update({"training_code_sha256": code_sha256(), "git_base": paths.git_head_sha(),
                        "generator_version": sc.GENERATOR_VERSION, "recipe": cfg.__dict__ | {"n_train": n_train, "n_val": n_val},
                        "history": info["history"][-1:]})
@@ -55,8 +62,6 @@ def run_profile(profile_id: str, cfg: tr.Config, n_train: int, n_val: int, keep_
     rep = rp.build_report(profile_id, model, log=log)
     out = models_dir / "metrics" / f"{profile_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    import json
-
     out.write_text(json.dumps(rep, indent=1) + "\n")
     g = rep["gates"]
     log(f"  {profile_id}: test median {g['test_median_with_prior']:.2f} deg with the as-shot prior, "
@@ -73,15 +78,14 @@ def main(argv=None) -> int:
     ap.add_argument("--n-val", type=int, default=2000)
     ap.add_argument("--keep-cache", action="store_true")
     ap.add_argument("--models-dir", type=Path, default=MODELS, help="where to write the models and reports (default data/models/illum)")
+    ap.add_argument("--filters-from", type=Path, help="keep the filters of <dir>/<profile-id>.json and fit only the heads")
     args = ap.parse_args(argv)
     cfg = replace(tr.Config(), **{**RECIPE, "steps": args.steps})
     pids = args.profiles or sp.shipped_ids()
-    if args.models_dir == MODELS and set(pids) - set(sp.shipped_ids()):
-        ap.error("a model that is not shipped needs --models-dir training/illum/candidates: the app loads data/models/illum")
     for pid in pids:
         print(f"== {pid}", flush=True)
         run_profile(pid, cfg, args.n_train, args.n_val, args.keep_cache, log=lambda *a: print(*a, flush=True),
-                    models_dir=args.models_dir)
+                    models_dir=args.models_dir, filters_from=args.filters_from)
     return 0
 
 

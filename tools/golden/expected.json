@@ -63,10 +63,10 @@
       "pipeline_version": "0.22.2"
     },
     "dng-converted/default-x20": {
-      "pixels_sha256": "b79603d62cdc78fa85afeef91dbde1fb9c5a8b8630c04fed369fbcbd41301bcf",
+      "pixels_sha256": "17c75c93a8425f69a3d8d64113e74222c103e81a4019abca642cecda804df75d",
       "width": 3924,
       "height": 2944,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "dng-converted/default-xpro1": {
       "pixels_sha256": "ef3a5264f8f240867c58d89849ef08ec3b14ca3d02ce200b9f5d80e0f643c19d",
@@ -147,10 +147,10 @@
       "pipeline_version": "0.21.0"
     },
     "dng-open/fuji-xpro2-hdr": {
-      "pixels_sha256": "6d4376884498c4fa1035d4ffbe033d5346627c47bce667ee4545c8ab508a14fd",
+      "pixels_sha256": "b2b1028e5f1b5f69c4097618f4b1b5fed1de40ba65437074781c2e693a1364ff",
       "width": 6032,
       "height": 4032,
-      "pipeline_version": "0.21.0"
+      "pipeline_version": "0.23.0"
     },
     "dng-open/insta360-one-x2": {
       "pixels_sha256": "699c5b01cd9d132716b5c6df9b9dc7e8eb8c454dd0ba27bb7d48f787e2cef659",
@@ -243,46 +243,46 @@
       "pipeline_version": "0.20.0"
     },
     "raf-public/gfx-50s": {
-      "pixels_sha256": "48c4a28a217f1e40448d545296c8ce8eebf0f68fef0af3c2226c4ddc26a0665f",
+      "pixels_sha256": "796135ff748279424bbd91882a6bd41ceca9d8a19a44fb656ca8461852b609da",
       "width": 8256,
       "height": 6192,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/gfx100-ii": {
-      "pixels_sha256": "23e82d9843ac9b0e2fcc31b05f34d7ad286923653ad0bc5447cae8e094d3e98a",
+      "pixels_sha256": "58e13b53ac0e0eaa3b5bffc97f808ae07ff4cb6ed9ef6efeb0c037b3d3d87730",
       "width": 11648,
       "height": 8736,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/x-s10": {
-      "pixels_sha256": "572479e57dd8310820b72d38914ed0ed568bb61c4f3dc37756316d063e3eb1e6",
+      "pixels_sha256": "e40a7218b434f347fa902f83b676fef934524734358a9ad486884b56625afe22",
       "width": 5932,
       "height": 3954,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/x-t10": {
-      "pixels_sha256": "ca37642be24d997aa5adfd954611f6a1c28c7fae9dfac07a589c5239855fa92f",
+      "pixels_sha256": "a7945d3670ab288462df79323d02c9782e6beb82d99ba1ab296cc8f3728a2d8d",
       "width": 4866,
       "height": 3244,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/x-t200": {
-      "pixels_sha256": "2a9309af2b65cdeac6e5e953c30a492de871b408aec1b11504a0a0570743161b",
+      "pixels_sha256": "acc74b45ff8338fd8408852f4c7045018694590bd17fedb680360695b689fb5e",
       "width": 6000,
       "height": 4000,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/x-t3": {
-      "pixels_sha256": "f0b2334e69f4c8f19d2d1f4dd0688dda5167beccac9c3013734694fc8116a4ff",
+      "pixels_sha256": "363ab1b8dea0003fce92064ea7e207dc12de7e8dd4721df9a9338274dd6fdc7e",
       "width": 6240,
       "height": 4160,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "raf-public/x10": {
-      "pixels_sha256": "4cd0b3e1176941dd4bcd7dc9858007fb4d3e0fec4ef580f4c83fd09bfa6e55c5",
+      "pixels_sha256": "8eff9584ef65e788a159fec8175c2a059a1db70dfdb8d933f309000cd7222267",
       "width": 2816,
       "height": 2116,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/chart__D5500__ILCE-7RM4__iso400__rggb__14b__lossless-l": {
       "pixels_sha256": "1208427291e7d8c19bffa3ec88f84642dad7a8d78ad56417e3da55ff1cba5abe",
@@ -885,64 +885,64 @@
       "pipeline_version": "0.13.1"
     },
     "synthetic/raf-layout__bayer-12-bggr": {
-      "pixels_sha256": "f08840e5a976ecacfa02379f0803459e8bf99237c30cedc060688f3a18479d9d",
+      "pixels_sha256": "6d0523385865210fbe1e71422932e1f4873ac67560fb84cb202ea7ce41c37ac9",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__bayer-14": {
-      "pixels_sha256": "e16e64db205f1d443a7f13b0b1ba116c8269950d0a9c111c65d12bb8d746a402",
+      "pixels_sha256": "566b2e20fccb441dc4a4f9b0ccb09af023773f0a64e56f06f7346aa3a5c822aa",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-16": {
-      "pixels_sha256": "741d5e7771e24af78a1300c8559194adcb8a6d1e2452da078a22ed36d9f8b964",
+      "pixels_sha256": "15679b144342ab5770fb3c6329bedda9c030ca7211eeac3b527ec8065dee57cf",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-50s": {
-      "pixels_sha256": "14a00d41cf7e1d30f05cdb6575404ce3e7eb9874572a662c92f6dc9c5b52fead",
+      "pixels_sha256": "8087f082de46dcd593698c16ea5e1ddd0691053da4205a0c5b20015053294765",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__gfx-lossy-16": {
-      "pixels_sha256": "d7ed0cd9097475a157df988cc68129b59964efdd4b12c572c6635b7576f8e2f6",
+      "pixels_sha256": "4ec42c5c0b3d2ad7abb81b091077cee01987fe1a28c30820df44a02e8ca08d9c",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__orientation": {
-      "pixels_sha256": "34fd318efc23096dbff281879838764de53540fbebe16def17aa15d507b07a41",
+      "pixels_sha256": "d3332ab52ba64b4540696a2d4e69dd4672f882bcf09a880bbc5ff2362f6fdf4f",
       "width": 512,
       "height": 760,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-lossless": {
-      "pixels_sha256": "96ee865a55d4191950887405eee1d5ad00e3397d4d93b94bc9eb9de1e8179baa",
+      "pixels_sha256": "2ac1e9c3b5c15c55bb4312be2358dd5ed7f4ea6c41e3714c81ff65641c8756bd",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-lossy": {
-      "pixels_sha256": "472067f5760f57becd800007b8dc513ab5e8a9251333771fca5cd0511f8b54da",
+      "pixels_sha256": "dd50b9b9be1461fb661f5736cf7234216aa9a796bc69c45ee03e6b30325e4f3b",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-phase": {
-      "pixels_sha256": "f95e69acdf8ef1b57d1103c838f4a98baa6c4e0b75491959a8d97b0d62ff613e",
+      "pixels_sha256": "ee4d221513eb42e53462c127ee9c1ac708643c64b3e6d9badef0487ee2c84ba1",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "synthetic/raf-layout__xtrans-uncompressed": {
-      "pixels_sha256": "b46a85dd71fdf2ff5b0188e66a13f4927c743fbfb9e09cb4da9e99f1e0fbf9e1",
+      "pixels_sha256": "f425b055449fb8bed2eb78937afc75ef9aa3642f8a10e5e08926c2f501fae546",
       "width": 760,
       "height": 512,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     }
   },
   "log": [
@@ -1343,7 +1343,7 @@
       "note": "Object Removal: the tone of a removal is matched at the rim itself, read without gaps and without what lies beside it (OR-F6, OR-F15), the parts of a long heal have their own tone (OR-F14), the thinnest marks lose their dots (OR-F13), and grain is no stronger than the photo's noise (OR-F12)",
       "changed": 2,
       "added": 0,
-      "max_delta_e_2000": 23.519897052465154
+      "max_delta_e_2000": 23.51989705246515
     },
     {
       "pipeline_version": "0.22.2",
@@ -1351,6 +1351,34 @@
       "changed": 2,
       "added": 0,
       "max_delta_e_2000": 22.68760950463313
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
+      "changed": 10,
+      "added": 0,
+      "max_delta_e_2000": 3.1197172730186415
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 10.32975421335165
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 5.534546487882113
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
+      "changed": 7,
+      "added": 0,
+      "max_delta_e_2000": 7.746840322873994
     }
   ]
 }

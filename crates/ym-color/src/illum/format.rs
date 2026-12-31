@@ -33,6 +33,12 @@ pub(crate) const TENSOR_ORDER: [&str; 11] = [
     "conf_mean",
     "conf_scale",
 ];
+/// Name of the tensor of an elongated prior: listed after [`TENSOR_ORDER`], by a file with the two sigmas.
+pub(crate) const LOCUS_TENSOR: &str = "prior_locus";
+/// Smallest and largest sigma of an elongated prior (log-chroma).
+pub(crate) const SIGMA_RANGE: std::ops::RangeInclusive<f64> = 1e-3..=10.0;
+/// Most points the locus of an elongated prior may hold.
+const MAX_LOCUS_POINTS: usize = 4096;
 /// Extra inputs of the confidence regression on top of the class-head features.
 pub(crate) const N_CONF_EXTRA: usize = 3;
 
@@ -75,6 +81,8 @@ fn default_max_samples() -> usize {
 pub(crate) struct FitJson {
     pub pad_variance: f64,
     pub prior_sigma: f64,
+    pub prior_sigma_along: Option<f64>,
+    pub prior_sigma_across: Option<f64>,
     pub default_uv: [f64; 2],
 }
 
@@ -188,6 +196,17 @@ fn tensor(
     Ok((values, bytes))
 }
 
+/// An as-shot prior that is wide along the camera's light locus and narrow across it.
+#[derive(Debug, Clone)]
+pub(crate) struct ElongatedPrior {
+    /// Precision (`1 / sigma^2`) along the locus.
+    pub along: f64,
+    /// Precision across the locus.
+    pub across: f64,
+    /// Points of the locus and the unit tangent at each: `[u, v, t_u, t_v]`, at least two.
+    pub locus: Vec<[f64; 4]>,
+}
+
 /// A validated model file: the specification and the tensors as `f64`.
 #[derive(Debug, Clone)]
 pub(crate) struct Parsed {
@@ -196,6 +215,8 @@ pub(crate) struct Parsed {
     pub spec: HistogramSpec,
     pub pad: f64,
     pub prior_sigma: f64,
+    /// `None`: the round prior of `prior_sigma`.
+    pub elongated: Option<ElongatedPrior>,
     pub default_uv: [f64; 2],
     pub temperature: f64,
     pub bv_default: f64,
@@ -237,8 +258,21 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, IllumError> {
             file.format, file.format_version
         )));
     }
-    if file.tensor_order != TENSOR_ORDER {
-        return Err(bad(format!("tensor_order must be {TENSOR_ORDER:?}")));
+    let sigmas = match (file.fit.prior_sigma_along, file.fit.prior_sigma_across) {
+        (None, None) => None,
+        (Some(along), Some(across)) => Some((along, across)),
+        _ => {
+            return Err(bad(
+                "a model needs both prior_sigma_along and prior_sigma_across, or neither",
+            ));
+        }
+    };
+    let order: Vec<&str> = TENSOR_ORDER
+        .into_iter()
+        .chain(sigmas.is_some().then_some(LOCUS_TENSOR))
+        .collect();
+    if file.tensor_order != order {
+        return Err(bad(format!("tensor_order must be {order:?}")));
     }
     let hj = &file.histogram;
     let n = hj.n_bins;
@@ -320,6 +354,44 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, IllumError> {
     if !conf_scale.iter().all(|s| *s > 0.0) {
         return Err(bad("conf_scale must be positive"));
     }
+    let elongated = match sigmas {
+        None => None,
+        Some((along, across)) => {
+            for (name, s) in [("prior_sigma_along", along), ("prior_sigma_across", across)] {
+                if !SIGMA_RANGE.contains(&s) {
+                    return Err(bad(format!(
+                        "{name} must be within {} and {}, found {s}",
+                        SIGMA_RANGE.start(),
+                        SIGMA_RANGE.end()
+                    )));
+                }
+            }
+            let points = file
+                .tensors
+                .get(LOCUS_TENSOR)
+                .and_then(|t| t.shape.first().copied())
+                .unwrap_or(0);
+            if !(2..=MAX_LOCUS_POINTS).contains(&points) {
+                return Err(bad(format!(
+                    "{LOCUS_TENSOR} needs 2 to {MAX_LOCUS_POINTS} rows"
+                )));
+            }
+            let (values, bytes) = tensor(&file, LOCUS_TENSOR, &[points, 4])?;
+            hash_bytes.extend(bytes);
+            let locus: Vec<[f64; 4]> = values.as_chunks::<4>().0.to_vec();
+            if !locus
+                .iter()
+                .all(|p| ((p[2] * p[2] + p[3] * p[3]).sqrt() - 1.0).abs() <= 1e-3)
+            {
+                return Err(bad(format!("{LOCUS_TENSOR} needs unit tangents")));
+            }
+            Some(ElongatedPrior {
+                along: 1.0 / (along * along),
+                across: 1.0 / (across * across),
+                locus,
+            })
+        }
+    };
     let digest: String = Sha256::digest(&hash_bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -361,6 +433,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, IllumError> {
         },
         pad: file.fit.pad_variance,
         prior_sigma: file.fit.prior_sigma,
+        elongated,
         default_uv: file.fit.default_uv,
         temperature: hd.temperature,
         bv_default: hd.bv_default,

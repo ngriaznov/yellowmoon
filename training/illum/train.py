@@ -61,6 +61,17 @@ class Config:
     head_steps: int = 2500
     head_lr: float = 0.01
     head_l2: float = 1e-4
+    prior_in_loss: bool = False    # fit the filter against the elongated prior too (a study switch; off in RECIPE)
+
+
+#: The as-shot prior along and across the light locus, for the makers that have an elongated one. The sigmas were
+#: chosen on the TRAIN half of the Cube++ record (Canon cameras, CC BY 4.0; ``prior_study.py``), 2026-12-31.
+ELONGATED_PRIOR = {"fujifilm": (0.20, 0.03)}
+
+
+def prior_shape_of(profile_id: str) -> md.ElongatedPrior | None:
+    sigmas = ELONGATED_PRIOR.get(profile_id.split("-")[0])
+    return None if sigmas is None else md.ElongatedPrior(*sigmas, ev.prior_locus(profile_id))
 
 
 # ------------------------------------------------------------------------------------------------------
@@ -88,7 +99,7 @@ def _nll(mu, c00, c11, c01, y):
     return 0.5 * q + 0.5 * jnp.log(det), d
 
 
-def make_loss(spec: ft.HistSpec, cfg: Config, prior_sigma: float):
+def make_loss(spec: ft.HistSpec, cfg: Config, prior_sigma: float, shape: md.ElongatedPrior | None = None):
     n, b = spec.n_bins, spec.bin_size
 
     def loss_fn(params, x, y, a, a_ok):
@@ -114,12 +125,20 @@ def make_loss(spec: ft.HistSpec, cfg: Config, prior_sigma: float):
         # fuse with the as-shot prior
         det = c00 * c11 - c01 * c01
         l00, l11, l01 = c11 / det, c00 / det, -c01 / det
-        wp = 1.0 / prior_sigma**2
-        t00, t11, t01 = l00 + wp, l11 + wp, l01
+        if shape is None:
+            w00 = w11 = 1.0 / prior_sigma**2
+            w01 = 0.0
+        else:
+            pts = jnp.asarray(shape.locus, jnp.float32)
+            i = jnp.argmin(((a[:, None, :] - pts[None, :, :2]) ** 2).sum(-1), axis=1)
+            tu, tv = pts[i, 2], pts[i, 3]
+            wa, wc = 1.0 / shape.sigma_along**2, 1.0 / shape.sigma_across**2
+            w00, w11, w01 = wa * tu * tu + wc * (1 - tu * tu), wa * tv * tv + wc * (1 - tv * tv), (wa - wc) * tu * tv
+        t00, t11, t01 = l00 + w00, l11 + w11, l01 + w01
         dt = t00 * t11 - t01 * t01
         p00, p11, p01 = t11 / dt, t00 / dt, -t01 / dt
-        r0 = l00 * mu[:, 0] + l01 * mu[:, 1] + wp * a[:, 0]
-        r1 = l01 * mu[:, 0] + l11 * mu[:, 1] + wp * a[:, 1]
+        r0 = l00 * mu[:, 0] + l01 * mu[:, 1] + (w00 * a[:, 0] + w01 * a[:, 1])
+        r1 = l01 * mu[:, 0] + l11 * mu[:, 1] + (w01 * a[:, 0] + w11 * a[:, 1])
         mu_post = jnp.stack([p00 * r0 + p01 * r1, p01 * r0 + p11 * r1], -1)
         nll_post, d_post = _nll(mu_post, p00, p11, p01, y)
         dist_post = jnp.sqrt((d_post**2).sum(-1) + 1e-6)
@@ -163,7 +182,8 @@ def params_to_model(params, spec, cfg: Config, profile_id: str, head: md.Head | 
     return md.IllumModel(
         profile_id=profile_id, version=MODEL_VERSION, spec=spec, filt=F, bias=np.asarray(params["B"], dtype=np.float64),
         pad=float(np.exp(params["log_pad"])), head=head, conf=md.ConfHead(np.zeros(md.n_features(len(spec.channels)) + md.N_CONF_EXTRA + 1), np.zeros(md.n_features(len(spec.channels)) + md.N_CONF_EXTRA), np.ones(md.n_features(len(spec.channels)) + md.N_CONF_EXTRA)), default_uv=default_uv,
-        bv_default=6.0, class_prior=np.ones(6) / 6.0)
+        bv_default=6.0, class_prior=np.ones(6) / 6.0,
+        shape=prior_shape_of(profile_id) if cfg.prior_in_loss else None)
 
 
 def train_filter(spec, ds_train, ds_val, cfg: Config, profile_id: str, log=print):
@@ -171,7 +191,7 @@ def train_filter(spec, ds_train, ds_val, cfg: Config, profile_id: str, log=print
     C = ds_train.hist.shape[1]
     params = {"F": jnp.zeros((C, n, n), jnp.float32), "B": jnp.zeros((n, n), jnp.float32),
               "log_pad": jnp.asarray(np.log(cfg.pad0), jnp.float32)}
-    loss_fn = make_loss(spec, cfg, md.PRIOR_SIGMA)
+    loss_fn = make_loss(spec, cfg, md.PRIOR_SIGMA, prior_shape_of(profile_id) if cfg.prior_in_loss else None)
     grad_fn = jax.value_and_grad(loss_fn, has_aux=True)
 
     @jax.jit
@@ -335,14 +355,24 @@ def class_prior_of(ds: dsm.Dataset) -> np.ndarray:
 
 
 def train_profile(profile_id: str, cfg: Config, n_train: int, n_val: int, procs: int = 2, log=print,
-                  channels=("intensity", "edge")) -> tuple[md.IllumModel, dict]:
+                  channels=("intensity", "edge"), filters: md.IllumModel | None = None) -> tuple[md.IllumModel, dict]:
+    """Train the model of a profile. With ``filters`` its filter, bias and variance floor are kept and only the class
+    head, the confidence and the calibration are fitted (a change of the as-shot prior alone)."""
     spec = dsm.hist_spec_for(profile_id, channels=channels)
     log(f"{profile_id}: histogram window u0 {spec.lo_u:.4f} v0 {spec.lo_v:.4f} bin {spec.bin_size}")
     ds_tr = dsm.build(profile_id, "train", n_train, spec, procs=procs)
     ds_va = dsm.build(profile_id, "val", n_val, spec, procs=procs)
-    params, history = train_filter(spec, ds_tr, ds_va, cfg, profile_id, log=log)
-    m = params_to_model(params, spec, cfg, profile_id)
+    if filters is None:
+        params, history = train_filter(spec, ds_tr, ds_va, cfg, profile_id, log=log)
+        m = params_to_model(params, spec, cfg, profile_id)
+    else:
+        if (filters.profile_id, filters.spec) != (profile_id, spec):
+            raise ValueError("the filters are not of this profile and histogram window")
+        history = []
+        m = params_to_model({"F": np.zeros_like(filters.filt), "B": filters.bias, "log_pad": 0.0}, spec, cfg, profile_id)
+        m.filt, m.pad = filters.filt, filters.pad
     m.class_prior = class_prior_of(ds_tr)
+    m.shape = prior_shape_of(profile_id)  # the heads and the confidence are fitted on the estimate the app makes
     m.head = train_head(m, ds_tr, ds_va, cfg, log=log)
     calibrate(m, ds_va, log=log)
     m.meta = {"config": asdict(cfg), "n_train": n_train, "n_val": n_val, "dataset_seed": dsm.SEED}

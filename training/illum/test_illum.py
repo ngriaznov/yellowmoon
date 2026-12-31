@@ -229,6 +229,19 @@ class Model(unittest.TestCase):
             self.assertEqual(entry["model_sha256"], m.payload_sha256(), f"{pid}: rerun export_vectors")
         np.testing.assert_array_equal(xv.channel_gain(PID), np.ones(3, dtype=np.float32))
 
+    def test_the_fujifilm_models_carry_their_locus_and_the_sony_models_none(self):
+        for pid in sp.shipped_ids():
+            doc = json.loads((paths.REPO_ROOT / "data" / "models" / "illum" / f"{pid}.json").read_text())
+            m = md.IllumModel.from_json(doc)
+            self.assertEqual(m.shape is not None, pid.startswith("fujifilm-"), pid)
+            if m.shape is None:
+                continue
+            self.assertEqual((m.shape.sigma_along, m.shape.sigma_across), (0.20, 0.03))
+            np.testing.assert_array_equal(m.shape.locus.astype(np.float32), ev.prior_locus(pid).astype(np.float32))
+            for drop in ("prior_sigma_along", "prior_sigma_across"):
+                with self.assertRaises(ValueError):
+                    md.IllumModel.from_json({**doc, "fit": {k: v for k, v in doc["fit"].items() if k != drop}})
+
     def test_the_jax_training_graph_equals_the_numpy_reference(self):
         try:
             import jax.numpy as jnp
@@ -337,30 +350,30 @@ class Evaluation(unittest.TestCase):
             self.assertLess(count["light_value_minus_exif_bv"]["median_abs"], 0.1)  # log2(64 * 250 / 8) = 10.97
             with mock.patch("sys.stdout"):
                 self.assertEqual(cam.main(["--markup", str(root), "--check-only"]), 0)
-            # the whole run, PNG reading replaced: a shipped model and a candidate over one split
+            # the whole run, PNG reading replaced: the shipped models over one split
             split = root / "split"
             (split / "PNG").mkdir(parents=True)
             raw = (2048 + 8000 * np.random.default_rng(2).random((48, 64, 3))) / 65535.0
             for name in ("a", "b", "c"):
                 (split / "PNG" / f"{name}.png").write_bytes(b"")
             (split / "gt.csv").write_text("image,r,g,b\n" + "".join(f"{n},0.25,0.5,0.25\n" for n in "abc"))
-            models = [paths.REPO_ROOT / "data" / "models" / "illum", paths.REPO_ROOT / "training" / "illum" / "candidates"]
+            models = paths.REPO_ROOT / "data" / "models" / "illum"
             with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stdout"):
-                code = cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
-                                 "--models", str(models[1]), "--procs", "1", "--out", str(root / "r.json")])
+                code = cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models),
+                                 "--procs", "1", "--out", str(root / "r.json")])
             self.assertEqual(code, 0)
             res = json.loads((root / "r.json").read_text())["test"]
             self.assertEqual(len(res["profiles"]), 14)
             self.assertEqual(res["profiles"][PID]["all"]["all"]["model"]["n"], 3)
             # the dump alone: enough to repeat the fusion without the photos
             with mock.patch.object(cpp, "read_png16", lambda path: raw), mock.patch("sys.stderr"):
-                cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models[0]),
+                cam.main(["--markup", str(root), "--split", f"test={split}", "--models", str(models),
                           "--procs", "1", "--dump", str(root / "f.npz")])
             z = np.load(root / "f.npz", allow_pickle=False)
             self.assertEqual((z["mu_obs"].shape, z["cov_obs"].shape), ((3, len(sp.shipped_ids()), 2), (3, len(sp.shipped_ids()), 2, 2)))
             self.assertEqual(list(z["wb_source"]), ["as_shot", "auto_levels", "as_shot"])
             i = list(z["profiles"]).index(PID)
-            m = md.IllumModel.from_json(json.loads((models[0] / f"{PID}.json").read_text()))
+            m = md.IllumModel.from_json(json.loads((models / f"{PID}.json").read_text()))
             fused = m.fuse(z["mu_obs"][:, i], z["cov_obs"][:, i], z["camera"][:, i])[0]
             angle = np.median(bl.angular_error_uv_deg(fused, z["truth"][:, i]))
             self.assertAlmostEqual(res["profiles"][PID]["all"]["all"]["model"]["angle_median"], float(angle), places=3)

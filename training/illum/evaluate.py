@@ -45,6 +45,20 @@ def light_locus(profile_id: str) -> np.ndarray:
     return np.array([sp.light_uv(cam, sp.blackbody_at(t) if t < 4000.0 else sp.daylight_at(t)) for t in ts])
 
 
+def prior_locus(profile_id: str) -> np.ndarray:
+    """``(m, 4)`` rows ``(u, v, t_u, t_v)`` of :func:`light_locus` with its unit tangent, in ``float32`` precision, for
+    an elongated as-shot prior. A tangent is taken within its own branch (blackbody or daylight): the two do not meet
+    at 4000 K, and a difference across that step would point sideways. At the ends of a branch it is one-sided."""
+    uv = light_locus(profile_id)
+    split = int(np.searchsorted(np.arange(1500.0, 25001.0, 100.0), 4000.0))
+    t = np.empty_like(uv)
+    for lo, hi in ((0, split), (split, len(uv))):
+        i = np.arange(lo, hi)
+        t[lo:hi] = uv[np.maximum(i - 1, lo)] - uv[np.minimum(i + 1, hi - 1)]
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    return np.hstack([uv, t]).astype(np.float32).astype(np.float64)
+
+
 def along_across(locus_uv: np.ndarray, ref_uv: np.ndarray, est_uv: np.ndarray):
     """The signed difference ``est - ref`` in (u, v) split along and across the locus, in the frame of the locus point
     nearest to ``ref``, and how far ``ref`` itself is off the locus. Returns ``(along, across, ref_off_locus)``.

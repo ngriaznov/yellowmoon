@@ -30,7 +30,7 @@ better or worse.
     python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup \
         --split test=testdata/cubepp/SimpleCube++/test --split train=testdata/cubepp/SimpleCube++/train \
         --properties test=.../test_properties.csv --properties train=.../train_properties.csv \
-        --models data/models/illum --models training/illum/candidates --out testdata/out/cubepp/camera/results.json \
+        --models data/models/illum --out testdata/out/cubepp/camera/results.json \
         --dump testdata/out/cubepp/fusion.npz
     python3 -m training.illum.eval_cubepp_camera --markup testdata/cubepp/markup --check-only
 """

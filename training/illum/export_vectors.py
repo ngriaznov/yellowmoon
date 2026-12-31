@@ -9,6 +9,8 @@ Writes
 * ``vectors.json``: previews (float32 RGB and clip mask, base64) and the reference outputs of every stage for the test model:
   histograms, valid fractions, filter scores, the histogram-only and the fused Gaussian, the class features and
   probabilities, confidence, ``w_scene``;
+* ``test_model_elongated.json`` and ``vectors_elongated.json``: the same test model with an elongated prior along a
+  made-up locus, with as-shot values on it, far off it, beyond its ends and outside the histogram window;
 * ``shipped_vectors.json``: previews and the final outputs for a shipped model (``--model``), with that model's SHA-256 so a
   retrained model makes the test fail until the vectors are regenerated;
 * ``all_profiles_vectors.json``: the same previews, scaled per channel to look like the other bodies' raw data, and the final
@@ -64,6 +66,22 @@ def _b64(a: np.ndarray, dtype: str) -> str:
 
 def _crop(img: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.ascontiguousarray(img[8:32, 30:66]), np.ascontiguousarray(mask[8:32, 30:66])
+
+
+#: As-shot values of the elongated test model: near the locus, far off it, beyond each end and outside the window.
+ELONGATED_AS_SHOT = ((0.62, 0.81), (1.9, 1.4), (-1.0, 2.6), (2.6, -0.9), (-9.0, 7.5), (40.0, 35.0))
+
+
+def make_elongated_test_model() -> md.IllumModel:
+    """:func:`make_test_model` with an elongated prior along a made-up, curved locus of 12 points."""
+    m = make_test_model()
+    s = np.linspace(0.0, 1.0, 12)
+    uv = np.stack([-0.3 + 1.8 * s, 1.6 - 1.5 * s + 0.4 * s * s], axis=1)
+    d = np.stack([-1.8 * np.ones_like(s), 1.5 - 0.8 * s], axis=1)  # toward warmer, the derivative reversed
+    t = d / np.linalg.norm(d, axis=1, keepdims=True)
+    locus = np.hstack([uv, t]).astype(np.float32).astype(np.float64)
+    m.shape = md.ElongatedPrior(0.2, 0.03, locus)
+    return m
 
 
 def previews(ds: dsm.Dataset, n: int) -> list[dict]:
@@ -183,6 +201,17 @@ def main(argv=None) -> int:
     cases = previews(ds, args.n)
     vec = [encode(c, run_case(tm, c, i < 5)) for i, c in enumerate(cases)]
     (args.out / "vectors.json").write_text(json.dumps({"model_sha256": tm.payload_sha256(), "cases": vec}, separators=(",", ":")) + "\n")
+
+    em = make_elongated_test_model().rounded()
+    (args.out / "test_model_elongated.json").write_text(jsonfmt.dumps(em.to_json()))
+    base = previews(ds, args.n)
+    img, mask = base[0]["img"], base[0]["mask"]
+    cases = [{"name": f"as-shot-{i}", "img": img, "mask": mask, "as_shot_uv": list(a), "bv": 6.0}
+             for i, a in enumerate(ELONGATED_AS_SHOT)]
+    cases += [c for c in base if c["name"] in ("no-as-shot", "all-clipped-with-as-shot", "all-clipped-no-as-shot")]
+    vec = [encode(c, run_case(em, c, True)) for c in cases]
+    (args.out / "vectors_elongated.json").write_text(
+        json.dumps({"model_sha256": em.payload_sha256(), "cases": vec}, separators=(",", ":")) + "\n")
 
     keep = {"no-as-shot", "no-bv", "flat-white-under-d55", "all-clipped-with-as-shot", "zero-negative-nan-inf-pixels"}
     cases = [c for c in previews(ds, args.n) if c["name"].startswith("scene-") or c["name"] in keep]

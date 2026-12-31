@@ -9,6 +9,8 @@ use common::*;
 use ym_color::consts::{D65_XY, xy_to_xyz};
 use ym_color::display::OutputTarget;
 use ym_color::exposure::FUJI_ENGINE_GAIN_EV;
+use ym_core::auto::{AutoEstimates, AutoInputs, IlluminantModels, IlluminantSource};
+use ym_core::camera::PhotoCamera;
 use ym_core::dng_route::{
     ColorRoute, camera_gain_ev, color_route_of, route_name, uses_matrix_route,
 };
@@ -417,32 +419,38 @@ fn linear(d: &Developed) -> FullImage {
         .expect("full render")
 }
 
+/// A synthetic X-T3 RAF and the DNG a converter would make of it: the same samples and the same white.
+fn raf_and_dng(xtrans: bool) -> (Vec<u8>, Vec<u8>) {
+    let (data, white) = samples(xtrans);
+    let mut raf = if xtrans {
+        RafBuilder::xtrans(W, H, 14, &data)
+    } else {
+        RafBuilder::bayer(W, H, 14, &data)
+    };
+    raf.strip = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+    raf.model = "X-T3".to_owned();
+    raf.black = vec![BLACK as u32; raf.black.len()];
+    raf.as_shot = gains(white);
+    raf.exposure = (-72, 100);
+    // The DNG below states no lens correction, so the RAF has no lens tables either.
+    raf.lens = Default::default();
+    let raf = raf.build();
+    // A converter keeps the camera's frame as the default crop.
+    let crop = probe_bytes(&raf)
+        .expect("probe")
+        .crop
+        .expect("a camera crop");
+    let mut converted = dng("FUJIFILM", "X-T3", xtrans, Some(0.15));
+    converted.default_crop = Some(([crop.x, crop.y], [crop.width, crop.height]));
+    (raf, converted.build())
+}
+
 #[test]
 fn a_dng_renders_as_the_raf_of_the_same_samples() {
     for xtrans in [true, false] {
-        let (data, white) = samples(xtrans);
-        let mut raf = if xtrans {
-            RafBuilder::xtrans(W, H, 14, &data)
-        } else {
-            RafBuilder::bayer(W, H, 14, &data)
-        };
-        raf.strip = data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        raf.model = "X-T3".to_owned();
-        raf.black = vec![BLACK as u32; raf.black.len()];
-        raf.as_shot = gains(white);
-        raf.exposure = (-72, 100);
-        // The DNG below states no lens correction, so the RAF has no lens tables either.
-        raf.lens = Default::default();
-        let raf = raf.build();
-        // A converter keeps the camera's frame as the default crop.
-        let crop = probe_bytes(&raf)
-            .expect("probe")
-            .crop
-            .expect("a camera crop");
-        let mut converted = dng("FUJIFILM", "X-T3", xtrans, Some(0.15));
-        converted.default_crop = Some(([crop.x, crop.y], [crop.width, crop.height]));
+        let (raf, converted) = raf_and_dng(xtrans);
         let a = open("DSCF0001.ARW", &raf);
-        let b = open("DSCF0001.DNG", &converted.build());
+        let b = open("DSCF0001.DNG", &converted);
         let (a, b) = (linear(&a), linear(&b));
         assert_eq!((a.width, a.height), (b.width, b.height), "xtrans {xtrans}");
         let mut difference: Vec<f32> = a
@@ -456,6 +464,45 @@ fn a_dng_renders_as_the_raf_of_the_same_samples() {
         // direction, so a few pixels on the edges of the patches may differ with the ISO.
         let most = difference[difference.len() - difference.len() / 1000 - 1];
         assert!(most < 1e-3, "xtrans {xtrans}: 99.9th percentile {most}");
+    }
+}
+
+#[test]
+fn a_dng_gets_the_light_estimate_of_its_raf() {
+    let mut env = base_env();
+    env.illuminants = Arc::new(IlluminantModels::load(&data_root(), &env.profiles));
+    for xtrans in [true, false] {
+        let (raf, converted) = raf_and_dng(xtrans);
+        let [a, b] = [("a.RAF", raf), ("b.DNG", converted)].map(|(name, bytes)| {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).expect("write");
+            let raw = ym_raw::decode::decode(&path).expect("decode");
+            let camera = PhotoCamera::new(&env.profiles, &raw.meta, None);
+            let profile = env.profiles.resolve(&camera.matched);
+            let model = env.illuminants.get(profile.id.as_str());
+            let est = AutoEstimates::compute(
+                &raw,
+                &AutoInputs {
+                    profile,
+                    illuminant_model: model.map(Arc::as_ref),
+                    priors: &env.priors,
+                },
+            )
+            .expect("estimates");
+            assert!(matches!(
+                est.illuminant.source,
+                IlluminantSource::Model {
+                    prior_used: true,
+                    ..
+                }
+            ));
+            est.color.w_scene_initial
+        });
+        // Not the same bits: the DNG states the white as a neutral, rounded fractions of the RAF's gains.
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x / y - 1.0).abs() < 1e-5, "xtrans {xtrans}: {a:?} {b:?}");
+        }
     }
 }
 

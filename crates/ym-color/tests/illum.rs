@@ -2,7 +2,8 @@
 //!
 //! * Parity with the Python reference (`training/illum/`) on the committed vectors (`tests/data/illum/`): every stage of a
 //!   small random-weight model (histograms, filter scores, the histogram-only and fused Gaussians, the class features,
-//!   probabilities, confidence, `w_scene`) and the final outputs of the shipped A7R IV model.
+//!   probabilities, confidence, `w_scene`), with the round and with an elongated as-shot prior, and the final outputs of
+//!   every shipped model.
 //! * The shipped models (`data/models/illum/`): format, SHA-256, size, histogram window against the profile's locus.
 //! * Behaviour: bad files and previews are errors, fallbacks, the as-shot prior, the hand-over to `SceneLight`.
 //!
@@ -154,15 +155,26 @@ const PARITY_TOL: f64 = 1e-9;
 
 #[test]
 fn every_stage_of_the_test_model_matches_the_python_reference() {
-    let model = IlluminantModel::from_path(vector_dir().join("test_model.json")).unwrap();
-    let (doc, cases) = load_cases("vectors.json");
+    every_stage_matches("test_model.json", "vectors.json", 10);
+}
+
+/// The as-shot values of these vectors lie on the model's locus, far off it, beyond both ends and outside the histogram
+/// window.
+#[test]
+fn every_stage_with_an_elongated_prior_matches_the_python_reference() {
+    every_stage_matches("test_model_elongated.json", "vectors_elongated.json", 9);
+}
+
+fn every_stage_matches(model_file: &str, vector_file: &str, at_least: usize) {
+    let model = IlluminantModel::from_path(vector_dir().join(model_file)).unwrap();
+    let (doc, cases) = load_cases(vector_file);
     assert_eq!(
         model.sha256(),
         doc["model_sha256"].as_str().unwrap(),
         "vectors are stale: rerun export_vectors"
     );
     assert!(
-        cases.len() >= 10,
+        cases.len() >= at_least,
         "expected the scene crops and the edge cases"
     );
     let mut worst = 0.0f64;
@@ -361,7 +373,7 @@ fn every_shipped_model_matches_the_python_reference() {
         })
         .collect();
     let profiles = doc["profiles"].as_object().unwrap();
-    assert_eq!(profiles.len(), 11, "one entry per shipped profile");
+    assert_eq!(profiles.len(), 14, "one entry per shipped profile");
     let mut worst = 0.0f64;
     let mut cases_run = 0;
     for (id, entry) in profiles {
@@ -441,8 +453,8 @@ fn every_shipped_model_matches_the_python_reference() {
             cases_run += 1;
         }
     }
-    assert_eq!(cases_run, 11 * 8);
-    eprintln!("all 11 shipped models: worst difference to the Python reference {worst:.2e}");
+    assert_eq!(cases_run, 14 * 8);
+    eprintln!("all 14 shipped models: worst difference to the Python reference {worst:.2e}");
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -465,12 +477,8 @@ fn load_locus(id: &str) -> Locus {
 
 #[test]
 fn every_profile_has_a_valid_model_under_the_size_limit() {
-    // The Sony profiles. The Fujifilm ones get their models in RF-09 (`docs/39` section 3).
-    let ids: Vec<String> = profile_ids()
-        .into_iter()
-        .filter(|id| !id.starts_with("fujifilm-"))
-        .collect();
-    assert_eq!(ids.len(), 11);
+    let ids = profile_ids();
+    assert_eq!(ids.len(), 14);
     for id in &ids {
         let path = repo_root().join(format!("data/models/illum/{id}.json"));
         let model = IlluminantModel::from_path(&path).unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -499,6 +507,55 @@ fn every_profile_has_a_valid_model_under_the_size_limit() {
                 "{id}: the locus at {t} K ({u:.3}, {v:.3}) is not well inside the window"
             );
         }
+    }
+}
+
+/// Which files have the elongated prior is a decision (`docs/02`): the Fujifilm ones. A Sony file states no sigma, so
+/// its estimate is the round prior's to the bit.
+#[test]
+fn only_the_fujifilm_models_state_an_elongated_prior() {
+    for id in profile_ids() {
+        let doc = read_json(&repo_root().join(format!("data/models/illum/{id}.json")));
+        let sigma = |key: &str| doc["fit"][key].as_f64();
+        assert_eq!(sigma("prior_sigma"), Some(PRIOR_SIGMA), "{id}");
+        let shape = (sigma("prior_sigma_along"), sigma("prior_sigma_across"));
+        if id.starts_with("fujifilm-") {
+            assert_eq!(shape, (Some(0.2), Some(0.03)), "{id}");
+        } else {
+            assert_eq!(shape, (None, None), "{id}");
+        }
+    }
+}
+
+/// The estimate does not depend on how many threads estimate at once, or on which one.
+#[test]
+fn the_estimate_has_the_same_bits_on_any_thread_count() {
+    let model =
+        IlluminantModel::from_path(repo_root().join("data/models/illum/fujifilm-x-t3.json"))
+            .unwrap();
+    let (rgb, width, height) = scene_under([0.5, 1.0, 0.65], 5);
+    let preview = RawPreview {
+        width,
+        height,
+        rgb: &rgb,
+        clip_mask: None,
+    };
+    let shot = ShotInfo {
+        as_shot_gains: Some([1.9, 1.0, 1.6]),
+        ..ShotInfo::default()
+    };
+    let bits = || {
+        let e = model.estimate(&preview, &shot).unwrap();
+        (e.chroma_uv.map(f64::to_bits), e.confidence.to_bits())
+    };
+    let alone = bits();
+    for threads in [2, 4, 8] {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads).map(|_| s.spawn(bits)).collect();
+            for h in handles {
+                assert_eq!(h.join().unwrap(), alone, "{threads} threads");
+            }
+        });
     }
 }
 
@@ -643,6 +700,52 @@ fn bad_model_files_are_errors_not_panics() {
         IlluminantModel::from_path("/nonexistent/illum.json"),
         Err(IllumError::Io { .. })
     ));
+
+    // The elongated prior: both sigmas or neither, sigmas that are a spread, and a locus with unit tangents that the
+    // file lists and hashes.
+    let elongated: Value = read_json(&vector_dir().join("test_model_elongated.json"));
+    let refused = |f: &dyn Fn(&mut Value)| {
+        let mut v = elongated.clone();
+        f(&mut v);
+        matches!(
+            IlluminantModel::from_json_str(&v.to_string()),
+            Err(IllumError::InvalidModel(_))
+        )
+    };
+    let remove = |v: &mut Value, key: &str| {
+        v["fit"].as_object_mut().unwrap().remove(key);
+    };
+    assert!(refused(&|v| remove(v, "prior_sigma_along")));
+    assert!(refused(&|v| remove(v, "prior_sigma_across")));
+    assert!(refused(&|v| {
+        remove(v, "prior_sigma_along");
+        remove(v, "prior_sigma_across");
+    }));
+    for bad in [0.0, -0.2, 1e-9, 1e9] {
+        for key in ["prior_sigma_along", "prior_sigma_across"] {
+            assert!(refused(&|v| v["fit"][key] = bad.into()), "{key} = {bad}");
+        }
+    }
+    assert!(refused(&|v| v["tensor_order"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(11)));
+    assert!(refused(&|v| {
+        v["tensors"].as_object_mut().unwrap().remove("prior_locus");
+    }));
+    assert!(refused(
+        &|v| v["tensors"]["prior_locus"]["shape"] = serde_json::json!([1, 4])
+    ));
+    assert!(refused(
+        &|v| v["tensors"]["prior_locus"]["shape"] = serde_json::json!([16, 3])
+    ));
+    // A locus whose tangents are not unit vectors: the first row's zeroed (bytes 8 to 15 of the data).
+    assert!(refused(&|v| {
+        let data = v["tensors"]["prior_locus"]["data_b64"].as_str().unwrap();
+        let mut data = data.to_owned();
+        data.replace_range(8..24, "AAAAAAAAAAAAAAAA");
+        v["tensors"]["prior_locus"]["data_b64"] = data.into();
+    }));
 }
 
 // ---------------------------------------------------------------------------------------------------------

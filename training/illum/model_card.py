@@ -54,7 +54,15 @@ def build(date: str, models_dir: Path = MODELS) -> str:
             later.setdefault(k, []).append(pid)
     for (base, code), pids in later.items():
         w(f"{', '.join(f'`{p}`' for p in pids)}: trained later with the same recipe, at git base `{base[:12]}` "
-          f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles and in the nominal noise values of the new ones).\n")
+          f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles, in the nominal noise values of the new ones "
+          "and in the Fujifilm prior).\n")
+    kept = {pid: m.meta["filters"] for pid, m in models.items() if "filters" in m.meta}
+    if kept:
+        f = next(iter(kept.values()))
+        w(f"The filters of {', '.join(f'`{p}`' for p in kept)} were trained with the round as-shot prior (git base "
+          f"`{f.get('git_base', 'unknown')[:12]}`, training sources SHA-256 `{f.get('training_code_sha256', 'unknown')[:16]}`) and "
+          "kept; their class head, confidence and calibration were fitted afterwards with the elongated prior "
+          "(`run_all --filters-from`).\n")
     w("## Purpose\n")
     w("Estimates the colour of the scene light from the 1/8-resolution raw preview: `w_scene` (camera RGB of the light, green = 1, "
       "in the camera's raw scale), probabilities over six classes (daylight, shade/overcast, tungsten/halogen, fluorescent, LED, "
@@ -77,7 +85,10 @@ def build(date: str, models_dir: Path = MODELS) -> str:
       "evaluated with FFTs, 2 x 64 x 64 filter weights and a 64 x 64 bias. Softmax over the bins, then the mean and covariance of the "
       "softmax map (plus a learned variance floor) are the histogram-only estimate.")
     w("3. **As-shot prior.** The camera's own white balance (tag 0x7313) as a Gaussian `N(a, 0.05^2 I)` on `(u, v)`, multiplied into "
-      "the estimate (precision-weighted mean). Without the tag the estimate is the histogram's alone.")
+      "the estimate (precision-weighted mean). Without the tag the estimate is the histogram's alone. **The Fujifilm models** use an "
+      "elongated Gaussian instead: sigma 0.20 along the profile's light locus and 0.03 across it, at the point of the locus nearest "
+      "to the camera's white (the tensor `prior_locus`, rows `u, v, tangent u, tangent v`; `fit.prior_sigma_along` and "
+      "`fit.prior_sigma_across`).")
     w("4. **Class head.** 25 features (histogram moments of both channels relative to the estimate, the estimate, the as-shot value, "
       "`Bv = log2(N^2/t) - log2(ISO/100)`, the fit's log-determinant and peak) go through standardisation, one `tanh` layer of 24 units "
       "and a softmax (temperature calibrated on validation scenes). Trained also on copies without the as-shot value and without `Bv`.")
@@ -95,7 +106,7 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     w("| CIE illuminants (D series, FL1-FL12, FL3.1-FL3.15, LED-B1..V2) via colour-science 0.4.7 | CC BY-SA 4.0 (CIE) | training, validation and test lights, split by light; used at training time only, only fitted weights ship. **HUMAN M1-H4 (CIE-derived data) is still open.** |")
     w("| Generated near-white LED and fluorescent spectra, blackbody and D-series formulas | ours | training, validation and test (disjoint seed streams) |")
     w("| CIE 2017 CES 99, ColorChecker (Ohta), NIST CQS VS | CC BY-SA 4.0 / public data | **evaluation only**, never trained on |")
-    w("| Cube++ (CC BY 4.0) | CC BY 4.0 | allowed for this model but **not used**: zenodo.org is unreachable from the build environment (`tools/fetch/cubepp.sh`, `training/illum/eval_cubepp.py` are ready) |")
+    w("| Cube++ (Ershov et al., https://zenodo.org/records/4153431) | CC BY 4.0 | no image or value of it is in any model and nothing is trained on it. **Its train split chose the two sigmas of the Fujifilm models' as-shot prior** (`training/illum/prior_study.py`); it is also the real-photo evaluation (`.github/workflows/cubepp.yml`) |")
     w("\nSplits are by light **and** by reflectance: `train`, `val` and `test` never share a light (held-out blackbody and D-series "
       "temperature bands, CIE fluorescent and LED spectra, generated spectra from disjoint seed streams; the nine sensor-map gate "
       "lights are all in `test`) or a reflectance patch (`training/illum/test_illum.py` checks both).\n")
@@ -187,7 +198,18 @@ def build(date: str, models_dir: Path = MODELS) -> str:
         w("Three profiles with published curves (X-T3, X-T4, GFX 100); the recipe, the scenes and the split are those of the Sony "
           "models. Nominal noise values by sensor class, not measurements: full well 40 000 electrons for the X-T3 and X-T4 (the "
           "26 MP APS-C sensor, as the ILCE-6400 entry), 52 000 for the GFX 100 (3.76 um pixels, the pitch of the A7R IV entry), "
-          "read noise 3 electrons. The as-shot error model is the Sony one; nothing was measured on Fujifilm cameras.\n")
+          "read noise 3 electrons. The simulated as-shot error is the Sony one; nothing was measured on Fujifilm cameras. The columns "
+          "`grey world + as-shot prior` use the round prior.\n")
+        w("**The elongated prior on real photos** (Cube++, Canon EOS 550D and 600D, their own automatic white balance as the as-shot "
+          "value; median / p90 degrees, mean of the three Fujifilm models, no brightness value):\n")
+        w("| Cube++ split | camera alone | round prior (0.05) | elongated (0.20 / 0.03) | histogram alone |")
+        w("|---|---|---|---|---|")
+        w("| train, 1772 (the sigmas were chosen here) | 2.81 / 10.12 | 2.29 / 7.88 | 1.87 / 5.80 | 1.75 / 6.21 |")
+        w("| test, 462 | 2.75 / 7.90 | 2.35 / 7.21 | 1.89 / 6.02 | 1.81 / 6.84 |")
+        w("\nOn test, 42 of 462 photos are more than 1 degree worse than with the round prior (on two of the three models). On the "
+          "synthetic scenes the elongated prior is worse than the round one (median about 1.8 against 1.4), most where the simulated "
+          "as-shot value is good: those scenes' as-shot errors are round by assumption. On the synthetic validation split its median is "
+          "2.06 to 2.11, over the 2 degrees of the gate, which is defined on the test split.\n")
         w("**Against the as-shot white and grey world** (test set, median / p90 / worst):\n")
         w("| Profile | as-shot alone | grey world + as-shot prior | FFCC + as-shot prior (shipped) |")
         w("|---|---|---|---|")
@@ -270,12 +292,12 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     else:
         preset = ""
     w("* **A wrong as-shot white balance** (a preset that does not match the light, 11 % of the synthetic scenes) pulls the fused estimate: "
-      f"the prior is a Gaussian with sigma 0.05 as specified, not a robust one{preset}. Without the tag the histogram alone gives the histogram-only figures.")
+      f"the prior of the Sony models is a round Gaussian with sigma 0.05, not a robust one{preset}. Without the tag the histogram alone gives the histogram-only figures.")
     w("* **The histogram-only median is close to the 2-degree line** for some bodies (see the table; on freshly drawn test scenes the A7R II gave 1.98 and 2.08, and the validation scenes of the A7R IV 2.18): the figure that passes with margin is the one with the as-shot prior, which is how the estimator ships, and it rests on the assumed as-shot error model.")
     w("* **The brightness prior is five stops low for sunlit scenes.** The synthetic `Bv = log2(N^2/t) - log2(ISO/100)` runs from -2 to 13 (daylight mean 9.3); real sunlit photographs read 14 to 15 (four of the nine real files in `testdata/real/files`). The class head extrapolates in the right direction there (more daylight), but it never saw such values.")
     w("* **Daylight and shade/overcast** overlap in temperature and in brightness; the class head separates them only statistically. Both fold into the daylight class of the sensor map, so a confusion between them costs no colour accuracy.")
     w("* **Fluorescent versus LED** is the weakest class pair (see the confusion matrix); spiky spectra are separated mostly by their distance from the locus.")
-    w("* **Real photographs were never seen.** The scenes are synthetic, the class and brightness priors are assumptions, and the as-shot error model is assumed. The Cube++ gate (<= 3 degrees) and the NUS-8 Sony report are blocked here (no access to zenodo.org or the NUS-8 host) and have not been run.")
+    w("* **Real photographs were never seen.** The scenes are synthetic, the class and brightness priors are assumptions, and the as-shot error model is assumed. No model is trained on a photograph. The Cube++ gate (<= 3 degrees, histogram only) runs on GitHub (`docs/STATUS.md`); the NUS-8 Sony report has not been run.")
     w("* **Stand-in profiles.** A body that shares a stand-in profile with a different sensor sees raw colours the model was not trained on; the cross-camera table above bounds the cost.")
     w("* **Off-locus lights** (coloured stage lighting, sodium or mercury lamps) are outside the training distribution (generated lights are within 0.012 of the locus).")
     w("* **The 4000 K junction** of the profile locus makes CCT and Duv unreliable between about 3800 and 4300 K (`docs/03`); the estimator's `w_scene` does not depend on it, but the CCT that is read from it does.\n")

@@ -903,17 +903,47 @@ Output: `w_scene` (camera RGB of the light, green = 1); class probabilities over
 
 The estimator is FFCC-style (Barron & Tsai 2017, Apache-2.0 reference code): a log-chroma histogram, a learned filter that gives the chromaticity, a Gaussian prior from the camera's as-shot white balance, and a small head for classes and confidence. It is chosen over C5 and DMCC because it wins every held-out comparison below, passes the synthetic gate on all profiles, and costs 13 k parameters and about 4 ms per photo; C5 and DMCC need a multi-camera real dataset that V1 cannot get.
 
-`ym_color::illum` (`IlluminantModel`, `RawPreview`, `ShotInfo`, `IlluminantEstimate`) reads `data/models/illum/<profile-id>.json` (`IlluminantModel::load_for_profile(data_dir, profile_id)`). `training/illum/` is the training code and the numerical reference (the Rust agrees with it to 1e-9 on `crates/ym-color/tests/data/illum/`); `data/models/illum/MODEL_CARD.md` has every number below for all 11 profiles. There is one model per profile (not per family), each 13 k parameters.
+`ym_color::illum` (`IlluminantModel`, `RawPreview`, `ShotInfo`, `IlluminantEstimate`) reads `data/models/illum/<profile-id>.json` (`IlluminantModel::load_for_profile(data_dir, profile_id)`). `training/illum/` is the training code and the numerical reference (the Rust agrees with it to 1e-9 on `crates/ym-color/tests/data/illum/`); `data/models/illum/MODEL_CARD.md` has every number below for all 11 profiles. There is one model per profile (not per family), each 13 k parameters. The three Fujifilm profiles have their models since 2026-12-31 (*The Fujifilm prior*, below); the measurements of *Measured* are those of the 11 Sony profiles.
 
 ### Method
 
 1. **Input contract.** The preview is **raw**: black-subtracted camera RGB at about 1/8 of the sensor resolution, white level 1.0 for every channel, **no white balance applied** (not the `g0`-balanced data of the chain), with a byte mask of the blocks that contain a clipped sample. For a stand-in body with a white scale (`docs/03-camera-profiles.md`) the caller multiplies red and blue by it first, so the estimator reads the profile's raw scale it was trained on (the clip level of that preview is then the scale, not 1.0; the mask, not a level, decides what is clipped). `w_scene` is in the **published raw scale** of the profile's curves (`fit.sony_curves_raw`, clipped at zero, not peak-normalised; see C1, *The scale of the locus*), and it is compared with the as-shot gains (tag 0x7313 as multipliers `[gR, gG, gB]`; `ShotInfo::as_shot_uv` takes `(ln gR/gG, ln gB/gG)`). The estimator, the locus and the as-shot gains all live in that scale; `chain.rs` is scale-free.
 2. **Histogram.** Log-chroma `u = ln(G/R)`, `v = ln(G/B)`, two channels of 64 × 64 bins of 0.0625 in `(u, v)`, the window centred on the profile's light locus (1500 to 25000 K) so that the saturated surfaces of every light fit: the pixels (weight `sqrt(Y)`, `Y = 0.25 R + 0.5 G + 0.25 B`) and the 3 × 3 masked local absolute deviation (the edges, as in FFCC; weight `sqrt(Y)` of the edge triple). Splatting is bilinear (not FFCC's rounding). A pixel is counted when all channels are finite and above 1/1024 (edges: 1/4096); clipped blocks are masked. Previews are subsampled with the stride `isqrt(pixels / 16384)`, so a preview of fewer than 65 536 pixels is histogrammed whole and the 1080 × 720 preview of a 50 MP frame uses every 6th pixel in both directions (21 600 pixels).
 3. **Filter and Gaussian.** `Z = sum_c IFFT(FFT(X_c) FFT(F_c)) + B` (circular convolution, own radix-2 FFT), softmax, and the mean and covariance of the softmax map in log-chroma plus a learned variance floor. FFCC's toroidal (von Mises) mean is not needed: the window leaves a margin on every side and the bias suppresses the rest. Training uses the FFCC losses (softmax cross-entropy and Gaussian negative log-likelihood, for both the histogram-only and the fused estimate, plus an L1-like error) and the FFCC regularisers (total variation and L2 on filter and bias).
-4. **As-shot prior.** The camera's as-shot white balance, converted to a chromaticity, enters as a Gaussian with sigma 0.05 on `(u, v)`, multiplied into the estimate (precision-weighted mean), not added to the logits. Sony's own auto white balance is good; the estimator refines it. Without an as-shot value (or with unusable gains) the estimate is the histogram's alone.
+4. **As-shot prior.** The camera's as-shot white balance, converted to a chromaticity, enters as a Gaussian with sigma 0.05 on `(u, v)`, multiplied into the estimate (precision-weighted mean), not added to the logits. Sony's own auto white balance is good; the estimator refines it. Without an as-shot value (or with unusable gains) the estimate is the histogram's alone. A model that states two sigmas has an elongated Gaussian instead (the Fujifilm models; *The Fujifilm prior*).
 5. **Output.** `w_scene = [exp(-u), 1, exp(-v)]`; six class probabilities from a 25 → 24 → 6 `tanh` head on the histogram moments, the estimate, the as-shot value and the scene brightness `Bv = log2(N²/t) − log2(ISO/100)` (`ShotInfo::bv`); and a confidence, a logistic regression on the same features and three more (Mahalanobis distance of the histogram estimate from the as-shot value, the log variances of the two Gaussians), fitted on validation scenes with held-out lights to be the probability of an error under 2 degrees. A preview without a usable pixel (everything clipped, dark or non-finite) returns the as-shot white, or the camera's D55 if there is none, with confidence 0 and the class frequencies (`fallback = true`). `IlluminantEstimate::scene_light(&locus)` is `SceneLight::from_estimate` (the six classes fold into the profile's four there).
 
 **Training data.** Synthetic only, all splits by light **and** by reflectance (details and licences in the model card). Scenes of soft-edged colour cells with shading, texture, highlights, grey patches and mixed lighting are rendered through the profile's raw curves with Poisson-Gaussian noise and clipping. Reflectances are the rawtoaces 190 patches split 132 / 20 / 38 (train / validation / test) plus smooth random spectra and convex mixes. Lights are CIE D series, blackbody, FL1–FL12, FL3.1–FL3.15, LED-B1..V2 (CC BY-SA) and generated near-white LED and fluorescent spectra, with held-out temperature bands, held-out CIE lamps and disjoint seed streams; the nine sensor-map gate lights are held out. **CES 99 is evaluation only.** The simulated as-shot white balance and the class and brightness priors are assumptions (no camera data in V1).
+
+### The Fujifilm prior
+
+Decided by the owner on 2026-12-31 ("Yes to all"), RF-09. Until then a Fujifilm photo kept the camera's white balance.
+
+**Model file.** `fit.prior_sigma_along` and `fit.prior_sigma_across` (both or neither, each in [0.001, 10]) and a tensor `prior_locus`, `[n, 4]` with `n` from 2 to 4096: `u, v` of the profile's light locus from 1500 to 25000 K and the unit tangent there, covered by the SHA-256. The Gaussian is centred on the camera's white `a` with sigma 0.20 along and 0.03 across the tangent `t` of the row nearest to `a` in `(u, v)` (the first on a tie): precision `t t^T / 0.20^2 + (I - t t^T) / 0.03^2`. A white beyond an end of the locus takes the end's tangent, one far from the locus the tangent of the nearest point. Where there is no usable pixel the fallback covariance is this Gaussian's. A file without the two fields is the round prior, bit for bit (`illum.rs`, test `a_model_without_the_two_sigmas_fuses_to_the_same_bits_as_before`), and the Sony files did not change.
+
+The tangents are computed once, in Python (`evaluate.prior_locus`), by differences within the blackbody and the daylight branch separately: the two do not meet at 4000 K, and a difference taken across the join tilts the tangent by 27 degrees there. They are in the file so that Rust reads exactly what the heads were fitted with and an older build refuses the file instead of ignoring the sigmas.
+
+**Training.** The filter, bias and variance floor are those trained with the round prior; the class head, the confidence and the calibration are fitted with the elongated one (`run_all --filters-from`). The two sigmas were chosen on the TRAIN split of Cube++ (CC BY 4.0), not on synthetic scenes.
+
+**Numbers** (median / p90 degrees).
+
+| | camera alone | round prior | elongated | histogram alone |
+|---|---|---|---|---|
+| Cube++ train (1772), mean of the three models | 2.81 / 10.12 | 2.29 / 7.88 | 1.87 / 5.80 | 1.75 / 6.21 |
+| Cube++ test (462) | 2.75 / 7.90 | 2.35 / 7.21 | 1.89 / 6.02 | 1.81 / 6.84 |
+| Cube++ test, indoor | 3.35 / 10.67 | 2.85 / 8.34 | 2.49 / 5.35 | 2.66 / 8.64 |
+| Cube++ test, outdoor | 2.61 / 6.27 | 2.16 / 6.04 | 1.62 / 6.05 | 1.62 / 6.00 |
+
+The synthetic gate (median <= 2 degrees, test split, with the prior) passes: 1.81 (X-T3), 1.79 (X-T4), 1.85 (GFX 100). From the histogram alone it is over for all three (2.19 to 2.25), and on the synthetic validation split the elongated estimate is over too (2.06 to 2.11).
+
+**Limits.**
+
+- The real photos are from two Canon bodies; nothing was measured on a Fujifilm camera's own white balance.
+- The elongated prior trusts the camera's tint. In 13 of the 462 test photos the camera's tint is grossly wrong (more than 0.1 in log-chroma across the locus); there the median error is 5.3 degrees (round prior 17.2, histogram alone 1.3).
+- 42 of the 462 test photos are more than 1 degree worse than with the round prior.
+- Most daylight photos come out a little warmer than with the camera's white. Not all: the public X20 sea picture of the golden set and an indoor HDR DNG come out cooler.
+- On synthetic scenes, where the as-shot errors are round by assumption, it is worse than the round prior (median about 1.8 against 1.4).
+- The Sony models keep the round prior.
 
 ### Measured
 

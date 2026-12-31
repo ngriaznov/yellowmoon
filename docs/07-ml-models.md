@@ -6,7 +6,7 @@ This file describes the learned models of Yellowmoon: the illuminant estimator, 
 
 | Model | Job | Size | Runs | State |
 |---|---|---|---|---|
-| `illum` | illuminant estimate: FFCC filter + class head | 13,199 parameters per model (limit 50 k) | once per photo, CPU (`ym_color::illum`) | ships: 11 per-profile models in `data/models/illum/` |
+| `illum` | illuminant estimate: FFCC filter + class head | 13,199 parameters per model (limit 50 k) | once per photo, CPU (`ym_color::illum`) | ships: 14 per-profile models in `data/models/illum/` (11 Sony, 3 Fujifilm) |
 | `crop` | Auto crop's free crop of a photo's picture: MobileNetV2-style, 256 px input | 1,101,852 parameters | once per photo when Auto crop is asked, CPU (`ym_ml::crop_net`) | ships: `data/models/crop/` (model card there; `docs/20-auto-crop.md` §6) |
 | `bokeh` | blur radius and confidence per 2 × 2 pixels of the lens plane, for lens character (`docs/21` §7): MobileNetV2-style encoder, U-Net decoder, 1024 px long input | 1,522,122 parameters, 3,364 multiply-adds per input pixel | once per photo, CPU (`ym_ml::bokeh_net`) | ships: `data/models/bokeh/` (model card there; weights `bokeh-3`, 2026-10-25; `docs/21` §7; training in `training/bokeh/`); the classical detector is the fallback when the folder is missing or damaged |
 | `sam2` | Object masks (`docs/23` §4.4): SAM 2.1 *small*, image path only: Hiera-S image encoder with an FPN neck, prompt encoder, mask decoder; 1024 px input | 38.5 M parameters in the image path (46 M in Meta's checkpoint with the video parts), about 77 MB at f16 | encoder once per photo, decoder per click, CPU, f32 (`ym_ml::sam2`) | ships (N-16, N-17): `data/models/sam2/`, bundled from our release asset; Apache-2.0; the fourth shipped model |
@@ -29,10 +29,10 @@ Everything else in the pipeline is analytic.
 
 1. Log-chroma histograms `u = ln(G/R)`, `v = ln(G/B)` of the unmasked pixels, 64 × 64 bins, in two channels (the pixels and their local absolute deviation, the edges).
 2. An FFCC-style filter (a circular convolution with FFTs, 2 × 64 × 64 weights and a 64 × 64 bias) and a softmax over the bins give a histogram-only estimate.
-3. The camera's as-shot white balance (tag 0x7313) is a Gaussian prior on `(u, v)` multiplied into the estimate.
+3. The camera's as-shot white balance (Sony tag 0x7313, RAF tag 0xF00E) is a Gaussian prior on `(u, v)` multiplied into the estimate: round for the Sony models, long along the light locus and narrow across it for the Fujifilm ones (`docs/02`).
 4. A small class head (25 features, one `tanh` layer of 24 units, softmax) gives the class probabilities; a logistic regression gives the confidence.
 
-One model per camera profile, each under 50 k parameters, stored as JSON with base64 `f32` tensors and a SHA-256 the Rust loader checks. Training data are synthetic scenes rendered through each profile's published curves (`training/illum/`); no photographs and no measurements of our own are used. On held-out synthetic scenes the median angular error is 1.22–1.30° with the as-shot prior and 1.79–1.98° from the histogram alone, on all 11 profiles (gate: median ≤ 2°).
+One model per camera profile, each under 50 k parameters, stored as JSON with base64 `f32` tensors and a SHA-256 the Rust loader checks. Training data are synthetic scenes rendered through each profile's published curves (`training/illum/`); no model is trained on photographs and no measurements of our own are used (the Fujifilm prior's two sigmas were chosen on Cube++, `docs/02`). On held-out synthetic scenes the median angular error is 1.22–1.30° with the as-shot prior and 1.79–1.98° from the histogram alone, on the 11 Sony profiles (gate: median ≤ 2°); on the three Fujifilm profiles 1.79–1.85° and 2.19–2.25°.
 
 ## `sam2`: Object masks
 
