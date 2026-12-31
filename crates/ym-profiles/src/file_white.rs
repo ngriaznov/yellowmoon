@@ -10,8 +10,21 @@
 //! stored white is the white of a daylight of 5510 to 5640 K, not of 6504 K: against D65 their own scale
 //! comes out near `[0.92, 1, 1.09]`, against D55 within 2 % of 1 (`tests/file_white.rs`). So the daylight
 //! here is D55.
+//!
+//! A converter's DNG of a RAF does not keep the tag. For the models of [`EMBEDDED_JSON`] it is read from
+//! the cameras' own RAFs instead ([`recorded_whites`]), so that a DNG gets the scale of its RAF
+//! (`docs/39-fuji-raf.md` section 3.1).
 
+use std::sync::LazyLock;
+
+use serde::Deserialize;
+
+use crate::named::model_key;
 use crate::profile::Profile;
+
+/// The embedded table: `data/cameras/fujifilm-whites.json`, written by
+/// `training/white_scale/file_whites.py`.
+pub const EMBEDDED_JSON: &str = include_str!("../../../data/cameras/fujifilm-whites.json");
 
 /// The daylight of code 21: CIE D55.
 pub const FILE_DAYLIGHT_K: f64 = 5503.0;
@@ -51,6 +64,62 @@ impl FileWhites {
             daylight: white(g2, r2, b2),
         })
     }
+}
+
+/// One row of the table: the whites of a model, from a firmware on.
+#[derive(Debug, Deserialize)]
+struct Row {
+    model: String,
+    /// The first firmware that states these values; absent for the model's usual ones.
+    #[serde(default)]
+    from_firmware: Option<String>,
+    tag: Vec<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Table {
+    models: Vec<Row>,
+}
+
+/// A usable row, its model as compared.
+struct Recorded {
+    model: String,
+    from_firmware: Option<String>,
+    whites: FileWhites,
+}
+
+/// The rows that can be used; a table that cannot be read has none (a test reads the shipped one).
+static RECORDED: LazyLock<Vec<Recorded>> = LazyLock::new(|| {
+    serde_json::from_str::<Table>(EMBEDDED_JSON)
+        .map(|table| table.models)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            Some(Recorded {
+                model: model_key(&row.model),
+                from_firmware: row.from_firmware,
+                whites: FileWhites::from_tag(&row.tag)?,
+            })
+        })
+        .collect()
+});
+
+/// The whites that the RAFs of a Fujifilm model state; `None` for a model that is not in the table. Case
+/// and spacing of `model` do not matter. `firmware` is the four digits of the RAF header (`0203` is 2.03);
+/// without it the model's usual values are given.
+#[must_use]
+pub fn recorded_whites(model: &str, firmware: Option<&str>) -> Option<FileWhites> {
+    let wanted = model_key(model);
+    RECORDED
+        .iter()
+        .filter(|row| row.model == wanted)
+        .filter(|row| {
+            row.from_firmware
+                .as_deref()
+                .is_none_or(|from| firmware.is_some_and(|f| f >= from))
+        })
+        .max_by_key(|row| row.from_firmware.as_deref())
+        .map(|row| row.whites)
 }
 
 /// The white scale of a body for a profile, from its file's whites.

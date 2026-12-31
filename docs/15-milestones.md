@@ -900,7 +900,7 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 **RF-10 · A converter's DNG renders like its RAF** (the owner, 2026-12-25: "no, full support", on RF-G5). The camera's block in the DNG (tag 0xC000 of the copied tag block) gives the lens tables, the framing and the black level; without tables in it the file's warp is restated as tables, and the white level is read as the RAF's (`docs/39` sections 3.2 and 4.3). *Done when:* RF-G5 holds on every measured pair, or each miss is traced to what the file does not contain; no ARW or other DNG render changes, and the only RAFs that change are those of the bodies whose block states a framing.
 
-**RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves. Done 2026-12-31 with an elongated as-shot prior, 0.10 along the light locus and 0.03 across it (the owner), pipeline 0.23.0 (`docs/02`, *The Fujifilm prior*).
+**RF-09 · Illuminant models for the three profiles** (RF-05; may follow the first release). `training/illum/` on the three curves. Done 2026-12-31 with an elongated as-shot prior, 0.10 along the light locus and 0.03 across it (the owner), pipeline 0.23.0 (`docs/02`, *The Fujifilm prior*). The estimate depends on the white scale, so a converter DNG now takes its RAF's from a table of the models' whites (`docs/39` section 3.1; RF-G5 measured again on 12 of the 28 pairs, all under 0.5).
 
 **[HUMAN] RF-H1 · The Mac check** of a few RAFs, X-Trans and GFX: done on 0.4.0-beta.1 (the owner, 2026-12-26: "RAF looks fine"). **[HUMAN] RF-H2 · The wording** of README, About and the cask: accepted by the owner 2026-12-25 and applied.
 
