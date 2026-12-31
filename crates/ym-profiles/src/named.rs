@@ -50,7 +50,7 @@ fn same_maker(from_file: &str, maker: &str) -> bool {
 
 /// A model string for comparison: no white space or NULs, ASCII lower case, a leading `FinePix` removed
 /// (`FinePix X10` is the X10; the cameras write `GFX100S` and `GFX 100` alike).
-fn model_key(model: &str) -> String {
+pub(crate) fn model_key(model: &str) -> String {
     let squeezed: String = model
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '\0')

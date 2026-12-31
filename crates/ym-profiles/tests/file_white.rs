@@ -5,7 +5,8 @@
 mod common;
 
 use common::store;
-use ym_profiles::file_white::{FileWhites, white_scale};
+use serde_json::Value;
+use ym_profiles::file_white::{EMBEDDED_JSON, FileWhites, recorded_whites, white_scale};
 
 const MEASURED: [(&str, [u32; 8]); 3] = [
     ("fujifilm-x-t3", [302, 367, 823, 17, 302, 619, 482, 21]),
@@ -59,4 +60,74 @@ fn anything_else_in_the_tag_is_refused() {
     let p = store().profile_by_name("fujifilm-x-t3").unwrap();
     let wild = FileWhites::from_tag(&[302, u32::MAX, 823, 17, 302, u32::MAX, 482, 21]).unwrap();
     assert!(white_scale(&wild, p).is_none());
+}
+
+fn table() -> Value {
+    serde_json::from_str(EMBEDDED_JSON).unwrap()
+}
+
+#[test]
+fn the_table_of_recorded_whites_is_sound() {
+    let schema = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/fujifilm-whites.schema.json"),
+    )
+    .unwrap();
+    let schema = jsonschema::validator_for(&serde_json::from_str(&schema).unwrap()).unwrap();
+    let table = table();
+    assert!(schema.is_valid(&table), "{:?}", schema.validate(&table));
+
+    let rows = table["models"].as_array().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        let model = row["model"].as_str().unwrap();
+        let from = row["from_firmware"].as_str();
+        assert!(seen.insert((model, from)), "{model} twice");
+        assert_eq!(
+            row["files"].as_array().unwrap().len(),
+            row["count"],
+            "{model}"
+        );
+        // Every row is what the reader gives for it, and a scale the renderer can use.
+        let tag: Vec<u32> = serde_json::from_value(row["tag"].clone()).unwrap();
+        let whites = FileWhites::from_tag(&tag).expect(model);
+        assert_eq!(recorded_whites(model, from), Some(whites), "{model}");
+        let registry = store().registry();
+        let profile = registry
+            .named_body("FUJIFILM", model)
+            .map(|b| &b.profile)
+            .or_else(|| registry.maker_default("FUJIFILM", model))
+            .expect("a profile");
+        let profile = store().profile_by_name(profile.as_str()).unwrap();
+        assert!(white_scale(&whites, profile).is_some(), "{model}");
+    }
+}
+
+#[test]
+fn a_measured_body_states_what_the_table_holds() {
+    for (id, tag) in MEASURED {
+        let model = match id {
+            "fujifilm-x-t3" => "X-T3",
+            "fujifilm-x-t4" => "X-T4",
+            _ => "GFX100",
+        };
+        assert_eq!(recorded_whites(model, None), FileWhites::from_tag(&tag));
+    }
+}
+
+#[test]
+fn recorded_whites_follow_model_and_firmware() {
+    let usual = FileWhites::from_tag(&[302, 390, 810, 17, 302, 658, 473, 21]);
+    let later = FileWhites::from_tag(&[302, 381, 842, 17, 302, 646, 494, 21]);
+    for firmware in [None, Some("0100"), Some("0202")] {
+        assert_eq!(recorded_whites("X-T5", firmware), usual, "{firmware:?}");
+    }
+    for firmware in ["0203", "0400"] {
+        assert_eq!(recorded_whites("x-t5", Some(firmware)), later, "{firmware}");
+    }
+    assert_eq!(
+        recorded_whites("FinePix X100", None),
+        recorded_whites("X100", None)
+    );
+    assert!(recorded_whites("X-T9", None).is_none());
+    assert!(recorded_whites("", Some("0100")).is_none());
 }

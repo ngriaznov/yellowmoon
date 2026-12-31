@@ -16,6 +16,7 @@ use ym_core::dng_route::{
 };
 use ym_core::pipeline::{FullImage, FullRequest, FullTarget, NeutralOnly, RenderOptions, Renderer};
 use ym_gpu::queue::CancelToken;
+use ym_profiles::file_white::{recorded_whites, white_scale};
 use ym_raw::layout::CfaColor;
 use ym_raw::metadata::{RawMetadata, probe_bytes};
 use ym_raw::raf::codec::CodecMosaic;
@@ -59,6 +60,16 @@ fn samples(xtrans: bool) -> (Vec<u16>, [f64; 3]) {
         })
         .collect();
     (data, white)
+}
+
+/// Tag `0xF00C` as the cameras' own RAFs state it.
+fn stated(model: &str) -> Vec<u32> {
+    match model {
+        "X-T3" => vec![302, 367, 823, 17, 302, 619, 482, 21],
+        "X-T5" => vec![302, 390, 810, 17, 302, 658, 473, 21],
+        "X-E4" => vec![302, 379, 861, 17, 302, 639, 498, 21],
+        other => panic!("no tag written down for {other}"),
+    }
 }
 
 /// The light as a RAF states it: integer gains, green (1000) first, then red and blue.
@@ -193,7 +204,11 @@ fn encode_tags(tags: Vec<(u16, Vec<u8>)>) -> Vec<u8> {
 /// The private data as the converter lays it out: a maker note of odd length, padded, then the RAF
 /// record.
 fn private_data(block: &[u8]) -> Vec<u8> {
-    let header = [9u8; 132];
+    private_data_of([9u8; 132], block)
+}
+
+/// The same with a RAF header of its own in the record.
+fn private_data_of(header: [u8; 132], block: &[u8]) -> Vec<u8> {
     let mut record = b"MM".to_vec();
     record.extend(132u32.to_be_bytes());
     record.extend(header);
@@ -292,7 +307,7 @@ fn a_file_without_an_as_shot_white_takes_no_white_scale() {
 }
 
 #[test]
-fn a_stand_in_takes_its_white_scale_from_the_d65_matrix() {
+fn a_stand_in_that_is_not_in_the_table_takes_the_d65_matrix() {
     let scale = |b: &DngBuilder| {
         let d = open("DSCF0001.DNG", &b.build());
         let view = d.session.view(d.id).expect("view");
@@ -311,11 +326,11 @@ fn a_stand_in_takes_its_white_scale_from_the_d65_matrix() {
     let one = [1.0; 3];
     for xtrans in [true, false] {
         let d = |model| dng("FUJIFILM", model, xtrans, Some(0.15));
-        // A body with its own curves, and one of the same sensor family.
+        // A body with its own curves.
         assert_eq!(scale(&d("X-T3")), one);
-        assert_eq!(scale(&d("X-E4")), one);
         // A stand-in: the profile's D55 white over the body's white for D65.
-        let got = scale(&d("X-T5"));
+        assert!(recorded_whites("X-T9", None).is_none());
+        let got = scale(&d("X-T9"));
         let store = profiles();
         let curves = store
             .profile_by_name("fujifilm-x-t3")
@@ -336,7 +351,7 @@ fn a_stand_in_takes_its_white_scale_from_the_d65_matrix() {
 #[test]
 fn a_white_scale_follows_the_calibration_and_needs_a_d65_matrix() {
     let scale = |colour: &dyn Fn(&mut DngColour)| {
-        let mut b = dng("FUJIFILM", "X-T5", true, Some(0.15));
+        let mut b = dng("FUJIFILM", "X-T9", true, Some(0.15));
         colour(b.colour.as_mut().expect("colour"));
         let d = open("DSCF0001.DNG", &b.build());
         d.session
@@ -420,7 +435,7 @@ fn linear(d: &Developed) -> FullImage {
 }
 
 /// A synthetic X-T3 RAF and the DNG a converter would make of it: the same samples and the same white.
-fn raf_and_dng(xtrans: bool) -> (Vec<u8>, Vec<u8>) {
+fn raf_and_dng(model: &str, xtrans: bool) -> (Vec<u8>, Vec<u8>) {
     let (data, white) = samples(xtrans);
     let mut raf = if xtrans {
         RafBuilder::xtrans(W, H, 14, &data)
@@ -428,10 +443,11 @@ fn raf_and_dng(xtrans: bool) -> (Vec<u8>, Vec<u8>) {
         RafBuilder::bayer(W, H, 14, &data)
     };
     raf.strip = data.iter().flat_map(|v| v.to_le_bytes()).collect();
-    raf.model = "X-T3".to_owned();
+    raf.model = model.to_owned();
     raf.black = vec![BLACK as u32; raf.black.len()];
     raf.as_shot = gains(white);
     raf.exposure = (-72, 100);
+    raf.whites = stated(model);
     // The DNG below states no lens correction, so the RAF has no lens tables either.
     raf.lens = Default::default();
     let raf = raf.build();
@@ -440,7 +456,7 @@ fn raf_and_dng(xtrans: bool) -> (Vec<u8>, Vec<u8>) {
         .expect("probe")
         .crop
         .expect("a camera crop");
-    let mut converted = dng("FUJIFILM", "X-T3", xtrans, Some(0.15));
+    let mut converted = dng("FUJIFILM", model, xtrans, Some(0.15));
     converted.default_crop = Some(([crop.x, crop.y], [crop.width, crop.height]));
     (raf, converted.build())
 }
@@ -448,7 +464,7 @@ fn raf_and_dng(xtrans: bool) -> (Vec<u8>, Vec<u8>) {
 #[test]
 fn a_dng_renders_as_the_raf_of_the_same_samples() {
     for xtrans in [true, false] {
-        let (raf, converted) = raf_and_dng(xtrans);
+        let (raf, converted) = raf_and_dng("X-T3", xtrans);
         let a = open("DSCF0001.ARW", &raf);
         let b = open("DSCF0001.DNG", &converted);
         let (a, b) = (linear(&a), linear(&b));
@@ -467,42 +483,119 @@ fn a_dng_renders_as_the_raf_of_the_same_samples() {
     }
 }
 
-#[test]
-fn a_dng_gets_the_light_estimate_of_its_raf() {
+/// The light estimate and the white scale of a file, with the light estimator of its profile.
+fn estimated(env: &ym_core::session::SessionEnv, name: &str, bytes: &[u8]) -> ([f64; 3], [f64; 3]) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).expect("write");
+    let raw = ym_raw::decode::decode(&path).expect("decode");
+    let camera = PhotoCamera::new(&env.profiles, &raw.meta, None);
+    let profile = env.profiles.resolve(&camera.matched);
+    let model = env.illuminants.get(profile.id.as_str());
+    let est = AutoEstimates::compute(
+        &raw,
+        &AutoInputs {
+            profile,
+            illuminant_model: model.map(Arc::as_ref),
+            priors: &env.priors,
+        },
+    )
+    .expect("estimates");
+    assert!(matches!(
+        est.illuminant.source,
+        IlluminantSource::Model {
+            prior_used: true,
+            ..
+        }
+    ));
+    (est.color.w_scene_initial, camera.matched.white_scale)
+}
+
+/// The DNG of a body against its RAF: the same white scale and the same light estimate. `own` says that the
+/// body has curves of its own, so the scale is 1, 1, 1.
+fn assert_dng_reads_as_raf(model: &str, own: bool) {
     let mut env = base_env();
     env.illuminants = Arc::new(IlluminantModels::load(&data_root(), &env.profiles));
     for xtrans in [true, false] {
-        let (raf, converted) = raf_and_dng(xtrans);
-        let [a, b] = [("a.RAF", raf), ("b.DNG", converted)].map(|(name, bytes)| {
-            let dir = tempfile::tempdir().expect("temp dir");
-            let path = dir.path().join(name);
-            std::fs::write(&path, bytes).expect("write");
-            let raw = ym_raw::decode::decode(&path).expect("decode");
-            let camera = PhotoCamera::new(&env.profiles, &raw.meta, None);
-            let profile = env.profiles.resolve(&camera.matched);
-            let model = env.illuminants.get(profile.id.as_str());
-            let est = AutoEstimates::compute(
-                &raw,
-                &AutoInputs {
-                    profile,
-                    illuminant_model: model.map(Arc::as_ref),
-                    priors: &env.priors,
-                },
-            )
-            .expect("estimates");
-            assert!(matches!(
-                est.illuminant.source,
-                IlluminantSource::Model {
-                    prior_used: true,
-                    ..
-                }
-            ));
-            est.color.w_scene_initial
-        });
+        let (raf, converted) = raf_and_dng(model, xtrans);
+        let (a, scale_a) = estimated(&env, "a.RAF", &raf);
+        let (b, scale_b) = estimated(&env, "b.DNG", &converted);
+        assert_eq!(scale_a, scale_b, "{model}, xtrans {xtrans}");
+        assert_eq!(scale_a == [1.0; 3], own, "{model}: {scale_a:?}");
         // Not the same bits: the DNG states the white as a neutral, rounded fractions of the RAF's gains.
         for (x, y) in a.iter().zip(&b) {
-            assert!((x / y - 1.0).abs() < 1e-5, "xtrans {xtrans}: {a:?} {b:?}");
+            assert!(
+                (x / y - 1.0).abs() < 1e-5,
+                "{model}, xtrans {xtrans}: {a:?} {b:?}"
+            );
         }
+    }
+}
+
+#[test]
+fn a_dng_gets_the_light_estimate_of_its_raf() {
+    assert_dng_reads_as_raf("X-T3", true);
+}
+
+/// The X-T5's matrix here (a made-up one) disagrees with its tag.
+#[test]
+fn a_dng_of_a_stand_in_gets_the_light_estimate_of_its_raf() {
+    assert_dng_reads_as_raf("X-T5", false);
+}
+
+#[test]
+fn a_dng_of_a_sensor_family_body_gets_the_light_estimate_of_its_raf() {
+    assert_dng_reads_as_raf("X-E4", false);
+}
+
+/// The record of a converted file that states the firmware of the camera.
+fn firmware_record(firmware: &[u8; 4]) -> Vec<u8> {
+    let mut header = [0u8; 132];
+    header[44..48].copy_from_slice(firmware);
+    private_data_of(header, &tag_block(Some((-72, 100))))
+}
+
+#[test]
+fn a_dng_takes_the_whites_of_its_firmware() {
+    let scale = |private: Option<Vec<u8>>| {
+        let mut b = dng("FUJIFILM", "X-T5", true, Some(0.15));
+        b.private_data = private;
+        let m = meta(&b);
+        let camera = PhotoCamera::new(&profiles(), &m, None);
+        camera.matched.white_scale
+    };
+    let want = |firmware| {
+        let store = profiles();
+        let profile = store.profile_by_name("fujifilm-x-t3").expect("profile");
+        let whites = recorded_whites("X-T5", firmware).expect("in the table");
+        white_scale(&whites, profile).expect("a scale").scale
+    };
+    assert_ne!(want(None), want(Some("0203")));
+    assert_eq!(scale(None), want(None));
+    assert_eq!(scale(Some(firmware_record(b"0100"))), want(None));
+    assert_eq!(scale(Some(firmware_record(b"0203"))), want(Some("0203")));
+    assert_eq!(scale(Some(firmware_record(b"0400"))), want(Some("0203")));
+    // No digits, or a record cut short: the usual values.
+    assert_eq!(scale(Some(firmware_record(b"v2.3"))), want(None));
+    let whole = firmware_record(b"0203");
+    for length in 0..RECORD_AT + 8 + 6 + 48 {
+        assert_eq!(
+            scale(Some(whole[..length].to_vec())),
+            want(None),
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_dng_of_the_table_without_an_as_shot_white_takes_no_white_scale() {
+    for model in ["X-T5", "X-E4"] {
+        let mut b = dng("FUJIFILM", model, true, Some(0.15));
+        b.colour.as_mut().expect("colour").as_shot_neutral = None;
+        let m = meta(&b);
+        assert!(recorded_whites(&m.model, None).is_some(), "{model}");
+        let camera = PhotoCamera::new(&profiles(), &m, None);
+        assert_eq!(camera.matched.white_scale, [1.0; 3], "{model}");
     }
 }
 

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ngriaznov/yellowmoon/crates/ym-profiles/schema/fujifilm-whites.schema.json",
+  "title": "Yellowmoon Fujifilm whites",
+  "description": "data/cameras/fujifilm-whites.json: tag 0xF00C as the cameras' own RAFs state it, per model, for a converter DNG of the model (docs/39 section 3.1). Embedded in ym-profiles.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "models"],
+  "properties": {
+    "source": { "type": "string", "minLength": 1 },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "tag", "firmware", "count", "files"],
+        "properties": {
+          "model": { "description": "The model string of the RAF header.", "type": "string", "minLength": 1 },
+          "from_firmware": { "description": "The first firmware that states these values; absent for the model's usual ones.", "$ref": "#/$defs/firmware" },
+          "tag": {
+            "description": "Green, red, blue and illuminant, for code 17 then code 21.",
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "firmware": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/firmware" } },
+          "count": { "description": "How many distinct shots stated these values.", "type": "integer", "minimum": 1 },
+          "files": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "\\.RAF$" } }
+        }
+      }
+    }
+  },
+  "$defs": { "firmware": { "type": "string", "pattern": "^[0-9]{4}$" } }
+}

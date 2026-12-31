@@ -289,6 +289,10 @@ pub struct DngInfo {
     /// ([`fuji`](super::fuji)); `None` for every other file.
     #[serde(default)]
     pub raf_exposure_offset_ev: Option<f64>,
+    /// The camera's firmware in the same record, four digits (`0203` is 2.03); `None` for every other
+    /// file.
+    #[serde(default)]
+    pub raf_firmware: Option<String>,
     /// The lens correction of the camera's block in the same record ([`fuji`](super::fuji)), which takes
     /// the place of the file's lens opcodes; `None` for a file without one.
     #[serde(default)]
@@ -1089,6 +1093,9 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
     let raf_exposure_offset_ev = super::fuji::is_fujifilm(&make)
         .then(|| super::fuji::recorded_exposure_offset(&private_data))
         .flatten();
+    let raf_firmware = super::fuji::is_fujifilm(&make)
+        .then(|| super::fuji::recorded_firmware(&private_data))
+        .flatten();
     // Our own export is decided first and never reads the private data as a Sony file's.
     let own_export = classify_kind(
         &make,
@@ -1472,6 +1479,7 @@ pub fn probe_container(container: &Container) -> Result<DngInfo, RawError> {
         opcode_lists,
         opcodes,
         raf_exposure_offset_ev,
+        raf_firmware,
         raf_lens: None,
         private_data,
         sony: sony_private,

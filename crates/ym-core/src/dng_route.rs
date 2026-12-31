@@ -114,8 +114,10 @@ pub fn color_route_of(meta: &RawMetadata) -> ColorRoute {
 /// that borrows a profile, the file's own daylight white against the profile's. `None` for a body with its
 /// own curves (the scale is 1, 1, 1), for a file without the data and for every other maker.
 ///
-/// A RAF states the white itself. A DNG states a matrix for D65 instead, so only a stand-in takes its
-/// scale from it: a body of the profile's own sensor family is closer to 1, 1, 1 than to its matrix.
+/// A RAF states the white itself. A converter's DNG does not keep it, so it is taken from the table of what
+/// the model's RAFs state ([`file_white::recorded_whites`]), and the two files get the same scale. A model
+/// that is not in the table has only the DNG's matrix for D65, which only a stand-in takes: a body of the
+/// profile's own sensor family is closer to 1, 1, 1 than to its matrix.
 #[must_use]
 pub fn file_white_scale(
     meta: &RawMetadata,
@@ -128,9 +130,12 @@ pub fn file_white_scale(
     if let Some(info) = meta.dng.as_deref() {
         // A file that does not state its as-shot white does not state its body's colour either: an HDR
         // merge can hold a placeholder matrix.
-        if matches!(matched.how, MatchKind::SensorFamily { .. })
-            || fuji::neutral_rgb(info).is_none()
+        fuji::neutral_rgb(info)?;
+        if let Some(whites) = file_white::recorded_whites(&meta.model, info.raf_firmware.as_deref())
         {
+            return file_white::white_scale(&whites, profile).map(|s| s.scale);
+        }
+        if matches!(matched.how, MatchKind::SensorFamily { .. }) {
             return None;
         }
         return dng_white_scale(info, profile);

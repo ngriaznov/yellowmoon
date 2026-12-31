@@ -45,18 +45,23 @@ const MAX_BLOCKS: usize = 64;
 
 /// The RAF's tag block in `DNGPrivateData`, where Adobe's converter copies it; `None` when there is no
 /// record or it cannot be read.
+fn recorded_tags(private: &[u8]) -> Option<Tags> {
+    Tags::read(record_directory(record_body(private)?)?).ok()
+}
+
+/// The body of the `RAF ` block of `DNGPrivateData`.
 ///
 /// The data is `Adobe\0`, then blocks of a 4-character name, a big-endian length and the body, padded to
 /// even. The body of `RAF ` is `MM`, a length and the start of the RAF header, then a length and the tag
 /// block.
-fn recorded_tags(private: &[u8]) -> Option<Tags> {
+fn record_body(private: &[u8]) -> Option<&[u8]> {
     let mut rest = private.strip_prefix(b"Adobe\0")?;
     for _ in 0..MAX_BLOCKS {
         let length = usize::try_from(ByteOrder::Big.u32(rest, 4)?).ok()?;
         let end = length.checked_add(8)?;
         let body = rest.get(8..end)?;
         if rest.starts_with(b"RAF ") {
-            return Tags::read(record_directory(body)?).ok();
+            return Some(body);
         }
         rest = rest.get(end.checked_add(length % 2)?..)?;
     }
@@ -71,6 +76,27 @@ pub(crate) fn recorded_exposure_offset(private: &[u8]) -> Option<f64> {
     let tags = recorded_tags(private)?;
     tags.get(TAG_EXPOSURE_OFFSET)?;
     Some(tags.exposure_offset_ev().unwrap_or(0.0))
+}
+
+/// Where the firmware is in the part of the RAF header that the record keeps: byte 60 of the file, and the
+/// record starts after the 16 bytes of the magic.
+const RECORD_FIRMWARE_AT: usize = 44;
+
+/// The firmware of the camera (`0203` is 2.03) from the RAF record of `DNGPrivateData`; `None` when there
+/// is no record or it does not hold four digits there.
+#[must_use]
+pub(crate) fn recorded_firmware(private: &[u8]) -> Option<String> {
+    let body = record_body(private)?;
+    if !body.starts_with(b"MM") {
+        return None;
+    }
+    let header_len = usize::try_from(ByteOrder::Big.u32(body, 2)?).ok()?;
+    let header = body.get(6..header_len.checked_add(6)?)?;
+    let digits = header.get(RECORD_FIRMWARE_AT..)?.first_chunk::<4>()?;
+    digits
+        .iter()
+        .all(u8::is_ascii_digit)
+        .then(|| digits.iter().copied().map(char::from).collect())
 }
 
 /// Takes for a converter's DNG what its RAF would give and the DNG does not state: the lens tables, the black
