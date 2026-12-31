@@ -9,22 +9,31 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
-The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different.
+## [0.4.2] - 2026-12-31
+
+This release makes a filled area in **Object Removal** keep the right colour when you adjust the photo, and fixes long dialogs and a few smaller things. The pipeline version is 0.22.2 (0.4.1 had 0.22.1). **Only photos with an Object Removal node, and DNG files made from Fujifilm S3 Pro and S5 Pro raws, can look different; every other photo comes out with the same pixels as in 0.4.1.** Settings files, presets and albums have the same format as before.
 
 ### Added
 
 - **Manual pages for the `ym` command.** `man ym` and `man ym-render` show what `--help` shows. Homebrew installs them.
+- **Pictures in the user guide:** the node view, Object Removal, saving a preset and importing looks.
 
 ### Fixed
 
-- **A dialog too tall for the window keeps its buttons in view.** Its middle scrolls, with the wheel too; before, a button could be cut off and the wheel over the dialog did nothing.
-- **Dialogs and menus no longer show two thin scroll bars when everything fits.** With scroll bars that are always shown (as with a mouse), every one of them had a light line at the right and at the foot.
-- **Object Removal: the list says "Finding…" while it looks for the object you clicked.** It kept asking for the click, sometimes for minutes on a slow computer.
-- **Object Removal: a removal says "Finding…" until it is made.** The first removal on a photo could be listed as done for minutes while the photo still showed the thing.
-- **`ym render --help` no longer shows an example with an option that does not exist.**
-- **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
 - **Object Removal: a filled area keeps its colour when you change the exposure.** Next to something dark or strongly coloured, a Fill in a darkened photo could stay too light and turn teal or grey.
 - **Object Removal: a filled area follows your adjustments.** With Object Removal after Main, a Fill could stand out as too light, too dark or off in colour when you changed Exposure, Shadows, Black, Saturation, the curve and other controls. It now takes the same adjustments as the picture round it. Adjustments limited by a mask are not covered.
+- **Object Removal: a removal says "Finding…" until it is made.** The first removal on a photo could be listed as done for minutes while the photo still showed the thing.
+- **Object Removal: the list says "Finding…" while it looks for the object you clicked.** It kept asking for the click, sometimes for minutes on a slow computer.
+- **Fujifilm S3 Pro and S5 Pro DNGs: a blown sky no longer turns violet when you darken it.**
+- **A dialog too tall for the window keeps its buttons in view.** Its middle scrolls, with the wheel too; before, a button could be cut off and the wheel over the dialog did nothing.
+- **Dialogs and menus no longer show two thin scroll bars when everything fits.** With scroll bars that are always shown (as with a mouse), every one of them had a light line at the right and at the foot.
+- **`ym render --help` no longer shows an example with an option that does not exist.**
+
+### Known limits
+
+- A filled area does not take adjustments that are limited by a mask in a node before Object Removal, so it can stand out there.
+- If the mark leaves out a shadow, or part of the object, the filled area keeps its own tone there and an edge can show. Mark a little more.
+- The changes were checked on a Mac by the automated tests only, not by hand.
 
 ## [0.4.1] - 2026-12-30
 
