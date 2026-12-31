@@ -1,12 +1,11 @@
 """Writes ``data/models/illum/MODEL_CARD.md`` from the model files and the reports in ``data/models/illum/metrics/``.
 
-    python3 -m training.illum.model_card [--date 2026-10-12]
+    python3 -m training.illum.model_card
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
 import hashlib
 import json
 import sys
@@ -18,6 +17,8 @@ from training.illum import spectra as sp
 
 MODELS = paths.REPO_ROOT / "data" / "models" / "illum"
 STAND_IN = "sony-ilce-7rm4"
+#: When each maker's models were made.
+DATES = {"sony": "2026-10-12", "fujifilm": "2026-12-31"}
 
 
 def _f(x, nd=2):
@@ -28,7 +29,7 @@ def _row(s, nd=2):
     return f"{_f(s['median'], nd)} / {_f(s['p90'], nd)} / {_f(s['max'], 1)}"
 
 
-def build(date: str, models_dir: Path = MODELS) -> str:
+def build(models_dir: Path = MODELS) -> str:
     reps = {}
     models = {}
     for p in sp.ALL_PROFILES:
@@ -44,7 +45,7 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     out = []
     w = out.append
     w("# Model card: `illum`, the illuminant estimator\n")
-    w(f"Version {any_m.version}, {date}. Trained with `training/illum/` at git base `{meta.get('git_base', 'unknown')[:12]}` "
+    w(f"Version {any_m.version}, {DATES['sony']}. Trained with `training/illum/` at git base `{meta.get('git_base', 'unknown')[:12]}` "
       f"(working tree; training sources SHA-256 `{meta.get('training_code_sha256', 'unknown')[:16]}`). "
       "Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.\n")
     later = {}
@@ -53,7 +54,7 @@ def build(date: str, models_dir: Path = MODELS) -> str:
         if k[1] != meta.get("training_code_sha256", "unknown"):
             later.setdefault(k, []).append(pid)
     for (base, code), pids in later.items():
-        w(f"{', '.join(f'`{p}`' for p in pids)}: trained later with the same recipe, at git base `{base[:12]}` "
+        w(f"{', '.join(f'`{p}`' for p in pids)}: trained later ({DATES[pids[0].split('-')[0]]}) with the same recipe, at git base `{base[:12]}` "
           f"(training sources SHA-256 `{code[:16]}`; the sources differ in the list of profiles, in the nominal noise values of the new ones "
           "and in the Fujifilm prior).\n")
     kept = {pid: m.meta["filters"] for pid, m in models.items() if "filters" in m.meta}
@@ -302,7 +303,7 @@ def build(date: str, models_dir: Path = MODELS) -> str:
     w("* **Off-locus lights** (coloured stage lighting, sodium or mercury lamps) are outside the training distribution (generated lights are within 0.012 of the locus).")
     w("* **The 4000 K junction** of the profile locus makes CCT and Duv unreliable between about 3800 and 4300 K (`docs/03`); the estimator's `w_scene` does not depend on it, but the CCT that is read from it does.\n")
     w("## Provenance\n")
-    w(f"* Date {date}; model version {any_m.version}; training code at git base `{meta.get('git_base', 'unknown')}` plus the working tree "
+    w(f"* Sony models {DATES['sony']}, Fujifilm models {DATES['fujifilm']}; model version {any_m.version}; training code at git base `{meta.get('git_base', 'unknown')}` plus the working tree "
       f"(`training_code_sha256` {meta.get('training_code_sha256', 'unknown')}).")
     w("* Reproduce: `pip install -r training/requirements.txt`, `tools/fetch/spectral.sh`, `python3 -m training.illum.run_all`, "
       "`python3 -m training.illum.model_card`, `python3 -m training.illum.export_vectors`.")
@@ -312,12 +313,11 @@ def build(date: str, models_dir: Path = MODELS) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--date", default=datetime.date.today().isoformat())
     ap.add_argument("--models-dir", type=Path, default=MODELS)
     ap.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
     out = args.out or args.models_dir / "MODEL_CARD.md"
-    out.write_text(build(args.date, args.models_dir))
+    out.write_text(build(args.models_dir))
     sums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(args.models_dir.glob("*.json"))]
     (args.models_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n")
     print("wrote", out)

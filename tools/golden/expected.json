@@ -69,10 +69,10 @@
       "pipeline_version": "0.23.0"
     },
     "dng-converted/default-xpro1": {
-      "pixels_sha256": "ef3a5264f8f240867c58d89849ef08ec3b14ca3d02ce200b9f5d80e0f643c19d",
+      "pixels_sha256": "c31d8fbf291c698932fc4e38dfccf8a5702caa4c79bf2bcffe1e833414c3d943",
       "width": 4796,
       "height": 3198,
-      "pipeline_version": "0.22.0"
+      "pipeline_version": "0.23.0"
     },
     "dng-converted/linear-d1x": {
       "pixels_sha256": "d71d4bfbf7720917b94e98d024ccec97e107039b3ac1376fcc7a7b7ad1cdb251",
@@ -1379,6 +1379,13 @@
       "changed": 7,
       "added": 0,
       "max_delta_e_2000": 7.746840322873994
+    },
+    {
+      "pipeline_version": "0.23.0",
+      "note": "Pipeline 0.23.0 (RF-09): Fujifilm photos on the Fujifilm profiles take their white balance from the illuminant estimate instead of the camera's white.",
+      "changed": 1,
+      "added": 0,
+      "max_delta_e_2000": 7.944492810397677
     }
   ]
 }

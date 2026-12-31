@@ -1,8 +1,8 @@
 # Model card: `illum`, the illuminant estimator
 
-Version 1.0.0, 2026-12-31. Trained with `training/illum/` at git base `55bc009af21e` (working tree; training sources SHA-256 `204df1367341aabd`). Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.
+Version 1.0.0, 2026-10-12. Trained with `training/illum/` at git base `55bc009af21e` (working tree; training sources SHA-256 `204df1367341aabd`). Runs in `ym_color::illum` (`crates/ym-color/src/illum.rs`), once per photo, on the CPU.
 
-`fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100`: trained later with the same recipe, at git base `96a8844fedae` (training sources SHA-256 `42f57f13b9fd03f2`; the sources differ in the list of profiles, in the nominal noise values of the new ones and in the Fujifilm prior).
+`fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100`: trained later (2026-12-31) with the same recipe, at git base `96a8844fedae` (training sources SHA-256 `42f57f13b9fd03f2`; the sources differ in the list of profiles, in the nominal noise values of the new ones and in the Fujifilm prior).
 
 The filters of `fujifilm-x-t3`, `fujifilm-x-t4`, `fujifilm-gfx-100` were trained with the round as-shot prior (git base `db5d929a0af6`, training sources SHA-256 `a97a0e0b97dd8c91`) and kept; their class head, confidence and calibration were fitted afterwards with the elongated prior (`run_all --filters-from`).
 
@@ -310,6 +310,6 @@ All profiles (with the as-shot prior), worst median / worst p95 over the nine li
 
 ## Provenance
 
-* Date 2026-12-31; model version 1.0.0; training code at git base `55bc009af21ebd001bc3c5c358e62997a80e46b0` plus the working tree (`training_code_sha256` 204df1367341aabdabc14e213ac2d6d3cb07b0068dd01d3e59947d765e985166).
+* Sony models 2026-10-12, Fujifilm models 2026-12-31; model version 1.0.0; training code at git base `55bc009af21ebd001bc3c5c358e62997a80e46b0` plus the working tree (`training_code_sha256` 204df1367341aabdabc14e213ac2d6d3cb07b0068dd01d3e59947d765e985166).
 * Reproduce: `pip install -r training/requirements.txt`, `tools/fetch/spectral.sh`, `python3 -m training.illum.run_all`, `python3 -m training.illum.model_card`, `python3 -m training.illum.export_vectors`.
 * Rust parity: `crates/ym-color/tests/illum.rs` against `tests/data/illum/` (1e-9).

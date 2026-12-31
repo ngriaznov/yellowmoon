@@ -943,6 +943,7 @@ The synthetic gate (median <= 2 degrees, test split, with the prior) passes: 1.8
 - 42 of the 462 test photos are more than 1 degree worse than with the round prior.
 - Most daylight photos come out a little warmer than with the camera's white. Not all: the public X20 sea picture of the golden set and an indoor HDR DNG come out cooler.
 - On synthetic scenes, where the as-shot errors are round by assumption, it is worse than the round prior (median about 1.8 against 1.4).
+- A converter DNG against its RAF (12 real pairs): the two exact bodies (X-T3, X-T4) read the same; the others differ by 50 to 250 K, about as much as with the camera's white before, because a DNG has no tag 0xF00C for the white scale (`docs/39` section 3.1).
 - The Sony models keep the round prior.
 
 ### Measured

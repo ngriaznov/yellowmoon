@@ -13,7 +13,7 @@ The pipeline version is 0.23.0 (0.4.1 had 0.22.1). **Fujifilm photos from X and 
 
 ### Changed
 
-- **Fujifilm: Auto white balance now reads the light in the photo.** Until now it took the camera's own white balance. It keeps the camera's tint and corrects its colour temperature where the picture says otherwise, which helps most indoors. **Most daylight photos come out a little warmer.** This covers RAF files and DNG files made from them.
+- **Fujifilm: Auto white balance now reads the light in the photo.** Until now it took the camera's own white balance. It keeps close to the camera's tint and corrects the colour temperature where the picture says otherwise. **Most daylight photos come out a little warmer.** This covers RAF files and DNG files made from them.
 
 ### Added
 
