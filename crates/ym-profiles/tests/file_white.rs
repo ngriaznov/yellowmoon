@@ -98,7 +98,12 @@ fn the_table_of_recorded_whites_is_sound() {
             .or_else(|| registry.maker_default("FUJIFILM", model))
             .expect("a profile");
         let profile = store().profile_by_name(profile.as_str()).unwrap();
-        assert!(white_scale(&whites, profile).is_some(), "{model}");
+        let got = white_scale(&whites, profile).expect(model);
+        eprintln!(
+            "{model}: daylight {:.3?}, apart {:.1} %",
+            got.scale,
+            100.0 * got.disagreement()
+        );
     }
 }
 

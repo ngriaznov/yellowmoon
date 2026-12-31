@@ -16,9 +16,11 @@ use ym_core::dng_route::{
 };
 use ym_core::pipeline::{FullImage, FullRequest, FullTarget, NeutralOnly, RenderOptions, Renderer};
 use ym_gpu::queue::CancelToken;
-use ym_profiles::file_white::{recorded_whites, white_scale};
+use ym_profiles::detect::MatchKind;
+use ym_profiles::file_white::{EMBEDDED_JSON, recorded_whites, white_scale};
 use ym_raw::layout::CfaColor;
 use ym_raw::metadata::{RawMetadata, probe_bytes};
+use ym_raw::raf::StandardWhite;
 use ym_raw::raf::codec::CodecMosaic;
 use ym_raw::testgen::dng::Opcode;
 use ym_raw::testgen::dng::{DngBuilder, DngCfa, DngColour};
@@ -311,7 +313,7 @@ fn a_stand_in_that_is_not_in_the_table_takes_the_d65_matrix() {
     let scale = |b: &DngBuilder| {
         let d = open("DSCF0001.DNG", &b.build());
         let view = d.session.view(d.id).expect("view");
-        let stand_in = view.camera.matched.how != ym_profiles::detect::MatchKind::Exact;
+        let stand_in = view.camera.matched.how != MatchKind::Exact;
         assert_eq!(
             route_name(&d.source().raw.meta, stand_in).map(|r| r.id),
             Some(if stand_in {
@@ -585,6 +587,53 @@ fn a_dng_takes_the_whites_of_its_firmware() {
             "{length}"
         );
     }
+}
+
+/// For every row of the table, whatever the body's match (own curves, sensor family or stand-in), the DNG
+/// takes the white scale of the RAF that states the row's tag.
+#[test]
+fn every_model_of_the_table_has_one_white_scale_for_raf_and_dng() {
+    let table: serde_json::Value = serde_json::from_str(EMBEDDED_JSON).expect("the table");
+    let rows = table["models"].as_array().expect("rows");
+    let store = profiles();
+    let (raf, converted) = raf_and_dng("X-T3", true);
+    let raf = probe_bytes(&raf).expect("RAF");
+    let converted = probe_bytes(&converted).expect("DNG");
+    let mut matches = std::collections::HashSet::new();
+    // The two whose header states no firmware are rows as any other.
+    for model in ["X-A3", "X-A10"] {
+        assert!(rows.iter().any(|row| row["model"] == model), "{model}");
+    }
+    for row in rows {
+        let model = row["model"].as_str().expect("model");
+        let tag: Vec<u32> = serde_json::from_value(row["tag"].clone()).expect("tag");
+        let mut a = raf.clone();
+        a.model = model.to_owned();
+        a.raf.as_deref_mut().expect("a RAF").standard_whites = tag
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[g, r, b, illuminant]| StandardWhite {
+                illuminant,
+                grb: [g, r, b],
+            })
+            .collect();
+        let mut b = converted.clone();
+        b.model = model.to_owned();
+        b.dng.as_deref_mut().expect("a DNG").raf_firmware =
+            row["from_firmware"].as_str().map(str::to_owned);
+        let [a, b] = [a, b].map(|m| PhotoCamera::new(&store, &m, None).matched);
+        assert_eq!(a.how, b.how, "{model}");
+        assert_eq!(a.white_scale, b.white_scale, "{model}");
+        // A body with curves of its own keeps 1, 1, 1; every other one takes the file's white.
+        assert_eq!(
+            a.how == MatchKind::Exact,
+            a.white_scale == [1.0; 3],
+            "{model}"
+        );
+        matches.insert(std::mem::discriminant(&a.how));
+    }
+    assert_eq!(matches.len(), 3, "exact, family and stand-in bodies");
 }
 
 #[test]

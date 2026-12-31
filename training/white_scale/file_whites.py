@@ -12,7 +12,8 @@ raw.pixls.us. The files are never committed: ``tools/fetch/raf-samples.sh`` and 
 (RAF header, tag block and the start of the sensor section) is enough.
 
 A model normally states one set of values in every file. When it does not, the sets must follow the firmware
-(bytes 60 to 63 of the RAF header): the set of most files is the base and each other set starts at the lowest
+(bytes 60 to 63 of the RAF header; some bodies, the X-A3 and X-A10, have no digits there, and their files state
+no firmware): the set of most files is the base and each other set starts at the lowest
 firmware that stated it, above every firmware of the base. Anything else stops the script.
 """
 
@@ -66,7 +67,7 @@ def read_shot(name: str, data: bytes) -> Shot | None:
         return None
     try:
         model = data[28:60].split(b"\0")[0].decode("ascii")
-        firmware = data[60:64].decode("ascii")
+        firmware = data[60:64].decode("ascii", "replace")
         _, _, tags_at, tags_len, cfa_at, cfa_len = struct.unpack_from(">6I", data, 84)
         section = data[cfa_at : cfa_at + cfa_len]
         (first,) = struct.unpack_from("<I", section, 4)
@@ -81,8 +82,10 @@ def read_shot(name: str, data: bytes) -> Shot | None:
         values = struct.unpack_from("<8I", section, at)
     except (struct.error, UnicodeDecodeError):
         return None
-    if (values[3], values[7]) != CODES or 0 in values or not model or not firmware.isdigit():
+    if (values[3], values[7]) != CODES or 0 in values or not model:
         return None
+    if not firmware.isdigit():
+        firmware = ""
     identity = data[tags_at : tags_at + tags_len] + section[:CFA_HEAD]
     return Shot(name, model, firmware, values, hashlib.sha256(identity).hexdigest())
 
@@ -115,7 +118,7 @@ def build_models(shots: list[Shot]) -> list[dict]:
             if group is not base:
                 row["from_firmware"] = min(s.firmware for s in group)
             row["tag"] = list(group[0].values)
-            row["firmware"] = sorted({s.firmware for s in group})
+            row["firmware"] = sorted({s.firmware for s in group if s.firmware})
             row["count"] = len(group)
             row["files"] = sorted(s.name for s in group)
             rows.append(row)

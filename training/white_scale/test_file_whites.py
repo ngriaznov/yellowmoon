@@ -40,6 +40,11 @@ class Reading(unittest.TestCase):
         shot = fw.read_shot("a.RAF", raf(firmware="0203", values=LATER))
         self.assertEqual((shot.model, shot.firmware, shot.values), ("X-T5", "0203", LATER))
 
+    def test_a_header_without_a_firmware_still_states_its_whites(self):
+        shot = fw.read_shot("a.RAF", raf(model="X-A3", firmware="0Dgi"))
+        self.assertEqual((shot.firmware, shot.values), ("", USUAL))
+        self.assertEqual(fw.build_models([shot])[0]["firmware"], [])
+
     def test_what_is_refused_is_never_an_error(self):
         whole = raf()
         for length in range(len(whole)):

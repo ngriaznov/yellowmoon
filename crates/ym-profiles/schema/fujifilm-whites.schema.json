@@ -25,7 +25,7 @@
             "maxItems": 8,
             "items": { "type": "integer", "minimum": 1 }
           },
-          "firmware": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/firmware" } },
+          "firmware": { "description": "The firmware of the files; empty where the header states none.", "type": "array", "items": { "$ref": "#/$defs/firmware" } },
           "count": { "description": "How many distinct shots stated these values.", "type": "integer", "minimum": 1 },
           "files": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "\\.RAF$" } }
         }
