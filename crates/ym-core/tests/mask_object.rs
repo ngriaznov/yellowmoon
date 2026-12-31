@@ -511,18 +511,19 @@ fn the_encoder_starts_in_the_background_a_find_waits_for_it_and_the_features_are
         [(id, ObjectPhase::Preparing), (id, ObjectPhase::Idle)]
     );
     // The cache is used: the next clicks (and the same photo with other nodes' settings) run no encoder.
-    let t = Instant::now();
+    // Counted, not timed, as a click's time depends on the load of the machine: with no encoder running or wanted before
+    // this find, a count still at 1 and nothing preparing after it say it was a decode alone.
+    assert!(!r.object_preparing(id));
     let src2 = with_row(&d.source(), &points, None);
     let second = found(&r, &src2, 0, point(0.3, 0.45, false));
     assert!(
         matches!(second, MaskFound::Found { ref points, .. } if points.len() == 2 && !points[1].2)
     );
-    assert!(
-        t.elapsed() < Duration::from_secs(3),
-        "a second find is a decode ({:?})",
-        t.elapsed()
-    );
     assert_eq!(r.object_encodes(id), 1, "the features were kept");
+    assert!(
+        !r.object_preparing(id),
+        "a second find left an encoder running or waiting"
+    );
     // A prompt that was found is in the cache: the frame that follows decodes nothing, and still shows it.
     let MaskFound::Found { points: both, .. } = second else {
         unreachable!()
