@@ -15,6 +15,10 @@ The pipeline version is 0.22.2 (0.4.1 had 0.22.1). Only photos with an Object Re
 
 - **Manual pages for the `ym` command.** `man ym` and `man ym-render` show what `--help` shows. Homebrew installs them.
 
+### Changed
+
+- **A thin line above a dialog's buttons shows that there is more below.**
+
 ### Fixed
 
 - **A dialog too tall for the window keeps its buttons in view.** Its middle scrolls, with the wheel too; before, a button could be cut off and the wheel over the dialog did nothing.

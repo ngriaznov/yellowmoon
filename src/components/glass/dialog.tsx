@@ -5,6 +5,7 @@ import { XIcon } from "lucide-react"
 import { flushSync } from "react-dom"
 
 import { Button } from "@/components/glass/button"
+import { watchMoreBelow } from "@/components/glass/more-below"
 
 type Morph = { setTrigger: (el: HTMLElement | null) => void; setContent: (el: HTMLElement | null) => void; morphing: boolean }
 const MorphContext = React.createContext<Morph | null>(null)
@@ -164,9 +165,22 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return <div data-slot="dialog-header" className={cn("flex flex-col gap-1.5 pe-8", className)} {...props} />
 }
 
-/** The scrolling middle of a long dialog: the header and footer stay put while this scrolls. */
-function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-body" className={cn("-mx-6 min-h-0 overflow-y-auto overscroll-contain px-6", className)} {...props} />
+/** The scrolling middle of a long dialog: the header and footer stay put while this scrolls, with a line above the footer while there is more. */
+function DialogBody({ className, ref, ...props }: React.ComponentProps<"div">) {
+  const setRef = React.useCallback(
+    (node: HTMLDivElement) => {
+      const stop = watchMoreBelow(node)
+      if (typeof ref === "function") ref(node)
+      else if (ref) ref.current = node
+      return () => {
+        stop()
+        if (typeof ref === "function") ref(null)
+        else if (ref) ref.current = null
+      }
+    },
+    [ref]
+  )
+  return <div ref={setRef} data-slot="dialog-body" className={cn("-mx-6 min-h-0 overflow-y-auto overscroll-contain px-6", className)} {...props} />
 }
 
 function DialogFooter({ className, showCloseButton = false, children, ...props }: React.ComponentProps<"div"> & { showCloseButton?: boolean }) {
