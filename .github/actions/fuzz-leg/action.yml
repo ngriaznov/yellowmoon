@@ -1,0 +1,113 @@
+# One leg of one target of the fuzzing campaign (.github/workflows/fuzz-campaign.yml). The job checks the repository out first.
+# Corpora travel as artifacts, not caches: the repository has 10 GB of caches, and a campaign's must not push out CI's own.
+name: Fuzzing campaign leg
+description: Build one fuzz target, fuzz it, keep the corpus and report
+inputs:
+  crate: { required: true, description: ym-raw or ym-color }
+  target: { required: true, description: the fuzz target }
+  dict: { required: false, default: "", description: "dictionary, relative to the crate" }
+  threads: { required: false, default: "", description: RAYON_NUM_THREADS }
+  malloc_mb: { required: false, default: "", description: "-malloc_limit_mb" }
+  leg: { required: true, description: "1 or 2" }
+  seconds: { required: true, description: seconds of fuzzing in this leg }
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain from rust-toolchain.toml (the seed generator is an ordinary workspace example)
+      shell: bash
+      run: rustup toolchain install
+    - name: Nightly compiler for cargo-fuzz
+      shell: bash
+      run: rustup toolchain install nightly --profile minimal
+    - name: cargo-fuzz
+      shell: bash
+      run: cargo install cargo-fuzz --version 0.13.2 --locked
+    # Read only. What the nightly job has found so far is the start; nothing is saved back.
+    - name: Corpus of the last night
+      uses: actions/cache/restore@v4
+      with:
+        path: crates/${{ inputs.crate }}/fuzz/corpus/${{ inputs.target }}
+        key: fuzz-corpus-${{ inputs.crate }}-${{ inputs.target }}-${{ github.run_id }}
+        restore-keys: fuzz-corpus-${{ inputs.crate }}-${{ inputs.target }}-
+    - name: Corpus of the first leg
+      id: first
+      if: inputs.leg != '1'
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: fuzz-corpus-${{ inputs.crate }}-${{ inputs.target }}-leg1
+        path: ${{ runner.temp }}/corpus-in
+    - name: Unpack it
+      if: inputs.leg != '1'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        CRATE: ${{ inputs.crate }}
+      run: |
+        if [ -f "$RUNNER_TEMP/corpus-in/corpus.tar.gz" ]; then
+          mkdir -p "crates/$CRATE/fuzz/corpus"
+          tar -xzf "$RUNNER_TEMP/corpus-in/corpus.tar.gz" -C "crates/$CRATE/fuzz/corpus"
+        else
+          echo "::warning title=$TARGET::no corpus from the first leg; this leg starts from the seeds"
+          echo "**$TARGET: no corpus from leg 1; this leg started from the seeds.**" >> "$GITHUB_STEP_SUMMARY"
+        fi
+    - name: Seeds from valid synthetic files
+      if: inputs.crate == 'ym-raw'
+      shell: bash
+      run: cargo run -p ym-raw --features testgen --example gen_seeds -- --fuzz-root crates/ym-raw/fuzz/corpus > /dev/null
+    - name: Build the target
+      shell: bash
+      working-directory: crates/${{ inputs.crate }}
+      env:
+        TARGET: ${{ inputs.target }}
+      run: cargo +nightly fuzz build "$TARGET"
+    - name: Fuzz
+      shell: bash
+      env:
+        CRATE: ${{ inputs.crate }}
+        TARGET: ${{ inputs.target }}
+        DICT: ${{ inputs.dict }}
+        THREADS: ${{ inputs.threads }}
+        MALLOC_MB: ${{ inputs.malloc_mb }}
+        LEG: ${{ inputs.leg }}
+        FUZZ_SECONDS: ${{ inputs.seconds }}
+        OUT: ${{ runner.temp }}/fuzz-out
+      run: tools/ci/fuzz-leg.sh
+    - name: Pack the corpus
+      if: always()
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        CRATE: ${{ inputs.crate }}
+      run: |
+        if [ -d "crates/$CRATE/fuzz/corpus/$TARGET" ]; then
+          tar -czf "$RUNNER_TEMP/corpus.tar.gz" -C "crates/$CRATE/fuzz/corpus" "$TARGET"
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: fuzz-corpus-${{ inputs.crate }}-${{ inputs.target }}-leg${{ inputs.leg }}
+        path: ${{ runner.temp }}/corpus.tar.gz
+        retention-days: 7
+        compression-level: 0
+        overwrite: true
+        if-no-files-found: ignore
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: fuzz-result-${{ inputs.crate }}-${{ inputs.target }}-leg${{ inputs.leg }}
+        path: ${{ runner.temp }}/fuzz-out/result.json
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: ignore
+    # Inputs and backtraces: findings/ (crash, leak, timeout, oom) and slow/. Uploaded only when there is one.
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: fuzz-findings-${{ inputs.crate }}-${{ inputs.target }}-leg${{ inputs.leg }}
+        path: |
+          ${{ runner.temp }}/fuzz-out/findings
+          ${{ runner.temp }}/fuzz-out/slow
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: ignore

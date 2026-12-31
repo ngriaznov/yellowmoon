@@ -1,0 +1,17 @@
+[
+  { "crate": "ym-raw", "target": "tiff_walker", "dict": "fuzz/dictionaries/tiff.dict" },
+  { "crate": "ym-raw", "target": "sr2" },
+  { "crate": "ym-raw", "target": "probe", "dict": "fuzz/dictionaries/tiff.dict" },
+  { "crate": "ym-raw", "target": "craw" },
+  { "crate": "ym-raw", "target": "ljpeg" },
+  { "crate": "ym-raw", "target": "ycbcr" },
+  { "crate": "ym-raw", "target": "decode_any", "dict": "fuzz/dictionaries/tiff.dict" },
+  { "crate": "ym-raw", "target": "dng_probe", "dict": "fuzz/dictionaries/dng.dict" },
+  { "crate": "ym-raw", "target": "dng_decode", "dict": "fuzz/dictionaries/dng.dict" },
+  { "crate": "ym-raw", "target": "raf_codec", "dict": "fuzz/dictionaries/raf.dict", "threads": 1 },
+  { "crate": "ym-raw", "target": "raf_probe", "dict": "fuzz/dictionaries/raf.dict", "threads": 1, "malloc_mb": 64 },
+  { "crate": "ym-raw", "target": "raf_decode", "dict": "fuzz/dictionaries/raf.dict", "threads": 1, "malloc_mb": 64 },
+  { "crate": "ym-color", "target": "cube_parse" },
+  { "crate": "ym-color", "target": "alf_parse" },
+  { "crate": "ym-color", "target": "look_json" }
+]

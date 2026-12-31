@@ -193,6 +193,8 @@ jobs:
       # Every `run` step of every workflow and action runs with pipefail.
       - run: tools/ci/check_pipefail_selftest.sh
       - run: tools/ci/check_pipefail.sh
+      # The one list of fuzz targets (nightly job and campaign) against the targets that exist.
+      - run: tools/ci/fuzz-targets.sh check
 
   # Scripts under tools/fetch: shellcheck plus the stdlib unit tests, which run against a local HTTP
   # server and never touch the network (the corpus hosts are not needed to prove the script logic). The same job runs the other
@@ -1283,31 +1285,30 @@ jobs:
   # JSON, docs/02); each is its own workspace and needs a nightly compiler, which is why this is the one job that does not use
   # the pinned toolchain. ym-raw's seeds are valid synthetic files from `gen_seeds`; ym-color's are in the repository. Each
   # night continues from the corpus of the last one (the cache). A crash is uploaded; turn it into a unit test in the crate before
-  # fixing it. The longer campaign is M4-05.
+  # fixing it. The longer campaign is M4-05 (fuzz-campaign.yml). The entries of both are tools/ci/fuzz-targets.json.
+  fuzz-plan:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Targets (tools/ci/fuzz-targets.json, the list of the campaign too)
+        id: list
+        run: |
+          matrix="$(tools/ci/fuzz-targets.sh matrix)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   fuzz:
+    needs: fuzz-plan
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { crate: ym-raw, target: tiff_walker, dict: fuzz/dictionaries/tiff.dict }
-          - { crate: ym-raw, target: sr2 }
-          - { crate: ym-raw, target: probe, dict: fuzz/dictionaries/tiff.dict }
-          - { crate: ym-raw, target: craw }
-          - { crate: ym-raw, target: ljpeg }
-          - { crate: ym-raw, target: ycbcr }
-          - { crate: ym-raw, target: decode_any, dict: fuzz/dictionaries/tiff.dict }
-          - { crate: ym-raw, target: dng_probe, dict: fuzz/dictionaries/dng.dict }
-          - { crate: ym-raw, target: dng_decode, dict: fuzz/dictionaries/dng.dict }
-          - { crate: ym-raw, target: raf_codec, dict: fuzz/dictionaries/raf.dict, threads: 1 }
-          # malloc_mb: one allocation above this fails the run. A small file cannot fill a large image, so none may be made for it.
-          - { crate: ym-raw, target: raf_probe, dict: fuzz/dictionaries/raf.dict, threads: 1, malloc_mb: 64 }
-          - { crate: ym-raw, target: raf_decode, dict: fuzz/dictionaries/raf.dict, threads: 1, malloc_mb: 64 }
-          - { crate: ym-color, target: cube_parse }
-          - { crate: ym-color, target: alf_parse }
-          - { crate: ym-color, target: look_json }
+        include: ${{ fromJSON(needs.fuzz-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain from rust-toolchain.toml (the seed generator is an ordinary workspace example)
