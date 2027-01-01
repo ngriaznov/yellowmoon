@@ -381,6 +381,19 @@ pub struct CorrectionPlan {
 }
 
 impl CorrectionPlan {
+    /// Where the point `(x, y)` of the canvas as it was (pixels) lies on the crop canvas, after the correction,
+    /// Straighten by `angle_deg` and the Aspect: the map [`CorrectionPlan::outline`] puts the corners through.
+    pub(crate) fn place(&self, angle_deg: f64, x: f64, y: f64) -> (f64, f64) {
+        let [px, py, pw] = self.forward.homogeneous(x, y);
+        let (dx, dy) = (px / pw - self.centre.0, py / pw - self.centre.1);
+        let (s, c) = bounded(angle_deg, 360.0).to_radians().sin_cos();
+        let (ax, ay) = self.stretch;
+        (
+            0.5 * self.size.0 + ax * (c * dx - s * dy),
+            0.5 * self.size.1 + ay * (s * dx + c * dy),
+        )
+    }
+
     /// The outline of the corrected photo on the crop canvas, after Straighten by `angle_deg` (clockwise)
     /// and the Aspect: what the frame has to stay inside.
     #[must_use]

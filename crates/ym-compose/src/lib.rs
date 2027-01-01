@@ -19,7 +19,9 @@ mod tests;
 #[cfg(test)]
 mod testutil;
 
-pub use frame::{Frame, FrameRequest, Proposal, Ratio, Rect, largest_frame};
+pub use frame::{
+    Bounds, Frame, FrameRequest, Proposal, Ratio, Rect, largest_frame, propose_within,
+};
 pub use straighten::Straighten;
 
 /// Why a picture was refused.

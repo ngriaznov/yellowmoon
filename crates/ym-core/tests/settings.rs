@@ -19,9 +19,9 @@ use ym_core::session::{
 };
 use ym_core::settings::{
     AutoOr, AutoSeeds, COPY_LEAVES_OUT, ColorBalance, ColorWarp, ColorWarpPin, Crop, CropAspect,
-    Curves, DevelopSettings, FieldRef, LENS_AMOUNT_RANGE, LensKind, LensPatch, LensSettings,
-    NoiseReductionValue, NormRect, Orientation, ResolvedSettings, Rolloff, SettingsError,
-    SettingsField, SettingsPatch, SharpenValue, StageGroup,
+    Curves, DevelopSettings, FieldRef, LENS_AMOUNT_RANGE, LensKind, LensPatch, LensSettings, Line,
+    LineKind, NoiseReductionValue, NormRect, Orientation, Perspective, ResolvedSettings, Rolloff,
+    SettingsError, SettingsField, SettingsPatch, SharpenValue, StageGroup,
 };
 use ym_core::settings::{
     BrushMask, BrushStroke, CorrectorNode, GradePatch, MaskItem, MaskSettings, MaskShape, NodeId,
@@ -123,7 +123,19 @@ fn rich() -> DevelopSettings {
         aspect: CropAspect::FourByFive,
         // On, so the JSON carries the field (`false` is left out).
         auto: true,
-        perspective: None,
+        // Set, so the JSON carries the field (none is left out).
+        perspective: Some(Perspective {
+            vertical_deg: 8.0,
+            horizontal_deg: -2.0,
+            amount: 90.0,
+            aspect: 5.0,
+            lines: vec![Line {
+                kind: LineKind::Vertical,
+                from: [0.2, 0.9],
+                to: [0.25, 0.1],
+            }]
+            .into(),
+        }),
     });
     s.input_mut().orientation = Orientation::Deg90;
     s.input_mut().white_pick = Some([0.25, 0.75]);
@@ -401,6 +413,7 @@ fn the_rust_types_have_the_fields_of_the_typescript_interfaces() {
         shutter_s: 0.01,
         aperture_f: 2.8,
         captured_at: String::new(),
+        focal_diagonals: 0.9,
         width_px: 1,
         height_px: 1,
         status: PhotoStatus::Waiting,

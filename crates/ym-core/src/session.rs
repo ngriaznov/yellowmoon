@@ -122,7 +122,7 @@ use crate::auto::{
     AutoError, AutoEstimates, AutoInputs, IlluminantModels, NoisePool, POOL_MAX_FILES, burst_frame,
     meta_image_size, noise_prior, pick_white_sample, pool_key, tables_of,
 };
-use crate::auto_crop::{CropSuggestion, suggestion};
+use crate::auto_crop::{CropSuggestion, suggestion, suggestion_corrected};
 use crate::auto_provider::{
     AdvisorDetails, AutoChoice, AutoConsent, AutoProvider, AutoStatus, ProviderAdvisors,
     StatusInput,
@@ -130,9 +130,11 @@ use crate::auto_provider::{
 use crate::camera::{CameraCard, CameraInfo, PhotoCamera};
 use crate::data_dir::{DataDirError, find_data_dir};
 use crate::media::{CHANGED_MESSAGE, FileStamp, Guarded, Media, NO_ANSWER_MESSAGE, ReadFailure};
+use crate::pipeline::perspective::focal_diagonals;
 use crate::scheduler::{MemoryLedger, Reservation, total_ram_bytes};
 use crate::settings::{
-    CropAspect, DevelopSettings, Orientation, ResolvedSettings, SettingsError, SettingsPatch,
+    CROP_ANGLE_RANGE_DEG, CropAspect, DevelopSettings, Orientation, Perspective, ResolvedSettings,
+    SettingsError, SettingsPatch,
 };
 
 /// How many decoded mosaics the session keeps: the current photo, the previous and the next
@@ -430,6 +432,11 @@ pub struct PhotoSummary {
     pub aperture_f: f64,
     /// Capture time as local ISO 8601 without a zone (`2026-10-04T17:42:10`); empty when unknown.
     pub captured_at: String,
+    /// The focal length in diagonals of the canvas that a perspective correction of this photo uses
+    /// ([`focal_diagonals`](crate::pipeline::perspective::focal_diagonals), `docs/40` section 2.2), 0 when
+    /// the photo could not be read.
+    #[serde(default)]
+    pub focal_diagonals: f64,
     /// Width in pixels after the camera's orientation.
     pub width_px: u32,
     /// Height in pixels after the camera's orientation.
@@ -3585,6 +3592,48 @@ impl Session {
         Ok(suggestion(&analysis, aspect, orientation, size))
     }
 
+    /// [`Session::suggest_crop`] for a photo whose perspective is corrected (`docs/40` section 4.1): the
+    /// Straighten angle and the correction stay, and the frames lie inside the corrected photo. A correction
+    /// at rest is [`Session::suggest_crop`], angle and all.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Session::suggest_crop`].
+    pub fn suggest_crop_corrected(
+        &self,
+        id: PhotoId,
+        aspect: CropAspect,
+        orientation: Orientation,
+        angle_deg: f64,
+        perspective: &Perspective,
+    ) -> Result<CropSuggestion, SessionError> {
+        if perspective.is_at_rest() {
+            return self.suggest_crop(id, aspect, orientation);
+        }
+        let analysis = self.inner.crop_analysis(id)?;
+        let (size, focal) = {
+            let st = lock(&self.inner.state);
+            let p = st.photo(id).ok_or(SessionError::UnknownPhoto(id))?;
+            (
+                (p.summary.width_px, p.summary.height_px),
+                p.summary.focal_diagonals,
+            )
+        };
+        let angle_deg = if angle_deg.is_finite() {
+            angle_deg.clamp(CROP_ANGLE_RANGE_DEG.0, CROP_ANGLE_RANGE_DEG.1)
+        } else {
+            0.0
+        };
+        Ok(suggestion_corrected(
+            &analysis,
+            aspect,
+            orientation,
+            size,
+            angle_deg,
+            &perspective.correction(focal),
+        ))
+    }
+
     // --- Pixels ------------------------------------------------------------------------------
 
     /// The decoded raw image of a photo: from the cache when it is there, else decoded now (and
@@ -4563,6 +4612,7 @@ impl Inner {
                             s.get(..19).unwrap_or(&s).to_owned()
                         })
                         .unwrap_or_default(),
+                    focal_diagonals: focal_diagonals(&meta, camera.matched.sensor.as_ref()),
                     width_px: u32::try_from(w).unwrap_or(u32::MAX),
                     height_px: u32::try_from(h).unwrap_or(u32::MAX),
                     status: PhotoStatus::Waiting,
@@ -4632,6 +4682,7 @@ impl Inner {
                         shutter_s: 0.0,
                         aperture_f: 0.0,
                         captured_at: String::new(),
+                        focal_diagonals: 0.0,
                         width_px: 0,
                         height_px: 0,
                         status: PhotoStatus::Skipped { reason },
