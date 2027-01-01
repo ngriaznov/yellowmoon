@@ -168,7 +168,7 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - `ym_gpu::cpu::sampler`: `Projective`; `SamplerGrid::with_perspective`. The kernel does not make a correction yet: it refuses such a grid, the view samples it on the host and the export's tail on the card hands over to the CPU.
 - A position whose third coordinate is not positive is outside. A corrected grid is never a pixel copy.
 - The fixture `crates/ym-core/tests/fixtures/perspective_frames.json` holds the frame functions' answers for the TypeScript port; `YM_WRITE_FIXTURES=1 cargo test -p ym-core --test perspective fixture` writes it again.
-- Measured: PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
+- Measured: PC-G1, the 80 synthetic golden pictures identical on the CPU and the suites of `ym-gpu` and `ym-core` unchanged; PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
 - Left for later: the scale that changes over the picture (PC-05), Auto crop under a correction (PC-07).
 
 ## 10. Questions for the owner

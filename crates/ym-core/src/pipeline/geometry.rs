@@ -442,7 +442,7 @@ impl Geometry {
     /// the two axes). The zoom is the same, so the upright picture is the baked one's pixels.
     ///
     /// A perspective correction goes with `keep_crop` (the same turns of the map; the window is then the
-    /// baked one's as a fraction of the crop canvas, and the result is not [`pixel_exact`]
+    /// baked one's as a fraction of the crop canvas, and the result is not [`pixel_exact`](Self::pixel_exact)
     /// (Geometry::pixel_exact), since a corrected picture is resampled anyway and rounding the mirrored
     /// origin again would move it). Without `keep_crop` there is none.
     #[must_use]
