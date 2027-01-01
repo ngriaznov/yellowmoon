@@ -55,6 +55,51 @@
     await waitFor("the Photos screen", () => q("[data-screen=photos]"), 30000);
     await settle();
 
+    // 0. A cropped photo without a correction reopens on the whole photo: alone, with Straighten, and turned by a quarter.
+    // One key at a time: the panel has to have drawn before the next one acts on what it shows.
+    const press = async (el, name, times, shiftKey = false) => {
+      el.focus();
+      for (let i = 0; i < times; i++) {
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }));
+        await sleep(150);
+      }
+    };
+    const frameBox = () => pointer.screenBox(q(".ym-crop__frame").getBoundingClientRect());
+    const found = await pointer.calibrate();
+    const cases = [
+      ["plain", "a plain crop", () => {}],
+      ["straightened", "a straightened crop", () => press(q('[role="slider"]', panel()), "ArrowRight", 30)],
+      ["quarter", "a crop of a turned photo", () => button("Rotate 90°").click()],
+    ];
+    for (const [tag, words, change] of cases) {
+      await openCrop();
+      button("Reset").click();
+      await sleep(1000);
+      await change();
+      await sleep(1500);
+      await settle();
+      // The right edge in by a fifth of the photo (the height follows): what is under the frame is no longer the middle of the photo.
+      const edge = qa("button").find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Crop right edge"));
+      await press(edge, "ArrowLeft", 4, true);
+      await sleep(1000);
+      await pointer.withoutMarks(() => send("perspective-shot", { name: `${tag}-before-done`, box: frameBox() }));
+      await close("Done");
+      const stored = JSON.stringify(await storedCrop());
+      await openCrop();
+      await sleep(1500);
+      await settle();
+      await pointer.withoutMarks(() => send("perspective-shot", { name: `${tag}-reopened`, box: frameBox() }));
+      await send("perspective-same", { from: `${tag}-before-done`, to: `${tag}-reopened`, words: `reopening ${words} shows the whole photo under the frame` });
+      await close("Cancel");
+      const after = JSON.stringify(await storedCrop());
+      record(`and Cancel leaves ${words} as it was stored`, JSON.parse(stored)?.rect.width < 0.85 && after === stored, after);
+    }
+    await openCrop();
+    button("Reset").click();
+    await sleep(1000);
+    await close("Done");
+    if ((await storedCrop()) !== null) throw new Error("the photo is still cropped after Reset");
+
     // 1. Crop and its card.
     await openCrop();
     const card = region("Perspective");
@@ -62,7 +107,6 @@
     record("Crop opens with the Perspective card: Draw lines and four sliders at rest", !!button("Draw lines") && names === 4 && slider("Vertical") === 0, `${names} sliders, Vertical ${slider("Vertical")}`);
     await drawing(true);
     record("K turns Draw lines on", q(".ym-crop").hasAttribute("data-drawing") && textOf("[data-panel=crop]").includes("Drag along an edge that should be upright or level."), "");
-    const found = await pointer.calibrate();
 
     /** The two edges as they are on the screen, measured by the runner. */
     const measure = (name, lines) => pointer.withoutMarks(() => send("perspective-edges", { name, box: pointer.screenBox(cellBox()), lines: lines.map((l) => l.map(pointer.screen)) }));
@@ -113,7 +157,6 @@
 
     // 4. Done, reopen, Cancel.
     await sleep(5000);
-    const frameBox = () => pointer.screenBox(q(".ym-crop__frame").getBoundingClientRect());
     await drawing(false);
     await pointer.withoutMarks(() => send("perspective-shot", { name: "before-done", box: frameBox() }));
     await close("Done");

@@ -147,10 +147,10 @@ export function perspectiveReports(context, check) {
     check("after Done only the frame is drawn, paper around it", all > 0 && lit / all < 0.001, `${((100 * lit) / all).toFixed(1)} % of the pixels beside the frame are not paper`);
   }
 
-  function same({ from, to }) {
+  function same({ from, to, words }) {
     const b = gray(shots.get(to));
     const d = difference(gray(shots.get(from), ["-resize", `${b.width}x${b.height}!`]), b);
-    check("reopening shows the same picture under the frame", d < 4, `mean difference ${d.toFixed(2)} of 255 from what was there when Done was pressed`);
+    check(words ?? "reopening shows the same picture under the frame", d < 4, `mean difference ${d.toFixed(2)} of 255 from what was there when Done was pressed`);
   }
 
   function turned({ from, to }) {
