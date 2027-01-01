@@ -12,7 +12,7 @@ import {
   planOf,
   rectRatioPx,
 } from "./cropMath";
-import type { Correction, Outline, Rect } from "./cropMath";
+import type { Correction, Outline, Point, Rect } from "./cropMath";
 
 const fixture = (name: string): string => new URL(`../../../crates/ym-core/tests/fixtures/${name}`, import.meta.url).pathname;
 const frames = JSON.parse(readFileSync(fixture("perspective_frames.json"), "utf8")) as {
@@ -90,5 +90,44 @@ describe("the crop canvas", () => {
     const grown = constrainFrame(small, { x: 0, y: 0, width: 1, height: 1 }, -0.3, CANVAS, true, 2, outline);
     expect(isInside(grown, -0.3, CANVAS, 2, outline)).toBe(true);
     expect(grown.width).toBeGreaterThan(small.width);
+  });
+});
+
+interface PlanCase extends Correction {
+  width: number;
+  height: number;
+  angle_deg: number;
+  factor: number;
+  size: Point;
+  centre: Point;
+  stretch: Point;
+  corners: Point[];
+  applied_vertical_deg: number;
+  applied_horizontal_deg: number;
+  limited: boolean;
+  outline: Point[];
+}
+
+describe("the plan is the core's", () => {
+  const { cases } = JSON.parse(readFileSync(fixture("perspective_plan.json"), "utf8")) as { cases: PlanCase[] };
+
+  it("answers the core's fixture to 1e-9 of the canvas", () => {
+    expect(cases.length).toBe(64);
+    cases.forEach((c, i) => {
+      const plan = planOf(c, { width: c.width, height: c.height })!;
+      expect(plan, `case ${i}`).not.toBeNull();
+      const outline = outlineOf(plan, c.angle_deg);
+      const scale = Math.max(c.width, c.height);
+      const near = (got: readonly number[], want: readonly number[], by: number): void =>
+        want.forEach((w, k) => expect(Math.abs(got[k]! - w) / by, `case ${i}`).toBeLessThan(1e-9));
+      near([plan.factor, ...plan.stretch], [c.factor, ...c.stretch], 1);
+      near([plan.size.width, plan.size.height], c.size, scale);
+      near(plan.centre, c.centre, scale);
+      near(plan.corners.flat(), c.corners.flat(), scale);
+      near([plan.vertical_deg, plan.horizontal_deg], [c.applied_vertical_deg, c.applied_horizontal_deg], 1);
+      expect(plan.limited, `case ${i}`).toBe(c.limited);
+      near([outline.size.width, outline.size.height], c.size, scale);
+      near(outline.corners.flat(), c.outline.flat(), scale);
+    });
   });
 });
