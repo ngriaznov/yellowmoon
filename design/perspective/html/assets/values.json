@@ -1,0 +1,22 @@
+{
+ "church_two_vertical": [
+  14.54,
+  0.0,
+  -0.26
+ ],
+ "kitchen_four": [
+  0.21,
+  14.51,
+  -1.43
+ ],
+ "tower_two_vertical_unlimited": [
+  50.07,
+  0.0,
+  -1.1
+ ],
+ "tower_limit": [
+  30.0,
+  0.0,
+  -0.55
+ ]
+}
