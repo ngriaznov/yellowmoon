@@ -158,15 +158,8 @@
 .ym-crop__handle:focus-visible { outline-offset: 3px; }
 
 /* ---- Draw lines (`docs/40`) ----------------------------------------------------------------
-   While lines are drawn the frame is a hairline without handles and the outside is dimmed less. The lines are white over a dark casing, so
+   While lines are drawn the frame is a hairline without handles and the outside is dimmed less (glass-c2-pages.css). The lines are white over a dark casing, so
    that they read on any photo; level lines are dashed; a refused line is red. */
-.ym-crop[data-drawing="true"] .ym-crop__frame {
-  border: 1px solid #fff;
-  border-radius: 0;
-  outline: none;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 0 0 4000px rgb(8 8 12 / 0.4);
-  cursor: crosshair;
-}
 .ym-lines { position: absolute; inset: 0; cursor: crosshair; touch-action: none; user-select: none; outline: none; }
 .ym-lines__svg { position: absolute; left: 0; top: 0; overflow: visible; fill: none; }
 .ym-line__case { stroke: rgb(0 0 0 / 0.65); stroke-width: 4; stroke-linecap: round; }

@@ -96,7 +96,9 @@ export const commands = {
 	 */
 	chromaScatter: (photoId: PhotoId, at: "input" | "output" | number | null, inner: number | null) => __TAURI_INVOKE<ChromaScatter>("chroma_scatter", { photoId, at, inner }),
 	/**  `suggest_crop(photo_id, aspect, orientation)`: Auto crop's proposal (`docs/20-auto-crop.md` §3). */
-	suggestCrop: (photoId: PhotoId, aspect: CropAspect, orientation: 0 | 90 | 180 | 270) => __TAURI_INVOKE<CropSuggestion>("suggest_crop", { photoId, aspect, orientation }),
+	suggestCrop: (photoId: PhotoId, aspect: CropAspect, orientation: 0 | 90 | 180 | 270, angleDeg: number, perspective: Perspective | null) => __TAURI_INVOKE<CropSuggestion>("suggest_crop", { photoId, aspect, orientation, angleDeg, perspective }),
+	solvePerspective: (photoId: PhotoId, lines: Line[], orientation: 0 | 90 | 180 | 270, aspect: number) => __TAURI_INVOKE<PerspectiveSolve>("solve_perspective", { photoId, lines, orientation, aspect }),
+	perspectivePatch: (photoId: PhotoId, at: [number, number], sidePx: number) => __TAURI_INVOKE<string>("perspective_patch", { photoId, at, sidePx }),
 	/**  `viewport_info()` (addition): which backend draws the photo, `native` or `fallback`. */
 	viewportInfo: () => __TAURI_INVOKE<ViewportInfo>("viewport_info"),
 	/**  `viewport_set_rect(rect)`: where the photo cell is. */
@@ -1319,6 +1321,7 @@ export type Crop = {
 	aspect: CropAspect,
 	/**  The rect and angle came from Auto crop (`docs/20-auto-crop.md` §2); absent is false. */
 	auto?: boolean,
+	perspective?: Perspective | null,
 };
 
 /**  Crop aspect presets: Free, Original, 1:1, 4:5, 16:9. */
@@ -3612,6 +3615,7 @@ export type PhotoSummary = {
 	 *  change.
 	 */
 	apple_pending: boolean,
+	focal_diagonals: number,
 };
 
 /**  Display values under the pointer, 0 to 255 per channel. */
@@ -5055,3 +5059,7 @@ function makeEvent<T>(name: string, serialize?: (payload: T) => unknown, deseria
     return Object.assign(fn, base);
 }
 
+
+export type Line = { kind: "vertical" | "level", from: [number, number], to: [number, number] };
+export type Perspective = { vertical_deg: number, horizontal_deg: number, amount: number, aspect: number, lines: Line[] };
+export type PerspectiveSolve = { kind: "solved", vertical_deg: number, horizontal_deg: number, straighten_deg: number, limited: boolean } | { kind: "crossing" } | { kind: "too_short" };

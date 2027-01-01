@@ -722,6 +722,14 @@ html.dark {
 .ym-crop__handle[data-at-cell-edge]:focus-visible {
   outline-offset: calc(var(--glass-ring-width) * -1);
 }
+/* While lines are drawn (`docs/40`) the frame is only shown: a hairline, and less dimming around it. */
+.ym-crop[data-drawing="true"] .ym-crop__frame {
+  border: 1px solid #fff;
+  border-radius: 0;
+  outline: none;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 0 0 4000px rgb(8 8 12 / 0.4);
+  cursor: crosshair;
+}
 .ym-crop {
   --crop-handle: 14px;
 }
