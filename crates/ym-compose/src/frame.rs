@@ -228,12 +228,12 @@ fn positions(slack: f64, side: f64) -> Vec<f64> {
 }
 
 /// The candidates of `docs/20` §7 step 4, the kept frame first.
-fn candidates(canvas: &Canvas, kept: Area) -> Vec<Area> {
+fn candidates((cw, ch): (f64, f64), holds: &dyn Fn(&Area) -> bool, kept: Area) -> Vec<Area> {
     let mut out = vec![kept];
     for (si, &s) in SIZES.iter().enumerate() {
         let (w, h) = (s * kept.width(), s * kept.height());
-        let xs = positions(canvas.width - w, canvas.width);
-        let ys = positions(canvas.height - h, canvas.height);
+        let xs = positions(cw - w, cw);
+        let ys = positions(ch - h, ch);
         for (iy, &y) in ys.iter().enumerate() {
             for (ix, &x) in xs.iter().enumerate() {
                 // The centred frame of the largest size is the kept frame, already first.
@@ -246,7 +246,7 @@ fn candidates(canvas: &Canvas, kept: Area) -> Vec<Area> {
                     x1: x + w,
                     y1: y + h,
                 };
-                if canvas.holds(&a) {
+                if holds(&a) {
                     out.push(a);
                 }
             }
@@ -293,6 +293,37 @@ fn to_rect(a: &Area, width: f64, height: f64) -> Rect {
     }
 }
 
+/// A crop canvas whose photo is not the turned picture: a photo under a perspective correction (`docs/40`
+/// section 3). The frames are made as on any photo, inside what `holds` accepts.
+pub struct Bounds<'a> {
+    /// The canvas's width, pixels.
+    pub width: f64,
+    /// The canvas's height, pixels.
+    pub height: f64,
+    /// The crop model's crop carried onto this canvas.
+    pub target: Rect,
+    /// Whether a frame of the canvas is inside the photo.
+    pub holds: &'a dyn Fn(Rect) -> bool,
+    /// The largest frame of a ratio (width over height in pixels) inside the photo.
+    pub largest: &'a dyn Fn(f64) -> Rect,
+}
+
+/// The frames of `ratio` inside `bounds` (`docs/20` §7, with the photo's outline in place of the turned
+/// picture): best first, at most 3, never empty.
+#[must_use]
+pub fn propose_within(bounds: &Bounds<'_>, ratio: Ratio) -> Proposal {
+    let (w, h) = (bounds.width, bounds.height);
+    let area = |r: Rect| Area {
+        x0: r.x * w,
+        y0: r.y * h,
+        x1: (r.x + r.width) * w,
+        y1: (r.y + r.height) * h,
+    };
+    let holds = |a: &Area| (bounds.holds)(to_rect(a, w, h));
+    let largest = |r: f64| area((bounds.largest)(r));
+    choose((w, h), area(bounds.target), ratio, &largest, &holds)
+}
+
 /// The frames for one request (`docs/20` §7) on a `width × height` picture whose crop model
 /// answered `crop`.
 pub(crate) fn propose(
@@ -328,26 +359,41 @@ pub(crate) fn propose(
             y1: (ch - h) / 2.0 + h,
         }
     };
-    let ratio = match request.ratio {
+    choose((cw, ch), target, request.ratio, &centred, &|a| {
+        canvas.holds(a)
+    })
+}
+
+/// The frames nearest `target` on a canvas of `(cw, ch)` pixels: the largest frame of the ratio first
+/// among the candidates, every candidate inside what `holds` accepts.
+fn choose(
+    (cw, ch): (f64, f64),
+    target: Area,
+    ratio: Ratio,
+    largest: &dyn Fn(f64) -> Area,
+    holds: &dyn Fn(&Area) -> bool,
+) -> Proposal {
+    let ratio = match ratio {
         Ratio::Fixed(r) if r.is_finite() && r > 0.0 => r,
         Ratio::Canvas | Ratio::Fixed(_) => cw / ch,
         Ratio::Free => {
             // The crop itself, shrunk about its centre (keeping its shape) by as little as puts
             // it inside the canvas and the turned photo.
-            let kept = centred(cw / ch);
-            let frame = if canvas.holds(&target) {
+            let kept = largest(cw / ch);
+            let frame = if holds(&target) {
                 target
             } else {
                 let (mut lo, mut hi) = (0.0, 1.0);
                 for _ in 0..SHRINK_STEPS {
                     let mid = 0.5 * (lo + hi);
-                    if canvas.holds(&target.scaled(mid)) {
+                    if holds(&target.scaled(mid)) {
                         lo = mid;
                     } else {
                         hi = mid;
                     }
                 }
-                target.scaled(lo)
+                // A target whose own centre is off the photo shrinks to nothing: the largest frame stands in.
+                if lo > 0.0 { target.scaled(lo) } else { kept }
             };
             let rect = to_rect(&frame, cw, ch);
             return Proposal {
@@ -359,8 +405,8 @@ pub(crate) fn propose(
             };
         }
     };
-    let kept = centred(ratio);
-    let cands = candidates(&canvas, kept);
+    let kept = largest(ratio);
+    let cands = candidates((cw, ch), holds, kept);
     // Closest first; a stable sort keeps the lower index (the larger frame) first on a tie.
     let mut order: Vec<(usize, f64)> = cands
         .iter()
@@ -517,7 +563,7 @@ mod tests {
                             x1: (cw + kw) / 2.0,
                             y1: (ch + kh) / 2.0,
                         };
-                        let best = candidates(&canvas, kept)
+                        let best = candidates((cw, ch), &|a| canvas.holds(a), kept)
                             .iter()
                             .map(|c| c.intersection_over_union(&t))
                             .fold(0.0, f64::max);

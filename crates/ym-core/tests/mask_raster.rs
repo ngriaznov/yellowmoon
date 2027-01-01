@@ -1112,6 +1112,7 @@ fn a_row_s_plane_is_made_again_only_when_something_it_is_made_of_changes() {
             angle_deg: 0.0,
             aspect: CropAspect::Free,
             auto: false,
+            perspective: None,
         })
     });
     let (_, builds, hits) = counted(&gpu, &r, &cropped, &st);

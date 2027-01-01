@@ -133,6 +133,7 @@ pub fn rich() -> DevelopSettings {
         angle_deg: -2.5,
         aspect: CropAspect::FourByFive,
         auto: true,
+        perspective: None,
     });
     s.input_mut().orientation = Orientation::Deg90;
     s.input_mut().white_pick = Some([0.25, 0.75]);

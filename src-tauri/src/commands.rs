@@ -21,11 +21,12 @@ use crate::wire::{
     CropSuggestion, DepthFar, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState,
     FilmCatalogue, FocusPlaneResult, GradeRoundInfo, HistogramData, ImportResult, LensInfo, Look,
     LookId, LookInput, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
-    MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, PhotoId, PixelSample,
-    Preferences, PreferencesPatch, PresetApplyReport, PresetEntry, PresetExported, PresetGroup,
-    PresetInspect, PresetList, PresetSource, ReferenceInfo, ResolvedSettings, SessionChange,
-    SessionState, SettingsPatch, SourceRecognition, SurfaceDepth, ThumbnailReady, UngroupPlan,
-    UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode, ViewportRect, WatchStatus,
+    MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, Perspective,
+    PerspectiveLine, PerspectiveSolve, PhotoId, PixelSample, Preferences, PreferencesPatch,
+    PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect, PresetList,
+    PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
+    SourceRecognition, SurfaceDepth, ThumbnailReady, UngroupPlan, UsedGradeRound, ViewportInfo,
+    ViewportInput, ViewportMode, ViewportRect, WatchStatus,
 };
 
 /// The managed state: the command handlers, or why the application could not start.
@@ -341,7 +342,9 @@ pub async fn chroma_scatter(
     run(&state, move |api| api.chroma_scatter(photo_id, at, inner)).await
 }
 
-/// `suggest_crop(photo_id, aspect, orientation)`: Auto crop's proposal (`docs/20-auto-crop.md` §3).
+/// `suggest_crop(photo_id, aspect, orientation, angle_deg, perspective)`: Auto crop's proposal
+/// (`docs/20-auto-crop.md` §3). With a perspective correction the angle and the correction stay and the
+/// frames lie inside the corrected photo (`docs/40` section 4.1).
 #[tauri::command]
 #[specta::specta]
 pub async fn suggest_crop(
@@ -349,9 +352,44 @@ pub async fn suggest_crop(
     photo_id: PhotoId,
     aspect: CropAspect,
     orientation: Orientation,
+    angle_deg: Num,
+    perspective: Option<Perspective>,
 ) -> Result<CropSuggestion, AppError> {
     run(&state, move |api| {
-        api.suggest_crop(photo_id, aspect, orientation)
+        api.suggest_crop(photo_id, aspect, orientation, angle_deg, perspective)
+    })
+    .await
+}
+
+/// `solve_perspective(photo_id, lines, orientation, aspect)`: the angles that make the lines drawn on the
+/// photo upright and level (`docs/40` section 4.1).
+#[tauri::command]
+#[specta::specta]
+pub async fn solve_perspective(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    lines: Vec<PerspectiveLine>,
+    orientation: Orientation,
+    aspect: Num,
+) -> Result<PerspectiveSolve, AppError> {
+    run(&state, move |api| {
+        api.solve_perspective(photo_id, &lines, orientation, aspect)
+    })
+    .await
+}
+
+/// `perspective_patch(photo_id, at, side_px)`: the magnifier's picture around a photo point, as an address
+/// on `ym-frame` (`docs/40` section 4.1).
+#[tauri::command]
+#[specta::specta]
+pub async fn perspective_patch(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    at: [Num; 2],
+    side_px: u32,
+) -> Result<String, AppError> {
+    run(&state, move |api| {
+        api.perspective_patch(photo_id, at, side_px)
     })
     .await
 }
@@ -1314,6 +1352,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             histogram,
             chroma_scatter,
             suggest_crop,
+            solve_perspective,
+            perspective_patch,
             viewport_info,
             viewport_set_rect,
             viewport_input,

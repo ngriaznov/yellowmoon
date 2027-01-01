@@ -205,6 +205,7 @@ fn crop_auto_is_absent_when_false_and_written_when_true() {
         angle_deg: 1.5,
         aspect: CropAspect::Original,
         auto: false,
+        perspective: None,
     };
     let text = serde_json::to_string(&manual).unwrap();
     assert!(!text.contains("auto"), "{text}");

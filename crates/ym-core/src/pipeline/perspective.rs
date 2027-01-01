@@ -13,9 +13,13 @@
 //!
 //! [`Geometry::with_correction`]: super::geometry::Geometry::with_correction
 
+use serde::{Deserialize, Serialize};
 use ym_gpu::cpu::sampler::Projective;
+use ym_profiles::registry::SensorGeometry;
+use ym_raw::layout::DecodeKind;
 use ym_raw::metadata::RawMetadata;
 
+use crate::auto::{default_scale, image_area_of, meta_image_size, oriented_size};
 use crate::settings::NormRect;
 
 /// The diagonal of a 36 x 24 mm frame, millimetres: what a 35 mm equivalent focal length refers to.
@@ -108,6 +112,31 @@ pub fn focal_in_diagonals(
         1.0
     };
     focal_35mm / DIAGONAL_35MM_MM * ratio
+}
+
+/// The focal length of a photo in diagonals of its canvas: what the renderer corrects with, and what
+/// `PhotoSummary.focal_diagonals` tells the page (`docs/40` section 2.2).
+///
+/// The picture whose 35 mm equivalent the file states is the camera's whole image area (its active
+/// area); the canvas is the camera's image ([`meta_image_size`](crate::auto::meta_image_size)), which is
+/// smaller by an in-camera aspect crop. The number depends on the file alone, not on the lens switches:
+/// the few percent of the lens's auto crop are not counted, so that the page knows it before anything is
+/// rendered.
+#[must_use]
+pub fn focal_diagonals(meta: &RawMetadata, sensor: Option<&SensorGeometry>) -> f64 {
+    let image = meta_image_size(meta);
+    let reduced = matches!(meta.decode, DecodeKind::LosslessMS { .. });
+    let picture = meta.active_area.filter(|_| !reduced).map_or(image, |area| {
+        let area = image_area_of(meta.width as usize, meta.height as usize, Some(area), None);
+        let [sx, sy] = default_scale(meta);
+        oriented_size(
+            sx.extent(area.width),
+            sy.extent(area.height),
+            meta.orientation,
+        )
+    });
+    let focal = focal_length_35mm(meta, sensor.map(|s| s.sensor_width_mm), None);
+    focal_in_diagonals(focal, picture, image)
 }
 
 /// The correction a photo asks for, as plain numbers.
@@ -352,6 +381,19 @@ pub struct CorrectionPlan {
 }
 
 impl CorrectionPlan {
+    /// Where the point `(x, y)` of the canvas as it was (pixels) lies on the crop canvas, after the correction,
+    /// Straighten by `angle_deg` and the Aspect: the map [`CorrectionPlan::outline`] puts the corners through.
+    pub(crate) fn place(&self, angle_deg: f64, x: f64, y: f64) -> (f64, f64) {
+        let [px, py, pw] = self.forward.homogeneous(x, y);
+        let (dx, dy) = (px / pw - self.centre.0, py / pw - self.centre.1);
+        let (s, c) = bounded(angle_deg, 360.0).to_radians().sin_cos();
+        let (ax, ay) = self.stretch;
+        (
+            0.5 * self.size.0 + ax * (c * dx - s * dy),
+            0.5 * self.size.1 + ay * (s * dx + c * dy),
+        )
+    }
+
     /// The outline of the corrected photo on the crop canvas, after Straighten by `angle_deg` (clockwise)
     /// and the Aspect: what the frame has to stay inside.
     #[must_use]
@@ -600,7 +642,8 @@ pub fn largest_in_outline(aspect: f64, outline: &Outline, margin_px: f64) -> Nor
 // ---------------------------------------------------------------------------------------------
 
 /// What a drawn line should become.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LineKind {
     /// Upright.
     Vertical,
@@ -611,7 +654,8 @@ pub enum LineKind {
 /// A line drawn along an edge: its kind and two points as fractions of the photo as the camera oriented
 /// it, after the lens corrections (the space of `white_pick`). The kind is meant on the canvas, as the
 /// person sees the photo.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GuideLine {
     /// Upright or level.
     pub kind: LineKind,

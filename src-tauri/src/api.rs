@@ -19,6 +19,7 @@ use ym_core::app::{Core, CoreOptions};
 use ym_core::auto_provider::ProviderAdvisors;
 use ym_core::export_queue::{ExportEvent, ExportJob as CoreExportJob, ExportSink};
 use ym_core::pipeline::PhotoSource;
+use ym_core::pipeline::perspective::{GuideLine, LineError};
 use ym_core::session::{
     EventSink, OpenOptions, PhotoId as CorePhotoId, SessionError, SessionEvent,
 };
@@ -41,13 +42,14 @@ use crate::wire::{
     GradeRoundInfo, GradeStage, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
     LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
     MaskStyle, MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary,
-    Orientation, PasteReport, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
-    PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
-    ReferenceInfo, ReferenceKind, RemovalNodeState, RemovalPhaseKind, RemovalProgress,
-    RemovalReasonKind, RemovalResolvedKind, RemovalRowState, RemovalSkinKind, RemovalState,
-    ResolvedSettings, SessionChange, SessionState, SettingsPatch, SourceRecognition, SurfaceDepth,
-    SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound,
-    ViewportInfo, ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
+    Orientation, PasteReport, Perspective, PerspectiveLine, PerspectiveSolve, PhotoId,
+    PhotoProgress, PixelSample, Preferences, PreferencesPatch, PresetApplyReport, PresetEntry,
+    PresetGroup, PresetInspect, PresetList, PresetSource, ReferenceInfo, ReferenceKind,
+    RemovalNodeState, RemovalPhaseKind, RemovalProgress, RemovalReasonKind, RemovalResolvedKind,
+    RemovalRowState, RemovalSkinKind, RemovalState, ResolvedSettings, SessionChange, SessionState,
+    SettingsPatch, SourceRecognition, SurfaceDepth, SurfacePhase, SurfaceState, ThumbnailReady,
+    UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode,
+    ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -200,6 +202,8 @@ pub struct AppApi {
     home: Option<PathBuf>,
     /// The frames and thumbnails the webview loads from the `ym-frame` scheme.
     frames: Arc<FrameStore>,
+    /// The token of the newest magnifier patch (`perspective_patch`): the next request cancels it.
+    patch: Mutex<Option<CancelToken>>,
     /// The grades of Reference Grade containers: what runs and the rounds of the session (`docs/35` section 5).
     grades: Arc<ym_agents::grade_service::GradeService>,
     /// The tuning of the programs a grade starts, which the tests set to name a double's plan; the app never does.
@@ -739,6 +743,7 @@ impl AppApi {
             home: config.home.or_else(ym_export::naming::home_dir),
             frames,
             grades: ym_agents::grade_service::GradeService::new(),
+            patch: Mutex::new(None),
             #[cfg(test)]
             grade_tuning: Mutex::new(None),
             lifecycle: Mutex::new(Lifecycle::Running),
@@ -1293,7 +1298,8 @@ impl AppApi {
     }
 
     /// `suggest_crop`: Auto crop's proposal for a photo at an aspect and orientation
-    /// (`docs/20-auto-crop.md` §3). The first call for a photo renders its picture and analyses it
+    /// (`docs/20-auto-crop.md` §3). With a perspective correction the Straighten angle and the
+    /// correction stay and the frames lie inside the corrected photo (`docs/40` section 4.1). The first call for a photo renders its picture and analyses it
     /// on the CPU; later calls only make the frames.
     ///
     /// # Errors
@@ -1305,13 +1311,103 @@ impl AppApi {
         id: PhotoId,
         aspect: CropAspect,
         orientation: Orientation,
+        angle_deg: Num,
+        perspective: Option<Perspective>,
     ) -> Result<CropSuggestion, AppError> {
-        let suggestion = self
-            .core
-            .session
-            .suggest_crop(core_id(id), convert(&aspect)?, convert(&orientation)?)
-            .map_err(session_error)?;
+        let (id, aspect, orientation) = (core_id(id), convert(&aspect)?, convert(&orientation)?);
+        let session = &self.core.session;
+        let suggestion = match perspective {
+            None => session.suggest_crop(id, aspect, orientation),
+            Some(p) => {
+                session.suggest_crop_corrected(id, aspect, orientation, angle_deg.0, &convert(&p)?)
+            }
+        }
+        .map_err(session_error)?;
         convert(&suggestion)
+    }
+
+    /// `solve_perspective`: the angles that make the lines drawn on a photo upright and level, at the
+    /// user's turn and the card's Aspect (`docs/40` section 4.1). The photo's crop is not read.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] for a photo that cannot be read or prepared, and for no lines or too many.
+    pub fn solve_perspective(
+        &self,
+        photo: PhotoId,
+        lines: &[PerspectiveLine],
+        orientation: Orientation,
+        aspect: Num,
+    ) -> Result<PerspectiveSolve, AppError> {
+        let src =
+            PhotoSource::from_session(&self.core.session, core_id(photo)).map_err(session_error)?;
+        let lines: Vec<GuideLine> = lines.iter().map(convert).collect::<Result<_, _>>()?;
+        let aspect = if aspect.0.is_finite() {
+            aspect.0.clamp(-50.0, 50.0)
+        } else {
+            0.0
+        };
+        let solved = self
+            .core
+            .renderer
+            .solve_perspective(
+                &src,
+                &lines,
+                convert(&orientation)?,
+                aspect,
+                &CancelToken::new(),
+            )
+            .map_err(AppError::from)?;
+        Ok(match solved {
+            Ok(a) => PerspectiveSolve::Solved {
+                vertical_deg: Num(a.vertical_deg),
+                horizontal_deg: Num(a.horizontal_deg),
+                straighten_deg: Num(a.straighten_deg),
+                limited: a.limited,
+            },
+            Err(LineError::Crossing) => PerspectiveSolve::Crossing,
+            Err(LineError::TooShort) => PerspectiveSolve::TooShort,
+            Err(e @ LineError::Count) => {
+                return Err(AppError::new(ErrorScope::Render, e.to_string()));
+            }
+        })
+    }
+
+    /// `perspective_patch`: the magnifier's picture, `side_px` pixels square at 100 % around the photo
+    /// point `at` (`docs/40` section 4.1). The PNG stays here and is served on the `ym-frame` scheme like a
+    /// face's; nothing is written to disk. A newer request drops the one before it.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] for a photo that cannot be read or prepared, and for a request that a newer one dropped.
+    pub fn perspective_patch(
+        &self,
+        photo: PhotoId,
+        at: [Num; 2],
+        side_px: u32,
+    ) -> Result<String, AppError> {
+        let src =
+            PhotoSource::from_session(&self.core.session, core_id(photo)).map_err(session_error)?;
+        let job = {
+            let mut newest = self.patch.lock().unwrap_or_else(PoisonError::into_inner);
+            let job = self.core.renderer.spawn_perspective_patch(
+                src,
+                [at[0].0, at[1].0],
+                side_px as usize,
+            );
+            if let Some(older) = newest.replace(job.token().clone()) {
+                older.cancel();
+            }
+            job
+        };
+        let frame = job.wait().map_err(job_error)?.map_err(AppError::from)?;
+        let png = crate::viewport::encode_frame_png(&frame)
+            .map_err(|e| AppError::new(ErrorScope::Render, &e))?;
+        self.core
+            .session
+            .view(core_id(photo))
+            .map_err(session_error)?;
+        Ok(self.frames.put_look_tile(photo.0, "patch", png))
     }
 
     // --- Viewport -----------------------------------------------------------------------------

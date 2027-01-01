@@ -328,6 +328,7 @@ fn analysis_once() {
             angle_deg: 3.0,
             aspect: ym_core::settings::CropAspect::Free,
             auto: false,
+            perspective: None,
         });
     });
     touch(&mut cur, "the turn", &|s| {

@@ -69,7 +69,8 @@ CropFrame { rect: NormRect, score: f64 }   // its intersection over union with t
 
 - `aspect` and `orientation` are the draft's: the user's quarter turns decide the canvas, and the aspect decides the ratio (section 7). The analysis of the photo (sections 4 to 6) does not depend on them and is kept in memory for the photo's life in the session (never on disk, hard rule 4); a request after the first costs only the proposer.
 - Errors: `UnknownPhoto`; `NotReady` while the photo is developing ("The photo is still developing."); a render error of the picture.
-- The app's command is `suggest_crop(photo_id, aspect, orientation)` with the same answer (wire `CropSuggestion`); the mock answers a fixed proposal (section 10).
+- `Session::suggest_crop_corrected(id, aspect, orientation, angle_deg, perspective)` is the same under a perspective correction (`docs/40` section 3): the angle and the correction stay and only frames are proposed, inside the corrected photo. A correction at rest is `suggest_crop`.
+- The app's command is `suggest_crop(photo_id, aspect, orientation, angle_deg, perspective)`; with `perspective` null it is `suggest_crop(photo_id, aspect, orientation)` with the same answer (wire `CropSuggestion`); the mock answers a fixed proposal (section 10).
 
 ## 4. What the analysis looks at
 

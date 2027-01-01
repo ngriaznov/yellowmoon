@@ -819,6 +819,7 @@ fn the_dng_preview_is_the_baked_picture_unturned() {
                     angle_deg: angle,
                     aspect: ym_core::settings::CropAspect::Free,
                     auto: false,
+                    perspective: None,
                 });
             });
         }

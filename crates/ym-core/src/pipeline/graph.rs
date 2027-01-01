@@ -31,6 +31,7 @@
 //! the colour group and leaves the raw group alone.
 
 use crate::dng_route::ProfileColor;
+use crate::pipeline::perspective::focal_diagonals;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -4319,10 +4320,17 @@ impl<'a> Job<'a> {
     }
 
     /// The geometry of the settings on this file, without the lens's bend: orientation, turns,
-    /// straightening and crop. Enough for the sides of the canvas and the size of the output, and
+    /// straightening, crop and the perspective correction. Enough for the sides of the canvas and the size of the output, and
     /// what the lens's own plan is made from.
     pub fn base_geometry(&self) -> Geometry {
-        Geometry::new(self.src.exif_orientation(), &self.src.settings)
+        let geometry = Geometry::new(self.src.exif_orientation(), &self.src.settings);
+        let perspective = self.src.settings.input().crop.and_then(|c| c.perspective);
+        geometry.with_correction(perspective.map(|p| {
+            p.correction(focal_diagonals(
+                &self.src.raw.meta,
+                self.src.sensor.as_ref(),
+            ))
+        }))
     }
 
     /// The geometry of the settings on this file, through the lens's bend (L4, `docs/21` section 4)

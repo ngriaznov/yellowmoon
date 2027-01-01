@@ -561,6 +561,8 @@ Pooled over the 278 objects (IoU, mean; small / base_plus / large): box A 0.8828
 
 **Perspective correction, the panel (PC-07 to PC-09, 2027-01-01, branch `pc-07-panel`).** The Perspective card, the lines on the photo and the magnifier, against the mocked core (`docs/40`, As built). It compiles only with the bindings of `pc-06-settings` (checked at 3c6731bb: type-check, `npm test` 3680 passed, build), and has not run with the real core. Open: no menu item for Draw lines (K is a single-key shortcut, so with that switch off the card's button is the only way; `docs/28` A-P11 wants an item for each); no approved sentence for a line that is too short.
 
+**Perspective correction, PC-06 (2027-01-01, branch `pc-06-settings`).** The settings, pipeline 0.24.0, the commands (`solve_perspective`, `perspective_patch`, Auto crop inside the corrected photo) and `ym --settings` are built (`docs/40`, As built); the card and the lines are the panel's branch. A corrected photo is the same JPEG, TIFF and PNG from the app's path and from `ym`. A magnifier patch of a 24 MP photo costs 2.5 to 3.0 s the first time for a part of the photo and 90 to 155 ms after that on the Linux build machine; not measured on a Mac.
+
 ## Gate results
 
 Latest measurements, at pipeline 0.5.1 unless a row says otherwise. Thresholds are in `docs/13-testing.md` and `docs/15-milestones.md`; they change only when the owner agrees.

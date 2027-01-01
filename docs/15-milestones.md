@@ -916,6 +916,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-07, PC-08, PC-09 · The panel** (branch `pc-07-panel`): the Perspective card, the lines with their keys, and the magnifier (`docs/40`, As built), built against the mocked core. It needs the core's side of section 4 (branch `pc-06-settings`) to compile; the two have not yet run together.
 
+**PC-06 · Settings, wire types, CLI** (2027-01-01, branch `pc-06-settings`), with the core's part of PC-07 (Auto crop, the paper) and of PC-09 (the magnifier's picture) and the `solve_perspective` command: done (`docs/40`, As built). PC-G1 and PC-G7 for JPEG, TIFF and PNG (the DNG is PC-05's).
+
 ## M4 · Beta to 1.0
 
 **M4-01 · Betas** 0.9.x releases to a small group; local panic log; triage. *Done when:* no open crash or data-loss bugs.

@@ -61,7 +61,9 @@ Amount scales the two angles. It never mixes matrices, and it never changes Stra
 
 `f = f35 · √(W² + H²) / 43.27`, with `f35` from `RawMetadata::focal_length_35mm`, else from `focal_length_mm` and the sensor's size or crop factor. With neither (manual lenses, some DNGs) `f35 = 35` mm. Two vertical lines still come out parallel with a wrong `f`; only the proportions are off. In the scratch check of 2027-01-01 (12° of tilt) the height of a square wall was off by at most 2.5 % for a true focal length of 24 to 85 mm read as 35 mm, and by 8 % for 16 mm. Aspect corrects that.
 
-The 35 mm value refers to the whole picture of the sensor, before the lens's auto crop and an in-camera aspect crop, so its diagonal is used where it is known: `f = f35 / 43.27 × diag(sensor picture)`, in pixels of the sampled picture. Where it is not known, the sampled picture's own diagonal stands in. The value comes from `FocalLengthIn35mmFilm`; else the focal length times the crop factor (from the width of a 3:2 sensor, or a given factor); else 35 mm. A value outside 4 to 4000 mm counts as not there.
+The 35 mm value refers to the whole picture of the sensor, before the lens's auto crop and an in-camera aspect crop. So `f` in diagonals of the canvas is `f35 / 43.27 × diag(sensor picture) / diag(camera's image)`: the camera's whole image area (its active area) over the camera's image before any lens correction. The value comes from `FocalLengthIn35mmFilm`; else the focal length times the crop factor (from the width of a 3:2 sensor, or a given factor); else 35 mm. A value outside 4 to 4000 mm counts as not there.
+
+**The lens's auto crop is not counted** (as built, 2027-01-01). The number then depends on the file alone: the page has it before anything is rendered and it is the renderer's own, whatever the lens switches say. Where the distortion correction cuts a part `c` off each side, `f` in pixels is short by `c`. Measured on the files at hand: 45 Sony ARWs with distortion tables, at most 4.9 % (FE 28-70 mm at 70 mm); 134 Fujifilm RAFs, at most 10.4 % (X-S1), the next 4.9 %. The tables set no useful bound, and DNG warps were not measured. At 12° of tilt the height of a square wall against its width is then off by 0.2 % at 4.9 % and by 0.43 % at 10.4 %, against the 2.5 % and 8 % of a wrong focal length above. The lines still come out parallel.
 
 ### 2.3 From lines to angles
 
@@ -206,6 +208,32 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line the core finds too short is dropped without a sentence.
 - The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened, and is dropped as soon as any of the four sliders is moved by hand.
 - The browser build's core (`src/api/perspectiveMock.ts`) has its own small solver and warps its drawn photos; it is not the core's arithmetic.
+
+### As built (PC-06, with the core's part of PC-07 and PC-09)
+
+- `settings::Perspective` on `Crop`, as section 4 writes it. `Crop` stays a value that can be copied: the lines sit in four places. The newest two lines of each kind are kept; a number out of range is held to it; a number that is not one is refused (`crop.perspective`). A correction at rest is dropped when the settings are read or changed.
+- Albums and `--settings` keep it. Copy settings and presets leave it out, because they leave out the whole crop: the correction belongs to one photo's viewpoint.
+- `PIPELINE_VERSION` 0.24.0. PC-G1: the 80 synthetic golden pictures identical.
+- `PhotoSummary.focal_diagonals` (section 2.2).
+- `Renderer::solve_perspective` and `perspective_patch`, the commands of section 4.1, and `Session::suggest_crop_corrected`. Auto crop proposes with the crop model's crop carried onto the corrected canvas by its centre, at its size in pixels; its frames are placed as on any photo, inside the outline. With a correction the answer's `straighten` is `rotate` when the angle is not 0, else `level`.
+- The paper of a view is what lies outside the photo, as it was for a straightened photo; histogram and scopes do not count it, and no export holds it.
+- The magnifier: the part of the crop canvas under the patch, at 100 %, at the priority of a view; a newer request cancels the one before; the picture is kept in memory like a face's and never written. On the build machine (Linux, 4 cores shared, load 7 to 8, no graphics card, optimised dev build), a 24 MP photo, 336 px: **2.5 to 3.0 s for a part of the photo not yet developed at full size, then 90 to 155 ms** for a patch near it. Not measured on a Mac.
+
+**What takes the correction.** The renderer builds every geometry in one place, so the answer is the same for all that show the photo:
+
+| Picture or number | Correction |
+|---|---|
+| View, whole-image levels, mapped points, Pick white | yes |
+| Filmstrip thumbnails, node thumbnails, look tiles | yes |
+| JPEG, TIFF, PNG, linear DNG and its preview; the estimated file size | yes (the DNG's pixels hold it) |
+| Faces (finder, crops) and the Film pass | yes, as they take the crop |
+| Histogram and scopes | yes; the paper is not counted |
+| Object selection | no: it reads the photo before any crop |
+| Auto values, Auto crop's analysis | no: both read the photo before any crop; Auto crop's frames are fitted inside the corrected photo |
+| `solve_perspective` | the lens's bend only |
+| Magnifier | yes, on the whole crop canvas |
+
+The graphics card does not make a correction yet (PC-04): those pictures are sampled on the CPU.
 
 ## 10. Questions for the owner
 

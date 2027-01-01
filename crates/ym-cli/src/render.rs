@@ -1068,18 +1068,34 @@ fn apply_settings(
     }
     // Auto crop, as the Crop panel's Auto gives it (`docs/20-auto-crop.md` section 8): the
     // proposal's angle and first frame at the photo's orientation; the whole photo at 0° is no crop,
-    // as the panel's Done sends it.
+    // as the panel's Done sends it. A perspective correction that the settings hold stays, with its
+    // Straighten angle, and the frame lies inside the corrected photo (`docs/40` section 3).
     let mut auto_crop_field = None;
     if let Some(aspect) = auto_crop {
-        match session.suggest_crop(id, aspect, resolved.settings.input().orientation) {
+        let orientation = resolved.settings.input().orientation;
+        let corrected = resolved
+            .settings
+            .input()
+            .crop
+            .and_then(|c| c.perspective.map(|p| (c.angle_deg, p)))
+            .filter(|(_, p)| !p.is_at_rest());
+        let proposed = match &corrected {
+            None => session.suggest_crop(id, aspect, orientation),
+            Some((angle_deg, p)) => {
+                session.suggest_crop_corrected(id, aspect, orientation, *angle_deg, p)
+            }
+        };
+        match proposed {
             Ok(suggestion) => {
                 let crop = suggestion.frames.first().and_then(|frame| {
                     let whole = frame.rect.width > 1.0 - 1e-6 && frame.rect.height > 1.0 - 1e-6;
-                    (!(whole && suggestion.angle_deg.abs() < 1e-9)).then_some(Crop {
+                    let none = whole && suggestion.angle_deg.abs() < 1e-9 && corrected.is_none();
+                    (!none).then_some(Crop {
                         rect: frame.rect,
                         angle_deg: suggestion.angle_deg,
                         aspect,
                         auto: true,
+                        perspective: corrected.map(|(_, p)| p),
                     })
                 });
                 let patch = SettingsPatch::default().and(

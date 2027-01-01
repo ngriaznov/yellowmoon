@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 use ym_compose::{Analysis, FrameRequest, Ratio, Straighten};
 
-use crate::pipeline::geometry::{FIT_MARGIN_PX, fit_inside, quarter_turns_of};
+use crate::pipeline::geometry::{FIT_MARGIN_PX, fit_inside, oriented_to_canvas, quarter_turns_of};
+use crate::pipeline::perspective::{Correction, fit_in_outline, largest_in_outline};
 use crate::settings::{CropAspect, NormRect, Orientation};
 
 /// The straightener's answer as the app and `ym` name it.
@@ -133,6 +134,98 @@ pub fn suggestion(
     }
 }
 
+/// [`suggestion`] for a photo under a perspective correction (`docs/40` sections 3 and 4.1): the angle and
+/// the correction stay as they are set and only frames are proposed, every one inside the corrected photo.
+/// The crop model's crop is carried onto the corrected canvas by its centre, at its size in pixels.
+///
+/// `photo_px` is as for [`suggestion`] and must be known.
+#[must_use]
+pub fn suggestion_corrected(
+    analysis: &Analysis,
+    aspect: CropAspect,
+    orientation: Orientation,
+    photo_px: (u32, u32),
+    angle_deg: f64,
+    correction: &Correction,
+) -> CropSuggestion {
+    let quarter_turns = quarter_turns_of(orientation);
+    let (w, h) = (f64::from(photo_px.0), f64::from(photo_px.1));
+    let (cw, ch) = if quarter_turns % 2 == 1 {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let Some(plan) = correction.plan((cw, ch)) else {
+        return suggestion(analysis, aspect, orientation, photo_px);
+    };
+    let outline = plan.outline(angle_deg);
+    let (ow, oh) = outline.size;
+
+    let crop = analysis.crop();
+    let a = oriented_to_canvas(quarter_turns, [crop[0], crop[1]]);
+    let b = oriented_to_canvas(quarter_turns, [crop[2], crop[3]]);
+    let (tw, th) = ((a[0] - b[0]).abs() * cw / ow, (a[1] - b[1]).abs() * ch / oh);
+    let (x, y) = plan.place(
+        angle_deg,
+        0.5 * (a[0] + b[0]) * cw,
+        0.5 * (a[1] + b[1]) * ch,
+    );
+    let target = ym_compose::Rect {
+        x: x / ow - 0.5 * tw,
+        y: y / oh - 0.5 * th,
+        width: tw,
+        height: th,
+    };
+
+    let norm = |r: ym_compose::Rect| NormRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    };
+    let frame = |r: NormRect| ym_compose::Rect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    };
+    // A frame the fit leaves as it is lies inside, to well under a hundredth of a pixel.
+    let holds = |r: ym_compose::Rect| {
+        let r = norm(r);
+        let fitted = fit_in_outline(r, &outline, 0.0);
+        (fitted.width - r.width).abs() * ow < 1e-2 && (fitted.height - r.height).abs() * oh < 1e-2
+    };
+    let largest = |ratio: f64| frame(largest_in_outline(ratio, &outline, FIT_MARGIN_PX));
+    let proposal = ym_compose::propose_within(
+        &ym_compose::Bounds {
+            width: ow,
+            height: oh,
+            target,
+            holds: &holds,
+            largest: &largest,
+        },
+        ratio_for(aspect, cw, ch),
+    );
+    CropSuggestion {
+        straighten: if angle_deg == 0.0 {
+            StraightenKind::Level
+        } else {
+            StraightenKind::Rotate
+        },
+        angle_deg,
+        frames: proposal
+            .frames
+            .iter()
+            .map(|f| CropFrame {
+                rect: rounded(fit_in_outline(norm(f.rect), &outline, FIT_MARGIN_PX)),
+                score: f.score,
+            })
+            .collect(),
+        keep: proposal.keep,
+        subject: SubjectSource::Picture,
+    }
+}
+
 /// A frame rounded to 6 decimals as `ym_compose` rounds its own (a millionth of the side, far
 /// inside [`FIT_MARGIN_PX`]); a frame that is already rounded keeps its bits.
 fn rounded(r: NormRect) -> NormRect {
@@ -199,6 +292,49 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn frames_of_a_corrected_photo_lie_inside_it_and_keep_the_angle() {
+        let rgb = tilted_sea(3.0);
+        let picture = ym_compose::Picture::new(768, 512, &rgb).expect("picture");
+        let analysis = ym_compose::analyse(&picture, [0.08, 0.02, 0.97, 0.9]);
+        let correction = Correction::new(18.0, -6.0, 100.0, 4.0, 0.9);
+        for orientation in [Orientation::Deg0, Orientation::Deg90] {
+            let canvas = if orientation == Orientation::Deg90 {
+                (4024.0, 6048.0)
+            } else {
+                (6048.0, 4024.0)
+            };
+            let outline = correction.plan(canvas).expect("a canvas").outline(-2.0);
+            for aspect in [CropAspect::Original, CropAspect::Free, CropAspect::Square] {
+                let s = suggestion_corrected(
+                    &analysis,
+                    aspect,
+                    orientation,
+                    (6048, 4024),
+                    -2.0,
+                    &correction,
+                );
+                assert_eq!(s.angle_deg, -2.0);
+                assert!(!s.frames.is_empty() && s.frames.len() <= 3);
+                for f in &s.frames {
+                    assert!(f.rect.width > 0.2 && f.rect.height > 0.2, "{f:?}");
+                    let fitted = fit_in_outline(f.rect, &outline, 1.9);
+                    let (w, h) = outline.size;
+                    assert!((fitted.width - f.rect.width).abs() * w < 0.1, "{f:?}");
+                    assert!((fitted.height - f.rect.height).abs() * h < 0.1, "{f:?}");
+                    let shape = f.rect.width * w / (f.rect.height * h);
+                    match aspect {
+                        CropAspect::Square => assert!((shape - 1.0).abs() < 1e-3, "{shape}"),
+                        CropAspect::Original => {
+                            assert!((shape - canvas.0 / canvas.1).abs() < 1e-3, "{shape}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     #[test]

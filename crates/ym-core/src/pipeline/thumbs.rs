@@ -1270,6 +1270,23 @@ impl Renderer {
         )
     }
 
+    /// Queues a magnifier patch ([`Renderer::perspective_patch`]) at [`Priority::Viewport`]: the person is
+    /// holding the end of a line. The caller cancels the handle of an older request.
+    #[must_use]
+    pub fn spawn_perspective_patch(
+        &self,
+        src: PhotoSource,
+        at: [f64; 2],
+        side: usize,
+    ) -> JobHandle<Result<RenderedFrame, RenderError>> {
+        let r = self.clone();
+        let id = src.id;
+        self.scheduler()
+            .submit(Priority::Viewport, Some(id), move |token| {
+                r.perspective_patch(&src, at, side, token)
+            })
+    }
+
     /// Queues the histogram of a photo at [`Priority::Thumbnail`]. Like a look tile it is a request
     /// of a panel for the photo on screen, and moving to another photo cancels it (see
     /// [`Renderer::spawn_look_thumbnail`]).

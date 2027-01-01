@@ -1809,6 +1809,7 @@ fn edit_everything() -> SettingsPatch {
                     angle_deg: 3.0,
                     aspect: CropAspect::Free,
                     auto: false,
+                    perspective: None,
                 })),
                 orientation: Some(Orientation::Deg90),
                 white_pick: Some(Some([0.4167, 0.125])),
@@ -1883,6 +1884,7 @@ fn pasting_takes_every_setting_but_the_crop_the_turn_and_the_white_pick() {
                 angle_deg: -2.0,
                 aspect: CropAspect::Original,
                 auto: false,
+                perspective: None,
             })),
             orientation: Some(Orientation::Deg180),
             ..NodePatch::default()

@@ -44,6 +44,7 @@ use ym_core::auto_provider::{AutoChoice, AutoProvider, ProviderAdvisors};
 use ym_core::export_queue::ExportJob;
 use ym_core::scheduler::MemoryBudget;
 use ym_core::session::{ApplyScope, OpenOptions};
+use ym_core::settings::{Crop, CropAspect, Line, LineKind, NormRect, Perspective};
 use ym_export::{
     BitDepth, ColorSpace, ExportOptions, FormatKind, JpegQuality, Size, TiffCompression,
 };
@@ -196,6 +197,19 @@ fn export_both(
     case: &Case,
     env: &[(&str, &str)],
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    export_flags(core, ym, arw, root, case, case.flags, env)
+}
+
+/// [`export_both`] with the flags `ym` is given.
+fn export_flags(
+    core: &Core,
+    ym: &Path,
+    arw: &Path,
+    root: &Path,
+    case: &Case,
+    flags: &[&str],
+    env: &[(&str, &str)],
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let app_dir = root.join("app").join(case.name);
     let job = ExportJob {
         scope: ApplyScope::All,
@@ -217,7 +231,7 @@ fn export_both(
     let output = Command::new(ym)
         .arg("render")
         .arg(arw)
-        .args(case.flags)
+        .args(flags)
         // Auto's providers off on both sides (`docs/19` section 7, `docs/22` section 13.5): today's bytes on every machine, a Mac
         // with Apple Intelligence included, and no program is looked for.
         .args(["--apple-auto", "off"])
@@ -375,6 +389,60 @@ fn every_format_is_byte_identical_between_the_app_graph_and_a_separately_built_y
     let (dir, arw) = sandbox();
     let (core, _app_home) = open_core_on(&arw, DEFAULT_METHOD, Some(&slot));
     assert_every_format_is_identical(&core, &ym, &arw, dir.path(), &[("YELLOWMOON_GPU", "on")]);
+}
+
+/// A perspective correction with its lines, a Straighten angle and a frame (`docs/40`, PC-G7): the
+/// settings given to the app's session and, as a document, to `ym render --settings`. The linear DNG is
+/// the business of PC-05.
+#[test]
+fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym() {
+    let Some(ym) = command_line_tool() else {
+        return;
+    };
+    let (dir, arw) = sandbox();
+    let (core, _app_home) = open_core(&arw, DEFAULT_METHOD);
+    let id = core.session.state().photos[0].id;
+    let mut settings = core.session.settings(id).expect("settings").settings;
+    settings.input_mut().crop = Some(Crop {
+        rect: NormRect {
+            x: 0.2,
+            y: 0.15,
+            width: 0.6,
+            height: 0.65,
+        },
+        angle_deg: -2.5,
+        aspect: CropAspect::Free,
+        auto: false,
+        perspective: Some(Perspective {
+            vertical_deg: 14.5,
+            horizontal_deg: -6.0,
+            amount: 90.0,
+            aspect: 7.0,
+            lines: vec![Line {
+                kind: LineKind::Vertical,
+                from: [0.2, 0.9],
+                to: [0.27, 0.1],
+            }]
+            .into(),
+        }),
+    });
+    let document = serde_json::to_string(&settings).expect("settings as JSON");
+    core.session
+        .replace_settings(id, settings)
+        .expect("settings given");
+    let file = dir.path().join("settings.json");
+    std::fs::write(&file, document).expect("write the settings");
+    let file = file.to_str().expect("a UTF-8 path");
+    for case in cases().iter().filter(|c| c.name != "dng") {
+        let mut flags = case.flags.to_vec();
+        flags.extend(["--settings", file]);
+        let (from_app, from_cli) = export_flags(&core, &ym, &arw, dir.path(), case, &flags, &[]);
+        let (a, c) = (
+            std::fs::read(&from_app[0]).expect("read the app's file"),
+            std::fs::read(&from_cli[0]).expect("read ym's file"),
+        );
+        assert!(!a.is_empty() && a == c, "{}", case.name);
+    }
 }
 
 /// A sandbox with one synthetic RAF (`docs/39`): X-Trans lossless or Bayer lossy.
