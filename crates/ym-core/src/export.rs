@@ -83,6 +83,7 @@ use ym_raw::metadata::RawMetadata;
 use crate::auto::meta_image_size;
 use crate::camera::PhotoCamera;
 use crate::pipeline::frame::TailRequest;
+use crate::pipeline::perspective::focal_diagonals;
 use crate::pipeline::{
     ComputeDevice, FullImage, FullRequest, FullTarget, PhotoSource, RenderError, RenderReport,
     Renderer,
@@ -1746,8 +1747,16 @@ pub fn estimated_output_size(meta: &RawMetadata, settings: &DevelopSettings) -> 
         std::mem::swap(&mut w, &mut h);
     }
     if let Some(crop) = &settings.input().crop {
-        w = ((w as f64 * crop.rect.width).round() as usize).max(1);
-        h = ((h as f64 * crop.rect.height).round() as usize).max(1);
+        let (mut cw, mut ch) = (w as f64, h as f64);
+        // Under a perspective correction the frame is a fraction of the larger crop canvas.
+        if let Some(plan) = crop
+            .perspective
+            .and_then(|p| p.correction(focal_diagonals(meta, None)).plan((cw, ch)))
+        {
+            (cw, ch) = plan.size;
+        }
+        w = ((cw * crop.rect.width).round() as usize).max(1);
+        h = ((ch * crop.rect.height).round() as usize).max(1);
     }
     (w as u32, h as u32)
 }

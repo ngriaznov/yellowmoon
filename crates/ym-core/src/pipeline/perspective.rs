@@ -15,8 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 use ym_gpu::cpu::sampler::Projective;
+use ym_profiles::registry::SensorGeometry;
+use ym_raw::layout::DecodeKind;
 use ym_raw::metadata::RawMetadata;
 
+use crate::auto::{default_scale, image_area_of, meta_image_size, oriented_size};
 use crate::settings::NormRect;
 
 /// The diagonal of a 36 x 24 mm frame, millimetres: what a 35 mm equivalent focal length refers to.
@@ -109,6 +112,31 @@ pub fn focal_in_diagonals(
         1.0
     };
     focal_35mm / DIAGONAL_35MM_MM * ratio
+}
+
+/// The focal length of a photo in diagonals of its canvas: what the renderer corrects with, and what
+/// `PhotoSummary.focal_diagonals` tells the page (`docs/40` section 2.2).
+///
+/// The picture whose 35 mm equivalent the file states is the camera's whole image area (its active
+/// area); the canvas is the camera's image ([`meta_image_size`](crate::auto::meta_image_size)), which is
+/// smaller by an in-camera aspect crop. The number depends on the file alone, not on the lens switches:
+/// the few percent of the lens's auto crop are not counted, so that the page knows it before anything is
+/// rendered.
+#[must_use]
+pub fn focal_diagonals(meta: &RawMetadata, sensor: Option<&SensorGeometry>) -> f64 {
+    let image = meta_image_size(meta);
+    let reduced = matches!(meta.decode, DecodeKind::LosslessMS { .. });
+    let picture = meta.active_area.filter(|_| !reduced).map_or(image, |area| {
+        let area = image_area_of(meta.width as usize, meta.height as usize, Some(area), None);
+        let [sx, sy] = default_scale(meta);
+        oriented_size(
+            sx.extent(area.width),
+            sy.extent(area.height),
+            meta.orientation,
+        )
+    });
+    let focal = focal_length_35mm(meta, sensor.map(|s| s.sensor_width_mm), None);
+    focal_in_diagonals(focal, picture, image)
 }
 
 /// The correction a photo asks for, as plain numbers.
