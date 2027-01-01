@@ -22,11 +22,27 @@
 //! output pixel to a position in the buffer, at whatever resolution the buffer and the output
 //! have. Positions are continuous: pixel `i` covers `[i, i + 1)` and has its centre at `i + 0.5`.
 //!
+//! # Perspective correction (`docs/40-perspective.md` section 2.4)
+//!
+//! With a [`Geometry::correction`] the chain is `output -> crop -> Aspect^-1 -> straighten^-1 -> H^-1 ->
+//! [inside?] -> the bend -> turns -> EXIF -> buffer`, `H` the turned camera. The Aspect is outermost, so
+//! that lines that are upright or level stay so. The crop rectangle is then a fraction of the **crop canvas**
+//! ([`Geometry::crop_canvas_size`]: the canvas's proportions, large enough for the corrected photo and
+//! centred on its bounding box before Straighten), Straighten turns about its centre, and the inside test stays on the canvas
+//! position after `H^-1`. [`Geometry::canvas_size`] is the photo's canvas either way. Such a grid is never
+//! a pixel copy. Without a correction (`None`) the chain is the affine one above, bit for bit.
+//!
 //! The dihedral part is exact: with no straighten angle and an output grid that lines up with the
 //! buffer, [`Grid::source`] returns pixel centres and sampling copies pixels.
 
 use ym_gpu::cpu::Rect;
+pub use ym_gpu::cpu::sampler::Projective;
 use ym_gpu::cpu::sampler::{SamplerGrid, SamplerWarp};
+
+use super::perspective::{
+    CanvasLine, Correction, CorrectionPlan, GuideLine, LineError, Outline, SolvedAngles, solve,
+    turned,
+};
 
 use crate::auto::display_to_sensor;
 use crate::settings::{Crop, DevelopSettings, NormRect, Orientation};
@@ -237,6 +253,8 @@ pub struct Geometry {
     /// The lens's bend (L4): the anamorphic bend, the lens's distortion and the zoom, between the
     /// canvas position and the buffer. `None` is no bend and the geometry of a photo without one.
     pub warp: Option<SamplerWarp>,
+    /// The perspective correction, `None` for none ([`Geometry::with_correction`] keeps an identity out).
+    pub correction: Option<Correction>,
 }
 
 impl Geometry {
@@ -256,7 +274,97 @@ impl Geometry {
             crop,
             pixel_exact: false,
             warp: None,
+            correction: None,
         }
+    }
+
+    /// The same geometry under a perspective correction (an identity correction is no correction). Its
+    /// angles are meant for this geometry's canvas.
+    #[must_use]
+    pub fn with_correction(mut self, correction: Option<Correction>) -> Self {
+        self.correction = correction.filter(|c| !c.is_identity());
+        self
+    }
+
+    /// The correction on the canvas of a `buf_w x buf_h` buffer, `None` without one.
+    #[must_use]
+    pub fn correction_plan(&self, buf_w: usize, buf_h: usize) -> Option<CorrectionPlan> {
+        let (cw, ch) = self.canvas_size(buf_w, buf_h);
+        self.correction.as_ref()?.plan((cw as f64, ch as f64))
+    }
+
+    /// The size of the canvas the crop rectangle is a fraction of, pixels: the canvas, or under a
+    /// correction the larger crop canvas (whose sides need not be whole).
+    #[must_use]
+    pub fn crop_canvas_size(&self, buf_w: usize, buf_h: usize) -> (f64, f64) {
+        let (cw, ch) = self.canvas_size(buf_w, buf_h);
+        self.correction_plan(buf_w, buf_h)
+            .map_or((cw as f64, ch as f64), |p| p.size)
+    }
+
+    /// The outline of the photo on the crop canvas, as [`fit_in_outline`](super::perspective::fit_in_outline)
+    /// and [`largest_in_outline`](super::perspective::largest_in_outline) take it: corrected and
+    /// straightened.
+    #[must_use]
+    pub fn outline(&self, buf_w: usize, buf_h: usize) -> Outline {
+        match self.correction_plan(buf_w, buf_h) {
+            Some(p) => p.outline(self.angle_deg),
+            None => {
+                let (cw, ch) = self.canvas_size(buf_w, buf_h);
+                let size = (cw as f64, ch as f64);
+                let (w, h) = size;
+                Outline {
+                    corners: turned(
+                        [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
+                        size,
+                        self.angle_deg,
+                    ),
+                    size,
+                }
+            }
+        }
+    }
+
+    /// The angles that make the lines drawn on the photo upright and level (`docs/40` section 2.3). The
+    /// lines go through the user's turn and the lens's bend to this canvas; `focal_diagonals` is the
+    /// correction's, and `aspect` only counts for the limits. This geometry's own correction, angle and crop
+    /// are not read.
+    ///
+    /// # Errors
+    ///
+    /// [`LineError`] for no lines, too many, one too short, or two of a kind that cross in the photo.
+    pub fn solve_lines(
+        &self,
+        buf: (usize, usize),
+        lines: &[GuideLine],
+        focal_diagonals: f64,
+        aspect: f64,
+    ) -> Result<SolvedAngles, LineError> {
+        if lines.len() > 4 {
+            return Err(LineError::Count);
+        }
+        let (cw, ch) = self.canvas_size(buf.0, buf.1);
+        let canvas = (cw as f64, ch as f64);
+        if cw == 0 || ch == 0 {
+            return Err(LineError::TooShort);
+        }
+        let place = |point: [f64; 2]| {
+            let [u, v] = oriented_to_canvas(self.quarter_turns, point);
+            let (px, py) = (u * canvas.0, v * canvas.1);
+            match &self.warp {
+                Some(w) => w.photo_to_canvas(canvas, px, py),
+                None => (px, py),
+            }
+        };
+        let on_canvas: Vec<CanvasLine> = lines
+            .iter()
+            .map(|l| CanvasLine {
+                kind: l.kind,
+                from: place(l.from),
+                to: place(l.to),
+            })
+            .collect();
+        solve(&on_canvas, canvas, focal_diagonals, aspect)
     }
 
     /// The same geometry through the lens's bend (an identity warp is no warp). The warp is the
@@ -277,6 +385,7 @@ impl Geometry {
             crop: NormRect::FULL,
             pixel_exact: false,
             warp: None,
+            correction: None,
         }
     }
 
@@ -301,12 +410,12 @@ impl Geometry {
     /// the size [`Geometry::output_size`].
     #[must_use]
     pub fn crop_window(&self, buf_w: usize, buf_h: usize) -> (usize, usize, usize, usize) {
-        let (cw, ch) = self.canvas_size(buf_w, buf_h);
+        let (cw, ch) = self.crop_canvas_size(buf_w, buf_h);
         let (ow, oh) = self.output_size(buf_w, buf_h);
-        let origin = |fraction: f64, canvas: usize, out: usize| {
-            (fraction * canvas as f64)
+        let origin = |fraction: f64, canvas: f64, out: usize| {
+            (fraction * canvas)
                 .round()
-                .clamp(0.0, canvas.saturating_sub(out) as f64) as usize
+                .clamp(0.0, (canvas - out as f64).max(0.0).floor()) as usize
         };
         (
             origin(self.crop.x, cw, ow),
@@ -331,9 +440,15 @@ impl Geometry {
     /// horizontal, which is the buffer's vertical when [`Geometry::swaps_sides`] (the map is odd in
     /// `x` and in `y`, so mirrors and half turns need nothing, and a transposition swaps the roles of
     /// the two axes). The zoom is the same, so the upright picture is the baked one's pixels.
+    ///
+    /// A perspective correction goes with `keep_crop` (the same turns of the map; the window is then the
+    /// baked one's as a fraction of the crop canvas, and the result is not [`pixel_exact`]
+    /// (Geometry::pixel_exact), since a corrected picture is resampled anyway and rounding the mirrored
+    /// origin again would move it). Without `keep_crop` there is none.
     #[must_use]
     pub fn upright(&self, buf_w: usize, buf_h: usize, keep_crop: bool) -> Geometry {
-        let plain = Geometry {
+        let mut plain = Geometry {
+            correction: None,
             exif_orientation: 1,
             quarter_turns: 0,
             angle_deg: 0.0,
@@ -350,15 +465,34 @@ impl Geometry {
         if !keep_crop {
             return plain;
         }
-        let (cw, ch) = self.canvas_size(buf_w, buf_h);
+        if let Some(c) = self.correction {
+            // Canvas fractions to buffer fractions is a signed permutation about the centre; the
+            // correction is asked about the buffer's canvas through its transpose.
+            let at = |p| {
+                oriented_to_sensor(
+                    self.exif_orientation,
+                    canvas_to_oriented(self.quarter_turns, p),
+                )
+            };
+            let (o, x, y) = (at([0.0, 0.0]), at([1.0, 0.0]), at([0.0, 1.0]));
+            plain.correction =
+                Some(c.transformed([[x[0] - o[0], x[1] - o[1]], [y[0] - o[0], y[1] - o[1]]]));
+            plain.pixel_exact = false;
+        }
+        let (cw, ch) = self.crop_canvas_size(buf_w, buf_h);
         let (x0, y0, ow, oh) = self.crop_window(buf_w, buf_h);
+        // A correction's window is a fraction of the crop canvas, which is not on the buffer's pixels.
+        let whole = |v: f64| {
+            if self.correction.is_some() {
+                v
+            } else {
+                v.round()
+            }
+        };
         let to_buffer = |x: usize, y: usize| {
-            let o = canvas_to_oriented(
-                self.quarter_turns,
-                [x as f64 / cw as f64, y as f64 / ch as f64],
-            );
+            let o = canvas_to_oriented(self.quarter_turns, [x as f64 / cw, y as f64 / ch]);
             let s = oriented_to_sensor(self.exif_orientation, o);
-            ((s[0] * buf_w as f64).round(), (s[1] * buf_h as f64).round())
+            (whole(s[0] * buf_w as f64), whole(s[1] * buf_h as f64))
         };
         let (ax, ay) = to_buffer(x0, y0);
         let (bx, by) = to_buffer(x0 + ow, y0 + oh);
@@ -400,10 +534,10 @@ impl Geometry {
     /// The size of the cropped output at the buffer's own resolution, at least 1 x 1.
     #[must_use]
     pub fn output_size(&self, buf_w: usize, buf_h: usize) -> (usize, usize) {
-        let (cw, ch) = self.canvas_size(buf_w, buf_h);
+        let (cw, ch) = self.crop_canvas_size(buf_w, buf_h);
         (
-            ((self.crop.width * cw as f64).round() as usize).max(1),
-            ((self.crop.height * ch as f64).round() as usize).max(1),
+            ((self.crop.width * cw).round() as usize).max(1),
+            ((self.crop.height * ch).round() as usize).max(1),
         )
     }
 
@@ -415,10 +549,11 @@ impl Geometry {
 
     /// The map from *final image* pixels (the cropped output at the buffer's resolution
     /// `buf_w x buf_h`, centres at `i + 0.5`) to canvas pixels, and from canvas pixels to buffer
-    /// positions. Returns the two halves of [`Grid`].
-    fn chains(&self, buf_w: usize, buf_h: usize) -> (Affine, Affine) {
-        let (cw, ch) = self.canvas_size(buf_w, buf_h);
-        let (cwf, chf) = (cw as f64, ch as f64);
+    /// positions. Returns the two halves of [`Grid`]: the crop and the straightening, and the
+    /// correction, whose `H^-1` comes after them (the straightening then ends in the corrected plane).
+    fn chains(&self, buf_w: usize, buf_h: usize) -> (Affine, Affine, Option<CorrectionPlan>) {
+        let plan = self.correction_plan(buf_w, buf_h);
+        let (cwf, chf) = self.crop_canvas_size(buf_w, buf_h);
         // Final image pixels -> canvas pixels before straightening: add the crop origin.
         let (ox, oy) = if self.pixel_exact {
             let (x, y, _, _) = self.crop_window(buf_w, buf_h);
@@ -428,22 +563,40 @@ impl Geometry {
         };
         let crop = Affine::scale_translate(1.0, 1.0, ox, oy);
         // Output pixel q samples the photo at p = c + R(-angle)(q - c).
-        let straighten = Affine::rotation_about(-self.angle_deg, cwf * 0.5, chf * 0.5);
-        (crop, straighten)
+        let straighten = match &plan {
+            None => Affine::rotation_about(-self.angle_deg, cwf * 0.5, chf * 0.5),
+            // The Aspect outermost: from the crop canvas's centre, un-stretched, then un-straightened about
+            // the same spot of the corrected plane.
+            Some(p) => {
+                let (ax, ay) = p.stretch;
+                Affine::scale_translate(
+                    1.0 / ax,
+                    1.0 / ay,
+                    p.centre.0 - cwf * 0.5 / ax,
+                    p.centre.1 - chf * 0.5 / ay,
+                )
+                .then(&Affine::rotation_about(
+                    -self.angle_deg,
+                    p.centre.0,
+                    p.centre.1,
+                ))
+            }
+        };
+        (crop, straighten, plan)
     }
 
     /// A grid for an output of `out_w x out_h` pixels that covers the crop rectangle, sampling a
     /// buffer of `buf_w x buf_h` pixels.
     #[must_use]
     pub fn grid(&self, buf: (usize, usize), out: (usize, usize)) -> Grid {
-        let (cw, ch) = self.canvas_size(buf.0, buf.1);
+        let (cw, ch) = self.crop_canvas_size(buf.0, buf.1);
         let (crop_w, crop_h) = if self.pixel_exact && out == self.output_size(buf.0, buf.1) {
             // The output is the crop's own size in whole pixels: one output pixel per canvas pixel.
             (out.0 as f64, out.1 as f64)
         } else {
             (
-                (self.crop.width * cw as f64).max(1e-9),
-                (self.crop.height * ch as f64).max(1e-9),
+                (self.crop.width * cw).max(1e-9),
+                (self.crop.height * ch).max(1e-9),
             )
         };
         // Output pixel (centre at i + 0.5) -> position inside the crop rectangle, in canvas pixels.
@@ -460,12 +613,13 @@ impl Geometry {
     /// the buffer's resolution* (what a zoomed and panned viewport needs).
     #[must_use]
     pub fn grid_from(&self, buf: (usize, usize), view_to_final: Affine) -> Grid {
-        let (crop, straighten) = self.chains(buf.0, buf.1);
+        let (crop, straighten, plan) = self.chains(buf.0, buf.1);
         let to_canvas = view_to_final.then(&crop).then(&straighten);
         let (cw, ch) = self.canvas_size(buf.0, buf.1);
         Grid {
             geometry: *self,
             to_canvas,
+            perspective: plan.map(|p| p.inverse),
             canvas: (cw as f64, ch as f64),
             buffer: (buf.0 as f64, buf.1 as f64),
         }
@@ -476,8 +630,11 @@ impl Geometry {
     /// before the lens stage is accounted for. `None` outside the straightened photo.
     #[must_use]
     pub fn final_to_oriented(&self, buf: (usize, usize), x: f64, y: f64) -> Option<[f64; 2]> {
-        let (crop, straighten) = self.chains(buf.0, buf.1);
-        let (cx, cy) = crop.then(&straighten).apply(x, y);
+        let (crop, straighten, plan) = self.chains(buf.0, buf.1);
+        let (mut cx, mut cy) = crop.then(&straighten).apply(x, y);
+        if let Some(p) = &plan {
+            (cx, cy) = p.inverse.apply(cx, cy)?;
+        }
         let (cw, ch) = self.canvas_size(buf.0, buf.1);
         let (u, v) = (cx / cw as f64, cy / ch as f64);
         if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
@@ -518,7 +675,11 @@ impl Geometry {
             Some(w) => w.photo_to_canvas((cw as f64, ch as f64), px, py),
             None => (px, py),
         };
-        let (crop, straighten) = self.chains(buf.0, buf.1);
+        let (crop, straighten, plan) = self.chains(buf.0, buf.1);
+        let (cx, cy) = match &plan {
+            Some(p) => p.forward.apply(cx, cy)?,
+            None => (cx, cy),
+        };
         let (x, y) = crop.then(&straighten).inverse()?.apply(cx, cy);
         (x.is_finite() && y.is_finite()).then_some((x, y))
     }
@@ -643,8 +804,11 @@ pub fn fit_inside(
 #[derive(Debug, Clone, Copy)]
 pub struct Grid {
     geometry: Geometry,
-    /// Output pixel -> canvas pixels (crop and straighten applied).
+    /// Output pixel -> canvas pixels (crop and straighten applied); under a correction, to the corrected
+    /// plane.
     to_canvas: Affine,
+    /// The correction's `H^-1`, applied after `to_canvas`.
+    perspective: Option<Projective>,
     canvas: (f64, f64),
     buffer: (f64, f64),
 }
@@ -663,7 +827,10 @@ impl Grid {
     #[inline]
     #[must_use]
     pub fn source_at(&self, ox: f64, oy: f64) -> Option<(f64, f64)> {
-        let (px, py) = self.to_canvas.apply(ox, oy);
+        let (mut px, mut py) = self.to_canvas.apply(ox, oy);
+        if let Some(h) = &self.perspective {
+            (px, py) = h.apply(px, py)?;
+        }
         // A small tolerance keeps the edge pixels of an exact grid inside.
         let tol = 1e-6;
         if px < -tol || py < -tol || px > self.canvas.0 + tol || py > self.canvas.1 + tol {
@@ -697,6 +864,7 @@ impl Grid {
             self.geometry.is_unrotated(),
         )
         .with_warp(self.geometry.warp)
+        .with_perspective(self.perspective)
     }
 
     /// The smallest rectangle of the buffer (integer pixels, `x0 <= x < x1`) that holds every
@@ -705,7 +873,8 @@ impl Grid {
     ///
     /// Exact from the four corners for an affine chain. With the lens's bend the rectangle's image is
     /// curved, so the edge of what the rectangle samples is followed through the bend instead, 64
-    /// samples a side, and the box is widened by 2 px more ([`SamplerGrid::source_bounds`]).
+    /// samples a side, and the box is widened by 2 px more ([`SamplerGrid::source_bounds`]). Under a
+    /// correction the rectangle is first cut to the corrected photo ([`SamplerGrid::source_bounds`]).
     #[must_use]
     pub fn source_bounds(
         &self,
@@ -715,7 +884,7 @@ impl Grid {
         oh: usize,
         margin: usize,
     ) -> Option<(usize, usize, usize, usize)> {
-        if self.geometry.warp.is_some() {
+        if self.geometry.warp.is_some() || self.perspective.is_some() {
             return self.sampler_grid().source_bounds(ox, oy, ow, oh, margin);
         }
         let corners = [
@@ -755,7 +924,8 @@ impl Grid {
 
     /// How far one step along the output's x axis and one along its y axis move in the buffer, in
     /// buffer pixels. The canvas has the buffer's pixel size (it only swaps the sides), so these
-    /// are the lengths of the columns of the output-to-canvas map, the same everywhere.
+    /// are the lengths of the columns of the output-to-canvas map, the same everywhere. Under a correction
+    /// they are those of the corrected plane: the scale in the photo then changes over the picture.
     #[must_use]
     pub fn step_lengths(&self) -> (f64, f64) {
         let m = &self.to_canvas.m;
@@ -766,7 +936,10 @@ impl Grid {
     /// the output's pixel centres on the buffer's (it may still turn or mirror the image).
     #[must_use]
     pub fn is_pixel_copy(&self) -> bool {
-        if !self.geometry.is_unrotated() || self.geometry.warp.is_some() {
+        if !self.geometry.is_unrotated()
+            || self.geometry.warp.is_some()
+            || self.perspective.is_some()
+        {
             return false;
         }
         let (sx, sy) = self.step_lengths();
@@ -1101,6 +1274,7 @@ mod tests {
                                 crop,
                                 pixel_exact: true,
                                 warp,
+                                correction: None,
                             };
                             let up = baked.upright(w, h, true);
                             assert_eq!((up.exif_orientation, up.quarter_turns), (1, 0));
@@ -1321,6 +1495,7 @@ mod tests {
                         crop: NormRect::FULL,
                         pixel_exact: false,
                         warp,
+                        correction: None,
                     };
                     let (cw, ch) = g.canvas_size(w, h);
                     let grid = g.grid((w, h), (cw, ch));
@@ -1397,6 +1572,7 @@ mod tests {
                                 crop,
                                 pixel_exact: false,
                                 warp,
+                                correction: None,
                             };
                             let (ow, oh) = g.output_size(w, h);
                             for (u, v) in [(0.5, 0.5), (0.13, 0.81), (0.9, 0.2), (0.02, 0.03)] {
@@ -1444,6 +1620,7 @@ mod tests {
             },
             pixel_exact: false,
             warp: None,
+            correction: None,
         };
         let (x, y) = g
             .oriented_to_final((100, 80), [0.25, 0.5])
@@ -1530,6 +1707,7 @@ mod tests {
                     crop: fitted,
                     pixel_exact: false,
                     warp: None,
+                    correction: None,
                 };
                 assert!(
                     edge_is_filled(geometry.at_full_resolution(), (w, h)),
@@ -1651,6 +1829,7 @@ mod tests {
             crop: fitted,
             pixel_exact: false,
             warp: None,
+            correction: None,
         };
         assert!(edge_is_filled(geometry.at_full_resolution(), (6000, 4000)));
     }

@@ -233,6 +233,7 @@ mod tests {
                         crop: f.rect,
                         pixel_exact: false,
                         warp: None,
+                        correction: None,
                     }
                     .at_full_resolution();
                     let out = geometry.output_size(w, h);

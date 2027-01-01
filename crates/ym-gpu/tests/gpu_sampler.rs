@@ -40,7 +40,9 @@ macro_rules! note {
 
 use common::{Rng, TestGpu, gpus};
 use ym_gpu::cpu::RgbImage;
-use ym_gpu::cpu::sampler::{Kernel, Sampled, SamplerGrid, SamplerWarp, sample_to_camera};
+use ym_gpu::cpu::sampler::{
+    Kernel, Projective, Sampled, SamplerGrid, SamplerWarp, sample_to_camera,
+};
 use ym_gpu::cpu::tiling::Rect;
 use ym_gpu::device::GpuError;
 use ym_gpu::kernels::sampler::{max_binding_bytes, sample};
@@ -1012,4 +1014,23 @@ fn the_sampler_returns_every_buffer_to_the_pool_even_when_it_refuses() {
         before, after,
         "buffers are still in use after the sampler ran"
     );
+}
+
+/// Until the kernel makes a perspective correction (`docs/40`, PC-04), a grid with one is refused: it must
+/// not be sampled as if it had none.
+#[test]
+fn a_grid_with_a_perspective_correction_is_refused() {
+    let Some(dev) = gpus().first() else { return };
+    let img = scene(37, 23, 7);
+    let (grid, _, _) = general_grid(37, 23, 1, 0, 3.0, 1.0, (0.0, 0.0));
+    let grid = grid.with_perspective(Some(Projective {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1e-3, 0.0, 1.0]],
+    }));
+    let refused = run(dev, move |ctx| {
+        match sample(ctx, &img, (0, 0), &grid, (0, 0), 16, 16) {
+            Err(GpuError::InvalidInput(message)) => Ok(message),
+            other => panic!("not refused: {:?}", other.map(|_| ())),
+        }
+    });
+    assert!(refused.contains("perspective"), "{refused}");
 }

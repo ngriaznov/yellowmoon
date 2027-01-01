@@ -56,6 +56,7 @@ pub mod grade_pictures;
 pub mod graph;
 pub mod object;
 pub mod opcode_source;
+pub mod perspective;
 pub mod raw;
 pub mod removal;
 pub mod resident;

@@ -579,12 +579,14 @@ impl PreparedView {
     ) -> Result<(DeviceInput, Option<Bounds>), RenderError> {
         let _span = ym_gpu::perf::span(ym_gpu::perf::Stage::DeviceInput);
         let (w, h) = (self.width, self.height);
+        // The device's sampler does not make a perspective correction yet (PC-04): the host samples.
         if route.stages.sampler
             && let ViewSource::Image {
                 pixels,
                 origin,
                 grid,
             } = &self.source
+            && grid.sampler_grid().perspective.is_none()
             && let Some((want, whole)) = self.window_rect()
         {
             let camera = match pixels {
@@ -4309,7 +4311,7 @@ impl Renderer {
         let baked = job.geometry()?.at_full_resolution();
         let (geom, window) = match request.target {
             FullTarget::DisplayLinear(_) => (baked, None),
-            FullTarget::DngLinearAwg4 if baked.is_unrotated() => {
+            FullTarget::DngLinearAwg4 if baked.is_unrotated() && baked.correction.is_none() => {
                 let (x, y, width, height) = baked
                     .upright(plan.out_w, plan.out_h, true)
                     .crop_window(plan.out_w, plan.out_h);
@@ -4397,7 +4399,8 @@ impl Renderer {
         // The colour stage of a DNG's renders runs on the device when the export tail is on; the
         // frame stays on the host. A device error there, or in the raw chain, makes the whole render
         // again on the CPU: one file is wholly device or wholly CPU, never a mix of tiles.
-        let mut device_colour = if request.target.is_dng() {
+        // The device's sampler does not make a perspective correction yet (PC-04): the CPU colours.
+        let mut device_colour = if request.target.is_dng() && baked.correction.is_none() {
             export_tail::dng_colour_gpu(&mut job)?
         } else {
             None

@@ -79,6 +79,8 @@ pub(crate) struct RenderGeo {
     analysis: (f64, f64),
     /// The inverse of the grid's output-to-canvas map.
     from_canvas: [[f64; 3]; 2],
+    /// The perspective correction's `H` (canvas to corrected plane), when the grid has one.
+    to_corrected: Option<ym_gpu::cpu::sampler::Projective>,
     per_render: f64,
 }
 
@@ -112,10 +114,15 @@ impl RenderGeo {
             return None;
         }
         let from_canvas = invert(&grid.to_canvas)?;
+        let to_corrected = match &grid.perspective {
+            Some(h) => Some(h.inverse()?),
+            None => None,
+        };
         let mut geo = Self {
             grid,
             analysis: (analysis.0 as f64, analysis.1 as f64),
             from_canvas,
+            to_corrected,
             per_render: 1.0,
         };
         let (cx, cy) = (render.w as f64 * 0.5, render.h as f64 * 0.5);
@@ -147,6 +154,14 @@ impl Geometry for RenderGeo {
         let (px, py) = (c[0] * self.grid.canvas.0, c[1] * self.grid.canvas.1);
         let (px, py) = match &self.grid.warp {
             Some(w) => w.photo_to_canvas(self.grid.canvas, px, py),
+            None => (px, py),
+        };
+        // Under a perspective correction the canvas position is taken to the corrected plane first.
+        let (px, py) = match &self.to_corrected {
+            Some(h) => match h.apply(px, py) {
+                Some(p) => p,
+                None => return (OUTSIDE, OUTSIDE),
+            },
             None => (px, py),
         };
         let (ox, oy) = apply(&self.from_canvas, px, py);

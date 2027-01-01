@@ -489,6 +489,12 @@ impl Renderer {
         let region_pass = opts.region_pass;
         let plan = job.plan()?;
         let baked = job.geometry()?.at_full_resolution();
+        if baked.correction.is_some() {
+            // Answered with the CPU, as any device failure before the first row (until PC-04).
+            return Err(RenderError::Gpu(
+                "the graphics card does not make a perspective correction yet".to_owned(),
+            ));
+        }
         let (fw, fh) = baked.output_size(plan.out_w, plan.out_h);
         let (ow, oh) = request.size.output_dimensions(fw as u32, fh as u32);
         let out = (ow as usize, oh as usize);

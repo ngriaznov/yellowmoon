@@ -32,6 +32,15 @@
 //!
 //! The arithmetic is `f64` for positions and `f32` for samples, as in `ym-core`.
 //!
+//! # Perspective correction (`docs/40-perspective.md` section 2.4)
+//!
+//! A grid may carry a [`Projective`] map, `H^-1`: then `to_canvas` takes an output position to the plane of
+//! the *corrected* photo, and [`Projective`] takes that to the canvas, before the inside test, the bend, the
+//! turns and the camera's orientation. A position whose third coordinate is not positive is outside. Such a
+//! grid is never a pixel copy, and its kernel is chosen by the largest local shrink over the canvas. The
+//! device kernel does not make it yet ([`SamplerGrid::affine_to_buffer`] says nothing about it), so
+//! [`crate::kernels::sampler`] refuses such a grid and the host samples.
+//!
 //! # The photo frame (`docs/23-nodes.md` section 3.6)
 //!
 //! The mask shapes of the nodes are placed in the **photo frame**: the photo as the camera oriented it, after
@@ -138,6 +147,123 @@ fn apply(m: &Affine2, x: f64, y: f64) -> (f64, f64) {
         m[0][0] * x + m[0][1] * y + m[0][2],
         m[1][0] * x + m[1][1] * y + m[1][2],
     )
+}
+
+/// A 3 x 3 projective map of the plane: `(x, y) -> (X / W, Y / W)` with `(X, Y, W) = m (x, y, 1)`. The
+/// sign of `W` matters: a point with `W <= 0` is behind the camera and has no image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projective {
+    /// Row-major.
+    pub m: [[f64; 3]; 3],
+}
+
+impl Projective {
+    /// The identity map.
+    pub const IDENTITY: Projective = Projective {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+
+    /// `(X, Y, W)`.
+    #[inline]
+    #[must_use]
+    pub fn homogeneous(&self, x: f64, y: f64) -> [f64; 3] {
+        self.m.map(|r| r[0] * x + r[1] * y + r[2])
+    }
+
+    /// The image of a point, or `None` when its third coordinate is not positive (or not a number).
+    #[inline]
+    #[must_use]
+    pub fn apply(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let [px, py, w] = self.homogeneous(x, y);
+        (w > 0.0).then(|| (px / w, py / w))
+    }
+
+    /// The map that applies `self` first and then `then`.
+    #[must_use]
+    pub fn then(&self, then: &Projective) -> Projective {
+        let m = std::array::from_fn(|r| {
+            std::array::from_fn(|c| (0..3).map(|k| then.m[r][k] * self.m[k][c]).sum())
+        });
+        Projective { m }
+    }
+
+    /// The matrix inverse, or `None` for a singular map. As a true inverse (not one up to a factor) it keeps
+    /// the sign of the third coordinate: a point with `W > 0` comes back with `W > 0`.
+    #[must_use]
+    pub fn inverse(&self) -> Option<Projective> {
+        let [[a, b, c], [d, e, f], [g, h, i]] = self.m;
+        let adj = [
+            [e * i - f * h, c * h - b * i, b * f - c * e],
+            [f * g - d * i, a * i - c * g, c * d - a * f],
+            [d * h - e * g, b * g - a * h, a * e - b * d],
+        ];
+        let det = a * adj[0][0] + b * adj[1][0] + c * adj[2][0];
+        if !det.is_finite() || det.abs() < 1e-300 {
+            return None;
+        }
+        Some(Projective {
+            m: adj.map(|r| r.map(|v| v / det)),
+        })
+    }
+
+    /// The derivative of the map at `(x, y)` applied to the step `(vx, vy)`, or `None` where `W <= 0`.
+    #[must_use]
+    pub fn step(&self, (x, y): (f64, f64), (vx, vy): (f64, f64)) -> Option<(f64, f64)> {
+        let [px, py, w] = self.homogeneous(x, y);
+        if w.is_nan() || w <= 0.0 {
+            return None;
+        }
+        let d = self.m.map(|r| r[0] * vx + r[1] * vy);
+        Some(((d[0] - px / w * d[2]) / w, (d[1] - py / w * d[2]) / w))
+    }
+
+    /// Whether every entry is finite.
+    #[must_use]
+    pub fn is_finite(&self) -> bool {
+        self.m.iter().flatten().all(|v| v.is_finite())
+    }
+}
+
+impl From<Affine2> for Projective {
+    fn from(a: Affine2) -> Self {
+        Projective {
+            m: [a[0], a[1], [0.0, 0.0, 1.0]],
+        }
+    }
+}
+
+/// The part of a convex polygon on the inner side of every edge of the convex polygon `clip`
+/// (Sutherland-Hodgman); either orientation of `clip`.
+fn clip_polygon(mut poly: Vec<(f64, f64)>, clip: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let n = clip.len();
+    let area: f64 = (0..n)
+        .map(|k| {
+            let (a, b) = (clip[k], clip[(k + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
+    let sign = if area < 0.0 { -1.0 } else { 1.0 };
+    for k in 0..n {
+        let (a, b) = (clip[k], clip[(k + 1) % n]);
+        let side = |p: (f64, f64)| sign * ((b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0));
+        let mut out = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                out.push(p);
+            }
+            if (sp > 0.0 && sq < 0.0) || (sp < 0.0 && sq > 0.0) {
+                let t = sp / (sp - sq);
+                out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+            }
+        }
+        poly = out;
+        if poly.is_empty() {
+            break;
+        }
+    }
+    poly
 }
 
 /// The inverse of an affine map, or `None` for a singular one.
@@ -399,6 +525,26 @@ impl SamplerWarp {
     }
 }
 
+impl SamplerWarp {
+    /// How many photo pixels the canvas step `v` spans at the canvas position `c`: `|J^-1 v| / z`, or `None`
+    /// where the map is singular. The same arithmetic as one lattice point of [`SamplerWarp::max_shrink`].
+    fn local_shrink(&self, canvas: (f64, f64), c: (f64, f64), v: (f64, f64)) -> Option<f64> {
+        let (cx, cy, h) = (0.5 * canvas.0, 0.5 * canvas.1, Self::half_diagonal(canvas));
+        let (nx, ny) = ((c.0 - cx) / h / self.zoom, (c.1 - cy) / h / self.zoom);
+        let (ax, ay) = if self.axis_y { (ny, nx) } else { (nx, ny) };
+        let (px, py) = self.inverse(ax, ay);
+        let (_, jac) = self.forward_jacobian(px, py);
+        let det = jac[0][0] * jac[1][1] - jac[0][1] * jac[1][0];
+        if det == 0.0 || !det.is_finite() {
+            return None;
+        }
+        let (ux, uy) = if self.axis_y { (v.1, v.0) } else { v };
+        let sx = (jac[1][1] * ux - jac[0][1] * uy) / det;
+        let sy = (-jac[1][0] * ux + jac[0][0] * uy) / det;
+        Some(sx.hypot(sy) / self.zoom)
+    }
+}
+
 /// Intervals of the lattice [`SamplerWarp::max_shrink`] looks at the canvas on, per axis.
 const SHRINK_LATTICE: usize = 8;
 
@@ -428,7 +574,9 @@ pub struct WarpFrame {
 /// Maps output pixels to positions in a pixel buffer: what `ym-core`'s `Grid` holds, as plain data.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SamplerGrid {
-    /// Output position to canvas pixels (crop and straighten applied).
+    /// Output position to canvas pixels (crop and straighten applied). With a
+    /// [`perspective`](SamplerGrid::perspective) map: to the plane of the corrected photo, which that map takes
+    /// to canvas pixels ([`SamplerGrid::projective_to_canvas`] is the two in one).
     pub to_canvas: Affine2,
     /// The canvas size in pixels (the buffer's, sides swapped by a quarter turn).
     pub canvas: (f64, f64),
@@ -442,6 +590,9 @@ pub struct SamplerGrid {
     pub unrotated: bool,
     /// The lens's bend between the canvas position and the buffer (L4); `None` for the identity.
     pub warp: Option<SamplerWarp>,
+    /// The perspective correction's `H^-1`, from the corrected plane to canvas pixels, applied after
+    /// `to_canvas` and before the inside test; `None` for no correction.
+    pub perspective: Option<Projective>,
     /// The device's position tables put each source coordinate of an axis-aligned grid into one table entry, rounded to
     /// a multiple of 2^-24 px ([`SNAPPED_POSITION_STEP`]), instead of splitting it between a column's and a row's
     /// entry; see `ym_gpu::kernels::sampler`. A view that must give the same position to the same pixel whatever
@@ -472,6 +623,7 @@ impl SamplerGrid {
             quarter_turns,
             unrotated,
             warp: None,
+            perspective: None,
             snapped_positions: false,
         }
     }
@@ -489,6 +641,43 @@ impl SamplerGrid {
     pub fn with_warp(mut self, warp: Option<SamplerWarp>) -> Self {
         self.warp = warp.filter(|w| !w.is_identity());
         self
+    }
+
+    /// The same grid under a perspective correction ([`SamplerGrid::perspective`]).
+    #[must_use]
+    pub fn with_perspective(mut self, perspective: Option<Projective>) -> Self {
+        self.perspective = perspective;
+        self
+    }
+
+    /// The whole map from an output position to the canvas: `H^-1` after `to_canvas`.
+    #[must_use]
+    pub fn projective_to_canvas(&self) -> Projective {
+        let a = Projective::from(self.to_canvas);
+        self.perspective.map_or(a, |h| a.then(&h))
+    }
+
+    /// The canvas position of an output position, on or off the canvas; `None` behind the camera.
+    #[inline]
+    #[must_use]
+    pub fn canvas_of(&self, ox: f64, oy: f64) -> Option<(f64, f64)> {
+        let (px, py) = apply(&self.to_canvas, ox, oy);
+        match &self.perspective {
+            Some(h) => h.apply(px, py),
+            None => Some((px, py)),
+        }
+    }
+
+    /// The inverse of [`SamplerGrid::canvas_of`]: the output position of a canvas position, or `None` for a
+    /// map that cannot be inverted or a position with no image.
+    #[must_use]
+    pub fn output_of_canvas(&self, px: f64, py: f64) -> Option<(f64, f64)> {
+        let (px, py) = match &self.perspective {
+            Some(h) => h.inverse()?.apply(px, py)?,
+            None => (px, py),
+        };
+        let inv = invert(&self.to_canvas)?;
+        Some(apply(&inv, px, py))
     }
 
     /// Whether the straighten angle counts as zero (`angle_deg` in degrees).
@@ -512,7 +701,7 @@ impl SamplerGrid {
     #[inline]
     #[must_use]
     pub fn canvas_position(&self, ox: f64, oy: f64) -> Option<(f64, f64)> {
-        let (px, py) = apply(&self.to_canvas, ox, oy);
+        let (px, py) = self.canvas_of(ox, oy)?;
         if px < -INSIDE_TOL
             || py < -INSIDE_TOL
             || px > self.canvas.0 + INSIDE_TOL
@@ -637,7 +826,7 @@ impl SamplerGrid {
     /// the output's pixel centres on the buffer's (it may still turn or mirror the image).
     #[must_use]
     pub fn is_pixel_copy(&self) -> bool {
-        if !self.unrotated || self.warp.is_some() {
+        if !self.unrotated || self.warp.is_some() || self.perspective.is_some() {
             return false;
         }
         let (sx, sy) = self.step_lengths();
@@ -661,6 +850,7 @@ impl SamplerGrid {
             return Kernel::Copy;
         }
         let ratio = match &self.warp {
+            _ if self.perspective.is_some() => self.perspective_shrink(),
             Some(w) => {
                 let m = &self.to_canvas;
                 w.max_shrink(self.canvas, &[(m[0][0], m[1][0]), (m[0][1], m[1][1])])
@@ -675,6 +865,42 @@ impl SamplerGrid {
         } else {
             Kernel::Box((ratio - 0.25).ceil().clamp(2.0, 4.0) as usize)
         }
+    }
+
+    /// The largest local shrink of a grid under a perspective correction: how many photo pixels one output
+    /// pixel spans along either output axis, over a lattice of the canvas that holds its corners and edges
+    /// (a pure function of the grid's maps, so every tile of a picture chooses the same kernel).
+    fn perspective_shrink(&self) -> f64 {
+        let Some(h) = &self.perspective else {
+            return 1.0;
+        };
+        let Some(forward) = h.inverse() else {
+            return 1.0;
+        };
+        let m = &self.to_canvas;
+        let mut worst: f64 = 0.0;
+        for j in 0..=SHRINK_LATTICE {
+            for i in 0..=SHRINK_LATTICE {
+                let c = (
+                    self.canvas.0 * i as f64 / SHRINK_LATTICE as f64,
+                    self.canvas.1 * j as f64 / SHRINK_LATTICE as f64,
+                );
+                let Some(p) = forward.apply(c.0, c.1) else {
+                    continue;
+                };
+                for v in [(m[0][0], m[1][0]), (m[0][1], m[1][1])] {
+                    let Some(u) = h.step(p, v) else {
+                        continue;
+                    };
+                    let shrink = match &self.warp {
+                        Some(w) => w.local_shrink(self.canvas, c, u),
+                        None => Some(u.0.hypot(u.1)),
+                    };
+                    worst = worst.max(shrink.unwrap_or(0.0));
+                }
+            }
+        }
+        worst
     }
 
     /// The position chain without the inside test, the warp, the clamp or the snap: output position
@@ -751,6 +977,16 @@ impl SamplerGrid {
         let mut any = false;
         let mut extra = 0.0;
         match &self.warp {
+            _ if self.perspective.is_some() => {
+                if self.warp.is_some() {
+                    extra = BOUNDS_WARP_EXTRA_PX;
+                }
+                self.corrected_bounds((rx0, ry0), (rx1, ry1), &mut |bx, by| {
+                    lo = (lo.0.min(bx), lo.1.min(by));
+                    hi = (hi.0.max(bx), hi.1.max(by));
+                    any = true;
+                });
+            }
             None => {
                 for (cx, cy) in [(rx0, ry0), (rx1, ry0), (rx0, ry1), (rx1, ry1)] {
                     // The unclamped canvas position: the corners of a rotated rectangle may lie
@@ -823,7 +1059,54 @@ impl SamplerGrid {
         Some((x0 as usize, y0 as usize, x1 as usize, y1 as usize))
     }
 
-    /// The whole chain, without the warp, as one affine map from the output position to the buffer
+    /// The buffer positions that bound what the output rectangle `a..b` samples under a perspective
+    /// correction. The rectangle is cut to the corrected photo's outline in the corrected plane (both are
+    /// convex, and a projective map keeps lines straight, so without a bend the corners of the cut polygon
+    /// say it all); with a bend its edges are followed at 65 points each.
+    fn corrected_bounds(&self, a: (f64, f64), b: (f64, f64), take: &mut impl FnMut(f64, f64)) {
+        let Some(h) = &self.perspective else {
+            return;
+        };
+        let Some(forward) = h.inverse() else {
+            return;
+        };
+        let (cw, ch) = self.canvas;
+        let t = INSIDE_TOL;
+        let outline: Vec<(f64, f64)> = [(-t, -t), (cw + t, -t), (cw + t, ch + t), (-t, ch + t)]
+            .into_iter()
+            .filter_map(|(x, y)| forward.apply(x, y))
+            .collect();
+        if outline.len() < 4 {
+            return;
+        }
+        let rect = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)]
+            .map(|(x, y)| apply(&self.to_canvas, x, y));
+        let poly = clip_polygon(rect.to_vec(), &outline);
+        let samples = if self.warp.is_some() {
+            BOUNDS_EDGE_SAMPLES
+        } else {
+            1
+        };
+        for k in 0..poly.len() {
+            let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+            for i in 0..samples {
+                let s = i as f64 / samples as f64;
+                let Some((x, y)) = h.apply(p.0 + s * (q.0 - p.0), p.1 + s * (q.1 - p.1)) else {
+                    continue;
+                };
+                let (x, y) = (x.clamp(0.0, cw), y.clamp(0.0, ch));
+                let (x, y) = match &self.warp {
+                    Some(w) => w.canvas_to_photo(self.canvas, x, y),
+                    None => (x, y),
+                };
+                let (bx, by) = self.canvas_to_buffer(x, y);
+                take(bx.clamp(0.0, self.buffer.0), by.clamp(0.0, self.buffer.1));
+            }
+        }
+    }
+
+    /// The whole chain, without the warp (and without a perspective correction, which is not affine: a grid
+    /// that has one must not be read through this map), as one affine map from the output position to the buffer
     /// position (before the clamp to the buffer): `buffer = a x + b y + c, d x + e y + f`. A warp
     /// adds a displacement to this position ([`SamplerGrid::warp_frame`]). The dihedral part is a signed
     /// permutation, so the composition is affine; the coefficients come from three evaluations in
@@ -877,30 +1160,9 @@ impl SamplerGrid {
         let ox = |x: i64| off_x as f64 + x as f64 + fx;
         let inside = |x: i64| self.canvas_position(ox(x), oy).is_some();
         let last = w as i64 - 1;
-        // The real interval of x from the two linear constraints on the canvas position.
-        let m = &self.to_canvas;
-        let mut lo = f64::NEG_INFINITY;
-        let mut hi = f64::INFINITY;
-        let mut constant_ok = true;
-        for (a, b, c, size) in [
-            (m[0][0], m[0][1], m[0][2], self.canvas.0),
-            (m[1][0], m[1][1], m[1][2], self.canvas.1),
-        ] {
-            // a (off_x + x + fx) + b oy + c in [-tol, size + tol]
-            let base = a * (off_x as f64 + fx) + b * oy + c;
-            if a.abs() < 1e-12 {
-                if base < -INSIDE_TOL || base > size + INSIDE_TOL {
-                    constant_ok = false;
-                }
-                continue;
-            }
-            let (t0, t1) = ((-INSIDE_TOL - base) / a, (size + INSIDE_TOL - base) / a);
-            lo = lo.max(t0.min(t1));
-            hi = hi.min(t0.max(t1));
-        }
-        if !constant_ok || lo > hi {
+        let Some((lo, hi)) = self.row_limits(off_x as f64 + fx, oy) else {
             return [1, 0];
-        }
+        };
         let clampi = |v: f64| v.clamp(-1.0e9, 1.0e9);
         let mut xl = clampi(lo.ceil()) as i64;
         let mut xh = clampi(hi.floor()) as i64;
@@ -925,6 +1187,60 @@ impl SamplerGrid {
         } else {
             [xl as i32, xh as i32]
         }
+    }
+
+    /// The real interval of the column `x` for which the output position `(x0 + x, oy)` is inside, from the
+    /// linear constraints on its canvas position (homogeneous under a perspective correction: `W > 0`,
+    /// `X >= -tol W` and so on, all linear in `x`); `None` when it is empty.
+    fn row_limits(&self, x0: f64, oy: f64) -> Option<(f64, f64)> {
+        let mut lo = f64::NEG_INFINITY;
+        let mut hi = f64::INFINITY;
+        if self.perspective.is_some() {
+            let m = self.projective_to_canvas().m;
+            let row = |r: usize| (m[r][0], m[r][0] * x0 + m[r][1] * oy + m[r][2]);
+            let ((ax, bx), (ay, by), (aw, bw)) = (row(0), row(1), row(2));
+            // Each constraint is `a x + b >= 0`.
+            for (a, b) in [
+                (aw, bw),
+                (ax + INSIDE_TOL * aw, bx + INSIDE_TOL * bw),
+                (
+                    (self.canvas.0 + INSIDE_TOL) * aw - ax,
+                    (self.canvas.0 + INSIDE_TOL) * bw - bx,
+                ),
+                (ay + INSIDE_TOL * aw, by + INSIDE_TOL * bw),
+                (
+                    (self.canvas.1 + INSIDE_TOL) * aw - ay,
+                    (self.canvas.1 + INSIDE_TOL) * bw - by,
+                ),
+            ] {
+                if a > 1e-15 {
+                    lo = lo.max(-b / a);
+                } else if a < -1e-15 {
+                    hi = hi.min(-b / a);
+                } else if b < 0.0 {
+                    return None;
+                }
+            }
+            return (lo <= hi).then_some((lo, hi));
+        }
+        let m = &self.to_canvas;
+        for (a, b, c, size) in [
+            (m[0][0], m[0][1], m[0][2], self.canvas.0),
+            (m[1][0], m[1][1], m[1][2], self.canvas.1),
+        ] {
+            // a (x0 + x) + b oy + c in [-tol, size + tol]
+            let base = a * x0 + b * oy + c;
+            if a.abs() < 1e-12 {
+                if base < -INSIDE_TOL || base > size + INSIDE_TOL {
+                    return None;
+                }
+                continue;
+            }
+            let (t0, t1) = ((-INSIDE_TOL - base) / a, (size + INSIDE_TOL - base) / a);
+            lo = lo.max(t0.min(t1));
+            hi = hi.min(t0.max(t1));
+        }
+        (lo <= hi).then_some((lo, hi))
     }
 
     /// The bounding box `(x0, y0, x1, y1)` (exclusive ends) of the pixels of the window

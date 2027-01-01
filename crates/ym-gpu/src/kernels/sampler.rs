@@ -335,6 +335,13 @@ pub fn encode_sample_at(
     positions: bool,
 ) -> Result<GpuImage, GpuError> {
     let ctx = passes.context();
+    if grid.perspective.is_some() {
+        // Until the kernel makes it (PC-04), never a picture without the correction: the host samples.
+        return Err(GpuError::InvalidInput(
+            "the sampler on the graphics card does not make a perspective correction yet"
+                .to_owned(),
+        ));
+    }
     if w == 0 || h == 0 {
         return Err(GpuError::InvalidInput(format!(
             "the sampler needs a non-empty output, not {w} x {h}"
