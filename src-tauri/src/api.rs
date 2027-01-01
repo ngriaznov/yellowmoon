@@ -36,20 +36,20 @@ use crate::thumbs::Thumbnails;
 use crate::viewport::{FrameSink, FrameStore, Viewport, core_id};
 use crate::wire::{
     AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoProvider, AutoStatus, ChromaSample,
-    ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, DepthFar,
-    DepthState, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase, FaceState,
-    FocusPlaneResult, FocusReason, GradeEndKind, GradeEnded, GradeProgress, GradeRoundEvent,
-    GradeRoundInfo, GradeStage, HistogramData, ImportResult, LensInfo, Look, LookId, LookInput,
-    LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
-    MaskStyle, MaskView, MemoryNotice, NodeId, Num, ObjectState, OpenProgress, OpenSummary,
-    Orientation, PasteReport, Perspective, PerspectiveLine, PerspectiveSolve, PhotoId,
-    PhotoProgress, PixelSample, Preferences, PreferencesPatch, PresetApplyReport, PresetEntry,
-    PresetGroup, PresetInspect, PresetList, PresetSource, ReferenceInfo, ReferenceKind,
-    RemovalNodeState, RemovalPhaseKind, RemovalProgress, RemovalReasonKind, RemovalResolvedKind,
-    RemovalRowState, RemovalSkinKind, RemovalState, ResolvedSettings, SessionChange, SessionState,
-    SettingsPatch, SourceRecognition, SurfaceDepth, SurfacePhase, SurfaceState, ThumbnailReady,
-    UngroupPlan, UngroupedNode, UsedGradeRound, ViewportInfo, ViewportInput, ViewportMode,
-    ViewportRect, VisionState, WatchStatus, convert,
+    ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect, CropSuggestion, CropView,
+    DepthFar, DepthState, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceBox, FacePhase,
+    FaceState, FocusPlaneResult, FocusReason, GradeEndKind, GradeEnded, GradeProgress,
+    GradeRoundEvent, GradeRoundInfo, GradeStage, HistogramData, ImportResult, LensInfo, Look,
+    LookId, LookInput, LooksImportProgress, LooksImportResult, MapFrom, MaskFindPrompt,
+    MaskFindResult, MaskKind, MaskStyle, MaskView, MemoryNotice, NodeId, Num, ObjectState,
+    OpenProgress, OpenSummary, Orientation, PasteReport, Perspective, PerspectiveLine,
+    PerspectiveSolve, PhotoId, PhotoProgress, PixelSample, Preferences, PreferencesPatch,
+    PresetApplyReport, PresetEntry, PresetGroup, PresetInspect, PresetList, PresetSource,
+    ReferenceInfo, ReferenceKind, RemovalNodeState, RemovalPhaseKind, RemovalProgress,
+    RemovalReasonKind, RemovalResolvedKind, RemovalRowState, RemovalSkinKind, RemovalState,
+    ResolvedSettings, SessionChange, SessionState, SettingsPatch, SourceRecognition, SurfaceDepth,
+    SurfacePhase, SurfaceState, ThumbnailReady, UngroupPlan, UngroupedNode, UsedGradeRound,
+    ViewportInfo, ViewportInput, ViewportMode, ViewportRect, VisionState, WatchStatus, convert,
 };
 use crate::wizard::{Downloads, recognise};
 
@@ -1386,8 +1386,10 @@ impl AppApi {
         at: [Num; 2],
         side_px: u32,
     ) -> Result<String, AppError> {
-        let src =
-            PhotoSource::from_session(&self.core.session, core_id(photo)).map_err(session_error)?;
+        let src = self
+            .viewport
+            .view_source(&self.core.session, core_id(photo))
+            .map_err(session_error)?;
         let job = {
             let mut newest = self.patch.lock().unwrap_or_else(PoisonError::into_inner);
             let job = self.core.renderer.spawn_perspective_patch(
@@ -1420,6 +1422,27 @@ impl AppApi {
         }
     }
 
+    /// `viewport_set_crop`: what the open Crop panel shows of the current photo in place of its stored crop
+    /// and orientation, or `None` to end it (`docs/40` section 4.1). Nothing stored changes: no setting, no
+    /// edited mark, no thumbnail, no event.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError`] for numbers that are not finite.
+    pub fn viewport_set_crop(
+        &self,
+        photo: PhotoId,
+        crop: Option<&CropView>,
+    ) -> Result<(), AppError> {
+        let view: Option<ym_core::pipeline::CropView> = crop.map(convert).transpose()?;
+        if let Some(view) = &view {
+            view.applied_to(&ym_core::settings::DevelopSettings::default())
+                .map_err(|e| AppError::new(ErrorScope::Viewport, e.to_string()))?;
+        }
+        self.viewport.set_crop(core_id(photo), view);
+        Ok(())
+    }
+
     /// `viewport_set_rect`.
     ///
     /// # Errors
@@ -1445,7 +1468,10 @@ impl AppApi {
     fn pick_white(&self, x: f64, y: f64) -> Result<(), AppError> {
         let (photo, state) = self.viewport.snapshot_synced();
         let Some(photo) = photo else { return Ok(()) };
-        let src = PhotoSource::from_session(&self.core.session, photo).map_err(session_error)?;
+        let src = self
+            .viewport
+            .view_source(&self.core.session, photo)
+            .map_err(session_error)?;
         let point = self
             .core
             .renderer
@@ -1500,7 +1526,10 @@ impl AppApi {
         let outside = || AppError::new(ErrorScope::Viewport, "That point is outside the photo.");
         let (photo, state) = self.viewport.snapshot_synced();
         let photo = photo.ok_or_else(outside)?;
-        let src = PhotoSource::from_session(&self.core.session, photo).map_err(session_error)?;
+        let src = self
+            .viewport
+            .view_source(&self.core.session, photo)
+            .map_err(session_error)?;
         let sample = self
             .core
             .renderer
@@ -1549,7 +1578,10 @@ impl AppApi {
     ) -> Result<Option<ChromaSample>, AppError> {
         let (photo, state) = self.viewport.snapshot_synced();
         let Some(photo) = photo else { return Ok(None) };
-        let src = PhotoSource::from_session(&self.core.session, photo).map_err(session_error)?;
+        let src = self
+            .viewport
+            .view_source(&self.core.session, photo)
+            .map_err(session_error)?;
         // `inner` names a node inside the Reference Grade `at`: read by its plan id, at the picture that comes into it (`docs/35` 3.3).
         let at = src
             .plan_at(at.map(|n| n.0), inner)
@@ -1598,7 +1630,10 @@ impl AppApi {
         let Some(photo) = photo else {
             return Ok(vec![None; points.len()]);
         };
-        let src = PhotoSource::from_session(&self.core.session, photo).map_err(session_error)?;
+        let src = self
+            .viewport
+            .view_source(&self.core.session, photo)
+            .map_err(session_error)?;
         let flat: Vec<[f64; 2]> = points.iter().map(|[x, y]| [x.0, y.0]).collect();
         let from = match from {
             MapFrom::Photo => ym_core::pipeline::MapFrom::Photo,

@@ -56,7 +56,9 @@ const MIN_LINE: f64 = 1e-2;
 
 /// The 35 mm equivalent focal length of a photo, millimetres (`docs/40` section 2.2): the file's
 /// `FocalLengthIn35mmFilm`; else its focal length times the crop factor, which is found from
-/// `sensor_width_mm` (the registry's width of a 3:2 sensor) or else given as `crop_factor`; else 35 mm.
+/// `sensor_width_mm` (the registry's width of a 3:2 sensor) or else given as `crop_factor`, or else from
+/// the sensor's diagonal that the file's `FocalPlane` tags give ([`RawMetadata::sensor_diagonal_mm`]); else
+/// 35 mm.
 /// A value outside 4 to 4000 mm counts as not there (manual lenses often write 0).
 #[must_use]
 pub fn focal_length_35mm(
@@ -69,15 +71,17 @@ pub fn focal_length_35mm(
         meta.focal_length_mm,
         sensor_width_mm,
         crop_factor,
+        meta.sensor_diagonal_mm,
     )
 }
 
-/// [`focal_length_35mm`] from the two EXIF numbers.
+/// [`focal_length_35mm`] from the EXIF numbers.
 fn equivalent_focal(
     stated_35mm: Option<u16>,
     focal_mm: Option<f64>,
     sensor_width_mm: Option<f64>,
     crop_factor: Option<f64>,
+    sensor_diagonal_mm: Option<f64>,
 ) -> f64 {
     let believed = |f: &f64| FOCAL_35MM_RANGE.contains(f);
     stated_35mm
@@ -88,7 +92,12 @@ fn equivalent_focal(
             let crop = sensor_width_mm
                 .filter(|w| w.is_finite() && *w > 0.0)
                 .map(|w| DIAGONAL_35MM_MM / (w * (1.0 + 4.0 / 9.0_f64).sqrt()))
-                .or_else(|| crop_factor.filter(|c| c.is_finite() && *c > 0.0))?;
+                .or_else(|| crop_factor.filter(|c| c.is_finite() && *c > 0.0))
+                .or_else(|| {
+                    sensor_diagonal_mm
+                        .filter(|d| d.is_finite() && *d > 0.0)
+                        .map(|d| DIAGONAL_35MM_MM / d)
+                })?;
             Some(mm * crop).filter(believed)
         })
         .unwrap_or(DEFAULT_FOCAL_35MM)
@@ -954,16 +963,54 @@ mod tests {
     #[test]
     fn the_focal_length_comes_from_the_best_the_file_says() {
         let f = equivalent_focal;
-        assert_eq!(f(Some(36), Some(24.0), Some(23.5), Some(1.5)), 36.0);
+        assert_eq!(f(Some(36), Some(24.0), Some(23.5), Some(1.5), None), 36.0);
         // A 23.5 mm wide 3:2 sensor has a crop factor of 1.53.
-        let from_width = f(None, Some(24.0), Some(23.5), Some(2.0));
+        let from_width = f(None, Some(24.0), Some(23.5), Some(2.0), None);
         assert!((from_width - 24.0 * 43.27 / (23.5 * 13f64.sqrt() / 3.0)).abs() < 1e-9);
         assert!((from_width - 36.8).abs() < 0.1, "{from_width}");
-        assert_eq!(f(Some(0), Some(24.0), None, Some(1.5)), 36.0);
+        assert_eq!(f(Some(0), Some(24.0), None, Some(1.5), None), 36.0);
         // A manual lens, a file without a sensor, nonsense.
-        assert_eq!(f(None, None, Some(35.7), None), 35.0);
-        assert_eq!(f(None, Some(24.0), None, None), 35.0);
-        assert_eq!(f(Some(60000), Some(0.0), None, Some(1.5)), 35.0);
-        assert_eq!(f(None, Some(f64::NAN), Some(f64::NAN), Some(-1.0)), 35.0);
+        assert_eq!(f(None, None, Some(35.7), None, None), 35.0);
+        assert_eq!(f(None, Some(24.0), None, None, None), 35.0);
+        assert_eq!(f(Some(60000), Some(0.0), None, Some(1.5), None), 35.0);
+        assert_eq!(
+            f(None, Some(f64::NAN), Some(f64::NAN), Some(-1.0), None),
+            35.0
+        );
+    }
+
+    /// The order of `docs/40` section 2.2: the file's 35 mm value, the registry's width or a crop factor,
+    /// the sensor's size from the `FocalPlane` tags, 35 mm.
+    #[test]
+    fn a_missing_35mm_value_is_made_from_what_the_file_says_of_its_sensor() {
+        // A 23.4 x 15.6 mm sensor behind an 18.5 mm lens.
+        let diagonal = Some(23.41_f64.hypot(15.61));
+        let from_tags = equivalent_focal(None, Some(18.5), None, None, diagonal);
+        assert!((from_tags - 28.45).abs() < 0.05, "{from_tags}");
+        assert_eq!(
+            equivalent_focal(Some(28), Some(18.5), None, None, diagonal),
+            28.0
+        );
+        let width = equivalent_focal(None, Some(18.5), Some(36.0), None, diagonal);
+        assert!((width - 18.5).abs() < 0.01, "{width}");
+        assert_eq!(
+            equivalent_focal(None, Some(18.5), None, Some(2.0), diagonal),
+            37.0
+        );
+        for none in [None, Some(0.0), Some(f64::NAN)] {
+            assert_eq!(
+                equivalent_focal(None, Some(18.5), None, None, none),
+                DEFAULT_FOCAL_35MM
+            );
+        }
+        // No focal length, or a product no lens has.
+        assert_eq!(
+            equivalent_focal(None, None, None, None, diagonal),
+            DEFAULT_FOCAL_35MM
+        );
+        assert_eq!(
+            equivalent_focal(None, Some(9000.0), None, None, diagonal),
+            DEFAULT_FOCAL_35MM
+        );
     }
 }

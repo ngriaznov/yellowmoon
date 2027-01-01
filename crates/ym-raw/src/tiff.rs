@@ -147,6 +147,16 @@ pub mod tag {
     pub const MAKER_NOTE: u16 = 0x927C;
     /// `SubSecTimeOriginal`.
     pub const SUB_SEC_TIME_ORIGINAL: u16 = 0x9291;
+    /// `PixelXDimension`.
+    pub const PIXEL_X_DIMENSION: u16 = 0xA002;
+    /// `PixelYDimension`.
+    pub const PIXEL_Y_DIMENSION: u16 = 0xA003;
+    /// `FocalPlaneXResolution`.
+    pub const FOCAL_PLANE_X_RESOLUTION: u16 = 0xA20E;
+    /// `FocalPlaneYResolution`.
+    pub const FOCAL_PLANE_Y_RESOLUTION: u16 = 0xA20F;
+    /// `FocalPlaneResolutionUnit`.
+    pub const FOCAL_PLANE_RESOLUTION_UNIT: u16 = 0xA210;
     /// `FocalLengthIn35mmFilm`.
     pub const FOCAL_LENGTH_35MM: u16 = 0xA405;
     /// `LensMake`.

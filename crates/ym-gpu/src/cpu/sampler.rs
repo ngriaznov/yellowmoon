@@ -598,6 +598,10 @@ pub struct SamplerGrid {
     /// entry; see `ym_gpu::kernels::sampler`. A view that must give the same position to the same pixel whatever
     /// window or band it is rendered as (the viewport and the levels) asks for it; exports and the CPU never do.
     pub snapped_positions: bool,
+    /// The part of the output that may show the photo, `[x0, y0, x1, y1]` in output coordinates: what a view
+    /// of a cropped photo sets to its final image ([`SamplerGrid::with_window`]). An output position beyond
+    /// it is outside, whatever the canvas holds there. `None` for no such limit.
+    pub window: Option<[f64; 4]>,
 }
 
 /// The step the device's snapped position tables round a coordinate to: 2^-24 px, a number of bits an `f32`
@@ -625,7 +629,15 @@ impl SamplerGrid {
             warp: None,
             perspective: None,
             snapped_positions: false,
+            window: None,
         }
+    }
+
+    /// The same grid with nothing shown beyond the window of the output ([`SamplerGrid::window`]).
+    #[must_use]
+    pub fn with_window(mut self, window: Option<[f64; 4]>) -> Self {
+        self.window = window;
+        self
     }
 
     /// The same grid with the device's position tables snapped ([`SamplerGrid::snapped_positions`]).
@@ -695,12 +707,21 @@ impl SamplerGrid {
     }
 
     /// The canvas position of an output position (crop and straighten applied), or `None` when it
-    /// falls outside the canvas by more than a tolerance of 1e-6 px: the inside test. It is made
+    /// falls outside the canvas or the [window](SamplerGrid::window) by more than a tolerance of 1e-6 px:
+    /// the inside test. It is made
     /// before the warp, on the position the output has on the canvas, so the lens's bend never
     /// changes which pixels are inside.
     #[inline]
     #[must_use]
     pub fn canvas_position(&self, ox: f64, oy: f64) -> Option<(f64, f64)> {
+        if let Some([x0, y0, x1, y1]) = self.window
+            && (ox < x0 - INSIDE_TOL
+                || oy < y0 - INSIDE_TOL
+                || ox > x1 + INSIDE_TOL
+                || oy > y1 + INSIDE_TOL)
+        {
+            return None;
+        }
         let (px, py) = self.canvas_of(ox, oy)?;
         if px < -INSIDE_TOL
             || py < -INSIDE_TOL
@@ -1160,9 +1181,20 @@ impl SamplerGrid {
         let ox = |x: i64| off_x as f64 + x as f64 + fx;
         let inside = |x: i64| self.canvas_position(ox(x), oy).is_some();
         let last = w as i64 - 1;
-        let Some((lo, hi)) = self.row_limits(off_x as f64 + fx, oy) else {
+        let x0 = off_x as f64 + fx;
+        let Some((mut lo, mut hi)) = self.row_limits(x0, oy) else {
             return [1, 0];
         };
+        if let Some([left, top, right, bottom]) = self.window {
+            if oy < top - INSIDE_TOL || oy > bottom + INSIDE_TOL {
+                return [1, 0];
+            }
+            lo = lo.max(left - INSIDE_TOL - x0);
+            hi = hi.min(right + INSIDE_TOL - x0);
+            if lo > hi {
+                return [1, 0];
+            }
+        }
         let clampi = |v: f64| v.clamp(-1.0e9, 1.0e9);
         let mut xl = clampi(lo.ceil()) as i64;
         let mut xh = clampi(hi.floor()) as i64;

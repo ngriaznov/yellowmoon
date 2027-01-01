@@ -69,7 +69,7 @@ pub mod viewport;
 pub mod vision;
 
 pub use color::{
-    LookProblem, LookProvider, NeutralOnly, PhotoSource, ResolvedLook, grain_reaches,
+    CropView, LookProblem, LookProvider, NeutralOnly, PhotoSource, ResolvedLook, grain_reaches,
     has_depth_row, has_object_row, live_relight_nodes, live_removal_nodes, removal_wanted,
     surface_wanted, unmakeable_mask, unmakeable_mask_with, uses_depth, uses_surface,
 };

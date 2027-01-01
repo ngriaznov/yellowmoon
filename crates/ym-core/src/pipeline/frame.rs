@@ -3157,6 +3157,17 @@ pub(crate) struct ViewSpec {
     pub output: FrameOutput,
 }
 
+impl ViewSpec {
+    /// Whether a pixel of the view lies beside the final image, which is `image` pixels large.
+    fn shows_beside(&self, (fw, fh): (usize, usize)) -> bool {
+        let (ax, ay) = self.view_to_final.apply(0.5, 0.5);
+        let (bx, by) = self
+            .view_to_final
+            .apply(self.out_w as f64 - 0.5, self.out_h as f64 - 0.5);
+        ax.min(bx) < 0.0 || ay.min(by) < 0.0 || ax.max(bx) > fw as f64 || ay.max(by) > fh as f64
+    }
+}
+
 /// The sampled camera RGB of a view and how it was found.
 pub(crate) struct SampledView {
     pub sampled: Arc<Sampled>,
@@ -3197,6 +3208,17 @@ fn prepare_view_with(
     let plan = job.plan()?;
     let geom = job.geometry()?;
     let (w, h) = (spec.out_w, spec.out_h);
+    // What lies beside the final image is paper, whatever the canvas holds there ([`Grid::cut_to`]).
+    // A view that lies on the final image is left as it is.
+    let image = if job.cut_to_image {
+        Some(job.final_size()?)
+    } else {
+        None
+    };
+    let cut = |grid: Grid| match image {
+        Some(image) => grid.cut_to(&spec.view_to_final, image),
+        None => grid,
+    };
     // A camera-processed file has no mosaic, so any scale works; the limit that keeps a reduced
     // image at least a few pixels across applies to both.
     let mut k = plan.effective_scale(spec.k);
@@ -3221,7 +3243,7 @@ fn prepare_view_with(
                     source: ViewSource::Image {
                         pixels: region,
                         origin: (x0, y0),
-                        grid,
+                        grid: cut(grid),
                     },
                     scale: 1,
                     sharp,
@@ -3266,7 +3288,7 @@ fn prepare_view_with(
     let v2f = spec
         .view_to_final
         .then(&Affine::scale_translate(inv, inv, 0.0, 0.0));
-    let grid = geom.grid_from((group_w, group_h), v2f);
+    let grid = cut(geom.grid_from((group_w, group_h), v2f));
     Ok(PreparedView {
         source: ViewSource::Image {
             pixels,
@@ -3349,6 +3371,7 @@ pub(crate) fn render_view(mut job: Job<'_>, spec: &ViewSpec) -> Result<RenderedF
     // beside it for the tint, which goes on the sharpened frame (an unsharpened photo takes the sharpened road
     // with a stage that does nothing, so that the tint has the same place on every view).
     job.prepare_mask_view(spec.target)?;
+    job.cut_to_image = spec.shows_beside(job.final_size()?);
     // Show spots (`docs/37` section 2.6) draws the node's own picture, high-passed: a frame of its own (`spots_pass`).
     if let Some((_, slider, plan)) = job.spots_view() {
         return spots_pass::render(job, spec, slider, &plan);
@@ -3910,13 +3933,16 @@ impl Renderer {
             output: FrameOutput::Host,
         };
         let grade = job.grade(OutputTarget::Viewport, false)?;
+        job.cut_to_image = spec.shows_beside(job.final_size()?);
         let view = sample_view_in_place(&mut job, &spec)?;
-        if view.sampled.outside.is_some() {
-            return Ok(None);
-        }
+        // A square that reaches past the photo or its frame reads the pixels of it that are on them.
+        let outside = view.sampled.outside.as_deref();
         let mut pixels = Vec::with_capacity(side * side);
         for y in 0..side {
             for x in 0..side {
+                if outside.is_some_and(|o| o[y * side + x] != 0) {
+                    continue;
+                }
                 let p = view.sampled.img.pixel(x, y);
                 pixels.push((
                     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
@@ -3925,7 +3951,7 @@ impl Renderer {
             }
         }
         job.finish(view.scale, ComputeDevice::Cpu, OutputTarget::Viewport);
-        Ok(Some((pixels, grade)))
+        Ok((!pixels.is_empty()).then_some((pixels, grade)))
     }
 
     /// Display values (0 to 255) under a point of the cell, as the viewport shows them (the Before
@@ -4065,7 +4091,7 @@ impl Renderer {
     /// [`Renderer::sample_chroma_at`] over a square: the colour is the **mean of the LogC4 triples** of the `2 * radius_px + 1`
     /// pixels on a side about the point, in the picture the tap reads (output pixels at the viewport's scale), then reduced to
     /// the chroma and the tone (`docs/32` section 3.11). `radius_px` 0 reads one pixel. `None` when the point is outside the photo (a
-    /// square that reaches past the edge reads the pixels the view makes there).
+    /// square that reaches past the edge of the photo or of its frame reads only its pixels that are on them).
     ///
     /// # Errors
     ///

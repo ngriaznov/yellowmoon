@@ -89,6 +89,7 @@ import type {
   ViewportInput,
   ViewportMode,
   ViewportRect,
+  CropView,
   WatchStatus,
 } from "./api/types";
 
@@ -211,6 +212,8 @@ export interface Api {
   viewportSetRect(rect: ViewportRect): Promise<void>;
   /** `viewport_input`: pointer input over the photo. */
   viewportInput(event: ViewportInput): Promise<void>;
+  /** `viewport_set_crop`: what the open Crop panel shows of the current photo, or null to end it. It stores nothing. */
+  viewportSetCrop(photoId: PhotoId, crop: CropView | null): Promise<void>;
   /**
    * `viewport_set_mode`: fit, or a fixed zoom (the one the page mirrors), and the mask view of the node view: a corrector's mask drawn by
    * the core over the photo or alone, `null` (or left out) for the photo (`docs/23` §5.9).
@@ -580,6 +583,7 @@ export const tauriApi: Api = {
 
   viewportInfo: () => commands.viewportInfo(),
   viewportSetRect: (rect) => unit(commands.viewportSetRect(rect)),
+  viewportSetCrop: (photoId, crop) => unit(commands.viewportSetCrop(photoId, crop)),
   viewportInput: (event) => unit(commands.viewportInput(event)),
   viewportSetMode: (mode, maskView) => unit(commands.viewportSetMode(mode, maskView ?? null)),
   setBefore: (before) => unit(commands.setBefore(before)),

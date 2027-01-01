@@ -65,6 +65,7 @@ export async function runMenuAction(store: AppStore, action: MenuAction, preset?
       await store.requestCloseSession();
       return;
     case "undo":
+      if (store.isCropOpen()) return;
       {
         const can = state.canUndo;
         await store.undo();
@@ -72,6 +73,7 @@ export async function runMenuAction(store: AppStore, action: MenuAction, preset?
       }
       return;
     case "redo":
+      if (store.isCropOpen()) return;
       {
         const can = state.canRedo;
         await store.redo();

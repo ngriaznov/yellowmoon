@@ -146,6 +146,7 @@ export type Both = AllTrue<{
   lensKind: Same<T.LensKind, B.LensKind>;
   lensSettings: Same<T.LensSettings, B.LensSettings>;
   viewportRect: Same<T.ViewportRect, B.ViewportRect>;
+  cropView: Same<T.CropView, B.CropView>;
   viewportInput: Same<T.ViewportInput, B.ViewportInput>;
   viewportMode: Same<T.ViewportMode, B.ViewportMode>;
   maskStyle: Same<T.MaskStyle, B.MaskStyle>;

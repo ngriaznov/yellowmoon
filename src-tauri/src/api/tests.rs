@@ -8302,3 +8302,319 @@ fn the_perspective_commands_solve_propose_and_magnify() {
         "{suggestion:?}"
     );
 }
+
+// --- The open Crop panel's view (`viewport_set_crop`, `docs/40` section 4.1) ---------------------------
+
+/// A correction with a line, which the view has no use for.
+fn a_correction() -> Perspective {
+    Perspective {
+        vertical_deg: Num(12.0),
+        horizontal_deg: Num(-6.0),
+        amount: Num(100.0),
+        aspect: Num(5.0),
+        lines: vec![PerspectiveLine {
+            kind: PerspectiveLineKind::Vertical,
+            from: [Num(0.25), Num(0.9)],
+            to: [Num(0.3), Num(0.1)],
+        }],
+    }
+}
+
+fn crop_view(angle_deg: f64, orientation: u16, perspective: Option<Perspective>) -> CropView {
+    CropView {
+        angle_deg: Num(angle_deg),
+        orientation: crate::wire::Orientation(orientation),
+        perspective,
+    }
+}
+
+/// What the panel stored until it had `viewport_set_crop`, and what Done stores of an untouched frame.
+fn whole_canvas(view: &CropView) -> SettingsPatch {
+    let mut crop = json!({
+        "rect": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+        "angle_deg": view.angle_deg.0,
+        "aspect": "original",
+    });
+    if let Some(p) = &view.perspective {
+        crop["perspective"] = serde_json::to_value(p).expect("json");
+    }
+    serde_json::from_value(field_patch(json!({
+        "crop": crop,
+        "orientation": view.orientation.0,
+    })))
+    .expect("patch")
+}
+
+/// A cropped, straightened photo, as the Crop panel finds it.
+fn stored_crop() -> SettingsPatch {
+    serde_json::from_value(field_patch(json!({
+        "crop": { "rect": { "x": 0.2, "y": 0.25, "width": 0.5, "height": 0.5 }, "angle_deg": 2.0, "aspect": "free" },
+        "orientation": 0,
+    })))
+    .expect("patch")
+}
+
+fn render_stats(h: &Harness) -> usize {
+    h.events
+        .events()
+        .iter()
+        .filter(|e| matches!(e, AppEvent::RenderStats(_)))
+        .count()
+}
+
+/// The picture on screen once `act` has been answered with a frame and `render_stats`.
+fn shown_after(h: &Harness, act: impl FnOnce()) -> Vec<u8> {
+    let (frames, stats) = (h.api.viewport().frames_presented(), render_stats(h));
+    act();
+    wait_until("a frame and its render_stats", || {
+        h.api.viewport().frames_presented() > frames && render_stats(h) > stats
+    });
+    assert!(h.api.viewport().wait_idle(WAIT));
+    h.frames.latest().expect("a frame").1.to_vec()
+}
+
+fn mapped(h: &Harness) -> Vec<Option<[Num; 2]>> {
+    let mut all = h
+        .api
+        .viewport_map_points(
+            &[[Num(0.5), Num(0.5)], [Num(0.1), Num(0.8)]],
+            MapFrom::Photo,
+        )
+        .expect("to the cell");
+    all.extend(
+        h.api
+            .viewport_map_points(
+                &[[Num(200.0), Num(150.0)], [Num(60.0), Num(40.0)]],
+                MapFrom::Cell,
+            )
+            .expect("to the photo"),
+    );
+    all
+}
+
+/// The magnifier's picture about a photo point (`perspective_patch`).
+fn magnified(h: &Harness, id: PhotoId) -> Vec<u8> {
+    let url = h
+        .api
+        .perspective_patch(id, [Num(0.3), Num(0.4)], 96)
+        .expect("patch");
+    served(h, &url)
+}
+
+fn crop_harness(count: u64) -> (Harness, Vec<PhotoId>) {
+    let h = Harness::new();
+    h.open(count);
+    let ids: Vec<_> = h.develop().photos.iter().map(|p| p.id).collect();
+    (h, ids)
+}
+
+#[test]
+fn the_crop_panels_view_is_the_stored_whole_canvas_byte_for_byte_and_maps_at_once() {
+    let (h, ids) = crop_harness(1);
+    let id = ids[0];
+    h.rect(400.0, 300.0);
+    for (what, view) in [
+        ("plain", crop_view(0.0, 0, None)),
+        ("straightened", crop_view(5.5, 0, None)),
+        ("turned", crop_view(-3.0, 90, None)),
+        ("corrected", crop_view(2.0, 270, Some(a_correction()))),
+    ] {
+        let stored = shown_after(&h, || {
+            h.api
+                .update_settings(id, &whole_canvas(&view))
+                .expect("whole canvas");
+        });
+        let stored_places = mapped(&h);
+        let stored_patch = magnified(&h, id);
+        let cropped = shown_after(&h, || {
+            h.api.update_settings(id, &stored_crop()).expect("crop");
+        });
+        assert_ne!(cropped, stored, "{what}: the crop shows");
+        let settings = h.api.get_settings(id).expect("settings");
+        let cropped_places = mapped(&h);
+        // The mapping answers for the new view at once, before any frame.
+        h.api.viewport_set_crop(id, Some(&view)).expect("set");
+        assert_eq!(mapped(&h), stored_places, "{what}: mapped at once");
+        assert_eq!(magnified(&h, id), stored_patch, "{what}: the magnifier");
+        assert!(h.api.viewport().wait_idle(WAIT));
+        let seen = h.frames.latest().expect("a frame").1.to_vec();
+        assert_eq!(seen, stored, "{what}: the picture");
+        assert_eq!(
+            h.api.get_settings(id).expect("settings"),
+            settings,
+            "{what}"
+        );
+        // The same view again: the same picture, and the page is still told.
+        assert_eq!(
+            shown_after(&h, || h
+                .api
+                .viewport_set_crop(id, Some(&view))
+                .expect("again")),
+            stored,
+            "{what}"
+        );
+        let after = shown_after(&h, || h.api.viewport_set_crop(id, None).expect("end"));
+        assert_eq!(after, cropped, "{what}: ended");
+        assert_eq!(mapped(&h), cropped_places, "{what}: mapped after");
+        assert_eq!(
+            shown_after(&h, || h.api.viewport_set_crop(id, None).expect("end")),
+            cropped
+        );
+    }
+}
+
+#[test]
+fn the_crop_panels_view_changes_nothing_that_is_stored_or_written() {
+    let (h, ids) = crop_harness(2);
+    let id = ids[0];
+    h.rect(400.0, 300.0);
+    h.api.update_settings(id, &stored_crop()).expect("crop");
+    let dir = tempfile::tempdir().expect("dir");
+    let file = dir.path().join("Lisbon.ymalbum");
+    h.api.album_save(&file).expect("save");
+    let photos_of = |path: &Path| {
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
+        doc["photos"].clone()
+    };
+    let saved = photos_of(&file);
+    let job = |name: &str| {
+        let mut job = jpeg_job(&dir.path().join(name));
+        job.scope = ApplyScope::This;
+        job
+    };
+    let export = |name: &str| {
+        h.api.export_start(&job(name)).expect("start");
+        wait_until("the export", || !h.api.export_busy());
+        let written = std::fs::read_dir(dir.path().join(name))
+            .expect("the folder")
+            .map(|e| std::fs::read(e.expect("an entry").path()).expect("read"))
+            .collect::<Vec<_>>();
+        assert_eq!(written.len(), 1);
+        // From the scan on: the header holds the time of the export.
+        let scan = written[0]
+            .windows(2)
+            .rposition(|w| w == [0xff, 0xda])
+            .expect("a scan");
+        written[0][scan..].to_vec()
+    };
+    // The estimate reads the thumbnails' detail: wait until the crop's thumbnail has come.
+    let settled = || {
+        wait_until("the thumbnails", || h.frames.thumbnail_urls().len() == 2);
+        let mut last = h.frames.thumbnail_urls();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = h.frames.thumbnail_urls();
+            if now == last {
+                break now;
+            }
+            last = now;
+        }
+    };
+    let thumbnails = settled();
+    let estimate = || {
+        h.api
+            .export_estimate(&job("estimate"))
+            .expect("estimate")
+            .bytes
+    };
+    let before_export = export("before");
+    let before_estimate = estimate();
+    let settings = h.api.get_settings(id).expect("settings");
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let events = h.events.events().len();
+
+    shown_after(&h, || {
+        h.api
+            .viewport_set_crop(id, Some(&crop_view(8.0, 90, Some(a_correction()))))
+            .expect("set");
+    });
+
+    assert_eq!(h.api.get_settings(id).expect("settings"), settings);
+    assert!(!h.api.album_state().expect("state").expect("album").edited);
+    h.api.album_save(&file).expect("save with the panel open");
+    assert_eq!(photos_of(&file), saved, "a save keeps the stored crop");
+    assert_eq!(estimate(), before_estimate);
+    assert_eq!(export("after"), before_export);
+    assert_eq!(settled(), thumbnails);
+    // Undo and redo are the page's, made of the settings it is told of.
+    assert!(
+        !h.events.events()[events..]
+            .iter()
+            .any(|e| matches!(e, AppEvent::SettingsChanged(_))),
+    );
+}
+
+#[test]
+fn the_crop_panels_view_ends_with_the_photo_and_the_album_and_the_last_call_wins() {
+    let (h, ids) = crop_harness(2);
+    h.rect(400.0, 300.0);
+    for &id in &ids {
+        h.api.update_settings(id, &stored_crop()).expect("crop");
+    }
+    let (first, second) = (ids[0], ids[1]);
+    let own = |h: &Harness, id: PhotoId| shown_after(h, || h.api.set_current(id).expect("current"));
+    let second_own = own(&h, second);
+    let first_own = own(&h, first);
+    let view = crop_view(6.0, 90, None);
+    let set = |id: PhotoId, view: &CropView| {
+        shown_after(&h, || h.api.viewport_set_crop(id, Some(view)).expect("set"))
+    };
+    let first_seen = set(first, &view);
+    assert_ne!(first_seen, first_own);
+
+    // A photo that is not the current one is ignored, to set and to end.
+    assert_eq!(set(second, &crop_view(-20.0, 180, None)), first_seen);
+    assert_eq!(
+        shown_after(&h, || h.api.viewport_set_crop(second, None).expect("end")),
+        first_seen
+    );
+
+    // Two calls in quick order end in the second, and numbers are clamped as in the settings.
+    let limit = set(first, &crop_view(45.0, 0, None));
+    let last = shown_after(&h, || {
+        h.api.viewport_set_crop(first, Some(&view)).expect("one");
+        h.api
+            .viewport_set_crop(first, Some(&crop_view(500.0, 0, None)))
+            .expect("two");
+    });
+    assert_eq!(last, limit);
+
+    // Another photo, and back: the stored settings again.
+    assert_eq!(own(&h, second), second_own);
+    assert_eq!(own(&h, first), first_own);
+
+    // Removed and brought back.
+    set(first, &view);
+    h.api.remove_photos(&[first]).expect("remove");
+    assert!(h.api.viewport().wait_idle(WAIT));
+    assert_eq!(h.frames.latest().expect("a frame").1.to_vec(), second_own);
+    assert_eq!(
+        shown_after(&h, || {
+            h.api.restore_photos().expect("restore");
+        }),
+        first_own
+    );
+
+    // The album closed, and opened again.
+    let dir = tempfile::tempdir().expect("dir");
+    let file = dir.path().join("Porto.ymalbum");
+    h.api.album_save(&file).expect("save");
+    set(first, &view);
+    h.api.album_open(&file.to_string_lossy()).expect("open");
+    h.develop();
+    assert!(h.api.viewport().wait_idle(WAIT));
+    assert_eq!(h.frames.latest().expect("a frame").1.to_vec(), first_own);
+    let id = h.first();
+    set(id, &view);
+    h.api.close_session();
+    h.open(1);
+    h.develop();
+    let id = h.first();
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let opened = h.frames.latest().expect("a frame").1.to_vec();
+    assert_eq!(
+        shown_after(&h, || h.api.viewport_set_crop(id, None).expect("end")),
+        opened
+    );
+}

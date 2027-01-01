@@ -816,6 +816,7 @@ describe("viewport", () => {
       mode: { kind: "percent", value: 200 },
       before: true,
       maskView: null,
+      crop: null,
       inputs: [{ kind: "pan", dx: 4, dy: -2 }],
       // The sum of the pans while zoomed; Fit puts it back (docs/28 A-10).
       offset: { x: 4, y: -2 },

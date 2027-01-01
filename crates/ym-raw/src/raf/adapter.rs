@@ -90,6 +90,7 @@ pub(crate) fn probe_metadata(source: &dyn ByteSource) -> Result<RawMetadata, Raw
         exposure_comp_ev: exif.exposure_comp_ev,
         focal_length_mm: exif.focal_length_mm,
         focal_length_35mm: exif.focal_length_35mm,
+        sensor_diagonal_mm: exif.sensor_diagonal_mm,
         lens_model: exif.lens_model,
         capture_time: exif.capture_time,
         orientation: info.orientation,

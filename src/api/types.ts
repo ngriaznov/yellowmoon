@@ -1958,6 +1958,17 @@ export type ViewportInput =
   | { kind: "toggle_zoom"; x: number; y: number }
   | { kind: "pick_white"; x: number; y: number };
 
+/**
+ * What the open Crop panel shows instead of the stored crop and orientation (`viewport_set_crop`, `docs/11` §Crop): the whole crop canvas at this
+ * angle and correction, turned by `orientation`. It belongs to the view: nothing of it is stored.
+ */
+export interface CropView {
+  angle_deg: number;
+  orientation: Orientation;
+  /** Its lines are not needed for the picture. */
+  perspective?: Perspective | null;
+}
+
 /** Fit to the cell, or a fixed zoom (50, 100, 200 %). */
 export type ViewportMode = { kind: "fit" } | { kind: "percent"; value: number };
 
