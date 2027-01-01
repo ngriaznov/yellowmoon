@@ -169,7 +169,9 @@ export function perspectiveReports(context, check) {
     const album = JSON.parse(readFileSync(path, "utf8"));
     const input = album.photos[album.current ?? 0].settings.nodes.items.find((n) => n.kind === "input");
     const held = { rect: input.crop?.rect ?? null, orientation: input.orientation ?? 0 };
-    check("an album saved while the panel is open after a change holds the stored crop", !!crop && JSON.stringify(held) === JSON.stringify({ rect: crop.rect, orientation }), JSON.stringify(held));
+    // Field by field: the file writes its keys in its own order.
+    const same = !!crop && !!held.rect && ["x", "y", "width", "height"].every((k) => held.rect[k] === crop.rect[k]) && held.orientation === orientation;
+    check("an album saved while the panel is open after a change holds the stored crop", same, JSON.stringify(held));
   }
 
   function turned({ from, to }) {

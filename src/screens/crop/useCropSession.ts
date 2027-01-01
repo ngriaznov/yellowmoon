@@ -137,7 +137,8 @@ export interface CropSession {
   reset: () => void;
   /** The Auto toggle and A: on asks the core for a proposal; off puts back the draft from just before it was turned on. */
   toggleAuto: () => void;
-  done: () => void;
+  /** Stores the draft and closes the panel. False when nothing was stored: the core refused it, or Done was already under way. */
+  done: () => Promise<boolean>;
   cancel: () => void;
 }
 
@@ -735,7 +736,7 @@ export function useCropSession(
     done: () => {
       const draft = latest.current;
       const id = target.current;
-      if (!draft || id === undefined || finishing.current) return;
+      if (!draft || id === undefined || finishing.current) return Promise.resolve(false);
       finishing.current = true;
       forgetAuto();
       forgetLines();
@@ -745,10 +746,13 @@ export function useCropSession(
       // A frame that differs from the stored one by rounding alone is the stored one: Done without a change changes nothing.
       if (sent && stored && sameRect(sent.rect, stored.rect)) sent = { ...sent, rect: stored.rect };
       const asked = opening.current;
-      void store.commit(inputPatch({ crop: sent, orientation: draft.orientation }), id).then((taken) => {
-        if (asked !== opening.current) return;
-        if (taken) end();
-        else finishing.current = false;
+      return store.commit(inputPatch({ crop: sent, orientation: draft.orientation }), id).then((taken) => {
+        // The panel can have gone meanwhile (another photo): what was stored stays stored, and there is nothing to close.
+        if (asked === opening.current) {
+          if (taken) end();
+          else finishing.current = false;
+        }
+        return taken;
       });
     },
     cancel: () => {

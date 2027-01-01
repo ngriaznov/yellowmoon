@@ -868,7 +868,7 @@ The question as asked: The research is `research/depth-mask-2026-11-07.md`. A De
 
 ## Known issues
 
-- The open Crop panel stores nothing: it says what to show with `viewport_set_crop`, built in the page and, on `pc-12-crop-view`, in the core (`docs/40` §4.1). The checks for it in `e2e/real/perspective.js` have not run against the core.
+- The open Crop panel stores nothing: it says what to show with `viewport_set_crop`, built in the page and in the core (`docs/40` §4.1). On 2027-01-01 the real app (debug build of b82b681c, software drawing under Xvfb) passed `e2e/real/shell-smoke.mjs`, 75 of 75. Known issue: for the time of one render (about 0.5 s without a GPU) after reopening Crop on a cropped photo, the frame of the whole photo lies over the cut picture that is still on screen; the page cannot tell which view a picture is of, because `viewport_frame` and `render_stats` do not say.
 - **Object Removal: defects in 0.4.0 found by the evaluation OR-19 (2026-12-26 and 27; measured on 846c0f94).** Fixed in 0.4.1 (2026-12-30; `docs/37` section 15 has the cause of each):
   1. **OR-F4, fixed:** a Heal beside another removal was refused with "Nothing to copy from here", and the export stopped.
   2. **OR-F5, fixed:** two removals close together, and removals at the photo's edge, left dark discs.

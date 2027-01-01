@@ -1857,8 +1857,10 @@ export function Photos() {
         else return false;
         return true;
       case "confirm":
-        if (crop.session) tell("confirm", held, undefined);
-        crop.session?.done();
+        // Said only if the core takes the crop: a refused Done leaves the panel open.
+        void crop.session?.done().then((taken) => {
+          if (taken) tell("confirm", held, undefined);
+        });
         return true;
       default:
         return false;
