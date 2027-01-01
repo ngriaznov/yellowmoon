@@ -559,6 +559,8 @@ Pooled over the 278 objects (IoU, mean; small / base_plus / large): box A 0.8828
 
 **Perspective correction, PC-03 (2027-01-01, branch `pc-03-geometry`).** The geometry is on the CPU reference path (`docs/40`, As built); nothing in the app or the CLI sets a correction yet, and without one the picture is computed as before. Synthetic lines come out upright and level within 0.0019° (PC-G2, bound 0.02°). The graphics card does not make the correction yet (PC-04).
 
+**Perspective correction, PC-06 (2027-01-01, branch `pc-06-settings`).** The settings, pipeline 0.24.0, the commands (`solve_perspective`, `perspective_patch`, Auto crop inside the corrected photo) and `ym --settings` are built (`docs/40`, As built); the card and the lines are the panel's branch. A corrected photo is the same JPEG, TIFF and PNG from the app's path and from `ym`. A magnifier patch of a 24 MP photo costs 2.5 to 3.0 s the first time for a part of the photo and 90 to 155 ms after that on the Linux build machine; not measured on a Mac.
+
 ## Gate results
 
 Latest measurements, at pipeline 0.5.1 unless a row says otherwise. Thresholds are in `docs/13-testing.md` and `docs/15-milestones.md`; they change only when the owner agrees.

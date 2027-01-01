@@ -914,6 +914,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-03 · Geometry on the CPU** (branch `pc-03-geometry`): the projective map, crop canvas, limits, lines to angles and both frame functions (`docs/40`, As built). PC-G1, PC-G2 and PC-G5; nothing in the app sets a correction yet.
 
+**PC-06 · Settings, wire types, CLI** (2027-01-01, branch `pc-06-settings`), with the core's part of PC-07 (Auto crop, the paper) and of PC-09 (the magnifier's picture) and the `solve_perspective` command: done (`docs/40`, As built). PC-G1 and PC-G7 for JPEG, TIFF and PNG (the DNG is PC-05's).
+
 ## M4 · Beta to 1.0
 
 **M4-01 · Betas** 0.9.x releases to a small group; local panic log; triage. *Done when:* no open crash or data-loss bugs.

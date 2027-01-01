@@ -200,6 +200,32 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - Measured: PC-G1, the 80 synthetic golden pictures identical on the CPU and the suites of `ym-gpu` and `ym-core` unchanged; PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
 - Left for later: the scale that changes over the picture (PC-05), Auto crop under a correction (PC-07).
 
+### As built (PC-06, with the core's part of PC-07 and PC-09)
+
+- `settings::Perspective` on `Crop`, as section 4 writes it. `Crop` stays a value that can be copied: the lines sit in four places. The newest two lines of each kind are kept; a number out of range is held to it; a number that is not one is refused (`crop.perspective`). A correction at rest is dropped when the settings are read or changed.
+- Albums and `--settings` keep it. Copy settings and presets leave it out, because they leave out the whole crop: the correction belongs to one photo's viewpoint.
+- `PIPELINE_VERSION` 0.24.0. PC-G1: the 80 synthetic golden pictures identical.
+- `PhotoSummary.focal_diagonals` (section 2.2).
+- `Renderer::solve_perspective` and `perspective_patch`, the commands of section 4.1, and `Session::suggest_crop_corrected`. Auto crop proposes with the crop model's crop carried onto the corrected canvas by its centre, at its size in pixels; its frames are placed as on any photo, inside the outline. With a correction the answer's `straighten` is `rotate` when the angle is not 0, else `level`.
+- The paper of a view is what lies outside the photo, as it was for a straightened photo; histogram and scopes do not count it, and no export holds it.
+- The magnifier: the part of the crop canvas under the patch, at 100 %, at the priority of a view; a newer request cancels the one before; the picture is kept in memory like a face's and never written. On the build machine (Linux, 4 cores shared, load 7 to 8, no graphics card, optimised dev build), a 24 MP photo, 336 px: **2.5 to 3.0 s for a part of the photo not yet developed at full size, then 90 to 155 ms** for a patch near it. Not measured on a Mac.
+
+**What takes the correction.** The renderer builds every geometry in one place, so the answer is the same for all that show the photo:
+
+| Picture or number | Correction |
+|---|---|
+| View, whole-image levels, mapped points, Pick white | yes |
+| Filmstrip thumbnails, node thumbnails, look tiles | yes |
+| JPEG, TIFF, PNG, linear DNG and its preview; the estimated file size | yes (the DNG's pixels hold it) |
+| Faces (finder, crops) and the Film pass | yes, as they take the crop |
+| Histogram and scopes | yes; the paper is not counted |
+| Object selection | no: it reads the photo before any crop |
+| Auto values, Auto crop's analysis | no: both read the photo before any crop; Auto crop's frames are fitted inside the corrected photo |
+| `solve_perspective` | the lens's bend only |
+| Magnifier | yes, on the whole crop canvas |
+
+The graphics card does not make a correction yet (PC-04): those pictures are sampled on the CPU.
+
 ## 10. Questions for the owner
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
