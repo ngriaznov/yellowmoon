@@ -1392,3 +1392,140 @@ fn the_fixture_of_the_frame_functions_is_their_answers() {
         }
     }
 }
+
+const PLAN_FIXTURE: &str = "tests/fixtures/perspective_plan.json";
+
+/// One case of the plan's fixture: `[width, height]` of the canvas, then Vertical, Horizontal, Amount,
+/// Aspect, the focal length as 35 mm equivalent millimetres, and Straighten.
+type PlanCase = ([f64; 2], [f64; 4], f64, f64);
+
+/// The cases: every slider alone, mixes, both limit rules, three canvas shapes, Aspect alone, none.
+fn plan_cases() -> Vec<PlanCase> {
+    let (land, port, square) = ([6000.0, 4000.0], [4000.0, 6000.0], [3000.0, 3000.0]);
+    let mut cases: Vec<PlanCase> = vec![
+        // No correction: at rest, and Amount 0.
+        (land, [0.0, 0.0, 100.0, 0.0], 35.0, 0.0),
+        (port, [0.0, 0.0, 100.0, 0.0], 24.0, 7.5),
+        (land, [20.0, -10.0, 0.0, 0.0], 35.0, -3.0),
+    ];
+    for canvas in [land, port] {
+        // Each slider alone, both ways.
+        for v in [10.0, -10.0, 30.0] {
+            cases.push((canvas, [v, 0.0, 100.0, 0.0], 24.0, 0.0));
+            cases.push((canvas, [0.0, v, 100.0, 0.0], 50.0, 0.0));
+        }
+        for amount in [40.0, 120.0] {
+            cases.push((canvas, [14.0, -6.0, amount, 0.0], 35.0, -1.4));
+        }
+        for aspect in [50.0, -50.0, 12.0] {
+            cases.push((canvas, [0.0, 0.0, 100.0, aspect], 35.0, 0.0));
+        }
+        cases.push((canvas, [0.0, 0.0, 100.0, -20.0], 35.0, 30.0));
+        // Limits: a wide lens (a corner comes too close), a long one (the crop canvas gets too large),
+        // with and without Aspect.
+        cases.push((canvas, [30.0, 30.0, 120.0, 0.0], 14.0, 0.0));
+        cases.push((canvas, [-30.0, 0.0, 120.0, 0.0], 12.0, 2.0));
+        cases.push((canvas, [30.0, -30.0, 120.0, 0.0], 85.0, -5.0));
+        cases.push((canvas, [30.0, 30.0, 120.0, 50.0], 35.0, 0.0));
+        cases.push((canvas, [25.0, 20.0, 120.0, -50.0], 20.0, 45.0));
+    }
+    cases.push((square, [14.5, 0.0, 100.0, 0.0], 18.0, -0.3));
+    cases.push((square, [30.0, 30.0, 120.0, 0.0], 24.0, 10.0));
+    let mut rng = Lcg(55);
+    while cases.len() < 64 {
+        let canvas = rng.pick(&[land, port, square]);
+        cases.push((
+            canvas,
+            [
+                rng.between(-30.0, 30.0),
+                rng.between(-30.0, 30.0),
+                rng.between(0.0, 120.0),
+                rng.between(-50.0, 50.0),
+            ],
+            rng.pick(&FOCALS),
+            rng.between(-45.0, 45.0),
+        ));
+    }
+    cases
+}
+
+/// Inputs of [`Correction::plan`] and of the outline, and the answers. Written again with
+/// `YM_WRITE_FIXTURES=1 cargo test -p ym-core --test perspective fixture`.
+fn make_plan_fixture() -> serde_json::Value {
+    let cases: Vec<_> = plan_cases()
+        .into_iter()
+        .map(|([w, h], [v, u, amount, aspect], f35, angle_deg)| {
+            let c = Correction::new(v, u, amount, aspect, focal(f35));
+            let p = c.plan((w, h)).expect("a canvas");
+            serde_json::json!({
+                "width": w,
+                "height": h,
+                "vertical_deg": v,
+                "horizontal_deg": u,
+                "amount": amount,
+                "aspect": aspect,
+                "focal_diagonals": c.focal_diagonals,
+                "angle_deg": angle_deg,
+                "factor": p.factor,
+                "size": [p.size.0, p.size.1],
+                "centre": [p.centre.0, p.centre.1],
+                "stretch": [p.stretch.0, p.stretch.1],
+                "corners": p.corners,
+                "applied_vertical_deg": p.vertical_deg,
+                "applied_horizontal_deg": p.horizontal_deg,
+                "limited": p.limited,
+                "outline": p.outline(angle_deg).corners,
+            })
+        })
+        .collect();
+    serde_json::json!({ "cases": cases })
+}
+
+/// Every number of `got` is `want`'s.
+fn same_json(got: &serde_json::Value, want: &serde_json::Value) {
+    use serde_json::Value::{Array, Number, Object};
+    match (got, want) {
+        (Number(a), Number(b)) => {
+            let (a, b) = (a.as_f64().expect("f64"), b.as_f64().expect("f64"));
+            assert!((a - b).abs() < 1e-9 * a.abs().max(1.0), "{a} is not {b}");
+        }
+        (Array(a), Array(b)) => {
+            assert_eq!(a.len(), b.len());
+            a.iter().zip(b).for_each(|(a, b)| same_json(a, b));
+        }
+        (Object(a), Object(b)) => {
+            assert_eq!(a.len(), b.len());
+            a.iter().for_each(|(k, a)| same_json(a, &b[k]));
+        }
+        _ => assert_eq!(got, want),
+    }
+}
+
+#[test]
+fn the_fixture_of_the_plan_is_its_answers() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PLAN_FIXTURE);
+    if std::env::var_os("YM_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&make_plan_fixture()).expect("json");
+        std::fs::write(&path, text + "\n").expect("written");
+    }
+    let text = std::fs::read_to_string(&path).expect("the fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&text).expect("json");
+    same_json(&make_plan_fixture(), &fixture);
+    // Both limit rules are among the cases: a corner at the least third coordinate, and a crop canvas at
+    // its largest.
+    let (mut corner, mut factor) = (0, 0);
+    for ([w, h], [v, u, amount, aspect], f35, _) in plan_cases() {
+        let p = Correction::new(v, u, amount, aspect, focal(f35))
+            .plan((w, h))
+            .expect("a canvas");
+        if p.limited {
+            let at =
+                |x, y| p.forward.homogeneous(x, y)[2] / p.forward.homogeneous(0.5 * w, 0.5 * h)[2];
+            let least = at(0.0, 0.0).min(at(w, 0.0)).min(at(0.0, h)).min(at(w, h));
+            corner += usize::from(least < MIN_CORNER_W + 1e-6);
+            factor += usize::from(p.factor > MAX_FACTOR - 1e-6);
+        }
+    }
+    eprintln!("the plan's fixture: {corner} cases at the corner rule, {factor} at the factor rule");
+    assert!(corner >= 3 && factor >= 3, "{corner} {factor}");
+}
