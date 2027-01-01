@@ -118,6 +118,7 @@ use super::graph::{
     Backing, ComputeDevice, Job, PartSource, Pixels, RenderReport, Renderer, ResidentPart,
     TileImage,
 };
+use super::perspective::{GuideLine, LineError, SolvedAngles, focal_diagonals};
 use super::schedule::{
     NO_TILES, Shape, Tile, area_bytes, camera_bytes, picture_bytes, sample_tiles, search_cut,
     tiles_of,
@@ -125,7 +126,7 @@ use super::schedule::{
 use super::thumbs::{Tap, signal_source};
 use super::viewport::{MapFrom, ViewportState};
 use super::{FrameZoom, RenderError};
-use crate::settings::NodeId;
+use crate::settings::{NodeId, NormRect, Orientation};
 
 /// A finished 8-bit frame: RGBA, Display P3 for the viewport, sRGB for thumbnails.
 #[derive(Debug, Clone, PartialEq)]
@@ -298,6 +299,9 @@ pub struct FrameOptions {
     /// Do not read or write the frame cache.
     pub no_cache: bool,
 }
+
+/// The longest side of a magnifier patch ([`Renderer::perspective_patch`]), pixels.
+pub const MAX_PATCH_SIDE_PX: usize = 1024;
 
 /// Display values under a point, 0 to 255 per channel (`sample_pixel`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -4195,6 +4199,87 @@ impl Renderer {
                 }
             })
             .collect())
+    }
+
+    /// The angles that make the lines drawn on a photo upright and level (`docs/40` section 4.1), for the
+    /// user's turn `orientation` and the card's Aspect. Reads the photo's lens settings, for the bend, and
+    /// never its crop or its correction.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError`] for unusable data, a lens that cannot be prepared or a cancelled job. What the lines
+    /// cannot say is the inner [`LineError`].
+    pub fn solve_perspective(
+        &self,
+        src: &PhotoSource,
+        lines: &[GuideLine],
+        orientation: Orientation,
+        aspect: f64,
+        cancel: &CancelToken,
+    ) -> Result<Result<SolvedAngles, LineError>, RenderError> {
+        let mut settings = src.settings.clone();
+        settings.input_mut().orientation = orientation;
+        settings.input_mut().crop = None;
+        let src = src.with_settings(settings);
+        let mut job = Job::new(self, &src, cancel)?;
+        let plan = job.plan()?;
+        let focal = focal_diagonals(&src.raw.meta, src.sensor.as_ref());
+        let geometry = job.geometry()?;
+        Ok(geometry.solve_lines((plan.out_w, plan.out_h), lines, focal, aspect))
+    }
+
+    /// The magnifier's picture (`docs/40` section 4.1): `side x side` pixels at 100 % of the final picture
+    /// around the photo point `at` (fractions of the oriented photo, as a line's points), as the open Crop
+    /// panel shows the photo: the whole crop canvas with the angle and the correction. Only the part of the
+    /// photo under the patch is computed. The point is in the middle; what lies beyond the canvas is paper.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError`] for unusable data, a point that is not a number or a cancelled job.
+    pub fn perspective_patch(
+        &self,
+        src: &PhotoSource,
+        at: [f64; 2],
+        side: usize,
+        cancel: &CancelToken,
+    ) -> Result<RenderedFrame, RenderError> {
+        let mut settings = src.settings.clone();
+        if let Some(crop) = &mut settings.input_mut().crop {
+            crop.rect = NormRect::FULL;
+        }
+        let src = src.with_settings(settings);
+        let mut job = Job::new(self, &src, cancel)?;
+        let plan = job.plan()?;
+        let bad = || RenderError::Image("There is no such point on the photo.".to_owned());
+        if !(at[0].is_finite() && at[1].is_finite()) {
+            return Err(bad());
+        }
+        let (x, y) = job
+            .geometry()?
+            .oriented_to_final((plan.out_w, plan.out_h), at.map(|v| v.clamp(0.0, 1.0)))
+            .ok_or_else(bad)?;
+        let side = side.clamp(1, MAX_PATCH_SIDE_PX);
+        let half = side as f64 * 0.5;
+        let spec = ViewSpec {
+            out_w: side,
+            out_h: side,
+            view_to_final: Affine::scale_translate(
+                1.0,
+                1.0,
+                (x - half).round(),
+                (y - half).round(),
+            ),
+            k: scale_for_zoom(1.0),
+            target: OutputTarget::Viewport,
+            before: false,
+            coarse_only: false,
+            cache: false,
+            background: self.options().background,
+            gpu_priority: Priority::Viewport,
+            dither_origin: (0, 0),
+            output: FrameOutput::Host,
+        };
+        render_view(job, &spec)
     }
 
     /// Renders the photo at full resolution (`docs/01` "Export: full resolution"), tile by tile: the

@@ -95,8 +95,33 @@ export const commands = {
 	 *  its plane; `null` is Main's. `inner` as for `histogram`.
 	 */
 	chromaScatter: (photoId: PhotoId, at: "input" | "output" | number | null, inner: number | null) => __TAURI_INVOKE<ChromaScatter>("chroma_scatter", { photoId, at, inner }),
-	/**  `suggest_crop(photo_id, aspect, orientation)`: Auto crop's proposal (`docs/20-auto-crop.md` §3). */
-	suggestCrop: (photoId: PhotoId, aspect: CropAspect, orientation: 0 | 90 | 180 | 270) => __TAURI_INVOKE<CropSuggestion>("suggest_crop", { photoId, aspect, orientation }),
+	/**
+	 *  `suggest_crop(photo_id, aspect, orientation, angle_deg, perspective)`: Auto crop's proposal
+	 *  (`docs/20-auto-crop.md` §3). With a perspective correction the angle and the correction stay and the
+	 *  frames lie inside the corrected photo (`docs/40` section 4.1).
+	 */
+	suggestCrop: (photoId: PhotoId, aspect: CropAspect, orientation: 0 | 90 | 180 | 270, angleDeg: number, perspective: {
+	/**  -30 to 30 degrees. */
+	vertical_deg: number,
+	/**  -30 to 30 degrees. */
+	horizontal_deg: number,
+	/**  Percent, 0 to 120. */
+	amount: number,
+	/**  -50 to 50. */
+	aspect: number,
+	/**  At most two of each kind, oldest first. */
+	lines: PerspectiveLine[],
+} | null) => __TAURI_INVOKE<CropSuggestion>("suggest_crop", { photoId, aspect, orientation, angleDeg, perspective }),
+	/**
+	 *  `solve_perspective(photo_id, lines, orientation, aspect)`: the angles that make the lines drawn on the
+	 *  photo upright and level (`docs/40` section 4.1).
+	 */
+	solvePerspective: (photoId: PhotoId, lines: PerspectiveLine[], orientation: 0 | 90 | 180 | 270, aspect: number) => __TAURI_INVOKE<PerspectiveSolve>("solve_perspective", { photoId, lines, orientation, aspect }),
+	/**
+	 *  `perspective_patch(photo_id, at, side_px)`: the magnifier's picture around a photo point, as an address
+	 *  on `ym-frame` (`docs/40` section 4.1).
+	 */
+	perspectivePatch: (photoId: PhotoId, at: [number, number], sidePx: number) => __TAURI_INVOKE<string>("perspective_patch", { photoId, at, sidePx }),
 	/**  `viewport_info()` (addition): which backend draws the photo, `native` or `fallback`. */
 	viewportInfo: () => __TAURI_INVOKE<ViewportInfo>("viewport_info"),
 	/**  `viewport_set_rect(rect)`: where the photo cell is. */
@@ -1305,9 +1330,10 @@ export type CorrectorNode = {
 };
 
 /**
- *  The crop (per photo, in memory only): a rectangle, a straighten angle and an aspect.
+ *  The crop (per photo, in memory only): a rectangle, a straighten angle, an aspect and the
+ *  perspective correction.
  * 
- *  Serialising leaves `auto` out when it is false, as the core does; the unified TypeScript export
+ *  Serialising leaves `auto` out when it is false and `perspective` when it is none, as the core does; the unified TypeScript export
  *  refuses `skip_serializing_if`, hence the manual `Serialize`.
  */
 export type Crop = {
@@ -1319,6 +1345,8 @@ export type Crop = {
 	aspect: CropAspect,
 	/**  The rect and angle came from Auto crop (`docs/20-auto-crop.md` §2); absent is false. */
 	auto?: boolean,
+	/**  The perspective correction; absent or null is none. */
+	perspective?: Perspective | null,
 };
 
 /**  Crop aspect presets: Free, Original, 1:1, 4:5, 16:9. */
@@ -3533,6 +3561,60 @@ export type PercentSetting =
 /**  -100 to 100. */
 value: number };
 
+/**
+ *  The perspective correction (`docs/40-perspective.md` section 4): the four sliders and the lines
+ *  that set them.
+ */
+export type Perspective = {
+	/**  -30 to 30 degrees. */
+	vertical_deg: number,
+	/**  -30 to 30 degrees. */
+	horizontal_deg: number,
+	/**  Percent, 0 to 120. */
+	amount: number,
+	/**  -50 to 50. */
+	aspect: number,
+	/**  At most two of each kind, oldest first. */
+	lines: PerspectiveLine[],
+};
+
+/**
+ *  A line drawn along an edge: its ends are fractions of the photo as the camera oriented it, after
+ *  the lens corrections.
+ */
+export type PerspectiveLine = {
+	/**  Upright or level. */
+	kind: PerspectiveLineKind,
+	/**  One end. */
+	from: [number, number],
+	/**  The other end. */
+	to: [number, number],
+};
+
+/**  What a drawn line should become, upright or level, as the person sees the photo. */
+export type PerspectiveLineKind = 
+/**  Upright. */
+"vertical" | 
+/**  Level. */
+"level";
+
+/**  The answer of `solve_perspective` (`docs/40` section 4.1). */
+export type PerspectiveSolve = 
+/**  The angles that make the lines upright and level. */
+{ kind: "solved"; 
+/**  The Vertical slider, degrees. */
+vertical_deg: number; 
+/**  The Horizontal slider, degrees. */
+horizontal_deg: number; 
+/**  The Straighten angle, degrees. */
+straighten_deg: number; 
+/**  A limit was reached: the lines are not all upright and level. */
+limited: boolean } | 
+/**  Two lines of a kind cross inside the photo. */
+{ kind: "crossing" } | 
+/**  A line is too short to use. */
+{ kind: "too_short" };
+
 /**  Identifies a photo for the lifetime of the session only. */
 export type PhotoId = number;
 
@@ -3600,6 +3682,11 @@ export type PhotoSummary = {
 	width_px: number,
 	/**  Height in pixels after the camera's orientation. */
 	height_px: number,
+	/**
+	 *  The focal length in diagonals of the canvas that a perspective correction of the photo uses
+	 *  (`docs/40` section 4.1).
+	 */
+	focal_diagonals: number,
 	/**  Where the photo is in development. */
 	status: PhotoStatus,
 	/**  Picked for the batch actions. */

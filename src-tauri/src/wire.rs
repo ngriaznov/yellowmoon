@@ -305,6 +305,9 @@ pub struct PhotoSummary {
     pub width_px: u32,
     /// Height in pixels after the camera's orientation.
     pub height_px: u32,
+    /// The focal length in diagonals of the canvas that a perspective correction of the photo uses
+    /// (`docs/40` section 4.1).
+    pub focal_diagonals: Num,
     /// Where the photo is in development.
     pub status: PhotoStatus,
     /// Picked for the batch actions.
@@ -775,6 +778,27 @@ pub struct Perspective {
     pub aspect: Num,
     /// At most two of each kind, oldest first.
     pub lines: Vec<PerspectiveLine>,
+}
+
+/// The answer of `solve_perspective` (`docs/40` section 4.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PerspectiveSolve {
+    /// The angles that make the lines upright and level.
+    Solved {
+        /// The Vertical slider, degrees.
+        vertical_deg: Num,
+        /// The Horizontal slider, degrees.
+        horizontal_deg: Num,
+        /// The Straighten angle, degrees.
+        straighten_deg: Num,
+        /// A limit was reached: the lines are not all upright and level.
+        limited: bool,
+    },
+    /// Two lines of a kind cross inside the photo.
+    Crossing,
+    /// A line is too short to use.
+    TooShort,
 }
 
 /// The crop (per photo, in memory only): a rectangle, a straighten angle, an aspect and the

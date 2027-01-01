@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 use common::*;
 use ym_color::display::OutputTarget;
-use ym_core::pipeline::perspective::focal_diagonals;
+use ym_core::pipeline::perspective::{GuideLine, LineError, LineKind, focal_diagonals};
 use ym_core::pipeline::{
     FrameOptions, FullImage, FullRequest, FullTarget, MapFrom, NeutralOnly, PhotoSource,
-    RenderOptions, Renderer, ViewportRect, ViewportState,
+    RenderOptions, Renderer, ViewportMode, ViewportRect, ViewportState,
 };
-use ym_core::settings::{Crop, CropAspect, NormRect, Perspective};
+use ym_core::settings::{Crop, CropAspect, NormRect, Orientation, Perspective};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
 
@@ -217,4 +217,165 @@ fn with_a_device_the_corrected_picture_is_the_cpus_picture() {
         .expect("pixels");
     eprintln!("view under a correction, device against CPU: {worst} codes");
     assert!(worst <= 2, "{worst}");
+}
+
+/// A renderer whose paper is a colour of its own, as the app's is.
+fn on_paper(paper: [u8; 3]) -> Renderer {
+    Renderer::new(
+        Arc::new(NeutralOnly),
+        RenderOptions {
+            background: paper,
+            ..RenderOptions::default()
+        },
+    )
+    .expect("render thread")
+}
+
+#[test]
+fn the_empty_part_of_a_corrected_view_is_paper_and_counts_for_nothing() {
+    const PAPER: [u8; 3] = [200, 10, 150];
+    let d = developed();
+    let (marked, black) = (on_paper(PAPER), on_paper([0, 0, 0]));
+    let src = with(&d, NormRect::FULL, Some(correction(20.0, 0.0)));
+    let state = ViewportState::new(ViewportRect::cell(300.0, 200.0, 1.0));
+    let cancel = CancelToken::new();
+    let frame = marked
+        .viewport_frame(&src, &state, &FrameOptions::default(), &cancel)
+        .expect("frame");
+    let paper = frame.rgba.chunks(4).filter(|p| p[..3] == PAPER).count();
+    let plain = marked
+        .viewport_frame(
+            &with(&d, NormRect::FULL, None),
+            &state,
+            &FrameOptions::default(),
+            &cancel,
+        )
+        .expect("frame");
+    let plain_paper = plain.rgba.chunks(4).filter(|p| p[..3] == PAPER).count();
+    assert!(paper > plain_paper + 1000, "{paper} {plain_paper}");
+    // The histogram counts the photo, whatever colour the paper is.
+    let bins = |r: &Renderer| r.histogram(&src, &cancel).expect("histogram");
+    assert_eq!(bins(&marked), bins(&black));
+    // An exported frame never holds it.
+    let rect = NormRect {
+        x: 0.3,
+        y: 0.3,
+        width: 0.4,
+        height: 0.4,
+    };
+    let src = with(&d, rect, Some(correction(20.0, 0.0)));
+    assert!(export(&marked, &src, SRGB).rgb == export(&black, &src, SRGB).rgb);
+}
+
+#[test]
+fn a_patch_is_the_part_of_the_picture_at_full_size_around_the_point() {
+    let d = developed();
+    let r = on_paper([200, 10, 150]);
+    let cancel = CancelToken::new();
+    let rect = NormRect {
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+    };
+    for p in [None, Some(correction(15.0, 5.0))] {
+        // The open panel shows the whole crop canvas; the patch does so whatever the stored frame is.
+        let whole = with(&d, NormRect::FULL, p);
+        let mut state = ViewportState::new(ViewportRect::cell(64.0, 64.0, 1.0));
+        let at = [0.5, 0.5];
+        let image = {
+            let full = export(&r, &whole, SRGB);
+            (full.width, full.height)
+        };
+        let there = r
+            .map_points(
+                &whole,
+                &ViewportState::new(ViewportRect::cell(image.0 as f64, image.1 as f64, 1.0)),
+                MapFrom::Photo,
+                &[at],
+                &cancel,
+            )
+            .expect("mapped")[0]
+            .expect("a point");
+        state.mode = ViewportMode::Percent { value: 100.0 };
+        state.centre = [there[0] / image.0 as f64, there[1] / image.1 as f64];
+        let view = r
+            .viewport_frame(&whole, &state, &FrameOptions::default(), &cancel)
+            .expect("frame");
+        let patch = r
+            .perspective_patch(&with(&d, rect, p), at, 64, &cancel)
+            .expect("patch");
+        assert_eq!((patch.width, patch.height), (64, 64));
+        let worst = patch
+            .rgba
+            .iter()
+            .zip(&view.rgba)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .expect("pixels");
+        // The dither is counted from another corner.
+        assert!(worst <= 2, "{p:?}: {worst}");
+    }
+    // At a corner of the photo the point stays in the middle, with paper beyond the canvas.
+    let patch = r
+        .perspective_patch(&with(&d, NormRect::FULL, None), [0.0, 0.0], 64, &cancel)
+        .expect("patch");
+    assert_eq!(patch.rgba[..3], [200, 10, 150]);
+    assert_ne!(patch.rgba[4 * (64 * 48 + 48)..][..3], [200, 10, 150]);
+    assert!(
+        r.perspective_patch(
+            &with(&d, NormRect::FULL, None),
+            [f64::NAN, 0.0],
+            64,
+            &cancel
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn two_lines_solve_to_angles_whatever_the_crop_says() {
+    let d = developed();
+    let r = Renderer::neutral_only().expect("render thread");
+    let cancel = CancelToken::new();
+    let line = |from, to| GuideLine {
+        kind: LineKind::Vertical,
+        from,
+        to,
+    };
+    // Two edges that lean together towards the top: the camera looked up.
+    let lines = [
+        line([0.25, 0.9], [0.32, 0.1]),
+        line([0.75, 0.9], [0.68, 0.1]),
+    ];
+    let solve = |src: &PhotoSource, lines: &[GuideLine]| {
+        r.solve_perspective(src, lines, Orientation::Deg0, 0.0, &cancel)
+            .expect("solve")
+    };
+    let plain = solve(&with(&d, NormRect::FULL, None), &lines).expect("angles");
+    assert!(plain.vertical_deg > 3.0, "{plain:?}");
+    assert!(plain.horizontal_deg == 0.0, "{plain:?}");
+    assert!(plain.straighten_deg.abs() < 0.2, "{plain:?}");
+    let rect = NormRect {
+        x: 0.4,
+        y: 0.4,
+        width: 0.2,
+        height: 0.2,
+    };
+    let corrected = with(&d, rect, Some(correction(25.0, 0.0)));
+    assert_eq!(solve(&corrected, &lines), Ok(plain));
+    assert_eq!(
+        solve(
+            &corrected,
+            &[
+                line([0.25, 0.9], [0.75, 0.1]),
+                line([0.75, 0.9], [0.25, 0.1])
+            ]
+        ),
+        Err(LineError::Crossing)
+    );
+    assert_eq!(
+        solve(&corrected, &[line([0.5, 0.5], [0.5, 0.5001])]),
+        Err(LineError::TooShort)
+    );
 }
