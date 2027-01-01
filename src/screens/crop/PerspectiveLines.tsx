@@ -36,7 +36,8 @@ interface Gesture {
   done: Array<() => void>;
   /** The latest place that is on the photo: on the screen, and as fractions of the photo. */
   last: { screen: Pt; photo: Pt } | null;
-  start: Pt | null;
+  /** Where on the photo a new line starts (null on the paper): asked for at the press, and answered in its own time. */
+  start: Promise<Pt | null>;
 }
 
 const distance = (a: Pt, b: Pt): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -157,7 +158,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
         const end = Number(target.dataset.end) as 0 | 1;
         latest.current.select(index);
         focusLine(index, end);
-        gesture.current = { target: { index, end }, from: at, next: null, busy: false, done: [], last: null, start: null };
+        gesture.current = { target: { index, end }, from: at, next: null, busy: false, done: [], last: null, start: Promise.resolve(null) };
         const line = latest.current.lines[index];
         const ends = placed[index];
         if (line && ends) {
@@ -173,12 +174,9 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
       }
       latest.current.select(null);
       root.current?.focus();
-      const g: Gesture = { target: null, from: at, next: at, busy: false, done: [], last: null, start: null };
-      gesture.current = g;
       // The line starts where the press is, if that is on the photo.
-      void store.mapPoints([at], "cell").then((mapped) => {
-        g.start = mapped?.[0] ?? null;
-      });
+      const start = store.mapPoints([at], "cell").then((mapped) => mapped?.[0] ?? null);
+      gesture.current = { target: null, from: at, next: at, busy: false, done: [], last: null, start };
       return true;
     },
     move: (event: PointerEvent) => {
@@ -206,8 +204,12 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
         setHeld(null);
         setLive(null);
         if (g.target) latest.current.settle(g.target.index);
-        else if (!cancelled && g.start && g.last && distance(g.from, released) >= DRAW_MIN_PX) {
-          latest.current.add({ kind: kindOf(g.from, g.last.screen), from: g.start, to: g.last.photo });
+        else if (!cancelled && g.last && distance(g.from, released) >= DRAW_MIN_PX) {
+          const { screen, photo: to } = g.last;
+          // The core answers in any order: the start may still be on its way.
+          void g.start.then((from) => {
+            if (from) latest.current.add({ kind: kindOf(g.from, screen), from, to });
+          });
         }
       });
     },
@@ -240,7 +242,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
     if (end === undefined || !now) return;
     let g = nudge.current;
     if (!g || g.target?.index !== index || g.target.end !== end) {
-      g = { target: { index, end }, from: now[end], next: null, busy: false, done: [], last: null, start: null };
+      g = { target: { index, end }, from: now[end], next: null, busy: false, done: [], last: null, start: Promise.resolve(null) };
       nudge.current = g;
     }
     g.from = [g.from[0] + dx, g.from[1] + dy];

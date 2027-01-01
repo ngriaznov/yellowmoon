@@ -204,7 +204,7 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - `MIXED_LINES` is `false`.
 - A quarter turn writes the correction again from the angles as applied (after Amount and the limits), divided by Amount; Aspect changes sign and the lines change kind.
 - A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line the core finds too short is dropped without a sentence.
-- The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened.
+- The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened, and is dropped as soon as any of the four sliders is moved by hand.
 - The browser build's core (`src/api/perspectiveMock.ts`) has its own small solver and warps its drawn photos; it is not the core's arithmetic.
 
 ## 10. Questions for the owner

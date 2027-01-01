@@ -536,6 +536,8 @@ export function useCropSession(
       const was = current.perspective ?? NO_PERSPECTIVE;
       const truth = slider === "vertical_deg" || slider === "horizontal_deg";
       if (truth) forgetLines();
+      // What the last solve said about the limit is not about these sliders; the plan's own limit still counts.
+      setSolveLimited(false);
       const next = { ...current, perspective: { ...was, [slider]: to, lines: truth ? [] : was.lines } };
       commit(next);
       push(next);

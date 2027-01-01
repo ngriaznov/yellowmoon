@@ -298,6 +298,55 @@ describe("Draw lines", () => {
     await settle(app);
   });
 
+  /** Holds back the answer to where the press is, until `answer` is called; the later ones come at once. */
+  function holdStart(app: Awaited<ReturnType<typeof renderApp>>) {
+    const map = app.store.mapPoints.bind(app.store);
+    let answer: (place?: null) => void = () => {};
+    let held = false;
+    vi.spyOn(app.store, "mapPoints").mockImplementation((points, from) => {
+      if (from !== "cell" || held) return map(points, from);
+      held = true;
+      const real = map(points, from);
+      return new Promise((resolve) => (answer = (place) => void (place === null ? resolve([null]) : real.then(resolve))));
+    });
+    return (place?: null) => act(async () => answer(place));
+  }
+
+  it("draws the line when the answer for its start comes after the release", async () => {
+    const { app, solve } = await drawing();
+    const answer = holdStart(app);
+    await drag(app, ...LEFT);
+    expect(solve).not.toHaveBeenCalled();
+    await answer();
+    await settle(app);
+    expect(solve).toHaveBeenCalledTimes(1);
+    expect(solve.mock.calls[0]![1][0]!.from[0]).toBeCloseTo(0.3, 3);
+  });
+
+  it("draws nothing when that late answer says the press was on the paper", async () => {
+    const { app, solve } = await drawing();
+    const answer = holdStart(app);
+    await drag(app, ...LEFT);
+    await answer(null);
+    await settle(app);
+    expect(solve).not.toHaveBeenCalled();
+    expect(names()).toEqual([]);
+  });
+
+  it("drops a solve's limit sentence when a slider is moved by hand; a correction at its own limit keeps it", async () => {
+    const { app, card, slider } = await drawing();
+    const sentence = "This is as far as the photo can be corrected.";
+    vi.spyOn(app.api, "solvePerspective").mockResolvedValue({ kind: "solved", vertical_deg: 5, horizontal_deg: 0, straighten_deg: 0, limited: true });
+    await drag(app, ...LEFT);
+    expect(within(card).getByText(sentence)).toBeInTheDocument();
+    fireEvent.keyDown(slider("Amount"), { key: "PageDown" });
+    await settle(app);
+    expect(within(card).queryByText(sentence)).toBeNull();
+    for (const name of ["Vertical", "Horizontal", "Amount"]) fireEvent.keyDown(slider(name), { key: "End" });
+    await settle(app);
+    expect(within(card).getByText(sentence)).toBeInTheDocument();
+  });
+
   it("an answer that arrives after the panel closed is ignored", async () => {
     const { app } = await drawing();
     let answer: (a: Awaited<ReturnType<typeof app.api.solvePerspective>>) => void = () => {};
