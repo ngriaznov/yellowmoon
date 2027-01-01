@@ -131,6 +131,29 @@ Line { kind: "vertical" | "level", from: [x, y], to: [x, y] }
 
 It inherits what `Crop` does: kept in albums, taken by `--settings`, left out of Copy settings and presets. Yellowmoon 0.4.3 and earlier refuse an album with it and say it was made by a newer version, as for any new field. Rendering reads the four numbers and never the lines. `PIPELINE_VERSION` goes up by one minor step; no photo without a correction changes.
 
+Ranges: `vertical_deg` and `horizontal_deg` ±30, `amount` 0 to 120 (percent, 100 when left out), `aspect` ±50; at most two lines of a kind, their points fractions of the oriented photo. Out of range is held to the range, as for the crop's own numbers. With both angles and Aspect at 0 and no line it is none, whatever Amount says.
+
+### 4.1 Between the core and the panel
+
+The page converts no position itself: it asks `viewport_map_points`, which goes through the correction like everything else. What it works out by itself, in every frame of a drag, is the crop canvas and the outline (section 2.4) and the two frame functions (section 3), in `cropMath.ts`, tested against fixtures the core writes.
+
+| What | Shape |
+|---|---|
+| `PhotoSummary.focal_diagonals` | `f` in diagonals of the canvas (section 2.2), the number the renderer uses |
+| `solve_perspective(photo_id, lines, orientation, aspect)` | `{ kind: "solved", vertical_deg, horizontal_deg, straighten_deg, limited }`, `{ kind: "crossing" }` or `{ kind: "too_short" }`. Reads the photo's lens settings for the bend, never the crop |
+| `suggest_crop(…, angle_deg, perspective)` | With a perspective the answer keeps both and only proposes frames, inside the corrected photo; `null` is today's call |
+| `perspective_patch(photo_id, at, side_px)` | The magnifier's picture: `side_px × side_px` pixels at 100 % around the photo point `at`, as the open panel shows the photo; an address on `ym-frame`, as `face_crop` |
+
+While the panel is open the page sends the crop with the whole crop canvas as its frame, the angle and the correction, as it does today with the angle. The empty part of the canvas is then drawn in the paper colour; without a correction it stays what it is today.
+
+### 4.2 The frame while the panel is open
+
+- **Not moved yet:** the frame shown is the largest of the chosen aspect inside the outline (Free: the photo's own shape). A stored frame that is exactly that one counts as not moved when the panel opens again, so it grows back when the correction goes to 0.
+- **Moved by the person:** the base is the frame and the correction it was set under. Under another correction its centre stays on the same point of the photo and its size in pixels stays; then it is fitted inside the outline. Moving a slider there and back gives the same frame. Straighten acts on it as today.
+- **Rotate 90°** turns the corrected picture as it is seen: the turned camera's rotation is written again as Straighten, Vertical and Horizontal on the new canvas (every rotation has such a form), Aspect changes its sign, and the lines change their kind.
+- Moving a perspective slider or drawing a line turns Auto crop off, as Straighten does.
+- The card's Reset clears the lines and the four sliders. The Frame card's Reset puts back the whole photo, straight, as today, and leaves the correction.
+
 ## 5. Export
 
 JPEG, TIFF and PNG go through the sampler as now. A linear DNG has no tag for a correction, so it is baked into the pixels, as a rotated crop is. The CLI takes it through `--settings`.
