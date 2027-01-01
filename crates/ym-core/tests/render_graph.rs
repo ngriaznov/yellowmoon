@@ -445,6 +445,7 @@ fn crop_straighten_and_orientation_re_run_nothing_but_the_pixel_pass_with(rig: R
                     angle_deg: 0.0,
                     aspect: CropAspect::Free,
                     auto: false,
+                    perspective: None,
                 })
             }),
         ),
@@ -456,6 +457,7 @@ fn crop_straighten_and_orientation_re_run_nothing_but_the_pixel_pass_with(rig: R
                     angle_deg: 3.5,
                     aspect: CropAspect::Original,
                     auto: false,
+                    perspective: None,
                 })
             }),
         ),
@@ -502,6 +504,7 @@ fn a_crop_that_needs_a_finer_image_runs_the_raw_group_once_at_the_new_scale_with
             angle_deg: 0.0,
             aspect: CropAspect::Free,
             auto: false,
+            perspective: None,
         })
     });
     let r = rig.runs(&cropped);

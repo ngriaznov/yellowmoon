@@ -13,6 +13,7 @@
 //!
 //! [`Geometry::with_correction`]: super::geometry::Geometry::with_correction
 
+use serde::{Deserialize, Serialize};
 use ym_gpu::cpu::sampler::Projective;
 use ym_raw::metadata::RawMetadata;
 
@@ -600,7 +601,8 @@ pub fn largest_in_outline(aspect: f64, outline: &Outline, margin_px: f64) -> Nor
 // ---------------------------------------------------------------------------------------------
 
 /// What a drawn line should become.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LineKind {
     /// Upright.
     Vertical,
@@ -611,7 +613,8 @@ pub enum LineKind {
 /// A line drawn along an edge: its kind and two points as fractions of the photo as the camera oriented
 /// it, after the lens corrections (the space of `white_pick`). The kind is meant on the canvas, as the
 /// person sees the photo.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GuideLine {
     /// Upright or level.
     pub kind: LineKind,

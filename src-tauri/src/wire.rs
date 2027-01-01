@@ -737,11 +737,52 @@ pub enum CropAspect {
     SixteenByNine,
 }
 
-/// The crop (per photo, in memory only): a rectangle, a straighten angle and an aspect.
+/// What a drawn line should become, upright or level, as the person sees the photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PerspectiveLineKind {
+    /// Upright.
+    Vertical,
+    /// Level.
+    Level,
+}
+
+/// A line drawn along an edge: its ends are fractions of the photo as the camera oriented it, after
+/// the lens corrections.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct PerspectiveLine {
+    /// Upright or level.
+    pub kind: PerspectiveLineKind,
+    /// One end.
+    pub from: [Num; 2],
+    /// The other end.
+    pub to: [Num; 2],
+}
+
+/// The perspective correction (`docs/40-perspective.md` section 4): the four sliders and the lines
+/// that set them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct Perspective {
+    /// -30 to 30 degrees.
+    pub vertical_deg: Num,
+    /// -30 to 30 degrees.
+    pub horizontal_deg: Num,
+    /// Percent, 0 to 120.
+    pub amount: Num,
+    /// -50 to 50.
+    pub aspect: Num,
+    /// At most two of each kind, oldest first.
+    pub lines: Vec<PerspectiveLine>,
+}
+
+/// The crop (per photo, in memory only): a rectangle, a straighten angle, an aspect and the
+/// perspective correction.
 ///
-/// Serialising leaves `auto` out when it is false, as the core does; the unified TypeScript export
+/// Serialising leaves `auto` out when it is false and `perspective` when it is none, as the core does; the unified TypeScript export
 /// refuses `skip_serializing_if`, hence the manual `Serialize`.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
 pub struct Crop {
     /// The frame.
     pub rect: NormRect,
@@ -752,6 +793,9 @@ pub struct Crop {
     /// The rect and angle came from Auto crop (`docs/20-auto-crop.md` §2); absent is false.
     #[serde(default)]
     pub auto: bool,
+    /// The perspective correction; absent or null is none.
+    #[serde(default)]
+    pub perspective: Option<Perspective>,
 }
 
 impl Serialize for Crop {
@@ -763,6 +807,9 @@ impl Serialize for Crop {
         map.serialize_entry("aspect", &self.aspect)?;
         if self.auto {
             map.serialize_entry("auto", &true)?;
+        }
+        if let Some(perspective) = &self.perspective {
+            map.serialize_entry("perspective", perspective)?;
         }
         map.end()
     }

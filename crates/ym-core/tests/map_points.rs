@@ -140,6 +140,7 @@ fn source_of(d: &Developed, case: Case, rows: Vec<Value>) -> PhotoSource {
         angle_deg,
         aspect: CropAspect::Free,
         auto: false,
+        perspective: None,
     });
     input.orientation = case.turn;
     if case.bend {

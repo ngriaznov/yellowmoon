@@ -1374,6 +1374,7 @@ mod tests {
                 angle_deg: 11.0,
                 aspect: crate::settings::CropAspect::Free,
                 auto: false,
+                perspective: None,
             });
             s
         };
@@ -1433,6 +1434,7 @@ mod tests {
                                 angle_deg: angle,
                                 aspect: crate::settings::CropAspect::Free,
                                 auto: false,
+                                perspective: None,
                             });
                             s
                         };

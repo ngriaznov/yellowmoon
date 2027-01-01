@@ -83,6 +83,7 @@ mod inline;
 mod masks;
 mod mixers;
 mod patch;
+mod perspective;
 mod relight;
 mod removal;
 mod ungroup;
@@ -132,6 +133,7 @@ pub use patch::{
     LightPatch, LightPointPatch, LightSpotPatch, LightsPatch, NodePatch, PatchReport, PrintPatch,
     ProtectPatch, SettingsPatch, TrimPatch, UniformAmountsPatch,
 };
+pub use perspective::{Line, LineKind, Lines, Perspective};
 pub use relight::{
     LightDirectional, LightFill, LightPoint, LightSpot, LightType, RELIGHT_AMOUNT_RANGE,
     RELIGHT_BEAM_RANGE_DEG, RELIGHT_DEFAULT_EXPOSURE_EV, RELIGHT_ELEVATION_RANGE_DEG,
@@ -1450,7 +1452,8 @@ pub enum CropAspect {
     SixteenByNine,
 }
 
-/// The crop (per photo, in memory only): a rectangle, a straighten angle and an aspect.
+/// The crop (per photo, in memory only): a rectangle, a straighten angle, an aspect and the
+/// perspective correction.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
@@ -1465,6 +1468,10 @@ pub struct Crop {
     /// is not written.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// The perspective correction (`docs/40-perspective.md` section 4). JSON: absent is none, and
+    /// none is not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<Perspective>,
 }
 
 /// Orientation applied after the camera's EXIF orientation: a number of quarter turns, clockwise.
@@ -1846,7 +1853,13 @@ fn normalise_crop(crop: &mut Crop, prefix: &str) -> Result<bool, SettingsError> 
         .angle_deg
         .clamp(CROP_ANGLE_RANGE_DEG.0, CROP_ANGLE_RANGE_DEG.1)
         + 0.0;
-    Ok(*crop != before)
+    if let Some(p) = &mut crop.perspective {
+        p.normalise(prefix)?;
+    }
+    // A correction at rest is none. Dropping it is not a value that was held to its range.
+    let changed = *crop != before;
+    crop.perspective = crop.perspective.filter(|p| !p.is_at_rest());
+    Ok(changed)
 }
 
 // ---------------------------------------------------------------------------------------------

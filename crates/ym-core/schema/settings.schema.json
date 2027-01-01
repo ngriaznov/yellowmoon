@@ -256,6 +256,39 @@
                   "description": "The crop is Auto crop's proposal (docs/20-auto-crop.md section 2); absent is false. Rendering never reads it.",
                   "type": "boolean",
                   "default": false
+                },
+                "perspective": {
+                  "description": "The perspective correction (docs/40-perspective.md section 4); absent or null is none, and so is one with both angles and aspect at 0 and no line.",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "vertical_deg": { "type": "number", "minimum": -30, "maximum": 30, "default": 0 },
+                        "horizontal_deg": { "type": "number", "minimum": -30, "maximum": 30, "default": 0 },
+                        "amount": { "type": "number", "minimum": 0, "maximum": 120, "default": 100 },
+                        "aspect": { "type": "number", "minimum": -50, "maximum": 50, "default": 0 },
+                        "lines": {
+                          "description": "The lines drawn on the photo, at most two of each kind; points are fractions of the photo as the camera oriented it. Rendering never reads them.",
+                          "type": "array",
+                          "maxItems": 4,
+                          "default": [],
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["kind", "from", "to"],
+                            "properties": {
+                              "kind": { "enum": ["vertical", "level"] },
+                              "from": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0, "maximum": 1 } },
+                              "to": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0, "maximum": 1 } }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "default": null
                 }
               }
             }

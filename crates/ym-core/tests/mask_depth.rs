@@ -579,6 +579,7 @@ fn the_maps_key_follows_the_inputs_picture_and_the_model_and_not_a_nodes_grade()
                 angle_deg: 3.0,
                 aspect: ym_core::settings::CropAspect::Free,
                 auto: false,
+                perspective: None,
             })
         }),
         "the crop and the straightening",
@@ -1085,6 +1086,7 @@ fn the_plane_follows_the_photos_geometry_as_backgrounds_does() {
         angle_deg: 0.0,
         aspect: ym_core::settings::CropAspect::Free,
         auto: false,
+        perspective: None,
     };
     for (x, covered) in [(0.0, true), (0.6, false)] {
         let mut s = base.settings.clone();
@@ -1107,6 +1109,7 @@ fn the_plane_follows_the_photos_geometry_as_backgrounds_does() {
         angle_deg: 10.0,
         aspect: ym_core::settings::CropAspect::Free,
         auto: false,
+        perspective: None,
     });
     let straight = frame(&r, &base.with_settings(s), &mask_view(2));
     let (l, rr) = (

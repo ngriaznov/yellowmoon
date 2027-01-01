@@ -123,6 +123,7 @@ fn rich() -> DevelopSettings {
         aspect: CropAspect::FourByFive,
         // On, so the JSON carries the field (`false` is left out).
         auto: true,
+        perspective: None,
     });
     s.input_mut().orientation = Orientation::Deg90;
     s.input_mut().white_pick = Some([0.25, 0.75]);
@@ -4334,6 +4335,7 @@ fn copy_takes_every_node_and_link_but_three_fields_of_the_input_and_the_object_c
         angle_deg: 3.0,
         aspect: CropAspect::Free,
         auto: false,
+        perspective: None,
     });
     target.input_mut().orientation = Orientation::Deg180;
     target.input_mut().white_pick = Some([0.1, 0.2]);

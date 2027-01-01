@@ -1080,6 +1080,7 @@ fn apply_settings(
                         angle_deg: suggestion.angle_deg,
                         aspect,
                         auto: true,
+                        perspective: None,
                     })
                 });
                 let patch = SettingsPatch::default().and(

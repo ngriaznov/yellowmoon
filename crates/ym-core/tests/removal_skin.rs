@@ -263,6 +263,7 @@ fn the_key_sees_the_faces_only_for_a_removal_that_meets_one() {
         angle_deg: 0.0,
         aspect: ym_core::settings::CropAspect::Free,
         auto: false,
+        perspective: None,
     });
     let cropped = src.with_settings(s);
     let _ = settled(&r, &cropped);

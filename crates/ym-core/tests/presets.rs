@@ -1061,6 +1061,7 @@ fn the_crop_the_turn_and_the_white_pick_are_never_written_and_never_touched() {
         angle_deg: 1.0,
         aspect: ym_core::settings::CropAspect::Free,
         auto: false,
+        perspective: None,
     });
     own.input_mut().white_pick = Some([0.3, 0.4]);
     r.set(target, own.clone());

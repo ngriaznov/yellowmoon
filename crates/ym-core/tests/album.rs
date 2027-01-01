@@ -234,6 +234,18 @@ fn ten_photos() -> (Rig, PathBuf) {
                 angle_deg: 1.5,
                 aspect: ym_core::settings::CropAspect::Free,
                 auto: false,
+                perspective: Some(ym_core::settings::Perspective {
+                    vertical_deg: 9.0,
+                    horizontal_deg: -3.0,
+                    amount: 80.0,
+                    aspect: 4.0,
+                    lines: vec![ym_core::settings::Line {
+                        kind: ym_core::settings::LineKind::Vertical,
+                        from: [0.3, 0.2],
+                        to: [0.32, 0.8],
+                    }]
+                    .into(),
+                }),
             })),
             orientation: Some(ym_core::settings::Orientation::Deg90),
             ..NodePatch::default()
@@ -2130,6 +2142,7 @@ fn every_change_of_the_album_bumps_the_edited_state_a_save_clears_it_and_undo_do
                         angle_deg: 0.0,
                         aspect: ym_core::settings::CropAspect::Free,
                         auto: true,
+                        perspective: None,
                     })),
                     ..NodePatch::default()
                 }),
