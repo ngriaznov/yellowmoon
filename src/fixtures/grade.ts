@@ -230,6 +230,11 @@ export interface PreviewOptions {
   crop?: PreviewCrop | null;
   /** Sun size as a fraction of the frame width. */
   sunFraction?: number;
+  /**
+   * A perspective correction (`docs/40`): the crop canvas in the scene's units and where a point of the turned scene is drawn on it
+   * (fractions). With it `crop` is a part of that canvas and `angle_deg` is inside `toCrop` already.
+   */
+  warp?: { size: { width: number; height: number }; toCrop: (x: number, y: number) => [number, number] };
   /** Drawn over the picture, in its own pixels, last: the mask view of the mock (`fixtures/maskView.ts`), given the picture's rectangle. */
   over?: (box: { x: number; y: number; width: number; height: number }) => string;
 }
@@ -252,20 +257,71 @@ export function previewSvg(scene: Scene, options: PreviewOptions = {}): string {
           ? `translate(0 ${SVG_WIDTH}) rotate(270)`
           : "";
   const view = crop ?? { x: 0, y: 0, width: 1, height: 1 };
-  const vx = view.x * cw;
-  const vy = view.y * ch;
-  const vw = Math.max(1, view.width * cw);
-  const vh = Math.max(1, view.height * ch);
+  const { width: pw, height: ph } = options.warp?.size ?? { width: cw, height: ch };
+  const vx = view.x * pw;
+  const vy = view.y * ph;
+  const vw = Math.max(1, view.width * pw);
+  const vh = Math.max(1, view.height * ph);
   const straighten = angle_deg ? `rotate(${angle_deg} ${cw / 2} ${ch / 2})` : "";
   const round = (n: number): string => String(Math.round(n * 100) / 100);
+  const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${round(vw)}" height="${round(vh)}" viewBox="${round(vx)} ${round(vy)} ${round(vw)} ${round(vh)}">`;
+  if (options.warp) {
+    const scene0 = `<g id="scene"><g transform="${place}">${sceneBody(scene, sunFraction).join("")}</g></g>`;
+    return [head, `<defs>${scene0}`, ...warped(options.warp, cw, ch), `</svg>`].join("");
+  }
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${round(vw)}" height="${round(vh)}" viewBox="${round(vx)} ${round(vy)} ${round(vw)} ${round(vh)}">`,
+    head,
     `<g transform="${straighten}"><g transform="${place}">`,
     ...sceneBody(scene, sunFraction),
     `</g></g>`,
     over ? over({ x: vx, y: vy, width: vw, height: vh }) : "",
     `</svg>`,
   ].join("");
+}
+
+/** Cells across and down of the warp: each is two triangles, each drawn with the affine map of its corners. */
+const WARP_CELLS = 10;
+
+/** The `<defs>` of the clip paths, its end, and the scene once per triangle of the canvas, placed where the correction puts it. */
+function warped(warp: NonNullable<PreviewOptions["warp"]>, cw: number, ch: number): string[] {
+  const clips: string[] = [];
+  const uses: string[] = [];
+  const at = (i: number, j: number): [number, number, number, number] => {
+    const x = (i / WARP_CELLS) * cw;
+    const y = (j / WARP_CELLS) * ch;
+    const [u, v] = warp.toCrop(x, y);
+    return [x, y, u * warp.size.width, v * warp.size.height];
+  };
+  for (let j = 0; j < WARP_CELLS; j++)
+    for (let i = 0; i < WARP_CELLS; i++) {
+      const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      for (const [p, q, r] of [
+        [a, b, c],
+        [a, c, d],
+      ] as const) {
+        // The affine map that takes the three corners of the scene to where they are drawn.
+        const det = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+        const row = (k: 2 | 3): [number, number, number] => {
+          const m = ((q[k] - p[k]) * (r[1] - p[1]) - (r[k] - p[k]) * (q[1] - p[1])) / det;
+          const n = ((r[k] - p[k]) * (q[0] - p[0]) - (q[k] - p[k]) * (r[0] - p[0])) / det;
+          return [m, n, p[k] - m * p[0] - n * p[1]];
+        };
+        const [m00, m01, tx] = row(2);
+        const [m10, m11, ty] = row(3);
+        // A hair larger than the triangle, so that no seam shows between two.
+        const [gx, gy] = [(p[2] + q[2] + r[2]) / 3, (p[3] + q[3] + r[3]) / 3];
+        const points = [p, q, r]
+          .map(([, , x, y]) => {
+            const length = Math.hypot(x - gx, y - gy) || 1;
+            return `${(x + (x - gx) / length).toFixed(2)},${(y + (y - gy) / length).toFixed(2)}`;
+          })
+          .join(" ");
+        const id = `t${uses.length}`;
+        clips.push(`<clipPath id="${id}"><polygon points="${points}"/></clipPath>`);
+        uses.push(`<g clip-path="url(#${id})"><use href="#scene" transform="matrix(${[m00, m10, m01, m11, tx, ty].map((v) => v.toFixed(6)).join(" ")})"/></g>`);
+      }
+    }
+  return [...clips, `</defs>`, ...uses];
 }
 
 /** `previewSvg` as a data URL, for an `<img src>`. */

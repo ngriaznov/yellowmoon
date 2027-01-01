@@ -19,6 +19,7 @@ function photo(id: number, patch: Partial<PhotoSummary> = {}): PhotoSummary {
     picked: false,
     reduced: false,
     apple_pending: false,
+  focal_diagonals: 0.8,
     ...patch,
   };
 }

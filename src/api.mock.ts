@@ -79,6 +79,8 @@ import type {
   ColorBalancePoint,
   CropAspect,
   CropSuggestion,
+  Perspective,
+  PerspectiveSolve,
   DepthFar,
   DevelopSettings,
   DownloadFound,
@@ -187,13 +189,18 @@ import {
 import { hexChroma, sceneScatter } from "./fixtures/warp";
 import { sceneHistogram } from "./fixtures/histogram";
 import { scenePng, hexToRgb } from "./fixtures/png";
-import { layerAt, SCENES, type Scene } from "./fixtures/scenes";
+import { layerAt, SCENES, SVG_HEIGHT, SVG_WIDTH, type Scene } from "./fixtures/scenes";
 import {
   canvasOf,
   fitInCell,
   fitInside,
   imageAspectOf,
+  largestInOutline,
+  outlineOf,
+  planOf,
 } from "./screens/crop/cropMath";
+import { NO_PERSPECTIVE } from "./screens/crop/perspective";
+import { canvasMap, mockSolvePerspective, MOCK_FOCAL_DIAGONALS, previewWarp, turnedPoint } from "./api/perspectiveMock";
 import {
   copiedPatch,
   pastedOnto,
@@ -1194,6 +1201,17 @@ function clampInput(s: InputItem): InputItem {
     crop: s.crop
       ? {
           ...s.crop,
+          ...(s.crop.perspective
+            ? {
+                perspective: {
+                  ...s.crop.perspective,
+                  vertical_deg: clamp(s.crop.perspective.vertical_deg, -30, 30),
+                  horizontal_deg: clamp(s.crop.perspective.horizontal_deg, -30, 30),
+                  amount: clamp(s.crop.perspective.amount, 0, 120),
+                  aspect: clamp(s.crop.perspective.aspect, -50, 50),
+                },
+              }
+            : {}),
           angle_deg: clamp(s.crop.angle_deg, -45, 45),
           rect: {
             x: clamp(s.crop.rect.x, 0, 1),
@@ -2665,6 +2683,36 @@ export function mockCropSuggestion(
   };
 }
 
+/** The mock's Auto crop under a correction (`docs/40` §4.1): the angle stays, and the frames are inside the corrected photo. */
+function mockCorrectedSuggestion(
+  summary: PhotoSummary,
+  aspect: CropAspect,
+  orientation: Orientation,
+  angle: number,
+  perspective: Perspective,
+): CropSuggestion {
+  const canvas = canvasOf(summary.width_px, summary.height_px, orientation);
+  const plain = mockCropSuggestion(summary, aspect, orientation).frames.at(-1)!.rect;
+  const ratio = (plain.width * canvas.width) / (plain.height * canvas.height);
+  const whole = largestInOutline(ratio, outlineOf(planOf({ ...perspective, focal_diagonals: MOCK_FOCAL_DIAGONALS }, canvas)!, angle));
+  const near = {
+    x: whole.x + 0.05 * whole.width,
+    y: whole.y + 0.05 * whole.height,
+    width: 0.9 * whole.width,
+    height: 0.9 * whole.height,
+  };
+  return {
+    straighten: "level",
+    angle_deg: angle,
+    frames: [
+      { rect: near, score: 0.93 },
+      { rect: whole, score: 0.78 },
+    ],
+    keep: false,
+    subject: "picture",
+  };
+}
+
 interface PhotoRecord {
   scene: Scene;
   summary: PhotoSummary;
@@ -2948,6 +2996,14 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const u = (x / rect.width - picture.x) / picture.width;
     const v = (y / rect.height - picture.y) / picture.height;
     if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null;
+    if (crop?.perspective) {
+      // A corrected photo (`docs/40`): back through the crop canvas; outside the photo there is the paper.
+      const canvas = canvasOf(rec.summary.width_px, rec.summary.height_px, orientation);
+      const at = canvasMap(canvas, crop.perspective, crop.angle_deg).fromCrop(crop.rect.x + u * crop.rect.width, crop.rect.y + v * crop.rect.height);
+      if (!at) return null;
+      const [px, py] = turnedPoint(at[0] / canvas.width, at[1] / canvas.height, (360 - orientation) % 360);
+      return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
+    }
     // The spot of the turned photo.
     const cx = crop ? crop.rect.x + u * crop.rect.width : u;
     const cy = crop ? crop.rect.y + v * crop.rect.height : v;
@@ -2995,6 +3051,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         [cx, cy] = [y, 1 - x];
         break;
       default:
+    }
+    if (crop?.perspective) {
+      const canvas = canvasOf(rec.summary.width_px, rec.summary.height_px, orientation);
+      [cx, cy] = canvasMap(canvas, crop.perspective, crop.angle_deg).toCrop(cx * canvas.width, cy * canvas.height);
     }
     const u = crop ? (cx - crop.rect.x) / crop.rect.width : cx;
     const v = crop ? (cy - crop.rect.y) / crop.rect.height : cy;
@@ -3122,7 +3182,9 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       rec.settings,
       estimates(),
     );
+    const perspective = values.input.crop?.perspective;
     const picture = previewSvg(developed(rec), {
+      warp: perspective ? previewWarp(values.input.orientation, perspective, values.input.crop?.angle_deg ?? 0) : undefined,
       orientation: values.input.orientation,
       angle_deg: values.input.crop?.angle_deg ?? 0,
       crop: values.input.crop?.rect ?? null,
@@ -3712,6 +3774,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       picked,
       reduced: false,
       apple_pending: false,
+      focal_diagonals: MOCK_FOCAL_DIAGONALS,
     };
     const initial: SettingsPatch =
       options.initialSettings[`${scene.name}.ARW`] ??
@@ -5445,7 +5508,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         return { points: sceneScatter(scene, 7919 * photoId + 17) };
       }),
 
-    suggestCrop: (photoId, aspect, orientation) =>
+    suggestCrop: (photoId, aspect, orientation, angleDeg, perspective) =>
       runAsync("suggestCrop", async (): Promise<CropSuggestion> => {
         const rec = photo(photoId);
         if (rec.phase < 3)
@@ -5457,7 +5520,34 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         await new Promise((resolve) =>
           setTimeout(resolve, 150 / options.speed),
         );
-        return mockCropSuggestion(rec.summary, aspect, orientation);
+        if (!perspective) return mockCropSuggestion(rec.summary, aspect, orientation);
+        return mockCorrectedSuggestion(rec.summary, aspect, orientation, angleDeg ?? 0, perspective);
+      }),
+
+    solvePerspective: (photoId, lines, orientation, aspect) =>
+      run("solvePerspective", (): PerspectiveSolve => {
+        const { summary } = photo(photoId);
+        return mockSolvePerspective(canvasOf(summary.width_px, summary.height_px, orientation), lines, orientation, aspect);
+      }),
+
+    perspectivePatch: (photoId, at, sidePx) =>
+      run("perspectivePatch", (): string => {
+        const rec = photo(photoId);
+        const { orientation, crop } = inputOf(rec.settings);
+        const { width_px, height_px } = rec.summary;
+        const perspective = crop?.perspective ?? NO_PERSPECTIVE;
+        const warp = previewWarp(orientation, perspective, crop?.angle_deg ?? 0);
+        const canvas = canvasOf(SVG_WIDTH, SVG_HEIGHT, orientation);
+        const [u, v] = turnedPoint(at[0], at[1], orientation);
+        const [cu, cv] = warp.toCrop(u * canvas.width, v * canvas.height);
+        // One pixel of the photo to one of the patch: the patch's side in the scene's units.
+        const side = (sidePx * SVG_WIDTH) / Math.max(width_px, height_px);
+        const [w, h] = [side / warp.size.width, side / warp.size.height];
+        const svg = previewSvg(developed(rec), { orientation, warp, crop: { x: cu - w / 2, y: cv - h / 2, width: w, height: h } }).replace(
+          /^<svg ([^>]*?) width="[^"]*" height="[^"]*"/,
+          `<svg $1 width="${sidePx}" height="${sidePx}"`,
+        );
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
       }),
 
     viewportInfo: () =>

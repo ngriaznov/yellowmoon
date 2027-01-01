@@ -120,6 +120,8 @@ export interface PhotoSummary {
   reduced: boolean;
   /** Apple Auto acts on the photo and has not answered for it yet: its Auto values are Yellowmoon's own until the answer. */
   apple_pending: boolean;
+  /** The focal length in diagonals of the canvas, as the renderer uses it under a perspective correction (`docs/40` §2.2). */
+  focal_diagonals: number;
 }
 
 /** The session as the webview mirrors it (`session_state`). */
@@ -339,7 +341,39 @@ export interface Crop {
   aspect: CropAspect;
   /** The rect and angle came from Auto crop (`docs/20-auto-crop.md` §2); absent is false. */
   auto?: boolean;
+  /** The perspective correction (`docs/40-perspective.md` §4); absent or null is none. */
+  perspective?: Perspective | null;
 }
+
+/** What a line drawn along an edge should become: upright or level, as the person sees the photo. */
+export type PerspectiveLineKind = "vertical" | "level";
+
+/** A line drawn along an edge: its ends are fractions of the photo as the camera oriented it, after the lens corrections. */
+export interface PerspectiveLine {
+  kind: PerspectiveLineKind;
+  from: [x: number, y: number];
+  to: [x: number, y: number];
+}
+
+/** The perspective correction: the four sliders and the lines that set them (`docs/40` §4). Rendering reads the numbers, never the lines. */
+export interface Perspective {
+  /** −30…30. */
+  vertical_deg: number;
+  /** −30…30. */
+  horizontal_deg: number;
+  /** Percent, 0…120, 100 at rest. */
+  amount: number;
+  /** −50…50. */
+  aspect: number;
+  /** At most four, at most two of a kind, oldest first. */
+  lines: PerspectiveLine[];
+}
+
+/** `solve_perspective` (`docs/40` §4.1): what the lines set the sliders to, or why they cannot be used. */
+export type PerspectiveSolve =
+  | { kind: "solved"; vertical_deg: number; horizontal_deg: number; straighten_deg: number; limited: boolean }
+  | { kind: "crossing" }
+  | { kind: "too_short" };
 
 /** Auto crop's straightener: within 0.2° of level, levelled by `angle_deg`, or no answer (`docs/20-auto-crop.md` §3). */
 export type StraightenKind = "level" | "rotate" | "unsure";

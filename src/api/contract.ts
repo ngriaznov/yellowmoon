@@ -14,7 +14,8 @@
  * plain number for an Auto-or-value field, so the narrower one is what the screens send), `UpdateState` (the shell never sends it; the updater runs in the webview), the unit
  * commands (`null` on the wire, `void` in `Api`), `looksImport` (an optional `input`), `viewportInfo` (the mock has no viewport) and
  * `copySettings`, `pasteSettings`, `useGradeRound` and the `grade_round` and `grade_ended` events (they answer patches, which the generated type allows `null` in every field of; `tauriApi` narrows
- * them, see `narrowed` in `api.ts`).
+ * them, see `narrowed` in `api.ts`) and `suggestCrop` (its angle and perspective are left out of the call without a correction; `tauriApi`
+ * sends 0 and `null` for them, and `api.test.ts` checks that).
  */
 import type { Api } from "../api";
 import type { commands, events } from "./bindings";
@@ -112,6 +113,8 @@ export type Both = AllTrue<{
   preferences: Same<T.Preferences, B.Preferences>;
   lastUsedFolders: Same<T.LastUsedFolders, B.LastUsedFolders>;
   crop: Same<T.Crop, B.Crop>;
+  // By the crop's own field, whatever the core calls the types (`docs/40` section 4).
+  perspective: Same<NonNullable<T.Crop["perspective"]>, NonNullable<B.Crop["perspective"]>>;
   curves: Same<T.Curves, B.Curves>;
   colorBalance: Same<T.ColorBalance, B.ColorBalance>;
   colorBalancePoints: Same<T.ColorBalancePoints, B.ColorBalancePoints>;
@@ -237,7 +240,7 @@ type Answer<Fn> = Fn extends (...args: never[]) => Promise<infer Result> ? Resul
 type Args<Fn> = Fn extends (...args: infer Parameters) => unknown ? Parameters : never;
 
 /** Commands whose `Api` method differs from the generated one on purpose. */
-type Adapted = "looksImport" | "viewportInfo" | "copySettings" | "pasteSettings" | "presetApply";
+type Adapted = "looksImport" | "viewportInfo" | "copySettings" | "pasteSettings" | "presetApply" | "suggestCrop";
 
 /**
  * Every generated command has an `Api` method of the same name that passes its arguments on (the method's arguments fit the

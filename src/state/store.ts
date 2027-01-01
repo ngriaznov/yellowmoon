@@ -45,6 +45,9 @@ import type {
   CropAspect,
   DepthFar,
   CropSuggestion,
+  Perspective,
+  PerspectiveLine,
+  PerspectiveSolve,
   Curves,
   DevelopSettings,
   ExportJob,
@@ -4070,9 +4073,28 @@ export class AppStore {
     photoId: PhotoId,
     aspect: CropAspect,
     orientation: Orientation,
+    ...under: [] | [angleDeg: number, perspective: Perspective]
   ): Promise<CropSuggestion | null> {
     try {
-      return await this.api.suggestCrop(photoId, aspect, orientation);
+      return await (under.length ? this.api.suggestCrop(photoId, aspect, orientation, under[0], under[1]) : this.api.suggestCrop(photoId, aspect, orientation));
+    } catch {
+      return null;
+    }
+  }
+
+  /** The lines of the Crop panel to angles (`docs/40` §4.1), or null when the core could not answer. The panel says nothing of that: the line goes. */
+  async solvePerspective(photoId: PhotoId, lines: PerspectiveLine[], orientation: Orientation, aspect: number): Promise<PerspectiveSolve | null> {
+    try {
+      return await this.api.solvePerspective(photoId, lines, orientation, aspect);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The magnifier's picture (`docs/40` §4.1), or null: the magnifier is then not shown. */
+  async perspectivePatch(photoId: PhotoId, at: [number, number], sidePx: number): Promise<string | null> {
+    try {
+      return await this.api.perspectivePatch(photoId, at, sidePx);
     } catch {
       return null;
     }

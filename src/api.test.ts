@@ -79,7 +79,20 @@ const calls: Row[] = [
   // `inner` (AG-05b, `docs/35` §3.3) names a node inside the Reference Grade `at`; it goes last in every command that has it.
   ["histogram (inside a Reference Grade)", () => tauriApi.histogram(3, 2, 4), "histogram", { photoId: 3, at: 2, inner: 4 }],
   ["chromaScatter (inside a Reference Grade)", () => tauriApi.chromaScatter(3, 2, 4), "chroma_scatter", { photoId: 3, at: 2, inner: 4 }],
-  ["suggestCrop", () => tauriApi.suggestCrop(3, "square", 90), "suggest_crop", { photoId: 3, aspect: "square", orientation: 90 }],
+  ["suggestCrop", () => tauriApi.suggestCrop(3, "square", 90), "suggest_crop", { photoId: 3, aspect: "square", orientation: 90, angleDeg: 0, perspective: null }],
+  [
+    "suggestCrop (under a correction)",
+    () => tauriApi.suggestCrop(3, "square", 90, 1.5, { vertical_deg: 10, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] }),
+    "suggest_crop",
+    { photoId: 3, aspect: "square", orientation: 90, angleDeg: 1.5, perspective: { vertical_deg: 10, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] } },
+  ],
+  [
+    "solvePerspective",
+    () => tauriApi.solvePerspective(3, [{ kind: "vertical", from: [0.2, 0.1], to: [0.25, 0.9] }], 90, 5),
+    "solve_perspective",
+    { photoId: 3, lines: [{ kind: "vertical", from: [0.2, 0.1], to: [0.25, 0.9] }], orientation: 90, aspect: 5 },
+  ],
+  ["perspectivePatch", () => tauriApi.perspectivePatch(3, [0.4, 0.5], 336), "perspective_patch", { photoId: 3, at: [0.4, 0.5], sidePx: 336 }],
   ["viewportInfo", () => tauriApi.viewportInfo(), "viewport_info", undefined],
   ["viewportSetRect", () => tauriApi.viewportSetRect(rect), "viewport_set_rect", { rect }, true],
   ["viewportInput", () => tauriApi.viewportInput({ kind: "pan", dx: 1, dy: 2 }), "viewport_input", { event: { kind: "pan", dx: 1, dy: 2 } }, true],

@@ -25,6 +25,7 @@ import {
 import { isCardItem, nodeOf } from "../state/settingsGraph";
 import { SCENES, SVG_HEIGHT, SVG_WIDTH } from "../fixtures/scenes";
 import { photoName } from "../state/photo";
+import { previewWarp } from "../api/perspectiveMock";
 
 /** The last part of a look id: "arri:3000:film-warm" gives "film-warm". */
 export const lookSlugOf = (id: string): string =>
@@ -109,8 +110,10 @@ export function previewUrl(
                   : undefined,
               )
       : undefined;
+  const perspective = rs?.values.input.crop?.perspective;
   const geometry: PreviewOptions = rs
     ? {
+        warp: perspective ? previewWarp(turn, perspective, rs.values.input.crop?.angle_deg ?? 0) : undefined,
         orientation: rs.values.input.orientation,
         angle_deg: rs.values.input.crop?.angle_deg ?? 0,
         crop: rs.values.input.crop?.rect ?? null,

@@ -44,6 +44,9 @@ import type {
   CliLinkStatus,
   CropAspect,
   CropSuggestion,
+  Perspective,
+  PerspectiveLine,
+  PerspectiveSolve,
   DepthFar,
   ExportEstimate,
   ExportJob,
@@ -184,7 +187,17 @@ export interface Api {
    * `suggest_crop` (Auto crop, 2026-10-22): the straighten angle and up to three frames for the photo at an aspect and orientation,
    * best first (`docs/20-auto-crop.md` §3). The first call for a photo renders and analyses its picture; later ones are quick.
    */
-  suggestCrop(photoId: PhotoId, aspect: CropAspect, orientation: Orientation): Promise<CropSuggestion>;
+  suggestCrop(photoId: PhotoId, aspect: CropAspect, orientation: Orientation, angleDeg?: number, perspective?: Perspective | null): Promise<CropSuggestion>;
+  /**
+   * `solve_perspective` (`docs/40` §4.1): the angles that make the lines upright and level. Reads the photo's lens settings for the bend,
+   * never its crop; `aspect` is the Aspect slider, which counts for the limits only.
+   */
+  solvePerspective(photoId: PhotoId, lines: PerspectiveLine[], orientation: Orientation, aspect: number): Promise<PerspectiveSolve>;
+  /**
+   * `perspective_patch` (`docs/40` §4.1): the magnifier's picture, `sidePx × sidePx` pixels at 100 % around the photo point `at`, as the
+   * open panel shows the photo; an address on the `ym-frame` scheme.
+   */
+  perspectivePatch(photoId: PhotoId, at: [number, number], sidePx: number): Promise<string>;
 
   // --- Native viewport -----------------------------------------------------
 
@@ -560,7 +573,10 @@ export const tauriApi: Api = {
   perfReport: (report) => unit(commands.perfReport(report)),
   histogram: (photoId, at, inner) => commands.histogram(photoId, at ?? null, inner ?? null),
   chromaScatter: (photoId, at, inner) => commands.chromaScatter(photoId, at ?? null, inner ?? null),
-  suggestCrop: (photoId, aspect, orientation) => commands.suggestCrop(photoId, aspect, orientation),
+  // With a correction the answer keeps it and the angle; without one the core reads neither.
+  suggestCrop: (photoId, aspect, orientation, angleDeg = 0, perspective = null) => commands.suggestCrop(photoId, aspect, orientation, angleDeg, perspective),
+  solvePerspective: (photoId, lines, orientation, aspect) => commands.solvePerspective(photoId, lines, orientation, aspect),
+  perspectivePatch: (photoId, at, sidePx) => commands.perspectivePatch(photoId, at, sidePx),
 
   viewportInfo: () => commands.viewportInfo(),
   viewportSetRect: (rect) => unit(commands.viewportSetRect(rect)),
