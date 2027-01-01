@@ -118,7 +118,7 @@ pub fn focal_in_diagonals(
 /// `PhotoSummary.focal_diagonals` tells the page (`docs/40` section 2.2).
 ///
 /// The picture whose 35 mm equivalent the file states is the camera's whole image area (its active
-/// area); the canvas is the camera's image ([`meta_image_size`](crate::auto::meta_image_size)), which is
+/// area); the canvas is the camera's image ([`meta_image_size`]), which is
 /// smaller by an in-camera aspect crop. The number depends on the file alone, not on the lens switches:
 /// the few percent of the lens's auto crop are not counted, so that the page knows it before anything is
 /// rendered.

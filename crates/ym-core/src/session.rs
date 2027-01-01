@@ -433,7 +433,7 @@ pub struct PhotoSummary {
     /// Capture time as local ISO 8601 without a zone (`2026-10-04T17:42:10`); empty when unknown.
     pub captured_at: String,
     /// The focal length in diagonals of the canvas that a perspective correction of this photo uses
-    /// ([`focal_diagonals`](crate::pipeline::perspective::focal_diagonals), `docs/40` section 2.2), 0 when
+    /// ([`focal_diagonals`], `docs/40` section 2.2), 0 when
     /// the photo could not be read.
     #[serde(default)]
     pub focal_diagonals: f64,
