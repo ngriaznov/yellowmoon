@@ -1583,10 +1583,7 @@ fn the_fallback_viewport_sends_frames_for_the_cell_and_follows_the_input() {
 
 #[test]
 fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
-    use crate::wire::{
-        MaskStyle, MaskView, Num, Perspective, PerspectiveLine, PerspectiveLineKind,
-        PerspectiveSolve,
-    };
+    use crate::wire::{MaskStyle, MaskView, Num};
     use ym_core::pipeline::{MaskStyle as CoreStyle, MaskView as CoreView};
     let h = Harness::new();
     h.open(1);

@@ -1368,7 +1368,7 @@ impl AppApi {
             Err(LineError::Crossing) => PerspectiveSolve::Crossing,
             Err(LineError::TooShort) => PerspectiveSolve::TooShort,
             Err(e @ LineError::Count) => {
-                return Err(AppError::new(ErrorScope::Render, &e.to_string()));
+                return Err(AppError::new(ErrorScope::Render, e.to_string()));
             }
         })
     }
