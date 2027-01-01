@@ -109,6 +109,31 @@ pub fn oriented_to_sensor(exif_orientation: u16, [u, v]: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// Side, in output pixels, of the blocks a corrected grid's map is given to the device in
+/// ([`SamplerGrid::perspective_block`]). Blocks are counted in absolute output coordinates.
+pub const PERSPECTIVE_BLOCK_PX: usize = 32;
+
+/// The map from output positions to buffer positions of a corrected grid (without the lens's bend), written
+/// about one point `u0` of a block of output pixels. A projective map about any of its points is again one:
+///
+/// ```text
+/// p(u0 + d) = p0 + J d / (1 + g . d)
+/// ```
+///
+/// exactly, so a kernel that has `p0` split into an integer and a fraction adds a displacement of a few tens of
+/// pixels in `f32` and no number of order 1e4 ever rounds (D4 of `docs/17-gpu.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerspectiveBlock {
+    /// `u0` less the block's first output position, a multiple of 1/8 (exact in an `f32`).
+    pub centre: [f64; 2],
+    /// `p0`, the buffer position of `u0`.
+    pub at: [f64; 2],
+    /// `J`, the map's derivative at `u0`, row-major.
+    pub jacobian: [[f64; 2]; 2],
+    /// `g`: the third coordinate at `u0 + d` over that at `u0` is `1 + g . d`.
+    pub gradient: [f64; 2],
+}
+
 /// Rounds a coordinate that is within 1e-9 of an integer or half integer, so exact grids stay exact
 /// through the floating point maps.
 #[inline]
@@ -667,6 +692,91 @@ impl SamplerGrid {
     pub fn projective_to_canvas(&self) -> Projective {
         let a = Projective::from(self.to_canvas);
         self.perspective.map_or(a, |h| a.then(&h))
+    }
+
+    /// The whole map, without the lens's bend, the clamp or the snap, from an output position to the buffer:
+    /// [`SamplerGrid::projective_to_canvas`] and then the dihedral part of the chain.
+    #[must_use]
+    pub fn projective_to_buffer(&self) -> Projective {
+        let c = self.canvas_to_buffer(0.0, 0.0);
+        let ex = self.canvas_to_buffer(1.0, 0.0);
+        let ey = self.canvas_to_buffer(0.0, 1.0);
+        let near_int = |v: f64| {
+            let r = v.round();
+            if (v - r).abs() < 1e-9 { r } else { v }
+        };
+        let turn = Projective::from([
+            [near_int(ex.0 - c.0), near_int(ey.0 - c.0), c.0],
+            [near_int(ex.1 - c.1), near_int(ey.1 - c.1), c.1],
+        ]);
+        self.projective_to_canvas().then(&turn)
+    }
+
+    /// The map of a corrected grid about one point of block `(bx, by)`: the output positions
+    /// `[bx, bx + 1) x [by, by + 1)` times [`PERSPECTIVE_BLOCK_PX`]. The point is the block's centre where that
+    /// is on the photo, else a point of the block that is, so that the third coordinate there is that of the
+    /// photo and never near 0. `None` without a correction and for a block with no position on the photo.
+    ///
+    /// A function of the grid and the block alone, never of a window: a tile and the whole frame get the same
+    /// numbers (D5).
+    #[must_use]
+    pub fn perspective_block(&self, bx: usize, by: usize) -> Option<PerspectiveBlock> {
+        let h = self.perspective.as_ref()?;
+        let side = PERSPECTIVE_BLOCK_PX as f64;
+        let origin = (bx as f64 * side, by as f64 * side);
+        let mid = (origin.0 + 0.5 * side, origin.1 + 0.5 * side);
+        let (cw, ch) = self.canvas;
+        let on_canvas = |(x, y): (f64, f64)| (0.0..=cw).contains(&x) && (0.0..=ch).contains(&y);
+        let at = if self.canvas_of(mid.0, mid.1).is_some_and(on_canvas) {
+            mid
+        } else {
+            // The part of the block inside the corrected photo's outline, both convex in the corrected
+            // plane; the mean of its corners lies in it.
+            let forward = h.inverse()?;
+            let t = INSIDE_TOL;
+            let outline: Vec<(f64, f64)> = [(-t, -t), (cw + t, -t), (cw + t, ch + t), (-t, ch + t)]
+                .into_iter()
+                .filter_map(|(x, y)| forward.apply(x, y))
+                .collect();
+            if outline.len() < 4 {
+                return None;
+            }
+            let (x1, y1) = (origin.0 + side, origin.1 + side);
+            let block = [
+                (origin.0, origin.1),
+                (x1, origin.1),
+                (x1, y1),
+                (origin.0, y1),
+            ]
+            .map(|(x, y)| apply(&self.to_canvas, x, y));
+            let part = clip_polygon(block.to_vec(), &outline);
+            if part.is_empty() {
+                return None;
+            }
+            let n = part.len() as f64;
+            let (px, py) = part
+                .iter()
+                .fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
+            apply(&invert(&self.to_canvas)?, px, py)
+        };
+        let eighth = |v: f64| (v * 8.0).round() / 8.0;
+        let centre = [eighth(at.0 - origin.0), eighth(at.1 - origin.1)];
+        let m = self.projective_to_buffer().m;
+        let [x, y, w] = self
+            .projective_to_buffer()
+            .homogeneous(origin.0 + centre[0], origin.1 + centre[1]);
+        if w.is_nan() || w <= 0.0 {
+            return None;
+        }
+        let p = [x / w, y / w];
+        Some(PerspectiveBlock {
+            centre,
+            at: p,
+            jacobian: std::array::from_fn(|r| {
+                std::array::from_fn(|c| (m[r][c] - p[r] * m[2][c]) / w)
+            }),
+            gradient: [m[2][0] / w, m[2][1] / w],
+        })
     }
 
     /// The canvas position of an output position, on or off the canvas; `None` behind the camera.
@@ -2125,4 +2235,186 @@ mod tests {
             "the bounds are loose by {worst_slack} px"
         );
     }
+
+    /// A camera turned by `v`, `h` (degrees) seen through a focal length of `f` canvas diagonals: the map
+    /// from the corrected plane to the canvas, `W` = 1 at the centre. `None` when a corner's third coordinate is
+    /// outside what `docs/40` section 2.5 allows.
+    fn turned_camera(canvas: (f64, f64), f: f64, v: f64, h: f64) -> Option<Projective> {
+        let f = f * canvas.0.hypot(canvas.1);
+        let (sv, cv) = v.to_radians().sin_cos();
+        let (sh, ch) = h.to_radians().sin_cos();
+        let r = Projective {
+            m: [
+                [ch, sv * sh, cv * sh],
+                [0.0, cv, -sv],
+                [-sh, sv * ch, cv * ch],
+            ],
+        };
+        let k = |sx: f64, x: f64, y: f64| Projective {
+            m: [[sx, 0.0, x], [0.0, sx, y], [0.0, 0.0, 1.0]],
+        };
+        let (cx, cy) = (0.5 * canvas.0, 0.5 * canvas.1);
+        let out = k(1.0 / f, -cx / f, -cy / f).then(&r).then(&k(f, cx, cy));
+        let w = out.homogeneous(cx, cy)[2];
+        let out = Projective {
+            m: out.m.map(|row| row.map(|x| x / w)),
+        };
+        let forward = out.inverse()?;
+        [
+            (0.0, 0.0),
+            (canvas.0, 0.0),
+            (0.0, canvas.1),
+            (canvas.0, canvas.1),
+        ]
+        .into_iter()
+        .all(|(x, y)| {
+            let w = forward.homogeneous(x, y)[2];
+            (0.5..=2.0).contains(&w)
+        })
+        .then_some(out)
+    }
+
+    /// What `shaders/sampler_blocks.wgsl` computes, operation by operation in `f32`: the position of the
+    /// sub-sample `(i, j)` of `taps` of output pixel `(x, y)`.
+    fn block_position(
+        b: &PerspectiveBlock,
+        x: usize,
+        y: usize,
+        i: usize,
+        j: usize,
+        taps: usize,
+    ) -> (f64, f64) {
+        let local = [
+            (x % PERSPECTIVE_BLOCK_PX) as f32,
+            (y % PERSPECTIVE_BLOCK_PX) as f32,
+        ];
+        let sub = [
+            (i as f32 + 0.5) / taps as f32,
+            (j as f32 + 0.5) / taps as f32,
+        ];
+        let d = [
+            (local[0] - b.centre[0] as f32) + sub[0],
+            (local[1] - b.centre[1] as f32) + sub[1],
+        ];
+        let g = b.gradient.map(|v| v as f32);
+        let m = b.jacobian.map(|r| r.map(|v| v as f32));
+        let w = 1.0 + (g[0] * d[0] + g[1] * d[1]);
+        let mut out = [0.0f64; 2];
+        for a in 0..2 {
+            let q = (m[a][0] * d[0] + m[a][1] * d[1]) / w;
+            let int = b.at[a].floor();
+            let moved = (b.at[a] - int) as f32 + q;
+            let fl = moved.floor();
+            out[a] = int + f64::from(fl) + f64::from(moved - fl);
+        }
+        (out[0], out[1])
+    }
+
+    /// The position a corrected grid's block form gives, in `f32` as the kernel adds it, against the `f64` chain:
+    /// random corrections to 30 degrees both ways, focal lengths of 14 to 200 mm, Straighten to 45, all
+    /// orientations and turns, buffers to 200 MP and zooms from 0.02 to 4.
+    #[test]
+    fn the_blocks_give_the_position_the_chain_gives() {
+        let mut state = 0x5eed_u64;
+        let mut unit = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut between = move |lo: f64, hi: f64| lo + (hi - lo) * unit();
+        // The worst error in buffer pixels for a shrink up to 4 (the box's most sub-samples), and the
+        // worst of the error over the shrink for the rest.
+        let (mut worst_px, mut worst_rel) = (0.0f64, 0.0f64);
+        let mut checked = 0u64;
+        let mut cases = 0;
+        while cases < 600 {
+            let (bw, bh) = [(6000, 4000), (9504, 6336), (17_000, 11_800), (600, 400)][cases % 4];
+            let (exif, turns) = (1 + (cases % 8) as u16, (cases / 8 % 4) as u8);
+            let swaps = ((5..=8).contains(&exif)) != (turns % 2 == 1);
+            let canvas = if swaps {
+                (bh as f64, bw as f64)
+            } else {
+                (bw as f64, bh as f64)
+            };
+            let Some(h) = turned_camera(
+                canvas,
+                between(0.33, 4.6),
+                between(-30.0, 30.0),
+                between(-30.0, 30.0),
+            ) else {
+                continue;
+            };
+            cases += 1;
+            let zoom = 0.02 * 200.0f64.powf(between(0.0, 1.0));
+            let s = 1.0 / zoom;
+            let (sin, cos) = between(-45.0, 45.0).to_radians().sin_cos();
+            // The window of a view: somewhere over the canvas, or past its edge.
+            let (w, hh) = (97usize, 65usize);
+            let centre = (between(-0.1, 1.1) * canvas.0, between(-0.1, 1.1) * canvas.1);
+            let off = (
+                (between(0.0, 1.0) * canvas.0 * zoom) as usize,
+                (between(0.0, 1.0) * canvas.1 * zoom) as usize,
+            );
+            let mid = ((off.0 + w / 2) as f64, (off.1 + hh / 2) as f64);
+            let to_canvas = [
+                [
+                    cos * s,
+                    -sin * s,
+                    centre.0 - (cos * mid.0 - sin * mid.1) * s,
+                ],
+                [sin * s, cos * s, centre.1 - (sin * mid.0 + cos * mid.1) * s],
+            ];
+            let grid = SamplerGrid::new(
+                to_canvas,
+                canvas,
+                (bw as f64, bh as f64),
+                exif,
+                turns,
+                false,
+            )
+            .with_perspective(Some(h));
+            let exact = grid.projective_to_buffer();
+            let taps = grid.kernel().taps();
+            for y in off.1..off.1 + hh {
+                for x in off.0..off.0 + w {
+                    for j in 0..taps {
+                        for i in 0..taps {
+                            let ox = x as f64 + (i as f64 + 0.5) / taps as f64;
+                            let oy = y as f64 + (j as f64 + 0.5) / taps as f64;
+                            if grid.canvas_position(ox, oy).is_none() {
+                                continue;
+                            }
+                            let block = grid
+                                .perspective_block(
+                                    x / PERSPECTIVE_BLOCK_PX,
+                                    y / PERSPECTIVE_BLOCK_PX,
+                                )
+                                .expect("a block with a position on the photo");
+                            let got = block_position(&block, x, y, i, j, taps);
+                            let want = exact.apply(ox, oy).expect("on the photo");
+                            let e = (got.0 - want.0).abs().max((got.1 - want.1).abs());
+                            if s <= 4.0 {
+                                worst_px = worst_px.max(e);
+                            }
+                            worst_rel = worst_rel.max(e / s.max(1.0));
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "block positions against f64: {checked} positions, worst {worst_px:.3e} px up to a shrink of 4, \
+             {worst_rel:.3e} of an output pixel at any zoom"
+        );
+        assert!(checked > 1_000_000, "{checked}");
+        assert!(worst_px < POSITION_BOUND_PX, "{worst_px:e}");
+        assert!(worst_rel < POSITION_BOUND_PX, "{worst_rel:e}");
+    }
+
+    /// The first measured maximum was 1.586e-5 px (5.1e-6 of an output pixel beyond a shrink of 4): the
+    /// rounding of `J` and `g` to `f32` and of a displacement of up to about 100 px. The bound is twice it and
+    /// is never loosened.
+    const POSITION_BOUND_PX: f64 = 3.2e-5;
 }
