@@ -40,12 +40,16 @@ An end can be dragged, or moved with the arrow keys (Shift: ten times as far). D
 
 The correction is the photo a camera with the same lens would have taken, turned to point straight. That is a rotation, so it has three numbers (tilt, turn, roll) and keeps the proportions of a flat wall right. Roll is today's Straighten, which stays as it is.
 
-With `c` the centre of the canvas (the photo after the camera's orientation and the person's quarter turns, `W × H` pixels), `f` the focal length in pixels, `K = diag(f, f, 1)` about `c`, `v` and `h` the Vertical and Horizontal angles, `a` the Amount and `A` the Aspect stretch:
+With `c` the centre of the canvas (the photo after the camera's orientation and the person's quarter turns, `W × H` pixels), `f` the focal length in pixels, `K = diag(f, f, 1)` about `c`, `v` and `h` the Vertical and Horizontal angles, `a` the Amount and `s` the Aspect:
 
 ```
-H = A · K · Rx(a v) · Ry(a h) · K⁻¹        photo → corrected photo
-A = diag(2^(−s/100), 2^(s/100))            s = Aspect; the area stays the same
+H = K · Rx(a v) · Ry(a h) · K⁻¹                photo → corrected plane
+corrected picture = A · Straighten · H         A = diag(2^(−s/100), 2^(s/100)); the area stays the same
 ```
+
+The Aspect is outermost, after Straighten: applied before it, it would shear the picture and tip lines that had just been made straight. Upright and level lines stay so at every Aspect and Straighten. An Aspect other than 0 with no angle is a correction too.
+
+Signs (`x` right, `y` down): a positive Vertical widens the top (it undoes tilting the camera up), a positive Horizontal widens the right side, a positive Aspect makes the photo narrower and taller.
 
 Amount scales the two angles. It never mixes matrices, and it never changes Straighten.
 
@@ -53,25 +57,47 @@ Amount scales the two angles. It never mixes matrices, and it never changes Stra
 
 `f = f35 · √(W² + H²) / 43.27`, with `f35` from `RawMetadata::focal_length_35mm`, else from `focal_length_mm` and the sensor's size or crop factor. With neither (manual lenses, some DNGs) `f35 = 35` mm. Two vertical lines still come out parallel with a wrong `f`; only the proportions are off. In the scratch check of 2027-01-01 (12° of tilt) the height of a square wall was off by at most 2.5 % for a true focal length of 24 to 85 mm read as 35 mm, and by 8 % for 16 mm. Aspect corrects that.
 
+The 35 mm value refers to the whole picture of the sensor, before the lens's auto crop and an in-camera aspect crop, so its diagonal is used where it is known: `f = f35 / 43.27 × diag(sensor picture)`, in pixels of the sampled picture. Where it is not known, the sampled picture's own diagonal stands in. The value comes from `FocalLengthIn35mmFilm`; else the focal length times the crop factor (from the width of a 3:2 sensor, or a given factor); else 35 mm. A value outside 4 to 4000 mm counts as not there.
+
 ### 2.3 From lines to angles
 
-A line through the photo points `p`, `q` has the plane normal `n = normalise((p/f, 1) × (q/f, 1))`. With `R = Rz · Rx · Ry`, a vertical line is upright when `(R n)_y = 0`, a level one is level when `(R n)_x = 0`. The three angles are the smallest ones that meet every line: Gauss–Newton on those residuals with a small pull towards zero (`1e-6`), a fixed number of steps, `f64`. One method serves every mix of lines. Checked on 200 random cameras per case (16 to 85 mm, up to 15° of tilt and turn): the worst line was off by less than 0.01°.
+A line through the photo points `p`, `q` has the plane normal `n = normalise((p/f, 1) × (q/f, 1))`. With `R = Rz · Rx · Ry`, a vertical line is upright when `(R n)_y = 0`, a level one is level when `(R n)_x = 0`.
 
-Lines are stored as fractions of the photo as the camera oriented it, after the lens corrections: the space of `white_pick` and the mask shapes. They stay on the same things when the photo is turned.
+An angle that the lines do not set stays at 0:
+
+| Lines | Solved | Held at 0 |
+|---|---|---|
+| one | Straighten | Vertical, Horizontal |
+| two vertical | Vertical, Straighten | Horizontal |
+| two level | Horizontal, Straighten | Vertical |
+| one of each | all three, the smallest angles | |
+| two and one, two and two | all three | |
+
+The answer is the smallest angles that meet the lines, or come nearest to meeting them: least squares on the residuals with a pull towards zero (`1e-6`), in `f64`. Lines that do not agree (a receding wall, a slip of the hand) leave a residual that no angle removes, so the solve is made safe for them:
+
+- damped Newton steps, at most 0.05 rad long; a step is taken only if the cost falls, so the answer is the best point seen, is never worse than all angles at 0, and is never NaN;
+- each angle stays inside its slider during the solve (±30°, Straighten ±45°); one that ends at its edge and would go further is held there while the others are solved;
+- nine descents, from no correction and from eight starts about it (Vertical and Horizontal at ±12°), 200 steps each at most; the lowest cost wins, a tie goes to the earlier start. One descent alone can stop at the end of a range beside a far better answer, because at long focal lengths Vertical and Horizontal act only together.
+
+Where Vertical or Horizontal meets the limits of 2.5, they are brought back along their own proportion and Straighten is solved again with them (they may stop short of the limit if the lines are better met there). The result says that a limit was reached. Four lines on a real photo are met to about 0.25° at worst, which is the lines' own disagreement.
+
+Lines that contradict each other can have two answers that are as good as each other (mirror images). The better one then changes sides as a line's end moves, and the picture jumps. A test with random lines of every mix watches for jumps; its seeds meet none.
+
+Lines are stored as fractions of the photo as the camera oriented it, after the lens corrections: the space of `white_pick` and the mask shapes. They stay on the same things when the photo is turned. Which of them is upright is said on the canvas, so a quarter turn made after the lines were drawn swaps the kinds and the sliders (PC-06, PC-07). A line shorter than 1 % of the canvas diagonal is refused.
 
 ### 2.4 Where it goes in the chain
 
 ```
-output → crop → straighten⁻¹ → H⁻¹ → [inside the photo?] → the lens's bend⁻¹ → quarter turns → EXIF → buffer
+output → crop → A⁻¹ → straighten⁻¹ → H⁻¹ → [inside the photo?] → the lens's bend⁻¹ → quarter turns → EXIF → buffer
 ```
 
-H sits next to straighten, outside the bend. So the inside test and everything after it work on the same canvas as today, and a bent anamorphic photo is corrected the way any finished picture would be. `to_canvas` becomes a 3 × 3 projective map. **Without a correction it is the affine map of today and every output byte stays the same.**
+H and A sit next to straighten, outside the bend. So the inside test and everything after it work on the same canvas as today, and a bent anamorphic photo is corrected the way any finished picture would be. `to_canvas` becomes a 3 × 3 projective map. **Without a correction it is the affine map of today and every output byte stays the same.**
 
-The corrected photo is larger than the canvas on one side and sits off centre. The **crop canvas** keeps the proportions `W : H`; it is centred on the bounding box of the corrected photo and is larger by `g`, the least factor that holds that box (`g ≥ 1`; 1.11 for 24 mm and 10°). Crop rects are fractions of it and the output is `crop × g W × g H` pixels. Without a correction `g = 1` and it is the canvas of today.
+The corrected photo is larger than the canvas on one side and sits off centre. Straighten turns about the centre of the bounding box of `H(photo)`. The **crop canvas** keeps the proportions `W : H`; that centre is its middle, and it is larger by `g`, the least factor that holds the box after A (`g ≥ 1`; 1.11 for 24 mm and 10°). Crop rects are fractions of it and the output is `crop × g W × g H` pixels. Without a correction `g = 1` and it is the canvas of today.
 
 ### 2.5 Limits
 
-With `w` the third coordinate of a corrected corner, every corner needs `w ≥ 0.5` of the centre's, and `g ≤ 2`. Beyond that the two angles are scaled back together to the largest that meets both. Two lines that cross inside the photo are refused: "These two lines cross. Draw them along edges that run the same way."
+With `w` the third coordinate of a corrected corner, every corner needs `w ≥ 0.5` of the centre's, and `g ≤ 2` (Aspect alone gives at most 1.41). Beyond that the two angles are scaled back together to the largest that meets both. Two lines of a kind whose extensions meet inside the photo are refused, not only those whose drawn parts cross: "These two lines cross. Draw them along edges that run the same way."
 
 ### 2.6 Sampling
 
@@ -134,6 +160,16 @@ The maths is the standard geometry of a turned camera, written here from first p
 **PC-01** this plan · **PC-H1** the owner's answers · **PC-02** mock-ups of the card, the lines, the magnifier and the stretched photo · **PC-H2** the owner's look at them · **PC-03** the geometry on the CPU: the projective map, the crop canvas, limits, lines to angles, both frame functions (G1, G2, G5) · **PC-04** the device kernel (G4) · **PC-05** the places that use one scale: masks, Object Removal, tiles, faces, DNG (G3, G6, G7) · **PC-06** settings, wire types, schema, CLI, mock · **PC-07** the card and the sliders, the frame that follows · **PC-08** the lines on the photo, keys and accessibility · **PC-09** the magnifier · **PC-10** end-to-end tests, guide pages, speed (G8) · **PC-H3** the owner's check on a Mac · **PC-11** Auto, after the first version.
 
 PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04, PC-06 and the panel part of PC-07 can then run side by side.
+
+### As built (PC-03)
+
+- `pipeline::perspective`: `Correction` (the four sliders and the focal length in canvas diagonals) and `CorrectionPlan`; `focal_length_35mm`, `focal_in_diagonals`; `GuideLine`, `SolvedAngles`, `LineError`; `Outline`, `fit_in_outline`, `largest_in_outline`.
+- `pipeline::geometry::Geometry`: `correction`, `with_correction`, `correction_plan`, `crop_canvas_size`, `outline`, `solve_lines`. `canvas_size` stays the photo's canvas.
+- `ym_gpu::cpu::sampler`: `Projective`; `SamplerGrid::with_perspective`. The kernel does not make a correction yet: it refuses such a grid, the view samples it on the host and the export's tail on the card hands over to the CPU.
+- A position whose third coordinate is not positive is outside. A corrected grid is never a pixel copy.
+- The fixture `crates/ym-core/tests/fixtures/perspective_frames.json` holds the frame functions' answers for the TypeScript port; `YM_WRITE_FIXTURES=1 cargo test -p ym-core --test perspective fixture` writes it again.
+- Measured: PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
+- Left for later: the scale that changes over the picture (PC-05), Auto crop under a correction (PC-07).
 
 ## 10. Questions for the owner
 
