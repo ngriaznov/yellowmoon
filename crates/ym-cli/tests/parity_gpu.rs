@@ -22,6 +22,7 @@ use ym_core::export_queue::ExportJob;
 use ym_core::scheduler::MemoryBudget;
 use ym_core::session::{ApplyScope, OpenOptions};
 use ym_core::settings::DevelopSettings;
+use ym_core::settings::{Crop, CropAspect, NormRect, Perspective};
 use ym_core::settings::{LensKind, LensPatch, SettingsPatch};
 use ym_core::settings::{NodeId, NodePatch};
 use ym_export::{BitDepth, ExportOptions, FormatKind};
@@ -206,6 +207,78 @@ fn a_jpeg_of_several_tiles_is_byte_identical_through_the_app_path_and_the_binary
     assert_same_files(&from_app, &from_cli, "jpeg on the device");
     assert_eq!(names_in(&sb.root().join("app")).len(), 1);
     assert_eq!(names_in(&sb.root().join("cli")).len(), 1);
+}
+
+/// A photo under a perspective correction (`docs/40`, PC-G7) on the device: six export tiles through the export
+/// tail, the device's sampler making the correction, as a JPEG, a 16-bit TIFF and a linear DNG. The app and the
+/// binary write the same bytes, and the picture is not the one without the correction.
+#[test]
+fn a_corrected_photo_is_byte_identical_through_the_app_path_and_the_binary_on_the_device() {
+    let _serial = serial();
+    let sb = Sandbox::new();
+    let arw = sb.arw_sized("tilted.ARW", 2100, 1100, 9);
+    let Some(app) = App::open(&[&arw]) else {
+        return;
+    };
+    let mut corrected = DevelopSettings::default();
+    corrected.input_mut().crop = Some(Crop {
+        rect: NormRect {
+            x: 0.1,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+        },
+        angle_deg: -2.5,
+        aspect: CropAspect::Free,
+        auto: false,
+        perspective: Some(Perspective {
+            vertical_deg: 14.5,
+            horizontal_deg: -6.0,
+            amount: 90.0,
+            aspect: 7.0,
+            lines: Vec::new().into(),
+        }),
+    });
+    let document = serde_json::to_string(&corrected).expect("settings as JSON");
+    let file = sb.root().join("settings.json");
+    std::fs::write(&file, document).expect("write the settings");
+    let file = file.to_str().expect("a UTF-8 path");
+    let tiff = ExportOptions {
+        format: FormatKind::Tiff,
+        bit_depth: BitDepth::Sixteen,
+        ..ExportOptions::default()
+    };
+    let dng = ExportOptions {
+        format: FormatKind::Dng,
+        ..ExportOptions::default()
+    };
+    let cases: [(&str, ExportOptions, &[&str]); 3] = [
+        ("jpeg", ExportOptions::default(), &["--format", "jpeg"]),
+        ("tiff", tiff, &["--format", "tiff", "--bits", "16"]),
+        ("dng", dng, &["--format", "dng"]),
+    ];
+    let uncorrected = app.export(ExportOptions::default(), &sb.root().join("plain"));
+    app.core
+        .session
+        .replace_settings(app.photo, corrected)
+        .expect("settings given");
+    let device = app.slot.gpu().expect("a device").clone();
+    for (name, options, flags) in cases {
+        let before = device.counters();
+        let from_app = app.export(options, &sb.root().join(format!("app-{name}")));
+        let used = device.counters().since(before);
+        assert!(
+            used.dispatches > 0,
+            "{name}: the export used the device: {used:?}"
+        );
+        let mut flags = flags.to_vec();
+        flags.extend(["--settings", file]);
+        let from_cli = cli_export(&sb, &[&arw], &flags, &sb.root().join(format!("cli-{name}")));
+        assert_same_files(&from_app, &from_cli, &format!("corrected {name}"));
+        if name == "jpeg" {
+            assert!(bytes(&from_app[0]) != bytes(&uncorrected[0]), "corrected");
+        }
+    }
 }
 
 /// A Brush row with Grow, Feather and Refine edges beside a Radial (N-13, `docs/10`), on a photo of six export tiles:

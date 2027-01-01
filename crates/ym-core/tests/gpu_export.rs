@@ -41,7 +41,7 @@ use ym_core::pipeline::{
     PhotoSource, RenderOptions, Renderer, ResolvedLook,
 };
 use ym_core::session::{OpenOptions, PhotoId, Session};
-use ym_core::settings::{Crop, CropAspect, NormRect, RolloffPatch, SettingsPatch};
+use ym_core::settings::{Crop, CropAspect, NormRect, Perspective, RolloffPatch, SettingsPatch};
 use ym_core::settings::{GradePatch, NodeId, NodePatch};
 use ym_export::{BitDepth, ExportOptions, FormatKind, IfExists, Size, TiffCompression};
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
@@ -290,29 +290,56 @@ fn pool_in_use(gpu: &Gpu) -> u64 {
 const RAW: GpuStages = GpuStages::RAW_CHAIN;
 const RAW_AND_TAIL: GpuStages = GpuStages::RAW_CHAIN.union(GpuStages::EXPORT_TAIL);
 
+/// The geometry of a variant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Geom {
+    Whole,
+    Straightened,
+    /// Straightened and under a perspective correction (`docs/40`).
+    Corrected,
+}
+
 /// (name, sharpening %, size, crop and straighten).
-fn variants() -> Vec<(&'static str, f64, Size, bool)> {
+fn variants() -> Vec<(&'static str, f64, Size, Geom)> {
     vec![
-        ("full size", 100.0, Size::Full, false),
-        ("full size, not sharpened", 0.0, Size::Full, false),
-        ("long edge 500", 100.0, Size::LongEdge { px: 500 }, false),
+        ("full size", 100.0, Size::Full, Geom::Whole),
+        ("full size, not sharpened", 0.0, Size::Full, Geom::Whole),
+        (
+            "long edge 500",
+            100.0,
+            Size::LongEdge { px: 500 },
+            Geom::Whole,
+        ),
         (
             "long edge 331, not sharpened",
             0.0,
             Size::LongEdge { px: 331 },
-            false,
+            Geom::Whole,
         ),
         (
             "straightened crop, long edge 600",
             100.0,
             Size::LongEdge { px: 600 },
-            true,
+            Geom::Straightened,
+        ),
+        (
+            "corrected crop, long edge 600",
+            100.0,
+            Size::LongEdge { px: 600 },
+            Geom::Corrected,
         ),
     ]
 }
 
-fn apply_variant(shot: &Shot, pct: f64, straighten: bool) {
-    let crop = straighten.then_some(Crop {
+fn apply_variant(shot: &Shot, pct: f64, geom: Geom) {
+    let perspective = (geom == Geom::Corrected).then(|| Perspective {
+        vertical_deg: 14.0,
+        horizontal_deg: -8.0,
+        amount: 100.0,
+        aspect: 6.0,
+        lines: Vec::new().into(),
+    });
+    let crop = (geom != Geom::Whole).then_some(Crop {
         rect: NormRect {
             x: 0.04,
             y: 0.06,
@@ -322,7 +349,7 @@ fn apply_variant(shot: &Shot, pct: f64, straighten: bool) {
         angle_deg: 5.0,
         aspect: CropAspect::Free,
         auto: false,
-        perspective: None,
+        perspective,
     });
     shot.edit(
         SettingsPatch::default()
@@ -435,8 +462,8 @@ fn the_tail_writes_the_cpu_pixels_in_every_format() {
         }
     };
     let (mut worst8, mut min_exact8) = (0u32, 1.0f64);
-    for (name, pct, size, straighten) in variants() {
-        apply_variant(&shot, pct, straighten);
+    for (name, pct, size, geom) in variants() {
+        apply_variant(&shot, pct, geom);
         let photo = shot.photo();
         for (label, mk) in [
             (
@@ -560,7 +587,7 @@ fn the_tail_writes_the_cpu_pixels_in_every_format() {
 fn a_tiff_through_the_tail_is_the_png_of_the_same_codes() {
     let Some(gpu) = gpu() else { return };
     let shot = Shot::new();
-    apply_variant(&shot, 100.0, false);
+    apply_variant(&shot, 100.0, Geom::Whole);
     let photo = shot.photo();
     let home = tempfile::tempdir().expect("home");
     let ctx = context(
@@ -659,13 +686,13 @@ fn device_and_cpu_exports_agree_within_the_golden_metric() {
             },
         ),
     ];
-    for (i, (name, pct, size, straighten)) in variants().into_iter().enumerate() {
-        apply_variant(&shot, pct, straighten);
+    for (i, (name, pct, size, geom)) in variants().into_iter().enumerate() {
+        apply_variant(&shot, pct, geom);
         let photo = shot.photo();
         for (label, make, decode) in formats {
             // Every variant in 8-bit PNG; the other formats on three of them (full size, a long
             // edge, the straightened crop), to keep the run short.
-            if label != "PNG 8" && ![0, 2, 4].contains(&i) {
+            if label != "PNG 8" && ![0, 2, 4, 5].contains(&i) {
                 continue;
             }
             let (a, b) = (
@@ -712,7 +739,7 @@ fn device_and_cpu_exports_agree_within_the_golden_metric() {
 fn the_picture_is_never_a_host_frame() {
     let Some(gpu) = gpu() else { return };
     let shot = Shot::new();
-    apply_variant(&shot, 100.0, false);
+    apply_variant(&shot, 100.0, Geom::Whole);
     let photo = shot.photo();
     let home = tempfile::tempdir().expect("home");
     let out = tempfile::tempdir().expect("out");
@@ -746,7 +773,7 @@ fn the_same_bytes_every_time_and_through_the_queue() {
     use ym_core::session::ApplyScope;
     let Some(gpu) = gpu() else { return };
     let shot = Shot::new();
-    apply_variant(&shot, 100.0, false);
+    apply_variant(&shot, 100.0, Geom::Whole);
     let photo = shot.photo();
     let home = tempfile::tempdir().expect("home");
     let ctx = Arc::new(context(
@@ -816,7 +843,7 @@ fn progress_never_goes_back_and_a_cancel_between_bands_leaves_nothing() {
     // 320 x 3072: three bands of 1024 rows (the tail's band is about a megapixel), six chunks of
     // the writers, in twenty-four tiles.
     let shot = Shot::sized(320, 3072);
-    apply_variant(&shot, 100.0, false);
+    apply_variant(&shot, 100.0, Geom::Whole);
     let photo = shot.photo();
     let home = tempfile::tempdir().expect("home");
     let ctx = context(
@@ -1265,11 +1292,11 @@ fn the_jpeg_of_an_export_is_the_jpeg_of_its_8_bit_codes() {
     let home = tempfile::tempdir().expect("home");
     let cpu = context(home.path(), renderer(None, GpuStages::NONE, false));
     let dev = context(home.path(), renderer(Some(gpu), GpuStages::ALL, false));
-    for (i, (name, pct, size, straighten)) in variants().into_iter().enumerate() {
-        if ![0, 2, 4].contains(&i) {
+    for (i, (name, pct, size, geom)) in variants().into_iter().enumerate() {
+        if ![0, 2, 4, 5].contains(&i) {
             continue;
         }
-        apply_variant(&shot, pct, straighten);
+        apply_variant(&shot, pct, geom);
         let photo = shot.photo();
         let mut gaps = Vec::new();
         for (who, ctx) in [("CPU", &cpu), ("device", &dev)] {
@@ -1495,7 +1522,7 @@ mod faults {
     fn a_device_error_makes_the_whole_photo_again_on_the_cpu_bit_for_bit() {
         let Some(gpu) = gpu() else { return };
         let shot = Shot::new();
-        apply_variant(&shot, 100.0, false);
+        apply_variant(&shot, 100.0, Geom::Whole);
         let home = tempfile::tempdir().expect("home");
         let pairs = [
             (
@@ -1583,7 +1610,7 @@ mod faults {
         // takes the first third of the rows: the fault always finds a job to fail, after the
         // writer has taken rows and compressed them.
         let shot = Shot::sized(96, 8192);
-        apply_variant(&shot, 100.0, false);
+        apply_variant(&shot, 100.0, Geom::Whole);
         let home = tempfile::tempdir().expect("home");
         drop(gpu);
         let sixteen = |out: &Path, format: FormatKind| {
@@ -1760,7 +1787,7 @@ mod faults {
     fn a_shader_that_fails_in_the_tail_switches_the_tail_off_for_the_process() {
         let Some(_) = gpu() else { return };
         let shot = Shot::new();
-        apply_variant(&shot, 100.0, false);
+        apply_variant(&shot, 100.0, Geom::Whole);
         let home = tempfile::tempdir().expect("home");
         let own = fresh_device();
         let sixteen = |out: &Path| {
@@ -1977,7 +2004,7 @@ mod faults {
         let Some(gpu) = gpu() else { return };
         drop(gpu);
         let shot = Shot::sized(96, 8192);
-        apply_variant(&shot, 100.0, false);
+        apply_variant(&shot, 100.0, Geom::Whole);
         let src = shot.d.source();
         let home = tempfile::tempdir().expect("home");
         let sixteen = |out: &Path| {
