@@ -33,11 +33,18 @@
 .ym-menu { position: relative; display: inline-flex; }
 
 /* ---- Photos -------------------------------------------------------------------------------- */
+/* The filmstrip's row takes what the 3:2 photo leaves, between --filmstrip-min-h and --filmstrip-max-h; a window taller than that for
+   its width gives the rest to the photo's row. --photos-cell-h is the height of the 3:2 cell (199 px is the header and the shortest strip,
+   as in `.ym-photo-cell`'s width), written out so that the row does not depend on how an engine sizes a track from an aspect ratio. */
 .ym-screen[data-screen="photos"] {
+  --photos-cell-h: min(calc((100vw - var(--panel-w)) / 1.5), calc(max(100vh, var(--min-window-h)) - 199px));
   grid-template-columns: minmax(0, 1fr) var(--panel-w);
-  grid-template-rows: var(--header-h) auto minmax(var(--filmstrip-min-h), 1fr);
+  grid-template-rows: var(--header-h) minmax(var(--photos-cell-h), 1fr) minmax(var(--filmstrip-min-h), var(--filmstrip-max-h));
 }
 .ym-screen[data-screen="photos"] .ym-photo-cell { grid-column: 1; grid-row: 2; }
+/* The cell fills its row: 3:2 while the strip is below its maximum, taller after that (the photo letterboxes inside it). The node view
+   and full screen size their cell themselves. */
+.ym-screen[data-screen="photos"]:not([data-nodes]):not([data-fullscreen]) .ym-photo-cell { align-self: stretch; aspect-ratio: auto; }
 /* The native viewport draws the photo behind the webview (docs/01 §Native viewport): while the Photos screen shows it, nothing under the
    transparent cell may paint, from the root down. The window behind the page is paper (src-tauri/src/native.rs). index.html paints the
    root paper in an inline style, so that no page shows through before this sheet loads; only !important beats it. */

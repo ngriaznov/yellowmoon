@@ -91,12 +91,13 @@
   --panel-w: 400px;          /* right tool panel */
   --folder-cell-w: 300px;    /* header cell with the moon mark and folder name */
   --filmstrip-min-h: 124px;
+  --filmstrip-max-h: 172px; /* the strip's row stops here; a taller window gives the rest to the photo */
   --tab-h: 46px;
   --pad-panel: 24px;         /* panel inner padding */
   --gap-row: 10px;
   --min-window-w: 1180px;
   --min-window-h: 760px;
-  --photo-aspect: 3 / 2;     /* the photo cell is always exactly 3:2, edge to edge */
+  --photo-aspect: 3 / 2;     /* the photo cell is 3:2, edge to edge; on the Photos screen it grows taller once the strip is at its maximum */
 
   /* Controls */
   --row-h: 38px;             /* slider row */
