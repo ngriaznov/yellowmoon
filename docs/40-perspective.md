@@ -1,6 +1,6 @@
 # 40 · Perspective correction (milestone PC)
 
-**Status: plan, approved by the owner on 2027-01-01 with every recommendation of section 10. Mock-ups (PC-02) and the geometry (PC-03) come first; the owner sees the mock-ups before the panel is built.** The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?"
+**Status: in work. The owner approved the plan (questions 31 to 35) and the mock-ups (`design/perspective/`, questions 36 to 38) on 2027-01-01, each time with every recommendation (section 10), so the panel can be built.** The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?"
 
 Tilt the camera up at a building and its sides lean together. This tool makes them straight again. It lives in the Crop panel, because it changes the shape of the photo and the frame has to follow.
 
@@ -25,6 +25,10 @@ A second card in the Crop panel, under Frame, called **Perspective**:
 | Two vertical | Vertical and Straighten. |
 | Two level | Horizontal and Straighten. |
 | One or two of each kind | Vertical, Horizontal and Straighten. Off in releases before 27 March 2027 (question 35): until then a line of the other kind replaces the lines that are there. |
+
+A third line of one kind replaces the older line of that kind (question 38).
+
+**While Draw lines is on** the frame's handles are hidden, so every drag draws a line; they come back when it is turned off (question 38). The frame stays visible as a hairline, and the part outside it is dimmed less (0.4 instead of 0.55), so that edges there can be traced.
 
 An end can be dragged, or moved with the arrow keys (Shift: ten times as far). Delete removes the selected line. Esc leaves the tool and keeps the lines; a second Esc is Cancel, as today. While an end is dragged a round magnifier shows the photo at 100 % around it (question 34).
 
@@ -173,10 +177,13 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 
 ## 10. Questions for the owner
 
-Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027.
+Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
 
 - **31. How the lines work.** (a) Draw them on any edge, and the photo straightens when you let go (Lightroom's way), *recommended*; (b) Capture One's way: ready-made lines or a four-sided shape to drag into place, then Apply.
 - **32. The sliders.** Vertical, Horizontal, Amount and Aspect, as in Capture One, without its Skew. Amount is 100 % by default. *Recommended.*
 - **33. Auto.** A button that finds the upright edges and straightens them by itself. *Recommended:* not in the first version; add it as the next step.
 - **34. A magnifier** while a line's end is dragged. *Recommended:* yes, in the first version.
 - **35. Vertical and level lines together.** *Recommended:* build it, and switch it on in the first release after 27 March 2027. (A point of M4-H4; the reason was given to the owner with the question.)
+- **36. The look** of the card, the white lines and the magnifier, as drawn in `design/perspective/`. *Recommended:* yes. **Yes.**
+- **37. The words:** "Draw lines" with "or press K" beside it; "Drag along an edge that should be upright or level."; "These two lines cross. Draw them along edges that run the same way."; "This is as far as the photo can be corrected."; the tooltip "Draw along an edge that should be straight (K)". *Recommended:* yes. **Yes.**
+- **38. While Draw lines is on:** the frame's handles are hidden, and a third line of one kind replaces the older of the two. *Recommended:* yes to both. **Yes to both.**

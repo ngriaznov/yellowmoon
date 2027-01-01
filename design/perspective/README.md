@@ -1,6 +1,6 @@
 # Perspective correction mock-ups
 
-Mock-ups for the Perspective card of the Crop panel (`docs/40-perspective.md` sections 1 to 3; task PC-02, waiting on the owner's look, PC-H2). Pages at 1440 × 900 built from the app's own DOM and CSS, shot at 2× to JPEG. `docs/40` wins wherever the two differ; `mockup-notes.md` lists what the drawings decided and the open questions. **Nothing here is product code.**
+Mock-ups for the Perspective card of the Crop panel (`docs/40-perspective.md` sections 1 to 3; task PC-02; approved by the owner on 2027-01-01, PC-H2). Pages at 1440 × 900 built from the app's own DOM and CSS, shot at 2× to JPEG. `docs/40` wins wherever the two differ; `mockup-notes.md` lists what the drawings decided and the open questions. **Nothing here is product code.**
 
 | File | What it shows |
 |---|---|

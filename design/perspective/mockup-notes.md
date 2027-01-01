@@ -16,9 +16,9 @@
 - Lines cross when their extensions meet inside the photo.
 - The frame's handles stay hidden while drawing.
 - Aspect is applied after Straighten, and angles that the lines do not set stay at 0.
-- The words below go to the owner.
+- The owner approved the look, the words below and the behaviour while drawing (questions 36 to 38, 2027-01-01: "go with recommendations for the perspective panel").
 
-## Wording added (drafts)
+## Wording added (approved by the owner, 2027-01-01)
 
 | Where | Words |
 |---|---|
