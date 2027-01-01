@@ -67,10 +67,11 @@ use std::time::{Duration, Instant};
 
 use ym_core::app::Core;
 use ym_core::pipeline::{
-    FrameOptions, FrameOutput, MaskView as CoreMaskView, PhotoSource, RenderError, RenderedFrame,
-    ViewportInput as CoreInput, ViewportMode as CoreMode, ViewportRect as CoreRect, ViewportState,
+    CropView, FrameOptions, FrameOutput, MaskView as CoreMaskView, PhotoSource, RenderError,
+    RenderedFrame, ViewportInput as CoreInput, ViewportMode as CoreMode, ViewportRect as CoreRect,
+    ViewportState,
 };
-use ym_core::session::{PhotoId as CorePhotoId, SessionError};
+use ym_core::session::{PhotoId as CorePhotoId, Session, SessionError};
 use ym_gpu::queue::{CancelToken, JobError};
 
 use crate::events::{AppEvent, Emitter};
@@ -1044,6 +1045,9 @@ struct VState {
     dirty: bool,
     /// The worker is busy (rendering, or about to).
     busy: bool,
+    /// What the open Crop panel shows of `photo` in place of its stored crop and orientation
+    /// (`viewport_set_crop`). It ends when another photo, or none, is put on screen.
+    crop: Option<CropView>,
     /// The photo was not ready when the frame was asked for: render when it is.
     awaiting: bool,
     /// Tiles have just been computed: the next frame asks for sharp pixels.
@@ -1264,6 +1268,20 @@ impl Shared {
         }
     }
 
+    /// [`Viewport::view_source`].
+    fn view_source(
+        &self,
+        session: &Session,
+        photo: CorePhotoId,
+    ) -> Result<PhotoSource, SessionError> {
+        let src = PhotoSource::from_session(session, photo)?;
+        let st = lock(&self.state);
+        Ok(match &st.crop {
+            Some(view) if st.photo == Some(photo) => src.for_crop_view(view),
+            _ => src,
+        })
+    }
+
     fn core(&self) -> Option<Arc<Core>> {
         self.core.get().and_then(Weak::upgrade)
     }
@@ -1425,7 +1443,7 @@ impl Shared {
             self.clear_sink();
             return;
         };
-        let src = match PhotoSource::from_session(&core.session, photo) {
+        let src = match self.view_source(&core.session, photo) {
             Ok(src) => src,
             Err(SessionError::NotReady(_)) => {
                 // Draw it when it is developed (`photo_ready`).
@@ -1611,6 +1629,7 @@ impl Viewport {
             vp: ViewportState::new(CoreRect::cell(1.0, 1.0, 1.0)),
             has_rect: false,
             photo: None,
+            crop: None,
             ops: Vec::new(),
             applying: false,
             dirty: false,
@@ -1696,6 +1715,7 @@ impl Viewport {
             return;
         }
         st.photo = photo;
+        st.crop = None;
         st.epoch += 1;
         st.awaiting = false;
         st.vp.mode = CoreMode::Fit;
@@ -1715,6 +1735,28 @@ impl Viewport {
         if none {
             self.shared.clear_sink();
         }
+    }
+
+    /// `viewport_set_crop`: the view of `photo` as the open Crop panel shows it, or the stored settings again.
+    /// A photo that is not on screen changes nothing. It is set at once (not queued for the worker), so that
+    /// whoever asks about the view next is answered for it, and a frame is drawn even when nothing changed:
+    /// the page waits for one.
+    pub fn set_crop(&self, photo: CorePhotoId, view: Option<CropView>) {
+        let mut st = lock(&self.shared.state);
+        if st.photo == Some(photo) {
+            st.crop = view;
+        }
+        self.shared.request(&mut st);
+    }
+
+    /// The photo as the view draws it and as clicks on the view mean it. Only the view reads this: albums,
+    /// thumbnails and exports read the session.
+    pub fn view_source(
+        &self,
+        session: &Session,
+        photo: CorePhotoId,
+    ) -> Result<PhotoSource, SessionError> {
+        self.shared.view_source(session, photo)
     }
 
     /// `viewport_set_rect`.

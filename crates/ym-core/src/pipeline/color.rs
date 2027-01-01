@@ -66,10 +66,11 @@ use super::raw::{CaptureMethod, DEFAULT_CAPTURE_METHOD};
 use crate::auto::{AutoEstimates, as_shot_gains, as_shot_rggb};
 use crate::session::{PhotoId, PhotoView, PickedWhite, ThumbnailInput};
 use crate::settings::{
-    AutoOr, BlendMode, BlurNode, BlurType, ColorUniformNode, ColorWarp, CurvePoint, Curves,
-    DevelopSettings, LensSettings, MIXER_INPUTS, MaskCombine, MaskMode, MaskSettings, MaskShape,
-    MaskSupport, MixerNode, NodeGrade, NodeGraph, NodeId, NodeKind, NodeTrim, ObjectMask, Port,
-    ports_in,
+    AutoOr, BlendMode, BlurNode, BlurType, ColorUniformNode, ColorWarp, Crop, CropAspect,
+    CurvePoint, Curves, DevelopSettings, LensSettings, MIXER_INPUTS, MaskCombine, MaskMode,
+    MaskSettings, MaskShape, MaskSupport, MixerNode, NodeGrade, NodeGraph, NodeId, NodeKind,
+    NodePatch, NodeTrim, NormRect, ObjectMask, Orientation, Perspective, Port, SettingsError,
+    SettingsPatch, ports_in,
 };
 use crate::vision::VisionKind;
 
@@ -216,6 +217,48 @@ pub struct PhotoSource {
     pub before_view: bool,
 }
 
+/// What the open Crop panel shows of a photo in place of its stored crop and orientation (`docs/40` section
+/// 4.1): the whole crop canvas at this angle and correction, turned by this orientation. It belongs to the view
+/// and is never stored.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CropView {
+    /// Straighten angle, degrees.
+    pub angle_deg: f64,
+    /// The turn after the file's own.
+    pub orientation: Orientation,
+    /// The perspective correction. Its lines are not needed for the picture.
+    #[serde(default)]
+    pub perspective: Option<Perspective>,
+}
+
+impl CropView {
+    /// `settings` as the view draws them: the crop is the whole canvas and the orientation the view's, clamped as
+    /// a patch's values are.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] for a number that is not finite.
+    pub fn applied_to(&self, settings: &DevelopSettings) -> Result<DevelopSettings, SettingsError> {
+        let patch = SettingsPatch::input(NodePatch {
+            crop: Some(Some(Crop {
+                rect: NormRect::FULL,
+                angle_deg: self.angle_deg,
+                aspect: CropAspect::Original,
+                auto: false,
+                perspective: self.perspective.map(|p| Perspective {
+                    lines: Default::default(),
+                    ..p
+                }),
+            })),
+            orientation: Some(self.orientation),
+            ..NodePatch::default()
+        });
+        let mut next = settings.clone();
+        next.apply_patch(&patch, None)?;
+        Ok(next)
+    }
+}
+
 /// A cheap fingerprint of a decoded image: its size, levels, white balance and a few thousand
 /// samples spread over it (FNV-1a).
 #[must_use]
@@ -348,6 +391,16 @@ impl PhotoSource {
         Self {
             settings: settings.inlined().into_owned(),
             ..self.clone()
+        }
+    }
+
+    /// The same photo as the open Crop panel shows it. Settings a view cannot take are left as they are
+    /// (the shell refuses them when the view is set).
+    #[must_use]
+    pub fn for_crop_view(&self, view: &CropView) -> Self {
+        match view.applied_to(&self.settings) {
+            Ok(settings) => self.with_settings(settings),
+            Err(_) => self.clone(),
         }
     }
 

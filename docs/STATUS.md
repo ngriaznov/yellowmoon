@@ -559,7 +559,7 @@ Pooled over the 278 objects (IoU, mean; small / base_plus / large): box A 0.8828
 
 **Perspective correction, PC-03 (2027-01-01, branch `pc-03-geometry`).** The geometry is on the CPU reference path (`docs/40`, As built); nothing in the app or the CLI sets a correction yet, and without one the picture is computed as before. Synthetic lines come out upright and level within 0.0019° (PC-G2, bound 0.02°). The graphics card does not make the correction yet (PC-04).
 
-**Perspective correction, the panel (PC-07 to PC-09, 2027-01-01, branch `pc-07-panel`).** The Perspective card, the lines on the photo and the magnifier, against the mocked core (`docs/40`, As built). It compiles only with the bindings of `pc-06-settings` (checked at 3c6731bb: type-check, `npm test` 3680 passed, build), and has not run with the real core. Open: no menu item for Draw lines (K is a single-key shortcut, so with that switch off the card's button is the only way; `docs/28` A-P11 wants an item for each); no approved sentence for a line that is too short.
+**Perspective correction, the panel (PC-07 to PC-09, 2027-01-01, branch `pc-07-panel`).** The Perspective card, the lines on the photo and the magnifier, against the mocked core (`docs/40`, As built). Checked against the core's bindings at 3c6731bb (type-check, `npm test` 3680 passed, build); it now runs with the real core (`pc-10-real-app`, and `viewport_set_crop` on `pc-12-crop-view`). Open: no menu item for Draw lines (K is a single-key shortcut, so with that switch off the card's button is the only way; `docs/28` A-P11 wants an item for each); no approved sentence for a line that is too short.
 
 **Perspective correction, fixes from the first run in the real app (2027-01-01, branch `pc-10-core-fixes`).** A view of a cropped photo now shows paper beside the frame (it showed the photo there at 100 % and below, with or without a correction, whenever the cell was not of the frame's shape; exports were right). A file without a 35 mm focal length takes it from its `FocalPlane` tags (the X70 reads 28.4 mm, not 35; `docs/40` section 2.2). Open: the magnifier's first picture of an X-Trans photo develops the whole photo (12 to 17 s on the build machine; `docs/40`, As built).
 
@@ -868,7 +868,7 @@ The question as asked: The research is `research/depth-mask-2026-11-07.md`. A De
 
 ## Known issues
 
-- The open Crop panel no longer stores anything: it uses `viewport_set_crop` (`docs/11` §Crop). The page and the mock core have it; the Rust command is built on `pc-12-crop-view`. Until the two are together the real app shows the stored crop under the frame while Crop is open. The checks for it are in `e2e/real/perspective.js` and have not run against it.
+- The open Crop panel stores nothing: it says what to show with `viewport_set_crop`, built in the page and, on `pc-12-crop-view`, in the core (`docs/40` §4.1). The checks for it in `e2e/real/perspective.js` have not run against the core.
 - **Object Removal: defects in 0.4.0 found by the evaluation OR-19 (2026-12-26 and 27; measured on 846c0f94).** Fixed in 0.4.1 (2026-12-30; `docs/37` section 15 has the cause of each):
   1. **OR-F4, fixed:** a Heal beside another removal was refused with "Nothing to copy from here", and the export stopped.
   2. **OR-F5, fixed:** two removals close together, and removals at the photo's edge, left dark discs.

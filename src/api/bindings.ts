@@ -130,7 +130,14 @@ export const commands = {
 	 *  `viewport_set_crop(photo_id, crop)`: the view of the current photo as the open Crop panel shows it, the whole crop canvas at this
 	 *  angle, correction and orientation; `None` ends it. Nothing stored changes.
 	 */
-	viewportSetCrop: (photoId: PhotoId, crop: CropView | null) => __TAURI_INVOKE<null>("viewport_set_crop", { photoId, crop }),
+	viewportSetCrop: (photoId: PhotoId, crop: {
+	/**  Straighten angle, degrees. */
+	angle_deg: number,
+	/**  The turn after the file's own. */
+	orientation: 0 | 90 | 180 | 270,
+	/**  The perspective correction; its lines are not needed for the picture. */
+	perspective?: Perspective | null,
+} | null) => __TAURI_INVOKE<null>("viewport_set_crop", { photoId, crop }),
 	/**  `viewport_input(event)`: pointer input over the photo. */
 	viewportInput: (event: ViewportInput) => __TAURI_INVOKE<null>("viewport_input", { event }),
 	/**
@@ -1334,13 +1341,6 @@ export type CorrectorNode = {
 	note?: string,
 };
 
-/**  What the open Crop panel shows in place of the stored crop and orientation (`viewport_set_crop`). */
-export type CropView = {
-	angle_deg: number,
-	orientation: 0 | 90 | 180 | 270,
-	perspective?: Perspective | null,
-};
-
 /**
  *  The crop (per photo, in memory only): a rectangle, a straighten angle, an aspect and the
  *  perspective correction.
@@ -1394,6 +1394,16 @@ export type CropSuggestion = {
 	keep: boolean,
 	/**  Where the subject came from. */
 	subject: SubjectSource,
+};
+
+/**  What the open Crop panel shows in place of the stored crop and orientation (`viewport_set_crop`). */
+export type CropView = {
+	/**  Straighten angle, degrees. */
+	angle_deg: number,
+	/**  The turn after the file's own. */
+	orientation: 0 | 90 | 180 | 270,
+	/**  The perspective correction; its lines are not needed for the picture. */
+	perspective?: Perspective | null,
 };
 
 /**  Luma plus R, G and B curves, 2 to 16 control points `[x, y]` within [0, 1]² each. */

@@ -780,6 +780,19 @@ pub struct Perspective {
     pub lines: Vec<PerspectiveLine>,
 }
 
+/// What the open Crop panel shows in place of the stored crop and orientation (`viewport_set_crop`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct CropView {
+    /// Straighten angle, degrees.
+    pub angle_deg: Num,
+    /// The turn after the file's own.
+    pub orientation: Orientation,
+    /// The perspective correction; its lines are not needed for the picture.
+    #[serde(default)]
+    pub perspective: Option<Perspective>,
+}
+
 /// The answer of `solve_perspective` (`docs/40` section 4.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

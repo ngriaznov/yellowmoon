@@ -18,10 +18,10 @@ use crate::system;
 use crate::wire::{
     self, AlbumSaved, AlbumState, AppError, AppInfo, ApplyScope, AutoProvider, AutoStatus,
     ChromaSample, ChromaScatter, ChromaTap, CliLinkResult, CliLinkStatus, CropAspect,
-    CropSuggestion, DepthFar, ErrorScope, ExportEstimate, ExportJob, ExportJobId, FaceState,
-    FilmCatalogue, FocusPlaneResult, GradeRoundInfo, HistogramData, ImportResult, LensInfo, Look,
-    LookId, LookInput, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult, MaskKind,
-    MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, Perspective,
+    CropSuggestion, CropView, DepthFar, ErrorScope, ExportEstimate, ExportJob, ExportJobId,
+    FaceState, FilmCatalogue, FocusPlaneResult, GradeRoundInfo, HistogramData, ImportResult,
+    LensInfo, Look, LookId, LookInput, LooksImportResult, MapFrom, MaskFindPrompt, MaskFindResult,
+    MaskKind, MaskView, MenuState, NodeId, Num, OpenKind, Orientation, PasteReport, Perspective,
     PerspectiveLine, PerspectiveSolve, PhotoId, PixelSample, Preferences, PreferencesPatch,
     PresetApplyReport, PresetEntry, PresetExported, PresetGroup, PresetInspect, PresetList,
     PresetSource, ReferenceInfo, ResolvedSettings, SessionChange, SessionState, SettingsPatch,
@@ -401,6 +401,20 @@ pub async fn perspective_patch(
 #[specta::specta]
 pub async fn viewport_info(state: State<'_, AppState>) -> Result<ViewportInfo, AppError> {
     run(&state, |api| Ok(api.viewport_info())).await
+}
+
+// Not `async`, as `viewport_set_rect` below: a drag in the Crop panel sends one call per step, and they have
+// to take effect in the order sent. The handler only records the view and wakes the viewport worker.
+/// `viewport_set_crop(photo_id, crop)`: the view of the current photo as the open Crop panel shows it, the whole crop canvas at this
+/// angle, correction and orientation; `None` ends it. Nothing stored changes.
+#[tauri::command]
+#[specta::specta]
+pub fn viewport_set_crop(
+    state: State<'_, AppState>,
+    photo_id: PhotoId,
+    crop: Option<CropView>,
+) -> Result<(), AppError> {
+    state.api()?.viewport_set_crop(photo_id, crop.as_ref())
 }
 
 // Not `async` on purpose: Tauri runs a command that is not `async` on the main thread, one after
@@ -1356,6 +1370,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             perspective_patch,
             viewport_info,
             viewport_set_rect,
+            viewport_set_crop,
             viewport_input,
             viewport_set_mode,
             set_before,
@@ -1496,6 +1511,7 @@ mod tests {
                 paste_settings,
                 viewport_info,
                 viewport_set_rect,
+                viewport_set_crop,
                 viewport_map_points,
                 mask_kinds,
                 mask_find,
