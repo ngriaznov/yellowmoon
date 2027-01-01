@@ -184,7 +184,7 @@ pub struct DngExif {
     pub focal_length_mm: Option<f64>,
     /// `FocalLengthIn35mmFilm`.
     pub focal_length_35mm: Option<u16>,
-    /// The sensor's diagonal from the `FocalPlane` tags ([`sensor_diagonal_mm`]), millimetres.
+    /// The sensor's diagonal from the `FocalPlane` tags, millimetres.
     pub sensor_diagonal_mm: Option<f64>,
     /// `LensModel`.
     pub lens_model: Option<String>,

@@ -259,8 +259,8 @@ pub struct ExifInfo {
     pub focal_length_mm: Option<f64>,
     /// `FocalLengthIn35mmFilm` in millimetres.
     pub focal_length_35mm: Option<u16>,
-    /// The diagonal of the sensor's picture in millimetres, from the `FocalPlane` tags
-    /// ([`sensor_diagonal_mm`]).
+    /// The diagonal of the sensor's picture in millimetres, from the `FocalPlane` tags and the pixel size
+    /// they describe.
     pub sensor_diagonal_mm: Option<f64>,
     /// `LensModel`.
     pub lens_model: Option<String>,
