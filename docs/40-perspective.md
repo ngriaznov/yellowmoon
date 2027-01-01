@@ -1,6 +1,6 @@
 # 40 · Perspective correction (milestone PC)
 
-**Status: plan, 2027-01-01. Nothing is built. The owner answers section 10 first, then sees mock-ups.** The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?"
+**Status: plan, approved by the owner on 2027-01-01 with every recommendation of section 10. Mock-ups (PC-02) and the geometry (PC-03) come first; the owner sees the mock-ups before the panel is built.** The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?"
 
 Tilt the camera up at a building and its sides lean together. This tool makes them straight again. It lives in the Crop panel, because it changes the shape of the photo and the frame has to follow.
 
@@ -24,7 +24,7 @@ A second card in the Crop panel, under Frame, called **Perspective**:
 | One | Straighten only: the line becomes upright or level. |
 | Two vertical | Vertical and Straighten. |
 | Two level | Horizontal and Straighten. |
-| One or two of each kind | Vertical, Horizontal and Straighten (question 35). |
+| One or two of each kind | Vertical, Horizontal and Straighten. Off in releases before 27 March 2027 (question 35): until then a line of the other kind replaces the lines that are there. |
 
 An end can be dragged, or moved with the arrow keys (Shift: ten times as far). Delete removes the selected line. Esc leaves the tool and keeps the lines; a second Esc is Cancel, as today. While an end is dragged a round magnifier shows the photo at 100 % around it (question 34).
 
@@ -107,7 +107,7 @@ JPEG, TIFF and PNG go through the sampler as now. A linear DNG has no tag for a 
 
 ## 6. Not in the first version
 
-- Auto (question 33).
+- Auto (question 33: the next step after the first version, PC-11).
 - Skew, a four-corner mode, lens shift, and corrections for curved walls.
 - Copying a correction to other photos.
 - Filling empty corners.
@@ -131,13 +131,13 @@ The maths is the standard geometry of a turned camera, written here from first p
 
 ## 9. Tasks
 
-**PC-01** this plan · **PC-H1** the owner's answers · **PC-02** mock-ups of the card, the lines, the magnifier and the stretched photo · **PC-H2** the owner's look at them · **PC-03** the geometry on the CPU: the projective map, the crop canvas, limits, lines to angles, both frame functions (G1, G2, G5) · **PC-04** the device kernel (G4) · **PC-05** the places that use one scale: masks, Object Removal, tiles, faces, DNG (G3, G6, G7) · **PC-06** settings, wire types, schema, CLI, mock · **PC-07** the card and the sliders, the frame that follows · **PC-08** the lines on the photo, keys and accessibility · **PC-09** the magnifier · **PC-10** end-to-end tests, guide pages, speed (G8) · **PC-H3** the owner's check on a Mac · **PC-11** Auto, if question 33 says so.
+**PC-01** this plan · **PC-H1** the owner's answers · **PC-02** mock-ups of the card, the lines, the magnifier and the stretched photo · **PC-H2** the owner's look at them · **PC-03** the geometry on the CPU: the projective map, the crop canvas, limits, lines to angles, both frame functions (G1, G2, G5) · **PC-04** the device kernel (G4) · **PC-05** the places that use one scale: masks, Object Removal, tiles, faces, DNG (G3, G6, G7) · **PC-06** settings, wire types, schema, CLI, mock · **PC-07** the card and the sliders, the frame that follows · **PC-08** the lines on the photo, keys and accessibility · **PC-09** the magnifier · **PC-10** end-to-end tests, guide pages, speed (G8) · **PC-H3** the owner's check on a Mac · **PC-11** Auto, after the first version.
 
-PC-03 comes first. PC-04, PC-06 and the panel part of PC-07 can then run side by side.
+PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04, PC-06 and the panel part of PC-07 can then run side by side.
 
 ## 10. Questions for the owner
 
-Numbered as in the chat. Each has a recommendation; nothing is built until they are answered.
+Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027.
 
 - **31. How the lines work.** (a) Draw them on any edge, and the photo straightens when you let go (Lightroom's way), *recommended*; (b) Capture One's way: ready-made lines or a four-sided shape to drag into place, then Apply.
 - **32. The sliders.** Vertical, Horizontal, Amount and Aspect, as in Capture One, without its Skew. Amount is 100 % by default. *Recommended.*
