@@ -25,6 +25,16 @@
     {"role":"slider","name":"Straighten","outline":"solid","ring":"outline"},
     {"role":"textbox","name":"Straighten value","outline":"solid","ring":"outline"},
     {"role":"button","name":"Rotate 90°","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Reset perspective","outline":"solid","ring":"outline"},
+    {"role":"button","name":"Draw lines","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Vertical","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Vertical value","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Horizontal","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Horizontal value","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Amount","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Amount value","outline":"solid","ring":"outline"},
+    {"role":"slider","name":"Aspect","outline":"solid","ring":"outline"},
+    {"role":"textbox","name":"Aspect value","outline":"solid","ring":"outline"},
     {"role":"button","name":"Done ↩","outline":"solid","ring":"outline"},
     {"role":"button","name":"Cancel Esc","outline":"solid","ring":"outline"}
   ]
