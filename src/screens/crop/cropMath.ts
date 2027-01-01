@@ -251,7 +251,8 @@ const usable = (canvas: Canvas): boolean => canvas.width > 0 && canvas.height > 
  * True when the frame shows no empty corner of the photo straightened by `angleDeg` (the rule of `docs/11-ui.md` §Crop): it lies in
  * [0, 1]², and unless the angle is 0 its four corners sample the photo at least `marginPx` from its edge.
  */
-export function isInside(rect: Rect, angleDeg: number, canvas: Canvas, marginPx: number = FIT_MARGIN_PX): boolean {
+export function isInside(rect: Rect, angleDeg: number, canvas: Canvas, marginPx: number = FIT_MARGIN_PX, outline: Outline | null = null): boolean {
+  if (outline) return insideOutline(rect, outline, marginPx);
   const tol = INSIDE_TOLERANCE_PX / Math.max(1, canvas.width, canvas.height);
   const onCanvas = rect.x >= -tol && rect.y >= -tol && rect.x + rect.width <= 1 + tol && rect.y + rect.height <= 1 + tol;
   if (!onCanvas) return false;
@@ -337,8 +338,9 @@ const lerpRect = (from: Rect, to: Rect, t: number): Rect => ({
  * way is inside. Every corner, and where it samples the photo, moves linearly with t, and the inside of the photo is convex, so every
  * bound gives its limit directly (the closed form of a bisection between the two). `from` is taken to be inside.
  */
-function towards(from: Rect, to: Rect, angleDeg: number, canvas: Canvas, marginPx: number): Rect {
-  if (isInside(to, angleDeg, canvas, marginPx)) return to;
+function towards(from: Rect, to: Rect, angleDeg: number, canvas: Canvas, marginPx: number, outline: Outline | null): Rect {
+  if (isInside(to, angleDeg, canvas, marginPx, outline)) return to;
+  if (outline) return towardsInOutline(from, to, outline, marginPx);
   let t = 1;
   const limit = (start: number, step: number, lo: number, hi: number): void => {
     if (step > 0) t = Math.min(t, (hi - start) / step);
@@ -374,16 +376,386 @@ function towards(from: Rect, to: Rect, angleDeg: number, canvas: Canvas, marginP
  * - Otherwise (a move, or a handle of a Free frame) it goes as far as it can across first and then up or down, so a frame pushed against a
  *   slanted edge slides along it instead of stopping where it first touches.
  */
-export function constrainFrame(from: Rect, to: Rect, angleDeg: number, canvas: Canvas, lockShape: boolean, marginPx: number = FIT_MARGIN_PX): Rect {
-  if (isInside(to, angleDeg, canvas, marginPx)) return to;
+export function constrainFrame(
+  from: Rect,
+  to: Rect,
+  angleDeg: number,
+  canvas: Canvas,
+  lockShape: boolean,
+  marginPx: number = FIT_MARGIN_PX,
+  outline: Outline | null = null,
+): Rect {
+  if (isInside(to, angleDeg, canvas, marginPx, outline)) return to;
   const resized = Math.abs(to.width - from.width) > 1e-12 || Math.abs(to.height - from.height) > 1e-12;
-  if (lockShape && resized) return towards(from, to, angleDeg, canvas, marginPx);
-  const across = towards(from, { x: to.x, y: from.y, width: to.width, height: from.height }, angleDeg, canvas, marginPx);
-  return towards(across, { x: across.x, y: to.y, width: across.width, height: to.height }, angleDeg, canvas, marginPx);
+  if (lockShape && resized) return towards(from, to, angleDeg, canvas, marginPx, outline);
+  const across = towards(from, { x: to.x, y: from.y, width: to.width, height: from.height }, angleDeg, canvas, marginPx, outline);
+  return towards(across, { x: across.x, y: to.y, width: across.width, height: to.height }, angleDeg, canvas, marginPx, outline);
 }
 
 /** The straighten angle as the label of the slider: "0°", "+1.5°", "−12.0°". */
 export function angleLabel(degrees: number): string {
   if (Math.abs(degrees) < 0.05) return "0°";
   return `${degrees > 0 ? "+" : "−"}${Math.abs(degrees).toFixed(1)}°`;
+}
+
+// ---------------------------------------------------------------------------
+// Perspective correction (`docs/40-perspective.md` sections 2 and 3): the port of `ym_core::pipeline::perspective`, step for step.
+// The page works the crop canvas and the photo's outline out by itself, in every frame of a drag; positions on the photo are the core's.
+// ---------------------------------------------------------------------------
+
+/** The diagonal of a 36 x 24 mm frame, millimetres. */
+const DIAGONAL_35MM_MM = 43.27;
+/** The 35 mm equivalent focal length of a file that says nothing usable. */
+const DEFAULT_FOCAL_35MM = 35;
+export const MAX_ANGLE_DEG = 30;
+export const MAX_AMOUNT_PCT = 120;
+export const MAX_ASPECT = 50;
+export const MAX_STRAIGHTEN_DEG = 45;
+/** The least third coordinate of a corner, as a part of the centre's. */
+const MIN_CORNER_W = 0.5;
+/** The largest crop canvas, as a factor of the photo's canvas. */
+export const MAX_FACTOR = 2;
+const LIMIT_STEPS = 60;
+
+/** The four sliders and the focal length in canvas diagonals (`PhotoSummary.focal_diagonals`). */
+export interface Correction {
+  vertical_deg: number;
+  horizontal_deg: number;
+  amount: number;
+  aspect: number;
+  focal_diagonals: number;
+}
+
+export type Point = [number, number];
+/** A 3 x 3 projective map, row-major. */
+export type Matrix = [[number, number, number], [number, number, number], [number, number, number]];
+
+/** A correction on one canvas: the maps and the crop canvas. */
+export interface CorrectionPlan {
+  /** `K Rx Ry K^-1`: canvas pixels to pixels of the corrected plane. */
+  forward: Matrix;
+  /** The inverse. */
+  inverse: Matrix;
+  /** The centre of the corrected photo's bounding box: where Straighten turns. */
+  centre: Point;
+  /** The Aspect's factors of width and height. */
+  stretch: Point;
+  /** The crop canvas, pixels: `factor` times the canvas. */
+  size: Canvas;
+  factor: number;
+  /** The corrected corners from `centre`, before Straighten and the Aspect. */
+  corners: [Point, Point, Point, Point];
+  /** The angles applied (Amount and limits included), degrees. */
+  vertical_deg: number;
+  horizontal_deg: number;
+  /** The limits were reached: the angles were scaled back. */
+  limited: boolean;
+}
+
+/** The photo as a convex four-sided outline on the crop canvas, and the canvas itself, which a frame is a fraction of. */
+export interface Outline {
+  corners: [Point, Point, Point, Point];
+  size: Canvas;
+}
+
+const bounded = (v: number, max: number): number => (Number.isNaN(v) ? 0 : clamp(v, -max, max));
+
+/** The values held to the sliders' ranges, as `Correction::new`. */
+export function normaliseCorrection(c: Correction): Correction {
+  return {
+    vertical_deg: bounded(c.vertical_deg, MAX_ANGLE_DEG),
+    horizontal_deg: bounded(c.horizontal_deg, MAX_ANGLE_DEG),
+    amount: Number.isNaN(c.amount) ? 100 : clamp(c.amount, 0, MAX_AMOUNT_PCT),
+    aspect: bounded(c.aspect, MAX_ASPECT),
+    focal_diagonals:
+      Number.isFinite(c.focal_diagonals) && c.focal_diagonals > 0 ? clamp(c.focal_diagonals, 0.05, 200) : DEFAULT_FOCAL_35MM / DIAGONAL_35MM_MM,
+  };
+}
+
+const rad = (deg: number): number => deg * (Math.PI / 180);
+const deg = (r: number): number => r * (180 / Math.PI);
+
+/** The applied angles before the limits, radians. */
+function appliedAngles(c: Correction): Point {
+  const a = c.amount / 100;
+  return [rad(a * c.vertical_deg), rad(a * c.horizontal_deg)];
+}
+
+/** No applied angle and no Aspect: the photo stays as it is. */
+export function isIdentity(c: Correction): boolean {
+  const n = normaliseCorrection(c);
+  const [v, h] = appliedAngles(n);
+  return [v, h, n.aspect].every((x) => !(Math.abs(x) >= 1e-11));
+}
+
+/** `Rx(v) Ry(h)`. */
+export function rotation(v: number, h: number): Matrix {
+  const [sv, cv] = [Math.sin(v), Math.cos(v)];
+  const [sh, ch] = [Math.sin(h), Math.cos(h)];
+  return [
+    [ch, 0, sh],
+    [sv * sh, cv, -sv * ch],
+    [-cv * sh, sv, cv * ch],
+  ];
+}
+
+/** The product `b · a`: the map that applies `a` first. */
+export function compose(a: Matrix, b: Matrix): Matrix {
+  return [0, 1, 2].map((r) => [0, 1, 2].map((c) => b[r]![0] * a[0]![c]! + b[r]![1] * a[1]![c]! + b[r]![2] * a[2]![c]!)) as unknown as Matrix;
+}
+
+/** `(X, Y, W)` of a point. */
+export const homogeneous = (m: Matrix, x: number, y: number): [number, number, number] => [
+  m[0][0] * x + m[0][1] * y + m[0][2],
+  m[1][0] * x + m[1][1] * y + m[1][2],
+  m[2][0] * x + m[2][1] * y + m[2][2],
+];
+
+/** The image of a point, or null where its third coordinate is not positive. */
+export function project(m: Matrix, x: number, y: number): Point | null {
+  const [px, py, w] = homogeneous(m, x, y);
+  return w > 0 ? [px / w, py / w] : null;
+}
+
+/** The corrected photo at the part `t` of the angles, and whether it is within the limits. */
+function planAt(c: Correction, canvas: Canvas, t: number): [CorrectionPlan, boolean] {
+  const { width: w, height: h } = canvas;
+  const f = c.focal_diagonals * Math.hypot(w, h);
+  const [v, u] = appliedAngles(c);
+  const r = rotation(t * v, t * u);
+  const transposed: Matrix = [
+    [r[0][0], r[1][0], r[2][0]],
+    [r[0][1], r[1][1], r[2][1]],
+    [r[0][2], r[1][2], r[2][2]],
+  ];
+  const shift = (x: number, y: number): Matrix => [
+    [1, 0, x],
+    [0, 1, y],
+    [0, 0, 1],
+  ];
+  const scale = (x: number, y: number): Matrix => [
+    [x, 0, 0],
+    [0, y, 0],
+    [0, 0, 1],
+  ];
+  const chain = (rot: Matrix): Matrix =>
+    compose(compose(compose(compose(shift(-0.5 * w, -0.5 * h), scale(1 / f, 1 / f)), rot), scale(f, f)), shift(0.5 * w, 0.5 * h));
+  const forward = chain(r);
+  const inverse = chain(transposed);
+  const centreW = homogeneous(forward, 0.5 * w, 0.5 * h)[2];
+  let within = true;
+  const lo: Point = [Infinity, Infinity];
+  const hi: Point = [-Infinity, -Infinity];
+  const corners = (
+    [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ] as const
+  ).map(([x, y]) => {
+    const [px, py, pw] = homogeneous(forward, x, y);
+    within = within && pw >= MIN_CORNER_W * centreW;
+    const q: Point = [px / pw, py / pw];
+    for (const k of [0, 1] as const) {
+      lo[k] = Math.min(lo[k], q[k]);
+      hi[k] = Math.max(hi[k], q[k]);
+    }
+    return q;
+  });
+  const e = c.aspect / 100;
+  const ax = Math.pow(2, -e);
+  const ay = Math.pow(2, e);
+  const factor = Math.max((ax * (hi[0] - lo[0])) / w, (ay * (hi[1] - lo[1])) / h, 1);
+  within = within && factor <= MAX_FACTOR;
+  const centre: Point = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+  const plan: CorrectionPlan = {
+    forward,
+    inverse,
+    centre,
+    stretch: [ax, ay],
+    size: { width: factor * w, height: factor * h },
+    factor,
+    corners: corners.map(([x, y]): Point => [x - centre[0], y - centre[1]]) as CorrectionPlan["corners"],
+    vertical_deg: deg(t * v),
+    horizontal_deg: deg(t * u),
+    limited: false,
+  };
+  return [plan, within];
+}
+
+/** The corrected photo on a canvas, within the limits of `docs/40` section 2.5. Null for an empty canvas. */
+export function planOf(correction: Correction, canvas: Canvas): CorrectionPlan | null {
+  if (!(Number.isFinite(canvas.width) && Number.isFinite(canvas.height) && usable(canvas))) return null;
+  const c = normaliseCorrection(correction);
+  const [full, within] = planAt(c, canvas, 1);
+  if (within) return full;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < LIMIT_STEPS; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (planAt(c, canvas, mid)[1]) lo = mid;
+    else hi = mid;
+  }
+  const plan = planAt(c, canvas, lo)[0];
+  plan.limited = true;
+  return plan;
+}
+
+/** The outline of the corrected photo on the crop canvas after Straighten by `angleDeg` (clockwise) and the Aspect. */
+export function outlineOf(plan: CorrectionPlan, angleDeg: number): Outline {
+  const t = rad(bounded(angleDeg, 360));
+  const [s, c] = [Math.sin(t), Math.cos(t)];
+  const [ax, ay] = plan.stretch;
+  const mx = 0.5 * plan.size.width;
+  const my = 0.5 * plan.size.height;
+  return {
+    corners: plan.corners.map(([x, y]): Point => [mx + ax * (c * x - s * y), my + ay * (s * x + c * y)]) as Outline["corners"],
+    size: plan.size,
+  };
+}
+
+/** `n · p <= d`, `n` a unit vector. */
+interface HalfPlane {
+  nx: number;
+  ny: number;
+  d: number;
+}
+
+/** The photo's four edges moved in by the margin, then the crop canvas's four. Null for a shape with nothing in it. */
+function halfPlanes(outline: Outline, marginPx: number): HalfPlane[] | null {
+  const { width: w, height: h } = outline.size;
+  const c = outline.corners;
+  if (!(c.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0)) return null;
+  const m = Number.isNaN(marginPx) ? 0 : clamp(marginPx, 0, 0.25 * Math.min(w, h));
+  let area = 0;
+  for (let k = 0; k < 4; k++) area += c[k]![0] * c[(k + 1) % 4]![1] - c[(k + 1) % 4]![0] * c[k]![1];
+  if (area === 0) return null;
+  const sign = area < 0 ? -1 : 1;
+  const out: HalfPlane[] = [];
+  for (let k = 0; k < 4; k++) {
+    const a = c[k]!;
+    const b = c[(k + 1) % 4]!;
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const len = Math.sqrt(ex * ex + ey * ey);
+    if (len <= 0) return null;
+    const nx = (sign * ey) / len;
+    const ny = (-sign * ex) / len;
+    out.push({ nx, ny, d: nx * a[0] + ny * a[1] - m });
+  }
+  out.push({ nx: -1, ny: 0, d: 0 }, { nx: 1, ny: 0, d: w }, { nx: 0, ny: -1, d: 0 }, { nx: 0, ny: 1, d: h });
+  return out;
+}
+
+/** The corner first, then the size, as the core's `clamped`. */
+function clamped(r: Rect): Rect {
+  const unit = (v: number): number => (Number.isNaN(v) ? 0 : clamp(v, 0, 1));
+  const x = unit(r.x);
+  const y = unit(r.y);
+  return { x, y, width: Math.min(unit(r.width), 1 - x), height: Math.min(unit(r.height), 1 - y) };
+}
+
+/**
+ * `rect` (fractions of the crop canvas) shrunk about its own centre, keeping its shape in pixels, by as little as puts it inside the
+ * outline and the canvas: the core's `fit_in_outline`.
+ */
+export function fitInOutline(rect: Rect, outline: Outline, marginPx: number = FIT_MARGIN_PX): Rect {
+  const r = clamped(rect);
+  const planes = halfPlanes(outline, marginPx);
+  if (!planes || r.width <= 0 || r.height <= 0) return r;
+  const { width: w, height: h } = outline.size;
+  const scale = (cx: number, cy: number, a: number, b: number): number | null => {
+    let s = 1;
+    for (let k = 0; k < planes.length; k++) {
+      const p = planes[k]!;
+      const room = p.d - (p.nx * cx + p.ny * cy);
+      if (k < 4 && room < 0) return null;
+      const reach = Math.abs(p.nx) * a + Math.abs(p.ny) * b;
+      if (reach > 0) s = Math.min(s, room / reach);
+    }
+    return Math.max(s, 0);
+  };
+  const frame = (cx: number, cy: number, a: number, b: number, s: number): Rect =>
+    clamped({ x: (cx - s * a) / w, y: (cy - s * b) / h, width: (2 * s * a) / w, height: (2 * s * b) / h });
+  const a = 0.5 * r.width * w;
+  const b = 0.5 * r.height * h;
+  const cx = (r.x + 0.5 * r.width) * w;
+  const cy = (r.y + 0.5 * r.height) * h;
+  const s = scale(cx, cy, a, b);
+  if (s !== null) return s >= 1 - 1e-12 ? r : frame(cx, cy, a, b, s);
+  const ratio = a / b;
+  const [a2, b2] = ratio >= w / h ? [0.5 * w, (0.5 * w) / ratio] : [0.5 * h * ratio, 0.5 * h];
+  const s2 = scale(0.5 * w, 0.5 * h, a2, b2);
+  return s2 !== null ? frame(0.5 * w, 0.5 * h, a2, b2, s2) : largestInOutline(ratio, outline, marginPx);
+}
+
+/**
+ * The largest frame of `ratioPx` (width over height, in pixels) inside the outline and the crop canvas: the core's
+ * `largest_in_outline`. Three unknowns and eight edges: every triple is tried; of equally large frames, the middle one.
+ */
+export function largestInOutline(ratioPx: number, outline: Outline, marginPx: number = FIT_MARGIN_PX): Rect {
+  const empty: Rect = { x: 0.5, y: 0.5, width: 0, height: 0 };
+  const planes = halfPlanes(outline, marginPx);
+  if (!planes) return empty;
+  const { width: w, height: h } = outline.size;
+  const r = Number.isFinite(ratioPx) && ratioPx > 0 ? clamp(ratioPx, 1e-3, 1e3) : w / h;
+  // g · (cx, cy, k) <= d, k half the frame's height.
+  type V = [number, number, number];
+  const g = planes.map((p): V => [p.nx, p.ny, Math.abs(p.nx) * r + Math.abs(p.ny)]);
+  const tolerance = 1e-9 * Math.max(w, h);
+  const det3 = (a: V, b: V, c: V): number =>
+    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  const found: V[] = [];
+  for (let i = 0; i < 8; i++)
+    for (let j = i + 1; j < 8; j++)
+      for (let k = j + 1; k < 8; k++) {
+        const rows: [V, V, V] = [g[i]!, g[j]!, g[k]!];
+        const det = det3(...rows);
+        if (Math.abs(det) < 1e-9) continue;
+        const d: V = [planes[i]!.d, planes[j]!.d, planes[k]!.d];
+        const s = [0, 1, 2].map((column) => {
+          const m = rows.map((row, n) => row.map((v, c) => (c === column ? d[n]! : v)) as V) as [V, V, V];
+          return det3(...m) / det;
+        }) as V;
+        if (s[2] >= 0 && g.every((row, n) => row[0] * s[0] + row[1] * s[1] + row[2] * s[2] <= planes[n]!.d + tolerance)) found.push(s);
+      }
+  const best = found.reduce((most, s) => Math.max(most, s[2]), 0);
+  const lo: Point = [Infinity, Infinity];
+  const hi: Point = [-Infinity, -Infinity];
+  for (const s of found) {
+    if (s[2] < best - tolerance) continue;
+    for (const k of [0, 1] as const) {
+      lo[k] = Math.min(lo[k], s[k]);
+      hi[k] = Math.max(hi[k], s[k]);
+    }
+  }
+  if (!Number.isFinite(lo[0]) || !Number.isFinite(lo[1])) return empty;
+  const cx = 0.5 * (lo[0] + hi[0]);
+  const cy = 0.5 * (lo[1] + hi[1]);
+  return clamped({ x: (cx - best * r) / w, y: (cy - best) / h, width: (2 * best * r) / w, height: (2 * best) / h });
+}
+
+/** On the canvas and inside the outline with its margin. */
+function insideOutline(rect: Rect, outline: Outline, marginPx: number): boolean {
+  const planes = halfPlanes(outline, marginPx);
+  if (!planes) return true;
+  const corners = cornersPx(rect, outline.size);
+  return planes.every((p) => corners.every(([x, y]) => p.nx * x + p.ny * y <= p.d + INSIDE_TOLERANCE_PX));
+}
+
+/** {@link towards} against an outline: every corner moves linearly with t, and every bound gives its limit directly. */
+function towardsInOutline(from: Rect, to: Rect, outline: Outline, marginPx: number): Rect {
+  const planes = halfPlanes(outline, marginPx);
+  if (!planes) return to;
+  let t = 1;
+  const a = cornersPx(from, outline.size);
+  const b = cornersPx(to, outline.size);
+  for (const p of planes)
+    for (let k = 0; k < 4; k++) {
+      const start = p.nx * a[k]![0] + p.ny * a[k]![1];
+      const step = p.nx * b[k]![0] + p.ny * b[k]![1] - start;
+      if (step > 0) t = Math.min(t, (p.d - start) / step);
+    }
+  return lerpRect(from, to, Math.max(0, t));
 }
