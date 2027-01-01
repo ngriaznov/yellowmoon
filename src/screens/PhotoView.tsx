@@ -303,7 +303,7 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
           <span className="ym-photo-note__text">{note.text}</span>
         </div>
       ) : crop ? (
-        <CropOverlay session={crop} />
+        <CropOverlay session={crop} cellAspect={cellSize.height > 0 ? cellSize.width / cellSize.height : undefined} />
       ) : picking === "position" || picking === "target" ? (
         relightHandles && photo && rs && !before && cellSize.width > 0 ? <RelightHandles store={store} photo={photo} rs={rs} cell={cellSize} {...relightHandles} /> : null
       ) : picking === "centre" ? (

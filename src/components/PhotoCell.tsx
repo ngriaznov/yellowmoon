@@ -130,7 +130,7 @@ const sameRect = (a: ViewportRect, b: ViewportRect): boolean =>
   a.scale === b.scale;
 
 /**
- * The photo cell: always exactly 3:2, `width: min(100%, calc((max(100vh, 760px) − 199px) · 1.5))`,
+ * The photo cell: 3:2 (the Photos screen stretches it taller once its filmstrip is at its maximum height), `width: min(100%, calc((max(100vh, 760px) − 199px) · 1.5))`,
  * centred, no surround. It carries `data-viewport` and reports its rectangle through `onRect`,
  * which is what the native viewport follows (`docs/01` §Native viewport). In the browser and the
  * mock it draws the photo as an `<img>` letterboxed on paper; with the native viewport the cell is

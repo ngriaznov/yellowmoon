@@ -142,7 +142,7 @@ html:has(.ym-screen[data-screen="photos"]) #root {
 }
 
 /* Full screen (F, docs/11 §Full screen): the photo alone. The header, the filmstrip and the panel are `hidden` (Photos.tsx); the grid is
-   one cell and the photo cell, 3:2 everywhere else, takes all of it. Its rectangle is then the window's: PhotoCell reports it (a
+   one cell and the photo cell takes all of it. Its rectangle is then the window's: PhotoCell reports it (a
    ResizeObserver), the native viewport and the aurora's cut-out follow, and Fit fits the new cell as after a window resize. The camera
    line under the photo goes too; the chips that answer a key (the look, Before, the ⌥ readout) stay. */
 .ym-screen[data-screen="photos"][data-fullscreen="true"] {
