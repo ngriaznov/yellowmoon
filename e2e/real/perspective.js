@@ -237,6 +237,10 @@
     await waitFor("the export to finish", () => /^(Exported|Not exported)$/.test(textOf("aside[aria-label=Export] h2").trim()), config.exportTimeoutMs);
     await send("perspective-export", { frame: [shown.width, shown.height], rect: crop && crop.rect });
     await invoke("album_save", { asNew: false });
+    // The page hears of the save by an event; ⌘W before that would still ask about changes.
+    await sleep(1500);
+    const saved = await invoke("album_state");
+    record("the album saved at the end is not edited", !!saved && !saved.edited, `edited ${saved && saved.edited}`);
     key("w", { metaKey: true });
     await waitFor("the Start screen", () => q("[data-screen=start]"), 15000);
   };

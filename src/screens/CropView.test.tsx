@@ -178,6 +178,24 @@ describe("Done", () => {
     await closed();
     expect(input().orientation).toBe(90);
   });
+
+  it("says the crop is finished when Done was taken, not when the core refuses it", async () => {
+    await setup();
+    await startCrop();
+    await rotate();
+    const finish = async (): Promise<void> => {
+      (document.activeElement as HTMLElement).blur();
+      await h!.user.keyboard("{Enter}");
+      await act(() => h!.api.flush());
+    };
+    h!.api.failNext("updateSettings", { scope: "render", message: "The photo couldn't be drawn. Try the change again." });
+    await finish();
+    expect(panel()).toBeInTheDocument();
+    expect(screen.queryByText(/Crop finished/)).not.toBeInTheDocument();
+    await finish();
+    await closed();
+    expect(await screen.findByText(/Crop finished/)).toBeInTheDocument();
+  });
 });
 
 describe("while the panel is open", () => {
