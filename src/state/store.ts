@@ -43,6 +43,7 @@ import type {
   ColorBalance,
   ColorBalancePoint,
   CropAspect,
+  CropView,
   DepthFar,
   CropSuggestion,
   Perspective,
@@ -1372,6 +1373,9 @@ export class AppStore {
   /** Export events that arrived before `export_start` answered, by job. */
   private readonly earlyExport: ExportProgress[] = [];
   private starting = false;
+  private cropOpen = false;
+  /** Counts the patches the core refused ({@link commit}). */
+  private refused = 0;
   /** Runs a menu item that needs the webview (`menu_action`); set by `App`, which knows the screens. */
   menuHandler: ((action: MenuAction, preset?: string | null) => void) | null =
     null;
@@ -4952,6 +4956,31 @@ export class AppStore {
     return this.enqueue(id, patch, record);
   }
 
+  /** {@link update} as one finished change, which answers whether the core took it. */
+  async commit(patch: SettingsPatch, photoId: PhotoId): Promise<boolean> {
+    const failed = this.refused;
+    await this.update(patch, true, photoId);
+    return this.refused === failed;
+  }
+
+  /**
+   * `viewport_set_crop` (`docs/11` §Crop): what the open Crop panel shows of a photo, or null to end it. It changes nothing stored. A core
+   * that cannot answer leaves the picture as it is.
+   */
+  setCropView(photoId: PhotoId, view: CropView | null): void {
+    void this.api.viewportSetCrop(photoId, view).catch(() => {});
+  }
+
+  /** The Crop panel is open: undo and redo wait (its draft is not in the history). */
+  setCropOpen(open: boolean): void {
+    this.cropOpen = open;
+  }
+
+  /** Whether the Crop panel is open. */
+  isCropOpen(): boolean {
+    return this.cropOpen;
+  }
+
   private senderFor(id: PhotoId): Sender {
     let sender = this.senders.get(id);
     if (!sender) {
@@ -5001,6 +5030,7 @@ export class AppStore {
           tick.replied();
         } catch (error) {
           tick.replied(false);
+          this.refused += 1;
           for (const waiting of sender.queue.splice(0))
             for (const done of waiting.done) done();
           this.fail(error);
@@ -6344,6 +6374,7 @@ export class AppStore {
    * newest setting change of the current photo.
    */
   async undo(): Promise<void> {
+    if (this.cropOpen) return;
     if (this.removalIsLatest()) {
       await this.undoRemoval();
       return;
@@ -6353,6 +6384,7 @@ export class AppStore {
 
   /** ⇧⌘Z for the current photo. */
   async redo(): Promise<void> {
+    if (this.cropOpen) return;
     await this.stepHistory((h) => h.redo(), "after");
   }
 

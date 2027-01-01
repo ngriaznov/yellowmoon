@@ -126,6 +126,11 @@ export const commands = {
 	viewportInfo: () => __TAURI_INVOKE<ViewportInfo>("viewport_info"),
 	/**  `viewport_set_rect(rect)`: where the photo cell is. */
 	viewportSetRect: (rect: ViewportRect) => __TAURI_INVOKE<null>("viewport_set_rect", { rect }),
+	/**
+	 *  `viewport_set_crop(photo_id, crop)`: the view of the current photo as the open Crop panel shows it, the whole crop canvas at this
+	 *  angle, correction and orientation; `None` ends it. Nothing stored changes.
+	 */
+	viewportSetCrop: (photoId: PhotoId, crop: CropView | null) => __TAURI_INVOKE<null>("viewport_set_crop", { photoId, crop }),
 	/**  `viewport_input(event)`: pointer input over the photo. */
 	viewportInput: (event: ViewportInput) => __TAURI_INVOKE<null>("viewport_input", { event }),
 	/**
@@ -1327,6 +1332,13 @@ export type CorrectorNode = {
 	masks: MaskSettings,
 	/**  The reason for the node, plain text, at most 240 characters; it renders nothing (`docs/35` section 2.1). Empty when none. */
 	note?: string,
+};
+
+/**  What the open Crop panel shows in place of the stored crop and orientation (`viewport_set_crop`). */
+export type CropView = {
+	angle_deg: number,
+	orientation: 0 | 90 | 180 | 270,
+	perspective?: Perspective | null,
 };
 
 /**

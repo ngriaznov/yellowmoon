@@ -1676,11 +1676,14 @@ export function Photos() {
         void store.requestCloseSession();
         return true;
       case "undo": {
+        // The draft of an open crop is not in the history, and a change behind the panel would surprise (`docs/11` §Crop).
+        if (crop.session) return true;
         const can = store.getState().canUndo;
         tell("undo", held, store.undo(), can);
         return true;
       }
       case "redo": {
+        if (crop.session) return true;
         const can = store.getState().canRedo;
         tell("redo", held, store.redo(), can);
         return true;

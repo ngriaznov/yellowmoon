@@ -1,5 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import type { Api } from "../api";
 import type { SettingsPatch } from "../api/types";
 import { mockRect } from "../test/raf";
 import { openPhotos, renderApp, valueOf } from "../test/harness";
@@ -13,9 +15,14 @@ afterEach(() => {
   h = undefined;
 });
 
+let views: MockInstance<Api["viewportSetCrop"]>;
+/** What the panel last asked the view to show (`viewport_set_crop`); null once it ended it. */
+const view = () => views.mock.calls.at(-1)?.[1];
+
 async function setup(): Promise<UpdateSpy> {
   h = renderApp({ current: 3, picked: [2, 3, 4] });
   await openPhotos(h);
+  views = vi.spyOn(h.api, "viewportSetCrop");
   return vi.spyOn(h.api, "updateSettings");
 }
 
@@ -56,22 +63,6 @@ describe("the Crop panel", () => {
     await startCrop();
     expect(within(photo()).getAllByRole("button", { name: /^Crop .* (corner|edge)/ })).toHaveLength(8);
     expect([pct(frame(), "left"), pct(frame(), "top"), pct(frame(), "width"), pct(frame(), "height")]).toEqual([0, 0, 100, 100]);
-  });
-
-  it("opening it on a corrected, cropped photo asks for the whole photo under the frame, and Cancel gives the crop back", async () => {
-    const spy = await setup();
-    const perspective = { vertical_deg: 10, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] };
-    const kept = { rect: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 }, angle_deg: 0, aspect: "original" as const, perspective };
-    await h!.store.update(inputPatch({ crop: kept }), true);
-    spy.mockClear();
-    await startCrop();
-    await waitFor(() => expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { ...kept, rect: FULL_RECT }, orientation: 0 })));
-    await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
-    await waitFor(() => expect(settings().values.input.crop).toEqual(kept));
-    // Looking changed nothing: one undo takes back the crop itself.
-    await h!.user.keyboard("{Meta>}z{/Meta}");
-    await waitFor(() => expect(settings().values.input.crop).toBeNull());
-    expect(h!.store.getState().canUndo).toBe(false);
   });
 
   it("describes the frame by what the arrow keys do to it", async () => {
@@ -159,9 +150,10 @@ describe("the Crop panel", () => {
     await h!.user.click(box);
     await h!.user.clear(box);
     await h!.user.type(box, "3.5{Enter}");
-    await waitFor(() => expect(settings().values.input.crop?.angle_deg).toBe(3.5));
-    // While the panel is open the core is told the angle with the frame set to the whole photo.
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { rect: { x: 0, y: 0, width: 1, height: 1 }, angle_deg: 3.5, aspect: "original" }, orientation: 0 }));
+    // While the panel is open only the view is told the angle; nothing is stored.
+    await waitFor(() => expect(view()).toEqual({ angle_deg: 3.5, orientation: 0, perspective: null }));
+    expect(spy).not.toHaveBeenCalled();
+    expect(settings().values.input.crop).toBeNull();
     expect(valueOf("Straighten")).toBe("+3.5°");
     expect(h!.store.getState().canUndo).toBe(false);
     // The photo in the browser shows the straightened picture.
@@ -184,13 +176,16 @@ describe("the Crop panel", () => {
     await waitFor(() => expect(pct(frame(), "width")).toBeCloseTo(66.67, 1));
     expect(pct(frame(), "height")).toBeCloseTo(100, 1);
     expect(pct(frame(), "left")).toBeCloseTo(16.67, 1);
-    expect(patches(spy).at(-1)).toMatchObject({ nodes: { input: { crop: { aspect: "square" } } } });
     // 16:9 keeps the shape landscape.
     await h!.user.click(within(crop()).getByRole("radio", { name: "16:9" }));
     await waitFor(() => expect(pct(frame(), "width")).toBeGreaterThan(pct(frame(), "height")));
     await h!.user.click(within(crop()).getByRole("radio", { name: "Free" }));
     await h!.user.click(within(crop()).getByRole("radio", { name: "Original" }));
     await waitFor(() => expect((pct(frame(), "width") / pct(frame(), "height")) * 1.5).toBeCloseTo(1.5, 1));
+    await h!.user.click(within(crop()).getByRole("radio", { name: "1:1" }));
+    await h!.user.click(within(crop()).getByRole("button", { name: /^Done/ }));
+    await screen.findByRole("complementary", { name: "Tools" });
+    expect(patches(spy).at(-1)).toMatchObject({ nodes: { input: { crop: { aspect: "square" } } } });
   });
 
   it("Rotate 90° turns the photo and its orientation, and the frame follows", async () => {
@@ -198,14 +193,14 @@ describe("the Crop panel", () => {
     await startCrop();
     await h!.user.click(within(crop()).getByRole("radio", { name: "Free" }));
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(90));
-    expect(patches(spy).at(-1)).toMatchObject(inputPatch({ orientation: 90 }));
+    await waitFor(() => expect(view()?.orientation).toBe(90));
+    expect(spy).not.toHaveBeenCalled();
     // The portrait picture is drawn from a portrait frame.
     expect(photo().querySelector("img")?.getAttribute("src")).toContain("viewBox%3D%220%200%201000%201500%22");
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(0));
+    await waitFor(() => expect(view()?.orientation).toBe(0));
   });
 
   it("Done sends the frame, the angle and the orientation together", async () => {
@@ -290,12 +285,12 @@ describe("the Crop panel", () => {
     const spy = await setup();
     await startCrop();
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(90));
-    spy.mockClear();
+    await waitFor(() => expect(view()?.orientation).toBe(90));
     await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
     await screen.findByRole("complementary", { name: "Tools" });
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: null, orientation: 0 }));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(0));
+    expect(spy).not.toHaveBeenCalled();
+    expect(view()).toBeNull();
+    expect(settings().values.input.orientation).toBe(0);
     expect(settings().values.input.crop).toBeNull();
     expect(h!.store.getState().canUndo).toBe(false);
   });

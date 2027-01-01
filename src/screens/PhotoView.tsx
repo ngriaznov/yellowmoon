@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import type { PhotoSummary, ResolvedSettings, ViewportRect } from "../api/types";
+import type { CropView, PhotoSummary, ResolvedSettings, ViewportRect } from "../api/types";
 import { PhotoCell, useLatest, usePointerDrag } from "../components";
 import type { PhotoGestureHandlers, PhotoKeyHandlers, PhotoProbe } from "../components";
 import { isTauri } from "../env";
@@ -8,7 +8,7 @@ import { useAppState } from "../state/context";
 import { cameraLine, photoName, pixelText } from "../state/photo";
 import { showsWhole } from "../state/zoom";
 import type { AppStore } from "../state/store";
-import { imageAspectOf, isFullRect } from "./crop/cropMath";
+import { FULL_RECT, imageAspectOf, isFullRect } from "./crop/cropMath";
 import { CropOverlay } from "./crop/CropOverlay";
 import { PerspectiveLines } from "./crop/PerspectiveLines";
 import type { CropSession } from "./crop/useCropSession";
@@ -80,6 +80,12 @@ export interface PhotoViewProps {
   maskChip?: string;
   /** The I key of the zoomed photo read the pixel at the middle of the view: its text ("R 127 G 166 B 199"), or null when there was nothing to read. The screen says it. */
   onReadPixel?: (pixel: string | null) => void;
+}
+
+/** The settings as the view has them while the Crop panel is open: the whole crop canvas at its angle and correction. */
+function withCropView(rs: ResolvedSettings, view: CropView): ResolvedSettings {
+  const crop = { rect: FULL_RECT, angle_deg: view.angle_deg, aspect: "original" as const, ...(view.perspective ? { perspective: view.perspective } : {}) };
+  return { ...rs, values: { ...rs.values, input: { ...rs.values.input, crop, orientation: view.orientation } } };
 }
 
 /** The note drawn over a photo that is not ready: still developing, or a file that can't be opened. */
@@ -154,9 +160,12 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
   const maskKinds = useAppState((s) => s.maskKinds);
   const finding = useAppState((s) => s.viewportBusy.busy && s.viewportBusy.finding);
   const skinFace = useAppState((s) => (drawsFixture && s.maskShown?.face != null && photo ? (s.faces[photo.id]?.faces.find((f) => f.number === s.maskShown?.face) ?? null) : null));
+  // The browser build draws the photo itself: with the Crop panel open it shows what the core would (`viewport_set_crop`).
+  const cropView = crop && drawsFixture ? JSON.stringify(crop.view) : null;
+  const shown = useMemo(() => (rs && cropView ? withCropView(rs, JSON.parse(cropView) as CropView) : rs), [rs, cropView]);
   const picture = useMemo(
-    () => (photo && drawsFixture ? previewUrl(photo, rs, before, maskShown, { kinds: maskKinds, finding, face: skinFace }) : undefined),
-    [photo, rs, before, drawsFixture, maskShown, maskKinds, finding, skinFace],
+    () => (photo && drawsFixture ? previewUrl(photo, shown, before, maskShown, { kinds: maskKinds, finding, face: skinFace }) : undefined),
+    [photo, shown, before, drawsFixture, maskShown, maskKinds, finding, skinFace],
   );
 
   // The cell's size, for the handles: a new size is a new place for every point they draw.
@@ -259,7 +268,7 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
   const note = photo ? notReadyNote(photo) : null;
   const frame = backend === "fallback" && sentFrame && !note ? { src: sentFrame.url, widthPx: sentFrame.width, heightPx: sentFrame.height } : undefined;
   const level = rs ? `${lookName(rs.values.output.look)} · ${Math.round(rs.values.output.look_intensity)}%` : undefined;
-  const orientation = rs?.values.input.orientation ?? 0;
+  const orientation = crop?.view.orientation ?? rs?.values.input.orientation ?? 0;
   const appliedCrop = !crop && rs?.values.input.crop && !isFullRect(rs.values.input.crop.rect) ? rs.values.input.crop.rect : null;
   const displayAspect = photo
     ? appliedCrop

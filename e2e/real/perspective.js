@@ -94,11 +94,35 @@
       const after = JSON.stringify(await storedCrop());
       record(`and Cancel leaves ${words} as it was stored`, JSON.parse(stored)?.rect.width < 0.85 && after === stored, after);
     }
+    // The open panel changes what is shown, never what is stored: an album saved meanwhile, and the album's edited mark.
+    await openCrop();
+    button("Reset").click();
+    await sleep(500);
+    await press(qa("button").find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Crop right edge")), "ArrowLeft", 4, true);
+    await close("Done");
+    const saving = invoke("album_save", { asNew: false });
+    await send("album-dialog", {});
+    await saving;
+    const album = await invoke("album_state");
+    const inAlbum = JSON.stringify(await storedCrop());
+    await openCrop();
+    await sleep(1000);
+    await close("Cancel");
+    const looked = await invoke("album_state");
+    record("opening and cancelling Crop does not mark the album as edited", !!album && !looked.edited && JSON.stringify(await storedCrop()) === inAlbum, `edited ${looked && looked.edited}`);
+    await openCrop();
+    button("Rotate 90°").click();
+    await sleep(1500);
+    await invoke("album_save", { asNew: false });
+    await send("album-holds", { path: album.path, crop: JSON.parse(inAlbum), orientation: 0 });
+    await close("Cancel");
     await openCrop();
     button("Reset").click();
     await sleep(1000);
     await close("Done");
     if ((await storedCrop()) !== null) throw new Error("the photo is still cropped after Reset");
+    // Saved, so that closing the session at the end asks nothing.
+    await invoke("album_save", { asNew: false });
 
     // 1. Crop and its card.
     await openCrop();
@@ -212,6 +236,7 @@
     go.click();
     await waitFor("the export to finish", () => /^(Exported|Not exported)$/.test(textOf("aside[aria-label=Export] h2").trim()), config.exportTimeoutMs);
     await send("perspective-export", { frame: [shown.width, shown.height], rect: crop && crop.rect });
+    await invoke("album_save", { asNew: false });
     key("w", { metaKey: true });
     await waitFor("the Start screen", () => q("[data-screen=start]"), 15000);
   };

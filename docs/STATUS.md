@@ -866,7 +866,7 @@ The question as asked: The research is `research/depth-mask-2026-11-07.md`. A De
 
 ## Known issues
 
-- Opening Crop on a cropped photo without a perspective correction draws the stored crop, zoomed, under the frame (also on `main`). Sending the whole canvas when the panel opens, as corrected photos now do, marks an open album as edited on a look alone, and the settings hold the whole canvas until Done or Cancel. A fix without a settings change needs the core to draw the whole canvas while Crop is open. The checks are in `e2e/real/perspective.js` and fail today.
+- The open Crop panel no longer stores anything: it uses `viewport_set_crop` (`docs/11` §Crop). The page and the mock core have it; the Rust command is built on `pc-12-crop-view`. Until the two are together the real app shows the stored crop under the frame while Crop is open. The checks for it are in `e2e/real/perspective.js` and have not run against it.
 - **Object Removal: defects in 0.4.0 found by the evaluation OR-19 (2026-12-26 and 27; measured on 846c0f94).** Fixed in 0.4.1 (2026-12-30; `docs/37` section 15 has the cause of each):
   1. **OR-F4, fixed:** a Heal beside another removal was refused with "Nothing to copy from here", and the export stopped.
   2. **OR-F5, fixed:** two removals close together, and removals at the photo's edge, left dark discs.

@@ -79,7 +79,7 @@ function Meeting({ a, b }: { a: Ends; b: Ends }) {
  * drag or the arrow keys, and the core is asked for the angles when the pointer, or the key, is let go.
  */
 export function PerspectiveLines({ store, photo, rs, cell, session }: PerspectiveLinesProps) {
-  const { lines, selected, refused } = session;
+  const { lines, selected, refused, viewKey } = session;
   const frame = useAppState((s) => s.stats);
   const zoom = useAppState((s) => s.zoom);
   const root = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
     return () => {
       current = false;
     };
-  }, [store, lines, refused, rs, cell.width, cell.height, frame, zoom, photo.id]);
+  }, [store, lines, refused, viewKey, rs, cell.width, cell.height, frame, zoom, photo.id]);
 
   const cellPoint = (event: { clientX: number; clientY: number }): Pt => {
     const box = root.current?.getBoundingClientRect();
