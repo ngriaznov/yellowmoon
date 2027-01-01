@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   constrainFrame,
@@ -90,12 +90,5 @@ describe("the crop canvas", () => {
     const grown = constrainFrame(small, { x: 0, y: 0, width: 1, height: 1 }, -0.3, CANVAS, true, 2, outline);
     expect(isInside(grown, -0.3, CANVAS, 2, outline)).toBe(true);
     expect(grown.width).toBeGreaterThan(small.width);
-  });
-});
-
-// The core's plan fixture is written on the other branch; it is read here as soon as it is there.
-describe.skipIf(!existsSync(fixture("perspective_plan.json")))("the plan is the core's", () => {
-  it("answers the core's fixture to 1e-9", () => {
-    expect(true).toBe(true);
   });
 });

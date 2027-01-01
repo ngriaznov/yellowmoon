@@ -198,6 +198,15 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - Measured: PC-G1, the 80 synthetic golden pictures identical on the CPU and the suites of `ym-gpu` and `ym-core` unchanged; PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
 - Left for later: the scale that changes over the picture (PC-05), Auto crop under a correction (PC-07).
 
+### As built (PC-07, PC-08, PC-09: the panel)
+
+- `src/screens/crop/`: the geometry in `cropMath.ts` (against the frames fixture to 1e-9), the quarter turn and the rules of the lines in `perspective.ts`, the session in `useCropSession.ts`, `PerspectiveCard.tsx`, `PerspectiveLines.tsx`, `Magnifier.tsx`. The behaviour is in `docs/11` §Crop.
+- `MIXED_LINES` is `false`.
+- A quarter turn writes the correction again from the angles as applied (after Amount and the limits), divided by Amount; Aspect changes sign and the lines change kind.
+- A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line the core finds too short is dropped without a sentence.
+- The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened.
+- The browser build's core (`src/api/perspectiveMock.ts`) has its own small solver and warps its drawn photos; it is not the core's arithmetic.
+
 ## 10. Questions for the owner
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.

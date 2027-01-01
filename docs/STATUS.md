@@ -559,6 +559,8 @@ Pooled over the 278 objects (IoU, mean; small / base_plus / large): box A 0.8828
 
 **Perspective correction, PC-03 (2027-01-01, branch `pc-03-geometry`).** The geometry is on the CPU reference path (`docs/40`, As built); nothing in the app or the CLI sets a correction yet, and without one the picture is computed as before. Synthetic lines come out upright and level within 0.0019° (PC-G2, bound 0.02°). The graphics card does not make the correction yet (PC-04).
 
+**Perspective correction, the panel (PC-07 to PC-09, 2027-01-01, branch `pc-07-panel`).** The Perspective card, the lines on the photo and the magnifier, against the mocked core (`docs/40`, As built). It compiles only with the bindings of `pc-06-settings`, and has not run with the real core. Open: no menu item for Draw lines (K is a single-key shortcut, so with that switch off the card's button is the only way; `docs/28` A-P11 wants an item for each); no approved sentence for a line that is too short.
+
 ## Gate results
 
 Latest measurements, at pipeline 0.5.1 unless a row says otherwise. Thresholds are in `docs/13-testing.md` and `docs/15-milestones.md`; they change only when the owner agrees.

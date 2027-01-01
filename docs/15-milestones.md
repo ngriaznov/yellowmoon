@@ -914,6 +914,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-03 · Geometry on the CPU** (branch `pc-03-geometry`): the projective map, crop canvas, limits, lines to angles and both frame functions (`docs/40`, As built). PC-G1, PC-G2 and PC-G5; nothing in the app sets a correction yet.
 
+**PC-07, PC-08, PC-09 · The panel** (branch `pc-07-panel`): the Perspective card, the lines with their keys, and the magnifier (`docs/40`, As built), built against the mocked core. It needs the core's side of section 4 (branch `pc-06-settings`) to compile; the two have not yet run together.
+
 ## M4 · Beta to 1.0
 
 **M4-01 · Betas** 0.9.x releases to a small group; local panic log; triage. *Done when:* no open crash or data-loss bugs.
