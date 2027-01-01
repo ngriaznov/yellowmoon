@@ -860,7 +860,6 @@ fn the_inside_rows_and_the_source_bounds_are_the_predicates_own() {
                     continue;
                 };
                 let (x0, y0, x1, y1) = bounds.expect("the rectangle samples the photo");
-
                 // Two pixels of filter about every position are inside the bounds.
                 assert!(
                     (x0 as f64) <= (sx - 2.0).max(0.0)

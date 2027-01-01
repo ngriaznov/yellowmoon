@@ -259,6 +259,9 @@ pub struct ExifInfo {
     pub focal_length_mm: Option<f64>,
     /// `FocalLengthIn35mmFilm` in millimetres.
     pub focal_length_35mm: Option<u16>,
+    /// The diagonal of the sensor's picture in millimetres, from the `FocalPlane` tags
+    /// ([`sensor_diagonal_mm`]).
+    pub sensor_diagonal_mm: Option<f64>,
     /// `LensModel`.
     pub lens_model: Option<String>,
     /// `LensMake`.
@@ -312,6 +315,19 @@ pub fn read(tiff: &Tiff, nodes: &[IfdNode]) -> ExifInfo {
         .find_map(|ifd| uint(tiff, ifd, tag::FOCAL_LENGTH_35MM))
         .and_then(|v| u16::try_from(v).ok())
         .filter(|v| *v > 0);
+    info.sensor_diagonal_mm = exif_ifds().find_map(|ifd| {
+        sensor_diagonal_mm(
+            [
+                float(tiff, ifd, tag::FOCAL_PLANE_X_RESOLUTION)?,
+                float(tiff, ifd, tag::FOCAL_PLANE_Y_RESOLUTION)?,
+            ],
+            uint(tiff, ifd, tag::FOCAL_PLANE_RESOLUTION_UNIT),
+            [
+                uint(tiff, ifd, tag::PIXEL_X_DIMENSION)?,
+                uint(tiff, ifd, tag::PIXEL_Y_DIMENSION)?,
+            ],
+        )
+    });
     info.lens_model = exif_ifds()
         .find_map(|ifd| text(tiff, ifd, tag::LENS_MODEL))
         .filter(|s| !s.is_empty());
@@ -352,6 +368,38 @@ pub fn read(tiff: &Tiff, nodes: &[IfdNode]) -> ExifInfo {
         .find(|n| n.kind == IfdKind::Gps)
         .map(|n| read_gps(tiff, &n.ifd));
     info
+}
+
+/// The diagonals a photo's sensor can have, millimetres: from a small phone camera to beyond medium format.
+const SENSOR_DIAGONAL_MM: std::ops::RangeInclusive<f64> = 4.0..=75.0;
+
+/// The diagonal of the sensor's picture in millimetres, from `FocalPlaneXResolution` and `...YResolution`
+/// (pixels per unit), `FocalPlaneResolutionUnit` (2 inch, the default; 3 cm; 4 mm; 5 um) and the size in
+/// pixels of the picture they describe, which is the one `PixelXDimension` and `PixelYDimension` give (a
+/// camera writes its JPEG's, not the raw's). `None` without that size, and for numbers that make no sense:
+/// an unknown unit, resolutions of the two axes more than 5 % apart, or a diagonal outside 4 to 75 mm.
+/// A DNG converter drops the pixel size and copies the resolutions as they were or for the raw, which
+/// cannot be told apart, so such a file has none.
+#[must_use]
+pub(crate) fn sensor_diagonal_mm(
+    resolution: [f64; 2],
+    unit: Option<u32>,
+    pixels: [u32; 2],
+) -> Option<f64> {
+    let unit_mm = match unit.unwrap_or(2) {
+        2 => 25.4,
+        3 => 10.0,
+        4 => 1.0,
+        5 => 1e-3,
+        _ => return None,
+    };
+    let [x, y] = resolution;
+    // Written so that a NaN is refused.
+    if !(x > 0.0 && y > 0.0 && (x / y - 1.0).abs() <= 0.05) {
+        return None;
+    }
+    let diagonal = (f64::from(pixels[0]) / x * unit_mm).hypot(f64::from(pixels[1]) / y * unit_mm);
+    SENSOR_DIAGONAL_MM.contains(&diagonal).then_some(diagonal)
 }
 
 fn text(tiff: &Tiff, ifd: &Ifd, tag: u16) -> Option<String> {
@@ -427,6 +475,38 @@ fn read_gps(tiff: &Tiff, ifd: &Ifd) -> GpsInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sensors_size_comes_from_the_focal_plane_tags_or_not_at_all() {
+        // A camera's own numbers: a 1920 x 1280 JPEG at 820 pixels a centimetre is a 23.4 x 15.6 mm sensor.
+        let d = sensor_diagonal_mm([820.0, 820.0], Some(3), [1920, 1280]).expect("APS-C");
+        assert!((d - 28.14).abs() < 0.01, "{d}");
+        // Inches when the unit is left out; millimetres and micrometres.
+        let inch = sensor_diagonal_mm([4276.09, 4276.09], None, [6000, 4000]).expect("full frame");
+        assert!((inch - 42.83).abs() < 0.01, "{inch}");
+        let mm = sensor_diagonal_mm([100.0, 100.0], Some(4), [3600, 2400]).expect("mm");
+        let um = sensor_diagonal_mm([0.1, 0.1], Some(5), [3600, 2400]).expect("um");
+        assert!(
+            (mm - um).abs() < 1e-9 && (mm - 43.27).abs() < 0.01,
+            "{mm} {um}"
+        );
+        for (resolution, unit, pixels) in [
+            ([820.0, 820.0], Some(1), [1920, 1280]),
+            ([820.0, 900.0], Some(3), [1920, 1280]),
+            ([0.0, 0.0], Some(3), [1920, 1280]),
+            ([f64::NAN, 820.0], Some(3), [1920, 1280]),
+            // Larger than any sensor, and smaller.
+            ([100.0, 100.0], Some(3), [1920, 1280]),
+            ([20000.0, 20000.0], Some(3), [1920, 1280]),
+            ([820.0, 820.0], Some(3), [0, 0]),
+        ] {
+            assert_eq!(
+                sensor_diagonal_mm(resolution, unit, pixels),
+                None,
+                "{resolution:?} {unit:?}"
+            );
+        }
+    }
 
     #[test]
     fn parses_exif_dates_with_subsec_and_offset() {

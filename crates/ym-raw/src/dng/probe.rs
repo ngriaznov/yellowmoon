@@ -29,6 +29,7 @@ use super::refusal::{damaged, not_yet, refuse};
 use super::samples::{SampleFormat, predictor};
 use super::sony::{self, SonyPrivate};
 use crate::error::{DngRefusal, RawError};
+use crate::exif::sensor_diagonal_mm;
 use crate::exif::{CaptureTime, IsoTags};
 use crate::layout::Rect;
 use crate::metadata::{JpegRef, RawStorage};
@@ -183,6 +184,8 @@ pub struct DngExif {
     pub focal_length_mm: Option<f64>,
     /// `FocalLengthIn35mmFilm`.
     pub focal_length_35mm: Option<u16>,
+    /// The sensor's diagonal from the `FocalPlane` tags ([`sensor_diagonal_mm`]), millimetres.
+    pub sensor_diagonal_mm: Option<f64>,
     /// `LensModel`.
     pub lens_model: Option<String>,
     /// `DateTimeOriginal` with sub-second and offset when the file has them.
@@ -928,6 +931,20 @@ fn read_exif(container: &Container) -> DngExif {
         .uint(tags::FOCAL_LENGTH_35MM)
         .and_then(|v| u16::try_from(v).ok())
         .filter(|v| *v > 0);
+    let size = |tag: u16| view.uint(tag).and_then(|v| u32::try_from(v).ok());
+    exif.sensor_diagonal_mm = (|| {
+        sensor_diagonal_mm(
+            [
+                view.float(tags::FOCAL_PLANE_X_RESOLUTION)?,
+                view.float(tags::FOCAL_PLANE_Y_RESOLUTION)?,
+            ],
+            size(tags::FOCAL_PLANE_RESOLUTION_UNIT),
+            [
+                size(tags::PIXEL_X_DIMENSION)?,
+                size(tags::PIXEL_Y_DIMENSION)?,
+            ],
+        )
+    })();
     exif.lens_model = view.text(tags::LENS_MODEL);
     if let Some(datetime) = view.text(tags::DATE_TIME_ORIGINAL) {
         let subsec = view.text(tags::SUB_SEC_TIME_ORIGINAL);

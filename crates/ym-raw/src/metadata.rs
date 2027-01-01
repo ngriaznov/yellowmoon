@@ -262,6 +262,9 @@ pub struct RawMetadata {
     pub focal_length_mm: Option<f64>,
     /// Focal length in 35 mm equivalent, millimetres.
     pub focal_length_35mm: Option<u16>,
+    /// The diagonal of the sensor's picture in millimetres, when the file's `FocalPlane` tags give it: what
+    /// stands in for a missing 35 mm equivalent focal length.
+    pub sensor_diagonal_mm: Option<f64>,
     /// Lens model string.
     pub lens_model: Option<String>,
     /// `DateTimeOriginal` with sub-second and offset when the file has them.
@@ -572,6 +575,7 @@ pub fn probe_source(source: &dyn ByteSource) -> Result<RawMetadata, RawError> {
         exposure_comp_ev: exif.exposure_comp_ev,
         focal_length_mm: exif.focal_length_mm,
         focal_length_35mm: exif.focal_length_35mm,
+        sensor_diagonal_mm: exif.sensor_diagonal_mm,
         lens_model: exif.lens_model,
         capture_time: exif.capture_time,
         orientation: exif.orientation.unwrap_or(1),
