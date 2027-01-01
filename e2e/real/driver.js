@@ -44,6 +44,12 @@
     const prefs = await invoke("preferences_get");
     await invoke("preferences_set", { patch: { export_defaults: Object.assign({}, prefs.export_defaults, { destination: config.exportDir }) } });
     await emit("looks_changed", null);
+    if (config.only === "perspective") {
+      // `YM_SMOKE_ONLY=perspective`: just the perspective correction, on the runner's own photo.
+      await window.__YM_PERSPECTIVE__({ config, record, backend: info.backend });
+      finish();
+      return;
+    }
     if (config.only === "geometry") {
       // `YM_SMOKE_ONLY=geometry`: just the failure-path folder with its geometry checks, for a quick run.
       if (!config.brokenDir) throw new Error("the geometry checks need the synthetic files of testdata/synthetic");
@@ -222,6 +228,7 @@
     const closed = await invoke("session_state");
     record("the core's session is empty", closed.photos.length === 0, "");
     if (config.brokenDir) await brokenFile(backend);
+    await window.__YM_PERSPECTIVE__({ config, record, backend });
     finish();
   }
 
