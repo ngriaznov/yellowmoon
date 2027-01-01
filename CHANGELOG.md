@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Changed
+
+- **In a tall, narrow window the photo gets the spare height, not the filmstrip.** The filmstrip stops at a set height, so its thumbnails no longer grow huge and blurry. Portrait photos show much larger there. Common window sizes look as before.
+
 ## [0.4.3] - 2026-12-31
 
 This release gives Fujifilm photos their own **Auto white balance**, as Sony photos have had, and fixes two smaller things. The pipeline version is 0.23.0 (0.4.2 had 0.22.2). **Fujifilm photos from X and GFX cameras can look different.** Every other photo comes out with the same pixels as in 0.4.2. An album with Fujifilm photos whose white balance is on Auto will look different when you open it. Settings files, presets and albums have the same format as before.
