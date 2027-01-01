@@ -157,6 +157,50 @@
 }
 .ym-crop__handle:focus-visible { outline-offset: 3px; }
 
+/* ---- Draw lines (`docs/40`) ----------------------------------------------------------------
+   While lines are drawn the frame is a hairline without handles and the outside is dimmed less. The lines are white over a dark casing, so
+   that they read on any photo; level lines are dashed; a refused line is red. */
+.ym-crop[data-drawing="true"] .ym-crop__frame {
+  border: 1px solid #fff;
+  border-radius: 0;
+  outline: none;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 0 0 4000px rgb(8 8 12 / 0.4);
+  cursor: crosshair;
+}
+.ym-lines { position: absolute; inset: 0; cursor: crosshair; touch-action: none; user-select: none; outline: none; }
+.ym-lines__svg { position: absolute; left: 0; top: 0; overflow: visible; fill: none; }
+.ym-line__case { stroke: rgb(0 0 0 / 0.65); stroke-width: 4; stroke-linecap: round; }
+.ym-line__ink { stroke: #fff; stroke-width: 1.5; }
+.ym-line__ink[data-kind="level"] { stroke-dasharray: 9 6; }
+.ym-line__end { fill: rgb(20 20 24 / 0.55); stroke: #fff; stroke-width: 2; }
+.ym-line__endcase { stroke: rgb(0 0 0 / 0.7); stroke-width: 1.5; }
+.ym-line[data-selected] .ym-line__case { stroke-width: 6; }
+.ym-line[data-selected] .ym-line__ink { stroke-width: 3; }
+.ym-line[data-selected] .ym-line__end { fill: #fff; stroke: rgb(0 0 0 / 0.8); }
+.ym-line[data-selected] .ym-line__endcase { stroke: #fff; stroke-width: 2; }
+.ym-line[data-refused] .ym-line__ink,
+.ym-line[data-refused] .ym-line__end { stroke: #ff6b6b; }
+.ym-line__extend,
+.ym-line__cross { stroke: #ff6b6b; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.ym-line__extend { stroke-width: 1.5; stroke-dasharray: 2 5; }
+.ym-line__cross { stroke-width: 3; stroke-linecap: round; }
+.ym-line__hit { stroke: transparent; stroke-width: 14; cursor: pointer; pointer-events: stroke; }
+/* The lines and their ends as the keyboard finds them: nothing is drawn but the focus ring. The pointer presses the drawing under them,
+   and an end itself. */
+.ym-line__button {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: none;
+}
+.ym-line__button[data-end] { pointer-events: auto; cursor: move; }
+.ym-line__button:focus-visible { outline: var(--ym-focus-width, 3px) solid var(--focus); outline-offset: 1px; }
+
 /* ---- Start --------------------------------------------------------------------------------- */
 .ym-screen[data-screen="start"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -36,6 +36,7 @@ export type ShortcutAction =
   | "zoom-out"
   | "crop"
   | "auto-crop"
+  | "draw-lines"
   | "pick-white"
   | "nodes"
   | "delete-node"
@@ -256,6 +257,10 @@ export function shortcutFor(event: KeyLike, context: ShortcutContext = {}): Shor
       // Auto crop (`docs/20-auto-crop.md` §1): only in the Crop panel, one press one change, as F.
       if (context.mode !== "crop" || event.repeat || inMenuOrDialog(event.target)) return null;
       return { action: "auto-crop" };
+    case "k":
+      // Draw lines (`docs/40-perspective.md` §1): only in the Crop panel, one press one change, as A.
+      if (context.mode !== "crop" || event.repeat || inMenuOrDialog(event.target)) return null;
+      return { action: "draw-lines" };
     case "f":
       // Full screen: one press, one change (a key held down would flicker the window in and out of full screen). Crop needs its panel.
       if (event.repeat || context.mode === "crop" || inMenuOrDialog(event.target)) return null;

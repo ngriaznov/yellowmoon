@@ -10,6 +10,7 @@ import { showsWhole } from "../state/zoom";
 import type { AppStore } from "../state/store";
 import { imageAspectOf, isFullRect } from "./crop/cropMath";
 import { CropOverlay } from "./crop/CropOverlay";
+import { PerspectiveLines } from "./crop/PerspectiveLines";
 import type { CropSession } from "./crop/useCropSession";
 import { BrushLayer } from "./nodes/BrushLayer";
 import { FaceLayer } from "./nodes/FaceLayer";
@@ -303,7 +304,11 @@ export const PhotoView = memo(function PhotoView({ store, photo, rs, lookName, b
           <span className="ym-photo-note__text">{note.text}</span>
         </div>
       ) : crop ? (
-        <CropOverlay session={crop} cellAspect={cellSize.height > 0 ? cellSize.width / cellSize.height : undefined} />
+        <CropOverlay session={crop} cellAspect={cellSize.height > 0 ? cellSize.width / cellSize.height : undefined}>
+          {crop.perspective.drawing && photo && rs && cellSize.width > 0 ? (
+            <PerspectiveLines store={store} photo={photo} rs={rs} cell={cellSize} session={crop.perspective} />
+          ) : null}
+        </CropOverlay>
       ) : picking === "position" || picking === "target" ? (
         relightHandles && photo && rs && !before && cellSize.width > 0 ? <RelightHandles store={store} photo={photo} rs={rs} cell={cellSize} {...relightHandles} /> : null
       ) : picking === "centre" ? (

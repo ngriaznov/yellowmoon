@@ -505,7 +505,7 @@ describe("the shortcut table of docs/11", () => {
 });
 
 describe("the single-key switch (docs/28 A-P11)", () => {
-  /** The 21 keys the switch turns off: nine letters, the backslash, the nine digits, Delete and Backspace. */
+  /** The 22 keys the switch turns off: ten letters, the backslash, the nine digits, Delete and Backspace. */
   const SINGLE_KEYS: { name: string; event: KeyLike; context: ShortcutContext; action: string }[] = [
     { name: "P", event: key("p"), context: {}, action: "toggle-pick" },
     { name: "Z", event: key("z"), context: {}, action: "toggle-zoom" },
@@ -516,14 +516,15 @@ describe("the single-key switch (docs/28 A-P11)", () => {
     { name: "B", event: key("b"), context: { nodeView: true }, action: "bypass-node" },
     { name: "M", event: key("m"), context: { nodeView: true }, action: "mask-view" },
     { name: "A", event: key("a"), context: { mode: "crop" }, action: "auto-crop" },
+    { name: "K", event: key("k"), context: { mode: "crop" }, action: "draw-lines" },
     { name: "\\", event: key("\\"), context: {}, action: "before" },
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ name: String(n), event: key(String(n)), context: { tab: "look" } as ShortcutContext, action: "pick-look" })),
     { name: "Delete", event: key("Delete"), context: {}, action: "remove-photo" },
     { name: "Backspace", event: key("Backspace"), context: {}, action: "remove-photo" },
   ];
 
-  it("lists 21 keys", () => {
-    expect(SINGLE_KEYS).toHaveLength(21);
+  it("lists 22 keys", () => {
+    expect(SINGLE_KEYS).toHaveLength(22);
   });
 
   it.each(SINGLE_KEYS)("$name acts with the switch on (or not set) and does nothing with it off", ({ event, context, action }) => {

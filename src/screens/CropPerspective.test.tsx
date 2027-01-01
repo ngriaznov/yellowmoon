@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openPhotos, renderApp, valueOf } from "../test/harness";
 
 async function inCrop() {
@@ -101,5 +101,182 @@ describe("the Perspective card", () => {
     fireEvent.keyDown(slider("Amount"), { key: "End" });
     await act(() => app.api.flush());
     expect(within(card).getByText("This is as far as the photo can be corrected.")).toBeInTheDocument();
+  });
+});
+
+describe("Draw lines", () => {
+  // jsdom lays nothing out: every element is the 1200 × 800 cell, which the mock's 3:2 photo fills.
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800, toJSON: () => ({}) });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const layer = (): HTMLElement => document.querySelector<HTMLElement>(".ym-lines")!;
+
+  async function settle(app: Awaited<ReturnType<typeof renderApp>>) {
+    for (let i = 0; i < 4; i++) await act(() => app.api.flush());
+  }
+
+  async function drag(app: Awaited<ReturnType<typeof renderApp>>, from: [number, number], to: [number, number], on: Element = layer()) {
+    fireEvent.pointerDown(on, { button: 0, clientX: from[0], clientY: from[1] });
+    await settle(app);
+    fireEvent.pointerMove(window, { clientX: to[0], clientY: to[1] });
+    await settle(app);
+    fireEvent.pointerUp(window, { clientX: to[0], clientY: to[1] });
+    await settle(app);
+  }
+
+  async function drawing() {
+    const app = await inCrop();
+    const solve = vi.spyOn(app.app.api, "solvePerspective");
+    fireEvent.keyDown(window, { key: "k" });
+    await settle(app.app);
+    return { ...app, solve };
+  }
+
+  const LEFT: [[number, number], [number, number]] = [
+    [360, 120],
+    [300, 680],
+  ];
+  const RIGHT: [[number, number], [number, number]] = [
+    [840, 120],
+    [900, 680],
+  ];
+  const names = () => [...document.querySelectorAll(".ym-lines button")].map((b) => b.getAttribute("aria-label"));
+
+  it("K turns the tool on and off; the frame has no handles meanwhile", async () => {
+    const { app, card } = await drawing();
+    const button = within(card).getByRole("button", { name: /Draw lines/ });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(layer()).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Crop top left corner/ })).toBeNull();
+    expect(screen.getByRole("group", { name: "Crop frame" })).not.toHaveAttribute("tabindex");
+    fireEvent.keyDown(window, { key: "k" });
+    await settle(app);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(layer()).toBeNull();
+    expect(screen.getByRole("button", { name: /Crop top left corner/ })).toBeInTheDocument();
+  });
+
+  it("one line sets Straighten only, two set Vertical, and the lines have names", async () => {
+    const { app, solve } = await drawing();
+    await drag(app, ...LEFT);
+    expect(solve).toHaveBeenCalledTimes(1);
+    expect(stored(app)?.perspective).toMatchObject({ vertical_deg: 0, horizontal_deg: 0 });
+    expect(stored(app)?.angle_deg).not.toBe(0);
+    await drag(app, ...RIGHT);
+    expect(stored(app)?.perspective?.lines).toHaveLength(2);
+    expect(Math.abs(stored(app)!.perspective!.vertical_deg)).toBeGreaterThan(3);
+    expect(names()).toEqual([
+      "Vertical line 1",
+      "Vertical line 1, top end",
+      "Vertical line 1, bottom end",
+      "Vertical line 2",
+      "Vertical line 2, top end",
+      "Vertical line 2, bottom end",
+    ]);
+    expect(screen.queryByText("Drag along an edge that should be upright or level.")).toBeNull();
+  });
+
+  it("a click draws nothing", async () => {
+    const { app, solve } = await drawing();
+    await drag(app, [300, 300], [302, 301]);
+    expect(solve).not.toHaveBeenCalled();
+  });
+
+  it("a third line of a kind replaces the older, and a line of the other kind the lines that are there", async () => {
+    const { app, solve } = await drawing();
+    await drag(app, ...LEFT);
+    await drag(app, ...RIGHT);
+    await drag(app, [600, 100], [610, 700]);
+    expect(solve.mock.calls.at(-1)![1]).toHaveLength(2);
+    // The photo under the pointer is the corrected one, so the place is near the middle, not on it.
+    expect(solve.mock.calls.at(-1)![1][1]!.from[0]).toBeCloseTo(0.5, 1);
+    await drag(app, [200, 400], [1000, 420]);
+    expect(solve.mock.calls.at(-1)![1].map((l) => l.kind)).toEqual(["level"]);
+  });
+
+  it("lines that cross are refused in red and say so; the ones before stay", async () => {
+    const { app, card } = await drawing();
+    await drag(app, ...LEFT);
+    const before = stored(app)?.perspective;
+    await drag(app, [200, 120], [500, 680]);
+    expect(within(card).getByText("These two lines cross. Draw them along edges that run the same way.")).toBeInTheDocument();
+    expect(document.querySelector(".ym-line[data-refused]")).not.toBeNull();
+    expect(document.querySelector(".ym-line__cross")).not.toBeNull();
+    expect(stored(app)?.perspective).toEqual(before);
+  });
+
+  it("Delete removes a line, and Vertical by hand removes them all while Amount keeps them", async () => {
+    const { app, slider } = await drawing();
+    await drag(app, ...LEFT);
+    await drag(app, ...RIGHT);
+    fireEvent.keyDown(slider("Amount"), { key: "ArrowLeft" });
+    await settle(app);
+    expect(stored(app)?.perspective?.lines).toHaveLength(2);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Vertical line 2" }), { key: "Delete" });
+    await settle(app);
+    expect(stored(app)?.perspective?.lines).toHaveLength(1);
+    fireEvent.keyDown(slider("Vertical"), { key: "ArrowRight" });
+    await settle(app);
+    expect(stored(app)?.perspective?.lines).toEqual([]);
+    expect(names()).toEqual([]);
+  });
+
+  it("the arrows move an end, Shift ten times as far, and the core is asked when the key is let go", async () => {
+    const { app, solve } = await drawing();
+    await drag(app, ...LEFT);
+    solve.mockClear();
+    const end = screen.getByRole("button", { name: "Vertical line 1, top end" });
+    const before = stored(app)!.perspective!.lines[0]!.from;
+    fireEvent.keyDown(end, { key: "ArrowRight", shiftKey: true });
+    await settle(app);
+    fireEvent.keyDown(end, { key: "ArrowRight" });
+    await settle(app);
+    expect(solve).not.toHaveBeenCalled();
+    fireEvent.keyUp(end, { key: "ArrowRight" });
+    await settle(app);
+    expect(solve).toHaveBeenCalledTimes(1);
+    expect((stored(app)!.perspective!.lines[0]!.from[0] - before[0]) * 1200).toBeCloseTo(11, 0);
+  });
+
+  it("the pointer moves an end; nothing is asked until it is let go", async () => {
+    const { app, solve } = await drawing();
+    await drag(app, ...LEFT);
+    solve.mockClear();
+    const end = screen.getByRole("button", { name: "Vertical line 1, bottom end" });
+    fireEvent.pointerDown(end, { button: 0, clientX: 300, clientY: 680 });
+    fireEvent.pointerMove(window, { clientX: 340, clientY: 680 });
+    await settle(app);
+    expect(solve).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 340, clientY: 680 });
+    await settle(app);
+    expect(solve).toHaveBeenCalledTimes(1);
+  });
+
+  it("the first Esc puts the tool away, the second cancels the crop", async () => {
+    const { app } = await drawing();
+    await drag(app, ...LEFT);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await settle(app);
+    expect(layer()).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Crop" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await settle(app);
+    expect(screen.queryByRole("complementary", { name: "Crop" })).toBeNull();
+    expect(stored(app)?.perspective).toBeUndefined();
+    expect(stored(app)?.angle_deg ?? 0).toBe(0);
+  });
+
+  it("an answer that arrives after the panel closed is ignored", async () => {
+    const { app } = await drawing();
+    let answer: (a: Awaited<ReturnType<typeof app.api.solvePerspective>>) => void = () => {};
+    vi.spyOn(app.api, "solvePerspective").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await drag(app, ...LEFT);
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel/ }));
+    await settle(app);
+    await act(async () => answer({ kind: "solved", vertical_deg: 9, horizontal_deg: 0, straighten_deg: 1, limited: false }));
+    await settle(app);
+    expect(stored(app)?.perspective).toBeUndefined();
   });
 });

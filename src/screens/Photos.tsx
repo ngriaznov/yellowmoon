@@ -1787,6 +1787,10 @@ export function Photos() {
           tell("auto-crop", held, undefined, !crop.session.draft.auto);
         crop.session.toggleAuto();
         return true;
+      case "draw-lines":
+        if (!crop.session) return false;
+        crop.session.perspective.setDrawing(!crop.session.perspective.drawing);
+        return true;
       case "pick-white":
         fullScreen.leave();
         togglePickWhite();
@@ -1839,6 +1843,8 @@ export function Photos() {
           store.getState().relightView !== null
         )
           store.setMaskEye(null);
+        // The first Esc puts the Draw lines tool away, the next cancels the crop (`docs/40` §1).
+        else if (crop.session?.perspective.drawing) crop.session.perspective.setDrawing(false);
         else if (crop.session) crop.session.cancel();
         else if (panel === "export") store.closeExport();
         else if (view === "nodes" && graph.escape()) return true;

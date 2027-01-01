@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { usePointerDrag } from "../../components";
 import { fitInCell, handlePoint, HANDLES, moveRect, resizeRect } from "./cropMath";
 import type { Handle, Rect } from "./cropMath";
@@ -45,11 +45,13 @@ const KEY_STEP = 0.005;
  * The frame drawn and dragged is the session's `frame`: the one the person set, fitted inside the straightened photo. What a drag or a key
  * asks for goes to `setRect`, which keeps it inside (`docs/11-ui.md` §Crop, "No border in photos").
  */
-export function CropOverlay({ session, cellAspect = 1.5 }: { session: CropSession; cellAspect?: number }) {
+export function CropOverlay({ session, cellAspect = 1.5, children }: { session: CropSession; cellAspect?: number; children?: ReactNode }) {
   const { frame: rect, imageAspect, lockedRatio, setRect } = session;
   const picture = fitInCell(cellAspect, imageAspect);
   const image = useRef<HTMLDivElement>(null);
   const hintId = useId();
+  // While lines are drawn the frame is only shown: no handles, nothing to focus.
+  const { drawing } = session.perspective;
   const [dragging, setDragging] = useState(false);
   const gesture = useRef<{ handle: Handle | "move"; start: Rect; x: number; y: number } | null>(null);
 
@@ -117,7 +119,7 @@ export function CropOverlay({ session, cellAspect = 1.5 }: { session: CropSessio
   const onCellEdge = (handle: Handle): boolean =>
     (handle.includes("w") && atCell.left) || (handle.includes("e") && atCell.right) || (handle.includes("n") && atCell.top) || (handle.includes("s") && atCell.bottom);
   return (
-    <div className="ym-crop" data-dragging={dragging || undefined} onPointerDown={onPointerDown}>
+    <div className="ym-crop" data-dragging={dragging || undefined} data-drawing={drawing || undefined} onPointerDown={onPointerDown}>
       <div
         ref={image}
         className="ym-crop__image"
@@ -125,9 +127,9 @@ export function CropOverlay({ session, cellAspect = 1.5 }: { session: CropSessio
       >
         <div
           className="ym-crop__frame"
-          data-handle="move"
+          data-handle={drawing ? undefined : "move"}
           role="group"
-          tabIndex={0}
+          tabIndex={drawing ? undefined : 0}
           aria-label="Crop frame"
           aria-describedby={hintId}
           style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.width), height: pct(rect.height) }}
@@ -141,7 +143,7 @@ export function CropOverlay({ session, cellAspect = 1.5 }: { session: CropSessio
             <i style={{ top: "33.333%", left: 0, right: 0, height: 1 }} />
             <i style={{ top: "66.666%", left: 0, right: 0, height: 1 }} />
           </div>
-          {HANDLES.map((handle) => {
+          {(drawing ? [] : HANDLES).map((handle) => {
             const at = handlePoint({ x: 0, y: 0, width: 1, height: 1 }, handle);
             return (
               <button
@@ -158,6 +160,7 @@ export function CropOverlay({ session, cellAspect = 1.5 }: { session: CropSessio
           })}
         </div>
       </div>
+      {children}
       <span id={hintId} className="sr-only">
         {FRAME_HINT}
       </span>
