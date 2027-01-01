@@ -622,6 +622,7 @@ impl Geometry {
             perspective: plan.map(|p| p.inverse),
             canvas: (cw as f64, ch as f64),
             buffer: (buf.0 as f64, buf.1 as f64),
+            window: None,
         }
     }
 
@@ -811,9 +812,28 @@ pub struct Grid {
     perspective: Option<Projective>,
     canvas: (f64, f64),
     buffer: (f64, f64),
+    /// The part of the output that may show the photo ([`Grid::cut_to`]).
+    window: Option<[f64; 4]>,
 }
 
 impl Grid {
+    /// The same grid for a view of the final image: `view_to_final` takes output positions to the pixels of
+    /// the final image, which is `image` pixels large, and everything beyond that image is outside, so that a
+    /// view shows the crop's frame and paper beside it. The whole crop canvas as the frame
+    /// ([`NormRect::FULL`], which is what the open Crop panel sends) has no such limit: the corrected or
+    /// straightened photo is then seen whole. The map must be a scale and a shift, as every view's is.
+    #[must_use]
+    pub fn cut_to(mut self, view_to_final: &Affine, image: (usize, usize)) -> Grid {
+        if self.geometry.crop != NormRect::FULL
+            && let Some(back) = view_to_final.inverse()
+        {
+            let (ax, ay) = back.apply(0.0, 0.0);
+            let (bx, by) = back.apply(image.0 as f64, image.1 as f64);
+            self.window = Some([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]);
+        }
+        self
+    }
+
     /// The buffer position (continuous, pixel `i` centred at `i + 0.5`) that output pixel
     /// `(x, y)` samples, or `None` when it falls outside the photo (an empty corner of a
     /// straightened canvas, or outside the image in a viewport).
@@ -827,12 +847,17 @@ impl Grid {
     #[inline]
     #[must_use]
     pub fn source_at(&self, ox: f64, oy: f64) -> Option<(f64, f64)> {
+        // A small tolerance keeps the edge pixels of an exact grid inside.
+        let tol = 1e-6;
+        if let Some([x0, y0, x1, y1]) = self.window
+            && (ox < x0 - tol || oy < y0 - tol || ox > x1 + tol || oy > y1 + tol)
+        {
+            return None;
+        }
         let (mut px, mut py) = self.to_canvas.apply(ox, oy);
         if let Some(h) = &self.perspective {
             (px, py) = h.apply(px, py)?;
         }
-        // A small tolerance keeps the edge pixels of an exact grid inside.
-        let tol = 1e-6;
         if px < -tol || py < -tol || px > self.canvas.0 + tol || py > self.canvas.1 + tol {
             return None;
         }
@@ -865,6 +890,7 @@ impl Grid {
         )
         .with_warp(self.geometry.warp)
         .with_perspective(self.perspective)
+        .with_window(self.window)
     }
 
     /// The smallest rectangle of the buffer (integer pixels, `x0 <= x < x1`) that holds every

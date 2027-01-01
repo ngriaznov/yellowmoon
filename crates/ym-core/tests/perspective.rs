@@ -819,7 +819,17 @@ fn the_inside_rows_and_the_source_bounds_are_the_predicates_own() {
             rng.between(60.0, 200.0) as usize,
             rng.between(60.0, 200.0) as usize,
         );
-        let grid = g.grid(buf, out).sampler_grid();
+        // Every other grid shows only a window of its output, as a view of a cropped photo does.
+        let window = (case % 2 == 1).then(|| {
+            let (x0, y0) = (rng.between(0.0, 40.0), rng.between(0.0, 40.0));
+            [
+                x0,
+                y0,
+                x0 + rng.between(1.0, 150.0),
+                y0 + rng.between(1.0, 150.0),
+            ]
+        });
+        let grid = g.grid(buf, out).sampler_grid().with_window(window);
         let off = (rng.between(0.0, 20.0) as usize, 3usize);
         let (w, h) = (out.0, out.1);
         for n in [1usize, 3] {
@@ -850,6 +860,7 @@ fn the_inside_rows_and_the_source_bounds_are_the_predicates_own() {
                     continue;
                 };
                 let (x0, y0, x1, y1) = bounds.expect("the rectangle samples the photo");
+
                 // Two pixels of filter about every position are inside the bounds.
                 assert!(
                     (x0 as f64) <= (sx - 2.0).max(0.0)
