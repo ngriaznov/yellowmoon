@@ -1,0 +1,39 @@
+/* The mock-ups' own pieces (PC-02). Everything else is the app's stylesheet (base/app.css). */
+.pc-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.pc-ground { background: var(--paper); }
+.pc-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Draw lines on: no handles, a hairline frame, a lighter dim, so that edges outside the frame can still be seen and traced. */
+.pc-drawing .ym-crop__frame { border: 1px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 0 0 4000px rgb(8 8 12 / 0.4); }
+.pc-drawing { cursor: crosshair; }
+/* The lines. White over a dark casing reads on light and dark; no yellow. Vertical is solid, level is dashed. */
+.pc-case { stroke: rgb(0 0 0 / 0.65); stroke-width: 4; fill: none; stroke-linecap: round; }
+.pc-line { stroke: #fff; stroke-width: 1.5; fill: none; }
+.pc-line[data-kind="level"] { stroke-dasharray: 9 6; }
+.pc-end { fill: rgb(20 20 24 / 0.55); stroke: #fff; stroke-width: 2; }
+.pc-endcase { fill: none; stroke: rgb(0 0 0 / 0.7); stroke-width: 1.5; }
+.pc-selected .pc-case { stroke-width: 6; }
+.pc-selected .pc-line { stroke-width: 3; }
+.pc-selected .pc-end { fill: #fff; stroke: rgb(0 0 0 / 0.8); stroke-width: 2; }
+.pc-selected .pc-endcase { stroke: #fff; stroke-width: 2; }
+/* A refused line: red is for what failed (docs/11). */
+.pc-refused .pc-line { stroke: #ff6b6b; }
+.pc-refused .pc-end { stroke: #ff6b6b; }
+.pc-extend { stroke: #ff6b6b; stroke-width: 1.5; stroke-dasharray: 2 5; fill: none; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.pc-cross { stroke: #ff6b6b; stroke-width: 3; fill: none; stroke-linecap: round; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+.pc-lens-rim { fill: none; stroke: #fff; stroke-width: 2; }
+.pc-lens-out { fill: none; stroke: rgb(0 0 0 / 0.7); stroke-width: 2; }
+/* Sheets */
+.pc-sheet { width: 1440px; box-sizing: border-box; padding: 40px 48px 56px; color: #fff; font-family: Figtree, sans-serif; }
+.pc-sheet h1 { font-size: 30px; font-weight: 800; margin: 0 0 6px; }
+.pc-sheet p.pc-lead { margin: 0 0 28px; color: var(--muted-foreground); font-size: 14px; }
+.pc-sheet h2 { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 10px; }
+.pc-row { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 32px; }
+.pc-col { flex: 1; min-width: 0; }
+.pc-cardbox { width: 400px; border: 1px solid var(--rim); background: #1c1c1e; }
+.pc-cardbox .ym-card { border: 0; }
+.pc-fig { margin: 0; }
+.pc-fig img { display: block; max-width: 100%; border: 1px solid var(--rim); }
+.pc-fig figcaption { font-size: 13px; margin-top: 8px; color: var(--muted-foreground); line-height: 1.45; }
+.pc-fig figcaption b { color: #fff; display: block; font-size: 14px; }
+.pc-stage { height: 470px; display: flex; align-items: center; justify-content: center; }
+.pc-stage img { max-height: 100%; }
