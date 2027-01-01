@@ -21,7 +21,7 @@ export function writeLeaningWalls(folder) {
     for (let x = 0; x < WIDTH; x++) {
       const cover = (from, to) => Math.max(0, Math.min(x + 1, to) - Math.max(x, from));
       // A square between the walls, near the top: which way up the picture is.
-      const square = y >= 0.22 * HEIGHT && y < 0.28 * HEIGHT ? cover(0.42 * WIDTH, 0.5 * WIDTH) : 0;
+      const square = y >= 0.22 * HEIGHT && y < 0.28 * HEIGHT ? cover(0.46 * WIDTH, 0.54 * WIDTH) : 0;
       const dark = (inRows ? cover(left, left + 0.1 * WIDTH) + cover(right - 0.1 * WIDTH, right) : 0) + square;
       const value = Math.round(65535 * (0.3 - 0.27 * dark));
       for (let c = 0; c < 3; c++) pixels.writeUInt16LE(value, (y * WIDTH + x) * 6 + 2 * c);
@@ -132,6 +132,12 @@ export function perspectiveReports(context, check) {
     check("each line still lies on its edge", off.every((d) => d !== null && Math.abs(d) <= 3), `${off.map((d) => (d === null ? "not found" : d.toFixed(1))).join(", ")} px beside it`);
   }
 
+  function same({ from, to }) {
+    const b = gray(shots.get(to));
+    const d = difference(gray(shots.get(from), ["-resize", `${b.width}x${b.height}!`]), b);
+    check("reopening shows the same picture under the frame", d < 4, `mean difference ${d.toFixed(2)} of 255 from what was there when Done was pressed`);
+  }
+
   function turned({ from, to }) {
     const b = gray(shots.get(to));
     const resized = ["-resize", `${b.width}x${b.height}!`];
@@ -175,6 +181,7 @@ export function perspectiveReports(context, check) {
   return (kind, payload) => {
     if (kind === "perspective-edges") edges(payload);
     else if (kind === "perspective-shot") shot(payload.name, payload.box);
+    else if (kind === "perspective-same") same(payload);
     else if (kind === "perspective-turned") turned(payload);
     else if (kind === "perspective-export-start") exportedBefore = new Set(readdirSync(context().exportDir));
     else if (kind === "perspective-export") exported(payload);

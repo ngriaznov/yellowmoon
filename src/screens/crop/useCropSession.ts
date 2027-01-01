@@ -458,9 +458,12 @@ export function useCropSession(
     // A stored crop that pokes past the straightened photo (an older crop, or one from a settings file) is the base: the panel shows and
     // sends its fit, and Cancel leaves the stored one as it was.
     commit(next);
+    // The core draws the stored crop until it is told otherwise. Under a correction the frame is never the whole photo, and the picture
+    // under it has to be the whole corrected one: it is asked for at once.
+    if (crop?.perspective && !isFullRect(crop.rect)) push(next);
     // A crop made by Auto opens with Auto on, and the proposal is asked for again to fill the note (it is the same, docs/20 §9).
     if (next.auto) ask(next.aspect, next.orientation);
-  }, [rs, ask, commit, forgetAuto, forgetLines]);
+  }, [rs, ask, commit, forgetAuto, forgetLines, push]);
 
   if (!draft || !photo) return { session: null, start, active: false };
 

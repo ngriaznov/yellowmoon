@@ -93,7 +93,7 @@
     await waitFor("the sliders to move", () => Math.abs(slider("Vertical")) > 1, 20000).catch(() => null);
     await sleep(1500);
     await settle();
-    // The top of the walls leans 0.04 of the width on each side: 15.1° of tilt at the 35 mm assumed for a file without a focal length.
+    // The top of the walls leans 0.04 of the width on each side: 15.1° of tilt at the 35 mm assumed for a file without a focal length, give or take the whole pixels the pointer lands on.
     const solved = sliders();
     record("two drags give a solve and the sliders move", Math.abs(solved[0] - 15.1) < 1.5 && Math.abs(solved[1]) < 0.5 && Math.abs(solved[2]) < 0.5, `Vertical ${solved[0]}, Horizontal ${solved[1]}, Straighten ${solved[2]}`);
     const lines = pointer.drawnLines();
@@ -113,12 +113,17 @@
 
     // 4. Done, reopen, Cancel.
     await sleep(5000);
+    const frameBox = () => pointer.screenBox(q(".ym-crop__frame").getBoundingClientRect());
+    await drawing(false);
+    await pointer.withoutMarks(() => send("perspective-shot", { name: "before-done", box: frameBox() }));
     await close("Done");
     const kept1 = await storedCrop();
     const p = kept1 && kept1.perspective;
     record("Done keeps the correction", !!p && Math.abs(p.vertical_deg - solved[0]) <= 0.06 && p.lines.length === 2, JSON.stringify(p && [p.vertical_deg, p.horizontal_deg, p.lines.length]));
     await openCrop();
     record("reopening shows the same values", JSON.stringify(sliders()) === JSON.stringify(solved), `${sliders().join(", ")}; left at ${solved.join(", ")}`);
+    await pointer.withoutMarks(() => send("perspective-shot", { name: "reopened", box: frameBox() }));
+    await send("perspective-same", { from: "before-done", to: "reopened" });
     const knob = q('[role="slider"]', region("Perspective"));
     knob.focus();
     for (let i = 0; i < 20; i++) knob.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
@@ -130,7 +135,6 @@
 
     // 5. A quarter turn keeps the picture, turned.
     await openCrop();
-    const frameBox = () => pointer.screenBox(q(".ym-crop__frame").getBoundingClientRect());
     await pointer.withoutMarks(() => send("perspective-shot", { name: "upright", box: frameBox() }));
     const src = frame() ? frame().src : "";
     button("Rotate 90°").click();
@@ -148,8 +152,9 @@
     // 6. The export has the frame's size.
     await openCrop();
     const shown = q(".ym-crop__frame").getBoundingClientRect();
-    const crop = await storedCrop();
     await close("Cancel");
+    // Read with the panel closed: while it is open the crop sent is the whole canvas.
+    const crop = await storedCrop();
     const prefs = await invoke("preferences_get");
     await invoke("preferences_set", { patch: { export_defaults: Object.assign({}, prefs.export_defaults, { format: "jpeg", size: { kind: "full" }, destination: config.exportDir }) } });
     await emit("looks_changed", null);

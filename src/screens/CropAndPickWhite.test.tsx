@@ -58,6 +58,22 @@ describe("the Crop panel", () => {
     expect([pct(frame(), "left"), pct(frame(), "top"), pct(frame(), "width"), pct(frame(), "height")]).toEqual([0, 0, 100, 100]);
   });
 
+  it("opening it on a corrected, cropped photo asks for the whole photo under the frame, and Cancel gives the crop back", async () => {
+    const spy = await setup();
+    const perspective = { vertical_deg: 10, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] };
+    const kept = { rect: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 }, angle_deg: 0, aspect: "original" as const, perspective };
+    await h!.store.update(inputPatch({ crop: kept }), true);
+    spy.mockClear();
+    await startCrop();
+    await waitFor(() => expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { ...kept, rect: FULL_RECT }, orientation: 0 })));
+    await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
+    await waitFor(() => expect(settings().values.input.crop).toEqual(kept));
+    // Looking changed nothing: one undo takes back the crop itself.
+    await h!.user.keyboard("{Meta>}z{/Meta}");
+    await waitFor(() => expect(settings().values.input.crop).toBeNull());
+    expect(h!.store.getState().canUndo).toBe(false);
+  });
+
   it("describes the frame by what the arrow keys do to it", async () => {
     await setup();
     await startCrop();
