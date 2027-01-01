@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { usePointerDrag } from "../../components";
-import { fitInCell, handlePoint, HANDLES, moveRect, resizeRect } from "./cropMath";
+import { fitInCell, handlePoint, HANDLES, moveRect, nudgedCorner, resizeRect } from "./cropMath";
 import type { Handle, Rect } from "./cropMath";
 import type { CropSession } from "./useCropSession";
 
@@ -96,8 +96,7 @@ export function CropOverlay({ session, cellAspect = 1.5, children }: { session: 
       setRect(moveRect(rect, dx, dy));
       return;
     }
-    const from = handlePoint(rect, handle);
-    setRect(resizeRect(rect, handle, { x: from.x + dx, y: from.y + dy }, lockedRatio, imageAspect));
+    setRect(resizeRect(rect, handle, nudgedCorner(rect, handle, dx, dy, lockedRatio, imageAspect), lockedRatio, imageAspect));
   };
 
   // A handle on a frame edge that sits on the edge of the cell would be half cut off; draw it just inside instead. A handle on the
