@@ -1583,7 +1583,10 @@ fn the_fallback_viewport_sends_frames_for_the_cell_and_follows_the_input() {
 
 #[test]
 fn the_mask_view_is_set_with_the_mode_kept_and_dropped_with_none() {
-    use crate::wire::{MaskStyle, MaskView};
+    use crate::wire::{
+        MaskStyle, MaskView, Num, Perspective, PerspectiveLine, PerspectiveLineKind,
+        PerspectiveSolve,
+    };
     use ym_core::pipeline::{MaskStyle as CoreStyle, MaskView as CoreView};
     let h = Harness::new();
     h.open(1);
@@ -8213,5 +8216,92 @@ fn the_tools_that_name_a_node_reach_an_inner_node_by_its_path_through_the_bridge
             .expect_err("the Input")
             .message,
         nowhere
+    );
+}
+
+#[test]
+fn the_perspective_commands_solve_propose_and_magnify() {
+    let h = Harness::new();
+    h.open(1);
+    let opened = h.develop();
+    let id = h.first();
+    assert!(opened.photos[0].focal_diagonals.0 > 0.1);
+
+    // Two edges that lean together towards the top.
+    let line = |from: [f64; 2], to: [f64; 2]| PerspectiveLine {
+        kind: PerspectiveLineKind::Vertical,
+        from: from.map(Num),
+        to: to.map(Num),
+    };
+    let lines = [
+        line([0.25, 0.9], [0.32, 0.1]),
+        line([0.75, 0.9], [0.68, 0.1]),
+    ];
+    let upright = crate::wire::Orientation(0);
+    let solved = h
+        .api
+        .solve_perspective(id, &lines, upright, Num(0.0))
+        .expect("solve");
+    let PerspectiveSolve::Solved {
+        vertical_deg,
+        horizontal_deg,
+        straighten_deg,
+        ..
+    } = solved
+    else {
+        panic!("{solved:?}");
+    };
+    assert!(
+        vertical_deg.0 > 3.0 && horizontal_deg.0 == 0.0,
+        "{solved:?}"
+    );
+    assert!(straighten_deg.0.abs() < 0.2, "{solved:?}");
+    let crossing = [
+        line([0.25, 0.9], [0.75, 0.1]),
+        line([0.75, 0.9], [0.25, 0.1]),
+    ];
+    assert_eq!(
+        h.api
+            .solve_perspective(id, &crossing, upright, Num(0.0))
+            .expect("solve"),
+        PerspectiveSolve::Crossing
+    );
+    assert_eq!(
+        h.api
+            .solve_perspective(id, &[line([0.5, 0.5], [0.5, 0.5])], upright, Num(0.0))
+            .expect("solve"),
+        PerspectiveSolve::TooShort
+    );
+    assert!(h.api.solve_perspective(id, &[], upright, Num(0.0)).is_err());
+
+    // The magnifier: a square PNG served on `ym-frame`.
+    let url = h
+        .api
+        .perspective_patch(id, [Num(0.3), Num(0.4)], 96)
+        .expect("patch");
+    assert_eq!(png_size(&served(&h, &url)), (96, 96));
+
+    // Auto crop keeps the angle it is given with the correction.
+    let perspective = Perspective {
+        vertical_deg,
+        horizontal_deg,
+        amount: Num(100.0),
+        aspect: Num(0.0),
+        lines: lines.to_vec(),
+    };
+    let suggestion = h
+        .api
+        .suggest_crop(
+            id,
+            crate::wire::CropAspect::Original,
+            upright,
+            Num(-1.5),
+            Some(perspective),
+        )
+        .expect("a proposal");
+    assert_eq!(suggestion.angle_deg, Num(-1.5));
+    assert!(
+        suggestion.frames[0].rect.width.0 < 0.999 && suggestion.frames[0].rect.width.0 > 0.4,
+        "{suggestion:?}"
     );
 }
