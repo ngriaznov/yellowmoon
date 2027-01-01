@@ -963,23 +963,21 @@ mod tests {
     #[test]
     fn the_focal_length_comes_from_the_best_the_file_says() {
         let f = equivalent_focal;
-        assert_eq!(f(Some(36), Some(24.0), Some(23.5), Some(1.5)), 36.0);
+        assert_eq!(f(Some(36), Some(24.0), Some(23.5), Some(1.5), None), 36.0);
         // A 23.5 mm wide 3:2 sensor has a crop factor of 1.53.
-        let from_width = f(None, Some(24.0), Some(23.5), Some(2.0));
+        let from_width = f(None, Some(24.0), Some(23.5), Some(2.0), None);
         assert!((from_width - 24.0 * 43.27 / (23.5 * 13f64.sqrt() / 3.0)).abs() < 1e-9);
         assert!((from_width - 36.8).abs() < 0.1, "{from_width}");
-        assert_eq!(f(Some(0), Some(24.0), None, Some(1.5)), 36.0);
+        assert_eq!(f(Some(0), Some(24.0), None, Some(1.5), None), 36.0);
         // A manual lens, a file without a sensor, nonsense.
-        assert_eq!(f(None, None, Some(35.7), None), 35.0);
-        assert_eq!(f(None, Some(24.0), None, None), 35.0);
-        assert_eq!(f(Some(60000), Some(0.0), None, Some(1.5)), 35.0);
-        assert_eq!(f(None, Some(f64::NAN), Some(f64::NAN), Some(-1.0)), 35.0);
+        assert_eq!(f(None, None, Some(35.7), None, None), 35.0);
+        assert_eq!(f(None, Some(24.0), None, None, None), 35.0);
+        assert_eq!(f(Some(60000), Some(0.0), None, Some(1.5), None), 35.0);
+        assert_eq!(
+            f(None, Some(f64::NAN), Some(f64::NAN), Some(-1.0), None),
+            35.0
+        );
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     /// The order of `docs/40` section 2.2: the file's 35 mm value, the registry's width or a crop factor,
     /// the sensor's size from the `FocalPlane` tags, 35 mm.
