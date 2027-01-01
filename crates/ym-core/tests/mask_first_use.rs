@@ -252,7 +252,11 @@ fn the_slots_warm_up_is_one_job_a_kernel_and_compiles_them_all() {
         return;
     }
     let jobs = slot.warm_up_for_viewer();
-    assert_eq!(jobs.len(), KernelId::ALL.len());
+    let kernels = KernelId::ALL
+        .into_iter()
+        .filter(|k| !k.is_on_demand())
+        .count();
+    assert_eq!(jobs.len(), kernels);
     for job in jobs {
         assert_eq!(job.wait().expect("job").expect("compiled"), 1);
     }
@@ -261,7 +265,7 @@ fn the_slots_warm_up_is_one_job_a_kernel_and_compiles_them_all() {
         .into_iter()
         .map(|j| j.wait().expect("job").expect("compiled"))
         .sum();
-    assert_eq!(again, KernelId::ALL.len());
+    assert_eq!(again, kernels);
     assert_eq!(gpu.counters().since(before).pipelines, 0, "already built");
-    assert!(gpu.counters().pipelines >= KernelId::ALL.len() as u64);
+    assert!(gpu.counters().pipelines >= kernels as u64);
 }

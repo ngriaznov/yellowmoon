@@ -51,6 +51,18 @@
 //! rounding of the displacement, about 1e-5 px at 50 MP, and a pixel is still a function of the
 //! absolute column and row only, so a tile and the whole frame agree bit for bit.
 //!
+//! # The perspective correction
+//!
+//! A grid with [`SamplerGrid::perspective`] (`docs/40` section 2.4) is projective, not separable. It is drawn
+//! by a second pipeline ([`KernelId::SamplerPerspective`], compiled when first used): the same shader body with
+//! its positions from a table of blocks of absolute output pixels (32 x 32, halved while the grid shrinks the
+//! photo: [`SamplerGrid::perspective_block_px`]), each holding the map about one of
+//! the block's points ([`PerspectiveBlock`](crate::cpu::sampler::PerspectiveBlock)): `p0 + J d / (1 + g . d)`,
+//! exact in real numbers. In `f32` a position differs from the CPU's by at most 5e-6 px up to a shrink of 4 and
+//! by about 4e-6 of an output pixel beyond (measured, `cpu::sampler`'s block test; 4.2e-6 px on lavapipe). The bend, the
+//! photo-frame planes and the inside test are as without a correction, and a tile equals the whole frame bit for
+//! bit (D5). The tables are never snapped: a view under a correction is like a straightened one.
+//!
 //! # Entry points
 //!
 //! [`encode_sample`] records the pass into a [`PassList`] and returns the
@@ -71,9 +83,9 @@ use crate::image::GpuImage;
 use crate::pool::PooledBuffer;
 use crate::stream::{PassList, upload_bytes};
 
-/// The uniform block of `sampler.wgsl` (`SamplerU`): 256 bytes. Members 4 to 13 are the lens's bend and are
+/// The uniform block of `sampler.wgsl` (`SamplerU`): 272 bytes. Members 4 to 13 are the lens's bend and are
 /// zero without one; the last three place the pixel in the photo frame and are zero unless the photo-frame
-/// planes are asked for.
+/// planes are asked for, and the last member is read under a perspective correction only.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct SamplerU {
@@ -107,6 +119,9 @@ struct SamplerU {
     pm: [f32; 4],
     /// Its offset (`x, y`) and `1 / buffer width`, `1 / buffer height`.
     pt: [f32; 4],
+    /// Under a perspective correction: the window's first output position modulo the block's side (`x, y`),
+    /// the blocks in a row of the table and the block's side.
+    bk: [u32; 4],
 }
 
 impl SamplerU {
@@ -276,9 +291,73 @@ fn row_entries(
     v
 }
 
+/// One block's entry of a corrected grid's table (48 bytes, `Block` of `sampler_blocks.wgsl`):
+/// [`PerspectiveBlock`](crate::cpu::sampler::PerspectiveBlock) with the position split and less the source
+/// window's origin.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default, Debug, PartialEq)]
+struct BlockEntry {
+    int: [i32; 2],
+    frac: [f32; 2],
+    jacobian: [f32; 4],
+    gradient: [f32; 2],
+    centre: [f32; 2],
+}
+
+/// The table of a corrected grid for the window `w x h` at offset `off`: one entry for every block of absolute
+/// output pixels the window meets, row by row, and the blocks in a row. A block with nothing of the photo has
+/// a zero entry, which no pixel reads (the inside test is the host's). The source position is split in `f64`
+/// before the source window's integer origin is taken off, so the fraction is the same whatever the window.
+fn block_entries(
+    grid: &SamplerGrid,
+    side: usize,
+    off: (usize, usize),
+    w: usize,
+    h: usize,
+    origin: (usize, usize),
+) -> (Vec<BlockEntry>, usize) {
+    let (bx0, bx1) = (off.0 / side, (off.0 + w - 1) / side);
+    let (by0, by1) = (off.1 / side, (off.1 + h - 1) / side);
+    let mut v = Vec::with_capacity((bx1 - bx0 + 1) * (by1 - by0 + 1));
+    for by in by0..=by1 {
+        for bx in bx0..=bx1 {
+            let entry =
+                grid.perspective_block(side, bx, by)
+                    .map_or_else(BlockEntry::default, |b| {
+                        let (xi, xf) = split(b.at[0]);
+                        let (yi, yf) = split(b.at[1]);
+                        let [[a, bb], [c, d]] = b.jacobian;
+                        BlockEntry {
+                            int: [xi - origin.0 as i32, yi - origin.1 as i32],
+                            frac: [xf, yf],
+                            jacobian: [a as f32, bb as f32, c as f32, d as f32],
+                            gradient: b.gradient.map(|g| g as f32),
+                            centre: b.centre.map(|c| c as f32),
+                        }
+                    });
+            v.push(entry);
+        }
+    }
+    (v, bx1 - bx0 + 1)
+}
+
 /// The WGSL of the sampler kernel.
 pub(super) fn body() -> String {
-    String::from(include_str!("../shaders/sampler.wgsl"))
+    [
+        include_str!("../shaders/sampler.wgsl"),
+        include_str!("../shaders/sampler_tables.wgsl"),
+    ]
+    .concat()
+}
+
+/// The WGSL of the sampler kernel for a grid under a perspective correction: the same body, its positions
+/// from the block table.
+pub(super) fn body_perspective() -> String {
+    [
+        include_str!("../shaders/sampler.wgsl"),
+        include_str!("../shaders/sampler_blocks.wgsl"),
+    ]
+    .concat()
 }
 
 /// The size of the largest storage binding a sampling pass writing the `window` makes (K4 of
@@ -297,8 +376,9 @@ fn kernel_code(kernel: Kernel) -> u32 {
 
 /// Records the sampling pass: the `w x h` output pixels at offset `off` of `grid`, read from `src`
 /// (three planes of camera RGB), an image whose pixel (0, 0) is buffer pixel `src_origin`. Returns the
-/// four-plane result (module notes). The only upload is the uniform block and the row intervals of
-/// the inside test (`8 h n^2` bytes, `n` the box size).
+/// four-plane result (module notes). The uploads are the uniform block, the row intervals of
+/// the inside test (`8 h n^2` bytes, `n` the box size) and the position tables: `16 (w + h) n` bytes, or
+/// under a perspective correction 48 bytes a block of output pixels (32 x 32 unless the grid shrinks the photo).
 ///
 /// # Errors
 ///
@@ -335,13 +415,6 @@ pub fn encode_sample_at(
     positions: bool,
 ) -> Result<GpuImage, GpuError> {
     let ctx = passes.context();
-    if grid.perspective.is_some() {
-        // Until the kernel makes it (PC-04), never a picture without the correction: the host samples.
-        return Err(GpuError::InvalidInput(
-            "the sampler on the graphics card does not make a perspective correction yet"
-                .to_owned(),
-        ));
-    }
     if w == 0 || h == 0 {
         return Err(GpuError::InvalidInput(format!(
             "the sampler needs a non-empty output, not {w} x {h}"
@@ -361,19 +434,39 @@ pub fn encode_sample_at(
     }
     let kernel = grid.kernel();
     let taps = kernel.taps();
-    let m = grid.affine_to_buffer();
     let inside = grid.inside_rows(off, w, h, taps);
-    let snapped = snapped_carriers(grid, &m);
-    let cols = column_entries(&m, off.0, w, taps, src_origin, snapped);
-    let rows = row_entries(&m, off.1, h, taps, src_origin, snapped);
     let mut table = |label: &str, bytes: &[u8]| -> Result<_, GpuError> {
         let buf = ctx.pool().acquire(label, bytes.len() as u64, STORAGE_IN)?;
         upload_bytes(ctx, &buf, 0, bytes)?;
         Ok(passes.keep(buf))
     };
-    let cols_buf = table("sampler columns", bytemuck::cast_slice(&cols))?;
-    let rows_buf = table("sampler rows", bytemuck::cast_slice(&rows))?;
     let inside_buf = table("sampler inside", bytemuck::cast_slice(&inside))?;
+    // Where the positions come from (bindings 2 and 3): the blocks of a corrected grid, else the columns
+    // and the rows.
+    let mut bk = [0; 4];
+    let (positions_buf, rows_buf) = if grid.perspective.is_some() {
+        let side = grid.perspective_block_px();
+        let (blocks, per_row) = block_entries(grid, side, off, w, h, src_origin);
+        bk = [
+            (off.0 % side) as u32,
+            (off.1 % side) as u32,
+            per_row as u32,
+            side as u32,
+        ];
+        (
+            table("sampler blocks", bytemuck::cast_slice(&blocks))?,
+            None,
+        )
+    } else {
+        let m = grid.affine_to_buffer();
+        let snapped = snapped_carriers(grid, &m);
+        let cols = column_entries(&m, off.0, w, taps, src_origin, snapped);
+        let rows = row_entries(&m, off.1, h, taps, src_origin, snapped);
+        (
+            table("sampler columns", bytemuck::cast_slice(&cols))?,
+            Some(table("sampler rows", bytemuck::cast_slice(&rows))?),
+        )
+    };
     let out = GpuImage::alloc(
         ctx,
         "sampled",
@@ -402,18 +495,26 @@ pub fn encode_sample_at(
     if positions {
         u.set_positions(grid, src_origin);
     }
+    u.bk = bk;
     let ub = passes.uniform("sampler uniform", &u)?;
+    let mut entries = vec![
+        (0, ub.binding()),
+        (1, src.buf.binding()),
+        (2, positions_buf.binding()),
+        (4, inside_buf.binding()),
+        (5, out.buf.binding()),
+    ];
+    let id = match &rows_buf {
+        Some(rows) => {
+            entries.push((3, rows.binding()));
+            KernelId::Sampler
+        }
+        None => KernelId::SamplerPerspective,
+    };
     passes.dispatch(
-        KernelId::Sampler,
+        id,
         "sampler",
-        &[
-            (0, ub.binding()),
-            (1, src.buf.binding()),
-            (2, cols_buf.binding()),
-            (3, rows_buf.binding()),
-            (4, inside_buf.binding()),
-            (5, out.buf.binding()),
-        ],
+        &entries,
         (w.div_ceil(16) as u32, h.div_ceil(16) as u32, 1),
     )?;
     Ok(out)
@@ -482,7 +583,7 @@ mod tests {
         let naga::TypeInner::Struct { members, span } = &module.types[var.ty].inner else {
             panic!("su is not a struct");
         };
-        let fields: [(&str, usize); 16] = [
+        let fields: [(&str, usize); 17] = [
             ("dims", offset_of!(SamplerU, dims)),
             ("src", offset_of!(SamplerU, src)),
             ("mode", offset_of!(SamplerU, mode)),
@@ -499,6 +600,7 @@ mod tests {
             ("po", offset_of!(SamplerU, po)),
             ("pm", offset_of!(SamplerU, pm)),
             ("pt", offset_of!(SamplerU, pt)),
+            ("bk", offset_of!(SamplerU, bk)),
         ];
         assert_eq!(members.len(), fields.len());
         for (member, (name, offset)) in members.iter().zip(fields) {
@@ -506,6 +608,9 @@ mod tests {
             assert_eq!(member.offset as usize, offset, "offset of {name}");
         }
         assert_eq!(*span as usize, size_of::<SamplerU>());
+        assert_eq!(size_of::<BlockEntry>(), 48);
+        assert_eq!(offset_of!(BlockEntry, jacobian), 16);
+        assert_eq!(offset_of!(BlockEntry, centre), 40);
         // The position entry: two i32, then two f32.
         assert_eq!(size_of::<PosEntry>(), 16);
         assert_eq!(offset_of!(PosEntry, frac), 8);

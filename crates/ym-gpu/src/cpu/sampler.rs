@@ -38,8 +38,9 @@
 //! the *corrected* photo, and [`Projective`] takes that to the canvas, before the inside test, the bend, the
 //! turns and the camera's orientation. A position whose third coordinate is not positive is outside. Such a
 //! grid is never a pixel copy, and its kernel is chosen by the largest local shrink over the canvas. The
-//! device kernel does not make it yet ([`SamplerGrid::affine_to_buffer`] says nothing about it), so
-//! [`crate::kernels::sampler`] refuses such a grid and the host samples.
+//! device kernel does not read its positions through the affine map ([`SamplerGrid::affine_to_buffer`] says
+//! nothing about a correction) but through the map about one point of each block of output pixels
+//! ([`SamplerGrid::perspective_block`], [`crate::kernels::sampler`]).
 //!
 //! # The photo frame (`docs/23-nodes.md` section 3.6)
 //!
@@ -109,9 +110,17 @@ pub fn oriented_to_sensor(exif_orientation: u16, [u, v]: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// Side, in output pixels, of the blocks a corrected grid's map is given to the device in
-/// ([`SamplerGrid::perspective_block`]). Blocks are counted in absolute output coordinates.
+/// The largest side, in output pixels, of the blocks a corrected grid's map is given to the device in
+/// ([`SamplerGrid::perspective_block_px`] halves it while the grid shrinks the photo). Blocks are counted in
+/// absolute output coordinates.
 pub const PERSPECTIVE_BLOCK_PX: usize = 32;
+
+/// The smallest side of a block.
+const PERSPECTIVE_BLOCK_MIN_PX: usize = 4;
+
+/// The buffer pixels a block's side may span before it is halved: a displacement from the block's point is then
+/// some tens of pixels, whose `f32` rounding is about 1e-5 px.
+const PERSPECTIVE_BLOCK_SPAN_PX: f64 = 48.0;
 
 /// The map from output positions to buffer positions of a corrected grid (without the lens's bend), written
 /// about one point `u0` of a block of output pixels. A projective map about any of its points is again one:
@@ -712,17 +721,30 @@ impl SamplerGrid {
         self.projective_to_canvas().then(&turn)
     }
 
+    /// The side of this corrected grid's blocks: [`PERSPECTIVE_BLOCK_PX`], halved (to 4 at the least) while it
+    /// spans more than 48 buffer pixels at the largest shrink of the grid. A power of two, and a function of the
+    /// grid alone, never of a window (D5). 32 for a view at 100 % and above and for an export.
+    #[must_use]
+    pub fn perspective_block_px(&self) -> usize {
+        let shrink = self.perspective_shrink();
+        let mut side = PERSPECTIVE_BLOCK_PX;
+        while side > PERSPECTIVE_BLOCK_MIN_PX && shrink * side as f64 > PERSPECTIVE_BLOCK_SPAN_PX {
+            side /= 2;
+        }
+        side
+    }
+
     /// The map of a corrected grid about one point of block `(bx, by)`: the output positions
-    /// `[bx, bx + 1) x [by, by + 1)` times [`PERSPECTIVE_BLOCK_PX`]. The point is the block's centre where that
+    /// `[bx, bx + 1) x [by, by + 1)` times `side` ([`SamplerGrid::perspective_block_px`]). The point is the block's centre where that
     /// is on the photo, else a point of the block that is, so that the third coordinate there is that of the
     /// photo and never near 0. `None` without a correction and for a block with no position on the photo.
     ///
     /// A function of the grid and the block alone, never of a window: a tile and the whole frame get the same
     /// numbers (D5).
     #[must_use]
-    pub fn perspective_block(&self, bx: usize, by: usize) -> Option<PerspectiveBlock> {
+    pub fn perspective_block(&self, side: usize, bx: usize, by: usize) -> Option<PerspectiveBlock> {
         let h = self.perspective.as_ref()?;
-        let side = PERSPECTIVE_BLOCK_PX as f64;
+        let side = side as f64;
         let origin = (bx as f64 * side, by as f64 * side);
         let mid = (origin.0 + 0.5 * side, origin.1 + 0.5 * side);
         let (cw, ch) = self.canvas;
@@ -2278,16 +2300,14 @@ mod tests {
     /// sub-sample `(i, j)` of `taps` of output pixel `(x, y)`.
     fn block_position(
         b: &PerspectiveBlock,
+        side: usize,
         x: usize,
         y: usize,
         i: usize,
         j: usize,
         taps: usize,
     ) -> (f64, f64) {
-        let local = [
-            (x % PERSPECTIVE_BLOCK_PX) as f32,
-            (y % PERSPECTIVE_BLOCK_PX) as f32,
-        ];
+        let local = [(x % side) as f32, (y % side) as f32];
         let sub = [
             (i as f32 + 0.5) / taps as f32,
             (j as f32 + 0.5) / taps as f32,
@@ -2376,6 +2396,7 @@ mod tests {
             .with_perspective(Some(h));
             let exact = grid.projective_to_buffer();
             let taps = grid.kernel().taps();
+            let side = grid.perspective_block_px();
             for y in off.1..off.1 + hh {
                 for x in off.0..off.0 + w {
                     for j in 0..taps {
@@ -2386,12 +2407,9 @@ mod tests {
                                 continue;
                             }
                             let block = grid
-                                .perspective_block(
-                                    x / PERSPECTIVE_BLOCK_PX,
-                                    y / PERSPECTIVE_BLOCK_PX,
-                                )
+                                .perspective_block(side, x / side, y / side)
                                 .expect("a block with a position on the photo");
-                            let got = block_position(&block, x, y, i, j, taps);
+                            let got = block_position(&block, side, x, y, i, j, taps);
                             let want = exact.apply(ox, oy).expect("on the photo");
                             let e = (got.0 - want.0).abs().max((got.1 - want.1).abs());
                             if s <= 4.0 {
@@ -2413,8 +2431,8 @@ mod tests {
         assert!(worst_rel < POSITION_BOUND_PX, "{worst_rel:e}");
     }
 
-    /// The first measured maximum was 1.586e-5 px (5.1e-6 of an output pixel beyond a shrink of 4): the
-    /// rounding of `J` and `g` to `f32` and of a displacement of up to about 100 px. The bound is twice it and
-    /// is never loosened.
-    const POSITION_BOUND_PX: f64 = 3.2e-5;
+    /// The first measured maximum was 4.964e-6 px up to a shrink of 4 (4.3e-6 of an output pixel at any
+    /// zoom): the rounding of `J` and `g` to `f32` and of a displacement of some tens of pixels. The bound is
+    /// twice it and is never loosened.
+    const POSITION_BOUND_PX: f64 = 1e-5;
 }
