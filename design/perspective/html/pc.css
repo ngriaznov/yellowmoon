@@ -1,7 +1,7 @@
 /* The mock-ups' own pieces (PC-02). Everything else is the app's stylesheet (base/app.css). */
 .pc-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .pc-ground { background: var(--paper); }
-.pc-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pc-photo { position: absolute; display: block; }
 /* Draw lines on: no handles, a hairline frame, a lighter dim, so that edges outside the frame can still be seen and traced. */
 .pc-drawing .ym-crop__frame { border: 1px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 0 0 4000px rgb(8 8 12 / 0.4); }
 .pc-drawing { cursor: crosshair; }

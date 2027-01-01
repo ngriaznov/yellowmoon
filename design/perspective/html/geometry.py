@@ -56,8 +56,8 @@ class Corr:
             x=np.linalg.solve(M,[B[i] for i in tri])
             if x[2]>0 and all(np.dot(G[i],x)>=B[i]-1e-6 for i in range(4)) and (best is None or x[2]>best[2]): best=x
         cx,cy,h=best; return (cx-ratio*h/2,cy-h/2,ratio*h,h)
-    def warp(s,img,out_long):
-        """the crop canvas, out_long pixels on the long side, black outside the photo"""
+    def warp(s,img,out_long,fill=(15,15,16)):
+        """the crop canvas, out_long pixels on the long side, the paper colour outside the photo, as the viewport draws it"""
         from scipy.ndimage import map_coordinates
         a=np.asarray(img,np.float32); ih,iw=a.shape[:2]
         k=out_long/max(s.cw,s.ch); ow,oh=int(round(s.cw*k)),int(round(s.ch*k))
@@ -69,7 +69,17 @@ class Corr:
             sx,sy=iw/s.W,ih/s.H
             inside=(x>=0)&(x<=s.W)&(y>=0)&(y<=s.H)
             for c in range(3):
-                acc[...,c]+=np.where(inside,map_coordinates(a[...,c],[y*sy-.5,x*sx-.5],order=1,mode='nearest'),0)
+                acc[...,c]+=np.where(inside,map_coordinates(a[...,c],[y*sy-.5,x*sx-.5],order=1,mode='nearest'),fill[c])
         return np.clip(acc/4+.5,0,255).astype(np.uint8)
 def deviation(c,kind,p,q):
     d=c.canvas(q)-c.canvas(p); a=np.degrees(np.arctan2(d[0],d[1]) if kind=='v' else np.arctan2(d[1],d[0])); return (a+90)%180-90
+
+def resolve_roll(lines,W,H,f35,v,h):
+    """Straighten solved again for the lines with the two angles held (an angle stopped at its limit): least squares, degrees."""
+    f=focal(W,H,f35); C=np.array([W/2,H/2]); N=[]
+    for k,p,q in lines:
+        n=np.cross([*((np.array(p)-C)/f),1],[*((np.array(q)-C)/f),1]); N.append((k,n/np.linalg.norm(n)))
+    R=Rx(np.radians(v))@Ry(np.radians(h))
+    t=np.linspace(-30,30,6001)
+    cost=[sum((Rz(a)@R@n)[1 if k=='v' else 0]**2 for k,n in N) for a in np.radians(t)]
+    return float(t[int(np.argmin(cost))])

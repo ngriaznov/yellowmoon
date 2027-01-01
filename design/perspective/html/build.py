@@ -3,18 +3,18 @@
 with real photos: the corrected pictures are the maths of docs/40 section 2 (geometry.py) applied to renders by `ym`.
 Run: python3 -I build.py --renders DIR   (numpy, scipy, Pillow, bs4). Without --renders the pictures in assets/ are kept.
 Design tooling only, not product code."""
-import argparse, copy, json, os, sys
+import argparse, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)
 import numpy as np
 from bs4 import BeautifulSoup
 from PIL import Image
-from geometry import Corr, solve
+from geometry import Corr, solve, resolve_roll
 
 AS = "../assets/"
 ap = argparse.ArgumentParser()
-ap.add_argument("--renders", help="folder with church_full.jpg and kitchen_full.jpg")
+ap.add_argument("--renders", help="folder with church_full.jpg, kitchen_full.jpg and tower_full.jpg")
 ARGS = ap.parse_args()
 PANELS = json.load(open(os.path.join(HERE, "base", "panels.json")))
 Image.MAX_IMAGE_PIXELS = None
@@ -40,12 +40,16 @@ def corr(photo, v=0.0, h=0.0, roll=0.0, amount=100, aspect=0):
     return Corr(photo["W"], photo["H"], photo["f35"], v, h, roll, amount, aspect)
 
 
+# the tower's file lies on its side: it is turned upright (Rotate 90°) before anything else
+TOWER = {"W": 2400, "H": 3600, "f35": 28, "file": "tower_full.jpg",
+         "V1": ((523.2, 1834.2), (143.0, 3044.1)),      # the lit face of the left buttress, its right edge
+         "V2": ((2102.5, 1857.7), (2380.5, 2659.8))}    # the right buttress against the window bay
 CH_V = solved(CHURCH, ["V1", "V2"])                 # vertical +14.5, horizontal 0, straighten -0.3
 KI = solved(KITCHEN, ["V1", "V2", "L1", "L2"])      # +0.2, +14.5, -1.4
-LV = solved(CHURCH, ["L1", "L2"])                   # horizontal +55.8, straighten -13.4: past the limit
-LIMIT = (0.0, 30.0, LV[2])                          # the two angles scaled back together (docs/40 section 2.5); here the slider's 30
+ASKED = solved(TOWER, ["V1", "V2"])                 # vertical +50.1, straighten -1.1: past the limit
+LIMIT = (30.0, 0.0, resolve_roll([("v", *TOWER["V1"]), ("v", *TOWER["V2"])], TOWER["W"], TOWER["H"], TOWER["f35"], 30.0, 0.0))  # straighten solved again
 VALUES = {"church_two_vertical": [round(float(x), 2) for x in CH_V], "kitchen_four": [round(float(x), 2) for x in KI],
-          "church_two_level_unlimited": [round(float(x), 2) for x in LV], "church_limit": [round(float(x), 2) for x in LIMIT]}
+          "tower_two_vertical_unlimited": [round(float(x), 2) for x in ASKED], "tower_limit": [round(float(x), 2) for x in LIMIT]}
 
 _cache = {}
 
@@ -77,7 +81,7 @@ def pct(n):
     return f"{n * 100:.3f}%"
 
 
-def crop_html(pic, cell, src, rect, drawing, overlay):
+def crop_html(pic, cell, rect, drawing, overlay):
     """CropOverlay.tsx's own markup. rect is the frame in canvas fractions; while drawing it has no handles."""
     px, py, pw, ph = pic
     cw, ch = cell
@@ -97,8 +101,7 @@ def crop_html(pic, cell, src, rect, drawing, overlay):
             handles += f'<button type="button" class="ym-crop__handle" style="{st}"></button>'
     return (f'<div class="ym-crop{" pc-drawing" if drawing else ""}">'
             f'<div class="ym-crop__image" style="left:{pct(px / cw)};top:{pct(py / ch)};width:{pct(pw / cw)};height:{pct(ph / ch)}">'
-            f'<img class="pc-photo" alt="" src="{src}">'
-            f'<div class="ym-crop__frame" style="left:{pct(rx)};top:{pct(ry)};width:{pct(rw)};height:{pct(rh)}">{handles}</div></div>'
+                        f'<div class="ym-crop__frame" style="left:{pct(rx)};top:{pct(ry)};width:{pct(rw)};height:{pct(rh)}">{handles}</div></div>'
             f'<svg class="pc-svg" viewBox="0 0 {cw} {ch}">{overlay}</svg></div>')
 
 
@@ -123,7 +126,8 @@ def largest_frac(c, ratio):
 
 
 META = {"church": ("DSCF0076", "Fujifilm X100VI · DSCF0076 · ISO 125 · 1/110 · f/2.8", 2, CHURCH),
-        "kitchen": ("DSCF6490", "Fujifilm X-E1 · DSCF6490 · ISO 500 · 1/38 · f/2.8", 3, KITCHEN)}
+        "kitchen": ("DSCF6490", "Fujifilm X-E1 · DSCF6490 · ISO 500 · 1/38 · f/2.8", 3, KITCHEN),
+        "tower": ("DSCF8848", "Fujifilm X70 · DSCF8848 · ISO 6400 · 1/13 · f/2.8", 4, TOWER)}
 
 
 def app_page(name, which, state, pic_asset, c, rect, drawing=False, lines="", size=1440):
@@ -154,8 +158,11 @@ def app_page(name, which, state, pic_asset, c, rect, drawing=False, lines="", si
     view = soup.select_one(".ym-photo-cell__view")
     view.clear()
     view["class"] = view["class"] + ["pc-ground"]
+    px, py, pw, ph = pic
+    place = f"left:{pct(px / cell[0])};top:{pct(py / cell[1])};width:{pct(pw / cell[0])};height:{pct(ph / cell[1])}"
+    view.append(BeautifulSoup(f'<img class="pc-photo" alt="" src="{src}" style="{place}">', "html.parser"))
     overlay = soup.select_one(".ym-crop").parent
-    soup.select_one(".ym-crop").replace_with(BeautifulSoup(crop_html(pic, cell, src, rect, drawing, lines), "html.parser"))
+    soup.select_one(".ym-crop").replace_with(BeautifulSoup(crop_html(pic, cell, rect, drawing, lines), "html.parser"))
     items = soup.select(".ym-filmstrip__item")
     for i, it in enumerate(items):
         if i >= 8:
@@ -248,15 +255,15 @@ def page_cross():
 
 
 def page_limit(size=1440, name="06"):
-    c = corr(CHURCH, *LIMIT)
-    pic = fit(*((1040, 693.328) if size == 1440 else (780, 520)), CHURCH)
-    app_page(name, "church", "limit", f"church-limit-{size}.jpg", c, largest_frac(c, 2 / 3), True, lines_on(c, pic, CHURCH, ["L1", "L2"]), size)
+    c = corr(TOWER, *LIMIT)
+    pic = fit(*((1040, 693.328) if size == 1440 else (780, 520)), TOWER)
+    app_page(name, "tower", "limit", f"tower-limit-{size}.jpg", c, largest_frac(c, 2 / 3), True, lines_on(c, pic, TOWER, ["V1", "V2"]), size)
 
 
 # --------------------------------------------------------------------------------------------------------------------- the sheets
 def sheet(name, title, lead, body):
     write(name, f'<!doctype html><html lang="en" class="dark" data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="../base/app.css">'
-                f'<link rel="stylesheet" href="../pc.css"><style>html,body{{height:auto!important;overflow:visible!important;background:#121214!important}}</style></head>'
+                f'<link rel="stylesheet" href="../pc.css"><style>html,body{{height:auto!important;overflow:visible!important;background:#0f0f10!important}}</style></head>'
                 f'<body><div class="pc-sheet"><h1>{title}</h1><p class="pc-lead">{lead}</p>{body}</div></body></html>')
 
 
@@ -296,11 +303,11 @@ def sheet_compare():
         if ARGS.renders:
             im = Image.open(os.path.join(HERE, "assets", f"cmp-{key}.jpg"))
             im.crop((round(x * im.width), round(y * im.height), round((x + w) * im.width), round((y + h) * im.height))).resize((620, 930), Image.LANCZOS).save(os.path.join(HERE, "assets", ex), quality=85)
-        frame = (f'<div style="position:relative;display:inline-block;line-height:0"><img src="{src}" style="height:450px;width:300px">'
+        frame = (f'<div style="position:relative;display:inline-block;line-height:0"><img src="{src}" style="height:450px;width:300px;border:0">'
                  f'<div style="position:absolute;left:{pct(x)};top:{pct(y)};width:{pct(w)};height:{pct(h)};border:1px solid #fff;box-shadow:0 0 0 1px #000a"></div></div>')
         top += f'<figure class="pc-fig pc-col">{frame}<figcaption><b>{title}</b>{text}</figcaption></figure>'
         bottom += f'<figure class="pc-fig pc-col"><img src="{AS}{ex}" style="width:300px;height:450px"><figcaption><b>{title}: the exported photo</b>{"The whole photo." if key == "a" else f"The largest 2:3 frame, {round(h * c.ch / CHURCH["H"] * 100)} % of the photo’s height."}</figcaption></figure>'
-    sheet("08", "What happens to the photo", "One photo (35 mm equivalent), computed with docs/40 section 2. Above: the corrected photo on its canvas, black where there is no photo, with the frame. Below: what is exported.",
+    sheet("08", "What happens to the photo", "One photo (35 mm equivalent), computed with docs/40 section 2. Above: the corrected photo on its canvas, the paper colour where there is no photo, with the frame. Below: what is exported.",
           f'<div class="pc-row">{top}</div><div class="pc-row">{bottom}</div>')
 
 

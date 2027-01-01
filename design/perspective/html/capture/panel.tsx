@@ -23,7 +23,7 @@ const STATES: Record<string, State> = {
   placed: { on: true, v: 14.5, h: 0, s: -0.3 },
   four: { on: true, v: 0.2, h: 14.5, s: -1.4 },
   cross: { on: true, v: 14.5, h: 0, s: -0.3, note: NOTES.cross },
-  limit: { on: true, v: 0, h: 30, s: -13.4, note: NOTES.limit },
+  limit: { on: true, v: 30, h: 0, s: -0.5, note: NOTES.limit },
 };
 
 const signed = (n: number): string => (n === 0 ? "0" : `${n > 0 ? "+" : "−"}${Math.abs(n)}`);

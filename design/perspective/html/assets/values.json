@@ -9,14 +9,14 @@
   14.51,
   -1.43
  ],
- "church_two_level_unlimited": [
+ "tower_two_vertical_unlimited": [
+  50.07,
   0.0,
-  55.84,
-  -13.41
+  -1.1
  ],
- "church_limit": [
-  0.0,
+ "tower_limit": [
   30.0,
-  -13.41
+  0.0,
+  -0.55
  ]
 }
