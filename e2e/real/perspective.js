@@ -117,6 +117,8 @@
     await drawing(false);
     await pointer.withoutMarks(() => send("perspective-shot", { name: "before-done", box: frameBox() }));
     await close("Done");
+    // The frame keeps the photo's shape (2:3 here), fitted in the cell; around it there is paper.
+    await send("perspective-look", { box: pointer.screenBox(cellBox()), ratio: 1200 / 1800 });
     const kept1 = await storedCrop();
     const p = kept1 && kept1.perspective;
     record("Done keeps the correction", !!p && Math.abs(p.vertical_deg - solved[0]) <= 0.06 && p.lines.length === 2, JSON.stringify(p && [p.vertical_deg, p.horizontal_deg, p.lines.length]));

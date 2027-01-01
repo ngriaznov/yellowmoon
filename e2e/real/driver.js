@@ -58,6 +58,10 @@
       return;
     }
 
+    // The perspective correction first: it moves the real pointer and reads the screen, so the window has to be where it opened, and the
+    // header checks further down drag the window away.
+    await window.__YM_PERSPECTIVE__({ config, record, backend: info.backend });
+
     // 0. Drop the folder on the window: Tauri's own drag-and-drop event, with real paths, as the shell sends it.
     const t0 = Date.now();
     await dropFolder(config.dir);
@@ -228,7 +232,6 @@
     const closed = await invoke("session_state");
     record("the core's session is empty", closed.photos.length === 0, "");
     if (config.brokenDir) await brokenFile(backend);
-    await window.__YM_PERSPECTIVE__({ config, record, backend });
     finish();
   }
 

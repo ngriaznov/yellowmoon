@@ -132,6 +132,21 @@ export function perspectiveReports(context, check) {
     check("each line still lies on its edge", off.every((d) => d !== null && Math.abs(d) <= 3), `${off.map((d) => (d === null ? "not found" : d.toFixed(1))).join(", ")} px beside it`);
   }
 
+  /** Whether anything but paper (dark) is drawn beside the frame, above the chips in the lower corners. */
+  function look({ box, ratio }) {
+    const image = gray(shot("look", box));
+    const beside = (image.width - Math.min(image.width, image.height * ratio)) / 2 - 3;
+    let lit = 0;
+    let all = 0;
+    for (let y = 0; y < image.height * 0.85; y++)
+      for (let x = 0; x < beside; x++)
+        for (const column of [x, image.width - 1 - x]) {
+          all++;
+          if (image.data[y * image.width + column] > 40) lit++;
+        }
+    check("after Done only the frame is drawn, paper around it", all > 0 && lit / all < 0.001, `${((100 * lit) / all).toFixed(1)} % of the pixels beside the frame are not paper`);
+  }
+
   function same({ from, to }) {
     const b = gray(shots.get(to));
     const d = difference(gray(shots.get(from), ["-resize", `${b.width}x${b.height}!`]), b);
@@ -182,6 +197,7 @@ export function perspectiveReports(context, check) {
     if (kind === "perspective-edges") edges(payload);
     else if (kind === "perspective-shot") shot(payload.name, payload.box);
     else if (kind === "perspective-same") same(payload);
+    else if (kind === "perspective-look") look(payload);
     else if (kind === "perspective-turned") turned(payload);
     else if (kind === "perspective-export-start") exportedBefore = new Set(readdirSync(context().exportDir));
     else if (kind === "perspective-export") exported(payload);

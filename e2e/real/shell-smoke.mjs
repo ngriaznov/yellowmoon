@@ -6,7 +6,7 @@
 //   npm run build && cargo build -p yellowmoon-app
 //   node e2e/real/shell-smoke.mjs [folder-with-ARW-files]
 //
-// The perspective correction's part (`perspective.js`, `perspective.mjs`) comes last, on a photo the run makes itself; it needs xdotool
+// The perspective correction's part (`perspective.js`, `perspective.mjs`) comes first, on a photo the run makes itself; it needs xdotool
 // (a real pointer) and ImageMagick's `convert`.
 //
 // How it works: the debug app loads its frontend from `devUrl` (http://localhost:1420). This script serves `dist/` there, with `kit.js` (the
@@ -78,7 +78,8 @@ let finished = null;
 // not a raw file at all, and a text file. Never made from the real files.
 const brokenDir = mkdtempSync(join(tmpdir(), "ym-smoke-broken-"));
 temporary.push(brokenDir);
-const synthetic = join(root, "testdata/synthetic");
+// `tools/fetch/synthetic.sh` writes the ARW files into `arw/`.
+const synthetic = join(root, "testdata/synthetic/arw");
 const goodFiles = existsSync(synthetic) ? readdirSync(synthetic).filter((f) => /\.arw$/i.test(f)).slice(0, 2) : [];
 for (const f of goodFiles) copyFileSync(join(synthetic, f), join(brokenDir, f));
 writeFileSync(join(brokenDir, "DSC00000_broken.ARW"), "This is not a raw file.\n".repeat(200));
