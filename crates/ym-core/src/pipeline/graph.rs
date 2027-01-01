@@ -2243,6 +2243,11 @@ pub(crate) struct Job<'a> {
     cpu_reason: Option<String>,
     /// The planner found no cut ([`RenderReport::cut_refused`]).
     pub(crate) cut_refused: bool,
+    /// The view of this request shows something beside the final image, so its grids are cut to it
+    /// ([`Grid::cut_to`](super::geometry::Grid::cut_to)). It is set for the whole view, before it is
+    /// banded or grown, and stays unset for a view that lies on the final image: the stages of such a
+    /// view read what lies around it (the output sharpening at a view's edge).
+    pub(crate) cut_to_image: bool,
     started: Instant,
     params: Option<RawParams>,
     /// The decoded area of this request (see [`Job::frame`]).
@@ -2441,6 +2446,7 @@ impl<'a> Job<'a> {
             device_refused: false,
             cpu_reason: None,
             cut_refused: false,
+            cut_to_image: false,
             started: Instant::now(),
             params: None,
             frame: None,
