@@ -127,6 +127,7 @@ These are fixed unless new evidence turns up. The reasoning is in `research/`.
 | Camera detection and profiles | `docs/03-camera-profiles.md` |
 | ARW decoding | `docs/04-raw-decoding.md`, `research/notes/sony-arw-formats.md` |
 | Fujifilm RAF input | `docs/39-fuji-raf.md`, `research/fuji-raf-2026-12-24.md` |
+| Perspective correction (plan, not built) | `docs/40-perspective.md` |
 | DNG input | `docs/38-dng-input.md`, `research/dng-colour-routes-2026-12-16.md`, `research/dng-converter-files-2026-12-16.md` |
 | Demosaic, highlights, lens, sharpening | `docs/05-raw-processing.md`, `docs/algorithms/` |
 | Noise | `docs/06-noise.md`, `research/notes/noise-estimation.md` |

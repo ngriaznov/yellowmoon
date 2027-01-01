@@ -145,7 +145,7 @@ The straightener and the proposer are f64 on the CPU, single-threaded, with fixe
 | A second, larger pretraining of the crop model (about twice the photos and time) | the step that helped; question 23 in `docs/STATUS.md` |
 | Vision evidence on Macs (saliency, faces, people, horizon) | a second opinion that must agree with the straightener; measured on Macs |
 | A Foundation Models chooser among the three frames | macOS 27 only; latency |
-| Keystone (Upright-style) correction | a different tool; Adobe holds patents near it |
+| Keystone (Upright-style) correction | a different tool, planned for the Crop panel in `docs/40-perspective.md`; an automatic one waits for the owner's answer there |
 | `ym render --crop auto` | after the A/B |
 
 ## 12. Decisions for the owner

@@ -1,0 +1,146 @@
+# 40 · Perspective correction (milestone PC)
+
+**Status: plan, 2027-01-01. Nothing is built. The owner answers section 10 first, then sees mock-ups.** The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?"
+
+Tilt the camera up at a building and its sides lean together. This tool makes them straight again. It lives in the Crop panel, because it changes the shape of the photo and the frame has to follow.
+
+## 1. What the person sees
+
+A second card in the Crop panel, under Frame, called **Perspective**:
+
+| Control | What it does |
+|---|---|
+| **Draw lines** (a toggle; K) | Draw a line along an edge that should be straight up or level. |
+| **Vertical** | −30° to 30°. Undoes tilting the camera up or down. |
+| **Horizontal** | −30° to 30°. Undoes turning the camera to one side. |
+| **Amount** | 0 to 120 %, 100 % by default. How much of Vertical and Horizontal is applied. |
+| **Aspect** | −50 to 50, 0 by default. Makes the photo taller or wider, for a building that looks stretched or squat. |
+| **Reset** | In the card's header. Clears the lines and the four sliders; the frame and Straighten stay. |
+
+**Drawing lines.** Press on the photo and drag along an edge. A line nearer to upright counts as vertical, the others as level. The photo moves when the pointer is let go, never under it. Up to four lines, at most two of each kind.
+
+| Lines | What they set |
+|---|---|
+| One | Straighten only: the line becomes upright or level. |
+| Two vertical | Vertical and Straighten. |
+| Two level | Horizontal and Straighten. |
+| One or two of each kind | Vertical, Horizontal and Straighten (question 35). |
+
+An end can be dragged, or moved with the arrow keys (Shift: ten times as far). Delete removes the selected line. Esc leaves the tool and keeps the lines; a second Esc is Cancel, as today. While an end is dragged a round magnifier shows the photo at 100 % around it (question 34).
+
+**The sliders are the truth.** Lines write their result into the sliders. Moving Vertical, Horizontal or Straighten afterwards removes the lines, since they no longer say what the photo does. Amount and Aspect keep them. The lines are kept with the crop, so they are there when Crop is opened again.
+
+**The frame.** The rule stays: no border in photos (`docs/11` §Crop). The frame is always inside the corrected photo. Until the person moves it, it is the largest frame of the chosen aspect. After that it stays on the same part of the photo and only shrinks when it must.
+
+**When it cannot go further.** A wide lens and a large angle stretch the far edge without limit. The correction stops at the limits of section 2.5 and the card says: "This is as far as the photo can be corrected."
+
+## 2. The geometry
+
+### 2.1 The model
+
+The correction is the photo a camera with the same lens would have taken, turned to point straight. That is a rotation, so it has three numbers (tilt, turn, roll) and keeps the proportions of a flat wall right. Roll is today's Straighten, which stays as it is.
+
+With `c` the centre of the canvas (the photo after the camera's orientation and the person's quarter turns, `W × H` pixels), `f` the focal length in pixels, `K = diag(f, f, 1)` about `c`, `v` and `h` the Vertical and Horizontal angles, `a` the Amount and `A` the Aspect stretch:
+
+```
+H = A · K · Rx(a v) · Ry(a h) · K⁻¹        photo → corrected photo
+A = diag(2^(−s/100), 2^(s/100))            s = Aspect; the area stays the same
+```
+
+Amount scales the two angles. It never mixes matrices, and it never changes Straighten.
+
+### 2.2 The focal length
+
+`f = f35 · √(W² + H²) / 43.27`, with `f35` from `RawMetadata::focal_length_35mm`, else from `focal_length_mm` and the sensor's size or crop factor. With neither (manual lenses, some DNGs) `f35 = 35` mm. Two vertical lines still come out parallel with a wrong `f`; only the proportions are off. In the scratch check of 2027-01-01 (12° of tilt) the height of a square wall was off by at most 2.5 % for a true focal length of 24 to 85 mm read as 35 mm, and by 8 % for 16 mm. Aspect corrects that.
+
+### 2.3 From lines to angles
+
+A line through the photo points `p`, `q` has the plane normal `n = normalise((p/f, 1) × (q/f, 1))`. With `R = Rz · Rx · Ry`, a vertical line is upright when `(R n)_y = 0`, a level one is level when `(R n)_x = 0`. The three angles are the smallest ones that meet every line: Gauss–Newton on those residuals with a small pull towards zero (`1e-6`), a fixed number of steps, `f64`. One method serves every mix of lines. Checked on 200 random cameras per case (16 to 85 mm, up to 15° of tilt and turn): the worst line was off by less than 0.01°.
+
+Lines are stored as fractions of the photo as the camera oriented it, after the lens corrections: the space of `white_pick` and the mask shapes. They stay on the same things when the photo is turned.
+
+### 2.4 Where it goes in the chain
+
+```
+output → crop → straighten⁻¹ → H⁻¹ → [inside the photo?] → the lens's bend⁻¹ → quarter turns → EXIF → buffer
+```
+
+H sits next to straighten, outside the bend. So the inside test and everything after it work on the same canvas as today, and a bent anamorphic photo is corrected the way any finished picture would be. `to_canvas` becomes a 3 × 3 projective map. **Without a correction it is the affine map of today and every output byte stays the same.**
+
+The corrected photo is larger than the canvas on one side and sits off centre. The **crop canvas** keeps the proportions `W : H`; it is centred on the bounding box of the corrected photo and is larger by `g`, the least factor that holds that box (`g ≥ 1`; 1.11 for 24 mm and 10°). Crop rects are fractions of it and the output is `crop × g W × g H` pixels. Without a correction `g = 1` and it is the canvas of today.
+
+### 2.5 Limits
+
+With `w` the third coordinate of a corrected corner, every corner needs `w ≥ 0.5` of the centre's, and `g ≤ 2`. Beyond that the two angles are scaled back together to the largest that meets both. Two lines that cross inside the photo are refused: "These two lines cross. Draw them along edges that run the same way."
+
+### 2.6 Sampling
+
+The kernel is chosen by the largest shrink over the output, as with a bend. Typical corrections stretch the far edge by 1.1 to 1.4 and shrink the near edge to 0.8 to 0.95, where Catmull-Rom is right. Output sharpening and film grain are made on the output grid, so they stay even over a stretched photo.
+
+Scale now changes over the picture. Places that use one scale for the whole frame (mask feathers, Object Removal, tile margins) take the local one; PC-05 lists them.
+
+## 3. The frame
+
+`fit_inside` and `cropMath.fitInside` learn the corrected photo's outline, a convex four-sided shape. Two exact functions, in Rust and in TypeScript, step for step the same:
+
+- **fit**: shrink a frame about its own centre by as little as puts it inside (today's rule, with four general edges);
+- **largest**: the largest frame of an aspect inside the outline: three unknowns (centre and height), four edges, every triple of edges tried.
+
+For 16 to 50 mm and up to 20° the largest 3:2 frame keeps 93 % or more of each side (the scratch check).
+
+**Auto crop** keeps the correction and the Straighten angle that are set, and only proposes frames, inside the corrected photo. Without a correction it is unchanged.
+
+## 4. Settings
+
+`Crop` gains `perspective: Option<Perspective>`, left out of the JSON when it is none:
+
+```
+Perspective { vertical_deg, horizontal_deg, amount, aspect, lines: [Line; 0..=4] }
+Line { kind: "vertical" | "level", from: [x, y], to: [x, y] }
+```
+
+It inherits what `Crop` does: kept in albums, taken by `--settings`, left out of Copy settings and presets. Yellowmoon 0.4.3 and earlier refuse an album with it and say it was made by a newer version, as for any new field. Rendering reads the four numbers and never the lines. `PIPELINE_VERSION` goes up by one minor step; no photo without a correction changes.
+
+## 5. Export
+
+JPEG, TIFF and PNG go through the sampler as now. A linear DNG has no tag for a correction, so it is baked into the pixels, as a rotated crop is. The CLI takes it through `--settings`.
+
+## 6. Not in the first version
+
+- Auto (question 33).
+- Skew, a four-corner mode, lens shift, and corrections for curved walls.
+- Copying a correction to other photos.
+- Filling empty corners.
+
+## 7. Method and licences
+
+The maths is the standard geometry of a turned camera, written here from first principles and checked with a scratch script. No GPL code was read (darktable's ashift, ShiftN, Hugin and RawTherapee have such tools). No new dependency. Patent leads go to M4-H4, as for the other tools (`docs/16`).
+
+## 8. Gates
+
+| Gate | What | Pass |
+|---|---|---|
+| PC-G1 | Every golden picture and every existing test without a correction | identical bytes |
+| PC-G2 | Lines drawn on synthetic cameras (focal 14 to 200 mm, all mixes, every orientation and quarter turn) | each line within 0.02° of upright or level in the exported pixels |
+| PC-G3 | Export against the uncorrected export warped by an independent program (OpenCV `warpPerspective`, test tooling only) | median ΔE2000 under 0.3, 99th percentile under 2, away from the border |
+| PC-G4 | GPU against CPU, every kernel and zoom | the sampler's existing bounds; the inside mask identical |
+| PC-G5 | No empty pixel on the frame's edge: random corrections, angles, aspects, sizes | 0 pixels |
+| PC-G6 | Masks, Object Removal, face nodes, film and the bend under a correction, against the same render warped afterwards | measured first, then a bound is proposed to the owner |
+| PC-G7 | App and CLI exports of the same settings, DNG included | identical bytes |
+| PC-G8 | Dragging a slider and letting go of a line | the frame time of Straighten, within 10 % |
+
+## 9. Tasks
+
+**PC-01** this plan · **PC-H1** the owner's answers · **PC-02** mock-ups of the card, the lines, the magnifier and the stretched photo · **PC-H2** the owner's look at them · **PC-03** the geometry on the CPU: the projective map, the crop canvas, limits, lines to angles, both frame functions (G1, G2, G5) · **PC-04** the device kernel (G4) · **PC-05** the places that use one scale: masks, Object Removal, tiles, faces, DNG (G3, G6, G7) · **PC-06** settings, wire types, schema, CLI, mock · **PC-07** the card and the sliders, the frame that follows · **PC-08** the lines on the photo, keys and accessibility · **PC-09** the magnifier · **PC-10** end-to-end tests, guide pages, speed (G8) · **PC-H3** the owner's check on a Mac · **PC-11** Auto, if question 33 says so.
+
+PC-03 comes first. PC-04, PC-06 and the panel part of PC-07 can then run side by side.
+
+## 10. Questions for the owner
+
+Numbered as in the chat. Each has a recommendation; nothing is built until they are answered.
+
+- **31. How the lines work.** (a) Draw them on any edge, and the photo straightens when you let go (Lightroom's way), *recommended*; (b) Capture One's way: ready-made lines or a four-sided shape to drag into place, then Apply.
+- **32. The sliders.** Vertical, Horizontal, Amount and Aspect, as in Capture One, without its Skew. Amount is 100 % by default. *Recommended.*
+- **33. Auto.** A button that finds the upright edges and straightens them by itself. *Recommended:* not in the first version; add it as the next step.
+- **34. A magnifier** while a line's end is dragged. *Recommended:* yes, in the first version.
+- **35. Vertical and level lines together.** *Recommended:* build it, and switch it on in the first release after 27 March 2027. (A point of M4-H4; the reason was given to the owner with the question.)

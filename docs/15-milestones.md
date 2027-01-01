@@ -906,6 +906,12 @@ First half done 2026-12-24 (branch `rf-05-colour`): curves, profiles, registry, 
 
 ---
 
+## PC · Perspective correction (planned 2027-01-01)
+
+Straight buildings: a Perspective card in the Crop panel, with lines drawn on the photo and four sliders. The owner's request, 2027-01-01: "I want to start working on perspective correction in the crop page. Maybe something similar to Capture One?" The spec is `docs/40-perspective.md`; the tasks PC-01 to PC-11 are its section 9 and the gates PC-G1 to PC-G8 its section 8.
+
+**PC-01 · Plan** (docs only, 2027-01-01, branch `pc-01-perspective-plan`). **[HUMAN] PC-H1 · Answer questions 31 to 35** (`docs/40` section 10). Everything after them waits.
+
 ## M4 · Beta to 1.0
 
 **M4-01 · Betas** 0.9.x releases to a small group; local panic log; triage. *Done when:* no open crash or data-loss bugs.
