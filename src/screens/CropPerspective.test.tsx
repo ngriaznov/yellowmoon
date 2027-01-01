@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lensCentre } from "./crop/Magnifier";
 import { openPhotos, renderApp, valueOf } from "../test/harness";
 
 async function inCrop() {
@@ -268,6 +269,35 @@ describe("Draw lines", () => {
     expect(stored(app)?.angle_deg ?? 0).toBe(0);
   });
 
+  it("shows the magnifier while a line is drawn, up and to the left, and not after", async () => {
+    const { app } = await drawing();
+    const patch = vi.spyOn(app.api, "perspectivePatch");
+    fireEvent.pointerDown(layer(), { button: 0, clientX: 600, clientY: 400 });
+    await settle(app);
+    fireEvent.pointerMove(window, { clientX: 620, clientY: 600 });
+    await settle(app);
+    const lens = document.querySelector<HTMLElement>(".ym-lens")!;
+    expect(lens.style.left).toBe("490px");
+    expect(lens.style.top).toBe("508px");
+    expect(lens.querySelector("img")!.getAttribute("src")).toMatch(/^data:image\/svg/);
+    expect(patch.mock.calls.at(-1)![2]).toBe(168 * (window.devicePixelRatio || 1));
+    fireEvent.pointerUp(window, { clientX: 620, clientY: 600 });
+    await settle(app);
+    expect(document.querySelector(".ym-lens")).toBeNull();
+  });
+
+  it("shows no magnifier when the patch fails", async () => {
+    const { app } = await drawing();
+    vi.spyOn(app.api, "perspectivePatch").mockRejectedValue(new Error("no patch"));
+    fireEvent.pointerDown(layer(), { button: 0, clientX: 600, clientY: 400 });
+    await settle(app);
+    fireEvent.pointerMove(window, { clientX: 620, clientY: 600 });
+    await settle(app);
+    expect(document.querySelector(".ym-lens")).toBeNull();
+    fireEvent.pointerUp(window, { clientX: 620, clientY: 600 });
+    await settle(app);
+  });
+
   it("an answer that arrives after the panel closed is ignored", async () => {
     const { app } = await drawing();
     let answer: (a: Awaited<ReturnType<typeof app.api.solvePerspective>>) => void = () => {};
@@ -278,5 +308,13 @@ describe("Draw lines", () => {
     await act(async () => answer({ kind: "solved", vertical_deg: 9, horizontal_deg: 0, straighten_deg: 1, limited: false }));
     await settle(app);
     expect(stored(app)?.perspective).toBeUndefined();
+  });
+});
+
+describe("where the magnifier goes", () => {
+  it("is up and to the left, and the other way near those edges", () => {
+    expect(lensCentre([600, 400])).toEqual([470, 308]);
+    expect(lensCentre([100, 400])).toEqual([230, 308]);
+    expect(lensCentre([600, 100])).toEqual([470, 192]);
   });
 });

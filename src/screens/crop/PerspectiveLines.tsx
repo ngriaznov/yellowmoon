@@ -4,6 +4,7 @@ import type { PerspectiveLine, PhotoSummary, ResolvedSettings } from "../../api/
 import { usePointerDrag } from "../../components";
 import { useAppState } from "../../state/context";
 import type { AppStore } from "../../state/store";
+import { MagnifierView, useMagnifier } from "./Magnifier";
 import { endName, kindOf, lineName, meeting } from "./perspective";
 import type { PerspectiveSession } from "./useCropSession";
 
@@ -90,6 +91,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
   const gesture = useRef<Gesture | null>(null);
   const latest = useRef(session);
   latest.current = session;
+  const magnifier = useMagnifier(store, photo.id);
 
   useEffect(() => {
     let current = true;
@@ -124,6 +126,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
         // On the paper around the photo the pointer has no place in it: the end stays where it was.
         if (!place) continue;
         g.last = { screen, photo: place };
+        magnifier.ask(place, screen);
         const line = g.target ? latest.current.lines[g.target.index] : undefined;
         if (g.target && line) latest.current.move(g.target.index, g.target.end === 0 ? { ...line, from: place } : { ...line, to: place });
       }
@@ -155,6 +158,12 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
         latest.current.select(index);
         focusLine(index, end);
         gesture.current = { target: { index, end }, from: at, next: null, busy: false, done: [], last: null, start: null };
+        const line = latest.current.lines[index];
+        const ends = placed[index];
+        if (line && ends) {
+          magnifier.point(ends[end], ends[end === 0 ? 1 : 0]);
+          magnifier.ask(end === 0 ? line.from : line.to, ends[end]);
+        }
         return true;
       }
       if (index !== null) {
@@ -176,8 +185,14 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
       const g = gesture.current;
       if (!g) return;
       const at = cellPoint(event);
-      if (g.target) setHeld({ ...g.target, at });
-      else if (distance(g.from, at) >= DRAW_MIN_PX) setLive([g.from, at]);
+      if (g.target) {
+        setHeld({ ...g.target, at });
+        const other = placed[g.target.index]?.[g.target.end === 0 ? 1 : 0];
+        if (other) magnifier.point(at, other);
+      } else if (distance(g.from, at) >= DRAW_MIN_PX) {
+        setLive([g.from, at]);
+        magnifier.point(at, g.from);
+      }
       g.next = at;
       void drive(g);
     },
@@ -186,6 +201,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
       gesture.current = null;
       if (!g) return;
       const released = event ? cellPoint(event) : g.from;
+      magnifier.hide();
       after(g, () => {
         setHeld(null);
         setLive(null);
@@ -205,6 +221,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
       event.stopPropagation();
       nudge.current = null;
       setHeld(null);
+      magnifier.hide();
       // The focus stays with the lines: on the one before, or on the layer.
       const left = latest.current.lines.length - 1;
       latest.current.remove(index);
@@ -228,6 +245,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
     }
     g.from = [g.from[0] + dx, g.from[1] + dy];
     setHeld({ index, end, at: g.from });
+    magnifier.point(g.from, now[end === 0 ? 1 : 0]);
     g.next = g.from;
     void drive(g);
   };
@@ -236,6 +254,7 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
     const g = nudge.current;
     if (!g?.target || !event.key.startsWith("Arrow")) return;
     nudge.current = null;
+    magnifier.hideSoon();
     const { index } = g.target;
     after(g, () => {
       setHeld(null);
@@ -299,11 +318,13 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
                 onFocus={select}
                 onKeyDown={(event) => onKeyDown(event, i, end)}
                 onKeyUp={onKeyUp}
+                onBlur={magnifier.hide}
               />
             ))}
           </div>
         );
       })}
+      {magnifier.lens ? <MagnifierView lens={magnifier.lens} scale={100 / (store.fitPercentExact() ?? 100)} /> : null}
     </div>
   );
 }

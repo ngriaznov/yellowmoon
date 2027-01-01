@@ -184,7 +184,7 @@
 .ym-line__cross { stroke: #ff6b6b; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
 .ym-line__extend { stroke-width: 1.5; stroke-dasharray: 2 5; }
 .ym-line__cross { stroke-width: 3; stroke-linecap: round; }
-.ym-line__hit { stroke: transparent; stroke-width: 14; cursor: pointer; pointer-events: stroke; }
+.ym-line__hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 /* The lines and their ends as the keyboard finds them: nothing is drawn but the focus ring. The pointer presses the drawing under them,
    and an end itself. */
 .ym-line__button {
@@ -200,6 +200,15 @@
 }
 .ym-line__button[data-end] { pointer-events: auto; cursor: move; }
 .ym-line__button:focus-visible { outline: var(--ym-focus-width, 3px) solid var(--focus); outline-offset: 1px; }
+/* The magnifier: the photo at 100 % around the point under the pointer. */
+.ym-lens { position: absolute; width: 168px; height: 168px; margin: -84px 0 0 -84px; pointer-events: none; }
+.ym-lens__picture { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; background: var(--paper); }
+.ym-lens__picture img { position: absolute; left: 0; top: 0; width: 168px; height: 168px; max-width: none; }
+.ym-lens__marks { position: absolute; left: -4px; top: -4px; overflow: visible; fill: none; }
+.ym-lens__marks .ym-line__case { stroke-width: 3; }
+.ym-lens__marks .ym-line__ink { stroke-width: 1; }
+.ym-lens__rim { stroke: #fff; stroke-width: 2; }
+.ym-lens__out { stroke: rgb(0 0 0 / 0.7); stroke-width: 2; }
 
 /* ---- Start --------------------------------------------------------------------------------- */
 .ym-screen[data-screen="start"] {
