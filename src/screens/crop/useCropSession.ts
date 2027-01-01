@@ -530,14 +530,17 @@ export function useCropSession(
     outline,
     limited: (plan?.limited ?? false) || solveLimited,
     setSlider: (slider, to) => {
-      const current = overruleAuto(latest.current ?? draft);
+      const now = latest.current ?? draft;
+      if ((now.perspective ?? NO_PERSPECTIVE)[slider] === to) return;
+      const current = overruleAuto(now);
       const was = current.perspective ?? NO_PERSPECTIVE;
-      if (was[slider] === to) return;
       const truth = slider === "vertical_deg" || slider === "horizontal_deg";
       if (truth) forgetLines();
       const next = { ...current, perspective: { ...was, [slider]: to, lines: truth ? [] : was.lines } };
       commit(next);
       push(next);
+      // Reaching the limit with a slider is said too.
+      if (!planFor(current, was, photo)?.limited && planFor(next, next.perspective, photo)?.limited) saying.current(PERSPECTIVE_LINES.limit);
     },
     reset: () => {
       forgetLines();
@@ -548,6 +551,7 @@ export function useCropSession(
     drawing,
     setDrawing: (on) => {
       setDrawingState(on);
+      if (on && lines.length === 0) saying.current(PERSPECTIVE_LINES.draw);
       if (!on) {
         setSelected(null);
         clearRefused();

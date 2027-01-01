@@ -1,6 +1,7 @@
 import { AutoToggle, Button, Card, Field, KeyHint, ResetLink, RowNote, Segmented, Slider, TitleBlock } from "../../components";
 import type { CropAspect, CropSuggestion } from "../../api/types";
 import { angleLabel } from "./cropMath";
+import { PerspectiveCard } from "./PerspectiveCard";
 import type { AutoCropNote, CropSession } from "./useCropSession";
 
 const ASPECTS: ReadonlyArray<{ value: CropAspect; label: string }> = [
@@ -55,7 +56,6 @@ export function CropPanel({ session }: { session: CropSession }) {
         <TitleBlock tone="ink" title="Crop" blurb="Drag the frame over the photo, or use the arrow keys. Straighten to level the horizon." />
         <Card
           title="Frame"
-          last
           tag={
             <AutoToggle
               aria-label="Auto crop"
@@ -93,6 +93,7 @@ export function CropPanel({ session }: { session: CropSession }) {
             ))}
           </div>
         </Card>
+        <PerspectiveCard session={session.perspective} />
       </div>
       <div className="ym-tools__footer">
         <Button size="lg" block onClick={session.done}>

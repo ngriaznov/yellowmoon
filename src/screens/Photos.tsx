@@ -575,7 +575,7 @@ export function Photos() {
     height: number;
     scale: number;
   } | null>(null);
-  const crop = useCropSession(store, photo, rs);
+  const crop = useCropSession(store, photo, rs, (sentence) => announcer.say(sentence));
   // The tabs are kept while the tool panel is the panel; when Crop, the Export panel or the node view replaces it they go with it, and the next
   // time only the tab on show is built (not all that were ever opened at once).
   if (!crop.session && panel === "tools" && view === "simple")
