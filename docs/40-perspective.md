@@ -206,6 +206,7 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 
 - `src/screens/crop/`: the geometry in `cropMath.ts` (against the frames fixture to 1e-9), the quarter turn and the rules of the lines in `perspective.ts`, the session in `useCropSession.ts`, `PerspectiveCard.tsx`, `PerspectiveLines.tsx`, `Magnifier.tsx`. The behaviour is in `docs/11` §Crop.
 - `MIXED_LINES` is `false`.
+- The open panel stores nothing: it says what to draw with `viewport_set_crop`, so opening Crop on a corrected, cropped photo shows the whole corrected photo under the frame (`docs/11` §Crop).
 - A quarter turn writes the correction again from the angles as applied (after Amount and the limits), divided by Amount; Aspect changes sign and the lines change kind.
 - A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line the core finds too short is dropped without a sentence.
 - The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened, and is dropped as soon as any of the four sliders is moved by hand.

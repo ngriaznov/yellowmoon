@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CropAspect,
   CropSuggestion,
+  CropView,
   InputNode,
   Orientation,
   Perspective,
@@ -36,7 +37,7 @@ import {
 import type { Canvas, CorrectionPlan, Outline, Rect } from "./cropMath";
 import { addLine, correctionOf, NO_PERSPECTIVE, PERSPECTIVE_LINES, storedPerspective, turnPerspective } from "./perspective";
 
-/** What the crop panel is editing. Nothing reaches the settings as a crop until Done. */
+/** What the crop panel is editing. Nothing reaches the settings until Done. */
 export interface CropDraft {
   /**
    * The frame as the person set it (the base). The frame shown, drawn and sent is this one fitted inside the straightened photo
@@ -79,6 +80,8 @@ export interface RefusedLines {
 
 /** The Perspective card and the lines on the photo. */
 export interface PerspectiveSession {
+  /** What the view shows (`viewport_set_crop`), as one string: places on the photo are mapped again when it changes. */
+  viewKey: string;
   /** The sliders' values (all at rest without a correction). */
   value: Perspective;
   /** The corrected photo on its crop canvas after Straighten, or null without a correction. */
@@ -109,6 +112,8 @@ export interface PerspectiveSession {
 /** The crop session: the draft and the actions of the panel and the frame over the photo. */
 export interface CropSession {
   draft: CropDraft;
+  /** What the view is told to show (`viewport_set_crop`). */
+  view: CropView;
   /** The frame shown over the photo and sent with Done: the draft's frame fitted inside the photo straightened by its angle. */
   frame: Rect;
   /** Width ÷ height of the whole photo as it is turned now. */
@@ -253,6 +258,9 @@ export function draftToCrop(draft: CropDraft): InputNode["crop"] {
   return draft.auto ? { ...crop, auto: true } : crop;
 }
 
+/** What the view shows of a draft: the whole crop canvas at its angle and correction, turned by its orientation. */
+const viewFor = (draft: CropDraft): CropView => ({ angle_deg: draft.angle_deg, orientation: draft.orientation, perspective: storedPerspective(draft.perspective) });
+
 /** The draft without its lines: for a Straighten that no longer is the one they asked for. */
 const withoutLines = (p: Perspective | null | undefined): Perspective | null => (p && p.lines.length > 0 ? { ...p, lines: [] } : (p ?? null));
 
@@ -263,11 +271,10 @@ export function solvedSentence(answer: Extract<PerspectiveSolve, { kind: "solved
 }
 
 /**
- * Starts and ends a crop (`docs/11-ui.md` §Crop). While it is open the core is told only the
- * straighten angle and the orientation, with the frame set to the whole photo, so the viewport
- * keeps showing the whole (turned, straightened) photo while the frame is drawn over it by the
- * webview. The frame itself is sent with Done, together with the angle and the orientation, as
- * one change that undo takes back in one step. Cancel puts the old crop and orientation back.
+ * Starts and ends a crop (`docs/11-ui.md` §Crop). While it is open nothing is stored: the core is told only what to show
+ * (`viewport_set_crop`: the whole crop canvas at the draft's angle, correction and orientation), so the viewport shows the whole (turned,
+ * straightened, corrected) photo while the webview draws the frame over it. Done stores the frame, the angle, the correction and the
+ * orientation as one change that undo takes back in one step, and then ends the view; Cancel only ends the view.
  *
  * No border in photos (the owner's decision of 2026-10-22): the draft keeps the frame the person set (the base), and the frame shown,
  * drawn and sent is the base fitted inside the straightened photo ({@link shownFrame}). Straighten changes only the angle, so the shown
@@ -289,7 +296,10 @@ export function useCropSession(
   const [draft, setDraft] = useState<CropDraft | null>(null);
   const [autoNote, setAutoNote] = useState<AutoCropNote>(null);
   const original = useRef<{ crop: InputNode["crop"]; orientation: Orientation } | null>(null);
-  const touched = useRef(false);
+  /** Counts the times the panel opened and closed: a Done that answers after another did is not used. */
+  const opening = useRef(0);
+  /** A Done is on its way. */
+  const finishing = useRef(false);
   /** The photo the crop was started on: its changes go there, wherever the person is when they are sent. */
   const target = useRef<PhotoId | undefined>(undefined);
   const latest = useRef(draft);
@@ -365,15 +375,39 @@ export function useCropSession(
     [],
   );
 
+  /** Shows the draft: the view only, nothing stored. */
   const push = useCallback(
     (next: CropDraft) => {
-      touched.current = true;
-      // Not final: the whole session is one gesture, ended by Done or Cancel.
-      const perspective = storedPerspective(next.perspective);
-      const crop = { rect: FULL_RECT, angle_deg: next.angle_deg, aspect: next.aspect, ...(perspective ? { perspective } : {}) };
-      void store.update(inputPatch({ crop, orientation: next.orientation }), false, target.current);
+      if (target.current === undefined) return;
+      store.setCropView(target.current, viewFor(next));
     },
     [store],
+  );
+
+  /** Ends the panel: the core shows the stored photo again, and nothing more of Auto or of a solve arrives. */
+  const end = useCallback(() => {
+    opening.current += 1;
+    finishing.current = false;
+    forgetAuto();
+    forgetLines();
+    setDrawingState(false);
+    commit(null);
+    store.setCropOpen(false);
+    if (target.current !== undefined) store.setCropView(target.current, null);
+  }, [store, commit, forgetAuto, forgetLines]);
+
+  // Another photo came on the screen by whatever way, or the screen goes: the crop ends without being kept.
+  const current = photo?.id;
+  useEffect(() => {
+    if (latest.current && current !== target.current) end();
+  }, [current, end]);
+  const ending = useRef(end);
+  ending.current = end;
+  useEffect(
+    () => () => {
+      if (latest.current) ending.current();
+    },
+    [],
   );
 
   /**
@@ -430,7 +464,9 @@ export function useCropSession(
     const { crop, orientation } = inputOf(rs.settings);
     original.current = { crop, orientation };
     target.current = rs.photo_id;
-    touched.current = false;
+    opening.current += 1;
+    finishing.current = false;
+    store.setCropOpen(true);
     beforeAuto.current = null;
     forgetAuto();
     forgetLines();
@@ -458,12 +494,10 @@ export function useCropSession(
     // A stored crop that pokes past the straightened photo (an older crop, or one from a settings file) is the base: the panel shows and
     // sends its fit, and Cancel leaves the stored one as it was.
     commit(next);
-    // The core draws the stored crop until it is told otherwise. Under a correction the frame is never the whole photo, and the picture
-    // under it has to be the whole corrected one: it is asked for at once.
-    if (crop?.perspective && !isFullRect(crop.rect)) push(next);
+    push(next);
     // A crop made by Auto opens with Auto on, and the proposal is asked for again to fill the note (it is the same, docs/20 §9).
     if (next.auto) ask(next.aspect, next.orientation);
-  }, [rs, ask, commit, forgetAuto, forgetLines, push]);
+  }, [store, rs, ask, commit, forgetAuto, forgetLines, push]);
 
   if (!draft || !photo) return { session: null, start, active: false };
 
@@ -529,6 +563,7 @@ export function useCropSession(
   const drawnLines = (): PerspectiveLine[] => pendingLines.current ?? latest.current?.perspective?.lines ?? [];
 
   const perspective: PerspectiveSession = {
+    viewKey: JSON.stringify(viewFor(draft)),
     value,
     outline,
     limited: (plan?.limited ?? false) || solveLimited,
@@ -597,16 +632,9 @@ export function useCropSession(
     return ratio === null ? rect : fitRatio(rect, ratio, aspectOfImage);
   };
 
-  /** Ends the panel: nothing more of Auto or of a solve arrives. */
-  const close = (): void => {
-    forgetAuto();
-    forgetLines();
-    setDrawingState(false);
-    commit(null);
-  };
-
   const session: CropSession = {
     draft,
+    view: viewFor(draft),
     frame,
     imageAspect,
     lockedRatio,
@@ -702,18 +730,29 @@ export function useCropSession(
       commit(next);
       push(next);
     },
-    // The frame sent is the one shown: the base fitted inside the straightened photo. The whole photo at 0° is still no crop.
+    // The frame stored is the one shown: the base fitted inside the straightened photo. The whole photo at 0° is still no crop. The view
+    // ends when the core has the change, so that no other picture comes between; a change it refuses leaves the panel and its draft.
     done: () => {
-      const current = latest.current;
-      if (!current) return;
-      close();
-      const sent = { ...current, rect: shownFrame(current, photo) };
-      void store.update(inputPatch({ crop: draftToCrop(sent), orientation: current.orientation }), true, target.current);
+      const draft = latest.current;
+      const id = target.current;
+      if (!draft || id === undefined || finishing.current) return;
+      finishing.current = true;
+      forgetAuto();
+      forgetLines();
+      setDrawingState(false);
+      let sent = draftToCrop({ ...draft, rect: shownFrame(draft, photo) });
+      const stored = original.current?.crop;
+      // A frame that differs from the stored one by rounding alone is the stored one: Done without a change changes nothing.
+      if (sent && stored && sameRect(sent.rect, stored.rect)) sent = { ...sent, rect: stored.rect };
+      const asked = opening.current;
+      void store.commit(inputPatch({ crop: sent, orientation: draft.orientation }), id).then((taken) => {
+        if (asked !== opening.current) return;
+        if (taken) end();
+        else finishing.current = false;
+      });
     },
     cancel: () => {
-      const before = original.current;
-      close();
-      if (before && touched.current) void store.update(inputPatch({ crop: before.crop, orientation: before.orientation }), true, target.current);
+      if (!finishing.current) end();
     },
   };
   return { session, start, active: true };

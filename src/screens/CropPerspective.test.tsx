@@ -6,10 +6,13 @@ import { openPhotos, renderApp, valueOf } from "../test/harness";
 async function inCrop() {
   const app = await renderApp();
   await openPhotos(app);
+  const views = vi.spyOn(app.api, "viewportSetCrop");
   fireEvent.keyDown(window, { key: "c" });
   await act(() => app.api.flush());
   const card = screen.getByRole("region", { name: "Perspective" });
-  return { app, card, slider: (name: string) => within(card).getByRole("slider", { name }) };
+  /** What the open panel has the view show; nothing of it is stored. */
+  const view = () => views.mock.calls.at(-1)![1]!;
+  return { app, card, view, slider: (name: string) => within(card).getByRole("slider", { name }) };
 }
 
 const stored = (app: Awaited<ReturnType<typeof renderApp>>) => {
@@ -42,11 +45,12 @@ describe("the Perspective card", () => {
   });
 
   it("stores a slider, keeps it over Done, and Cancel leaves the stored one", async () => {
-    const { app, slider } = await inCrop();
+    const { app, view, slider } = await inCrop();
     fireEvent.keyDown(slider("Vertical"), { key: "ArrowRight" });
     await act(() => app.api.flush());
     expect(valueOf("Vertical")).toBe("+0.1°");
-    expect(stored(app)?.perspective).toMatchObject({ vertical_deg: 0.1, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] });
+    expect(stored(app)).toBeNull();
+    expect(view().perspective).toMatchObject({ vertical_deg: 0.1, horizontal_deg: 0, amount: 100, aspect: 0, lines: [] });
     fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
     await act(() => app.api.flush());
     expect(stored(app)?.perspective?.vertical_deg).toBe(0.1);
@@ -62,37 +66,37 @@ describe("the Perspective card", () => {
   });
 
   it("Reset clears the sliders and leaves Straighten", async () => {
-    const { app, card, slider } = await inCrop();
+    const { app, card, view, slider } = await inCrop();
     fireEvent.keyDown(screen.getByRole("slider", { name: "Straighten" }), { key: "ArrowRight" });
     for (const name of ["Vertical", "Horizontal", "Aspect", "Amount"]) fireEvent.keyDown(slider(name), { key: "ArrowLeft" });
     await act(() => app.api.flush());
-    expect(stored(app)?.perspective).toMatchObject({ vertical_deg: -0.1, horizontal_deg: -0.1, aspect: -1, amount: 99 });
+    expect(view().perspective).toMatchObject({ vertical_deg: -0.1, horizontal_deg: -0.1, aspect: -1, amount: 99 });
     expect(valueOf("Aspect")).toBe("−1");
     expect(valueOf("Amount")).toBe("99%");
     fireEvent.click(within(card).getByRole("button", { name: "Reset perspective" }));
     await act(() => app.api.flush());
-    expect(stored(app)?.perspective).toBeUndefined();
-    expect(stored(app)?.angle_deg).toBe(0.1);
+    expect(view().perspective).toBeNull();
+    expect(view().angle_deg).toBe(0.1);
   });
 
   it("the Frame card's Reset leaves the correction", async () => {
-    const { app, slider } = await inCrop();
+    const { app, view, slider } = await inCrop();
     fireEvent.keyDown(slider("Vertical"), { key: "End" });
     const frame = screen.getByRole("region", { name: "Frame" });
     fireEvent.click(within(frame).getByRole("button", { name: "Reset" }));
     await act(() => app.api.flush());
     expect(slider("Vertical")).toHaveAttribute("aria-valuenow", "30");
-    expect(stored(app)?.perspective?.vertical_deg).toBe(30);
+    expect(view().perspective?.vertical_deg).toBe(30);
   });
 
   it("Rotate turns the correction with the photo", async () => {
-    const { app, slider } = await inCrop();
+    const { app, view, slider } = await inCrop();
     fireEvent.keyDown(slider("Vertical"), { key: "PageUp" });
     fireEvent.click(screen.getByRole("button", { name: "Rotate 90°" }));
     await act(() => app.api.flush());
     expect(slider("Vertical")).toHaveAttribute("aria-valuenow", "0");
     expect(Math.abs(Number(slider("Horizontal").getAttribute("aria-valuenow")))).toBeCloseTo(1, 1);
-    expect(stored(app)?.perspective).toBeDefined();
+    expect(view().perspective).toBeTruthy();
   });
 
   it("says when a correction is at its limit", async () => {
@@ -160,14 +164,14 @@ describe("Draw lines", () => {
   });
 
   it("one line sets Straighten only, two set Vertical, and the lines have names", async () => {
-    const { app, solve } = await drawing();
+    const { app, view, solve } = await drawing();
     await drag(app, ...LEFT);
     expect(solve).toHaveBeenCalledTimes(1);
-    expect(stored(app)?.perspective).toMatchObject({ vertical_deg: 0, horizontal_deg: 0 });
-    expect(stored(app)?.angle_deg).not.toBe(0);
+    expect(view().perspective).toMatchObject({ vertical_deg: 0, horizontal_deg: 0 });
+    expect(view().angle_deg).not.toBe(0);
     await drag(app, ...RIGHT);
-    expect(stored(app)?.perspective?.lines).toHaveLength(2);
-    expect(Math.abs(stored(app)!.perspective!.vertical_deg)).toBeGreaterThan(3);
+    expect(view().perspective?.lines).toHaveLength(2);
+    expect(Math.abs(view().perspective!.vertical_deg)).toBeGreaterThan(3);
     expect(names()).toEqual([
       "Vertical line 1",
       "Vertical line 1, top end",
@@ -198,38 +202,38 @@ describe("Draw lines", () => {
   });
 
   it("lines that cross are refused in red and say so; the ones before stay", async () => {
-    const { app, card } = await drawing();
+    const { app, view, card } = await drawing();
     await drag(app, ...LEFT);
-    const before = stored(app)?.perspective;
+    const before = view().perspective;
     await drag(app, [200, 120], [500, 680]);
     expect(within(card).getByText("These two lines cross. Draw them along edges that run the same way.")).toBeInTheDocument();
     expect(document.querySelector(".ym-line[data-refused]")).not.toBeNull();
     expect(document.querySelector(".ym-line__cross")).not.toBeNull();
-    expect(stored(app)?.perspective).toEqual(before);
+    expect(view().perspective).toEqual(before);
   });
 
   it("Delete removes a line, and Vertical by hand removes them all while Amount keeps them", async () => {
-    const { app, slider } = await drawing();
+    const { app, view, slider } = await drawing();
     await drag(app, ...LEFT);
     await drag(app, ...RIGHT);
     fireEvent.keyDown(slider("Amount"), { key: "ArrowLeft" });
     await settle(app);
-    expect(stored(app)?.perspective?.lines).toHaveLength(2);
+    expect(view().perspective?.lines).toHaveLength(2);
     fireEvent.keyDown(screen.getByRole("button", { name: "Vertical line 2" }), { key: "Delete" });
     await settle(app);
-    expect(stored(app)?.perspective?.lines).toHaveLength(1);
+    expect(view().perspective?.lines).toHaveLength(1);
     fireEvent.keyDown(slider("Vertical"), { key: "ArrowRight" });
     await settle(app);
-    expect(stored(app)?.perspective?.lines).toEqual([]);
+    expect(view().perspective?.lines).toEqual([]);
     expect(names()).toEqual([]);
   });
 
   it("the arrows move an end, Shift ten times as far, and the core is asked when the key is let go", async () => {
-    const { app, solve } = await drawing();
+    const { app, view, solve } = await drawing();
     await drag(app, ...LEFT);
     solve.mockClear();
     const end = screen.getByRole("button", { name: "Vertical line 1, top end" });
-    const before = stored(app)!.perspective!.lines[0]!.from;
+    const before = view().perspective!.lines[0]!.from;
     fireEvent.keyDown(end, { key: "ArrowRight", shiftKey: true });
     await settle(app);
     fireEvent.keyDown(end, { key: "ArrowRight" });
@@ -238,7 +242,7 @@ describe("Draw lines", () => {
     fireEvent.keyUp(end, { key: "ArrowRight" });
     await settle(app);
     expect(solve).toHaveBeenCalledTimes(1);
-    expect((stored(app)!.perspective!.lines[0]!.from[0] - before[0]) * 1200).toBeCloseTo(11, 0);
+    expect((view().perspective!.lines[0]!.from[0] - before[0]) * 1200).toBeCloseTo(11, 0);
   });
 
   it("the pointer moves an end; nothing is asked until it is let go", async () => {

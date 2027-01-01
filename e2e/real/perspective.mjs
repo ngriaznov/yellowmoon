@@ -1,5 +1,6 @@
 // The runner's half of `perspective.js`: the photo the checks are made on, and what is measured on the screen and in the exported file.
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { edgeAt, difference, grab, gray } from "./pointer.mjs";
 
@@ -147,10 +148,28 @@ export function perspectiveReports(context, check) {
     check("after Done only the frame is drawn, paper around it", all > 0 && lit / all < 0.001, `${((100 * lit) / all).toFixed(1)} % of the pixels beside the frame are not paper`);
   }
 
-  function same({ from, to }) {
+  function same({ from, to, words }) {
     const b = gray(shots.get(to));
     const d = difference(gray(shots.get(from), ["-resize", `${b.width}x${b.height}!`]), b);
-    check("reopening shows the same picture under the frame", d < 4, `mean difference ${d.toFixed(2)} of 255 from what was there when Done was pressed`);
+    check(words ?? "reopening shows the same picture under the frame", d < 4, `mean difference ${d.toFixed(2)} of 255 from what was there when Done was pressed`);
+  }
+
+  /** The system's save panel is up (GTK): the album's path is typed into its name field. */
+  function albumDialog() {
+    const { display, out } = context();
+    const file = join(out, "smoke.ymalbum");
+    rmSync(file, { force: true });
+    const env = { ...process.env, DISPLAY: display };
+    spawnSync("sleep", ["3"]);
+    for (const args of [["key", "ctrl+a"], ["type", "--delay", "20", file], ["key", "Return"]]) spawnSync("xdotool", args, { env });
+  }
+
+  /** What the album file holds for its current photo. */
+  function albumHolds({ path, crop, orientation }) {
+    const album = JSON.parse(readFileSync(path, "utf8"));
+    const input = album.photos[album.current ?? 0].settings.nodes.items.find((n) => n.kind === "input");
+    const held = { rect: input.crop?.rect ?? null, orientation: input.orientation ?? 0 };
+    check("an album saved while the panel is open after a change holds the stored crop", !!crop && JSON.stringify(held) === JSON.stringify({ rect: crop.rect, orientation }), JSON.stringify(held));
   }
 
   function turned({ from, to }) {
@@ -197,6 +216,8 @@ export function perspectiveReports(context, check) {
     if (kind === "perspective-edges") edges(payload);
     else if (kind === "perspective-shot") shot(payload.name, payload.box);
     else if (kind === "perspective-same") same(payload);
+    else if (kind === "album-dialog") albumDialog();
+    else if (kind === "album-holds") albumHolds(payload);
     else if (kind === "perspective-look") look(payload);
     else if (kind === "perspective-turned") turned(payload);
     else if (kind === "perspective-export-start") exportedBefore = new Set(readdirSync(context().exportDir));

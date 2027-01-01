@@ -95,6 +95,7 @@ const calls: Row[] = [
   ["perspectivePatch", () => tauriApi.perspectivePatch(3, [0.4, 0.5], 336), "perspective_patch", { photoId: 3, at: [0.4, 0.5], sidePx: 336 }],
   ["viewportInfo", () => tauriApi.viewportInfo(), "viewport_info", undefined],
   ["viewportSetRect", () => tauriApi.viewportSetRect(rect), "viewport_set_rect", { rect }, true],
+  ["viewportSetCrop", () => tauriApi.viewportSetCrop(3, { angle_deg: 1.5, orientation: 90, perspective: null }), "viewport_set_crop", { photoId: 3, crop: { angle_deg: 1.5, orientation: 90, perspective: null } }, true],
   ["viewportInput", () => tauriApi.viewportInput({ kind: "pan", dx: 1, dy: 2 }), "viewport_input", { event: { kind: "pan", dx: 1, dy: 2 } }, true],
   ["viewportInput (pick white)", () => tauriApi.viewportInput({ kind: "pick_white", x: 40, y: 20 }), "viewport_input", { event: { kind: "pick_white", x: 40, y: 20 } }, true],
   ["viewportSetMode", () => tauriApi.viewportSetMode({ kind: "fit" }), "viewport_set_mode", { mode: { kind: "fit" }, maskView: null }, true],

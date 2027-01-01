@@ -99,6 +99,21 @@ export function moveRect(rect: Rect, dx: number, dy: number): Rect {
 }
 
 /**
+ * Where an arrow key takes a corner handle that moves it by (`dx`, `dy`), one of them 0. With the shape locked the other side of the point
+ * follows the one the key moves: {@link resizeRect} takes the larger side of a point, so a point moved along one axis alone would never
+ * make the frame smaller.
+ */
+export function nudgedCorner(start: Rect, handle: Handle, dx: number, dy: number, ratioPx: number | null, imageAspect: number): { x: number; y: number } {
+  const from = handlePoint(start, handle);
+  if (ratioPx === null || handle.length !== 2) return { x: from.x + dx, y: from.y + dy };
+  const ratioN = ratioPx / imageAspect;
+  const east = handle.includes("e") ? 1 : -1;
+  const south = handle.includes("s") ? 1 : -1;
+  const width = dx !== 0 ? start.width + east * dx : (start.height + south * dy) * ratioN;
+  return { x: from.x + east * (width - start.width), y: from.y + south * (width / ratioN - start.height) };
+}
+
+/**
  * Drags one handle of `start` to the point `to`. With `ratioPx` set the shape is locked: a corner
  * keeps the opposite corner still and follows the pointer along the diagonal; an edge moves and
  * the other side grows or shrinks about the middle. Without it every handle just moves its own

@@ -1,5 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import type { Api } from "../api";
 import type { CropAspect, CropSuggestion, NormRect, Orientation, PhotoId, SettingsPatch } from "../api/types";
 import { mockCropSuggestion } from "../api.mock";
 import type { MockOptions } from "../api.mock";
@@ -21,9 +23,14 @@ afterEach(() => {
   h = undefined;
 });
 
+let views: MockInstance<Api["viewportSetCrop"]>;
+/** What the panel last asked the view to show (`viewport_set_crop`); null once it ended it. */
+const view = () => views.mock.calls.at(-1)?.[1];
+
 async function setup(options: MockOptions = {}): Promise<UpdateSpy> {
   h = renderApp({ current: 3, picked: [2, 3, 4], ...options });
   await openPhotos(h);
+  views = vi.spyOn(h.api, "viewportSetCrop");
   return vi.spyOn(h.api, "updateSettings");
 }
 
@@ -119,9 +126,9 @@ describe("the Auto toggle of the Frame card", () => {
     expectFrame(firstFrame(proposal("original", 0)));
     expect(valueOf("Straighten")).toBe("+1.4°");
     expect(noteLines()).toEqual(["Cropped to frame the subject.", "Levelled by 1.4°."]);
-    // The core is told the angle as Straighten tells it: the whole photo, so the viewport shows it straightened under the frame.
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { rect: FULL, angle_deg: 1.4, aspect: "original" }, orientation: 0 }));
-    await waitFor(() => expect(settings().values.input.crop?.angle_deg).toBe(1.4));
+    // The view is told the angle as Straighten tells it, so it shows the whole straightened photo under the frame; nothing is stored.
+    expect(view()).toEqual({ angle_deg: 1.4, orientation: 0, perspective: null });
+    expect(spy).not.toHaveBeenCalled();
     expect(photo().querySelector("img")?.getAttribute("src")).toContain("rotate(1.4");
     // Nothing is a step of the history until Done.
     expect(h!.store.getState().canUndo).toBe(false);
@@ -150,7 +157,7 @@ describe("the Auto toggle of the Frame card", () => {
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
     await waitFor(() => expect(ask).toHaveBeenLastCalledWith(currentId(), "original", 90));
     await waitFor(() => expectFrame(firstFrame(proposal("original", 90))));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(90));
+    await waitFor(() => expect(view()?.orientation).toBe(90));
     expect(isOn()).toBe(true);
   });
 
@@ -203,7 +210,8 @@ describe("the Auto toggle of the Frame card", () => {
     expect(valueOf("Straighten")).toBe("−2.0°");
     expectFrame(firstFrame(proposal("original", 0)));
     expect(noteLines()).toEqual([]);
-    await waitFor(() => expect(patches(spy).at(-1)).toMatchObject({ nodes: { input: { crop: { angle_deg: -2 } } } }));
+    await waitFor(() => expect(view()?.angle_deg).toBe(-2));
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("turns off with Reset, which goes back to the whole, level, unturned photo in Original", async () => {
@@ -241,8 +249,9 @@ describe("the Auto toggle of the Frame card", () => {
     expectFrame(fitInside({ x: 0, y: 0, width: 0.9, height: 1 }, 2, canvasOf(8640, 5760, 0)));
     expect(valueOf("Straighten")).toBe("+2.0°");
     expect(within(crop()).getByRole("radio", { name: "Free" })).toHaveAttribute("aria-checked", "true");
-    // The core is told the angle from before, as Straighten would tell it.
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { rect: FULL, angle_deg: 2, aspect: "free" }, orientation: 0 }));
+    // The view is told the angle from before, as Straighten would tell it.
+    expect(view()).toEqual({ angle_deg: 2, orientation: 0, perspective: null });
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("Done sends the crop with auto: true, one undo step; with Auto off the field is left out", async () => {
@@ -271,15 +280,16 @@ describe("the Auto toggle of the Frame card", () => {
     expect(sent).not.toHaveProperty("auto");
   });
 
-  it("Cancel puts back the crop from before the panel opened, whatever Auto did", async () => {
+  it("Cancel stores nothing, whatever Auto did", async () => {
     const spy = await setup();
     await startCrop();
     await autoOn();
     spy.mockClear();
     await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
     await screen.findByRole("complementary", { name: "Tools" });
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: null, orientation: 0 }));
-    await waitFor(() => expect(settings().values.input.crop).toBeNull());
+    expect(spy).not.toHaveBeenCalled();
+    expect(view()).toBeNull();
+    expect(settings().values.input.crop).toBeNull();
     expect(h!.store.getState().canUndo).toBe(false);
   });
 
@@ -441,7 +451,8 @@ describe("answers that come too late", () => {
     expect(noteLines()).toEqual([]);
     expectFrame(FULL);
     expect(valueOf("Straighten")).toBe("0°");
-    expect(patches(spy).some((p) => p.nodes?.input?.crop?.angle_deg === 1.4)).toBe(false);
+    expect(views.mock.calls.some((c) => c[1]?.angle_deg === 1.4)).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("an answer after the frame was moved by hand is not used", async () => {

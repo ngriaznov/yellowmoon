@@ -1,5 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import type { Api } from "../api";
 import type { CropSuggestion, NodePatch, NormRect, SettingsPatch } from "../api/types";
 import { mockRect } from "../test/raf";
 import { openPhotos, renderApp, valueOf } from "../test/harness";
@@ -17,9 +19,14 @@ afterEach(() => {
   h = undefined;
 });
 
+let views: MockInstance<Api["viewportSetCrop"]>;
+/** What the panel last asked the view to show (`viewport_set_crop`); null once it ended it. */
+const view = () => views.mock.calls.at(-1)?.[1];
+
 async function setup(): Promise<UpdateSpy> {
   h = renderApp({ current: 3, picked: [2, 3, 4] });
   await openPhotos(h);
+  views = vi.spyOn(h.api, "viewportSetCrop");
   return vi.spyOn(h.api, "updateSettings");
 }
 
@@ -70,8 +77,9 @@ describe("the frame never shows an empty corner", () => {
     const t = (5 * Math.PI) / 180;
     const want = Math.min(8640 / (1.5 * Math.cos(t) + Math.sin(t)), 5760 / (1.5 * Math.sin(t) + Math.cos(t)));
     expect(Math.abs(largest.height * 5760 - want)).toBeLessThanOrEqual(2 * FIT_MARGIN_PX);
-    // The core is still told the whole photo with the angle, so the viewport shows the whole straightened photo under the frame.
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { rect: FULL_RECT, angle_deg: 5, aspect: "original" }, orientation: 0 }));
+    // The view is told the angle alone, so it shows the whole straightened photo under the frame; nothing is stored.
+    expect(view()).toEqual({ angle_deg: 5, orientation: 0, perspective: null });
+    expect(spy).not.toHaveBeenCalled();
     // Halfway back the frame grows; at 0° it is the whole photo again.
     await straighten("2");
     await waitFor(() => expect(valueOf("Straighten")).toBe("+2.0°"));
@@ -158,7 +166,7 @@ describe("the frame never shows an empty corner", () => {
   });
 
   it("an aspect at an angle shows the largest frame of that shape inside; back at 0° it is the aspect's frame of the whole photo", async () => {
-    const spy = await setup();
+    await setup();
     await startCrop();
     await straighten("6");
     await waitFor(() => expect(valueOf("Straighten")).toBe("+6.0°"));
@@ -168,7 +176,7 @@ describe("the frame never shows an empty corner", () => {
     await waitFor(() => expectFrame(shown));
     expect(rectRatioPx(shown, 1.5)).toBeCloseTo(1, 9);
     expect(shown.height).toBeLessThan(1);
-    expect(patches(spy).at(-1)).toEqual(inputPatch({ crop: { rect: FULL_RECT, angle_deg: 6, aspect: "square" }, orientation: 0 }));
+    expect(view()).toEqual({ angle_deg: 6, orientation: 0, perspective: null });
     await straighten("0");
     await waitFor(() => expect(valueOf("Straighten")).toBe("0°"));
     expectFrame(square);
@@ -180,7 +188,7 @@ describe("the frame never shows an empty corner", () => {
     await straighten("3");
     await waitFor(() => expect(valueOf("Straighten")).toBe("+3.0°"));
     await h!.user.click(within(crop()).getByRole("button", { name: "Rotate 90°" }));
-    await waitFor(() => expect(settings().values.input.orientation).toBe(90));
+    await waitFor(() => expect(view()?.orientation).toBe(90));
     // The canvas is now 5760 × 8640: the largest portrait frame at 3°.
     const shown = fitInside(FULL_RECT, 3, PORTRAIT);
     expectFrame(shown);
@@ -202,14 +210,16 @@ describe("the frame never shows an empty corner", () => {
     await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
     await screen.findByRole("complementary", { name: "Tools" });
     expect(spy).not.toHaveBeenCalled();
+    expect(view()).toBeNull();
     expect(settings().values.input.crop).toEqual(stored);
-    // Touched (Straighten moved and back), Cancel puts the stored crop back unchanged.
+    // Touched (Straighten moved), Cancel still stores nothing.
     await startCrop();
     await straighten("1");
-    await waitFor(() => expect(settings().values.input.crop?.angle_deg).toBe(1));
+    await waitFor(() => expect(view()?.angle_deg).toBe(1));
     await h!.user.click(within(crop()).getByRole("button", { name: /^Cancel/ }));
     await screen.findByRole("complementary", { name: "Tools" });
-    await waitFor(() => expect(settings().values.input.crop).toEqual(stored));
+    expect(spy).not.toHaveBeenCalled();
+    expect(settings().values.input.crop).toEqual(stored);
     // Done without a change sends the frame shown.
     await startCrop();
     expect(await done(spy)).toEqual({ ...stored, rect: fitted });

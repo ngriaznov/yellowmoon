@@ -147,6 +147,7 @@ import type {
   ViewportBackendKind,
   ViewportInfo,
   ViewportInput,
+  CropView,
   ViewportMode,
   ViewportRect,
   WatchStatus,
@@ -940,6 +941,8 @@ export interface MockViewportState {
   /** The mask view the page asked for with `viewport_set_mode`: a corrector's mask over the photo or alone, or none. */
   maskView: MaskView | null;
   inputs: ViewportInput[];
+  /** What the open Crop panel shows (`viewport_set_crop`) in place of the photo's stored crop and orientation, or null. */
+  crop: { photoId: PhotoId; view: CropView } | null;
   /**
    * How far the picture has been moved since it was last in the middle, in CSS pixels: the sum of the `pan` inputs while the zoom is not Fit.
    * Fit, a new photo and a fresh `viewport_set_mode` to Fit put it back to 0. The mock has no picture edges, so it is not clamped (the core's
@@ -2883,6 +2886,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     maskView: null,
     inputs: [],
     offset: { x: 0, y: 0 },
+    crop: null,
   };
   /** The fallback viewport's frame counter, and whether it has a picture on show. */
   let frameSeq = 0;
@@ -2967,6 +2971,18 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
 
   // --- The viewport ------------------------------------------------------------
 
+  /**
+   * The photo's settings as the view has them: with an open Crop panel's view (`viewport_set_crop`), the whole crop canvas at its angle and
+   * correction, turned by its orientation. Everything that is not the view reads the stored settings.
+   */
+  function viewSettings(rec: PhotoRecord): DevelopSettings {
+    const shown = viewport.crop;
+    if (!shown || shown.photoId !== rec.summary.id) return rec.settings;
+    const { angle_deg, orientation, perspective } = shown.view;
+    const crop = { rect: { x: 0, y: 0, width: 1, height: 1 }, angle_deg, aspect: "original" as const, ...(perspective ? { perspective } : {}) };
+    return applyPatch(rec.settings, inputPatch({ crop, orientation }));
+  }
+
   /** The photo cell as the page reported it; a cell with no size (a test with no layout) is taken to be 1200 × 800 at 2×. */
   function cellRect(): ViewportRect {
     const rect = viewport.rect;
@@ -2987,7 +3003,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     y: number,
   ): [number, number] | null {
     const rect = cellRect();
-    const { orientation, crop } = inputOf(rec.settings);
+    const { orientation, crop } = inputOf(viewSettings(rec));
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
     const aspect =
       imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
@@ -3031,7 +3047,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     y: number,
     cell: { width: number; height: number },
   ): [number, number] {
-    const { orientation, crop } = inputOf(rec.settings);
+    const { orientation, crop } = inputOf(viewSettings(rec));
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
     const aspect =
       imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
@@ -3077,7 +3093,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     if (view.style === "spots") {
       // Show spots (`docs/37` §2.6): the Removal node's output as a high-pass grey; the page draws a stand-in, as the core's frame is not here.
       if (node?.kind !== "removal") return "";
-      const { orientation, crop } = inputOf(rec.settings);
+      const { orientation, crop } = inputOf(viewSettings(rec));
       const crossed = crop ? crop.rect.width / crop.rect.height : 1;
       const aspect =
         imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
@@ -3098,7 +3114,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       (node.kind !== "corrector" && node.kind !== "relight" && skin === null)
     )
       return "";
-    const { orientation, crop } = inputOf(rec.settings);
+    const { orientation, crop } = inputOf(viewSettings(rec));
     const crossed = crop ? crop.rect.width / crop.rect.height : 1;
     const aspect =
       imageAspectOf(rec.summary.width_px, rec.summary.height_px, orientation) *
@@ -3179,7 +3195,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const height = Math.round(rect.height * rect.scale);
     const { values } = resolveSettings(
       rec.summary.id,
-      rec.settings,
+      viewSettings(rec),
       estimates(),
     );
     const perspective = values.input.crop?.perspective;
@@ -4331,6 +4347,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     const successor = successorAfter(left);
     removal = { taken, wasCurrent, successor };
     photos = photos.filter((rec) => !left.has(rec.summary.id));
+    if (viewport.crop && left.has(viewport.crop.photoId)) viewport.crop = null;
     for (const id of left) {
       const timer = thumbTimers.get(id);
       if (timer !== undefined) clearTimeout(timer);
@@ -5024,6 +5041,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       void i;
       return rec;
     });
+    viewport.crop = null;
     current = clamp(stored.current, 0, photos.length - 1);
     removal = null;
     developProgress = 0;
@@ -5202,6 +5220,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     viewport.before = false;
     viewport.maskView = null;
     viewport.inputs = [];
+    viewport.crop = null;
     frameSeq = 0;
     frameShown = false;
     busyAnnounced = false;
@@ -5290,6 +5309,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         forgetNodeThumbnails([...nodeThumbs.keys(), ...nodeThumbTimers.keys()]);
         photos = [];
         current = 0;
+        viewport.crop = null;
         highestId = 0;
         removal = null;
         developProgress = 0;
@@ -5308,6 +5328,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
         const index = photos.findIndex((p) => p.summary.id === photoId);
         if (index < 0)
           fail("app", "That photo is no longer open. Open it again.");
+        if (index !== current) viewport.crop = null;
         current = index;
         const shown = photos[index];
         if (shown) vanishIfGone(shown);
@@ -5333,8 +5354,10 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     updateSettings: (photoId, patch: SettingsPatch) =>
       run("updateSettings", () => {
         const rec = photo(photoId);
-        rec.settings = patched(rec, patch);
-        albumEdited();
+        const next = patched(rec, patch);
+        // As the core: a patch that changes nothing is no change of the album.
+        if (diffSettings(rec.settings, next) !== null) albumEdited();
+        rec.settings = next;
         emitSoon("render_stats", RENDER_STATS);
         scheduleThumbnail(rec);
         if (rec === photos[current]) sendFrame();
@@ -5533,7 +5556,7 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
     perspectivePatch: (photoId, at, sidePx) =>
       run("perspectivePatch", (): string => {
         const rec = photo(photoId);
-        const { orientation, crop } = inputOf(rec.settings);
+        const { orientation, crop } = inputOf(viewSettings(rec));
         const { width_px, height_px } = rec.summary;
         const perspective = crop?.perspective ?? NO_PERSPECTIVE;
         const warp = previewWarp(orientation, perspective, crop?.angle_deg ?? 0);
@@ -5558,6 +5581,14 @@ export function createMockApi(initial: MockOptions = {}): MockApi {
       run("viewportSetRect", () => {
         viewport.rect = rect;
         // The core draws a frame when the cell is placed or resized, and reports it.
+        emitSoon("render_stats", RENDER_STATS);
+        sendFrame();
+      }),
+    viewportSetCrop: (photoId, view) =>
+      run("viewportSetCrop", () => {
+        // A photo that is not the current one is ignored, as in the core.
+        if (view !== null && photos[current]?.summary.id !== photoId) return;
+        viewport.crop = view === null ? null : { photoId, view: clone(view) };
         emitSoon("render_stats", RENDER_STATS);
         sendFrame();
       }),
