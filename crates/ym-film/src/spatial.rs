@@ -794,6 +794,8 @@ pub struct DevicePlan<'a> {
     pub grain_scale: f64,
     /// The grain's seed.
     pub grain_seed: u32,
+    /// The frame pixel the grain's draws are counted from ([`FilmFrame::in_photo`]).
+    pub grain_origin: (usize, usize),
     /// The calibrated grain.
     pub grain: &'a GrainModel,
 }
@@ -829,6 +831,8 @@ pub struct FilmFrame {
     baked: Arc<BakedFilm>,
     model: Arc<SpatialModel>,
     settings: SpatialSettings,
+    /// The photo within the frame, when the frame is more than the photo ([`FilmFrame::in_photo`]).
+    photo: Option<(Frame, usize, usize)>,
 }
 
 impl FilmFrame {
@@ -839,6 +843,7 @@ impl FilmFrame {
             baked: Arc::new(baked),
             model: Arc::new(model),
             settings,
+            photo: None,
         }
     }
 
@@ -853,6 +858,7 @@ impl FilmFrame {
             baked: Arc::new(baked),
             model,
             settings,
+            photo: None,
         }
     }
 
@@ -860,6 +866,26 @@ impl FilmFrame {
     #[must_use]
     pub fn baked(&self) -> &BakedFilm {
         &self.baked
+    }
+
+    /// The same node on a frame that holds more than the photo: the photo is `photo` pixels with its first at
+    /// `(x, y)` of the frame. Every size is then a size on the photo, and the grain's pixels are counted from the
+    /// photo's first, so the photo's pixels do not move with what the frame holds beside it. The frame of the
+    /// passes stays the bounds of the pixels. A node that is not placed so takes the frame as the photo.
+    #[must_use]
+    pub fn in_photo(mut self, photo: Frame, x: usize, y: usize) -> Self {
+        self.photo = Some((photo, x, y));
+        self
+    }
+
+    /// Pixels per micrometre of film on a render of `frame` pixels.
+    fn px_per_um(&self, frame: Frame) -> f64 {
+        self.photo.map_or(frame, |p| p.0).px_per_um()
+    }
+
+    /// Where the photo's first pixel is in the frame.
+    fn photo_origin(&self) -> (usize, usize) {
+        self.photo.map_or((0, 0), |p| (p.1, p.2))
     }
 
     /// The settings.
@@ -870,7 +896,7 @@ impl FilmFrame {
 
     fn plan(&self, frame: Frame) -> Plan {
         let s = &self.settings;
-        let px = frame.px_per_um();
+        let px = self.px_per_um(frame);
         let h = &self.model.halation;
         let mut halation = Vec::new();
         let amount = s.halation_amount.max(0.0);
@@ -933,8 +959,9 @@ impl FilmFrame {
             cloud_px: plan.cloud_px,
             halos: plan.halos,
             grain_on: s.grain_amount > 0.0,
-            grain_scale: frame.px_per_um() * s.grain_amount * s.grain_size,
+            grain_scale: self.px_per_um(frame) * s.grain_amount * s.grain_size,
             grain_seed: s.grain_seed,
+            grain_origin: self.photo_origin(),
             grain: &self.model.grain,
         }
     }
@@ -1098,8 +1125,10 @@ impl FilmFrame {
         let w = rect.width();
         // The standard deviation of density per um of pixel side is in `sigma`; the pixel's side in um is
         // 1 / px_per_um, and Size and Amount scale the amplitude.
-        let scale = frame.px_per_um() * s.grain_amount * s.grain_size;
+        let scale = self.px_per_um(frame) * s.grain_amount * s.grain_size;
         let seed = s.grain_seed;
+        // The draws are counted from the photo's first pixel; one before it wraps, as the device's `u32` does.
+        let (gx, gy) = self.photo_origin();
         let mut noise = Plane::new(rect, opt.poison);
         par_rows(&mut noise.data, w * 3, opt.threads, |row, dst| {
             let y = rect.y0 + row;
@@ -1110,7 +1139,13 @@ impl FilmFrame {
                     let dens = f64::from(p[c]);
                     let mut g = 0.0;
                     for sub in 0..N_SUBLAYERS {
-                        let n = grain::normal(seed, x as u32, y as u32, c as u32, sub as u32);
+                        let n = grain::normal(
+                            seed,
+                            (x as u32).wrapping_sub(gx as u32),
+                            (y as u32).wrapping_sub(gy as u32),
+                            c as u32,
+                            sub as u32,
+                        );
                         g += model.amplitude(c, sub, dens) * n;
                     }
                     dst[xi * 3 + c] = (g * scale) as f32;

@@ -733,7 +733,8 @@ fn gr_main(gid: vec3<u32>) {
         let dens = src[fx_a(x, y, c)];
         var g = 0.0;
         for (var s = 0u; s < 3u; s++) {
-            let n = f32(gr_sum(seed, u32(x), u32(y), c, s)) * FX_NORMAL_SCALE;
+            // The draws are counted from the photo's first pixel (op.y, op.z).
+            let n = f32(gr_sum(seed, u32(x) - fu.op.y, u32(y) - fu.op.z, c, s)) * FX_NORMAL_SCALE;
             g += gr_amp(c, s, dens) * n;
         }
         dst[fx_b(x, y, c)] = g * scale;

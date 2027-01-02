@@ -68,10 +68,12 @@ pub(crate) struct ProtectInput<'a> {
 pub(crate) struct FaceWork {
     entry: Arc<FaceEntry>,
     faces: Vec<(Face, SkinSettings)>,
-    /// The frame's size over the analysis picture's.
+    /// The final image's size over the analysis picture's.
     scale: f32,
     /// The frame (the photo's extent at this render's scale).
     frame: Area,
+    /// The final image within the frame: the regions are placed and sized by it.
+    image: Area,
     /// The regions, in absolute pixels of the frame.
     regions: Vec<Area>,
     protect: Option<RasterRow>,
@@ -91,6 +93,7 @@ impl FaceWork {
         entry: &Arc<FaceEntry>,
         node: &FaceRefinementNode,
         frame: Area,
+        image: Area,
         protect: Option<RasterRow>,
         corrected: Option<PhotoFrame>,
     ) -> Option<Self> {
@@ -98,8 +101,8 @@ impl FaceWork {
             return None;
         }
         let faces = entry.with_settings(|n| node.skin_settings_for_face(n));
-        let scale = frame.w as f32 / entry.analysis_px.0.max(1) as f32;
-        let working = (frame.w as u32, frame.h as u32);
+        let scale = image.w as f32 / entry.analysis_px.0.max(1) as f32;
+        let working = (image.w as u32, image.h as u32);
         let regions = match retouch_regions(
             working,
             entry.analysis_px,
@@ -119,13 +122,13 @@ impl FaceWork {
         let regions: Vec<Area> = regions
             .iter()
             .map(|r| Area {
-                x: frame.x + i64::from(r.x_px),
-                y: frame.y + i64::from(r.y_px),
+                x: image.x + i64::from(r.x_px),
+                y: image.y + i64::from(r.y_px),
                 w: r.width_px as usize,
                 h: r.height_px as usize,
             })
             .collect();
-        let u_px = frame.w.max(frame.h) as f64;
+        let u_px = image.w.max(image.h) as f64;
         let protect_halo = protect.as_ref().map_or(0, |r| {
             // Under a correction the protection takes the scale where its strokes are (`docs/40` section 2.6).
             let steps = corrected.map_or_else(
@@ -140,6 +143,7 @@ impl FaceWork {
             faces,
             scale,
             frame,
+            image,
             regions,
             protect,
             protect_halo,
@@ -254,7 +258,7 @@ impl FaceWork {
         );
         let scale = f64::from(self.scale).max(1e-6);
         // The region in the analysis picture's pixels.
-        let (rx, ry) = (area.x - self.frame.x, area.y - self.frame.y);
+        let (rx, ry) = (area.x - self.image.x, area.y - self.image.y);
         let x0 = ((rx as f64 / scale).floor().max(0.0) as usize).min(aw);
         let y0 = ((ry as f64 / scale).floor().max(0.0) as usize).min(ah);
         let x1 = ((((rx + area.w as i64) as f64 / scale).ceil().max(0.0)) as usize).min(aw);
@@ -300,7 +304,7 @@ impl FaceWork {
     pub(crate) fn device_node(&self) -> Result<FaceNode, RenderError> {
         let mut regions = Vec::with_capacity(self.regions.len());
         for (ri, &area) in self.regions.iter().enumerate() {
-            let key = PlanKey::new((self.frame.w, self.frame.h), area, self.faces.clone());
+            let key = PlanKey::new(self.image, area, self.faces.clone());
             let kept = self
                 .entry
                 .device_plans
@@ -317,10 +321,10 @@ impl FaceWork {
             }
             let place = Placement {
                 origin_px: (
-                    (area.x - self.frame.x) as i32,
-                    (area.y - self.frame.y) as i32,
+                    (area.x - self.image.x) as i32,
+                    (area.y - self.image.y) as i32,
                 ),
-                working_px: (self.frame.w as u32, self.frame.h as u32),
+                working_px: (self.image.w as u32, self.image.h as u32),
             };
             let plan = plan_skin_region(
                 (area.w as u32, area.h as u32),
@@ -386,10 +390,10 @@ impl FaceWork {
         let part = LinearAwg4Image::new(w as u32, h as u32, lin).map_err(|e| render_error(&e))?;
         let place = Placement {
             origin_px: (
-                (area.x - self.frame.x) as i32,
-                (area.y - self.frame.y) as i32,
+                (area.x - self.image.x) as i32,
+                (area.y - self.image.y) as i32,
             ),
-            working_px: (self.frame.w as u32, self.frame.h as u32),
+            working_px: (self.image.w as u32, self.image.h as u32),
         };
         let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
         let tone = self.tone_relation(ri, &part);

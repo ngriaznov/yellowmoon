@@ -613,6 +613,7 @@ pub fn device_plan(f: &FilmFrame, frame: FilmExtent) -> FilmPlan {
                 d_top: p.grain.d_top(),
                 scale: p.grain_scale,
                 seed: p.grain_seed,
+                origin: (p.grain_origin.0 as u32, p.grain_origin.1 as u32),
                 hash: ym_film::grain::HASH_CONSTANTS,
             }
         }),

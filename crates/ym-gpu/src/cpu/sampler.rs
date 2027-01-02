@@ -1585,6 +1585,22 @@ impl SamplerGrid {
         ))
     }
 
+    /// The box `(x0, y0, x1, y1)` (exclusive ends) of every output pixel with a sub-sample inside `window`
+    /// (`left, top, right, bottom`, as [`SamplerGrid::window`]), whether the photo is there or not: what
+    /// [`SamplerGrid::photo_box`] answers for a grid with this window whose photo covers it. `None` for an empty
+    /// window.
+    #[must_use]
+    pub fn window_box(&self, [left, top, right, bottom]: [f64; 4]) -> Option<(i64, i64, i64, i64)> {
+        let n = self.kernel().taps() as f64;
+        // The first and last sub-sample offsets within a pixel.
+        let (first, last) = (0.5 / n, (n - 0.5) / n);
+        let from = |lo: f64| (lo - INSIDE_TOL - last).ceil();
+        let to = |hi: f64| (hi + INSIDE_TOL - first).floor() + 1.0;
+        let (x0, y0, x1, y1) = (from(left), from(top), to(right), to(bottom));
+        (x0.is_finite() && y0.is_finite() && x1 > x0 && y1 > y0)
+            .then_some((x0 as i64, y0 as i64, x1 as i64, y1 as i64))
+    }
+
     /// The real interval of the column `x` for which the output position `(x0 + x, oy)` is inside, from the
     /// linear constraints on its canvas position (homogeneous under a perspective correction: `W > 0`,
     /// `X >= -tol W` and so on, all linear in `x`); `None` when it is empty.
@@ -2045,6 +2061,35 @@ mod tests {
                 }
             }
             assert_eq!(grid.photo_box(), want, "case {case}: {grid:?}");
+            // The window's own box is the same rule without the photo, and holds the photo's.
+            if let Some([left, top, right, bottom]) = grid.window {
+                let any = |lo: f64, hi: f64, v: i64| {
+                    (0..n).any(|j| {
+                        let at = v as f64 + (j as f64 + 0.5) / n as f64;
+                        at >= lo - INSIDE_TOL && at <= hi + INSIDE_TOL
+                    })
+                };
+                let span = |lo: f64, hi: f64| {
+                    let mut v =
+                        (lo.floor() as i64 - 2..hi.ceil() as i64 + 2).filter(|&v| any(lo, hi, v));
+                    v.next()
+                        .map(|first| (first, v.next_back().unwrap_or(first) + 1))
+                };
+                let window = span(left, right)
+                    .zip(span(top, bottom))
+                    .map(|((x0, x1), (y0, y1))| (x0, y0, x1, y1));
+                assert_eq!(
+                    grid.window_box([left, top, right, bottom]),
+                    window,
+                    "case {case}"
+                );
+                if let (Some(w), Some(p)) = (window, want) {
+                    assert!(
+                        w.0 <= p.0 && w.1 <= p.1 && w.2 >= p.2 && w.3 >= p.3,
+                        "case {case}"
+                    );
+                }
+            }
             // The same map seen from another first pixel.
             let (ox, oy) = (next(300) as i64 - 150, next(300) as i64 - 150);
             let mut moved = grid;

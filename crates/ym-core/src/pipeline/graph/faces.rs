@@ -169,22 +169,22 @@ pub struct FaceTimings {
 /// How many regions' device plans an analysis keeps ([`FaceEntry::device_plans`]).
 pub(crate) const PLANS_KEPT: usize = 16;
 
-/// What a region's device plan is made for: the frame's size, the region and the faces with their settings (the analysis' own
+/// What a region's device plan is made for: where the final image is in the extent, the region and the faces with their settings (the analysis' own
 /// masks and maps are the entry's).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlanKey {
-    frame: (usize, usize),
+    image: ym_color::mask_raster::Area,
     area: ym_color::mask_raster::Area,
     faces: Vec<(Face, SkinSettings)>,
 }
 
 impl PlanKey {
     pub(crate) fn new(
-        frame: (usize, usize),
+        image: ym_color::mask_raster::Area,
         area: ym_color::mask_raster::Area,
         faces: Vec<(Face, SkinSettings)>,
     ) -> Self {
-        Self { frame, area, faces }
+        Self { image, area, faces }
     }
 }
 

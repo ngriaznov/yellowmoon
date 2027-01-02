@@ -904,6 +904,41 @@ fn view_frame(
     }
 }
 
+/// The final image of `(fw, fh)` pixels in the pixels of a view: the box `view_frame` finds for it where the photo
+/// covers all of it, and the same box where a perspective correction or a turned photo leaves borders blank.
+fn image_box(grid: &SamplerGrid, view_to_final: &Affine, (fw, fh): (usize, usize)) -> Area {
+    view_to_final
+        .inverse()
+        .and_then(|back| {
+            let (ax, ay) = back.apply(0.0, 0.0);
+            let (bx, by) = back.apply(fw as f64, fh as f64);
+            grid.window_box([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)])
+        })
+        .map_or_else(Area::default, |(x0, y0, x1, y1)| Area {
+            x: x0,
+            y: y0,
+            w: (x1 - x0) as usize,
+            h: (y1 - y0) as usize,
+        })
+}
+
+/// A power of two no smaller than the largest cell of a coarse grid in the Film, Blur and mask passes.
+const CELL_ALIGN_PX: i64 = 128;
+
+/// The extent that holds `all`, starting a whole number of [`CELL_ALIGN_PX`] before the photo's first pixel: the
+/// coarse grids of the passes count their cells from the extent's first pixel, and so the photo's cells are where
+/// they are in a render of the photo alone. An extent that starts at the photo's first pixel is `all`.
+fn extent_around(all: Area, photo: Area) -> Area {
+    let lead = |all: i64, photo: i64| (all - photo).rem_euclid(CELL_ALIGN_PX);
+    let (dx, dy) = (lead(all.x, photo.x), lead(all.y, photo.y));
+    Area {
+        x: all.x - dx,
+        y: all.y - dy,
+        w: all.w + dx as usize,
+        h: all.h + dy as usize,
+    }
+}
+
 /// Where the raster masks of a pass look: the picture the colour pass makes (`read`, the view, or the view grown by
 /// the stage's border) is **grown by the masks' receptive field** and cut to the photo's extent, so that a pixel
 /// near the edge of the picture sees the photo go on, as it does in an export at the view's scale
@@ -913,8 +948,11 @@ fn view_frame(
 pub(crate) struct RasterRead {
     /// The view the planes are made from: `read` grown by the receptive field and cut to the photo's extent.
     pub spec: ViewSpec,
-    /// The photo's extent: the planes' window sums are clipped to it.
+    /// The photo's extent: the planes' window sums are clipped to it, and the Film, Face Refinement, Blur and Removal
+    /// pictures are made over it.
     pub frame: Area,
+    /// The final image within the extent ([`FilmRender::build`]).
+    pub image: Area,
     /// The area the sampled picture of `spec` covers.
     pub grown: Area,
     /// The part of `grown` that has planes: the picture the colour pass makes, where the photo is.
@@ -926,19 +964,6 @@ pub(crate) struct RasterRead {
     pub read: ViewSpec,
     /// Where the photo's extent starts in the view's pixels: the areas above are counted from it.
     pub origin: (i64, i64),
-    /// The view's own grid counted from `origin`, under a perspective correction: what carries the photo to the
-    /// extent's pixels there, whose box is not the final image's shape.
-    pub corrected: Option<SamplerGrid>,
-}
-
-/// `grid` (the grid of a view) with its output counted from `origin`, if it has a perspective correction.
-fn extent_grid(grid: &SamplerGrid, origin: (i64, i64)) -> Option<SamplerGrid> {
-    grid.perspective?;
-    let mut g = (*grid).with_window(None);
-    for row in &mut g.to_canvas {
-        row[2] += row[0] * origin.0 as f64 + row[1] * origin.1 as f64;
-    }
-    Some(g)
 }
 
 /// The raster read of the picture `read` makes for `chains`, or `None` when no chain has a raster row or none
@@ -959,18 +984,34 @@ fn raster_read(
         return Ok(None);
     };
     let whole_canvas = job.cut_to_image && job.geometry()?.crop == NormRect::FULL;
-    let frame = view_frame(grid, &read.view_to_final, job.final_size()?, whole_canvas);
+    let size = job.final_size()?;
+    // Two boxes of the view's own grid: the photo (the final image at the view's scale), which every size and place is
+    // taken from, and the pixels to be made, which hold the canvas beside it where the view shows that (`whole_canvas`).
+    // Under a perspective correction the photo need not cover the final image, and the canvas may show none of a part of
+    // it: the image's box is its own, and the extent holds it whole.
+    let photo = image_box(grid, &read.view_to_final, size);
+    let shown = view_frame(grid, &read.view_to_final, size, whole_canvas);
+    let shown = if shown.is_empty() {
+        shown
+    } else {
+        ym_color::schedule::union_area(shown, photo)
+    };
+    let frame = extent_around(shown, photo);
     // The picture the colour pass makes is read as wide as the scheduler infers for the chain's spatial steps: the masks'
     // receptive field and the Film nodes' halos (`ym_color::schedule`). Each chain has its own Film nodes: the chains of an
     // overlay view are the output's and the shown node's, which are different parts of the graph (the shown node's chain may
     // hold Film nodes the output's has not, or the output's a Face Refinement node the shown node's has not), so a chain's
     // reach is the one of its own nodes and not of the first chain that has any.
     let extent = Area::whole(frame.w, frame.h);
-    let corrected = extent_grid(grid, (frame.x, frame.y));
+    let image = Area {
+        x: photo.x - frame.x,
+        y: photo.y - frame.y,
+        ..photo
+    };
     let mut films: Vec<Option<FilmRender>> = Vec::with_capacity(chains.len());
     for chain in chains {
         films.push(if films_any {
-            FilmRender::build(job, chain, extent, read.target, corrected.as_ref())?
+            FilmRender::build(job, chain, extent, image, read.target)?
         } else {
             None
         });
@@ -1023,13 +1064,13 @@ fn raster_read(
     };
     Ok(Some(RasterRead {
         spec,
-        frame: Area::whole(frame.w, frame.h),
+        frame: extent,
+        image,
         grown: in_frame(grown),
         window: in_frame(window),
         extent: in_frame(picture),
         read: read.clone(),
         origin: (frame.x, frame.y),
-        corrected,
     }))
 }
 
@@ -1269,7 +1310,7 @@ fn device_film(
     let Some(rr) = rr.filter(|_| chain.has_films()) else {
         return Ok(None);
     };
-    FilmRender::build(job, chain, rr.frame, rr.spec.target, rr.corrected.as_ref())?
+    FilmRender::build(job, chain, rr.frame, rr.image, rr.spec.target)?
         .map(|film| film.device_stack().map(|stack| Arc::new(stack.fast(true))))
         .transpose()
 }
@@ -1313,8 +1354,7 @@ fn cpu_view_planes(
 ) -> Result<Option<Planes>, RenderError> {
     if chain.has_films()
         && let Some(rr) = ctx.read
-        && let Some(film) =
-            FilmRender::build(job, chain, rr.frame, rr.spec.target, rr.corrected.as_ref())?
+        && let Some(film) = FilmRender::build(job, chain, rr.frame, rr.image, rr.spec.target)?
     {
         let prepared = prepare_view(job, &rr.spec)?;
         let grid = prepared.photo_grid();
@@ -4514,11 +4554,11 @@ impl Renderer {
             &mut job,
             &grade_for_film.chain,
             film_extent,
+            film_extent,
             match request.target {
                 FullTarget::DisplayLinear(t) => t,
                 FullTarget::DngLinearAwg4 | FullTarget::DngPreview => OutputTarget::Srgb,
             },
-            None,
         )?;
         let film_halo = film_render.as_ref().map_or(0, FilmRender::total_halo);
         let halo_allowance = 160usize + job.lens_halo()? + bend + film_halo;
