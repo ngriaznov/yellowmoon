@@ -34,6 +34,7 @@ class Ym:
     def __init__(self, binary: Path, work: Path):
         self.binary, self.work = binary, work
         self.input: dict = {}  # further settings of the Input node, the same for both exports
+        self.sharpening = "0"
 
     def render(self, photo: Path, turn: int, crop: dict | None) -> np.ndarray:
         node = {"id": "input", "orientation": turn, **self.input}
@@ -44,7 +45,7 @@ class Ym:
         out = self.work / "out"
         shutil.rmtree(out, ignore_errors=True)
         command = [self.binary, "-q", "render", "--cpu", photo, "--settings", settings, "--look", "neutral"]
-        command += ["--output-sharpening", "0", "--format", "tiff", "--bits", "16", "--compression", "none", "--out", out]
+        command += ["--output-sharpening", self.sharpening, "--format", "tiff", "--bits", "16", "--compression", "none", "--out", out]
         subprocess.run([str(c) for c in command], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         (file,) = out.glob("*.tif")
         image = cv2.imread(str(file), cv2.IMREAD_UNCHANGED)
@@ -205,6 +206,7 @@ def real_cases(f35: float) -> list:
         case("floor: straighten 3", straighten=3, f35=f35),
         case("vertical 12", vertical=12, f35=f35),
         case("both -14 10, straighten 2", vertical=-14, horizontal=10, straighten=2, f35=f35),
+        case("floor: straighten 3, turn 90", geo.Settings(straighten=3), turn=90, f35=f35),
         case("20/20, aspect -20, turn 90", geo.Settings(vertical=20, horizontal=20, aspect=-20), turn=90, f35=f35),
     ]
 

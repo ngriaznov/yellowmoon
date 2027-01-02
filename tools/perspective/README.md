@@ -11,6 +11,7 @@ the Rust or the TypeScript). All photos are made here, no download.
 | `geometry.py` | Focal length in pixels, the projective map, the crop canvas, the limits, the whole pixels an export holds, lines to angles. |
 | `dng.py` | A linear DNG written by hand (with EXIF orientation and 35 mm focal length), a textured scene and drawn lines. |
 | `metrics.py` | CIEDE2000, the OpenCV warp, the sub-pixel offset of small patches, the angle of a drawn line. |
+| `sharpness.py` | A report, no gate: the fine detail of `ym`'s export as Vertical passes the sampler's kernel switch, against both OpenCV warps (`--ym`, `--f35` or `--raf`, `--output-sharpening`, `--picture`). |
 | `exif.py` | The 35 mm focal length of a Fujifilm RAF, in the order of `docs/40` 2.2. |
 | `test_perspective.py` | Tests of the above (`python3 -m unittest discover -s tools/perspective`). |
 

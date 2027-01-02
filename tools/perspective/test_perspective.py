@@ -16,6 +16,7 @@ import dng  # noqa: E402
 import exif  # noqa: E402
 import geometry as geo  # noqa: E402
 import metrics  # noqa: E402
+import sharpness  # noqa: E402
 
 
 class ColorDifference(unittest.TestCase):
@@ -71,6 +72,10 @@ class Geometry(unittest.TestCase):
         corners = [(x + i * w, y + j * h) for i in (0, 1) for j in (0, 1)]
         q = geo.apply(to_photo, np.array(corners) * [p.factor * 1800, p.factor * 1200])
         self.assertTrue((q > -1e-6).all() and (q <= [1800 + 1e-6, 1200 + 1e-6]).all())
+
+    def test_where_the_kernel_switches(self):
+        self.assertAlmostEqual(sharpness.switch_angle(16, 1800, 1200), 9.52, delta=0.02)
+        self.assertIsNone(sharpness.switch_angle(85, 1800, 1200))
 
     def test_an_export_holds_whole_pixels(self):
         p = self.plan()
