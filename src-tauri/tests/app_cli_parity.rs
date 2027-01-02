@@ -53,6 +53,16 @@ use ym_gpu::device::gpu_required_by_env;
 use ym_raw::testgen::raf::RafBuilder;
 use ym_raw::testgen::{ArwBuilder, gradient_mosaic};
 
+/// The tests that open a device take turns. Each opens a device of its own, and wgpu's GL backend (the CI
+/// job's machine has no Vulkan) cannot have two in one process at work at once: making a context current on
+/// one thread while another holds it fails with `BadAccess` and the process aborts. Take the turn before the
+/// device opens, so that it is let go after the device is closed.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The `ym` binary under test, or `None` (with a message) when `YM_BIN` is not set.
 fn command_line_tool() -> Option<PathBuf> {
     match std::env::var_os("YM_BIN") {
@@ -376,6 +386,7 @@ fn every_format_is_byte_identical_between_the_app_graph_and_a_separately_built_y
     let Some(ym) = command_line_tool() else {
         return;
     };
+    let _turn = serial();
     let slot = open_gpu(GpuPolicy::On, MemoryBudget::detect());
     if slot.gpu().is_none() {
         assert!(
@@ -410,6 +421,7 @@ fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym_on_the_devic
     let Some(ym) = command_line_tool() else {
         return;
     };
+    let _turn = serial();
     let slot = open_gpu(GpuPolicy::On, MemoryBudget::detect());
     if slot.gpu().is_none() {
         assert!(
