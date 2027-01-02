@@ -252,6 +252,25 @@ The graphics card's sampler makes the correction: views, whole-image levels, thu
 - **Times on the software device** (lavapipe on 4 cores, dev profile, a 24 MP synthetic ARW; not a judge of PC-G8, which needs a Mac). A 2560 x 1600 fit view while a slider moves, median of 8 frames: Straighten only 1.05 s; corrected 1.00 s with the card's sampler and 1.19 s with the host's (as before PC-04; the host's sampler took 199 ms of it, 92 ms under Straighten). A JPEG export of 0.8 of the frame, three runs each: Straighten only (15.4 MP out) 29 s before and after; corrected (19.1 MP out, the canvas being larger) 24.9 s before, when the card gave up and the CPU made it, and 33.5 s after. This software device is slower than the CPU reference for any export (with the card off: 21.7 s Straighten, 25.0 s corrected), so the rise is the card doing the work on the same four cores; per output pixel the corrected export costs less than the straightened one.
 - A 1024 px export tile reads at most 2424 x 2044 source pixels under any correction within the limits (56 MiB of three planes), within the 128 MiB design binding.
 
+### As built (PC-05, the check against OpenCV)
+
+`tools/perspective/` (README there) and the CI job `perspective-oracle`. It writes sections 2.1 to 2.5 again in Python, renders with `ym --cpu` and compares. Numbers below: Linux build machine, `ym` of commit b82b681c.
+
+- **An export's frame** is whole pixels of the crop canvas: the size is the frame's size rounded, the origin rounded and kept inside, one output pixel for one canvas pixel, with a correction too. A first comparison that scaled the frame exactly was 0.3 to 0.9 px off; with this rule the patch offsets of the synthetic cases are at most 0.18 px (medians 0.03 or less).
+- **The reference.** OpenCV `warpPerspective`, cubic, in linear sRGB. One sample a pixel has no anti-aliasing, while the sampler averages sub-samples once the map shrinks any part of the photo by more than 1.25 (the whole photo, not only the frame). The verdict is the warp at twice the size averaged down; the one-sample numbers are printed beside it.
+- **PC-G3, synthetic** (78 cases: both angles, Amount, Aspect, Straighten, 8 orientations x 4 quarter turns, frames, 24 to 200 mm and 14 mm, the limits). Anti-aliased reference: all met, worst median 0.166 and 99th percentile 1.66; floor (Straighten only) 0.028 / 0.49. One sample a pixel, the gate read literally: **16 of 78 miss**, all on the 99th percentile, worst 2.17, all with a shrink above 1.25.
+- **PC-G3, real photos** (straighten only, vertical 12, both -14/10, 20/20 with Aspect -20 turned 90), anti-aliased reference:
+
+  | Photo | Met | Worst median / p99 |
+  |---|---|---|
+  | X-A1 (Bayer) | 4 of 4 | 0.077 / 1.90 |
+  | X100VI | 3 of 4 | **0.41 / 2.47** (the turned 20/20 case) |
+  | X70 (ISO 6400, +2.6 EV) | **0 of 4** | 0.65 / 4.91; Straighten only 0.48 / 4.91 |
+
+  The misses are the photo's noise and sharpened detail, which the order of warp and colour treats differently; offsets there are at most 0.16 px. Without sharpening and with full noise reduction the X100VI case gives 0.076 / 0.49 and the X70 gives 0.13 to 0.22 / 1.80 to 2.29 (1 of 4 met). **PC-G3 is therefore not met on noisy real photos**, and neither is the same comparison for Straighten alone.
+- **PC-G2 from outside:** 176 drawn lines in 24 pictures (14 to 200 mm, all orientations, angles solved from the ends in Python): worst 0.0044 degrees, 0.04 px from their places.
+- The 14 mm and 24 mm cases at the limits agree in size and place with section 2.5 written again. Not covered: the lens's bend with a synthetic photo, the graphics card, the DNG export.
+
 ## 10. Questions for the owner
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
