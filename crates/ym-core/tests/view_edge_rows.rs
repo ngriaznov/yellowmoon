@@ -194,8 +194,19 @@ fn every_row_and_column_of_photo_pixels_of_seeded_views_is_rendered_by_the_node(
                 r.viewport_frame(&src, &state, &FrameOptions::default(), &CancelToken::new())
                     .expect("frame")
             };
+            // A view does not wait for a removal: without this the view with the node shows none.
+            if node["kind"] == "removal" {
+                wait_for_removals(r, &graph(node.clone()));
+            }
             let plain = frame(graph(json!({ "id": 2, "kind": "corrector" })));
             let with = frame(graph(node.clone()));
+            if node["kind"] == "removal" {
+                let removals = r.removals_peek(&graph(node.clone())).expect("removals");
+                assert!(
+                    removals_ready(&removals),
+                    "case {case}: a view without its removal"
+                );
+            }
             let (w, h) = (plain.width, plain.height);
             let paper = RenderOptions::default().background;
             for (turned, lines, across) in [(false, h, w), (true, w, h)] {

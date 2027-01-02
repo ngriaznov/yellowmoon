@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ym_core::auto::IlluminantModels;
+use ym_core::pipeline::{PhotoSource, RemovalSet, RemovalStatus, Renderer};
 use ym_core::session::{
     EventSink, Session, SessionEnv, SessionEvent, ThumbnailInput, ThumbnailRenderer,
 };
@@ -498,4 +499,33 @@ pub fn field_patch(fields: serde_json::Value) -> serde_json::Value {
         nodes.insert("1".to_owned(), serde_json::json!({ "grade": grade }));
     }
     serde_json::json!({ "nodes": nodes })
+}
+
+/// Asks for the photo's removals as a viewer does and waits until every one of them is made and is
+/// the one the settings ask for. A view never waits for a removal: until the worker has it, the view
+/// shows the photo without it, so a test that compares views waits here first.
+pub fn wait_for_removals(r: &Renderer, src: &PhotoSource) {
+    let end = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let set = r.removals_viewer(src).expect("removal views");
+        assert!(!set.views.is_empty(), "the photo has no removal");
+        if removals_ready(&set) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "the removals were not made in time: {:?}",
+            set.views.iter().map(|v| &v.status).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether every removal of the set is made for the settings as they are.
+pub fn removals_ready(set: &RemovalSet) -> bool {
+    !set.views.is_empty()
+        && set
+            .views
+            .iter()
+            .all(|v| v.status == RemovalStatus::Ready && v.analysis.is_some() && !v.stale)
 }

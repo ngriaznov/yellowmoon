@@ -685,31 +685,27 @@ fn a_corrected_graph_is_the_same_in_tiles_as_whole_and_on_the_device() {
         .fold(0.0f32, f32::max);
     eprintln!("corrected graph, device against CPU export: {worst:.2e}");
     assert!(worst < 2e-2, "{worst}");
-    // The views are compared without the Film node: a reduced view of a Film node has black rows at the
-    // photo's top and bottom edges on the device, with or without a correction.
-    let mut without_film = serde_json::to_value(&src.settings).expect("settings");
-    for node in without_film["nodes"]["items"]
-        .as_array_mut()
-        .expect("nodes")
-    {
-        if node["kind"] == "film" {
-            node["bypass"] = json!(true);
-        }
-    }
-    let without_film: DevelopSettings = serde_json::from_value(without_film).expect("settings");
-    let src = d
-        .source()
-        .with_settings(without_film.validated().expect("a graph").0);
     let cpu = renderer(2048, None);
     let fit = ViewportState::new(ViewportRect::cell(220.0, 150.0, 1.0));
     let mut full_size = fit.clone();
     full_size.mode = ViewportMode::Percent { value: 100.0 };
+    // A view does not wait for a removal, so both renderers have theirs made before any is compared.
+    for r in [&device, &cpu] {
+        wait_for_removals(r, &src);
+    }
     for (name, state) in [("fit", fit), ("100 %", full_size)] {
         let frame = |r: &Renderer| {
             r.viewport_frame(&src, &state, &FrameOptions::default(), &CancelToken::new())
                 .expect("frame")
         };
         let (a, b) = (frame(&device), frame(&cpu));
+        for r in [&device, &cpu] {
+            let removals = r.removals_peek(&src).expect("removals");
+            assert!(
+                removals_ready(&removals),
+                "{name}: a view without its removals"
+            );
+        }
         let mut diffs: Vec<u8> = a
             .rgba
             .iter()
