@@ -40,7 +40,7 @@
 //! grid is never a pixel copy, and its kernel is chosen by the largest local shrink over the canvas. The
 //! device kernel does not read its positions through the affine map ([`SamplerGrid::affine_to_buffer`] says
 //! nothing about a correction) but through the map about one point of each block of output pixels
-//! ([`SamplerGrid::perspective_block`], [`crate::kernels::sampler`]).
+//! ([`SamplerGrid::perspective_blocks`], [`crate::kernels::sampler`]).
 //!
 //! # The photo frame (`docs/23-nodes.md` section 3.6)
 //!
@@ -263,6 +263,95 @@ impl From<Affine2> for Projective {
         Projective {
             m: [a[0], a[1], [0.0, 0.0, 1.0]],
         }
+    }
+}
+
+/// The blocks of a corrected grid ([`SamplerGrid::perspective_blocks`]).
+#[derive(Clone, Debug)]
+pub struct PerspectiveBlocks<'a> {
+    grid: &'a SamplerGrid,
+    side: f64,
+    to_buffer: Projective,
+    off_photo: Option<OffPhoto>,
+}
+
+/// What a block whose centre is off the photo needs.
+#[derive(Clone, Debug)]
+struct OffPhoto {
+    /// The corrected photo's outline in the corrected plane.
+    outline: Vec<(f64, f64)>,
+    /// Its bounds: left, top, right, bottom.
+    bounds: [f64; 4],
+    /// From the corrected plane back to the output.
+    to_output: Affine2,
+}
+
+impl PerspectiveBlocks<'_> {
+    /// The map about one point of block `(bx, by)`: the output positions `[bx, bx + 1) x [by, by + 1)` times
+    /// the side. The point is the block's centre where that is on the photo, else a point of the block that
+    /// is, so that the third coordinate there is that of the photo and never near 0. `None` for a block with
+    /// no position on the photo.
+    ///
+    /// A function of the grid and the block alone, never of a window: a tile and the whole frame get the same
+    /// numbers (D5).
+    #[must_use]
+    pub fn block(&self, bx: usize, by: usize) -> Option<PerspectiveBlock> {
+        let (grid, side) = (self.grid, self.side);
+        let origin = (bx as f64 * side, by as f64 * side);
+        let mid = (origin.0 + 0.5 * side, origin.1 + 0.5 * side);
+        let (cw, ch) = grid.canvas;
+        let on_canvas = |(x, y): (f64, f64)| (0.0..=cw).contains(&x) && (0.0..=ch).contains(&y);
+        let at = if grid.canvas_of(mid.0, mid.1).is_some_and(on_canvas) {
+            mid
+        } else {
+            // The part of the block inside the corrected photo's outline, both convex in the corrected
+            // plane; the mean of its corners lies in it.
+            let off = self.off_photo.as_ref()?;
+            let (x1, y1) = (origin.0 + side, origin.1 + side);
+            let block = [
+                (origin.0, origin.1),
+                (x1, origin.1),
+                (x1, y1),
+                (origin.0, y1),
+            ]
+            .map(|(x, y)| apply(&grid.to_canvas, x, y));
+            // Most such blocks lie wholly beside the outline's bounds.
+            let [left, top, right, bottom] = off.bounds;
+            if block.iter().all(|p| p.0 < left)
+                || block.iter().all(|p| p.0 > right)
+                || block.iter().all(|p| p.1 < top)
+                || block.iter().all(|p| p.1 > bottom)
+            {
+                return None;
+            }
+            let part = clip_polygon(block.to_vec(), &off.outline);
+            if part.is_empty() {
+                return None;
+            }
+            let n = part.len() as f64;
+            let (px, py) = part
+                .iter()
+                .fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
+            apply(&off.to_output, px, py)
+        };
+        let eighth = |v: f64| (v * 8.0).round() / 8.0;
+        let centre = [eighth(at.0 - origin.0), eighth(at.1 - origin.1)];
+        let m = self.to_buffer.m;
+        let [x, y, w] = self
+            .to_buffer
+            .homogeneous(origin.0 + centre[0], origin.1 + centre[1]);
+        if w.is_nan() || w <= 0.0 {
+            return None;
+        }
+        let p = [x / w, y / w];
+        Some(PerspectiveBlock {
+            centre,
+            at: p,
+            jacobian: std::array::from_fn(|r| {
+                std::array::from_fn(|c| (m[r][c] - p[r] * m[2][c]) / w)
+            }),
+            gradient: [m[2][0] / w, m[2][1] / w],
+        })
     }
 }
 
@@ -734,70 +823,35 @@ impl SamplerGrid {
         side
     }
 
-    /// The map of a corrected grid about one point of block `(bx, by)`: the output positions
-    /// `[bx, bx + 1) x [by, by + 1)` times `side` ([`SamplerGrid::perspective_block_px`]). The point is the block's centre where that
-    /// is on the photo, else a point of the block that is, so that the third coordinate there is that of the
-    /// photo and never near 0. `None` without a correction and for a block with no position on the photo.
-    ///
-    /// A function of the grid and the block alone, never of a window: a tile and the whole frame get the same
-    /// numbers (D5).
+    /// The maps of this corrected grid's blocks of `side` output pixels
+    /// ([`SamplerGrid::perspective_block_px`]), with what all blocks share worked out once. `None` without a
+    /// correction.
     #[must_use]
-    pub fn perspective_block(&self, side: usize, bx: usize, by: usize) -> Option<PerspectiveBlock> {
+    pub fn perspective_blocks(&self, side: usize) -> Option<PerspectiveBlocks<'_>> {
         let h = self.perspective.as_ref()?;
-        let side = side as f64;
-        let origin = (bx as f64 * side, by as f64 * side);
-        let mid = (origin.0 + 0.5 * side, origin.1 + 0.5 * side);
         let (cw, ch) = self.canvas;
-        let on_canvas = |(x, y): (f64, f64)| (0.0..=cw).contains(&x) && (0.0..=ch).contains(&y);
-        let at = if self.canvas_of(mid.0, mid.1).is_some_and(on_canvas) {
-            mid
-        } else {
-            // The part of the block inside the corrected photo's outline, both convex in the corrected
-            // plane; the mean of its corners lies in it.
-            let forward = h.inverse()?;
+        let off_photo = h.inverse().and_then(|forward| {
             let t = INSIDE_TOL;
             let outline: Vec<(f64, f64)> = [(-t, -t), (cw + t, -t), (cw + t, ch + t), (-t, ch + t)]
                 .into_iter()
                 .filter_map(|(x, y)| forward.apply(x, y))
                 .collect();
-            if outline.len() < 4 {
-                return None;
-            }
-            let (x1, y1) = (origin.0 + side, origin.1 + side);
-            let block = [
-                (origin.0, origin.1),
-                (x1, origin.1),
-                (x1, y1),
-                (origin.0, y1),
-            ]
-            .map(|(x, y)| apply(&self.to_canvas, x, y));
-            let part = clip_polygon(block.to_vec(), &outline);
-            if part.is_empty() {
-                return None;
-            }
-            let n = part.len() as f64;
-            let (px, py) = part
+            let bounds = outline
                 .iter()
-                .fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
-            apply(&invert(&self.to_canvas)?, px, py)
-        };
-        let eighth = |v: f64| (v * 8.0).round() / 8.0;
-        let centre = [eighth(at.0 - origin.0), eighth(at.1 - origin.1)];
-        let m = self.projective_to_buffer().m;
-        let [x, y, w] = self
-            .projective_to_buffer()
-            .homogeneous(origin.0 + centre[0], origin.1 + centre[1]);
-        if w.is_nan() || w <= 0.0 {
-            return None;
-        }
-        let p = [x / w, y / w];
-        Some(PerspectiveBlock {
-            centre,
-            at: p,
-            jacobian: std::array::from_fn(|r| {
-                std::array::from_fn(|c| (m[r][c] - p[r] * m[2][c]) / w)
-            }),
-            gradient: [m[2][0] / w, m[2][1] / w],
+                .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, &(x, y)| {
+                    [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+                });
+            (outline.len() == 4).then_some(OffPhoto {
+                outline,
+                bounds,
+                to_output: invert(&self.to_canvas)?,
+            })
+        });
+        Some(PerspectiveBlocks {
+            grid: self,
+            side: side as f64,
+            to_buffer: self.projective_to_buffer(),
+            off_photo,
         })
     }
 
@@ -2397,6 +2451,7 @@ mod tests {
             let exact = grid.projective_to_buffer();
             let taps = grid.kernel().taps();
             let side = grid.perspective_block_px();
+            let blocks = grid.perspective_blocks(side).expect("corrected");
             for y in off.1..off.1 + hh {
                 for x in off.0..off.0 + w {
                     for j in 0..taps {
@@ -2406,8 +2461,8 @@ mod tests {
                             if grid.canvas_position(ox, oy).is_none() {
                                 continue;
                             }
-                            let block = grid
-                                .perspective_block(side, x / side, y / side)
+                            let block = blocks
+                                .block(x / side, y / side)
                                 .expect("a block with a position on the photo");
                             let got = block_position(&block, side, x, y, i, j, taps);
                             let want = exact.apply(ox, oy).expect("on the photo");

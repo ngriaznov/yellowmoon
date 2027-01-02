@@ -319,22 +319,24 @@ fn block_entries(
     let (bx0, bx1) = (off.0 / side, (off.0 + w - 1) / side);
     let (by0, by1) = (off.1 / side, (off.1 + h - 1) / side);
     let mut v = Vec::with_capacity((bx1 - bx0 + 1) * (by1 - by0 + 1));
+    let blocks = grid.perspective_blocks(side);
     for by in by0..=by1 {
         for bx in bx0..=bx1 {
-            let entry =
-                grid.perspective_block(side, bx, by)
-                    .map_or_else(BlockEntry::default, |b| {
-                        let (xi, xf) = split(b.at[0]);
-                        let (yi, yf) = split(b.at[1]);
-                        let [[a, bb], [c, d]] = b.jacobian;
-                        BlockEntry {
-                            int: [xi - origin.0 as i32, yi - origin.1 as i32],
-                            frac: [xf, yf],
-                            jacobian: [a as f32, bb as f32, c as f32, d as f32],
-                            gradient: b.gradient.map(|g| g as f32),
-                            centre: b.centre.map(|c| c as f32),
-                        }
-                    });
+            let entry = blocks.as_ref().and_then(|g| g.block(bx, by)).map_or_else(
+                BlockEntry::default,
+                |b| {
+                    let (xi, xf) = split(b.at[0]);
+                    let (yi, yf) = split(b.at[1]);
+                    let [[a, bb], [c, d]] = b.jacobian;
+                    BlockEntry {
+                        int: [xi - origin.0 as i32, yi - origin.1 as i32],
+                        frac: [xf, yf],
+                        jacobian: [a as f32, bb as f32, c as f32, d as f32],
+                        gradient: b.gradient.map(|g| g as f32),
+                        centre: b.centre.map(|c| c as f32),
+                    }
+                },
+            );
             v.push(entry);
         }
     }

@@ -197,7 +197,7 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 
 - `pipeline::perspective`: `Correction` (the four sliders and the focal length in canvas diagonals) and `CorrectionPlan`; `focal_length_35mm`, `focal_in_diagonals`; `GuideLine`, `SolvedAngles`, `LineError`; `Outline`, `fit_in_outline`, `largest_in_outline`.
 - `pipeline::geometry::Geometry`: `correction`, `with_correction`, `correction_plan`, `crop_canvas_size`, `outline`, `solve_lines`. `canvas_size` stays the photo's canvas.
-- `ym_gpu::cpu::sampler`: `Projective`; `SamplerGrid::with_perspective`. The kernel does not make a correction yet: it refuses such a grid, the view samples it on the host and the export's tail on the card hands over to the CPU.
+- `ym_gpu::cpu::sampler`: `Projective`; `SamplerGrid::with_perspective`. The graphics card's sampler makes it since PC-04 (below).
 - A position whose third coordinate is not positive is outside. A corrected grid is never a pixel copy.
 - The fixture `crates/ym-core/tests/fixtures/perspective_frames.json` holds the frame functions' answers for the TypeScript port; `YM_WRITE_FIXTURES=1 cargo test -p ym-core --test perspective fixture` writes it again.
 - Measured: PC-G1, the 80 synthetic golden pictures identical on the CPU and the suites of `ym-gpu` and `ym-core` unchanged; PC-G2, 576 lines in 256 pictures, the worst off by 0.0019°; PC-G5, 3000 frames at full size and four reductions, no empty pixel.
@@ -238,7 +238,18 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 | `solve_perspective` | the lens's bend only |
 | Magnifier | yes, on the whole crop canvas |
 
-The graphics card does not make a correction yet (PC-04): those pictures are sampled on the CPU.
+### As built (PC-04)
+
+The graphics card's sampler makes the correction: views, whole-image levels, thumbnails made by a view job, the magnifier's patch, exports and the DNG's colour stage. The CPU samples a corrected photo only where it samples any other: with the card switched off or after it has failed. `PIPELINE_VERSION` did not move, and without a correction the sampler's output is the same bytes as before (25,026,000 values over 400 grids, one hash before and after).
+
+- **The map in blocks** (`ym_gpu::cpu::sampler`). The card cannot divide by the third coordinate from numbers the size of a photo in f32 (D4). The host gives each block of output pixels, in f64, its middle `p0` as a whole and a fraction of a pixel, the map's Jacobian `J` there and `g`, and the shader computes `p0 + J d / (1 + g . d)` for the displacement `d` inside the block, which is the projective map itself and not an approximation of it. Blocks sit on absolute output positions, so a tile is the whole frame bit for bit (D5). A block is 32 output pixels, halved down to 4 while the map shrinks the picture so much that a block would span more than 48 source pixels (the f32 rounding of `J d` would show). The middle of a block that is partly off the canvas is taken inside the corrected photo.
+- **A second pipeline**, `sampler_perspective` (the same front with `sampler_blocks.wgsl` in place of `sampler_tables.wgsl`; 48 bytes a block at binding 2, at most 3 MiB for an export tile). It is not part of the warm-up at the start: it compiles on the first corrected frame.
+- **The host's cost of the block table** for one picture (release build, Linux build machine, one thread, a 60 MP photo turned 12 and -8 degrees): a 2560 x 1600 fit view with blocks of 8 (64,000 blocks) 1.4 ms, with blocks of 4 (256,000 blocks, most of them paper) 5.1 ms; a 1024 px export tile under 0.03 ms. What all blocks share is worked out once for each table (`SamplerGrid::perspective_blocks`); before that the same three took 4.8, 23.7 and 0.07 ms.
+- The lens's bend takes the block's position into the same Newton steps as a table position. The inside test stays the host's. A corrected grid is never snapped (`docs/17` section 19), so a crop of a whole-image level and a window render of the same pixels may differ by up to the position error below, which is not tested.
+- **Position error** against the f64 chain: 5.0e-6 source px at most up to a shrink of 4 and 4.3e-6 of an output pixel at any zoom (5.6 million positions in f32 on the CPU); 4.2e-6 px measured on lavapipe at positions up to (17000, 11800), where the straightened tables are 1.7e-6 px.
+- **PC-G4** (`ym-core/tests/perspective_gpu.rs`, lavapipe): 640 cases (all orientations and quarter turns, both angles to 30, Amount, Aspect, Straighten to 45, 325 with the bend, zooms 0.02 to 4, windows and 500 tiles). Inside mask identical, tiles bit for bit. Worst value difference 6.0e-7 without the bend, 4.8e-7 with it on photos up to 600 px wide, 7.1e-6 with it on larger ones, where the bound is the bend's own far-corner bound (1e-5; the same sizes without a correction measure 3.3e-6 to 3.8e-6). Places in the photo: 2.2e-7.
+- Exports and views against the CPU (same bounds as without a correction): the display-linear export 8.0e-4, the DNG's pixels 3.4e-3 (3.6e-3 without a correction), fit and 100 % views 1 code, the magnifier 0. The app and `ym` write the same bytes with the card on, DNG included.
+- A 1024 px export tile reads at most 2424 x 2044 source pixels under any correction within the limits (56 MiB of three planes), within the 128 MiB design binding.
 
 ## 10. Questions for the owner
 

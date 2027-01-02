@@ -440,9 +440,16 @@ fn the_position_error_on_the_device_far_from_the_origin() {
         worst[1], count[1], worst[0], count[0]
     );
     assert!(count[0] > 2000 && count[1] > 2000, "{count:?}");
-    assert!(worst[1] <= DEVICE_POSITION_BOUND_PX, "{:e}", worst[1]);
+    assert!(
+        worst[1] <= DEVICE_POSITION_BOUND_PX,
+        "measured maxima: corrected {:.3e} px, straightened {:.3e} px; the corrected bound is \
+         {DEVICE_POSITION_BOUND_PX:e} px",
+        worst[1],
+        worst[0]
+    );
 }
 
 /// Twice the first measured maximum on lavapipe (4.241e-6 px, against 1.725e-6 through the tables); never
-/// loosened.
+/// loosened. It has only been measured on lavapipe: Metal's division and fused multiply-adds may round
+/// differently, and it is applied there too.
 const DEVICE_POSITION_BOUND_PX: f64 = 8.5e-6;
