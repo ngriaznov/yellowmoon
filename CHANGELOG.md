@@ -9,6 +9,10 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+## [0.4.4] - 2027-01-02
+
+This release fixes two faults of the picture on screen and gives the photo more room in a tall, narrow window. **Exports come out with the same pixels as in 0.4.3.** The pipeline version is still 0.23.0. Settings files, presets and albums have the same format as before.
+
 ### Fixed
 
 - **No more black lines at the edge of a zoomed-out photo with a Film or Blur node.** The first or last row or column of the photo could be black, and a mask could miss it. Only the picture on screen was wrong; exports were right.
@@ -17,6 +21,10 @@ moves the entries below from Unreleased into a dated section for that version.
 ### Changed
 
 - **In a tall, narrow window the photo gets the spare height, not the filmstrip.** The filmstrip stops at a set height, so its thumbnails no longer grow huge and blurry. Portrait photos show much larger there. Common window sizes look as before.
+
+### Known limits
+
+- The changes were checked on a Mac by the automated tests only, not by hand.
 
 ## [0.4.3] - 2026-12-31
 
