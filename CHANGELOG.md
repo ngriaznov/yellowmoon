@@ -11,9 +11,8 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ### Fixed
 
-- **Exports were right in the three fixes below; only the picture on screen was wrong.**
-- **No more black rows at the edge of a zoomed-out photo with a Film or Blur node.** The first or last row or column of the photo could be black, and a mask missed those rows.
-- **A cropped photo no longer shows what was cropped away beside its frame.** In a view with room around the frame, that room showed the rest of the photo (black bands with a Film or Blur node). It is paper now.
+- **No more black lines at the edge of a zoomed-out photo with a Film or Blur node.** The first or last row or column of the photo could be black, and a mask could miss it. Only the picture on screen was wrong; exports were right.
+- **A cropped photo no longer shows what was cropped away beside its frame.** Where there was room around the frame, the rest of the photo showed there, or black bands with a Film or Blur node. Exports were right here too.
 
 ### Changed
 
