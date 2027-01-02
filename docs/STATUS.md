@@ -522,6 +522,10 @@ Validation reached 0.856 by epoch 5 and its best, 0.861, at epoch 26, while the 
 
 **CI on main after the merge (ea6cc73, 2026-10-29).** Two jobs failed, fixed on `ci-fix-auto-tests`: rustdoc with `-D warnings` read the `<…>` placeholders in four doc comments (`ym-cli` runtime, `ym-core` `auto_provider`) as HTML tags (now in backticks); on the macOS runner the Claude Code concurrency test measured "ran at the same time" as two starts within 400 ms (444 ms under load) and now checks that the second request began before the first ended (the doubles write `end.txt`); and `ctrl_c_during_doctor_stops_the_probes` caught a real race in `ym`: the handler cancelled the probes, `doctor` returned and `main` exited 0 before the handler reached its `exit(130)`. `main` now waits for a handler that has begun (`docs/22` section 9.4). Under 8 to 12 CPU burners with 4 copies at once the doctor test failed 25 of 60 before and passed 200 of 200 after; the two concurrency tests 40 of 40 each; rustdoc for the workspace clean.
 
+### View edges (branch `view-edge-rows`, 2027-01-02)
+
+Two faults of the screen views, both also in 0.4.3; exports were right. A view of a cropped photo showed the rest of the photo beside the frame. A reduced view could leave an edge row or column black (Film, Blur) or without its mask, because the mask planes and Film pictures counted pixel centres and the sampler counts any sub-sample. Both are fixed (`docs/23-nodes.md`, the photo's extent). Linux and lavapipe only; not seen on a Mac. Face retouch and the skin-area overlay still sample at pixel centres in a partly covered row, as before.
+
 ## What is built
 
 | Area | State | Spec |

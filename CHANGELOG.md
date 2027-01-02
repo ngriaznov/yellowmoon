@@ -9,6 +9,12 @@ moves the entries below from Unreleased into a dated section for that version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Exports were right in the three fixes below; only the picture on screen was wrong.**
+- **No more black rows at the edge of a zoomed-out photo with a Film or Blur node.** The first or last row or column of the photo could be black, and a mask missed those rows.
+- **A cropped photo no longer shows what was cropped away beside its frame.** In a view with room around the frame, that room showed the rest of the photo (black bands with a Film or Blur node). It is paper now.
+
 ### Changed
 
 - **In a tall, narrow window the photo gets the spare height, not the filmstrip.** The filmstrip stops at a set height, so its thumbnails no longer grow huge and blurry. Portrait photos show much larger there. Common window sizes look as before.
