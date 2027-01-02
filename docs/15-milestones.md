@@ -924,6 +924,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-05 · The check against OpenCV** (2027-01-02, branch `pc-05-warp-check`): `tools/perspective/` and the CI job `perspective-oracle` (`docs/40`, As built). PC-G2 from outside met. PC-G3 met on the synthetic cases with an anti-aliased reference (16 of 78 miss with one sample a pixel) and **not met on two of three real photos**.
 
+**PC-14 · No loss of sharpness at one slider step** (2027-01-02, branch `pc-14-local-filter`): under a correction the zoom alone chooses the kind of filter, and it widens by the local shrink; Object Removal's hole follows (`docs/40`, As built). Also found and fixed there: views under a correction left Object Removal out, and 0.4.4's sizes and places now come from the final image's own box where the photo does not cover it. A Mac is not checked.
+
 **PC-06 · Settings, wire types, CLI** (2027-01-01, branch `pc-06-settings`), with the core's part of PC-07 (Auto crop, the paper) and of PC-09 (the magnifier's picture) and the `solve_perspective` command: done (`docs/40`, As built). PC-G1 and PC-G7 for JPEG, TIFF and PNG (the DNG is PC-05's).
 
 ## M4 · Beta to 1.0

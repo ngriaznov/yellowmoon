@@ -254,6 +254,8 @@ The node's picture is made by `kernels/removal.rs` and `shaders/removal.wgsl` (o
 
 A corrected grid's map is projective, so it does not split into the column and row tables of section 2. The kernel `sampler_perspective` (the same front as `sampler`, compiled on first use) reads instead one 48-byte entry for each block of output pixels, made on the host in f64 about a point of the block: the position there (an integer and a fraction), the Jacobian and the gradient of the third coordinate. The shader evaluates `p0 + J d / (1 + g . d)`, exact for a projective map, with small `d` only (D4). Blocks are anchored on absolute output positions (D5: tiles equal the frame bit for bit) and are 32, 16, 8 or 4 pixels a side by the map's shrink. Positions are within 5e-6 px of f64 up to a shrink of 4 (4.2e-6 px measured on lavapipe, 1.7e-6 for the straightened tables). Parity, cases and times: `docs/40`, As built (PC-04).
 
+**The widened filter** (PC-14, `docs/40` section 2.6). The kind of kernel follows the zoom alone; `sampler_blocks.wgsl` works out, once for each output pixel, how much wider than that the two buffer axes take it (`widening`, from the block's Jacobian and `1 / z`, which rides in the spare word `po.z` of the uniform) and reads up to 13 x 13 pixels with normalised weights (`sample_wide`), the CPU's `widening_of` and `sample_widened` operation by operation. A pixel that is not widened, and every grid without a correction, takes the same code and bits as before. No new pipeline, pass or binding.
+
 ## 12. Tests, goldens and CI
 
 - **Goldens pin the CPU reference.** `tools/golden` runs `ym render --cpu` with `YELLOWMOON_GPU=off`; `golden check` must report every file identical.
