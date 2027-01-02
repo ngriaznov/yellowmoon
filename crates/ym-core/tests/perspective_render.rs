@@ -12,14 +12,16 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
+use serde_json::{Value, json};
 use ym_color::display::OutputTarget;
+use ym_core::pipeline::geometry::Geometry;
 use ym_core::pipeline::perspective::{GuideLine, LineError, LineKind, focal_diagonals};
 use ym_core::pipeline::{
     ChromaTap, ComputeDevice, FrameOptions, FullImage, FullRequest, FullTarget, MapFrom,
     NeutralOnly, PhotoSource, RenderOptions, Renderer, ViewportMode, ViewportRect, ViewportState,
 };
 use ym_core::settings::{
-    Crop, CropAspect, LensKind, LensSettings, NormRect, Orientation, Perspective,
+    Crop, CropAspect, DevelopSettings, LensKind, LensSettings, NormRect, Orientation, Perspective,
 };
 use ym_gpu::device::{Gpu, GpuConfig, gpu_required_by_env};
 use ym_gpu::queue::CancelToken;
@@ -600,4 +602,164 @@ fn a_pick_beside_the_frame_is_nothing_and_a_square_at_its_edge_reads_the_photo()
         // Half a pixel inside the left edge: the square's outer half is paper and counts for nothing.
         assert!(square((50.5, y)).is_some(), "{p:?}");
     }
+}
+
+/// A graph whose stages take a size from the render: a mask with Grow, Feather and Refine edges, a
+/// removal, and film with halation and grain.
+fn stages() -> DevelopSettings {
+    let link = |from: Value, to: Value| json!({ "from": { "node": from, "port": "picture" }, "to": { "node": to, "port": "picture" } });
+    let doc = json!({ "nodes": { "items": [
+        { "id": 1 },
+        { "id": 2, "kind": "corrector", "pos": [1.0, 0.0], "trim": { "exposure_ev": 1.0 }, "masks": { "items": [
+            { "kind": "brush", "mode": "add", "grow": 0.8, "feather": 0.5, "refine": 0.4, "strokes": [
+                { "size": 0.12, "hardness": 0.8, "erase": false, "points": [[0.25, 0.25], [0.45, 0.3]] } ] } ] } },
+        { "id": 3, "kind": "removal", "pos": [2.0, 0.0], "removals": [
+            { "select": { "kind": "spot", "center": [0.4, 0.5], "radius": 0.03 }, "method": "heal" },
+            { "select": { "kind": "spot", "center": [0.6, 0.7], "radius": 0.02 }, "method": "heal" } ] },
+        { "id": 4, "kind": "film", "pos": [3.0, 0.0], "halation": { "amount": 200, "size": 120 },
+          "grain": { "amount": 100, "size": 100, "seed": 7 } }
+    ], "links": [ link(json!("input"), json!(1)), link(json!(1), json!(2)), link(json!(2), json!(3)),
+        link(json!(3), json!(4)), link(json!(4), json!("output")) ] } });
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a graph")
+        .0
+}
+
+#[test]
+fn a_corrected_graph_is_the_same_in_tiles_as_whole_and_on_the_device() {
+    let d = developed();
+    let mut s = stages();
+    *s.input_mut() = d.source().settings.input().clone();
+    let rect = NormRect {
+        x: 0.15,
+        y: 0.15,
+        width: 0.7,
+        height: 0.7,
+    };
+    s.input_mut().crop = Some(Crop {
+        rect,
+        angle_deg: 0.0,
+        aspect: CropAspect::Free,
+        auto: false,
+        perspective: Some(correction(18.0, 10.0)),
+    });
+    let src = d.source().with_settings(s);
+    let renderer = |tile: usize, gpu: Option<Arc<Gpu>>| {
+        Renderer::new(
+            Arc::new(NeutralOnly),
+            RenderOptions {
+                full_tile_px: tile,
+                gpu,
+                data_root: Some(data_root()),
+                ..RenderOptions::default()
+            },
+        )
+        .expect("render thread")
+    };
+    let bits = |i: &FullImage| i.rgb.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let whole = export(&renderer(2048, None), &src, SRGB);
+    for tile in [64, 160] {
+        let tiled = export(&renderer(tile, None), &src, SRGB);
+        assert!(bits(&tiled) == bits(&whole), "tiles of {tile} px");
+    }
+    let gpu = match Gpu::start(GpuConfig {
+        poison: true,
+        ..GpuConfig::default()
+    }) {
+        Ok(gpu) => Arc::new(gpu),
+        Err(e) => {
+            assert!(!gpu_required_by_env(), "no GPU adapter: {e}");
+            eprintln!("skipped: {e}");
+            return;
+        }
+    };
+    let device = renderer(2048, Some(Arc::clone(&gpu)));
+    let on_device = export(&device, &src, SRGB);
+    let worst = on_device
+        .rgb
+        .iter()
+        .zip(&whole.rgb)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    eprintln!("corrected graph, device against CPU export: {worst:.2e}");
+    assert!(worst < 2e-2, "{worst}");
+    // The views are compared without the Film node: a reduced view of a Film node has black rows at the
+    // photo's top and bottom edges on the device, with or without a correction.
+    let mut without_film = serde_json::to_value(&src.settings).expect("settings");
+    for node in without_film["nodes"]["items"]
+        .as_array_mut()
+        .expect("nodes")
+    {
+        if node["kind"] == "film" {
+            node["bypass"] = json!(true);
+        }
+    }
+    let without_film: DevelopSettings = serde_json::from_value(without_film).expect("settings");
+    let src = d
+        .source()
+        .with_settings(without_film.validated().expect("a graph").0);
+    let cpu = renderer(2048, None);
+    let fit = ViewportState::new(ViewportRect::cell(220.0, 150.0, 1.0));
+    let mut full_size = fit.clone();
+    full_size.mode = ViewportMode::Percent { value: 100.0 };
+    for (name, state) in [("fit", fit), ("100 %", full_size)] {
+        let frame = |r: &Renderer| {
+            r.viewport_frame(&src, &state, &FrameOptions::default(), &CancelToken::new())
+                .expect("frame")
+        };
+        let (a, b) = (frame(&device), frame(&cpu));
+        let mut diffs: Vec<u8> = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(a, b)| a.abs_diff(*b))
+            .collect();
+        diffs.sort_unstable();
+        let (p999, worst) = (
+            diffs[(diffs.len() - 1) * 999 / 1000],
+            diffs[diffs.len() - 1],
+        );
+        eprintln!(
+            "corrected graph, {name} view, device ({:?}) against CPU: p99.9 {p999}, worst {worst} codes",
+            a.report.device
+        );
+        assert!(p999 <= 2, "{name}: {p999}");
+    }
+}
+
+#[test]
+fn a_masks_sizes_take_the_scale_of_the_photo_where_the_mask_is() {
+    let buf = (600usize, 400usize);
+    let correction = correction(20.0, 0.0).correction(0.6);
+    let grid = |c| {
+        let g = Geometry::new(1, &DevelopSettings::default()).with_correction(c);
+        let out = g.output_size(buf.0, buf.1);
+        g.grid(buf, out).sampler_grid()
+    };
+    let plain = grid(None).photo_frame();
+    assert_eq!(
+        plain.u_px_at([0.1, 0.1]).to_bits(),
+        (1.0 / plain.pixel).to_bits()
+    );
+    assert_eq!(plain.u_px_max().to_bits(), (1.0 / plain.pixel).to_bits());
+
+    let g = grid(Some(correction));
+    let photo = g.photo_frame();
+    // Output pixels per photo long edge, from the sampler's own positions: the inverse of the area of
+    // one output pixel in the photo.
+    for at in [[50.5, 40.5], [300.5, 200.5], [500.5, 350.5]] {
+        let p = g.photo_at(at[0], at[1]).expect("inside");
+        let x = g.photo_at(at[0] + 1.0, at[1]).expect("inside");
+        let y = g.photo_at(at[0], at[1] + 1.0).expect("inside");
+        let (w, h) = (photo.aspect[0], photo.aspect[1]);
+        let det = (x[0] - p[0]) * w * (y[1] - p[1]) * h - (x[1] - p[1]) * h * (y[0] - p[0]) * w;
+        let want = 1.0 / det.abs().sqrt();
+        let got = photo.u_px_at(p);
+        assert!((got / want - 1.0).abs() < 2e-3, "{at:?}: {got} {want}");
+    }
+    // A tilted-up camera's top is stretched, so a size on the photo is more output pixels there.
+    assert!(photo.u_px_at([0.5, 0.1]) > 1.2 * photo.u_px_at([0.5, 0.9]));
+    assert!(photo.u_px_max() >= photo.u_px_at([0.0, 0.0]));
 }

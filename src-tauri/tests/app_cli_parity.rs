@@ -44,7 +44,7 @@ use ym_core::auto_provider::{AutoChoice, AutoProvider, ProviderAdvisors};
 use ym_core::export_queue::ExportJob;
 use ym_core::scheduler::MemoryBudget;
 use ym_core::session::{ApplyScope, OpenOptions};
-use ym_core::settings::{Crop, CropAspect, Line, LineKind, NormRect, Perspective};
+use ym_core::settings::{Crop, CropAspect, DevelopSettings, Line, LineKind, NormRect, Perspective};
 use ym_export::{
     BitDepth, ColorSpace, ExportOptions, FormatKind, JpegQuality, Size, TiffCompression,
 };
@@ -438,6 +438,44 @@ fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym_on_the_devic
     assert_a_corrected_photo_is_identical(&core, &ym, &arw, dir.path(), &env);
 }
 
+/// The settings with the stages whose sizes meet the correction (`docs/40` section 2.6): a Brush
+/// mask with Grow, Feather and Refine, a removal, and a Film node with halation and grain. A Face
+/// Refinement node is not here: its models are not in this repository, and both sides refuse it.
+fn with_the_stages_that_take_a_scale(settings: DevelopSettings) -> DevelopSettings {
+    let mut doc = serde_json::to_value(&settings).expect("settings as a value");
+    let stages = serde_json::json!([
+        { "id": 2, "kind": "corrector", "trim": { "exposure_ev": 1.0 }, "masks": { "items": [
+            { "kind": "brush", "mode": "add", "grow": 0.8, "feather": 0.5, "refine": 0.4, "strokes": [
+                { "size": 0.2, "hardness": 0.8, "erase": false, "points": [[0.35, 0.35], [0.55, 0.4]] } ] } ] } },
+        { "id": 3, "kind": "removal", "removals": [
+            { "select": { "kind": "spot", "center": [0.5, 0.5], "radius": 0.03 }, "method": "heal" } ] },
+        { "id": 4, "kind": "film", "halation": { "amount": 100, "size": 100 },
+          "grain": { "amount": 60, "size": 100, "seed": 7 } }
+    ]);
+    let items = doc["nodes"]["items"].as_array_mut().expect("the nodes");
+    items.extend(stages.as_array().expect("a list").iter().cloned());
+    let order = [
+        serde_json::json!("input"),
+        serde_json::json!(1),
+        serde_json::json!(2),
+        serde_json::json!(3),
+        serde_json::json!(4),
+        serde_json::json!("output"),
+    ];
+    doc["nodes"]["links"] = order
+        .windows(2)
+        .map(|pair| {
+            serde_json::json!({ "from": { "node": pair[0], "port": "picture" },
+                "to": { "node": pair[1], "port": "picture" } })
+        })
+        .collect();
+    serde_json::from_value::<DevelopSettings>(doc)
+        .expect("a document")
+        .validated()
+        .expect("a graph")
+        .0
+}
+
 /// Every case of [`cases`] of a corrected photo through the app and through `ym`, byte for byte.
 fn assert_a_corrected_photo_is_identical(
     core: &Core,
@@ -471,6 +509,7 @@ fn assert_a_corrected_photo_is_identical(
             .into(),
         }),
     });
+    let settings = with_the_stages_that_take_a_scale(settings);
     let document = serde_json::to_string(&settings).expect("settings as JSON");
     core.session
         .replace_settings(id, settings)

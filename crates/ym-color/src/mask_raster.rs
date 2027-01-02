@@ -248,7 +248,101 @@ pub struct RasterSet {
     pub rows: Vec<RasterRow>,
 }
 
+impl RasterRow {
+    /// The steps of the row in a render of `photo`, where the row is one of `live` rows. Under a
+    /// perspective correction the row takes the scale of the photo where its own edges are
+    /// (the middle of the photo for a plane with no edge), so that Grow, Feather and Refine edges keep
+    /// their size on the photo; without one this is [`RasterSteps::of`] at the render's scale.
+    #[must_use]
+    pub fn steps_in(&self, photo: &PhotoFrame, live: usize) -> RasterSteps {
+        let plain = 1.0 / photo.pixel;
+        let u_px = match photo.scale {
+            Some(_) if self.grow != 0.0 || self.feather > 0.0 || self.refine > 0.0 => {
+                photo.u_px_at(edge_middle(&self.source.plane_among(photo.aspect, live)))
+            }
+            _ => plain,
+        };
+        RasterSteps::of(self.grow, self.feather, self.refine, u_px)
+    }
+}
+
+/// The middle of a plane's edges as a fraction of the photo: the mean of the places where
+/// neighbouring pixels differ, weighted by how much; `[0.5, 0.5]` for a plane without a difference.
+/// Integer sums, so it is the same on any machine. Kept for the last planes asked about.
+fn edge_middle(plane: &SourcePlane) -> [f64; 2] {
+    type Kept = Vec<((u64, usize, usize), [f64; 2])>;
+    static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+    let key = (plane.key, plane.width, plane.height);
+    let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(&(_, at)) = kept().iter().find(|(k, _)| *k == key) {
+        return at;
+    }
+    let (w, h) = (plane.width, plane.height);
+    // Twice the positions, so that a difference lies on a whole number.
+    let (mut sx, mut sy, mut n) = (0u64, 0u64, 0u64);
+    for y in 0..h {
+        for x in 0..w {
+            let v = plane.data[y * w + x];
+            if x + 1 < w {
+                let d = u64::from(v.abs_diff(plane.data[y * w + x + 1]));
+                (sx, sy, n) = (
+                    sx + d * (2 * x + 2) as u64,
+                    sy + d * (2 * y + 1) as u64,
+                    n + d,
+                );
+            }
+            if y + 1 < h {
+                let d = u64::from(v.abs_diff(plane.data[(y + 1) * w + x]));
+                (sx, sy, n) = (
+                    sx + d * (2 * x + 1) as u64,
+                    sy + d * (2 * y + 2) as u64,
+                    n + d,
+                );
+            }
+        }
+    }
+    let at = if n == 0 {
+        [0.5, 0.5]
+    } else {
+        [
+            sx as f64 / n as f64 / (2 * w) as f64,
+            sy as f64 / n as f64 / (2 * h) as f64,
+        ]
+    };
+    let mut kept = kept();
+    if kept.len() >= 64 {
+        kept.remove(0);
+    }
+    kept.push((key, at));
+    at
+}
+
 impl RasterSet {
+    /// [`RasterRow::steps_in`] for every row.
+    #[must_use]
+    pub fn steps_in(&self, photo: &PhotoFrame) -> Vec<RasterSteps> {
+        self.rows
+            .iter()
+            .map(|r| r.steps_in(photo, self.rows.len()))
+            .collect()
+    }
+
+    /// [`RasterSet::halo`] for a render of `photo`.
+    #[must_use]
+    pub fn halo_in(&self, photo: &PhotoFrame) -> usize {
+        self.steps_in(photo)
+            .iter()
+            .map(RasterSteps::halo)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// [`RasterSet::needs_guide`] for a render of `photo`.
+    #[must_use]
+    pub fn needs_guide_in(&self, photo: &PhotoFrame) -> bool {
+        self.steps_in(photo).iter().any(|s| s.guided.is_some())
+    }
+
     /// Whether the chain has no raster row.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -876,7 +970,7 @@ impl RasterRow {
             job.grown.contains(&job.window),
             "the window of a raster plane is inside the area it is computed over"
         );
-        let steps = RasterSteps::of(self.grow, self.feather, self.refine, job.u_px());
+        let steps = self.steps_in(&job.photo, live);
         let src = self.source.plane_among(job.photo.aspect, live);
         let g = job.grown;
         // Step 2: the resample (a pixel outside the photo is 0).

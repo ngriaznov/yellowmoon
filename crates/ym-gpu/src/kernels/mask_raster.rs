@@ -1041,7 +1041,7 @@ fn encode_rows<'p, 's>(
         }
     }
     let u_px = 1.0 / job.photo.pixel;
-    let steps: Vec<RasterSteps> = set.steps(u_px);
+    let steps: Vec<RasterSteps> = set.steps_in(&job.photo);
 
     // The output.
     let plane_words = stride * e.h / 2;

@@ -677,6 +677,32 @@ impl PreparedView {
 // The colour pass on the CPU
 // ---------------------------------------------------------------------------------------------
 
+/// The pixels a tile's working set is reserved for: the tile and the raw stages' halo around it. Under a
+/// perspective correction a tile reads a source rectangle that can be larger than itself (up to 2424 x 2044
+/// for a tile of 1024), so the largest one over the picture's tiles counts where it is larger
+/// (`docs/40` section 2.6). Without a correction it is `(tile + allowance)^2`.
+fn tile_working_px(
+    grid: &SamplerGrid,
+    (fw, fh): (usize, usize),
+    tile: usize,
+    allowance: usize,
+) -> u64 {
+    let square = ((tile + allowance) as u64).pow(2);
+    if grid.perspective.is_none() {
+        return square;
+    }
+    let source = |ox: usize, oy: usize| {
+        grid.source_bounds(ox, oy, tile.min(fw - ox), tile.min(fh - oy), 3)
+            .map_or(0, |(x0, y0, x1, y1)| {
+                ((x1 - x0 + allowance) as u64) * ((y1 - y0 + allowance) as u64)
+            })
+    };
+    (0..fh)
+        .step_by(tile)
+        .flat_map(|oy| (0..fw).step_by(tile).map(move |ox| source(ox, oy)))
+        .fold(square, u64::max)
+}
+
 /// Paints the paper over the pixels the mask marks as outside the photo.
 fn paint_letterbox(rgba: &mut [u8], outside: Option<&[u8]>, background: [u8; 3]) {
     let Some(outside) = outside else { return };
@@ -784,10 +810,9 @@ fn cpu_rasters(
     let (frame, grown, window) = areas;
     let grid = grid.filter(|_| chain.uses_planes())?;
     let photo = grid.photo_frame();
-    let u_px = 1.0 / photo.pixel;
     let (w, h) = (sampled.img.width, sampled.img.height);
-    let guide: Option<Vec<f64>> =
-        (chain.uses_rasters() && chain.rasters().needs_guide(u_px)).then(|| {
+    let guide: Option<Vec<f64>> = (chain.uses_rasters() && chain.rasters().needs_guide_in(&photo))
+        .then(|| {
             let plane = w * h;
             (0..plane)
                 .into_par_iter()
@@ -938,7 +963,7 @@ fn raster_read(
     if window.is_empty() {
         return Ok(None);
     }
-    let u_px = 1.0 / grid.photo_frame().pixel;
+    let photo = grid.photo_frame();
     // The area the picture is asked for, grown to hold, whole, the face regions the pixels of the view demand
     // (`FilmRender::widen`) of every chain. The regions are in the photo's extent (its first pixel is (0, 0)) and `picture`,
     // `window` and `frame` are in the view's pixels, so the window is carried to the extent and the wider area back.
@@ -962,7 +987,7 @@ fn raster_read(
         .iter()
         .zip(&films)
         .map(|(c, film)| {
-            c.schedule(u_px, &|id| film.as_ref().and_then(|f| f.reach_of(id)))
+            c.schedule_in(&photo, &|id| film.as_ref().and_then(|f| f.reach_of(id)))
                 .infer(asked, &frame)
                 .source
         })
@@ -1063,8 +1088,11 @@ fn plane_tiles(
     let Some(grid) = prepared.photo_grid() else {
         return Ok(None);
     };
-    let u_px = 1.0 / grid.photo_frame().pixel;
-    let schedules: Vec<_> = chains.iter().map(|c| c.schedule(u_px, &|_| None)).collect();
+    let photo = grid.photo_frame();
+    let schedules: Vec<_> = chains
+        .iter()
+        .map(|c| c.schedule_in(&photo, &|_| None))
+        .collect();
     let grown_of = |window: Area| {
         schedules
             .iter()
@@ -4475,7 +4503,8 @@ impl Renderer {
         let film_halo = film_render.as_ref().map_or(0, FilmRender::total_halo);
         let halo_allowance = 160usize + job.lens_halo()? + bend + film_halo;
         let per_px = 12u64 * 12; // twelve f32 planes of working set per tile pixel, a generous bound
-        let working = ((tile + halo_allowance) as u64).pow(2) * per_px;
+        let tiles_grid = geom.grid((plan.out_w, plan.out_h), (fw, fh)).sampler_grid();
+        let working = tile_working_px(&tiles_grid, (fw, fh), tile, halo_allowance) * per_px;
         let frame_extra = job.frame()?.extra_bytes() as u64;
         let sigma_map = if plan.reduced {
             0
@@ -4502,7 +4531,7 @@ impl Renderer {
         // The scheduler's schedule of the chain (`ym_color::schedule`): the masks' planes and the Film nodes.
         let schedule = grade
             .chain
-            .schedule(1.0 / grid.sampler_grid().photo_frame().pixel, &|id| {
+            .schedule_in(&grid.sampler_grid().photo_frame(), &|id| {
                 film_render.as_ref().and_then(|f| f.reach_of(id))
             });
         // The colour stage of a DNG's renders runs on the device when the export tail is on; the
@@ -5316,5 +5345,35 @@ mod sampler_tests {
         let a = reference_sample_to_camera(&window, (10, 6), &grid, (12, 9), 30, 20);
         let b = sample_to_camera(&window, (10, 6), &grid, (12, 9), 30, 20);
         assert!(a.img.data == b.img.data && a.outside == b.outside);
+    }
+}
+
+#[cfg(test)]
+mod tile_reservation_tests {
+    use super::tile_working_px;
+    use crate::pipeline::geometry::Geometry;
+    use crate::pipeline::perspective::Correction;
+    use crate::settings::DevelopSettings;
+
+    /// The reservation of a 6000 x 4000 export in tiles of 1024: without a correction the tile and
+    /// its halo, as before; with one, the largest source rectangle a tile reads.
+    #[test]
+    fn a_corrected_tile_reserves_its_source_rectangle() {
+        let (size, tile, allowance) = ((6000, 4000), 1024, 160);
+        let plain = Geometry::new(1, &DevelopSettings::default());
+        let grid = |g: &Geometry| g.grid(g.output_size(size.0, size.1), size).sampler_grid();
+        let today = ((tile + allowance) as u64).pow(2);
+        assert_eq!(tile_working_px(&grid(&plain), size, tile, allowance), today);
+        let corrected =
+            plain.with_correction(Some(Correction::new(25.0, 15.0, 100.0, 0.0, 24.0 / 36.0)));
+        let (g, out) = (grid(&corrected), corrected.output_size(size.0, size.1));
+        let full = corrected.grid(out, size).sampler_grid();
+        let reserved = tile_working_px(&full, out, tile, allowance);
+        println!(
+            "tile reservation, vertical 25 horizontal 15: {reserved} px against {today} ({:.2} x)",
+            reserved as f64 / today as f64
+        );
+        assert!(reserved > today);
+        assert!(g.perspective.is_some());
     }
 }

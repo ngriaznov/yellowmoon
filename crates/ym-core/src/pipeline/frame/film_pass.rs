@@ -32,7 +32,7 @@ use std::time::Instant;
 use ym_color::blur::{self, BlurParams};
 use ym_color::consts::Vec3;
 use ym_color::display::{ColorChain, Frame as ColorFrame, Layout, OutputTarget};
-use ym_color::mask::RasterPlanes;
+use ym_color::mask::{PhotoFrame, RasterPlanes};
 use ym_color::mask_raster::{Area, CpuPlanes};
 use ym_color::plan::Stop;
 use ym_color::schedule::{Schedule, StepKind};
@@ -237,6 +237,20 @@ fn removal_geo(
     ))
 }
 
+/// The photo frame of a render of the extent `frame` under a perspective correction, whose scale changes over
+/// the photo: `None` without one.
+fn corrected_photo(job: &mut Job<'_>, frame: Area) -> Result<Option<PhotoFrame>, RenderError> {
+    let geom = job.geometry()?;
+    if geom.correction.is_none() || frame.is_empty() {
+        return Ok(None);
+    }
+    let plan = job.plan()?;
+    let grid = geom
+        .grid((plan.out_w, plan.out_h), (frame.w, frame.h))
+        .sampler_grid();
+    Ok(Some(grid.photo_frame()))
+}
+
 fn film_error(e: &impl std::fmt::Display) -> RenderError {
     RenderError::Color(e.to_string())
 }
@@ -312,6 +326,7 @@ impl FilmRender {
                     node,
                     frame,
                     crate::pipeline::color::protect_row(node),
+                    corrected_photo(job, frame)?,
                 ) else {
                     continue;
                 };

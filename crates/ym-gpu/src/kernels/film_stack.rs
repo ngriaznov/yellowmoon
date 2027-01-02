@@ -478,7 +478,7 @@ impl FilmStack {
         grid: &SamplerGrid,
         films: Option<&FilmStack>,
     ) -> Schedule {
-        chain.schedule(1.0 / grid.photo_frame().pixel, &|id| {
+        chain.schedule_in(&grid.photo_frame(), &|id| {
             films.and_then(|f| f.reach_of(id))
         })
     }

@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use ym_color::logc::{logc4_decode_rgb, logc4_encode_rgb};
+use ym_color::mask::PhotoFrame;
 use ym_color::mask_raster::{Area, PlaneJob, RasterRow, RasterSteps};
 use ym_gpu::cpu::sampler::{GridPositions, SamplerGrid};
 use ym_gpu::kernels::face::{
@@ -91,6 +92,7 @@ impl FaceWork {
         node: &FaceRefinementNode,
         frame: Area,
         protect: Option<RasterRow>,
+        corrected: Option<PhotoFrame>,
     ) -> Option<Self> {
         if frame.is_empty() || entry.faces.is_empty() {
             return None;
@@ -125,7 +127,12 @@ impl FaceWork {
             .collect();
         let u_px = frame.w.max(frame.h) as f64;
         let protect_halo = protect.as_ref().map_or(0, |r| {
-            RasterSteps::of(r.grow, r.feather, r.refine, u_px).halo() + 2
+            // Under a correction the protection takes the scale where its strokes are (`docs/40` section 2.6).
+            let steps = corrected.map_or_else(
+                || RasterSteps::of(r.grow, r.feather, r.refine, u_px),
+                |photo| r.steps_in(&photo, 0),
+            );
+            steps.halo() + 2
         });
         let done = Mutex::new(vec![None; regions.len()]);
         Some(Self {
@@ -180,7 +187,7 @@ impl FaceWork {
         let row = self.protect.as_ref()?;
         let window = self.regions[ri];
         let photo = input.grid.photo_frame();
-        let steps = RasterSteps::of(row.grow, row.feather, row.refine, 1.0 / photo.pixel);
+        let steps = row.steps_in(&photo, 0);
         let grown = window
             .grown(steps.halo(), &self.frame)
             .intersect(&input.area);
