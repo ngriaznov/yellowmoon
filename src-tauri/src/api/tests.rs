@@ -8215,3 +8215,54 @@ fn the_tools_that_name_a_node_reach_an_inner_node_by_its_path_through_the_bridge
         nowhere
     );
 }
+
+/// The frame the app's `viewport` commands present for a cropped photo shown below 100 % in a square
+/// cell: the crop's frame and paper beside it, whatever the photo holds beyond the crop. The photo is
+/// larger than the other tests' so that its frame is shrunk to fit the cell.
+#[test]
+fn the_viewport_of_a_cropped_photo_shows_paper_beside_its_frame() {
+    let h = Harness::new();
+    let (w, height) = (960_u32, 640_u32);
+    let mosaic: Vec<u16> = (0..w * height)
+        .map(|i| 2_000 + (i % w) as u16 * 8)
+        .collect();
+    ym_raw::testgen::ArwBuilder::new("ILCE-7RM4", w, height)
+        .black([512; 4])
+        .white([16_300; 3])
+        .wb(Some([2_100, 1_024, 1_024, 1_600]))
+        .iso(400)
+        .write_to(&h.photos.path().join("DSC00001.ARW"), &mosaic)
+        .expect("write the ARW");
+    h.api
+        .open_paths(&[h.photos.path().to_string_lossy().into_owned()])
+        .expect("open the folder");
+    let id = h.develop().photos[0].id;
+    let crop: SettingsPatch = serde_json::from_value(field_patch(json!({
+        "crop": { "rect": { "x": 0.25, "y": 0.35, "width": 0.5, "height": 0.2 }, "angle_deg": 0, "aspect": "free" }
+    })))
+    .expect("crop patch");
+    h.api.update_settings(id, &crop).expect("crop");
+    h.api.set_current(id).expect("current");
+    let n = h.api.viewport().frames_presented();
+    h.rect(200.0, 200.0);
+    h.frame_after(n);
+    assert!(h.api.viewport().wait_idle(WAIT));
+    let (_, png) = h.frames.latest().expect("a frame");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png.as_slice()))
+        .read_info()
+        .expect("a PNG");
+    let mut rgb = vec![0; reader.output_buffer_size().expect("size")];
+    let info = reader.next_frame(&mut rgb).expect("pixels");
+    let (w, height) = (info.width as usize, info.height as usize);
+    // The crop is 3.75 times as wide as it is high, so the top and bottom quarter of the cell lie
+    // beside it.
+    let beside = (0..height / 4)
+        .chain(height - height / 4..height)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| rgb[(y * w + x) * 3..(y * w + x) * 3 + 3] != PAPER_RGB8)
+        .count();
+    assert_eq!(
+        beside, 0,
+        "{beside} pixels of {w}x{height} beside the frame are not paper"
+    );
+}
