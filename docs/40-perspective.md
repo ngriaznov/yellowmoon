@@ -301,7 +301,7 @@ Where the shrink is 1.25 or less (Vertical 12; Both on the X100VI) the correctio
 
 ## 10. Questions for the owner
 
-Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**. Questions 39 to 41, asked with the built panel: **answered 2027-01-02, "Go with recommendations"**.
+Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**. Questions 39 to 41, asked with the built panel: **answered 2027-01-02, "Go with recommendations"**. Question 42: **answered 2027-01-02, "keeping it"**.
 
 - **31. How the lines work.** (a) Draw them on any edge, and the photo straightens when you let go (Lightroom's way), *recommended*; (b) Capture One's way: ready-made lines or a four-sided shape to drag into place, then Apply.
 - **32. The sliders.** Vertical, Horizontal, Amount and Aspect, as in Capture One, without its Skew. Amount is 100 % by default. *Recommended.*
@@ -314,3 +314,4 @@ Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so 
 - **39. A menu item for Draw lines.** K is a single-key shortcut, so with that switch off the button is the only way. *Recommended:* "Draw Perspective Lines" in the Photo menu, under Auto Crop. **Yes** (2027-01-02).
 - **40. A line too short to use** disappeared without a word. *Recommended:* a sentence in the panel for 4 seconds: "That line is too short. Draw a longer one." **Yes** (2027-01-02).
 - **41. Lines are drawn with a mouse or trackpad only.** From the keyboard a line that is there is moved or deleted, and the sliders make the same correction. A screen reader says "Vertical line 1" or "Level line 1" and "top end", "bottom end", "left end", "right end". *Recommended:* keep it for the first version. **Yes** (2027-01-02).
+- **42. Blur under a correction.** A Blur node blurs the whole picture evenly, because `docs/33` section 2.2 makes its radius a share of the picture's long edge; it does not grow where the correction stretches the photo. *Recommended:* keep it even. **Kept even** (2027-01-02).
