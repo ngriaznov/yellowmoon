@@ -252,6 +252,50 @@ The graphics card's sampler makes the correction: views, whole-image levels, thu
 - **Times on the software device** (lavapipe on 4 cores, dev profile, a 24 MP synthetic ARW; not a judge of PC-G8, which needs a Mac). A 2560 x 1600 fit view while a slider moves, median of 8 frames: Straighten only 1.05 s; corrected 1.00 s with the card's sampler and 1.19 s with the host's (as before PC-04; the host's sampler took 199 ms of it, 92 ms under Straighten). A JPEG export of 0.8 of the frame, three runs each: Straighten only (15.4 MP out) 29 s before and after; corrected (19.1 MP out, the canvas being larger) 24.9 s before, when the card gave up and the CPU made it, and 33.5 s after. This software device is slower than the CPU reference for any export (with the card off: 21.7 s Straighten, 25.0 s corrected), so the rise is the card doing the work on the same four cores; per output pixel the corrected export costs less than the straightened one.
 - A 1024 px export tile reads at most 2424 x 2044 source pixels under any correction within the limits (56 MiB of three planes), within the 128 MiB design binding.
 
+### As built (PC-05)
+
+A correction gives each part of the picture its own scale. Without a correction every output byte is as before (golden set 80 of 80 identical), and `PIPELINE_VERSION` did not move.
+
+**What takes which scale.**
+
+| Stage | Scale | Why |
+|---|---|---|
+| Radial, Linear, brush strokes, Relight | positions in the photo, as before | correct by construction |
+| Grow, Feather, Refine of a mask row | the photo's scale at the middle of the row's edges (`ym_color::mask::LocalScale`) | anchored to the photo |
+| Object Removal: rim, ramp floor, reduced-view widening | the scale at the middle of each piece | anchored to the photo |
+| Analysis of a removal | the photo before any crop, as before | a correction never changes it |
+| Face Refinement: protect mask and its halo | the row's local scale | anchored to the photo |
+| Film halation and grain, Blur, output sharpening | one scale, the output's | see below |
+| Export tile reservation | the largest source rectangle a tile reads | 5.09 times the square at vertical 25, horizontal 15 (6000 x 4000, tiles of 1024) |
+
+Film is print-anchored: the corrected picture is treated as the photo a turned camera would have taken, and 36 mm is the long edge of the output. Blur stays a share of the picture's long edge (`docs/33` section 2.2; question 39 below). A removal at 100 % in a part that the correction shrinks a little widens no hole, as in a straightened export.
+
+**Measured** (`ym-core/tests/perspective_effect.rs`, run by hand): the effect of a stage on a corrected photo against its effect on the flat photo carried through the same map. Synthetic 24 MP-shaped scene rendered at small size, CPU. 8-bit codes, the worst 7 x 7 mean over the cases vertical 10 and 20 degrees at 24 and 50 mm, horizontal 20, vertical and horizontal 10 (the cases whose mask lies inside the frame).
+
+| Stage | Worst 7 x 7 | Note | Proposed bound |
+|---|---|---|---|
+| Radial | 1.1 | the floor of the comparison | 2 |
+| Relight | 1.2 | | 2 |
+| Feather | 5.8 (was 6.5 on vertical 20) | width 53.9 px against 56.2 at vertical 20, 24 mm, far side (was 41.4) | 10 |
+| Refine | 5.3 (was 6.3) | 32.2 px against 34.0 (was 25) | 10 |
+| Grow | 36.6 (was 50.8) | 1 to 2 px of rim; area 65,028 against 65,251 (was 60,684) | 60 |
+| Heal | 44 (one heal on a corner of four patches) | same place, size and fill by eye | 60 |
+| Film halation | 4.3 | even by design | 8 |
+| Film grain | 6.5 | even by design | none |
+| Blur | 43 | even by design | none |
+
+The bounds are proposals, not gates. On a real photo (X70 RAF, vertical 20, 24 mm) the comparison itself measures 9 codes for a Radial mask; Feather measures 10, Grow 61, Relight 5, Heal 5, Blur 86.
+
+**Left as it is.** One scale for a row is not a scale that varies inside it: a row that spans the picture from far to near is right at the middle of its edges only, and Grow stays a square dilation, so its rim is off by 1 to 2 px where the perspective shears. Aspect stretches one axis more than the other (up to 41 % each at the ends of the slider), which one isotropic scale cannot follow. Both would need a filter that varies over the picture: a proposal for later, not built.
+
+**Caches.** A removal's analysis is keyed by the photo, the Input's colour and the removal itself, never by the crop or the correction, so dragging a slider recomputes no analysis. Mask planes are keyed by the geometry, correction included, and the device's removal clusters by a hash of the render's geometry, so both are made again.
+
+**Memory** (`ym render` of an X-T5 RAF with a Brush mask, a heal and a Film node, CPU, `YELLOWMOON_RAM_GB=8`, debug profile): peak 3855 MiB for an 80 % frame, 4049 MiB with vertical 15 on it; 4057 MiB for a 50 % frame, 4033 MiB with vertical 25 and horizontal 15.
+
+**Time** (lavapipe, 4 cores, load average 5 to 6, a 2560 x 1600 view of a 24 MP synthetic photo with a Brush mask, median of 7 frames, one run each): CPU before 3114 ms straight and 3515 ms corrected, after 3790 and 3929; device before 1814 and 1971, after 1872 and 1825. The straight case runs no new code, so the difference on the CPU is the machine.
+
+**Not checked:** a Mac; Fill removals; a Face Refinement node with real faces (its models are not in the repository); the lens's bend apart from the rest; a view against the same pixels of an export with masks.
+
 ## 10. Questions for the owner
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
@@ -264,3 +308,4 @@ Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so 
 - **36. The look** of the card, the white lines and the magnifier, as drawn in `design/perspective/`. *Recommended:* yes. **Yes.**
 - **37. The words:** "Draw lines" with "or press K" beside it; "Drag along an edge that should be upright or level."; "These two lines cross. Draw them along edges that run the same way."; "This is as far as the photo can be corrected."; the tooltip "Draw along an edge that should be straight (K)". *Recommended:* yes. **Yes.**
 - **38. While Draw lines is on:** the frame's handles are hidden, and a third line of one kind replaces the older of the two. *Recommended:* yes to both. **Yes to both.**
+- **39. Blur under a correction.** A Blur node stays even over a stretched photo, because `docs/33` section 2.2 makes its radius a share of the picture's long edge. The other reading is that the blur belongs to the photo and should grow where the photo is stretched (worst 7 x 7 difference today: 27 codes at vertical 20, 24 mm; 86 on a real photo). That needs a blur that varies over the picture. *Recommended:* leave it even.

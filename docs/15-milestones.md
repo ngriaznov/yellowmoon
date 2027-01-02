@@ -916,6 +916,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-04 · The graphics card** (2027-01-01, branch `pc-04-kernel`): the correction in the card's sampler, with and without the lens's bend (`docs/40`, As built). PC-G4, PC-G1 and PC-G7 with the DNG; PC-G8 is to be judged on a Mac.
 
+**PC-05 · The stages that assumed one scale** (2027-01-02, branch `pc-05-one-scale`): mask Grow, Feather and Refine, Object Removal's rim and the export's tile reservation take the local scale; Film, Blur and output sharpening stay even (`docs/40`, As built, with the measurement). PC-G1 and PC-G7 with a mask, a removal and a Film node. A scale that varies inside one mask row, and Aspect's two axes, are left as a proposal. A Mac is not checked.
+
 **PC-07, PC-08, PC-09 · The panel** (branch `pc-07-panel`): the Perspective card, the lines with their keys, and the magnifier (`docs/40`, As built), built against the mocked core. Merged with the core's side of section 4 (`pc-10-real-app`); the open panel's view is `viewport_set_crop` (`pc-12-crop-view`).
 
 **PC-06 · Settings, wire types, CLI** (2027-01-01, branch `pc-06-settings`), with the core's part of PC-07 (Auto crop, the paper) and of PC-09 (the magnifier's picture) and the `solve_perspective` command: done (`docs/40`, As built). PC-G1 and PC-G7 for JPEG, TIFF and PNG (the DNG is PC-05's).
