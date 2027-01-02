@@ -297,7 +297,9 @@ The graphics card's sampler makes the correction: views, whole-image levels, thu
 
 Where the shrink is 1.25 or less (Vertical 12; Both on the X100VI) the correction adds nothing to the floor. Where the sampler has switched it adds up to 0.26 in the median and 1.2 in p99 (on the X70 only the median rises, 0.07 to 0.17; its floor alone misses). That addition is the box kernel against the reference's cubic.
 
+**To be fixed in PC-14:** the kind of filter will follow the zoom alone, as with Straighten, and the filter will widen by the local shrink, continuously.
 
+## 10. Questions for the owner
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
 
