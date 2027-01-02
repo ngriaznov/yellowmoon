@@ -271,7 +271,33 @@ The graphics card's sampler makes the correction: views, whole-image levels, thu
 - **PC-G2 from outside:** 176 drawn lines in 24 pictures (14 to 200 mm, all orientations, angles solved from the ends in Python): worst 0.0044 degrees, 0.04 px from their places.
 - The 14 mm and 24 mm cases at the limits agree in size and place with section 2.5 written again. Not covered: the lens's bend with a synthetic photo, the graphics card, the DNG export.
 
-## 10. Questions for the owner
+**Measured after it (2027-01-02): the kernel switch is seen.** `sharpness.py`. Above a largest shrink of 1.25 anywhere in the *whole photo*, the whole picture changes from Catmull-Rom to 2 x 2 bilinear sub-samples, between two neighbouring slider positions.
+
+- **Step between 0.1 degree under and over the switch**, detail against the one-sample warp, as fine detail (less a sigma 1 blur) / 1/4 cycle per pixel / 3/8, in far (stretched), middle and near patches: drawn scene at 24 mm (switch at vertical 18.12) -11 to -14 / -18 to -23 / -25 to -30 %; at 16 mm (9.52) -11 to -13 / -18 to -23 / -29 %; X-T4 photo (ISO 160, 24 mm) sharpening 0 -16 to -21 / -24 to -29 / -36 to -46 %, default output sharpening -18 to -21 / -23 to -27 / -29 to -37 %. The far patch loses as much as the near one. Over 4 degrees on either side the ratios hardly move: it is one step. At 300 % on the X-T4 photo the grain of a grey mat and of wood is visibly smoother just over the switch, more so with sharpening; on high-contrast edges the change is slight.
+- **Where it happens** (3:2, either sign, the largest shrink passing 1.25 below 30 degrees):
+
+  | f35 mm | 14 | 16 | 20 | 24 | 28 | 35 | 50, 85 |
+  |---|---|---|---|---|---|---|---|
+  | Vertical, landscape (Horizontal, portrait) | 8.1 | 9.5 | 12.9 | 18.1 | never | never | never |
+  | Horizontal, landscape (Vertical, portrait) | 5.4 | 6.3 | 8.1 | 10.1 | 12.6 | 19.8 | never |
+
+- **One angle alone: all of it comes from photo corners outside the frame.** Over the largest frame of the photo's shape the shrink stays at or under 1.23 (14 to 28 mm, up to 30 degrees). With both angles equal the frame itself passes 1.25 (5 degrees at 14 and 16 mm, 7 at 20, 9 at 24, 11 at 28), within a degree of the whole photo.
+- **Catmull-Rom instead** (computed for one axis on gratings, not rendered): contrast kept at 0.25 / 0.30 / 0.35 cycles per source pixel and a shrink of 1.25 is 0.94 / 0.89 / 0.81 against the box's 0.71 / 0.61 / 0.51. The price is aliasing, as the amplitude of the false pattern over the true one's: at 1.25, 0.61 and 0.54 for 0.45 and 0.48 cycles (box 0.31, 0.26); at 1.5, 0.81 to 0.54 for 0.35 to 0.48 (box 0.45 to 0.19); at 2, 0.89 to 0.70 for 0.30 to 0.48 (box 0.44 to 0.04).
+
+**Real photos against their own floor** (anti-aliased reference, median / p99; the floor is Straighten only at the same sharpening and noise reduction, the same at turn 0 and 90):
+
+| Photo, settings | Floor | Vertical 12 | Both -14/10 | 20/20, Aspect -20, turned |
+|---|---|---|---|---|
+| X-A1, as developed | 0.025 / 0.70 | 0.025 / 0.67 | 0.072 / 1.90 | 0.077 / 1.55 |
+| X-A1, calm | 0.011 / 0.35 | 0.012 / 0.34 | 0.032 / 1.18 | 0.050 / 1.03 |
+| X100VI, as developed | 0.15 / 1.50 | 0.15 / 1.42 | 0.13 / 1.34 | 0.41 / 2.47 |
+| X100VI, calm | 0.013 / 0.11 | 0.014 / 0.12 | 0.013 / 0.10 | 0.076 / 0.49 |
+| X70, as developed | 0.48 / 4.91 | 0.45 / 4.73 | 0.65 / 4.50 | 0.64 / 4.30 |
+| X70, calm | 0.14 / 2.29 | 0.13 / 2.18 | 0.22 / 2.01 | 0.22 / 1.80 |
+
+Where the shrink is 1.25 or less (Vertical 12; Both on the X100VI) the correction adds nothing to the floor. Where the sampler has switched it adds up to 0.26 in the median and 1.2 in p99 (on the X70 only the median rises, 0.07 to 0.17; its floor alone misses). That addition is the box kernel against the reference's cubic.
+
+
 
 Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
 
