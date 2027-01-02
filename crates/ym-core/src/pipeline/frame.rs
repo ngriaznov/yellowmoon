@@ -125,7 +125,7 @@ use super::schedule::{
 use super::thumbs::{Tap, signal_source};
 use super::viewport::{MapFrom, ViewportState};
 use super::{FrameZoom, RenderError};
-use crate::settings::NodeId;
+use crate::settings::{NodeId, NormRect};
 
 /// A finished 8-bit frame: RGBA, Display P3 for the viewport, sRGB for thumbnails.
 #[derive(Debug, Clone, PartialEq)]
@@ -843,34 +843,36 @@ fn crop_sampled(s: &Sampled, x: usize, y: usize, w: usize, h: usize) -> Sampled 
     }
 }
 
-/// The photo's extent in the pixels of a view: the pixels whose centres are inside the final image (`fw x fh`),
-/// which `view_to_final` maps the view onto. It is the frame the raster masks' window sums are clipped to, the
-/// whole output image of an export at the view's scale: the same pixels of the photo whatever part of it the view
-/// shows. Empty for a map that cannot be inverted.
-fn view_frame(view_to_final: &Affine, (fw, fh): (usize, usize)) -> Area {
-    let Some(inverse) = view_to_final.inverse() else {
-        return Area::default();
-    };
-    let (ax, ay) = inverse.apply(0.0, 0.0);
-    let (bx, by) = inverse.apply(fw as f64, fh as f64);
-    // A pixel whose centre is on the edge of the image is inside it. The edge lands on a centre exactly when the zoom
-    // makes the photo a whole number of pixels, and then the last digits of the map decide: the rows of a band of the
-    // view, mapped by a map moved by a whole row, found a different extent (315 or 316 rows at 75 %), which moved the Film
-    // grain between bands. A tolerance of a millionth of a pixel makes the extent the same for every part of a view.
-    const EDGE: f64 = 1e-6;
-    let span = |a: f64, b: f64| {
-        let (lo, hi) = (
-            (a.min(b) - 0.5 - EDGE).ceil(),
-            (a.max(b) - 0.5 + EDGE).floor(),
-        );
-        if lo.is_finite() && hi.is_finite() && hi >= lo {
-            (lo as i64, (hi - lo + 1.0) as usize)
-        } else {
-            (0, 0)
-        }
-    };
-    let ((x, w), (y, h)) = (span(ax, bx), span(ay, by));
-    Area { x, y, w, h }
+/// The photo's extent in the pixels of a view: the box around every pixel the view's sampler counts as
+/// photo (`SamplerGrid::photo_box` of the view's own grid). It is the frame the raster masks' window
+/// sums are clipped to and the Film and Blur pictures are made over, so it holds a pixel the photo
+/// covers only in part as well. The photo is the final image of `(fw, fh)` pixels that `view_to_final`
+/// maps the view onto; `whole_canvas` is set where the view shows beside a frame that is the whole
+/// crop canvas, and the photo is then seen beyond it ([`Grid::cut_to`]). It depends on the view's map
+/// alone, not on the part of the view asked for.
+fn view_frame(
+    grid: &SamplerGrid,
+    view_to_final: &Affine,
+    (fw, fh): (usize, usize),
+    whole_canvas: bool,
+) -> Area {
+    let window = (!whole_canvas)
+        .then(|| view_to_final.inverse())
+        .flatten()
+        .map(|back| {
+            let (ax, ay) = back.apply(0.0, 0.0);
+            let (bx, by) = back.apply(fw as f64, fh as f64);
+            [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+        });
+    match (*grid).with_window(window).photo_box() {
+        Some((x0, y0, x1, y1)) => Area {
+            x: x0,
+            y: y0,
+            w: (x1 - x0) as usize,
+            h: (y1 - y0) as usize,
+        },
+        None => Area::default(),
+    }
 }
 
 /// Where the raster masks of a pass look: the picture the colour pass makes (`read`, the view, or the view grown by
@@ -914,7 +916,8 @@ fn raster_read(
     let Some(grid) = grid.filter(|_| films_any || chains.iter().any(|c| c.uses_planes())) else {
         return Ok(None);
     };
-    let frame = view_frame(&read.view_to_final, job.final_size()?);
+    let whole_canvas = job.cut_to_image && job.geometry()?.crop == NormRect::FULL;
+    let frame = view_frame(grid, &read.view_to_final, job.final_size()?, whole_canvas);
     // The picture the colour pass makes is read as wide as the scheduler infers for the chain's spatial steps: the masks'
     // receptive field and the Film nodes' halos (`ym_color::schedule`). Each chain has its own Film nodes: the chains of an
     // overlay view are the output's and the shown node's, which are different parts of the graph (the shown node's chain may

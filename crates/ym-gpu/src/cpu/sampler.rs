@@ -938,6 +938,61 @@ impl SamplerGrid {
         }
     }
 
+    /// The box `(x0, y0, x1, y1)` (exclusive ends) of every output pixel this grid counts as photo,
+    /// wherever in the output plane it is: also left of, above or beyond the view the grid was made
+    /// for. `None` when it counts none, or when the map cannot be inverted. It is
+    /// [`SamplerGrid::inside_bounds`] itself, asked about a range moved to hold the whole canvas, so
+    /// a pixel counts exactly when the sampler would count it.
+    #[must_use]
+    pub fn photo_box(&self) -> Option<(i64, i64, i64, i64)> {
+        let [[a, b, c], [d, e, f]] = self.to_canvas;
+        let det = a * e - b * d;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for (px, py) in [
+            (0.0, 0.0),
+            (self.canvas.0, 0.0),
+            (0.0, self.canvas.1),
+            (self.canvas.0, self.canvas.1),
+        ] {
+            let (x, y) = (px - c, py - f);
+            let at = [(e * x - b * y) / det, (a * y - d * x) / det];
+            for k in 0..2 {
+                lo[k] = lo[k].min(at[k]);
+                hi[k] = hi[k].max(at[k]);
+            }
+        }
+        if let Some([x0, y0, x1, y1]) = self.window {
+            lo = [lo[0].max(x0), lo[1].max(y0)];
+            hi = [hi[0].min(x1), hi[1].min(y1)];
+        }
+        if !(lo[0] <= hi[0] && lo[1] <= hi[1]) {
+            return None;
+        }
+        // The range asked: a pixel more on each side than the corners span.
+        let (ox, oy) = (lo[0].floor() as i64 - 1, lo[1].floor() as i64 - 1);
+        let w = usize::try_from(hi[0].ceil() as i64 + 1 - ox).ok()?;
+        let h = usize::try_from(hi[1].ceil() as i64 + 1 - oy).ok()?;
+        // The same map counted from that range's first pixel.
+        let mut moved = *self;
+        let (tx, ty) = (ox as f64, oy as f64);
+        moved.to_canvas[0][2] = a * tx + b * ty + c;
+        moved.to_canvas[1][2] = d * tx + e * ty + f;
+        moved.window = self
+            .window
+            .map(|[x0, y0, x1, y1]| [x0 - tx, y0 - ty, x1 - tx, y1 - ty]);
+        let (x0, y0, x1, y1) = moved.inside_bounds((0, 0), w, h)?;
+        Some((
+            ox + x0 as i64,
+            oy + y0 as i64,
+            ox + x1 as i64,
+            oy + y1 as i64,
+        ))
+    }
+
     /// The real interval of the column `x` for which the output position `(x0 + x, oy)` is inside the
     /// canvas, from the linear constraints on its canvas position; `None` when it is empty.
     fn row_limits(&self, x0: f64, oy: f64) -> Option<(f64, f64)> {
@@ -1175,6 +1230,92 @@ mod tests {
             true,
         );
         (grid, cw, ch)
+    }
+
+    /// [`SamplerGrid::photo_box`] is the box around the pixels the predicate itself counts, asked one
+    /// sub-sample at a time, and it moves with a map moved by whole pixels (the bands of a view): also
+    /// where the photo's edge falls on a pixel's centre or a sub-sample, at small zooms, straightened,
+    /// and with a window.
+    #[test]
+    fn the_photo_box_is_the_box_of_the_pixels_the_sampler_counts() {
+        let mut seed = 0x2026_1031_u64;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let canvas = (600.0, 400.0);
+        let mut taps = [false; 5];
+        for case in 0..400 {
+            // Canvas pixels to one output pixel; some are zooms whose sub-samples and centres land
+            // on the canvas edge.
+            let scale = match case % 4 {
+                0 => [4.0 / 3.0, 8.0 / 3.0, 4.0, 8.0, 1.0, 0.5][next(6) as usize],
+                1 => 4.0 + next(2000) as f64 / 100.0,
+                _ => 0.6 + next(600) as f64 / 100.0,
+            };
+            // Where the canvas's corner lies in the output, in pixels: eighths, or any fraction.
+            let mut at = || {
+                let whole = next(120) as f64 - 60.0;
+                whole
+                    + if case % 3 == 0 {
+                        next(1000) as f64 / 1000.0
+                    } else {
+                        next(8) as f64 / 8.0
+                    }
+            };
+            let (tx, ty) = (at(), at());
+            let angle: f64 = if case % 5 == 0 {
+                (next(1000) as f64 / 100.0 - 5.0).to_radians()
+            } else {
+                0.0
+            };
+            let (sin, cos) = angle.sin_cos();
+            let (a, b) = (scale * cos, -scale * sin);
+            let (d, e) = (scale * sin, scale * cos);
+            let grid = SamplerGrid::new(
+                [[a, b, -(a * tx + b * ty)], [d, e, -(d * tx + e * ty)]],
+                canvas,
+                canvas,
+                1,
+                0,
+                angle == 0.0,
+            )
+            .with_window((case % 7 == 0).then(|| {
+                let (x, y) = (tx + 20.0 / scale, ty + 30.0 / scale);
+                [x, y, x + 400.0 / scale, y + 100.0 / scale]
+            }));
+            let n = grid.kernel().taps();
+            taps[n] = true;
+            let reach = (900.0 / scale) as i64 + 80;
+            let mut want: Option<(i64, i64, i64, i64)> = None;
+            for y in -reach..reach {
+                for x in -reach..reach {
+                    let inside = (0..n * n).any(|k| {
+                        let at = |v: i64, j: usize| v as f64 + (j as f64 + 0.5) / n as f64;
+                        grid.canvas_position(at(x, k % n), at(y, k / n)).is_some()
+                    });
+                    if inside {
+                        let w = want.get_or_insert((x, y, x + 1, y + 1));
+                        *w = (w.0.min(x), w.1.min(y), w.2.max(x + 1), w.3.max(y + 1));
+                    }
+                }
+            }
+            assert_eq!(grid.photo_box(), want, "case {case}: {grid:?}");
+            // The same map seen from another first pixel.
+            let (ox, oy) = (next(300) as i64 - 150, next(300) as i64 - 150);
+            let mut moved = grid;
+            moved.to_canvas[0][2] += a * ox as f64 + b * oy as f64;
+            moved.to_canvas[1][2] += d * ox as f64 + e * oy as f64;
+            moved.window = grid.window.map(|[x0, y0, x1, y1]| {
+                let (ox, oy) = (ox as f64, oy as f64);
+                [x0 - ox, y0 - oy, x1 - ox, y1 - oy]
+            });
+            let want = want.map(|w| (w.0 - ox, w.1 - oy, w.2 - ox, w.3 - oy));
+            assert_eq!(moved.photo_box(), want, "case {case} moved: {grid:?}");
+        }
+        assert_eq!(taps, [false, true, true, true, true], "every sample count");
     }
 
     /// Independent forward maps of the 8 EXIF orientations on a `w x h` buffer: the pixel of the
