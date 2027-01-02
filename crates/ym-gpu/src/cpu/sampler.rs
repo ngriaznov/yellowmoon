@@ -37,7 +37,9 @@
 //! A grid may carry a [`Projective`] map, `H^-1`: then `to_canvas` takes an output position to the plane of
 //! the *corrected* photo, and [`Projective`] takes that to the canvas, before the inside test, the bend, the
 //! turns and the camera's orientation. A position whose third coordinate is not positive is outside. Such a
-//! grid is never a pixel copy, and its kernel is chosen by the largest local shrink over the canvas. The
+//! grid is never a pixel copy. Its kernel is the one of the zoom, as without a correction, and where the
+//! correction shrinks the photo the filter is widened by the local amount along each buffer axis
+//! ([`SamplerGrid::widening`], `docs/40` section 2.6). The
 //! device kernel does not read its positions through the affine map ([`SamplerGrid::affine_to_buffer`] says
 //! nothing about a correction) but through the map about one point of each block of output pixels
 //! ([`SamplerGrid::perspective_blocks`], [`crate::kernels::sampler`]).
@@ -114,6 +116,11 @@ pub fn oriented_to_sensor(exif_orientation: u16, [u, v]: [f64; 2]) -> [f64; 2] {
 /// ([`SamplerGrid::perspective_block_px`] halves it while the grid shrinks the photo). Blocks are counted in
 /// absolute output coordinates.
 pub const PERSPECTIVE_BLOCK_PX: usize = 32;
+
+/// The widest the filter of a corrected grid gets, as a multiple of the filter without a correction
+/// ([`SamplerGrid::widening`]). The limits of `docs/40` section 2.5 keep the local shrink under 2.3; this bounds
+/// the loops.
+pub const WIDEN_MAX: f64 = 3.0;
 
 /// The smallest side of a block.
 const PERSPECTIVE_BLOCK_MIN_PX: usize = 4;
@@ -1074,13 +1081,18 @@ impl SamplerGrid {
     /// the grid, the same for a tile and the whole frame, for the CPU and the device. At full
     /// resolution the attachment's bend is far below 1.25, so exports and 100 % views stay on
     /// Catmull-Rom.
+    ///
+    /// A perspective correction does not enter: a corrected grid takes the kernel of the same grid
+    /// without it (never a copy), and widens that filter where it shrinks the photo
+    /// ([`SamplerGrid::widening`], `docs/40` section 2.6).
     #[must_use]
     pub fn kernel(&self) -> Kernel {
         if self.is_pixel_copy() {
             return Kernel::Copy;
         }
+        // The zoom alone, a correction or not: what the correction shrinks, the filter is widened for
+        // ([`SamplerGrid::widening`]).
         let ratio = match &self.warp {
-            _ if self.perspective.is_some() => self.perspective_shrink(),
             Some(w) => {
                 let m = &self.to_canvas;
                 w.max_shrink(self.canvas, &[(m[0][0], m[1][0]), (m[0][1], m[1][1])])
@@ -1095,6 +1107,92 @@ impl SamplerGrid {
         } else {
             Kernel::Box((ratio - 0.25).ceil().clamp(2.0, 4.0) as usize)
         }
+    }
+
+    /// The zoom the widening is relative to: the longer of the output's two steps, in buffer pixels.
+    fn filter_zoom(&self) -> f64 {
+        let (sx, sy) = self.step_lengths();
+        sx.max(sy)
+    }
+
+    /// How much wider than without a correction the filter is at output position `(ox, oy)`, for each buffer
+    /// axis: the length of that row of the Jacobian of the map from output to buffer positions (without the
+    /// lens's bend) over the zoom, from 1 to [`WIDEN_MAX`] (`docs/40` section 2.6). `[1, 1]` without a
+    /// correction.
+    #[must_use]
+    pub fn widening(&self, ox: f64, oy: f64) -> [f64; 2] {
+        match &self.perspective {
+            Some(_) => widening_of(&self.projective_to_buffer(), self.filter_zoom(), ox, oy),
+            None => [1.0; 2],
+        }
+    }
+
+    /// The buffer pixels the filter of a corrected grid reads beyond what it reads without the correction,
+    /// anywhere in the output rectangle `a..b`: 0 without a correction.
+    fn widened_reach(&self, a: (f64, f64), b: (f64, f64)) -> f64 {
+        if self.perspective.is_none() {
+            return 0.0;
+        }
+        let r = self.widening_bound(a, b);
+        let r = r[0].max(r[1]);
+        // Catmull-Rom reaches 2 pixels, the box's tent 1.
+        let support = match self.kernel() {
+            Kernel::Box(_) => 1.0,
+            _ => 2.0,
+        };
+        (support * r).ceil() - support
+    }
+
+    /// An upper bound of [`SamplerGrid::widening`] over the pixels of the output rectangle `a..b` that have
+    /// some of the photo. The Jacobian of `p = (a . u) / w(u)` is `L(u) / w^2` with `L` linear in `u`, and `w`
+    /// is linear too, so over the convex part of the rectangle near the photo `|L|` is largest and `w` smallest
+    /// at a corner.
+    #[must_use]
+    pub fn widening_bound(&self, a: (f64, f64), b: (f64, f64)) -> [f64; 2] {
+        let none = [1.0; 2];
+        let Some(h) = &self.perspective else {
+            return none;
+        };
+        let (Some(forward), Some(to_output)) = (h.inverse(), invert(&self.to_canvas)) else {
+            return [WIDEN_MAX; 2];
+        };
+        // The photo's outline grown by two output pixels: a pixel's centre may lie just off the photo.
+        let t = 2.0 * self.filter_zoom();
+        let (cw, ch) = self.canvas;
+        let outline: Vec<(f64, f64)> = [(-t, -t), (cw + t, -t), (cw + t, ch + t), (-t, ch + t)]
+            .into_iter()
+            .filter_map(|(x, y)| forward.apply(x, y))
+            .collect();
+        if outline.len() < 4 {
+            return [WIDEN_MAX; 2];
+        }
+        let rect = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)]
+            .map(|(x, y)| apply(&self.to_canvas, x, y));
+        let corners: Vec<(f64, f64)> = clip_polygon(rect.to_vec(), &outline)
+            .into_iter()
+            .map(|(x, y)| apply(&to_output, x, y))
+            .collect();
+        if corners.is_empty() {
+            return none;
+        }
+        let p = self.projective_to_buffer();
+        let mut smallest_w = f64::INFINITY;
+        let mut largest = [0.0f64; 2];
+        for (x, y) in corners {
+            let [px, py, w] = p.homogeneous(x, y);
+            if w.is_nan() || w <= 0.0 {
+                return [WIDEN_MAX; 2];
+            }
+            smallest_w = smallest_w.min(w);
+            for (r, num) in [px, py].into_iter().enumerate() {
+                let m = p.m;
+                let lx = m[r][0] * w - num * m[2][0];
+                let ly = m[r][1] * w - num * m[2][1];
+                largest[r] = largest[r].max(lx.hypot(ly));
+            }
+        }
+        let z = self.filter_zoom();
+        largest.map(|l| (l / (smallest_w * smallest_w) / z).clamp(1.0, WIDEN_MAX))
     }
 
     /// The largest local shrink of a grid under a perspective correction: how many photo pixels one output
@@ -1182,7 +1280,9 @@ impl SamplerGrid {
 
     /// The smallest rectangle of the buffer (integer pixels, `x0 <= x < x1`) that holds every
     /// position the output rectangle `[ox, ox + ow) x [oy, oy + oh)` samples, widened by `margin`
-    /// pixels and clipped to the buffer. `None` when the whole rectangle lies outside the photo.
+    /// pixels and clipped to the buffer. `None` when the whole rectangle lies outside the photo. Under a
+    /// perspective correction the margin grows by what the widened filter reads there
+    /// ([`SamplerGrid::widening`]), so a margin that holds the filter without a correction holds it with one.
     ///
     /// Without a warp the map is affine and the four corners say it all. With one the rectangle's
     /// image is bent, so the part of its edge that lies on the canvas and the part of the canvas's
@@ -1278,7 +1378,7 @@ impl SamplerGrid {
         if !any {
             return None;
         }
-        let m = margin as f64 + extra;
+        let m = margin as f64 + extra + self.widened_reach((rx0, ry0), (rx1, ry1));
         let x0 = (lo.0 - m).floor().max(0.0);
         let y0 = (lo.1 - m).floor().max(0.0);
         let x1 = (hi.0 + m).ceil().min(self.buffer.0);
@@ -1633,6 +1733,89 @@ pub struct Sampled {
     pub outside: Option<Vec<u8>>,
 }
 
+/// [`SamplerGrid::widening`] from the grid's map to the buffer and its zoom.
+fn widening_of(p: &Projective, zoom: f64, ox: f64, oy: f64) -> [f64; 2] {
+    let [x, y, w] = p.homogeneous(ox, oy);
+    if w.is_nan() || w <= 0.0 {
+        return [1.0; 2];
+    }
+    let m = p.m;
+    let (px, py) = (x / w, y / w);
+    std::array::from_fn(|r| {
+        let at = if r == 0 { px } else { py };
+        let jx = (m[r][0] - at * m[2][0]) / w;
+        let jy = (m[r][1] - at * m[2][1]) / w;
+        (jx.hypot(jy) / zoom).clamp(1.0, WIDEN_MAX)
+    })
+}
+
+/// Catmull-Rom's kernel at distance `d`, the function [`catmull_rom_weights`] samples at four places.
+#[inline]
+fn catmull_rom_kernel(d: f32) -> f32 {
+    let d = d.abs();
+    if d < 1.0 {
+        (1.5 * d - 2.5) * d * d + 1.0
+    } else if d < 2.0 {
+        ((-0.5 * d + 2.5) * d - 4.0) * d + 2.0
+    } else {
+        0.0
+    }
+}
+
+/// The most taps an axis of a widened filter takes.
+const WIDE_TAPS: usize = 4 * WIDEN_MAX as usize + 1;
+
+/// One axis of a filter widened by `r`: the first pixel and the normalised weights of the pixels whose
+/// centres are within `support * r` of position `s`. Catmull-Rom has support 2, the tent 1.
+fn wide_axis(s: f64, r: f32, support: f32) -> (isize, [f32; WIDE_TAPS], usize) {
+    let u = s - 0.5;
+    let floor = u.floor();
+    let t = (u - floor) as f32;
+    let reach = support * r;
+    let first = (t - reach).floor() as isize + 1;
+    let last = (t + reach).ceil() as isize - 1;
+    let count = ((last - first + 1).max(1) as usize).min(WIDE_TAPS);
+    let mut weights = [0.0f32; WIDE_TAPS];
+    let mut sum = 0.0f32;
+    for (k, w) in weights.iter_mut().enumerate().take(count) {
+        let d = ((first + k as isize) as f32 - t) / r;
+        *w = if support > 1.5 {
+            catmull_rom_kernel(d)
+        } else {
+            (1.0 - d.abs()).max(0.0)
+        };
+        sum += *w;
+    }
+    for w in &mut weights[..count] {
+        *w /= sum;
+    }
+    (floor as isize + first, weights, count)
+}
+
+/// The separable filter of `support` widened by `r` at `(sx, sy)` of a plane; edge pixels are replicated.
+fn sample_widened(
+    plane: &[f32],
+    w: usize,
+    h: usize,
+    (sx, sy): (f64, f64),
+    r: [f32; 2],
+    support: f32,
+) -> f32 {
+    let (x0, wx, nx) = wide_axis(sx, r[0], support);
+    let (y0, wy, ny) = wide_axis(sy, r[1], support);
+    let clamp = |i: isize, n: usize| i.clamp(0, n as isize - 1) as usize;
+    let mut acc = 0.0f32;
+    for (j, &wyj) in wy.iter().enumerate().take(ny) {
+        let row = &plane[clamp(y0 + j as isize, h) * w..][..w];
+        let mut sum = 0.0f32;
+        for (i, &wxi) in wx.iter().enumerate().take(nx) {
+            sum += wxi * row[clamp(x0 + i as isize, w)];
+        }
+        acc += wyj * sum;
+    }
+    acc
+}
+
 #[inline]
 fn bilinear(plane: &[f32], w: usize, h: usize, sx: f64, sy: f64) -> f32 {
     let (ux, uy) = (
@@ -1667,6 +1850,10 @@ pub fn sample_to_camera(
     let (sw, sh) = (src.width, src.height);
     let planes = [src.plane(0), src.plane(1), src.plane(2)];
     let (ox, oy) = (origin.0 as f64, origin.1 as f64);
+    // Under a correction: the map and the zoom the widening of each pixel comes from.
+    let widen = grid
+        .perspective
+        .map(|_| (grid.projective_to_buffer(), grid.filter_zoom()));
     (
         rp.par_chunks_mut(w.max(1)),
         gp.par_chunks_mut(w.max(1)),
@@ -1679,6 +1866,12 @@ pub fn sample_to_camera(
             let rows = [r, g, b];
             for x in 0..w {
                 let (gx, gy) = (off.0 + x, off.1 + y);
+                // The widening of this pixel, once, at its centre; `None` is the filter as it is.
+                let wide = widen.and_then(|(p, zoom)| {
+                    let r = widening_of(&p, zoom, gx as f64 + 0.5, gy as f64 + 0.5);
+                    let r = r.map(|r| r as f32);
+                    (r[0] > 1.0 || r[1] > 1.0).then_some(r)
+                });
                 match kernel {
                     Kernel::Copy | Kernel::Bicubic => {
                         let Some((sx, sy)) = grid.source(gx, gy) else {
@@ -1692,7 +1885,10 @@ pub fn sample_to_camera(
                                 let iy = (py.floor() as isize).clamp(0, sh as isize - 1) as usize;
                                 planes[c][iy * sw + ix]
                             } else {
-                                sample_catmull_rom(planes[c], sw, sh, px, py)
+                                match wide {
+                                    Some(r) => sample_widened(planes[c], sw, sh, (px, py), r, 2.0),
+                                    None => sample_catmull_rom(planes[c], sw, sh, px, py),
+                                }
                             };
                         }
                     }
@@ -1707,7 +1903,13 @@ pub fn sample_to_camera(
                                 );
                                 if let Some((sx, sy)) = grid.source_at(fx, fy) {
                                     for c in 0..3 {
-                                        acc[c] += bilinear(planes[c], sw, sh, sx - ox, sy - oy);
+                                        let at = (sx - ox, sy - oy);
+                                        acc[c] += match wide {
+                                            Some(r) => {
+                                                sample_widened(planes[c], sw, sh, at, r, 1.0)
+                                            }
+                                            None => bilinear(planes[c], sw, sh, at.0, at.1),
+                                        };
                                     }
                                     count += 1;
                                 }
@@ -2722,7 +2924,9 @@ mod tests {
     }
 
     /// The amplitude of each grating in the window of `w x h` output pixels whose middle shows the canvas
-    /// point `at` (fractions).
+    /// point `at` (fractions), averaged over 16 shifts of a sixteenth of a pixel that take every phase along
+    /// each axis: interpolation at one phase
+    /// moves the contrast by itself, under a straighten angle as much as under a correction.
     fn amplitudes(
         img: &RgbImage,
         grid: &SamplerGrid,
@@ -2736,17 +2940,26 @@ mod tests {
             (x - 0.5 * w as f64).max(0.0) as usize,
             (y - 0.5 * h as f64).max(0.0) as usize,
         );
-        let s = sample_to_camera(img, (0, 0), grid, off, w, h);
-        std::array::from_fn(|c| {
-            let v = s.img.plane(c);
-            let mean = v.iter().map(|&v| f64::from(v)).sum::<f64>() / v.len() as f64;
-            let var = v
-                .iter()
-                .map(|&v| (f64::from(v) - mean).powi(2))
-                .sum::<f64>()
-                / v.len() as f64;
-            (2.0 * var).sqrt()
-        })
+        let mut sum = [0.0f64; 2];
+        for k in 0..16u32 {
+            // As a step of the plane the map starts from, which is about the buffer's.
+            let (dx, dy) = (f64::from(k) / 16.0, f64::from(5 * k % 16) / 16.0);
+            let mut moved = *grid;
+            moved.to_canvas[0][2] += dx;
+            moved.to_canvas[1][2] += dy;
+            let s = sample_to_camera(img, (0, 0), &moved, off, w, h);
+            for (c, sum) in sum.iter_mut().enumerate() {
+                let v = s.img.plane(c);
+                let mean = v.iter().map(|&v| f64::from(v)).sum::<f64>() / v.len() as f64;
+                let var = v
+                    .iter()
+                    .map(|&v| (f64::from(v) - mean).powi(2))
+                    .sum::<f64>()
+                    / v.len() as f64;
+                *sum += 2.0 * var;
+            }
+        }
+        sum.map(|v| (v / 16.0).sqrt())
     }
 
     /// No step of the slider changes the fine detail: gratings at a quarter of a cycle a pixel, looked at
@@ -2874,5 +3087,67 @@ mod tests {
             );
             assert!(worst[0] <= worst[1] * 1.02, "{target}: {worst:?}");
         }
+    }
+
+    /// A tile's source window holds every pixel the widened filter reads: the rest of the buffer is not a
+    /// number, and none of it arrives in the picture.
+    #[test]
+    fn a_window_holds_every_pixel_the_widened_filter_reads() {
+        let mut state = 0x40_14u64;
+        let mut between = move |a: f64, b: f64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            a + (b - a) * ((state >> 11) as f64 / (1u64 << 53) as f64)
+        };
+        let canvas = (PHOTO.0 as f64, PHOTO.1 as f64);
+        let (w, h) = (24usize, 16usize);
+        let (mut windows, mut widest) = (0, 1.0f64);
+        while windows < 1500 {
+            let Some(m) = turned_camera(
+                canvas,
+                between(0.19, 2.0),
+                between(-30.0, 30.0),
+                between(-30.0, 30.0),
+            ) else {
+                continue;
+            };
+            let zoom = [1.0, 1.25, 2.0, 4.0][windows % 4];
+            let straighten = if windows % 3 == 0 {
+                0.0
+            } else {
+                between(-45.0, 45.0)
+            };
+            let grid = zoomed(zoom, straighten, Some(m));
+            let (ow, oh) = (PHOTO.0 as f64 / zoom, PHOTO.1 as f64 / zoom);
+            let off = (
+                between(0.0, ow - w as f64).max(0.0) as usize,
+                between(0.0, oh - h as f64).max(0.0) as usize,
+            );
+            let Some((x0, y0, x1, y1)) = grid.source_bounds(off.0, off.1, w, h, 3) else {
+                continue;
+            };
+            windows += 1;
+            let mut img = RgbImage::new(PHOTO.0, PHOTO.1);
+            for y in 0..PHOTO.1 {
+                for x in 0..PHOTO.0 {
+                    let v = if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                        0.5
+                    } else {
+                        f32::NAN
+                    };
+                    img.set_pixel(x, y, [v; 3]);
+                }
+            }
+            let got = sample_to_camera(&img, (0, 0), &grid, off, w, h);
+            assert!(
+                got.img.data.iter().all(|v| !v.is_nan()),
+                "window {windows}: zoom {zoom}, straighten {straighten}, at {off:?}"
+            );
+            let r = grid.widening(off.0 as f64 + 12.0, off.1 as f64 + 8.0);
+            widest = widest.max(r[0].max(r[1]));
+        }
+        // The windows did reach filters well over the unwidened one.
+        assert!(widest > 1.4, "{widest}");
     }
 }
