@@ -109,9 +109,15 @@ With `w` the third coordinate of a corrected corner, every corner needs `w ≥ 0
 
 ### 2.6 Sampling
 
-The kernel is chosen by the largest shrink over the output, as with a bend. Typical corrections stretch the far edge by 1.1 to 1.4 and shrink the near edge to 0.8 to 0.95, where Catmull-Rom is right. Output sharpening and film grain are made on the output grid, so they stay even over a stretched photo.
+**The kind of filter follows the zoom alone** (PC-14). A corrected grid takes the kernel the same grid without the correction would take, from the output's two steps on the corrected plane (the lens's bend with its own rule), so no slider of the card changes it: Catmull-Rom up to a shrink of 1.25, the box of `n x n` bilinear sub-samples beyond. It is never a pixel copy: where the grid without the correction would be one, it is Catmull-Rom.
 
-Scale now changes over the picture. Places that use one scale for the whole frame (mask feathers, Object Removal, tile margins) take the local one; PC-05 lists them.
+**The filter is widened where the correction shrinks the photo.** Once for each output pixel, at its centre, take the Jacobian `J` of the map from output to buffer positions (without the bend) and for each buffer axis `r = max(1, |row of J| / z)`, `z` the longer of the two steps, held to 3. Along that axis the weights are `k(d / r)` over the support `2 r` (Catmull-Rom) or `r` (the tent of each sub-sample of the box), divided by their sum. With `r = 1` on both axes it is the filter without a correction, to the bit. The source window of a rectangle grows by what the widest filter in it reads; the edge pixel is repeated beyond the photo and the inside test does not change.
+
+The largest `r` within the limits of 2.5 is 2.23 (searched over focal lengths from the shortest read to 400 mm, both angles, Amount, Aspect and Straighten); 3 is a bound for the loops that no correction reaches. Once a pixel is enough: `r` changes by less than 0.002 of itself from one pixel to the next.
+
+The lens's bend is not part of `r`: under a correction with the bend the filter is wider or narrower than ideal by the bend's own local scale, as it is without a correction.
+
+Output sharpening and film grain are made on the output grid, so they stay even over a stretched photo. Scale changes over the picture: places that use one scale for the whole frame (mask feathers, Object Removal, tile margins) take the local one.
 
 ## 3. The frame
 

@@ -2677,4 +2677,202 @@ mod tests {
     /// zoom): the rounding of `J` and `g` to `f32` and of a displacement of some tens of pixels. The bound is
     /// twice it and is never loosened.
     const POSITION_BOUND_PX: f64 = 1e-5;
+
+    // The filter under a correction (PC-14, `docs/40` section 2.6).
+
+    const PHOTO: (usize, usize) = (1200, 800);
+
+    /// A focal length of `mm` (35 mm equivalent) in canvas diagonals of a 3:2 photo.
+    fn focal(mm: f64) -> f64 {
+        mm / 36.0f64.hypot(24.0)
+    }
+
+    /// A grid of [`PHOTO`] at `zoom` buffer pixels an output pixel, turned by `straighten` degrees about the
+    /// canvas's middle, under `h`.
+    fn zoomed(zoom: f64, straighten: f64, h: Option<Projective>) -> SamplerGrid {
+        let (cw, ch) = (PHOTO.0 as f64, PHOTO.1 as f64);
+        let (sin, cos) = straighten.to_radians().sin_cos();
+        let mid = (0.5 * cw / zoom, 0.5 * ch / zoom);
+        let to_canvas = [
+            [
+                cos * zoom,
+                -sin * zoom,
+                0.5 * cw - (cos * mid.0 - sin * mid.1) * zoom,
+            ],
+            [
+                sin * zoom,
+                cos * zoom,
+                0.5 * ch - (sin * mid.0 + cos * mid.1) * zoom,
+            ],
+        ];
+        SamplerGrid::new(to_canvas, (cw, ch), (cw, ch), 1, 0, straighten == 0.0).with_perspective(h)
+    }
+
+    /// A grating along the buffer's x (first plane) and y (second) at `f` cycles a pixel.
+    fn grating(f: f64) -> RgbImage {
+        let (w, h) = PHOTO;
+        let mut img = RgbImage::new(w, h);
+        let wave = |v: usize| 0.5 + 0.5 * (std::f64::consts::TAU * f * v as f64 + 0.7).cos() as f32;
+        for y in 0..h {
+            for x in 0..w {
+                img.set_pixel(x, y, [wave(x), wave(y), 0.0]);
+            }
+        }
+        img
+    }
+
+    /// The amplitude of each grating in the window of `w x h` output pixels whose middle shows the canvas
+    /// point `at` (fractions).
+    fn amplitudes(
+        img: &RgbImage,
+        grid: &SamplerGrid,
+        at: (f64, f64),
+        (w, h): (usize, usize),
+    ) -> [f64; 2] {
+        let (x, y) = grid
+            .output_of_canvas(at.0 * grid.canvas.0, at.1 * grid.canvas.1)
+            .expect("on the plane");
+        let off = (
+            (x - 0.5 * w as f64).max(0.0) as usize,
+            (y - 0.5 * h as f64).max(0.0) as usize,
+        );
+        let s = sample_to_camera(img, (0, 0), grid, off, w, h);
+        std::array::from_fn(|c| {
+            let v = s.img.plane(c);
+            let mean = v.iter().map(|&v| f64::from(v)).sum::<f64>() / v.len() as f64;
+            let var = v
+                .iter()
+                .map(|&v| (f64::from(v) - mean).powi(2))
+                .sum::<f64>()
+                / v.len() as f64;
+            (2.0 * var).sqrt()
+        })
+    }
+
+    /// No step of the slider changes the fine detail: gratings at a quarter of a cycle a pixel, looked at
+    /// in the stretched, the middle and the shrunken part at angles a tenth of a degree apart.
+    #[test]
+    fn no_step_of_a_slider_takes_detail_away() {
+        let img = grating(0.25);
+        let canvas = (PHOTO.0 as f64, PHOTO.1 as f64);
+        for (mm, upright) in [(24.0, true), (16.0, true), (24.0, false)] {
+            let mut last: Option<[[f64; 2]; 3]> = None;
+            let mut worst = (0.0f64, 0.0f64);
+            for k in 0..=300 {
+                let a = f64::from(k) * 0.1;
+                let (v, h) = if upright { (a, 0.0) } else { (0.0, a) };
+                let Some(m) = turned_camera(canvas, focal(mm), v, h) else {
+                    break;
+                };
+                let grid = zoomed(1.0, 0.0, Some(m));
+                let now = [0.2, 0.5, 0.8].map(|f| {
+                    let at = if upright { (0.5, f) } else { (f, 0.5) };
+                    amplitudes(&img, &grid, at, (64, 64))
+                });
+                if let Some(last) = last {
+                    for (p, q) in last.iter().flatten().zip(now.iter().flatten()) {
+                        let step = (q - p).abs() / p;
+                        if step > worst.0 {
+                            worst = (step, a);
+                        }
+                    }
+                }
+                last = Some(now);
+            }
+            eprintln!(
+                "{mm} mm, upright {upright}: the largest step {:.4} at {:.1} degrees",
+                worst.0, worst.1
+            );
+            assert!(worst.0 < 0.015, "{mm} mm, upright {upright}: {worst:?}");
+        }
+    }
+
+    /// A correction of a hundredth of a degree looks like Straighten alone, also at the zoom where the
+    /// kernel changes.
+    #[test]
+    fn a_hundredth_of_a_degree_looks_like_straighten_alone() {
+        let canvas = (PHOTO.0 as f64, PHOTO.1 as f64);
+        let m = turned_camera(canvas, focal(24.0), 0.01, 0.0).expect("within the limits");
+        for zoom in [1.0, 1.25, 2.0, 3.3] {
+            for straighten in [0.0, 3.0] {
+                let plain = zoomed(zoom, straighten, None);
+                let turned = zoomed(zoom, straighten, Some(m));
+                for f in [0.1, 0.2, 0.3] {
+                    let img = grating(f / zoom);
+                    let window = (64, 64);
+                    // An exact grid is a pixel copy, which a correction never is.
+                    if plain.kernel() == Kernel::Copy {
+                        assert_eq!(turned.kernel(), Kernel::Bicubic);
+                        continue;
+                    }
+                    assert_eq!(turned.kernel(), plain.kernel(), "{zoom} {straighten}");
+                    let a = amplitudes(&img, &plain, (0.5, 0.5), window);
+                    let b = amplitudes(&img, &turned, (0.5, 0.5), window);
+                    for c in 0..2 {
+                        assert!(
+                            (a[c] - b[c]).abs() < 0.005 * a[c] + 1e-4,
+                            "zoom {zoom}, {straighten} degrees, {f}: {a:?} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// At the shrunken edge no false pattern is stronger than the ones the filter without a correction
+    /// gives when it shrinks the whole photo by as much.
+    #[test]
+    fn the_shrunken_edge_shows_no_stronger_false_pattern_than_a_zoom_out() {
+        let canvas = (PHOTO.0 as f64, PHOTO.1 as f64);
+        let at = (0.03, 0.5);
+        // The buffer pixels an output pixel spans along x at the place looked at.
+        let shrink = |g: &SamplerGrid| {
+            let (x, y) = g
+                .output_of_canvas(at.0 * canvas.0, at.1 * canvas.1)
+                .expect("on the plane");
+            let p = g.projective_to_buffer();
+            let a = p.apply(x - 0.5, y).expect("in front");
+            let b = p.apply(x + 0.5, y).expect("in front");
+            (b.0 - a.0).abs()
+        };
+        for target in [1.25, 1.5, 2.0] {
+            // The horizontal angle, of either sign, that shrinks the left edge by the target.
+            let grid = [1.0, -1.0]
+                .into_iter()
+                .find_map(|sign| {
+                    let (mut lo, mut hi) = (0.0, 30.0);
+                    let make = |a: f64| {
+                        turned_camera(canvas, focal(8.0), 0.0, sign * a)
+                            .map(|m| zoomed(1.0, 0.0, Some(m)))
+                    };
+                    for _ in 0..40 {
+                        let mid = 0.5 * (lo + hi);
+                        match make(mid) {
+                            Some(g) if shrink(&g) < target => lo = mid,
+                            _ => hi = mid,
+                        }
+                    }
+                    make(lo).filter(|g| (shrink(g) - target).abs() < 0.01)
+                })
+                .unwrap_or_else(|| panic!("no angle shrinks by {target}"));
+            let uniform = zoomed(target, 0.0, None);
+            let mut worst = [0.0f64; 2];
+            for k in 0..=20 {
+                // Above the output's Nyquist frequency: nothing of it should be left.
+                let f = 0.5 / target + (0.5 - 0.5 / target) * f64::from(k) / 20.0;
+                if f * target < 0.52 {
+                    continue;
+                }
+                let img = grating(f);
+                let window = (12, 96);
+                worst[0] = worst[0].max(amplitudes(&img, &grid, at, window)[0]);
+                worst[1] = worst[1].max(amplitudes(&img, &uniform, (0.5, 0.5), window)[0]);
+            }
+            eprintln!(
+                "shrink {target}: false pattern {:.3} at the corrected edge, {:.3} zoomed out",
+                worst[0], worst[1]
+            );
+            assert!(worst[0] <= worst[1] * 1.02, "{target}: {worst:?}");
+        }
+    }
 }
