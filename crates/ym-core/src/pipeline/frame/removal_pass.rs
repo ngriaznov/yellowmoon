@@ -77,6 +77,8 @@ pub(crate) struct RenderGeo {
     grid: SamplerGrid,
     /// The analysis frame, in pixels.
     analysis: (f64, f64),
+    /// Where the grid's first output pixel is in the render: the final image's first within the extent.
+    origin: (f64, f64),
     /// The inverse of the grid's output-to-canvas map.
     from_canvas: [[f64; 3]; 2],
     per_render: f64,
@@ -105,20 +107,25 @@ fn invert(m: &[[f64; 3]; 2]) -> Option<[[f64; 3]; 2]> {
 const OUTSIDE: f64 = -1.0e7;
 
 impl RenderGeo {
-    /// The geometry of a render whose grid is `grid` over an analysis frame of `analysis` pixels. `None` for a grid that cannot be
-    /// inverted or an empty frame.
-    pub(crate) fn new(grid: SamplerGrid, analysis: (usize, usize), render: Area) -> Option<Self> {
-        if analysis.0 == 0 || analysis.1 == 0 || render.is_empty() {
+    /// The geometry of a render whose final image is at `image` in it, `grid` the grid of that image over an analysis frame of
+    /// `analysis` pixels. The grid is asked in the image's own pixels, so the same image gives the same numbers whatever the
+    /// render holds beside it. `None` for a grid that cannot be inverted or an empty image.
+    pub(crate) fn new(grid: SamplerGrid, analysis: (usize, usize), image: Area) -> Option<Self> {
+        if analysis.0 == 0 || analysis.1 == 0 || image.is_empty() {
             return None;
         }
         let from_canvas = invert(&grid.to_canvas)?;
         let mut geo = Self {
             grid,
             analysis: (analysis.0 as f64, analysis.1 as f64),
+            origin: (image.x as f64, image.y as f64),
             from_canvas,
             per_render: 1.0,
         };
-        let (cx, cy) = (render.w as f64 * 0.5, render.h as f64 * 0.5);
+        let (cx, cy) = (
+            geo.origin.0 + image.w as f64 * 0.5,
+            geo.origin.1 + image.h as f64 * 0.5,
+        );
         let a = geo.to_analysis(cx, cy);
         let dx = geo.to_analysis(cx + 1.0, cy);
         let dy = geo.to_analysis(cx, cy + 1.0);
@@ -134,7 +141,10 @@ impl RenderGeo {
 impl Geometry for RenderGeo {
     fn to_analysis(&self, x: f64, y: f64) -> (f64, f64) {
         // The grid's output positions have a pixel's centre at `i + 0.5`.
-        match self.grid.photo_at(x + 0.5, y + 0.5) {
+        match self
+            .grid
+            .photo_at(x - self.origin.0 + 0.5, y - self.origin.1 + 0.5)
+        {
             Some(f) => (f[0] * self.analysis.0 - 0.5, f[1] * self.analysis.1 - 0.5),
             None => (OUTSIDE, OUTSIDE),
         }
@@ -150,7 +160,7 @@ impl Geometry for RenderGeo {
             None => (px, py),
         };
         let (ox, oy) = apply(&self.from_canvas, px, py);
-        (ox - 0.5, oy - 0.5)
+        (ox - 0.5 + self.origin.0, oy - 0.5 + self.origin.1)
     }
 
     fn analysis_per_render(&self) -> f64 {

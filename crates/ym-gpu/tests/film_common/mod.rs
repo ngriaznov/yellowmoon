@@ -147,6 +147,7 @@ pub fn plan_data(f: &FilmFrame, frame: Frame) -> FilmPlan {
                 d_top: p.grain.d_top(),
                 scale: p.grain_scale,
                 seed: p.grain_seed,
+                origin: (p.grain_origin.0 as u32, p.grain_origin.1 as u32),
                 hash: HASH_CONSTANTS,
             }
         }),

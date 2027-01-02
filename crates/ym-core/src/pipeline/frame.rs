@@ -875,6 +875,23 @@ fn view_frame(
     }
 }
 
+/// A power of two no smaller than the largest cell of a coarse grid in the Film, Blur and mask passes.
+const CELL_ALIGN_PX: i64 = 128;
+
+/// The extent that holds `all`, starting a whole number of [`CELL_ALIGN_PX`] before the photo's first pixel: the
+/// coarse grids of the passes count their cells from the extent's first pixel, and so the photo's cells are where
+/// they are in a render of the photo alone. An extent that starts at the photo's first pixel is `all`.
+fn extent_around(all: Area, photo: Area) -> Area {
+    let lead = |all: i64, photo: i64| (all - photo).rem_euclid(CELL_ALIGN_PX);
+    let (dx, dy) = (lead(all.x, photo.x), lead(all.y, photo.y));
+    Area {
+        x: all.x - dx,
+        y: all.y - dy,
+        w: all.w + dx as usize,
+        h: all.h + dy as usize,
+    }
+}
+
 /// Where the raster masks of a pass look: the picture the colour pass makes (`read`, the view, or the view grown by
 /// the stage's border) is **grown by the masks' receptive field** and cut to the photo's extent, so that a pixel
 /// near the edge of the picture sees the photo go on, as it does in an export at the view's scale
@@ -884,8 +901,11 @@ fn view_frame(
 pub(crate) struct RasterRead {
     /// The view the planes are made from: `read` grown by the receptive field and cut to the photo's extent.
     pub spec: ViewSpec,
-    /// The photo's extent: the planes' window sums are clipped to it.
+    /// The photo's extent: the planes' window sums are clipped to it, and the Film, Face Refinement, Blur and Removal
+    /// pictures are made over it.
     pub frame: Area,
+    /// The final image within the extent ([`FilmRender::build`]).
+    pub image: Area,
     /// The area the sampled picture of `spec` covers.
     pub grown: Area,
     /// The part of `grown` that has planes: the picture the colour pass makes, where the photo is.
@@ -917,17 +937,29 @@ fn raster_read(
         return Ok(None);
     };
     let whole_canvas = job.cut_to_image && job.geometry()?.crop == NormRect::FULL;
-    let frame = view_frame(grid, &read.view_to_final, job.final_size()?, whole_canvas);
+    let size = job.final_size()?;
+    // Two boxes of the view's own grid: the photo (the final image at the view's scale), which every size and place is
+    // taken from, and the pixels to be made, which hold the canvas beside it where the view shows that (`whole_canvas`).
+    let photo = view_frame(grid, &read.view_to_final, size, false);
+    let frame = extent_around(
+        view_frame(grid, &read.view_to_final, size, whole_canvas),
+        photo,
+    );
     // The picture the colour pass makes is read as wide as the scheduler infers for the chain's spatial steps: the masks'
     // receptive field and the Film nodes' halos (`ym_color::schedule`). Each chain has its own Film nodes: the chains of an
     // overlay view are the output's and the shown node's, which are different parts of the graph (the shown node's chain may
     // hold Film nodes the output's has not, or the output's a Face Refinement node the shown node's has not), so a chain's
     // reach is the one of its own nodes and not of the first chain that has any.
     let extent = Area::whole(frame.w, frame.h);
+    let image = Area {
+        x: photo.x - frame.x,
+        y: photo.y - frame.y,
+        ..photo
+    };
     let mut films: Vec<Option<FilmRender>> = Vec::with_capacity(chains.len());
     for chain in chains {
         films.push(if films_any {
-            FilmRender::build(job, chain, extent, read.target)?
+            FilmRender::build(job, chain, extent, image, read.target)?
         } else {
             None
         });
@@ -980,7 +1012,8 @@ fn raster_read(
     };
     Ok(Some(RasterRead {
         spec,
-        frame: Area::whole(frame.w, frame.h),
+        frame: extent,
+        image,
         grown: in_frame(grown),
         window: in_frame(window),
         extent: in_frame(picture),
@@ -1222,7 +1255,7 @@ fn device_film(
     let Some(rr) = rr.filter(|_| chain.has_films()) else {
         return Ok(None);
     };
-    FilmRender::build(job, chain, rr.frame, rr.spec.target)?
+    FilmRender::build(job, chain, rr.frame, rr.image, rr.spec.target)?
         .map(|film| film.device_stack().map(|stack| Arc::new(stack.fast(true))))
         .transpose()
 }
@@ -1266,7 +1299,7 @@ fn cpu_view_planes(
 ) -> Result<Option<Planes>, RenderError> {
     if chain.has_films()
         && let Some(rr) = ctx.read
-        && let Some(film) = FilmRender::build(job, chain, rr.frame, rr.spec.target)?
+        && let Some(film) = FilmRender::build(job, chain, rr.frame, rr.image, rr.spec.target)?
     {
         let prepared = prepare_view(job, &rr.spec)?;
         let grid = prepared.photo_grid();
@@ -4384,6 +4417,7 @@ impl Renderer {
         let film_render = FilmRender::build(
             &mut job,
             &grade_for_film.chain,
+            film_extent,
             film_extent,
             match request.target {
                 FullTarget::DisplayLinear(t) => t,

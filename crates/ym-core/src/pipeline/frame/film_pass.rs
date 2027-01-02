@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ym_color::blur::{self, BlurParams};
+use ym_color::blur::{self, BlurKind, BlurParams};
 use ym_color::consts::Vec3;
 use ym_color::display::{ColorChain, Frame as ColorFrame, Layout, OutputTarget};
 use ym_color::mask::RasterPlanes;
@@ -203,38 +203,60 @@ pub(crate) struct FilmRender {
     threads: usize,
 }
 
-/// The geometry that carries the Removal analyses (the photo frame at full resolution) to a render of the extent `frame`: the
-/// grid of the final image at that size. `None` for a photo with no analysis, or a render whose extent is not the photo's (a DNG's
-/// upright picture), which the removal does not touch.
+/// The geometry that carries the Removal analyses (the photo frame at full resolution) to a render with the final image at
+/// `image` within its extent: the grid of the final image at that size, counted from the image's first pixel.
+/// `None` for a photo with no analysis, or a render whose image is not the photo's (a DNG's upright picture), which the removal
+/// does not touch.
 fn removal_geo(
     job: &mut Job<'_>,
     set: &RemovalSet,
-    frame: Area,
+    image: Area,
 ) -> Result<Option<RenderGeo>, RenderError> {
-    if set.frame_px[0] == 0 || frame.is_empty() {
+    if set.frame_px[0] == 0 || image.is_empty() {
         return Ok(None);
     }
     let plan = job.plan()?;
     let geom = job.geometry()?;
     let (fw, fh) = geom.output_size(plan.out_w, plan.out_h);
     // The same shape as the final image, at whatever scale.
-    if (frame.w * fh).abs_diff(frame.h * fw) > 2 * fw.max(fh) {
+    if (image.w * fh).abs_diff(image.h * fw) > 2 * fw.max(fh) {
         tracing::warn!(
-            ?frame,
+            ?image,
             fw,
             fh,
-            "the render's extent is not the photo's: the Removal node is left out"
+            "the render's image is not the photo's: the Removal node is left out"
         );
         return Ok(None);
     }
     let grid = geom
-        .grid((plan.out_w, plan.out_h), (frame.w, frame.h))
+        .grid((plan.out_w, plan.out_h), (image.w, image.h))
         .sampler_grid();
     Ok(RenderGeo::new(
         grid,
         (set.frame_px[0], set.frame_px[1]),
-        frame,
+        image,
     ))
+}
+
+/// `params` for a picture made over `frame` that holds the final image at `image`: the Blur's lengths are shares of the
+/// long edge and Zoom's centre a fraction of the frame it is given, which is the extent, so both are restated for it. A
+/// frame that is the image leaves every number as it is.
+fn blur_in_extent(mut params: BlurParams, frame: Area, image: Area) -> BlurParams {
+    let long = |a: Area| a.w.max(a.h).max(1) as f64;
+    let share = long(image) / long(frame);
+    let within = |c: f64, x: i64, photo: usize, all: usize| {
+        let all = all.max(1) as f64;
+        c * (photo as f64 / all) + x as f64 / all
+    };
+    match &mut params.kind {
+        BlurKind::Soft { radius } | BlurKind::Lens { radius, .. } => *radius *= share,
+        BlurKind::Motion { length, .. } => *length *= share,
+        BlurKind::Zoom { center, .. } => {
+            center[0] = within(center[0], image.x - frame.x, image.w, frame.w);
+            center[1] = within(center[1], image.y - frame.y, image.h, frame.h);
+        }
+    }
+    params
 }
 
 fn film_error(e: &impl std::fmt::Display) -> RenderError {
@@ -258,7 +280,8 @@ fn threads_of(job: &Job<'_>) -> usize {
 
 impl FilmRender {
     /// The Film nodes of `grade`'s chain over a photo extent `frame` (absolute pixels, normally from `(0, 0)`),
-    /// for a render into `target`. `None` when the chain has no Film node that does anything.
+    /// for a render into `target`. The pictures are made over `frame`; `image` is the final image at the render's
+    /// scale within it, and every size and place of a node is taken from it. An export's image is its frame. `None` when the chain has no Film node that does anything.
     ///
     /// # Errors
     ///
@@ -267,6 +290,7 @@ impl FilmRender {
         job: &mut Job<'_>,
         chain: &ColorChain,
         frame: Area,
+        image: Area,
         target: OutputTarget,
     ) -> Result<Option<Self>, RenderError> {
         if !chain.has_films() {
@@ -278,6 +302,14 @@ impl FilmRender {
             width: frame.w,
             height: frame.h,
         };
+        let photo = FilmFrameExtent {
+            width: image.w,
+            height: image.h,
+        };
+        let offset = (
+            usize::try_from(image.x - frame.x).unwrap_or(0),
+            usize::try_from(image.y - frame.y).unwrap_or(0),
+        );
         let mut engine = None;
         let mut steps = Vec::new();
         let film_reads = chain.film_reads();
@@ -295,7 +327,10 @@ impl FilmRender {
                 let Some(engine) = engine.as_ref() else {
                     continue;
                 };
-                let film = engine.frame_for(node, target).map_err(|e| film_error(&e))?;
+                let film = engine
+                    .frame_for(node, target)
+                    .map_err(|e| film_error(&e))?
+                    .in_photo(photo, offset.0, offset.1);
                 let halo = film.halos(extent).total();
                 (StepWork::Film(Box::new(film)), halo)
             } else if let Some(node) = settings.nodes.face_refinement(id) {
@@ -311,6 +346,7 @@ impl FilmRender {
                     &entry,
                     node,
                     frame,
+                    image,
                     crate::pipeline::color::protect_row(node),
                 ) else {
                     continue;
@@ -321,7 +357,7 @@ impl FilmRender {
                 if node.is_inert() {
                     continue;
                 }
-                let blur = blur_params_of(node);
+                let blur = blur_in_extent(blur_params_of(node), frame, image);
                 let reach = blur::reach_px(&blur, frame.w, frame.h);
                 let mut mask_params = chain.params().clone();
                 mask_params.nodes.plan = node_plan(&settings.nodes, Stop::Mask(id))?;
@@ -346,7 +382,7 @@ impl FilmRender {
                     } else {
                         job.r.removals_viewer(job.src)?
                     };
-                    let geo = removal_geo(job, &set, frame)?;
+                    let geo = removal_geo(job, &set, image)?;
                     removals = Some((set, geo));
                 }
                 let Some((set, Some(geo))) = removals.as_ref() else {

@@ -260,6 +260,8 @@ pub struct GrainData {
     pub scale: f64,
     /// The seed.
     pub seed: u32,
+    /// The frame pixel the draws are counted from.
+    pub origin: (u32, u32),
     /// The hash constants (`ym_film::grain::HASH_CONSTANTS`).
     pub hash: [u32; 8],
 }
@@ -1280,7 +1282,7 @@ pub fn encode_grain(
     let noise = FilmImage::alloc(ctx, "film grain noise", d.rect)?;
     let mut u = FilmU::new([0; 4], &noise, d.rect);
     u.a = d.desc();
-    u.op = [0, 0, 0, grain.seed];
+    u.op = [0, grain.origin.0, grain.origin.1, grain.seed];
     u.p[0] = [grain.scale as f32, 0.0, 0.0, 0.0];
     u.p[1] = v3(grain.d_top, 0.0);
     u.h = hash_words(&grain.hash);
