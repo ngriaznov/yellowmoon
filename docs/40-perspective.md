@@ -113,11 +113,13 @@ With `w` the third coordinate of a corrected corner, every corner needs `w ≥ 0
 
 **The filter is widened where the correction shrinks the photo.** Once for each output pixel, at its centre, take the Jacobian `J` of the map from output to buffer positions (without the bend) and for each buffer axis `r = max(1, |row of J| / z)`, `z` the longer of the two steps, held to 3. Along that axis the weights are `k(d / r)` over the support `2 r` (Catmull-Rom) or `r` (the tent of each sub-sample of the box), divided by their sum. With `r = 1` on both axes it is the filter without a correction, to the bit. The source window of a rectangle grows by what the widest filter in it reads; the edge pixel is repeated beyond the photo and the inside test does not change.
 
-The largest `r` within the limits of 2.5 is 2.23 (searched over focal lengths from the shortest read to 400 mm, both angles, Amount, Aspect and Straighten); 3 is a bound for the loops that no correction reaches. Once a pixel is enough: `r` changes by less than 0.002 of itself from one pixel to the next.
+The largest `r` within the limits of 2.5 is 2.23 (searched over focal lengths from the shortest read to 400 mm, both angles, Amount, Aspect and Straighten); 3 is a bound for the loops that no correction reaches. Once a pixel is enough: `r` changes slowly, from one pixel to the next by about three times the gradient `|g|` of the map, which in a 24 MP export is under 0.2 % even at 8 mm and 30 degrees.
 
-The lens's bend is not part of `r`: under a correction with the bend the filter is wider or narrower than ideal by the bend's own local scale, as it is without a correction.
+The lens's bend is not part of `r`: under a correction with the bend the filter is wider or narrower than ideal by the bend's own local scale, as it is without a correction. At Anamorphic 100 the shipped bend's scale varies by up to 10 % from the centre of the frame to its edges (less at lower amounts).
 
 Output sharpening and film grain are made on the output grid, so they stay even over a stretched photo. Scale changes over the picture: places that use one scale for the whole frame (mask feathers, Object Removal, tile margins) take the local one.
+
+**Object Removal.** Where a render is reduced the hole is widened by the reduction's reach, as before. Where the widened filter reaches further than the two pixels of Catmull-Rom, the hole is widened by at least that much: `ceil(2 (r - 1))` pixels of the photo, with `r` at the middle of the piece. So nothing is added where the photo is not shrunk, and the hole grows a pixel at a time with the slider.
 
 ## 3. The frame
 
