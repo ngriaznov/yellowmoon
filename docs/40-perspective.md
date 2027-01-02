@@ -268,7 +268,7 @@ A correction gives each part of the picture its own scale. Without a correction 
 | Film halation and grain, Blur, output sharpening | one scale, the output's | see below |
 | Export tile reservation | the largest source rectangle a tile reads | 5.09 times the square at vertical 25, horizontal 15 (6000 x 4000, tiles of 1024) |
 
-Film is print-anchored: the corrected picture is treated as the photo a turned camera would have taken, and 36 mm is the long edge of the output. Blur stays a share of the picture's long edge (`docs/33` section 2.2; question 39 below). A removal at 100 % in a part that the correction shrinks a little widens no hole, as in a straightened export.
+Film is print-anchored: the corrected picture is treated as the photo a turned camera would have taken, and 36 mm is the long edge of the output. Blur stays a share of the picture's long edge (`docs/33` section 2.2; question 42, answered: kept even). A removal at 100 % in a part that the correction shrinks a little widens no hole, as in a straightened export.
 
 **Measured** (`ym-core/tests/perspective_effect.rs`, run by hand): the effect of a stage on a corrected photo against its effect on the flat photo carried through the same map. Synthetic 24 MP-shaped scene rendered at small size, CPU. 8-bit codes, the worst 7 x 7 mean over the cases vertical 10 and 20 degrees at 24 and 50 mm, horizontal 20, vertical and horizontal 10 (the cases whose mask lies inside the frame).
 
@@ -308,4 +308,3 @@ Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so 
 - **36. The look** of the card, the white lines and the magnifier, as drawn in `design/perspective/`. *Recommended:* yes. **Yes.**
 - **37. The words:** "Draw lines" with "or press K" beside it; "Drag along an edge that should be upright or level."; "These two lines cross. Draw them along edges that run the same way."; "This is as far as the photo can be corrected."; the tooltip "Draw along an edge that should be straight (K)". *Recommended:* yes. **Yes.**
 - **38. While Draw lines is on:** the frame's handles are hidden, and a third line of one kind replaces the older of the two. *Recommended:* yes to both. **Yes to both.**
-- **39. Blur under a correction.** A Blur node stays even over a stretched photo, because `docs/33` section 2.2 makes its radius a share of the picture's long edge. The other reading is that the blur belongs to the photo and should grow where the photo is stretched (worst 7 x 7 difference today: 27 codes at vertical 20, 24 mm; 86 on a real photo). That needs a blur that varies over the picture. *Recommended:* leave it even.
