@@ -1110,7 +1110,8 @@ impl SamplerGrid {
     }
 
     /// The zoom the widening is relative to: the longer of the output's two steps, in buffer pixels.
-    fn filter_zoom(&self) -> f64 {
+    #[must_use]
+    pub fn filter_zoom(&self) -> f64 {
         let (sx, sy) = self.step_lengths();
         sx.max(sy)
     }

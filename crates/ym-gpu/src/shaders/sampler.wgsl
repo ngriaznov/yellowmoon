@@ -14,8 +14,9 @@
 // entries depend only on the absolute column and row, never on the window being rendered, so a tile
 // and the whole frame sample every pixel with the same bits.
 //
-// Where the positions come from is the one thing the two pipelines differ in: `base_pos` is sampler_tables.wgsl's
-// (the tables above) or, under a perspective correction, sampler_blocks.wgsl's. This file is the front of both.
+// The two pipelines differ in where the positions come from (`base_pos`) and, under a perspective correction, in the
+// filter being widened where the picture is shrunk (`widening`, `take_cr`, `take_bil`): sampler_tables.wgsl (the
+// tables above) or sampler_blocks.wgsl. This file is the front of both.
 //
 // The inside test is not evaluated here either. The host gives, for every output row and sub-sample,
 // the exact interval of columns the CPU's f64 predicate accepts (`inside`), so the mask equals the
@@ -283,13 +284,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let iy = clamp(pi.y + i32(floor(pf.y)), 0, i32(su.src.y) - 1);
                 rgb = vec3<f32>(px(0u, ix, iy), px(1u, ix, iy), px(2u, ix, iy));
             } else {
-                rgb = vec3<f32>(sample_cr(0u, pi, pf), sample_cr(1u, pi, pf), sample_cr(2u, pi, pf));
+                rgb = take_cr(pi, pf, widening(x, y));
             }
         }
     } else {
         var acc = vec3<f32>(0.0);
         var pacc = vec2<f32>(0.0);
         var count = 0u;
+        let wide = widening(x, y);
         for (var j = 0u; j < taps; j = j + 1u) {
             for (var i = 0u; i < taps; i = i + 1u) {
                 let iv = inside[(y * taps + j) * taps + i];
@@ -302,7 +304,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                         pi = moved.i;
                         pf = moved.f;
                     }
-                    acc = acc + vec3<f32>(sample_bil(0u, pi, pf), sample_bil(1u, pi, pf), sample_bil(2u, pi, pf));
+                    acc = acc + take_bil(pi, pf, wide);
                     if (su.mode.w != 0u) {
                         pacc = pacc + photo_pos(pi, pf);
                     }

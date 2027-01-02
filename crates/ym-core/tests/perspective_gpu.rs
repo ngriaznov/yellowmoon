@@ -419,6 +419,12 @@ fn the_position_error_on_the_device_far_from_the_origin() {
                 let Some((px, py)) = sg.source(x, y) else {
                     continue;
                 };
+                // A widened filter does not give a ramp back to the last digit (its weights are not centred
+                // on the position: up to 0.015 px), so only pixels the correction does not widen say where
+                // they were read.
+                if sg.widening(x as f64 + 0.5, y as f64 + 0.5) != [1.0; 2] {
+                    continue;
+                }
                 let local = (px - x0 as f64, py - y0 as f64);
                 let on_ramp = |v: f64, n: usize| v > 2.0 && v < n as f64 - 2.0;
                 if !on_ramp(local.0, ww) || !on_ramp(local.1, wh) {

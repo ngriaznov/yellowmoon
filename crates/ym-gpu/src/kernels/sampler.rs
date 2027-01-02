@@ -498,6 +498,10 @@ pub fn encode_sample_at(
         u.set_positions(grid, src_origin);
     }
     u.bk = bk;
+    if grid.perspective.is_some() {
+        // What the widening of the filter is relative to, in a spare member.
+        u.po[2] = (1.0 / grid.filter_zoom() as f32).to_bits().cast_signed();
+    }
     let ub = passes.uniform("sampler uniform", &u)?;
     let mut entries = vec![
         (0, ub.binding()),

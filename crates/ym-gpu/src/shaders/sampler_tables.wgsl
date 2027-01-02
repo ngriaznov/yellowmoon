@@ -14,3 +14,16 @@ fn base_pos(x: u32, y: u32, i: u32, j: u32, taps: u32) -> Pos {
     let re = rows[y * taps + j];
     return Pos(ce.i + re.i, ce.f + re.f);
 }
+
+// Without a correction the filters are as they are.
+fn widening(x: u32, y: u32) -> vec2<f32> {
+    return vec2<f32>(1.0);
+}
+
+fn take_cr(pi: vec2<i32>, pf: vec2<f32>, r: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(sample_cr(0u, pi, pf), sample_cr(1u, pi, pf), sample_cr(2u, pi, pf));
+}
+
+fn take_bil(pi: vec2<i32>, pf: vec2<f32>, r: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(sample_bil(0u, pi, pf), sample_bil(1u, pi, pf), sample_bil(2u, pi, pf));
+}
