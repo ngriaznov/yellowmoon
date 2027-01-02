@@ -209,7 +209,8 @@ PC-02 and PC-03 start together: the geometry does not depend on the look. PC-04,
 - `MIXED_LINES` is `false`.
 - The open panel stores nothing: it says what to draw with `viewport_set_crop`, so opening Crop on a corrected, cropped photo shows the whole corrected photo under the frame (`docs/11` §Crop).
 - A quarter turn writes the correction again from the angles as applied (after Amount and the limits), divided by Amount; Aspect changes sign and the lines change kind.
-- A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line the core finds too short is dropped without a sentence.
+- A line refused because it crosses the other is drawn in red for 4 s and the lines before it stay. A line too short to use (under 8 CSS px, which the page does not send, a plain click on the photo included; or one the core answers `too_short`) shows "That line is too short. Draw a longer one." in the same place for 4 s; an end moved until its line is too short goes back where it was (question 40).
+- "Draw Perspective Lines" in the Photo menu runs K's own handler, with its guards, and works with single-key shortcuts off (question 39).
 - The card says the limit from the panel's own plan or the last solve's `limited`; the latter is not known again after the panel is reopened, and is dropped as soon as any of the four sliders is moved by hand.
 - The browser build's core (`src/api/perspectiveMock.ts`) has its own small solver and warps its drawn photos; it is not the core's arithmetic.
 

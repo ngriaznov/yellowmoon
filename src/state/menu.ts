@@ -26,6 +26,7 @@ export function checkNotice(result: CheckResult, state: UpdateState): string {
 const SINGLE_KEY_ACTIONS = {
   crop: "crop",
   auto_crop: "auto-crop",
+  draw_lines: "draw-lines",
   pick_white: "pick-white",
   remove_photo: "remove-photo",
   bypass_node: "bypass-node",
@@ -104,6 +105,7 @@ export async function runMenuAction(store: AppStore, action: MenuAction, preset?
     // every one. Each runs the key's own handler on the Photos screen, which has the same guards (nothing in Crop or the Export panel where the key does nothing).
     case "crop":
     case "auto_crop":
+    case "draw_lines":
     case "pick_white":
     case "remove_photo":
     case "bypass_node":

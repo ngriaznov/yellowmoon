@@ -5529,6 +5529,8 @@ pub enum MenuAction {
     Crop,
     /// Auto crop on or off while the Crop panel is open (A).
     AutoCrop,
+    /// Draw lines on or off while the Crop panel is open (K).
+    DrawLines,
     /// Pick white (the Colour tab's button and W).
     PickWhite,
     /// Remove the photo on screen from the filmstrip (Delete and Backspace).

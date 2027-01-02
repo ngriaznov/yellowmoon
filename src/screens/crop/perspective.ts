@@ -14,6 +14,7 @@ export const PERSPECTIVE_LINES = {
   draw: "Drag along an edge that should be upright or level.",
   crossing: "These two lines cross. Draw them along edges that run the same way.",
   limit: "This is as far as the photo can be corrected.",
+  short: "That line is too short. Draw a longer one.",
 } as const;
 
 /** The correction with everything at rest. */

@@ -2787,6 +2787,7 @@ export type MenuAction =
   | "paste_settings_to_picked"
   | "crop"
   | "auto_crop"
+  | "draw_lines"
   | "pick_white"
   | "remove_photo"
   | "bypass_node"

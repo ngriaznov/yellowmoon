@@ -3036,6 +3036,8 @@ export type MenuAction =
 "crop" | 
 /**  Auto crop on or off while the Crop panel is open (A). */
 "auto_crop" | 
+/**  Draw lines on or off while the Crop panel is open (K). */
+"draw_lines" | 
 /**  Pick white (the Colour tab's button and W). */
 "pick_white" | 
 /**  Remove the photo on screen from the filmstrip (Delete and Backspace). */

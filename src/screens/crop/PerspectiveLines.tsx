@@ -204,11 +204,14 @@ export function PerspectiveLines({ store, photo, rs, cell, session }: Perspectiv
         setHeld(null);
         setLive(null);
         if (g.target) latest.current.settle(g.target.index);
-        else if (!cancelled && g.last && distance(g.from, released) >= DRAW_MIN_PX) {
-          const { screen, photo: to } = g.last;
-          // The core answers in any order: the start may still be on its way.
+        else if (!cancelled) {
+          const short = distance(g.from, released) < DRAW_MIN_PX;
+          const drawn = g.last;
+          // The core answers in any order: the start may still be on its way. A press on the paper starts no line and says nothing.
           void g.start.then((from) => {
-            if (from) latest.current.add({ kind: kindOf(g.from, screen), from, to });
+            if (!from) return;
+            if (short) latest.current.short();
+            else if (drawn) latest.current.add({ kind: kindOf(g.from, drawn.screen), from, to: drawn.photo });
           });
         }
       });

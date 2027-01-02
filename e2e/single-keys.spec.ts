@@ -23,6 +23,7 @@ async function snapshot(page: Page): Promise<string> {
       fullscreen: screen?.getAttribute("data-fullscreen"),
       panel: screen?.getAttribute("data-panel"),
       crop: document.querySelector(".ym-crop") !== null,
+      drawing: document.querySelector(".ym-crop[data-drawing]") !== null,
       tab: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map((t) => t.textContent).join("|"),
       auto: document.querySelector('[role="switch"][aria-label*="Auto crop" i], [aria-label*="Auto crop" i][aria-pressed]')?.getAttribute("aria-pressed") ?? null,
       photos: session.photos.length,
@@ -104,6 +105,7 @@ const CASES: Case[] = [
   { key: "b", item: "bypass_node", setup: inNodeView },
   { key: "m", item: "mask_view", setup: inNodeView },
   { key: "a", item: "auto_crop", setup: inCrop },
+  { key: "k", item: "draw_lines", setup: inCrop },
   { key: "\\", item: "before_after" },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Case => ({ key: String(n), item: `look_${n}` })),
   { key: "Delete", item: "remove_photo" },
@@ -111,8 +113,8 @@ const CASES: Case[] = [
 ];
 
 test.describe("Single-key shortcuts off", () => {
-  test("the list is 21 keys", () => {
-    expect(CASES).toHaveLength(21);
+  test("the list is 22 keys", () => {
+    expect(CASES).toHaveLength(22);
   });
 
   for (const c of CASES) {

@@ -282,6 +282,12 @@ pub fn spec() -> Vec<Menus> {
             entries: vec![
                 web("crop", "Crop", None, MenuAction::Crop),
                 web("auto_crop", "Auto Crop", None, MenuAction::AutoCrop),
+                web(
+                    "draw_lines",
+                    "Draw Perspective Lines",
+                    None,
+                    MenuAction::DrawLines,
+                ),
                 web("pick_white", "Pick White", None, MenuAction::PickWhite),
                 Separator,
                 web(
@@ -840,6 +846,7 @@ mod tests {
             MenuAction::PasteSettingsToPicked,
             MenuAction::Crop,
             MenuAction::AutoCrop,
+            MenuAction::DrawLines,
             MenuAction::PickWhite,
             MenuAction::RemovePhoto,
             MenuAction::BypassNode,
@@ -935,6 +942,7 @@ mod tests {
             MenuAction::Zoom100,
             MenuAction::Crop,
             MenuAction::AutoCrop,
+            MenuAction::DrawLines,
             MenuAction::PickWhite,
             MenuAction::RemovePhoto,
             MenuAction::BypassNode,
