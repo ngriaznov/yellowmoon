@@ -47,7 +47,7 @@ use ym_gpu::queue::{CancelToken, JobError, JobHandle, JobSpec, Priority};
 use ym_gpu::tail::{Band, BandData, BandFormat, ExportTail, TailRoute, TailSharpen, TailSpec};
 
 use super::film_pass::FilmRender;
-use super::{FullImage, FullRequest, FullTarget};
+use super::{FullImage, FullRequest, FullTarget, tile_working_px};
 use crate::app::gpu::GpuStages;
 use crate::pipeline::color::PhotoSource;
 use crate::pipeline::graph::{ComputeDevice, Job, RenderReport, Renderer, TileImage};
@@ -529,8 +529,11 @@ impl Renderer {
                 device_budget >> 20
             )));
         }
-        let working =
-            ((tile + halo_allowance) as u64).pow(2) * per_px + regions_kept + regions_making;
+        let grid = baked.grid((plan.out_w, plan.out_h), (fw, fh));
+        let working = tile_working_px(&grid.sampler_grid(), (fw, fh), tile, halo_allowance)
+            * per_px
+            + regions_kept
+            + regions_making;
         let frame_extra = job.frame()?.extra_bytes() as u64;
         let sigma_map = if plan.reduced {
             0
@@ -541,7 +544,6 @@ impl Renderer {
             .ledger()
             .reserve_reclaiming(working + frame_extra + sigma_map, Some(src.id))
             .map_err(|_| RenderError::Memory)?;
-        let grid = baked.grid((plan.out_w, plan.out_h), (fw, fh));
         // The raster masks of the nodes are made over each tile grown by their receptive field, and the Film nodes read
         // their halos beyond it; tiles equal the whole frame, so a tile whose grown window would pass the design binding
         // is made smaller.

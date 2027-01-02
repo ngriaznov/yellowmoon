@@ -69,7 +69,7 @@
 //! dihedral map and the canvas centre).
 
 use rayon::prelude::*;
-use ym_color::mask::{PhotoFrame, PhotoMap};
+use ym_color::mask::{LocalScale, PhotoFrame, PhotoMap};
 
 use super::RgbImage;
 use super::resample::sample_catmull_rom;
@@ -1004,7 +1004,7 @@ impl SamplerGrid {
         (m, t)
     }
 
-    /// The render's [`PhotoFrame`]: the oriented photo's aspect (the canvas, its sides swapped by the user's
+    /// The render's [`PhotoFrame`], with a correction's local scale ([`PhotoFrame::u_px_at`]): the oriented photo's aspect (the canvas, its sides swapped by the user's
     /// quarter turns) and one output pixel in units of its long edge (a step of the output along either axis
     /// is `step_lengths` buffer pixels, the canvas having the buffer's pixel size). The lens's zoom is not
     /// part of the render's scale here: it moves the pixel by a few percent at most.
@@ -1017,7 +1017,30 @@ impl SamplerGrid {
             (cw, ch)
         };
         let (sx, sy) = self.step_lengths();
-        PhotoFrame::new(w, h, 0.5 * (sx + sy))
+        let mut frame = PhotoFrame::new(w, h, 0.5 * (sx + sy));
+        frame.scale = self.local_scale();
+        frame
+    }
+
+    /// The map from the photo to the corrected plane and the plane's length of an output pixel.
+    fn local_scale(&self) -> Option<LocalScale> {
+        let forward = self.perspective?.inverse()?;
+        // Photo fractions to canvas pixels: the quarter turns undone, affine.
+        let canvas = |p: [f64; 2]| {
+            let c = canvas_to_oriented((4 - self.quarter_turns % 4) % 4, p);
+            [c[0] * self.canvas.0, c[1] * self.canvas.1]
+        };
+        let (o, x, y) = (canvas([0.0, 0.0]), canvas([1.0, 0.0]), canvas([0.0, 1.0]));
+        let turn = Projective::from([
+            [x[0] - o[0], y[0] - o[0], o[0]],
+            [x[1] - o[1], y[1] - o[1], o[1]],
+        ]);
+        let m = &self.to_canvas;
+        let plane_per_pixel = (m[0][0] * m[1][1] - m[0][1] * m[1][0]).abs().sqrt();
+        Some(LocalScale {
+            to_plane: turn.then(&forward).m,
+            plane_per_pixel,
+        })
     }
 
     /// How far one step along the output's x axis and one along its y axis move in the buffer, in

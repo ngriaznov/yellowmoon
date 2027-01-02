@@ -78,9 +78,60 @@ pub struct PhotoFrame {
     pub aspect: [f64; 2],
     /// One output pixel in units of `L` (`1 / u_px`).
     pub pixel: f64,
+    /// How the size of an output pixel changes over the photo, under a perspective correction
+    /// (`docs/40` section 2.6). `None` without one: `pixel` then holds everywhere.
+    pub scale: Option<LocalScale>,
+}
+
+/// The scale of a perspective-corrected render from place to place in the photo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalScale {
+    /// The row-major projective map from oriented photo fractions to the corrected plane, whose third
+    /// coordinate is positive over the whole photo.
+    pub to_plane: [[f64; 3]; 3],
+    /// The length in the corrected plane of one output pixel (the map from output to plane is affine,
+    /// so it is the same everywhere).
+    pub plane_per_pixel: f64,
+}
+
+impl LocalScale {
+    fn third(&self, [x, y]: [f64; 2]) -> f64 {
+        let r = self.to_plane[2];
+        r[0] * x + r[1] * y + r[2]
+    }
+
+    /// The output pixels along the photo's long edge, if the whole photo had the scale it has at the
+    /// photo fraction `at` (the square root of the area's, so it is one number for both directions).
+    /// `aspect` is [`PhotoFrame::aspect`]. `None` where the map has no such number.
+    fn u_px(&self, at: [f64; 2], aspect: [f64; 2]) -> Option<f64> {
+        let [[a, b, c], [d, e, f], [g, h, i]] = self.to_plane;
+        let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+        let w = self.third(at);
+        let u = (det.abs() / (w * w * w) / (aspect[0] * aspect[1])).sqrt() / self.plane_per_pixel;
+        (w > 0.0 && u.is_finite() && u > 0.0).then_some(u)
+    }
 }
 
 impl PhotoFrame {
+    /// The output pixels along the photo's long edge at the photo fraction `at`: `1 / pixel` without a
+    /// correction, whatever `at` is.
+    #[must_use]
+    pub fn u_px_at(&self, at: [f64; 2]) -> f64 {
+        self.scale
+            .and_then(|s| s.u_px(at, self.aspect))
+            .unwrap_or(1.0 / self.pixel)
+    }
+
+    /// The largest [`PhotoFrame::u_px_at`] of the photo: at one of its corners, the third coordinate
+    /// being linear.
+    #[must_use]
+    pub fn u_px_max(&self) -> f64 {
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+            .map(|at| self.u_px_at(at))
+            .into_iter()
+            .fold(1.0 / self.pixel, f64::max)
+    }
+
     /// The narrowest transition of a shape's edge in units of `L`: [`MIN_RAMP_PIXELS`] output pixels.
     #[must_use]
     pub fn ramp(&self) -> f64 {
@@ -96,6 +147,7 @@ impl PhotoFrame {
             return Self {
                 aspect: [1.0, 1.0],
                 pixel: 1.0,
+                scale: None,
             };
         }
         let pixel = if pixel.is_finite() && pixel > 0.0 {
@@ -106,6 +158,7 @@ impl PhotoFrame {
         Self {
             aspect: [width / long, height / long],
             pixel,
+            scale: None,
         }
     }
 }

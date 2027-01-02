@@ -988,12 +988,36 @@ impl ColorChain {
         u_px: f64,
         film_reach_px: &dyn Fn(u32) -> Option<usize>,
     ) -> crate::schedule::Schedule {
-        use crate::schedule::StepKind;
         let raster_reach = if self.params.rasters.is_empty() {
             0
         } else {
             self.params.rasters.halo(u_px)
         };
+        self.schedule_with(raster_reach, film_reach_px)
+    }
+
+    /// [`ColorChain::schedule`] for a render of `photo`, whose rows may each have a scale of their own
+    /// (`docs/40` section 2.6).
+    #[must_use]
+    pub fn schedule_in(
+        &self,
+        photo: &crate::mask::PhotoFrame,
+        film_reach_px: &dyn Fn(u32) -> Option<usize>,
+    ) -> crate::schedule::Schedule {
+        let raster_reach = if self.params.rasters.is_empty() {
+            0
+        } else {
+            self.params.rasters.halo_in(photo)
+        };
+        self.schedule_with(raster_reach, film_reach_px)
+    }
+
+    fn schedule_with(
+        &self,
+        raster_reach: usize,
+        film_reach_px: &dyn Fn(u32) -> Option<usize>,
+    ) -> crate::schedule::Schedule {
+        use crate::schedule::StepKind;
         let ancestors = self.params.nodes.plan.picture_ancestors();
         let mut declared = Vec::new();
         // The picture steps (Film nodes that do something) by plan step, and what each reads.

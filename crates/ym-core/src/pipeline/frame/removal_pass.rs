@@ -30,7 +30,7 @@ use ym_color::removal::geo::{
 };
 use ym_color::removal::reexpose::ContentMove;
 use ym_color::removal::{Base, ContentGrid, Picture, PieceAnalysis, Window};
-use ym_gpu::cpu::sampler::{SamplerGrid, canvas_to_oriented};
+use ym_gpu::cpu::sampler::{Kernel, SamplerGrid, canvas_to_oriented};
 use ym_gpu::kernels::film_stack::{
     ClusterBuild, ClusterPrep, ClusterSpec, MovedContents, RemovalNode as DeviceRemoval,
 };
@@ -136,6 +136,40 @@ impl RenderGeo {
         geo.per_render = step;
         Some(geo)
     }
+
+    /// This geometry with [`Geometry::analysis_per_render`] taken at the analysis position `at`: under a
+    /// perspective correction the scale changes over the photo (`docs/40` section 2.6). Without one it is
+    /// this geometry.
+    fn at(mut self, at: (f64, f64)) -> Self {
+        if self.to_corrected.is_none() {
+            return self;
+        }
+        // The render steps of one analysis pixel along each axis, inverted to analysis steps of one
+        // render pixel. `to_render` is the projective map carried on, so it holds off the frame too.
+        let a = self.to_render(at.0, at.1);
+        let x = self.to_render(at.0 + 1.0, at.1);
+        let y = self.to_render(at.0, at.1 + 1.0);
+        let (dx, dy) = ((x.0 - a.0, x.1 - a.1), (y.0 - a.0, y.1 - a.1));
+        let det = (dx.0 * dy.1 - dx.1 * dy.0).abs();
+        let step = 0.5 * (dy.0.hypot(dy.1) + dx.0.hypot(dx.1)) / det;
+        if a.0 > OUTSIDE && x.0 > OUTSIDE && y.0 > OUTSIDE && step.is_finite() && step > 0.0 {
+            // A render at 100 % or more with a sampling kernel that averages nothing is not a reduced
+            // one where the correction shrinks the photo a little: like a straightened export, it
+            // widens no hole there (`docs/40` section 2.6).
+            let (sx, sy) = self.grid.step_lengths();
+            let reduces = sx.max(sy) > 1.0 + 1e-9 || matches!(self.grid.kernel(), Kernel::Box(_));
+            self.per_render = if reduces { step } else { step.min(1.0) };
+        }
+        self
+    }
+}
+
+/// The middle of a window of the analysis frame.
+fn middle(w: Window) -> (f64, f64) {
+    (
+        (w.x + w.x1() - 1) as f64 * 0.5,
+        (w.y + w.y1() - 1) as f64 * 0.5,
+    )
 }
 
 impl Geometry for RenderGeo {
@@ -190,6 +224,8 @@ struct PieceRef {
     widened: Option<Arc<PieceAnalysis>>,
     /// The number of a widened part of a piece searched in segments, which may be more than the stored parts.
     part: usize,
+    /// The analysis pixels a render pixel spans where this piece's hole is ([`RenderGeo::at`]).
+    per_render: f64,
 }
 
 impl PieceRef {
@@ -303,13 +339,13 @@ impl RemovalWork {
                     band_px: p.band_px,
                     widened: None,
                     part: 0,
+                    per_render: geo.at(middle(p.analysis.mask.window)).analysis_per_render(),
                 });
             }
         }
         // A reduced render: each render pixel is the mean of a block of the photo, so the picture the node receives holds the mark
         // blurred past `H`. The hole is widened by the reach of that blur, so the whole of the mark is inside it (OR-07c).
-        let reach = reduction_reach_px(geo.analysis_per_render());
-        if reach > 0 {
+        if pieces.iter().any(|p| reduction_reach_px(p.per_render) > 0) {
             let frame_w = Window::new(0, 0, set.frame_px[0], set.frame_px[1]);
             let radius = rim_band_px(Frame {
                 width: set.frame_px[0],
@@ -326,9 +362,12 @@ impl RemovalWork {
                         && a.analysis.pieces[a.index].index == b.analysis.pieces[b.index].index
                 }) {
                     let first = &parts[0];
-                    let wide_edge = first
-                        .edge_px
-                        .max(RAMP_MIN_OUTPUT_PX * geo.analysis_per_render());
+                    let reach = reduction_reach_px(first.per_render);
+                    if reach == 0 {
+                        widened.extend_from_slice(parts);
+                        continue;
+                    }
+                    let wide_edge = first.edge_px.max(RAMP_MIN_OUTPUT_PX * first.per_render);
                     let band = first.band_px.max(wide_edge);
                     if parts.len() == 1 {
                         let wide = widen_piece(
@@ -515,7 +554,8 @@ impl RemovalWork {
             }
             None => Picture::from_fn(to_window(read), |_, _| [0.0; 3]),
         };
-        let input = geo::analysis_picture(c.analysis, &render_v, &self.geo);
+        let geo = self.geo.at(middle(c.analysis));
+        let input = geo::analysis_picture(c.analysis, &render_v, &geo);
         // The pieces' bases of this render: a diffusion path's content made from this input, a Fill's brought to the exposure.
         let unknown = |x: i64, y: i64| {
             c.members
@@ -541,23 +581,17 @@ impl RemovalWork {
                 let p = &self.pieces[m];
                 PieceRun {
                     piece: own.as_ref().unwrap_or_else(|| p.piece()),
-                    edge_px: p
-                        .edge_px
-                        .max(RAMP_MIN_OUTPUT_PX * self.geo.analysis_per_render()),
+                    edge_px: p.edge_px.max(RAMP_MIN_OUTPUT_PX * p.per_render),
                     seed: p.seed,
                     unbounded_grain: self.unbounded_grain,
                 }
             })
             .collect();
-        let values = geo::render_cluster_unless(
-            &runs,
-            &input,
-            &render_v,
-            &self.geo,
-            to_window(c.out),
-            &|| self.cancel.is_cancelled(),
-        )
-        .ok_or(RenderError::Cancelled)?;
+        let values =
+            geo::render_cluster_unless(&runs, &input, &render_v, &geo, to_window(c.out), &|| {
+                self.cancel.is_cancelled()
+            })
+            .ok_or(RenderError::Cancelled)?;
         let mut data = Vec::with_capacity(c.out.w * c.out.h * 4);
         for v in &values {
             match v {
@@ -633,13 +667,13 @@ impl RemovalWork {
     /// from the render's geometry and, for a piece on the diffusion path, the closure that makes its base from the node's input.
     fn prep(&self, ci: usize) -> ClusterPrep {
         let c = &self.clusters[ci];
-        let geo = self.geo;
+        let geo = self.geo.at(middle(c.analysis));
         let per_render = geo.analysis_per_render();
         let pieces: Arc<Vec<PieceRef>> =
             Arc::new(c.members.iter().map(|&m| self.pieces[m].clone()).collect());
         let edges: Vec<f64> = pieces
             .iter()
-            .map(|p| p.edge_px.max(RAMP_MIN_OUTPUT_PX * per_render))
+            .map(|p| p.edge_px.max(RAMP_MIN_OUTPUT_PX * p.per_render))
             .collect();
         let (aw, out, read, weights_only) = (c.analysis, c.out, c.read, self.weights_only);
         let unbounded_grain = self.unbounded_grain;
