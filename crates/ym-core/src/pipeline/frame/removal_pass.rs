@@ -154,13 +154,34 @@ impl RenderGeo {
         let step = 0.5 * (dy.0.hypot(dy.1) + dx.0.hypot(dx.1)) / det;
         if a.0 > OUTSIDE && x.0 > OUTSIDE && y.0 > OUTSIDE && step.is_finite() && step > 0.0 {
             // A render at 100 % or more with a sampling kernel that averages nothing is not a reduced
-            // one where the correction shrinks the photo a little: like a straightened export, it
-            // widens no hole there (`docs/40` section 2.6).
+            // one where the correction shrinks the photo a little: what the widened filter reaches
+            // there is `filter_reach` (`docs/40` section 2.6).
             let (sx, sy) = self.grid.step_lengths();
             let reduces = sx.max(sy) > 1.0 + 1e-9 || matches!(self.grid.kernel(), Kernel::Box(_));
             self.per_render = if reduces { step } else { step.min(1.0) };
         }
         self
+    }
+}
+
+impl RenderGeo {
+    /// How many analysis pixels further than without a correction the sampler's filter reaches at the
+    /// analysis position `at`: a widened filter takes `r` times as far as the two pixels of Catmull-Rom
+    /// (`docs/40` section 2.6). 0 where the correction does not shrink the photo.
+    fn filter_reach(&self, at: (f64, f64)) -> i64 {
+        if self.to_corrected.is_none() {
+            return 0;
+        }
+        let (x, y) = self.to_render(at.0, at.1);
+        if x <= OUTSIDE || y <= OUTSIDE {
+            return 0;
+        }
+        let r = self.grid.widening(x + 0.5, y + 0.5);
+        let buffer = self.grid.buffer.0.max(self.grid.buffer.1);
+        let scale = self.analysis.0.max(self.analysis.1) / buffer;
+        (2.0 * (r[0].max(r[1]) - 1.0) * scale - 1e-6)
+            .ceil()
+            .max(0.0) as i64
     }
 }
 
@@ -226,6 +247,15 @@ struct PieceRef {
     part: usize,
     /// The analysis pixels a render pixel spans where this piece's hole is ([`RenderGeo::at`]).
     per_render: f64,
+    /// [`RenderGeo::filter_reach`] at the piece.
+    filter_reach: i64,
+}
+
+impl PieceRef {
+    /// How far the hole is widened for this render, in analysis pixels.
+    fn reach_px(&self) -> i64 {
+        reduction_reach_px(self.per_render).max(self.filter_reach)
+    }
 }
 
 impl PieceRef {
@@ -340,12 +370,14 @@ impl RemovalWork {
                     widened: None,
                     part: 0,
                     per_render: geo.at(middle(p.analysis.mask.window)).analysis_per_render(),
+                    filter_reach: geo.filter_reach(middle(p.analysis.mask.window)),
                 });
             }
         }
         // A reduced render: each render pixel is the mean of a block of the photo, so the picture the node receives holds the mark
         // blurred past `H`. The hole is widened by the reach of that blur, so the whole of the mark is inside it (OR-07c).
-        if pieces.iter().any(|p| reduction_reach_px(p.per_render) > 0) {
+        // So it is where a perspective correction shrinks the photo, whose filter is wider there (PC-14).
+        if pieces.iter().any(|p| p.reach_px() > 0) {
             let frame_w = Window::new(0, 0, set.frame_px[0], set.frame_px[1]);
             let radius = rim_band_px(Frame {
                 width: set.frame_px[0],
@@ -362,7 +394,7 @@ impl RemovalWork {
                         && a.analysis.pieces[a.index].index == b.analysis.pieces[b.index].index
                 }) {
                     let first = &parts[0];
-                    let reach = reduction_reach_px(first.per_render);
+                    let reach = first.reach_px();
                     if reach == 0 {
                         widened.extend_from_slice(parts);
                         continue;
