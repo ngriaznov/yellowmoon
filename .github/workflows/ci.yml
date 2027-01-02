@@ -487,6 +487,39 @@ jobs:
       # The script prints the darktable, numpy and scipy versions it runs with at the top of its log.
       - run: tools/lens/run_oracle_suite.sh build/lens-oracle
 
+  # The perspective correction against an independent program (docs/40 PC-G3, and PC-G2 from the outside): the corrected export
+  # of `ym` against its uncorrected export warped by OpenCV. Synthetic photos that the script writes itself, no downloads.
+  # The two halves run side by side to stay under the limit.
+  perspective-oracle:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perspective')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      YELLOWMOON_DATA: ${{ github.workspace }}/data
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2   # without it the release build of `ym` takes most of the limit
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # a venv, because `python3 -I` does not see the user site that pip3 falls back to on a runner
+      - name: numpy and OpenCV in a venv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/perspective-venv"
+          "$RUNNER_TEMP/perspective-venv/bin/pip" install -r tools/perspective/requirements.txt
+          echo "$RUNNER_TEMP/perspective-venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m unittest discover -s tools/perspective
+      - run: cargo build --release -p ym-cli
+      - name: The check
+        run: |
+          python3 -I tools/perspective/check.py --ym target/release/ym --groups floor angles amount aspect straighten > a.log 2>&1 & a=$!
+          python3 -I tools/perspective/check.py --ym target/release/ym --groups orient frames focal limit lines > b.log 2>&1 & b=$!
+          ra=0; rb=0; wait $a || ra=$?; wait $b || rb=$?
+          cat a.log b.log
+          test "$ra" = 0 && test "$rb" = 0
+
   # Data, fits and test vectors stay reproducible: camera profiles and registry (M1-04), the spectral
   # reference for the Rust runtime (M1-02), the research reproduction and the sensor-map gate with its
   # reported failures (M1-05: LED-V2 since 2026-10-12; five more lights since the owner's decision of 2026-10-25,
