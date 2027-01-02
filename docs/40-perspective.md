@@ -301,7 +301,7 @@ Where the shrink is 1.25 or less (Vertical 12; Both on the X100VI) the correctio
 
 ## 10. Questions for the owner
 
-Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**.
+Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so each recommendation below is the decision: 31 a, 32 yes, 33 not in the first version, 34 yes, 35 built now and switched on in the first release after 27 March 2027. Questions 36 to 38, asked with the mock-ups: **answered 2027-01-01, "go with recommendations for the perspective panel"**. Questions 39 to 41, asked with the built panel: **answered 2027-01-02, "Go with recommendations"**.
 
 - **31. How the lines work.** (a) Draw them on any edge, and the photo straightens when you let go (Lightroom's way), *recommended*; (b) Capture One's way: ready-made lines or a four-sided shape to drag into place, then Apply.
 - **32. The sliders.** Vertical, Horizontal, Amount and Aspect, as in Capture One, without its Skew. Amount is 100 % by default. *Recommended.*
@@ -311,3 +311,6 @@ Numbered as in the chat. **Answered 2027-01-01: "Go with recommendations"**, so 
 - **36. The look** of the card, the white lines and the magnifier, as drawn in `design/perspective/`. *Recommended:* yes. **Yes.**
 - **37. The words:** "Draw lines" with "or press K" beside it; "Drag along an edge that should be upright or level."; "These two lines cross. Draw them along edges that run the same way."; "This is as far as the photo can be corrected."; the tooltip "Draw along an edge that should be straight (K)". *Recommended:* yes. **Yes.**
 - **38. While Draw lines is on:** the frame's handles are hidden, and a third line of one kind replaces the older of the two. *Recommended:* yes to both. **Yes to both.**
+- **39. A menu item for Draw lines.** K is a single-key shortcut, so with that switch off the button is the only way. *Recommended:* "Draw Perspective Lines" in the Photo menu, under Auto Crop. **Yes** (2027-01-02).
+- **40. A line too short to use** disappeared without a word. *Recommended:* a sentence in the panel for 4 seconds: "That line is too short. Draw a longer one." **Yes** (2027-01-02).
+- **41. Lines are drawn with a mouse or trackpad only.** From the keyboard a line that is there is moved or deleted, and the sliders make the same correction. A screen reader says "Vertical line 1" or "Level line 1" and "top end", "bottom end", "left end", "right end". *Recommended:* keep it for the first version. **Yes** (2027-01-02).
