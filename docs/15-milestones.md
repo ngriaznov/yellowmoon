@@ -918,6 +918,8 @@ Straight buildings: a Perspective card in the Crop panel, with lines drawn on th
 
 **PC-07, PC-08, PC-09 · The panel** (branch `pc-07-panel`): the Perspective card, the lines with their keys, and the magnifier (`docs/40`, As built), built against the mocked core. Merged with the core's side of section 4 (`pc-10-real-app`); the open panel's view is `viewport_set_crop` (`pc-12-crop-view`).
 
+**PC-13 · The menu item and the short line** (2027-01-02, branch `pc-13-line-menu`, questions 39 and 40 of `docs/40`): "Draw Perspective Lines" in the Photo menu, and the sentence for a line too short to use. The Rust tests of the menu are not yet run.
+
 **PC-05 · The check against OpenCV** (2027-01-02, branch `pc-05-warp-check`): `tools/perspective/` and the CI job `perspective-oracle` (`docs/40`, As built). PC-G2 from outside met. PC-G3 met on the synthetic cases with an anti-aliased reference (16 of 78 miss with one sample a pixel) and **not met on two of three real photos**.
 
 **PC-06 · Settings, wire types, CLI** (2027-01-01, branch `pc-06-settings`), with the core's part of PC-07 (Auto crop, the paper) and of PC-09 (the magnifier's picture) and the `solve_perspective` command: done (`docs/40`, As built). PC-G1 and PC-G7 for JPEG, TIFF and PNG (the DNG is PC-05's).

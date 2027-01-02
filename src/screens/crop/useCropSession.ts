@@ -107,6 +107,10 @@ export interface PerspectiveSession {
   settle: (index: number) => void;
   remove: (index: number) => void;
   refused: RefusedLines | null;
+  /** The last line was too short to use: the card says so, as long as it shows a crossing pair. */
+  tooShort: boolean;
+  /** A new line that the page dropped as too short. */
+  short: () => void;
 }
 
 /** The crop session: the draft and the actions of the panel and the frame over the photo. */
@@ -319,6 +323,7 @@ export function useCropSession(
   const pendingLines = useRef<PerspectiveLine[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [refused, setRefused] = useState<RefusedLines | null>(null);
+  const [tooShort, setTooShort] = useState(false);
   const [solveLimited, setSolveLimited] = useState(false);
   /** Counts the solves; an answer is used only when nothing that overrules it came after. */
   const solving = useRef(0);
@@ -335,7 +340,23 @@ export function useCropSession(
     if (refusedTimer.current !== null) clearTimeout(refusedTimer.current);
     refusedTimer.current = null;
     setRefused(null);
+    setTooShort(false);
   }, []);
+
+  /**
+   * Shows why a line was not taken, for {@link REFUSED_LINE_MS}, and says it. One at a time: the last one takes the place of the one
+   * before and starts the time again.
+   */
+  const refuse = useCallback(
+    (pair: RefusedLines | null) => {
+      clearRefused();
+      if (pair) setRefused(pair);
+      else setTooShort(true);
+      refusedTimer.current = setTimeout(clearRefused, REFUSED_LINE_MS);
+      saying.current(pair ? PERSPECTIVE_LINES.crossing : PERSPECTIVE_LINES.short);
+    },
+    [clearRefused],
+  );
 
   /** The lines are overruled: a slider moved by hand, a Reset, a turn, the panel closing. */
   const forgetLines = useCallback(() => {
@@ -539,13 +560,12 @@ export function useCropSession(
       if (asked !== solving.current || !now) return;
       setPending(null);
       if (answer?.kind === "crossing" && changed) {
-        clearRefused();
-        setRefused({ line: changed, other: next.find((l) => l !== changed && l.kind === changed.kind) ?? null });
-        refusedTimer.current = setTimeout(() => {
-          refusedTimer.current = null;
-          setRefused(null);
-        }, REFUSED_LINE_MS);
-        saying.current(PERSPECTIVE_LINES.crossing);
+        refuse({ line: changed, other: next.find((l) => l !== changed && l.kind === changed.kind) ?? null });
+        return;
+      }
+      // The lines go back to the ones kept.
+      if (answer?.kind === "too_short") {
+        refuse(null);
         return;
       }
       if (answer?.kind !== "solved") return;
@@ -625,6 +645,11 @@ export function useCropSession(
       );
     },
     refused,
+    tooShort,
+    short: () => {
+      // The tool can have been put away while the press was being placed on the photo.
+      if (latest.current) refuse(null);
+    },
   };
 
   const withAspect = (rect: Rect, aspect: CropAspect, orientation: Orientation): Rect => {

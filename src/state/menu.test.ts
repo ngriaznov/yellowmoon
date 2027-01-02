@@ -95,6 +95,7 @@ describe("the menu items of the single keys (docs/28 A-P11)", () => {
   const ITEMS: [MenuAction, { action: string; look?: number }][] = [
     ["crop", { action: "crop" }],
     ["auto_crop", { action: "auto-crop" }],
+    ["draw_lines", { action: "draw-lines" }],
     ["pick_white", { action: "pick-white" }],
     ["remove_photo", { action: "remove-photo" }],
     ["bypass_node", { action: "bypass-node" }],

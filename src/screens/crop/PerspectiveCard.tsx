@@ -11,9 +11,10 @@ export const DRAW_LINES_TITLE = "Draw along an edge that should be straight (K)"
 const amountLabel = (n: number): string => `${Math.round(n)}%`;
 const aspectLabel = (n: number): string => (Math.round(n) === 0 ? "0" : `${n > 0 ? "+" : "−"}${Math.abs(Math.round(n))}`);
 
-/** The one sentence the card shows under Draw lines: a refused line, the limit, or what to draw. */
+/** The one sentence the card shows under Draw lines: a refused line (crossing or too short), the limit, or what to draw. */
 export function perspectiveNote(session: PerspectiveSession): string | null {
   if (session.refused) return PERSPECTIVE_LINES.crossing;
+  if (session.tooShort) return PERSPECTIVE_LINES.short;
   if (session.limited) return PERSPECTIVE_LINES.limit;
   return session.drawing && session.lines.length === 0 ? PERSPECTIVE_LINES.draw : null;
 }

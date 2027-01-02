@@ -212,6 +212,137 @@ describe("Draw lines", () => {
     expect(view().perspective).toEqual(before);
   });
 
+  const SHORT = "That line is too short. Draw a longer one.";
+  const CROSSING = "These two lines cross. Draw them along edges that run the same way.";
+  const note = (card: HTMLElement): string | null => card.querySelector(".ym-row-note")?.textContent ?? null;
+  const said = (): string => (document.querySelector('[data-screen="photos"] > [aria-live="polite"]')?.textContent ?? "").trim();
+  const click = (app: Awaited<ReturnType<typeof renderApp>>) => drag(app, [600, 300], [600, 300]);
+  /** Time stands still from here, until `wait` moves it. */
+  const stop = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+  it.each([
+    ["a click on the photo", [600, 300] as [number, number], [600, 300] as [number, number], 0],
+    ["a drag the page takes for a click", [300, 300] as [number, number], [302, 301] as [number, number], 0],
+    // Long enough to be a line on the screen, and under a hundredth of the photo's diagonal for the core.
+    ["a drag the core finds too short", [600, 300] as [number, number], [600, 310] as [number, number], 1],
+  ])("%s says the line is too short, on the card and to a screen reader", async (_, from, to, solves) => {
+    const { app, card, solve } = await drawing();
+    await drag(app, from, to);
+    expect(solve).toHaveBeenCalledTimes(solves);
+    expect(note(card)).toBe(SHORT);
+    expect(said()).toBe(SHORT);
+    expect(names()).toEqual([]);
+  });
+
+  it("the sentence stays 4 seconds, and a second refusal starts the time again", async () => {
+    const { app, card } = await drawing();
+    stop();
+    await click(app);
+    await wait(3000);
+    await click(app);
+    await wait(3999);
+    expect(note(card)).toBe(SHORT);
+    await wait(1);
+    expect(note(card)).toBe("Drag along an edge that should be upright or level.");
+    vi.useRealTimers();
+  });
+
+  it("a press on a line or on an end that is there says nothing", async () => {
+    const { app, card, solve } = await drawing();
+    await drag(app, ...LEFT);
+    solve.mockClear();
+    await drag(app, [330, 400], [330, 400], document.querySelector(".ym-line__hit")!);
+    // A click on an end: pressed and let go where it is.
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Vertical line 1, bottom end" }), { button: 0, clientX: 300, clientY: 680 });
+    fireEvent.pointerUp(window, { clientX: 300, clientY: 680 });
+    await settle(app);
+    expect(solve).not.toHaveBeenCalled();
+    expect(note(card)).not.toBe(SHORT);
+    expect(said()).not.toBe(SHORT);
+  });
+
+  it("says nothing for a click on the paper", async () => {
+    const { app, card } = await drawing();
+    const answer = holdStart(app);
+    await click(app);
+    await answer(null);
+    await settle(app);
+    expect(note(card)).not.toBe(SHORT);
+  });
+
+  it("an end dragged until the line is too short puts the line back and says so", async () => {
+    const { app, card, view } = await drawing();
+    await drag(app, ...LEFT);
+    const before = view();
+    const end = screen.getByRole("button", { name: "Vertical line 1, bottom end" });
+    const box = () => [end.style.left, end.style.top];
+    const at = box();
+    // Onto 4 px from the other end, where that one is drawn now (one line has straightened the view).
+    const other = screen.getByRole("button", { name: "Vertical line 1, top end" });
+    await drag(app, [300, 680], [parseFloat(other.style.left), parseFloat(other.style.top) + 4], end);
+    expect(note(card)).toBe(SHORT);
+    expect(said()).toBe(SHORT);
+    expect(box()).toEqual(at);
+    expect(view()).toEqual(before);
+  });
+
+  it("an end moved by the arrows until the line is too short puts the line back and says so", async () => {
+    const { app, card, view } = await drawing();
+    await drag(app, [600, 300], [600, 340]);
+    const before = view();
+    const end = screen.getByRole("button", { name: "Vertical line 1, top end" });
+    const at = end.style.top;
+    for (let i = 0; i < 4; i++) {
+      fireEvent.keyDown(end, { key: "ArrowDown", shiftKey: true });
+      await settle(app);
+    }
+    fireEvent.keyUp(end, { key: "ArrowDown" });
+    await settle(app);
+    expect(note(card)).toBe(SHORT);
+    expect(end.style.top).toBe(at);
+    expect(view()).toEqual(before);
+  });
+
+  it.each([
+    ["a good line", async (app: Awaited<ReturnType<typeof renderApp>>) => drag(app, ...LEFT)],
+    ["Reset perspective", async () => void fireEvent.click(screen.getByRole("button", { name: "Reset perspective" }))],
+    ["putting the tool away", async () => void fireEvent.keyDown(window, { key: "k" })],
+  ])("the sentence goes at once with %s", async (_, act_) => {
+    const { app, card } = await drawing();
+    stop();
+    await click(app);
+    await act_(app);
+    await settle(app);
+    expect(note(card)).not.toBe(SHORT);
+    vi.useRealTimers();
+  });
+
+  it("the sentence goes with the panel: Crop opened again has none", async () => {
+    const { app } = await drawing();
+    stop();
+    await click(app);
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel/ }));
+    await settle(app);
+    fireEvent.keyDown(window, { key: "c" });
+    await settle(app);
+    expect(note(screen.getByRole("region", { name: "Perspective" }))).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("one sentence at most: the last refusal wins", async () => {
+    const { app, card } = await drawing();
+    await drag(app, ...LEFT);
+    await drag(app, [200, 120], [500, 680]);
+    expect(note(card)).toBe(CROSSING);
+    await click(app);
+    expect(note(card)).toBe(SHORT);
+    expect(document.querySelector(".ym-line[data-refused]")).toBeNull();
+    await drag(app, [200, 120], [500, 680]);
+    expect(note(card)).toBe(CROSSING);
+    expect(card.querySelectorAll(".ym-row-note")).toHaveLength(1);
+  });
+
   it("Delete removes a line, and Vertical by hand removes them all while Amount keeps them", async () => {
     const { app, view, slider } = await drawing();
     await drag(app, ...LEFT);
