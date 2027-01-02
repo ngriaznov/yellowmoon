@@ -926,6 +926,19 @@ pub(crate) struct RasterRead {
     pub read: ViewSpec,
     /// Where the photo's extent starts in the view's pixels: the areas above are counted from it.
     pub origin: (i64, i64),
+    /// The view's own grid counted from `origin`, under a perspective correction: what carries the photo to the
+    /// extent's pixels there, whose box is not the final image's shape.
+    pub corrected: Option<SamplerGrid>,
+}
+
+/// `grid` (the grid of a view) with its output counted from `origin`, if it has a perspective correction.
+fn extent_grid(grid: &SamplerGrid, origin: (i64, i64)) -> Option<SamplerGrid> {
+    grid.perspective?;
+    let mut g = (*grid).with_window(None);
+    for row in &mut g.to_canvas {
+        row[2] += row[0] * origin.0 as f64 + row[1] * origin.1 as f64;
+    }
+    Some(g)
 }
 
 /// The raster read of the picture `read` makes for `chains`, or `None` when no chain has a raster row or none
@@ -953,10 +966,11 @@ fn raster_read(
     // hold Film nodes the output's has not, or the output's a Face Refinement node the shown node's has not), so a chain's
     // reach is the one of its own nodes and not of the first chain that has any.
     let extent = Area::whole(frame.w, frame.h);
+    let corrected = extent_grid(grid, (frame.x, frame.y));
     let mut films: Vec<Option<FilmRender>> = Vec::with_capacity(chains.len());
     for chain in chains {
         films.push(if films_any {
-            FilmRender::build(job, chain, extent, read.target)?
+            FilmRender::build(job, chain, extent, read.target, corrected.as_ref())?
         } else {
             None
         });
@@ -1015,6 +1029,7 @@ fn raster_read(
         extent: in_frame(picture),
         read: read.clone(),
         origin: (frame.x, frame.y),
+        corrected,
     }))
 }
 
@@ -1254,7 +1269,7 @@ fn device_film(
     let Some(rr) = rr.filter(|_| chain.has_films()) else {
         return Ok(None);
     };
-    FilmRender::build(job, chain, rr.frame, rr.spec.target)?
+    FilmRender::build(job, chain, rr.frame, rr.spec.target, rr.corrected.as_ref())?
         .map(|film| film.device_stack().map(|stack| Arc::new(stack.fast(true))))
         .transpose()
 }
@@ -1298,7 +1313,8 @@ fn cpu_view_planes(
 ) -> Result<Option<Planes>, RenderError> {
     if chain.has_films()
         && let Some(rr) = ctx.read
-        && let Some(film) = FilmRender::build(job, chain, rr.frame, rr.spec.target)?
+        && let Some(film) =
+            FilmRender::build(job, chain, rr.frame, rr.spec.target, rr.corrected.as_ref())?
     {
         let prepared = prepare_view(job, &rr.spec)?;
         let grid = prepared.photo_grid();
@@ -4502,6 +4518,7 @@ impl Renderer {
                 FullTarget::DisplayLinear(t) => t,
                 FullTarget::DngLinearAwg4 | FullTarget::DngPreview => OutputTarget::Srgb,
             },
+            None,
         )?;
         let film_halo = film_render.as_ref().map_or(0, FilmRender::total_halo);
         let halo_allowance = 160usize + job.lens_halo()? + bend + film_halo;

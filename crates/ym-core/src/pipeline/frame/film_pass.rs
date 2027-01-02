@@ -205,14 +205,20 @@ pub(crate) struct FilmRender {
 
 /// The geometry that carries the Removal analyses (the photo frame at full resolution) to a render of the extent `frame`: the
 /// grid of the final image at that size. `None` for a photo with no analysis, or a render whose extent is not the photo's (a DNG's
-/// upright picture), which the removal does not touch.
+/// upright picture), which the removal does not touch. `corrected` is the grid of a view's extent under a perspective
+/// correction (`extent_grid` of `frame.rs`), whose shape is not the final image's.
 fn removal_geo(
     job: &mut Job<'_>,
     set: &RemovalSet,
     frame: Area,
+    corrected: Option<&SamplerGrid>,
 ) -> Result<Option<RenderGeo>, RenderError> {
     if set.frame_px[0] == 0 || frame.is_empty() {
         return Ok(None);
+    }
+    if let Some(grid) = corrected {
+        let analysis = (set.frame_px[0], set.frame_px[1]);
+        return Ok(RenderGeo::new(*grid, analysis, frame));
     }
     let plan = job.plan()?;
     let geom = job.geometry()?;
@@ -238,8 +244,15 @@ fn removal_geo(
 }
 
 /// The photo frame of a render of the extent `frame` under a perspective correction, whose scale changes over
-/// the photo: `None` without one.
-fn corrected_photo(job: &mut Job<'_>, frame: Area) -> Result<Option<PhotoFrame>, RenderError> {
+/// the photo: `None` without one. `corrected` as for [`removal_geo`].
+fn corrected_photo(
+    job: &mut Job<'_>,
+    frame: Area,
+    corrected: Option<&SamplerGrid>,
+) -> Result<Option<PhotoFrame>, RenderError> {
+    if let Some(grid) = corrected {
+        return Ok(Some(grid.photo_frame()));
+    }
     let geom = job.geometry()?;
     if geom.correction.is_none() || frame.is_empty() {
         return Ok(None);
@@ -272,7 +285,8 @@ fn threads_of(job: &Job<'_>) -> usize {
 
 impl FilmRender {
     /// The Film nodes of `grade`'s chain over a photo extent `frame` (absolute pixels, normally from `(0, 0)`),
-    /// for a render into `target`. `None` when the chain has no Film node that does anything.
+    /// for a render into `target`. `corrected` is the grid of `frame` under a perspective correction where the
+    /// frame is a view's and not the whole final image (`None` in an export). `None` when the chain has no Film node that does anything.
     ///
     /// # Errors
     ///
@@ -282,6 +296,7 @@ impl FilmRender {
         chain: &ColorChain,
         frame: Area,
         target: OutputTarget,
+        corrected: Option<&SamplerGrid>,
     ) -> Result<Option<Self>, RenderError> {
         if !chain.has_films() {
             return Ok(None);
@@ -326,7 +341,7 @@ impl FilmRender {
                     node,
                     frame,
                     crate::pipeline::color::protect_row(node),
-                    corrected_photo(job, frame)?,
+                    corrected_photo(job, frame, corrected)?,
                 ) else {
                     continue;
                 };
@@ -361,7 +376,7 @@ impl FilmRender {
                     } else {
                         job.r.removals_viewer(job.src)?
                     };
-                    let geo = removal_geo(job, &set, frame)?;
+                    let geo = removal_geo(job, &set, frame, corrected)?;
                     removals = Some((set, geo));
                 }
                 let Some((set, Some(geo))) = removals.as_ref() else {

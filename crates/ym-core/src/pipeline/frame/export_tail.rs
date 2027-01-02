@@ -508,6 +508,7 @@ impl Renderer {
             &grade.chain,
             ym_color::mask_raster::Area::whole(fw, fh),
             request.target,
+            None,
         )?
         .map(|f| f.device_stack().map(Arc::new))
         .transpose()?;
