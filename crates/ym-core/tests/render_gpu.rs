@@ -97,8 +97,29 @@ fn gpu_and_cpu_frames_agree_within_the_parity_tolerance() {
     let cancel = CancelToken::new();
     let st = ViewportState::new(ViewportRect::cell(300.0, 200.0, 1.0));
     // Plain, then with grade controls, a curve and a straighten.
+    let corrected = edit(&src, |s| {
+        s.input_mut().crop = Some(ym_core::settings::Crop {
+            rect: ym_core::settings::NormRect {
+                x: 0.05,
+                y: 0.05,
+                width: 0.9,
+                height: 0.9,
+            },
+            angle_deg: 4.0,
+            aspect: ym_core::settings::CropAspect::Free,
+            auto: false,
+            perspective: Some(ym_core::settings::Perspective {
+                vertical_deg: 14.0,
+                horizontal_deg: -8.0,
+                amount: 100.0,
+                aspect: 6.0,
+                lines: Vec::new().into(),
+            }),
+        });
+    });
     let variants: Vec<(&str, PhotoSource)> = vec![
         ("plain", src.clone()),
+        ("corrected", corrected),
         (
             "graded",
             edit(&src, |s| {

@@ -963,6 +963,8 @@ fn a_cold_start_compiles_the_fit_view_then_the_view_stages_then_the_full_resolut
     ];
     let view = [
         Sampler,
+        // Listed beside the sampler; the start-up warm-up leaves it to its first use (`is_on_demand`).
+        SamplerPerspective,
         Color,
         OutputSharpenLuma,
         OutputSharpenHighpassRows,

@@ -229,7 +229,8 @@ fn every_kernel_is_in_exactly_one_warm_up_set_and_all_is_their_union() {
         let set = id.set();
         assert_ne!(set, KernelSet::All, "{id:?}");
         for s in [KernelSet::View, KernelSet::Raw, KernelSet::Tail] {
-            assert_eq!(s.contains(id), s == set, "{id:?} in {s:?}");
+            let warmed = s == set && !id.is_on_demand();
+            assert_eq!(s.contains(id), warmed, "{id:?} in {s:?}");
         }
         assert!(KernelSet::All.contains(id));
     }
@@ -237,7 +238,13 @@ fn every_kernel_is_in_exactly_one_warm_up_set_and_all_is_their_union() {
         .iter()
         .map(|s| s.kernels().count())
         .sum();
-    assert_eq!(total, KernelId::ALL.len());
+    // The sampler under a perspective correction alone is left to its first use.
+    let on_demand: Vec<_> = KernelId::ALL
+        .into_iter()
+        .filter(|id| id.is_on_demand())
+        .collect();
+    assert_eq!(on_demand, [KernelId::SamplerPerspective]);
+    assert_eq!(total, KernelId::ALL.len() - 1);
     assert_eq!(KernelSet::All.kernels().count(), KernelId::ALL.len());
     // The colour chain and output sharpening are what a viewport frame needs; the adaptive ratio is
     // the raw chain; the resize is the export tail.

@@ -14,6 +14,9 @@
 // entries depend only on the absolute column and row, never on the window being rendered, so a tile
 // and the whole frame sample every pixel with the same bits.
 //
+// Where the positions come from is the one thing the two pipelines differ in: `base_pos` is sampler_tables.wgsl's
+// (the tables above) or, under a perspective correction, sampler_blocks.wgsl's. This file is the front of both.
+//
 // The inside test is not evaluated here either. The host gives, for every output row and sub-sample,
 // the exact interval of columns the CPU's f64 predicate accepts (`inside`), so the mask equals the
 // CPU's bit for bit and no rounding can move a pixel across the edge of the photo.
@@ -68,11 +71,7 @@ struct SamplerU {
     po: vec4<i32>,      // x, y: the source window's origin in the buffer
     pm: vec4<f32>,      // the camera's orientation undone on fractions, row-major: oriented = pm * sensor + pt
     pt: vec4<f32>,      // x, y: its offset; z, w: 1 / buffer width, 1 / buffer height
-};
-
-struct PosEntry {
-    i: vec2<i32>,       // integer parts of the contribution to the source x and y
-    f: vec2<f32>,       // fractions, in [0, 1)
+    bk: vec4<u32>,      // under a correction: x, y: the window's first output position mod 32, z: blocks in a row of the table, w: a block's side
 };
 
 struct Pos {
@@ -82,8 +81,6 @@ struct Pos {
 
 @group(0) @binding(0) var<uniform> su: SamplerU;
 @group(0) @binding(1) var<storage, read> src: array<f32>;
-@group(0) @binding(2) var<storage, read> cols: array<PosEntry>;
-@group(0) @binding(3) var<storage, read> rows: array<PosEntry>;
 @group(0) @binding(4) var<storage, read> inside: array<vec2<i32>>;
 @group(0) @binding(5) var<storage, read_write> out: array<f32>;
 
@@ -270,10 +267,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let iv = inside[y];
         if (i32(x) >= iv.x && i32(x) <= iv.y) {
             gone = false;
-            let ce = cols[x];
-            let re = rows[y];
-            var pi = ce.i + re.i;
-            var pf = ce.f + re.f;
+            let at = base_pos(x, y, 0u, 0u, 1u);
+            var pi = at.i;
+            var pf = at.f;
             if (su.mode.z != 0u) {
                 let moved = warp_pos(pi, pf);
                 pi = moved.i;
@@ -298,10 +294,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             for (var i = 0u; i < taps; i = i + 1u) {
                 let iv = inside[(y * taps + j) * taps + i];
                 if (i32(x) >= iv.x && i32(x) <= iv.y) {
-                    let ce = cols[x * taps + i];
-                    let re = rows[y * taps + j];
-                    var pi = ce.i + re.i;
-                    var pf = ce.f + re.f;
+                    let at = base_pos(x, y, i, j, taps);
+                    var pi = at.i;
+                    var pf = at.f;
                     if (su.mode.z != 0u) {
                         let moved = warp_pos(pi, pf);
                         pi = moved.i;

@@ -134,6 +134,8 @@ pub enum KernelId {
     AdaptiveRatioExit,
     /// The geometry sampler (orientation, straighten, crop, copy / Catmull-Rom / box).
     Sampler,
+    /// The geometry sampler for a grid under a perspective correction (`docs/40`).
+    SamplerPerspective,
     /// C13 with dither and the letterbox to RGBA8 or 8 / 16-bit interleaved bands.
     Encode,
     /// The Catmull-Rom magnification of a view above 100 % with the paper, C13 fused.
@@ -335,7 +337,7 @@ impl KernelId {
     /// no render uses. [`KernelSet::kernels`] and `warm_up` compile in this order, so that what the
     /// first frame of the first photo waits for is compiled before what only a zoomed view or an
     /// export needs.
-    pub const ALL: [KernelId; 122] = [
+    pub const ALL: [KernelId; 123] = [
         // The fit view of a mosaic photo.
         KernelId::Prep,
         KernelId::PrepMask,
@@ -373,6 +375,7 @@ impl KernelId {
         KernelId::LensFlare,
         // The view stages.
         KernelId::Sampler,
+        KernelId::SamplerPerspective,
         KernelId::Color,
         KernelId::OutputSharpenLuma,
         KernelId::OutputSharpenHighpassRows,
@@ -510,6 +513,7 @@ impl KernelId {
             KernelId::AdaptiveRatioMatch => "adaptive_ratio_match",
             KernelId::AdaptiveRatioExit => "adaptive_ratio_exit",
             KernelId::Sampler => "sampler",
+            KernelId::SamplerPerspective => "sampler_perspective",
             KernelId::Encode => "encode",
             KernelId::Magnify => "magnify",
             KernelId::LevelDraft => "level_draft",
@@ -600,6 +604,12 @@ impl KernelId {
         }
     }
 
+    /// Whether the start-up warm-up leaves this kernel to its first use: the sampler under a perspective
+    /// correction, which a photo without one never needs.
+    pub const fn is_on_demand(self) -> bool {
+        matches!(self, KernelId::SamplerPerspective)
+    }
+
     /// Who a placeholder kernel is for, `None` for a real kernel.
     ///
     /// A placeholder's WGSL is a stub that writes NaN into its first binding and does nothing
@@ -634,6 +644,7 @@ impl KernelId {
             | KernelId::OutputSharpenWindow
             | KernelId::OutputSharpenTransfer
             | KernelId::Sampler
+            | KernelId::SamplerPerspective
             | KernelId::Encode
             | KernelId::Magnify
             | KernelId::LevelDraft
@@ -783,6 +794,7 @@ impl KernelId {
             | KernelId::AdaptiveRatioMatch
             | KernelId::AdaptiveRatioExit => super::adaptive_ratio::body(self),
             KernelId::Sampler => super::sampler::body(),
+            KernelId::SamplerPerspective => super::sampler::body_perspective(),
             KernelId::Encode => super::encode::body(),
             KernelId::Magnify => super::magnify::body(),
             KernelId::LevelDraft => super::level_draft::body(),
@@ -894,9 +906,10 @@ impl KernelSet {
         }
     }
 
-    /// Whether `id` is in this set.
+    /// Whether `id` is in this set. A kernel [compiled when first used](KernelId::is_on_demand) is in
+    /// [`KernelSet::All`] only.
     pub fn contains(self, id: KernelId) -> bool {
-        self == KernelSet::All || id.set() == self
+        self == KernelSet::All || (id.set() == self && !id.is_on_demand())
     }
 
     /// The kernels of this set, placeholders included, in [`KernelId::ALL`] order (the order a cold

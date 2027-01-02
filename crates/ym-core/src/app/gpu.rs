@@ -675,12 +675,17 @@ impl GpuSlot<Gpu> {
     }
 }
 
+/// The kernels a start-up warm-up compiles, in [`KernelId::ALL`] order: all but those left to their first use
+/// ([`KernelId::is_on_demand`]).
+fn warm_up_kernels() -> impl Iterator<Item = KernelId> {
+    KernelId::ALL.into_iter().filter(|id| !id.is_on_demand())
+}
+
 /// [`warm_up`] as one job a kernel, queued at once in [`KernelId::ALL`] order. Viewport, tile and thumbnail
 /// jobs outrank `Export` ones, so a frame that arrives while the kernels compile waits for the kernel in
 /// progress, not for the rest. Each job resolves to 1.
 pub fn warm_up_each(gpu: &Gpu) -> Vec<JobHandle<Result<usize, GpuError>>> {
-    KernelId::ALL
-        .into_iter()
+    warm_up_kernels()
         .map(|id| {
             gpu.submit(JobSpec::new(Priority::Export), move |ctx, token| {
                 token.check()?;
@@ -698,7 +703,7 @@ pub fn warm_up_each(gpu: &Gpu) -> Vec<JobHandle<Result<usize, GpuError>>> {
 pub fn warm_up(gpu: &Gpu) -> JobHandle<Result<usize, GpuError>> {
     gpu.submit(JobSpec::new(Priority::Export), |ctx, token| {
         let mut compiled = 0;
-        for id in KernelId::ALL {
+        for id in warm_up_kernels() {
             token.check()?;
             ctx.kernels().pipeline(ctx, id)?;
             compiled += 1;
@@ -1626,9 +1631,14 @@ mod tests {
         }
         // Not cancelled: all of them, and a second run finds them compiled.
         let compiled = warm_up(&device).wait().expect("job").expect("compiled");
-        assert_eq!(compiled, KernelId::ALL.len());
+        assert_eq!(compiled, warm_up_kernels().count());
+        assert_eq!(
+            compiled,
+            KernelId::ALL.len() - 1,
+            "all but the corrected sampler"
+        );
         let again = warm_up(&device).wait().expect("job").expect("compiled");
-        assert_eq!(again, KernelId::ALL.len());
+        assert_eq!(again, compiled);
     }
 
     #[test]

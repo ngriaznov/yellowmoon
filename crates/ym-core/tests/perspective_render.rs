@@ -15,8 +15,8 @@ use common::*;
 use ym_color::display::OutputTarget;
 use ym_core::pipeline::perspective::{GuideLine, LineError, LineKind, focal_diagonals};
 use ym_core::pipeline::{
-    ChromaTap, FrameOptions, FullImage, FullRequest, FullTarget, MapFrom, NeutralOnly, PhotoSource,
-    RenderOptions, Renderer, ViewportMode, ViewportRect, ViewportState,
+    ChromaTap, ComputeDevice, FrameOptions, FullImage, FullRequest, FullTarget, MapFrom,
+    NeutralOnly, PhotoSource, RenderOptions, Renderer, ViewportMode, ViewportRect, ViewportState,
 };
 use ym_core::settings::{
     Crop, CropAspect, LensKind, LensSettings, NormRect, Orientation, Perspective,
@@ -205,20 +205,59 @@ fn with_a_device_the_corrected_picture_is_the_cpus_picture() {
         .fold(0.0f32, f32::max);
     eprintln!("export under a correction, device against CPU: {worst:.2e}");
     assert!(worst < 2e-3, "{worst}");
-    let state = ViewportState::new(ViewportRect::cell(200.0, 130.0, 1.0));
-    let frame = |r: &Renderer| {
-        r.viewport_frame(&src, &state, &FrameOptions::default(), &CancelToken::new())
-            .expect("frame")
-            .rgba
-    };
-    let worst = frame(&device)
+    // The linear DNG: its colour stage on the device reads through the device's sampler.
+    let (a, b) = (
+        export(&device, &src, FullTarget::DngLinearAwg4),
+        export(&cpu, &src, FullTarget::DngLinearAwg4),
+    );
+    let worst = a
+        .rgb
         .iter()
-        .zip(frame(&cpu))
-        .map(|(a, b)| a.abs_diff(b))
-        .max()
-        .expect("pixels");
-    eprintln!("view under a correction, device against CPU: {worst} codes");
-    assert!(worst <= 2, "{worst}");
+        .zip(&b.rgb)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    eprintln!("DNG under a correction, device against CPU: {worst:.2e}");
+    // Scene-linear values, a wider range than the display's: the DNG pixels' bound of `render_gpu`. The
+    // same photo without a correction measured 3.6e-3 here.
+    assert!(worst < 1.4e-2, "{worst}");
+    // The fit view, a 100 % view and the magnifier's patch: the device samples them (the host's sampler
+    // is not run) and they are the CPU's pictures.
+    let fit = ViewportState::new(ViewportRect::cell(200.0, 130.0, 1.0));
+    let mut full_size = fit.clone();
+    full_size.mode = ViewportMode::Percent { value: 100.0 };
+    for (name, state) in [
+        ("fit", Some(fit)),
+        ("100 %", Some(full_size)),
+        ("patch", None),
+    ] {
+        let frame = |r: &Renderer| {
+            match &state {
+                Some(s) => r.viewport_frame(&src, s, &FrameOptions::default(), &CancelToken::new()),
+                None => r.perspective_patch(&src, [0.4, 0.6], 64, &CancelToken::new()),
+            }
+            .expect("frame")
+        };
+        let (a, b) = (frame(&device), frame(&cpu));
+        assert_eq!(
+            a.report.device,
+            ComputeDevice::Gpu,
+            "{name}: {:?}",
+            a.report.notes
+        );
+        assert_eq!(
+            a.report.timings.sample_ms, 0.0,
+            "{name}: sampled on the host"
+        );
+        let worst = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .expect("pixels");
+        eprintln!("{name} view under a correction, device against CPU: {worst} codes");
+        assert!(worst <= 2, "{name}: {worst}");
+    }
 }
 
 /// A renderer whose paper is a colour of its own, as the app's is.

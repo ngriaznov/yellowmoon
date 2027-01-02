@@ -583,14 +583,12 @@ impl PreparedView {
     ) -> Result<(DeviceInput, Option<Bounds>), RenderError> {
         let _span = ym_gpu::perf::span(ym_gpu::perf::Stage::DeviceInput);
         let (w, h) = (self.width, self.height);
-        // The device's sampler does not make a perspective correction yet (PC-04): the host samples.
         if route.stages.sampler
             && let ViewSource::Image {
                 pixels,
                 origin,
                 grid,
             } = &self.source
-            && grid.sampler_grid().perspective.is_none()
             && let Some((want, whole)) = self.window_rect()
         {
             let camera = match pixels {
@@ -4510,8 +4508,7 @@ impl Renderer {
         // The colour stage of a DNG's renders runs on the device when the export tail is on; the
         // frame stays on the host. A device error there, or in the raw chain, makes the whole render
         // again on the CPU: one file is wholly device or wholly CPU, never a mix of tiles.
-        // The device's sampler does not make a perspective correction yet (PC-04): the CPU colours.
-        let mut device_colour = if request.target.is_dng() && baked.correction.is_none() {
+        let mut device_colour = if request.target.is_dng() {
             export_tail::dng_colour_gpu(&mut job)?
         } else {
             None

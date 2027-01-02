@@ -392,8 +392,7 @@ fn every_format_is_byte_identical_between_the_app_graph_and_a_separately_built_y
 }
 
 /// A perspective correction with its lines, a Straighten angle and a frame (`docs/40`, PC-G7): the
-/// settings given to the app's session and, as a document, to `ym render --settings`. The linear DNG is
-/// the business of PC-05.
+/// settings given to the app's session and, as a document, to `ym render --settings`.
 #[test]
 fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym() {
     let Some(ym) = command_line_tool() else {
@@ -401,6 +400,40 @@ fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym() {
     };
     let (dir, arw) = sandbox();
     let (core, _app_home) = open_core(&arw, DEFAULT_METHOD);
+    assert_a_corrected_photo_is_identical(&core, &ym, &arw, dir.path(), &[]);
+}
+
+/// The same with the device attached to the app's core and `YELLOWMOON_GPU=on` for `ym`: the device's sampler
+/// makes the correction (PC-04), in the views' formats, in the export tail and in the DNG's colour stage.
+#[test]
+fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym_on_the_device() {
+    let Some(ym) = command_line_tool() else {
+        return;
+    };
+    let slot = open_gpu(GpuPolicy::On, MemoryBudget::detect());
+    if slot.gpu().is_none() {
+        assert!(
+            !gpu_required_by_env(),
+            "YM_REQUIRE_GPU is set but no device opened: {:?}",
+            slot.missing_device_reason()
+        );
+        eprintln!("skipped: no graphics adapter for the GPU leg");
+        return;
+    }
+    let (dir, arw) = sandbox();
+    let (core, _app_home) = open_core_on(&arw, DEFAULT_METHOD, Some(&slot));
+    let env = [("YELLOWMOON_GPU", "on")];
+    assert_a_corrected_photo_is_identical(&core, &ym, &arw, dir.path(), &env);
+}
+
+/// Every case of [`cases`] of a corrected photo through the app and through `ym`, byte for byte.
+fn assert_a_corrected_photo_is_identical(
+    core: &Core,
+    ym: &Path,
+    arw: &Path,
+    root: &Path,
+    env: &[(&str, &str)],
+) {
     let id = core.session.state().photos[0].id;
     let mut settings = core.session.settings(id).expect("settings").settings;
     settings.input_mut().crop = Some(Crop {
@@ -430,13 +463,13 @@ fn a_corrected_photo_is_byte_identical_between_the_app_graph_and_ym() {
     core.session
         .replace_settings(id, settings)
         .expect("settings given");
-    let file = dir.path().join("settings.json");
+    let file = root.join("settings.json");
     std::fs::write(&file, document).expect("write the settings");
     let file = file.to_str().expect("a UTF-8 path");
-    for case in cases().iter().filter(|c| c.name != "dng") {
+    for case in &cases() {
         let mut flags = case.flags.to_vec();
         flags.extend(["--settings", file]);
-        let (from_app, from_cli) = export_flags(&core, &ym, &arw, dir.path(), case, &flags, &[]);
+        let (from_app, from_cli) = export_flags(core, ym, arw, root, case, &flags, env);
         let (a, c) = (
             std::fs::read(&from_app[0]).expect("read the app's file"),
             std::fs::read(&from_cli[0]).expect("read ym's file"),
